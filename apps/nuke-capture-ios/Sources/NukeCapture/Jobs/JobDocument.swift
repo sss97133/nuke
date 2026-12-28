@@ -464,6 +464,21 @@ struct JobGapRef: Decodable, Equatable {
 }
 
 struct JobRow: Decodable, Equatable, Identifiable {
+    /// Supplied only to a signed-in party with a role on this order. A retained delivery
+    /// report can keep a marked-complete order current. Preserve both facts.
+    struct Workload: Decodable, Equatable {
+        let disposition: String?
+        let recordedStatus: String?
+        let updatedAt: String?
+
+        enum CodingKeys: String, CodingKey {
+            case disposition
+            case recordedStatus = "recorded_status"
+            case updatedAt = "updated_at"
+        }
+    }
+
+    let workload: Workload?
     let workOrderId: String
     let vehicleId: String?
     let title: String?
@@ -478,7 +493,7 @@ struct JobRow: Decodable, Equatable, Identifiable {
     var id: String { workOrderId }
 
     enum CodingKeys: String, CodingKey {
-        case title, slots, inconsistencies
+        case title, slots, inconsistencies, workload
         case workOrderId = "work_order_id"
         case vehicleId = "vehicle_id"
         case stageStates = "stage_states"
@@ -490,6 +505,7 @@ struct JobRow: Decodable, Equatable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        workload = try? c.decodeIfPresent(Workload.self, forKey: .workload)
         workOrderId = try c.decode(String.self, forKey: .workOrderId)
         vehicleId = try? c.decode(String.self, forKey: .vehicleId)
         title = (try? c.decode(String.self, forKey: .title)).flatMap { $0.isEmpty ? nil : $0 }
@@ -511,6 +527,33 @@ struct JobRow: Decodable, Equatable, Identifiable {
     }
 
     /// The line a person reads first: never an id.
+    var inHistory: Bool {
+        switch workload?.disposition {
+        case "current": return false
+        case "history": return true
+        default: return stageStates[.completion] == .recorded
+        }
+    }
+
+    /// The public reader's as_of is when it answered, even on an order last edited years ago.
+    var clockLabel: String? {
+        if let updated = workload?.updatedAt, JobClock.date(updated) != nil { return JobCopy.updated(updated) }
+        return JobCopy.checked(asOf)
+    }
+
+    var statusLabel: String? {
+        if let status = workload?.recordedStatus, !status.isEmpty {
+            if workload?.disposition == "current", status == "completed" || status == "cancelled" {
+                return "Marked \(status) · still on the current list"
+            }
+            return JobCopy.sentence(status)
+        }
+        if stageStates[.completion] == .recorded { return "Completion on record" }
+        if stageStates[.completion] == .statusOnly { return "Completion status only" }
+        if stageStates[.completion] == .partial { return "Partial completion record" }
+        return nil
+    }
+
     var headline: String { displayTitle ?? title ?? vehicleLabel?.text ?? "Untitled job" }
 }
 

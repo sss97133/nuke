@@ -275,7 +275,7 @@ struct JobPathContent: View {
             }
             debugId
         } footer: {
-            Text([JobCopy.updated(p.asOf), JobCopy.notVerifiedNote].compactMap { $0 }.joined(separator: " · "))
+            Text([JobCopy.checked(p.asOf), JobCopy.notVerifiedNote].compactMap { $0 }.joined(separator: " · "))
         }
     }
 
@@ -361,8 +361,8 @@ struct JobPathContent: View {
         } header: {
             Text("Parts, tools & specs")
         } footer: {
-            if case .loaded(let r) = resources, let updated = JobCopy.updated(r.asOf) {
-                Text(updated)
+            if case .loaded(let r) = resources, let checked = JobCopy.checked(r.asOf) {
+                Text(checked)
             }
         }
     }

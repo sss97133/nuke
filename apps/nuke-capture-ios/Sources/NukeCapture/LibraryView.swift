@@ -27,6 +27,15 @@ struct LibraryView: View {
     @State private var showDays = false
     @State private var showAlbums = false
 
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var phase
+    @State private var leading: Int?
+    @State private var focusedDay: LibraryDates.Group?
+    @State private var pendingDay: Date?
+    @State private var pendingIndex: Int?
+    @State private var focusedSource: ObjectIdentifier?
+    @State private var anchor: Int?
     @State private var columns = 3
     @State private var gestureStartColumns: Int?
     private let columnSteps = [2, 3, 4, 6]      // pinch density stops: big ↔ dense (gentle gaps)
@@ -54,36 +63,107 @@ struct LibraryView: View {
             .onEnded { _ in gestureStartColumns = nil }
     }
 
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                AuthProblemBanner()
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns),
-                    spacing: spacing
-                ) {
-                    ForEach(0..<store.count, id: \.self) { idx in
-                        LibraryCell(index: idx, selecting: selectMode, selected: selected, preheater: preheater) { id in
-                            if selectMode {
-                                if selected.contains(id) { selected.remove(id) }
-                                else { selected.insert(id) }
-                            } else {
-                                detailIndex = idx
-                            }
+    private var day: LibraryDates.Group? {
+        guard focusedSource == ObjectIdentifier(store.assets),
+              let focusedDay, focusedDay.indices.upperBound <= store.count else { return nil }
+        return focusedDay
+    }
+
+    private func focus(_ group: LibraryDates.Group?, index: Int? = nil) {
+        let target = index ?? group?.indices.lowerBound ?? leading ?? day?.indices.lowerBound ?? 0
+        if let index { anchor = index }
+        else if group != nil { anchor = nil }
+        focusedSource = ObjectIdentifier(store.assets)
+        if group == nil, day != nil { anchor = target }
+        focusedDay = group
+        let scope = group?.indices ?? 0..<store.count
+        leading = scope.contains(target) ? target : scope.first
+    }
+
+    private var grid: some View {
+        let scope = day
+        let indices = scope?.indices ?? 0..<store.count
+        let single = scope?.indices.count == 1
+        let density = min(columns, max(1, indices.count))
+        return ScrollView {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: density),
+                spacing: spacing
+            ) {
+                ForEach(indices, id: \.self) { idx in
+                    LibraryCell(index: idx, selecting: selectMode, selected: selected, preheater: preheater,
+                                showTime: scope != nil, single: single) { id in
+                        if selectMode {
+                            if selected.contains(id) { selected.remove(id) }
+                            else { selected.insert(id) }
+                        } else {
+                            detailIndex = idx
                         }
-                        .matchedTransitionSource(id: idx, in: zoomNS)
                     }
+                    .overlay {
+                        if anchor == idx && !selectMode && !single {
+                            Rectangle().strokeBorder(.tint, lineWidth: 3).allowsHitTesting(false)
+                        }
+                    }
+                    .matchedTransitionSource(id: idx, in: zoomNS)
                 }
             }
-            .simultaneousGesture(densityPinch)
+            .scrollTargetLayout()
+        }
+        .scrollPosition(id: $leading, anchor: .top)
+        .simultaneousGesture(densityPinch)
+    }
+
+    private var empty: some View {
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let available = access == .authorized || access == .limited
+        return ContentUnavailableView {
+            Label(available ? "No photos available" : "Photos access is off", systemImage: "photo.on.rectangle.angled")
+        } description: {
+            Text(available ? "Photos you add to this library will appear here." : "Check Photos access for Nuke in Settings to see photos here.")
+        }
+        .accessibilityIdentifier("library.empty")
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                AuthProblemBanner()
+                if store.count == 0 { empty }
+                else {
+                    let date = day?.start ?? store.asset(at: leading ?? 0)?.creationDate
+                    LibraryDateStrip(assets: store.assets, date: date, focused: day != nil) { group in
+                        focus(group)
+                    }
+                    if personalMode != .show && !selectMode {
+                        LibraryCoverHint(firstID: store.asset(at: leading ?? day?.indices.lowerBound ?? 0)?.localIdentifier)
+                    }
+                    // A change of scope can also change the number of columns. A new scroll view
+                    // uses the retained global position without reusing the old row measurements.
+                    grid.id(day?.start)
+                }
+            }
+            .onChange(of: ObjectIdentifier(store.assets)) { _, _ in
+                focusedDay = nil
+                anchor = nil
+                pendingDay = nil
+                pendingIndex = nil
+            }
+            .onChange(of: calendar) { _, _ in focus(nil) }
+            .onChange(of: phase) { _, new in if new == .active { store.readIfAllowed() } }
             .navigationTitle(selectMode ? "\(selected.count) selected" : "Library")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(selectMode ? "Done" : "Select") {
+                    Button {
                         withAnimation { selectMode.toggle() }
                         selected.removeAll()
+                    } label: {
+                        if !selectMode && type.isAccessibilitySize {
+                            Label("Select", systemImage: "checkmark.circle").labelStyle(.iconOnly)
+                        } else { Text(selectMode ? "Done" : "Select") }
                     }
+                    .disabled(store.count == 0 && !selectMode)
                 }
                 if !selectMode {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -93,13 +173,18 @@ struct LibraryView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { showDays = true } label: { Image(systemName: "calendar") }
                             .accessibilityLabel("Days")
+                            .accessibilityHint("Open work day records")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            Picker("Private photos", selection: $personalMode) {
-                                Label("Show all", systemImage: "eye").tag(PersonalMode.show)
-                                Label("Blur", systemImage: "drop.fill").tag(PersonalMode.blur)
-                                Label("Hide", systemImage: "eye.slash").tag(PersonalMode.black)
+                            Section {
+                                Picker("Private photos", selection: $personalMode) {
+                                    Label("Show all", systemImage: "eye").tag(PersonalMode.show)
+                                    Label("Cover", systemImage: "shield").tag(PersonalMode.blur)
+                                    Label("Hide", systemImage: "eye.slash").tag(PersonalMode.black)
+                                }
+                            } header: {
+                                Text("Private and unchecked photos")
                             }
                             Divider()
                             Toggle(isOn: $showVisionTags) {
@@ -109,10 +194,13 @@ struct LibraryView: View {
                             HStack(spacing: 4) {
                                 Image(systemName: personalMode == .show ? "slider.horizontal.3" : "eye.slash.circle.fill")
                                     .font(.caption)
-                                Text("\(store.count)").font(.subheadline).monospacedDigit()
+                                if !type.isAccessibilitySize { Text("\(store.count)").font(.subheadline).monospacedDigit() }
                             }
                             .foregroundStyle(.secondary)
                         }
+                        .accessibilityLabel("Photo visibility")
+                        .accessibilityValue("\(store.count.formatted()) photos")
+                        .accessibilityIdentifier("library.visibility")
                     }
                 }
             }
@@ -144,8 +232,17 @@ struct LibraryView: View {
         .fullScreenCover(item: Binding(
             get: { detailIndex.map(IndexBox.init) },
             set: { detailIndex = $0?.id }
-        )) { box in
-            LibraryDetailView(startIndex: box.id)
+        ), onDismiss: {
+            defer { pendingDay = nil; pendingIndex = nil }
+            guard let index = pendingIndex, let date = pendingDay, let photo = store.asset(at: index),
+                  date == photo.creationDate else { return }
+            let dates = LibraryDates(store.assets, calendar: calendar)
+            if let group = dates.group(.day, at: date) { focus(group, index: index) }
+        }) { box in
+            LibraryDetailView(startIndex: box.id, bounds: day?.indices, showDay: { date, index in
+                pendingDay = date
+                pendingIndex = index
+            })
                 .navigationTransition(.zoom(sourceID: box.id, in: zoomNS))
         }
         // The server's privacy verdicts for this account's photos (cached on disk, refreshed here).
@@ -157,6 +254,27 @@ struct LibraryView: View {
     private func applyVerdict(approved: Bool) {
         LibraryOverlayStore.shared.setVerdict(selected.sorted(), approved: approved)
         withAnimation { selected.removeAll() }
+    }
+}
+
+/// Only the leading photo can change the hint. A scroll never starts extra classification.
+private struct LibraryCoverHint: View {
+    let firstID: String?
+    @ObservedObject private var overlay = LibraryOverlayStore.shared
+    @ObservedObject private var server = LibraryServerPrivacy.shared
+
+    var body: some View {
+        if let firstID {
+            let verdict = overlay.pixelVerdict(firstID, server: server.reason(for: firstID))
+            if !verdict.paintsPixels {
+                let failed = verdict == .unchecked && overlay.unread.contains(firstID)
+                Label(failed ? "Check unavailable. Tap a photo to review it." : "Covered photos stay private. Tap one to review.",
+                      systemImage: failed ? "exclamationmark.shield" : "eye.slash")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal).padding(.bottom, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 }
 
@@ -529,6 +647,8 @@ struct LibraryCell: View {
     var selecting = false
     var selected: Set<String> = []
     var preheater: LibraryGridPreheater?
+    var showTime = false
+    var single = false
     let onTap: (String) -> Void
     @ObservedObject private var store = LibraryStore.shared
 
@@ -537,7 +657,7 @@ struct LibraryCell: View {
            let key = LibraryGridKey(identifier: asset.localIdentifier, modified: asset.modificationDate,
                                     expectedID: expectedID) {
             let isSelected = selecting && selected.contains(key.identifier)
-            LibraryGridTile(asset: asset, selecting: selecting, isSelected: isSelected)
+            LibraryGridTile(asset: asset, selecting: selecting, isSelected: isSelected, showTime: showTime, single: single)
                 .id(key)
                 .onAppear {
                     guard store.asset(at: index)?.localIdentifier == key.identifier else { return }
@@ -561,6 +681,8 @@ private struct LibraryGridTile: View {
     let asset: PHAsset
     let selecting: Bool
     let isSelected: Bool
+    let showTime: Bool
+    let single: Bool
     @ObservedObject private var overlay = LibraryOverlayStore.shared
     @ObservedObject private var serverPrivacy = LibraryServerPrivacy.shared
     @StateObject private var loader = LibraryThumbLoader()
@@ -572,8 +694,10 @@ private struct LibraryGridTile: View {
         let verdict = overlay.pixelVerdict(localID, server: serverPrivacy.reason(for: localID))
         let coverVerdict = personalMode == .show || verdict.paintsPixels ? nil : verdict
         let gatedJunk = overlay.isGatedJunk(localID)
+        let ratio = single && coverVerdict == nil && asset.pixelHeight > 0 && asset.pixelWidth > 0
+            ? CGFloat(asset.pixelWidth) / CGFloat(asset.pixelHeight) : 1
         Color(.secondarySystemFill)
-            .aspectRatio(1, contentMode: .fill)
+            .aspectRatio(ratio, contentMode: single ? .fit : .fill)
             .overlay {
                 if let cover = coverVerdict {
                     // Fail closed: no pixels of a blocked or not-yet-checked photo, in either mode.
@@ -610,7 +734,7 @@ private struct LibraryGridTile: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                if let deco = overlay.decoration(for: localID), deco.known {
+                if coverVerdict == nil, let deco = overlay.decoration(for: localID), deco.known {
                     Image(systemName: deco.glyph)
                         .font(.caption2)
                         .foregroundStyle(.white)
@@ -623,7 +747,14 @@ private struct LibraryGridTile: View {
                 // Vision-tag propagation, made visible (Blur has this; Nuke didn't): the
                 // label appears the instant the live classifier reads the photo; a dim dot
                 // means "not read yet". Toggle in the toolbar menu.
-                if showVisionTags && !selecting {
+                if showTime && !selecting && coverVerdict == nil, let date = asset.creationDate {
+                    Text(date.formatted(date: .omitted, time: .shortened))
+                        .font(.caption2.weight(.medium)).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .foregroundStyle(.white).background(.black.opacity(0.6), in: Capsule())
+                        .padding(3)
+                } else if showVisionTags && !selecting && coverVerdict == nil {
                     let visionTag = overlay.label(for: localID)
                     Text(visionTag ?? "·")
                         .font(.system(.caption2, weight: .semibold))
@@ -638,7 +769,7 @@ private struct LibraryGridTile: View {
             .contentShape(Rectangle())
             .onAppear {
                 loader.load { receive in
-                    LibraryStore.shared.requestThumbnail(for: asset, allowNetwork: false, receive)
+                    LibraryStore.shared.requestThumbnail(for: asset, single: single, allowNetwork: false, receive)
                 }
                 // Retry a missing verdict when a cloud-only photo becomes local.
                 overlay.recheck(localID, allowNetwork: false)
