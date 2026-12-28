@@ -398,6 +398,15 @@ struct MarketWindow {
         var venue: String { lot.houseName ?? LiveHouses.name(lot.house ?? "bringatrailer") }
     }
 
+    /// The two spaces on the overview follow different auctions. The timeline
+    /// and the full list keep every report, including consecutive bids.
+    static func overview(_ ordered: [Entry]) -> [Entry] {
+        guard let first = ordered.first else { return [] }
+        guard let key = MarketLotKey(first.lot) else { return Array(ordered.prefix(2)) }
+        guard let other = ordered.dropFirst().first(where: { MarketLotKey($0.lot) != key }) else { return [first] }
+        return [first, other]
+    }
+
     enum Lane: String {
         case bids, highs, closing
 

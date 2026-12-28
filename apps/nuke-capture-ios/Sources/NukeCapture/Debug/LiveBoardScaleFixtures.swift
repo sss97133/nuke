@@ -86,6 +86,14 @@ enum LiveBoardScaleFixtures {
                     "ingested_at": clock.string(from: now.addingTimeInterval(-180))
                 ]
                 var rows = [bid]
+                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_NEXT_BID"] == "1" {
+                    var later = bid
+                    later["id"] = "test-porsche-later"
+                    later["amount"] = 64_000
+                    later["bid_at"] = clock.string(from: now.addingTimeInterval(-120))
+                    later["ingested_at"] = clock.string(from: now.addingTimeInterval(-90))
+                    rows.append(later)
+                }
                 if ProcessInfo.processInfo.environment["NUKE_FIXTURE_HIGHS"] == "1" {
                     func high(_ id: String, _ amount: Int, _ count: Int, _ ago: Double) -> [String: Any] {
                         ["id": id, "event_kind": "bid_snapshot", "house": "collecting-cars",

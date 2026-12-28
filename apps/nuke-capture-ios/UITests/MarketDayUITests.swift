@@ -8,7 +8,7 @@ final class MarketDayUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func open(week: Bool = false, excluded: Bool = false, highs: Bool = false, partial: Bool = false) -> XCUIApplication {
+    private func open(week: Bool = false, excluded: Bool = false, highs: Bool = false, partial: Bool = false, nextBid: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
                                "-exploreMode", "YES", "-explore.signals.upload", "NO"]
@@ -16,11 +16,29 @@ final class MarketDayUITests: XCTestCase {
         if week { app.launchEnvironment["NUKE_FIXTURE_WEEK"] = "1" }
         if partial { app.launchEnvironment["NUKE_FIXTURE_WEEK_PARTIAL"] = "1" }
         if highs { app.launchEnvironment["NUKE_FIXTURE_HIGHS"] = "1" }
+        if nextBid { app.launchEnvironment["NUKE_FIXTURE_NEXT_BID"] = "1" }
         app.launchEnvironment["NUKE_FIXTURE_ASKS"] = "1"
         if excluded { app.launchEnvironment["NUKE_FIXTURE_HOUSES"] = "pcar-withheld" }
         app.launch()
         waitForForegroundAndElement(app, app.buttons["market.closing"])
         return app
+    }
+
+    func testOverviewUsesOneSpacePerAuctionAndAllStillOpensEveryBid() {
+        let app = open(week: true, nextBid: true)
+        let first = app.buttons["market.evidence.test-porsche-bid"].firstMatch
+        let later = app.buttons["market.evidence.test-porsche-later"].firstMatch
+        XCTAssertTrue(later.waitForExistence(timeout: 10))
+        XCTAssertFalse(first.exists)
+        let all = app.buttons["market.more"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 6))
+        XCTAssertTrue(all.label.contains("2"))
+        all.tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertTrue(later.exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(all.waitForExistence(timeout: 8))
+        XCTAssertFalse(first.exists)
     }
 
     func testTheSelectedClosingHourFollowsIntoTheMakeMap() {

@@ -198,19 +198,23 @@ struct MarketNowView: View {
                 } else if let market = reads.window {
                     activity(market)
                 } else if !reads.bat.failed || !reads.houses.failed {
-                    ProgressView("Reading auctions…").frame(maxWidth: .infinity).padding(.vertical, 60)
+                    // Leave room for the first two lots. A quicker historical
+                    // response should not move an unrelated link under a tap.
+                    ProgressView("Reading auctions…").frame(maxWidth: .infinity, minHeight: 350)
                 }
                 if !fullList, let series = reads.series.value {
                     MarketChart(series: series, names: reads.window?.names ?? [:], house: $venue, explain: { showDetails = true })
                     Divider()
                 }
-                if !fullList, venue == nil || venue == "bringatrailer" {
+                if !fullList, reads.window != nil || (reads.bat.failed && reads.houses.failed),
+                   venue == nil || venue == "bringatrailer" {
                     MarketWeekendLink(showsChevron: true)
                         .buttonStyle(.plain)
                         .padding(.vertical, NukeSpace.sm)
                     Divider()
                 }
-                if !fullList, let day = reads.day.value, !reads.dates.isEmpty {
+                if !fullList, reads.window != nil || (reads.bat.failed && reads.houses.failed),
+                   let day = reads.day.value, !reads.dates.isEmpty {
                     Divider().padding(.vertical, 12)
                     if venue != nil {
                         Text("All houses · Pacific days").font(.caption).foregroundStyle(.secondary)
@@ -329,6 +333,7 @@ struct MarketNowView: View {
         let all = together ? (bids.entries(during: interval) + highs.entries(during: interval)).sorted {
             $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time
         } : track.entries(during: interval)
+        let shown = fullList ? all : MarketWindow.overview(all)
         let vertical = type >= .xxLarge
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
@@ -374,7 +379,7 @@ struct MarketNowView: View {
                     .accessibilityLabel(chosen == nil ? "Open lots by make" : "Selected lots by make")
                     .accessibilityIdentifier("market.byMake")
                 }
-                if !fullList, all.count > 2 {
+                if shown.count < all.count {
                     NavigationLink(value: MarketActivityRoute(venue: venue, lane: active, period: period)) {
                         Text("All \(all.count.formatted())")
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -394,7 +399,7 @@ struct MarketNowView: View {
                  "No open lots match this time. Clear the time to see the latest activity.")
                 .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
         }
-        ForEach(all.prefix(fullList ? all.count : 2)) { row in
+        ForEach(shown) { row in
             MarketRow(row: row, newReport: row.receipt != nil && reads.newReports.contains(row.id), receipt: $receipt)
             Divider()
         }

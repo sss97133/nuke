@@ -438,6 +438,23 @@ extension MarketDayTests {
         XCTAssertNil(route.reading(vehicle: header, price: older, now: now, current: event.lot))
     }
 
+    func testOverviewShowsOtherAuctionsAndFullTapeKeepsBothBids() throws {
+        let w = try window([receipt(["id": "early"]), receipt(["id": "late", "bid_at": "2026-12-27T20:33:00Z",
+            "amount": 64000]), high(["id": "same"]),
+            high(["id": "other", "vehicle_id": "00000000-0000-4000-9000-000000000001",
+                  "house": "collecting-cars", "currency": "GBP", "amount": 41500,
+                  "source_url": "https://collectingcars.com/for-sale/fixture-1"])])
+        let bids = w.bids.rows
+        let other = try XCTUnwrap(w.highs.rows.first { $0.id == "other" })
+        let same = try XCTUnwrap(w.highs.rows.first { $0.id == "same" })
+        XCTAssertEqual(MarketWindow.overview(bids + [same]).map(\.id), ["late"])
+        XCTAssertTrue(MarketWindow.overview([]).isEmpty)
+        XCTAssertEqual(MarketWindow.overview(bids).map(\.id), ["late"])
+        XCTAssertEqual(MarketWindow.overview(bids + [other]).map(\.id), ["late", other.id])
+        XCTAssertEqual(MarketWindow.overview([other] + bids).map(\.id), [other.id, "late"])
+        XCTAssertEqual(w.bids.rows.map(\.id), ["late", "early"])
+    }
+
     func testPreviousBidComesFromTheSameAuctionAndUnambiguousSourceTime() throws {
         let a = receipt(["id": "lower", "bid_at": "2026-12-27T20:34:11Z", "amount": 57500])
         let b = receipt(["id": "higher", "bid_at": "2026-12-27T20:36:13Z", "amount": 62000])
