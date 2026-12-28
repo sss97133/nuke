@@ -21,6 +21,22 @@ struct LibraryDecoration {
 /// How personal photos are presented in the grid — toggled from the count control.
 enum PersonalMode: Int { case show = 0, blur = 1, black = 2 }
 
+/// During a scope change the day and the whole-library grids can briefly
+/// share a photo. Only the last disappearing tile may cancel its queued read.
+struct LibraryTileReaders {
+    private var readers: [String: Set<UUID>] = [:]
+
+    mutating func add(_ id: String, reader: UUID) {
+        readers[id, default: []].insert(reader)
+    }
+
+    mutating func release(_ id: String, reader: UUID) -> Bool {
+        guard readers[id]?.remove(reader) != nil, readers[id]?.isEmpty == true else { return false }
+        readers[id] = nil
+        return true
+    }
+}
+
 @MainActor
 final class LibraryOverlayStore: ObservableObject {
     static let shared = LibraryOverlayStore()
@@ -93,11 +109,19 @@ final class LibraryOverlayStore: ObservableObject {
         note(localIdentifier, allowNetwork: allowNetwork)
     }
 
+    private var tiles = LibraryTileReaders()
+
+    func observeTile(_ id: String, reader: UUID) {
+        tiles.add(id, reader: reader)
+        recheck(id, allowNetwork: false)
+    }
+
     /// A cell scrolled away before its turn: drop it from the queue so a fast flick does not leave
     /// hundreds of classifications (and iCloud fetches) running after the scroll stops. It is
     /// queued again if it comes back on screen.
-    func forget(_ localIdentifier: String) {
-        guard let i = queue.firstIndex(of: localIdentifier) else { return }
+    func releaseTile(_ localIdentifier: String, reader: UUID) {
+        guard tiles.release(localIdentifier, reader: reader),
+              let i = queue.firstIndex(of: localIdentifier) else { return }
         queue.remove(at: i)
         localOnlyIDs.remove(localIdentifier)
         seen.remove(localIdentifier)

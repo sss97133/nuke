@@ -65,6 +65,10 @@ CREATE VIEW public.auction_events_canonical WITH (security_invoker=true) AS
     '2024-12-13 00:00Z','2024-12-30 20:00Z'
   UNION ALL SELECT 20,3,'other_house',NULL,'https://other.example/auctions/3/earlier','sold',NULL,NULL,
     '2024-12-13 00:00Z','2024-12-23 20:00Z'
+  UNION ALL SELECT 39,3,'delayed',NULL,'https://delayed.example/auctions/3/current','live',NULL,NULL,
+    '2024-12-13 00:00Z','2024-12-30 20:00Z'
+  UNION ALL SELECT 40,3,'delayed',NULL,'https://delayed.example/auctions/3/earlier','sold',NULL,NULL,
+    '2024-12-13 00:00Z','2024-12-23 20:00Z'
   UNION ALL SELECT v.id,v.id,'calendar',NULL,
     CASE v.id WHEN 24 THEN 'https://example.test/lot/23/' WHEN 33 THEN 'https://example.test/lot/original' ELSE v.listing_url END,
     'sold',100,CASE WHEN v.id NOT IN (36,37) THEN 'USD' END, '2024-12-10 15:10Z',
@@ -115,6 +119,8 @@ CREATE VIEW public.auction_comments AS
   -- witnesses a genuine 00:00Z close and its otherwise unmarked USD.
   UNION ALL SELECT 37,37,37,137,NULL,'2024-12-29 00:00:02Z',NULL,'sold',NULL,'calendar',
     'Sold on 12/28/24 for USD $100.00 to example',NULL,NULL
+  UNION ALL SELECT 39,39,3,200,1,'2024-12-27 21:15Z','2024-12-30 00:00Z','bid',100,'delayed',NULL,NULL,NULL
+  UNION ALL SELECT 40,40,3,201,1,'2024-12-20 21:15Z','2024-12-20 21:16Z','bid',100,'delayed',NULL,NULL,NULL
   UNION ALL SELECT 19,19,3,NULL,NULL,'2024-12-28 17:00Z','2024-12-28 17:01Z','bid',100,'other_house',NULL,
     'native-post-1','00000000-0000-4000-8000-000000000033'::uuid
   UNION ALL SELECT 20+i,20,3,NULL,NULL,'2024-12-21 17:00Z','2024-12-21 17:01Z','bid',100,'other_house',NULL,
@@ -131,6 +137,7 @@ CREATE TEMP TABLE original_draw AS
 RESET ROLE;
 \ir ../migrations/20261228135431_batch_market_weekend_read.sql
 \ir ../migrations/20261228143303_market_weekend_recorded_days.sql
+\ir ../migrations/20261228185504_market_weekend_bid_pace.sql
 
 SET ROLE anon;
 DO $$
@@ -163,9 +170,32 @@ BEGIN
                            {"make":null,"key":"prior","lots":2,"sold":2,"volume":200}]') IS NOT TRUE THEN
     RAISE EXCEPTION 'Calendar day, duplicate URL, source title, or non-vehicle admission failed %',dates;
   END IF;
-  IF (b - 'asOf') IS DISTINCT FROM (SELECT bids FROM original_draw)
+  -- New metadata may extend a bid group but cannot change the measured
+  -- auctions, totals, calendar or legacy fields of this paired reading.
+  IF jsonb_set(b - 'asOf','{totals}',(
+       SELECT jsonb_agg(r - 'capture' - 'hours' ORDER BY ord)
+       FROM jsonb_array_elements(b->'totals') WITH ORDINALITY t(r,ord)
+     )) IS DISTINCT FROM (SELECT bids FROM original_draw)
      OR (s - 'asOf') IS DISTINCT FROM (SELECT sales FROM original_draw)
     THEN RAISE EXCEPTION 'Batching changed the original results'; END IF;
+  IF b#>>'{totals,0,capture}' IS DISTINCT FROM 'recorded'
+     OR jsonb_array_length(b#>'{totals,0,hours}') IS DISTINCT FROM 49
+     OR b#>'{totals,0,hours,0}' IS DISTINCT FROM '[0,0]'::jsonb
+     OR b#>'{totals,0,hours,1}' IS DISTINCT FROM '[1,0.333333]'::jsonb
+     OR b#>'{totals,0,hours,23}' IS DISTINCT FROM '[1,0.333333]'::jsonb
+     OR b#>'{totals,0,hours,24}' IS DISTINCT FROM '[2,0.666667]'::jsonb
+     OR b#>'{totals,0,hours,25}' IS DISTINCT FROM '[3,1]'::jsonb
+     OR b#>'{totals,0,hours,48}' IS DISTINCT FROM '[4,1.333333]'::jsonb
+     OR NOT EXISTS (SELECT FROM jsonb_array_elements(b->'totals') r
+                    WHERE r->>'key'='prior' AND r @> '{"capture":"missing","hours":null}')
+     OR EXISTS (SELECT FROM jsonb_array_elements(s->'totals') r WHERE r ? 'capture' OR r ? 'hours')
+     THEN RAISE EXCEPTION 'Hourly pacing, boundary or capture mismatch'; END IF;
+  pair := public.market_weekend_read('2024-12-29','delayed');
+  IF (pair->'totals' @> '[{"key":"current","bids":1,"late":1,"capture":"after_cutoff","hours":null},
+                          {"key":"prior","bids":1,"capture":"recorded","changes":{"lots":0}}]') IS NOT TRUE
+     OR EXISTS (SELECT FROM jsonb_array_elements(pair->'totals') r
+                WHERE r->>'key'='prior' AND (r->'changes') IS DISTINCT FROM '{"lots":0}'::jsonb)
+     THEN RAISE EXCEPTION 'A wholly late log must not support comparative bidding'; END IF;
   FOREACH ref IN ARRAY ARRAY['prior','year'] LOOP
     pair := public.market_weekend_read('2024-12-29','bat','sales_'||ref);
     IF pair->>'view' IS DISTINCT FROM 'sales' OR pair->'board' IS DISTINCT FROM s->'board' OR
@@ -222,7 +252,8 @@ END $$;
 RESET ROLE;
 SET ROLE authenticated;
 DO $$ BEGIN
-  IF public.market_weekend_read('2024-12-29','bat')#>>'{totals,0,lots}' IS DISTINCT FROM '2' THEN
+  IF public.market_weekend_read('2024-12-29','bat')#>>'{totals,0,lots}' IS DISTINCT FROM '2'
+     OR public.market_weekend_read('2024-12-29','bat')#>'{totals,0,hours,48}' IS DISTINCT FROM '[2,1]'::jsonb THEN
     RAISE EXCEPTION 'Reader must honor caller restrictions';
   END IF;
 END $$;

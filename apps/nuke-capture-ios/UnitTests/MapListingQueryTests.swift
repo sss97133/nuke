@@ -11,6 +11,19 @@ final class MapListingQueryTests: XCTestCase {
         return result
     }
 
+    func testCarsHandsOnlyCompleteGeographicSearchesToTheMap() throws {
+        let map = try XCTUnwrap(CarMapRoute(query: "1975-76 GM trucks in Wyoming", scope: .all))
+        XCTAssertEqual(map.filters.state, "WY")
+        XCTAssertTrue(map.filters.trucks)
+        XCTAssertEqual(map.filters.yearMin, 1975)
+        XCTAssertEqual(map.filters.yearMax, 1976)
+        XCTAssertEqual(CarMapRoute(query: "89005", scope: .all)?.zip, "89005")
+        XCTAssertNil(CarMapRoute(query: "1972 Porsche 914", scope: .all))
+        XCTAssertNil(CarMapRoute(query: "Wyoming", scope: .sold))
+        XCTAssertNil(CarMapRoute(query: "Nevada", scope: .auctions))
+        XCTAssertNil(CarMapRoute(query: "89005", scope: .forSale))
+    }
+
     func testNationStateAndModelYearsCompose() throws {
         let trucks = try parse("Show me all the trucks in the USA")
         XCTAssertEqual(trucks.parameters, ["p_body": "truck"])

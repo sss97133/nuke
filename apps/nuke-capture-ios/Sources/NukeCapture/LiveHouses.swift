@@ -103,8 +103,15 @@ struct LiveHouses: Decodable {
 /// A bid in the currency its house recorded. The phone converts nothing, and only US dollars print a dollar sign.
 enum LiveMoney {
     static func text(_ n: Double?, currency: String, compact: Bool = false) -> String {
-        let usd = LiveBoardView.bidNumber(n, compact: compact)
+        guard let n, n.isFinite else { return "—" }
+        let usd: String
+        if !compact && n.rounded() != n {
+            usd = "$" + n.formatted(.number.precision(.fractionLength(0...2)))
+        } else {
+            usd = LiveBoardView.bidNumber(n, compact: compact)
+        }
         guard currency != "USD", usd.hasPrefix("$") else { return usd }
+        if currency.isEmpty { return String(usd.dropFirst()) }
         let mark: String
         switch currency {
         case "GBP": mark = "£"

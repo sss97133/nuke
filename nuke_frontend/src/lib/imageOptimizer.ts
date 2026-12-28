@@ -4,6 +4,7 @@
  * Automatically resizes images from supported sources to reduce bandwidth:
  * - Bring a Trailer (BaT): Uses WordPress Photon CDN (?w=X parameter)
  * - Supabase Storage: Uses render API with width/quality
+ * - Cars & Bids: width in the media path for listing thumbnails
  * - Basta (assets.basta.app): ?width=X
  * - Other sources: Returns original URL
  */
@@ -73,7 +74,15 @@ export function optimizeImageUrl(url: string | null | undefined, size: ImageSize
       return `${baseUrl}?width=${width}&quality=${quality}&resize=contain`;
     }
 
-    // Cars & Bids - also WordPress, same pattern
+    // The full listing photo ignores ?w= and sends all 2,080 pixels even for a
+    // small row. Only change the width on the observed, unsigned media path.
+    const media = 'https://media.carsandbids.com/cdn-cgi/image/';
+    if (normalizedUrl.startsWith(media)) {
+      if (width <= 600 && normalizedUrl.startsWith(media + 'width=2080,quality=70/') && !/[?#]/.test(normalizedUrl)) {
+        return normalizedUrl.replace('width=2080', 'width=' + (width <= 300 ? 300 : 600));
+      }
+      return normalizedUrl;
+    }
     if (urlHasHost(normalizedUrl, 'carsandbids.com')) {
       const baseUrl = normalizedUrl.split('?')[0];
       return `${baseUrl}?w=${width}`;

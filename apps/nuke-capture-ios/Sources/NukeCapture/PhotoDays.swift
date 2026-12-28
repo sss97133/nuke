@@ -350,7 +350,7 @@ enum PhotoDaysWords {
                 + "and the photo itself when taken at a site or showing a vehicle. "
             : "Continue turns on sync: new photos send their date and rough place, and the photo itself when it "
                 + "shows a vehicle or was taken at a shop listed in the app. ")
-            + "Turn it off in Work › Capture › Uploads."
+            + "Turn it off in Photos › Capture and sync › Uploads."
     }
 
     static func yearLine(_ year: PhotoDays.Year) -> String { count(year.days.count, "day") }

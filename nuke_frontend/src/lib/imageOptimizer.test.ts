@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { getBatPhotoPreviewUrl, getLightboxImageUrl, optimizeImageUrl } from './imageOptimizer';
 
+describe('Cars & Bids market photos', () => {
+  const full = 'https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=70/a/photos/test.jpg';
+  it('uses the media path for rows and lead photos, preserving originals and existing variants', () => {
+    expect(optimizeImageUrl(full, 'small')).toBe(full.replace('2080', '300'));
+    expect(optimizeImageUrl(full, 'medium')).toBe(full.replace('2080', '600'));
+    expect(optimizeImageUrl(full, 'full')).toBe(full);
+    expect(optimizeImageUrl(full, 'large')).toBe(full);
+    for (const url of [full + '?signed=keep', full + '#crop', full.replace('2080','542'),
+      full.replace('quality=70','height=80,quality=70'), full.replace('.com/', '.com.example.test/')]) {
+      expect(optimizeImageUrl(url, 'small')).toBe(url);
+    }
+  });
+});
+
 describe('gallery previews', () => {
   const original = 'https://bringatrailer.com/wp-content/uploads/2025/10/car%20one.JPEG';
   it('uses the existing width variants for the same upload', () => {

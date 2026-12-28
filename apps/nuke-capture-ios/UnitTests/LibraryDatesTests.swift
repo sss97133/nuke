@@ -10,6 +10,22 @@ final class LibraryDatesTests: XCTestCase {
 
     private func date(_ iso: String) -> Date { ISO8601DateFormatter().date(from: iso)! }
 
+    func testAlbumSearchUsesFoldersAndNamesOnThisPhone() {
+        let albums = [
+            LocalPhotoAlbum(id: "a", name: "Engine 10", folderPath: ["Atelier", "Alfa Roméo"], sourceKind: "2", photos: []),
+            LocalPhotoAlbum(id: "b", name: "Engine 2", folderPath: ["Blazer"], sourceKind: "2", photos: []),
+            LocalPhotoAlbum(id: "c", name: nil, folderPath: ["Other"], sourceKind: "2", photos: [])
+        ]
+        let catalog = LocalAlbumCatalog(accessScope: "full", observedAt: Date(), albums: albums)
+        XCTAssertEqual(PhotoAlbumQuery("engine").albums(in: catalog).map(\.id), ["b", "a"])
+        XCTAssertEqual(PhotoAlbumQuery("  ENGINE  romeo ").albums(in: catalog).map(\.id), ["a"])
+        XCTAssertEqual(PhotoAlbumQuery("  ").albums(in: catalog).count, 3)
+        XCTAssertEqual(PhotoAlbumQuery("Other").albums(in: catalog).map(\.id), ["c"])
+        XCTAssertTrue(PhotoAlbumQuery("Porsche").albums(in: catalog).isEmpty)
+        let limited = LocalAlbumCatalog(accessScope: "limited", observedAt: Date(), albums: albums)
+        XCTAssertTrue(PhotoAlbumQuery("engine").albums(in: limited).isEmpty)
+    }
+
     func testBoundariesUseLocalCivilTimeAndKeepGapsAndUnknowns() throws {
         // The fall-back day has both occurrences of 1:15. Midnight starts a distinct day.
         let photos: [Date?] = [
@@ -53,5 +69,70 @@ final class LibraryDatesTests: XCTestCase {
         let undated = LibraryDates(count: 8, calendar: calendar) { _ in nil }
         XCTAssertEqual(undated.groups(.year), [])
         XCTAssertNil(undated.group(.month, at: Date()))
+    }
+}
+
+extension LibraryDatesTests {
+    func testCalendarOpensPopulatedMonthsAndSkipsUnknownDates() throws {
+        var c = calendar
+        c.firstWeekday = 2
+        let photos: [Date?] = [
+            date("2026-12-27T18:17:12Z"), date("2026-12-27T18:17:07Z"), date("2026-12-03T11:00:00Z"),
+            date("2024-02-29T14:00:00Z"), nil
+        ]
+        let source = LibraryDates(count: photos.count, calendar: c) { photos[$0] }
+        let december = try XCTUnwrap(PhotoMonth(source, showing: XCTUnwrap(photos.first!)))
+        XCTAssertEqual(december.offset, 1)
+        XCTAssertEqual(december.indices, 0..<3)
+        XCTAssertEqual(december.days[27]?.indices, 0..<2)
+        XCTAssertEqual(december.days[3]?.indices, 2..<3)
+        XCTAssertEqual(december.days.count, 2)
+        XCTAssertNil(december.newer)
+        let february = try XCTUnwrap(PhotoMonth(source, showing: XCTUnwrap(december.older)))
+        XCTAssertEqual(february.count, 29)
+        XCTAssertEqual(february.newer, photos[2])
+        XCTAssertNil(february.older)
+        XCTAssertNil(PhotoMonth(source, showing: date("2024-03-02T12:00:00Z")))
+    }
+
+    func testWithinDayStripCountsExactMomentsWithoutFillingAGap() throws {
+        let start = date("2026-12-27T18:17:00Z")
+        let seconds = [12, 12, 10, 0]
+        let source = LibraryDates(count: seconds.count, calendar: calendar) { start.addingTimeInterval(Double(seconds[$0])) }
+        let group = try XCTUnwrap(source.group(.day, at: start))
+        let series = try XCTUnwrap(PhotoDaySeries(source, group: group))
+        XCTAssertEqual(series.buckets.count, 13)
+        XCTAssertEqual(series.occupied, [0, 10, 12])
+        XCTAssertEqual(series.buckets[0], 3..<4)
+        XCTAssertEqual(series.buckets[12], 0..<2)
+        XCTAssertEqual(series.buckets.flatMap { $0 }.sorted(), Array(group.indices))
+        XCTAssertEqual(series.nearest(to: 3), 0)
+        XCTAssertEqual(series.nearest(to: 8), 10)
+        XCTAssertEqual(series.nearest(to: 13), 12)
+    }
+
+    func testLongDayUsesRealElapsedSecondsIncludingRepeatedHour() throws {
+        let stamps = ["2026-11-02T04:59:59Z", "2026-11-01T06:15:00Z",
+                      "2026-11-01T05:15:00Z", "2026-11-01T04:00:00Z"].map(date)
+        let source = LibraryDates(count: stamps.count, calendar: calendar) { stamps[$0] }
+        let group = try XCTUnwrap(source.group(.day, at: stamps[0]))
+        let series = try XCTUnwrap(PhotoDaySeries(source, group: group))
+        XCTAssertEqual(series.occupied, [0, 1, 2, 24])
+        XCTAssertEqual(series.buckets.flatMap { $0 }.sorted(), Array(group.indices))
+        XCTAssertNil(PhotoDaySeries(source, group: .init(start: group.start, indices: 0..<5)))
+    }
+
+    func testSeriesForHugeSingleDayReadsBoundariesInsteadOfEveryAsset() throws {
+        let stamp = date("2026-12-27T05:00:00Z")
+        var probes = 0
+        let source = LibraryDates(count: 85_000, calendar: calendar) {
+            probes += 1
+            return stamp.addingTimeInterval(Double(84_999 - $0))
+        }
+        let group = try XCTUnwrap(source.group(.day, at: stamp))
+        let series = try XCTUnwrap(PhotoDaySeries(source, group: group))
+        XCTAssertLessThanOrEqual(series.buckets.count, 48)
+        XCTAssertEqual(series.buckets.reduce(0) { $0 + $1.count }, 85_000)
+        XCTAssertLessThan(probes, 900)
     }
 }

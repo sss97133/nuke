@@ -7,36 +7,47 @@ final class WorkConsoleUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    func testWorkFiltersReachTheRecordAndReturnWithoutASignature() {
+    func testReviewMessagesAndJobsKeepTheirOwnPlaceWithoutActing() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "navigation-garage", "NUKE_FIXTURE_PHOTOS_STATUS": "off"]
         app.launch()
-        let tab = app.tabBars.buttons["Work"].firstMatch
+        let tab = app.tabBars.buttons["Inbox"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 20), app.debugDescription)
         tab.tap()
-        let review = app.buttons["work.filter.review"]
-        let jobs = app.buttons["work.filter.jobs"]
-        let inbox = app.buttons["work.filter.inbox"]
-        XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
-        review.tap()
+        let review = app.buttons["inbox.review"].firstMatch
+        let messages = app.buttons["inbox.messages"].firstMatch
         let day = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'work.review.work_session'")).firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(messages.exists)
+        XCTAssertTrue(app.buttons["inbox.updates"].exists)
+        XCTAssertFalse(day.exists)
+        XCTAssertFalse(app.buttons["work.jobs.more"].exists)
+        XCTAssertFalse(app.buttons["Accept"].exists)
+        review.tap()
         XCTAssertTrue(day.waitForExistence(timeout: 12), app.debugDescription)
-        XCTAssertTrue(review.isSelected)
         XCTAssertFalse(app.buttons["work.jobs.more"].exists)
         day.tap()
         XCTAssertTrue(app.navigationBars["Confirm work day"].waitForExistence(timeout: 10))
         app.buttons["Cancel"].firstMatch.tap()
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        app.navigationBars.buttons["Inbox"].firstMatch.tap()
+        messages.tap()
+        let accept = app.buttons["Accept"].firstMatch
+        XCTAssertTrue(accept.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(day.exists)
+
+        app.tabBars.buttons["Garage"].tap()
+        let jobs = app.buttons["garage.jobs"].firstMatch
+        XCTAssertTrue(jobs.waitForExistence(timeout: 10))
         jobs.tap()
-        XCTAssertTrue(app.buttons["work.jobs.more"].waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(jobs.isSelected)
+        let more = app.buttons["work.jobs.more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(day.exists)
-        inbox.tap()
-        XCTAssertTrue(app.buttons["Accept"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(day.exists)
-        inbox.tap()
-        XCTAssertTrue(day.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(inbox.isSelected)
+        tab.tap()
+        XCTAssertTrue(accept.waitForExistence(timeout: 8), "return to the open conversation list")
+        app.tabBars.buttons["Garage"].tap()
+        XCTAssertTrue(more.waitForExistence(timeout: 8), "return to the same jobs list")
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
     }
 }

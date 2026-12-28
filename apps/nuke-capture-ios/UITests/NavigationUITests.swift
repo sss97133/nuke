@@ -80,11 +80,11 @@ final class NavigationUITests: XCTestCase {
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "navigation-garage", "NUKE_FIXTURE_PHOTOS_STATUS": status]
         app.launch()
-        let profile = app.tabBars.buttons["Profile"].firstMatch
+        let profile = app.buttons["nuke.profile"].firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 12)); profile.tap()
         let account = app.buttons["Account"].firstMatch
         XCTAssertTrue(account.waitForExistence(timeout: 5)); account.tap()
-        // On a slow simulator the first tap can land before the Profile tab settles and the sheet never opens.
+        // On a slow simulator the first tap can land before the Profile sheet settles and the sheet never opens.
         let done = app.buttons["Done"].firstMatch
         if !done.waitForExistence(timeout: 5) { account.tap() }
         XCTAssertTrue(done.waitForExistence(timeout: 10), "the Account sheet must open")
@@ -98,23 +98,38 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["account.photos.explanation"].label.contains(explanation), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
         XCTAssertTrue(app.buttons["account.photos.settings"].exists)
         app.buttons["Done"].firstMatch.tap()
-        XCTAssertEqual(app.tabBars.buttons["Library"].exists, status == "full")
-        XCTAssertTrue(app.tabBars.buttons["Work"].exists)
+        let close = app.buttons["profile.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        let photos = app.tabBars.buttons["Photos"].firstMatch
+        XCTAssertTrue(photos.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["Inbox"].exists)
+        photos.tap()
+        XCTAssertTrue(app.buttons[status == "full" ? "photos.all" : "photos.access"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["photos.albums"].exists, status == "full")
+        if status == "full" {
+            app.buttons["photos.albums"].firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["Albums"].waitForExistence(timeout: 10), app.debugDescription)
+            let details = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Reading details")).firstMatch
+            XCTAssertTrue(details.waitForExistence(timeout: 10), app.debugDescription)
+            app.navigationBars["Albums"].buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(app.tabBars.buttons["Garage"].firstMatch.waitForExistence(timeout: 8))
+        }
         app.tabBars.buttons["Garage"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["1973 Fixture Coupe"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
     func testAccountExplainsLimitedPhotosWithoutHidingGarage() {
-        checkAccountPhotos("limited", label: "Limited access", explanation: "Library requires full Photos access")
+        checkAccountPhotos("limited", label: "Limited access", explanation: "Albums require full access")
     }
 
     func testAccountExplainsPhotosOffWithoutHidingGarage() {
-        checkAccountPhotos("off", label: "Off", explanation: "Library is unavailable")
+        checkAccountPhotos("off", label: "Off", explanation: "Photo access is off")
     }
 
     func testAccountShowsFullPhotosAccessAndLibrary() {
-        checkAccountPhotos("full", label: "Full access", explanation: "Library is available")
+        checkAccountPhotos("full", label: "Full access", explanation: "photo library and albums are available")
     }
 
     func testDayPhotoFailureRetriesAndReturnsThroughSameDayToGarageSearch() {
@@ -165,22 +180,30 @@ final class NavigationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "work logged")).firstMatch.exists)
     }
 
+    private func openSessions(_ app: XCUIApplication) {
+        let tab = app.tabBars.buttons["Photos"].firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 12))
+        tab.tap()
+        let organize = app.buttons["photos.organize"].firstMatch
+        XCTAssertTrue(reveal(organize, in: app))
+        organize.tap()
+        let sessions = app.buttons["photos.sessions"].firstMatch
+        XCTAssertTrue(sessions.waitForExistence(timeout: 10))
+        sessions.tap()
+    }
+
     func testSessionReviewDropsPreviousDayWhenNextAccountFails() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "source-inspection", "NUKE_FIXTURE_SWITCH_ACCOUNT": "1"]
         app.launch()
-        let garage = app.tabBars.buttons["Garage"].firstMatch
-        XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
-        let organize = app.buttons["Organize photos"].firstMatch
-        XCTAssertTrue(reveal(organize, in: app)); organize.tap()
+        openSessions(app)
         let day = app.staticTexts["2026-10-31"].firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 10))
         app.buttons["fixture.switch-account"].tap()
         XCTAssertTrue(day.waitForNonExistence(timeout: 5))
         if !app.navigationBars["Confirm Sessions"].exists {
-            garage.tap()
-            XCTAssertTrue(reveal(organize, in: app)); organize.tap()
+            openSessions(app)
         }
         XCTAssertTrue(app.staticTexts["Couldn't load your sessions. Retry."].waitForExistence(timeout: 5))
         XCTAssertFalse(day.exists, "The first account's day must not return alongside a failed read")
@@ -194,10 +217,7 @@ final class NavigationUITests: XCTestCase {
         // A decoded portrait extends beyond its clipped grid cell.
         app.launchEnvironment["NUKE_FIXTURE_SESSION_PORTRAIT"] = "1"
         app.launch()
-        let garage = app.tabBars.buttons["Garage"].firstMatch
-        XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
-        let organize = app.buttons["Organize photos"].firstMatch
-        XCTAssertTrue(reveal(organize, in: app), "Organize photos sits above the garage cards"); organize.tap()
+        openSessions(app)
         let day = app.staticTexts["2026-10-31"].firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 10)); day.tap()
         let inspect = app.buttons["session.source.inspect.00000000-0000-4000-8000-00000000e001"]
@@ -227,10 +247,7 @@ final class NavigationUITests: XCTestCase {
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "source-inspection", "NUKE_FIXTURE_NATIVE_REVIEW": "conflict"]
         app.launch()
-        let garage = app.tabBars.buttons["Garage"].firstMatch
-        XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
-        let organize = app.buttons["Organize photos"].firstMatch
-        XCTAssertTrue(reveal(organize, in: app), "Organize photos sits above the garage cards"); organize.tap()
+        openSessions(app)
         let day = app.staticTexts["2026-10-31"].firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 10)); day.tap()
         let inspect = app.buttons["session.source.inspect.00000000-0000-4000-8000-00000000e001"]
@@ -253,10 +270,7 @@ final class NavigationUITests: XCTestCase {
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "source-inspection", "NUKE_FIXTURE_NATIVE_REVIEW": "nonvehicle"]
         app.launch()
-        let garage = app.tabBars.buttons["Garage"].firstMatch
-        XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
-        let organize = app.buttons["Organize photos"].firstMatch
-        XCTAssertTrue(reveal(organize, in: app), "Organize photos sits above the garage cards"); organize.tap()
+        openSessions(app)
         let day = app.staticTexts["2026-10-31"].firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 10)); day.tap()
         let inspect = app.buttons["session.source.inspect.00000000-0000-4000-8000-00000000e001"]
@@ -362,9 +376,10 @@ final class NavigationUITests: XCTestCase {
             let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "vehicle-work-shortcut-\(mode)"; shot.lifetime = .keepAlways; add(shot)
             if mode == "stale" {
                 app.buttons["fixture.switch-account"].tap()
-                let refused = app.staticTexts["Your account changed. Return to the vehicle and reopen Work & labor."]
-                let explore = app.navigationBars["Explore"]
-                XCTAssertTrue(refused.waitForExistence(timeout: 3) || explore.waitForExistence(timeout: 5))
+                let market = app.tabBars.buttons["Market"].firstMatch
+                XCTAssertTrue(market.waitForExistence(timeout: 10), app.debugDescription)
+                XCTAssertTrue(market.wait(for: \.isSelected, toEqual: true, timeout: 8), app.debugDescription)
+                XCTAssertFalse(app.navigationBars["Work & labor"].exists)
                 XCTAssertFalse(app.staticTexts["labor-source-unavailable-engine"].exists)
             } else {
                 app.navigationBars["Work & labor"].buttons.firstMatch.tap()
@@ -384,18 +399,19 @@ final class NavigationUITests: XCTestCase {
         app.launch()
         let garage = app.tabBars.buttons["Garage"].firstMatch
         XCTAssertTrue(garage.waitForExistence(timeout: 12)); garage.tap()
-        // The utility rows sit above the first card, so a long garage never buries them.
-        let organize = app.buttons["Organize photos"].firstMatch
-        XCTAssertTrue(reveal(organize, in: app), "Organize photos sits above the garage cards")
+        let saved = app.buttons["garage.saved"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["garage.jobs"].exists)
+        XCTAssertFalse(app.buttons["photos.organize"].exists)
         let pending = app.descendants(matching: .any).matching(identifier: "garage.identityPending").firstMatch
         XCTAssertTrue(pending.waitForExistence(timeout: 5), "an account-stated vehicle with no identity shows its row")
-        XCTAssertTrue(app.staticTexts["Photos with no vehicle"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Photos with no vehicle"].firstMatch.exists)
         // The name is one accessible identity, whether it renders as text or reference artwork.
         let first = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label == %@", "1973 Fixture Coupe Formula")).firstMatch
         // The list is lazy: a card not yet drawn is further down; one that is drawn must sit below both rows.
         if first.exists {
-            XCTAssertGreaterThan(first.frame.minY, organize.frame.maxY, "Organize photos precedes the first card")
+            XCTAssertGreaterThan(first.frame.minY, saved.frame.maxY, "Saved cars are reachable before the first card")
             XCTAssertGreaterThan(first.frame.minY, pending.frame.maxY, "Identity pending precedes the first card")
         }
         let rows = XCTAttachment(screenshot: app.screenshot()); rows.name = "garage-utility-rows"; rows.lifetime = .keepAlways; add(rows)
@@ -517,7 +533,7 @@ final class NavigationUITests: XCTestCase {
         add(screenshot)
     }
 
-    func testExploreShowsPeopleWithoutRequiringVehicleResults() {
+    func testCarsShowsPeopleWithoutRequiringVehicleResults() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
         app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "navigation-actors"
@@ -528,8 +544,10 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(person.waitForExistence(timeout: 12), "a people-only search was incorrectly hidden by the vehicle empty state")
         XCTAssertFalse(app.staticTexts["No matches"].exists)
         person.tap()
-        let back = app.navigationBars.buttons["Explore"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "a person must open within Explore's navigation stack")
+        let back = app.navigationBars.buttons["Cars"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        let identity = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "@fixtureperson")).firstMatch
+        XCTAssertTrue(identity.waitForExistence(timeout: 8), app.debugDescription)
         back.tap()
         XCTAssertTrue(person.waitForExistence(timeout: 5), "returning must preserve the search results")
     }
@@ -609,7 +627,7 @@ final class NavigationUITests: XCTestCase {
         app.launch()
         let input = app.textFields["welcome.input"]
         XCTAssertTrue(input.waitForExistence(timeout: 12), app.debugDescription)
-        XCTAssertTrue(app.buttons["welcome.lookAround"].exists)
+        XCTAssertEqual(app.buttons["welcome.lookAround"].label, "View market")
         XCTAssertTrue(app.buttons["welcome.email"].exists)
         XCTAssertTrue(app.buttons["welcome.apple"].exists || app.buttons["Sign in with Apple"].exists)
         XCTAssertFalse(app.buttons["welcome.next"].exists, "no carousel")

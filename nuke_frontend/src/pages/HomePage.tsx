@@ -20,6 +20,7 @@ import { MakeIdentity } from '../components/common/MakeIdentity';
 import LoadingSkeleton from '../components/common/LoadingSkeleton';
 import FamilyMovers from './market/FamilyMovers';
 import MarketDay from './market/MarketDay';
+import { MarketWeekendLink } from './market/MarketWeekendLink';
 import { clearPaceSelection } from '../lib/search/marketPaceParams';
 import { inspectionParams, readInspection, type Inspection } from './market/paceSelection';
 import MarketLine, { isMarketRange, isShortRange, type MarketRange } from './market/MarketLine';
@@ -2561,7 +2562,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 
       {/* ─── TODAY: the front of the site. Good or bad day, the countdown, the day as it goes by (market_day_read).
           It sits above the map's own bar: the map is the year, this is the day. ─── */}
-      {atMarketDoor && <MarketDay />}
+      {atMarketDoor && <><MarketWeekendLink /><MarketDay /></>}
 
       {/* ─── BREADCRUMB / NAVIGATION BAR ─── (one row on a desktop; on a phone the caption and the view switch wrap
           to a second row instead of being clipped) */}
@@ -3598,6 +3599,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 const IntakePage = lazy(() => import('./intake/IntakePage'));
 const FeedPage = lazy(() => import('../feed/components/FeedPage'));
 const MarketPulse = lazy(() => import('./market/MarketInventory'));
+const MarketWeekend = lazy(() => import('./market/MarketWeekend'));
 const SourcesBoard = lazy(() => import('./market/SourcesBoard'));
 const GarageTab = lazy(() => import('../components/garage/GarageTab'));
 
@@ -3620,13 +3622,19 @@ export default function HomePage() {
   // browser back/forward. A saved tab must not replace the market on arrival.
   const requestedTab = searchParams.get('tab');
   const activeTab: TabId = TABS.find(tab => tab.id === requestedTab)?.id || 'market';
+  const weekend = activeTab === 'market' && searchParams.get('view') === 'weekend';
   usePageTitle(searchParams.get('force_treemap') === '1' ? 'Nuke — Vehicle Intelligence'
-    : TABS.find(tab => tab.id === activeTab)!.label);
+    : weekend ? 'Weekend auctions · Market' : TABS.find(tab => tab.id === activeTab)!.label);
 
   const garage = useVehiclesDashboard(user?.id);
   // The refresh receipt, for the Sources board's sales-by-house hover (one read per page lifetime, shared with the map).
   const [sourcesRefresh, setSourcesRefresh] = useState<MapRefresh>(NO_REFRESH);
-  useEffect(() => { let live = true; readTreemapRefresh().then((v) => { if (live) setSourcesRefresh(v); }); return () => { live = false; }; }, []);
+  useEffect(() => {
+    if (weekend) return;
+    let live = true;
+    readTreemapRefresh().then((v) => { if (live) setSourcesRefresh(v); });
+    return () => { live = false; };
+  }, [weekend]);
 
   const [showOnboarding, setShowOnboarding] = useState(false);
   useEffect(() => {
@@ -3684,7 +3692,8 @@ export default function HomePage() {
       </nav>
 
       <Suspense fallback={<TabSkeleton />}>
-        {activeTab === 'market' && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
+        {weekend && <MarketWeekend />}
+        {activeTab === 'market' && !weekend && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
           ? [marketPanels[2],marketPanels[0],marketPanels[1]] : marketPanels)}
         {activeTab === 'garage' && <GarageTab dashboard={garage} publishing={searchParams.get('publish') === 'concept'} />}
         {activeTab === 'feed' && <FeedPage />}

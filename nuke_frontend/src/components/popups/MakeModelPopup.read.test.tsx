@@ -23,6 +23,7 @@ const make = 'Synthetic & Make', model = 'Coupe / Sport', privateMessage = 'Synt
 const emptyMake = { total: 0, for_sale: 0, recent_sales: [], live_now: [], top_models: [], sources: [], price_scatter: [] };
 const emptyModel = { total: 0, for_sale: 0, recent_sales: [], live_now: [], price_scatter: [], year_range: null, sources: [] };
 const emptyFor = (owner: Owner) => owner.name === 'Make' ? emptyMake : emptyModel;
+const pendingFor = (owner: Owner) => owner.name === 'Make' ? 'LOADING...' : 'Loading model details…View matching vehicles';
 const text = () => host.textContent;
 async function draw(owner: Owner, searchQuery?: string) {
   await act(async () => root.render(owner.name === 'Make' ? <MakePopup make={make} searchQuery={searchQuery} /> : <ModelPopup make={make} model={model} searchQuery={searchQuery} />));
@@ -68,16 +69,16 @@ afterEach(async () => {
 
 describe.each(owners)('$name current RPC presentation', owner => {
   it('reports an explicit API failure after initial loading without raw error text', async () => {
-    await draw(owner); expect(text()).toBe('LOADING...'); rpc(owner); await settle(null, 403); expect(reads).toHaveLength(1);
+    await draw(owner); expect(text()).toBe(pendingFor(owner)); rpc(owner); await settle(null, 403); expect(reads).toHaveLength(1);
     expect(text()).toBe(`${owner.name} details unavailable.`); expect(text()).not.toContain(privateMessage);
   });
   it('reports rejected transport through the installed client', async () => {
-    await draw(owner); expect(text()).toBe('LOADING...'); rpc(owner);
+    await draw(owner); expect(text()).toBe(pendingFor(owner)); rpc(owner);
     await act(async () => reads[0].reject(new Error(privateMessage))); expect(reads).toHaveLength(1);
     expect(text()).toBe(`${owner.name} details unavailable.`); expect(text()).not.toContain(privateMessage);
   });
   it('preserves one useful pending read across a local-search rerender', async () => {
-    await draw(owner); await draw(owner, 'unmatched'); expect(text()).toBe('LOADING...'); expect(reads).toHaveLength(1); rpc(owner);
+    await draw(owner); await draw(owner, 'unmatched'); expect(text()).toBe(pendingFor(owner)); expect(reads).toHaveLength(1); rpc(owner);
   });
   it('preserves successful zero counts and the existing tab', async () => {
     await draw(owner); await settle(emptyFor(owner)); expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES0TAB' : 'TOTAL0TAB');
@@ -152,6 +153,31 @@ it('counts all eligible vehicles even when several share a year and amount', asy
   expect(host.querySelector('canvas')?.getAttribute('aria-label')).toBe('Recorded sale prices · 281 of 1,948 vehicles');
   expect(reads).toHaveLength(1);
 });
+it('shows five sales at a single year and price with the density of five dots', async () => {
+  const fills: string[] = [];
+  const ctx = {
+    scale: vi.fn(), fillRect: vi.fn(), fillText: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(),
+    lineTo: vi.fn(), stroke: vi.fn(), arc: vi.fn(), fillStyle: '', fill() { fills.push(this.fillStyle); },
+  };
+  const context2d: (type: '2d') => CanvasRenderingContext2D | null = HTMLCanvasElement.prototype.getContext;
+  vi.mocked(context2d).mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  await draw(owners[1]);
+  await settle({ ...emptyModel, total: 6, price_scatter: [{ y: 1986, p: 9000, n: 5 }] });
+  expect(host.querySelector('canvas')?.getAttribute('aria-label')).toBe('Recorded sale prices · 5 of 6 vehicles');
+  expect(ctx.arc).toHaveBeenCalledTimes(1);
+  expect(fills).toEqual(['rgba(42, 42, 42, 0.96875)']);
+  expect(ctx.fillText.mock.calls.filter(([label]) => label === '1986')).toHaveLength(1);
+});
+it.each([
+  { total: 8, points: [{ y: 1990, p: 9000, n: 4 }] },
+  { total: 4, points: [{ y: 1990, p: 9000, n: 5 }] },
+  { total: 9, points: [{ y: 1990, p: 9000, n: 6 }, { y: 1990, p: 9500 }] },
+])('keeps the threshold for fewer than five verifiable records %#', async ({ total, points }) => {
+  await draw(owners[1]);
+  await settle({ ...emptyModel, total, price_scatter: points });
+  expect(host.querySelector('canvas')).toBeNull();
+});
+
 it('does not extrapolate a partially counted set or show a null year range', async () => {
   const owner = owners[1]; await draw(owner);
   const points = Array.from({ length: 100 }, (_, i) => ({ y: 1990 + i % 20, p: 7000 + i, n: i ? 3 : undefined }));
@@ -167,4 +193,59 @@ it('dates the stored make counts without adding a second popup request', async (
   expect(text()).toContain('163,947FOR SALE23,113Counts as of 2026-12-22 20:17 UTC');
   expect(reads).toHaveLength(1);
   rpc(owner);
+});
+
+async function timeout(index: number) {
+  await act(async () => reads[index].resolve(new Response(
+    JSON.stringify({ code: '57014', message: privateMessage }),
+    { status: 500, headers: { 'Content-Type': 'application/json' } },
+  )));
+}
+
+it('keeps the filtered feed reachable while loading, on timeout and through one deliberate retry', async () => {
+  const owner = owners[1];
+  await draw(owner);
+  const target = `/?tab=feed&make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}`;
+  expect(host.querySelector('a')?.getAttribute('href')).toBe(target);
+  expect(host.querySelector('a')?.target).toBe('_blank');
+  await timeout(0);
+  expect(host.querySelector('[role=status]')?.textContent).toBe('Model details timed out.');
+  expect(text()).not.toContain(privateMessage);
+  expect(host.querySelector('a')?.getAttribute('href')).toBe(target);
+  await draw(owner, 'Coupe');
+  expect(reads).toHaveLength(1);
+  const retry = host.querySelector('button')!;
+  expect(retry.textContent).toBe('Try again');
+  await click(retry);
+  expect(reads).toHaveLength(2);
+  expect(reads[1].body).toEqual(reads[0].body);
+  expect(reads[1].url.href).toEqual(reads[0].url.href);
+  expect(host.querySelector('button')).toBeNull();
+  expect(host.querySelector('a')?.getAttribute('href')).toBe(target);
+  await settle({ ...emptyModel, total: 14 }, 200, 1);
+  expect(text()).toBe('TOTAL14TAB');
+  expect(reads).toHaveLength(2);
+});
+
+it('clears prior totals and ignores a late timeout when the model changes', async () => {
+  await draw(owners[1]);
+  await settle({ ...emptyModel, total: 71 });
+  await act(async () => root.render(<ModelPopup make={make} model="Wagon" />));
+  expect(text()).not.toContain('71');
+  await act(async () => root.render(<ModelPopup make={make} model="Roadster" />));
+  await timeout(1);
+  expect(host.querySelector('button')).toBeNull();
+  expect(host.querySelector('a')?.getAttribute('href')).toContain('model=Roadster');
+  await settle({ ...emptyModel, total: 21 }, 200, 2);
+  expect(text()).toBe('TOTAL21TAB');
+});
+
+it('stays closed if the user retries a model and then leaves', async () => {
+  await draw(owners[1]);
+  await timeout(0);
+  await click(host.querySelector('button')!);
+  await act(async () => root.render(null));
+  await settle({ ...emptyModel, total: 19 }, 200, 1);
+  expect(text()).toBe('');
+  expect(reads).toHaveLength(2);
 });

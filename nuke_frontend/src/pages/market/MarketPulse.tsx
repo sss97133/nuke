@@ -227,7 +227,7 @@ function useBoardHistory(auctions: LiveAuction[], scope: string, enabled: boolea
       for (const a of auctions) {
         const b = before.get(keyOf(a));
         if (!b) changes.push({ auction: a, before: null, after: a.currentBid, kind: 'entered' });
-        else if (b.currentBid !== a.currentBid) changes.push({ auction: a, before: b.currentBid, after: a.currentBid, kind: 'bid' });
+        else if (b.currency === a.currency && a.currency !== 'XXX' && b.currentBid !== a.currentBid) changes.push({ auction: a, before: b.currentBid, after: a.currentBid, kind: 'bid' });
       }
       for (const a of prior) if (!after.has(keyOf(a))) changes.push({ auction: a, before: a.currentBid, after: null, kind: 'left' });
     }
@@ -494,7 +494,7 @@ function Board({ rows, risenIds, stale, showHouse, activityId, finishes, inspect
             {heading && <h2 className={`market-board-group market-board-group--${heading.id}`}>
               <Text role="label">{heading.label}</Text> <Text role="measure" dense>{sections!.counts[heading.id].toLocaleString('en-US')} {sections!.counts[heading.id] === 1 ? 'lot' : 'lots'}</Text>
             </h2>}
-            <BoardRow a={a} risen={risenIds.has(a.id)} stale={stale} detail={detail} expanded={expanded} finish={finishes?.get(a.id)} showHouse={showHouse} group={group} scope={scope} onInspect={onInspect} onDrill={onDrill} />
+            <BoardRow a={a} risen={risenIds.has(a.id)} stale={stale} detail={detail} expanded={expanded} finish={a.currency === 'USD' ? finishes?.get(a.id) : undefined} showHouse={showHouse} group={group} scope={scope} onInspect={onInspect} onDrill={onDrill} />
             {expanded && <AuctionEvidence key={a.id} vehicleId={a.id} compact inspection={inspection} summary={detail}
               sourceUrl={a.listingUrl} endsAt={a.endsAt} onInspectionChange={onInspectionChange} onClose={onClose} />}
           </div>

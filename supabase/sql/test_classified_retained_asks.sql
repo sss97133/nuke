@@ -1,5 +1,9 @@
 -- Disposable PG17 contract. Reuse earlier native, eBay and sold-lot readers.
 \set ON_ERROR_STOP on
+-- Match the deployed price reader. The nested synthetic views alone cross
+-- the compilation threshold, even for one vehicle. Keep every assertion
+-- and run the whole classified fixture chain in this disposable session.
+SET jit = off;
 \ir test_bj_cited_price_source.sql
 CREATE TEMP TABLE saved_house AS SELECT * FROM fixture_read;
 ALTER VIEW vehicles RENAME TO house_cars;

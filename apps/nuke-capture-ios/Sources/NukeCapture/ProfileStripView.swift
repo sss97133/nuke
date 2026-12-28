@@ -924,6 +924,12 @@ struct ProfileHeaderBlock: View {
     /// default to USD when currency is unrecorded. Other sources show the bare number.
     static func money(_ claim: Claim) -> String {
         guard let n = claim.value.number else { return claim.value.text }
+        if claim.source.method == "bid" {
+            // A missing unit stays missing, including on an American venue.
+            let unit = NukeDisplay.text(claim.unit)?.uppercased() ?? ""
+            let code = unit.utf8.count == 3 && unit.utf8.allSatisfy { (65...90).contains($0) } ? unit : ""
+            return LiveMoney.text(n, currency: code)
+        }
         if claim.unit == "USD" || Self.isUSPlatform(claim.source) {
             return n.formatted(.currency(code: "USD").precision(.fractionLength(0)))
         }
@@ -1054,6 +1060,7 @@ struct ClaimSourceSheet: View {
 
     private var value: String {
         let claim = drill.claim
+        if claim.source.method == "bid" { return ProfileHeaderBlock.money(claim) }
         if claim.unit == "USD", let amount = claim.value.number {
             return amount.formatted(.currency(code: "USD").precision(.fractionLength(0...2)))
         }

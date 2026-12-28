@@ -147,6 +147,17 @@ describe('fixed anonymous projections', () => {
     expect(() => readPulseAuctions({ ...source, columns: ['model', ...PULSE_COLUMNS.slice(1)] })).toThrow();
   });
 
+  it('retains the currency only for public listings that remained in the response', () => {
+    const listing = 'https://bringatrailer.com/listing/selected';
+    const rows = source.auctions.map((row, i) => row.map((field, j) => j === 10 ? (i === 1 ? listing + '/' : 'url-' + i) : field));
+    const data = publicBoard('auctions', { ...source, auctions: rows,
+      bid_units: { [listing]: 'GBP', 'url-0': 'EUR', 'url-2': 'invalid', 'url-4': 'USD', private: 'GBP' } }, now);
+    if (!('auctions' in data)) throw Error('Expected the auction board');
+    expect(data).toMatchObject({ bid_units: { [listing]: 'GBP' } });
+    expect(Object.keys((data as { bid_units: object }).bid_units)).toEqual([listing]);
+    expect(readPulseAuctions(data).auctions.map(l => l.currency)).toEqual(['GBP', 'XXX', 'XXX']);
+  });
+
   it('omits coordinates and unknown payload fields, keeping the disclosure and price sample', () => {
     const ad = { vehicle_id: 'car', lat: 1, lng: 2, raw_text: 'private', title_status: 'missing',
       position: { family: 'Galaxie', asked: { n: 12, by_source: { House: 12 }, ignored: 'unneeded' } } };

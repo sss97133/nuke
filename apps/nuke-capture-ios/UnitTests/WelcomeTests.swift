@@ -48,7 +48,7 @@ final class WelcomeGateTests: XCTestCase {
     }
 
     func testExploreIsTheDefaultTab() {
-        XCTAssertEqual(MainTabView.defaultTab, .explore)
+        XCTAssertEqual(MainTabView.defaultTab, .market)
     }
 }
 
