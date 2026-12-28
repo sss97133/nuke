@@ -23,6 +23,9 @@ struct LiveHouses: Decodable {
 
     let auctions: [LiveAuction]
     let skippedRows: Int
+    /// The weekly series can include a house whose current lot list the server has withheld.
+    /// A reported, empty list is different from the absence of that list.
+    let reporting: Set<String>
     /// The RPC names this read_at. Its definition is max(vehicles.updated_at) per house.
     let recordWrites: [String: Date]
 
@@ -41,6 +44,8 @@ struct LiveHouses: Decodable {
             lot.houseName = Self.name(house, label: byHouse[house]?.label)
             return lot
         }
+        reporting = Set(byHouse.compactMap { $0.value.on_board == true ? $0.key : nil })
+            .union(auctions.compactMap(\.house))
         skippedRows = rows.skipped
     }
 

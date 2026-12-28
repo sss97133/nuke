@@ -46,6 +46,21 @@ private final class MarketReads {
          houses.failed ? "Other houses" : nil].compactMap { $0 }
     }
 
+    func hasLiveList(for house: String) -> Bool {
+        MarketBoardScope.hasLiveList(for: house, bat: bat.value, other: houses.value)
+    }
+
+    func awaitingLiveList(for house: String) -> Bool {
+        if house == "bringatrailer" { return bat.value == nil && !bat.failed }
+        return houses.value == nil && !houses.failed
+    }
+
+    var excluded: [String] {
+        guard let series = series.value, houses.value != nil else { return [] }
+        return series.ordered.filter { $0 != "bringatrailer" && !hasLiveList(for: $0) }
+            .map { LiveHouses.name($0) }
+    }
+
     private func render() {
         guard !Task.isCancelled, bat.value != nil || houses.value != nil else { return }
         window = MarketWindow(bat: bat.value?.auctions ?? [], houses: houses.value?.auctions ?? [],
@@ -152,7 +167,13 @@ struct MarketNowView: View {
                 if reads.window != nil || !reads.bat.failed || !reads.houses.failed {
                     status
                 }
-                if let market = reads.window {
+                if let house = venue, !reads.hasLiveList(for: house) {
+                    if reads.awaitingLiveList(for: house) {
+                        ProgressView("Reading auctions…").frame(maxWidth: .infinity).padding(.vertical, 60)
+                    } else {
+                        unavailable(house)
+                    }
+                } else if let market = reads.window {
                     activity(market)
                 } else if !reads.bat.failed || !reads.houses.failed {
                     ProgressView("Reading auctions…").frame(maxWidth: .infinity).padding(.vertical, 60)
@@ -191,6 +212,20 @@ struct MarketNowView: View {
             .accessibilityIdentifier("market.browse")
     }
 
+    private func unavailable(_ house: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Live lots unavailable", systemImage: "clock.badge.exclamationmark")
+                .font(.headline)
+                .accessibilityIdentifier("market.noLots")
+            Text("The chart still includes \(LiveHouses.name(house)).")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Button("Show all houses") { venue = nil }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("market.allHouses")
+        }
+        .padding(.vertical, 8)
+    }
+
     @ViewBuilder private var status: some View {
         let matches = reads.window?.bids.rows.filter { venue == nil || $0.house == venue } ?? []
         let added = matches.filter { reads.newReports.contains($0.id) }.count
@@ -215,6 +250,11 @@ struct MarketNowView: View {
             }.foregroundStyle(.secondary).accessibilityIdentifier("market.coverage")
             Spacer()
             browse
+        }
+        if venue == nil, !reads.excluded.isEmpty {
+            Text("Live counts exclude \(reads.excluded.formatted(.list(type: .and))).")
+                .font(.caption).foregroundStyle(.secondary).padding(.bottom, 6)
+                .accessibilityIdentifier("market.excluded")
         }
         if let venue, let note = reads.tape.value?.collectionNote(for: venue) {
             Label(note, systemImage: "clock.badge.exclamationmark")
@@ -577,7 +617,11 @@ private struct MarketCoverage: View {
                     if let window = reads.window, reads.tape.value != nil {
                         let rows = window.track(.bids, house: venue).rows
                         let label = venue.map { window.names[$0] ?? LiveHouses.name($0) } ?? "All houses"
-                        LabeledContent(label, value: rows.isEmpty ? "No reports" : rows.count.formatted())
+                        if let venue, !reads.hasLiveList(for: venue) {
+                            LabeledContent(label, value: "Live lots unavailable")
+                        } else {
+                            LabeledContent(label, value: rows.isEmpty ? "No reports" : rows.count.formatted())
+                        }
                         if let newest = rows.first {
                             stamp("Latest bid", newest.time)
                             stamp("Recorded", ProfileClock.date(newest.receipt?.ingested_at))
@@ -590,7 +634,14 @@ private struct MarketCoverage: View {
                     stamp("BaT checked", reads.bat.checked)
                     stamp("Other houses checked", reads.houses.checked)
                     if let window = reads.window {
-                        LabeledContent("Open lots", value: window.open.count.formatted())
+                        LabeledContent("Open lots shown", value: window.open.count.formatted())
+                        if !reads.excluded.isEmpty {
+                            LabeledContent("Live list unavailable", value: reads.excluded.formatted(.list(type: .and)))
+                        }
+                        if window.overlappingRows > 0 {
+                            LabeledContent("Rows with a repeated vehicle ID", value: window.overlappingRows.formatted())
+                            Text("The live list shows each vehicle once. Bring a Trailer takes priority when two houses share a vehicle ID.")
+                        }
                     }
                 }
                 if let day = reads.day.value {

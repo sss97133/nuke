@@ -294,6 +294,7 @@ struct MarketWindow {
     let closing: Track
     let now: Date
     let open: [LiveAuction]
+    let overlappingRows: Int
     let updates: [MarketTape.Receipt]
     let names: [String: String]
 
@@ -306,6 +307,7 @@ struct MarketWindow {
     init(bat: [LiveAuction], houses: [LiveAuction], tape: MarketTape?, now: Date) {
         self.now = now
         let merged = LiveHouses.merge(bat: bat, houses: houses)
+        overlappingRows = bat.count + houses.count - merged.count
         let updated = MarketTape.reconcile(merged, reports: tape?.bids.elements ?? [], at: now)
         let available = LiveBoard.open(updated.lots, at: now)
         updates = updated.applied.values.sorted { $0.id < $1.id }

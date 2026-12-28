@@ -8,12 +8,13 @@ final class MarketDayUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func open(week: Bool = false) -> XCUIApplication {
+    private func open(week: Bool = false, excluded: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
                                "-exploreMode", "YES", "-explore.signals.upload", "NO"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "live-two-houses"]
         if week { app.launchEnvironment["NUKE_FIXTURE_WEEK"] = "1" }
+        if excluded { app.launchEnvironment["NUKE_FIXTURE_HOUSES"] = "pcar-withheld" }
         app.launch()
         waitForForegroundAndElement(app, app.buttons["market.closing"])
         return app
@@ -35,6 +36,24 @@ final class MarketDayUITests: XCTestCase {
         back.tap()
         XCTAssertTrue(lot.waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["market.closing"].isSelected)
+    }
+
+    func testChartHouseWithoutALiveListNeverShowsZeroClosingOrAnEmptyMakeDrill() {
+        let app = open(week: true, excluded: true)
+        let note = app.descendants(matching: .any)["market.excluded"].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 12))
+        XCTAssertTrue(note.label.contains("PCarMarket"))
+        app.buttons["market.house.pcarmarket"].firstMatch.tap()
+        let unavailable = app.descendants(matching: .any)["market.noLots"].firstMatch
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["market.series.lots"].exists)
+        XCTAssertFalse(app.buttons["market.closing"].exists)
+        XCTAssertFalse(app.buttons["market.byMake"].exists)
+        XCTAssertFalse(app.buttons["market.evidence.test-porsche-bid"].exists)
+        app.buttons["market.allHouses"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["market.closing"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["market.byMake"].exists)
+        XCTAssertFalse(unavailable.exists)
     }
 
     func testEarlierBrowseDestinationRemainsReachableFromMarket() {

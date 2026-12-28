@@ -55,6 +55,21 @@ final class MarketDayTests: XCTestCase {
         return MarketWindow(bat: board.auctions, houses: houses.auctions, tape: tape, now: now.addingTimeInterval(advance))
     }
 
+    func testExcludedLiveHouseIsDifferentFromOneReportingAnEmptyList() throws {
+        let wire = Data(#"{"houses":[{"house":"pcarmarket","on_board":false},{"house":"collecting-cars","on_board":true}],"auctions":[]}"#.utf8)
+        let houses = try LiveHouses.decode(wire)
+        XCTAssertFalse(MarketBoardScope.hasLiveList(for: "pcarmarket", bat: nil, other: houses))
+        XCTAssertTrue(MarketBoardScope.hasLiveList(for: "collecting-cars", bat: nil, other: houses))
+        XCTAssertFalse(MarketBoardScope.hasLiveList(for: "bringatrailer", bat: nil, other: houses))
+        XCTAssertFalse(MarketBoardScope.hasLiveList(for: "ebay-motors", bat: nil, other: houses))
+        XCTAssertFalse(MarketBoardScope.hasLiveList(for: "pcarmarket", bat: nil, other: nil))
+        let board = try JSONDecoder().decode(LiveBoard.self, from: LiveBoardScaleFixtures.bat(3, now: now))
+        XCTAssertTrue(MarketBoardScope.hasLiveList(for: "bringatrailer", bat: board, other: nil))
+        let w = try window([])
+        XCTAssertEqual(w.overlappingRows, 1)
+        XCTAssertEqual(Set(w.open.map(\.id)).count, w.open.count)
+    }
+
     func testSourceClockAndListingDecideWhichBidCanOpen() throws {
         let cases: [[String: Any]] = [
             ["currency": "EUR"], ["event_kind": "price_snapshot"], ["event_kind": "bid_snapshot"],

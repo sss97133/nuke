@@ -113,7 +113,8 @@ enum LiveBoardScaleFixtures {
             ["house": slug, "label": label, "lots": lots, "read_at": at(0), "on_board": onBoard]
         }
         return json(["columns": houseColumns, "auctions": rows,
-                     "houses": [house("collecting-cars", "Collecting Cars", 2, true), house("pcarmarket", "PCARMARKET", 3, true),
+                     "houses": [house("collecting-cars", "Collecting Cars", 2, true), house("pcarmarket", "PCARMARKET", 3,
+                                    ProcessInfo.processInfo.environment["NUKE_FIXTURE_HOUSES"] != "pcar-withheld"),
                                 house("off-board-house", "Off board", 1, false)]])
     }
 

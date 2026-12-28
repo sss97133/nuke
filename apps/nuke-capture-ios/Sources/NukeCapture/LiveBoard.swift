@@ -1339,6 +1339,10 @@ struct MarketBoardScope: Hashable {
         return LiveBoard.open(updated.lots, at: now)
     }
 
+    static func hasLiveList(for house: String, bat: LiveBoard?, other: LiveHouses?) -> Bool {
+        house == "bringatrailer" ? bat != nil : other?.reporting.contains(house) == true
+    }
+
     /// Keep each board's caveats with its own houses. The board read times are record writes.
     func qualifications(bat: LiveBoard?, other: LiveHouses?, at now: Date) -> [String] {
         var parts = [String]()
@@ -1478,7 +1482,16 @@ struct LiveBoardView: View {
 
     var body: some View {
         Group {
-            if let selection {
+            if let house = marketScope?.house, board != nil || houses != nil,
+               !MarketBoardScope.hasLiveList(for: house, bat: board, other: houses) {
+                ContentUnavailableView {
+                    Label("Live lots unavailable", systemImage: "clock.badge.exclamationmark")
+                } description: {
+                    Text("No current lot list for \(LiveHouses.name(house)).")
+                } actions: {
+                    Button("Check again") { Task { await load() } }.buttonStyle(.bordered)
+                }
+            } else if let selection {
                 List {
                     // The confirmed-sales map lives once, full screen, in Explore → Trends (GlassTreemap.swift).
                     if marketScope == nil {

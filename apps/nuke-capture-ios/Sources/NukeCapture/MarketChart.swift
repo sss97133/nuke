@@ -289,8 +289,12 @@ private struct MarketTrace: View, Equatable {
         .chartXScale(domain: line.last.time.addingTimeInterval(-MarketSeries.weekLength)...line.last.time)
         .chartYScale(domain: scale)
         .chartXAxis {
-            AxisMarks(values: .stride(by: .day, count: type.isAccessibilitySize ? 3 : (type >= .xxLarge ? 2 : 1))) { _ in
-                AxisValueLabel(format: .dateTime.weekday(.abbreviated))
+            AxisMarks(values: .stride(by: .day, count: type.isAccessibilitySize ? 3 : (type >= .xxLarge ? 2 : 1))) { tick in
+                if let date = tick.as(Date.self) {
+                    AxisValueLabel {
+                        Text(date.formatted(.dateTime.weekday(.abbreviated))).fixedSize()
+                    }
+                }
             }
         }
         .chartYAxis {
