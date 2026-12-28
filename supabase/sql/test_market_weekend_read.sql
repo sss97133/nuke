@@ -1,0 +1,95 @@
+-- Run with scripts/ci/run-db-contracts.sh test_market_weekend_read.sql.
+-- Disposable PG17 only. Synthetic views, no writes to auction records.
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF current_database() NOT LIKE 'dm_refinement_%' OR to_regclass('public.vehicles') IS NOT NULL THEN
+    RAISE EXCEPTION 'Requires empty dm_refinement database';
+  END IF;
+  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+END $$;
+
+CREATE VIEW public.live_board_snapshots AS SELECT house,t::timestamptz taken_at,lots FROM (VALUES
+  ('bringatrailer','2024-12-15 18:15Z',5), ('bringatrailer','2024-12-22 18:00Z',99),
+  ('other','2024-12-22 18:15Z',42), ('bringatrailer','2024-12-29 18:15Z',3)) w(house,t,lots);
+CREATE VIEW public.canonical_makes AS SELECT 1 AS id,'Example'::text AS display_name;
+CREATE VIEW public.vehicles AS
+  SELECT n AS id, n<>5 AS is_public, CASE WHEN n=6 THEN now() END AS deleted_at,
+    CASE WHEN n=7 THEN 'non_vehicle_item' ELSE 'vehicle' END AS listing_kind,
+    CASE WHEN n<>8 THEN 1975 END AS year, 1 AS canonical_make_id,'EXAMPLE'::text AS make,
+    'Test'::text AS model,'https://bringatrailer.com/listing/lot-'||n||'/' AS listing_url,
+    'https://bringatrailer.com/wp-content/uploads/test.jpg'::text AS primary_image_url
+  FROM generate_series(1,16) n;
+CREATE VIEW public.auction_events_canonical WITH (security_invoker=true) AS
+  SELECT v.id, v.id AS vehicle_id, 'bat'::text AS source, CASE WHEN v.id=9 THEN 1 END AS duplicate_of,
+    CASE WHEN v.id=2 THEN 'https://bringatrailer.com/listing/repeat' ELSE v.listing_url END AS source_url,
+    CASE WHEN v.id=10 THEN 'cancelled' WHEN v.id IN (11,12,13,15,16) THEN 'sold'
+         WHEN v.id=14 THEN 'reserve_not_met' ELSE 'live' END AS outcome,
+    CASE WHEN v.id IN (11,12,13,14,15,16) THEN 12000 END AS winning_bid,
+    CASE WHEN v.id IN (12,14,16) THEN 'USD' WHEN v.id=13 THEN 'EUR' END AS currency_code,
+    CASE WHEN v.id=4 THEN timestamptz '2024-12-28 11:00Z' ELSE timestamptz '2024-12-13 00:00Z' END AS created_at,
+    CASE WHEN v.id=16 THEN timestamptz '2023-12-23 23:00Z' WHEN v.id>=11 THEN timestamptz '2024-12-23 23:00Z'
+         ELSE timestamptz '2024-12-30 23:00Z' END AS auction_end_date
+  FROM public.vehicles v WHERE current_user<>'authenticated' OR v.id<>1;
+CREATE VIEW public.auction_comments AS
+  SELECT n AS id,lot AS auction_event_id,car AS vehicle_id,post AS bat_comment_id,person AS bat_author_id,
+    stamp::timestamptz AS posted_at,received::timestamptz AS created_at,
+    'bid'::text AS comment_type,100::numeric AS bid_amount,'bat'::text AS platform,NULL::text AS comment_text
+  FROM (VALUES
+    (1,1,1,40,80001,'2024-12-27 18:15Z','2024-12-27 18:15Z'),
+    (2,1,1,41,80001,'2024-12-27 18:15:01Z','2024-12-27 18:16Z'),
+    (3,1,1,42,80002,'2024-12-29 18:15Z','2024-12-29 18:24Z'),
+    (4,1,1,42,80002,'2024-12-29 18:15Z','2024-12-29 18:25Z'),
+    (5,2,2,43,80002,'2024-12-28 18:15Z','2024-12-28 18:19Z'),
+    (6,3,3,44,80001,'2024-12-29 19:02Z','2024-12-29 19:03Z'),
+    (7,1,2,45,80003,'2024-12-28 18:15Z','2024-12-28 18:19Z'),
+    (8,2,2,46,NULL,'2024-12-28 19:15Z','2024-12-28 19:19Z'),
+    (9,3,3,NULL,80003,'2024-12-29 18:00Z','2024-12-29 18:01Z')
+  ) e(n,lot,car,post,person,stamp,received)
+  UNION ALL SELECT n,n,n,n+100,NULL,'2024-12-23 23:00:02Z',NULL,'sold',NULL,'bat',
+             'Sold on 12/23/24 for USD $'||price||'.00 to example'
+    FROM (VALUES(11,'12,000'),(15,'56,000')) v(n,price);
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon,authenticated;
+\ir ../migrations/20261228120000_market_weekend_read.sql
+
+SET ROLE anon;
+DO $$
+DECLARE
+  b jsonb := public.market_weekend_read('2024-12-29');
+  s jsonb := public.market_weekend_read('2024-12-29','sales');
+BEGIN
+  IF (public.market_weekend_read('2024-12-29','board') @>
+           jsonb_build_object('board',b->'board','periods','[]'::jsonb,'totals','[]'::jsonb,'lots','[]'::jsonb)) IS NOT TRUE
+    THEN RAISE EXCEPTION 'Board-only read must match the comparison without lot data'; END IF;
+  IF b IS NULL OR b#>>'{board,0,lots}' IS DISTINCT FROM '5' OR b#>>'{board,1,lots}' IS NOT NULL
+       OR b#>>'{board,2,lots}' IS DISTINCT FROM '3' THEN RAISE EXCEPTION 'Snapshot mismatch %',b; END IF;
+  IF (b#>'{totals,0}' @> '{"key":"current","lots":3,"bids":4,"people":2,"active":2,"unidentified":1,"late":1}') IS NOT TRUE
+     OR jsonb_array_length(b->'lots')<>8 OR b::text ~ '(bat_author|parties|: 80001[,}]|: 80002[,}])' THEN
+     RAISE EXCEPTION 'Window, coverage, account or duplicate error %',b;
+  END IF;
+  IF NOT EXISTS (SELECT FROM jsonb_array_elements(b->'lots') l WHERE l->>'slug'='lot-3' AND l->'ticks'='[]' AND l?'after')
+     OR NOT EXISTS (SELECT FROM jsonb_array_elements(b->'lots') l WHERE l->>'slug'='repeat' AND NOT l?'image')
+     OR NOT EXISTS (SELECT FROM jsonb_array_elements(b->'lots') l WHERE l->>'slug'='lot-1' AND l?'image' AND l?'before') THEN
+    RAISE EXCEPTION 'Zero, time boundary or photo mismatch %',b;
+  END IF;
+  IF (s#>'{totals,0}' @> '{"key":"current","lots":5,"sold":4,"unsold":1,"sellThrough":80,"priced":2,"volume":24000}') IS NOT TRUE
+     OR NOT EXISTS(SELECT FROM jsonb_array_elements(s->'totals') r WHERE r->>'key'='year' AND r->>'sold'='1')
+     OR EXISTS(SELECT FROM jsonb_array_elements(s->'lots') l WHERE l->>'outcome' <> 'sold' AND l?'usd') THEN
+    RAISE EXCEPTION 'Sale outcome, currency or year mismatch %',s;
+  END IF;
+  IF public.market_weekend_read('2024-12-28') IS NOT NULL OR public.market_weekend_read('2024-12-29','other') IS NOT NULL
+     OR public.market_weekend_read('infinity') IS NOT NULL OR public.market_weekend_read(NULL) IS NOT NULL THEN
+    RAISE EXCEPTION 'Invalid comparison accepted';
+  END IF;
+  IF (public.market_weekend_read('2024-03-10')#>>'{periods,1,cut}')::bigint
+       <> extract(epoch FROM timestamptz '2024-03-10 17:15Z') THEN RAISE EXCEPTION 'Pacific daylight clock'; END IF;
+END $$;
+RESET ROLE;
+SET ROLE authenticated;
+DO $$ BEGIN
+  IF public.market_weekend_read('2024-12-29')#>>'{totals,0,lots}' IS DISTINCT FROM '2' THEN
+    RAISE EXCEPTION 'Reader must honor caller restrictions';
+  END IF;
+END $$;
+RESET ROLE;

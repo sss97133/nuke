@@ -1,0 +1,167 @@
+-- A dated comparison inside Market. Same public record and privileges as the
+-- board. One call for both sides, including the zeroes and the lot witnesses.
+BEGIN;
+SET LOCAL lock_timeout = '1s';
+SET LOCAL statement_timeout = '10s';
+
+CREATE FUNCTION public.market_weekend_read(p_sunday date, p_view text DEFAULT 'bids')
+RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY INVOKER
+SET search_path = pg_catalog, public
+SET statement_timeout = '8s'
+AS $read$
+DECLARE
+  zone_name constant text := 'America/Los_Angeles';
+  cutoff timestamptz;
+  result jsonb;
+BEGIN
+  IF p_view IS NULL OR p_view NOT IN ('board','bids','sales') OR p_sunday IS NULL
+     OR NOT isfinite(p_sunday) OR p_sunday < date '2000-01-01'
+     OR p_sunday > (now() AT TIME ZONE zone_name)::date OR extract(isodow FROM p_sunday) <> 7 THEN
+    RETURN NULL;
+  END IF;
+  cutoff := (p_sunday + time '10:15') AT TIME ZONE zone_name;
+  IF cutoff > now() THEN RETURN NULL; END IF;
+
+  -- Each cutoff is a wall clock in Pacific time. Each bidding interval is
+  -- exactly 48 elapsed hours, including the weeks when the clocks change.
+  WITH anchors AS MATERIALIZED (
+    SELECT k, d, (d + time '10:15') AT TIME ZONE zone_name AS t
+    FROM (VALUES ('current',p_sunday), ('prior',p_sunday-7), ('earlier',p_sunday-14),
+                 ('year',(p_sunday - interval '1 year')::date)) w(k,d)
+  ), boards AS MATERIALIZED (
+    SELECT a.k, a.d, a.t, s.lots
+    FROM anchors a LEFT JOIN public.live_board_snapshots s
+      ON s.house='bringatrailer' AND s.taken_at=a.t
+    WHERE a.k <> 'year'
+  ), periods AS MATERIALIZED (
+    SELECT k, d, t,
+           CASE WHEN p_view='bids' THEN d+1 ELSE d-7 END AS first_day,
+           CASE WHEN p_view='bids' THEN d+4 ELSE d-1 END AS last_day
+    -- The small board-only read can paint the opening while the lot evidence loads.
+    -- No auction rows are visited for that request.
+    FROM anchors WHERE (p_view IN ('bids','sales') AND k IN ('current','prior')) OR (p_view='sales' AND k='year')
+  ), eligible AS MATERIALIZED (
+    SELECT p.k, p.t, a.id, a.vehicle_id, a.auction_end_date AS ends,
+           substring(a.source_url FROM '/listing/([^/]+)') AS slug,
+           v.year, nullif(btrim(coalesce(m.display_name,v.make)),'') AS make, v.model,
+           -- A profile can have changed hands or been relisted on another site.
+           CASE WHEN rtrim(v.listing_url,'/')=rtrim(a.source_url,'/')
+                     AND v.primary_image_url LIKE 'https://bringatrailer.com/wp-content/uploads/%'
+                THEN v.primary_image_url END AS image,
+           a.outcome, a.winning_bid, a.currency_code
+    FROM periods p
+    -- Keep the range indexable for each period under RLS. A join across
+    -- the year between the two sales windows scans unrelated auction rows.
+    CROSS JOIN LATERAL (
+      SELECT e.id, e.vehicle_id, e.auction_end_date, e.source_url, e.outcome, e.winning_bid, e.currency_code
+      FROM public.auction_events_canonical e
+      WHERE e.source='bat' AND e.duplicate_of IS NULL
+        AND e.auction_end_date >= p.first_day::timestamp AT TIME ZONE zone_name
+        AND e.auction_end_date < (p.last_day+1)::timestamp AT TIME ZONE zone_name
+        AND e.source_url ~ '^https://bringatrailer[.]com/listing/[a-zA-Z0-9_-]+/?$'
+        AND e.outcome IN ('sold','reserve_not_met','bid_to','no_sale','live','pending')
+        AND (p_view='sales' OR e.created_at <= p.t - interval '48 hours')
+      OFFSET 0
+    ) a
+    JOIN public.vehicles v ON v.id=a.vehicle_id AND v.is_public = true AND v.deleted_at IS NULL
+      AND v.listing_kind='vehicle' AND v.year IS NOT NULL
+    LEFT JOIN LATERAL (SELECT cm.display_name FROM public.canonical_makes cm
+                       WHERE cm.id=v.canonical_make_id OFFSET 0) m ON true
+  ), observations AS MATERIALIZED (
+    SELECT l.*, b.ticks, b.parties, b.unidentified, b.late, b.before_at, b.after_at,
+           CASE WHEN p_view='sales' THEN
+             CASE WHEN l.outcome='sold' THEN 'sold'
+                  WHEN l.outcome IN ('reserve_not_met','bid_to','no_sale') THEN 'unsold'
+                  ELSE 'unknown' END
+           END AS result_kind,
+           -- Use only an explicitly denominated winning bid. Some recent
+           -- imports carry the unit solely on the lot's closing post.
+           CASE WHEN p_view='sales' AND l.outcome='sold' AND l.winning_bid > 0 AND l.winning_bid < 'Infinity'::numeric
+                AND (l.currency_code='USD' OR (l.currency_code IS NULL AND terminal.usd=l.winning_bid))
+                THEN l.winning_bid END AS usd
+    FROM eligible l
+    -- The event key supplies the index probe. Keep vehicle agreement as
+    -- a guard on those rows, not a second bitmap across the comment log.
+    LEFT JOIN LATERAL (
+      SELECT array_agg(extract(epoch FROM q.posted_at)::bigint ORDER BY q.posted_at,q.bat_comment_id)
+                   FILTER (WHERE q.inside) AS ticks,
+             array_agg(DISTINCT q.bat_author_id) FILTER (WHERE q.inside AND q.bat_author_id IS NOT NULL) AS parties,
+             count(*) FILTER (WHERE q.inside AND q.bat_author_id IS NULL) AS unidentified,
+             count(*) FILTER (WHERE q.inside AND q.created_at>l.t) AS late,
+             max(q.posted_at) FILTER (WHERE q.posted_at<=l.t-interval '48 hours') AS before_at,
+             min(q.posted_at) FILTER (WHERE q.posted_at>l.t) AS after_at
+      FROM (
+        SELECT DISTINCT ON (c.bat_comment_id) c.bat_comment_id,c.bat_author_id,c.posted_at,c.created_at,
+               c.posted_at>l.t-interval '48 hours' AND c.posted_at<=l.t AS inside
+        FROM public.auction_comments c
+        WHERE p_view='bids' AND c.auction_event_id=l.id AND c.vehicle_id IS NOT DISTINCT FROM l.vehicle_id
+          AND c.platform='bat' AND c.comment_type='bid' AND c.bid_amount>0 AND c.bat_comment_id IS NOT NULL
+          AND c.posted_at > l.t-interval '17 days' AND c.posted_at<=least(l.t+interval '24 hours',l.ends,now())
+        ORDER BY c.bat_comment_id,c.created_at,c.id
+      ) q
+    ) b ON true
+    LEFT JOIN LATERAL (
+      SELECT CASE WHEN count(*)=1 THEN
+        max(replace(substring(c.comment_text FROM '^Sold on [0-9/]+ for USD [$]([0-9,]+[.][0-9]{2})(?: |$)'),',','')::numeric)
+      END AS usd
+      FROM public.auction_comments c
+      WHERE p_view='sales' AND l.outcome='sold' AND l.currency_code IS NULL
+        AND c.auction_event_id=l.id AND c.vehicle_id IS NOT DISTINCT FROM l.vehicle_id
+        AND c.platform='bat' AND c.comment_type='sold' AND c.bat_comment_id IS NOT NULL
+        AND c.posted_at BETWEEN l.ends-interval '12 seconds' AND l.ends+interval '12 seconds'
+    ) terminal ON true
+  ), scope AS MATERIALIZED (
+    SELECT o.*, coalesce(cardinality(ticks),0) AS bids,
+           coalesce(cardinality(parties),0) AS people
+    FROM observations o
+  ), accounts AS (
+    -- Distinct across cars. No identifier or bidder history leaves the reader.
+    SELECT s.k,s.make, count(DISTINCT person) AS people
+    FROM scope s CROSS JOIN LATERAL unnest(s.parties) people(person)
+    GROUP BY GROUPING SETS ((s.k), (s.k,s.make))
+    HAVING grouping(s.make)=1 OR s.make IS NOT NULL
+  ), measures AS (
+    SELECT s.k, s.make, count(*) AS lots,
+           sum(s.bids) AS bids, count(*) FILTER (WHERE s.bids>0) AS active,
+           round(avg(s.bids),6) AS per_lot, sum(s.late) AS late, sum(s.unidentified) AS unidentified,
+           count(*) FILTER (WHERE s.result_kind='sold') AS sold,
+           count(*) FILTER (WHERE s.result_kind='unsold') AS unsold,
+           count(s.usd) AS priced, sum(s.usd) AS volume
+    FROM scope s
+    GROUP BY GROUPING SETS ((s.k), (s.k,s.make))
+    HAVING grouping(s.make)=1 OR s.make IS NOT NULL
+  ), totals AS (
+    SELECT m.k, m.make, m.lots,
+           CASE WHEN p_view='bids' THEN jsonb_build_object(
+             'bids',m.bids, 'active',m.active, 'perLot',m.per_lot, 'late',m.late,
+             'people',coalesce(a.people,0), 'unidentified',m.unidentified)
+           ELSE jsonb_build_object(
+             'sold',m.sold, 'unsold',m.unsold, 'priced',m.priced, 'volume',m.volume,
+             'sellThrough',round(100.0*m.sold/nullif(m.sold+m.unsold,0),5)) END AS metrics
+    FROM measures m LEFT JOIN accounts a ON m.k=a.k AND m.make IS NOT DISTINCT FROM a.make
+  )
+  SELECT jsonb_build_object(
+    'asOf',extract(epoch FROM now())::bigint,'sunday',p_sunday,'view',p_view,
+    'board',(SELECT jsonb_agg(jsonb_build_object('day',d,'lots',lots) ORDER BY d) FROM boards),
+    'periods',coalesce((SELECT jsonb_agg(jsonb_build_object('key',k,'first',first_day,'last',last_day,
+                                'cut',extract(epoch FROM t)::bigint) ORDER BY d) FROM periods),'[]'::jsonb),
+    'totals',coalesce((SELECT jsonb_agg(jsonb_build_object('key',k,'make',make,'lots',lots)||metrics
+                       ORDER BY k,make NULLS FIRST) FROM totals),'[]'::jsonb),
+    'lots',coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+      'key',s.k,'event',s.id,'vehicle',s.vehicle_id,'slug',s.slug,'year',s.year,
+      'make',s.make,'model',s.model,'image',s.image,'ends',extract(epoch FROM s.ends)::bigint
+    ) || CASE WHEN p_view='bids' THEN jsonb_build_object(
+      'ticks',coalesce(to_jsonb(s.ticks),'[]'::jsonb),'people',s.people,'late',s.late,
+      'before',extract(epoch FROM s.before_at)::bigint,'after',extract(epoch FROM s.after_at)::bigint)
+      ELSE jsonb_build_object('outcome',s.result_kind,'usd',s.usd) END)
+      ORDER BY s.bids DESC, s.usd DESC NULLS LAST, s.ends, s.id) FROM scope s),'[]'::jsonb)
+  ) INTO result;
+  RETURN result;
+END
+$read$;
+REVOKE ALL ON FUNCTION public.market_weekend_read(date,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.market_weekend_read(date,text) TO anon,authenticated,service_role;
+COMMENT ON FUNCTION public.market_weekend_read(date,text) IS
+  'Market comparison. BaT board snapshots, 48h bid posts on following Mon–Thu vehicle lots, or the preceding seven days of recorded outcomes. Pacific Sunday. Current public eligibility, caller RLS.';
+COMMIT;
