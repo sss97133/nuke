@@ -8,18 +8,55 @@ final class MarketDayUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func open(week: Bool = false, excluded: Bool = false, highs: Bool = false) -> XCUIApplication {
+    private func open(week: Bool = false, excluded: Bool = false, highs: Bool = false, partial: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
                                "-exploreMode", "YES", "-explore.signals.upload", "NO"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "live-two-houses"]
         if week { app.launchEnvironment["NUKE_FIXTURE_WEEK"] = "1" }
+        if partial { app.launchEnvironment["NUKE_FIXTURE_WEEK_PARTIAL"] = "1" }
         if highs { app.launchEnvironment["NUKE_FIXTURE_HIGHS"] = "1" }
         app.launchEnvironment["NUKE_FIXTURE_ASKS"] = "1"
         if excluded { app.launchEnvironment["NUKE_FIXTURE_HOUSES"] = "pcar-withheld" }
         app.launch()
         waitForForegroundAndElement(app, app.buttons["market.closing"])
         return app
+    }
+
+    func testTheSelectedClosingHourFollowsIntoTheMakeMap() {
+        let app = open()
+        let chart = app.descendants(matching: .any)["market.bars.closing"].firstMatch
+        if !chart.exists { app.buttons["market.closing"].tap() }
+        XCTAssertTrue(chart.waitForExistence(timeout: 10))
+        chart.coordinate(withNormalizedOffset: .init(dx: 0.02, dy: 0.40)).tap()
+        let range = app.buttons["market.clearTime"].firstMatch
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        let chosen = String(range.label.prefix { $0 != "," })
+        XCTAssertFalse(chosen.isEmpty)
+        app.buttons["market.byMake"].firstMatch.tap()
+        let coverage = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", chosen)).firstMatch
+        XCTAssertTrue(coverage.waitForExistence(timeout: 12))
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        XCTAssertTrue(range.label.hasPrefix(chosen))
+        range.tap()
+        XCTAssertTrue(range.waitForNonExistence(timeout: 4))
+    }
+
+    func testPartialBidTotalStillCountsLotsAndShowsWhichHouseIsMissingTheBid() {
+        let app = open(week: true, partial: true)
+        let bids = app.buttons["market.series.bids"].firstMatch
+        XCTAssertTrue(bids.waitForExistence(timeout: 12))
+        XCTAssertTrue(bids.label.contains("1 bid left out"))
+        XCTAssertFalse(bids.label.contains("%"))
+        XCTAssertTrue(app.buttons["market.series.lots"].label.contains("%"))
+        let details = app.buttons["market.series.compare"].firstMatch
+        if !details.isHittable { app.swipeUp() }
+        details.tap()
+        let first = app.buttons["market.compare.bringatrailer"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        XCTAssertTrue(first.label.contains("1 bid left out"))
+        XCTAssertTrue(app.buttons["market.compare.pcarmarket"].label.contains("%"))
     }
 
     func testOpeningWithBoardOnlyStillFindsAnAuctionAndReturnsToIt() {
@@ -85,7 +122,11 @@ final class MarketDayUITests: XCTestCase {
         let bid = app.buttons["market.evidence.test-porsche-bid"].firstMatch
         XCTAssertTrue(high.waitForExistence(timeout: 10))
         XCTAssertTrue(bid.exists)
+        let bars = app.descendants(matching: .any)
+        XCTAssertTrue(bars["market.bars.activity"].firstMatch.exists)
         app.buttons["market.highs"].firstMatch.tap()
+        XCTAssertTrue(bars["market.bars.highs"].firstMatch.exists)
+        XCTAssertFalse(bars["market.bars.activity"].firstMatch.exists)
         XCTAssertTrue(high.exists)
         XCTAssertFalse(bid.exists)
         let lot = app.buttons["market.lot.00000000-0000-4000-9000-000000000001"].firstMatch
@@ -101,6 +142,49 @@ final class MarketDayUITests: XCTestCase {
         app.buttons["market.bids"].firstMatch.tap()
         XCTAssertTrue(bid.waitForExistence(timeout: 6))
         XCTAssertFalse(high.exists)
+    }
+
+    func testReportsOpenTheExactHighAndReturnToTheSameBidSelection() {
+        let app = open(week: true, highs: true)
+        let reports = app.buttons["market.received"].firstMatch
+        XCTAssertTrue(reports.waitForExistence(timeout: 10))
+        app.buttons["market.bids"].firstMatch.tap()
+        let high = app.buttons["market.evidence.test-jaguar-high"].firstMatch
+        XCTAssertFalse(high.exists)
+        reports.tap()
+        XCTAssertTrue(high.waitForExistence(timeout: 6))
+        let jaguar = app.buttons["market.lot.00000000-0000-4000-9000-000000000001"].firstMatch
+        XCTAssertTrue(jaguar.label.contains("Recorded"), jaguar.label)
+        XCTAssertTrue(jaguar.label.contains("+£500"), jaguar.label)
+        high.tap()
+        XCTAssertTrue(app.navigationBars["Observed high"].waitForExistence(timeout: 8))
+        app.buttons["Done"].firstMatch.tap()
+        jaguar.tap()
+        let back = app.buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 12))
+        back.tap()
+        XCTAssertTrue(high.waitForExistence(timeout: 6))
+        back.tap()
+        XCTAssertTrue(reports.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["market.bids"].firstMatch.isSelected)
+        XCTAssertFalse(high.exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
+    }
+
+    func testReturningFromAnotherAppPreservesCarsAndColdLaunchOpensMarket() {
+        let app = open()
+        let cars = app.tabBars.buttons["Cars"].firstMatch
+        cars.tap()
+        let map = app.buttons["cars.map"].firstMatch
+        XCTAssertTrue(map.waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(map.waitForExistence(timeout: 10))
+        XCTAssertTrue(cars.isSelected)
+        app.terminate()
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["market.closing"])
+        XCTAssertTrue(app.tabBars.buttons["Market"].firstMatch.isSelected)
     }
 
     func testCarsAndMarketAreIndependentDestinations() {

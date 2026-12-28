@@ -221,3 +221,25 @@ final class ReceiptEvidenceTests: XCTestCase {
         XCTAssertEqual(ReceiptWorkWords.withdrawal("link_retired"), "the receipt is no longer linked to this vehicle")
     }
 }
+
+extension ReceiptEvidenceTests {
+    func testDocumentMenuRequiresOneCurrentDatedMembershipForEachReceipt() throws {
+        let date = "2026-03-09", result = day()
+        let rows = try XCTUnwrap(GarageDocument.menu(result, on: date))
+        XCTAssertEqual(rows.map(\.id), [receipt])
+        XCTAssertEqual(rows.map(\.lines), [1])
+        XCTAssertNil(GarageDocument.menu(day(tied: false), on: date))
+        XCTAssertNil(GarageDocument.menu(result, on: "2026-03-10"))
+        XCTAssertNil(GarageDocument.menu(day(date: "2026-02-31"), on: "2026-02-31"))
+        XCTAssertNil(GarageDocument.menu(.init(date: date, tied: true, documents: result.documents + result.documents), on: date))
+        XCTAssertNil(GarageDocument.menu(.init(date: date, tied: true, documents: day(date: "2026-03-10").documents), on: date))
+        XCTAssertEqual(GarageDocument.menu(.init(date: date, tied: true, documents: []), on: date), [])
+    }
+
+    func testOpeningDayRejectsAReceiptWhoseLinkMovedToAnotherDate() async {
+        var source = reads()
+        source.day = { _, _ in XCTFail("Do not follow a superseded day silently"); return self.day() }
+        refused(await ReceiptEvidenceReaders.load(receipt: receipt, vehicle: vehicle,
+                                                  expectedDay: "2026-03-08", reads: source))
+    }
+}

@@ -77,15 +77,21 @@ final class NotificationTests: XCTestCase {
         XCTAssertEqual(NotificationRoute.path("javascript:alert(1)"), .none)
     }
 
-    func testBadgeAddsOnlyStatedParts() throws {
-        XCTAssertEqual(InboxBadgeStore.badge(unread: nil, toSign: nil), 0)
-        XCTAssertEqual(InboxBadgeStore.badge(unread: 2, toSign: nil), 2)
-        XCTAssertEqual(InboxBadgeStore.badge(unread: 2, toSign: 3), 5)
-        XCTAssertEqual(InboxBadgeStore.badge(unread: -1, toSign: 0), 0)
-        let q = try JobReaders.decode(SignatureQueue.self, from: Data(JobFixtures.signatureQueue.utf8))
-        XCTAssertEqual(InboxBadgeStore.toSign(.loaded(q)), 7)    // the queue's stated total, not the rows returned
-        XCTAssertNil(InboxBadgeStore.toSign(.refused(JobReaders.pending(JobReaders.signatureQueueName))))
-        XCTAssertNil(InboxBadgeStore.toSign(.loading))
+    @MainActor
+    func testBadgeMatchesUnreadUpdatesAndClearsWithTheAccount() {
+        let store = InboxBadgeStore()
+        XCTAssertEqual(store.badge, 0)
+        store.update(unread: 2, owner: "one")
+        XCTAssertEqual(store.badge, 2)
+        store.update(unread: nil, owner: "two")
+        XCTAssertEqual(store.badge, 0)
+        store.update(unread: -1, owner: "two")
+        XCTAssertEqual(store.badge, 0)
+        store.update(unread: 7, owner: nil)
+        XCTAssertEqual(store.badge, 0)
+        store.update(unread: 1, owner: "one")
+        store.clear()
+        XCTAssertEqual(store.badge, 0)
     }
 
     func testWords() {

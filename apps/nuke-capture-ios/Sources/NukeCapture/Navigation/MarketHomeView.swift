@@ -14,6 +14,7 @@ struct MarketHomeView: View {
     let visible: Bool
     let profile: () -> Void
     private enum Page: Hashable { case auctions, asking, sales }
+    @State private var reads = MarketReads()
     @State private var path: NavigationPath
     @State private var readingSales: Bool
 
@@ -38,18 +39,18 @@ struct MarketHomeView: View {
         // Every push uses the same value-based stack, including the first one.
         // Mixing an item presentation with a lot link loses the board underneath.
         NavigationStack(path: $path) {
-            MarketNowView(visible: visible && path.isEmpty, openAuctions: { path.append(Page.auctions) })
+            MarketNowView(visible: visible && path.isEmpty, reads: reads, openAuctions: { path.append(Page.auctions) })
                 .navigationTitle("Market")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { ProfileButton(open: profile) }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Asks") { path.append(Page.asking) }
+                        Button("For sale") { path.append(Page.asking) }
                             .accessibilityLabel("Classified asking prices")
                             .accessibilityIdentifier("market.asks")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Sales") { readingSales = true; path.append(Page.sales) }
+                        Button("Sold") { readingSales = true; path.append(Page.sales) }
                             .accessibilityLabel("Confirmed sales")
                             .accessibilityIdentifier("market.sales")
                     }
@@ -61,6 +62,15 @@ struct MarketHomeView: View {
                     case .sales: LedgerMapView()
                     }
                 }
+                .navigationDestination(for: MarketActivityRoute.self) { activity in
+                    MarketNowView(visible: visible && path.count == 1, reads: reads, activity: activity,
+                                  openAuctions: { path.append(Page.auctions) })
+                        .navigationTitle("Activity")
+                        .navigationBarTitleDisplayMode(.inline)
+                }
+                .navigationDestination(for: MarketReports.self) { reports in
+                    MarketReportsView(reports: reports)
+                }
                 .navigationDestination(for: MarketWeekend.Request.self) { request in
                     MarketWeekendView(request: request)
                 }
@@ -68,6 +78,11 @@ struct MarketHomeView: View {
                     LiveBoardView(marketScope: scope)
                         .navigationTitle(scope.label ?? "Open lots by make")
                         .navigationBarTitleDisplayMode(.inline)
+                }
+                .navigationDestination(for: MarketLotRoute.self) { lot in
+                    VehicleDetailView(vehicleId: lot.id.uuidString.lowercased(), embedInNavigationStack: false,
+                                      listing: lot)
+                        .environment(\.vehicleListingContext, true)
                 }
                 .navigationDestination(for: VehicleHeaderRow.self) { row in
                     VehicleDetailView(vehicleId: row.id.uuidString.lowercased(), embedInNavigationStack: false)

@@ -339,7 +339,7 @@ struct AccountView: View {
                     Text("When on, only clear vehicle/work photos upload to the shop. Anything with a face — or not work-related — stays on your phone and is never sent.")
                 }
 
-                // Limited access allows browsing selected dates. Albums require full access.
+                // Limited access allows browsing selected photos. Albums require full access.
                 Section {
                     LabeledContent("Photos") {
                         Text(Self.photoAccessLabel(photoStatus))
@@ -473,7 +473,7 @@ struct AccountView: View {
         case .authorized:
             return "The photo library and albums are available in Photos."
         case .limited:
-            return "Dates are available for the photos you chose. Albums require full access."
+            return "Browse or change your selection in Photos. Albums require full access."
         case .denied:
             return "Photo access is off. You can still organize photos already in Nuke."
         case .restricted:

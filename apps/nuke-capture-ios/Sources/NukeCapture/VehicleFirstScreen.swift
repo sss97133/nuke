@@ -9,6 +9,16 @@ import Supabase
 // MARK: Plain formatting (unit-tested)
 
 enum VehicleFirstScreen {
+    /// The masthead can outlive a close. Reserve “Current bid” for the
+    /// separate live reader. Keep any recorded currency qualification.
+    static func recordedPriceLabel(_ label: String?, price: Claim?) -> String? {
+        guard price?.source.kind == .listing, price?.source.method == "bid" else { return label }
+        if let label, label.hasPrefix("Current bid · ") {
+            return "Bid on file" + label.dropFirst("Current bid".count)
+        }
+        return label == "Current bid" || label == nil ? "Bid on file" : label
+    }
+
     /// How long ago a clock was: "just now", "12m ago", "5h ago", "3d ago", "4mo ago", "2y ago".
     /// nil when the clock is missing, unparseable, or in the future (an unknown age is not shown).
     static func age(_ raw: String?, now: Date) -> String? {
@@ -322,7 +332,7 @@ struct VehiclePriceHeadline: View {
 
     var body: some View {
         let claim = enrichedPriceClaim(price, masthead: masthead)
-        let label = masthead.priceLabel ?? "Recorded price"
+        let label = VehicleFirstScreen.recordedPriceLabel(masthead.priceLabel, price: price) ?? "Recorded price"
         let status = claim.rootStatus
         Button {
             if status.isDrillable { openField?(VehicleFieldRoute(vehicleId: vehicleId, kind: .claim(ClaimDrill(title: label, claim: claim, spec: nil)))) }

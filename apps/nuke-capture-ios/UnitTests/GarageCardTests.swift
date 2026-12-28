@@ -148,7 +148,7 @@ final class GarageCardTests: XCTestCase {
         XCTAssertEqual(GarageCardText.span(map[GarageCardFixtures.owned]), "Mar 2021 – Nov 2026")
         // The card's photo count is the day reader's, never the stored image_count (240 in the fixture).
         XCTAssertEqual(GarageCardText.counts(map[GarageCardFixtures.owned]),
-                       ["234 dated photos", "7 work days", "4 events", "3 papers"])
+                       ["234 dated photos", "7 work days", "4 events", "3 documents"])
         XCTAssertEqual(GarageCardText.span(map[GarageCardFixtures.older]), "May 2024")
         XCTAssertEqual(GarageCardText.counts(map[GarageCardFixtures.older]), ["12 dated photos"])
         // Before the day reader answers, no count: the stored column is not a fallback.
@@ -156,6 +156,19 @@ final class GarageCardTests: XCTestCase {
     }
 
     // MARK: Header and reel
+
+    func testUnverifiedBidsKeepTheUnitNoteAndDoNotClaimToBeCurrent() throws {
+        let wire = GarageCardFixtures.profileRead(GarageCardFixtures.owned)
+            .replacingOccurrences(of: #""method":"sold""#, with: #""method":"bid""#)
+            .replacingOccurrences(of: #""unit":"USD""#, with: #""unit":"""#)
+            .replacingOccurrences(of: "Last recorded sale", with: "Current bid · currency unrecorded")
+        let read = try JSONDecoder().decode(ProfileRead.self, from: Data(wire.utf8))
+        let header = GarageCardHeader(read)
+        XCTAssertEqual(header.priceLabel, "Bid on file · currency unrecorded")
+        XCTAssertEqual(VehicleFirstScreen.recordedPriceLabel("Current bid", price: header.price), "Bid on file")
+        XCTAssertEqual(VehicleFirstScreen.recordedPriceLabel("Final high", price: header.price), "Final high")
+        XCTAssertEqual(read.masthead?.priceLabel, "Current bid · currency unrecorded")
+    }
 
     func testHeaderTakesTheMastheadClaimAndDropsBodyStyle() throws {
         let read = try JSONDecoder().decode(ProfileRead.self, from: Data(GarageCardFixtures.profileRead(GarageCardFixtures.owned).utf8))
@@ -186,9 +199,68 @@ final class GarageCardTests: XCTestCase {
         XCTAssertEqual(book.statements.count, 1)
         XCTAssertEqual(book.statements[0].line, "2026-11-18 · owner · recollection")
         XCTAssertEqual(try GarageStatements.decode(Data("null".utf8)).statements.count, 0)
+        XCTAssertThrowsError(try GarageStatements.decode(Data(#"{"statements":"bad"}"#.utf8)))
         let v = try garage()
         XCTAssertEqual(GarageLogBookView.defaultRole(v.first { $0.relationship == "owner" }!), "owner")
         XCTAssertEqual(GarageLogBookView.defaultRole(v.first { $0.relationship == "previously_owned" }!), "previous_owner")
         XCTAssertEqual(GarageLogBookView.defaultRole(v.first { $0.relationship == "contributor" }!), "representative")
+    }
+}
+
+extension GarageCardTests {
+    func testDayDrillSeparatesDocumentsAndAvoidsLocalClockChanges() {
+        let d = GarageTimelineDay(day: "2026-03-08", photos: 1, work: 2, events: 0, documents: 3)
+        XCTAssertEqual(d.counts, "1 photo · 2 work entries · 3 documents")
+        XCTAssertEqual(d.barcode.photos + d.barcode.events + d.barcode.work, d.total)
+        XCTAssertEqual(d.record.events, 0)
+        XCTAssertEqual(d.record.workMinutes, 0)
+        XCTAssertEqual(d.record.workCost, 0)
+        XCTAssertEqual(DayDrillSheet.nextUTCDay(d.day), "2026-03-09")
+        XCTAssertEqual(DayDrillSheet.nextUTCDay("2026-11-01"), "2026-11-02")
+        XCTAssertEqual(DayDrillSheet.nextUTCDay("2024-02-29"), "2024-03-01")
+        XCTAssertNil(DayDrillSheet.nextUTCDay("2026-02-29"))
+    }
+}
+
+
+extension GarageCardTests {
+    func testCoverFallbackSkipsTheFailedCoverSensitivePhotosAndDuplicatesAndStopsAtTwo() async {
+        func photo(_ url: String, hidden: Bool = false) -> GarageReelPhoto {
+            .init(image_url: url, taken_at: nil, is_sensitive: hidden)
+        }
+        let rows = [photo("bad"), photo("private", hidden: true), photo("a"), photo("a"), photo("b"), photo("c")]
+        let frames = GarageCardReads.pages(cover: "bad", reel: rows)
+        var requests = [String]()
+        let found = await GarageCardReads.gap(after: "bad", on: frames) { url in
+            requests.append(url)
+            return url == "b"
+        }
+        XCTAssertEqual(requests, ["a", "b"])
+        XCTAssertEqual(found, ["bad", "a"])
+        let recovered = GarageCardReads.pages(cover: "bad", reel: rows, skipping: found)
+        XCTAssertEqual(recovered.map(\.url), ["b", "c"])
+        requests.removeAll()
+        let unavailable = await GarageCardReads.gap(after: "bad", on: frames) { url in
+            requests.append(url)
+            return url == "c"
+        }
+        XCTAssertTrue(unavailable.isEmpty)
+        XCTAssertEqual(requests, ["a", "b"])
+        requests.removeAll()
+        let first = await GarageCardReads.gap(after: "bad", on: frames) { url in
+            requests.append(url)
+            return true
+        }
+        XCTAssertEqual(requests, ["a"])
+        XCTAssertEqual(first, ["bad"])
+        let later = await GarageCardReads.gap(after: "a", on: frames) { $0 == "c" }
+        XCTAssertEqual(later, ["a", "b"])
+        let swipe = GarageCardReads.pages(cover: "bad", reel: rows, skipping: later)
+        XCTAssertEqual(swipe.map(\.url), ["bad", "c"])
+        let last = await GarageCardReads.gap(after: "c", on: frames) { _ in
+            XCTFail("No more pages")
+            return false
+        }
+        XCTAssertTrue(last.isEmpty)
     }
 }

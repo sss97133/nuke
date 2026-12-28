@@ -129,3 +129,44 @@ final class MarketComparisonTests: XCTestCase {
         XCTAssertNotNil(result.byHouse["pcarmarket"]?.week)
     }
 }
+
+extension MarketComparisonTests {
+    func testMissingConversionsTravelWithTheReadingAndDoNotRemoveLots() throws {
+        let wire = #"""
+        {"columns":["taken_at","house","bid_usd","lots","lots_with_bid","bid_usd_converted","lots_unconverted"],
+         "points":[["2026-12-19T19:45:00Z","pcarmarket",100,4,4,125,0],
+                   ["2026-12-19T19:45:00Z","collecting-cars",100,5,4,125,0],
+                   ["2026-12-26T19:45:00Z","pcarmarket",140,4,4,140,0],
+                   ["2026-12-26T19:45:00Z","collecting-cars",100,6,6,170,2]],
+         "week_ago":{}}
+        """#
+        let series = try MarketSeries(data: Data(wire.utf8))
+        let all = series.total
+        XCTAssertEqual(all.last.dollars, 310)
+        XCTAssertEqual(all.last.lots, 10)
+        XCTAssertEqual(all.last.omission, "2 bids left out")
+        XCTAssertNil(all.change(inLots: false))
+        XCTAssertNil(all.comparison(at: all.last.time).difference(inLots: false))
+        XCTAssertEqual(all.comparison(at: all.last.time).difference(inLots: true), 1)
+        XCTAssertEqual(try XCTUnwrap(series.byHouse["pcarmarket"]?.change(inLots: false)), 0.12, accuracy: 1e-8)
+        XCTAssertNil(series.byHouse["collecting-cars"]?.change(inLots: false))
+        let prior = MarketSeries.Comparison(previous: all.last, current: all.week)
+        XCTAssertEqual(prior.bidGap, "Prior total partial")
+        XCTAssertNil(prior.change(inLots: false))
+        let invalid = wire.replacingOccurrences(of: "170,2", with: "170,7")
+        XCTAssertThrowsError(try MarketSeries(data: Data(invalid.utf8)))
+    }
+
+    func testMissingWeeklyCoverageUsesTheWeeklyCountAndLeavesOldWireReadable() throws {
+        let wire = #"""
+        {"columns":["taken_at","house","bid_usd","lots","lots_with_bid","bid_usd_converted"],
+         "points":[["2026-12-26T19:45:00Z","bringatrailer",125,4,4,150]],
+         "week_ago":{"bringatrailer":{"at":"2026-12-19T19:40:00Z","lots":3,"bid_usd_converted":135,"lots_unconverted":1}}}
+        """#
+        let series = try MarketSeries(data: Data(wire.utf8))
+        XCTAssertNil(series.total.last.omitted)
+        XCTAssertEqual(series.total.week?.omitted, 1)
+        XCTAssertNil(series.total.change(inLots: false))
+        XCTAssertNotNil(series.total.change(inLots: true))
+    }
+}

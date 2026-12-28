@@ -1,87 +1,129 @@
 // Photos has a stable place even without full access. PhotoKit is used only inside
 // the permitted surface. Reviewing uploaded sessions does not require the camera roll.
 import Photos
+import PhotosUI
 import SwiftUI
 
 struct PhotoHomeView: View {
-    let fullAccess: Bool
-    let hasAccess: Bool
+    let access: ProfileLibraryCount.Access
+    private var fullAccess: Bool { access == .full }
+    private var hasAccess: Bool { access != .none }
+    /// A limited grant always uses the system's selection. Do not substitute a full fetch
+    /// during a permission transition or when DEBUG has simulated a different permission.
+    private var selectionAvailable: Bool { access == .limited && ProfileLibraryCount.now == .limited }
+    @State private var editingSelection = false
     @State private var paperwork = false
     @State private var days = false
     @State private var albums = false
-    @State private var selection: Date?
-    @State private var all = false
+    @State private var selecting = false
     @State private var filing = false
-    @AppStorage("personalMode.v2") private var visibility = PersonalMode.blur
+    @State private var capture = false
+    @State private var years = false
 
     var body: some View {
         NavigationStack {
-            List {
-                if fullAccess {
-                    DestinationRow {
-                        DestinationButton("All photos", icon: "square.grid.3x3", id: "photos.all") { all = true }
-                        DestinationButton("Albums", icon: "rectangle.stack", id: "photos.albums") { albums = true }
-                        DestinationButton("Organize", icon: "tray.and.arrow.down", id: "photos.organize") { filing = true }
-                    }
-                    Section {
-                        PhotoMonthView { selection = $0 }
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 12, leading: 3, bottom: 10, trailing: 3))
+            Group {
+                if fullAccess || selectionAvailable {
+                    LibraryContents(selectedOnly: !fullAccess, selectMode: $selecting)
+                } else if hasAccess {
+                    ContentUnavailableView("Checking selected photos", systemImage: "photo.on.rectangle")
                 } else {
-                    Section {
-                        NavigationLink { PhotoDaysScreen() } label: {
-                            Label(hasAccess ? "Dates of selected photos" : "Photo days", systemImage: "calendar")
+                    List {
+                        Section {
+                            NavigationLink { PhotoDaysScreen() } label: {
+                                Label("Choose photos to view", systemImage: "photo.on.rectangle")
+                            }
+                            .accessibilityIdentifier("photos.access")
+                        } header: {
+                            Text("On this phone")
+                        } footer: {
+                            Text("Check photo access or keep working with photos already in Nuke.")
                         }
-                        .accessibilityIdentifier("photos.access")
-                    } header: {
-                        Text("On this phone")
-                    } footer: {
-                        Text(hasAccess ? "Dates cover only the photos you chose. Full access opens the library and albums."
-                                       : "Open Photo days to check access. Your Nuke records are available independently.")
+                        Section { filingButton; paperworkButton }
                     }
-                }
-                Section("Tools") {
-                    if fullAccess {
-                        Button { days = true } label: { Label("Recorded days", systemImage: "calendar.badge.checkmark") }
-                            .accessibilityIdentifier("photos.records")
-                    } else {
-                        Button { filing = true } label: { Label("Organize photos", systemImage: "tray.and.arrow.down") }
-                            .accessibilityIdentifier("photos.organize")
-                    }
-                    Button { paperwork = true } label: { Label("Scan paperwork", systemImage: "doc.viewfinder") }
-                        .accessibilityIdentifier("photos.paperwork")
-                    if hasAccess {
-                        NavigationLink {
-                            List { CaptureSections() }
-                                .navigationTitle("Capture").navigationBarTitleDisplayMode(.inline)
-                                .refreshable { await CaptureSections.syncNow() }
-                        } label: { Label("Capture and sync", systemImage: "arrow.triangle.2.circlepath") }
-                    }
+                    .navigationTitle("Photos")
+                    .navigationBarTitleDisplayMode(.inline)
                 }
             }
-            .navigationTitle("Photos")
-            .navigationBarTitleDisplayMode(.inline)
+            .background {
+                if selectionAvailable {
+                    PhotoSelectionPicker(presented: $editingSelection).frame(width: 0, height: 0)
+                }
+            }
             .toolbar {
-                if fullAccess {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Menu { PhotoVisibilityChoices() } label: {
-                            Label("Visibility", systemImage: visibility == .show ? "eye" : "eye.slash")
-                        }
-                            .accessibilityIdentifier("photos.visibility")
-                    }
+                if hasAccess && !selecting {
                     ToolbarItem(placement: .topBarLeading) {
-                        NavigationLink("Years") { PhotoDaysScreen() }
-                            .accessibilityIdentifier("photos.years")
+                        if fullAccess {
+                            Button("Albums") { albums = true }.accessibilityIdentifier("photos.albums")
+                        } else {
+                            Button("Edit selection") { editingSelection = true }
+                                .accessibilityIdentifier("photos.editSelection")
+                                .disabled(!selectionAvailable)
+                        }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            PhotoVisibilityChoices()
+                            Divider()
+                            Button { years = true } label: { Label("Years", systemImage: "calendar") }
+                                .accessibilityIdentifier("photos.years")
+                            if fullAccess {
+                                Button { days = true } label: { Label("Recorded days", systemImage: "calendar.badge.checkmark") }
+                                    .accessibilityIdentifier("photos.records")
+                            }
+                            filingButton
+                            paperworkButton
+                            Button { capture = true } label: { Label("Capture and sync", systemImage: "arrow.triangle.2.circlepath") }
+                        } label: {
+                            Label("Photo options", systemImage: "ellipsis")
+                        }
+                        .accessibilityIdentifier("photos.options")
                     }
                 }
             }
-            .navigationDestination(item: $selection) { date in LibraryContents(openingDay: date) }
-            .navigationDestination(isPresented: $all) { LibraryContents() }
+            .navigationDestination(isPresented: $years) { PhotoDaysScreen() }
+            .navigationDestination(isPresented: $capture) {
+                List { CaptureSections() }
+                    .navigationTitle("Capture").navigationBarTitleDisplayMode(.inline)
+                    .refreshable { await CaptureSections.syncNow() }
+            }
             .navigationDestination(isPresented: $filing) { PhotoFilingView() }
             .fullScreenCover(isPresented: $paperwork) { PaperworkScanView().onAppear { PaperworkQueue.shared.kick() } }
             .sheet(isPresented: $days) { LibraryDaysView() }
             .sheet(isPresented: $albums) { LibraryAlbumsView(userId: SupabaseService.currentUserId) }
+        }
+    }
+
+    private var filingButton: some View {
+        Button { filing = true } label: { Label("Organize photos", systemImage: "tray.and.arrow.down") }
+            .accessibilityIdentifier("photos.organize")
+    }
+
+    private var paperworkButton: some View {
+        Button { paperwork = true } label: { Label("Scan paperwork", systemImage: "doc.viewfinder") }
+            .accessibilityIdentifier("photos.paperwork")
+    }
+}
+
+/// A calendar is another way into the grid. Dismissing it without choosing a
+/// day preserves the exact place in the library, including the zoom level.
+struct PhotoCalendar: View {
+    let selectedOnly: Bool
+    let current: Date?
+    let select: (Date) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                PhotoMonthView(selectedOnly: selectedOnly, current: current, select: select)
+                    .padding()
+            }
+            .navigationTitle("Calendar")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
     }
 }
@@ -130,6 +172,8 @@ struct PhotoMonth {
 }
 
 private struct PhotoMonthView: View {
+    let selectedOnly: Bool
+    let current: Date?
     let select: (Date) -> Void
     @ObservedObject private var store = LibraryStore.shared
     @Environment(\.calendar) private var calendar
@@ -147,7 +191,7 @@ private struct PhotoMonthView: View {
 
     private var period: Period {
         Period(source: ObjectIdentifier(store.assets), calendar: calendar,
-               date: target ?? store.asset(at: 0)?.creationDate)
+               date: target ?? current ?? store.asset(at: 0)?.creationDate)
     }
 
     var body: some View {
@@ -155,19 +199,18 @@ private struct PhotoMonthView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let month, loaded == key {
                 selector(month)
+                let ordered = month.days.values.sorted(by: { $0.start > $1.start })
+                if let day = ordered.first {
+                    dayButton(day)
+                    DayPreview(group: day, select: select)
+                }
                 if type.isAccessibilitySize {
-                    ForEach(month.days.values.sorted(by: { $0.start > $1.start })) { day in
-                        dayButton(day)
-                    }
+                    ForEach(ordered.dropFirst()) { day in dayButton(day) }
                 } else {
                     grid(month)
-                    if let day = month.days.max(by: { $0.key < $1.key })?.value {
-                        dayButton(day)
-                        DayPreview(group: day, select: select)
-                    }
                 }
             } else if key.date == nil || loaded == key {
-                Text(store.count > 0 ? "No dated photos" : "No photos on this phone")
+                Text(store.count > 0 ? "No dated photos" : (selectedOnly ? "No photos selected" : "No photos on this phone"))
                     .foregroundStyle(.secondary).padding(.vertical, 8)
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 140)
@@ -311,7 +354,7 @@ private struct DayPreview: View {
     }
 
     var body: some View {
-        let samples = group.indices.prefix(4).compactMap { index -> Preview? in
+        let samples = group.indices.prefix(6).compactMap { index -> Preview? in
             guard let asset = store.asset(at: index) else { return nil }
             return Preview(id: asset.localIdentifier, index: index)
         }
@@ -329,15 +372,13 @@ private struct DayPreview: View {
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("photos.covered")
             } else {
-                HStack(spacing: 3) {
+                let columns = visible.count == 1 ? 1 : (visible.count == 2 || visible.count == 4 ? 2 : 3)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 3), count: columns), spacing: 3) {
                     ForEach(visible) { sample in
-                        LibraryCell(index: sample.index, expectedID: sample.id) { id in
+                        LibraryCell(index: sample.index, expectedID: sample.id, single: visible.count == 1) { id in
                             if id == sample.id { opened = sample }
                         }.clipShape(RoundedRectangle(cornerRadius: 5))
                             .accessibilityIdentifier("photos.preview.\(sample.index)")
-                    }
-                    ForEach(0..<(4 - visible.count), id: \.self) { _ in
-                        Color.clear.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
                     }
                 }
             }
@@ -352,6 +393,31 @@ private struct DayPreview: View {
             } else {
                 ContentUnavailableView("Photo changed", systemImage: "photo")
                     .safeAreaInset(edge: .bottom) { Button("Close") { opened = nil } }
+            }
+        }
+    }
+}
+
+/// Presents Apple's editor from this Photos stack only after the person taps Edit selection.
+/// PhotoKit applies the choice. Never request a broader grant or pass identifiers to a writer.
+private struct PhotoSelectionPicker: UIViewControllerRepresentable {
+    @Binding var presented: Bool
+
+    final class Host: UIViewController {
+        var showing = false
+    }
+
+    func makeUIViewController(context: Context) -> Host { Host() }
+
+    func updateUIViewController(_ host: Host, context: Context) {
+        guard presented, !host.showing, host.viewIfLoaded?.window != nil,
+              ProfileLibraryCount.now == .limited else { return }
+        host.showing = true
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: host) { _ in
+            Task { @MainActor in
+                host.showing = false
+                presented = false
+                LibraryStore.shared.readIfAllowed(reloadSelection: true)
             }
         }
     }

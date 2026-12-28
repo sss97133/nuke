@@ -115,13 +115,16 @@ private struct WeekCol: Identifiable {
 
 // ─── Builder ─────────────────────────────────────────────────────────────────
 
-private func buildWeekCols(days: [DayRecord]) -> [WeekCol] {
+private func buildWeekCols(days: [DayRecord], timeZone: TimeZone) -> [WeekCol] {
     guard !days.isEmpty else { return [] }
 
-    let cal = Calendar.current
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = timeZone
     let fmt = DateFormatter()
-    fmt.dateFormat = "yyyy-MM-dd"
     fmt.locale = Locale(identifier: "en_US_POSIX")
+    fmt.calendar = cal
+    fmt.timeZone = timeZone
+    fmt.dateFormat = "yyyy-MM-dd"
 
     // Lookup maps
     var countByDay: [String: Int] = [:]
@@ -146,9 +149,7 @@ private func buildWeekCols(days: [DayRecord]) -> [WeekCol] {
 
     // Sunday on or before earliest
     func startOfWeekSunday(_ d: Date) -> Date {
-        var comps = cal.dateComponents([.yearForWeekOfYear, .weekOfYear, .weekday], from: d)
-        comps.weekday = 1   // Sunday
-        return cal.date(from: comps) ?? d
+        cal.date(byAdding: .day, value: 1 - cal.component(.weekday, from: d), to: d) ?? d
     }
 
     var cursor = startOfWeekSunday(earliest)
@@ -201,7 +202,8 @@ private func buildWeekCols(days: [DayRecord]) -> [WeekCol] {
             yearLabel: yearLabel
         ))
 
-        cursor = cal.date(byAdding: .weekOfYear, value: 1, to: cursor) ?? today
+        guard let next = cal.date(byAdding: .day, value: 7, to: cursor), next > cursor else { break }
+        cursor = next
     }
 
     return weekCols
@@ -220,7 +222,10 @@ struct BarcodeTimeline: View {
     // Day index for onSelect
     private var dayIndex: [String: DayRecord]
 
-    init(days: [DayRecord], onSelect: @escaping (DayRecord) -> Void) {
+    private let timeZone: TimeZone
+
+    init(days: [DayRecord], timeZone: TimeZone = .current, onSelect: @escaping (DayRecord) -> Void) {
+        self.timeZone = timeZone
         self.days = days
         self.onSelect = onSelect
         var idx: [String: DayRecord] = [:]
@@ -273,8 +278,11 @@ struct BarcodeTimeline: View {
                         }
                     }
 
-                    // Week columns
-                    HStack(alignment: .top, spacing: cellGap) {
+                    .accessibilityHidden(true)
+
+                    // A long history can contain tens of thousands of blank squares.
+                    // Keep the viewport bounded and expose only days a person can open.
+                    LazyHStack(alignment: .top, spacing: cellGap) {
                         ForEach(weekCols) { week in
                             WeekColView(
                                 week: week,
@@ -290,6 +298,7 @@ struct BarcodeTimeline: View {
                             )
                         }
                     }
+                    .frame(height: monthRowH + cellSide * 7 + cellGap * 6 + 14, alignment: .top)
                     .id("grid")
                 }
                 .padding(.horizontal, 12)
@@ -305,7 +314,7 @@ struct BarcodeTimeline: View {
     }
 
     private func recompute() {
-        weekCols = buildWeekCols(days: days)
+        weekCols = buildWeekCols(days: days, timeZone: timeZone)
     }
 }
 
@@ -331,6 +340,8 @@ private struct WeekColView: View {
                 }
             }
 
+            .accessibilityHidden(true)
+
             // 7 day cells
             VStack(spacing: cellGap) {
                 ForEach(week.cells) { cell in
@@ -349,8 +360,10 @@ private struct WeekColView: View {
                     .font(.system(size: 7))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .frame(width: cellSide * 2.5, alignment: .leading)
+                    .fixedSize()
+                    .frame(width: cellSide, alignment: .leading)
                     .padding(.top, 2)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -396,18 +409,17 @@ private struct CellView: View {
     }
 
     var body: some View {
-        Rectangle()
+        let square = Rectangle()
             .fill(fillColor)
             .frame(width: side, height: side)
             .overlay(Rectangle().stroke(strokeColor, lineWidth: 0.5))
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard cell.inRange && cell.count > 0 else { return }
-                onTap(cell.id)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Activity on \(cell.id)")
-            .accessibilityIdentifier("timeline.day.\(cell.id)")
-            .accessibilityAddTraits(cell.inRange && cell.count > 0 ? .isButton : [])
+        if cell.inRange && cell.count > 0 {
+            Button { onTap(cell.id) } label: { square.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Activity on \(cell.id)")
+                .accessibilityIdentifier("timeline.day.\(cell.id)")
+        } else {
+            square.accessibilityHidden(true)
+        }
     }
 }

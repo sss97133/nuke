@@ -72,6 +72,7 @@ struct LibraryDateStrip: View {
     let date: Date?
     let focused: LibraryDates.Group?
     let leading: Int?
+    var selectedOnly = false
     let jumpToIndex: (Int) -> Void
     let select: (LibraryDates.Group?) -> Void
     @Environment(\.calendar) private var calendar
@@ -102,22 +103,22 @@ struct LibraryDateStrip: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("library.date")
-                .accessibilityHint("Choose a year and month")
+                .accessibilityHint("Open the calendar")
                 if !type.isAccessibilitySize { Spacer(minLength: 4) }
                 if focused != nil {
                     Button { select(nil) } label: {
-                        Label("All photos", systemImage: "square.grid.3x3")
+                        Label(selectedOnly ? "Selected" : "All photos", systemImage: "square.grid.3x3")
                             .font(.subheadline.weight(.medium)).frame(minHeight: 44)
                     }.accessibilityIdentifier("library.all")
                 } else if let day {
                     Button { select(day) } label: {
                         HStack(spacing: 4) {
-                            Text(day.indices.count == 1 ? "1 photo" : "\(day.indices.count.formatted()) photos")
+                            Text("View day (\(day.indices.count.formatted()))")
                             Image(systemName: "chevron.right").font(.caption2.weight(.bold))
                         }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
                     }
                     .accessibilityIdentifier("library.thisDay")
-                    .accessibilityHint("Show just this day")
+                    .accessibilityLabel(day.indices.count == 1 ? "Show this day, 1 photo" : "Show this day, \(day.indices.count.formatted()) photos")
                 }
             }
             if let focused {
@@ -144,11 +145,9 @@ struct LibraryDateStrip: View {
             loaded = key
         }
         .sheet(isPresented: $jump) {
-            LibraryDatePicker(assets: assets, current: date) { month in
+            PhotoCalendar(selectedOnly: selectedOnly, current: date) { chosen in
                 jump = false
-                let source = LibraryDates(assets, calendar: calendar)
-                if month.indices.lowerBound < source.count, let date = source.dateAt(month.indices.lowerBound),
-                   let day = source.group(.day, at: date) { select(day) }
+                if let day = LibraryDates(assets, calendar: calendar).group(.day, at: chosen) { select(day) }
             }
         }
         .onChange(of: ObjectIdentifier(assets)) { _, _ in jump = false }

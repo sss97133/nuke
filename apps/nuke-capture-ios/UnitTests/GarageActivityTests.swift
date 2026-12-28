@@ -42,6 +42,37 @@ final class GarageActivityTests: XCTestCase {
 
     // MARK: Photos
 
+    func testPhotoTapKeepsTheOriginalLocalDayAcrossMidnightAndRechecksEachFrame() throws {
+        let old = "00000000-0000-4000-8000-00000000ea01"
+        let new = "00000000-0000-4000-8000-00000000ea02"
+        let before = "2026-11-02T23:59:50Z", after = "2026-11-03T00:00:10Z"
+        var local = calendar
+        local.timeZone = TimeZone(secondsFromGMT: -4 * 3_600)!
+        func make(_ id: String = new, _ at: String = after, car: String? = nil, sensitive: Bool = false,
+                  imported: String? = nil, url: String = "https://example.test/a.jpg") -> GarageActivityPhotoRow {
+            GarageActivityPhotoRow(id: id, vehicle_id: car ?? mustang, image_url: url, thumbnail_url: nil,
+                taken_at: at, source: nil, photo_imported_at: imported, is_sensitive: sensitive)
+        }
+        let older = make(old, before)
+        let hidden = make("00000000-0000-4000-8000-00000000ea03", sensitive: true)
+        let items = GarageActivityBuild.photoEvents([older, make(), hidden], vehicles: vehicles, now: now, calendar: local)
+        XCTAssertEqual(items.count, 1)
+        let entry = try XCTUnwrap(items.first)
+        XCTAssertEqual(entry.frames.map(\.id), [new, old])
+        XCTAssertEqual(entry.headline, "2 new photos on 1967 Ford Mustang")
+        let current = make(url: "https://example.test/available.jpg")
+        let checked = GarageActivityBuild.currentPhotos(for: entry, rows: [older, hidden, current])
+        XCTAssertEqual(checked.map { $0.id.uuidString.lowercased() }, [new, old])
+        XCTAssertEqual(checked.first?.image_url, "https://example.test/available.jpg")
+        for changed in [make(car: coupe), make(sensitive: true), make(new, before), make(imported: after),
+                        make(url: "file:///example.jpg"), make(url: "https://person@example.test/a.jpg")] {
+            let photos = GarageActivityBuild.currentPhotos(for: entry, rows: [older, changed])
+            XCTAssertEqual(photos.map { $0.id.uuidString.lowercased() }, [old])
+        }
+        XCTAssertTrue(GarageActivityBuild.currentPhotos(for: entry, rows: []).isEmpty)
+        XCTAssertTrue(GarageActivityBuild.currentPhotos(for: entry, rows: [current, current]).isEmpty)
+    }
+
     func testPhotosAreGroupedPerVehicleDayAndPlacedByTakenAtNotUpload() {
         let rows = [
             GarageActivityPhotoRow(id: "p1", vehicle_id: mustang, image_url: "https://img.example/1.jpg", thumbnail_url: nil,

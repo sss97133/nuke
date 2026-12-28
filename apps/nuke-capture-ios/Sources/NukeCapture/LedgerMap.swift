@@ -2320,6 +2320,9 @@ struct LedgerMapView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 6)
             .padding(.top, 2)
+            // The system owns Back at the root. Within Sales, the same position
+            // returns to the preceding selection instead of leaving the map.
+            .navigationBarBackButtonHidden(hasParent)
             .toolbar { ledgerToolbar }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .offset(x: min(backSwipeTranslation, 100) * 0.3)
@@ -2329,14 +2332,14 @@ struct LedgerMapView: View {
         .coordinateSpace(.named("ledger.screen"))
         .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .named("ledger.screen"))
             .updating($backSwipeTranslation) { [lineBottom, showsMarketLine] value, state, _ in
-                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24,
+                guard hasParent, value.startLocation.x < 24,
                       !(showsMarketLine && value.startLocation.y < lineBottom) else { return }
                 if value.translation.width > 0 && abs(value.translation.height) < value.translation.width * 0.6 {
                     state = value.translation.width
                 }
             }
             .onEnded { value in
-                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24,
+                guard hasParent, value.startLocation.x < 24,
                       !(showsMarketLine && value.startLocation.y < lineBottom) else { return }
                 let width = value.translation.width
                 guard width > 24, abs(value.translation.height) < width * 0.6,
@@ -2538,27 +2541,33 @@ struct LedgerMapView: View {
 
     // MARK: - Header & Controls
 
+    private var hasParent: Bool {
+        selectedMake != nil || presentation == .chart || (usesZoomCanvas && !zoomPath.isEmpty)
+    }
+
+    private var backTitle: String {
+        if presentation == .chart { return "Back to map" }
+        if canvasOpenedKey == pathKey { return "Back to sales map" }
+        return "Back to " + (crumbs.dropLast().last?.label ?? "Sales")
+    }
+
     /// One glass row: back, where you are (each crumb jumps there), the view and the details sheet,
     /// then the measure line with its denominator and clock.
     @ToolbarContentBuilder private var ledgerToolbar: some ToolbarContent {
+        if hasParent {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { goBack() } label: {
+                    Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                }
+                .accessibilityLabel(backTitle)
+                .accessibilityIdentifier("ledger.back")
+            }
+        }
         ToolbarItem(placement: .principal) {
             let compact = verticalSizeClass == .compact
             let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
-                HStack(spacing: 0) {
-                    if selectedMake != nil || presentation == .chart || (usesZoomCanvas && !zoomPath.isEmpty) {
-                        Button { goBack() } label: {
-                            Image(systemName: "chevron.left").font(.subheadline.weight(.semibold))
-                                .frame(width: 26, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Back")
-                        .accessibilityHint("Returns one step in the current market selection")
-                        .accessibilityIdentifier("ledger.back")
-                    }
-                    breadcrumbsBar
-                }
+                breadcrumbsBar
                 // The longest form that fits on one line at full size; the whole line is always the spoken label.
                 let forms = headerMeasureForms
                 ViewThatFits(in: .horizontal) {
@@ -2570,9 +2579,8 @@ struct LedgerMapView: View {
                 .accessibilityLabel(forms[0])
                 .accessibilityIdentifier("ledger.measure")
             }
-            // Never wider than the room between the bar's side items: a long path ("Market › Mercedes-Benz") slid
-            // under the section menu, and taps on its back chevron went there. The path folds or truncates instead.
-            .frame(maxWidth: max(140, barWidth - 242))
+            // Leave room for one navigation control on each side.
+            .frame(maxWidth: max(140, barWidth - 158))
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {

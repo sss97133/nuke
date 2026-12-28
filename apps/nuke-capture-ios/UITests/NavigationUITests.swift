@@ -105,8 +105,11 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["Inbox"].exists)
         photos.tap()
-        XCTAssertTrue(app.buttons[status == "full" ? "photos.all" : "photos.access"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons[status == "full" ? "photos.albums" : status == "limited" ? "photos.editSelection" : "photos.access"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons["photos.albums"].exists, status == "full")
+        XCTAssertEqual(app.buttons["photos.options"].exists, status != "off")
+        XCTAssertEqual(app.buttons["photos.access"].exists, status == "off")
+        XCTAssertEqual(app.buttons["photos.editSelection"].exists, status == "limited")
         if status == "full" {
             app.buttons["photos.albums"].firstMatch.tap()
             XCTAssertTrue(app.navigationBars["Albums"].waitForExistence(timeout: 10), app.debugDescription)
@@ -432,8 +435,7 @@ final class NavigationUITests: XCTestCase {
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.55 : 0.4)))
         }
         photo.swipeLeft()
-        if !app.staticTexts["2 / 3"].waitForExistence(timeout: 5) { photo.swipeLeft() }
-        XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 5), "the reel pages through the car's photos")
+        XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 8), "one swipe lands on the second photo")
         let top = XCTAttachment(screenshot: app.screenshot()); top.name = "garage-cards-top"; top.lifetime = .keepAlways; add(top)
         // The two recent cars are 2 and 40 days old (UTC), so early in a year they fall under two headings.
         let year: (Int) -> String = { daysAgo in
@@ -468,7 +470,7 @@ final class NavigationUITests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         let profile = app.descendants(matching: .any).matching(identifier: "garage.vehicle.profile.00000000-0000-4000-8000-00000000c101").firstMatch
-        // The VIN keeps its own tap (copy); anywhere else on the card, here the record line, opens the profile.
+        // The VIN keeps its own tap (copy). The record line opens the profile.
         let vin = app.buttons["Copy VIN FX87X3N100001"].firstMatch
         let record = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Mar 2021")).firstMatch
         for _ in 0..<6 where !(vin.exists && vin.isHittable && record.isHittable) {
@@ -550,6 +552,62 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(identity.waitForExistence(timeout: 8), app.debugDescription)
         back.tap()
         XCTAssertTrue(person.waitForExistence(timeout: 5), "returning must preserve the search results")
+    }
+
+    private func openGaragePhotoEntry(_ mode: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
+        app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "garage-cards", "NUKE_FIXTURE_GARAGE_ACTIVITY": mode]
+        app.launch()
+        let garage = app.tabBars.buttons["Garage"].firstMatch
+        XCTAssertTrue(garage.waitForExistence(timeout: 12))
+        garage.tap()
+        let activity = app.buttons["garage.activity"].firstMatch
+        XCTAssertTrue(activity.waitForExistence(timeout: 10))
+        activity.tap()
+        let entry = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'garage.activity.photos:'")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 12))
+        XCTAssertTrue(entry.label.hasPrefix("2 new photos on 1973 Fixture Coupe"))
+        entry.tap()
+        return app
+    }
+
+    func testGaragePhotoActivityOpensThosePhotosAndReturnsWithoutWriting() {
+        let app = openGaragePhotoEntry("available")
+        let photo = app.images["gallery.loaded-image"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 12))
+        let position = app.staticTexts["gallery.position"].firstMatch
+        XCTAssertEqual(position.label, "1 of 2")
+        app.swipeLeft()
+        let retry = app.buttons["gallery.retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 8), "a broken photo must stop loading")
+        XCTAssertEqual(position.label, "2 of 2")
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), "resume on the same frame after rechecking the group")
+        XCTAssertEqual(position.label, "2 of 2")
+        retry.tap()
+        XCTAssertTrue(retry.waitForExistence(timeout: 8))
+        app.swipeRight()
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Activity"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'garage.activity.photos:'")).firstMatch.exists)
+        let car = app.buttons["garage.activity.car.00000000-0000-4000-8000-00000000c101"].firstMatch
+        XCTAssertTrue(car.waitForExistence(timeout: 8))
+        car.tap()
+        let profile = app.descendants(matching: .any)["garage.activity.profile.00000000-0000-4000-8000-00000000c101"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
+    }
+
+    func testGaragePhotoActivityDoesNotShowAWithdrawnImage() {
+        let app = openGaragePhotoEntry("withdrawn")
+        XCTAssertTrue(app.staticTexts["Photos unavailable"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.images["gallery.loaded-image"].exists)
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Activity"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
     private func openUnresolvedGarageStatement(_ mode: String = "") -> XCUIApplication {
@@ -636,5 +694,53 @@ final class NavigationUITests: XCTestCase {
         input.typeText("https://bringatrailer.com/listing/not-on-nuke/\n")
         XCTAssertTrue(app.staticTexts["That car isn't on Nuke yet. Sign in to add it."].waitForExistence(timeout: 10), app.debugDescription)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "welcome-one-page"; shot.lifetime = .keepAlways; add(shot)
+    }
+}
+
+extension NavigationUITests {
+    func testGarageOpensRecordedDaysAndLogBookWithoutOpeningProfile() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
+        app.launchEnvironment["NUKE_FIXTURE_SCENARIO"] = "garage-cards"
+        app.launch()
+        let garage = app.tabBars.buttons["Garage"].firstMatch
+        XCTAssertTrue(garage.waitForExistence(timeout: 12))
+        garage.tap()
+        let id = "00000000-0000-4000-8000-00000000c101"
+        let days = app.buttons["garage.timeline." + id].firstMatch
+        let log = app.buttons["garage.logbook." + id].firstMatch
+        XCTAssertTrue(reveal(days, in: app))
+        days.tap()
+        XCTAssertTrue(app.navigationBars["Recorded days"].waitForExistence(timeout: 8))
+        let twoDocuments = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'garage.day.' AND label CONTAINS '2 documents'")).firstMatch
+        XCTAssertTrue(reveal(twoDocuments, in: app))
+        twoDocuments.tap()
+        XCTAssertTrue(app.staticTexts["2 documents recorded"].waitForExistence(timeout: 8))
+        let line = app.buttons["garage.document.00000000-0000-4000-8000-00000000a191"]
+        XCTAssertTrue(line.waitForExistence(timeout: 10))
+        line.tap()
+        XCTAssertTrue(app.staticTexts["Differential bearing kit"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Pinion seal"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        app.buttons["garage.document.00000000-0000-4000-8000-00000000a192"].tap()
+        XCTAssertTrue(app.staticTexts["Pinion seal"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Differential bearing kit"].exists)
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(line.waitForExistence(timeout: 8))
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Recorded days"].waitForExistence(timeout: 8))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(log.waitForExistence(timeout: 8))
+        log.tap()
+        XCTAssertTrue(app.staticTexts["Fixture note: rear end rebuilt over the winter."].waitForExistence(timeout: 10))
+        let draft = app.descendants(matching: .any)["garage.log.text"]
+        XCTAssertFalse(draft.exists)
+        app.buttons["garage.log.add"].tap()
+        XCTAssertTrue(draft.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["garage.log.save"].isEnabled)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(days.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.descendants(matching: .any)["garage.vehicle.profile." + id].exists)
     }
 }

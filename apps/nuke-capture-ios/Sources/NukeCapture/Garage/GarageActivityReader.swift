@@ -61,14 +61,36 @@ enum GarageActivityReader {
         return nil
     }
 
+    /// Use the same signed-in projection and gallery gate for the entry and the viewer.
+    private static func activityPhotos() -> PostgrestFilterBuilder {
+        VehicleGalleryImage.eligible(SupabaseService.client.from("vehicle_images")
+            .select("id,vehicle_id,image_url,thumbnail_url,taken_at,is_sensitive,source,photo_imported_at:exif_data->>imported_at"))
+            .not("is_sensitive", operator: .is, value: "true")
+    }
+
+    /// Do not use the headline image, an old gallery cache or a vehicle-wide
+    /// photo page. Revalidate only these IDs just before presenting them.
+    static func openPhotos(_ event: GarageActivityEvent, account: String) async throws -> [VehicleGalleryImage] {
+        guard event.kind == .photos, UUID(uuidString: event.vehicleId) != nil,
+              account == SupabaseService.currentUserId else { return [] }
+        let ids = event.frames.compactMap { UUID(uuidString: $0.id)?.uuidString.lowercased() }
+        let current: [GarageActivityPhotoRow] = try await rows(ids) { chunk in
+            guard !Task.isCancelled, account == SupabaseService.currentUserId else { throw CancellationError() }
+            return try await activityPhotos()
+                .eq("vehicle_id", value: event.vehicleId)
+                .in("id", values: chunk)
+                .limit(chunk.count).execute().value
+        }
+        guard !Task.isCancelled, account == SupabaseService.currentUserId else { throw CancellationError() }
+        return GarageActivityBuild.currentPhotos(for: event, rows: current)
+    }
+
     private static func photoEvents(_ ids: [String], _ v: GarageActivityVehicles, _ since: Date, _ now: Date,
                                     _ calendar: Calendar) async -> [GarageActivityEvent]? {
         do {
             let sinceISO = iso(since)
             let found: [GarageActivityPhotoRow] = try await rows(ids) { chunk in
-                try await VehicleGalleryImage.eligible(
-                    SupabaseService.client.from("vehicle_images")
-                        .select("id,vehicle_id,image_url,thumbnail_url,taken_at,source,photo_imported_at:exif_data->>imported_at"))
+                try await activityPhotos()
                     .in("vehicle_id", values: chunk)
                     .gte("taken_at", value: sinceISO)
                     .order("taken_at", ascending: false)

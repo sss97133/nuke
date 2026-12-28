@@ -69,6 +69,7 @@ enum FixtureBackend {
     private static let browseReadLock = NSLock()
     private static var browseLiveAttempts = 0
     private static var browseAskAttempts = 0
+    private static var browseCasesAttempts = 0
     private static var browsePageFailureAttempts = 0
     private static var discussionPageAttempts = 0
     private static var browseAnalogAttempts = 0
@@ -583,6 +584,23 @@ enum FixtureBackend {
             // Only the owned car has a reel; the query names its vehicle.
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let owned = items.contains { $0.name == "vehicle_id" && $0.value == "eq.\(GarageCardFixtures.owned)" }
+            if let mode = ProcessInfo.processInfo.environment["NUKE_FIXTURE_GARAGE_ACTIVITY"] {
+                let feed = items.contains { $0.name == "vehicle_id" && $0.value?.hasPrefix("in.") == true }
+                let opened = owned && items.contains { $0.name == "id" && $0.value?.hasPrefix("in.") == true }
+                if feed || opened { return ok(GarageCardFixtures.activityPhotos(mode, opened: opened)) }
+            }
+            if let lower = items.first(where: { $0.name == "taken_at" && $0.value?.hasPrefix("gte.") == true })?.value {
+                // A calendar query returns gallery rows for just that day. A reel is
+                // a different projection and has no individual photo identifiers.
+                let key = String(lower.dropFirst(4))
+                guard owned, key == GarageCardFixtures.day(2),
+                      items.contains(where: { $0.name == "taken_at" && $0.value == "lt.\(GarageCardFixtures.day(1))" })
+                else { return ok("[]") }
+                return ok("""
+                [{"id":"00000000-0000-4000-8000-00000000eb01","image_url":"\(GarageCardFixtures.cover)",
+                  "taken_at":"\(key)T10:00:00Z","labels":[],"ai_processing_status":"pending"}]
+                """)
+            }
             return ok(owned ? GarageCardFixtures.reel() : "[]")
         }
         if scenario == "navigation-garage", ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "photos",
@@ -711,10 +729,19 @@ enum FixtureBackend {
                 let env = ProcessInfo.processInfo.environment
                 switch name {
                 case "market_pulse_live": return ok(#"{"auctions":[]}"#)
-                case "card_cabinets": return ok(env["FINDS_CABINETS"] ?? "[]")
+                case "card_cabinets":
+                    if env["FINDS_RETRY"] == "1" {
+                        browseReadLock.lock()
+                        browseCasesAttempts += 1
+                        let first = browseCasesAttempts == 1
+                        browseReadLock.unlock()
+                        if first { return (503, Data()) }
+                    }
+                    return ok(env["FINDS_CABINETS"] ?? "[]")
                 case "classified_ask_board":
+                    let noCase = env["FINDS_RETRY"] == "1" && args["p_cabinet"] == nil
                     guard args["p_low_ask"] == nil, args["p_ebay_private"] == nil,
-                          args["p_cabinet"] as? Int == 5 else { return (400, Data()) }
+                          noCase || args["p_cabinet"] as? Int == 5 else { return (400, Data()) }
                     return ok(env["FINDS_ORDINARY"] ?? "{}")
                 case "classified_ask_finds":
                     guard args["p_cabinet"] == nil, let low = args["p_low_ask"] as? Bool,
@@ -761,6 +788,9 @@ enum FixtureBackend {
                     return (201, (try? JSONSerialization.data(withJSONObject: [stored])) ?? Data("[]".utf8))
                 }
                 return (201, Data("[]".utf8))
+            }
+            if name == "receipt_vehicle_links", scenario == "garage-cards" {
+                return ok(GarageCardFixtures.currentLink(url))
             }
             return table(name)
         }
@@ -944,6 +974,8 @@ enum FixtureBackend {
         case "get_user_garage" where scenario == "garage-cards": return ok(GarageCardFixtures.garage())
         case "get_my_garage_owner_corrections" where scenario == "garage-cards": return garageCorrections(args)
         case "my_unorganized_photo_count" where scenario == "garage-cards": return ok("37")
+        case "get_vehicle_day_documents" where scenario == "garage-cards":
+            return ok(GarageCardFixtures.linkedDocuments(args))
         case "get_vehicle_contribution_days_batch":
             // The garage cards' day reader: rows for the cards scenario, a successful empty answer elsewhere.
             return ok(scenario == "garage-cards" ? GarageCardFixtures.timelines() : "[]")
@@ -1061,6 +1093,22 @@ enum FixtureBackend {
         case "contact_thread_read" where args["p_request_id"] as? String == ReviewFixtures.requestID:
             return ok(ReviewFixtures.thread)
         case "contact_thread_read": return ok(ContactFixtures.thread)
+        case "my_signature_queue" where scenario == "day-review":
+            return ok(#"""
+            {"viewer":{"context":"self","slots":[],"money_visible":false,"contact_visible":false,"decided_from":"auth.uid()","identity_bridge":"none"},
+             "as_of":"2026-10-28T07:00:00Z",
+             "items":[
+              {"kind":"work_session","ref_id":"00000000-0000-4000-8000-00000000d001",
+               "vehicle":{"vehicle_id":"00000000-0000-4000-8000-00000000d201","year":1977,"make":"Chevrolet","model":"Blazer"},
+               "clock":{"session_date":"2026-10-27"},"capture_span_minutes":75,
+               "sign":{"rpc":"confirm_work_session","binds":"self-confirmation of a photo-derived work day","does_not_bind":["payment"]}},
+              {"kind":"work_session","ref_id":"00000000-0000-4000-8000-00000000d002",
+               "vehicle":{"vehicle_id":"00000000-0000-4000-8000-00000000d201","year":1977,"make":"Chevrolet","model":"Blazer"},
+               "clock":{"session_date":"2026-10-26"},"capture_span_minutes":95,
+               "sign":{"rpc":"confirm_work_session","binds":"self-confirmation of a photo-derived work day","does_not_bind":["payment"]}}
+             ],
+             "coverage":{"returned":2,"total":2,"limit":250,"kinds":["work_session"]}}
+            """#)
         case "my_signature_queue" where scenario == "inbox-terms" || scenario == "inbox-revised":
             return ok(ReviewFixtures.queue(previousVersion: scenario == "inbox-revised"))
         case "my_signature_queue" where scenario == "signature-missing-job":
@@ -1404,7 +1452,8 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
             deliver(status: 200, data: CardImprintFixtures.artBytes, contentType: "image/png")
             return
         }
-        if FixtureBackend.scenario == "research-photo", request.url == ResearchPhotoFixtures.assetURL {
+        if ["research-photo", "garage-cards"].contains(FixtureBackend.scenario),
+           request.url == ResearchPhotoFixtures.assetURL {
             deliver(status: 200, data: ResearchPhotoFixtures.png, contentType: "image/png")
             return
         }

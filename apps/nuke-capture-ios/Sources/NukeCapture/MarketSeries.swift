@@ -12,6 +12,14 @@ struct MarketSeries {
         let dollars: Double
         let lots: Int
         let segment: Int
+        /// Already counted in the lots. Missing high bids have no USD equivalent.
+        /// Nil is a legacy reading without the coverage field.
+        var omitted: Int? = nil
+        var partial: Bool { (omitted ?? 0) > 0 }
+        var omission: String? {
+            guard let omitted, omitted > 0 else { return nil }
+            return NukeDisplay.count(omitted, "bid") + " left out"
+        }
         var id: Date { time }
 
         func value(lots: Bool) -> Double { lots ? Double(self.lots) : dollars }
@@ -68,13 +76,18 @@ struct MarketSeries {
         let previous: Point?
         let current: Point?
 
+        var bidGap: String? {
+            if let note = current?.omission { return note }
+            return previous?.partial == true ? "Prior total partial" : nil
+        }
+
         func difference(inLots: Bool) -> Double? {
-            guard let previous, let current else { return nil }
+            guard let previous, let current, inLots || bidGap == nil else { return nil }
             return current.value(lots: inLots) - previous.value(lots: inLots)
         }
 
         func change(inLots: Bool) -> Double? {
-            guard let previous, let current else { return nil }
+            guard let previous, let current, inLots || bidGap == nil else { return nil }
             let prior = previous.value(lots: inLots)
             guard prior > 0 else { return nil }
             return current.value(lots: inLots) / prior - 1
@@ -99,11 +112,13 @@ struct MarketSeries {
         let at: String
         let lots: Int
         let bid_usd_converted: Double?
+        let lots_unconverted: Int?
     }
     private struct Row: Decodable {
         let at, house: String
         let lots: Int
         let usd: Double?
+        let omitted: Int?
 
         init(from decoder: Decoder) throws {
             var c = try decoder.unkeyedContainer()
@@ -113,6 +128,7 @@ struct MarketSeries {
             lots = try c.decode(Int.self)
             _ = try c.decode(AnyValue.self)
             usd = try c.decodeIfPresent(Double.self)
+            omitted = c.isAtEnd ? nil : try? c.decodeIfPresent(Int.self)
         }
     }
 
@@ -121,6 +137,12 @@ struct MarketSeries {
         let fields = ["taken_at", "house", "bid_usd", "lots", "lots_with_bid", "bid_usd_converted"]
         let invalid = URLError(.cannotParseResponse)
         guard wire.columns.starts(with: fields) else { throw invalid }
+        let hasCoverage = wire.columns.dropFirst(fields.count).first == "lots_unconverted"
+        func omissions(_ all: [Int?]) -> Int? {
+            let known = all.compactMap { $0 }
+            let missed = known.reduce(0, +)
+            return missed > 0 || known.count == all.count ? missed : nil
+        }
         let grouped = Dictionary(grouping: wire.points, by: \.at)
         var readings: [(Date, [String: Row])] = []
         for (at, rows) in grouped {
@@ -128,6 +150,7 @@ struct MarketSeries {
             var keyed = [String: Row]()
             for row in rows {
                 guard !row.house.isEmpty, (0...Int(Int32.max)).contains(row.lots),
+                      !hasCoverage || row.omitted.map({ (0...row.lots).contains($0) }) != false,
                       keyed.updateValue(row, forKey: row.house) == nil else { throw invalid }
             }
             readings.append((time, keyed))
@@ -162,15 +185,17 @@ struct MarketSeries {
                 interrupted = false
                 let dollars = bids.reduce(0, +)
                 guard Int(exactly: dollars.rounded()) != nil else { throw invalid }
-                points.append(Point(time: time, dollars: dollars, lots: rows.map(\.lots).reduce(0, +), segment: segment))
+                points.append(Point(time: time, dollars: dollars, lots: rows.map(\.lots).reduce(0, +),
+                                    segment: segment, omitted: hasCoverage ? omissions(rows.map(\.omitted)) : nil))
             }
             guard points.last?.time == end else { throw invalid }
             let previous: [Point] = houses.compactMap { house in
                 guard let w = wire.week_ago[house], let at = ProfileClock.date(w.at),
                       abs(end.timeIntervalSince(at) - Self.weekLength) <= 5400,
                       let dollars = w.bid_usd_converted, dollars.isFinite, dollars >= 0,
-                      (0...Int(Int32.max)).contains(w.lots) else { return nil }
-                return Point(time: at, dollars: dollars, lots: w.lots, segment: 0)
+                      (0...Int(Int32.max)).contains(w.lots),
+                      w.lots_unconverted.map({ (0...w.lots).contains($0) }) != false else { return nil }
+                return Point(time: at, dollars: dollars, lots: w.lots, segment: 0, omitted: w.lots_unconverted)
             }
             var week: Point?
             // Never compare this week's whole roster to a subset or a mixture of different clocks.
@@ -178,7 +203,8 @@ struct MarketSeries {
                 let dollars = previous.map(\.dollars).reduce(0, +)
                 if Int(exactly: dollars.rounded()) != nil {
                     week = Point(time: time, dollars: dollars,
-                                 lots: previous.map(\.lots).reduce(0, +), segment: 0)
+                                 lots: previous.map(\.lots).reduce(0, +), segment: 0,
+                                 omitted: omissions(previous.map(\.omitted)))
                 }
             }
             let current = points.filter { $0.time > split }

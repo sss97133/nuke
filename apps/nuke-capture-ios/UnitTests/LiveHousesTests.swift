@@ -18,6 +18,54 @@ final class LiveHousesTests: XCTestCase {
         return try decoder.decode(LiveAuction.self, from: JSONSerialization.data(withJSONObject: row))
     }
 
+    func testOneVehicleCanReturnWithANewListingUnitWithoutMovingTheBand() throws {
+        let id = "00000000-0000-4000-9000-000000000002"
+        let url = "https://bringatrailer.com/listing/auction-1"
+        func row(_ listing: String) -> [Any] {
+            [id, 1982, "DeLorean", "DMC-12", 26250, "2026-12-25T00:00:00Z", NSNull(), NSNull(),
+             NSNull(), false, listing, "DMC-12", 19000, 31000, 46000, "a", 19]
+        }
+        let rows = [row(url + "/"), row(url + "-2"), row(url + "-3"), row(url + "-4"), row(url + "-5")]
+        func board(_ units: Any) throws -> LiveBoard {
+            try JSONDecoder().decode(LiveBoard.self, from: JSONSerialization.data(withJSONObject:
+                ["auctions": rows, "bid_units": units]))
+        }
+        let b = try board([url: "GBP", url + "-2": "USD", url + "-3": "EUR",
+                           url + "-4": NSNull(), url + "-5": ["wrong"]])
+        XCTAssertEqual(b.auctions.map(\.currency), ["GBP", "USD", "EUR", "", ""])
+        XCTAssertEqual(b.auctions.map(\.band?.p50), [nil, 31000, nil, nil, nil])
+        XCTAssertEqual(b.skippedRows, 0)
+        let first = b.auctions[0]
+        XCTAssertEqual(ExploreFeedItem.from(first).displayedAmount, "£26,250")
+        XCTAssertEqual(ExploreFeedItem.from(b.auctions[2]).displayedAmount, "€26,250")
+        XCTAssertEqual(ExploreFeedItem.from(b.auctions[3]).displayedAmount, "26,250")
+        XCTAssertFalse(LiveBidRange.range(of: first).includes(b.auctions[1]))
+        let selected = LiveSelection(open: b.auctions, filter: .init(), finish: nil, now: now)
+        XCTAssertTrue(selected.hasOtherBatBids)
+        XCTAssertEqual(selected.batBids, 26250)
+        let raw: [String: Any] = ["value": 26250, "unit": "GBP", "trust": 0.9,
+                                  "source": ["kind": "listing", "method": "bid", "url": url]]
+        let claim = try JSONDecoder().decode(Claim.self, from: JSONSerialization.data(withJSONObject: raw))
+        XCTAssertEqual(VehicleLiveBanner.pulseUnit(26250, price: claim, lot: first), "GBP")
+        XCTAssertEqual(VehicleLiveBanner.pulseUnit(26250, price: claim, lot: b.auctions[1]), "")
+        XCTAssertEqual(VehicleLiveBanner.pulseUnit(27000, price: claim, lot: first), "")
+        XCTAssertEqual(VehicleLiveBanner.bid(26250, currency: first.currency), "£26,250")
+        XCTAssertEqual(VehicleLiveBanner.bid(26250, currency: ""), "26,250")
+        let bid: [String: Any] = ["id": "r", "vehicle_id": id, "source_url": url, "house": "bringatrailer",
+                                  "currency": "GBP", "event_kind": "bid", "bid_at": "2026-12-24T17:58:00Z",
+                                  "ingested_at": "2026-12-24T17:59:00Z", "amount": 27000]
+        let tape = try MarketTape.decode(JSONSerialization.data(withJSONObject:
+            ["receipt_version": 2, "minutes": 30, "as_of": "2026-12-24T18:00:00Z", "bids": [bid]]))
+        let window = MarketWindow(bat: b.auctions, houses: [], tape: tape, now: now)
+        XCTAssertEqual(window.recorded.count, 1)
+        XCTAssertEqual(window.recorded.first?.entry.lot.currency, "GBP")
+        for bad in [NSNull(), [url: "XXX"], [url: "???"], ["missing": "USD"], ["GBP"]] as [Any] {
+            let only = try board(bad)
+            XCTAssertTrue(only.auctions.allSatisfy { $0.currency.isEmpty && $0.band == nil })
+            XCTAssertTrue(MarketWindow(bat: only.auctions, houses: [], tape: tape, now: now).recorded.isEmpty)
+        }
+    }
+
     func testHouseRowsCarryHouseAndCurrencyAndNoVerdict() throws {
         let board = try houses()
         XCTAssertEqual(board.auctions.map(\.house), ["collecting-cars", "pcarmarket", "collecting-cars", "pcarmarket", "pcarmarket"],

@@ -11,13 +11,15 @@ import PhotosUI
 import SwiftUI
 
 struct LibraryView: View {
-    var body: some View { NavigationStack { LibraryContents(standalone: true) } }
+    @State private var selecting = false
+    var body: some View { NavigationStack { LibraryContents(standalone: true, selectMode: $selecting) } }
 }
 
 struct LibraryContents: View {
-    var openingDay: Date? = nil
+    var selectedOnly = false
+    private var scopeTitle: String { selectedOnly ? "Selected photos" : "All photos" }
+    private func photoCount(_ n: Int) -> String { n == 1 ? "1 photo" : "\(n.formatted()) photos" }
     var standalone = false
-    @State private var entered = false
     @State private var requestedDay: Date?
     @ObservedObject private var store = LibraryStore.shared
     @State private var detailIndex: Int?
@@ -27,7 +29,7 @@ struct LibraryContents: View {
     @AppStorage("personalMode.v2") private var personalMode = PersonalMode.blur
     @Namespace private var zoomNS
     @State private var preheater = LibraryGridPreheater()
-    @State private var selectMode = false
+    @Binding var selectMode: Bool
     @State private var selected: Set<String> = []
     @State private var showDays = false
     @State private var showAlbums = false
@@ -97,7 +99,7 @@ struct LibraryContents: View {
     private var grid: some View {
         let scope = day
         let indices = scope?.indices ?? 0..<store.count
-        let single = scope?.indices.count == 1
+        let single = indices.count == 1
         let density = min(columns, max(1, indices.count))
         return ScrollView {
             LazyVGrid(
@@ -134,7 +136,7 @@ struct LibraryContents: View {
         return ContentUnavailableView {
             Label(available ? "No photos available" : "Photos access is off", systemImage: "photo.on.rectangle.angled")
         } description: {
-            Text(available ? "Photos you add to this library will appear here." : "Check Photos access for Nuke in Settings to see photos here.")
+            Text(available ? (selectedOnly ? "Use Edit selection to choose pictures." : "Photos you add to this library will appear here.") : "Check Photos access for Nuke in Settings to see photos here.")
         }
         .accessibilityIdentifier("library.empty")
     }
@@ -144,20 +146,17 @@ struct LibraryContents: View {
             VStack(spacing: 0) {
                 AuthProblemBanner()
                 if store.count == 0 { empty }
-                else if !entered && openingDay != nil {
-                    // Do not start a whole-library grid before resolving a date.
-                    ProgressView("Opening photos…")
-                } else if let requestedDay, day == nil {
+                else if let requestedDay, day == nil {
                     ContentUnavailableView {
                         Label("No photos on this day", systemImage: "calendar")
                     } description: {
                         Text(requestedDay.formatted(date: .complete, time: .omitted))
                     } actions: {
-                        Button("All photos") { focus(nil) }
+                        Button(scopeTitle) { focus(nil) }
                     }
                 } else {
                     let date = day?.start ?? store.asset(at: leading ?? 0)?.creationDate
-                    LibraryDateStrip(assets: store.assets, date: date, focused: day, leading: leading,
+                    LibraryDateStrip(assets: store.assets, date: date, focused: day, leading: leading, selectedOnly: selectedOnly,
                                      jumpToIndex: { index in focus(self.day, index: index) },
                                      select: { group in focus(group) })
                     if personalMode != .show && !selectMode {
@@ -168,14 +167,14 @@ struct LibraryContents: View {
                     grid.id(day?.start)
                 }
             }
-            .onAppear {
-                guard !entered else { return }
-                entered = true
-                if let openingDay {
-                    resolve(openingDay)
-                }
-            }
+            .onAppear { store.readIfAllowed() }
             .onChange(of: ObjectIdentifier(store.assets)) { _, _ in
+                // A revised selection no longer authorizes any retained numeric position or draft.
+                if selectedOnly {
+                    detailIndex = nil
+                    selected.removeAll()
+                    selectMode = false
+                }
                 // Keep the selected date when a new photo shifts every subsequent index.
                 if let requestedDay { resolve(requestedDay) }
                 anchor = nil
@@ -186,10 +185,10 @@ struct LibraryContents: View {
                 if let requestedDay { resolve(requestedDay) }
             }
             .onChange(of: phase) { _, new in if new == .active { store.readIfAllowed() } }
-            .navigationTitle(selectMode ? "\(selected.count) selected" : (day == nil ? "All photos" : "\(day?.indices.count.formatted() ?? "") photos"))
+            .navigationTitle(selectMode ? "\(selected.count) selected" : (day.map { photoCount($0.indices.count) } ?? (standalone || selectedOnly ? scopeTitle : "Photos")))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: standalone || selectMode ? .topBarLeading : .topBarTrailing) {
                     Button {
                         withAnimation { selectMode.toggle() }
                         selected.removeAll()
@@ -211,7 +210,7 @@ struct LibraryContents: View {
                             .accessibilityHint("Open work day records")
                     }
                 }
-                if !selectMode {
+                if !selectMode && standalone {
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
                             PhotoVisibilityChoices()
@@ -224,7 +223,7 @@ struct LibraryContents: View {
                             .foregroundStyle(.secondary)
                         }
                         .accessibilityLabel("Photo visibility")
-                        .accessibilityValue("\(store.count.formatted()) photos")
+                        .accessibilityValue(photoCount(store.count))
                         .accessibilityIdentifier("library.visibility")
                     }
                 }
@@ -264,7 +263,7 @@ struct LibraryContents: View {
             let dates = LibraryDates(store.assets, calendar: calendar)
             if let group = dates.group(.day, at: date) { focus(group, index: index) }
         }) { box in
-            LibraryDetailView(startIndex: box.id, bounds: day?.indices, showDay: { date, index in
+            LibraryDetailView(startIndex: box.id, localOnly: selectedOnly, bounds: day?.indices, showDay: { date, index in
                 pendingDay = date
                 pendingIndex = index
             })
@@ -382,14 +381,21 @@ struct LibraryAlbumsView: View {
                             NavigationLink {
                                 LibraryAlbumPhotosView(albumId: album.id, userId: userId)
                             } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(album.name ?? "Album name unavailable")
-                                    if !album.folderPath.isEmpty {
-                                        Text(album.folderPath.joined(separator: " / ")).font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 12) {
+                                    LibraryAlbumCover(album: album)
+                                        .frame(width: 76, height: 76)
+                                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                                        .allowsHitTesting(false)
+                                        .accessibilityHidden(true)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(album.name ?? "Album name unavailable")
+                                        if !album.folderPath.isEmpty {
+                                            Text(album.folderPath.joined(separator: " / ")).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                        Text(album.photos.count == 1 ? "1 photo" : "\(album.photos.count.formatted()) photos")
+                                            .font(.caption).foregroundStyle(.secondary)
                                     }
-                                    Text(album.photos.count == 1 ? "1 photo" : "\(album.photos.count.formatted()) photos")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
+                                }.padding(.vertical, 3)
                             }
                         }
                     }
@@ -439,6 +445,7 @@ struct LibraryAlbumsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
             // Browsing, searching and refreshing the local catalog never initiate an upload.
+            .task { await LibraryServerPrivacy.shared.refreshIfNeeded() }
             .task { await store.refreshAlbums(); await reloadEvidence() }
             .refreshable { await store.refreshAlbums(force: true); await reloadEvidence() }
             .onChange(of: ingest.running) { _, running in if !running { Task { await reloadEvidence() } } }
@@ -524,6 +531,26 @@ struct LibraryAlbumsView: View {
             return
         }
         evidence = loaded.0; workPoolCount = loaded.1; discoveryAnchorIds = loaded.2; exactSerialCounts = loaded.3
+    }
+}
+
+/// Resolve one thumbnail per visible album with the grid's local-only loader,
+/// privacy verdict, identity check, and cancellation on disappearance.
+private struct LibraryAlbumCover: View {
+    let album: LocalPhotoAlbum
+    @ObservedObject private var store = LibraryStore.shared
+    @ObservedObject private var server = LibraryServerPrivacy.shared
+
+    var body: some View {
+        if server.isCurrentAccount, let asset = store.coverAsset(for: album),
+           let key = LibraryGridKey(identifier: asset.localIdentifier, modified: asset.modificationDate,
+                                    expectedID: album.photos.last?.localIdentifier) {
+            LibraryGridTile(asset: asset, selecting: false, isSelected: false, showTime: false,
+                            single: false, focused: false, albumCover: true)
+                .id(key)
+        } else {
+            Color(.secondarySystemFill).overlay { Image(systemName: "photo.on.rectangle").foregroundStyle(.secondary) }
+        }
     }
 }
 
@@ -798,6 +825,7 @@ private struct LibraryGridTile: View {
     let showTime: Bool
     let single: Bool
     let focused: Bool
+    var albumCover = false
     @State private var reader = UUID()
     @ObservedObject private var overlay = LibraryOverlayStore.shared
     @ObservedObject private var serverPrivacy = LibraryServerPrivacy.shared
@@ -821,12 +849,17 @@ private struct LibraryGridTile: View {
                 if let cover = coverVerdict {
                     // Fail closed: no pixels of a blocked or not-yet-checked photo, in either mode.
                     // "Hide" = blacked out; "Blur" = a neutral frosted tile. Layout stays intact.
-                    LibraryPrivacyCover(verdict: cover, black: personalMode == .black,
-                                        unread: overlay.unread.contains(localID), capture: asset.creationDate)
+                    if albumCover {
+                        if personalMode == .black { Color.black }
+                        Image(systemName: "eye.slash").foregroundStyle(personalMode == .black ? Color.white : Color.secondary)
+                    } else {
+                        LibraryPrivacyCover(verdict: cover, black: personalMode == .black,
+                                            unread: overlay.unread.contains(localID), capture: asset.creationDate)
+                    }
                 } else if loader.unavailable {
                     VStack(spacing: 4) {
                         Image(systemName: "photo.badge.exclamationmark")
-                        if !showTime, let date = asset.creationDate {
+                        if !albumCover, !showTime, let date = asset.creationDate {
                             Text(date.formatted(date: .abbreviated, time: .omitted))
                                 .lineLimit(1).minimumScaleFactor(0.7)
                         }
@@ -882,7 +915,7 @@ private struct LibraryGridTile: View {
                         .padding(.horizontal, 4).padding(.vertical, 2)
                         .foregroundStyle(.white).background(.black.opacity(0.6), in: Capsule())
                         .padding(3)
-                } else if showVisionTags && !selecting && coverVerdict == nil {
+                } else if !albumCover && showVisionTags && !selecting && coverVerdict == nil {
                     let visionTag = overlay.label(for: localID)
                     Text(visionTag ?? "·")
                         .font(.system(.caption2, weight: .semibold))
