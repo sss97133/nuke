@@ -5,7 +5,7 @@
     "tsconfig.app.json",
     "tsconfig.node.json"
   ],
-  "total": 428,
+  "total": 426,
   "files": {
     "nuke_frontend/src/branding/ModeSwitcher.tsx": 1,
     "nuke_frontend/src/components/AdminDashboard.tsx": 1,
@@ -58,7 +58,6 @@
     "nuke_frontend/src/components/vehicles/dashboard/BusinessFleetZone.tsx": 5,
     "nuke_frontend/src/components/vehicles/dashboard/ClientWorkZone.tsx": 6,
     "nuke_frontend/src/components/vehicles/dashboard/MyVehiclesZone.tsx": 2,
-    "nuke_frontend/src/components/vehicles/micro-portals/ModelPortal.tsx": 2,
     "nuke_frontend/src/components/wiring/FormboardCanvas.tsx": 3,
     "nuke_frontend/src/components/wiring/LoomTopologyView.tsx": 2,
     "nuke_frontend/src/components/wiring/WiringTechView.tsx": 4,
