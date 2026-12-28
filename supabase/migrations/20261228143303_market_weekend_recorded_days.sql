@@ -56,7 +56,7 @@ BEGIN
     FROM anchors
     WHERE (p_view='bids' AND k IN ('current','prior'))
        OR (p_view='sales' AND (k='current' OR (k IN ('prior','year') AND (ref_side IS NULL OR k=ref_side))))
-  ), scheduled AS MATERIALIZED (
+  ), date_range AS MATERIALIZED (
     -- Separate indexed ranges for the selected week and its references.
     -- A single span would also read the year of unrelated auctions in between.
     -- Filter the source on the matching dates. An index scan of every auction
@@ -67,7 +67,7 @@ BEGIN
     SELECT e.id, e.vehicle_id, e.auction_end_date, e.source_url, e.created_at, e.outcome, e.winning_bid, e.currency_code,
            coalesce(nullif(e.canonical_listing_url,''),public.canonical_listing_url(e.source_url)) AS listing_key,
            CASE WHEN (e.auction_end_date AT TIME ZONE 'UTC')::time = time '00:00'
-                THEN (e.auction_end_date AT TIME ZONE 'UTC')::date END AS recorded_day
+                THEN (e.auction_end_date AT TIME ZONE 'UTC')::date END AS midnight_day
     FROM public.auction_events_canonical e
     WHERE e.source IS NOT DISTINCT FROM p_source AND e.duplicate_of IS NULL
       AND ((e.auction_end_date >= (SELECT first_day::timestamp AT TIME ZONE 'UTC' FROM periods WHERE k='current')
@@ -79,6 +79,45 @@ BEGIN
       AND e.source_url ~ '^https://[a-zA-Z0-9.-]+/[a-zA-Z0-9_./%~-]+$'
       AND e.outcome IN ('sold','reserve_not_met','bid_to','no_sale','live','pending')
       AND (e.lot_category IS NULL OR e.lot_category NOT IN ('parts','wheels','automobilia'))
+  ), midnights AS MATERIALIZED (
+    SELECT d.id,d.vehicle_id,d.source_url,d.auction_end_date,d.midnight_day,d.outcome,d.currency_code,
+           EXISTS(SELECT 1 FROM periods p WHERE d.midnight_day IN (p.first_day,p.last_day+1)) AS boundary
+    FROM date_range d WHERE d.midnight_day IS NOT NULL
+  ), source_times AS MATERIALIZED (
+    SELECT t.vehicle_id, rtrim(t.metadata->>'source_url','/') AS url, t.metadata->>'occurred_at' AS stamp
+    FROM public.timeline_events t
+    WHERE t.vehicle_id=ANY(ARRAY(SELECT vehicle_id FROM midnights))
+      AND t.source=p_source AND t.source_type='system' AND t.user_id IS NULL
+      AND t.event_type IN ('auction_sold','auction_reserve_not_met','auction_ended')
+      AND t.event_date=ANY(ARRAY(SELECT DISTINCT midnight_day FROM midnights))
+      AND t.metadata->>'occurred_at_source' IN ('data-ends','auction_record','result_stamp','countdown')
+  ), source_sales AS MATERIALIZED (
+    -- Inspect a second source when precision can change either the week
+    -- or the currency evidence. A native post is not a general clock.
+    SELECT c.auction_event_id,c.vehicle_id,c.posted_at,c.comment_text
+    FROM public.auction_comments c
+    WHERE (c.auction_event_id=ANY(ARRAY(SELECT id FROM midnights WHERE outcome='sold' AND boundary))
+        OR c.auction_event_id=ANY(ARRAY(SELECT id FROM midnights WHERE outcome='sold' AND currency_code IS NULL)))
+      AND c.platform=p_source AND c.comment_type='sold'
+      AND coalesce(nullif(c.source_comment_id,''),c.bat_comment_id::text) IS NOT NULL
+  ), precise AS MATERIALIZED (
+    -- A countdown or result instant can actually be 00:00Z. Only accept
+    -- an exact source time on this vehicle AND this listing. The system
+    -- writer records UTC instants in ISO form. Never cast free-form JSON.
+    SELECT a.id
+    FROM source_times t JOIN midnights a ON t.vehicle_id=a.vehicle_id AND t.url=rtrim(a.source_url,'/')
+    WHERE t.stamp ~ ('^'||to_char(a.midnight_day,'YYYY-MM-DD')||'T00:00:00([.]0+)?(Z|[+]00:00)$')
+    UNION
+    -- A native sale record must also name the preceding Pacific day.
+    -- A post with only the imported date cannot promote that date to a time.
+    SELECT a.id
+    FROM source_sales c JOIN midnights a ON c.auction_event_id=a.id AND c.vehicle_id=a.vehicle_id
+    WHERE c.posted_at BETWEEN a.auction_end_date-interval '12 seconds' AND a.auction_end_date+interval '12 seconds'
+      AND c.comment_text ~ ('^Sold on 0?'||to_char(a.midnight_day-1,'FMMM')||'/0?'||to_char(a.midnight_day-1,'FMDD')
+             ||'/('||to_char(a.midnight_day-1,'YY')||'|'||to_char(a.midnight_day-1,'YYYY')||') for ')
+  ), scheduled AS MATERIALIZED (
+    SELECT d.*, CASE WHEN p.id IS NULL THEN d.midnight_day END AS recorded_day
+    FROM date_range d LEFT JOIN precise p ON p.id=d.id
   ), candidates AS MATERIALIZED (
     SELECT p.k, p.t, a.id, a.vehicle_id, a.auction_end_date AS ends,
            a.source_url, a.listing_key, a.recorded_day,

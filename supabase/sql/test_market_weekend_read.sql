@@ -43,7 +43,7 @@ CREATE VIEW public.vehicles AS
       WHEN 35 THEN '1975 Example Coupe w/Parts Car'
     END AS listing_title,
     CASE WHEN n IN (21,32) THEN 'SportCoupe' END AS normalized_model
-  FROM generate_series(1,36) n;
+  FROM generate_series(1,38) n;
 CREATE VIEW public.auction_events_canonical WITH (security_invoker=true) AS
   SELECT e.*, public.canonical_listing_url(e.source_url) AS canonical_listing_url,
          CASE WHEN e.id=25 THEN 'parts' WHEN e.id=34 THEN 'wheels' END AS lot_category
@@ -64,12 +64,26 @@ CREATE VIEW public.auction_events_canonical WITH (security_invoker=true) AS
     '2024-12-13 00:00Z','2024-12-23 20:00Z'
   UNION ALL SELECT v.id,v.id,'calendar',NULL,
     CASE v.id WHEN 24 THEN 'https://example.test/lot/23/' WHEN 33 THEN 'https://example.test/lot/original' ELSE v.listing_url END,
-    'sold',100,CASE WHEN v.id<>36 THEN 'USD' END, '2024-12-10 15:10Z',
+    'sold',100,CASE WHEN v.id NOT IN (36,37) THEN 'USD' END, '2024-12-10 15:10Z',
     CASE v.id WHEN 21 THEN timestamptz '2024-12-22 00:00Z' WHEN 22 THEN timestamptz '2024-12-29 00:00Z'
               WHEN 31 THEN timestamptz '2024-12-22 03:00Z' WHEN 32 THEN timestamptz '2024-12-29 04:00Z'
-              WHEN 36 THEN timestamptz '2024-12-23 00:00Z' ELSE timestamptz '2024-12-24 19:00Z' END
+              WHEN 36 THEN timestamptz '2024-12-23 00:00Z' WHEN 37 THEN timestamptz '2024-12-29 00:00Z'
+              WHEN 38 THEN timestamptz '2024-12-22 00:00Z' ELSE timestamptz '2024-12-24 19:00Z' END
   FROM public.vehicles v WHERE v.id>=21
   ) e;
+-- Only a system clock for the same source, car, lot and instant counts.
+CREATE VIEW public.timeline_events AS
+  SELECT car AS vehicle_id,'auction_sold'::text AS event_type,'calendar'::text AS source,
+    'system'::text AS source_type, NULL::uuid AS user_id, d::date AS event_date,
+    jsonb_build_object('source_url','https://example.test/lot/'||listing||'/',
+                       'occurred_at_source','data-ends','occurred_at',stamp) AS metadata
+  FROM (VALUES
+    (38,38,'2024-12-22','2024-12-22T00:00:00.000Z'),
+    (21,38,'2024-12-22','2024-12-22T00:00:00.000Z'),
+    (38,21,'2024-12-22','2024-12-22T00:00:00.000Z'),
+    (21,21,'2024-12-22','2024-12-22T19:00:00Z'),
+    (21,21,'2024-12-22','invalid')
+  ) t(car,listing,d,stamp);
 CREATE VIEW public.auction_comments AS
   SELECT n AS id,lot AS auction_event_id,car AS vehicle_id,post AS bat_comment_id,
     CASE WHEN n <> 5 THEN person END AS bat_author_id,
@@ -94,6 +108,10 @@ CREATE VIEW public.auction_comments AS
   -- A post next to an imported midnight is not a timed currency witness.
   UNION ALL SELECT 36,36,36,136,NULL,'2024-12-23 00:00:01Z',NULL,'sold',NULL,'calendar',
     'Sold on 12/23/24 for USD $100.00 to example',NULL,NULL
+  -- A keyed receipt within the window that names the Pacific day
+  -- witnesses a genuine 00:00Z close and its otherwise unmarked USD.
+  UNION ALL SELECT 37,37,37,137,NULL,'2024-12-29 00:00:02Z',NULL,'sold',NULL,'calendar',
+    'Sold on 12/28/24 for USD $100.00 to example',NULL,NULL
   UNION ALL SELECT 19,19,3,NULL,NULL,'2024-12-28 17:00Z','2024-12-28 17:01Z','bid',100,'other_house',NULL,
     'native-post-1','00000000-0000-4000-8000-000000000033'::uuid
   UNION ALL SELECT 20+i,20,3,NULL,NULL,'2024-12-21 17:00Z','2024-12-21 17:01Z','bid',100,'other_house',NULL,
@@ -127,11 +145,12 @@ BEGIN
       {"event":21,"key":"current","closeDay":"2024-12-22","model":"SportCoupe"},
       {"event":30,"key":"current"},{"event":31,"key":"prior"},{"event":32,"key":"current","model":"Test"},
       {"event":33,"key":"current"},{"event":35,"key":"current"},
-      {"event":36,"key":"current","closeDay":"2024-12-23"}
-    ]') IS NOT TRUE OR jsonb_array_length(dates->'lots') IS DISTINCT FROM 7
+      {"event":36,"key":"current","closeDay":"2024-12-23"},
+      {"event":37,"key":"current","usd":100},{"event":38,"key":"prior","usd":100}
+    ]') IS NOT TRUE OR jsonb_array_length(dates->'lots') IS DISTINCT FROM 9
     OR EXISTS (SELECT FROM jsonb_array_elements(dates->'lots') r WHERE r?'closeDay' AND r->>'event' NOT IN ('21','36'))
-    OR (dates->'totals' @> '[{"make":null,"key":"current","lots":6,"sold":6,"volume":500,"priced":5},
-                           {"make":null,"key":"prior","lots":1,"sold":1,"volume":100}]') IS NOT TRUE THEN
+    OR (dates->'totals' @> '[{"make":null,"key":"current","lots":7,"sold":7,"volume":600,"priced":6},
+                           {"make":null,"key":"prior","lots":2,"sold":2,"volume":200}]') IS NOT TRUE THEN
     RAISE EXCEPTION 'Calendar day, duplicate URL, source title, or non-vehicle admission failed %',dates;
   END IF;
   IF (b - 'asOf') IS DISTINCT FROM (SELECT bids FROM original_draw)
