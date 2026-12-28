@@ -1,10 +1,8 @@
 /**
  * FeedStatsStrip — Sticky stats bar above the feed.
  *
- * Shows SHOWING (filtered/total), VALUE (of filtered set),
- * plus for-sale count and live auctions. All numbers in Courier New.
- *
- * Stats reflect the FILTERED set, not the global database.
+ * Loaded rows, public population and their respective metrics.
+ * A loaded page has no count of all matches for the current filters.
  */
 
 import { useState, type CSSProperties } from 'react';
@@ -140,14 +138,14 @@ export function FeedStatsStrip({
     liveCount: 0,
   };
 
-  const isFiltered = hasActiveFilters && filtered.count !== stats.total_vehicles;
+  const isFiltered = hasActiveFilters && !!filteredStats;
   // Value and for-sale are recomputed by an old job. When they are more than three days old they are not shown as current.
   const valueAge = stats.value_updated_at ? Date.now() - Date.parse(stats.value_updated_at) : Infinity;
   const valueIsCurrent = Number.isFinite(valueAge) && valueAge < 3 * 86_400_000;
   const forSaleAge = stats.for_sale_updated_at ? Date.now() - Date.parse(stats.for_sale_updated_at) : Infinity;
   const forSaleIsCurrent = Number.isFinite(forSaleAge) && forSaleAge < 3 * 3_600_000;
   const asOf = stats.total_as_of ? new Date(stats.total_as_of) : null;
-  const asOfLabel = asOf && Number.isFinite(asOf.getTime()) ? `${String(asOf.getUTCHours()).padStart(2, '0')}:${String(asOf.getUTCMinutes()).padStart(2, '0')}Z` : null;
+  const asOfLabel = asOf && Number.isFinite(asOf.getTime()) ? asOf.toISOString().slice(0, 16).replace('T', ' ') + 'Z' : null;
   const totalLabel = stats.total_is_estimate
     ? `about ${formatCompact(stats.total_vehicles)} (estimate)`
     : `${stats.total_vehicles.toLocaleString('en-US')} public records${asOfLabel ? `, as of ${asOfLabel}` : ''}`;
@@ -165,23 +163,22 @@ export function FeedStatsStrip({
         overflowX: 'auto',
       }}
     >
-      {/* SHOWING: filtered / total */}
+      {/* A public total is not the denominator of a filtered page. */}
       <Stat
         label={filteredStats ? 'LOADED' : 'ALL RECORDS'}
-        value={!filteredStats ? totalLabel : isFiltered
-          ? `${formatCompact(filtered.count)} / ${stats.total_is_estimate ? `about ${formatCompact(stats.total_vehicles)}` : stats.total_vehicles.toLocaleString('en-US')}`
-          : formatCompact(filtered.count)}
+        value={filteredStats ? filtered.count.toLocaleString('en-US') : totalLabel}
         onClick={() => onMetricClick?.('vehicles')}
         active={activeMetric === 'vehicles'}
-        hoverHint={stats.total_is_estimate ? `Estimate of public records, ${stats.counts_updated_at ?? 'time unknown'}. Click to reset to all vehicles` : 'Reset to all vehicles'}
+        hoverHint={filteredStats ? 'Rows loaded in this feed. Click to reset filters.' : 'Reset to all vehicles'}
       />
 
-      {/* The estimated population, always visible beside the loaded count so the two are not read as one number. */}
-      {filteredStats && !isFiltered && (
+      {filteredStats && (
         <Stat
           label="ALL RECORDS"
           value={totalLabel}
-          hoverHint={stats.total_is_estimate ? `Planner estimate of public records, updated ${stats.counts_updated_at ?? 'time unknown'}.` : `Public records: is_public, not deleted, not a non-vehicle item. The same exact count the map shows, as of ${stats.total_as_of ?? 'time unknown'}; it updates when the map refreshes (daily, 07:10Z).`}
+          hoverHint={stats.total_is_estimate
+            ? `Estimate of all public records, updated ${stats.counts_updated_at ?? 'at an unknown time'}.`
+            : 'Public vehicle records across all filters. Deleted records and non-vehicle items are excluded.'}
         />
       )}
 
@@ -197,7 +194,7 @@ export function FeedStatsStrip({
       {/* TODAY */}
       {stats.vehicles_added_today > 0 && (
         <Stat
-          label="TODAY"
+          label={isFiltered ? 'TODAY · ALL' : 'TODAY'}
           value={`+${stats.vehicles_added_today}`}
           color="var(--success)"
           onClick={() => onMetricClick?.('today')}
@@ -208,17 +205,17 @@ export function FeedStatsStrip({
 
       {/* FOR SALE */}
       {(isFiltered || forSaleIsCurrent) && <Stat
-        label="FOR SALE"
+        label={isFiltered ? 'LOADED FOR SALE' : 'FOR SALE'}
         value={formatCompact(isFiltered ? filtered.forSaleCount : stats.for_sale_count)}
         onClick={() => onMetricClick?.('for_sale')}
         active={activeMetric === 'for_sale'}
-        hoverHint={stats.for_sale_definition ? `${stats.for_sale_definition} Updated ${stats.for_sale_updated_at}. Click to show only for-sale vehicles` : 'Show only for-sale vehicles'}
+        hoverHint={isFiltered ? 'For sale among the rows loaded. Click to filter.' : stats.for_sale_definition ? `${stats.for_sale_definition} Updated ${stats.for_sale_updated_at}. Click to show only for-sale vehicles` : 'Show only for-sale vehicles'}
       />}
 
       {/* LIVE auctions */}
       {(isFiltered ? filtered.liveCount : stats.active_auctions) > 0 && (
         <Stat
-          label="LIVE"
+          label={isFiltered ? 'LOADED LIVE' : 'LIVE'}
           value={String(isFiltered ? filtered.liveCount : stats.active_auctions)}
           color="var(--error)"
           onClick={() => onMetricClick?.('live')}

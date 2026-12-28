@@ -18,12 +18,19 @@ interface Props {
   searchQuery?: string;
 }
 
+interface PricePoint {
+  y: number;
+  p: number;
+  /** Records at exactly this year and price. Older responses sampled up to 100. */
+  n?: number;
+}
+
 interface ModelIntel {
   total: number;
   for_sale: number;
   recent_sales: SaleVehicle[];
   live_now: SaleVehicle[];
-  price_scatter: { y: number; p: number }[];
+  price_scatter: PricePoint[];
   year_range: { min: number; max: number } | null;
   sources: { label: string; cnt: number }[];
 }
@@ -115,8 +122,15 @@ export function ModelPopup({ make, model, searchQuery }: Props) {
     });
   };
 
+  const points = data.price_scatter;
+  const grouped = points.length > 0 && points.every(pt => pt.n != null && Number.isSafeInteger(pt.n) && pt.n > 0);
+  const records = grouped ? points.reduce((count, pt) => count + (pt.n ?? 0), 0) : 0;
+  const caption = grouped && records <= data.total
+    ? `Recorded sale prices · ${records.toLocaleString()} of ${data.total.toLocaleString()} vehicles`
+    : `Sale price sample · ${points.length.toLocaleString()} points`;
+
   const handleOpenTab = () => {
-    window.open(`/?makes=${encodeURIComponent(make)}&models=${encodeURIComponent(model)}`, '_blank');
+    window.open(`/?tab=feed&make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}`, '_blank');
   };
 
   return (
@@ -125,16 +139,16 @@ export function ModelPopup({ make, model, searchQuery }: Props) {
       <div style={{ padding: '10px 12px', borderBottom: '1px solid #ccc', display: 'flex', gap: 16, alignItems: 'center' }}>
         <StatCell label="TOTAL" value={data.total.toLocaleString()} />
         {data.for_sale > 0 && <StatCell label="FOR SALE NOW" value={data.for_sale.toLocaleString()} highlight />}
-        {data.year_range && (
+        {data.year_range?.min != null && data.year_range?.max != null && (
           <StatCell label="YEARS" value={`${data.year_range.min}–${data.year_range.max}`} />
         )}
       </div>
 
-      {/* Price scatter — the "shape" of this model's market */}
+      {/* Use the reader's record counts only when every point carries one. */}
       {data.price_scatter.length >= 5 && (
         <div style={{ padding: '8px 12px', borderBottom: '1px solid #ccc' }}>
-          <SectionLabel>PRICE TOPOLOGY</SectionLabel>
-          <PriceScatter points={data.price_scatter} />
+          <SectionLabel>{caption}</SectionLabel>
+          <PriceScatter points={points} caption={caption} />
         </div>
       )}
 
@@ -213,7 +227,7 @@ export function ModelPopup({ make, model, searchQuery }: Props) {
 function StatCell({ label, value, highlight }: { label: string; value: string; highlight?: boolean }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-      <span style={{ fontFamily: SANS, fontSize: 7, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', color: '#999', lineHeight: 1 }}>
+      <span style={{ fontFamily: SANS, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.4px', color: 'var(--text-secondary)', lineHeight: 1.3 }}>
         {label}
       </span>
       <span style={{ fontFamily: MONO, fontSize: 11, fontWeight: 700, color: highlight ? '#0078d4' : '#1a1a1a', lineHeight: 1.2 }}>
@@ -225,7 +239,7 @@ function StatCell({ label, value, highlight }: { label: string; value: string; h
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <span style={{ fontFamily: SANS, fontSize: 7, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.5px', color: '#999', lineHeight: 1 }}>
+    <span style={{ fontFamily: SANS, fontSize: 10, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.4px', color: 'var(--text-secondary)', lineHeight: 1.3 }}>
       {children}
     </span>
   );
@@ -290,18 +304,16 @@ function VehicleMiniCard({ sale, onClick, showEstimate }: {
  * PriceScatter — Canvas-rendered year vs price dot plot.
  * Shows the "shape" of a model's market — where the heat is.
  */
-function PriceScatter({ points }: { points: { y: number; p: number }[] }) {
+function PriceScatter({ points, caption }: { points: PricePoint[]; caption: string }) {
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
 
   const { minY, maxY, minP, maxP } = useMemo(() => {
-    const years = points.map(d => d.y);
-    const prices = points.map(d => d.p);
-    return {
-      minY: Math.min(...years),
-      maxY: Math.max(...years),
-      minP: 0,
-      maxP: Math.max(...prices),
-    };
+    return points.reduce((bounds, point) => {
+      bounds.minY = Math.min(bounds.minY, point.y);
+      bounds.maxY = Math.max(bounds.maxY, point.y);
+      bounds.maxP = Math.max(bounds.maxP, point.p);
+      return bounds;
+    }, { minY: Infinity, maxY: -Infinity, minP: 0, maxP: 0 });
   }, [points]);
 
   useEffect(() => {
@@ -357,7 +369,9 @@ function PriceScatter({ points }: { points: { y: number; p: number }[] }) {
       const py = pad.t + ph - ((pt.p - minP) / priceSpan) * ph;
       ctx.beginPath();
       ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(42, 42, 42, 0.5)';
+      // Repeated identical dots darken as they would if drawn one at a time.
+      const count = pt.n && pt.n > 0 ? pt.n : 1;
+      ctx.fillStyle = `rgba(42, 42, 42, ${1 - Math.pow(0.5, count)})`;
       ctx.fill();
     }
   }, [points, minY, maxY, minP, maxP]);
@@ -365,6 +379,8 @@ function PriceScatter({ points }: { points: { y: number; p: number }[] }) {
   return (
     <canvas
       ref={canvasRef}
+      role="img"
+      aria-label={caption}
       style={{ width: '100%', height: 90, marginTop: 4, display: 'block' }}
     />
   );

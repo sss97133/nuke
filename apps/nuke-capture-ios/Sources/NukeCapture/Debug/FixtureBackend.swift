@@ -1219,6 +1219,10 @@ enum FixtureBackend {
             case "uncertain": return ok(#"{"ok":true,"kind":"comment"}"#)
             default: return ok(#"{"ok":true,"kind":"comment","comment_id":"00000000-0000-4000-8000-00000000b202"}"#)
             }
+        case "confirm_work_sessions_bulk" where scenario == "day-review":
+            return ok(String((args["p_session_ids"] as? [String])?.count ?? 0))
+        case "confirm_work_session" where scenario == "day-review":
+            return ok(#"{"ok":false,"error":"not_authorized"}"#)
         case "confirm_work_session" where scenario == "financial-qualification":
             let id = (args["p_session_id"] as? String ?? "").lowercased()
             if id.hasSuffix("f004") { return ok(#"{"ok":false,"error":"not_authorized"}"#) }
@@ -1277,6 +1281,23 @@ enum FixtureBackend {
             return ok(InvestmentEvidenceFixtures.saleEvents)
         case "receipt_vehicle_links" where scenario.hasPrefix("receipt-") || scenario == "financial-qualification":
             return ok(ReceiptDepthFixtures.links)
+        case "vehicles" where scenario == "day-review":
+            return ok(#"""
+            [
+              {"id":"00000000-0000-4000-8000-00000000d201","year":1977,"make":"Chevrolet","model":"Blazer"},
+              {"id":"00000000-0000-4000-8000-00000000d202","year":1967,"make":"Pontiac","model":"Firebird"}
+            ]
+            """#)
+        case "work_sessions" where scenario == "day-review":
+            return ok(#"""
+            [
+              {"id":"00000000-0000-4000-8000-00000000d001","vehicle_id":"00000000-0000-4000-8000-00000000d201","session_date":"2026-10-27","duration_minutes":75},
+              {"id":"00000000-0000-4000-8000-00000000d002","vehicle_id":"00000000-0000-4000-8000-00000000d201","session_date":"2026-10-26","duration_minutes":95},
+              {"id":"00000000-0000-4000-8000-00000000d003","vehicle_id":"00000000-0000-4000-8000-00000000d201","session_date":"2026-10-25","duration_minutes":115},
+              {"id":"00000000-0000-4000-8000-00000000d004","vehicle_id":"00000000-0000-4000-8000-00000000d202","session_date":"2026-10-24","duration_minutes":135}
+            ]
+            """#)
+        case "vehicle_images" where scenario == "day-review": return ok("[]")
         case "vehicles" where scenario == "garage-cards": return ok(GarageCardFixtures.metadata)
         case "vehicle_images" where scenario == "garage-cards": return ok("[]")
         case "vehicles" where ["working-concept-published", "working-concept-withdrawn", "working-concept-text", "navigation-garage", "source-inspection", "receipt-depth", "receipt-withdrawn", "receipt-session-denied", "receipt-session-error", "financial-qualification", "financial-evidence-withheld"].contains(scenario):

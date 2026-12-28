@@ -12,15 +12,19 @@
  *   other  → year range
  */
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { BadgePreviewItem, BadgeDimensionStats, BadgeDimension } from './useBadgeDepth';
+import type { BadgePreviewItem, BadgeDimensionStats, BadgeDimension, BadgeDepthData } from './useBadgeDepth';
 
 export interface BadgeClusterPanelProps {
   label: string;
   dimension: BadgeDimension;
   value: string | number | null;
+  modelMake?: string | null;
+  modelName?: string | null;
   count: number;
+  photoCount: number | null;
+  countedAt?: string;
   preview: BadgePreviewItem[];
   stats: BadgeDimensionStats | null;
   loading?: boolean;
@@ -28,40 +32,39 @@ export interface BadgeClusterPanelProps {
   onClose: () => void;
 }
 
-function formatCompact(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}K`;
-  return n.toLocaleString();
-}
-
-function formatPrice(n: number | null): string {
-  if (n == null || n <= 0) return '';
-  return '$' + n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+export function BadgeCoverage({ photoCount, preview, countedAt }: Pick<BadgeDepthData, 'photoCount' | 'preview' | 'countedAt'>) {
+  if (countedAt) return <>Public count as of {new Date(countedAt).toISOString().slice(0, 16).replace('T', ' ')} UTC</>;
+  if (photoCount == null) return null;
+  return <>
+    {photoCount.toLocaleString()} with a photo URL · {preview.length} {preview.length === 1 ? 'preview' : 'previews'}
+    <br />Public vehicle and photo counts update separately.
+  </>;
 }
 
 /** Build a search URL that filters the feed by this badge's dimension */
-function buildFilterUrl(dimension: BadgeDimension, value: string | number | null): string {
+function buildFilterUrl(dimension: BadgeDimension, value: string | number | null, modelMake?: string | null, modelName?: string | null): string {
   if (value == null) return '/';
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ tab: 'feed' });
   switch (dimension) {
     case 'make':
-      params.set('makes', String(value));
+      params.set('make', String(value));
       break;
     case 'model':
-      params.set('models', String(value));
+      if (modelMake) params.set('make', modelMake);
+      params.set('model', String(value));
       break;
     case 'year':
       params.set('year_min', String(value));
       params.set('year_max', String(value));
       break;
     case 'source':
-      params.set('q', String(value));
+      params.set('sources', String(value));
       break;
     case 'body_style':
-      params.set('body_styles', String(value));
-      break;
     case 'transmission':
-      params.set('q', String(value));
+      // Both spec panels link to this model's full feed.
+      if (modelMake) params.set('make', modelMake);
+      if (modelName) params.set('model', modelName);
       break;
     case 'drivetrain':
       params.set('q', String(value));
@@ -96,7 +99,7 @@ function MakeStats({ stats }: { stats: BadgeDimensionStats }) {
       {stats.top_facets.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', marginTop: '2px' }}>
           <span style={{
-            fontFamily: 'Arial, sans-serif', fontSize: '7px', fontWeight: 800,
+            fontFamily: 'Arial, sans-serif', fontSize: '9px', fontWeight: 800,
             textTransform: 'uppercase', letterSpacing: '0.5px',
             color: 'var(--text-disabled)', marginRight: '2px', lineHeight: '16px',
           }}>
@@ -119,7 +122,7 @@ function SourceStats({ stats }: { stats: BadgeDimensionStats }) {
       {stats.fill_rates && stats.fill_rates.length > 0 && (
         <div style={{ display: 'flex', gap: '6px', marginBottom: '4px', flexWrap: 'wrap' }}>
           <span style={{
-            fontFamily: 'Arial, sans-serif', fontSize: '7px', fontWeight: 800,
+            fontFamily: 'Arial, sans-serif', fontSize: '9px', fontWeight: 800,
             textTransform: 'uppercase', letterSpacing: '0.5px',
             color: 'var(--text-disabled)', marginRight: '2px', lineHeight: '14px',
           }}>
@@ -134,7 +137,7 @@ function SourceStats({ stats }: { stats: BadgeDimensionStats }) {
       {stats.top_facets.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', marginTop: '2px' }}>
           <span style={{
-            fontFamily: 'Arial, sans-serif', fontSize: '7px', fontWeight: 800,
+            fontFamily: 'Arial, sans-serif', fontSize: '9px', fontWeight: 800,
             textTransform: 'uppercase', letterSpacing: '0.5px',
             color: 'var(--text-disabled)', marginRight: '2px', lineHeight: '16px',
           }}>
@@ -166,7 +169,7 @@ function ModelStats({ stats }: { stats: BadgeDimensionStats }) {
       {stats.top_facets.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', marginTop: '2px' }}>
           <span style={{
-            fontFamily: 'Arial, sans-serif', fontSize: '7px', fontWeight: 800,
+            fontFamily: 'Arial, sans-serif', fontSize: '9px', fontWeight: 800,
             textTransform: 'uppercase', letterSpacing: '0.5px',
             color: 'var(--text-disabled)', marginRight: '2px', lineHeight: '16px',
           }}>
@@ -216,7 +219,7 @@ function StatCell({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
       <span style={{
-        fontFamily: 'Arial, sans-serif', fontSize: '7px', fontWeight: 800,
+        fontFamily: 'Arial, sans-serif', fontSize: '9px', fontWeight: 800,
         textTransform: 'uppercase', letterSpacing: '0.5px',
         color: 'var(--text-disabled)', lineHeight: 1,
       }}>
@@ -237,14 +240,14 @@ function FacetChip({ label, count }: { label: string; count: number }) {
   return (
     <span style={{
       display: 'inline-flex', alignItems: 'center', gap: '2px',
-      fontFamily: 'Arial, sans-serif', fontSize: '8px', fontWeight: 700,
+      fontFamily: 'Arial, sans-serif', fontSize: '10px', fontWeight: 700,
       textTransform: 'uppercase', letterSpacing: '0.10em',
       padding: '1px 5px', border: '1px solid var(--border)',
       color: 'var(--text-secondary)', lineHeight: 1, whiteSpace: 'nowrap',
     }}>
       {label}
       <span style={{
-        fontFamily: "'Courier New', monospace", fontSize: '7px', fontWeight: 400,
+        fontFamily: "'Courier New', monospace", fontSize: '9px', fontWeight: 400,
         opacity: 0.6,
       }}>
         {count}
@@ -259,7 +262,7 @@ function FillRateChip({ label, pct }: { label: string; pct: number }) {
   return (
     <span style={{
       display: 'inline-flex', alignItems: 'center', gap: '3px',
-      fontFamily: 'Arial, sans-serif', fontSize: '7px', fontWeight: 700,
+      fontFamily: 'Arial, sans-serif', fontSize: '9px', fontWeight: 700,
       textTransform: 'uppercase', letterSpacing: '0.10em',
       color: 'var(--text-secondary)', lineHeight: 1, whiteSpace: 'nowrap',
     }}>
@@ -275,7 +278,7 @@ function FillRateChip({ label, pct }: { label: string; pct: number }) {
         }} />
       </span>
       <span style={{
-        fontFamily: "'Courier New', monospace", fontSize: '7px',
+        fontFamily: "'Courier New', monospace", fontSize: '9px',
         fontWeight: 700, color: barColor,
       }}>
         {pct}%
@@ -288,7 +291,11 @@ export function BadgeClusterPanel({
   label,
   dimension,
   value,
+  modelMake,
+  modelName,
   count,
+  photoCount,
+  countedAt,
   preview,
   stats,
   loading = false,
@@ -297,6 +304,36 @@ export function BadgeClusterPanel({
 }: BadgeClusterPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+
+  // Fit the opened panel at either edge of the hero, including after rotation.
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const anchor = panel?.parentElement;
+    if (!panel || !anchor) return;
+    const fit = () => {
+      const box = anchor.getBoundingClientRect();
+      // An initially overhanging child can inflate innerWidth on mobile.
+      const root = document.documentElement;
+      const left = Math.max(8, Math.min(box.left, root.clientWidth - panel.offsetWidth - 8));
+      panel.style.left = `${left - box.left - anchor.clientLeft}px`;
+      const nav = document.querySelector('.mobile-bottom-nav')?.getBoundingClientRect();
+      const bottom = nav?.height ? Math.min(nav.top, root.clientHeight) : root.clientHeight;
+      const header = document.querySelector('.header-wrapper')?.getBoundingClientRect();
+      const above = box.top - Math.max(0, header?.bottom ?? 0) - 12;
+      const below = bottom - box.bottom - 12;
+      const up = below < panel.scrollHeight + 4 && above > below;
+      panel.style.top = up ? 'auto' : 'calc(100% + 4px)';
+      panel.style.bottom = up ? 'calc(100% + 4px)' : 'auto';
+      panel.style.maxHeight = `${Math.max(0, up ? above : below)}px`;
+    };
+    fit();
+    const frame = requestAnimationFrame(fit);
+    window.addEventListener('resize', fit);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', fit);
+    };
+  }, [label, preview, stats]);
 
   // Close on Escape
   useEffect(() => {
@@ -313,7 +350,7 @@ export function BadgeClusterPanel({
   // Close on click outside
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+      if (panelRef.current && !panelRef.current.parentElement?.contains(e.target as Node)) {
         onClose();
       }
     };
@@ -329,12 +366,12 @@ export function BadgeClusterPanel({
 
   // Close on scroll (any ancestor scrolling)
   useEffect(() => {
-    const handler = () => onClose();
+    const handler = (e: Event) => { if (e.target !== panelRef.current) onClose(); };
     window.addEventListener('scroll', handler, true);
     return () => window.removeEventListener('scroll', handler, true);
   }, [onClose]);
 
-  const filterUrl = buildFilterUrl(dimension, value);
+  const filterUrl = buildFilterUrl(dimension, value, modelMake, modelName);
 
   const handleViewAll = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -362,8 +399,13 @@ export function BadgeClusterPanel({
         top: 'calc(100% + 4px)',
         left: 0,
         zIndex: 500,
-        minWidth: 320,
-        maxWidth: 480,
+        width: 'min(336px, calc(100vw - 16px))',
+        boxSizing: 'border-box',
+        overflowY: 'auto',
+        overscrollBehavior: 'contain',
+        color: 'var(--text)',
+        whiteSpace: 'normal',
+        letterSpacing: 'normal',
         background: 'var(--surface, #fff)',
         border: '2px solid var(--text, #1a1a1a)',
         padding: 0,
@@ -376,12 +418,15 @@ export function BadgeClusterPanel({
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'baseline',
-        padding: '6px 10px',
+        gap: 8,
+        overflowWrap: 'anywhere',
+        lineHeight: 1.25,
+        padding: '8px 10px',
         borderBottom: '2px solid var(--border, #bdbdbd)',
       }}>
         <span style={{
           fontFamily: 'Arial, sans-serif',
-          fontSize: '9px',
+          fontSize: '11px',
           fontWeight: 800,
           textTransform: 'uppercase' as const,
           letterSpacing: '0.5px',
@@ -391,20 +436,21 @@ export function BadgeClusterPanel({
         </span>
         <span style={{
           fontFamily: "'Courier New', monospace",
-          fontSize: '9px',
+          fontSize: '11px',
           fontWeight: 700,
           color: 'var(--text-secondary)',
+          flexShrink: 0,
         }}>
-          {unavailable ? 'UNAVAILABLE' : `${formatCompact(count)} VEHICLES`}
+          {loading ? 'LOADING' : unavailable ? 'UNAVAILABLE' : `${count.toLocaleString()} VEHICLES`}
         </span>
       </div>
 
       {/* Dimension-specific stats */}
       {!loading && !unavailable && renderStats()}
 
-      {!loading && !unavailable && count > 0 && stats && (
-        <div style={{ padding: '6px 10px', fontFamily: 'Arial, sans-serif', fontSize: '8px', lineHeight: 1.4, color: 'var(--text-disabled)', whiteSpace: 'normal', textTransform: 'none' }}>
-          Stats use up to 500 returned records per read; year ranges use records with prices above zero. Previews show up to 6 records. The count is a separate read.
+      {!loading && !unavailable && (count > 0 || countedAt) && (
+        <div style={{ padding: '6px 10px', fontFamily: 'Arial, sans-serif', fontSize: '11px', lineHeight: 1.4, color: 'var(--text-secondary)', whiteSpace: 'normal', textTransform: 'none' }}>
+          <BadgeCoverage photoCount={photoCount} preview={preview} countedAt={countedAt} />
         </div>
       )}
 
@@ -413,7 +459,7 @@ export function BadgeClusterPanel({
         <div style={{
           padding: '16px 10px',
           fontFamily: 'Arial, sans-serif',
-          fontSize: '8px',
+          fontSize: '10px',
           fontWeight: 700,
           textTransform: 'uppercase' as const,
           letterSpacing: '0.5px',
@@ -422,11 +468,11 @@ export function BadgeClusterPanel({
         }}>
           LOADING...
         </div>
-      ) : unavailable || preview.length === 0 ? (
+      ) : countedAt ? null : unavailable || preview.length === 0 ? (
         <div style={{
           padding: '16px 10px',
           fontFamily: 'Arial, sans-serif',
-          fontSize: '8px',
+          fontSize: '10px',
           fontWeight: 700,
           textTransform: 'uppercase' as const,
           letterSpacing: '0.5px',
@@ -438,7 +484,7 @@ export function BadgeClusterPanel({
       ) : (
         <div style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
+          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
           gap: '2px',
           padding: '2px',
         }}>
@@ -458,7 +504,7 @@ export function BadgeClusterPanel({
               {/* Thumbnail */}
               <div style={{
                 width: '100%',
-                paddingTop: '75%',
+                paddingTop: '66.667%',
                 position: 'relative',
                 background: 'var(--surface-hover)',
               }}>
@@ -483,7 +529,7 @@ export function BadgeClusterPanel({
                     alignItems: 'center',
                     justifyContent: 'center',
                     fontFamily: 'Arial, sans-serif',
-                    fontSize: '7px',
+                    fontSize: '9px',
                     color: 'var(--text-disabled)',
                     textTransform: 'uppercase' as const,
                   }}>
@@ -496,7 +542,7 @@ export function BadgeClusterPanel({
               <div style={{ padding: '3px 4px' }}>
                 <div style={{
                   fontFamily: 'Arial, sans-serif',
-                  fontSize: '8px',
+                  fontSize: '10px',
                   fontWeight: 700,
                   color: 'var(--text)',
                   whiteSpace: 'nowrap',
@@ -506,27 +552,19 @@ export function BadgeClusterPanel({
                 }}>
                   {[v.year, v.make, v.model].filter(Boolean).join(' ') || 'Vehicle'}
                 </div>
-                {v.sale_price != null && v.sale_price > 0 && (
-                  <div style={{
-                    fontFamily: "'Courier New', monospace",
-                    fontSize: '8px',
-                    fontWeight: 700,
-                    color: 'var(--text-secondary)',
-                    lineHeight: 1.2,
-                  }}>
-                    {formatPrice(v.sale_price)}
-                  </div>
-                )}
               </div>
             </Link>
           ))}
         </div>
       )}
 
-      {/* Footer — view all (navigates to filtered feed) */}
+      {/* The feed can include model variants beyond the exact badge group. */}
       {count > preview.length && (
         <div style={{
-          padding: '4px 10px 6px',
+          position: 'sticky',
+          bottom: 0,
+          background: 'var(--surface)',
+          padding: '2px 10px',
           borderTop: '1px solid var(--border)',
           textAlign: 'right',
         }}>
@@ -535,7 +573,7 @@ export function BadgeClusterPanel({
             onClick={handleViewAll}
             style={{
               fontFamily: 'Arial, sans-serif',
-              fontSize: '8px',
+              fontSize: '10px',
               fontWeight: 700,
               textTransform: 'uppercase' as const,
               letterSpacing: '0.3px',
@@ -544,13 +582,14 @@ export function BadgeClusterPanel({
               textDecoration: 'none',
               border: 'none',
               background: 'none',
-              padding: 0,
+              display: 'block',
+              padding: '8px 0',
               transition: 'color 180ms cubic-bezier(0.16, 1, 0.3, 1)',
             }}
             onMouseEnter={(e) => { e.currentTarget.style.color = 'var(--text)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.color = 'var(--text-secondary)'; }}
           >
-            VIEW ALL {formatCompact(count)} →
+            {dimension === 'body_style' || dimension === 'transmission' ? 'BROWSE MODEL' : 'VIEW IN FEED'} →
           </a>
         </div>
       )}
