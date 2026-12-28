@@ -8,12 +8,14 @@ final class MarketDayUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func open(week: Bool = false, excluded: Bool = false) -> XCUIApplication {
+    private func open(week: Bool = false, excluded: Bool = false, highs: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
                                "-exploreMode", "YES", "-explore.signals.upload", "NO"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "live-two-houses"]
         if week { app.launchEnvironment["NUKE_FIXTURE_WEEK"] = "1" }
+        if highs { app.launchEnvironment["NUKE_FIXTURE_HIGHS"] = "1" }
+        app.launchEnvironment["NUKE_FIXTURE_ASKS"] = "1"
         if excluded { app.launchEnvironment["NUKE_FIXTURE_HOUSES"] = "pcar-withheld" }
         app.launch()
         waitForForegroundAndElement(app, app.buttons["market.closing"])
@@ -56,15 +58,79 @@ final class MarketDayUITests: XCTestCase {
         XCTAssertFalse(unavailable.exists)
     }
 
-    func testEarlierBrowseDestinationRemainsReachableFromMarket() {
+    func testObservedHighHasItsOwnClockAndDoesNotInflateIndividualBids() {
+        let app = open(week: true, highs: true)
+        let high = app.buttons["market.evidence.test-jaguar-high"].firstMatch
+        let bid = app.buttons["market.evidence.test-porsche-bid"].firstMatch
+        XCTAssertTrue(high.waitForExistence(timeout: 10))
+        XCTAssertTrue(bid.exists)
+        app.buttons["market.highs"].firstMatch.tap()
+        XCTAssertTrue(high.exists)
+        XCTAssertFalse(bid.exists)
+        let lot = app.buttons["market.lot.00000000-0000-4000-9000-000000000001"].firstMatch
+        XCTAssertTrue(lot.label.contains("+£500"), lot.label)
+        high.tap()
+        XCTAssertTrue(app.navigationBars["Observed high"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["High observed"].exists)
+        for label in ["Previous high, £41,000", "Recorded high, £41,500", "Bids at reading, 56"] {
+            XCTAssertTrue(app.staticTexts[label].exists, label)
+        }
+        XCTAssertFalse(app.staticTexts["Bid placed"].exists)
+        app.buttons["Done"].firstMatch.tap()
+        app.buttons["market.bids"].firstMatch.tap()
+        XCTAssertTrue(bid.waitForExistence(timeout: 6))
+        XCTAssertFalse(high.exists)
+    }
+
+    func testCarsAndMarketAreIndependentDestinations() {
         let app = open()
-        app.buttons["market.browse"].firstMatch.tap()
-        let sections = app.buttons["explore.sections"].firstMatch
-        XCTAssertTrue(sections.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(sections.label.contains("Browse"), sections.label)
-        sections.tap()
-        app.buttons["Market"].firstMatch.tap()
+        app.tabBars.buttons["Cars"].firstMatch.tap()
+        let map = app.buttons["cars.map"].firstMatch
+        XCTAssertTrue(map.waitForExistence(timeout: 10), app.debugDescription)
+        map.tap()
+        XCTAssertTrue(app.navigationBars["Map"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Market"].firstMatch.tap()
         XCTAssertTrue(app.buttons["market.closing"].waitForExistence(timeout: 12))
+        app.buttons["market.asks"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Asking prices"].waitForExistence(timeout: 10))
+        app.tabBars.buttons["Cars"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Map"].waitForExistence(timeout: 10))
+        app.navigationBars["Map"].buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(map.waitForExistence(timeout: 8))
+        app.tabBars.buttons["Market"].firstMatch.tap()
+        let back = app.navigationBars["Asking prices"].buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        back.tap()
+        XCTAssertTrue(app.buttons["market.closing"].waitForExistence(timeout: 10))
+    }
+
+    func testAskingPriceAndSourceNarrowOnlyTheRowsAndAFailureCannotRelabelThem() {
+        let app = open()
+        app.buttons["market.asks"].firstMatch.tap()
+        let ebay = app.buttons["asks.source.ebay"].firstMatch
+        let cheap = app.buttons["asks.tier.under_5k"].firstMatch
+        let first = app.buttons["asks.listing.ask-0"].firstMatch
+        let matches = app.descendants(matching: .any)["asks.matches"].firstMatch
+        XCTAssertTrue(cheap.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(matches.label, "3 matches")
+        cheap.tap()
+        XCTAssertTrue(matches.wait(for: \.label, toEqual: "2 matches", timeout: 8))
+        ebay.tap()
+        XCTAssertTrue(matches.wait(for: \.label, toEqual: "1 match", timeout: 8))
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(ebay.isSelected && cheap.isSelected)
+        XCTAssertTrue((cheap.value as? String)?.contains("2 listings") == true)
+        app.buttons["asks.tier.5k_15k"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Retry"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(first.exists)
+        XCTAssertFalse(matches.exists)
+        app.buttons["asks.clearSource"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["asks.listing.ask-2"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(first.exists)
+        app.buttons["24h"].firstMatch.tap()
+        XCTAssertTrue(matches.wait(for: \.label, toEqual: "0 matches", timeout: 8))
+        XCTAssertTrue(app.staticTexts["No listings returned for this selection."].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
     }
 
     func testScrubKeepsTimeAcrossHousesAndAllowsVerticalScroll() {

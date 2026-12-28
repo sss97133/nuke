@@ -79,9 +79,12 @@ final class StartCarUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Look around"].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Look around"].tap()
 
-        let library = app.tabBars.buttons["Library"]
+        let library = app.tabBars.buttons["Photos"]
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
+        let all = app.buttons["photos.all"].firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 10), app.debugDescription)
+        all.tap()
         let photo = app.buttons["Photo"].firstMatch
         // The first load reads every photo on the phone, and a slow machine can't describe its screen meanwhile. That
         // wait may time out; the check after it may not.
@@ -101,8 +104,13 @@ final class StartCarUITests: XCTestCase {
         keep("7-info", app)
         app.swipeDown(velocity: .fast)
         app.buttons["Close"].tap()
-        XCTAssertTrue(app.buttons["Days"].waitForExistence(timeout: 8), app.debugDescription)
-        app.buttons["Days"].tap()
+        let back = app.navigationBars["All photos"].buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 8))
+        back.tap()
+        let recorded = app.buttons["photos.records"].firstMatch
+        if !recorded.isHittable { app.swipeUp() }
+        XCTAssertTrue(recorded.waitForExistence(timeout: 8), app.debugDescription)
+        recorded.tap()
         let day = app.buttons.matching(NSPredicate(format: "label MATCHES %@", ".*day, .*[0-9]{4}.*")).firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 15), app.debugDescription)
         day.tap()
@@ -125,6 +133,8 @@ final class StartCarUITests: XCTestCase {
         app.buttons["Look around"].tap()
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
+        XCTAssertTrue(all.waitForExistence(timeout: 10), app.debugDescription)
+        all.tap()
         XCTAssertTrue(app.buttons["Photo"].firstMatch.waitForExistence(timeout: 90), "the library is empty after a cold start with access")
         XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "full")
     }

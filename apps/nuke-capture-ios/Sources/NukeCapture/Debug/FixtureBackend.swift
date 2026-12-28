@@ -697,7 +697,7 @@ enum FixtureBackend {
             }
             // The same fixture covers market_day_read and the market reads without a _read suffix.
             if scenario == LiveBoardScaleFixtures.twoHouses, isMarketRead(name),
-               let board = LiveBoardScaleFixtures.respondTwoHouses(name) { return board }
+               let board = LiveBoardScaleFixtures.respondTwoHouses(name, args: args) { return board }
             if !isReader(name) {
                 // Public market reads (Explore's feed, map and terminal) are not writes: answer as
                 // before but keep them out of the write log the UI tests assert on.
@@ -980,14 +980,14 @@ enum FixtureBackend {
         case "work_order_resources_read": return ok(JobFixtures.resources)
         case "work_order_quotes_read":
             switch scenario {
-            case "post-job": return ok(JobFixtures.quotesForCustomer)
+            case "post-job", "inbox-terms", "inbox-revised": return ok(JobFixtures.quotesForCustomer)
             case "privacy-job": return ok(JobFixtures.quotesAcceptedForVisitor)
             default: return ok(JobFixtures.quotesNone)
             }
         case "work_order_offers_read":
             switch scenario {
             case "offer": return ok(providerOffers)
-            case "cosign": return ok(CosignFixtures.offers(customer: true))
+            case "cosign", "inbox-terms", "inbox-revised": return ok(CosignFixtures.offers(customer: true))
             default: return ok(#"{"requirements":[],"accepted_providers":[],"viewer":{"context":"visitor","slots":[],"actions":[]}}"#)
             }
         case "work_order_invoices_read":
@@ -1015,8 +1015,14 @@ enum FixtureBackend {
             }
             return ok(p)
         case "provider_job_record_read": return ok(ProviderFixtures.jobRecord)
+        case "my_contact_requests" where scenario == "inbox-terms" || scenario == "inbox-revised":
+            return ok(ContactFixtures.inboxWithRequest(status: ReviewFixtures.requestStatus))
         case "my_contact_requests": return ok(ContactFixtures.inbox)
+        case "contact_thread_read" where args["p_request_id"] as? String == ReviewFixtures.requestID:
+            return ok(ReviewFixtures.thread)
         case "contact_thread_read": return ok(ContactFixtures.thread)
+        case "my_signature_queue" where scenario == "inbox-terms" || scenario == "inbox-revised":
+            return ok(ReviewFixtures.queue(previousVersion: scenario == "inbox-revised"))
         case "my_signature_queue" where scenario == "signature-missing-job":
             return ok(#"{"items":[{"kind":"quote_to_accept","ref_id":"00000000-0000-4000-8000-0000000000f2","work_order_id":null,"display_title":"Fixture quote without job"}],"coverage":{"returned":1,"total":1}}"#)
         case "my_signature_queue" where scenario == "work-pagination":
@@ -1235,6 +1241,11 @@ enum FixtureBackend {
         case "attest_work_completion":
             return ok(#"{"completion_id":"\#(CloseoutFixtures.completionId)","completion_hash":"\#(CloseoutFixtures.completionHash)","duplicate":false,"payment_authorized":false}"#)
         case "request_contact": return ok(ContactFixtures.sendReceipt)
+        case "respond_contact_request" where scenario == "inbox-terms" || scenario == "inbox-revised":
+            if args["p_id"] as? String == ReviewFixtures.requestID, let accept = args["p_accept"] as? Bool {
+                ReviewFixtures.respond(accept: accept)
+            }
+            return ok(#"{"request_id":"\#(ReviewFixtures.requestID)","status":"\#(ReviewFixtures.requestStatus)"}"#)
         case "respond_contact_request": return ok(#"{"request_id":"\#(args["p_id"] as? String ?? "")","status":"accepted"}"#)
         case "post_contact_message": return ok(#"{"message_id":"m3","created_at":"2026-10-19T09:10:00Z"}"#)
         case "publish_work_order":

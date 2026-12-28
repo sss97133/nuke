@@ -2742,7 +2742,7 @@ struct LedgerMapView: View {
 
     private var crumbs: [Crumb] {
         let zoomed = selectedMake == nil && usesZoomCanvas ? zoomPath : []
-        var out = [Crumb(label: "Market", active: selectedMake == nil && zoomed.isEmpty) {
+        var out = [Crumb(label: "Sales", active: selectedMake == nil && zoomed.isEmpty) {
             if selectedMake == nil && usesZoomCanvas { zoomTarget = "" }
             applyBrowsePath(LedgerBrowsePath()); facetAxis = .raw
         }]

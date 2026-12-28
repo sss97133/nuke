@@ -81,8 +81,9 @@ struct LibraryDetailView: View {
                             .background(.black.opacity(0.55), in: Capsule())
                         }.accessibilityIdentifier("library.showDay")
                     } else {
-                        Text(date.formatted(date: .abbreviated, time: .shortened))
+                        Text(date.formatted(date: .abbreviated, time: .standard))
                             .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.white)
+                            .accessibilityIdentifier("library.capturedAt")
                             .padding(8).background(.black.opacity(0.55), in: Capsule())
                     }
                     Spacer()

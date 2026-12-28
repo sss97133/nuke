@@ -152,6 +152,7 @@ struct ProfileTab: View {
     let ownUserId: String?
     /// Explore mode: the door back to sign-in (toolbar). nil when signed in.
     var onSignIn: (() -> Void)? = nil
+    var close: (() -> Void)? = nil
     @State private var query = ""
     @State private var results: [ProfileRow] = []
     @State private var searchError = false   // a failed handle search ≠ "no such user"
@@ -222,6 +223,12 @@ struct ProfileTab: View {
             .navigationTitle("Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let close {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark", action: close)
+                            .accessibilityIdentifier("profile.close")
+                    }
+                }
                 if let onSignIn {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Sign In", action: onSignIn)

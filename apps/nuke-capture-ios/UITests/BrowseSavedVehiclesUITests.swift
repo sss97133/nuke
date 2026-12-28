@@ -112,7 +112,8 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
     func testPushedVehicleInCalendarSheetPresentsSave() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
-        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_FIXTURE_SCENARIO": "saved-vehicles"]
+        app.launchArguments += ["-exploreMode", "YES"]
+        app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "saved-vehicles"]
         app.launch()
         func tap(_ button: XCUIElement) {
             for _ in 0..<5 {
@@ -122,8 +123,7 @@ final class BrowseSavedVehiclesUITests: XCTestCase {
             XCTAssertTrue(button.isHittable, app.debugDescription)
             button.tap()
         }
-        tap(app.buttons["explore.sections"].firstMatch)
-        tap(app.buttons["Auctions"].firstMatch)
+        tap(app.buttons["market.auctions"].firstMatch)
         tap(app.buttons["Calendar"].firstMatch)
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Fixture sale")).firstMatch)
         tap(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "1973 Fixture Coupe")).firstMatch)

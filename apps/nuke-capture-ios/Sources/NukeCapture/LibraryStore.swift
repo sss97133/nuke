@@ -326,7 +326,10 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         let size = single ? CGSize(width: 1280, height: 1280) : thumbSize
         return imageManager.requestImage(
             for: asset, targetSize: size, contentMode: single ? .aspectFit : .aspectFill, options: options
-        ) { image, _ in if let image { completion(image) } }
+        ) { image, info in
+            if image == nil, info?[PHImageResultIsDegradedKey] as? Bool == true { return }
+            completion(image)
+        }
     }
 
     func cancel(_ id: PHImageRequestID) { imageManager.cancelImageRequest(id) }

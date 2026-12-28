@@ -27,7 +27,7 @@ struct LibraryDates {
     }
 
     /// Photos with an unknown date stay at the end of the full grid.
-    private func firstBefore(_ boundary: Date, in range: Range<Int>) -> Int {
+    fileprivate func firstBefore(_ boundary: Date, in range: Range<Int>) -> Int {
         var low = range.lowerBound, high = range.upperBound
         while low < high {
             let mid = low + (high - low) / 2
@@ -70,7 +70,9 @@ private struct LibraryPeriod: Equatable {
 struct LibraryDateStrip: View {
     let assets: PHFetchResult<PHAsset>
     let date: Date?
-    let focused: Bool
+    let focused: LibraryDates.Group?
+    let leading: Int?
+    let jumpToIndex: (Int) -> Void
     let select: (LibraryDates.Group?) -> Void
     @Environment(\.calendar) private var calendar
     @Environment(\.dynamicTypeSize) private var type
@@ -102,7 +104,7 @@ struct LibraryDateStrip: View {
                 .accessibilityIdentifier("library.date")
                 .accessibilityHint("Choose a year and month")
                 if !type.isAccessibilitySize { Spacer(minLength: 4) }
-                if focused {
+                if focused != nil {
                     Button { select(nil) } label: {
                         Label("All photos", systemImage: "square.grid.3x3")
                             .font(.subheadline.weight(.medium)).frame(minHeight: 44)
@@ -118,7 +120,9 @@ struct LibraryDateStrip: View {
                     .accessibilityHint("Show just this day")
                 }
             }
-            if let start = key.start, let range = calendar.range(of: .day, in: .month, for: start) {
+            if let focused {
+                LibraryDayStrip(assets: assets, group: focused, leading: leading, jump: jumpToIndex)
+            } else if let start = key.start, let range = calendar.range(of: .day, in: .month, for: start) {
                 barcode(ready ? days : [], range: range, day: day)
             }
         }
@@ -192,7 +196,7 @@ struct LibraryDateStrip: View {
 }
 
 /// Read the occupied years only on request, and the months in one year at a time.
-private struct LibraryDatePicker: View {
+struct LibraryDatePicker: View {
     let assets: PHFetchResult<PHAsset>
     let current: Date?
     let jump: (LibraryDates.Group) -> Void
@@ -282,5 +286,129 @@ private struct LibraryDatePicker: View {
                 if !Task.isCancelled { months = found }
             }
         }
+    }
+}
+
+/// Equal intervals between the first and last capture in a single day. Photos are
+/// newest first in storage, while the strip reads from earlier to later. The
+/// intervening gaps are empty. Nothing here measures work or elapsed labor.
+struct PhotoDaySeries: Equatable {
+    let first, last: Date
+    let buckets: [Range<Int>]
+    let step: TimeInterval
+
+    init?(_ source: LibraryDates, group: LibraryDates.Group) {
+        let indices = group.indices
+        guard !indices.isEmpty, indices.lowerBound >= 0, indices.upperBound <= source.count,
+              let oldest = source.dateAt(indices.upperBound - 1), let newest = source.dateAt(indices.lowerBound),
+              oldest <= newest, source.calendar.isDate(oldest, inSameDayAs: group.start),
+              source.calendar.isDate(newest, inSameDayAs: group.start) else { return nil }
+        first = oldest
+        last = newest
+        let span = newest.timeIntervalSince(oldest)
+        let steps: [TimeInterval] = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600]
+        let step = steps.first { span < $0 * 48 } ?? 3600
+        self.step = step
+        let n = 1 + Int(span / step)
+        var upper = indices.upperBound
+        var rows: [Range<Int>] = []
+        for i in 0..<n {
+            if Task.isCancelled { return nil }
+            let end = oldest.addingTimeInterval(Double(i + 1) * step)
+            let lower = i == n - 1 ? indices.lowerBound : source.firstBefore(end, in: indices.lowerBound..<upper)
+            rows.append(lower..<upper)
+            upper = lower
+        }
+        buckets = rows
+    }
+
+    var occupied: [Int] { buckets.indices.filter { !buckets[$0].isEmpty } }
+
+    func nearest(to column: Int) -> Int? {
+        occupied.min { abs(column - $0) < abs(column - $1) }
+    }
+}
+
+private struct LibraryDayStrip: View {
+    let assets: PHFetchResult<PHAsset>
+    let group: LibraryDates.Group
+    let leading: Int?
+    let jump: (Int) -> Void
+    @Environment(\.calendar) private var calendar
+    @Environment(\.dynamicTypeSize) private var type
+    @State private var series: PhotoDaySeries?
+    @State private var loaded: LibraryPeriod?
+
+    var body: some View {
+        let key = LibraryPeriod(source: ObjectIdentifier(assets), calendar: calendar, start: group.start)
+        VStack(spacing: 2) {
+            if let series, key == loaded {
+                let peak = max(1, series.buckets.map(\.count).max() ?? 1)
+                let selected = series.buckets.firstIndex { $0.contains(leading ?? group.indices.lowerBound) }
+                if series.buckets.count > 1 {
+                    GeometryReader { geo in
+                        let step = geo.size.width / CGFloat(series.buckets.count)
+                        HStack(alignment: .bottom, spacing: 0) {
+                            ForEach(series.buckets.indices, id: \.self) { i in
+                                let count = series.buckets[i].count
+                                let fill = selected == i ? Color.accentColor : Color.secondary.opacity(count == 0 ? 0.18 : 0.76)
+                                let h = count == 0 ? 2 : 5 + 23 * sqrt(CGFloat(count) / CGFloat(peak))
+                                RoundedRectangle(cornerRadius: 1.5).fill(fill)
+                                    .frame(width: max(1, step - 2), height: h)
+                                    .frame(width: step, height: 32, alignment: .bottom)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture { location in
+                            if let i = series.nearest(to: Int(location.x / max(1, step))) {
+                                jump(series.buckets[i].lowerBound)
+                            }
+                        }
+                    }
+                    .frame(height: 32)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Captures by time")
+                    .accessibilityIdentifier("library.moments")
+                    .accessibilityValue(selectionText(series, selected))
+                    .accessibilityAdjustableAction { direction in
+                        let entries = series.occupied
+                        let current = selected.flatMap { entries.firstIndex(of: $0) } ?? entries.startIndex
+                        let next = current + (direction == .increment ? 1 : -1)
+                        if entries.indices.contains(next) { jump(series.buckets[entries[next]].lowerBound) }
+                    }
+                }
+                let time: Date.FormatStyle.TimeStyle = series.step < 60 ? .standard : .shortened
+                let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+                layout {
+                    Text(series.first.formatted(date: .omitted, time: time))
+                    if series.first != series.last {
+                        if !type.isAccessibilitySize { Spacer() }
+                        Text(series.last.formatted(date: .omitted, time: time))
+                    }
+                }
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .task(id: key) {
+            let source = assets
+            let scope = group
+            let worker = Task.detached(priority: .userInitiated) {
+                PhotoDaySeries(LibraryDates(source, calendar: key.calendar), group: scope)
+            }
+            let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard !Task.isCancelled else { return }
+            series = result
+            loaded = key
+        }
+    }
+
+    private func selectionText(_ series: PhotoDaySeries, _ index: Int?) -> String {
+        guard let index else { return "Choose a time" }
+        let range = series.buckets[index]
+        let count = range.count
+        let current = leading.flatMap { range.contains($0) ? $0 : nil } ?? range.lowerBound
+        guard current < assets.count, let date = assets.object(at: current).creationDate else { return "Choose a time" }
+        return date.formatted(date: .omitted, time: .standard) + (count == 1 ? ", 1 photo" : ", \(count) photos")
     }
 }

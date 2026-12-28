@@ -339,8 +339,7 @@ struct AccountView: View {
                     Text("When on, only clear vehicle/work photos upload to the shop. Anything with a face — or not work-related — stays on your phone and is never sent.")
                 }
 
-                // Always explain the grant, including limited access, which
-                // permits selected photos but does not expose the Library tab.
+                // Limited access allows browsing selected dates. Albums require full access.
                 Section {
                     LabeledContent("Photos") {
                         Text(Self.photoAccessLabel(photoStatus))
@@ -472,17 +471,17 @@ struct AccountView: View {
     static func photoAccessExplanation(_ status: PHAuthorizationStatus) -> String {
         switch status {
         case .authorized:
-            return "Library is available. Garage and Work do not depend on Photos access."
+            return "The photo library and albums are available in Photos."
         case .limited:
-            return "Only selected photos are accessible. Library requires full Photos access; Garage and Work remain available."
+            return "Dates are available for the photos you chose. Albums require full access."
         case .denied:
-            return "Photo access is off. Library is unavailable; Garage and Work remain available."
+            return "Photo access is off. You can still organize photos already in Nuke."
         case .restricted:
-            return "Photos access is restricted by device policy. Garage and Work remain available."
+            return "Photos access is restricted by device policy. Garage and Inbox remain available."
         case .notDetermined:
-            return "Photos access has not been requested. Garage and Work remain available."
+            return "Photos access has not been requested. Garage and Inbox remain available."
         @unknown default:
-            return "Photos access status is unavailable. Garage and Work remain available."
+            return "Photos access status is unavailable. Garage and Inbox remain available."
         }
     }
 

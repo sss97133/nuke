@@ -43,9 +43,16 @@ final class VehicleFieldTrailTests: XCTestCase {
     func testTheModelKeepsTheTrailAcrossARebuiltScene() async {
         await MainActor.run {
             let nav = NukeNavigationModel()
-            nav.vehicleFieldTrail = [provenance("year")]
+            nav.marketFields.routes = [provenance("year")]
             nav.destination = .garage
-            XCTAssertEqual(nav.vehicleFieldTrail.map(\.id), [provenance("year").id])
+            nav.garageFields.routes = [provenance("paint")]
+            nav.carFields.routes = [provenance("make")]
+            XCTAssertEqual(nav.marketFields.routes.map(\.id), [provenance("year").id])
+            XCTAssertEqual(nav.carFields.routes.map(\.id), [provenance("make").id])
+            XCTAssertEqual(nav.garageFields.routes.map(\.id), [provenance("paint").id])
+            XCTAssertTrue(nav.inboxFields.routes.isEmpty)
+            XCTAssertTrue(nav.photoFields.routes.isEmpty)
+            XCTAssertTrue(NukeNavigationModel().marketFields.routes.isEmpty)
             XCTAssertEqual(nav.destination, .garage)
         }
     }

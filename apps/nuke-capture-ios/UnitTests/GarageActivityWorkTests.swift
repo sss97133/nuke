@@ -34,6 +34,7 @@ final class GarageActivityWorkTests: XCTestCase {
                                                    vehicles: GarageActivityVehicles([vehicle]), now: now)
         XCTAssertEqual(events.map(\.headline), ["Paint job moved to In progress"])
         XCTAssertEqual(events.first?.kind, .work)
+        XCTAssertEqual(events.first?.workOrderId, "00000000-0000-4000-8000-0000000000b1")
         XCTAssertEqual(events.first?.vehicleTitle, "1967 Ford Mustang")
         XCTAssertEqual(events.first?.at, ISO8601DateFormatter().date(from: "2026-11-03T18:00:00+00:00"))
         XCTAssertEqual(events.first?.detail, "Paint job · Provider")

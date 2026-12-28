@@ -44,8 +44,7 @@ struct NukeCaptureApp: App {
     @AppStorage(IgnitionEngine.completeKey) private var ignitionComplete = false
     @ObservedObject private var sharing = PhotoSharing.shared
     @State private var openReads = OpenReads()
-    /// The constellation's Explore path — the app without auth (read-only
-    /// Map + profile search). Cleared by the Profile tab's Sign In door.
+    /// Read-only access to Market and Cars. Sign In from the profile clears it.
     @AppStorage("exploreMode") private var exploreMode = false
     /// The first-launch welcome has been seen (or the user signed in). See WelcomeGate.
     @AppStorage(WelcomeGate.seenKey) private var welcomeSeen = false
@@ -87,8 +86,7 @@ struct NukeCaptureApp: App {
                     // The first-launch welcome alone (UI test + screenshot loop). DEBUG only.
                     WelcomeView()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "explore" {
-                    // Explore is anon/self-contained (its own NavigationStack) — root
-                    // straight on it for the market-pulse screenshot. DEBUG only.
+                    // Standalone Cars route for map and card verification.
                     ExploreView()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "workbench" {
                     TradingCardWorkbench()
@@ -132,7 +130,7 @@ struct NukeCaptureApp: App {
                     DebugTodayDeepLink()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "work" {
                     // The Work console over the live readers, as whoever the Keychain holds.
-                    WorkConsoleView(showCapture: MainTabView.currentPhotoGrant())
+                    InboxView()
                 } else if let dbgJob = ProcessInfo.processInfo.environment["NUKE_DEBUG_JOB_ID"], !dbgJob.isEmpty {
                     NavigationStack {
                         ScrollViewReader { proxy in

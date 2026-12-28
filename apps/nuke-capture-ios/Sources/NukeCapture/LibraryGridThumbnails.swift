@@ -34,6 +34,7 @@ final class LibraryGridPreheater {
 @MainActor
 final class LibraryThumbLoader: ObservableObject {
     @Published private(set) var image: UIImage?
+    @Published private(set) var unavailable = false
     private var requestID: PHImageRequestID?
     private var generation = 0
 
@@ -41,10 +42,14 @@ final class LibraryThumbLoader: ObservableObject {
         guard requestID == nil else { return }
         let current = generation
         requestID = request { [weak self] image in
-            guard let image else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == current else { return }
-                self.image = image
+                if let image {
+                    self.image = image
+                    if self.unavailable { self.unavailable = false }
+                } else if self.image == nil {
+                    self.unavailable = true
+                }
             }
         }
     }
@@ -54,6 +59,7 @@ final class LibraryThumbLoader: ObservableObject {
         generation &+= 1
         requestID = nil
         image = nil
+        unavailable = false
         cancelRequest(id)
     }
 }

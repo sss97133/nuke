@@ -140,6 +140,8 @@ struct MarketTape: Decodable {
         let recovered: Bool?
         let amount: Double
         let projection_error: String?
+        let clock_basis: String?
+        let bid_count: Int?
 
         // The same listing check as the web tape. A car can be relisted at the same house.
         static func listing(_ raw: String?) -> String? {
@@ -191,12 +193,12 @@ struct MarketTape: Decodable {
 
     /// New *reports*, not necessarily new bids. A reopened screen or a retry after a long gap
     /// starts with an ordinary reading. Only the displayed, matched entries can carry this cue.
-    func newReports(since previous: Self?) -> Set<String> {
+    func newReports(since previous: Self?, kind: String = "bid") -> Set<String> {
         guard let previous, let start = ProfileClock.date(previous.as_of), let end = ProfileClock.date(as_of),
               end > start, end.timeIntervalSince(start) <= 75 else { return [] }
         let known = Set(previous.bids.elements.map(\.id))
         return Set(bids.elements.compactMap { row -> String? in
-            guard row.event_kind == "bid", !known.contains(row.id), let date = ProfileClock.date(row.ingested_at),
+            guard row.event_kind == kind, !known.contains(row.id), let date = ProfileClock.date(row.ingested_at),
                   start < date, date <= end else { return nil }
             return row.id
         })
@@ -224,6 +226,14 @@ struct MarketWindow {
         let time: Date
         let receipt: MarketTape.Receipt?
         var standing: MarketTape.Receipt?
+        var priorHigh: MarketTape.Receipt?
+
+        var isHigh: Bool { receipt?.event_kind == "bid_snapshot" }
+
+        var observedChange: Double? {
+            guard isHigh, let receipt, let priorHigh, priorHigh.amount != receipt.amount else { return nil }
+            return receipt.amount - priorHigh.amount
+        }
 
         var reportDelay: TimeInterval? {
             guard let date = ProfileClock.date(receipt?.ingested_at), date >= time else { return nil }
@@ -239,26 +249,26 @@ struct MarketWindow {
     }
 
     enum Lane: String {
-        case bids, closing
+        case bids, highs, closing
 
-        var binCount: Int { self == .bids ? 30 : 24 }
-        var span: TimeInterval { self == .bids ? 60 : 3600 }
+        var binCount: Int { self != .closing ? 30 : 24 }
+        var span: TimeInterval { self != .closing ? 60 : 3600 }
 
-        /// Bid bins end at the reading and run left to right. Scheduled closes begin at the reading.
+        /// Bid and observed-high bins end at the reading and run left to right. Scheduled closes begin at the reading.
         func index(_ time: Date, now: Date) -> Int? {
-            let age = self == .bids ? now.timeIntervalSince(time) : time.timeIntervalSince(now)
+            let age = self != .closing ? now.timeIntervalSince(time) : time.timeIntervalSince(now)
             guard age >= 0, age < span * Double(binCount) else { return nil }
             let i = Int(age / span)
-            return self == .bids ? binCount - 1 - i : i
+            return self != .closing ? binCount - 1 - i : i
         }
 
         func interval(_ index: Int, now: Date) -> DateInterval {
-            let offset = self == .bids ? index - binCount : index
+            let offset = self != .closing ? index - binCount : index
             return DateInterval(start: now.addingTimeInterval(Double(offset) * span), duration: span)
         }
 
         func contains(_ time: Date, in range: DateInterval) -> Bool {
-            self == .bids ? time > range.start && time <= range.end : time >= range.start && time < range.end
+            self != .closing ? time > range.start && time <= range.end : time >= range.start && time < range.end
         }
     }
 
@@ -291,6 +301,8 @@ struct MarketWindow {
     }
 
     let bids: Track
+    let highs: Track
+    let recentHighs: [MarketTape.Receipt]
     let closing: Track
     let now: Date
     let open: [LiveAuction]
@@ -299,12 +311,17 @@ struct MarketWindow {
     let names: [String: String]
 
     func track(_ lane: Lane, house: String?) -> Track {
-        let all = lane == .bids ? bids : closing
+        let all = switch lane {
+        case .bids: bids
+        case .highs: highs
+        case .closing: closing
+        }
         guard let house else { return all }
         return Track(lane, all.rows.filter { $0.house == house }, now: now)
     }
 
-    init(bat: [LiveAuction], houses: [LiveAuction], tape: MarketTape?, now: Date) {
+    init(bat: [LiveAuction], houses: [LiveAuction], tape: MarketTape?, now: Date,
+         priorReadings: [MarketTape.Receipt] = []) {
         self.now = now
         let merged = LiveHouses.merge(bat: bat, houses: houses)
         overlappingRows = bat.count + houses.count - merged.count
@@ -341,5 +358,50 @@ struct MarketWindow {
             events.append(Entry(id: bid.id, lot: lot, time: time, receipt: bid))
         }
         bids = Track(.bids, events.sorted { $0.time > $1.time }, now: now)
+        let observations = Self.observedHighs(tape: tape, prior: priorReadings, lots: lots, now: now)
+        highs = Track(.highs, observations.entries, now: now)
+        recentHighs = observations.recent
+    }
+
+    /// The latest standing high per open lot, at the time the source was read.
+    /// The extra half-hour of in-memory history is for a comparison only. An
+    /// earlier reading can never add to the visible window or extend a deadline.
+    private static func observedHighs(tape: MarketTape?, prior: [MarketTape.Receipt],
+                                      lots: [String: LiveAuction], now: Date)
+        -> (entries: [Entry], recent: [MarketTape.Receipt]) {
+        typealias Reading = (date: Date, row: MarketTape.Receipt)
+        let current = tape?.bids.elements.filter { $0.event_kind == "bid_snapshot" } ?? []
+        let ids = Set(current.map(\.id))
+        var seen = Set<String>()
+        var groups = [String: [Reading]]()
+        for row in current + prior {
+            let key = row.vehicle_id.lowercased()
+            guard row.event_kind == "bid_snapshot", (row.bid_count ?? 0) > 0,
+                  row.clock_basis == "board_read" || row.clock_basis == "source_read",
+                  let lot = lots[key], row.matches(lot),
+                  let time = ProfileClock.date(row.bid_at), time <= now, now.timeIntervalSince(time) <= 3600,
+                  let recorded = ProfileClock.date(row.ingested_at), recorded <= now,
+                  seen.insert(row.id).inserted else { continue }
+            groups[key, default: []].append((time, row))
+        }
+
+        var entries = [Entry]()
+        var recent = [Reading]()
+        for (key, readings) in groups {
+            let ordered = readings.sorted { $0.date == $1.date ? $0.row.id < $1.row.id : $0.date > $1.date }
+            recent.append(contentsOf: ordered.prefix(2))
+            guard let newest = ordered.first, ids.contains(newest.row.id), let lot = lots[key],
+                  Lane.highs.index(newest.date, now: now) != nil,
+                  !ordered.contains(where: { $0.date == newest.date && $0.row.amount != newest.row.amount })
+            else { continue }
+            let prior = ordered.first { $0.date < newest.date && $0.row.clock_basis == newest.row.clock_basis }
+            var entry = Entry(id: newest.row.id, lot: lot, time: newest.date, receipt: newest.row)
+            if let prior, !ordered.contains(where: { $0.date == prior.date && $0.row.amount != prior.row.amount }) {
+                entry.priorHigh = prior.row
+            }
+            entries.append(entry)
+        }
+        let sorted = entries.sorted { $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time }
+        return (sorted, recent.sorted { $0.date > $1.date }.prefix(1024).map(\.row))
     }
 }

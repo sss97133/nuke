@@ -1,17 +1,50 @@
 // GarageActivityViews.swift — "Today in your garage": what happened to your vehicles, newest first.
 //
-// Drawn as List sections so it sits at the top of the Garage tab and of the Profile garage list.
-// Each item is a big photo row that opens the vehicle. Only events with a real clock are shown
+// Job activity opens its own order. Other items open the vehicle. Only events with a real clock are shown
 // (GarageActivity.swift); a missing photo is a calm plate, a missing value is hidden, and a
 // source that could not be read is named under the feed instead of passing for a quiet day.
 
 import SwiftUI
 
+struct GarageActivityPage: View {
+    let vehicles: [GarageVehicle]
+    @StateObject private var activity = GarageActivityStore()
+    @State private var selected: GarageActivityEvent?
+    @State private var openReads = OpenReads()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        List {
+            GarageActivitySections(store: activity, retry: refresh, open: { selected = $0 })
+        }
+        .navigationTitle("Activity")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: vehicles.map(\.vehicle_id)) {
+            openReads.started()
+            await activity.refresh(vehicles: vehicles)
+        }
+        .refreshable { await activity.refresh(vehicles: vehicles) }
+        .onChange(of: scenePhase) { _, phase in
+            if openReads.shouldRead(on: phase) { refresh() }
+        }
+        .navigationDestination(item: $selected) { event in
+            if let order = event.workOrderId {
+                JobView(workOrderId: order, titleHint: nil, vehicleHint: event.vehicleTitle)
+            } else {
+                VehicleDetailView(vehicleId: event.vehicleId, embedInNavigationStack: false)
+                    .accessibilityIdentifier("garage.activity.profile.\(event.vehicleId)")
+            }
+        }
+    }
+
+    private func refresh() { Task { await activity.refresh(vehicles: vehicles) } }
+}
+
 struct GarageActivitySections: View {
     @ObservedObject var store: GarageActivityStore
     /// Re-reads the sources (the screen supplies its vehicles).
     let retry: () -> Void
-    let open: (String) -> Void
+    let open: (GarageActivityEvent) -> Void
 
     var body: some View {
         switch store.state {
@@ -26,7 +59,7 @@ struct GarageActivitySections: View {
         case .failed:
             Section {
                 NukeEmptyState(icon: "exclamationmark.triangle", title: "Couldn't load garage activity",
-                               message: "Your vehicles are below. Check your connection and try again.",
+                               message: "Check your connection and try again.",
                                actionTitle: "Retry", action: retry)
                     .frame(minHeight: 220)
                     .listRowBackground(Color.clear)
@@ -88,7 +121,7 @@ struct GarageActivitySections: View {
     }
 
     private func row(_ e: GarageActivityEvent, now: Date, tag: String? = nil) -> some View {
-        Button { open(e.vehicleId) } label: { GarageActivityRow(event: e, tag: tag, now: now) }
+        Button { open(e) } label: { GarageActivityRow(event: e, tag: tag, now: now) }
             .buttonStyle(.plain)
             .listRowInsets(EdgeInsets(top: NukeSpace.sm, leading: NukeSpace.lg, bottom: NukeSpace.sm, trailing: NukeSpace.lg))
             .listRowSeparator(.hidden)

@@ -241,7 +241,7 @@ final class MapSearchControlsUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map",
                                  "NUKE_FIXTURE_SCENARIO": "zip-search-controls"]
         app.launch()
-        waitForForegroundAndElement(app, app.buttons["explore.sections"])
+        waitForForegroundAndElement(app, app.navigationBars["Map"])
         openMapSearch(app).typeText("89005\n")
         let filters = app.buttons["explore.map.filters"]
         XCTAssertTrue(filters.waitForExistence(timeout: 10))
@@ -254,29 +254,24 @@ final class MapSearchControlsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["explore.map.listings.scope"].waitForExistence(timeout: 10))
     }
 
-    func testMapSwitcherOpensEveryExploreDestination() {
+    func testCarsOpensTheMapInOneTapAndReturnsToTheCards() {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor"]
-        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "feed",
+                                 "NUKE_FIXTURE_SCENARIO": "map-bookmarks"]
         app.launch()
-        // One switcher in every section: the same menu, titled with the section it is on.
-        let switcher = app.buttons["explore.sections"]
-        waitForForegroundAndElement(app, switcher)
-        for title in ["Browse", "Trends", "Auctions", "For sale"] {
-            switcher.tap()
-            let selected = app.buttons["Map"].firstMatch
-            XCTAssertTrue(selected.isSelected)
-            app.buttons[title].firstMatch.tap()
-            XCTAssertTrue(switcher.waitForExistence(timeout: 8))
-            XCTAssertTrue(switcher.label.hasSuffix(title), switcher.label)
-            XCTAssertFalse(app.segmentedControls.firstMatch.exists, "no second row of section tabs")
-            switcher.tap()
-            app.buttons["Map"].firstMatch.tap()
-            XCTAssertTrue(switcher.waitForExistence(timeout: 8))
-            XCTAssertTrue(switcher.label.hasSuffix("Map"), switcher.label)
-        }
+        let map = app.buttons["cars.map"].firstMatch
+        waitForForegroundAndElement(app, map)
+        XCTAssertTrue(app.buttons["browse-density"].exists)
+        map.tap()
+        let back = app.navigationBars["Map"].buttons["BackButton"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["explore.map.listings.scope"].waitForExistence(timeout: 10))
+        back.tap()
+        XCTAssertTrue(map.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["browse-density"].waitForExistence(timeout: 10))
     }
 
     func testZIPSelectionKeepsDateControlsAndPhotoMatchesAvailable() {
@@ -287,7 +282,7 @@ final class MapSearchControlsUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map",
                                  "NUKE_FIXTURE_SCENARIO": "zip-search-controls"]
         app.launch()
-        waitForForegroundAndElement(app, app.buttons["explore.sections"])
+        waitForForegroundAndElement(app, app.navigationBars["Map"])
         let field = openMapSearch(app)
         field.typeText("89005\n")
         let scope = app.buttons["explore.map.scope"]
@@ -425,7 +420,7 @@ final class MapSearchControlsUITests: XCTestCase {
         app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "explore", "NUKE_DEBUG_EXPLORE_MODE": "map",
                                  "NUKE_FIXTURE_SCENARIO": scenario]
         app.launch()
-        waitForForegroundAndElement(app, app.buttons["explore.sections"])
+        waitForForegroundAndElement(app, app.navigationBars["Map"])
         openMapSearch(app).typeText("89005\n")
         let scope = app.buttons["explore.map.scope"]
         XCTAssertTrue(scope.waitForExistence(timeout: 10))
