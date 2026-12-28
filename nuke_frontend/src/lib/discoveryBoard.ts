@@ -1,3 +1,4 @@
+import { listingBidUnit } from './listingBidUnit.js';
 import { leadMethod, offerMethod, projectCoverage, projectMethod, readAssessment } from './projectBoard.js';
 
 // Public inputs only. The client and the web cache read the same
@@ -141,5 +142,11 @@ export function publicBoard(pool: Pool, raw: RecordFields, now: number) {
     const t = titleFacts(row[11]);
     return t.family || t.original || t.project || t.years >= 20 || t.miles || Date.parse(row[5]) - now <= 25 * 3600_000;
   }).map(row => row.slice(0, 17));
-  return { synced_at: raw.synced_at, columns: raw.columns.slice(0, 17), auctions };
+  const board = { synced_at: raw.synced_at, columns: raw.columns.slice(0, 17), auctions };
+  if (!('bid_units' in raw)) return board;
+  const entries = auctions.flatMap(row => {
+    const unit = listingBidUnit(raw.bid_units, row[10]);
+    return unit === 'XXX' ? [] : [[row[10].replace(/\/+$/, ''), unit]];
+  });
+  return { ...board, bid_units: Object.fromEntries(entries) };
 }
