@@ -14,10 +14,10 @@ END
 $$;
 CREATE TABLE public.fixture_cars (
   k integer PRIMARY KEY,
-  id uuid GENERATED ALWAYS AS (md5(k::text)::uuid) STORED,
+  id uuid GENERATED ALWAYS AS (md5(k::text)::uuid) STORED UNIQUE,
   year int DEFAULT 1999, make text DEFAULT 'Example', model text DEFAULT 'Touring',
   is_public boolean DEFAULT true, deleted_at timestamptz, listing_kind text,
-  merged_into_vehicle_id uuid, is_for_sale boolean DEFAULT false,
+  merged_into_vehicle_id uuid REFERENCES public.fixture_cars(id), is_for_sale boolean DEFAULT false,
   platform_source text DEFAULT 'fixture', discovery_source text, mileage int,
   created_at timestamptz DEFAULT '2025-01-01', sale_date date, sale_status text DEFAULT 'sold',
   auction_outcome text, canonical_platform text, listing_url text, discovery_url text,
