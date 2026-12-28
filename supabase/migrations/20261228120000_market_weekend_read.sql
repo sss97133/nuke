@@ -79,7 +79,8 @@ BEGIN
     SELECT l.*, b.ticks, b.parties, b.has_log, b.unidentified, b.late, b.before_at, b.after_at,
            CASE WHEN p_view='sales' THEN
              CASE WHEN l.outcome='sold' THEN 'sold'
-                  WHEN l.outcome IN ('reserve_not_met','bid_to','no_sale') THEN 'unsold'
+                  -- Fallback bid_to / no_sale do not witness a missed reserve.
+                  WHEN l.outcome='reserve_not_met' THEN 'unsold'
                   ELSE 'unknown' END
            END AS result_kind,
            -- Use only an explicitly denominated winning bid. Some recent
@@ -101,9 +102,10 @@ BEGIN
              min(q.posted_at) FILTER (WHERE q.posted_at>l.t) AS after_at
       FROM (
         -- The shared log has both native text keys and older numeric keys.
-        -- Require a source post key. Never count handles as a second witness.
+        -- Count only linked external identities, the same namespace for
+        -- every bid. A missing link is unresolved, even with a publisher ID.
         SELECT DISTINCT ON (post) coalesce(nullif(c.source_comment_id,''),c.bat_comment_id::text) AS post,
-               coalesce(c.bat_author_id::text,c.external_identity_id::text,c.author_external_identity_id::text) AS account,
+               c.external_identity_id AS account,
                c.posted_at,c.created_at,
                c.posted_at>l.t-interval '48 hours' AND c.posted_at<=l.t AS inside
         FROM public.auction_comments c
