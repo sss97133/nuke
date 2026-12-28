@@ -568,6 +568,36 @@ describe('the board in its own history', () => {
       weekAgo: { bringatrailer: { at: t0, bidUsd: bidsAgo, lots: lotsAgo, lotsWithBid: lotsAgo, bidUsdConverted: null } },
       points: [0, 1, 2].map(i => ({ at: t0 + i * 3 * 86_400_000, house: 'bringatrailer', bidUsd: bidsAgo + i * 5_000, lots: lotsAgo, lotsWithBid: lotsAgo, bidUsdConverted: null })) } };
   };
+  it('keeps an unread board or history distinct from a measured zero in either response order', async () => {
+    const live = fixture.pulse.data;
+    const history = weekOfShare(90_000, 3);
+    const stock = () => container.querySelector('#market-composition .market-stock');
+    fixture.pulse.data = undefined; fixture.pulse.isLoading = true;
+    await render('map=bids');
+    expect(container.textContent).toContain('Reading live auctions');
+    expect(stock()).toBeNull();
+    expect(container.querySelector('.market-figure__value')?.getAttribute('title')).not.toContain('$0');
+    fixture.share = history;
+    await render('map=bids');
+    expect(stock()).toBeNull();
+    fixture.pulse.data = live; fixture.pulse.isLoading = false;
+    fixture.share = { data: undefined, isError: false };
+    await render('map=lots');
+    expect(container.textContent).toContain('Reading market history');
+    expect(cohortCount()).toBe('4');
+    expect(stock()).toBeNull();
+    fixture.share = history;
+    await render('map=lots');
+    expect(stock()?.querySelector('.market-stock__price')?.textContent).toBe('3');
+    fixture.share = { data: undefined, isError: true };
+    await render('map=lots');
+    expect(stock()?.textContent).toContain('The history could not be read');
+    expect(stock()?.querySelector('.market-stock__price')?.textContent).toBe('4');
+    fixture.pulse.data = { ...live, auctions: [] };
+    fixture.share = { isError: false, data: { firstAt: null, firstAtByHouse: {}, weekAgo: {}, points: [] } };
+    await render('map=bids');
+    expect(stock()?.querySelector('.market-stock__price')?.textContent).toBe('$0');
+  });
   it('shows incomplete converted readings, withholding affected bid changes but still comparing open lots', async () => {
     const data = weekOfShare(100_000, 3).data;
     const week = data.weekAgo.bringatrailer;
