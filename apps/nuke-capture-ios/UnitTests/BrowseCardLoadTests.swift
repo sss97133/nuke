@@ -3,6 +3,17 @@ import XCTest
 
 /// The Browse card's load path: photos are asked for at card size, and a decode is shared by everyone who asks.
 final class BrowseCardLoadTests: XCTestCase {
+    func testCarsAndBidsThumbnailUsesTheListingPhotoWidth() {
+        let full = "https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=70/a/photos/test.jpg"
+        XCTAssertEqual(NukeImage.thumb(full, width: 240)?.absoluteString, full.replacingOccurrences(of: "2080", with: "300"))
+        XCTAssertEqual(NukeImage.thumb(full, width: 600)?.absoluteString, full.replacingOccurrences(of: "2080", with: "600"))
+        XCTAssertEqual(NukeImage.thumb(full, width: 1200)?.absoluteString, full)
+        for url in [full + "?signed=keep", full + "#crop", full.replacingOccurrences(of: "2080", with: "542"),
+                    full.replacingOccurrences(of: ".com/", with: ".com.example.test/")] {
+            XCTAssertEqual(NukeImage.thumb(url, width: 240)?.absoluteString, url)
+        }
+    }
+
     func testBastaPhotosAreAskedForAtCardWidth() {
         XCTAssertEqual(NukeImage.thumb("https://assets.basta.app/accounts/a/images/b", width: 1080)?.absoluteString,
                        "https://assets.basta.app/accounts/a/images/b?width=1080")

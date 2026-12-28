@@ -24,11 +24,18 @@ enum NukeImage {
     /// Render-endpoint thumbnail URL for a stored image, sized for its frame.
     /// - A Supabase public-object URL (any bucket) is rewritten to the render
     ///   endpoint and sized.
-    /// - A non-Supabase CDN url (BaT/Cars&Bids/Craigslist) passes through
-    ///   untouched — the render service can't transcode those.
+    /// - Use known native thumbnail variants where supported. Other external
+    ///   photos pass through unchanged.
     /// Returns nil only for empty input.
     static func thumb(_ raw: String?, width: Int, quality: Int = 85) -> URL? {
         guard let raw, !raw.isEmpty else { return nil }
+        // Cars & Bids ignores ?w= on these full listing photos. Keep other
+        // variants, parameters and any signature intact.
+        let full = "https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=70/"
+        if raw.hasPrefix(full), !raw.contains("?"), !raw.contains("#"), (1...600).contains(width) {
+            let prefix = full.replacingOccurrences(of: "width=2080", with: width <= 300 ? "width=300" : "width=600")
+            return URL(string: prefix + raw.dropFirst(full.count))
+        }
         // Canonical case: .../storage/v1/object/public/<bucket>/<path>
         if let r = raw.range(of: "/storage/v1/object/public/") {
             let base = raw[..<r.lowerBound]
