@@ -23,7 +23,12 @@ CREATE TYPE public.observation_kind AS ENUM ('listing', 'specification', 'condit
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles(id),
   status text, listing_kind text);
 CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), is_sensitive boolean, is_document boolean, doc_flag boolean);
-CREATE TABLE public.observation_properties (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), namespace text DEFAULT 'core',
+-- Property IDs appear in the answer checked for the synthetic contact fragment
+-- below. A random UUID can contain 555 even when every word was withheld.
+CREATE TEMP SEQUENCE fixture_property_id;
+CREATE TABLE public.observation_properties (
+  id uuid PRIMARY KEY DEFAULT ('20000000-0000-4000-8000-' || lpad(nextval('fixture_property_id')::text, 12, '0'))::uuid,
+  namespace text DEFAULT 'core',
   property_key text, label text, data_type text, unit text, discriminator_key text,
   applies_to_kinds public.observation_kind[] DEFAULT '{specification,condition}', ratified_at timestamptz DEFAULT now(), deprecated_at timestamptz);
 CREATE TABLE public.observation_sources (id uuid PRIMARY KEY, slug text, species text, requires_auth boolean,
