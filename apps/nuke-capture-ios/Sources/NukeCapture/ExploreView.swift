@@ -358,6 +358,10 @@ struct ExploreView: View {
                 VehicleDetailView(vehicleId: v.id.uuidString.lowercased(),
                                   embedInNavigationStack: false).environment(\.vehicleListingContext, true)
             }
+            // Keep the issue and the selected lot on the same stack as its vehicle.
+            .navigationDestination(for: MarketWeekend.Request.self) { request in
+                MarketWeekendView(request: request)
+            }
             .navigationDestination(for: CohortTarget.self) { c in
                 // PUSH the cohort instrument. Its comp rows drill back into this
                 // same stack via the VehicleHeaderRow destination above.

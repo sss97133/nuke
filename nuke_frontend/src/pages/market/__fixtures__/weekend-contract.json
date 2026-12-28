@@ -1,0 +1,55 @@
+{
+  "bids": {
+    "sunday": "2024-12-29", "source": "bat", "asOf": 1735501100, "view": "bids",
+    "board": [
+      {"day":"2024-12-15","lots":8,"change":null},
+      {"day":"2024-12-22","lots":null,"change":null},
+      {"day":"2024-12-29","lots":4,"change":-50}
+    ],
+    "periods": [
+      {"key":"prior","cut":1734891300,"first":"2024-12-23","last":"2024-12-26"},
+      {"key":"current","cut":1735496100,"first":"2024-12-30","last":"2025-01-02"}
+    ],
+    "totals": [
+      {"key":"current","make":null,"lots":2,"active":1,"people":1,"bids":2,"late":1,"unidentified":0,"logged":2,"perLot":1,"activeShare":50,"quiet":1,"missing":0,"pairBids":2,"changes":null},
+      {"key":"prior","make":null,"lots":3,"active":2,"people":1,"bids":2,"late":0,"unidentified":0,"logged":2,"perLot":0.666667,"activeShare":66.66667,"quiet":0,"missing":1,"pairBids":2,"changes":{"lots":-33.33333,"bids":0,"people":0,"perLot":50,"activeShare":-16.66667}},
+      {"key":"current","make":"Ferrari","lots":2,"active":1,"people":1,"bids":2,"late":1,"unidentified":0,"logged":2,"perLot":1,"activeShare":50,"quiet":1,"missing":0,"pairBids":2,"changes":null},
+      {"key":"prior","make":"Ferrari","lots":3,"active":2,"people":1,"bids":2,"late":0,"unidentified":0,"logged":2,"perLot":0.666667,"activeShare":66.66667,"quiet":0,"missing":1,"pairBids":2,"changes":{"lots":-33.33333,"bids":0,"people":0,"perLot":50,"activeShare":-16.66667}}
+    ],
+    "lots": [
+      {"key":"current","event":"00000000-0000-4000-8000-000000000001","vehicle":"00000000-0000-4000-8000-000000000101","url":"https://bringatrailer.com/listing/contract-test-1","year":1970,"make":"Ferrari","model":"Test 1","ends":1735586100,"logged":true,"people":1,"late":1,"ticks":[1735323301,1735496100]},
+      {"key":"current","event":"00000000-0000-4000-8000-000000000002","vehicle":"00000000-0000-4000-8000-000000000102","url":"https://bringatrailer.com/listing/contract-test-2","year":1970,"make":"Ferrari","model":"Test 2","ends":1735586100,"logged":true,"people":0,"late":0,"ticks":[],"before":1735323300,"after":1735498920},
+      {"key":"prior","event":"00000000-0000-4000-8000-000000000003","vehicle":"00000000-0000-4000-8000-000000000103","url":"https://bringatrailer.com/listing/contract-test-3","year":1970,"make":"Ferrari","model":"Test 3","ends":1734981300,"logged":true,"people":1,"late":0,"ticks":[1734891240]},
+      {"key":"prior","event":"00000000-0000-4000-8000-000000000004","vehicle":"00000000-0000-4000-8000-000000000104","url":"https://bringatrailer.com/listing/contract-test-4","year":1970,"make":"Ferrari","model":"Test 4","ends":1734981300,"logged":true,"people":1,"late":0,"ticks":[1734891300]},
+      {"key":"prior","event":"00000000-0000-4000-8000-000000000005","vehicle":"00000000-0000-4000-8000-000000000105","url":"https://bringatrailer.com/listing/contract-test-5","year":1970,"make":"Ferrari","model":"Test 5","ends":1734981300,"logged":false,"people":0,"late":0,"ticks":[]}
+    ]
+  },
+  "sales": {
+    "sunday": "2024-12-29", "source": "bat", "asOf": 1735501100, "view": "sales",
+    "board": [
+      {"day":"2024-12-15","lots":8,"change":null},
+      {"day":"2024-12-22","lots":null,"change":null},
+      {"day":"2024-12-29","lots":4,"change":-50}
+    ],
+    "periods": [
+      {"key":"year","first":"2023-12-22","last":"2023-12-28","cut":1703873700},
+      {"key":"prior","first":"2024-12-15","last":"2024-12-21","cut":1734891300},
+      {"key":"current","first":"2024-12-22","last":"2024-12-28","cut":1735496100}
+    ],
+    "totals": [
+      {"key":"year","make":null,"lots":1,"sold":1,"unsold":0,"priced":0,"volume":null,"sellThrough":100,"known":1,"unknown":0,"changes":{"lots":200,"sold":0,"sellThrough":-50,"volume":null}},
+      {"key":"prior","make":null,"lots":1,"sold":1,"unsold":0,"priced":0,"volume":null,"sellThrough":100,"known":1,"unknown":0,"changes":{"lots":200,"sold":0,"sellThrough":-50,"volume":null}},
+      {"key":"current","make":null,"lots":3,"sold":1,"unsold":1,"priced":1,"volume":10000,"sellThrough":50,"known":2,"unknown":1,"changes":null},
+      {"key":"year","make":"Ferrari","lots":1,"sold":1,"unsold":0,"priced":0,"volume":null,"sellThrough":100,"known":1,"unknown":0,"changes":{"lots":200,"sold":0,"sellThrough":-50,"volume":null}},
+      {"key":"prior","make":"Ferrari","lots":1,"sold":1,"unsold":0,"priced":0,"volume":null,"sellThrough":100,"known":1,"unknown":0,"changes":{"lots":200,"sold":0,"sellThrough":-50,"volume":null}},
+      {"key":"current","make":"Ferrari","lots":3,"sold":1,"unsold":1,"priced":1,"volume":10000,"sellThrough":50,"known":2,"unknown":1,"changes":null}
+    ],
+    "lots": [
+      {"key":"current","event":"00000000-0000-4000-8000-000000000001","vehicle":"00000000-0000-4000-8000-000000000101","url":"https://bringatrailer.com/listing/contract-test-1","year":1970,"make":"Ferrari","model":"Test 1","ends":1735409700,"outcome":"sold","usd":10000},
+      {"key":"current","event":"00000000-0000-4000-8000-000000000002","vehicle":"00000000-0000-4000-8000-000000000102","url":"https://bringatrailer.com/listing/contract-test-2","year":1970,"make":"Ferrari","model":"Test 2","ends":1735409700,"outcome":"unsold"},
+      {"key":"current","event":"00000000-0000-4000-8000-000000000003","vehicle":"00000000-0000-4000-8000-000000000103","url":"https://bringatrailer.com/listing/contract-test-3","year":1970,"make":"Ferrari","model":"Test 3","ends":1735409700,"outcome":"unknown"},
+      {"key":"prior","event":"00000000-0000-4000-8000-000000000004","vehicle":"00000000-0000-4000-8000-000000000104","url":"https://bringatrailer.com/listing/contract-test-4","year":1970,"make":"Ferrari","model":"Test 4","ends":1734804900,"outcome":"sold"},
+      {"key":"year","event":"00000000-0000-4000-8000-000000000005","vehicle":"00000000-0000-4000-8000-000000000105","url":"https://bringatrailer.com/listing/contract-test-5","year":1970,"make":"Ferrari","model":"Test 5","ends":1703787300,"outcome":"sold"}
+    ]
+  }
+}

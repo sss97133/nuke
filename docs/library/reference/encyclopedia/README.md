@@ -351,6 +351,35 @@ This is the direct analog of vehicle restoration records. "Would you rather have
 
 ## Section 5: Market Layer
 
+### Weekend auction comparisons
+
+Market opens a dated issue at [Christmas 2026](https://nuke.ag/?tab=market&view=weekend&week=2026-12-27).
+The issue sets a Sunday and auction house. A reader can change either, choose a make, switch
+from bidding to reported sales, and move between periods. Bidding and sales measures open
+the contributing auctions. Each one links to its Nuke vehicle and its original listing.
+Sharing preserves the selection. Later receipts and corrections can change the reading for that date.
+
+* **Open lots** include everything counted on the house board at 10:15 AM Pacific on three
+  successive Sundays. These are counts. The snapshots do not identify individual lots.
+  A missing or ambiguous observation stays blank.
+* **Bidding** compares two 48-hour windows ending at that Sunday clock. Each group consists of
+  public, year-known vehicle auctions already recorded when the window began and scheduled
+  to close the following Monday through Thursday. The group includes vehicles with no bids
+  in that interval. Bid time determines membership. Late arrivals remain visible. Distinct
+  linked accounts count once within the selected group. Unlinked posts still count as bids.
+  If a whole period lacks timed posts, participation is unknown. A bid outside the window
+  can establish that a log exists without adding a bid to the comparison.
+* **Sales** use closing dates in the seven days before Sunday, the preceding week or the
+  corresponding dates a year earlier. The sold share uses sales plus witnessed reserve misses
+  as its denominator. A bid without a conclusive result remains unresolved. Dollar volume
+  covers only confirmed USD winning bids. Each period shows how many sales have those amounts.
+  The result reflects later deals recorded by Nuke and the mix of vehicles in each group.
+
+The [reader](../../../../supabase/migrations/20261228120000_market_weekend_read.sql) checks
+caller visibility and calculates both sides, including the percentage and point changes.
+The [Market contract](../../../market/MARKET_MEASUREMENT_UI_CONTRACT.md) describes the
+evidence required for a measure.
+
 ### Truck navigation (owner, 2026-10-18)
 
 Chevrolet/GMC Truck browsing separates the selected population from its arrangement.
