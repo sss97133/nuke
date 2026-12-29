@@ -83,6 +83,7 @@ final class RemoteImageCache {
         cfg.requestCachePolicy = .returnCacheDataElseLoad
         #if DEBUG
         if FixtureBackend.isActive && (FixtureBackend.scenario == "browse-finds" || FixtureBackend.scenario == "source-inspection" ||
+            (FixtureBackend.scenario == "garage-cards" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_GARAGE_ACTIVITY"] != nil) ||
             (FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage) || AgentFixtures.isOn) {
             cfg.protocolClasses = [FixtureURLProtocol.self]
         }
@@ -178,14 +179,17 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
+    private let onFailure: (@MainActor () -> Void)?
     @State private var image: UIImage?
 
     init(url: URL?, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel, cache: RemoteImageCache = .shared,
+         onFailure: (@MainActor () -> Void)? = nil,
          @ViewBuilder content: @escaping (Image) -> Content,
          @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.url = url
         self.maxPixel = maxPixel
         self.cache = cache
+        self.onFailure = onFailure
         self.content = content
         self.placeholder = placeholder
         // Seed from the decoded cache so a re-appearing cell paints with no flash.
@@ -203,9 +207,13 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
             }
         }
         .task(id: url) {
-            guard let url else { image = nil; return }
+            guard let url else { image = nil; onFailure?(); return }
             if let hit = cache.cached(url, maxPixel: maxPixel) { image = hit; return }
-            image = await cache.image(url, maxPixel: maxPixel)
+            image = nil
+            let loaded = await cache.image(url, maxPixel: maxPixel)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            if loaded == nil { onFailure?() }
         }
     }
 }

@@ -7,6 +7,39 @@ final class ReviewTermsTests: XCTestCase {
         try JSONDecoder().decode(type, from: Data(json.utf8))
     }
 
+    @MainActor
+    func testOneSkippedDayInAPartialReadOnlySubtractsThatSessionAndKeepsTheTotalInReview() throws {
+        let queue = try decode(SignatureQueue.self, JobFixtures.signatureQueue)
+        let first = try XCTUnwrap(queue.items.first)
+        let owner = UUID().uuidString
+        let key = "workDays.skipped.v1." + owner.lowercased()
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        WorkDaySkips.shared.set(true, id: first.refId.uppercased(), for: owner)
+        WorkDaySkips.shared.set(true, id: "absent", for: owner)
+        let ids = WorkDaySkips.shared.ids(for: owner.lowercased())
+        let contents = ReviewContents(queue, inbox: .loading, skipping: ids)
+        XCTAssertEqual(contents.skipped, [first])
+        XCTAssertEqual(contents.days.count, 1)
+        XCTAssertNil(contents.countLabel, "the Inbox preview must not imply all six are on this phone")
+        XCTAssertEqual(contents.available, 1)
+        XCTAssertEqual(contents.total, 6)
+        WorkDaySkips.shared.set(false, id: first.refId, for: owner)
+        let restored = ReviewContents(queue, inbox: .loading, skipping: WorkDaySkips.shared.ids(for: owner))
+        XCTAssertEqual(restored.available, 2)
+        XCTAssertEqual(restored.total, 7)
+        XCTAssertTrue(restored.skipped.isEmpty)
+        WorkDaySkips.shared.set(true, id: first.refId, for: owner)
+        XCTAssertTrue(WorkDaySkips.shared.ids(for: "elsewhere").isEmpty)
+    }
+
+    func testSkippedIDsDoNotRemoveADifferentKindWithTheSameID() throws {
+        let queue = try decode(SignatureQueue.self, ReviewFixtures.queue())
+        let contents = ReviewContents(queue, inbox: .loading, skipping: Set(queue.items.map(\.refId)))
+        XCTAssertEqual(contents.decisions, queue.items)
+        XCTAssertEqual(contents.total, 3)
+        XCTAssertTrue(contents.skipped.isEmpty)
+    }
+
     func testMoveAContactOnlyWhenTheSameRequestIsActionableInMessages() throws {
         let queue = try decode(SignatureQueue.self, ReviewFixtures.queue())
         let inbox = try decode(ContactInbox.self, ContactFixtures.inbox)

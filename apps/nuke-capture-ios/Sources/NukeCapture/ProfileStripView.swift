@@ -927,8 +927,7 @@ struct ProfileHeaderBlock: View {
         if claim.source.method == "bid" {
             // A missing unit stays missing, including on an American venue.
             let unit = NukeDisplay.text(claim.unit)?.uppercased() ?? ""
-            let code = unit.utf8.count == 3 && unit.utf8.allSatisfy { (65...90).contains($0) } ? unit : ""
-            return LiveMoney.text(n, currency: code)
+            return LiveMoney.text(n, currency: LiveMoney.verifiedCode(unit))
         }
         if claim.unit == "USD" || Self.isUSPlatform(claim.source) {
             return n.formatted(.currency(code: "USD").precision(.fractionLength(0)))

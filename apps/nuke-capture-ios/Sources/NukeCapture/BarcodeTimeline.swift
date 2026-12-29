@@ -115,13 +115,16 @@ private struct WeekCol: Identifiable {
 
 // ─── Builder ─────────────────────────────────────────────────────────────────
 
-private func buildWeekCols(days: [DayRecord]) -> [WeekCol] {
+private func buildWeekCols(days: [DayRecord], timeZone: TimeZone) -> [WeekCol] {
     guard !days.isEmpty else { return [] }
 
-    let cal = Calendar.current
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = timeZone
     let fmt = DateFormatter()
-    fmt.dateFormat = "yyyy-MM-dd"
     fmt.locale = Locale(identifier: "en_US_POSIX")
+    fmt.calendar = cal
+    fmt.timeZone = timeZone
+    fmt.dateFormat = "yyyy-MM-dd"
 
     // Lookup maps
     var countByDay: [String: Int] = [:]
@@ -146,9 +149,7 @@ private func buildWeekCols(days: [DayRecord]) -> [WeekCol] {
 
     // Sunday on or before earliest
     func startOfWeekSunday(_ d: Date) -> Date {
-        var comps = cal.dateComponents([.yearForWeekOfYear, .weekOfYear, .weekday], from: d)
-        comps.weekday = 1   // Sunday
-        return cal.date(from: comps) ?? d
+        cal.date(byAdding: .day, value: 1 - cal.component(.weekday, from: d), to: d) ?? d
     }
 
     var cursor = startOfWeekSunday(earliest)
@@ -201,13 +202,26 @@ private func buildWeekCols(days: [DayRecord]) -> [WeekCol] {
             yearLabel: yearLabel
         ))
 
-        cursor = cal.date(byAdding: .weekOfYear, value: 1, to: cursor) ?? today
+        guard let next = cal.date(byAdding: .day, value: 7, to: cursor), next > cursor else { break }
+        cursor = next
     }
 
     return weekCols
 }
 
 // ─── View ─────────────────────────────────────────────────────────────────────
+
+/// The garage reader returns counts only. Keep the same color as the card
+/// for the same day. The vehicle history has separate minutes and spend.
+enum BarcodeScale {
+    case labor
+    case records(steps: [Int])
+
+    func recordLevel(_ count: Int) -> Int? {
+        guard case let .records(steps) = self else { return nil }
+        return count > 0 ? DayHeat.heat(count, steps: steps) : 0
+    }
+}
 
 struct BarcodeTimeline: View {
     let days: [DayRecord]
@@ -220,7 +234,13 @@ struct BarcodeTimeline: View {
     // Day index for onSelect
     private var dayIndex: [String: DayRecord]
 
-    init(days: [DayRecord], onSelect: @escaping (DayRecord) -> Void) {
+    private let timeZone: TimeZone
+    private let scale: BarcodeScale
+
+    init(days: [DayRecord], timeZone: TimeZone = .current, scale: BarcodeScale = .labor,
+         onSelect: @escaping (DayRecord) -> Void) {
+        self.scale = scale
+        self.timeZone = timeZone
         self.days = days
         self.onSelect = onSelect
         var idx: [String: DayRecord] = [:]
@@ -237,10 +257,10 @@ struct BarcodeTimeline: View {
 
     var body: some View {
         // No ALL/PHOTOS/WORK filter pills — they read as clutter (Skylar, repeatedly).
-        // The grid shows all activity on the value-weighted heat; activeFilter stays "all".
+        // The grid shows all activity using the scale available for this reader.
         calendarGrid
             .onAppear { recompute() }
-            .onChange(of: days.count) { _, _ in recompute() }
+            .onChange(of: days) { _, _ in recompute() }
     }
 
     // ─── Calendar grid ────────────────────────────────────────────────────────
@@ -273,8 +293,11 @@ struct BarcodeTimeline: View {
                         }
                     }
 
-                    // Week columns
-                    HStack(alignment: .top, spacing: cellGap) {
+                    .accessibilityHidden(true)
+
+                    // A long history can contain tens of thousands of blank squares.
+                    // Keep the viewport bounded and expose only days a person can open.
+                    LazyHStack(alignment: .top, spacing: cellGap) {
                         ForEach(weekCols) { week in
                             WeekColView(
                                 week: week,
@@ -282,6 +305,7 @@ struct BarcodeTimeline: View {
                                 cellGap: cellGap,
                                 monthRowH: monthRowH,
                                 activeFilter: activeFilter,
+                                scale: scale,
                                 onTap: { date in
                                     if let d = dayIndex[date] {
                                         onSelect(d)
@@ -290,6 +314,7 @@ struct BarcodeTimeline: View {
                             )
                         }
                     }
+                    .frame(height: monthRowH + cellSide * 7 + cellGap * 6 + 14, alignment: .top)
                     .id("grid")
                 }
                 .padding(.horizontal, 12)
@@ -305,7 +330,7 @@ struct BarcodeTimeline: View {
     }
 
     private func recompute() {
-        weekCols = buildWeekCols(days: days)
+        weekCols = buildWeekCols(days: days, timeZone: timeZone)
     }
 }
 
@@ -317,6 +342,7 @@ private struct WeekColView: View {
     let cellGap: CGFloat
     let monthRowH: CGFloat
     let activeFilter: String
+    let scale: BarcodeScale
     let onTap: (String) -> Void
 
     var body: some View {
@@ -331,6 +357,8 @@ private struct WeekColView: View {
                 }
             }
 
+            .accessibilityHidden(true)
+
             // 7 day cells
             VStack(spacing: cellGap) {
                 ForEach(week.cells) { cell in
@@ -338,6 +366,7 @@ private struct WeekColView: View {
                         cell: cell,
                         side: cellSide,
                         activeFilter: activeFilter,
+                        scale: scale,
                         onTap: onTap
                     )
                 }
@@ -349,8 +378,10 @@ private struct WeekColView: View {
                     .font(.system(size: 7))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .frame(width: cellSide * 2.5, alignment: .leading)
+                    .fixedSize()
+                    .frame(width: cellSide, alignment: .leading)
                     .padding(.top, 2)
+                    .accessibilityHidden(true)
             }
         }
     }
@@ -362,6 +393,7 @@ private struct CellView: View {
     let cell: CalCell
     let side: CGFloat
     let activeFilter: String
+    let scale: BarcodeScale
     let onTap: (String) -> Void
 
     private var facetCount: Int { cell.count(for: activeFilter) }
@@ -378,6 +410,7 @@ private struct CellView: View {
         guard cell.inRange else {
             return Color(hex: "#ebedf0").opacity(0.25)   // out-of-range: very faint
         }
+        if let level = scale.recordLevel(facetCount) { return HeatRamp.color(level) }
         let h = cell.hours(for: activeFilter)
         switch h {
         case ..<0.0001: return Color.clear
@@ -391,23 +424,23 @@ private struct CellView: View {
 
     private var strokeColor: Color {
         guard cell.inRange else { return Color.clear }
+        if case .records = scale { return Color.clear }
         // empty cells: the web's #ebedf0 outline
         return facetCount == 0 ? Color(hex: "#ebedf0") : Color.clear
     }
 
     var body: some View {
-        Rectangle()
+        let square = Rectangle()
             .fill(fillColor)
             .frame(width: side, height: side)
             .overlay(Rectangle().stroke(strokeColor, lineWidth: 0.5))
-            .contentShape(Rectangle())
-            .onTapGesture {
-                guard cell.inRange && cell.count > 0 else { return }
-                onTap(cell.id)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Activity on \(cell.id)")
-            .accessibilityIdentifier("timeline.day.\(cell.id)")
-            .accessibilityAddTraits(cell.inRange && cell.count > 0 ? .isButton : [])
+        if cell.inRange && cell.count > 0 {
+            Button { onTap(cell.id) } label: { square.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Activity on \(cell.id)")
+                .accessibilityIdentifier("timeline.day.\(cell.id)")
+        } else {
+            square.accessibilityHidden(true)
+        }
     }
 }

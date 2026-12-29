@@ -27,6 +27,20 @@ enum GarageCardFixtures {
     static let older = "00000000-0000-4000-8000-00000000c104"
     static let undated = "00000000-0000-4000-8000-00000000c105"
 
+    /// One dated activity row for two gallery photos. A retry or later read
+    /// can lose the second photo without making any other day a substitute.
+    static func activityPhotos(_ mode: String, opened: Bool) -> String {
+        if opened && mode == "withdrawn" { return "[]" }
+        let first = ResearchPhotoFixtures.assetURL.absoluteString
+        let next = "https://fixture.nuke.invalid/cover.jpg"
+        return """
+        [{"id":"00000000-0000-4000-8000-00000000eb21","vehicle_id":"\(owned)",
+          "image_url":"\(next)","taken_at":"\(day(1))T11:31:03Z","is_sensitive":false},
+         {"id":"00000000-0000-4000-8000-00000000eb22","vehicle_id":"\(owned)",
+          "image_url":"\(first)","taken_at":"\(day(1))T11:31:05Z","is_sensitive":false}]
+        """
+    }
+
     /// The owned car's cover and reel: fixture urls (they load nothing; the pager and its count are what is tested).
     static let cover = "https://fixture.nuke.invalid/garage/cover.jpg"
     static func reel(now: Date = Date()) -> String {
@@ -69,18 +83,47 @@ enum GarageCardFixtures {
      {"id":"\(undated)","year":1984,"make":"Fixture","model":"Wagon","normalized_model":null,"trim":null,"vin":null,"primary_image_url":null,"image_count":0}]
     """
 
+    static let garageReceipt = "00000000-0000-4000-8000-00000000a191"
+    static let garageQuote = "00000000-0000-4000-8000-00000000a192"
+
+    static func linkedDocuments(_ args: [String: Any]) -> String {
+        let date = day(9)
+        guard (args["p_vehicle_id"] as? String)?.lowercased() == owned, args["p_date"] as? String == date else {
+            return #"{"tied":false,"documents":[]}"#
+        }
+        return """
+        {"date":"\(date)","tied":true,"documents":[
+         {"receipt_id":"\(garageReceipt)","vendor":"Fixture Gear Supply","document_kind":"invoice","date":"\(date)",
+          "date_source":"transaction_date","link_basis":"cited_document","currency":"USD",
+          "lines":[{"line_number":1,"description":"Differential bearing kit","part_number":"BR-27","quantity":1,"amount":125}]},
+         {"receipt_id":"\(garageQuote)","vendor":"Fixture Axle Repair","document_kind":"quote","date":"\(date)",
+          "date_source":"transaction_date","link_basis":"cited_document","currency":"USD",
+          "lines":[{"line_number":1,"description":"Rear axle inspection","amount":65},
+                   {"line_number":2,"description":"Pinion seal","quantity":1,"amount":12}]}]}
+        """
+    }
+
+    static func currentLink(_ url: URL) -> String {
+        let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "receipt_id" }?.value
+        guard let receipt = [garageReceipt, garageQuote].first(where: { id?.lowercased() == "eq." + $0 }) else { return "[]" }
+        return """
+        [{"id":"00000000-0000-4000-8000-00000000b191","receipt_id":"\(receipt)","vehicle_id":"\(owned)",
+          "status":"linked","retired_at":null,"page_date":"\(day(9))"}]
+        """
+    }
+
     /// get_vehicle_contribution_days_batch: the owned car busy this year, the contribution a few days, the
     /// previous car dated only by its timeline (last_activity_at null), the older car outside the window.
     static func timelines(now: Date = Date()) -> String {
         func cells(_ rows: [(Int, Int, Int, Int, Int)]) -> String {
             rows.map { "[\"\(day($0.0, now: now))\", \($0.1), \($0.2), \($0.3), \($0.4)]" }.joined(separator: ", ")
         }
-        let busy: [(Int, Int, Int, Int, Int)] = [(2, 40, 1, 0, 0), (5, 12, 0, 1, 0), (9, 3, 1, 0, 2), (16, 60, 1, 0, 0),
-            (30, 6, 0, 0, 0), (44, 18, 1, 0, 1), (71, 2, 0, 1, 0), (98, 25, 1, 0, 0), (130, 9, 0, 0, 0),
-            (160, 1, 0, 0, 0), (200, 33, 1, 0, 0), (260, 4, 0, 1, 0), (300, 14, 0, 0, 0), (340, 7, 1, 0, 0)]
+        let busy: [(Int, Int, Int, Int, Int)] = [(2, 40, 1, 0, 0), (5, 12, 0, 1, 0), (9, 3, 1, 0, 2), (16, 0, 1, 0, 0),
+            (30, 60, 0, 0, 0), (44, 18, 1, 0, 1), (71, 2, 0, 1, 0), (98, 25, 1, 0, 0), (130, 9, 0, 0, 0),
+            (160, 1, 0, 0, 0), (200, 33, 1, 0, 0), (260, 4, 0, 1, 0), (300, 14, 0, 1, 0), (340, 7, 1, 0, 0)]
         let few: [(Int, Int, Int, Int, Int)] = [(40, 30, 0, 0, 0), (41, 20, 0, 0, 0), (120, 14, 0, 0, 0)]
         return """
-        [{"vehicle_id":"\(owned)","first_day":"2021-03-14","last_day":"\(day(2, now: now))","active_days":\(busy.count),
+        [{"vehicle_id":"\(owned)","first_day":"2021-03-14","last_day":"\(day(2, now: now))","active_days":\(busy.count + 1),
           "photos":234,"work_days":7,"events":4,"documents":3,"days":[["2021-03-14", 6, 0, 0, 0], \(cells(busy))]},
          {"vehicle_id":"\(contributed)","first_day":"\(day(120, now: now))","last_day":"\(day(40, now: now))","active_days":3,
           "photos":64,"work_days":0,"events":0,"documents":0,"days":[\(cells(few))]},

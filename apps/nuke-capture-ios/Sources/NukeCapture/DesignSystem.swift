@@ -540,8 +540,12 @@ struct NukePhoto: View {
     private var still: UIImage? = nil
     private var isStill = false
 
-    init(url: URL?, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel, emptyIcon: String = "car.side") {
+    private var onFailure: (@MainActor () -> Void)?
+
+    init(url: URL?, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel, emptyIcon: String = "car.side",
+         onFailure: (@MainActor () -> Void)? = nil) {
         self.url = url; self.maxPixel = maxPixel; self.emptyIcon = emptyIcon
+        self.onFailure = onFailure
         let cached = url.flatMap { RemoteImageCache.shared.cached($0, maxPixel: maxPixel) }
         _image = State(initialValue: cached)
         _loadedURL = State(initialValue: cached == nil ? nil : url)
@@ -614,7 +618,10 @@ struct NukePhoto: View {
                 let result = await RemoteImageCache.shared.image(requested, maxPixel: maxPixel)
                 guard !Task.isCancelled else { return }
                 if let result { image = result; loadedURL = requested }
-                else { failedURL = requested }
+                else {
+                    failedURL = requested
+                    onFailure?()
+                }
             }
     }
 }

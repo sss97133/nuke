@@ -9,17 +9,6 @@ struct InboxView: View {
         NavigationStack {
             List {
                 NavigationLink {
-                    ReviewList(signatures: reader.signatures, inbox: reader.inbox, onSigned: refreshRequests)
-                    .navigationTitle("Review")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .refreshable { await reader.loadRequests() }
-                } label: {
-                    InboxRow(title: "Review", icon: "signature", detail: review,
-                             status: reviewCount)
-                }
-                .accessibilityIdentifier("inbox.review")
-
-                NavigationLink {
                     List {
                         ContactInboxSection(inbox: reader.inbox, onChanged: refreshRequests)
                     }
@@ -27,10 +16,19 @@ struct InboxView: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .refreshable { await reader.loadRequests() }
                 } label: {
-                    InboxRow(title: "Messages", icon: "bubble.left.and.bubble.right", detail: messages,
-                             status: requests)
+                    messagePreview
                 }
                 .accessibilityIdentifier("inbox.messages")
+
+                NavigationLink {
+                    ReviewList(signatures: reader.signatures, inbox: reader.inbox, onSigned: refreshRequests)
+                    .navigationTitle("Review")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .refreshable { await reader.loadRequests() }
+                } label: {
+                    reviewPreview
+                }
+                .accessibilityIdentifier("inbox.review")
 
                 NavigationLink {
                     List {
@@ -56,12 +54,9 @@ struct InboxView: View {
             }
             .task { await reader.loadInboxSections() }
             .refreshable { await reader.loadInboxSections() }
-            .onReceive(reader.$signatures) { load in
-                if case .loading = load { return }
-                InboxBadgeStore.shared.toSign = InboxBadgeStore.toSign(load)
-            }
             .onReceive(reader.$notifications) {
-                if case .loaded(let page) = $0 { InboxBadgeStore.shared.unreadNotifications = page.unread }
+                guard case .loaded(let page) = $0 else { return }
+                InboxBadgeStore.shared.update(unread: page.unread, owner: SupabaseService.currentUserId)
             }
         }
     }
@@ -70,43 +65,45 @@ struct InboxView: View {
         Task { await reader.loadRequests() }
     }
 
-    private var reviewCount: String? {
-        guard case .loaded(let queue) = reader.signatures else { return nil }
-        return ReviewContents(queue, inbox: reader.inbox).countLabel
-    }
-
-    private var review: String {
+    private var reviewPreview: InboxRow {
+        func row(_ detail: String, _ subject: String? = nil, status: String? = nil) -> InboxRow {
+            InboxRow(title: "Review", icon: "signature", detail: detail, status: status, subject: subject)
+        }
         switch reader.signatures {
-        case .loading: return "Checking signatures…"
-        case .refused: return "Signatures unavailable · Open for options"
+        case .loading: return row("Checking signatures…")
+        case .refused: return row("Signatures unavailable")
         case .loaded(let queue):
-            let contents = ReviewContents(queue, inbox: reader.inbox)
-            guard let item = contents.first else {
-                if queue.unreadableItems > 0 { return JobCopy.newerVersion(queue.unreadableItems) }
-                return contents.total > 0 ? "Open for details" : "Signatures and receipts"
+            let review = ReviewContents(queue, inbox: reader.inbox,
+                                        skipping: WorkDaySkips.shared.ids(for: SupabaseService.currentUserId))
+            guard let item = review.first else {
+                if queue.unreadableItems > 0 { return row(JobCopy.newerVersion(queue.unreadableItems)) }
+                if review.total == 0, !review.skipped.isEmpty { return row("Skipped work days · \(review.skipped.count)") }
+                return row(review.total > 0 ? "Open for details" : "Signatures and receipts")
             }
-            let action = item.reviewTitle
-            let title = item.displayTitle ?? item.vehicle?.text ?? item.summary
-            return [action, title != action ? title : nil, item.reviewDate].compactMap { $0 }.joined(separator: " · ")
+            let subject = item.displayTitle ?? item.vehicle?.text ?? item.summary
+            let action = item.kind == "work_session" ? "Work day" : item.reviewTitle
+            let detail = [action, item.reviewDate].compactMap { $0 }.joined(separator: " · ")
+            return row(detail, subject == action ? nil : subject, status: review.countLabel)
         }
     }
 
-    private var requests: String? {
-        guard case .loaded(let box) = reader.inbox else { return nil }
-        let count = box.incoming.filter { $0.allowsReply(to: $0.requestId) }.count
-        if count == 0 { return nil }
-        return count == 1 ? "1 request" : "\(count.formatted()) requests"
-    }
-
-    private var messages: String {
+    private var messagePreview: InboxRow {
+        func row(_ detail: String, _ subject: String? = nil, status: String? = nil) -> InboxRow {
+            InboxRow(title: "Messages", icon: "bubble.left.and.bubble.right",
+                     detail: detail, status: status, subject: subject)
+        }
         switch reader.inbox {
-        case .loading: return "Checking messages…"
-        case .refused: return "Messages unavailable"
+        case .loading: return row("Checking messages…")
+        case .refused: return row("Messages unavailable")
         case .loaded(let box):
-            guard let item = box.incoming.first(where: { $0.canRespond }) ?? box.incoming.first ?? box.outgoing.first
-            else { return "No messages yet" }
-            let context = [item.counterpart?.text, item.contextLabel ?? item.message].compactMap { $0 }
-            return context.isEmpty ? "Open conversation" : context.joined(separator: " · ")
+            let requests = box.incoming.filter { $0.allowsReply(to: $0.requestId) }
+            guard let item = requests.first ?? box.incoming.first ?? box.outgoing.first else { return row("No messages yet") }
+            let count = requests.count
+            let status = count == 0 ? nil : count == 1 ? "1 request" : "\(count.formatted()) requests"
+            // Only a pending request can be previewed as an incoming message. An
+            // accepted thread's opening request need not be its latest message.
+            let detail = requests.first?.message ?? item.contextLabel ?? "Open conversation"
+            return row(detail, item.counterpart?.text, status: status)
         }
     }
 
@@ -134,6 +131,7 @@ private struct InboxRow: View {
     let icon: String
     let detail: String
     let status: String?
+    var subject: String? = nil
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
@@ -141,15 +139,19 @@ private struct InboxRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
                 layout {
-                    Text(title).font(.headline)
+                    Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                     if let status {
                         if !type.isAccessibilitySize { Spacer(minLength: 0) }
                         Text(status).font(.subheadline.weight(.medium))
                             .foregroundStyle(Color.accentColor)
                     }
                 }
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-                    .lineLimit(type.isAccessibilitySize ? nil : 2)
+                if let subject {
+                    Text(subject).font(.headline).lineLimit(type.isAccessibilitySize ? nil : 2)
+                }
+                Text(detail).font(.subheadline)
+                    .foregroundStyle(subject == nil ? Color.secondary : Color.primary)
+                    .lineLimit(type.isAccessibilitySize ? nil : 3)
             }
             .padding(.vertical, 9)
         } icon: {
@@ -164,11 +166,12 @@ private struct InboxRow: View {
 struct ReviewContents {
     let decisions: [SignatureItem]
     let days: [SignatureItem]
+    let skipped: [SignatureItem]
     let total: Int
     let available: Int
     let moved: Int
 
-    init(_ queue: SignatureQueue, inbox: JobLoad<ContactInbox>) {
+    init(_ queue: SignatureQueue, inbox: JobLoad<ContactInbox>, skipping: Set<String> = []) {
         let messages: Set<String>
         if case .loaded(let loaded) = inbox {
             messages = Set(loaded.incoming.filter { $0.allowsReply(to: $0.requestId) }.map(\.requestId))
@@ -178,9 +181,11 @@ struct ReviewContents {
         let items = queue.items.filter { $0.kind != "contact_request" || !messages.contains($0.refId) }
         moved = queue.items.count - items.count
         decisions = items.filter { $0.kind != "work_session" }
-        days = items.filter { $0.kind == "work_session" }
-        total = max(queue.coverage?.total ?? 0, queue.items.count) - moved
-        available = items.filter { SignatureKinds.isKnown($0.kind) }.count
+        let sessions = items.filter { $0.kind == "work_session" }
+        days = sessions.filter { !skipping.contains($0.refId.lowercased()) }
+        skipped = sessions.filter { skipping.contains($0.refId.lowercased()) }
+        total = max(queue.coverage?.total ?? 0, queue.items.count) - moved - skipped.count
+        available = decisions.filter { SignatureKinds.isKnown($0.kind) }.count + days.count
     }
 
     var first: SignatureItem? {
@@ -188,8 +193,7 @@ struct ReviewContents {
     }
 
     var countLabel: String? {
-        if total == 0 { return nil }
-        if available < total { return "\(available.formatted()) of \(total.formatted()) here" }
+        guard total > 0, available == total else { return nil }
         return total == 1 ? "1 item" : "\(total.formatted()) items"
     }
 }
@@ -199,6 +203,7 @@ struct ReviewList: View {
     var inbox: JobLoad<ContactInbox> = .loading
     var onSigned: (() -> Void)? = nil
 
+    @State private var owner = SupabaseService.currentUserId
     @State private var signing: SignatureItem?
     @State private var opening: SignatureItem?
     @State private var expanded = false
@@ -232,7 +237,7 @@ struct ReviewList: View {
                 }
             }
         case .loaded(let queue):
-            let review = ReviewContents(queue, inbox: inbox)
+            let review = ReviewContents(queue, inbox: inbox, skipping: WorkDaySkips.shared.ids(for: owner))
             if review.total == 0 && queue.unreadableItems == 0 {
                 Label("No signatures waiting", systemImage: "checkmark.circle")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -262,6 +267,22 @@ struct ReviewList: View {
                 // Pending job signatures and days across the garage come from
                 // different readers. The latter also contains deferred days.
                 Section { daysLink }
+            }
+            if !review.skipped.isEmpty {
+                Section {
+                    DisclosureGroup("Skipped on this device · \(review.skipped.count.formatted())") {
+                        ForEach(review.skipped) { item in
+                            Button {
+                                guard let owner, owner == SupabaseService.currentUserId else { return }
+                                WorkDaySkips.shared.set(false, id: item.refId, for: owner)
+                            } label: {
+                                Label(["Restore", item.vehicle?.text, item.reviewDate].compactMap { $0 }
+                                    .joined(separator: " · "), systemImage: "arrow.uturn.backward")
+                            }
+                            .accessibilityIdentifier("review.restore." + item.refId)
+                        }
+                    }
+                }
             }
             if review.available < review.total || queue.unreadableItems > 0 || review.moved > 0 {
                 Section {

@@ -39,6 +39,28 @@ final class ExploreFeedFreshnessTests: XCTestCase {
         XCTAssertGreaterThan(ExploreFeedPaging.refreshAskPage, ExploreFeedPaging.askPage)
     }
 
+    func testEarlierAuctionMatchesRespectScopeVisibilityAndEndTime() {
+        let lots = [item("coupe", ends: t3), item("coupe old", ends: t0),
+                    item("coupe hidden", ends: t3), item("coupe no cover", ends: t3, image: nil),
+                    item("coupe new", ends: t3), item("truck", ends: t3), item("coupe ask", .classified, ends: t3)]
+        let seen = Set(lots.map(\.id)).subtracting(["coupe new"])
+        func matches(_ filter: ExploreTuning) -> [String] {
+            ExploreFeedFreshness.earlierMatches(lots, shown: seen, tune: filter,
+                                                prefs: .init(hidden: ["coupe hidden"]), now: t1).map(\.id)
+        }
+        var tune = ExploreTuning()
+        XCTAssertTrue(matches(tune).isEmpty)
+        tune.phases = [.live]
+        XCTAssertTrue(matches(tune).isEmpty)
+        tune.make = "coupe"
+        XCTAssertEqual(matches(tune), ["coupe"])
+        tune.phases.append(.classified)
+        XCTAssertTrue(matches(tune).isEmpty)
+        tune.phases = [.live]
+        tune.ebayPrivate = true
+        XCTAssertTrue(matches(tune).isEmpty)
+    }
+
     // MARK: Order and exclusion
 
     func testSortsByIngestNewestFirstAndPutsMissingStampsLast() {
@@ -224,8 +246,12 @@ final class ExploreFeedFreshnessTests: XCTestCase {
         var store = ExploreFeedImpressions(userKey: "user", records: [])
         let first = (0..<5).map { item("old:\($0)", ingested: t0) }
         let later = (0..<3).map { item("new:\($0)", ingested: t1) }
-        store.record(first, at: t0, cap: 5)
-        store.record(later, at: t1, cap: 5)
+        XCTAssertTrue(store.record(first, at: t0, cap: 5))
+        XCTAssertFalse(store.record(first, at: t1, cap: 5))
+        XCTAssertTrue(store.record(later, at: t1, cap: 5))
+        XCTAssertTrue(store.excludedIDs(includingShown: true).isEmpty)
+        XCTAssertEqual(store.excludedIDs(includingShown: false), store.shownIds)
+        XCTAssertEqual(store.ingestCursor, t1)
         XCTAssertEqual(store.records.count, 5)
         XCTAssertEqual(Set(store.records.map(\.id)), Set(["old:3", "old:4", "new:0", "new:1", "new:2"]))
         XCTAssertFalse(store.shownIds.contains("old:0"))

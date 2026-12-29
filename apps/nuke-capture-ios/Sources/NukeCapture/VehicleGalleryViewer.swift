@@ -9,6 +9,7 @@ import UIKit
 // still one tap away (the drill survives) — never a parallel atom view (don't-mint).
 struct FullScreenGalleryView: View {
     let photos: [VehicleGalleryImage]
+    private var expectedCount: Int?
     var onAnalyze: ((VehicleGalleryImage) -> Void)? = nil
     /// Told which photo is showing as the viewer pages, for a caller that keeps a grid in step behind it.
     var onIndexChange: ((Int) -> Void)? = nil
@@ -17,10 +18,11 @@ struct FullScreenGalleryView: View {
     @State private var showChrome = true
     @Environment(\.dismiss) private var dismiss
 
-    init(photos: [VehicleGalleryImage], startIndex: Int = 0,
+    init(photos: [VehicleGalleryImage], startIndex: Int = 0, expectedCount: Int? = nil,
          onAnalyze: ((VehicleGalleryImage) -> Void)? = nil,
          onIndexChange: ((Int) -> Void)? = nil) {
         self.photos = photos
+        self.expectedCount = expectedCount
         self.onAnalyze = onAnalyze
         self.onIndexChange = onIndexChange
         _index = State(initialValue: min(max(startIndex, 0), max(photos.count - 1, 0)))
@@ -49,7 +51,8 @@ struct FullScreenGalleryView: View {
             Color.black.ignoresSafeArea()
             TabView(selection: $index) {
                 ForEach(Array(photos.enumerated()), id: \.offset) { i, img in
-                    ZoomableImage(url: recordedImageURL ?? NukeImage.thumb(img.image_url, width: 2048)).tag(i).ignoresSafeArea()
+                    ZoomableImage(url: recordedImageURL ?? NukeImage.thumb(img.image_url, width: 2048))
+                        .id(img.id).tag(i).ignoresSafeArea()
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -64,6 +67,18 @@ struct FullScreenGalleryView: View {
                         }
                         .accessibilityLabel("Close")
                         Spacer()
+                        if let expectedCount {
+                            HStack {
+                                Text("\(index + 1) of \(photos.count)")
+                                    .accessibilityIdentifier("gallery.position")
+                                if expectedCount > photos.count {
+                                    Text("\(expectedCount - photos.count) unavailable")
+                                }
+                            }
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.white)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(.black.opacity(0.55), in: Capsule())
+                        }
                         if let c = current, onAnalyze != nil {
                             Button { onAnalyze?(c) } label: {
                                 Label("Analysis", systemImage: "sparkle.magnifyingglass")
@@ -140,15 +155,31 @@ private struct ZoomableImage: View {
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+    @State private var failed = false
 
     var body: some View {
         GeometryReader { geo in
-            CachedAsyncImage(url: url) { image in
-                image.resizable().scaledToFit()
-                    .accessibilityLabel("Photo")
-                    .accessibilityIdentifier("gallery.loaded-image")
-            } placeholder: {
-                Color.black.overlay { ProgressView().tint(.white) }
+            Group {
+                if failed {
+                    VStack(spacing: 12) {
+                        Label("Photo unavailable", systemImage: "photo.badge.exclamationmark")
+                            .foregroundStyle(.white)
+                        if url != nil {
+                            Button("Try again") { failed = false }
+                                .buttonStyle(.bordered)
+                                .tint(.white)
+                                .accessibilityIdentifier("gallery.retry")
+                        }
+                    }
+                } else {
+                    CachedAsyncImage(url: url, onFailure: { failed = true }) { image in
+                        image.resizable().scaledToFit()
+                            .accessibilityLabel("Photo")
+                            .accessibilityIdentifier("gallery.loaded-image")
+                    } placeholder: {
+                        Color.black.overlay { ProgressView().tint(.white) }
+                    }
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .scaleEffect(scale)

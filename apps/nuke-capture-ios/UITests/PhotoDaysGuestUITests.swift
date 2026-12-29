@@ -150,7 +150,7 @@ final class PhotoDaysGuestUITests: XCTestCase {
             let photos = app.tabBars.buttons["Photos"].firstMatch
             XCTAssertTrue(photos.waitForExistence(timeout: 5))
             photos.tap()
-            XCTAssertTrue(app.buttons["photos.all"].firstMatch.waitForExistence(timeout: 10))
+            XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10))
         }
         XCUIDevice.shared.press(.home)
         app.activate()

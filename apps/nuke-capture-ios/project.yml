@@ -148,6 +148,9 @@ targets:
         # work sites), spelled out in Capture's footer (CaptureTools.footer).
         # iOS shows this same string for limited access; the app never adds to the
         # library outside the DEBUG simulator seeder, so there is no add-only string.
+        # Photos > Edit selection opens Apple's picker on demand. Leave the initial
+        # and changed access choices to iOS without asking again on every launch.
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         NSPhotoLibraryUsageDescription: >-
           Nuke reads your photos' dates and places on this phone. Only photos you
           pick are sent, unless you share your library.

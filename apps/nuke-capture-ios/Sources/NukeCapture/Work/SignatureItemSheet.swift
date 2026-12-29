@@ -103,6 +103,7 @@ struct SignatureItemSheet: View {
 extension SignatureItem {
     var reviewTitle: String {
         switch kind {
+        case "work_session": "Review work day"
         case "quote_to_accept": "Review quote"
         case "change_order_to_accept": "Review change order"
         case "offer_to_accept": "Review offer"

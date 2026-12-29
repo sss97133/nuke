@@ -95,7 +95,7 @@ Standing rules the code carries:
 - **A job's who-and-where card shows only what the server placed.** `JobProviderPlaceCard.swift` renders `work_order_provider_place_read`: the work order's organization (rating "Not rated" unless reviews are recorded, hours as written), the people on the job (accepted through Nuke apart from recorded assignment rows), and a tracker whose steps, evidence (Sign, record, status) and clocks come from the server's job path; messages are counted under a step and never fill it. A pin, Directions and Call appear only for a storefront business the server located; a personal collection, an untyped organization or a provider's self-stated band is a city-level circle labelled approximate, never a pin.
 - **A part is a product page, not a purchase.** The checklist lists a job's parts as product rows; each opens `PartProductView` (`PartProduct.swift`) over `work_order_part_read`: the line's recorded status (not a sign-off), its recorded prices as recorded (a total is never multiplied out), the part's product page (`work_order_part_products`: the seller page, the seller's photo and the match basis), the seller link and recorded retailer offers opened in Safari only when http(s) (no in-app ordering or payment), and a catalog listing matched by exact part number. A product page or catalog listing is labelled with its source and clock as a statement about the product, never as the installed part; row thumbnails are the seller's photo from `work_order_operations_read`'s `product` card. Parts have no key to an operation, so the page names only labor lines sharing the part's job code and attributes no photo to a part.
 - **A job opens Live, with Details one tap away.** `JobLiveView.swift` is the order-in-motion screen: map hero, status headline (the latest kind of event in `work_order_activity_read`, not a stage verdict), the server's tracker steps, who is doing it, and the activity feed (`JobActivity.swift`), where each row says how it is known (Signed, Recorded, Card processor, Message · not verified) and never shows a user id, an amount or message text. While open it polls at the server's `poll_after_seconds` with `p_since`, slides new events in and refreshes the detail readers. Actions stay on Details (`JobPathContent`); the fixture backend opens Details so the UI tests drive it.
-- **Notifications mirror the web's NotificationCenter.** The Work tab reads the account's latest 50 `user_notifications` rows under their own-row policy (exact count beside them), the unread count from `get_unread_notification_count`, and marks read only from a tap through `mark_notification_read` / `mark_all_notifications_read` (`Notifications/`). A row opens a job or conversation when its metadata names one (`work_order_id`, `contact_request_id`), else the web's order: `action_url`, `vehicle_id`, `organization_id`; a nuke.ag path with no screen opens on the web, and other sites are not opened. Anything that needs a Sign stays in `my_signature_queue`. The Work badge is the unread count plus the queue's stated total. There is no push (no APNs entitlement or registration).
+- **Notifications mirror the web's NotificationCenter.** Inbox reads the account's latest 50 `user_notifications` rows under their own-row policy (exact count beside them), the unread count from `get_unread_notification_count`, and marks read only from a tap through `mark_notification_read` / `mark_all_notifications_read` (`Notifications/`). A row opens a job or conversation when its metadata names one (`work_order_id`, `contact_request_id`), else the web's order: `action_url`, `vehicle_id`, `organization_id`; a nuke.ag path with no screen opens on the web, and other sites are not opened. Anything that needs a Sign stays in `my_signature_queue`. The Inbox badge counts unread updates. Review keeps the queue's coverage beside its rows. Inferred work days never add to the badge. There is no push (no APNs entitlement or registration).
 - **A guest's library stays on the phone.** Owner, 2026-12-17 (case ledger §23). `PhotoSharing.allowsLibrary()` asks the
   server's `my_photo_sharing` and fails closed; the capture sync, its backfill, album names, on-device tags and filing all
   check it first. A new account is "by hand": no ignition, no library permission, one page (`StartCar/`) that starts a car
@@ -541,21 +541,27 @@ title/dispute qualifiers, evidence IDs and qualified account cover choices survi
 the offline cache. Business handling, consignment, representation and pending or
 disputed interests remain separate from personal ownership. A fork requires review.
 
-The own profile's **Garage** door (`Garage/`) opens the same fold (`GarageReaders.ownGarage`, shared
-with the profile list) as the web garage's cards (#3612): one list in the order of recorded activity
+The **Garage** tab and the profile list use `GarageReaders.ownGarage`. Like the web garage (#3612),
+they show a single list in the order of recorded activity
 (`get_user_garage.last_activity_at`, else the timeline's last day), newest first, under year headings, with
 undated cars last under "No dated activity". The relationship (owned, previously owned, contributed, …) is the
 first item on the card's lane, never a section, and a photographed or contributed vehicle is never shown as
 owned; the footer states the total by relationship and its clock. A card (`GarageCard.swift`) is the web's grid
-card: a 4:3 pager through the cover and reel ("n / N"; the reel is read on the first swipe, 12
-`VehicleGalleryImage.eligible` rows that are not sensitive, in the web's order), the title and the masthead price
+card with a 4:3 pager. The first swipe or a failed cover reads a reel of up to 12
+non-sensitive `VehicleGalleryImage.eligible` rows in the web's order. A failed frame tries at most two
+following frames and skips a gap only once another image decodes. This leaves the chosen cover intact.
+The card shows the title and the masthead price
 from `vehicle_profile_read` (a Claim that opens its source; never `current_value`), one lane of relationship,
 "Active 19d ago" and the strip's facets (what the width cannot hold drops off the end), a year of day squares
 (`GarageDayGrid.swift`: `get_vehicle_contribution_days_batch`, 500 ids per call, Monday rows, 53 weeks to today in
 UTC days, heat 3–6 at the garage-wide quartiles, `HeatRamp` in `DesignSystem.swift` from the web's `--heat-*`
 tokens; the day of the photo on screen is outlined; a failed read says "Timeline unavailable"), the record's span
 and non-zero counts, and the VIN (tap to copy) or "No VIN recorded". The pure rules live in `GarageTimeline.swift`
-and are unit-tested (`GarageCardTests`). A card's menu (long press) holds the car's agent (`vehicle-agent` through
+and are unit-tested (`GarageCardTests`). Stored bids are labelled separately from live bids.
+View days opens the dated history. In Activity, a picture opens the selected group. The viewer rechecks
+the IDs, car, capture clocks and current permissions on open and after backgrounding. The name beneath
+the picture opens the vehicle profile. The log book link opens existing notes.
+A card's menu (long press) holds the car's agent (`vehicle-agent` through
 `AgentChatView`, writes allowed), the log book (`vehicle_statements`; Save calls `record_vehicle_statement` with the
 web log book's parameters) and Garage details. Merging a duplicate, adding photos and pinch resize stay on the web.
 `my_unorganized_photo_count` (the web's inbox badge, capped at 1,000 and shown as

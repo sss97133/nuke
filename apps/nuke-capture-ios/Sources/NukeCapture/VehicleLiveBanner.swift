@@ -13,7 +13,23 @@ enum VehicleLiveBanner {
     }
 
     /// The bid as recorded, or "unknown" when the live row carries none (or a non-positive amount).
-    static func bid(_ amount: Double?) -> String {
-        NukeDisplay.money(amount) ?? "unknown"
+    static func bid(_ amount: Double?, currency: String = "USD", missing: String = "unknown") -> String {
+        guard NukeDisplay.money(amount) != nil else { return missing }
+        return LiveMoney.text(amount, currency: LiveMoney.verifiedCode(currency))
+    }
+
+    /// The pulse itself has no unit. Only use the header's current bid claim at
+    /// this exact amount. A board lot, if present, must name the same listing.
+    static func pulseUnit(_ amount: Double?, price: Claim?, lot: LiveAuction?) -> String {
+        guard let amount, amount.isFinite, amount > 0, let price,
+              price.source.kind == .listing, price.source.method == "bid",
+              price.value.number == amount,
+              let url = MarketTape.Receipt.listing(price.source.url) else { return "" }
+        let unit = LiveMoney.verifiedCode(price.unit?.uppercased())
+        if let lot {
+            guard MarketTape.Receipt.listing(lot.listingUrl) == url,
+                  lot.currency == unit else { return "" }
+        }
+        return unit
     }
 }

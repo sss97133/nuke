@@ -26,6 +26,21 @@ final class LibraryGridThumbnailsTests: XCTestCase {
     }
 
     @MainActor
+    func testOpeningOrRestoringAGridDoesNotStartPrefetch() {
+        let preheater = LibraryGridPreheater()
+        let fetch = NSObject()
+        var updates: [Int] = []
+        for (old, next): (Int?, Int?) in [(nil, 0), (0, 0), (0, nil), (nil, 200)] {
+            preheater.follow(from: old, to: next, in: fetch) { updates.append($0) }
+        }
+        XCTAssertTrue(updates.isEmpty)
+        for index in 201...215 {
+            preheater.follow(from: index - 1, to: index, in: fetch) { updates.append($0) }
+        }
+        XCTAssertEqual(updates, [201, 213])
+    }
+
+    @MainActor
     func testPreheatCoalescesFastScrollButFollowsReversalJumpAndReplacementFetch() {
         let preheater = LibraryGridPreheater()
         let fetch = NSObject()

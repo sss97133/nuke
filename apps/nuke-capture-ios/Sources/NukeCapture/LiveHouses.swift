@@ -26,6 +26,17 @@ struct LiveHouses: Decodable {
     /// The weekly series can include a house whose current lot list the server has withheld.
     /// A reported, empty list is different from the absence of that list.
     let reporting: Set<String>
+    /// A withheld lot list can also disappear from the next weekly chart snapshot.
+    /// Keep the explicit exclusion visible even when both sets omit its lots.
+    private let withheld: [String: String]
+
+    func excludedLabels(chartHouses: [String]) -> [String] {
+        let missing = Set(chartHouses).union(withheld.keys)
+            .subtracting(reporting).subtracting(["bringatrailer", ""])
+        return missing.map { withheld[$0] ?? Self.name($0) }.sorted()
+    }
+
+
     /// The RPC names this read_at. Its definition is max(vehicles.updated_at) per house.
     let recordWrites: [String: Date]
 
@@ -37,6 +48,8 @@ struct LiveHouses: Decodable {
         else { throw MissingBoard() }
         let houses = (try? c.decode(LossyArray<House>.self, forKey: .houses))?.elements ?? []
         let byHouse = Dictionary(houses.map { ($0.house, $0) }, uniquingKeysWith: { first, _ in first })
+        withheld = byHouse.filter { $0.value.on_board == false }
+            .mapValues { Self.name($0.house, label: $0.label) }
         recordWrites = byHouse.filter { $0.value.on_board != false }.compactMapValues { ProfileClock.date($0.read_at) }
         auctions = rows.elements.compactMap { row in
             guard let house = row.house, byHouse[house]?.on_board != false else { return nil }
@@ -102,6 +115,12 @@ struct LiveHouses: Decodable {
 
 /// A bid in the currency its house recorded. The phone converts nothing, and only US dollars print a dollar sign.
 enum LiveMoney {
+    static func verifiedCode(_ raw: String?) -> String {
+        guard let raw, raw != "XXX", raw.utf8.count == 3,
+              raw.utf8.allSatisfy({ (65...90).contains($0) }) else { return "" }
+        return raw
+    }
+
     static func text(_ n: Double?, currency: String, compact: Bool = false) -> String {
         guard let n, n.isFinite else { return "—" }
         let usd: String
@@ -149,20 +168,24 @@ struct LiveSelection {
     let lots: [LiveAuction]
     let mapped: [LiveAuction]
     let estimates: Int
-    /// Bring a Trailer's open bids in US dollars: the population the week-ago reading covers.
+    /// Earlier baselines may mix units. Suppress the week comparison when this board includes other bids.
     let batBids: Double
+    let hasOtherBatBids: Bool
     private let index: [String: Int]
 
     init(open: [LiveAuction], filter: Filter, finish: FinishBoard?, now: Date) {
         var counts: [LiveAuctionWindow: Int] = [:]
         var houses: [String: Int] = [:]
         var ranges = Set<LiveBidRange>()
-        var windowed = 0, estimates = 0, bids = 0.0
+        var windowed = 0, estimates = 0, bids = 0.0, otherBids = false
         var picked: [LiveAuction] = [], mapped: [LiveAuction] = []
         let clock = ServerClock.now(now)
         for lot in open {
             houses[lot.houseName ?? "", default: 0] += 1
-            if lot.house == nil { bids += lot.currentBid ?? 0 }
+            if lot.house == nil, let bid = lot.currentBid, bid > 0 {
+                if lot.currency == "USD" { bids += bid }
+                else { otherBids = true }
+            }
             let inWindow = filter.window.includes(lot, at: now)
             let inRange = filter.range.includes(lot)
             if inWindow && inRange { mapped.append(lot) }
@@ -188,6 +211,7 @@ struct LiveSelection {
         self.mapped = mapped
         self.estimates = estimates
         batBids = bids
+        hasOtherBatBids = otherBids
         index = Dictionary(lots.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 

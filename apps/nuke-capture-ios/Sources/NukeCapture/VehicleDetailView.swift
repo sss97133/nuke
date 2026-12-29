@@ -434,6 +434,8 @@ private struct VehicleActionRailButtonStyle: ButtonStyle {
 }
 
 struct VehicleDetailView: View {
+    private let openedListing: MarketLotRoute?
+    @State private var selectedReport: MarketWindow.Entry?
     let vehicleId: String
     /// TRUE (default) = wrap in own NavigationStack + show Done (sheet call sites).
     /// FALSE = pushed onto an existing stack; that stack owns the bar/back chevron.
@@ -586,7 +588,8 @@ struct VehicleDetailView: View {
     }
 
     init(vehicleId: String, embedInNavigationStack: Bool = true, debugOpenField: String? = nil,
-         mapContext: MapVehicleContext? = nil) {
+         mapContext: MapVehicleContext? = nil, listing: MarketLotRoute? = nil) {
+        openedListing = listing
         self.vehicleId = vehicleId
         self.embedInNavigationStack = embedInNavigationStack
         self.debugOpenField = debugOpenField
@@ -686,6 +689,11 @@ struct VehicleDetailView: View {
             AnalyzedEvidenceView(photo: analyzedPhoto(from: img))
         }
         // Calendar cell → that day's evidence (fetched on demand, paging-independent).
+        .sheet(item: $selectedReport) { report in
+            MarketReceipt(entry: report, recordPrice: profile?.masthead?.price,
+                          latest: report.vehicle?.laterReport(market.heldReport, vehicle: vehicle,
+                                                              now: max(market.checkedAt, ServerClock.now())))
+        }
         .sheet(item: $dayDrill) { d in
             DayDrillSheet(vehicleId: vehicleId, day: d, analyze: analyzedPhoto(from:))
         }
@@ -753,6 +761,10 @@ struct VehicleDetailView: View {
     /// pipeline writes; everything else becomes a component. Real atoms only —
     /// when labels are empty the evidence view renders "Analysis pending".
     private func analyzedPhoto(from img: VehicleGalleryImage) -> AnalyzedPhoto {
+        Self.analyzedPhoto(img, vehicleId: vehicleId)
+    }
+
+    static func analyzedPhoto(_ img: VehicleGalleryImage, vehicleId: String) -> AnalyzedPhoto {
         let labels = img.labels ?? []
         func facet(_ prefix: String) -> String? {
             labels.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
@@ -984,6 +996,9 @@ struct VehicleDetailView: View {
                         // the venue's mark once (or the reader's auction form). Its measured items are rows of the
                         // record table below; there is no market card.
                         liveAuctionBanner.id("market")
+                        if liveListing?.isLive != true, liveStripShown || marketLive, let openedReport {
+                            auctionTitle(openedReport)
+                        }
                         // The cards from the price line down to the actors sit close together: one container, so
                         // their glass is sampled once and reads as one material.
                         GlassEffectContainer(spacing: 0) {
@@ -1008,7 +1023,7 @@ struct VehicleDetailView: View {
                             .id("actors")
                         }
                         }
-                        .task(id: vehicleId) { await market.follow(vehicleId) }
+                        .task(id: vehicleId) { await market.follow(vehicleId, opening: openedListing) }
                         // The first value is the load above; a later one is a live update the screen heard.
                         .task(id: marketRefreshKey) { await market.heard() }
                         .sheet(isPresented: $auctioneerShown) {
@@ -1151,6 +1166,14 @@ struct VehicleDetailView: View {
 
     // The hero keeps a stable layout height while scrolling. Resizing it from its own
     // scroll offset caused feedback between content geometry and the pinned header.
+    private var listingPhoto: MarketLotRoute.Preview? {
+        guard loaded, mapContext == nil, !galleryError, !loadingMore, galleryTotal == 0,
+              images.isEmpty, heroImage == nil, let openedListing,
+              UUID(uuidString: vehicleId) == openedListing.id else { return nil }
+        return openedListing.preview(vehicle: vehicle, price: profile?.masthead?.price,
+                                     now: max(market.checkedAt, ServerClock.now()))
+    }
+
     @ViewBuilder private var heroLayer: some View {
         let identity = profile?.masthead?.identity_source
         let artworkSubject = profileArtworkSubject
@@ -1166,6 +1189,7 @@ struct VehicleDetailView: View {
             onTitleToken: { token in openFieldPage(.token(TokenDrill(dimension: token.dimension, title: token.text))) },
             takenAt: heroImage?.isImported == true ? nil : heroImage?.taken_at,
             loaded: loaded,
+            listingPhoto: listingPhoto,
             onOpenPhoto: { i in openHeroPhoto(i) },
             onDrillCohort: cohortDrillAction()
         )
@@ -1375,13 +1399,76 @@ struct VehicleDetailView: View {
     /// The headline price on the first screen, off while a live auction's banner or the market block owns the
     /// number (the web's priceOwnedByLiveStack).
     @ViewBuilder private var priceHeadline: some View {
-        if let m = profile?.masthead, let price = m.price, pulse?.is_live != true, !marketLive {
+        if !liveStripShown, !marketLive, openedReport == nil, let openedListing,
+           openedListing.id == UUID(uuidString: vehicleId),
+           let report = openedListing.closingReport(vehicle: vehicle, now: max(market.checkedAt, ServerClock.now())) {
+            marketReading(report, afterClose: true)
+        }
+        if !liveStripShown && !marketLive, let report = openedReport {
+            marketReading(report)
+        } else if let m = profile?.masthead, let price = m.price, pulse?.is_live != true, !marketLive {
             VehiclePriceHeadline(vehicleId: vehicleId, masthead: m, price: price)
             // The headline's sold form: where that sale sat among like sales, and the same rank today.
             VehicleSaleVerdictBlock(vehicleId: vehicleId, headlinePrice: price.value.number,
                                     recordedSaleHeadline: price.source.method == "sold")
                 .id(vehicleId)
         }
+    }
+
+    private var openedReport: MarketWindow.Entry? {
+        guard let openedListing, openedListing.id == UUID(uuidString: vehicleId) else { return nil }
+        return openedListing.reading(vehicle: vehicle, price: profile?.masthead?.price,
+                                     now: max(market.checkedAt, ServerClock.now()), current: market.lot)
+    }
+
+    /// The listing names exactly what the bid covers, including multi-car lots.
+    /// Keep the vehicle identity and the price on the live strip independent.
+    private func auctionTitle(_ report: MarketWindow.Entry) -> some View {
+        let title = report.auctionCaption(vehicleTitle: vehicle?.title)
+        return Button { selectedReport = report } label: {
+            HStack(spacing: NukeSpace.md) {
+                Text(title).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: NukeSpace.sm)
+                Image(systemName: "info.circle").foregroundStyle(.tint)
+            }
+            .padding(.vertical, 6)
+            .frame(minHeight: NukeSize.minTap)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, NukeSpace.lg)
+        .accessibilityIdentifier("vehicle.openedAuction")
+        .accessibilityLabel("Auction listing, \(title)")
+        .accessibilityHint("Shows the price report you opened and its original listing")
+    }
+
+    /// One dated amount with the original market evidence one tap away.
+    /// No observation on this line is labeled as a guaranteed current bid.
+    private func marketReading(_ report: MarketWindow.Entry, afterClose: Bool = false) -> some View {
+        let reading = report.receipt ?? report.standing
+        let date = report.observedAt
+        let label = afterClose ? "Report you opened" : reading?.event_kind == "bid" ? "Bid placed" : reading == nil ? "High on file" : "High seen"
+        let stamp = date?.formatted(date: .abbreviated, time: .standard) ?? ""
+        return Button { selectedReport = report } label: {
+            HStack(spacing: NukeSpace.md) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label + " · " + stamp).font(.footnote).foregroundStyle(.secondary)
+                    Text(LiveMoney.text(report.amount, currency: report.lot.currency))
+                        .font(.nukeBigNumber).monospacedDigit()
+                }
+                Spacer(minLength: NukeSpace.sm)
+                VehicleVenueMark(name: report.venue)
+                Image(systemName: "info.circle").foregroundStyle(.tint)
+            }
+            .frame(minHeight: NukeSize.minTap)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, NukeSpace.lg)
+        .padding(.top, NukeSpace.md)
+        .accessibilityIdentifier(afterClose ? "vehicle.openedAuction" : "vehicle.marketReading")
+        .accessibilityHint("Shows this report and the bid on the vehicle record")
     }
 
     /// Fields the read evaluates, so the spec table states each datum once. The read decides them
@@ -1909,7 +1996,8 @@ struct VehicleDetailView: View {
                 .overlay(alignment: .bottom) { Divider() }
         } else if let p = pulse, p.is_live {
             // The arbitrated pulse: its bid and end, with the venue's mark once when the market read knows it.
-            VehicleLiveStateStrip(bidText: VehicleLiveBanner.bid(p.headline_amount),
+            let currency = VehicleLiveBanner.pulseUnit(p.headline_amount, price: profile?.masthead?.price, lot: market.lot)
+            VehicleLiveStateStrip(bidText: VehicleLiveBanner.bid(p.headline_amount, currency: currency),
                                   bidKnown: NukeDisplay.money(p.headline_amount) != nil,
                                   bidLabel: (p.headline_label ?? "Current Bid").lowercased(),
                                   ends: p.endsAtDate, venueName: market.venueName)
@@ -1920,7 +2008,7 @@ struct VehicleDetailView: View {
         } else if let lot = market.lot {
             // An open lot the live board holds and the pulse has not arbitrated: the same banner form.
             // The card's own words for a lot with no bid recorded (ExplorePriceRail).
-            VehicleLiveStateStrip(bidText: NukeDisplay.money(lot.currentBid) ?? "No bids yet",
+            VehicleLiveStateStrip(bidText: VehicleLiveBanner.bid(lot.currentBid, currency: lot.currency, missing: "No bids yet"),
                                   bidKnown: NukeDisplay.money(lot.currentBid) != nil,
                                   ends: lot.endsAtDate, noReserve: lot.noReserve, venueName: market.venueName)
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -2238,7 +2326,8 @@ struct VehicleDetailView: View {
         // when the arbiter reports a live auction WITH a real bid; dormant → stays dark.
         // No fabricated number (viewers/presence still dark — no backing system yet).
         if let p = pulse, p.is_live, let bid = p.displayBid {
-            out.insert(.init(kind: .bids, text: PulseSignal.shortMoney(bid)), at: 0)  // leads when live
+            let unit = VehicleLiveBanner.pulseUnit(bid, price: profile?.masthead?.price, lot: market.lot)
+            out.insert(.init(kind: .bids, text: LiveMoney.text(bid, currency: unit, compact: true)), at: 0)
         }
         return out
     }
@@ -3060,10 +3149,11 @@ private struct GalleryStart: Identifiable {
 /// gallery's first page (newest-first), so this fetches the day's photos on demand
 /// — that's why the cells "did nothing" before. Shows the day's work summary (the
 /// labor that day) + its photos as a contact sheet (tap → full screen).
-private struct DayDrillSheet: View {
+struct DayDrillSheet: View {
     let vehicleId: String
     let day: DayRecord
     let analyze: (VehicleGalleryImage) -> AnalyzedPhoto
+    var documents = 0
     @Environment(\.dismiss) private var dismiss
     @State private var photos: [VehicleGalleryImage] = []
     @State private var loaded = false
@@ -3082,6 +3172,9 @@ private struct DayDrillSheet: View {
                     if day.events > 0 {
                         Label("\(day.events) event\(day.events == 1 ? "" : "s") recorded", systemImage: "calendar")
                             .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if documents > 0, let vehicle = UUID(uuidString: vehicleId) {
+                        GarageDocumentRows(vehicle: vehicle, date: day.day, count: documents)
                     }
                     if !photos.isEmpty {
                         Text("\(photos.count) photo\(photos.count == 1 ? "" : "s") shown")
@@ -3118,7 +3211,7 @@ private struct DayDrillSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(documents > 0 ? [.large] : [.medium, .large])
         .presentationDragIndicator(.visible)
         .task(id: retryAttempt) { await load() }
         .fullScreenCover(item: $selectedPhoto, onDismiss: {
@@ -3150,19 +3243,29 @@ private struct DayDrillSheet: View {
         let outF = DateFormatter(); outF.dateFormat = "EEEE, MMMM d, yyyy"
         return inF.date(from: s).map { outF.string(from: $0) } ?? s
     }
+    /// The reader groups by UTC days. Local day arithmetic can yield a zero-length
+    /// range when the clocks move forward between the two UTC midnights.
+    nonisolated static func nextUTCDay(_ day: String) -> String? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        f.dateFormat = "yyyy-MM-dd"
+        guard let start = f.date(from: day), f.string(from: start) == day else { return nil }
+        return f.string(from: start.addingTimeInterval(86_400))
+    }
+
     private func load() async {
         loaded = false
         photoReadFailed = false
         photos = []
         defer { loaded = true }
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
-        guard let d = f.date(from: day.day),
-              let next = Calendar.current.date(byAdding: .day, value: 1, to: d) else {
+        guard let end = Self.nextUTCDay(day.day) else {
             photoReadFailed = true
             return
         }
         do {
-            photos = try await VehicleImageLoader.day(vehicleId: vehicleId, from: day.day, to: f.string(from: next))
+            photos = try await VehicleImageLoader.day(vehicleId: vehicleId, from: day.day, to: end)
         } catch {
             guard !Task.isCancelled else { return }
             photoReadFailed = true
@@ -3802,6 +3905,7 @@ private struct LedgerEvidenceSheet: View {
     var onChanged: () -> Void
     @Environment(\.dismiss) private var dismiss
 
+    @State private var reviewOwner = SupabaseService.currentUserId
     @State private var confirmed: Set<UUID> = []   // statements accepted by the existing writer
     @State private var working: UUID?
     @State private var failed: Set<UUID> = []      // RPC failed — surface, don't swallow
@@ -3814,7 +3918,10 @@ private struct LedgerEvidenceSheet: View {
     }
 
     private var unconfirmedCount: Int {
-        drill.rows.filter { $0.confirmed == false && !confirmed.contains($0.id) }.count
+        let skipped = WorkDaySkips.shared.ids(for: reviewOwner)
+        return drill.rows.filter {
+            $0.confirmed == false && !confirmed.contains($0.id) && !skipped.contains($0.id.uuidString.lowercased())
+        }.count
     }
 
     var body: some View {
@@ -3908,6 +4015,13 @@ private struct LedgerEvidenceSheet: View {
                     .accessibilityIdentifier("session-confirmation-\(row.id.uuidString.lowercased())")
             } else if working == row.id {
                 ProgressView()
+            } else if row.confirmed == false, WorkDaySkips.shared.ids(for: reviewOwner).contains(row.id.uuidString.lowercased()) {
+                Text("Skipped on this device").font(.caption).foregroundStyle(.secondary)
+                Button("Restore for review") {
+                    guard let reviewOwner, reviewOwner == SupabaseService.currentUserId else { return }
+                    WorkDaySkips.shared.set(false, id: row.id.uuidString, for: reviewOwner)
+                }.buttonStyle(.bordered).controlSize(.small)
+                    .accessibilityIdentifier("session-restore-\(row.id.uuidString.lowercased())")
             } else if failed.contains(row.id) {
                 Text("Confirmation could not be verified.").font(.caption).foregroundStyle(.secondary)
                 Button { Task { await confirm(row.id) } } label: {
@@ -3925,16 +4039,12 @@ private struct LedgerEvidenceSheet: View {
     }
 
     private func confirm(_ id: UUID) async {
+        guard working == nil, let reviewOwner, reviewOwner == SupabaseService.currentUserId,
+              !WorkDaySkips.shared.ids(for: reviewOwner).contains(id.uuidString.lowercased()) else { return }
         working = id
         defer { working = nil }
-        struct P: Encodable { let p_session_id: String; let p_confirm: Bool }
         do {
-            let reply: SessionConfirmationReceipt = try await SupabaseService.client
-                .rpc("confirm_work_session", params: P(p_session_id: id.uuidString, p_confirm: true))
-                .execute().value
-            // A refusal is HTTP 200 with ok:false. Only the exact successful
-            // acknowledgement records a statement; transport success is not it.
-            guard reply.acknowledges(id) else {
+            guard try await JobReaders.confirmDay(id: id.uuidString) else {
                 failed.insert(id)
                 return
             }

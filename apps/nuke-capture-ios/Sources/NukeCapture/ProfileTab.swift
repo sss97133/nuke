@@ -76,7 +76,7 @@ struct CalendarDay: Decodable {
 /// Day rows after grouping (one per calendar day, newest first). Carries the
 /// day-VALUE signals (labor minutes + job cost) so the timeline heats by real
 /// work, not photo count — a selfie day and a welding day must not read alike.
-struct DayRecord: Identifiable {
+struct DayRecord: Identifiable, Equatable {
     let day: String
     var photos = 0
     var events = 0

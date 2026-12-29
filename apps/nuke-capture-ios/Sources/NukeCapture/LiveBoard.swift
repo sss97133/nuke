@@ -13,7 +13,7 @@ import Supabase
 import CoreFoundation
 
 /// One open lot, as the board returns it.
-struct LiveAuction: Decodable, Identifiable {
+struct LiveAuction: Decodable, Identifiable, Hashable {
     let id: String
     let year: Int?
     let make: String?
@@ -35,14 +35,14 @@ struct LiveAuction: Decodable, Identifiable {
     /// page (scripts/market/live-bands.mjs), present only when p10, p50 and p90 all came, as
     /// useMarketPulse.ts maps it. The web renders it inside the heat reading, not as a graded
     /// band on the row; the phone does the same.
-    struct Band: Equatable { let p10: Double; let p50: Double; let p90: Double; let tier: String; let comps: Int }
-    let band: Band?
+    struct Band: Hashable { let p10: Double; let p50: Double; let p90: Double; let tier: String; let comps: Int }
+    private(set) var band: Band?
     /// The auction house on a market_pulse_live_houses row; nil on a Bring a Trailer row, which names none.
     let house: String?
     /// The house's name as shown; set by LiveHouses from the read's own house list.
     var houseName: String? = nil
-    /// The currency the bid is recorded in. Bring a Trailer runs every auction in US dollars.
-    let currency: String
+    /// The unit on this appearance. An empty code leaves an unverified amount unmarked.
+    private(set) var currency: String
 
     /// One row is a positional array; a value whose type drifted is read as missing, never
     /// as a reason to drop the whole board (the web coerces with Number()).
@@ -104,6 +104,17 @@ struct LiveAuction: Decodable, Identifiable {
         if let p10, let p50, let p90 { band = Band(p10: p10, p50: p50, p90: p90, tier: tier ?? "", comps: comps ?? 0) } else { band = nil }
         endsAtDate = ProfileClock.date(endsAt)
         listedAtDate = ProfileClock.date(listedAt)
+    }
+
+    /// One vehicle can be offered again under another currency. Resolve the
+    /// exact URL from this reading, before presenting prices or matching bids.
+    fileprivate func priced(using units: [String: String]) -> Self {
+        var lot = self
+        var url = listingUrl ?? ""
+        while url.hasSuffix("/") { url.removeLast() }
+        lot.currency = url.isEmpty ? "" : units[url] ?? ""
+        if lot.currency != "USD" { lot.band = nil }
+        return lot
     }
 
     /// MarketTape has already checked the auction, source clocks and amount. Apply to a
@@ -228,14 +239,39 @@ struct Baseline: Decodable {
 struct LiveBoard: Decodable {
     let synced_at: String?
     let source: String?
-    private let rows: LossyArray<LiveAuction>
     let curve: BidCurve?
     let baseline: Baseline?
-    var auctions: [LiveAuction] { rows.elements }
-    var skippedRows: Int { rows.skipped }
+    let auctions: [LiveAuction]
+    let skippedRows: Int
     var weekAgo: WeekAgo? { baseline?.week_ago.flatMap { $0.bids == nil ? nil : $0 } }
 
-    private enum CodingKeys: String, CodingKey { case synced_at, source, rows = "auctions", curve, baseline }
+    private enum CodingKeys: String, CodingKey { case synced_at, source, auctions, curve, baseline, bid_units }
+
+    private struct UnitCode: Decodable {
+        let value: String
+        init(from decoder: Decoder) throws {
+            let code = try? decoder.singleValueContainer().decode(String.self)
+            value = LiveMoney.verifiedCode(code)
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        synced_at = try c.decodeIfPresent(String.self, forKey: .synced_at)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        curve = try c.decodeIfPresent(BidCurve.self, forKey: .curve)
+        baseline = try c.decodeIfPresent(Baseline.self, forKey: .baseline)
+        let rows = try c.decode(LossyArray<LiveAuction>.self, forKey: .auctions)
+        skippedRows = rows.skipped
+        if c.contains(.bid_units) {
+            let codes = (try? c.decode([String: UnitCode].self, forKey: .bid_units)) ?? [:]
+            let units = codes.mapValues(\.value)
+            auctions = rows.elements.map { $0.priced(using: units) }
+        } else {
+            // Boards recorded before the unit map retain their original contract.
+            auctions = rows.elements
+        }
+    }
 
     /// `synced_at` is max(vehicles.updated_at) over live rows: the last record write by any
     /// writer, not the source read time (which the board does not carry). The web says both;
@@ -395,10 +431,10 @@ struct FinishBoard: Equatable {
 
     /// The other houses' lots carry no estimate on the phone: their rows show no band and no verdict.
     func currentEstimate(for lot: LiveAuction, now: Date = ServerClock.now()) -> FinishEstimate? {
-        lot.house == nil ? currentEstimate(for: lot.id, bid: lot.currentBid, now: now) : nil
+        lot.house == nil && lot.currency == "USD" ? currentEstimate(for: lot.id, bid: lot.currentBid, now: now) : nil
     }
     func currentEstimate(for item: ExploreFeedItem, now: Date = ServerClock.now()) -> FinishEstimate? {
-        guard item.house == nil, let id = item.lotId else { return nil }
+        guard item.house == nil, item.currency == "USD", let id = item.lotId else { return nil }
         return currentEstimate(for: id, bid: item.amount, now: now)
     }
 
@@ -1331,12 +1367,35 @@ struct MarketBoardScope: Hashable {
 
     var reports: [MarketTape.Receipt] = []
 
+    struct Selection: Hashable {
+        let period: MarketWindow.Period
+        private let listings: Set<MarketLotKey>
+
+        init(period: MarketWindow.Period, rows: [MarketWindow.Entry]) {
+            self.period = period
+            listings = Set(rows.compactMap { MarketLotKey($0.lot) })
+        }
+
+        func includes(_ lot: LiveAuction) -> Bool {
+            guard let key = MarketLotKey(lot), listings.contains(key) else { return false }
+            if period.lane == .closing {
+                guard let end = lot.endsAtDate else { return false }
+                return MarketWindow.Lane.closing.contains(end, in: period.range)
+            }
+            return true
+        }
+    }
+
+    var selection: Selection? = nil
+
     func includes(_ lot: LiveAuction) -> Bool { house == nil || house == (lot.house ?? "bringatrailer") }
 
     func visible(_ lots: [LiveAuction], at now: Date) -> [LiveAuction] {
         let scoped = lots.filter(includes)
         let updated = MarketTape.reconcile(scoped, reports: reports, at: now)
-        return LiveBoard.open(updated.lots, at: now)
+        let open = LiveBoard.open(updated.lots, at: now)
+        guard let selection else { return open }
+        return open.filter(selection.includes)
     }
 
     static func hasLiveList(for house: String, bat: LiveBoard?, other: LiveHouses?) -> Bool {
@@ -1424,16 +1483,13 @@ struct LiveBoardView: View {
         selection = LiveSelection(open: open, filter: filter, finish: finishBoard, now: now)
     }
 
-    /// The vehicle a lot's row opens; nil (the row opens nothing) without a readable vehicle id, never a random record.
-    private func destination(_ lot: LiveAuction) -> VehicleHeaderRow? {
-        lot.vehicleUUID.map { VehicleHeaderRow(id: $0, year: lot.year, make: lot.make, model: lot.model, trim: nil,
-                                               primary_image_url: lot.imageUrl, city: nil, state: nil) }
-    }
-
     /// The population line: every open lot, each house's share when there is more than one, and the record clock.
     private func coverage(_ selection: LiveSelection) -> String {
         var parts = ["\(selection.openCount.formatted()) open lots"]
         if let marketScope {
+            if let chosen = marketScope.selection {
+                parts.append(chosen.period.label + " · " + chosen.period.times)
+            }
             parts += marketScope.qualifications(bat: board, other: houses, at: ServerClock.now(now))
             if let missingNote { parts.append(missingNote) }
             return parts.joined(separator: " · ")
@@ -1455,13 +1511,13 @@ struct LiveBoardView: View {
     /// The web's head line: the board's current bids against the same hour a week ago, only on
     /// the whole board (the baseline is board-wide), "≈" when the week-ago reading was rebuilt.
     private var weekAgoLine: String? {
-        guard filterMake == nil, let selection, let board, let wk = board.weekAgo, let before = wk.bids, before > 0 else { return nil }
+        guard filterMake == nil, let selection, !selection.hasOtherBatBids, let board, let wk = board.weekAgo, let before = wk.bids, before > 0 else { return nil }
         let pct = (selection.batBids - before) / before * 100
         let signed = (pct >= 0 ? "+" : "") + LedgerMap.oneDecimal(pct) + "%"
         return "\(selection.houseCounts.count > 1 ? "Bring a Trailer " : "")vs same time last week \(wk.source == "archive" ? "≈" : "")\(signed) from \(Self.bidNumber(before, compact: true))"
     }
 
-    /// The web's bidNumber: BaT runs every auction in US dollars and reports the bid as one (#1061).
+    /// The dollar formatter. Bids with a recorded unit go through LiveMoney first.
     static func bidNumber(_ n: Double?, compact: Bool = false) -> String {
         guard let n, n.isFinite else { return "—" }
         if compact, abs(n) >= 1_000_000 { return "$" + LedgerMap.oneDecimal(n / 1_000_000) + "M" }
@@ -1588,7 +1644,7 @@ struct LiveBoardView: View {
                             // One link per lot, never an if/else: with a choice of views the List builds every row to
                             // count them, and stops for a third of a second whenever a board of 3,000 lands.
                             ForEach(selection.lots) { lot in
-                                NavigationLink(value: destination(lot)) { row(lot) }
+                                NavigationLink(value: MarketLotRoute(lot)) { row(lot) }
                                     .buttonStyle(.plain)
                                     .listRowInsets(EdgeInsets())
                                     .listRowSeparator(.hidden)
