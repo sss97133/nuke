@@ -178,3 +178,5 @@ SELECT pg_temp.ok('a lot write in the last six hours still counts when the reade
 UPDATE public.vehicles SET updated_at = now() - interval '2 days' WHERE id = 'cccccccc-0000-0000-0000-000000000003';
 SELECT pg_temp.ok('a house with no live_auction_sources row keeps the lot-write gate (Cars & Bids, written two days ago, stays off)',
   public.market_pulse_live_houses()->'houses' @> '[{"house": "cars-and-bids", "on_board": false}]'::jsonb);
+
+\ir helpers/houses_prior_lot_contract.sql
