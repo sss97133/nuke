@@ -160,8 +160,8 @@ function ModelDetails({ make, model, searchQuery }: Props) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       {/* Header stats */}
-      <div style={{ padding: '10px 12px', borderBottom: '1px solid #ccc', display: 'flex', gap: 16, alignItems: 'center' }}>
-        <StatCell label="TOTAL" value={data.total.toLocaleString()} />
+      <div style={{ padding: '10px 12px', borderBottom: '1px solid #ccc', display: 'flex', flexWrap: 'wrap', gap: '8px 16px', alignItems: 'center' }}>
+        <StatCell label="Same make &amp; model on file" value={data.total.toLocaleString()} />
         {data.for_sale > 0 && <StatCell label="FOR SALE NOW" value={data.for_sale.toLocaleString()} highlight />}
         {data.year_range?.min != null && data.year_range?.max != null && (
           <StatCell label="YEARS" value={`${data.year_range.min}–${data.year_range.max}`} />

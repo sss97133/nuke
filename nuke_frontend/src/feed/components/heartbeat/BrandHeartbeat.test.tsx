@@ -51,7 +51,10 @@ it('labels the broad make separately from the model, with the measurement and to
   expect(text()).toContain('Priced records106');
   expect(text()).toContain('Marked sold94%');
   expect(text()).toContain('2 leading model groups · 71 of 106 priced records');
-  expect(text()).toContain('Example SportPriced records9');
+  expect(text()).toContain('Example Sport · Model group');
+  expect(text()).toContain('recorded or standardized model name');
+  expect(text()).toContain('Groups can overlap.');
+  expect(text()).toContain('Priced records9');
   expect(text()).toContain('25th percentile$12K');
   expect(text()).toContain('75th percentile$28K');
   expect(text()).toContain('Avg. age of sold records22 days');
@@ -69,7 +72,8 @@ it('labels the broad make separately from the model, with the measurement and to
 it('does not lose a model result when the broader measurement is unavailable', async () => {
   rpc.mockImplementation(async name => name === 'get_make_market_stats' ? reply(null) : reply(selected));
   await draw(<BrandHeartbeat make={make} model={model} />);
-  expect(text()).toContain('Example Sport');
+  expect(text()).toContain('Example Sport · Model group');
+  expect(text()).toContain('Groups can overlap.');
   expect(text()).toContain('Priced records9');
   expect(text()).not.toContain('All models');
 });
@@ -83,6 +87,7 @@ it('does not carry a previous make or a slow model over a filter change', async 
   await draw(<BrandHeartbeat make="Another" />);
   await act(async () => late(reply(selected)));
   expect(text()).toContain('AnotherAll models');
+  expect(text()).not.toContain('Groups can overlap.');
   expect(text()).toContain('Priced records2');
   expect(text()).not.toContain('106');
   expect(text()).not.toContain('Example Sport');
@@ -103,7 +108,19 @@ it('shows dated year and make prices, including the fraction at the correct scal
 it('uses the returned model percentiles without inventing a missing trend', async () => {
   rpc.mockResolvedValueOnce(reply(selected));
   await draw(<ModelPortal make={make} model={model} activePortal="model" onOpen={vi.fn()} />);
+  expect(text()).toContain('Example Sport · Model group');
+  expect(text()).toContain('Groups can overlap.');
   expect(text()).toContain('P25');
   expect(text()).toContain('P75');
   expect(text()).not.toMatch(/stable/i);
+});
+
+it('explains model grouping even when the group only has a count', async () => {
+  rpc.mockResolvedValueOnce(reply({ make, model, total_listings: 1 }));
+  await draw(<ModelPortal make={make} model={model} activePortal="model" onOpen={vi.fn()} />);
+  expect(text()).toContain('Example Sport · Model group');
+  expect(text()).toContain('Priced records1');
+  expect(text()).toContain('recorded or standardized model name');
+  expect(text()).not.toContain('Median');
+  expect(rpc).toHaveBeenCalledTimes(1);
 });
