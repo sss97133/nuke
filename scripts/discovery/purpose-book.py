@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""Build a private, queryable book from one PG catalog reading. No service starts.
+
+Run from the checkout with --out ~/nuke-logs/pg-purpose/<run> --refresh, or omit
+--refresh to rebuild offline. Pass --lookup public.vehicles for one agent packet.
+Optional *-trace.json arrays are sourced annotations under review. decisions.tsv
+holds proposed roles/tests keyed by stack ID, version and exact question. Neither
+input grants permissions, supplies observations, or establishes a passed test.
+"""
+import argparse
+import collections
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+TABLES = {'r','p'}
+BACKUP = re.compile(r'(^|_)(bak|backup)(_|$)')
+AUDIT_FIELDS = {'backed_up_at','backup_at','backup_reason','run_id','backup_run_id'}
+KIND = dict(r='table', p='partitioned table', v='view', m='materialized view',
+            f='foreign table', S='sequence')
+TRACE = ('purpose','writer','reader','decision','limits','negative_case')
+JSON = dict(ensure_ascii=False, separators=(',',':'), allow_nan=False)
+
+
+def save(path, text):
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf8', dir=path.parent, delete=False) as out:
+        out.write(text)
+    os.replace(out.name, path)
+
+
+def query():
+    # Keep production's caller timeout. q.sh can return an HTTP error object at exit 0.
+    sql = (HERE/'purpose-atlas.sql').read_text()
+    raw = subprocess.run([str(Path.home()/'nuke/scripts/data/q.sh'),
+                          'BEGIN READ ONLY; '+sql+'\nCOMMIT;'], capture_output=True, timeout=70, check=True)
+    return json.loads(raw.stdout)
+
+
+def read_snapshot(rows):
+    if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict):
+        raise ValueError('Expected one complete private catalog, refusing to publish a partial read')
+    d=rows[0]
+    for key in ('relations','fields'):
+        if not d[key] or len(d[key])!=d['expected_'+key]:
+            raise ValueError('Incomplete '+key)
+    return d
+
+
+def scan(repo, names):
+    # Discovery pointers only. Never copy function bodies, lines or customer values into the book.
+    patterns = {
+        'declaration': re.compile(r'\bCREATE\s+(?:(?:UNLOGGED|TEMPORARY)\s+)?TABLE\s+(?:IF NOT EXISTS\s+)?(?:"?(\w+)"?\.)?"?(\w+)"?',re.I),
+        'write': re.compile(r'\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:"?(\w+)"?\.)?"?(\w+)"?',re.I),
+        'read': re.compile(r'\b(?:FROM|JOIN)\s+(?:"?(\w+)"?\.)?"?(\w+)"?',re.I),
+        'client': re.compile(r'''\.from\(\s*["'](?:(\w+)\.)?(\w+)["']\s*\)''')
+    }
+    output=collections.defaultdict(lambda: collections.defaultdict(list))
+    paths=subprocess.check_output(['git','ls-files','-z','supabase/migrations/*.sql',
+        'nuke_frontend/src/**/*.ts','nuke_frontend/src/**/*.tsx','apps/nuke-capture-ios/Sources/**/*.swift',
+        'supabase/functions/**/*.ts'],cwd=repo).decode().split('\0')
+    for path in sorted(filter(None,paths),reverse=True):
+        if re.search(r'(/(__tests__|fixtures|Debug)/|\.(test|spec)\.)',path,re.I):
+            continue
+        file=repo/path
+        if not file.is_file() or file.is_symlink(): continue
+        text=file.read_text(errors='replace')
+        for role,pattern in patterns.items():
+            if (role=='client')==path.endswith('.sql'): continue
+            offset,line=0,1
+            for m in pattern.finditer(text):
+                k=(m[1] or 'public').lower()+'.'+m[2].lower()
+                if k not in names: continue
+                tag=role if role!='client' else ('ios' if path.endswith('.swift') else 'web' if path.startswith('nuke_frontend/') else 'edge')
+                found=output[k][tag]
+                if len(found)>=3 or (found and found[-1].startswith(path+':')): continue
+                line+=text.count('\n',offset,m.start())
+                offset=m.start()
+                found.append(path+':'+str(line))
+    return output
+
+
+def reference_versions(traces,repo):
+    # A citation can keep its line number after the meaning of the source changes.
+    # Require explicit re-review before accepting new file contents.
+    versions={}
+    for x in traces:
+        for ref in x['sources']:
+            path=ref.rsplit(':',1)[0]
+            if path in versions: continue
+            file=(repo/path).resolve()
+            if repo not in file.parents or not file.is_file(): raise ValueError('Missing source '+ref)
+            versions[path]=hashlib.sha256(file.read_bytes()).hexdigest()
+    return versions
+
+
+def compare_versions(expected,actual):
+    changed=[k for k in expected if expected[k]!=actual.get(k)]
+    if changed: raise ValueError('Recheck changed evidence before rebuilding '+', '.join(changed[:3]))
+
+
+def attach_traces(objects, traces, repo):
+    seen={}
+    for x in traces:
+        key=x['schema']+'.'+x['table']
+        if key not in objects or 'trace' in objects[key]:
+            raise ValueError('Missing or duplicate table '+key)
+        if not x['sources'] or any(not isinstance(x[k],str) or not x[k].strip() for k in TRACE):
+            raise ValueError('Incomplete annotation '+key)
+        for ref in x['sources']:
+            path,line=ref.rsplit(':',1)
+            file=(repo/path).resolve()
+            if repo not in file.parents or not file.is_file(): raise ValueError('Missing source '+ref)
+            if path not in seen: seen[path]=len(file.read_bytes().splitlines())
+            if not 0<int(line)<=seen[path]: raise ValueError('Invalid source line '+ref)
+        missing=set(x['columns'])-{f['name'] for f in objects[key]['fields']}
+        if missing: raise ValueError('Column drift '+key+' '+str(missing))
+        objects[key]['trace']=x
+
+
+def align(objects):
+    # Diagnostic only. A matching shape cannot identify an archive's origin.
+    index=collections.defaultdict(set)
+    for k,t in objects.items():
+        if t['ns']=='public' and t['base'] and not t['backup']:
+            for f in t['fields']: index[f['name'],f['type']].add(k)
+    for k,t in objects.items():
+        if not t['backup'] or t['ns']!='public' or not t['base']: continue
+        cols=[index[f['name'],f['type']] for f in t['fields'] if f['name'] not in AUDIT_FIELDS]
+        if len(cols)>=5:
+            hit=set.intersection(*cols)
+            if len(hit)==1: t['analogue']=hit.pop()
+
+
+def link_paths(paths, objects, proposals):
+    result={}
+    for p in paths:
+        key=p['stack_id']
+        path=result.setdefault(key,{**{k:p[k] for k in ['version','name','status','question','who_cares',
+                 'source','vein_id','vein_version','pass_rule']},'needs':[]})
+        if path['version']!=p['version'] or path['question']!=p['question']:
+            raise ValueError('Conflicting question versions '+key)
+        rel='public.'+p['relation'] if p['relation'] else None
+        ok=rel in objects
+        if ok and p['kind'] in ('intake','column'):
+            ok=p['object'].partition('.')[2] in {f['name'] for f in objects[rel]['fields']}
+        if ok and key not in objects[rel]['questions']: objects[rel]['questions'].append(key)
+        path['needs'].append(dict(layer=p['layer'],kind=p['kind'],name=p['object'],
+                                  relation=rel,present=ok if rel else None))
+    for row in proposals:
+        key,version,question,role,decision,negative=row
+        if key not in result or (str(result[key]['version']),result[key]['question'])!=(version,question):
+            raise ValueError('Recheck proposed test against current registry '+key)
+        if 'proposal' in result[key] or not all((role,decision,negative)): raise ValueError('Invalid proposal '+key)
+        result[key]['proposal']=dict(role=role,decision=decision,negative_case=negative)
+    return result
+
+
+def summarize(objects, questions):
+    base=[o for o in objects.values() if o['base']]
+    public=[o for o in base if o['ns']=='public']
+    def tally(rows):
+        cols=[c for r in rows for c in r['fields']]
+        return dict(tables=len(rows),columns=len(cols),native_tables=sum(bool(r['doc']) for r in rows),
+                    native_columns=sum(bool(f['doc']) for f in cols),traces=sum('trace' in r for r in rows),
+                    linked=sum(bool(r['questions']) for r in rows),
+                    source_pointers=sum(bool(r.get('pointers')) for r in rows),
+                    notes=sum(len(r.get('trace',{}).get('columns',{})) for r in rows))
+    return dict(all=tally(base),public=tally(public),backup_names=tally([t for t in public if t['backup']]),
+                shape_only=tally([t for t in public if t.get('analogue')]),
+                by_schema={ns:tally([r for r in base if r['ns']==ns]) for ns in sorted({o['ns'] for o in base})},
+                questions=len(questions),beneficiaries=sum(bool(x['who_cares']) for x in questions.values()),
+                tests=sum(bool(x['pass_rule']) for x in questions.values()),
+                proposed=sum('proposal' in x for x in questions.values()))
+
+
+def build(d, traces, proposals, repo, pointers=True):
+    ids={r['oid']:r['ns']+'.'+r['name'] for r in d['relations']}
+    objects={ids[x['oid']]:dict(**x,label=KIND[x['kind']],base=x['kind'] in TABLES and not x['child'],
+        backup=bool(BACKUP.search(x['name'])),fields=[],constraints=[],incoming=[],views=[],uses=[],
+        policies=[],indexes=[],triggers=[],owners=[],questions=[]) for x in d['relations']}
+    if len(objects)!=len(d['relations']): raise ValueError('Ambiguous relation keys')
+    functions={fn['oid']:fn for fn in d['routines']}
+    for group in ('fields','constraints','policies','indexes','triggers'):
+        for src in d[group] or []:
+            x=src.copy()
+            key=ids[x.pop('oid')]
+            if group=='constraints' and x['kind']=='f':
+                x['target']=ids[x['target']]
+                objects[x['target']]['incoming'].append(dict(x,source=key))
+            if group=='triggers' and x['fn'] in functions:
+                fn=functions[x['fn']]
+                x['routine']=fn['ns']+'.'+fn['name']
+            objects[key][group].append(x)
+    for dep in d['dependencies'] or []:
+        source,reader=ids[dep['source']],ids[dep['reader']]
+        objects[source]['views'].append(dict(key=reader,cols=dep['cols'] or []))
+        objects[reader]['uses'].append(dict(key=source,cols=dep['cols'] or []))
+    unmatched=[]
+    for owner in d['owners'] or []:
+        obj=objects.get('public.'+owner['table_name'])
+        if obj and (not owner['column_name'] or any(f['name']==owner['column_name'] for f in obj['fields'])):
+            obj['owners'].append(owner)
+        else: unmatched.append(owner)
+    for a in d['atlas'] or []:
+        k='public.'+a['table_name']
+        if k not in objects: continue
+        t=objects[k]
+        t['atlas']=a
+        if a['n_cols']!=len(t['fields']) or a['n_cols_described']!=sum(bool(f['doc']) for f in t['fields']):
+            raise ValueError('Atlas and catalog disagree on '+k)
+    attach_traces(objects,traces,repo)
+    questions=link_paths(d['paths'],objects,proposals)
+    align(objects)
+    if pointers:
+        for key,refs in scan(repo,set(objects)).items(): objects[key]['pointers']=refs
+    summary=summarize(objects,questions)
+    return dict(at=d['captured_at'],postgres=d['version'],objects=objects,routines=d['routines'],
+                types=d['types'],questions=questions,coverage=summary,unmatched_owners=unmatched)
+
+
+def packet(book,key):
+    if key in book['questions']:
+        return dict(at=book['at'],question=book['questions'][key],proof='No runtime evidence collected by this query')
+    parts=key.split('.')
+    if len(parts)==3:
+        key,column='.'.join(parts[:2]),parts[2]
+        obj=book['objects'][key]
+        field=next((x for x in obj['fields'] if x['name']==column),None)
+        if field is None: raise KeyError(column)
+        trace=obj.get('trace',{})
+        return dict(at=book['at'],object=key,field=field,meaning_under_review=trace.get('columns',{}).get(column),
+                    decision=trace.get('decision'),counterexample=trace.get('negative_case'),
+                    constraints=[c for c in obj['constraints'] if column in c['cols']],
+                    view_readers=[v['key'] for v in obj['views'] if column in v['cols']],
+                    registered_writers=[w for w in obj['owners'] if w['column_name'] in (None,column)],
+                    sources=trace.get('sources',[]),boundary='Verify the actual reader before changing this field.')
+    obj=book['objects'][key]
+    trace=obj.get('trace')
+    return dict(at=book['at'],object=key,kind=obj['label'],native=obj['doc'],
+        proposed_trace=trace,questions={k:book['questions'][k]['question'] for k in obj['questions']},
+        keys=[x for x in obj['constraints'] if x['kind'] in ('p','f')],owners=obj['owners'],
+        candidate_sources=obj.get('pointers'),observed_activity=obj.get('atlas'),
+        next_check=trace['negative_case'] if trace else 'Verify a concrete reader and counterexample before assigning business purpose.',
+        boundary='Metadata only. No user outcome, authorization or task completion follows from this packet.')
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--refresh',action='store_true')
+    parser.add_argument('--lookup')
+    args=parser.parse_args()
+    out=args.out.expanduser().resolve()
+    if out==REPO or REPO in out.parents or any((p/'.git').exists() for p in (out,*out.parents)):
+        parser.error('Choose a private location outside version control')
+    os.umask(0o077)
+    out.mkdir(parents=True,exist_ok=True)
+    if out.stat().st_mode & 0o077:
+        parser.error('Use a private output directory (mode 0700)')
+    if args.lookup:
+        print(json.dumps(packet(json.loads((out/'book.json').read_text()),args.lookup),indent=2))
+        return
+    rows=query() if args.refresh else json.loads((out/'catalog.json').read_text())
+    d=read_snapshot(rows)
+    traces=[x for p in sorted(out.glob('*-trace.json')) for x in json.loads(p.read_text())]
+    supplied={(x['schema'],x['table']) for x in traces}
+    seeds=json.loads((HERE/'purpose-traces.json').read_text())
+    traces.extend(x for x in seeds if (x['schema'],x['table']) not in supplied)
+    proposals=[line.split('\t') for line in (out/'decisions.tsv').read_text().splitlines()] if (out/'decisions.tsv').exists() else []
+    pins=out/'source-versions.json'
+    current=reference_versions(traces,REPO)
+    if pins.exists(): compare_versions(json.loads(pins.read_text()),current)
+    book=build(d,traces,proposals,REPO)
+    book['source_versions']=current
+    book['commit']=subprocess.check_output(['git','rev-parse','HEAD'],cwd=REPO,text=True).strip()
+    payload=json.dumps(book,**JSON)
+    page=(HERE/'purpose-book.html').read_text().replace('/*BOOK*/null',payload.replace('<','\\u003c'))
+    if args.refresh: save(out/'catalog.json',json.dumps(rows,**JSON))
+    save(pins,json.dumps(current,indent=2,sort_keys=True))
+    save(out/'book.json',payload)
+    save(out/'Nuke.html',page)
+    save(out/'coverage.json',json.dumps(book['coverage'],indent=2))
+    print(json.dumps({k:v for k,v in book['coverage'].items() if k!='by_schema'},indent=2))
+
+
+if __name__=='__main__': main()

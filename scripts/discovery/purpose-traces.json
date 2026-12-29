@@ -1,0 +1,95 @@
+[
+  {
+    "schema": "public",
+    "table": "agent_tasks",
+    "purpose": "One queued assignment per task. Keeps its requested work, prerequisites, session claim and reported result together.",
+    "writer": "claim_next_task claims one eligible row. nuke-spawn, otto-spawn and ralph-spawn also update pending rows directly. The nuke-spawn prompt asks the worker to record its own completion. Initial task intake was not established.",
+    "reader": "claim_next_task checks role, prerequisites and priority. The three launchers select pending tasks by priority. get_agent_system_status summarizes queue states and recent completions.",
+    "decision": "Which pending job can a session take next? SQL skips locked jobs and jobs with a known unfinished prerequisite. Direct launcher claims check only the selected ID and pending status.",
+    "limits": "The queue records a worker report. Verify the original user action independently and check which launcher, if any, is active.",
+    "negative_case": "A pending task with an unfinished prerequisite can pass the launchers' direct claim check even though claim_next_task would skip it.",
+    "sources": [
+      "supabase/migrations/20260130_agent_coordination.sql:15",
+      "supabase/migrations/20260130_agent_coordination.sql:86",
+      "supabase/migrations/20260130_agent_coordination.sql:103",
+      "supabase/migrations/20260130_agent_coordination.sql:119",
+      "scripts/nuke-spawn.mjs:102",
+      "scripts/nuke-spawn.mjs:115",
+      "scripts/nuke-spawn.mjs:148",
+      "scripts/nuke-spawn.mjs:244",
+      "scripts/otto-spawn.mjs:85",
+      "scripts/otto-spawn.mjs:98",
+      "scripts/ralph-spawn.mjs:150",
+      "scripts/ralph-spawn.mjs:163",
+      "supabase/migrations/20261006073000_table_purpose_live_tables.sql:192",
+      "supabase/migrations/20261202093700_agent_work_surfaces.sql:4",
+      "scripts/agent-intent.py:373"
+    ],
+    "columns": {
+      "id": "Stable task reference used to claim work, report its result and name it as a prerequisite.",
+      "result": "Worker-supplied outcome. The launcher requests a summary, which still needs verification.",
+      "depends_on": "Task IDs checked for unfinished prerequisites by the SQL claimant. Missing IDs have no matching row to block a claim."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "vehicle_observations",
+    "purpose": "Keeps each sourced statement about a vehicle attributable over time. In the repair workflow it distinguishes what a customer requested, what the system inferred, what a provider offered and which terms the customer accepted.",
+    "writer": "post_work_request records the signed request and separate operation and requirement observations. offer_on_requirement and accept_offer record later statements by the respective signers. project_work_order_resource_observation indexes the statements for job readers.",
+    "reader": "read_work_order_resources checks source records. open_requirements_read and work_order_offers_read select what a visitor, provider or customer may see and do. The web jobs board and iOS offers sheet use these readers.",
+    "decision": "A provider can see which requests are open for an offer. The customer can compare a current offer to the requested work before accepting.",
+    "limits": "This trace covers work_record events on the repair path. One job can create many observations from one statement. Counts alone say nothing about independent corroboration, provider contact or completed repairs.",
+    "negative_case": "Posting the same current request twice returns the original job. A withdrawn provider offer remains traceable in history and leaves the current offers list.",
+    "sources": [
+      "supabase/migrations/20261019233000_post_work_request.sql:233",
+      "supabase/migrations/20261019233000_post_work_request.sql:243",
+      "supabase/migrations/20261019233000_post_work_request.sql:261",
+      "supabase/migrations/20261019233000_post_work_request.sql:275",
+      "supabase/migrations/20261019180000_work_order_offers.sql:438",
+      "supabase/migrations/20261019210000_work_order_cosign.sql:456",
+      "supabase/migrations/20261019035407_work_order_resource_specifications.sql:261",
+      "supabase/migrations/20261019210000_work_order_cosign.sql:507",
+      "nuke_frontend/src/pages/jobs/JobsBoard.tsx:85",
+      "apps/nuke-capture-ios/Sources/NukeCapture/Jobs/JobOffersSection.swift:93",
+      "supabase/sql/test_post_work_request.sql:57",
+      "supabase/sql/test_work_order_offers.sql:254"
+    ],
+    "columns": {
+      "id": "Identifies one source record. A projected requirement or provider offer can use this same ID.",
+      "observed_at": "When the source event was observed. For a signed request it carries the signing time.",
+      "ingested_at": "When Nuke recorded the evidence. Use the event clock separately to reconstruct what happened."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "work_orders",
+    "purpose": "Gives the customer and providers a single job to revisit on one vehicle, linking the original request to the work, offers and subsequent decisions.",
+    "writer": "post_work_request checks the signed-in account’s relationship to the vehicle, retains the request, and opens a pending job. The iOS and web posting sheets call this writer.",
+    "reader": "open_requirements_read lists qualifying jobs. work_order_job_path_read presents the stages separately. The web jobs board uses openRequirements and iOS JobView reads the job by ID.",
+    "decision": "The requester chooses open or invitation-only discovery and can revisit what was recorded. An eligible provider can discover a listed need.",
+    "limits": "The posting receipt explicitly returns providers_notified=false and payment_authorized=false. A customer can be an uploader or a person with vehicle access. Posting alone establishes neither ownership nor a financial mandate.",
+    "negative_case": "An invitation-only posting stays off the open board even on a public vehicle. It can still be readable by direct job ID on that vehicle. A stranger cannot post a request for an unrelated vehicle.",
+    "sources": [
+      "supabase/migrations/20261019233000_post_work_request.sql:139",
+      "supabase/migrations/20261019233000_post_work_request.sql:229",
+      "supabase/migrations/20261019233000_post_work_request.sql:254",
+      "supabase/migrations/20261019234000_post_work_request_description.sql:19",
+      "supabase/migrations/20261019233000_post_work_request.sql:294",
+      "supabase/migrations/20261019233000_post_work_request.sql:312",
+      "supabase/migrations/20261019233000_post_work_request.sql:328",
+      "supabase/migrations/20261019161500_open_requirements_read.sql:56",
+      "supabase/migrations/20261019121500_open_job_readers.sql:269",
+      "apps/nuke-capture-ios/Sources/NukeCapture/Jobs/PostJobView.swift:177",
+      "apps/nuke-capture-ios/Sources/NukeCapture/Jobs/JobView.swift:101",
+      "nuke_frontend/src/pages/jobs/PostJobSheet.tsx:51",
+      "nuke_frontend/src/pages/jobs/JobsBoard.tsx:100",
+      "supabase/sql/test_post_work_request.sql:38",
+      "supabase/sql/test_post_work_request.sql:113",
+      "supabase/sql/test_post_work_request.sql:117"
+    ],
+    "columns": {
+      "request_observation_id": "Links a posted request to the original signed vehicle observation. Earlier work orders may lack this link.",
+      "request_visibility": "Controls inclusion in open discovery. Invitation-only listing exclusion alone does not provide blanket record privacy."
+    }
+  }
+]
