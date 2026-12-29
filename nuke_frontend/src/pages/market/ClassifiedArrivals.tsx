@@ -7,7 +7,7 @@ import { ListingSummary, listingTerms } from './ListingSummary';
 import './ClassifiedArrivals.css';
 import { ASK_SORTS, ASK_TIERS, ASK_WINDOWS, type AskRow, type AskSort, type AskTier, TIER_NAMES, readAskBoard, useAskBoard } from './useAskBoard';
 import { type PhotoFrame, photoList, useListingPhotos } from './useListingPhotos';
-import { type PositionRead, headline, milesLine, spreadLine, venuesLine, years } from './askPosition';
+import { type PositionRead, headline, milesLine, placement, priceShare, spreadLine, venuePrices, years } from './askPosition';
 import { type ListingRead, readLines, requestListingRead } from './analyzeListing';
 import { arrivalsAfter, captureFreshness, freshness, listingAgeLabel, newestOf, tidyName } from './listingLabels';
 export { ageOf, arrivalsAfter, captureFreshness, freshness, listedAt, listingAgeLabel, listingFacts, newestOf, tidyName } from './listingLabels';
@@ -63,12 +63,12 @@ const count = (n: number | undefined) => (n ?? 0).toLocaleString('en-US');
 const dollars = (v: number) => `$${Math.round(v).toLocaleString('en-US')}`;
 
 // The ask on a price line: the middle half of the population it is placed by (p25 to p75), its median, and the ask.
-function PriceStrip({ ask, p25, p50, p75 }: { ask: number; p25: number; p50: number | null; p75: number }) {
+function PriceStrip({ group, ask, p25, p50, p75 }: { group: string; ask: number; p25: number; p50: number | null; p75: number }) {
   const lo = Math.min(p25, ask), hi = Math.max(p75, ask);
   const pad = (hi - lo) * 0.08 || hi * 0.05 || 1;
   const x = (v: number) => ((v - lo + pad) / (hi - lo + 2 * pad)) * 100;
   return <svg className="market-ask__price" viewBox="0 0 100 10" preserveAspectRatio="none" role="img"
-    aria-label={`ask ${dollars(ask)}; middle half ${dollars(p25)} to ${dollars(p75)}${p50 != null ? `, median ${dollars(p50)}` : ''}`}>
+    aria-label={`${group}, ask ${dollars(ask)}, middle half ${dollars(p25)} to ${dollars(p75)}${p50 != null ? `, median ${dollars(p50)}` : ''}`}>
     <line x1="0" x2="100" y1="5" y2="5" className="market-ask__axis" />
     <rect x={x(p25)} y="2" width={Math.max(0.5, x(p75) - x(p25))} height="6" className="market-ask__band" />
     {p50 != null && <line x1={x(p50)} x2={x(p50)} y1="1" y2="9" className="market-ask__median" />}
@@ -76,8 +76,6 @@ function PriceStrip({ ask, p25, p50, p75 }: { ask: number; p25: number; p50: num
   </svg>;
 }
 
-// Where the ask lands, under its price: a word, the price line, then a line per population, the one it is placed by
-// first. Nothing when the reader has no position for the row.
 // The owner's Analyze control: a photo read of this one listing on request, shown on the card once it returns. Only an
 // admin sees it; the route refuses everyone else and caps reads a day.
 function AnalyzeControl({ vehicleId }: { vehicleId: string }) {
@@ -119,7 +117,7 @@ function SaleSample({ position }: { position: PositionRead }) {
     {group && <Text role="label" as="div">{group}</Text>}
     {dates && <Text role="caption" as="div">Known sale dates · {dates}</Text>}
     {showAge && <Text role="caption" as="div">
-      {count(recent.days_730)} of {count(n)} priced in the 730 days through {through}.
+      {count(recent.days_730)} of {count(n)} priced in the 730 days through <time dateTime={through}>{through}</time>.
       {recent.dated < n && ` ${count(n - recent.dated)} undated.`}
     </Text>}
     {n < offered && <Text role="caption" as="div">{count(offered - n)} without a usable sale price, including any unsold lots.</Text>}
@@ -130,20 +128,44 @@ function SaleSample({ position }: { position: PositionRead }) {
 }
 
 function AskPlacement({ ask, position }: { ask: number | null; position?: PositionRead | null }) {
+  if (!position) return null;
   const head = headline(position);
-  // Each population: where the ask sits, then the venues it was read on. Miles come from the sales where they say.
-  const sold = [spreadLine(position?.sold, 'sales'), venuesLine(position?.sold)];
-  const asked = [spreadLine(position?.asked, 'asks'), venuesLine(position?.asked)];
-  const lines = [...(head?.basis === 'asks' ? [...asked, ...sold] : [...sold, ...asked]),
-    milesLine(position?.sold, 'sales') ?? milesLine(position?.asked, 'asks')];
-  if (!head && !lines.some(Boolean)) return null;
-  const basis = head ? (head.basis === 'sales' ? position?.sold : position?.asked) : null;
+  const miles = milesLine(position.sold, 'sales') ?? milesLine(position.asked, 'asks');
+  // Keep the board's chosen comparison first. The other group has its own
+  // denominator and can cover different years or land at the opposite end.
+  const order: ('asks' | 'sales')[] = head?.basis === 'asks' ? ['asks', 'sales'] : ['sales', 'asks'];
+  const groups = order.map(basis => {
+    const s = basis === 'asks' ? position.asked : position.sold;
+    const spread = spreadLine(s, basis);
+    if (!s || !spread) return null;
+    const leads = head?.basis === basis;
+    const share = priceShare(s);
+    const word = leads ? head.word : share != null ? placement(share) : null;
+    const span = leads ? head.span : [years(s), position.family].filter(Boolean).join(' ');
+    const group = [basis === 'asks' ? 'Asking prices' : 'Recorded sales', span].filter(Boolean).join(' · ');
+    const venues = venuePrices(s);
+    const more = venues.slice(3);
+    return <div key={basis} className="market-ask__comparison" role="group" aria-label={group}>
+      <Text role="label" as="div" className="market-ask__comparison-title">
+        <span>{group}</span>
+        {word && <span>{word}</span>}
+      </Text>
+      {leads && ask != null && s.p25 != null && s.p75 != null &&
+        <PriceStrip group={group} ask={ask} p25={s.p25} p50={s.p50} p75={s.p75} />}
+      <Text role="caption" as="div">{spread}</Text>
+      {venues.length > 0 && <Text role="caption" as="div">{venues.slice(0, 3).join(' · ')}</Text>}
+      {more.length > 0 && <details className="market-ask__venues">
+        <summary><Text role="caption">{count(more.length)} more {more.length === 1 ? 'venue' : 'venues'}</Text></summary>
+        <Text role="caption" as="div">{more.join(' · ')}</Text>
+      </details>}
+    </div>;
+  });
+  if (!miles && !groups.some(Boolean)) return null;
   return <details className="market-ask__position">
     <summary><Text role="label">Compare prices</Text></summary>
-    {head && <Text role="label" as="div">{head.word}{head.span ? ` · ${head.span}` : ''}</Text>}
-    {ask != null && basis?.p25 != null && basis.p75 != null && <PriceStrip ask={ask} p25={basis.p25} p50={basis.p50} p75={basis.p75} />}
-    {lines.filter(Boolean).map((line, i) => <Text key={i} role="caption" as="div">{line}</Text>)}
-    {position && <SaleSample position={position} />}
+    {groups}
+    {miles && <Text role="caption" as="div">{miles}</Text>}
+    <SaleSample position={position} />
   </details>;
 }
 
