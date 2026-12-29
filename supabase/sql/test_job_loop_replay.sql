@@ -5,6 +5,8 @@
 -- Scope: every migration from 20261019005027 on whose name matches scripts/ci/job-loop-replay-check.sh; append new ones
 -- below in filename order (the check fails the contract when one is missing, absent or out of order).
 -- Out of scope (other lanes in the same range; their own contracts cover them):
+--   migrations/20261228202314_classified_ebay_prior_offer.sql (vehicle profile asking prices only.
+--   test_classified_ebay_prior_offer.sql replays the listing fixtures, reader change and rollback.)
 --   migrations/20261228142812_classified_ebay_search_quote.sql (public eBay asking prices on vehicle profiles,
 --   no work-order objects. Replayed in test_classified_ebay_search_quote.sql with its classified listing fixtures.)
 --   migrations/20261218041000_listing_paper_job_edges.sql (receipt classification on listing papers, no work-order
