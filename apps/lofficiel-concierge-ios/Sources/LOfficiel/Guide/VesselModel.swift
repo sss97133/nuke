@@ -130,7 +130,7 @@ struct ExteriorModelView: View {
                     }
                     .accessibilityIdentifier(identifier + ".reset")
                 }
-                .font(.caption).buttonStyle(.borderless)
+                .font(.caption).buttonStyle(.borderless).padding(.horizontal, Edition.margin)
             }
             HStack {
                 if let villa {
@@ -140,7 +140,7 @@ struct ExteriorModelView: View {
                 }
                 Spacer()
                 if failed { Button("Try again") { failed = false; attempt += 1 }.buttonStyle(.borderless) }
-            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 8)
+            }.font(.caption2).foregroundStyle(.secondary).padding(.horizontal, Edition.margin)
         }
         .onChange(of: reduceMotion) { _, reduced in
             if reduced { turn.drifts = false; turn.speed = 0 }

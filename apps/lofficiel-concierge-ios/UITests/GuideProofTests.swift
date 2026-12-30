@@ -993,6 +993,13 @@ final class GuideProofTests: XCTestCase {
         Thread.sleep(forTimeInterval:2)
         capture("For charter, most winters first")
         row.tap()
+        let ask = app.buttons["vessel.ask"].firstMatch
+        for _ in 0..<3 where !ask.isHittable { app.swipeUp() }
+        XCTAssertTrue(ask.isHittable)
+        ask.tap()
+        XCTAssertTrue(app.buttons["yacht.request.send"].firstMatch.waitForExistence(timeout:5))
+        capture("Charter request, not sent")
+        app.buttons["Close"].firstMatch.tap()
         let year = app.descendants(matching:.any)["vessel.year"].firstMatch
         for _ in 0..<5 where !year.isHittable { app.swipeUp() }
         XCTAssertTrue(year.isHittable)
@@ -1002,13 +1009,6 @@ final class GuideProofTests: XCTestCase {
         winters.tap()
         Thread.sleep(forTimeInterval:1)
         capture("Yacht, winters with their pages")
-        let ask = app.buttons["vessel.ask"].firstMatch
-        for _ in 0..<6 where !ask.isHittable { app.swipeUp() }
-        XCTAssertTrue(ask.isHittable)
-        ask.tap()
-        XCTAssertTrue(app.buttons["yacht.request.send"].firstMatch.waitForExistence(timeout:5))
-        capture("Charter request, not sent")
-        app.buttons["Close"].firstMatch.tap()
         let map = app.buttons["vessel.map"].firstMatch
         XCTAssertTrue(map.wait(for:\.isHittable,toEqual:true,timeout:5))
         map.tap()

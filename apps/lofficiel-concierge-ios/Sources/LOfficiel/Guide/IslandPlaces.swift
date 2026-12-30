@@ -364,6 +364,7 @@ struct PlacePage: View {
     @State private var showsShelf = false
     /// The picture can't be had, so the page closes the space kept for it.
     @State private var photoIsGone = false
+    @State private var named = false
 
     var body: some View {
         let events = store.upcoming(at:place)
@@ -380,10 +381,8 @@ struct PlacePage: View {
                         .padding(.horizontal,Edition.margin).padding(.top,6)
                 }
                 VStack(alignment:.leading,spacing:0) {
-                    Text(place.title).font(.didot(34,relativeTo:.largeTitle)).fixedSize(horizontal:false,vertical:true)
-                        .accessibilityAddTraits(.isHeader).accessibilityIdentifier("place.title")
-                    Text([place.label,place.area].compactMap { $0 }.joined(separator:" · "))
-                        .font(.subheadline).foregroundStyle(.secondary).padding(.top,4)
+                    PageHead(title:place.title,line:[place.label,place.area].compactMap { $0 }.joined(separator:" · "),
+                             id:"place.title",passed:$named)
                     if let about = place.about {
                         Text(about).fixedSize(horizontal:false,vertical:true).padding(.top,14).accessibilityIdentifier("place.about")
                     }
@@ -437,7 +436,7 @@ struct PlacePage: View {
             }
         }
         .background(Color.roomBackground)
-        .navigationTitle(place.title).navigationBarTitleDisplayMode(.inline)
+        .pageBar(place.title,named:named)
         .toolbarVisibility(.visible,for:.navigationBar)
         .accessibilityIdentifier("place.page")
         .sheet(isPresented:$showsShelf) {

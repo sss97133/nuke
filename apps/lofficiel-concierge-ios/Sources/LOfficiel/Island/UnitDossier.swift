@@ -21,31 +21,35 @@ struct UnitDossier: View {
     @State private var loadNote: String?
     @State private var openDatum: Datum?
     @State private var orgProfile: ConciergeService.MapPin?
+    @State private var named = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    hero
-                    stateLine
-                    switch pin.kind {
-                    case .villa: villaSections
-                    case .restaurant: restaurantSections
-                    case .event: eventSections
-                    case .harbour: harbourSections
+                VStack(alignment: .leading, spacing: 0) {
+                    picture
+                    VStack(alignment: .leading, spacing: 0) {
+                        PageHead(title: displayName, line: shape, id: "dossier.title", passed: $named)
+                        stateLine.padding(.top, 8)
+                        switch pin.kind {
+                        case .villa: villaSections
+                        case .restaurant: restaurantSections
+                        case .event: eventSections
+                        case .harbour: harbourSections
+                        }
+                        nearby
+                        if pin.kind != .villa { request.padding(.top, 26) }
+                        if let loadNote {
+                            Text(loadNote).font(.caption).foregroundStyle(.secondary).padding(.top, 18)
+                            Button("Try again") { Task { loaded = false; self.loadNote = nil; await load() } }.frame(minHeight: 44)
+                        }
                     }
-                    nearby
-                    if pin.kind != .villa { request }
-                    if let loadNote {
-                        Text(loadNote).font(.caption).foregroundStyle(.secondary)
-                        Button("Try again") { Task { loaded = false; self.loadNote = nil; await load() } }.buttonStyle(.glass)
-                    }
+                    .padding(.horizontal, Edition.margin).padding(.top, 18).padding(.bottom, 32)
                 }
-                .padding(16)
             }
-            .navigationTitle(displayName)
-            .navigationBarTitleDisplayMode(.inline)
+            .background(Color.roomBackground)
+            .pageBar(displayName, named: named)
             .toolbar {
                 if pin.lat != 0, let onShowOnMap {
                     ToolbarItem(placement: .topBarLeading) {
@@ -89,9 +93,10 @@ struct UnitDossier: View {
         }
     }
 
-    // ─── Hero ───────────────────────────────────────────────────────────────
+    // ─── Picture and name ───────────────────────────────────────────────────
 
-    @ViewBuilder private var hero: some View {
+    /// Its 3D exterior when there is one, then its photographs. A photo from Airbnb is never shown.
+    @ViewBuilder private var picture: some View {
         if pin.kind == .villa, let villa = live.villaModels.first(where: { $0.id == pin.id }) {
             ExteriorModelView(villa: villa).id(villa.model_sha256)
         }
@@ -99,31 +104,13 @@ struct UnitDossier: View {
             PhotoPages(urls: photos, title: displayName, credit: listing?.lead_image_source, id: "dossier.photos")
         } else if let img = listing?.lead_image, let src = listing?.lead_image_source, !src.isEmpty,
            !src.lowercased().contains("airbnb"), let url = URL(string: img) {
-            Color.clear
-                .aspectRatio(16 / 10, contentMode: .fit)
-                .frame(maxWidth: .infinity)
-                .overlay {
-                    CachedAsyncImage(url: url) { $0.resizable().scaledToFill() }
-                        placeholder: { Rectangle().fill(.secondary.opacity(0.15)) }
-                }
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 20))
-                .overlay(alignment: .bottomLeading) {
-                    Text("Photo: \(src)").font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                        .glassEffect(.regular, in: .capsule).padding(8)
-                }
-                .accessibilityIdentifier("dossier.photo")
+            PhotoPages(urls: [url], title: displayName, credit: src, id: "dossier.photos")
         }
-        VStack(alignment: .leading, spacing: 4) {
-            Text(displayName).font(.title2.weight(.semibold))
-            let shape = [
-                (listing?.bedrooms ?? pin.bedrooms).map { "\($0) bedrooms" },
-                listing?.guests.map { "sleeps \($0)" },
-                pin.area ?? listing?.area,
-            ].compactMap { $0 }
-            if !shape.isEmpty { Text(shape.joined(separator: " · ")).foregroundStyle(.secondary) }
-        }
+    }
+
+    private var shape: String {
+        [(listing?.bedrooms ?? pin.bedrooms).map { "\($0) bedrooms" }, listing?.guests.map { "sleeps \($0)" }, pin.area ?? listing?.area]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The night the page is about: the one chosen in the calendar, or tonight.
@@ -153,12 +140,10 @@ struct UnitDossier: View {
                 Text(AsOf.relative(shown.asOf)).font(.caption).foregroundStyle(.secondary)
                 Image(systemName: "info.circle").font(.caption).foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 4)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 14))
-        .tint(.primary)
+        .buttonStyle(.plain)
         .accessibilityIdentifier("dossier.state")
     }
 
@@ -182,32 +167,27 @@ struct UnitDossier: View {
     // ─── Villa ──────────────────────────────────────────────────────────────
 
     @ViewBuilder private var villaSections: some View {
-        if reading && nights.isEmpty && rates.isEmpty { ProgressView("Reading calendars and rates…") }
+        if reading && nights.isEmpty && rates.isEmpty { ProgressView("Reading calendars and rates…").padding(.top, 26) }
         if !nights.isEmpty {
             NightStrip(nights: nights, selection: $selectedNight) { openDatum = $0 }
         }
-        request
+        request.padding(.top, 18)
         if !rates.isEmpty {
             VillaRates(rates: rates, bedrooms: listing?.bedrooms ?? pin.bedrooms,
                        date: selectedNight ?? IslandDay.key(.now)) { openDatum = $0 }
         }
         if let by = listing?.listed_by, !by.isEmpty {
-            SectionCard(title: "Listed by") {
-                FlowRow(items: by) { a in
-                    Text(a).font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .glassEffect(.regular, in: .capsule)
-                }
+            PagePart(label: "Listed by", gap: 10) {
+                Text(by.joined(separator: " · ")).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             }
         }
-
     }
 
     // ─── Restaurant ─────────────────────────────────────────────────────────
 
     @ViewBuilder private var restaurantSections: some View {
         let services = live.tables(.now).filter { $0.matches(pin) }
-        SectionCard(title: "Tables tonight") {
+        PagePart(label: "Tables tonight", gap: 10) {
             VStack(alignment:.leading,spacing:10) {
                 if services.isEmpty {
                     Text("No table was checked for tonight. Ask the restaurant.").font(.callout).foregroundStyle(.secondary)
@@ -223,9 +203,9 @@ struct UnitDossier: View {
         if let org = pin.orgId {
             Button { orgProfile = .bare(orgId: org, name: displayName, category: "dining") } label: {
                 Label("The house's record of \(displayName)", systemImage: "text.book.closed")
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.plain).padding(.top, 10)
         }
     }
 
@@ -235,7 +215,7 @@ struct UnitDossier: View {
 
     @ViewBuilder private var eventSections: some View {
         if let e = event {
-            SectionCard(title: "When and where") {
+            PagePart(label: "When and where", gap: 10) {
                 VStack(alignment: .leading, spacing: 8) {
                     EventRow(event: e)
                     if let n = e.note { Text(n).font(.callout).foregroundStyle(.secondary) }
@@ -246,7 +226,7 @@ struct UnitDossier: View {
     }
 
     @ViewBuilder private var harbourSections: some View {
-        SectionCard(title: "Harbour") {
+        PagePart(label: "Harbour", gap: 10) {
             Text("Berths are assigned by the harbour office in order of arrival. A request goes to the house, who arranges it with the port.")
                 .font(.callout)
         }
@@ -262,7 +242,7 @@ struct UnitDossier: View {
                 .map { ($0, CLLocation(latitude: $0.lat, longitude: $0.lon).distance(from: here)) }
                 .sorted { $0.1 < $1.1 }.prefix(5)
             if !near.isEmpty {
-                SectionCard(title: "Nearest dining and events") {
+                PagePart(label: "Nearest dining and events", gap: 10) {
                     VStack(spacing: 8) {
                         ForEach(Array(near), id: \.0.id) { p, d in
                             NavigationLink { UnitDossier(pin: p) } label: {
@@ -309,20 +289,6 @@ struct UnitDossier: View {
 }
 
 // ─── Pieces ─────────────────────────────────────────────────────────────────
-
-struct SectionCard<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: () -> Content
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-            content()
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
-    }
-}
 
 /// Two weeks at a time, with a date and a separate target for every reported night.
 struct NightStrip: View {
@@ -402,7 +368,7 @@ struct NightStrip: View {
         let known = nights.filter { PinState(loose: $0.state) != .unknown }.count
         let start = min(offset, max(0, nights.count - 1) / pageSize * pageSize)
         let page = nights.dropFirst(start).prefix(pageSize)
-        SectionCard(title: "Next \(nights.count) nights") {
+        PagePart(label: "Next \(nights.count) nights", gap: 10) {
             VStack(alignment: .leading, spacing: 8) {
                 if let first = page.first, let last = page.last {
                     HStack {
@@ -477,7 +443,7 @@ struct VillaRates: View {
 
     var body: some View {
         let result = groups
-        SectionCard(title: "Rates by agency · " + IslandDay.label(date, "EEE d MMM")) {
+        PagePart(label: "Rates by agency · " + IslandDay.label(date, "EEE d MMM"), gap: 10) {
             if rates.count >= 1000 { Text("Showing the first 1,000 published rates.").font(.caption) }
             if result.matched.isEmpty {
                 Text("No rate confirms both this date and bedroom count.").font(.subheadline)
@@ -541,17 +507,5 @@ struct VillaRates: View {
     private func price(_ value: Double?, _ currency: String?) -> String {
         guard let value else { return "—" }
         return (currency ?? "Currency unknown") + " " + value.formatted(.number.precision(.fractionLength(0...2)))
-    }
-}
-
-/// Wrapping row of chips.
-struct FlowRow<Item: Hashable, V: View>: View {
-    let items: [Item]
-    @ViewBuilder let content: (Item) -> V
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { ForEach(items, id: \.self) { content($0) } }
-            VStack(alignment: .leading, spacing: 6) { ForEach(items, id: \.self) { content($0) } }
-        }
     }
 }

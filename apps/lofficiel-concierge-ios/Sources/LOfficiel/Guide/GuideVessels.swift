@@ -274,7 +274,6 @@ struct PhotoPages: View {
             }
             .scrollIndicators(.hidden).scrollTargetBehavior(.paging).scrollPosition(id: $page)
             .aspectRatio(1200.0 / 779.0, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Photo \((page ?? 0) + 1) of \(urls.count), \(title)")
             .accessibilityAdjustableAction { move in
@@ -286,99 +285,56 @@ struct PhotoPages: View {
                 if let credit { Text("Photos: \(credit)") }
                 Spacer()
                 if urls.count > 1 { Text("\((page ?? 0) + 1) of \(urls.count)").monospacedDigit() }
-            }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 8)
+            }.font(.caption2).foregroundStyle(.secondary).padding(.horizontal, Edition.margin)
         }
     }
 }
 
+/// A yacht's page: her model or her photographs, her name, the last signal, the charter if there is one, her year here,
+/// then what is published about her, each with its source.
 struct VesselSheet: View {
     let vessel: IslandVessel
     let show: (IslandVessel) -> Void
     @State private var asks = false
+    @State private var named = false
+    private var offered: Bool { vessel.charter_status == "offered" || vessel.charter_company != nil }
+
     var body: some View {
-        List {
-            if vessel.pastVisit {
-                Text(vessel.visitLabel).font(.subheadline.weight(.medium))
-                    .accessibilityIdentifier("vessel.pastVisit")
-            } else {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(vessel.signalLabel + " island time").font(.subheadline.weight(.medium))
-                    Text("The yacht may have moved.").font(.caption).foregroundStyle(.secondary)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("vessel.signal")
-            }
-            if let model = vessel.modelURL {
-                Section { ExteriorModelView(vessel: vessel, url: model).id(model) }
-                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
-            }
-            if !vessel.photoURLs.isEmpty {
-                Section { PhotoPages(urls: vessel.photoURLs, title: vessel.title, credit: vessel.photo_credit, id: "vessel.photos") }
-                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
-            }
-            if let stories = vessel.stories, !stories.isEmpty {
-                Section {
-                    ForEach(stories, id: \.self) { story in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(story.text)
-                            if let source = story.source { page(source, story.url) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let model = vessel.modelURL { ExteriorModelView(vessel: vessel, url: model).id(model) } else { photos }
+                VStack(alignment: .leading, spacing: 0) {
+                    PageHead(title: vessel.title, line: vessel.shape, id: "vessel.title", passed: $named)
+                    signal.padding(.top, 12)
+                    if offered { charter }
+                }.padding(.horizontal, Edition.margin).padding(.top, 18)
+                if vessel.modelURL != nil { photos.padding(.top, 26) }
+                VStack(alignment: .leading, spacing: 0) {
+                    year
+                    stories
+                    details
+                    if let owner = vessel.reported_owner {
+                        PagePart(label: "Ownership", note: "As published. This doesn’t say who is aboard.") {
+                            LabeledContent(vessel.ownerLabel, value: owner).accessibilityIdentifier("vessel.owner")
+                            if let source = vessel.owner_source {
+                                page([source, vessel.sourceDay].compactMap { $0 }.joined(separator: ", "), vessel.owner_source_url).padding(.top, 8)
+                            }
                         }
                     }
-                }.accessibilityIdentifier("vessel.stories")
-            }
-            year
-            charter
-            Section {
-                if let yard = vessel.yard { LabeledContent("Built", value: yard) }
-                if let refit = vessel.refit { LabeledContent("Refit", value: String(refit)) }
-                if let names = vessel.former_names?.filter({ $0.caseInsensitiveCompare(vessel.title) != .orderedSame }), !names.isEmpty { LabeledContent("Formerly", value: names.joined(separator: ", ")) }
-                if let who = vessel.exterior_designer { LabeledContent("Exterior", value: who) }
-                if let who = vessel.interior_designer { LabeledContent("Interior", value: who) }
-                if let sleeps = vessel.sleeps { LabeledContent("Guests", value: sleeps) }
-                if let crew = vessel.crew { LabeledContent("Crew", value: "\(crew)") }
-                if let tons = vessel.gross_tons { LabeledContent("Volume", value: "\(tons.formatted()) GT") }
-                if let speed = vessel.top_speed_kn { LabeledContent("Top speed", value: "\(speed.formatted()) knots") }
-            } header: {
-                Text(vessel.shape).textCase(nil).font(.subheadline)
-            } footer: { profileSource }
-            if let owner = vessel.reported_owner {
-                Section {
-                    LabeledContent(vessel.ownerLabel, value: owner)
-                        .accessibilityIdentifier("vessel.owner")
-                    if let source = vessel.owner_source {
-                        page([source, vessel.sourceDay].compactMap { $0 }.joined(separator: ", "), vessel.owner_source_url)
+                    if vessel.toys != nil || vessel.tenders != nil {
+                        PagePart(label: "Toys and tenders", gap: 10) {
+                            if let toys = vessel.toys, !toys.isEmpty { Text(toys.joined(separator: " · ")) }
+                            ForEach(vessel.tenders ?? [], id: \.self) { Text($0) }
+                        }
                     }
-                } footer: { Text("As published. This doesn’t say who is aboard.") }
+                    if vessel.charter_status == "not_offered" && !offered { notOffered }
+                    heard
+                }.padding(.horizontal, Edition.margin).padding(.bottom, 32)
             }
-            if let main = vessel.support_vessel_to {
-                Section { LabeledContent("Reported support vessel to", value: main) }
-            }
-            if vessel.toys != nil || vessel.tenders != nil {
-                Section("Toys and tenders") {
-                    if let toys = vessel.toys, !toys.isEmpty { Text(toys.joined(separator: " · ")) }
-                    ForEach(vessel.tenders ?? [], id: \.self) { Text($0) }
-                }
-            }
-            Section {
-                LabeledContent("Last heard here") {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(AsOf.relative(vessel.lastHeard))
-                        Text(AsOf.absolute(vessel.lastHeard)).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if let first = vessel.firstHeard {
-                    LabeledContent(vessel.pastVisit ? "First heard on that visit" : "First heard this visit", value: first.formatted(.dateTime.day().month(.wide)))
-                }
-                if let before = LooseDate.parse(vessel.previous_visit) {
-                    LabeledContent("Visit before that", value: before.formatted(.dateTime.day().month(.wide).year()))
-                }
-            } footer: {
-                Text([vessel.coordinate == nil ? "Heard by the yacht’s own radio signal." : "Position from the yacht’s own radio signal. It may have moved since.", vessel.position_credit]
-                    .compactMap { $0 }.joined(separator: " "))
-            }
+            .labeledContentStyle(PageFacts())
         }
-        .navigationTitle(vessel.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .background(Color.roomBackground)
+        .pageBar(vessel.title, named: named)
         .accessibilityIdentifier("vessel.sheet")
         .toolbar {
             if !vessel.pastVisit, vessel.coordinate != nil {
@@ -391,64 +347,134 @@ struct VesselSheet: View {
         .sheet(isPresented: $asks) { NavigationStack { VesselRequest(vessel: vessel) }.presentationDetents([.medium, .large]) }
     }
 
+    @ViewBuilder private var photos: some View {
+        if !vessel.photoURLs.isEmpty {
+            PhotoPages(urls: vessel.photoURLs, title: vessel.title, credit: vessel.photo_credit, id: "vessel.photos")
+        }
+    }
+
+    @ViewBuilder private var signal: some View {
+        if vessel.pastVisit {
+            Text(vessel.visitLabel).font(.subheadline.weight(.medium)).accessibilityIdentifier("vessel.pastVisit")
+        } else {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(vessel.signalLabel + " island time").font(.subheadline.weight(.medium))
+                Text("The yacht may have moved.").font(.caption).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("vessel.signal")
+        }
+    }
+
     @ViewBuilder private var year: some View {
         if let marks = vessel.year_marks, let ends = vessel.year_ends.flatMap({ LooseDate.parse($0) }) {
-            Section {
+            PagePart(label: "Last 365 days", note: "Days its own radio was heard. Not heard doesn’t mean away.", gap: 14) {
                 VesselYear(marks: Array(marks), ends: ends)
                 if let line = vessel.seasonsLine {
                     DisclosureGroup {
-                        ForEach(vessel.season_sources ?? [], id: \.self) { season in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(season.line)
-                                if let source = season.source { page(source, season.url) }
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(vessel.season_sources ?? [], id: \.self) { season in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(season.line).font(.subheadline)
+                                    if let source = season.source { page(source, season.url) }
+                                }
                             }
-                        }
-                    } label: { Text(line).font(.headline) }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                    } label: { Text(line).font(.subheadline.weight(.semibold)).foregroundStyle(Color.roomInk) }
                     .accessibilityIdentifier("vessel.seasons")
                 }
-            } header: { Text("Last 365 days") } footer: {
-                Text("Days its own radio was heard. Not heard doesn’t mean away.")
             }
         }
     }
 
-    @ViewBuilder private var charter: some View {
-        if vessel.charter_status == "offered" || vessel.charter_company != nil {
-            Section("Charter") {
-                if let rate = vessel.weeklyRate {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(rate).font(.headline).monospacedDigit()
-                        Text(vessel.rateNote).font(.caption).foregroundStyle(.secondary)
-                    }.accessibilityElement(children: .combine).accessibilityIdentifier("vessel.rate")
-                } else if vessel.charter_status == "offered" {
-                    Text("Offered for charter, rate on request")
-                }
-                if let company = vessel.charter_company {
-                    if let url = vessel.charter_source_url.flatMap(URL.init(string:)) {
-                        LabeledContent("Broker") { Link(company, destination: url) }
-                    } else { LabeledContent("Broker", value: company) }
-                }
-                Button("Ask about a charter") { asks = true }.accessibilityIdentifier("vessel.ask")
+    private var charter: some View {
+        PagePart(label: "Charter", gap: 12) {
+            if let rate = vessel.weeklyRate {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(rate).font(Edition.title).monospacedDigit()
+                    Text(vessel.rateNote).font(.caption).foregroundStyle(.secondary)
+                }.accessibilityElement(children: .combine).accessibilityIdentifier("vessel.rate")
+            } else if vessel.charter_status == "offered" {
+                Text("Offered for charter, rate on request").font(.subheadline)
             }
-        } else if vessel.charter_status == "not_offered" {
-            Section("Charter") {
-                Text("Not offered for charter")
-                if let source = vessel.profile_source { page(source, vessel.profile_source_url) }
-            }.accessibilityIdentifier("vessel.private")
+            Button { Haptics.press(); asks = true } label: {
+                Text("Ask about a charter").font(.avenir(16, .semibold)).frame(maxWidth: .infinity).padding(.vertical, 12)
+            }
+            .buttonStyle(.glassProminent).tint(Color.lofficielRed).accessibilityIdentifier("vessel.ask")
+            if let company = vessel.charter_company {
+                LabeledContent("Broker") { page(company, vessel.charter_source_url) }
+            }
         }
     }
-    @ViewBuilder private var profileSource: some View {
-        if let source = vessel.profile_source {
-            let line = [source, IslandVessel.day(vessel.profile_read_date).map { "read \($0)" }].compactMap { $0 }.joined(separator: ", ")
-            if let url = vessel.profile_source_url.flatMap(URL.init(string:)) {
-                Link(line, destination: url).font(.footnote)
-            } else { Text(line) }
+
+    private var notOffered: some View {
+        PagePart(label: "Charter", gap: 10) {
+            Text("Not offered for charter").font(.subheadline)
+            if let source = vessel.profile_source { page(source, vessel.profile_source_url) }
+        }.accessibilityElement(children: .contain).accessibilityIdentifier("vessel.private")
+    }
+
+    @ViewBuilder private var stories: some View {
+        if let stories = vessel.stories, !stories.isEmpty {
+            PagePart(label: "As reported", gap: 14) {
+                ForEach(stories, id: \.self) { story in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(story.text).fixedSize(horizontal: false, vertical: true)
+                        if let source = story.source { page(source, story.url) }
+                    }
+                }
+            }.accessibilityElement(children: .contain).accessibilityIdentifier("vessel.stories")
         }
     }
+
+    @ViewBuilder private var details: some View {
+        let names = vessel.former_names?.filter { $0.caseInsensitiveCompare(vessel.title) != .orderedSame } ?? []
+        let known = vessel.yard != nil || vessel.refit != nil || !names.isEmpty || vessel.exterior_designer != nil || vessel.interior_designer != nil
+            || vessel.sleeps != nil || vessel.crew != nil || vessel.gross_tons != nil || vessel.top_speed_kn != nil || vessel.support_vessel_to != nil
+        if known {
+            PagePart(label: "The yacht") {
+                if let yard = vessel.yard { LabeledContent("Built", value: yard) }
+                if let refit = vessel.refit { LabeledContent("Refit", value: String(refit)) }
+                if !names.isEmpty { LabeledContent("Formerly", value: names.joined(separator: ", ")) }
+                if let who = vessel.exterior_designer { LabeledContent("Exterior", value: who) }
+                if let who = vessel.interior_designer { LabeledContent("Interior", value: who) }
+                if let sleeps = vessel.sleeps { LabeledContent("Guests", value: sleeps) }
+                if let crew = vessel.crew { LabeledContent("Crew", value: "\(crew)") }
+                if let tons = vessel.gross_tons { LabeledContent("Volume", value: "\(tons.formatted()) GT") }
+                if let speed = vessel.top_speed_kn { LabeledContent("Top speed", value: "\(speed.formatted()) knots") }
+                if let main = vessel.support_vessel_to { LabeledContent("Reported support vessel to", value: main) }
+                if let source = vessel.profile_source {
+                    page([source, IslandVessel.day(vessel.profile_read_date).map { "read \($0)" }].compactMap { $0 }.joined(separator: ", "),
+                         vessel.profile_source_url).padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private var heard: some View {
+        PagePart(label: "Heard here", note: [vessel.coordinate == nil ? "Heard by the yacht’s own radio signal." :
+                                                "Position from the yacht’s own radio signal. It may have moved since.", vessel.position_credit]
+                    .compactMap { $0 }.joined(separator: " ")) {
+            LabeledContent("Last heard here") {
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(AsOf.relative(vessel.lastHeard))
+                    Text(AsOf.absolute(vessel.lastHeard)).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let first = vessel.firstHeard {
+                LabeledContent(vessel.pastVisit ? "First heard on that visit" : "First heard this visit", value: first.formatted(.dateTime.day().month(.wide)))
+            }
+            if let before = LooseDate.parse(vessel.previous_visit) {
+                LabeledContent("Visit before that", value: before.formatted(.dateTime.day().month(.wide).year()))
+            }
+        }
+    }
+
+    /// Where a line comes from: the publication, underlined when its page can be opened.
     @ViewBuilder private func page(_ label: String, _ address: String?) -> some View {
         if let url = address.flatMap(URL.init(string:)) {
-            Link(label, destination: url).font(.subheadline)
-        } else { Text(label).font(.subheadline).foregroundStyle(.secondary) }
+            Link(destination: url) { Text(label).font(.footnote).underline().foregroundStyle(Color.roomInkSoft) }
+        } else { Text(label).font(.footnote).foregroundStyle(.secondary) }
     }
 }
 

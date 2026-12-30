@@ -140,6 +140,77 @@ struct Eyebrow: View {
     }
 }
 
+// ─── The page ───────────────────────────────────────────────────────────────
+// A place, a villa and a yacht are set the same way: the picture, the name, one line, then parts between rules. No boxes.
+
+/// The name and the line under it.
+struct PageHead: View {
+    let title: String
+    let line: String
+    let id: String
+    /// True once the name has scrolled away, for `pageBar`.
+    @Binding var passed: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.didot(34, relativeTo: .largeTitle)).foregroundStyle(Color.roomInk)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier(id)
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView(axis: .vertical)).maxY < 0 } action: { passed = $0 }
+            if !line.isEmpty {
+                Text(line).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// A part of the page: its red label, a rule, what it holds, and a note in small type.
+struct PagePart<Content: View>: View {
+    let label: String
+    var note: String? = nil
+    /// Space between the pieces it holds. Rows bring their own, so theirs is 0.
+    var gap: CGFloat = 0
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Eyebrow(label).padding(.bottom, 10).accessibilityAddTraits(.isHeader)
+            Divider()
+            VStack(alignment: .leading, spacing: gap) { content() }.padding(.top, gap)
+            if let note {
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 26)
+    }
+}
+
+/// `LabeledContent` as a row of the page: the name, its value on the right, a rule under them.
+struct PageFacts: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                configuration.label.foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                configuration.content.multilineTextAlignment(.trailing)
+            }.font(.subheadline).padding(.vertical, 12)
+            Divider()
+        }
+    }
+}
+
+extension View {
+    /// The bar of a page that has a `PageHead`: it says the name once the page no longer does.
+    func pageBar(_ title: String, named: Bool) -> some View {
+        navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title).font(.headline).lineLimit(1).opacity(named ? 1 : 0).accessibilityHidden(!named)
+                }
+            }
+    }
+}
+
 // ─── THE BADGE CONTRACT (shared primitive) ──────────────────────────────────
 //
 // "I will show you more. I will not take you away." — click-anxiety-and-trust.md
