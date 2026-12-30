@@ -16,8 +16,9 @@
 --   contact_points_in        the reader of a text. contact_points_land: the one writer. It reads the rows again and leaves exactly what they say now, so a text
 --                            that was corrected, erased (redact_ebay_deleted_member) or superseded takes its contact points with it, and a merged car's
 --                            rows follow it. ClassicCars.com's ads are kept on the car's own row and their listing row has the page but no text: such words
---                            are read as the text of that page, never from a car someone's account stands on.
---   triggers                 on listing observations, auction comments and a car's description: a new one lands with its contact points. They never raise.
+--                            are read as the text of that page, on one of its landings, never from a car someone's account stands on or filed, nor one with pages on two sites.
+--   triggers                 on listing observations, auction comments and a car's description: a new one lands with its contact points. They never raise. And on
+--                            user_vehicle_discoveries: when a signed-in person files a car, the words kept on it can be theirs, and they are taken out.
 --   vehicle_contact_points   the public reader of one car: type, value or ****, source, page, first and last seen, how many pages and cars, and the other cars.
 --   contact-points-fill      reads what is already there, newest first, listings and comments side by side, about seven seconds a minute for a day and a half.
 --                            Then it goes to one run every ten minutes over what landed since, which repairs what a trigger could not read.
@@ -112,8 +113,9 @@ CREATE TABLE IF NOT EXISTS public.contact_points (
 CREATE INDEX IF NOT EXISTS contact_points_comment_idx ON public.contact_points (comment_id) WHERE comment_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS contact_points_value_idx ON public.contact_points (value, vehicle_id);
 CREATE INDEX IF NOT EXISTS contact_points_vehicle_idx ON public.contact_points (vehicle_id) WHERE vehicle_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS contact_points_kept_on_car_idx ON public.contact_points (vehicle_id, source_url) WHERE found_field = 'description';
 COMMENT ON TABLE public.contact_points IS
-  'Phone numbers and email addresses printed in public ads and auction comments. Grain: one value in one landed row. property_id is the type, source_id and source_url the page, observation_id or comment_id the row it was read from, vehicle_id the car (follows that row). found_field is where that page''s text is kept: the row''s own content_text or comment_text, the car''s description, or one of the listing''s short labels. The same value on several cars is one advertiser: evidence for external_identities, not an identity itself. Written only by contact_points_land. A visitor has no grant here, whatever the label says, because the planner''s row estimate answers for rows that row security hides; vehicle_contact_points serves them and follows observation_properties.visibility. A row from a person''s own source, or one that carries a user''s key, is never read into it.';
+  'Phone numbers and email addresses printed in public ads and auction comments. Grain: one value in one landed row. property_id is the type, source_id and source_url the page, observation_id or comment_id the row it was read from, vehicle_id the car (follows that row). found_field is where that page''s text is kept: the row''s own content_text or comment_text, the car''s description (cited once a page, on one of its landings), or one of the listing''s short labels. The same value on several cars is one advertiser: evidence for external_identities, not an identity itself. Written by contact_points_land; a row that changes cars takes its points along. A visitor has no grant here, whatever the label says, because the planner''s row estimate answers for rows that row security hides; vehicle_contact_points serves them and follows observation_properties.visibility. A row from a person''s own source, or one that carries a user''s key, is never read into it.';
 
 -- The cheap test every caller makes first: digits laid out like a phone number, a + before a digit, or an address.
 CREATE OR REPLACE FUNCTION public.may_hold_contact(p_text text) RETURNS boolean
@@ -123,18 +125,21 @@ $f$;
 
 CREATE OR REPLACE FUNCTION public.contact_points_in(p_text text) RETURNS TABLE (property_key text, value text, as_written text)
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path TO '' AS $f$
-  -- Line by line, and only the lines that could hold one: on an eBay page of 50,000 characters that is 5 ms instead of 36.
+  -- Line by line, and only the lines that could hold one: on an eBay page of 50,000 characters that is 5 ms instead of 36. A number on the line below its phone word
+  -- is read with that line.
   WITH t (words) AS MATERIALIZED (
-    SELECT l.line FROM string_to_table(CASE WHEN public.may_hold_contact(p_text) THEN p_text END, E'\n') l (line) WHERE public.may_hold_contact(l.line)
+    SELECT l.line FROM string_to_table(CASE WHEN public.may_hold_contact(p_text) THEN regexp_replace(p_text,
+      '(\m(?:ph|(?:call|text|txt|phone|cell|tel|mobile|contact|office|sales|fax|whatsapp|reach|dial)\w{0,4})\M[^\n]{0,24})\n\s*(?=[(+]?[0-9])', '\1 ', 'gi') END, E'\n') l (line) WHERE public.may_hold_contact(l.line)
   ), found (kind, value, w) AS (
     -- North America, with a hyphen, a bracket or the country code: 702-555-0123, (702) 555-0123, +1 702 555 0123.
     SELECT 'contact_phone', '+1' || right(regexp_replace(m[1], '\D', '', 'g'), 10), m[1]
-      FROM t, regexp_matches(t.words, '(?<![0-9=_])(?<!\d[-.])((?:\+1[-. ]{0,3}|1[-. ]{1,3}|1(?=\(|[2-9]\d\d-))?(?:\([2-9][0-8]\d\)[-. *\u2011\u2013]{0,3}|[2-9][0-8]\d[-. *\u2011\u2013]{1,3})[2-9]\d{2}[-. *\u2011\u2013]{1,3}\d{4})(?!\d|-\d)', 'g') m
+      FROM t, regexp_matches(t.words, '(?<![0-9=_$])(?<!\d[-.])((?:\+1[-. ]{0,3}|1[-. ]{1,3}|1(?=\(|[2-9]\d\d-))?(?:\([2-9][0-8]\d\)[-. *\u2011\u2013]{0,3}|[2-9][0-8]\d[-. *\u2011\u2013]{1,3})[2-9]\d{2}[-. *\u2011\u2013]{1,3}\d{4})(?!\d|-\d)', 'g') m
      WHERE m[1] !~ '^(1[. ]+)?\d{3}[. ]+\d{3}[. ]+\d{4}$'
     UNION ALL
-    -- Without a hyphen only after a phone word on the same line: 930.770.0123 is a Porsche, 305 350 1987 an engine and a year, 7025550123 a post id.
+    -- Without a hyphen only after a phone word: 930.770.0123 is a Porsche, 305 350 1987 an engine and a year, 7025550123 a post id, flickr.com/photos/7025550123 a photo,
+    -- $250-350 1965 a price and a model year.
     SELECT 'contact_phone', '+1' || right(regexp_replace(m[1], '\D', '', 'g'), 10), m[1]
-      FROM t, regexp_matches(t.words, '(?<=\m(?:call|text|txt|phone|cell|tel|ph|mobile|contact|office|sales|fax|whatsapp|reach|dial)\w{0,4}\M[^\n]{0,40})(?<![0-9=_])(?<!\d[-.])((?:1[-.]?)?[2-9][0-8]\d[-.]{0,2}[2-9]\d{2}[-.]{0,2}\d{4}(?![-.]?\d)|(?:1[-. ]{0,3})?[2-9][0-8]\d[-. ]{1,3}[2-9]\d{2}[-. ]{1,3}\d{4}(?![-.]?\d| {0,3}\d))', 'gi') m
+      FROM t, regexp_matches(t.words, '(?<=\m(?:ph|(?:call|text|txt|phone|cell|tel|mobile|contact|office|sales|fax|whatsapp|reach|dial)\w{0,4})\M[^\n]{0,40})(?<![0-9=_$])(?<![A-Za-z]/)(?<!\d[-.])((?:1[-.]?)?[2-9][0-8]\d[-.]{0,2}[2-9]\d{2}[-.]{0,2}\d{4}(?![-.]?\d)|(?:1[-. ]{0,3})?[2-9][0-8]\d[-. ]{1,3}[2-9]\d{2}[-. ]{1,3}\d{4}(?![-.]?\d| {0,3}\d))', 'gi') m
     UNION ALL
     -- Anywhere, with its + and country code. A trunk zero in brackets is not part of the number: +49 (0) 171 ...
     SELECT 'contact_phone', '+' || regexp_replace(replace(m[1], '(0)', ''), '\D', '', 'g'), m[1]
@@ -148,7 +153,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path TO '' AS $f$
    GROUP BY f.kind, f.value
 $f$;
 COMMENT ON FUNCTION public.contact_points_in(text) IS
-  'The phone numbers and email addresses in a text: type, value (+ and digits, or a lower-case address), as written. Not found: a number in words, or a North American number without a hyphen, a bracket or its country code and no phone word before it on the line.';
+  'The phone numbers and email addresses in a text: type, value (+ and digits, or a lower-case address), as written. Not found: a number in words, or a North American number without a hyphen, a bracket or its country code and no phone word just before it.';
 
 -- One listing's short labels as one text: the boxes listing_labels_hold_contact looks at, without a VIN box.
 CREATE OR REPLACE FUNCTION public.listing_labels_text(p_data jsonb, p_metadata jsonb) RETURNS text
@@ -164,38 +169,49 @@ $f$;
 CREATE OR REPLACE FUNCTION public.contact_points_land(p_relation text, p_ids uuid[]) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
 DECLARE
-  v_observations uuid[] := CASE WHEN p_relation = 'vehicle_observations' THEN p_ids END;
-  v_comments uuid[] := CASE WHEN p_relation = 'auction_comments' THEN p_ids END;
+  v_observations uuid[] := CASE WHEN p_relation = 'vehicle_observations' THEN array_remove(p_ids, NULL) END;
+  v_comments uuid[] := CASE WHEN p_relation = 'auction_comments' THEN array_remove(p_ids, NULL) END;
   v_n integer;
 BEGIN
   IF p_relation IS NULL OR p_relation NOT IN ('vehicle_observations', 'auction_comments') THEN
     RAISE EXCEPTION 'contact_points_land: % is not read for contacts', coalesce(p_relation, 'null');
   END IF;
   IF coalesce(cardinality(p_ids), 0) = 0 THEN RETURN 0; END IF;
-  WITH txt AS MATERIALIZED (
+  WITH ad AS MATERIALIZED (
     -- Not a public page, whatever address it carries: a person's own source (owner, their documents, an agent speaking for them, our own notes) and any row
     -- filed by a signed-in user, who is in submitted_by_user_id or, through the connector, in observer_raw. A superseded row holds nothing: its successor does. Nor does one that
     -- redact_ebay_deleted_member has marked: it cleans the text, and a number can still stand in a label.
-    SELECT o.id AS observation_id, NULL::uuid AS comment_id, o.vehicle_id, o.source_id, o.source_url, coalesce(o.observed_at, o.ingested_at) AS seen_at,
-           x.field, x.words
+    SELECT o.id, o.vehicle_id, o.source_id, o.source_url, coalesce(o.observed_at, o.ingested_at) AS seen_at, o.content_text, o.structured_data, o.extraction_metadata,
+           -- One page can have landed thousands of times. The words kept on the car are filed once a page: on the landing that holds them, else on the oldest of these.
+           row_number() OVER (PARTITION BY o.vehicle_id, o.source_url ORDER BY EXISTS (
+             SELECT 1 FROM public.contact_points c WHERE c.observation_id = o.id AND c.found_field = 'description') DESC, o.ingested_at, o.id) AS nth
       FROM public.vehicle_observations o
       JOIN public.observation_sources s ON s.id = o.source_id AND s.category NOT IN ('owner', 'documentation', 'agent', 'internal')
+     WHERE o.id = ANY (v_observations) AND o.kind = 'listing' AND public.is_public_page(o.source_url)
+       AND o.is_superseded IS NOT TRUE AND o.submitted_by_user_id IS NULL AND NOT coalesce(o.observer_raw ? 'user_id', false)
+       AND NOT coalesce(o.extraction_metadata -> 'privacy_redactions' @> '[{"reason": "ebay_marketplace_account_deletion"}]', false)
+  ), txt AS MATERIALIZED (
+    SELECT a.id AS observation_id, NULL::uuid AS comment_id, a.vehicle_id, a.source_id, a.source_url, a.seen_at, x.field, x.words
+      FROM ad a
       CROSS JOIN LATERAL (
-        SELECT 'content_text' AS field, o.content_text AS words
+        SELECT 'content_text' AS field, a.content_text AS words
         UNION ALL
         -- The ad's text as kept on the car, or on a car since merged into it: only the car this page made, and only words no account wrote.
         SELECT 'description', v.description
           FROM public.vehicles v
-         WHERE (v.id = o.vehicle_id OR v.merged_into_vehicle_id = o.vehicle_id)
-           AND o.source_url IN (v.listing_url, v.discovery_url, v.platform_url, v.bat_auction_url)
+         WHERE (v.id = a.vehicle_id OR v.merged_into_vehicle_id = a.vehicle_id)
+           AND a.source_url IN (v.listing_url, v.discovery_url, v.platform_url, v.bat_auction_url)
            AND num_nonnulls(v.user_id, v.owner_id, v.uploaded_by, v.created_by_user_id) = 0
            AND coalesce(v.description_source, 'source_imported') IN ('source_imported', 'external_import')
+           -- A car with pages on two sites: its words are from one of them and nothing says which.
+           AND (SELECT count(DISTINCT lower(substring(p.u FROM '^https?://(?:www\.)?([^/:?#]+)'))) FROM unnest(ARRAY[v.listing_url, v.discovery_url, v.platform_url, v.bat_auction_url]) p (u)) = 1
+           -- A car a signed-in person filed through ingest: their notes become its description, and only this table names them.
+           AND NOT EXISTS (SELECT 1 FROM public.user_vehicle_discoveries d WHERE d.vehicle_id = v.id)
+           AND a.nth = 1 AND NOT EXISTS (SELECT 1 FROM public.contact_points c
+             WHERE c.vehicle_id = a.vehicle_id AND c.source_url = a.source_url AND c.found_field = 'description' AND c.observation_id <> ALL (v_observations))
         UNION ALL
-        SELECT 'label', public.listing_labels_text(o.structured_data, o.extraction_metadata)
-         WHERE EXISTS (SELECT 1 FROM public.contact_withheld_rows w WHERE w.relation = 'vehicle_observations' AND w.row_id = o.id)) x
-     WHERE o.id = ANY (v_observations) AND o.kind = 'listing' AND public.is_public_page(o.source_url)
-       AND o.is_superseded IS NOT TRUE AND o.submitted_by_user_id IS NULL AND NOT coalesce(o.observer_raw ? 'user_id', false)
-       AND NOT coalesce(o.extraction_metadata -> 'privacy_redactions' @> '[{"reason": "ebay_marketplace_account_deletion"}]', false)
+        SELECT 'label', public.listing_labels_text(a.structured_data, a.extraction_metadata)
+         WHERE EXISTS (SELECT 1 FROM public.contact_withheld_rows w WHERE w.relation = 'vehicle_observations' AND w.row_id = a.id)) x
     UNION ALL
     SELECT NULL, c.id, c.vehicle_id, s.id, c.source_url, c.posted_at, 'comment_text', c.comment_text
       FROM public.auction_comments c
@@ -229,31 +245,69 @@ BEGIN
   RETURN v_n;
 END $f$;
 COMMENT ON FUNCTION public.contact_points_land(text, uuid[]) IS
-  'The only writer of contact_points. Reads these rows of vehicle_observations or auction_comments again and leaves exactly the contact points their text holds now; returns how many it wrote. service_role, its triggers and contact_points_fill_tick.';
+  'The one writer of contact_points (its trigger only moves them when a row changes cars). Reads these rows of vehicle_observations or auction_comments again and leaves exactly the contact points their text holds now; returns how many it wrote. service_role, its triggers and contact_points_fill_tick.';
+
+-- One landing of a page on a car, of those contact_points_land reads. It looks through 500 of the car's landings at most: a car can have more than ten thousand, and
+-- looking for a page that is not among them would outlast the save that asked.
+CREATE OR REPLACE FUNCTION public.contact_points_landing(p_vehicle_id uuid, p_page text) RETURNS uuid
+LANGUAGE sql STABLE SET search_path TO '' AS $f$
+  SELECT o.id FROM (SELECT x.* FROM public.vehicle_observations x WHERE x.vehicle_id = p_vehicle_id AND x.kind = 'listing' LIMIT 500) o
+   WHERE o.source_url = p_page
+     AND o.is_superseded IS NOT TRUE AND o.submitted_by_user_id IS NULL AND NOT coalesce(o.observer_raw ? 'user_id', false)
+     AND EXISTS (SELECT 1 FROM public.observation_sources s WHERE s.id = o.source_id AND s.category NOT IN ('owner', 'documentation', 'agent', 'internal'))
+   LIMIT 1
+$f$;
 
 CREATE OR REPLACE FUNCTION public.trg_contact_points() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
-DECLARE v_read boolean;
+DECLARE
+  v_read boolean;
+  v_held boolean := false;
 BEGIN
+  IF TG_TABLE_NAME = 'user_vehicle_discoveries' THEN
+    -- A signed-in person filed this car: the words kept on it can be theirs, so the landing that held them is read again.
+    PERFORM public.contact_points_land('vehicle_observations', ARRAY(SELECT c.observation_id FROM public.contact_points c
+      WHERE c.found_field = 'description' AND c.vehicle_id IN (SELECT unnest(ARRAY[v.id, v.merged_into_vehicle_id]) FROM public.vehicles v WHERE v.id = NEW.vehicle_id)));
+    RETURN NULL;
+  END IF;
   -- Most rows end at these tests: nothing we hold, and nothing that looks like a contact.
   IF TG_TABLE_NAME = 'vehicles' THEN
     IF public.may_hold_contact(OLD.description) OR public.may_hold_contact(NEW.description) THEN
-      PERFORM public.contact_points_land('vehicle_observations', ARRAY(SELECT o.id FROM public.vehicle_observations o
-        WHERE o.vehicle_id IN (NEW.id, NEW.merged_into_vehicle_id) AND o.kind = 'listing'
-          AND o.source_url IN (NEW.listing_url, NEW.discovery_url, NEW.platform_url, NEW.bat_auction_url)));
+      -- The landings that hold this car's words, and one landing of each of its pages.
+      PERFORM public.contact_points_land('vehicle_observations', ARRAY(
+        SELECT c.observation_id FROM public.contact_points c
+         WHERE c.vehicle_id IN (NEW.id, NEW.merged_into_vehicle_id, OLD.merged_into_vehicle_id) AND c.found_field = 'description'
+        UNION
+        SELECT public.contact_points_landing(car.id, page.url) FROM unnest(ARRAY[NEW.id, NEW.merged_into_vehicle_id]) car (id),
+               (SELECT DISTINCT u FROM unnest(ARRAY[NEW.listing_url, NEW.discovery_url, NEW.platform_url, NEW.bat_auction_url]) u) page (url)));
     END IF;
     RETURN NULL;
   ELSIF TG_TABLE_NAME = 'auction_comments' THEN
     v_read := public.may_hold_contact(NEW.comment_text) OR EXISTS (SELECT 1 FROM public.contact_points c WHERE c.comment_id = NEW.id);
   ELSE
-    v_read := public.may_hold_contact(NEW.content_text) OR EXISTS (SELECT 1 FROM public.contact_points c WHERE c.observation_id = NEW.id)
-      OR EXISTS (SELECT 1 FROM public.contact_withheld_rows w WHERE w.relation = 'vehicle_observations' AND w.row_id = NEW.id);
+    v_held := EXISTS (SELECT 1 FROM public.contact_points c WHERE c.observation_id = NEW.id AND c.found_field = 'description');
+    IF TG_OP = 'UPDATE' AND NOT v_held AND (NEW.source_id, NEW.source_url, NEW.kind, NEW.is_superseded, NEW.submitted_by_user_id, NEW.observer_raw, NEW.content_text, NEW.structured_data, NEW.extraction_metadata)
+         IS NOT DISTINCT FROM (OLD.source_id, OLD.source_url, OLD.kind, OLD.is_superseded, OLD.submitted_by_user_id, OLD.observer_raw, OLD.content_text, OLD.structured_data, OLD.extraction_metadata) THEN
+      -- Only its car changed, as in a merge, which can move thousands of rows: what was read from it goes along and is not read again.
+      UPDATE public.contact_points c SET vehicle_id = (SELECT v.id FROM public.vehicles v WHERE v.id = NEW.vehicle_id)
+       WHERE c.observation_id = NEW.id AND c.vehicle_id IS DISTINCT FROM NEW.vehicle_id;
+      v_read := false;
+    ELSE
+      v_read := public.may_hold_contact(NEW.content_text) OR EXISTS (SELECT 1 FROM public.contact_points c WHERE c.observation_id = NEW.id)
+        OR EXISTS (SELECT 1 FROM public.contact_withheld_rows w WHERE w.relation = 'vehicle_observations' AND w.row_id = NEW.id);
+    END IF;
     IF NOT v_read AND (TG_OP = 'INSERT' OR (NEW.vehicle_id, NEW.source_url, NEW.is_superseded) IS DISTINCT FROM (OLD.vehicle_id, OLD.source_url, OLD.is_superseded)) THEN
-      v_read := EXISTS (SELECT 1 FROM public.vehicles v
-        WHERE (v.id = NEW.vehicle_id OR v.merged_into_vehicle_id = NEW.vehicle_id) AND public.may_hold_contact(v.description));
+      -- The words kept on its car, unless another landing of this page holds them.
+      v_read := NOT EXISTS (SELECT 1 FROM public.contact_points c WHERE c.vehicle_id = NEW.vehicle_id AND c.source_url = NEW.source_url AND c.found_field = 'description')
+        AND EXISTS (SELECT 1 FROM public.vehicles v WHERE (v.id = NEW.vehicle_id OR v.merged_into_vehicle_id = NEW.vehicle_id)
+          AND NEW.source_url IN (v.listing_url, v.discovery_url, v.platform_url, v.bat_auction_url) AND public.may_hold_contact(v.description));
     END IF;
   END IF;
   IF v_read THEN PERFORM public.contact_points_land(TG_TABLE_NAME, ARRAY[NEW.id]); END IF;
+  -- Moved, superseded or a user's: it gave up the words kept on the car it stood on, and another landing of that page takes them.
+  IF v_held AND NOT EXISTS (SELECT 1 FROM public.contact_points c WHERE c.vehicle_id = OLD.vehicle_id AND c.source_url = OLD.source_url AND c.found_field = 'description') THEN
+    PERFORM public.contact_points_land('vehicle_observations', ARRAY[public.contact_points_landing(OLD.vehicle_id, OLD.source_url)]);
+  END IF;
   RETURN NULL;
 EXCEPTION WHEN OTHERS THEN
   RAISE WARNING 'contact_points: % % was not read (%)', TG_TABLE_NAME, NEW.id, SQLSTATE;
@@ -343,7 +397,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
     SELECT c.property_id, c.value, count(DISTINCT c.source_url)::integer AS pages, min(c.seen_at) AS first_seen, max(c.seen_at) AS last_seen,
            (array_agg(c.source_id ORDER BY c.seen_at DESC NULLS LAST, c.id))[1] AS source_id,
            (array_agg(c.source_url ORDER BY c.seen_at DESC NULLS LAST, c.id))[1] AS source_url
-      FROM public.contact_points c WHERE c.vehicle_id = (SELECT car.id FROM car)
+      FROM public.contact_points c WHERE c.vehicle_id IN (SELECT car.id FROM car UNION ALL SELECT m.id FROM car JOIN public.vehicles m ON m.merged_into_vehicle_id = car.id AND m.is_public = true)
      GROUP BY c.property_id, c.value
   )
   SELECT p.property_key, p.label, CASE WHEN car.tied OR p.visibility = 'shown' THEN o.value ELSE '****' END, coalesce(p.visibility, 'hidden'), s.display_name,
@@ -357,12 +411,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
     CROSS JOIN LATERAL (
       SELECT count(*)::integer AS cars, (array_agg(v.id ORDER BY v.id) FILTER (WHERE v.id <> car.id))[1:24] AS also_on
         FROM public.vehicles v
-       WHERE v.is_public = true AND v.deleted_at IS NULL AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-         AND v.id IN (SELECT x.vehicle_id FROM public.contact_points x WHERE x.value = o.value LIMIT 2000)) a
+       WHERE v.is_public = true AND v.deleted_at IS NULL AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item' AND v.merged_into_vehicle_id IS NULL
+         AND v.id IN (SELECT coalesce(m.merged_into_vehicle_id, m.id) FROM (SELECT x.vehicle_id FROM public.contact_points x WHERE x.value = o.value LIMIT 2000) x JOIN public.vehicles m ON m.id = x.vehicle_id)) a
    ORDER BY a.cars DESC, p.property_key, o.first_seen, o.source_url
 $f$;
 COMMENT ON FUNCTION public.vehicle_contact_points(uuid) IS
-  'The phone numbers and email addresses printed on a car''s public pages: type, value (**** while the type''s label is masked and the viewer is not tied to the car), newest page and its source, first and last seen, how many pages, how many public cars the same value stands on (from its first 2,000 rows) and up to 24 of the others. Nothing for a car that is not public, or a type labelled hidden, unless the viewer is tied to it.';
+  'The phone numbers and email addresses printed on a car''s public pages: type, value (**** while the type''s label is masked and the viewer is not tied to the car), newest page and its source, first and last seen, how many pages, how many public cars the same value stands on (from its first 2,000 rows; a merged car counts as the one it went into) and up to 24 of the others. Nothing for a car that is not public, or a type labelled hidden, unless the viewer is tied to it.';
 
 ALTER TABLE public.contact_points ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.contact_points_fill ENABLE ROW LEVEL SECURITY;
@@ -373,7 +427,7 @@ DO $acl$
 DECLARE f text;
 BEGIN
   FOREACH f IN ARRAY ARRAY['public.is_public_page(text)', 'public.may_hold_contact(text)', 'public.contact_points_in(text)', 'public.listing_labels_text(jsonb, jsonb)',
-    'public.contact_points_land(text, uuid[])', 'public.trg_contact_points()', 'public.contact_points_fill_tick(text, integer, integer)', 'public.vehicle_contact_points(uuid)'] LOOP
+    'public.contact_points_land(text, uuid[])', 'public.contact_points_landing(uuid, text)', 'public.trg_contact_points()', 'public.contact_points_fill_tick(text, integer, integer)', 'public.vehicle_contact_points(uuid)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC, anon, authenticated', f);
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO service_role', f);
   END LOOP;
@@ -413,6 +467,9 @@ SELECT pg_temp.contact_points_attach('vehicle_observations', ARRAY[
        AFTER UPDATE OF content_text, structured_data, extraction_metadata, vehicle_id, source_id, source_url, kind, is_superseded, submitted_by_user_id, observer_raw
        ON public.vehicle_observations FOR EACH ROW
        WHEN (NEW.kind = 'listing' OR OLD.kind = 'listing') EXECUTE FUNCTION public.trg_contact_points()$t$]);
+SELECT pg_temp.contact_points_attach('user_vehicle_discoveries', ARRAY[
+  $t$CREATE OR REPLACE TRIGGER trg_zz_contact_points_filed AFTER INSERT ON public.user_vehicle_discoveries FOR EACH ROW
+       WHEN (NEW.vehicle_id IS NOT NULL) EXECUTE FUNCTION public.trg_contact_points()$t$]);
 SELECT pg_temp.contact_points_attach('auction_comments', ARRAY[
   $t$ALTER TABLE public.contact_points ADD CONSTRAINT contact_points_comment_id_fkey FOREIGN KEY (comment_id) REFERENCES public.auction_comments (id) ON DELETE CASCADE$t$,
   $t$CREATE OR REPLACE TRIGGER trg_zz_contact_points_insert AFTER INSERT ON public.auction_comments FOR EACH ROW

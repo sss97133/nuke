@@ -40,6 +40,8 @@ CREATE POLICY observation_properties_write_curator ON public.observation_propert
 INSERT INTO public.observation_properties (property_key, label, data_type, namespace, cardinality) VALUES ('engine_code', 'Engine code', 'string', 'core', 'single');
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, title text, is_public boolean DEFAULT true, deleted_at timestamptz, user_id uuid, owner_id uuid, uploaded_by uuid, created_by_user_id uuid,
   merged_into_vehicle_id uuid, listing_url text, discovery_url text, platform_url text, bat_auction_url text, description text, description_source text, listing_kind text DEFAULT 'vehicle');
+CREATE TABLE public.user_vehicle_discoveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid REFERENCES public.vehicles (id) ON DELETE CASCADE,
+  source_url text, notes text, UNIQUE (user_id, vehicle_id, source_url));
 ALTER TABLE public.vehicles ENABLE ROW LEVEL SECURITY;
 CREATE POLICY vehicles_read ON public.vehicles FOR SELECT USING (is_public OR user_id = (SELECT auth.uid()));
 CREATE TABLE public.vehicle_observations (
@@ -175,6 +177,9 @@ INSERT INTO texts VALUES
   ('+49 (0) 171 5550101', '+491715550101'), ('+44 20 7946 0958', '+442079460958'), ('Bob.Smith@Example.com', 'bob.smith@example.com'), ('mail bob@example.co.uk, thanks', 'bob@example.co.uk'),
   ('chassis 930.770.0101', NULL), ('930.770.0101', NULL), ('VIN 930 770 0101', NULL), ('305 350 1987', NULL), ('E 320 500 300 500 6000', NULL), ('phone 300 500 6000 7000', NULL),
   ('S 210 1702 555 0101 200', NULL), ('1 702 555 0101', NULL), ('Call 1 702 555 0101', '+17025550101'), ('1(702) 555-0101', '+17025550101'), ('call 1702-555-0101', '+17025550101'),
+  ('https://www.flickr.com/photos/somebody/7025550101/', NULL), ('see photos, engine no. 7025550101', NULL), ('Fits $250-350 1965 Ford', NULL), ('https://x.org/d/text-only/7025550101.html', NULL),
+  ('ph 7025550101', '+17025550101'), ('call 702.555.0101/702.555.0102', '+17025550101 +17025550102'), ('Phone:' || E'\n' || '7025550101', '+17025550101'),
+  ('you can reach me at' || E'\r\n' || '702 555 0101', '+17025550101'), ('no photos' || E'\n' || '7025550101', NULL), ('Call' || E'\n\n' || 'VIN 7025550101', NULL),
   ('911-555-0101', NULL), ('993-555-0101', NULL), ('2.702-555-0101', NULL), ('702-555-01011', NULL), ('702-555-0101-4', NULL), ('?id=702-555-0101', NULL), ('post id: 7025550101', NULL),
   ('Call 7025550101', '+17025550101'), ('call or text 7025550101 ted', '+17025550101'), ('Phone: 7025550101', '+17025550101'), ('call 702-5550101', '+17025550101'), ('CALL US AT 17025550101!', '+17025550101'),
   ('Call 702.555.0101 24/7', '+17025550101'), ('Call 7025550101 24/7', '+17025550101'), ('call 702-555-0101 9 to 5', '+17025550101'), ('call 70255501012', NULL), ('stock 7025550101', NULL),
@@ -233,6 +238,12 @@ UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(5) WHERE id = pg
 SELECT pg_temp.is('a car is merged', pg_temp.points(20), 'phone +17025550120 content_text car 5, email pat@example.com content_text car 5');
 UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(5) WHERE id = pg_temp.row_id(28);
 SELECT pg_temp.is('an ad gets its car', pg_temp.points(28), 'phone +17025550128 content_text car 5');
+ALTER FUNCTION public.contact_points_in(text) RENAME TO contact_points_in_away;
+UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(4) WHERE id = pg_temp.row_id(28);
+UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(98) WHERE id = pg_temp.row_id(29);
+SELECT pg_temp.is('a row that only changes cars is not read again: what was read goes along', concat_ws(' | ', pg_temp.points(28), pg_temp.points(29)), 'phone +17025550128 content_text car 4 | phone +17025550129 content_text no car');
+UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(5) WHERE id = pg_temp.row_id(28);
+ALTER FUNCTION public.contact_points_in_away(text) RENAME TO contact_points_in;
 CREATE TEMP TABLE kept AS SELECT id, value FROM public.contact_points WHERE observation_id = pg_temp.row_id(20);
 UPDATE public.vehicle_observations SET content_text = 'Call 702-555-0199, pat@example.com' WHERE id = pg_temp.row_id(20);
 SELECT pg_temp.is('the text is corrected', pg_temp.points(20), 'phone +17025550199 content_text car 5, email pat@example.com content_text car 5');
@@ -270,6 +281,20 @@ SELECT pg_temp.row_id(n + 100), pg_temp.car(c), 'listing', pg_temp.src('classicc
 SELECT pg_temp.is('the page''s own car: cited to its listing row', pg_temp.points(121), 'phone +17025550121 description car 10');
 SELECT pg_temp.is(what, pg_temp.points(n), NULL) FROM (VALUES (122, 'a car someone''s account stands on is not read'), (123, 'nor words a user or a model wrote'), (124, 'nor a description of another page')) x (n, what);
 SELECT pg_temp.is('the words of a car merged away stay with its page', pg_temp.points(125), 'phone +17025550125 description car 13');
+INSERT INTO public.vehicles (id, listing_url, bat_auction_url, description) VALUES (pg_temp.car(17), 'https://classiccars.com/listings/view/40', 'https://bringatrailer.com/listing/two-sites/', 'Dealer 702-555-0141'),
+  (pg_temp.car(18), 'https://www.classiccars.com/listings/view/41', 'https://classiccars.com/listings/view/41', 'Dealer 702-555-0142'), (pg_temp.car(19), 'https://reno.craigslist.org/cto/42.html', NULL, 'my friend has one, 702-555-0143');
+INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at)
+SELECT pg_temp.row_id(n + 100), pg_temp.car(c), 'listing', pg_temp.src(s), u, '2026-04-03' FROM (VALUES (40, 17, 'classiccars-com', 'https://classiccars.com/listings/view/40'), (41, 17, 'bat', 'https://bringatrailer.com/listing/two-sites/'),
+  (42, 18, 'classiccars-com', 'https://classiccars.com/listings/view/41'), (43, 19, 'craigslist', 'https://reno.craigslist.org/cto/42.html')) x (n, c, s, u);
+SELECT pg_temp.is('a car with pages on two sites: nothing says whose words they are, so neither page is cited', concat(pg_temp.points(140), pg_temp.points(141)), '');
+SELECT pg_temp.is('two addresses on one site are one page''s words', pg_temp.points(142), 'phone +17025550142 description car 18');
+SELECT pg_temp.is('until someone files the car, its words are the ad''s', pg_temp.points(143), 'phone +17025550143 description car 19');
+INSERT INTO public.user_vehicle_discoveries (user_id, vehicle_id, notes) VALUES ('eeeeeeee-0000-4000-8000-000000000001', pg_temp.car(19), 'my friend has one, 702-555-0143');
+SELECT pg_temp.is('a signed-in person filed it: the words can be theirs, and are taken out', pg_temp.points(143), NULL);
+UPDATE public.vehicles SET description = 'my friend has one, 702-555-0144' WHERE id = pg_temp.car(19);
+SELECT pg_temp.is('and stay out', concat(pg_temp.points(143), public.contact_points_land('vehicle_observations', ARRAY[pg_temp.row_id(143)])), '0');
+DELETE FROM public.vehicle_observations WHERE id IN (SELECT pg_temp.row_id(n) FROM generate_series(140, 143) n);
+DELETE FROM public.user_vehicle_discoveries; DELETE FROM public.vehicles WHERE id IN (pg_temp.car(17), pg_temp.car(18), pg_temp.car(19));
 -- As merge_into_primary does it: the listing row moves first, then the emptied car is marked.
 UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(13) WHERE id = pg_temp.row_id(121);
 UPDATE public.vehicles SET merged_into_vehicle_id = pg_temp.car(13) WHERE id = pg_temp.car(10);
@@ -292,6 +317,37 @@ SELECT pg_temp.is('and saving a car never fails', (SELECT description FROM publi
 DELETE FROM public.vehicle_observations WHERE id IN (pg_temp.row_id(121), pg_temp.row_id(122), pg_temp.row_id(123), pg_temp.row_id(124), pg_temp.row_id(125));
 UPDATE public.vehicles SET merged_into_vehicle_id = NULL WHERE id = pg_temp.car(14);
 DELETE FROM public.vehicles WHERE id IN (SELECT pg_temp.car(n) FROM generate_series(10, 14) n);
+
+-- 4c. A page that landed again and again: the words kept on the car are filed once, on one landing. Landings 133 to 135 also print a number of their own.
+CREATE FUNCTION pg_temp.landings_with(p text) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(n || ' car ' || (SELECT k FROM generate_series(1, 20) k WHERE pg_temp.car(k) = c.vehicle_id), ', ' ORDER BY n) FROM generate_series(131, 135) n JOIN public.contact_points c ON c.observation_id = pg_temp.row_id(n) WHERE c.value = p $$;
+INSERT INTO public.vehicles (id, listing_url, bat_auction_url, description) VALUES (pg_temp.car(15), 'https://classiccars.com/listings/view/30', 'https://classiccars.com/listings/view/30', 'Dealer 702-555-0161'), (pg_temp.car(16), NULL, NULL, NULL);
+INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, ingested_at, content_text)
+SELECT pg_temp.row_id(n), pg_temp.car(15), 'listing', pg_temp.src('classiccars-com'), 'https://classiccars.com/listings/view/30', '2026-04-05', now() + n * interval '1 ms', CASE WHEN n > 132 THEN 'seen again, 702-555-0162' END FROM generate_series(131, 135) n;
+SELECT pg_temp.is('landed five times, the car''s words are filed once', pg_temp.landings_with('+17025550161'), '131 car 15');
+SELECT pg_temp.is('and each landing''s own words with it', pg_temp.landings_with('+17025550162'), '133 car 15, 134 car 15, 135 car 15');
+UPDATE public.vehicle_observations SET is_superseded = true WHERE id = pg_temp.row_id(131);
+SELECT pg_temp.ok('the landing that held them is superseded: one other holds them', pg_temp.landings_with('+17025550161') ~ '^13[2-5] car 15$');
+UPDATE public.vehicle_observations SET is_superseded = false WHERE id = pg_temp.row_id(131);
+SELECT pg_temp.ok('it comes back, and does not hold them too', pg_temp.landings_with('+17025550161') ~ '^13[2-5] car 15$');
+CREATE TEMP TABLE held AS SELECT pg_temp.landings_with('+17025550161') AS by, array_agg(pg_temp.row_id(n)) AS ids FROM generate_series(131, 135) n;
+SELECT pg_temp.is('all five read again: nothing moves', (SELECT public.contact_points_land('vehicle_observations', h.ids || NULL::uuid) || ' ' || (pg_temp.landings_with('+17025550161') = h.by) FROM held h), '0 true');
+SELECT pg_temp.is('those that do not hold them read again: nothing moves', (SELECT public.contact_points_land('vehicle_observations', ARRAY[pg_temp.row_id(131)]) || ' ' || (pg_temp.landings_with('+17025550161') = h.by) FROM held h), '0 true');
+DELETE FROM public.contact_points WHERE value = '+17025550162';
+UPDATE public.vehicles SET description = 'Dealer 702-555-0163' WHERE id = pg_temp.car(15);
+SELECT pg_temp.is('saving the car reads the landing that holds them again', concat(pg_temp.landings_with('+17025550161'), (SELECT pg_temp.landings_with('+17025550163') = h.by FROM held h)), 't');
+SELECT pg_temp.ok('and not every landing of the page', (SELECT count(*) < 2 FROM public.contact_points WHERE value = '+17025550162'));
+UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(16) WHERE id = (SELECT observation_id FROM public.contact_points WHERE value = '+17025550163');
+SELECT pg_temp.ok('the landing that held them goes to another car: one that stayed holds them', pg_temp.landings_with('+17025550163') ~ '^13[1-5] car 15$');
+UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(16) WHERE vehicle_id = pg_temp.car(15);
+UPDATE public.vehicles SET merged_into_vehicle_id = pg_temp.car(16) WHERE id = pg_temp.car(15);
+SELECT pg_temp.ok('the car is merged: one landing holds them there', pg_temp.landings_with('+17025550163') ~ '^13[1-5] car 16$');
+UPDATE public.vehicles SET merged_into_vehicle_id = NULL WHERE id = pg_temp.car(15);
+SELECT pg_temp.is('taken apart again, they are not that car''s words', pg_temp.landings_with('+17025550163'), NULL);
+UPDATE public.vehicle_observations SET vehicle_id = pg_temp.car(15) WHERE vehicle_id = pg_temp.car(16);
+SELECT pg_temp.ok('and are filed once where they belong', pg_temp.landings_with('+17025550163') ~ '^13[1-5] car 15$');
+DELETE FROM public.vehicle_observations WHERE vehicle_id = pg_temp.car(15);
+DELETE FROM public.vehicles WHERE id IN (pg_temp.car(15), pg_temp.car(16));
 
 -- 5. A writer never fails.
 ALTER FUNCTION public.contact_points_in(text) RENAME TO contact_points_in_away;
@@ -380,6 +436,10 @@ SELECT pg_temp.is(who || ': masked, with the page, the pages and the cars', pg_t
 INSERT INTO public.vehicles (id, listing_kind) VALUES (pg_temp.car(21), 'non_vehicle_item');
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, content_text) VALUES (pg_temp.row_id(66), pg_temp.car(21), 'listing', pg_temp.src('craigslist'), 'https://reno.craigslist.org/pts/66.html', '2026-05-01', 'wheels, 702-555-0101');
 SELECT pg_temp.is('a listing of parts under the same number is not one of the cars', pg_temp.as_role('anon', NULL, format('SELECT max(cars) || %L || bool_or(%L = ANY (also_on)) FROM public.vehicle_contact_points(%L)', ' ', pg_temp.car(21), pg_temp.car(1))), '3 false');
+INSERT INTO public.vehicles (id, merged_into_vehicle_id, is_public) VALUES (pg_temp.car(22), pg_temp.car(4), true), (pg_temp.car(23), pg_temp.car(4), false), (pg_temp.car(24), pg_temp.car(2), true);
+INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, content_text) VALUES (pg_temp.row_id(67), pg_temp.car(22), 'listing', pg_temp.src('sbx-cars'), 'https://example.com/67', '2026-05-01', 'left behind by a merge, 702-555-0167'),
+  (pg_temp.row_id(68), pg_temp.car(23), 'listing', pg_temp.src('sbx-cars'), 'https://example.com/68', '2026-05-01', 'on a private twin, 702-555-0168'), (pg_temp.row_id(69), pg_temp.car(4), 'listing', pg_temp.src('sbx-cars'), 'https://example.com/69', '2026-05-02', 'here too, 702-555-0167'), (pg_temp.row_id(70), pg_temp.car(24), 'listing', pg_temp.src('sbx-cars'), 'https://example.com/70', '2026-05-01', 'and on a car merged into car 2, 702-555-0167');
+SELECT pg_temp.is('what a merge left on the emptied car shows on the one it went into; a merged car counts as the one it went into', pg_temp.as_role('anon', NULL, format('SELECT string_agg(concat_ws(%L, source_url, pages, cars, array_length(also_on, 1)), %L) FROM public.vehicle_contact_points(%L) WHERE source_url ~ %L', ' ', ' | ', pg_temp.car(4), 'example.com')), 'https://example.com/69 2 2 1');
 SELECT pg_temp.is(who || ' has no way into the table', pg_temp.as_role(who, u, :rows_seen), '42501') FROM (VALUES ('anon', NULL::uuid), ('authenticated', :stranger::uuid), ('authenticated', :person::uuid)) x (who, u);
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, content_text) VALUES
   (pg_temp.row_id(64), pg_temp.car(3), 'listing', pg_temp.src('sbx-cars'), 'https://example.com/d/call-702-555-0164/64.html', '2026-05-03', '702-555-0164, lee@example.com'), (pg_temp.row_id(65), pg_temp.car(3), 'listing', pg_temp.src('sbx-cars'), 'https://example.com/?m=Kay%40example.com', '2026-05-03', 'kay@example.com');
@@ -418,7 +478,7 @@ CREATE TEMP TABLE first_points AS SELECT * FROM public.contact_points;
 SELECT pg_temp.ok('a second apply changes no contact point', NOT EXISTS ((TABLE first_points EXCEPT TABLE public.contact_points) UNION ALL (TABLE public.contact_points EXCEPT TABLE first_points)));
 SELECT pg_temp.is('nor a label, the later schedule, the check, the probe or the job', concat_ws(' ', (SELECT visibility FROM public.observation_properties WHERE property_key = 'contact_email'), (SELECT schedule FROM cron.job WHERE jobname = 'contact-points-fill'),
   (SELECT count(*) FROM public.done_checks), (SELECT count(*) FROM public.private_row_probes), (SELECT count(*) FROM public.job_registry), (SELECT jsonb_array_length(config_value -> 'jobs') FROM public.platform_config), (SELECT count(*) FROM public.schema_proposals), (SELECT count(done_at) FROM public.contact_points_fill)), 'shown */10 * * * * 1 1 1 2 2 2');
-SELECT pg_temp.is('its triggers', (SELECT string_agg(tgrelid::regclass::text || ' ' || n, ', ' ORDER BY tgrelid::regclass::text) FROM (SELECT tgrelid, count(*) n FROM pg_trigger WHERE tgname LIKE 'trg_zz_contact_points_%' GROUP BY 1) x), 'auction_comments 2, vehicle_observations 2, vehicles 1');
+SELECT pg_temp.is('its triggers', (SELECT string_agg(tgrelid::regclass::text || ' ' || n, ', ' ORDER BY tgrelid::regclass::text) FROM (SELECT tgrelid, count(*) n FROM pg_trigger WHERE tgname LIKE 'trg_zz_contact_points_%' GROUP BY 1) x), 'auction_comments 2, user_vehicle_discoveries 1, vehicle_observations 2, vehicles 1');
 SELECT pg_temp.is('three keys into the tables it cites', (SELECT string_agg(conname, ' ' ORDER BY conname) FROM pg_constraint WHERE conrelid = 'public.contact_points'::regclass AND contype = 'f' AND confrelid IN ('public.vehicles'::regclass, 'public.vehicle_observations'::regclass, 'public.auction_comments'::regclass)),
   'contact_points_comment_id_fkey contact_points_observation_id_fkey contact_points_vehicle_id_fkey');
 

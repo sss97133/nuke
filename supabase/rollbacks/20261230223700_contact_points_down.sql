@@ -23,6 +23,7 @@ BEGIN
       EXECUTE format('DROP TRIGGER IF EXISTS trg_zz_contact_points_insert ON public.%I', p_table);
       EXECUTE format('DROP TRIGGER IF EXISTS trg_zz_contact_points_update ON public.%I', p_table);
       EXECUTE format('DROP TRIGGER IF EXISTS trg_zz_contact_points_description ON public.%I', p_table);
+      EXECUTE format('DROP TRIGGER IF EXISTS trg_zz_contact_points_filed ON public.%I', p_table);
       IF to_regclass('public.contact_points') IS NOT NULL THEN
         EXECUTE format('ALTER TABLE public.contact_points DROP CONSTRAINT IF EXISTS %I', CASE p_table WHEN 'vehicles' THEN 'contact_points_vehicle_id_fkey'
           WHEN 'vehicle_observations' THEN 'contact_points_observation_id_fkey' ELSE 'contact_points_comment_id_fkey' END);
@@ -35,6 +36,7 @@ BEGIN
   END LOOP;
 END $f$;
 SELECT pg_temp.contact_points_detach('auction_comments');
+SELECT pg_temp.contact_points_detach('user_vehicle_discoveries');
 SELECT pg_temp.contact_points_detach('vehicle_observations');
 SELECT pg_temp.contact_points_detach('vehicles');
 
@@ -42,6 +44,7 @@ DROP FUNCTION IF EXISTS public.vehicle_contact_points(uuid);
 DROP FUNCTION IF EXISTS public.contact_points_fill_tick(text, integer, integer);
 DROP FUNCTION IF EXISTS public.trg_contact_points();
 DROP FUNCTION IF EXISTS public.contact_points_land(text, uuid[]);
+DROP FUNCTION IF EXISTS public.contact_points_landing(uuid, text);
 DROP FUNCTION IF EXISTS public.listing_labels_text(jsonb, jsonb);
 DROP FUNCTION IF EXISTS public.contact_points_in(text);
 DROP FUNCTION IF EXISTS public.may_hold_contact(text);
