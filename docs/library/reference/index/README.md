@@ -178,6 +178,8 @@ Updated: 2026-03-27
   `nuke_frontend/src/services/imageSetService.ts`. Migration:
   `20261008070000_native_album_source_capture.sql`; isolated assay:
   `scripts/tests/native-album-source.sql`.
+- **Car of a phone album**: `v_photo_album_cars`; writer `fold_photo_evidence(person)`. Migration:
+  `20261230193000_photo_album_cars.sql`; contract: `supabase/sql/test_photo_album_cars.sql`.
 - **Private garage correction intake/read**: `record_garage_owner_correction`,
   `get_my_garage_owner_corrections`; migration `20261008050000_garage_owner_corrections.sql`.
   Web fold: `nuke_frontend/src/hooks/garageOwnerCorrections.ts`. Contract and release

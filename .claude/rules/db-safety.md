@@ -66,8 +66,8 @@ Testimony is the rows that record what was observed, by whom, from what source a
   function of that name can write the store (contract: `supabase/sql/test_image_evidence_tables.sql`). That closed the
   latent path the `20261021220000` guard left: an `agent:` decision from a service-role caller whose outermost frame
   was named `decide_evidence` (no such function existed live). The owner-confirmation loop that ships the real
-  `decide_evidence` lists the name again in its own reviewed migration; the agent refusal stays. No writer exists
-  live yet (M1w, `20261021221000`, is not deployed).
+  `decide_evidence` lists the name again in its own reviewed migration; the agent refusal stays. One writer is
+  live, `fold_photo_evidence` (`20261230193000`); M1w's (`20261021221000`) are not deployed.
 - A data-only restore of these tables is a reviewed migration written for that restore, in one transaction: drop the 27
   guard triggers, load the rows, recreate the triggers `ENABLE ALWAYS` exactly as
   `20261021220000_image_evidence_tables.sql` does, and check that all 27 fire ALWAYS. Never `DISABLE TRIGGER`.
