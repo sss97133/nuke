@@ -33,6 +33,11 @@ const NEEDS = [
 ];
 const NOISE = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$/g;
 
+// psql's own lines are not SQL. \gset and its kin end a statement the way a semicolon does; \if, \else and \endif stand
+// between two, and read as the start of the next one they hid its BEGIN. Same length, so line numbers hold.
+const PSQL_ENDS = /\\g(?:set|exec|desc|x)?(?=[ \t]|$)[^\n]*/gm, PSQL_LINE = /^[ \t]*\\[a-z!?][^\n]*/gm;
+const withoutPsql = (sql) => sql.replace(PSQL_ENDS, (m) => ";".padEnd(m.length)).replace(PSQL_LINE, (m) => " ".repeat(m.length));
+
 // A statement on one line, without its comments, literals and quoted bodies.
 const bare = (text) => text.replace(NOISE, (m) => (/^(?:--|\/\*)/.test(m) ? " " : "''")).replace(/\s+/g, " ").trim();
 
@@ -40,7 +45,7 @@ export function violations(sql) {
   const allowed = allowMarkers(sql).get("needs-transaction") || new Set();
   const out = [];
   let open = false, atomic = false;
-  for (const { text, start } of splitStatements(sql)) {
+  for (const { text, start } of splitStatements(withoutPsql(sql))) {
     const s = bare(text);
     if (atomic) { atomic = !/^end\b/i.test(s); continue; } // CREATE FUNCTION ... BEGIN ATOMIC ...; ...; END
     if (/^create\b.*\bbegin atomic\b/i.test(s)) { atomic = !/\bend$/i.test(s); continue; }
