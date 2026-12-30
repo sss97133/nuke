@@ -41,21 +41,13 @@ Deno.test("money is written in its own currency", () => {
     ["$72,000", "EUR 72,000", "72,000 (currency not stated)"]);
 });
 
-Deno.test("a car row's euro price carries its conversion, or is left out when there is no rate", async () => {
-  const asked: unknown[] = [];
-  const db = (data: unknown, error: unknown = null) => ({ rpc: (f: string, a: unknown) => { asked.push([f, a]); return Promise.resolve({ data, error }); } });
-  const row: Record<string, unknown> = { sale_price: 72000, sale_date: "2026-12-20", sale_status: "sold" };
-  await stateSaleCurrency(db([{ amount_usd: 84000, fx_rate: 1.1667, fx_date: "2026-12-19", fx_source: "ecb" }]), row, "EUR");
-  same(asked, [["vehicle_sale_price_fx_usd", { p_amount: 72000, p_currency: "EUR", p_sale_date: "2026-12-20" }]]);
-  same(row, { sale_price: 72000, sale_date: "2026-12-20", sale_status: "sold", sale_price_currency: "EUR", sale_price_usd: 84000,
-    sale_price_fx_rate: 1.1667, sale_price_fx_date: "2026-12-19", sale_price_fx_source: "ecb" });
-  const none: Record<string, unknown> = { sale_price: 72000, sale_status: "sold" };
-  await stateSaleCurrency(db(null, { message: "no rate" }), none, "EUR");
-  same(none, { sale_status: "sold" });
-  for (const unit of ["USD", null]) {
-    const kept: Record<string, unknown> = { sale_price: 17500 };
-    await stateSaleCurrency(db(null), kept, unit);
-    same(kept, { sale_price: 17500 });
+Deno.test("a sale price in another currency carries it; dollars and an unstated currency add nothing", () => {
+  const row: Record<string, unknown> = { sale_price: 72000, sale_status: "sold" };
+  stateSaleCurrency(row, "EUR");
+  same(row, { sale_price: 72000, sale_status: "sold", sale_price_currency: "EUR" });
+  for (const [price, unit] of [[17500, "USD"], [17500, null], [null, "EUR"]] as const) {
+    const kept: Record<string, unknown> = { sale_price: price };
+    stateSaleCurrency(kept, unit);
+    same(kept, { sale_price: price });
   }
-  same(asked.length, 2);
 });

@@ -1623,7 +1623,7 @@ Deno.serve(async (req) => {
       }
       // Apply cleaned data from quality gate (strips HTML, nulls polluted fields, normalizes make)
       Object.assign(insertPayload, gateResult.cleaned);
-      await stateSaleCurrency(supabase, insertPayload, pageMoney.currency);
+      stateSaleCurrency(insertPayload, pageMoney.currency);
 
       const { result: { data: inserted, error }, heldBy } = await writeWithoutHeldVin(supabase, insertPayload,
         (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
@@ -2103,7 +2103,7 @@ Deno.serve(async (req) => {
         }
       }
 
-      await stateSaleCurrency(supabase, updatePayload, pageMoney.currency);
+      stateSaleCurrency(updatePayload, pageMoney.currency);
       // v4: a sale field that already holds a DIFFERENT value is superseded through the chokepoint
       // (correct_vehicle_sale_provenance_batch keeps the original + this page as the citation and
       // refuses a stale expectation). Gap-fills stay in the direct update with their Tetris receipts.
@@ -2213,6 +2213,7 @@ Deno.serve(async (req) => {
       if (identity.model) obsFields.model = identity.model;
       if (essentials.vin) obsFields.vin = essentials.vin;
       if (essentials.sale_price) obsFields.sale_price = essentials.sale_price;
+      stateSaleCurrency(obsFields, pageMoney.currency);
       if (essentials.high_bid) obsFields.high_bid = essentials.high_bid;
       if (essentials.mileage) obsFields.mileage = essentials.mileage;
       if (essentials.mileage_claim) obsFields.mileage_claim = essentials.mileage_claim;
@@ -2222,13 +2223,19 @@ Deno.serve(async (req) => {
       if (essentials.engine) obsFields.engine_size = essentials.engine;
       if (essentials.drivetrain) obsFields.drivetrain = essentials.drivetrain;
       if (bestBodyStyle) obsFields.body_style = bestBodyStyle;
+      const heldObservation: { testimonyOnly?: string[]; evidenceOnly?: Record<string, unknown> } =
+        heldVinObservation(vinHeldBy || vinWithheld ? essentials.vin : null);
       writeObservation(supabase, { writer: "extract-bat-core",
         vehicleId,
         source: { platform: "bat", url: listingUrlCanonical, trustScore: 0.85 },
         fields: obsFields,
         observationKind: essentials.sale_price ? "sale_result" : "listing",
         extractionMethod: "html_match",
-        ...heldVinObservation(vinHeldBy || vinWithheld ? essentials.vin : null),
+        ...heldObservation,
+        // a non-dollar price reaches the car row only with its currency, through the update above; this writer fills
+        // one column at a time and would land the bare number
+        ...(obsFields.sale_price_currency
+          ? { testimonyOnly: [...(heldObservation.testimonyOnly ?? []), "sale_price", "sale_price_currency"] } : {}),
       }).catch((e: any) => console.warn(`[BAT] observationWriter error for ${vehicleId}: ${e?.message}`));
     }
 

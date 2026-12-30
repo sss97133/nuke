@@ -936,6 +936,9 @@ Deno.serve(async (req: Request) => {
       sale_price: listing.auctionOutcome === 'sold' ? listing.salePrice || null : null,
       high_bid: listing.salePrice || null,
       ...(listing.auctionOutcome === 'sold' ? { sale_status: 'sold' } : {}),
+      // vehicles_sale_currency_guard adds the dollars; without a currency the price reads as dollars
+      ...(listing.auctionOutcome === 'sold' && listing.salePrice && listing.currency && listing.currency !== 'USD'
+        ? { sale_price_currency: listing.currency } : {}),
       ...(listing.auctionOutcome === 'reserve_not_met' ? { sale_status: 'not_sold' } : {}),
       bid_count: listing.bidCount || null,
       ...(listing.location ? (() => { const loc = parseLocation(listing.location); return { listing_location: loc.clean, listing_location_raw: loc.raw, listing_location_source: 'pcarmarket', listing_location_confidence: loc.confidence, listing_location_observed_at: new Date().toISOString() }; })() : {}),

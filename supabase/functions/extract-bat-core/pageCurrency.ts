@@ -48,20 +48,9 @@ export function moneyText(amount: number, currency: string | null): string {
 }
 
 /**
- * A car row's sale_price in another currency is written with its currency and its dollar conversion, or not at all.
- * vehicles.sale_price without a currency reads as dollars, and once the lot's event is labelled the database copies the
- * label to the car row and refuses it without the conversion (vehicles_sale_price_usd_required).
+ * A car row's sale_price in another currency is written with that currency; vehicles_sale_currency_guard adds the dollars
+ * (20261230235910), or keeps the amount off the row when no rate exists for its day. Without one it reads as dollars.
  */
-export async function stateSaleCurrency(db: any, row: Record<string, any>, currency: string | null): Promise<void> {
-  if (!currency || currency === "USD" || !(Number(row.sale_price) > 0)) return;
-  const { data, error } = await db.rpc("vehicle_sale_price_fx_usd",
-    { p_amount: row.sale_price, p_currency: currency, p_sale_date: row.sale_date ?? null });
-  const fx = Array.isArray(data) ? data[0] : data;
-  if (error || fx?.amount_usd == null) {
-    console.warn(`[currency] ${currency} sale has no dollar rate, car row keeps no price: ${error?.message ?? "no rate"}`);
-    delete row.sale_price;
-    return;
-  }
-  Object.assign(row, { sale_price_currency: currency, sale_price_usd: fx.amount_usd, sale_price_fx_rate: fx.fx_rate,
-    sale_price_fx_date: fx.fx_date, sale_price_fx_source: fx.fx_source });
+export function stateSaleCurrency(row: Record<string, any>, currency: string | null): void {
+  if (currency && currency !== "USD" && Number(row.sale_price) > 0) row.sale_price_currency = currency;
 }
