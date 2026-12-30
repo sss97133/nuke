@@ -78,6 +78,10 @@ BEGIN
     SELECT m.id,m.source,m.listing_url,m.posted_at FROM public.map_listing_members(v_timing_input_state,v_timing_input_county,v_timing_input_zip,p_query->>'p_city',
       p_query->>'p_make',p_query->>'p_body',(p_query->>'p_year_min')::int,(p_query->>'p_year_max')::int,
       (p_query->>'p_posted_from')::timestamptz,(p_query->>'p_posted_before')::timestamptz) m
+    -- the same place rule as the first read, so this one is no wider
+    WHERE NOT v_timing_input_coarse OR CASE WHEN v_timing_input_zip IS NOT NULL OR p_query->>'p_city' IS NOT NULL THEN false
+                                  WHEN v_timing_input_county IS NOT NULL THEN m.zip IS NULL
+                                  WHEN v_timing_input_state IS NOT NULL THEN m.county_fips IS NULL ELSE m.state IS NULL END
   ), members AS MATERIALIZED (
     SELECT m.id,coalesce(nullif(m.source,''),'Source unrecorded') AS source,m.listing_url,m.posted_at,v.year,v.make,v.model
     FROM matches m JOIN cars v ON v.id=m.id
