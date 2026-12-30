@@ -967,12 +967,12 @@ struct VehicleBuyerNextStep: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 4)
+            .padding(.horizontal, NukeSpace.lg).padding(.vertical, NukeSpace.md)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .nukeSurface(radius: 16)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 16))
+        .buttonStyle(.plain)
         .padding(.horizontal, NukeSpace.lg)
         .padding(.vertical, NukeSpace.sm)
         .accessibilityIdentifier("vehicle.buyer.inspect")

@@ -172,10 +172,10 @@ struct VehicleWorkNowBlock: View {
             }
             Text(item.question ?? "").font(.footnote).foregroundStyle(.secondary).lineLimit(2)
         }
-        .padding(NukeSpace.md)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // A row of the Work card, flush with its heading: the card is the ground.
+        .padding(.vertical, NukeSpace.sm)
+        .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
         .contentShape(Rectangle())
-        .nukeSurface(radius: 14)
     }
 
     // MARK: Work days
@@ -213,7 +213,8 @@ struct VehicleWorkNowBlock: View {
         }
         .padding(6)
         .frame(width: side, alignment: .leading)
-        .nukeSurface(radius: 16)
+        // The tile sits on the Work card, so it takes the next grouped shade up.
+        .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
