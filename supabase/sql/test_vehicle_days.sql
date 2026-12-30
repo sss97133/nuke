@@ -77,11 +77,12 @@ SET check_function_bodies = off;
 \ir ../migrations/20261230021000_work_sessions_place_from_library.sql
 \ir ../rollbacks/20261230101517_work_days_down.sql
 \ir ../migrations/20261230101517_work_days.sql
+CREATE TEMP TABLE start_job AS SELECT jobid, jobname, schedule, command FROM cron.job;
+CREATE TEMP TABLE start_register AS SELECT * FROM public.job_registry;
 \ir ../rollbacks/20261230133412_vehicle_days_down.sql
 GRANT EXECUTE ON FUNCTION public.get_vehicle_contribution_days(uuid) TO anon, authenticated, service_role;
 CREATE TEMP TABLE start_state AS SELECT proname, md5(prosrc) AS body, proacl::text AS acl, prosecdef, proconfig::text AS cfg FROM pg_proc
  WHERE proname IN ('work_sessions_place_from_library', 'get_vehicle_contribution_days', 'derive_work_sessions_due', 'derive_work_sessions', 'work_visits', 'day_at_longitude');
-CREATE TEMP TABLE start_job AS SELECT jobname, schedule, command FROM cron.job;
 SELECT pg_temp.is('the starting bodies are the live ones', (SELECT string_agg(left(body, 8), ' ' ORDER BY proname) FROM start_state WHERE proname IN ('derive_work_sessions_due', 'get_vehicle_contribution_days', 'work_sessions_place_from_library')),
   'cc3bc3f2 ad398bd1 025caec9');
 CREATE FUNCTION pg_temp.sign_in(p integer, r text DEFAULT NULL) RETURNS void LANGUAGE sql AS $$
@@ -271,6 +272,8 @@ UPDATE public.work_sessions SET at_longitude = 10 WHERE id = pg_temp.k(801);
 SELECT pg_temp.is('a session on the wrong day is counted', pg_temp.counted(), '1 of 14');
 SELECT public.work_sessions_set_longitude(pg_temp.k(1));
 SELECT pg_temp.ok('the row says what it counts and no person', (SELECT expectation ~ 'holds the days' AND said_done_in = 'migration 20261230133412' AND count_sql !~* '[0-9a-f]{8}-' FROM public.done_checks));
+SELECT pg_temp.ok('the job keeps its id and its register row, which says what it does now', (SELECT jobid FROM cron.job WHERE jobname = 'place-work-sessions') = (SELECT jobid FROM start_job WHERE jobname = 'place-work-sessions')
+  AND (SELECT purpose ~ 'at_longitude' AND budget_basis ~ 'days step' AND budget_set_by = 'migration 20261230133412_vehicle_days' AND defined_in ~ '20261230133412' FROM public.job_registry WHERE jobname = 'place-work-sessions'));
 SELECT pg_temp.ok('the column has an owner', EXISTS (SELECT 1 FROM public.pipeline_registry WHERE table_name = 'work_sessions' AND column_name = 'at_longitude' AND do_not_write_directly));
 
 -- Again, on a moved-on body, and undone.
@@ -282,7 +285,8 @@ SELECT pg_temp.ok('a second apply changes nothing', (SELECT string_agg(proname |
 \ir ../rollbacks/20261230133412_vehicle_days_down.sql
 SELECT pg_temp.ok('undone: the bodies and grants that were live', NOT EXISTS (SELECT 1 FROM start_state s LEFT JOIN pg_proc p ON p.proname = s.proname AND p.pronamespace = 'public'::regnamespace
   WHERE (md5(p.prosrc), p.prosecdef, p.proconfig::text) IS DISTINCT FROM (s.body, s.prosecdef, s.cfg) OR (s.proname <> 'day_at_longitude' AND p.proacl::text IS DISTINCT FROM s.acl)));
-SELECT pg_temp.ok('undone: the job as it was', (SELECT array_agg((jobname, schedule, command) ORDER BY jobname) FROM cron.job) = (SELECT array_agg((jobname, schedule, command) ORDER BY jobname) FROM start_job));
+SELECT pg_temp.ok('undone: the job as it was, in the schedule and in the register', (SELECT array_agg((jobid, jobname, schedule, command) ORDER BY jobname) FROM cron.job) = (SELECT array_agg((jobid, jobname, schedule, command) ORDER BY jobname) FROM start_job)
+  AND NOT EXISTS (SELECT * FROM public.job_registry EXCEPT SELECT * FROM start_register) AND NOT EXISTS (SELECT * FROM start_register EXCEPT SELECT * FROM public.job_registry));
 SELECT pg_temp.ok('undone: columns, folds and reader gone', NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.work_sessions'::regclass AND attname IN ('days', 'at_longitude') AND NOT attisdropped)
   AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname IN ('get_vehicle_days', 'vehicle_photo_days', 'vehicle_track', 'work_sessions_misplaced', 'work_sessions_set_longitude', 'days_at_longitude')));
 BEGIN;

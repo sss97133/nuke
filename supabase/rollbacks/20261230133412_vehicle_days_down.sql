@@ -3,20 +3,15 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
-DO $job$
-BEGIN
-  PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'place-work-sessions';
-  PERFORM cron.schedule('place-work-sessions', '22,52 * * * *',
-    $cmd$SET lock_timeout = '5s'; SELECT public.work_sessions_place_from_library(b.user_id) FROM (SELECT m.user_id FROM public.library_career_map_builds m ORDER BY m.built_at DESC LIMIT 5) b;$cmd$);
-END
-$job$;
-
-SELECT public.job_registry_register('place-work-sessions', 'library',
-  'Sets work_sessions.place_id from the car''s own located photos, else from the person''s library around the session, for the five most recently built maps.',
-  9000, 2, 0.2, interval '1 day', 0.02,
+SELECT cron.schedule('place-work-sessions', '22,52 * * * *',
+  $cmd$SET lock_timeout = '5s'; SELECT public.work_sessions_place_from_library(b.user_id) FROM (SELECT m.user_id FROM public.library_career_map_builds m ORDER BY m.built_at DESC LIMIT 5) b;$cmd$);
+SELECT public.job_registry_set_budget('place-work-sessions', 9000, 2, 0.2, interval '1 day', 0.02,
   'Two runs an hour. 1,000 sessions in 1.4 s round trip, read-only, 2026-12-30. With nothing due a run reads one person''s sessions by index. Inside the role''s 10 s statement_timeout, which the job does not raise.',
-  'migration 20261230021000_work_sessions_place_from_library', false, 3,
-  'supabase/migrations/20261230021000_work_sessions_place_from_library.sql');
+  'migration 20261230021000_work_sessions_place_from_library');
+UPDATE public.job_registry
+   SET purpose = 'Sets work_sessions.place_id from the car''s own located photos, else from the person''s library around the session, for the five most recently built maps.',
+       defined_in = 'supabase/migrations/20261230021000_work_sessions_place_from_library.sql'
+ WHERE jobname = 'place-work-sessions';
 
 CREATE OR REPLACE FUNCTION public.get_vehicle_contribution_days(p_vehicle_id uuid)
  RETURNS TABLE(day date, kind text, n integer)
