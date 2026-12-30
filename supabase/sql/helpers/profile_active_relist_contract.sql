@@ -111,6 +111,7 @@ BEGIN
   END LOOP;
 END $$;
 ROLLBACK;
+\ir profile_lot_day_contract.sql
 \ir ../../rollbacks/20261228220506_profile_active_relist_down.sql
 \ir ../../rollbacks/20261228220506_profile_active_relist_down.sql
 SELECT pg_temp.ok('relist rollback restores the original body and attributes', pg_temp.at('vehicle_profile_read','1d141745')

@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { day, formatMeasure } from './format';
+import { day, formatMeasure, sourceEventDate } from './format';
 import { Text } from './Text';
 import type { Claim } from './types';
 
@@ -21,6 +21,9 @@ export default function AuctionRecording({
   claim, recording, sourceName, logoUrl, url, lotNumber, auctionName, lotLine, startLabel, closeVideo,
 }: Props) {
   const video = claim.source.video;
+  const eventDate = sourceEventDate(claim.source);
+  const recordingDay = eventDate === undefined ? day(claim.priceEvent?.on ?? claim.observed_at)
+    : eventDate?.precision === 'unrecorded' ? 'Date on file ' + day(eventDate.on) : day(eventDate?.on);
   const priceDisplay =
     claim.source.video?.priceText ??
     (typeof claim.value === 'number' && claim.unit === 'USD' ? formatMeasure(claim.value, 'USD') : String(claim.value));
@@ -82,7 +85,7 @@ export default function AuctionRecording({
               <div className="k-video-modal__overlay">
                 {logoUrl && <img className="k-video-modal__stage-logo" src={logoUrl} alt={sourceName} />}
                 <Text role="label">
-                  {[lotLine || sourceName, day(claim.priceEvent?.on ?? claim.observed_at)].filter(Boolean).join(' · ')}
+                  {[lotLine || sourceName, recordingDay].filter(Boolean).join(' · ')}
                 </Text>
                 <Text role="figure">{priceDisplay}</Text>
                 <div className="k-video-modal__cta-row">

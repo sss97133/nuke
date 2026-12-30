@@ -34,6 +34,8 @@ export type Source = {
   label?: string | null;
   logoUrl?: string | null;
   lotNumber?: string | null;
+  /** UTC date on the linked sale record. Only day precision dates the sale itself. */
+  eventDate?: { on: string; precision: 'day' | 'unrecorded' } | null;
   auctionName?: string | null;
   video?: SaleVideoMoment | null;
 };
