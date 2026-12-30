@@ -1,9 +1,10 @@
 /**
- * The shop reader against made-up shops: no network, no clock. Each shop answers by path and counts what it was asked.
+ * The two shop readers (feed.ts for Shopify, store.ts for an open WooCommerce store) against made-up shops: no network, no clock. Each shop answers by path and counts what it was asked.
  *   deno test --node-modules-dir=none supabase/functions/concierge-partner/feed.test.ts
  */
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
 import { availability, type Key, keyOf, kindOf, pieceOf, plain, type Product, readShop, retryAfter } from "./feed.ts";
+import { readStore, robots, storePiece, type StoreProduct } from "./store.ts";
 
 type Answer = { status?: number; body?: unknown; headers?: Record<string, string>; takes?: number };
 const LOCKED: Answer = {
@@ -191,4 +192,125 @@ Deno.test("fields: what is unset is null, a pre-order says so, a kind is a whole
   assertEquals(plain("<style>.a{color:red}</style><p>Linen&amp;silk</p>\n<b>dress</b>\u0000"), "Linen&amp;silk dress");
   assertEquals(plain("a".repeat(599) + "\u{1F41A}"), "a".repeat(599));
   assertEquals([retryAfter("7", 0), retryAfter("Wed, 30 Dec 2026 06:01:00 GMT", Date.parse("2026-12-30T06:00:00Z")), retryAfter(null, 0), retryAfter("soon", 0)], [7, 60, null, null]);
+});
+
+// ---- An open WooCommerce store ----
+
+const item = (id: number, price = "27000", more: Partial<StoreProduct> = {}): StoreProduct => ({
+  id, name: `Piece ${id}`, permalink: `https://shop.example/product/${id}/`, sku: "", on_sale: false, is_in_stock: true, is_on_backorder: false,
+  short_description: "", description: `<p>About ${id}</p>`, price_html: "<bdi>270,00&nbsp;<span>&euro;</span></bdi>",
+  prices: { price, regular_price: price, price_range: null, currency_code: "EUR", currency_minor_unit: 2 },
+  images: [{ src: `https://shop.example/${id}.jpg` }], categories: [{ name: "Shoes", link: "https://shop.example/cat/shoes/" }], variations: [], ...more,
+});
+const items = (from: number, n: number, more: Partial<StoreProduct> = {}) => Array.from({ length: n }, (_, i) => item(from + i, "27000", more));
+const V1 = "/wp-json/wc/store/v1/products", OLD = "/wp-json/wc/store/products";
+const leaf = (n: number, root = V1) => `${root}?catalog_visibility=catalog&per_page=100&page=${n}`;
+const says = (total: number, body: StoreProduct[]) => ({ body, headers: { "x-wp-total": `${total}`, "x-wp-totalpages": `${Math.ceil(total / 100)}` } });
+const open = (s: ReturnType<typeof shop>) => readStore("shop.example", s.io);
+
+Deno.test("an open store: its robots.txt first, then what its catalogue shows, page by page to its own count", async () => {
+  const s = shop({ [leaf(1)]: says(102, items(1, 100)), [leaf(2)]: says(102, items(101, 2)) });
+  const { pieces, reading } = await open(s);
+  assertEquals(s.paths(), ["/robots.txt", leaf(1), leaf(2)]);
+  assertEquals(s.slept, [1000, 1000]);
+  assertEquals([pieces.length, reading.published, reading.pages, reading.ended, reading.stopped, reading.refused], [102, 102, 2, true, undefined, undefined]);
+  assertEquals([reading.method, reading.currency], ["woocommerce_store_api", "EUR"]);
+  assertEquals(reading.witness, { external_id: "1", price: 270, price_currency: "EUR", url: `https://shop.example${V1}` });
+  assertEquals(pieces[0], {
+    name: "Piece 1", description: "About 1", kind: "retail_item", price: 270, price_unit: "each",
+    media: [{ url: "https://shop.example/1.jpg", type: "image", source: "shop.example" }],
+    structured_data: {
+      product_type: "Shoes", brand: null, categories: ["Shoes"], sku: null, compare_at_price: null, variant_count: 0,
+      availability: { in_stock: true, backorder: false },
+    },
+    observed_at: "2026-12-30T06:00:02.400Z", provenance: { external_id: "1", url: "https://shop.example/product/1/" },
+  });
+});
+
+Deno.test("a store that is not read to its own count says so, and hands on what it read", async () => {
+  const gone = shop({ [leaf(1)]: says(150, items(1, 100)), [leaf(2)]: { status: 500, body: "" } });
+  const { pieces, reading } = await open(gone);
+  assertEquals([pieces.length, reading.published, reading.ended, reading.refused?.wants], [100, 150, false, undefined]);
+  assertMatch(reading.stopped!, /page=2 answered 500/);
+  const short = await open(shop({ [leaf(1)]: says(150, items(1, 100)), [leaf(2)]: says(150, items(100, 49)) })); // one piece twice, one missed
+  assertEquals([short.pieces.length, short.reading.published, short.reading.ended], [148, 150, true]);
+});
+
+Deno.test("what a store closes is not asked for, and its no is the end of it", async () => {
+  const closed = shop({ "/robots.txt": { body: "User-agent: *\nDisallow: /wp-json/" }, [leaf(1)]: says(1, items(1, 1)) });
+  const { pieces, reading } = await open(closed);
+  assertEquals([closed.paths(), pieces.length, reading.refused?.wants, reading.refused?.path], [["/robots.txt"], 0, "left_alone", "/robots.txt"]);
+  assertMatch(reading.stopped!, /^its robots\.txt closes/);
+  for (const status of [401, 403, 451]) {
+    const s = shop({ [leaf(1)]: { status, body: "" } });
+    const no = await open(s);
+    assertEquals([s.paths(), no.reading.refused?.status, no.reading.refused?.wants], [["/robots.txt", leaf(1)], status, "left_alone"]);
+  }
+  const later = await open(shop({ [leaf(1)]: { status: 429, body: "", headers: { "retry-after": "3600" } } }));
+  assertEquals([later.reading.refused?.wants, later.reading.refused?.retry_after_s], [undefined, 3600]); // not now is not never
+  const broken = await open(shop({ "/robots.txt": { status: 500, body: "" }, [leaf(1)]: says(1, items(1, 1)) }));
+  assertEquals([broken.pieces.length, broken.reading.refused?.wants], [0, undefined]); // a robots.txt nobody can read allows nothing
+});
+
+Deno.test("a store's crawl-delay is kept, and too many requests are waited out for the time it asks", async () => {
+  const slow = shop({ "/robots.txt": { body: "User-agent: *\nCrawl-delay: 10\nDisallow: /cart" }, [leaf(1)]: says(101, items(1, 100)), [leaf(2)]: says(101, items(101, 1)) });
+  assertEquals([(await open(slow)).pieces.length, slow.slept], [101, [10_000, 10_000]]);
+  const busy = shop({ [leaf(1)]: [{ status: 429, body: "", headers: { "retry-after": "5" } }, says(1, items(1, 1))] });
+  assertEquals([(await open(busy)).pieces.length, busy.slept.includes(5000)], [1, true]);
+});
+
+Deno.test("robots.txt: our own name before everyone's, the longest rule first, a tie allows", () => {
+  const can = (file: string, path = `${V1}?per_page=100`) => robots(file).allows(path);
+  assertEquals([can(""), can("User-agent: *\nDisallow:"), can("User-agent: *\nDisallow: /")], [true, true, false]);
+  assert(can("User-agent: *\nDisallow: /wp-json/ # the API\nAllow: /wp-json/wc/store/"));
+  assert(can("User-agent: *\nDisallow: /wp-json/wc\nAllow: /wp-json/wc"));
+  assert(can("User-agent: *\nDisallow: /\n\nUser-agent: Deno\nDisallow: /cart"));
+  assert(!can("User-agent: GPTBot\nUser-agent: *\nCrawl-delay: 2\nDisallow: /wp-json"));
+  assert(can("User-agent: GPTBot\nDisallow: /\nUser-agent: *\nDisallow: /cart"));
+  assert(!can("User-agent: *\nDisallow: /*?*per_page="));
+  assert(can("User-agent: *\nDisallow: /*?*orderby=\nDisallow: /wp-json$"));
+});
+
+Deno.test("a store that lists every piece once per language is read in English, and counted that way", async () => {
+  const [fr, en] = ["product", "en/product"].map((w) => (id: number) => item(id, "27000", { permalink: `https://shop.example/${w}/${id}/` }));
+  const { pieces, reading } = await open(shop({ [leaf(1)]: says(6, [fr(1), fr(2), fr(3), en(11), en(12), en(13)]) }));
+  assertEquals(pieces.map((p) => p.provenance.external_id), ["11", "12", "13"]);
+  assertEquals([reading.published, reading.other_language, reading.witness?.external_id], [3, 3, "11"]);
+  const few = await open(shop({ [leaf(1)]: says(5, [fr(1), fr(2), fr(3), fr(4), en(11)]) })); // one piece translated is no translated store
+  assertEquals([few.pieces.length, few.reading.published, few.reading.other_language], [5, 5, undefined]);
+});
+
+Deno.test("prices in two currencies prove neither", async () => {
+  const usd = item(2, "9900", { prices: { price: "9900", currency_code: "USD", currency_minor_unit: 2 } });
+  const { pieces, reading } = await open(shop({ [leaf(1)]: says(2, [item(1), usd]) }));
+  assertEquals([pieces.length, reading.witness], [0, undefined]);
+  assertMatch(reading.stopped!, /in EUR and in USD/);
+});
+
+Deno.test("an old store: the address without a version, whole euros, and 0 where it gives no price", async () => {
+  const whole = (id: number, price: string) => item(id, price, { prices: { price, currency_code: "EUR" } });
+  const s = shop({ [leaf(1, OLD)]: says(2, [whole(1, "0"), whole(2, "120")]) });
+  const { pieces, reading } = await open(s);
+  assertEquals(s.paths(), ["/robots.txt", leaf(1), leaf(1, OLD)]);
+  assertEquals([pieces.map((p) => p.price), reading.witness?.external_id, reading.ended], [[null, 120], "2", true]);
+  const none = await open(shop({}));
+  assertMatch(none.reading.stopped!, /products\?.* answered 404/);
+  assertMatch((await open(shop({ [leaf(1)]: { body: "<html>Soon</html>" } }))).reading.stopped!, /answered a page, not the feed/);
+});
+
+Deno.test("a store's fields: a name as people read it, the broad section, what a price is for, four different photographs", () => {
+  const as = (more: Partial<StoreProduct>) => storePiece(item(1, "27000", more), "shop.example", "t");
+  assertEquals(as({ name: "House &#8211; L&#8217;&Eacute;t&#xE9; &amp; co" }).name, "House – L’&Eacute;té & co");
+  assertEquals(as({ name: "Pearl &#55357; &#0;ring" }).name, "Pearl ring"); // half an emoji, and a letter PostgreSQL has not
+  const cat = (name: string, path: string) => ({ name, link: `https://shop.example/${path}/` });
+  assertEquals(as({ categories: [cat("Mid Heels", "cat/shoes/mid-heels"), cat("Shoes &amp; Bags", "cat/shoes")] }).structured_data.product_type, "Shoes & Bags");
+  assertEquals(as({ categories: [cat("Non classé", "cat/non-classe")] }).structured_data.product_type, null);
+  assertEquals(as({ categories: [cat("Paintings", "cat/paintings")] }).kind, "artwork");
+  for (const [shown, unit] of [["45,00&nbsp;&euro; <small>/ day</small>", "day"], ["45 € par personne", "person"], ["45 € / séance", "séance"], ["45 € / pièce", "each"],
+    ["45 € HT / 50 € TTC", "each"], ["From 45 € – 90 €", "each"]]) assertEquals(as({ price_html: shown }).price_unit, unit, shown);
+  const range = { price: "4500", regular_price: "6000", price_range: { min_amount: "4500", max_amount: "9000" }, currency_code: "EUR", currency_minor_unit: 2 };
+  const priced = (more: Partial<StoreProduct> = {}) => { const { compare_at_price, price_min, price_max } = as({ prices: range, ...more }).structured_data; return [compare_at_price, price_min, price_max]; };
+  assertEquals([priced(), priced({ on_sale: true }), priced({ on_sale: true, price_html: "45 € / day" })], [[null, 45, 90], [60, 45, 90], [undefined, undefined, undefined]]);
+  assertEquals(as({ images: ["a", "a", "b", "", "c", "d", "e"].map((src) => ({ src })) }).media, ["a", "b", "c", "d"].map((url) => ({ url, type: "image" as const, source: "shop.example" })));
+  assertEquals(as({ is_in_stock: false }).structured_data.availability, { in_stock: false, backorder: false });
 });

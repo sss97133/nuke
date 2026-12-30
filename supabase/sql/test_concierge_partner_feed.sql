@@ -5,8 +5,9 @@
 -- a refusal is written down, asked again later, one shop a tick, and fails the job when it lasts; the saved prices of three shops stop
 -- claiming euros; a link to a piece opens the row that has replaced it (20261230142300_mag_shop_piece_links.sql); a whole reading closes the
 -- shop's rows in another currency (20261230161200_concierge_partner_other_currency.sql); each shop that refuses is a failure of its own, and
--- one that keeps asking for a signature is asked once a week (20261230162400_concierge_partner_each_refusal.sql). What a guest gets is
--- read signed out, through the live readers.
+-- one that keeps asking for a signature is asked once a week (20261230162400_concierge_partner_each_refusal.sql); an open store, whose shop
+-- did not sign up, is read by the same rules, more seldom, never sold from and never asked again after a no
+-- (20261230194700_concierge_open_stores.sql). What a guest gets is read signed out, through the live readers.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int / 10000 <> 17
@@ -106,7 +107,8 @@ CREATE FUNCTION public.mag_canon_brand_base(raw text) RETURNS text LANGUAGE sql 
 RESET lock_timeout; RESET statement_timeout;
 
 -- Five shops as they stood on 2026-12-30, under their live connection ids, a sixth that was invited and never answered, and a restaurant.
-CREATE FUNCTION public.org(shop text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT md5(shop)::uuid $$;
+CREATE FUNCTION public.org(shop text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT CASE shop WHEN 'carla' THEN '535fd1da-5dae-4375-9aaa-4486e08f632c'
+  WHEN 'kalinas' THEN '7f0ad450-53a3-4df5-853a-eb6f95635bcc' WHEN 'moon' THEN 'd15f4074-0edb-4f71-b1ee-3088119387d8' ELSE md5(shop) END::uuid $$;
 INSERT INTO public.organizations (id, business_name) SELECT org(s), s FROM unnest('{calypso,poupette,zolty,lolita,mc2,invited,restaurant}'::text[]) s;
 INSERT INTO public.concierge_partner_connections (id, org_id, channel, endpoint, status, last_error, next_sync_at) VALUES
   ('d337c727-c371-48f1-9a03-c0c438d5f236', org('calypso'), 'shopify', 'calypso.example', 'error', 'shopify public feed 429', '2026-10-14 02:00Z'),
@@ -115,6 +117,7 @@ INSERT INTO public.concierge_partner_connections (id, org_id, channel, endpoint,
   ('494bebcd-88bd-4f73-b437-b277c0a94c33', org('lolita'), 'shopify', 'lolita.example', 'error', 'shopify public feed 429', '2026-10-14 04:00Z'),
   ('8bb63d1c-1d1d-469a-9516-152c551595fd', org('mc2'), 'shopify', 'mc2.example', 'error', 'shopify public feed 429', '2026-10-14 05:00Z'),
   (md5('invited-connection')::uuid, org('invited'), 'shopify', NULL, 'invited', NULL, NULL);
+UPDATE public.concierge_partner_connections SET created_at = '2026-07-02';
 CREATE FUNCTION public.conn(shop text) RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS
 $$ SELECT id FROM public.concierge_partner_connections WHERE org_id = public.org(shop) $$;
 INSERT INTO public.concierge_products (org_id, name, kind, price, source, method, observed_at, trust, status, provenance, media, structured_data)
@@ -159,6 +162,25 @@ INSERT INTO public.concierge_partner_sync_runs (id, connection_id, started_at, f
 RESET lock_timeout; RESET statement_timeout;
 \ir ../migrations/20261230162400_concierge_partner_each_refusal.sql
 RESET lock_timeout; RESET statement_timeout;
+-- Three shops with an open store, under their live ids, as the readings of July left them: two stores list every piece once per language, and
+-- two of Carla's pieces were saved again from the shop's front page.
+INSERT INTO public.organizations (id, business_name) SELECT org(s), s FROM unnest('{carla,kalinas,moon}'::text[]) s;
+INSERT INTO public.concierge_products (org_id, name, kind, price, source, method, observed_at, trust, provenance, media)
+SELECT org(v.shop), v.name, 'retail_item', v.price, v.shop || '.example', 'woocommerce_store_api', '2026-07-20', 'T2',
+       jsonb_build_object('woo_product_id', v.id, 'sku', v.sku, 'url', 'https://' || v.shop || '.example/' || v.tongue || 'product/' || v.id),
+       jsonb_build_array(jsonb_build_object('url', 'https://' || v.shop || '.example/' || v.photo || '.jpg'))
+  FROM (VALUES
+    ('kalinas', 52632, '', 'Bague', 245, '', 'ring'), ('kalinas', 54136, 'en/', 'Ring', 245, '', 'ring-01'), ('kalinas', 601, '', 'Collier', 100, '', 'necklace'),
+    ('kalinas', 602, 'en/', 'Necklace', 110, '', 'necklace'), ('kalinas', 603, '', 'Broche', 245, '', 'brooch'),
+    ('moon', 701, '', 'Affiche', 50, 'P1', 'poster-fr'), ('moon', 702, 'en/', 'Poster', 50, 'P1', 'poster-en'),
+    ('carla', 801, '', 'House – Slipper 95', 715, 'S', 'slipper'), ('carla', 802, '', 'House – Lenses – Blue', 900, 'L', 'lenses')
+  ) v(shop, id, tongue, name, price, sku, photo);
+INSERT INTO public.concierge_products (org_id, name, source, method, observed_at) VALUES
+  (org('carla'), 'House - Slipper 95', 'merchant_site', 'agent_scrape', '2026-07-03'), (org('carla'), 'House - Lenses Lenses - Blue', 'merchant_site', 'agent_scrape', '2026-07-03'),
+  (org('carla'), 'A private viewing', 'concierge', 'written_by_hand', '2026-07-03');
+\ir ../migrations/20261230194700_concierge_open_stores.sql
+RESET lock_timeout; RESET statement_timeout;
+CREATE TABLE public.stores_added AS SELECT *, now() AS looked_at FROM public.concierge_partner_connections WHERE channel = 'woocommerce';
 -- What became of a shop's closed rows: piece, price, currency, whether it still stands open, where it leads, and why.
 CREATE FUNCTION public.closed(shop text) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER AS $$
   SELECT string_agg(concat_ws(' ', split_part(o.name, ' ', 2), o.price, o.currency, o.observed_at::date, CASE WHEN o.is_superseded THEN 'closed' ELSE 'open' END,
@@ -317,12 +339,74 @@ SELECT ok('twice an hour, inside its budget', (SELECT schedule = '23,53 * * * *'
 
 SELECT ok('a feed not read for two days fails the job and says which', concierge_partner_feeds_check() ->> 'status' = 'failed' AND concierge_partner_feeds_check() -> 'late' @> '[{"shop": "lolita.example"}, {"shop": "zolty.example"}]');
 SELECT concierge_partner_miss(run(s), 'asked for a signature', '{"refused": {"status": 429, "wants": "signature"}}') IS NOT NULL AS told FROM unnest('{zolty,lolita}'::text[]) s;
-SELECT ok('whatever the shops answered, and with their answer', (SELECT got @> '{"status": "failed", "feeds": 4, "read_whole": 2}' AND jsonb_array_length(got -> 'late') = 2
+SELECT ok('whatever the shops answered, and with their answer', (SELECT got @> '{"status": "failed", "feeds": 7, "read_whole": 2}' AND jsonb_array_length(got -> 'late') = 2
   AND got #>> '{late,0,shop}' = 'lolita.example' AND got #>> '{late,0,last_error}' ~ '^asked for a signature \[.* UTC\]$' FROM concierge_partner_feeds_check() got));
 SELECT ok('and the job''s kept reading says so', (SELECT reading ->> 'status' = 'failed' FROM job_assay_readings WHERE jobname = 'concierge-partner-sync'));
 UPDATE concierge_partner_connections SET status = 'revoked' WHERE id IN (conn('zolty'), conn('lolita'));
 SELECT concierge_partner_feeds_check() AS got \gset
-SELECT ok('it passes once every feed still asked was read whole, and a shop no longer asked is no failure', :'got'::jsonb = '{"status": "passed", "feeds": 2, "read_whole": 2, "late": []}' AND refusing() IS NULL);
+SELECT ok('it passes once every feed still asked was read whole; a shop no longer asked is no failure, nor one just added', :'got'::jsonb - 'left_alone'
+  = '{"status": "passed", "feeds": 5, "read_whole": 2, "late": []}' AND refusing() IS NULL);
+SELECT ok('it names the shops that are left alone, with their answer', jsonb_path_query_array(:'got', '$.left_alone[*].shop') = '["lolita.example", "poupette.example", "zolty.example"]'
+  AND :'got'::jsonb #>> '{left_alone,0,last_error}' ~ '^asked for a signature');
+
+-- An open store: the shop did not sign up.
+CREATE FUNCTION public.shelf(shop text) RETURNS text LANGUAGE sql STABLE AS
+$$ SELECT string_agg(concat_ws(' ', name, price), ', ' ORDER BY name COLLATE "C") FROM public.live(shop) $$;
+SELECT ok('a piece a store lists in two languages stood on the shelf twice; it stands there once, in English, and one listed once stays',
+  shelf('kalinas') = 'Broche 245, Necklace 110, Ring 245' AND shelf('moon') = 'Poster 50');
+SELECT ok('a piece saved twice stands there once too, and what only a person wrote down stays', shelf('carla') = 'A private viewing, House – Lenses – Blue 900, House – Slipper 95 715');
+SELECT ok('each second copy leads to the piece and says why', (SELECT string_agg(o.name || ' > ' || n.name, ', ' ORDER BY o.name COLLATE "C") = 'Affiche > Poster, Bague > Ring, Collier > Necklace, House - Lenses Lenses - Blue > House – Lenses – Blue, House - Slipper 95 > House – Slipper 95'
+  AND bool_and(o.provenance->>'closed_because' ~ '^the same piece') FROM concierge_products o JOIN concierge_products n ON n.id = o.superseded_by WHERE o.org_id IN (org('carla'), org('kalinas'), org('moon'))));
+SELECT ok('a store is added as open, for show only, every three days, and is not due before its reader is deployed, nor twice in a day', (SELECT count(*) = 3 AND bool_and(mandate = 'display' AND status = 'connected' AND consent->>'note' ~ 'did not sign up'
+  AND sync_interval_minutes = 4320 AND next_sync_at - looked_at > CASE org_id WHEN org('carla') THEN interval '23 hours' ELSE interval '59 minutes' END) FROM stores_added));
+
+UPDATE concierge_partner_connections SET next_sync_at = now() - interval '1 minute' WHERE id = conn('carla');
+:tick
+SELECT ok('the same job asks it in its turn, once a day at most, even when the run dies', (SELECT (body->>'connection_id')::uuid = conn('carla') FROM net.sent ORDER BY n DESC LIMIT 1)
+  AND (SELECT next_sync_at - now() BETWEEN interval '23 hours' AND interval '24 hours' FROM concierge_partner_connections WHERE id = conn('carla')));
+SELECT id AS july FROM concierge_products WHERE name = 'House - Slipper 95' \gset
+SELECT concierge_partner_land(run('carla'), pieces(now(), '801:700'), reading(2, false, 'EUR', '801:700:EUR') || '{"stopped": "page 2 answered 503"}') AS got \gset
+SELECT ok('read in part, it replaces July''s row of what was read, and closes nothing', :'got'::jsonb @> '{"ok": false, "read": 1, "landed": 1, "superseded": 1}'
+  AND shelf('carla') = 'A private viewing, House – Lenses – Blue 900, Piece 801 700');
+SELECT ok('and is asked again after a day, not three hours', (SELECT status = 'error' AND next_sync_at - now() BETWEEN interval '23 hours' AND interval '24 hours' FROM concierge_partner_connections WHERE id = conn('carla')));
+SELECT concierge_partner_land(run('carla'), pieces(now(), '801:700', '803:25'), reading(2, true, 'EUR', '801:700:EUR')) AS got \gset
+SELECT ok('read whole, it closes July''s row of a piece it no longer lists, and only that', :'got'::jsonb @> '{"ok": true, "read": 2, "landed": 1, "superseded": 0, "closed": 0, "closed_earlier": 1}'
+  AND shelf('carla') = 'A private viewing, Piece 801 700, Piece 803 25' AND (SELECT is_superseded AND superseded_by IS NULL AND provenance->>'closed_because' ~ '^withdrawn' FROM concierge_products WHERE name = 'House – Lenses – Blue'));
+SELECT ok('and is next read in three days', (SELECT status = 'connected' AND next_sync_at - now() BETWEEN interval '71 hours' AND interval '72 hours' FROM concierge_partner_connections WHERE id = conn('carla')));
+
+-- What may be ordered, as the rule is live (no migration on main holds it).
+CREATE FUNCTION public.concierge_product_bindable(p_product_id uuid, p_freshness interval DEFAULT '7 days') RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM concierge_products p JOIN concierge_partner_connections c ON c.id = (p.provenance->>'connection_id')::uuid
+    WHERE p.id = p_product_id AND p.status = 'live' AND NOT p.is_superseded AND p.trust = 'T1' AND p.source = 'partner_feed' AND p.price IS NOT NULL
+      AND p.observed_at >= now() - p_freshness AND c.status = 'connected' AND c.mandate = 'sell') $$;
+UPDATE concierge_partner_connections SET mandate = 'sell' WHERE id IN (conn('carla'), conn('calypso'));
+SELECT ok('its pieces keep their own method and trust, and cannot be ordered even where a partner''s could', (SELECT count(*) = 2 AND bool_and(trust = 'T2' AND method = 'woocommerce_store_api'
+  AND confidence_score IS NULL AND NOT concierge_product_bindable(id)) FROM live('carla') WHERE source = 'partner_feed') AND (SELECT bool_or(concierge_product_bindable(id)) FROM live('calypso')));
+
+CREATE FUNCTION public.rental() RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_agg(p || CASE p->>'name' WHEN 'Piece 803' THEN '{"price_unit": "day"}' ELSE '{}' END::jsonb)
+  FROM jsonb_array_elements(public.pieces(now(), '801:700', '803:25')) p $$;
+SELECT concierge_partner_land(run('carla'), rental(), reading(2, true, 'EUR', '801:700:EUR')) AS got \gset
+SELECT concierge_partner_land(run('carla'), rental(), reading(2, true, 'EUR', '801:700:EUR')) AS again \gset
+SELECT ok('a price that is now for a day is another price, once', :'got'::jsonb @> '{"landed": 1, "superseded": 1}' AND :'again'::jsonb @> '{"landed": 0, "superseded": 0}');
+SET ROLE anon;
+SELECT ok('a guest gets the price of a piece, and a day''s rent as a rate, never as a price',
+  (SELECT string_agg(concat_ws(' ', p->>'name', p->>'price', p #>> '{rate,price}', p #>> '{rate,per}'), ', ' ORDER BY p->>'name') FROM json_array_elements(mag_shop_products(org('carla'))->'products') p)
+  = 'A private viewing, Piece 801 700, Piece 803 25 day' AND (SELECT p->>'price' IS NULL FROM json_array_elements(mag_shop_products(org('carla'))->'products') p WHERE p->>'name' = 'Piece 803'));
+SELECT ok('a link to July''s second copy opens the piece as it is now', opened('carla', :'july') = '1 carla Piece 801 700 ' || (SELECT id FROM live('carla') WHERE name = 'Piece 801'));
+RESET ROLE;
+
+SELECT concierge_partner_land(run('moon'), pieces(now(), '702:60'), reading(1, true, 'USD', '702:60:USD')) AS got \gset
+SELECT ok('a store that answers in another currency than its pieces have here lands nothing', :'got'::jsonb ->> 'error' ~ 'the store answers in USD, and its pieces here are in EUR' AND shelf('moon') = 'Poster 50');
+SELECT concierge_partner_miss(run('moon'), 'its robots.txt closes the store', '{"refused": {"status": 200, "path": "/robots.txt", "wants": "left_alone"}}') AS got \gset
+UPDATE concierge_partner_connections SET next_sync_at = now() + interval '1 day' WHERE id <> conn('moon');
+SELECT count(*) AS claimed FROM concierge_partner_claim_due() \gset
+SELECT concierge_partner_feeds_check() AS got \gset
+SELECT ok('a store that says no is left alone: its answer is kept with the time, and it is never due again', (SELECT status = 'revoked' AND last_error ~ '^its robots.txt closes the store \[.* UTC\]$'
+  FROM concierge_partner_connections WHERE id = conn('moon')) AND :claimed = 0 AND shelf('moon') = 'Poster 50');
+SELECT ok('the job''s reading names it, and it is no failure', :'got'::jsonb @> '{"status": "passed", "left_alone": [{"shop": "www.moonstbarth.com"}]}' AND refusing() IS NULL);
+UPDATE concierge_partner_connections SET created_at = now() - interval '7 days' WHERE id = conn('kalinas');
+SELECT concierge_partner_feeds_check() AS got \gset
+SELECT ok('one that was never read in twice its interval is late', :'got'::jsonb @> '{"status": "failed", "late": [{"shop": "www.kalinasperles.com"}]}' AND refusing() = 'www-kalinasperles-com');
 
 SELECT ok('nobody but the service key can land, and nobody signed out reaches the tables behind the shelf',
   NOT has_function_privilege('anon', 'concierge_partner_land(uuid,jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'concierge_partner_miss(uuid,text,jsonb,integer,integer,integer)', 'EXECUTE')
