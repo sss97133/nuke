@@ -126,8 +126,10 @@ Find why it fails and repair the cause, shipped the normal way: PR, merge on gre
 RULES
 )
 
-Finish by appending one line per item to ~/nuke-logs/merge-train/fixer.log: "<UTC time> #<n>: <what you did, sha or run id>",
-or for a job "<UTC time> job <name>: <cause>; <PR>; next check <passed or failed, at what time>".
+This run is cut off after 45 minutes, and the tests alone can take 27. So append one line per item to
+~/nuke-logs/merge-train/fixer.log as soon as its PR is open, before you wait for anything; the train merges a green PR by itself:
+"<UTC time> #<n>: <what you did, sha or run id>", or for a job "<UTC time> job <name>: <cause>; <PR>; next check <passed or
+failed, at what time, or not read yet>".
 EOF
 unset CLAUDECODE ANTHROPIC_API_KEY
 code=0
