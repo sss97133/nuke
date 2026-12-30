@@ -11,6 +11,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { rowsForReader, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
+import { accountId } from "../_shared/submitter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -297,6 +298,7 @@ Deno.serve(reportUsage(async (req) => {
         .from("vehicle_observations")
         .insert({
           vehicle_id: vehicleId,
+          submitted_by_user_id: accountId(userId), // the key's person; an agent's own key and the service key are nobody
           source_id: body.source_id,
           observed_at: body.observed_at || new Date().toISOString(),
           kind: body.kind,

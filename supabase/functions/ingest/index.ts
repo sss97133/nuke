@@ -25,6 +25,7 @@ import { decodeVin } from "../_shared/vin-decoder.ts";
 import { archiveFetch } from "../_shared/archiveFetch.ts";
 import { normalizeListingUrl } from "../_shared/urlNormalization.ts";
 import { requireWriteAuth, authenticateWriter } from "../_shared/writeGuard.ts";
+import { accountId } from "../_shared/submitter.ts";
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { insertMissingVehicleImages } from "../_shared/vehicleImageWrite.ts";
 import { applyCraigslistImagePlan, planCraigslistImages } from "../_shared/craigslistImages.ts";
@@ -422,15 +423,20 @@ const PLATFORM_OBSERVATION_SOURCE_SLUG: Record<string, string> = {
  * Falls back to the always-present 'user-input' source so this never
  * silently no-ops. Mirrors the existing facebook-saved observation write
  * below (same upsert/content-hash pattern), generalized across platforms.
+ * A known platform's condition is what its public page says, whoever sent the
+ * link. Under 'user-input' the words are the sender's: the row lands with
+ * their account, and the same words from two people are two rows.
  */
 async function recordConditionObservation(
   vehicleId: string,
   platform: string | null | undefined,
   condition: string,
   sourceUrl: string | null,
+  userId: string | null,
 ) {
   try {
     const slug = (platform && PLATFORM_OBSERVATION_SOURCE_SLUG[platform]) || "user-input";
+    const submitter = slug === "user-input" ? accountId(userId) : null;
     const { data: srcRow } = await supabaseAdmin
       .from("observation_sources")
       .select("id")
@@ -442,7 +448,7 @@ async function recordConditionObservation(
     }
     const contentText = `Condition: ${condition}`;
     const contentHash = await crypto.subtle
-      .digest("SHA-256", new TextEncoder().encode(`${slug}:condition:${vehicleId}:${condition}`))
+      .digest("SHA-256", new TextEncoder().encode(`${slug}:condition:${vehicleId}:${condition}${submitter ? `:${submitter}` : ""}`))
       .then((buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""));
     await supabaseAdmin.from("vehicle_observations").upsert({
       vehicle_id: vehicleId,
@@ -451,6 +457,7 @@ async function recordConditionObservation(
       source_id: srcRow.id,
       source_url: sourceUrl,
       source_identifier: `ingest-condition-${vehicleId}`,
+      ...(submitter ? { submitted_by_user_id: submitter } : {}),
       kind: "condition",
       content_text: contentText,
       content_hash: contentHash,
@@ -1838,7 +1845,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Not for Craigslist: its one-word condition travels inside the listing observation (./craigslistCapture.ts),
     // because a condition-kind observation marks a vehicle "description already read" for discover-description-data.
     if (input.condition && match.vehicleId && platform !== "craigslist") {
-      await recordConditionObservation(match.vehicleId, platform, input.condition, listingUrl);
+      await recordConditionObservation(match.vehicleId, platform, input.condition, listingUrl, userId);
     }
 
     // Craigslist: land the attribute block now that the vehicle exists. Bounded, never throws, outcome reported.

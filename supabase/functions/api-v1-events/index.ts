@@ -29,6 +29,7 @@ import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsa
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { rowsForReader, vehicleReader } from "../_shared/vehicleReader.ts";
+import { accountId } from "../_shared/submitter.ts";
 
 const RESPONSE_HEADERS = {
   ...corsHeaders,
@@ -528,7 +529,10 @@ Deno.serve(reportUsage(async (req) => {
       ? `agent://${envelope.agent.id}${envelope.agent.session_id ? `#${envelope.agent.session_id}` : ""}`
       : null;
 
+  // The person whose key this is; the service key and an agent's own key are nobody. The row lands with it.
+  const submitter = auth.isServiceRole ? null : accountId(auth.userId);
   const ingestBody = {
+    ...(submitter ? { submitted_by_user_id: submitter } : {}),
     vehicle_id: vehicleId,
     source_slug: mapping.source_slug,
     kind: mapping.kind,
@@ -612,17 +616,8 @@ Deno.serve(reportUsage(async (req) => {
 
   const observationId = ingestResult.observation_id;
 
-  // 8. Backfill submitted_by_user_id + confidence_score (ingest-observation
-  //    doesn't currently accept these — set them post-write).
-  //    submitted_by_user_id is uuid; only set when caller is a real user
-  //    (not service-role, not agent:* synthetic IDs).
-  const isUuid = (s: string) =>
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
-  const updates: Record<string, unknown> = { confidence_score: confidenceScore };
-  if (auth.userId && !auth.isServiceRole && isUuid(auth.userId)) {
-    updates.submitted_by_user_id = auth.userId;
-  }
-  await supabase.from("vehicle_observations").update(updates).eq("id", observationId);
+  // 8. Set confidence_score (ingest-observation doesn't currently accept it).
+  await supabase.from("vehicle_observations").update({ confidence_score: confidenceScore }).eq("id", observationId);
 
   // 9. Handle correction_of: mark prior row as superseded (after authz check).
   let correctionApplied = false;
