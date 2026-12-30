@@ -1,4 +1,4 @@
--- Isolated PostgreSQL 17 contract for 20261230235400_settled_lot_not_active.sql and 20261230235900_auction_status_correctable.sql.
+-- Isolated PostgreSQL 17 contract for 20261230235400_settled_lot_not_active.sql and 20261231001500_auction_status_correctable.sql.
 -- Synthetic rows only; never production. Run in an empty disposable dm_refinement_* database:
 --   createdb dm_refinement_settled_lot_ci
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_settled_lot_ci -f supabase/sql/test_settled_lot_not_active.sql
@@ -395,7 +395,7 @@ SELECT public.correct_vehicle_sale_provenance_batch(jsonb_build_array(jsonb_buil
   'auction_end_date', jsonb_build_object('value', to_char(now() - interval '5 minutes', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))))), 'test');
 SELECT pg_temp.ok('a corrected close that has passed ends the mark', auction_status = 'ended') FROM public.vehicles WHERE id::text LIKE '%2';
 
--- ===== 20261230235900_auction_status_correctable.sql: the mark itself, corrected with its source =====
+-- ===== 20261231001500_auction_status_correctable.sql: the mark itself, corrected with its source =====
 CREATE FUNCTION pg_temp.mark(p_value text, p_expected text) RETURNS jsonb LANGUAGE sql AS $$
   SELECT public.correct_vehicle_sale_provenance_batch(jsonb_build_array(jsonb_build_object('vehicle_id', '00000000-0000-4000-8000-000000000001',
     'source', '{"ref": "auction_events/x"}'::jsonb,
@@ -408,8 +408,8 @@ EXCEPTION WHEN raise_exception THEN
   IF SQLERRM NOT LIKE '%unsupported field auction_status%' THEN RAISE; END IF;
 END $$;
 
-\ir ../migrations/20261230235900_auction_status_correctable.sql
-\ir ../migrations/20261230235900_auction_status_correctable.sql
+\ir ../migrations/20261231001500_auction_status_correctable.sql
+\ir ../migrations/20261231001500_auction_status_correctable.sql
 
 SELECT pg_temp.ok('a stale expectation is reported, not written', jsonb_array_length(pg_temp.mark('ended', 'sold') -> 'stale') = 1);
 SELECT pg_temp.ok('a cited mark is corrected', (pg_temp.mark('ended', 'active') ->> 'fields_corrected')::int = 1);
