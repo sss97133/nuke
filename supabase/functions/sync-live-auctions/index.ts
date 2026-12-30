@@ -530,7 +530,7 @@ async function syncPCarMarket(): Promise<{ auctions: LiveAuction[]; error: strin
           year: ident.year,
           make: ident.make,
           model: ident.model,
-          thumbnail_url: null,
+          thumbnail_url: it.image,
           external_id: it.slug,
           raw_data: { source: "pcarmarket_live_board", basta_item_id: it.id, image_count: it.image_count, synced_at: new Date().toISOString() },
         };
