@@ -1,4 +1,154 @@
--- Undo of 20261230234600_builder_history_evidence_once.sql: the reader and the ownership class each read the evidence again.
+-- Undo of 20261230234600_builder_history_evidence_once.sql: the reader and the ownership class each read the evidence again,
+-- and the evidence reads every photo row from the table.
+CREATE OR REPLACE FUNCTION public._profile_vehicle_evidence_v1(p_user_id uuid, p_vehicle_id uuid DEFAULT NULL::uuid)
+ RETURNS TABLE(vehicle_id uuid, signal text, kind text, evidence_table text, evidence_id uuid, organization_id uuid, observed_at timestamp with time zone, confidence numeric, detail jsonb)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+WITH ev AS (
+    -- title
+    SELECT ov.vehicle_id, 'owner_title' AS signal, 'title_verification' AS kind, 'ownership_verifications' AS evidence_table, ov.id AS evidence_id,
+           NULL::uuid AS organization_id, coalesce(ov.approved_at, ov.human_reviewed_at, ov.created_at)::timestamptz AS observed_at,
+           0.95::numeric AS confidence, jsonb_build_object('status', ov.status) AS detail
+    FROM public.ownership_verifications ov
+    WHERE ov.user_id = p_user_id AND ov.status = 'approved' AND ov.verification_category = 'title_document'
+      AND ov.title_document_url ~ '^https://'
+    -- purchase: the user's own documents and payments
+    UNION ALL
+    SELECT d.vehicle_id, 'owner_purchase', 'purchase_document', 'vehicle_documents', d.id, NULL, d.created_at, 0.8,
+           jsonb_build_object('document_type', d.document_type, 'title', d.title, 'amount', d.amount, 'currency', d.currency)
+    FROM public.vehicle_documents d
+    WHERE d.uploaded_by = p_user_id
+      AND ((d.document_type = 'books_decision' AND d.title ~* '^expense:.*acquisition' AND d.amount > 0)
+        OR (d.document_type IN ('title', 'bill_of_sale', 'legal_document')
+            AND coalesce(d.title, '') ~* '(purchase agreement|bill of sale|certificate of title|^title$)'))
+    UNION ALL
+    SELECT pe.scope_id, 'owner_purchase', 'purchase_payment', 'payment_events', pe.id, NULL, pe.paid_at, 0.8,
+           jsonb_build_object('amount', pe.amount_usd, 'currency', 'USD', 'counterparty', pe.counterparty_name)
+    FROM public.payment_events pe
+    WHERE pe.user_id = p_user_id AND pe.scope_type = 'vehicle' AND pe.direction = 'out' AND pe.amount_usd > 0
+      AND pe.is_superseded IS NOT TRUE
+    -- deal jackets: the user's own -> owner; a jacket with no creator and no organization -> conflict; an organization's -> that org's inventory
+    UNION ALL
+    SELECT dj.vehicle_id,
+           CASE WHEN dj.created_by = p_user_id THEN 'owner_deal_jacket'
+                WHEN dj.organization_id IS NULL THEN 'conflict'
+                WHEN dj.sold_date IS NOT NULL THEN 'org_past_inventory'
+                ELSE 'org_inventory' END,
+           'deal_jacket', 'deal_jackets', dj.id, dj.organization_id, dj.created_at,
+           CASE WHEN dj.created_by = p_user_id THEN 0.85 ELSE 0.6 END,
+           jsonb_build_object('deal_type', dj.deal_type, 'acquisition_date', dj.acquisition_date, 'sold_date', dj.sold_date)
+    FROM public.deal_jackets dj
+    WHERE dj.vehicle_id IS NOT NULL
+      AND (dj.created_by = p_user_id
+           OR dj.vehicle_id IN (SELECT v.id FROM public.vehicles v WHERE p_user_id IN (v.owner_id, v.user_id, v.uploaded_by))
+           OR EXISTS (SELECT 1 FROM public.vehicle_images vi WHERE vi.vehicle_id = dj.vehicle_id AND vi.user_id = p_user_id))
+    -- contribution
+    UNION ALL
+    SELECT vi.vehicle_id, 'contribution_photo', 'photo', 'vehicle_images', vi.id, NULL, coalesce(vi.taken_at, vi.created_at), 0.9,
+           NULL
+    FROM public.vehicle_images vi
+    WHERE vi.user_id = p_user_id AND vi.vehicle_id IS NOT NULL
+      AND vi.is_superseded IS NOT TRUE AND vi.is_duplicate IS NOT TRUE
+    UNION ALL
+    SELECT v.id, 'contribution_upload', 'record_created', 'vehicles', v.id, NULL, v.created_at, 0.7,
+           jsonb_build_object('uploaded_by', v.uploaded_by = p_user_id, 'user_id', v.user_id = p_user_id)
+    FROM public.vehicles v WHERE p_user_id IN (v.uploaded_by, v.user_id)
+    UNION ALL
+    SELECT w.vehicle_id, 'contribution_work', 'work_session', 'work_sessions', w.id, NULL, coalesce(w.start_time, w.created_at), 0.8,
+           jsonb_build_object('owner_confirmed', w.owner_confirmed_at IS NOT NULL, 'status', w.status)
+    FROM public.work_sessions w WHERE w.user_id = p_user_id AND w.vehicle_id IS NOT NULL
+    -- the user's own garage statements (owner-input testimony)
+    UNION ALL
+    SELECT o.vehicle_id,
+           CASE WHEN (o.structured_data #>> '{correction,relationship,ownership_denied}')::boolean IS TRUE THEN 'denial'
+                WHEN (o.structured_data #> '{correction,relationship,roles}') ? 'consignment' THEN 'consigned'
+                ELSE 'conflict' END,
+           'owner_statement', 'vehicle_observations', o.id, NULL, o.observed_at, 0.5,
+           o.structured_data #> '{correction,relationship}'
+    FROM public.vehicle_observations o
+    WHERE o.submitted_by_user_id = p_user_id AND o.extraction_method = 'garage_owner_correction_v1'
+      AND o.is_superseded IS NOT TRUE AND o.vehicle_id IS NOT NULL
+      AND o.structured_data #> '{correction,relationship}' IS NOT NULL
+      AND ((o.structured_data #>> '{correction,relationship,ownership_denied}')::boolean IS TRUE
+           OR jsonb_array_length(coalesce(o.structured_data #> '{correction,relationship,roles}', '[]'::jsonb)) > 0)
+    -- money and paper that point at ownership without proving it
+    UNION ALL
+    SELECT pe.scope_id, 'conflict', 'sale_proceeds', 'payment_events', pe.id, NULL, pe.paid_at, 0.5,
+           jsonb_build_object('amount', pe.amount_usd, 'currency', 'USD', 'description', left(pe.description, 200))
+    FROM public.payment_events pe
+    WHERE pe.user_id = p_user_id AND pe.scope_type = 'vehicle' AND pe.direction = 'in' AND pe.is_superseded IS NOT TRUE
+    UNION ALL
+    SELECT coalesce(r.vehicle_id, CASE WHEN r.scope_type = 'vehicle'
+             AND r.scope_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN r.scope_id::uuid END),
+           'conflict', 'sale_document', 'receipts', r.id, NULL, coalesce(r.receipt_date, r.transaction_date)::timestamptz, 0.5,
+           jsonb_build_object('document_kind', r.document_kind, 'vendor', r.vendor_name)
+    FROM public.receipts r
+    WHERE r.user_id = p_user_id AND r.document_kind::text IN ('vehicle_sale', 'vehicle_transaction') AND r.duplicate_of IS NULL AND r.is_superseded IS NOT TRUE
+    UNION ALL
+    SELECT d.vehicle_id, 'conflict', 'book_entry', 'vehicle_documents', d.id, NULL, d.created_at, 0.5,
+           jsonb_build_object('document_type', d.document_type, 'title', d.title)
+    FROM public.vehicle_documents d
+    WHERE d.uploaded_by = p_user_id AND d.document_type IN ('books_decision', 'provenance_citation', 'legal_document')
+      AND NOT coalesce((d.document_type = 'books_decision' AND d.title ~* '^expense:.*acquisition' AND d.amount > 0)
+            OR (d.document_type = 'legal_document' AND coalesce(d.title, '') ~* '(purchase agreement|bill of sale|certificate of title|^title$)'), false)
+    UNION ALL
+    SELECT o.vehicle_id, 'conflict', 'ownership_fold', 'vehicle_ownerships', o.id, NULL, o.created_at, 0.5,
+           jsonb_build_object('role', o.role, 'ownership_type', o.ownership_type, 'is_current', o.is_current, 'end_date', o.end_date,
+                              'verification_id', o.verification_id)
+    FROM public.vehicle_ownerships o
+    WHERE o.owner_profile_id = p_user_id AND o.superseded_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM public.ownership_verifications t WHERE t.id = o.verification_id AND t.status = 'approved'
+                        AND t.verification_category = 'title_document' AND t.title_document_url ~ '^https://')
+    UNION ALL
+    SELECT p.vehicle_id, CASE WHEN p.role = 'consigned' THEN 'consigned' ELSE 'conflict' END, 'role_grant',
+           'vehicle_user_permissions', p.id, NULL, coalesce(p.granted_at, p.created_at), 0.4,
+           jsonb_build_object('role', p.role)
+    FROM public.vehicle_user_permissions p
+    WHERE p.user_id = p_user_id AND p.revoked_at IS NULL AND coalesce(p.is_active, true)
+      AND p.role IN ('owner', 'co_owner', 'previously_owned', 'consigned')
+    UNION ALL
+    SELECT c.vehicle_id, CASE WHEN c.role = 'consigner' THEN 'consigned' ELSE 'conflict' END, 'contributor_role',
+           'vehicle_contributors', c.id, c.organization_id, c.created_at, 0.4, jsonb_build_object('role', c.role, 'status', c.status)
+    FROM public.vehicle_contributors c
+    WHERE c.user_id = p_user_id AND coalesce(c.status, 'active') = 'active'
+      AND c.role IN ('owner', 'previous_owner', 'consigner', 'sales_agent', 'seller', 'buyer')
+    UNION ALL
+    SELECT v.id, 'conflict', 'typed_purchase_fields', 'vehicles', v.id, NULL, v.created_at, 0.2,
+           jsonb_build_object('purchase_price', v.purchase_price, 'purchase_date', v.purchase_date)
+    FROM public.vehicles v
+    WHERE p_user_id IN (v.owner_id, v.user_id, v.uploaded_by) AND (v.purchase_price > 0 OR v.purchase_date IS NOT NULL)
+    UNION ALL
+    SELECT v.id, 'assertion', 'owner_id_field', 'vehicles', v.id, NULL, v.created_at, NULL,
+           jsonb_build_object('entry_type', v.entry_type)
+    FROM public.vehicles v WHERE v.owner_id = p_user_id),
+  scoped AS (
+    SELECT ev.* FROM ev JOIN public.vehicles v ON v.id = ev.vehicle_id
+    WHERE (p_vehicle_id IS NULL OR ev.vehicle_id = p_vehicle_id) AND v.deleted_at IS NULL AND p_user_id IS NOT NULL),
+  orgs AS (
+    SELECT ov.vehicle_id,
+           CASE WHEN ov.relationship_type IN ('owner', 'consigner', 'current_consignment', 'supplier_inventory') THEN 'org_inventory'
+                ELSE 'org_custody' END,
+           'org_link', 'organization_vehicles', ov.id, ov.organization_id, ov.created_at,
+           CASE WHEN ov.user_confirmed IS TRUE THEN 0.9 WHEN ov.auto_tagged IS TRUE THEN 0.4 ELSE 0.6 END,
+           jsonb_build_object('relationship_type', ov.relationship_type, 'status', ov.status, 'start_date', ov.start_date,
+                              'user_confirmed', ov.user_confirmed, 'auto_tagged', ov.auto_tagged)
+    FROM public.organization_vehicles ov
+    WHERE ov.vehicle_id IN (SELECT DISTINCT s.vehicle_id FROM scoped s)
+      AND ov.status = 'active' AND ov.end_date IS NULL AND ov.user_rejected IS NOT TRUE
+      AND ov.relationship_type IN ('owner', 'consigner', 'current_consignment', 'supplier_inventory', 'work_location', 'storage',
+                                   'service_provider', 'upholstery', 'painter', 'fabricator', 'transport', 'inspector'))
+  SELECT * FROM scoped
+  UNION ALL SELECT * FROM orgs
+  ORDER BY 1, 2, 4, 5;
+END;
+$function$;
+
 CREATE OR REPLACE FUNCTION public.profile_vehicle_relationships_read_v1(p_user_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
