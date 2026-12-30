@@ -597,7 +597,7 @@ struct ItemSourceLine: View {
                     .frame(maxWidth: .infinity).frame(minHeight: 90, maxHeight: 230)
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .padding(8).glassEffect(.regular, in: .circle).padding(6)
+                            .padding(8).glassEffect(.regular, in: .circle).padding(6) // glass-control: enlarge-photo button
                     }
                     .contentShape(Rectangle())
                 }

@@ -1484,8 +1484,8 @@ struct ExploreCardOverlay: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        // Liquid Glass on the control layer only: the price chip is a control (it opens the evidence).
-        .glassEffect(tappable ? .regular.interactive() : .regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // Liquid Glass only while the chip is a button (it opens the evidence); with nothing to open it is a reading.
+        .modifier(PriceChipGround(tappable: tappable))
         .frame(minHeight: NukeSize.minTap)
         .contentShape(Rectangle())
     }
@@ -1513,7 +1513,20 @@ struct ExploreCardOverlay: View {
         .font(.nukePill.monospacedDigit())
         .foregroundStyle(Color.red)
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .nukePlate(in: Capsule(), onPhoto: true)
+    }
+}
+
+private struct PriceChipGround: ViewModifier {
+    let tappable: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        if tappable {
+            content.glassEffect(.regular.interactive(), in: shape) // glass-control: price button
+        } else {
+            content.nukePlate(in: shape, onPhoto: true)
+        }
     }
 }
 

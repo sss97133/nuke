@@ -70,7 +70,7 @@ struct GlassEmblem: View {
             let s = min(g.size.width, g.size.height) / 100
             ZStack {
                 Color.clear
-                    .glassEffect(glass, in: CardEmblemShape(path: emblem.silhouette))
+                    .glassEffect(glass, in: CardEmblemShape(path: emblem.silhouette)) // native-first-allow: card artwork, drawn only in the card previews
                 ForEach(Array(emblem.details.enumerated()), id: \.offset) { _, d in
                     let shape = CardEmblemShape(path: d.path)
                     if let w = d.stroke {

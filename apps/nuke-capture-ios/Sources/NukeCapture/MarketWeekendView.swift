@@ -8,7 +8,7 @@ struct MarketWeekendLink: View {
         NavigationLink(value: MarketWeekend.Request()) {
             HStack(spacing: NukeSpace.md) {
                 if let mark = VehicleFirstScreen.sourceMarkURL(label: MarketWeekend.House.bat.name) {
-                    NukeSourceLogo(url: mark, name: MarketWeekend.House.bat.name, height: 28, plainFallback: true, bare: true)
+                    NukeSourceLogo(url: mark, name: MarketWeekend.House.bat.name, height: 28)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: NukeSpace.xs) {
@@ -207,7 +207,7 @@ struct MarketWeekendView: View {
         } label: {
             HStack(spacing: NukeSpace.sm) {
                 if let mark = VehicleFirstScreen.sourceMarkURL(label: request.p_source.name) {
-                    NukeSourceLogo(url: mark, name: request.p_source.name, height: 28, plainFallback: true, bare: true)
+                    NukeSourceLogo(url: mark, name: request.p_source.name, height: 28)
                 } else { Text(request.p_source.short) }
                 Text(Story.day(request.p_sunday, "MMM d, yyyy")).font(.subheadline.weight(.semibold))
                 Image(systemName: "chevron.down").font(.caption2)

@@ -78,6 +78,28 @@ final class MarketMapCountsTests: XCTestCase {
         XCTAssertNil(NukeSourceLogo.bundledMark(url: bat, name: "GR Auto Gallery"))
     }
 
+    /// organization_mark_placements: a logo with its own background is never drawn on a control, a row or a photo.
+    @MainActor func testAnAppIconTileIsNeverDrawnAsALogo() throws {
+        let bat = try XCTUnwrap(VehicleFirstScreen.sourceMarkURL(label: "Bring a Trailer"))
+        let mark = try XCTUnwrap(NukeSourceLogo.bundledMark(url: bat, name: "Bring a Trailer"))
+        XCTAssertGreaterThan(mark.size.width / mark.size.height, 4, "the trailer wordmark, not the square app icon")
+        func drawn(_ style: UIUserInterfaceStyle) throws -> Data? {
+            try XCTUnwrap(UIImage(named: "OrgMark-bat", in: nil, compatibleWith: UITraitCollection(userInterfaceStyle: style))).pngData()
+        }
+        XCTAssertNotEqual(try drawn(.light), try drawn(.dark), "each background has its own version")
+        for tile in ["Hemmings", "Car and Classic", "JamesEdition"] {
+            let url = try XCTUnwrap(VehicleFirstScreen.sourceMarkURL(label: tile))
+            XCTAssertNil(NukeSourceLogo.bundledMark(url: url, name: tile), tile)
+        }
+    }
+
+    @MainActor func testLogosCarryTheSameWeightAndStayInsideTheirSpace() {
+        let emblem = NukeSourceLogo.size(aspect: 1, line: 26, maxWidth: 132)
+        let wordmark = NukeSourceLogo.size(aspect: 5, line: 26, maxWidth: 132)
+        XCTAssertLessThan(wordmark.height, emblem.height)
+        XCTAssertLessThanOrEqual(NukeSourceLogo.size(aspect: 5, line: 24, maxWidth: 60).width, 60.001)
+    }
+
     func testMissingFunctionDetection() {
         struct Fake: Error, CustomStringConvertible { let description: String }
         XCTAssertTrue(ZIPCountFold.isMissingFunction(Fake(description: "PostgrestError(code: PGRST202, message: Could not find the function public.map_zip_counts)")))

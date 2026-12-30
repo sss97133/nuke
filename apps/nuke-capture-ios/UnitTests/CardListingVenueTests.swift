@@ -22,7 +22,7 @@ import XCTest
             // The densest of the six frame templates uses a 2.4 mm venue line.
             for width: CGFloat in [180, 350] {
                 let kit = CardKit(u: width / 63, print: printed, onOpen: {}, onPrice: nil, onDrill: nil, openURL: { _ in })
-                let renderer = ImageRenderer(content: kit.sourceMark(height: 2.4).padding(2).background(Color.black))
+                let renderer = ImageRenderer(content: kit.sourceMark(height: 2.4, on: .dark).padding(2).background(Color.black))
                 renderer.scale = 3
                 let image = try XCTUnwrap(renderer.uiImage)
                 XCTAssertGreaterThan(image.size.width, 2.4 * width / 63)
