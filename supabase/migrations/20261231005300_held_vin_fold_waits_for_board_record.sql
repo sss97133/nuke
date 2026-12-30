@@ -7,7 +7,8 @@
 -- A merge sets deleted_at on the board's row. While the lot runs, market_pulse_live_build and the watcher find the lot by that
 --   row, and the next board pass would insert a new one, because its unique listing_url counts only rows that are not deleted.
 -- What: (1) one condition in the fold, before its existing ones: an approved pair waits while the listed row reads auction_live
---   or is still watched. The verdict, the 0.90 gate and the pick are untouched and the pair stays approved, so a later lap takes it.
+--   or is still watched, and for 24 hours after the watcher's end time. Bidding can run past the stated end, and for those 24
+--   hours bat_live_pull_run may put a watcher that the clock retired back on the schedule. The verdict, the 0.90 gate and the pick are untouched and the pair stays approved, so a later lap takes it.
 --   (2) board_record_pair_ready() says whether a pair filed now is safe: that condition is in the installed fold, and the close
 --   header reads a merged record (merged_tracker_v1 in vehicle_profile_read, 20261231005310). extract-bat-core files nothing
 --   until it says true, so the function, this file and that one may go live in any order, and undoing either stops the filing.
@@ -24,7 +25,8 @@ DECLARE
   v_at constant text := E'                  WHEN EXISTS (SELECT 1 FROM vehicle_observations o WHERE o.vehicle_id = q.listed\n';
   v_add constant text := $add$                  -- running_lot_waits_v1: a merge deletes the row the live board and the watcher find the lot by
                   WHEN EXISTS (SELECT 1 FROM vehicles b WHERE b.id = q.listed AND b.sale_status = 'auction_live')
-                    OR EXISTS (SELECT 1 FROM monitored_auctions w WHERE w.vehicle_id = q.listed AND w.is_live) THEN 'lot still running'
+                    OR EXISTS (SELECT 1 FROM monitored_auctions w WHERE w.vehicle_id = q.listed
+                         AND (w.is_live OR w.auction_end_time > now() - interval '24 hours')) THEN 'lot still running'
 $add$;
 BEGIN
   IF strpos(v_def, 'running_lot_waits_v1') > 0 THEN RETURN; END IF;
