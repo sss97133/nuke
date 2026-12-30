@@ -56,6 +56,11 @@ SELECT x.m, now(), 'its agency makes no small copy of it and the cover of this v
   ) x(m)
 ON CONFLICT (address_md5) DO NOTHING;
 INSERT INTO island.photo_address (address_md5, left_out_at, basis)
+SELECT x.m, now(), 'its agency never made a phone-sized copy of it (4200 px wide), 2026-12-30' FROM (VALUES
+  ('54f8d6a8658e2b1a2e144d3733684e91'), ('84b52261a5e7c6798445d9c3999be558')
+  ) x(m)
+ON CONFLICT (address_md5) DO NOTHING;
+INSERT INTO island.photo_address (address_md5, left_out_at, basis)
 SELECT x.m, now(), 'its copies weigh more than a phone should load (600 kB large, 120 kB small), 2026-12-30' FROM (VALUES
   ('0535edcbd76b28beb16fbc1cf2260be7'), ('257fca1072be88c8033afc7010c4767a'), ('412f31a4f63c4b0129c85c9e150db08e'), ('454909d968c123740d910271a8fe6802'),
   ('471b478da91bb4f358ebaace5c743210'), ('51dc756772d86207b19f6fa363fa4d24'), ('5adb6282ef3ef231ce5556547af1e537'), ('5e9318b07df09e001db455754ab5189a'),
