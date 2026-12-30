@@ -6,6 +6,25 @@ import XCTest
 final class FindTests: XCTestCase {
     private let app = XCUIApplication()
 
+    /// A phone started a moment ago reaches no server at all for its first minutes. These tests read the island's lists, so
+    /// they wait until it does.
+    override class func setUp() {
+        super.setUp()
+        let request = URLRequest(url: URL(string: "https://qkgaybvrernstplzjaam.supabase.co/rest/v1/")!,
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        let end = Date.now.addingTimeInterval(360)
+        var reached = false
+        while !reached, Date.now < end {
+            let answered = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: request) { _, response, _ in
+                reached = response != nil
+                answered.signal()
+            }.resume()
+            answered.wait()
+            if !reached { Thread.sleep(forTimeInterval: 2) }
+        }
+    }
+
     /// `live` runs the app as a guest has it: the lists are read from the server, not from what the phone kept.
     private func launch(_ screen: String = "search", live: Bool = false, today: String = "2026-12-24") {
         continueAfterFailure = false
@@ -233,10 +252,12 @@ final class FindTests: XCTestCase {
         XCTAssertTrue((bars.value as? String ?? "").contains("\(count()) villas free"), bars.value as? String ?? "")
 
         // Sliding goes on from there, and a longer stay never has more villas.
+        let tapped = stay.label
         bars.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: bars.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)))
         let slid = stay.label, one = count()
         XCTAssertTrue(slid.hasPrefix("The night of "), slid)
+        XCTAssertNotEqual(slid, tapped, "The slide moved nothing")
         app.segmentedControls["villas.nights"].buttons["7"].tap()
         XCTAssertLessThanOrEqual(count(), one)
         XCTAssertGreaterThan(count(), 0, stay.label)
