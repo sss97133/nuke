@@ -103,6 +103,7 @@ UPDATE public.vehicles SET deleted_at = NULL WHERE id = '10000000-0000-0000-0000
 -- As it lands.
 INSERT INTO public.comment_discoveries (id, vehicle_id, raw_extraction) VALUES
   ('60000000-0000-0000-0000-000000000102', '10000000-0000-0000-0000-000000000002', '{"key_quotes": [{"quote": "Text me at (702) 555-0134"}]}'),
+  ('60000000-0000-0000-0000-000000000104', '10000000-0000-0000-0000-000000000002', '{"seller_phone": "a key the redactor drops by its name"}'),
   ('60000000-0000-0000-0000-000000000202', '10000000-0000-0000-0000-000000000002', '{"key_quotes": [{"quote": "350 V8 @ $42,500, built 1969, 1 of 500"}]}'),
   ('60000000-0000-0000-0000-000000000203', '10000000-0000-0000-0000-000000000002', NULL), ('60000000-0000-0000-0000-000000000204', NULL, '"a plain string"');
 SELECT public.t_assert(public.t_seen('anon', 'comment_discoveries') = '201 202 203', 'a new one is held back in the statement that lands it: ' || public.t_seen('anon', 'comment_discoveries'));
@@ -133,6 +134,6 @@ SELECT def FROM public.t_popup_before \gexec
 \ir ../rollbacks/20261230064500_contact_withheld_readings_down.sql
 \ir ../rollbacks/20261230064500_contact_withheld_readings_down.sql
 SELECT public.t_assert((SELECT def FROM public.t_popup_before) = pg_get_functiondef('public.popup_vehicle_intel(uuid)'::regprocedure), 'undone, the pop-up is the text it was');
-SELECT public.t_assert(public.t_seen('anon', 'comment_discoveries') = '101 102 103 201 202 203' AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_reading_contact_withheld')
+SELECT public.t_assert(public.t_seen('anon', 'comment_discoveries') = '101 102 103 104 201 202 203' AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_reading_contact_withheld')
   AND NOT EXISTS (SELECT 1 FROM public.contact_withheld_rows WHERE relation <> 'vehicle_observations') AND to_regprocedure('viewer_text.comment_reading(uuid)') IS NULL, 'and nothing of it is left');
 SELECT 'PASS contact_withheld_readings' AS result;

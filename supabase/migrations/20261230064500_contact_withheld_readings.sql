@@ -24,14 +24,11 @@ BEGIN
   END IF;
 END $guard$;
 
-ALTER TABLE public.contact_withheld_rows DROP CONSTRAINT IF EXISTS contact_withheld_rows_relation_check;
-ALTER TABLE public.contact_withheld_rows ADD CONSTRAINT contact_withheld_rows_relation_check
-  CHECK (relation IN ('vehicle_observations', 'description_discoveries', 'comment_discoveries'));
-
 CREATE OR REPLACE FUNCTION public.reading_holds_contact(p_reading jsonb) RETURNS boolean
 LANGUAGE sql STABLE PARALLEL SAFE SET search_path TO '' AS $f$
-  -- The first test is a cheap superset of the redactor's patterns; almost every reading stops at it.
-  SELECT coalesce(p_reading::text ~ '@|[0-9]{3}[-. )]*[0-9]{3}[-. ]*[0-9]{4}' AND public.jsonb_redact_contact(p_reading) IS DISTINCT FROM p_reading, false)
+  -- The redactor itself and no cheaper test before it, so a rule added to contact_redaction_rules counts here too. 5 to 7 ms a
+  -- reading (600 of each table, 2026-12-30), and about 110 readings land a day.
+  SELECT public.jsonb_redact_contact(p_reading) IS DISTINCT FROM p_reading
 $f$;
 
 CREATE OR REPLACE FUNCTION public.trg_reading_contact_withheld() RETURNS trigger
@@ -131,7 +128,8 @@ DO $tables$
 DECLARE t text;
 BEGIN
   SET LOCAL lock_timeout = '2s';
-  FOREACH t IN ARRAY ARRAY['description_discoveries', 'comment_discoveries', 'observation_discoveries'] LOOP
+  -- The register last: every public read of a listing waits while it is locked.
+  FOREACH t IN ARRAY ARRAY['description_discoveries', 'comment_discoveries', 'observation_discoveries', 'contact_withheld_rows'] LOOP
     FOR i IN 1..15 LOOP
       BEGIN
         IF t = 'observation_discoveries' THEN
@@ -139,6 +137,10 @@ BEGIN
           DROP POLICY IF EXISTS observation_discovery_select ON public.observation_discoveries;
           CREATE POLICY observation_discovery_select ON public.observation_discoveries FOR SELECT TO authenticated
             USING (EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = observation_discoveries.vehicle_id));
+        ELSIF t = 'contact_withheld_rows' THEN
+          ALTER TABLE public.contact_withheld_rows DROP CONSTRAINT IF EXISTS contact_withheld_rows_relation_check;
+          ALTER TABLE public.contact_withheld_rows ADD CONSTRAINT contact_withheld_rows_relation_check
+            CHECK (relation IN ('vehicle_observations', 'description_discoveries', 'comment_discoveries'));
         ELSE
           EXECUTE format('CREATE OR REPLACE TRIGGER trg_reading_contact_withheld AFTER INSERT OR UPDATE OF raw_extraction ON public.%I
             FOR EACH ROW EXECUTE FUNCTION public.trg_reading_contact_withheld()', t);
