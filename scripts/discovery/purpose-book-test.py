@@ -92,6 +92,20 @@ class Tests(unittest.TestCase):
         for stale in (['S4','1','Ready?'],['S4','2','Revised']):
             with self.assertRaises(ValueError): compile_book(fixture(),proposals=[stale+row[3:]])
 
+    def test_receipt_work_citations_point_to_the_operations_they_explain(self):
+        # A line can still exist after the operation has moved.
+        import json
+        traces=json.loads(Path(__file__).with_name('purpose-traces.json').read_text())
+        trace,=[t for t in traces if (t['schema'],t['table'])==('public','receipt_items')]
+        path='scripts/receipt-work/reconcile-receipt-work.mjs'
+        lines=(book.REPO/path).read_text().splitlines()
+        cited={int(ref.rsplit(':',1)[1]) for ref in trace['sources'] if ref.startswith(path+':')}
+        for operation in ("await rpc('receipt_work_lines',", 'const ev = fromReceiptWorkLine(row,',
+                          'await insertEvidence(ev)'):
+            with self.subTest(operation=operation):
+                self.assertTrue(any(0<n<=len(lines) and operation in lines[n-1] for n in cited),
+                                f'Recheck receipt_items citations in {path} for {operation}')
+
     def test_stale_reference_or_field(self):
         with self.assertRaises(ValueError): book.compare_versions({'f':'old'},{'f':'new'})
         trace=dict(schema='public',table='car',columns={'deleted':'test'},sources=['AGENTS.md:1'],

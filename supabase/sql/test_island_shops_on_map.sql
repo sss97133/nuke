@@ -2,6 +2,7 @@
 -- Proves 20261230172500_island_shops_on_map.sql: four shops stand on the map where their own page puts them, and no other place moves; a shop
 -- known only by its road is not shown; a shelf goes to the place that already lists its shop, which keeps its one pin and any shelf of its
 -- own; a shelf without a shop on the island stays off the map; every finding has its page, its day and its words; a phone reads none of it.
+-- And 20261230214210_island_shelf_sold.sql: the list says whether a shelf is a shop there, is sold inside a house, or is sold elsewhere.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int / 10000 <> 17
@@ -153,6 +154,35 @@ SELECT ok('the hotel shop''s window keeps to pieces made for the hotel or the is
   FROM public.v_island_shelf WHERE shelf_org_id = '385e4f63-a729-40cd-b7f2-8823186d64ce';
 SELECT ok('goods sold inside a house are not its shelf', shelf_at('EDEN ROCK - ST BARTHS') IS NULL AND shelf_at('Dr. Barbara Sturm') = '-');
 
+-- Where a shelf is sold, as a phone reads it. The hotel has no shelf of its own here, and Sturm's is still not passed off as one: it says inside.
+CREATE TABLE public.shelves_mapped AS SELECT * FROM public.v_island_shelf;
+\ir ../migrations/20261230214210_island_shelf_sold.sql
+RESET lock_timeout; RESET statement_timeout;
+CREATE FUNCTION public.sold_at(VARIADIC called text[]) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(DISTINCT coalesce(s.sold, 'not known') || ' ' || shelf_at(o.business_name), ', ') FROM public.shelf_name o JOIN public.v_island_shelf s ON s.shelf_org_id = o.id WHERE o.business_name = ANY (called) $$;
+SET ROLE anon;
+SELECT ok('a shelf with a place of its own is a shop, by whatever way it was found there, and so is a restaurant''s', sold_at('James Perse St Barth') = 'shop James Perse' AND sold_at('Eden Being') = 'shop Eden Rock Boutique'
+          AND sold_at('LISOLA') = 'shop L''ISOLA' AND sold_at('GUERITE BEACH') = 'shop GUERITE' AND sold_at('CREED') = 'shop CREED');
+SELECT ok('what is sold inside a house says so and names the house', sold_at('Fisch', 'Monday Swimwear') = 'inside Eden Rock Boutique'
+          AND sold_at('Dr. Barbara Sturm') = 'inside ' || (SELECT p.name FROM public.v_island_place p WHERE p.org_id = 'eaade889-c81f-4113-a83d-df79c867ed71'));
+SELECT ok('a brand whose own page names no shop on the island is sold elsewhere, and keeps its row', sold_at('Eric Bompard', 'Agnona', 'Fleur du Mal', 'Assouline', 'Pierre Cardin') = 'elsewhere -'
+          AND (SELECT count(*) = 5 FROM public.v_island_shelf WHERE sold = 'elsewhere'));
+SELECT ok('what nobody knows yet is not called anything', sold_at('AGUA BENDITA SAINT BARTH', 'Fergus McCaffrey St Barth', 'TWIN BAR BY THE SEA') = 'not known -');
+RESET ROLE;
+SELECT ok('no row came, left or changed otherwise, and sold is the last column', (SELECT count(*) FROM public.v_island_shelf) = (SELECT count(*) FROM public.shelves_mapped)
+          AND NOT EXISTS (SELECT 1 FROM public.v_island_shelf a FULL JOIN public.shelves_mapped b USING (shelf_org_id) WHERE to_jsonb(a) - 'sold' - CASE a.sold WHEN 'inside' THEN 'org_id' ELSE '' END
+              IS DISTINCT FROM to_jsonb(b) - CASE a.sold WHEN 'inside' THEN 'org_id' ELSE '' END)
+          AND (SELECT column_name = 'sold' FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'v_island_shelf' ORDER BY ordinal_position DESC LIMIT 1)
+          AND (SELECT reading ->> 'status' = 'passed' FROM public.job_assay_readings WHERE jobname = 'island-shelf-board'));
+-- Fisch opens a shop in the court. Then the hotel's shop closes.
+INSERT INTO island.place_member (org_id, subcategory, display_name, at_org_id, source_url, read_on, basis)
+VALUES ('72580e44-116b-47f8-8702-c10add4633f9', 'vetements-et-accessoires', 'Fisch', '76a39484-4fec-4640-90be-ace6719a6f8b', 'https://page.test', '2026-12-31', 'A shop of its own.');
+SELECT public.island_shelf_board_keep() ->> 'status' AS status \gset
+SELECT ok('a place of its own comes before what was found', :'status' = 'passed' AND sold_at('Fisch') = 'shop Fisch' AND sold_at('Monday Swimwear') = 'inside Eden Rock Boutique');
+DELETE FROM island.place_member WHERE org_id = '385e4f63-a729-40cd-b7f2-8823186d64ce';
+SELECT public.island_shelf_board_keep() ->> 'status' AS status \gset
+SELECT ok('a house that is no longer listed is no place to send a guest', :'status' = 'passed' AND sold_at('Monday Swimwear', 'Eden Being') = 'not known -');
+
 -- What the tables refuse.
 CREATE FUNCTION public.refused(stmt text, why text) RETURNS boolean LANGUAGE plpgsql AS
 $$ BEGIN EXECUTE stmt; RETURN false; EXCEPTION WHEN OTHERS THEN RETURN SQLSTATE = why; END $$;
@@ -163,7 +193,7 @@ SELECT ok('a finding names a house when there is one and none when there is none
           AND refused(finding('inside', '00000000-0000-4000-8000-000000000005'), '23514') AND refused(finding('closed', NULL), '23514')
           AND refused(finding('listed', '6e3a09fb-7a79-4cb8-a253-72af439ae2d4'), '23505'));
 SELECT ok('nothing lands without its page, its day or its words', refused(finding('none', NULL, 'a friend said'), '23514') AND refused(finding('none', NULL, 'https://page.test', ' '), '23514')
-          AND refused('UPDATE island.shelf_place SET read_on = NULL', '23502') AND refused('UPDATE island.place_member SET basis = NULL WHERE read_on IS NOT NULL', '23514'));
+          AND refused('UPDATE public.island_shelf_board SET sold = ''somewhere''', '23514') AND refused('UPDATE island.shelf_place SET read_on = NULL', '23502') AND refused('UPDATE island.place_member SET basis = NULL WHERE read_on IS NOT NULL', '23514'));
 SET ROLE anon;
 SELECT ok('a phone reads the map, and neither the findings nor the count behind it', (SELECT count(*) FROM public.v_island_place) > 8 AND refused('SELECT count(*) FROM island.shelf_place', '42501')
           AND refused('SELECT count(*) FROM island.place_member', '42501') AND refused('SELECT count(*) FROM public.island_shelf_count', '42501'));
