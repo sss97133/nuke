@@ -2,8 +2,8 @@
 --
 -- WHY. vehicles decides who may open a car: anybody when it is public, otherwise the people tied to it. A table whose rows name a car carries a read rule of
 -- its own, and since November those rules have been put under that decision a few tables at a time (20261223040000, 20261223130000, 20261224050000 and others).
--- A new table starts from nothing again. Measured 2026-12-30: 170 tables have a read rule that cannot tell one car from another, because it looks at neither
--- the car, nor the reader, nor another table. 103 of them are empty.
+-- A new table starts from nothing again. Here it becomes one rule, worked out from the catalog: it holds for every table there is and is applied to a new one as
+-- it is made. A rule that looks at the car, at who is reading or at another table is somebody's decision and stays as it was written.
 --
 -- WHAT
 --   car_rows_open()                lists those rules. By structure, from what each rule refers to (pg_depend), not by its text or name. It has to be empty.
