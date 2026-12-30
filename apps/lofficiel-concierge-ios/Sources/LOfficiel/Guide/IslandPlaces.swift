@@ -255,7 +255,7 @@ struct PlaceRow: View {
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
             // With very large type the words need the width.
-            Face(photo:type.isAccessibilitySize ? nil : place.face,above:type.isAccessibilitySize ? nil : place.above)
+            Face(photo:type.isAccessibilitySize ? nil : place.shown.first,above:type.isAccessibilitySize ? nil : place.above)
         }.multilineTextAlignment(.leading).padding(.vertical,11).frame(minHeight:52).contentShape(Rectangle())
     }
 }
@@ -457,7 +457,7 @@ struct IslandBrowse: View {
     /// By what a shop sells or a service does, else by where the place is. A beach is its own area, so beaches are one list.
     /// Those with a picture come first, each part in the order it came.
     private func shelves(_ places:[IslandPlace]) -> [Shelf] {
-        func pictured(_ places:[IslandPlace]) -> [IslandPlace] { places.filter { $0.face != nil } + places.filter { $0.face == nil } }
+        func pictured(_ places:[IslandPlace]) -> [IslandPlace] { places.filter { !$0.shown.isEmpty } + places.filter { $0.shown.isEmpty } }
         guard kind != .beach else { return [Shelf(id:"",places:pictured(places))] }
         let grouped = Dictionary(grouping:places) { ([.shop,.activity,.service].contains(kind) ? $0.label : $0.area) ?? "Elsewhere" }
         return grouped.map { Shelf(id:$0.key,places:pictured($0.value)) }.sorted { $0.id < $1.id }
@@ -479,16 +479,18 @@ struct PlacePage: View {
         let events = store.upcoming(at:place)
         let inside = store.inside(place)
         let tables = store.tables(at:place)
+        let pictures = place.pictures.isEmpty ? place.shown : place.pictures
         ScrollView {
             VStack(alignment:.leading,spacing:0) {
-                if place.pictures.isEmpty, let above = place.above {
+                if pictures.isEmpty, let above = place.above {
                     VStack(alignment:.leading,spacing:6) {
                         FromAbove(lat:above.lat,lon:above.lon,span:520,tilt:64,heading:IslandLive.inland(above.lat,above.lon))
                             .aspectRatio(1200.0 / 779.0,contentMode:.fit)
                         Text("From above: Apple Maps").font(.caption2).foregroundStyle(.secondary).padding(.horizontal,Edition.margin)
                     }.accessibilityElement(children:.ignore).accessibilityLabel(place.title + " from above").accessibilityIdentifier("place.above")
                 }
-                PhotoPages(urls:place.pictures,title:place.title,credit:place.pictures.first?.host.map { $0.replacingOccurrences(of:"www.",with:"") },id:"place.photos")
+                PhotoPages(urls:pictures,title:place.title,
+                           credit:(place.pictures.first ?? place.site)?.host.map { $0.replacingOccurrences(of:"www.",with:"") },id:"place.photos")
                 VStack(alignment:.leading,spacing:0) {
                     PageHead(title:place.title,line:[place.label,place.area].compactMap { $0 }.joined(separator:" · "),
                              id:"place.title",passed:$named)
