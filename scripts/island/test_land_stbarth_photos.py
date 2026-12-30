@@ -93,8 +93,8 @@ class Landing(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
-    def store(self, host, url, page, status='200'):
-        folder = self.root / 'availability' / 'raw_cal' / '2026-12-30' / host
+    def store(self, host, url, page, day='2026-12-30', status='200'):
+        folder = self.root / 'availability' / 'raw_cal' / day / host
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / 'index.tsv').open('a') as f:
             f.write(f'2026-12-30T06:00:00\tGET\t{status}\t{len(page)}\t0\t{url}\n')
@@ -114,6 +114,23 @@ class Landing(unittest.TestCase):
         self.assertIn('wanted=3 pages=1', self.land(api))
         self.assertEqual([(x['property_id'], len(x['photos'])) for x in api.landed], [('0', 1)])
         self.assertEqual(api.calls, ['island_land_listing_photos'] * 2 + ['island_fold_villa_photos'])
+
+    def test_one_odd_page_does_not_stop_the_others(self):
+        self.store('lebarth', 'https://lebarth.example/odd', '<script id="__NEXT_DATA__" type="application/json">{"props": {"pageProps": {}}}</script>')
+        self.store('marlavillas', 'https://marla.example/1', PAGES['marlavillas'])
+        api = Api([('lebarth', 'https://lebarth.example/odd'), ('marlavillas', 'https://marla.example/1')])
+        with self.assertRaises(SystemExit) as stop:  # the only page of Le Barth has no photo, which is said after the rest landed
+            self.land(api)
+        self.assertIn('lebarth 1 of 1', str(stop.exception))
+        self.assertEqual([x['property_id'] for x in api.landed], ['1'])
+
+    def test_an_older_day_does_not_bring_back_its_photos(self):
+        for url in ('https://marla.example/1', 'https://marla.example/2'):
+            self.store('marlavillas', url, PAGES['marlavillas'])
+        self.store('marlavillas', 'https://marla.example/1', PAGES['marlavillas'], '2026-12-31')
+        api = Api([('marlavillas', 'https://marla.example/1'), ('marlavillas', 'https://marla.example/2')])
+        self.assertIn('pages=1 read again later=1', self.land(api))
+        self.assertEqual([x['property_id'] for x in api.landed], ['1'])  # only the listing that was not read again
 
     def test_a_day_without_pages_changes_nothing(self):
         api = Api([('elan', 'https://elan.example/x')])

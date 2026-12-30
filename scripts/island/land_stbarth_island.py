@@ -860,24 +860,36 @@ def photos_of(host, page):
     return list(out.values())[:MAX_LISTING_PHOTOS]
 
 
+def stored_pages(folder):
+    """The pages one day's calendar run stored of one agency: address -> file name."""
+    out = {}
+    if os.path.exists(os.path.join(folder, 'index.tsv')):
+        with open(os.path.join(folder, 'index.tsv'), encoding='utf-8') as f:
+            for line in f:  # time, method, status, bytes, n, url
+                c = line.rstrip('\n').split('\t')
+                if len(c) > 5 and c[1] == 'GET' and c[2] == '200':
+                    out[norm_url(c[5])] = hashlib.sha1(f'GET {c[5]}'.encode()).hexdigest()[:20] + '.html'
+    return out
+
+
 def land_photos(api, data, snap):
-    """The photos of the listings that want them, from the villa pages this day's calendar run stored. Asks no site anything."""
+    """The photos of the listings that want them, from the villa pages this day's calendar run stored. Asks no site anything.
+    A listing whose page was stored again on a later day is passed over, so replaying an old day does not bring back its photos."""
     want = {(w['host'], norm_url(w['url'])): w['property_id'] for w in api.call('island_land_listing_photos', {})['wanted']}
-    found, changed_pages = [], []
+    raw = os.path.join(data, 'availability', 'raw_cal')
+    later = [d for d in (os.listdir(raw) if os.path.isdir(raw) else []) if re.fullmatch(r'\d{4}-\d\d-\d\d', d) and d > snap]
+    found, changed_pages, again = [], [], 0
     for host in LISTING_PHOTOS:
-        folder = os.path.join(data, 'availability', 'raw_cal', snap, host)
-        pages, empty = {}, 0
-        if os.path.exists(os.path.join(folder, 'index.tsv')):
-            with open(os.path.join(folder, 'index.tsv'), encoding='utf-8') as f:
-                for line in f:  # time, method, status, bytes, n, url
-                    c = line.rstrip('\n').split('\t')
-                    if len(c) > 5 and c[1] == 'GET' and c[2] == '200' and (host, norm_url(c[5])) in want:
-                        pages[want[(host, norm_url(c[5]))]] = hashlib.sha1(f'GET {c[5]}'.encode()).hexdigest()[:20] + '.html'
+        folder = os.path.join(raw, snap, host)
+        pages, empty = {want[host, url]: name for url, name in stored_pages(folder).items() if (host, url) in want}, 0
+        for day in later:
+            for url in stored_pages(os.path.join(raw, day, host)):
+                again += pages.pop(want.get((host, url)), None) is not None
         for property_id, name in pages.items():
             try:
                 with open(os.path.join(folder, name), encoding='utf-8', errors='replace') as f:
                     photos = photos_of(host, f.read())
-            except (OSError, ValueError, TypeError, AttributeError):
+            except (OSError, ValueError, TypeError, AttributeError, LookupError):
                 photos = []
             if photos:
                 found.append(dict(property_id=property_id, photos=photos))
@@ -890,7 +902,7 @@ def land_photos(api, data, snap):
         res = api.call('island_land_listing_photos', {'listings': b})
         refused += res.pop('refused', [])
         tot.update(res)
-    print(f'landed photos {snap}: wanted={len(want)} pages={len(found)} ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
+    print(f'landed photos {snap}: wanted={len(want)} pages={len(found)} ' + (f'read again later={again} ' if again else '') + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
     if found:  # the daily job may have run before this
         print('folded photos:', api.call('island_fold_villa_photos', {}))
     if refused or changed_pages:
