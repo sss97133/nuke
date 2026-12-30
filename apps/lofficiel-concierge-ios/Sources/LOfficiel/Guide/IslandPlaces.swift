@@ -342,10 +342,12 @@ struct IslandKinds: View {
 /// The same ways in as a strip of pictures under the cover. The programme below it holds the special events.
 struct KindStrip: View {
     @Environment(GuideStore.self) private var store
+    /// Nothing in these lists has a photograph, so they are rows on the search page and not a grey box among pictures.
+    private static let unpictured: Set<String> = [IslandKind.special.rawValue,IslandKind.service.rawValue,"cars"]
     var body: some View {
         ScrollView(.horizontal) {
             HStack(alignment:.top,spacing:10) {
-                ForEach(store.waysIn.filter { $0.id != IslandKind.special.rawValue }) { way in
+                ForEach(store.waysIn.filter { !Self.unpictured.contains($0.id) }) { way in
                     Button { store.follow(way.page) } label: { tile(way) }
                         .buttonStyle(.plain).accessibilityElement(children:.ignore).accessibilityAddTraits(.isButton)
                         .accessibilityLabel(way.title + ", " + way.says).accessibilityIdentifier("kind." + way.id)

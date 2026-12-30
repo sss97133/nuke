@@ -227,7 +227,8 @@ privatized events ... i have no clue how to investigate whats happening at eden 
 
 - **Kinds**: tables tonight, villas, yachts, rental cars, eat & drink, beaches, things to do, shopping, hotels, food shops, practical.
   On the Guide they are a strip of pictures under the cover (`KindStrip`), each a photograph of something in the list it
-  opens, another one each day. A phone on its side shows the day first and the strip after it. On an empty Search, and in very large type, they are rows (`IslandKinds`). Special events
+  opens, another one each day. A phone on its side shows the day first and the strip after it. On an empty Search, and in very large type, they are rows (`IslandKinds`).
+  Rental cars and practical addresses have no photographs, so they are rows only. Special events
   stand in the programme, with a link to all of them after the week's biggest names. `IslandBrowse(kind:)` is one kind's
   list; the Map has the same kinds as chips.
 - **Place page**: `PlacePage(place:)` answers "what is happening there": its dated programme, the bars and restaurants

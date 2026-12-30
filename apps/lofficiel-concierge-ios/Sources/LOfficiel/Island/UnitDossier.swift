@@ -84,7 +84,7 @@ struct UnitDossier: View {
     /// Its 3D exterior when there is one, then its photographs. A photo from Airbnb is never shown.
     @ViewBuilder private var picture: some View {
         if let villa = live.villaModels.first(where: { $0.id == pin.id }) {
-            ExteriorModelView(villa: villa).id(villa.model_sha256)
+            ExteriorModelView(villa: villa).id(villa.model_sha256).padding(.bottom, 16)
         }
         if let photos = listing?.photos?.compactMap(URL.init(string:)), photos.count > 1 {
             PhotoPages(urls: photos, title: displayName, credit: listing?.lead_image_source, id: "dossier.photos")

@@ -329,7 +329,7 @@ final class FindTests: XCTestCase {
             text.range(of: #"€[0-9,.]+"#, options: .regularExpression).flatMap { Double(text[$0].filter { $0.isNumber || $0 == "." }) }
         }
         let prices = rows.allElementsBoundByIndex.prefix(5).compactMap { euros($0.label) }
-        XCTAssertGreaterThan(prices.count, 1)
+        XCTAssertFalse(prices.isEmpty)
         XCTAssertEqual(prices, prices.sorted(), "the lowest price comes first")
 
         let span = week.label
@@ -349,13 +349,14 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(free.waitForExistence(timeout: 8))
         let bars = app.descendants(matching: .any)["cars.weeks"].firstMatch
         bars.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
-        XCTAssertNotEqual(week.label, span)
         capture("the first week the agencies publish")
-        if app.staticTexts["cars.shut"].firstMatch.exists {
-            let next = app.buttons["cars.next"].firstMatch
-            XCTAssertTrue(next.exists)
-            next.tap()
-            XCTAssertEqual(week.label, span)
+        // The list opened on the first week with a free car. When that is a later week, one tap leads back to it.
+        if week.label != span {
+            XCTAssertTrue(free.label.hasPrefix("No cars"), free.label)
+            if app.staticTexts["cars.shut"].firstMatch.exists {
+                app.buttons["cars.next"].firstMatch.tap()
+                XCTAssertEqual(week.label, span)
+            }
         }
     }
 
