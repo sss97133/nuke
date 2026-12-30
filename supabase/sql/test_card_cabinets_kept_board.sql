@@ -1,6 +1,6 @@
 -- scripts/ci/run-db-contracts.sh test_card_cabinets_kept_board.sql
 -- Fresh PG17 only. The cases menu answers from the kept board with the answer the count gave, a car made private leaves it
--- at once, and a board nobody refreshed is not believed.
+-- at once without a look at any car, and a board nobody refreshed is not believed.
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
 DO $$ BEGIN
@@ -49,9 +49,13 @@ CREATE TABLE public.vehicle_card_cohort (vehicle_id uuid REFERENCES public.vehic
 CREATE TABLE public.auction_events (vehicle_id uuid REFERENCES public.vehicles, duplicate_of uuid, auction_end_date timestamptz);
 CREATE TABLE public.classified_asks_live (vehicle_id uuid REFERENCES public.vehicles, seen_at timestamptz, live_until timestamptz);
 CREATE TABLE public.card_dress_tiers (cabinet smallint, cabinet_label text, tier_key text, min_points smallint);
+CREATE TABLE public.vehicle_card_face_fold (vehicle_id uuid PRIMARY KEY);
+\set hook `sed -n '/^CREATE OR REPLACE FUNCTION public.card_face_fold_forget()/,/^END $trg$;/p' supabase/migrations/20261203120500_card_face_fold.sql`
+:hook
 ALTER TABLE public.vehicles ENABLE ROW LEVEL SECURITY;
 INSERT INTO public.card_dress_tiers VALUES (1, 'Top case', 'grail', 9), (2, 'Premium case', 'premium', 6), (3, 'Wall', 'standard', 3);
 INSERT INTO public.vehicles (id) SELECT car(i) FROM generate_series(1, 9) i;
+INSERT INTO public.vehicle_card_face_fold SELECT car(i) FROM generate_series(1, 3) i;
 -- Cars 1 and 2 are live in case 1, car 3 is live and not shelved, cars 4 to 7 are asks: 4 and 5 in case 2, 6 unshelved, 7 last seen 5 days ago.
 INSERT INTO public.vehicle_card_cohort VALUES (car(1), 1, now()), (car(1), 3, now() - interval '9 days'), (car(2), 1, now()),
   (car(4), 2, now()), (car(5), 2, now()), (car(7), 3, now());
@@ -77,6 +81,7 @@ SELECT ok('fixture', :'counted' = '1 Top case 2[1,2] 0 | 2 Premium case 0[] 2 | 
 
 \ir ../migrations/20261230041500_card_cabinets_kept_board.sql
 \ir ../migrations/20261230060000_card_cabinet_board_every_15_minutes.sql
+\ir ../migrations/20261230070000_card_cabinets_read_six_rows.sql
 
 SET ROLE anon;
 SELECT ok('the ordinary call gives the answer the count gave', public.menu(720, NULL) = :'counted');
@@ -101,7 +106,29 @@ UPDATE public.vehicles SET deleted_at = now() WHERE id = car(3);
 SET ROLE anon;
 SELECT ok('a private and a deleted car are gone before the job runs', public.menu(720, NULL) LIKE '1 Top case 1[2] 0 | %0 Not shelved yet 0[] 2');
 RESET ROLE;
+SELECT ok('and gone from the card fold, as before', (SELECT array_agg(vehicle_id) = ARRAY[car(2)] FROM public.vehicle_card_face_fold));
 UPDATE public.vehicles SET is_public = true, deleted_at = NULL;
+SELECT ok('public again, back with the next count', public.card_cabinet_board_keep() = 4);
+
+-- The ordinary call looks up no car: it answers with the table of cars out of reach.
+ALTER TABLE public.vehicles RENAME TO vehicles_away;
+SET ROLE anon;
+SELECT ok('the ordinary call looks up no car', public.menu(720, NULL) LIKE '1 Top case 2[1,2] 0 | %0 Not shelved yet 1[3] 2');
+RESET ROLE;
+ALTER TABLE public.vehicles_away RENAME TO vehicles;
+
+-- Hiding a car does not wait while the job writes the board: this session holds the rows, another hides car 2.
+\setenv PGHOST :HOST
+\setenv PGPORT :PORT
+\setenv PGUSER :USER
+\setenv PGDATABASE :DBNAME
+BEGIN;
+SELECT count(*) FROM (SELECT 1 FROM public.card_cabinet_board FOR UPDATE) held \gset
+\! psql -X -q -c "SET lock_timeout = '1s'; UPDATE public.vehicles SET is_public = false WHERE id = md5('2')::uuid" >/dev/null 2>&1
+COMMIT;
+SELECT ok('hiding a car never waits on the menu', (SELECT is_public = false FROM public.vehicles WHERE id = car(2)));
+UPDATE public.vehicles SET is_public = true WHERE id = car(2);
+SELECT public.card_cabinet_board_keep() \gset
 
 -- A board nobody refreshed is not believed, and an empty one is counted.
 INSERT INTO public.classified_asks_live VALUES (car(8), now(), now() + interval '1 day');
@@ -147,3 +174,13 @@ SELECT ok('a job the governor paused runs again, on four an hour',
   (SELECT status = 'active' AND paused_at IS NULL AND per_hour = 4 AND max_ms = 45000 FROM public.registered WHERE jobname = 'card-cabinet-board'));
 \ir ../migrations/20261230061500_card_cabinet_board_resume.sql
 SELECT ok('an active job is left alone', (SELECT status = 'active' FROM public.registered WHERE jobname = 'card-cabinet-board'));
+
+-- A car hidden while the job counts: the count still holds cars 2 and 3, hidden since. Case 3 then has no lot left.
+CREATE OR REPLACE FUNCTION public.card_cabinets_count(p_hours integer DEFAULT 720, p_live_ids uuid[] DEFAULT NULL::uuid[])
+ RETURNS TABLE(cabinet smallint, cabinet_label text, tier_key text, live integer, asks integer, live_ids uuid[]) LANGUAGE sql STABLE AS
+$$ VALUES (1::smallint, 'Top case', 'grail', 2, 0, ARRAY[car(1), car(2)]), (3::smallint, 'Wall', 'standard', 1, 5, ARRAY[car(3)]) $$;
+UPDATE public.vehicles SET is_public = false WHERE id IN (car(2), car(3));
+SELECT ok('two cases are kept', public.card_cabinet_board_keep() = 2);
+SET ROLE anon;
+SELECT ok('a car hidden during the count is not on the menu', public.menu(720, NULL) = '1 Top case 1[1] 0 | 3 Wall 0[] 5');
+RESET ROLE;
