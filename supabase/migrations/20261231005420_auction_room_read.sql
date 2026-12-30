@@ -4,7 +4,8 @@
 -- this hour and the time left on their clocks: for the room, and for each lot. Late in an afternoon with forty cars closing, eighty
 -- bids can be quiet. The reserve result of the day comes from market_day_read, which already has its own usual share.
 --
--- One method: auction_room_lot_pace counts the past days and this window, so usual and now mean the same thing.
+-- One method: auction_room_lot_pace counts the past days and this window, by the same clock, and both count only events
+-- that landed within two minutes of being posted.
 -- The verdict is made here, never by the page (as market_day_state does for the day):
 --   auction_room_state: a ten-minute count varies about 1.4 times as much as pure chance would (variance twice the
 --   usual count, measured on 2,143 held-out windows, 2026-12-08 to 22). quiet and loud are more than two such steps from
