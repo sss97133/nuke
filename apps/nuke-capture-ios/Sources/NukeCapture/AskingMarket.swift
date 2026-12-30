@@ -209,9 +209,8 @@ struct AskingMarket: View {
                 } label: {
                     VStack(spacing: 3) {
                         if !type.isAccessibilitySize, let url = VehicleFirstScreen.sourceMarkURL(label: source.name) {
-                            let ratio = NukeSourceLogo.bundledMark(url: url, name: source.name)
-                                .map { $0.size.width / max($0.size.height, 1) } ?? 3
-                            NukeSourceLogo(url: url, name: source.name, height: min(23, 58 / max(1, ratio)), plainFallback: true)
+                            NukeSourceLogo(url: url, name: source.name, height: 24, maxWidth: 66)
+                                .font(.caption.weight(.semibold)).minimumScaleFactor(0.75)
                                 .frame(height: 29)
                         } else {
                             Text(source.name).font(.caption.weight(.semibold))

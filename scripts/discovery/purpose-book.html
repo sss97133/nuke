@@ -80,6 +80,9 @@ function question(k){
  p('Recorded beneficiary · '+(q.who_cares||'Unknown'))+p('Registered pass rule · '+(q.pass_rule||'No linked rule'))+
  small('Registry source · '+q.source)+
  (t?'<div class="map">'+label('Proposed interpretation · unverified')+'<h3>'+E(t.role)+'</h3>'+p(t.decision)+'<b>Counterexample to check</b>'+p(t.negative_case)+'</div>':'')+
+ (q.related_evidence?.length?h('Where to check the evidence')+
+ p('These links follow the records behind the question. The registry lists its requirements separately below.')+
+ list(q.related_evidence.map(key=>a(key,O[key].trace.decision)+'<br>'+code(key))):'')+
  h('What this question needs')+p('These are declared needs. A reference does not prove that the input is complete, current or shown to a user.')+
  table(['Layer','Kind','Declared need','Catalog link'],q.needs.map(x=>[E(x.layer),E(x.kind),E(x.name),x.present?a(x.relation):x.present===false?'Unresolved':Q[x.name]?a(x.name):'No table link']));
 }
@@ -110,6 +113,7 @@ function objectPage(k){
  '<div class="note"><b>What this cannot establish</b>'+p(x.limits)+'<b>Counterexample to check</b>'+p(x.negative_case)+'</div>'+
  fold('Source references · '+x.sources.length,list(x.sources.map(code))):warn('The source-to-user explanation is unresolved. Inspect who writes this record and verify an allowed and an excluded case at its reader.'))+
  (t.doc?fold('Native description',p(t.doc)):small('Table comment missing'))+
+ (t.related_question?p('Related question')+a(t.related_question,Q[t.related_question].question):'')+
  (t.questions.length?h('Registered questions')+list(t.questions.map(id=>a(id,id+' · '+Q[id].question))):'')+
  (t.analogue?'<div class="note">Compare the matching field types in '+a(t.analogue)+'. The origin of the rows is unverified.</div>':'')+
  fold('Ownership, access and activity',p('Row security · '+(t.rls?'enabled':'not enabled')+(t.forced?' · forced':'')+'. Access also depends on role, grants and actual policy logic.')+

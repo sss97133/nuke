@@ -444,23 +444,20 @@ struct ZoomTreemapCanvas: View, Animatable {
 
     var body: some View {
         let shown = labelled
-        // The glass stays inside the map: a panel slid under the bar joined the bar's own glass and took its taps.
+        // The groups' grounds, cut to the map. They are solid: the map is content.
         // A group running off the screen is cut at the screen's edge, where its corner follows the screen's.
-        GlassEffectContainer(spacing: 4) {
-            ZStack(alignment: .topLeading) {
-                ForEach(glassed, id: \.i) { g in
-                    let n = model.nodes[g.i]
-                    let remainder = n.datum.kind != .item
-                    let v = g.r.intersection(CGRect(origin: .zero, size: size))
-                    let shape = RoundedRectangle(cornerRadius: min(14, min(v.width, v.height) / 4), style: .continuous)
-                    Color.clear
-                        .frame(width: v.width, height: v.height)
-                        .glassEffect(.regular.tint((remainder ? Color.secondary : n.hue).opacity(remainder ? 0.04 : 0.14)), in: shape)
-                        .offset(x: v.minX, y: v.minY)
-                }
+        ZStack(alignment: .topLeading) {
+            ForEach(glassed, id: \.i) { g in
+                let n = model.nodes[g.i]
+                let remainder = n.datum.kind != .item
+                let v = g.r.intersection(CGRect(origin: .zero, size: size))
+                let shape = RoundedRectangle(cornerRadius: min(14, min(v.width, v.height) / 4), style: .continuous)
+                GlassTreemapView.ground((remainder ? Color.secondary : n.hue).opacity(remainder ? 0.04 : 0.14), in: shape)
+                    .frame(width: v.width, height: v.height)
+                    .offset(x: v.minX, y: v.minY)
             }
-            .frame(width: size.width, height: size.height, alignment: .topLeading)
         }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .overlay { canvas(shown) }

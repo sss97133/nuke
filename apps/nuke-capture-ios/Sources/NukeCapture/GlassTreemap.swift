@@ -2,15 +2,15 @@
 //
 // Every market map on the phone renders through this file: the confirmed-sales ledger (LedgerMapView, the
 // Trends tab) and the open-lot board (LiveInventoryMapView). One node model, one squarified layout, one
-// view. The groups are Apple's Liquid Glass; the leaves inside them are flat colour, so the glass has
-// something to sit over. Nothing here computes a market number: values arrive from the readers, and the
+// view. The groups are solid tinted blocks and the leaves inside them are flat colour: the
+// map is content, so none of it is glass. Nothing here computes a market number: values arrive from the readers, and the
 // only arithmetic is the share of a parent (value ÷ parent value) and the part of a parent its listed
 // children do not reach (parent − Σ children), each labelled as what it is.
 
 import SwiftUI
 
 /// One cell of the map. `id` is unique across levels (the host prefixes it with the level); `value` is the
-/// area, in the map's single unit. Children make it a group: a glass panel with its own cells inside.
+/// area, in the map's single unit. Children make it a group: a panel with its own cells inside.
 struct TreemapDatum: Identifiable, Hashable {
     enum Kind: Hashable {
         /// A row a reader returned.
@@ -193,18 +193,16 @@ struct GlassTreemapView: View {
         GeometryReader { geo in
             let size = geo.size
             let wide = size.width >= 600
-            GlassEffectContainer(spacing: wide ? 10 : 6) {
-                ZStack(alignment: .topLeading) {
-                    if let fold = openedFold {
-                        frame(fold, parent: scope, in: CGRect(origin: .zero, size: size), wide: wide, back: true)
-                    } else if root {
-                        rootLayer(size: size, wide: wide)
-                    } else {
-                        frame(scope, parent: nil, in: CGRect(origin: .zero, size: size), wide: wide, back: false)
-                    }
+            ZStack(alignment: .topLeading) {
+                if let fold = openedFold {
+                    frame(fold, parent: scope, in: CGRect(origin: .zero, size: size), wide: wide, back: true)
+                } else if root {
+                    rootLayer(size: size, wide: wide)
+                } else {
+                    frame(scope, parent: nil, in: CGRect(origin: .zero, size: size), wide: wide, back: false)
                 }
-                .frame(width: size.width, height: size.height, alignment: .topLeading)
             }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
             .contentShape(Rectangle())
             .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.06).onEnded { pinch($0, size: size, wide: wide) })
         }
@@ -212,7 +210,7 @@ struct GlassTreemapView: View {
         .animation(ExploreGlassMotion.curve, value: openedFold?.id)
     }
 
-    // MARK: Root: glass groups side by side
+    // MARK: Root: groups side by side
 
     @ViewBuilder private func rootLayer(size: CGSize, wide: Bool) -> some View {
         let gap: CGFloat = wide ? 8 : 5
@@ -225,7 +223,7 @@ struct GlassTreemapView: View {
             } else if rootForm(cell.item, r, wide: wide) == .group {
                 group(cell.item, in: r, wide: wide)
             } else if rootForm(cell.item, r, wide: wide) == .bucket {
-                // A remainder big enough to read: clear glass (no make's colour), its makes inside in their own.
+                // A remainder big enough to read: a plain ground (no make's colour), its makes inside in their own.
                 group(cell.item, in: r, wide: wide, bucket: true)
             } else {
                 glassTile(cell.item, parent: scope, in: r)
@@ -233,7 +231,7 @@ struct GlassTreemapView: View {
         }
     }
 
-    /// A group: a glass panel, its header (name, value, share) opens it; its cells open themselves.
+    /// A group: a solid panel, its header (name, value, share) opens it; its cells open themselves.
     @ViewBuilder private func group(_ node: TreemapDatum, in r: CGRect, wide: Bool, bucket: Bool = false) -> some View {
         let hue = bucket ? Color.secondary : (node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label))
         let headH: CGFloat = r.width >= 150 ? 26 : 22
@@ -255,9 +253,8 @@ struct GlassTreemapView: View {
         // Cells inside follow the group's corners; the group follows the screen's (or its frame's).
         .containerShape(.rect(cornerRadius: 12))
         .clipShape(Self.shape(minimum: 12))
-        // The glass is the group itself, so its header and cells ride on top of it.
-        .glassEffect(.regular.tint(hue.opacity(bucket ? 0.04 : 0.14)).interactive(), in: Self.shape(minimum: 12))
-        .glassEffectID(node.id, in: ns)
+        // The ground is the group itself, so its header and cells ride on top of it.
+        .background { Self.ground(hue.opacity(bucket ? 0.04 : 0.14), in: Self.shape(minimum: 12)) }
         .matchedGeometryEffect(id: node.id, in: ns)
         .padding(.leading, r.minX).padding(.top, r.minY)
     }
@@ -297,8 +294,7 @@ struct GlassTreemapView: View {
         .frame(width: r.width, height: r.height, alignment: .topLeading)
         .containerShape(.rect(cornerRadius: wide ? 18 : 14))
         .clipShape(Self.shape(minimum: wide ? 18 : 14))
-        .glassEffect(.regular.tint(hue.opacity(0.12)), in: Self.shape(minimum: wide ? 18 : 14))
-        .glassEffectID(node.id, in: ns)
+        .background { Self.ground(hue.opacity(0.12), in: Self.shape(minimum: wide ? 18 : 14)) }
         .matchedGeometryEffect(id: node.id, in: ns)
         .transition(.opacity)
     }
@@ -339,7 +335,7 @@ struct GlassTreemapView: View {
         .contentShape(Rectangle())
     }
 
-    /// A glass cell standing alone at the root (a group too small to show its own cells, or a fold).
+    /// A cell standing alone at the root (a group too small to show its own cells, or a fold).
     @ViewBuilder private func glassTile(_ node: TreemapDatum, parent: TreemapDatum, in r: CGRect) -> some View {
         let hue = node.tint ?? TreemapLayout.hue(for: node.wordmark ?? node.label)
         Button { open(node, parent: nil) } label: {
@@ -351,9 +347,10 @@ struct GlassTreemapView: View {
         .buttonStyle(.plain)
         // A tint that says something (a rise, a fall) shows at its own strength, as in the flat cells. A name's hue is a
         // wash, and a remainder (a fold, "Other makes") is fainter still: it is where the rest went, not a thing of its own.
-        .glassEffect(.regular.tint(node.tint ?? hue.opacity(node.kind == .item ? 0.16 : 0.05)).interactive(),
-                     in: Self.shape(minimum: min(12, min(r.width, r.height) / 3)))
-        .glassEffectID(node.id, in: ns)
+        .background {
+            Self.ground(node.tint ?? hue.opacity(node.kind == .item ? 0.16 : 0.05),
+                        in: Self.shape(minimum: min(12, min(r.width, r.height) / 3)))
+        }
         .contextMenu { openButton(node, parent: nil) } preview: { inspector(node, parent: parent) }
         .accessibilityLabel(accessibility(node, parent: parent))
         .matchedGeometryEffect(id: node.id, in: ns)
@@ -560,6 +557,11 @@ struct GlassTreemapView: View {
     /// padding by it turned the whole group's layout to NaN: BMW's 0.8 pt "No family recorded" blanked BMW.
     static func drawable(_ r: CGRect) -> Bool {
         !r.isNull && r.minX.isFinite && r.minY.isFinite && r.width >= 2 && r.height >= 2
+    }
+
+    /// A block's ground: the solid card colour with the block's own tint over it. The map is content, so no glass.
+    static func ground(_ tint: Color, in shape: some Shape) -> some View {
+        shape.fill(Color(.secondarySystemGroupedBackground)).overlay(shape.fill(tint))
     }
 
     static func shape(minimum: CGFloat) -> ConcentricRectangle {

@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_island_shelf_kept.sql
--- Proves 20261230151800_island_shelf_kept.sql: the list a phone reads is the counted one, kept; it changes when the job runs and not before;
+-- Proves 20261230151800_island_shelf_kept.sql, with the job as 20261230223000_island_shelf_open_stores.sql writes it: the list a phone reads is the counted one, kept; it changes when the job runs and not before;
 -- a photograph shows only while a piece on that very shop's shelf carries it, the chosen ones first, and a daily feed fills the places left;
 -- kinds are the shop's own words for its goods; read_on is the island's day; a shelf that is gone leaves; a list that misses a shelf fails
 -- the job's check; a phone can read the list and change nothing.
@@ -95,10 +95,11 @@ SELECT o(v.shop), v.name, v.kind, v.method, v.seen::timestamptz, CASE WHEN v.pic
   ) v(shop, name, kind, method, seen, pic, section);
 
 -- The shops the migration names, so that its own rows meet the foreign key.
-\set shops `grep -oE "^  \\('[0-9a-f-]{36}'" supabase/migrations/20261230151800_island_shelf_kept.sql | tr -d " ('" | sort -u | paste -sd, -`
+\set shops `grep -oE "^  \\('[0-9a-f-]{36}'" -h supabase/migrations/20261230151800_island_shelf_kept.sql supabase/migrations/20261230223000_island_shelf_open_stores.sql | tr -d " ('" | sort -u | paste -sd, -`
 INSERT INTO public.organizations (id, business_name) SELECT s::uuid, 'chosen' FROM unnest(string_to_array(:'shops', ',')) s;
 SELECT string_agg(s::text, E'\n' ORDER BY s.shelf_org_id) AS counted FROM public.v_island_shelf s \gset
 \ir ../migrations/20261230151800_island_shelf_kept.sql
+\ir ../migrations/20261230223000_island_shelf_open_stores.sql
 RESET lock_timeout; RESET statement_timeout;
 
 SELECT ok('the list says what the count said before it was moved', :'counted' = string_agg((SELECT x FROM (SELECT s.shelf_org_id, s.org_id, s.offers, s.pieces, s.as_of, s.sections) x)::text, E'\n' ORDER BY s.shelf_org_id)
@@ -168,6 +169,28 @@ SELECT ok('shops on the map without a photograph are counted', left_n = 1 AND of
 SELECT ok('each is closed by its own grants, not by what lies behind it', NOT has_table_privilege('anon', 'public.island_shelf_count', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.island_shelf_count', 'SELECT')
           AND NOT has_function_privilege('anon', 'public.island_shelf_board_keep()', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'public.island_shelf_board_keep()', 'EXECUTE')
           AND (SELECT bool_and(coalesce(c.reloptions, '{}') @> '{security_invoker=true}') FROM pg_class c WHERE c.oid IN ('public.v_island_shelf'::regclass, 'public.island_shelf_count'::regclass)));
+
+-- 'store' keeps its photographs on its own server and was read two hours ago; 'silent' was read there six weeks ago.
+INSERT INTO public.organizations (id, business_name) VALUES (o('store'), 'store'), (o('silent'), 'silent');
+INSERT INTO public.concierge_partner_connections VALUES (o('store'), now() - interval '2 hours'), (o('silent'), now() - interval '45 days');
+INSERT INTO public.concierge_products (org_id, name, source, method, observed_at, provenance, media, structured_data, created_at)
+SELECT o(v.shop), v.name, 'partner_feed', 'woocommerce_store_api', now() - interval '60 days', jsonb_build_object('connection_id', o(v.shop)),
+       jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('url', 'https://store.example/' || v.photo, 'copy', 'https://store.example/' || v.copy, 'type', 'image'))),
+       jsonb_build_object('product_type', v.section), now() - v.age * interval '1 day'
+  FROM (VALUES
+    ('store', 'Ring', 'Rings', 1, 'ring.jpg', 'ring-800x800.jpg'), ('store', 'Ring two', 'Rings', 2, 'ring.jpg', 'ring-800x800.jpg'),
+    ('store', 'Bag', 'Bags', 1, 'bag.jpg', 'bag-800x800.jpg'), ('store', 'Bag two', 'Bags', 2, 'bag-two.jpg', NULL), ('store', 'Bag three', 'Bags', 3, 'bag-three.jpg', NULL),
+    ('store', 'Shoe', 'Shoes', 1, 'shoe.jpg?v=3', NULL), ('store', 'Hat', 'Hats', 1, 'chapeau d’été.jpg', NULL), ('store', 'Carte cadeau', 'Cards', 1, 'card.jpg', NULL),
+    ('silent', 'Vase', 'Vases', 1, 'vase.jpg', NULL)
+  ) v(shop, name, section, age, photo, copy);
+INSERT INTO island.shelf_photo (org_id, place, on_piece, shown, width, height, basis)
+VALUES (o('store'), 1, 'https://store.example/ring.jpg', 'https://store.example/ring-768x768.jpg', 768, 768, 'a stand-in for a look');
+SELECT public.island_shelf_board_keep() ->> 'status' AS status \gset
+SET ROLE anon;
+SELECT ok('a store read this month fills its window from its own server: the copy it keeps, else the photograph as it is, none twice and none a phone cannot open',
+          :'status' = 'passed' AND window_of('store') = 'ring-768x768.jpg bag-800x800.jpg shoe.jpg?v=3 | Bags | ' || ((now() - interval '2 hours') AT TIME ZONE 'America/St_Barthelemy')::date);
+SELECT ok('and one not read for six weeks vouches for nothing', window_of('silent') LIKE '- | - | ____-__-__');
+RESET ROLE;
 
 -- A count that misses a shelf is heard.
 CREATE OR REPLACE VIEW public.island_shelf_count WITH (security_invoker = true) AS

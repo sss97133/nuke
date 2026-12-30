@@ -119,7 +119,7 @@ test('exported task file carries no earlier value, caption, reader or asker word
 });
 
 // ── providers ──
-import { selectProvider, scrubbedEnv, parseCliStdout, readCliResult, isUsageLimit, answerJsonFrom, pickGeminiModel, geminiRequest, readGeminiResponse, CLI_ARGS } from './readers.mjs';
+import { selectProvider, scrubbedEnv, parseCliStdout, readCliResult, isUsageLimit, answerJsonFrom, pickGeminiModel, geminiRequest, readGeminiResponse, CLI_ARGS, directArgs, directInput, directResult } from './readers.mjs';
 import { reopenForSecondReader } from './answer-fact-doubts.mjs';
 
 test('provider selection: subscription unless a flag names another', () => {
@@ -146,6 +146,22 @@ test('a usage limit stops the run; an ordinary reader error does not', () => {
   assert.equal(lim.stop, true);
   assert.equal(readCliResult('{"is_error":true,"result":"Execution error","modelUsage":{}}').stop, false);
   assert.ok(isUsageLimit('Claude usage limit reached') && !isUsageLimit('JSON at position 429'));
+});
+test('the one-turn call: no tools, settings or servers; the pictures go inside the question; the closing line is what is read', () => {
+  const a = directArgs('look');
+  for (const f of ['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence']) assert.ok(a.includes(f), f);
+  for (const [flag, value] of [['--tools', ''], ['--setting-sources', ''], ['--system-prompt', 'look'], ['--model', 'claude-sonnet-5-5']]) assert.equal(a[a.indexOf(flag) + 1], value, flag);
+  assert.ok(!a.includes('--allowedTools') && !a.includes('--bare'), '--bare never reads the subscription login');
+  const line = directInput([{ text: 'frame-1.jpg' }, { jpeg: 'AAAA' }, { text: 'which?' }]);
+  assert.equal(line.split('\n').length, 2, 'one message on one line');
+  assert.deepEqual(JSON.parse(line).message.content, [{ type: 'text', text: 'frame-1.jpg' },
+    { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'AAAA' } }, { type: 'text', text: 'which?' }]);
+  const end = JSON.stringify({ type: 'result', is_error: false, result: '{"visible":"no"}', usage: { input_tokens: 2, output_tokens: 9, cache_creation_input_tokens: 100 }, modelUsage: { 'claude-sonnet-5-5': {} } });
+  const r = readCliResult(directResult(['a warning {', '{"type":"system"}', '{"type":"assistant","message":{}}', end, ''].join('\n')));
+  assert.equal(r.text, '{"visible":"no"}'); assert.equal(r.model, 'claude-sonnet-5-5');
+  assert.deepEqual(r.usage, { input_tokens: 2, output_tokens: 9, cache_read: 0, cache_write: 100 });
+  assert.equal(readCliResult(directResult(JSON.stringify({ type: 'result', is_error: true, result: 'Claude usage limit reached' }))).stop, true);
+  assert.throws(() => directResult('{"type":"system"}\n'), /no result line/);
 });
 test('gemini request: key in a header only, inline images, closed schema; newest stable pro is picked', () => {
   const task = buildBlindTask({ params: stored, registryRow: { label: 'X' }, lines: [] });

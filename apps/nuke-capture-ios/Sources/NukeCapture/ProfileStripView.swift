@@ -696,8 +696,7 @@ struct ProfileHeaderBlock: View {
                                       caption: nil,
                                       identityChip: chip, artwork: artwork)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .buttonStyle(.plain)
                 .accessibilityLabel(Text(chip.label))
                 .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
             } else {
@@ -718,8 +717,7 @@ struct ProfileHeaderBlock: View {
                                           chip.status.map { "\(prefix.capitalized) · \($0)" } ?? "Recorded \(prefix.lowercased())"
                                       })
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .buttonStyle(.plain)
                 .accessibilityLabel(Text([chip.prefix?.capitalized, chip.label, chip.status].compactMap { $0 }.joined(separator: ", ")))
                 .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
             }
@@ -789,8 +787,11 @@ struct ProfileHeaderBlock: View {
         }
         .frame(minHeight: Self.identityChipHeight)
         .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
-        .padding(4)
+        .padding(.horizontal, NukeSpace.lg).padding(.vertical, NukeSpace.md)
         .fixedSize(horizontal: false, vertical: true)
+        // A fact that opens its evidence: content, so a solid tile, not a glass button.
+        .nukeSurface(radius: 16)
+        .contentShape(Rectangle())
     }
 
     /// The row's one chip height: a caption line over a value line.
@@ -1349,7 +1350,7 @@ struct IdentityMarkSheet: View {
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .padding(10).glassEffect().padding(8)
+                        .padding(10).glassEffect().padding(8) // glass-control: enlarge-photo button
                 }
             }
             .buttonStyle(.plain)

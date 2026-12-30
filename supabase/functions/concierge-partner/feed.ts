@@ -35,7 +35,7 @@ export type Key = { headers: Record<string, string>; admin: boolean } | null;
 /** The columns of concierge_products a feed fills. */
 export type Piece = {
   name: string; description: string | null; kind: string; price: number | null; price_unit?: string;
-  media: { images?: string[] } | { url: string; type: "image"; source: string }[];
+  media: { images?: string[] } | { url: string; copy?: string; type: "image"; source: string }[]; // copy: about 800 px wide, where the store keeps one
   structured_data: Record<string, unknown>; observed_at: string; provenance: { external_id: string; url: string };
 };
 

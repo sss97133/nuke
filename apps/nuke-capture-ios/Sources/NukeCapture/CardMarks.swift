@@ -293,12 +293,12 @@ extension CardKit {
 
     /// The venue's mark (NukeSourceLogo) at a line's height, its name when no mark is known or until it loads; a tap
     /// opens the source sheet. `prefix` prints before it ("Photo").
-    func sourceMark(height: CGFloat, prefix: String? = nil, uppercased: Bool = false) -> some View {
+    func sourceMark(height: CGFloat, on ground: ColorScheme, prefix: String? = nil, uppercased: Bool = false) -> some View {
         let name = print.item.source
         return zone("source", HStack(spacing: mm(0.6)) {
             if let prefix { Text(prefix).lineLimit(1) }
             if let url = print.item.sourceLogoURL {
-                NukeSourceLogo(url: url, name: name, height: mm(height), plainFallback: true, bare: true)
+                NukeSourceLogo(url: url, name: name, height: mm(height), maxWidth: mm(16), ground: ground)
             } else {
                 Text(uppercased ? name.uppercased() : name).lineLimit(1)
             }

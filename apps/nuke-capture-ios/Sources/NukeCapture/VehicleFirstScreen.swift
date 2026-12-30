@@ -123,6 +123,11 @@ enum VehicleFirstScreen {
         "gatewayclassiccars": "gateway-classic-cars",
         "streetsideclassics": "streetside-classics",
         "barnfinds": "barnfinds", "collectingcars": "collecting-cars", "pcarmarket": "pcarmarket", "hemmings": "hemmings",
+        "autotraderclassics": "autotrader-classics", "bonhams": "bonhams", "broadarrow": "broad-arrow",
+        "broadarrowauctions": "broad-arrow", "carandclassic": "carandclassic", "classiccom": "classic-com",
+        "classicdriver": "classicdriver", "gooding": "gooding", "goodingcompany": "gooding",
+        "hagertymarketplace": "hagerty-marketplace", "jamesedition": "jamesedition", "motorious": "motorious",
+        "rmsothebys": "rm-sothebys", "sbxcars": "sbx-cars"
     ]
 }
 
@@ -276,37 +281,15 @@ struct VehicleIdentityTitle: View {
 
 // MARK: Source mark
 
-/// The source's real mark at row height: no plate, no circle, no grey pill. Until it loads the
-/// slot holds still; with no known mark the source's name is printed plainly.
+/// The source's logo at row height, or its name when it has none.
 struct VehicleSourceMark: View {
     let label: String?
     var logoUrl: String? = nil
-    var prefersBundledMark = false
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if prefersBundledMark {
-            if let asset = VehicleFirstScreen.sourceMarkURL(label: label)?.deletingPathExtension().lastPathComponent,
-               let image = UIImage(named: asset) {
-                // Both canonical PNGs use dark ink on transparency. Keep the
-                // original source colors legible against the dark system surface.
-                Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
-                    .frame(height: 32)
-                    .background(colorScheme == .dark ? Color.white : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 3))
-                    .accessibilityLabel(Text(label ?? "Source"))
-            } else if let label {
-                Text(label).font(.caption.weight(.medium))
-            }
-        } else if let url = VehicleFirstScreen.sourceMarkURL(label: label, logoUrl: logoUrl) {
-            CachedAsyncImage(url: url, maxPixel: 160) { image in
-                image.resizable().scaledToFit()
-                    .frame(height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            } placeholder: {
-                Color.clear.frame(width: 28, height: 28)
-            }
-            .accessibilityLabel(Text(label ?? "Source"))
+        if let url = VehicleFirstScreen.sourceMarkURL(label: label, logoUrl: logoUrl) {
+            NukeSourceLogo(url: url, name: label ?? "Source", height: 28)
+                .font(.subheadline.weight(.semibold))
         } else if let name = NukeDisplay.text(label) {
             Text(name)
                 .font(.subheadline.weight(.semibold))

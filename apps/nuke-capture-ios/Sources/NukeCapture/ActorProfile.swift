@@ -519,19 +519,7 @@ struct SourceLogo: View {
 
     var body: some View {
         if let url = logoURL {
-            AsyncImage(url: url) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFit()
-                        .frame(height: 16)
-                case .failure:
-                    Text(source).font(.caption).foregroundStyle(.secondary)
-                case .empty:
-                    ProgressView().controlSize(.mini)
-                @unknown default:
-                    EmptyView()
-                }
-            }
+            NukeSourceLogo(url: url, name: source, height: 20).font(.caption).foregroundStyle(.secondary)
         } else {
             Text(source).font(.caption).foregroundStyle(.secondary)
         }
