@@ -1,6 +1,7 @@
 -- Contract for 20261231002000_map_year_cell_reads_its_tile. scripts/ci/run-db-contracts.sh test_map_year_cell_reads_its_tile.sql
 -- EMPTY DISPOSABLE PG17 ONLY; synthetic rows. Claims:
---   1. with p_exact a sub-model's years and list read the names folded under its tile, and no other tile of the family;
+--   1. with p_exact a sub-model's years and list read the names folded under its tile, no other tile of the family, and no
+--      other family's cars when several families share the name;
 --   2. every list row carries the whole cell's count and median, equal to treemap_years for the same label and year, on both
 --      calls; the list ends at 200; a cell under 5 sales has a count and no median; no year means every year;
 --   3. a label with no fold, and a family name without p_exact, answer row for row as before; a sub-model label without
@@ -21,7 +22,7 @@ CREATE FUNCTION pg_temp.uid(i int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SEL
 CREATE FUNCTION pg_temp.ok(what text, good boolean) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF good IS NOT TRUE THEN RAISE EXCEPTION 'FAILED: %', what; END IF; RAISE NOTICE 'ok: %', what; END $$;
 
-CREATE TABLE public.model_name_decodes (brand text, model_key text, sub_model_key text);
+CREATE TABLE public.model_name_decodes (brand text, model_key text, sub_model_key text, family_key text DEFAULT 'f');
 CREATE TABLE public.mv_model_family_names (make_l text, model_l text, make text, family text);
 CREATE TABLE public.mv_treemap_outcomes (id uuid, brand_name text, model text, year int, source_name text, outcome text, sale_basis text,
   sold_amount numeric, bat_bids int, bat_watchers int);
@@ -49,6 +50,12 @@ INSERT INTO public.model_name_decodes VALUES ('Land Rover','defender 90','defend
 
 \ir ../migrations/20261213125100_treemap_years_fold_key_only.sql
 \ir ../rollbacks/20261231002000_map_year_cell_reads_its_tile_down.sql
+-- "SS" is a tile in three families. The bare name belongs to the SS sedan's.
+INSERT INTO public.vehicles (id,year,make,model) VALUES (pg_temp.uid(901),2014,'Chevrolet','SS'), (pg_temp.uid(902),2014,'Chevrolet','SS Sedan'),
+  (pg_temp.uid(903),2014,'Chevrolet','Nova SS'), (pg_temp.uid(904),2014,'Chevrolet','Malibu SS'), (pg_temp.uid(905),2014,'Chevrolet','Nova LTZ'), (pg_temp.uid(906),2014,'Chevrolet','Malibu LTZ');
+INSERT INTO public.mv_treemap_outcomes SELECT v.id, v.make, v.model, v.year, 'x', 'sold', 'reported', 5000, NULL, NULL FROM public.vehicles v WHERE v.year=2014;
+INSERT INTO public.model_name_decodes VALUES ('Chevrolet','ss','ss','ss sedan'), ('Chevrolet','ss sedan','ss','ss sedan'), ('Chevrolet','nova ss','ss','nova'), ('Chevrolet','malibu ss','ss','malibu'),
+  ('Chevrolet','nova ltz','ltz','nova'), ('Chevrolet','malibu ltz','ltz','malibu');
 CREATE TEMP TABLE before AS SELECT k.*, (SELECT jsonb_agg(to_jsonb(s)) FROM public.treemap_sales(k.mk,k.md,k.y,k.ex) s) l FROM (VALUES
   ('Chevrolet','Corvette',1967,true), ('Chevrolet','Corvette',1967,false), ('Chevrolet','Corvette',1968,true), ('Chevrolet','Corvette',NULL,true),
   ('chevrolet','corvette convertible',1967,true), ('Land Rover','Range Rover',1994,false), ('Land Rover','Defender 90',1994,true),
@@ -63,6 +70,10 @@ SELECT pg_temp.ok('before: the sub-model list also held another tile', (SELECT j
 SELECT pg_temp.ok('the years add up to the tile''s names, and only those', (SELECT sum(count) = 310 FROM public.treemap_years(NULL,'Chevrolet','Corvette',true))
   AND (SELECT sum(count) = 40 FROM public.treemap_years(NULL,'Chevrolet','Corvette Convertible',true))
   AND (SELECT sum(count) = 2 FROM public.treemap_years(NULL,'Land Rover','Defender 90',true)));
+SELECT pg_temp.ok('a key shared by families reads the family of the bare name, in the years and the list',
+  (SELECT sum(count) = 2 FROM public.treemap_years(NULL,'Chevrolet','SS',true)) AND (SELECT array_agg(model ORDER BY model) = ARRAY['SS','SS Sedan'] AND min(cell_count) = 2 FROM public.treemap_sales('Chevrolet','SS',2014,true)));
+SELECT pg_temp.ok('and none when no family holds the bare name: never another car', NOT EXISTS (SELECT FROM public.treemap_years(NULL,'Chevrolet','LTZ',true))
+  AND NOT EXISTS (SELECT FROM public.treemap_sales('Chevrolet','LTZ',2014,true)));
 SELECT pg_temp.ok('years without a fold, and family years, are as before', NOT EXISTS (SELECT FROM before_years b WHERE NOT pg_temp.moved(b.md,b.ex)
   AND b.l IS DISTINCT FROM (SELECT jsonb_agg(to_jsonb(t)) FROM public.treemap_years(NULL,b.mk,b.md,b.ex) t)));
 SELECT pg_temp.ok('the list is the same list', NOT EXISTS (SELECT FROM before b WHERE NOT pg_temp.moved(b.md,b.ex) AND NOT (b.md='Defender 90' AND NOT b.ex)

@@ -8,6 +8,8 @@
 --   And the list is the 200 dearest of the cell: median $148,500, with nothing in the answer to say it is not the whole cell.
 -- WHAT.
 --   1. p_exact reads the tile's fold. It still leaves out the rest of the family: "911 Turbo" is its own tile and stays one.
+--      Over every tile of mv_family_market: years that hold all the tile's sales 22,105 -> 39,791 of 40,542 tiles, sales reached
+--      201,003 -> 346,848 of 354,357. The other 751 share their name with a tile of another family; they need the family in the call.
 --      1967 Corvette becomes 937 cars, $101,200; the Corvette years add up to the tile (12 sales state no year).
 --   2. treemap_sales reads the same names as treemap_years on both calls. Without p_exact it still took longer names that are
 --      other tiles, which its cell stopped doing in 20261213125100: Land Rover Defender 90 of 1994, 118 rows for a cell of 25.
@@ -30,12 +32,19 @@ CREATE OR REPLACE FUNCTION public.treemap_years(p_source text, p_make text, p_mo
  SET search_path TO 'public'
 AS $function$
   WITH fold AS MATERIALIZED (
-    -- model_text_decode_v1 (20261210093300): a keyed sub-model (treemap_family_models) reads every name folded into it,
-    -- with p_exact too: the tile the app opens is that fold
+    -- model_text_decode_v1 (20261210093300): a keyed sub-model (treemap_family_models) reads every name folded into it.
+    -- With p_exact, one tile's names: a key can sit in several families ("SS" in Nova, Malibu and eight more), and the call
+    -- does not say which, so a shared key reads the family of the bare name itself.
     SELECT d.model_key
     FROM public.model_name_decodes d
     WHERE lower(d.brand) = lower(p_make)
       AND d.sub_model_key = btrim(regexp_replace(lower(p_model), '[^[:alnum:]]+', ' ', 'g'))
+      AND (NOT coalesce(p_exact, false) OR d.family_key = (
+        SELECT CASE WHEN count(DISTINCT k.family_key) = 1 THEN min(k.family_key)
+                    ELSE min(k.family_key) FILTER (WHERE k.model_key = lower(btrim(p_model))) END
+        FROM public.model_name_decodes k
+        WHERE lower(k.brand) = lower(p_make)
+          AND k.sub_model_key = btrim(regexp_replace(lower(p_model), '[^[:alnum:]]+', ' ', 'g'))))
   ), target_models AS (
     SELECT lower(p_model) AS model_l
     UNION
@@ -97,12 +106,19 @@ CREATE FUNCTION public.treemap_sales(p_make text, p_model text, p_year integer D
  SET search_path TO 'public'
 AS $function$
   WITH fold AS MATERIALIZED (
-    -- model_text_decode_v1 (20261210093300): a keyed sub-model (treemap_family_models) reads every name folded into it,
-    -- with p_exact too: the tile the app opens is that fold
+    -- model_text_decode_v1 (20261210093300): a keyed sub-model (treemap_family_models) reads every name folded into it.
+    -- With p_exact, one tile's names: a key can sit in several families ("SS" in Nova, Malibu and eight more), and the call
+    -- does not say which, so a shared key reads the family of the bare name itself.
     SELECT d.model_key
     FROM public.model_name_decodes d
     WHERE lower(d.brand) = lower(p_make)
       AND d.sub_model_key = btrim(regexp_replace(lower(p_model), '[^[:alnum:]]+', ' ', 'g'))
+      AND (NOT coalesce(p_exact, false) OR d.family_key = (
+        SELECT CASE WHEN count(DISTINCT k.family_key) = 1 THEN min(k.family_key)
+                    ELSE min(k.family_key) FILTER (WHERE k.model_key = lower(btrim(p_model))) END
+        FROM public.model_name_decodes k
+        WHERE lower(k.brand) = lower(p_make)
+          AND k.sub_model_key = btrim(regexp_replace(lower(p_model), '[^[:alnum:]]+', ' ', 'g'))))
   ), target_models AS (
     -- the names treemap_years reads for the same label, so the list and its year cell hold the same sales
     SELECT lower(p_model) AS model_l
