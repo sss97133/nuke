@@ -71,7 +71,7 @@ struct GuideRoot: View {
             guard phase == .active else { return }
             while !Task.isCancelled {
                 await store.refresh()
-                do { try await Task.sleep(for:.seconds(241)) } catch { break }
+                do { try await Task.sleep(for:.seconds(store.reached ? 241 : 20)) } catch { break }
             }
         }
     }

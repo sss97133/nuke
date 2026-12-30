@@ -146,6 +146,15 @@ final class RequestStore {
         return answer
     }
 
+    /// While a page that takes requests is open, a check that failed is made again, so its line goes when the answer comes.
+    func watchHouse() async {
+        while !Task.isCancelled {
+            let answer = await askHouse()
+            guard answer == .unknown || answer == .offline else { return }
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+        }
+    }
+
     /// Why a request is still on the phone.
     func unsentLine(_ r: IslandRequest) -> String {
         if let line = unclear[r.id] { return line }
@@ -354,7 +363,7 @@ struct RequestControl: View {
                 }
             }
         }
-        .task { await store.askHouse() }
+        .task { await store.watchHouse() }
         // On the stack, not on the button: the button goes once the request is sent.
         .sheet(isPresented: $asking) {
             NavigationStack { RequestForm(kind: kind, subject: subject, unitKey: unitKey, context: context) }
@@ -422,7 +431,7 @@ private struct RequestForm: View {
         .environment(\.timeZone, IslandDay.zone)
         .navigationTitle("Ask the house").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() }.accessibilityIdentifier("request.close") } }
-        .task { await store.askHouse() }
+        .task { await store.watchHouse() }
     }
 
     @ViewBuilder private var fields: some View {
@@ -588,7 +597,7 @@ struct RequestsTray: View {
                 Button { dismiss() } label: { Image(systemName: "xmark") }.tint(.primary).accessibilityLabel("Close")
             }
         }
-        .task { await store.askHouse() }
+        .task { await store.watchHouse() }
         .task { await store.refresh() }
         .refreshable { await store.askHouse(fresh: true); await store.refresh() }
         .onReceive(ticker) { _ in Task { await store.refresh() } }

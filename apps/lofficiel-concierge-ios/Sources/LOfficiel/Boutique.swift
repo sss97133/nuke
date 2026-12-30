@@ -49,7 +49,7 @@ enum BoutiqueService {
     static func shop(orgId: String, page: Int = 1, type: String? = nil) async throws -> Page {
         var comps = URLComponents(string: "\(MagazineService.webBase)/api/mag/shop/\(orgId)")!
         comps.queryItems = [.init(name: "page", value: "\(page)")] + (type.map { [URLQueryItem(name: "type", value: $0)] } ?? [])
-        let (data, resp) = try await URLSession.shared.data(from: comps.url!)
+        let (data, resp) = try await Net.read(comps.url!)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NSError(domain: "Boutique", code: -1, userInfo: [NSLocalizedDescriptionKey: "shop fetch failed"])

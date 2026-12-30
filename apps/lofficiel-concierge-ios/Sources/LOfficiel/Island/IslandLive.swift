@@ -157,7 +157,7 @@ enum IslandREST {
     static func get(_ path: String, query: [URLQueryItem]) async throws -> Data {
         var comps = URLComponents(url: Config.supabaseURL.appendingPathComponent("rest/v1/\(path)"), resolvingAgainstBaseURL: false)!
         comps.queryItems = query
-        return try await answer(URLRequest(url: comps.url!, timeoutInterval: 20), path)
+        return try await answer(URLRequest(url: comps.url!), path) { try await Net.read($0) }
     }
 
     /// Calls a function. Its rows come back with the server's own times.
@@ -174,15 +174,16 @@ enum IslandREST {
             }
             return date
         }
-        return try decoder.decode([Row].self, from: await answer(req, name))
+        return try decoder.decode([Row].self, from: await answer(req, name) { try await URLSession.shared.data(for: $0) })
     }
 
-    private static func answer(_ request: URLRequest, _ path: String) async throws -> Data {
+    private static func answer(_ request: URLRequest, _ path: String,
+                               by ask: (URLRequest) async throws -> (Data, URLResponse)) async throws -> Data {
         var req = request
         req.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(Config.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await ask(req)
         guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard (200..<300).contains(http.statusCode) else {
             throw NSError(domain: domain, code: http.statusCode,

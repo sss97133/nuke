@@ -34,7 +34,9 @@ final class IslandPlacesTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.staticTexts["place.title"].firstMatch.waitForExistence(timeout: 6))
         XCTAssertTrue(app.staticTexts["place.title"].firstMatch.label.localizedCaseInsensitiveContains(name))
-        XCTAssertTrue(app.descendants(matching: .any)["place.coming"].firstMatch.exists)
+        // The section stands only over dates of its own.
+        let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'place.event.'"))
+        XCTAssertEqual(app.descendants(matching: .any)["place.coming"].firstMatch.exists, dates.count > 0)
         capture("page " + name)
     }
 

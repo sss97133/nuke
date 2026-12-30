@@ -159,7 +159,7 @@ struct VesselRequest: View {
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         .environment(\.timeZone, IslandDay.zone)
         .onAppear { guests = min(guests, most) }
-        .task { await requests.askHouse() }
+        .task { await requests.watchHouse() }
     }
 
     private func send() {
