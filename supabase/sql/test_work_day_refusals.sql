@@ -212,6 +212,7 @@ SELECT pg_temp.sign_in(1);
 SELECT pg_temp.ok('a list sent twice is written once', pg_temp.say(ARRAY[1, 2, 1], 'car') = 'already_refused already_refused already_refused' AND pg_temp.words() = '3 said, 2 standing');
 SELECT pg_temp.ok('another reason replaces the first, which is kept', pg_temp.say(ARRAY[1], 'date') = 'changed' AND pg_temp.words() = '4 said, 2 standing'
   AND pg_temp.standing(1) = 'date person emptied');
+SELECT pg_temp.ok('the first one is replaced, not taken back', (SELECT superseded_at IS NOT NULL AND taken_back_at IS NULL FROM public.work_day_refusals WHERE session_id = pg_temp.k(1) AND reason = 'car'));
 SELECT pg_temp.ok('the new one still knows the car, the day and the place', (SELECT r.vehicle_id = pg_temp.k(101) AND r.session_date = '2026-03-02' AND r.place_id = pg_temp.k(500)
   FROM public.work_sessions w JOIN public.work_day_refusals r ON r.id = w.refusal_id WHERE w.id = pg_temp.k(1)));
 SELECT pg_temp.ok('a word from before the standing one changes nothing', pg_temp.say(ARRAY[1], 'work', now() - interval '1 day') = 'older' AND pg_temp.say(ARRAY[1], NULL, now() - interval '1 day') = 'older'
