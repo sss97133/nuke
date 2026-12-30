@@ -43,7 +43,7 @@ import { ingestPcarBids } from "./pcarBidCapture.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import {
   type BonhamsBidState, type BonhamsLotDoc, type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind,
-  type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses,
+  type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses, vouchingBoards,
 } from "./boards.ts";
 import { type AmLotDoc, amOpenTimedSales, amSales, amTimedLot, BROAD_ARROW_BID } from "./boards.ts";
 import {
@@ -264,7 +264,7 @@ interface TypesenseDocument {
 const CC_PAGE_SIZE = 250;
 const CC_MAX_PAGES = 40; // 250 * 40 = 10k cap for scale toward 4k-10k live
 
-async function syncCollectingCars(): Promise<{ auctions: LiveAuction[]; error: string | null }> {
+async function syncCollectingCars(): Promise<{ auctions: LiveAuction[]; error: string | null; truncated?: boolean }> {
   try {
     console.log("[sync-live-auctions] Fetching Collecting Cars live auctions from Typesense...");
 
@@ -347,7 +347,7 @@ async function syncCollectingCars(): Promise<{ auctions: LiveAuction[]; error: s
         };
       });
 
-    return { auctions, error: null };
+    return { auctions, error: null, truncated: page > CC_MAX_PAGES };
   } catch (e: unknown) {
     const error = e instanceof Error ? e.message : String(e);
     return { auctions: [], error: `Collecting Cars sync failed: ${error}` };
@@ -494,10 +494,10 @@ function identityFromSlugAndTitle(slug: string, title: string) {
   };
 }
 
-async function syncPCarMarket(): Promise<{ auctions: LiveAuction[]; error: string | null }> {
+async function syncPCarMarket(): Promise<{ auctions: LiveAuction[]; error: string | null; truncated?: boolean }> {
   try {
     const items: PcarBoardItem[] = [];
-    let pages = 1;
+    let pages = 1, pagesKnown = true;
     for (let page = 1; page <= Math.min(pages, PCAR_MAX_PAGES); page++) {
       // /auctions is the live board; ?page=1 and the old ?auctionType=live redirect, which the direct fetcher refuses
       const { html, error } = await archiveFetch(page === 1 ? "https://www.pcarmarket.com/auctions" : `https://www.pcarmarket.com/auctions?page=${page}`, {
@@ -510,7 +510,8 @@ async function syncPCarMarket(): Promise<{ auctions: LiveAuction[]; error: strin
       const board = parsePcarBoard(html);
       if (page === 1 && board.items.length === 0) return { auctions: [], error: "PCarMarket board: no items parsed" };
       items.push(...board.items);
-      pages = board.totalPages ?? 1;
+      pages = board.totalPages ?? pages;
+      pagesKnown &&= board.totalPages !== null;
     }
     console.log(`[sync-live-auctions] PCarMarket: ${items.length} open items on ${pages} board pages`);
     const auctions: LiveAuction[] = items
@@ -535,7 +536,7 @@ async function syncPCarMarket(): Promise<{ auctions: LiveAuction[]; error: strin
           raw_data: { source: "pcarmarket_live_board", basta_item_id: it.id, image_count: it.image_count, synced_at: new Date().toISOString() },
         };
       });
-    return { auctions, error: null };
+    return { auctions, error: null, truncated: !pagesKnown || pages > PCAR_MAX_PAGES };
   } catch (e: unknown) {
     return { auctions: [], error: `PCarMarket sync failed: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -730,7 +731,7 @@ async function goodingJson(url: string, init: { method?: string; headers?: Recor
 async function syncGooding(
   supabase: GoodingDb,
   link: boolean,
-): Promise<{ auctions: LiveAuction[]; error: string | null; write_errors?: string[]; state?: string }> {
+): Promise<{ auctions: LiveAuction[]; error: string | null; write_errors?: string[]; state?: string; truncated?: boolean }> {
   try {
     const now = Date.now();
     let timed: ReturnType<typeof goodingTimedSaleAhead> | null = null;
@@ -751,13 +752,16 @@ async function syncGooding(
     const page = (params: Record<string, string>, o: number) => goodingJson(`${GOODING_BID}/ajax/lots/?${new URLSearchParams({
       n: "100", order_by: "auction_date lot_number", order: "asc asc", fieldset: GOODING_LOT_FIELDS, paramsType: "server", ...params, o: String(o),
     })}`);
+    let truncated = false;
     const readAll = async (params: Record<string, string>) => {
       const out: GoodingLot[] = [];
-      for (let o: number | null = 0, i = 0; o !== null && i < 10; i++) {
+      let o: number | null = 0;
+      for (let i = 0; o !== null && i < 10; i++) {
         const p = parseGoodingLots(await page(params, o), now);
         out.push(...p.lots);
         o = p.next;
       }
+      truncated ||= o !== null;
       return out;
     };
     // the platform's "upcoming" lots are those of sales whose end is still ahead, running sales included
@@ -864,7 +868,7 @@ async function syncGooding(
     }
     console.log(`[sync-live-auctions] Gooding: ${open.length} open lots, ${auctions.length} vehicles on the board` +
       `${catalogError ? ` (catalog: ${catalogError})` : ""}${widgetError ? ` (bid box: ${widgetError})` : ""}`);
-    return { auctions, error: null, write_errors: writeErrors };
+    return { auctions, error: null, write_errors: writeErrors, truncated };
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     const moved = /dns error|failed to lookup address/i.test(msg) ? "source moved, not readable: bid.goodingco.com does not resolve; " : "";
@@ -902,7 +906,7 @@ const BONHAMS_UA = "NukeLiveBidReader/1.0 (+https://nuke.ag)";
  * An in-room sale (Typesense auctionType PUBLIC; the platform's sale type 'live') has estimates and a sale date only:
  * its lots are written 'upcoming' and stay on the auction calendar, never on the live board.
  */
-async function syncBonhams(): Promise<{ auctions: LiveAuction[]; error: string | null }> {
+async function syncBonhams(): Promise<{ auctions: LiveAuction[]; error: string | null; truncated?: boolean }> {
   try {
     const get = async (collection: string, params: Record<string, string>) => {
       const res = await fetch(`${BONHAMS_TS_HOST}/${collection}/documents/search?${new URLSearchParams(params)}`, { // guardrail-allow: raw-fetch (house JSON API)
@@ -933,6 +937,7 @@ async function syncBonhams(): Promise<{ auctions: LiveAuction[]; error: string |
     const sales = (a.hits ?? []).map((h: any) => h.document as BonhamsSaleDoc)
       .filter((d: BonhamsSaleDoc) => bonhamsSaleKind(d) !== "ended" && String(d.dates?.end?.datetime ?? "").slice(0, 10) >= today);
     const auctions: LiveAuction[] = [];
+    let truncated = false;
     const kinds: string[] = [];
     for (const sale of sales) {
       const kind = bonhamsSaleKind(sale);
@@ -945,6 +950,7 @@ async function syncBonhams(): Promise<{ auctions: LiveAuction[]; error: string |
         // deno-lint-ignore no-explicit-any
         docs.push(...(r.hits ?? []).map((h: any) => h.document as BonhamsLotDoc));
         if ((r.hits ?? []).length < 250) break;
+        if (page === 4) truncated = true;
       }
       const lots = docs.filter((d) => d.lotId && d.lotId !== "0") // not yet catalogued: no lot number, no lot page
         .map(bonhamsLot).filter((l) => l.title && l.url.includes("/lot/"));
@@ -981,7 +987,7 @@ async function syncBonhams(): Promise<{ auctions: LiveAuction[]; error: string |
     }
     const live = auctions.filter((x) => x.sale_status === "auction_live");
     console.log(`[sync-live-auctions] Bonhams: ${sales.length} open motoring sales (${kinds.join(", ")}), ${auctions.length} lots, ${live.length} live (${live.filter((x) => x.current_bid).length} with a bid)`);
-    return { auctions, error: null };
+    return { auctions, error: null, truncated };
   } catch (e: unknown) {
     return { auctions: [], error: `Bonhams sync failed: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -996,7 +1002,7 @@ async function syncBonhams(): Promise<{ auctions: LiveAuction[]; error: string |
 // list changes when a sale is scheduled, so an hour-old capture of it serves; each open sale's lot list is read fresh.
 const BA_UA = "NukeListingCollector/1.0 (+https://nuke.ag)";
 
-async function syncBroadArrow(): Promise<{ auctions: LiveAuction[]; error: string | null }> {
+async function syncBroadArrow(): Promise<{ auctions: LiveAuction[]; error: string | null; truncated?: boolean }> {
   try {
     const now = Date.now();
     // A direct fetch, not archiveFetch: the shared fetcher mistakes this page's own "log in" strings for a login wall
@@ -1008,6 +1014,7 @@ async function syncBroadArrow(): Promise<{ auctions: LiveAuction[]; error: strin
     if (all.length === 0) return { auctions: [], error: "Broad Arrow sale list: no sales parsed" };
     const sales = amOpenTimedSales(all, now);
     const auctions: LiveAuction[] = [];
+    let truncated = false;
     for (const sale of sales) {
       for (let o = 0, total = 1; o < total && o < 1000; o += 100) {
         const q = new URLSearchParams({ n: "100", o: String(o), order_by: "auction_date lot_number", order: "desc asc",
@@ -1016,6 +1023,7 @@ async function syncBroadArrow(): Promise<{ auctions: LiveAuction[]; error: strin
         if (!res.ok) throw new Error(`lots of sale ${sale.row_id}: HTTP ${res.status}`);
         const page = await res.json();
         total = Number(page?.query_info?.total_num_results ?? 0);
+        truncated ||= !page?.query_info || total > 1000;
         for (const doc of (page?.result_page ?? []) as AmLotDoc[]) {
           const lot = amTimedLot(doc, sale, now);
           if (!lot.open || !lot.vehicle) continue;
@@ -1043,7 +1051,7 @@ async function syncBroadArrow(): Promise<{ auctions: LiveAuction[]; error: strin
       }
     }
     console.log(`[sync-live-auctions] Broad Arrow: ${all.length} sales listed, ${sales.length} timed sales open, ${auctions.length} vehicle lots open`);
-    return { auctions, error: null };
+    return { auctions, error: null, truncated };
   } catch (e: unknown) {
     return { auctions: [], error: `Broad Arrow sync failed: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -1154,7 +1162,8 @@ async function syncCarsAndBids(): Promise<{ auctions: LiveAuction[]; error: stri
 async function syncToDatabase(
   supabase: ReturnType<typeof createClient>,
   auctions: LiveAuction[],
-  platform: string
+  platform: string,
+  complete = true,
 ): Promise<{ new_count: number; updated_count: number; ended_count: number; write_errors: string[] }> {
   const stats = { new_count: 0, updated_count: 0, ended_count: 0, write_errors: [] as string[] };
 
@@ -1250,7 +1259,7 @@ async function syncToDatabase(
   // Cars' feed are the complete live sets, so a row of this platform that is absent from them ends
   // here — sale_status/auction_status 'ended', no sale claim; settlement records the result. The RPC
   // ends nothing for a short (partial) list. Homepage-scraped platforms are not complete lists.
-  if (platform === "bringatrailer" || platform === "collecting-cars" || platform === "pcarmarket") {
+  if (complete && (platform === "bringatrailer" || platform === "collecting-cars" || platform === "pcarmarket")) {
     const { data: ended, error: endErr } = await supabase.rpc("end_live_auctions_absent", {
       p_platform: platform,
       p_live_urls: auctions.map(a => a.url),
@@ -1448,7 +1457,7 @@ Deno.serve(async (req) => {
         }
 
         const startTime = Date.now();
-        let syncResult: { auctions: LiveAuction[]; error: string | null; write_errors?: string[]; state?: string };
+        let syncResult: { auctions: LiveAuction[]; error: string | null; write_errors?: string[]; state?: string; truncated?: boolean };
 
         // Fetch from platform
         switch (platform) {
@@ -1542,7 +1551,7 @@ Deno.serve(async (req) => {
         // Sync to database (skip during cron to avoid timeout — 355k+ active vehicles make this slow)
         let dbStats = { new_count: 0, updated_count: 0, ended_count: 0, write_errors: [] as string[] };
         if (!skipVehicleSync && !syncResult.error) {
-          dbStats = await syncToDatabase(supabase, syncResult.auctions, normalizedPlatform);
+          dbStats = await syncToDatabase(supabase, syncResult.auctions, normalizedPlatform, !syncResult.truncated);
         }
         dbStats.write_errors.push(...episodeErrors);
         if (normalizedPlatform === "gooding" && !skipVehicleSync && !syncResult.error) {
@@ -1562,7 +1571,7 @@ Deno.serve(async (req) => {
                 url: a.url, external_id: a.external_id, ends: a.auction_end_date || null,
                 current_bid: a.current_bid, bid_count: a.bid_count, currency: a.currency ?? null,
               })),
-              p_complete: true,
+              p_complete: !syncResult.truncated,
               ...(syncResult.state ? { p_state: syncResult.state } : {}),
             });
           if (bsErr) dbStats.write_errors.push(`live_auction_board_sync: ${bsErr.message}`);
@@ -1593,7 +1602,7 @@ Deno.serve(async (req) => {
 
         if (boardSlug) {
           boardReads.push({ platform: normalizedPlatform, began: new Date(startTime).toISOString(), urls: syncResult.auctions.map((a) => a.url),
-            complete: !syncResult.error && !skipVehicleSync && dbStats.write_errors.length === 0 });
+            complete: !syncResult.error && !syncResult.truncated && !skipVehicleSync && dbStats.write_errors.length === 0 });
         }
 
         // Update source registry
@@ -1616,15 +1625,19 @@ Deno.serve(async (req) => {
         });
       }
 
-      // Lots past their stored close end only when their house's complete board, read after that close, no longer lists them.
+      // Lots past their stored close. A house with a board: ended once a complete read after that close no longer lists them.
       // 'ended' says the lot closed; no reader observed a result here, so it is never written as 'not_sold'.
-      let closesConfirmed = 0;
-      const covered = boardReads.filter((r) => r.complete).map((r) => r.platform);
+      // A house no board covers (Purple Wave, Cars & Bids, the in-room ones): nobody has read the lot since, so it is neither
+      // open nor ended. auction_status goes back to unknown (null), sale_status keeps the last read, and the next read of the
+      // lot writes both. BaT soft closes need a native terminal record, and eBay's own reader ends its lots.
+      let closesConfirmed = 0, closesUnconfirmed = 0;
+      const nowIso = new Date().toISOString();
+      const covered = vouchingBoards(boardReads).map((r) => r.platform);
       if (covered.length) {
         const { data: past, error: pastErr } = await supabase.from("vehicles")
           .select("id, platform_source, listing_url, auction_end_date")
-          .eq("auction_status", "active").in("platform_source", covered)
-          .lt("auction_end_date", new Date().toISOString()).limit(200);
+          .eq("auction_status", "active").in("platform_source", covered).not("listing_url", "is", null)
+          .lt("auction_end_date", nowIso).order("auction_end_date", { ascending: false }).limit(200);
         const ids = confirmedCloses(past ?? [], boardReads).map((v) => v.id);
         const { error: endErr } = ids.length
           ? await supabase.from("vehicles").update({ auction_status: "ended", sale_status: "ended" }).in("id", ids).eq("auction_status", "active")
@@ -1632,6 +1645,12 @@ Deno.serve(async (req) => {
         if (pastErr || endErr) console.error("[sync-live-auctions] Confirmed closes not written:", (pastErr ?? endErr)!.message);
         else closesConfirmed = ids.length;
       }
+      const { count: unread, error: unreadErr } = await supabase.from("vehicles")
+        .update({ auction_status: null }, { count: "exact" })
+        .eq("auction_status", "active").lt("auction_end_date", nowIso)
+        .not("platform_source", "in", `(${["bringatrailer", "ebay-motors", ...Object.keys(BOARD_SOURCES)].join(",")})`);
+      if (unreadErr) console.error("[sync-live-auctions] Unconfirmed closes not written:", unreadErr.message);
+      else closesUnconfirmed = unread ?? 0;
 
       const totalLive = results.reduce((sum, r) => sum + r.live_count, 0);
       const totalNew = results.reduce((sum, r) => sum + r.new_count, 0);
@@ -1648,6 +1667,7 @@ Deno.serve(async (req) => {
           updated_vehicles: totalUpdated,
           ended_auctions: totalEnded,
           closes_confirmed: closesConfirmed,
+          closes_unconfirmed: closesUnconfirmed,
         },
         results,
         internal_dispatch: { ...dispatchBudget.receipt(), bat_deferred: commentDispatchDeferred },

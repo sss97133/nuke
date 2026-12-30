@@ -1,7 +1,7 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import {
   type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind, parseBonhamsBidStates, parsePcarBids, parsePcarBoard,
-  confirmedCloses,
+  confirmedCloses, vouchingBoards,
 } from "./boards.ts";
 import { type AmLotDoc, type AmSale, amIsVehicleLot, amOpenTimedSales, amSales, amTimedLot } from "./boards.ts";
 import {
@@ -439,6 +439,8 @@ Deno.test("a lot past its stored close ends only when its house's complete board
     lot("pw", "purplewave", past), lot("cab", "cars-and-bids", past), lot("none", null, past),   // no board read covers them
   ];
   assertEquals(confirmedCloses(lots, [read]).map((l) => l.id), ["gone"]);
-  assertEquals(confirmedCloses(lots, [{ ...read, complete: false }]), []);
+  assertEquals(confirmedCloses(lots, [{ ...read, complete: false }]), []);      // failed, or cut short by a page cap
+  assertEquals(confirmedCloses(lots, [{ ...read, urls: [] }]), []);             // an empty board vouches for nothing
+  assertEquals(vouchingBoards([read, { ...read, urls: [] }, { ...read, complete: false }]), [read]);
   assertEquals(confirmedCloses(lots, []), []);
 });
