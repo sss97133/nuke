@@ -294,12 +294,14 @@ struct AccountView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if let userId = SupabaseService.currentUserId { AccountWaysSection(userId: userId) }
+
                 // Optional provider keys + accounting; cloud analysis runs on the server credential and prepaid wallet.
                 Section {
                     NavigationLink {
                         ConnectedAccountsView()
                     } label: {
-                        Label("Connected accounts", systemImage: "link")
+                        Label("Wallet, keys, QuickBooks", systemImage: "link")
                     }
                     NavigationLink {
                         ProviderLinkView()
@@ -429,6 +431,7 @@ struct AccountView: View {
                 }
             }
             .navigationTitle("Account")
+            .task { await AccountSetup.shared.load() }
             .onAppear { photoStatus = MainTabView.currentPhotoStatus() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { photoStatus = MainTabView.currentPhotoStatus() }

@@ -681,10 +681,12 @@ enum FixtureBackend {
                 return ok(#"{"way":"\#(guest ? "by_hand" : "library")","reads_library":\#(!guest),"sends_unpicked":\#(!guest)}"#)
             case "start_my_vehicle":
                 let typed = args["p_text"] as? String ?? ""
+                if typed.contains("19") { AccountPathFixtures.landed("car") }
                 return ok(typed.contains("19") ? #"{"status":"started","vehicle_id":"00000000-0000-4000-8000-00000000c0de"}"#
                                                : #"{"status":"needs_year"}"#)
             case "file_my_photos":  // a picked photo files onto the car it was picked for (as StartCarTests' fake does)
                 log.record(rpc: name, args: args)
+                AccountPathFixtures.landed("photos")
                 let ids = args["p_image_ids"] as? [String] ?? []
                 let photos = ids.map { ["image_id": $0, "status": "filed"] }
                 return (200, (try? JSONSerialization.data(withJSONObject: ["photos": photos])) ?? Data())
@@ -692,6 +694,7 @@ enum FixtureBackend {
             }
             if let response = CardProductionFixtures.reply(name, args) { return response }
             if let response = AgentFixtures.reply(name, args) { return response }
+            if let response = AccountPathFixtures.reply(name, args) { return response }
             if scenario == "map-timing-record", name == "map_sale_timing" {
                 let selected = args["p_bucket"] as? Int == 2
                 let records = selected ? #"[{"id":"00000000-0000-4000-8000-00000000e275","title":"Fixture truck","source":"fixture","listing_url":"","group_day":"2026-11-24","outcome":"sold"}]"# : "[]"

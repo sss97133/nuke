@@ -1,5 +1,6 @@
 // StartCarView.swift: a new owner's first page. One line starts the car; then they pick its photos. Apple's picker runs
-// outside the app, so the app never asks for the photo library and sees only what was picked.
+// outside the app, so the app never asks for the photo library and sees only what was picked. Opened with a car they
+// already have, it starts at the photos.
 
 import PhotosUI
 import SwiftUI
@@ -9,21 +10,22 @@ struct StartCarView: View {
     /// Leaves the page: with the car to open, or nil to look around.
     let onDone: (String?) -> Void
 
-    @AppStorage(StartCar.pendingTextKey) private var pendingText = ""
-    @State private var text = ""
     @State private var working = false
-    @State private var message: String?
-    @State private var onRecord: String?
-    @State private var car: (id: String, title: String)?
+    @State private var car: Car?
     @State private var picks: [PhotosPickerItem] = []
     @State private var sent = 0
     /// Photos by id, so picking the same one twice is still one photo.
     @State private var landed: Set<String> = []
     private var onCar: Int { landed.count }
     @State private var notSent: [PhotosPickerItem] = []
-    @FocusState private var focused: Bool
 
-    private var typed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    struct Car: Identifiable { let id: String; let title: String; var page: String? = nil }
+
+    init(userId: String, car: Car? = nil, onDone: @escaping (String?) -> Void) {
+        self.userId = userId
+        self.onDone = onDone
+        _car = State(initialValue: car)
+    }
 
     var body: some View {
         Form {
@@ -39,7 +41,6 @@ struct StartCarView: View {
                 if let car { Button("Done") { onDone(car.id) }.disabled(working).accessibilityIdentifier("startCar.done") }
             }
         }
-        .onAppear { if text.isEmpty { text = pendingText } }
         .onChange(of: picks) { _, chosen in
             guard !chosen.isEmpty else { return }
             picks = []
@@ -48,33 +49,17 @@ struct StartCarView: View {
         .interactiveDismissDisabled(working)
     }
 
-    @ViewBuilder private var start: some View {
+    private var start: some View {
         Section {
-            TextField("1995 Land Rover Defender 90", text: $text)
-                .autocorrectionDisabled()
-                .submitLabel(.go)
-                .focused($focused)
-                .onSubmit { Task { await begin() } }
-                .accessibilityIdentifier("startCar.input")
-            Button { Task { await begin() } } label: {
-                HStack { Text("Add this car"); Spacer(); if working { ProgressView() } }
-            }
-            .disabled(typed.isEmpty || working)
-            .accessibilityIdentifier("startCar.go")
+            StartCarLine(openPage: { onDone($0) }) { car = $0 }
         } header: {
             Text("Year, make and model, or the VIN")
         } footer: {
             Text("Its page is private.")
         }
-        if let message {
-            Section {
-                Text(message).accessibilityIdentifier("startCar.message")
-                if let onRecord { Button("Open its page") { onDone(onRecord) } }
-            }
-        }
     }
 
-    @ViewBuilder private func photos(_ car: (id: String, title: String)) -> some View {
+    @ViewBuilder private func photos(_ car: Car) -> some View {
         Section {
             PhotosPicker(selection: $picks, maxSelectionCount: 100, matching: .images, preferredItemEncoding: .current) {
                 Label(onCar == 0 ? "Choose photos" : "Choose more photos", systemImage: "photo.on.rectangle.angled")
@@ -86,7 +71,7 @@ struct StartCarView: View {
                 Text("\(onCar) \(onCar == 1 ? "photo" : "photos") on this car").accessibilityIdentifier("startCar.count")
             }
         } footer: {
-            Text("Only the photos you choose leave your phone. We remove where they were taken.")
+            Text((car.page.map { $0 + ". " } ?? "") + "Only the photos you choose leave your phone. We remove where they were taken.")
         }
         if onCar > 0 {
             Section {
@@ -106,18 +91,6 @@ struct StartCarView: View {
     }
 
     @State private var total = 0
-
-    private func begin() async {
-        guard !typed.isEmpty, !working else { return }
-        working = true; message = nil; onRecord = nil
-        defer { working = false }
-        guard let reply = try? await StartCar.start(typed) else {
-            message = "Couldn't reach Nuke. Try again."
-            return
-        }
-        pendingText = ""
-        if let id = reply.mine { focused = false; car = (id, typed) } else { message = reply.message; onRecord = reply.vehicle_id }
-    }
 
     /// One at a time, filed in tens, so a stop part way keeps what already went.
     private func send(_ items: [PhotosPickerItem]) async {
@@ -143,5 +116,53 @@ struct StartCarView: View {
             if batch.count == 10 { await fileBatch() }
         }
         await fileBatch()
+    }
+}
+
+/// The line that starts a car, and what the server says when it can't.
+struct StartCarLine: View {
+    let openPage: (String) -> Void
+    let onCar: (StartCarView.Car) -> Void
+
+    @AppStorage(StartCar.pendingTextKey) private var pendingText = ""
+    @State private var text = ""
+    @State private var working = false
+    @State private var message: String?
+    @State private var onRecord: String?
+    @FocusState private var focused: Bool
+
+    private var typed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        TextField("1995 Land Rover Defender 90", text: $text)
+            .autocorrectionDisabled()
+            .submitLabel(.go)
+            .focused($focused)
+            .onSubmit { Task { await begin() } }
+            .onAppear { if text.isEmpty { text = pendingText } }
+            .accessibilityIdentifier("startCar.input")
+        Button { Task { await begin() } } label: {
+            HStack { Text("Add this car"); Spacer(); if working { ProgressView() } }
+        }
+        .disabled(typed.isEmpty || working)
+        .accessibilityIdentifier("startCar.go")
+        if let message { Text(message).foregroundStyle(.secondary).accessibilityIdentifier("startCar.message") }
+        if let onRecord { Button("Open its page") { openPage(onRecord) } }
+    }
+
+    private func begin() async {
+        guard !typed.isEmpty, !working else { return }
+        working = true; message = nil; onRecord = nil
+        defer { working = false }
+        guard let reply = try? await StartCar.start(typed) else {
+            message = "Couldn't reach Nuke. Try again."
+            return
+        }
+        pendingText = ""
+        guard let id = reply.mine else { message = reply.message; onRecord = reply.vehicle_id; return }
+        focused = false
+        let title = typed
+        text = ""
+        onCar(.init(id: id, title: title))
     }
 }
