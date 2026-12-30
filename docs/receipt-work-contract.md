@@ -174,6 +174,13 @@ cancelled_reason, cancelled_by_run_id, retire_kind, superseded_by, answer_histor
 
 ## Consumer (read-only)
 
+`vehicle_part_installation_evidence(p_vehicle_id)` is what a vehicle page says about its bought parts, and it counts two kinds of
+yes. On the area pick (`receipt_work_current_judgments`): when the photo cited has a reviewed reading that calls the vehicle
+assembled. On photos picked by their readings (`params.chosen_because`, migration `20261230234500_receipt_answer_counts_as_seen.sql`):
+when the answer says `installed = yes`, the question still qualifies, the photo passes the gallery gates and is from on or after the
+purchase, and the reading that named the part in it stands. The line then cites both, `observation_id` and `request_id`. When one
+falls the line is not seen again and `receipt_part_next_frames` offers its other photos.
+
 `get_vehicle_receipt_work_context(p_vehicle_id, p_page_date = null)` (migration
 `20261113090000_receipt_work_context_reader.sql`, revert `supabase/sql/revert_20261113090000_receipt_work_context_reader.sql`,
 contract `supabase/sql/test_receipt_work_context_reader.sql`). Executable by `authenticated` and `service_role` only; returns
