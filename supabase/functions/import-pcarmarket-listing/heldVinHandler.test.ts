@@ -20,10 +20,17 @@ const gone = { status: 'inactive', deleted_at: '2026-03-10T00:00:00Z' };
 
 let db = fakeVehicleDb([]);
 let pages: Record<string, string> = {}, asked: string[] = [];
-globalThis.fetch = vehicleRest(() => db, (req) => {
+let identityHidden = false;
+const rest = vehicleRest(() => db, (req) => {
   if (new URL(req.url).pathname.startsWith('/auth/')) return Response.json({ message: 'no user' }, { status: 401 });
   if (new URL(req.url).hostname === 'www.pcarmarket.com' || req.url === url) { asked.push(new URL(req.url).pathname); const p = pages[new URL(req.url).pathname.split('/')[1]]; return new Response(p ?? 'gone', { status: p ? 200 : 404, headers: { 'Content-Type': 'text/html' } }); }
   throw new Error(`unexpected request ${req.method} ${req.url}`);
+});
+globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const u = new URL(input instanceof Request ? input.url : String(input));
+  // The read of the stored identity finds no row, while the row is there.
+  const identity = u.pathname.endsWith('/vehicles') && /origin_metadata/.test(u.searchParams.get('select') ?? '');
+  return identityHidden && identity ? Promise.resolve(Response.json([])) : rest(input, init);
 }) as typeof fetch;
 let handler!: (req: Request) => Response | Promise<Response>;
 const serve = Deno.serve;
@@ -240,4 +247,16 @@ test("a result read from the results page updates the lot's episode on the car t
   const r = await readByUrl();
   assertEquals([r.status, r.body.vehicle_id, held.event_status, episodes().map((w) => [w.table, w.op, w.values.vehicle_id])],
     [200, LIVE, 'reserve_not_met', [['vehicle_events', 'update', OTHER], ['auction_events', 'insert', OTHER]]], JSON.stringify(r.body));
+});
+
+test('an offer page when the stored identity cannot be read: no crash, and nothing on file is blanked', async () => {
+  pages = { auction: offerPage };
+  const before = endedRow();
+  db = fakeVehicleDb([{ ...before }]);
+  identityHidden = true;
+  const r = await readByUrl().finally(() => { identityHidden = false; });
+  const v = db.vehicles[0];
+  assertEquals([r.status, r.body.vehicle_id, r.body.result_not_stated, episodes(), v.mileage], [200, LIVE, true, [], 37300], JSON.stringify(r.body));
+  const lost = Object.entries(before).filter(([k, x]) => x != null && v[k] == null).map(([k]) => k);
+  assertEquals([lost, v.sale_status, v.high_bid, v.auction_end_date, v.origin_metadata], [[], 'ended', 32000, '2026-12-20T19:40:00.000Z', boardMeta]);
 });
