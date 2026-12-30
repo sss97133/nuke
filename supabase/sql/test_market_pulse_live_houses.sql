@@ -19,7 +19,7 @@ CREATE TABLE public.vehicles (
   id uuid PRIMARY KEY, year integer, make text, model text, canonical_make_id uuid,
   high_bid numeric, sale_price numeric, auction_end_date timestamptz,
   updated_at timestamptz, created_at timestamptz, primary_image_url text,
-  origin_metadata jsonb, listing_url text, title text,
+  origin_metadata jsonb, listing_url text, title text, listing_title text,
   is_public boolean NOT NULL DEFAULT true, deleted_at timestamptz,
   listing_kind text, sale_status text, platform_source text);
 DO $$ BEGIN
@@ -202,3 +202,37 @@ FROM (VALUES (0, NULL, '{"bid_count": 0, "current_bid": "5000.50", "current_bid_
 SELECT pg_temp.ok('no bid with its opening price, a bid, and three that say nothing', (SELECT string_agg(format('%s:%s/%s/%s', right(a->>0, 1),
     coalesce(a->>4, '-'), coalesce(a->>14, '-'), coalesce(a->>15, '-')), ' ' ORDER BY a->>0)
   FROM jsonb_array_elements(public.market_pulse_live_houses()->'auctions') a WHERE a->>0 LIKE 'dddddddd%') = '0:-/0/5000.50 1:700/4/- 2:-/-/- 3:-/-/- 4:-/-/-');
+
+-- 20261230233700_houses_board_read_age: a bid nobody has read for a day is not the current bid, and each lot says when it was read.
+CREATE TEMP TABLE age_before AS SELECT public.market_pulse_live_houses() AS j,
+  (SELECT to_jsonb(p) - 'xmin' FROM pg_proc p WHERE oid = 'public.market_pulse_live_houses()'::regprocedure) AS f;
+\ir ../migrations/20261230233700_houses_board_read_age.sql
+\ir ../migrations/20261230233700_houses_board_read_age.sql
+SELECT pg_temp.ok('read_at is named last and the rights and settings are as they were',
+  public.market_pulse_live_houses()->'columns' = (b.j->'columns') || '["read_at"]'::jsonb
+  AND (SELECT to_jsonb(p) - ARRAY['prosrc', 'xmin'] FROM pg_proc p WHERE oid = 'public.market_pulse_live_houses()'::regprocedure) = b.f - 'prosrc') FROM age_before b;
+INSERT INTO public.live_board_houses (house, label, host_pattern, enabled) VALUES ('purplewave', 'Purple Wave', '^https?://(www\.)?purplewave\.com/', true)
+ON CONFLICT (house) DO UPDATE SET enabled = true;
+UPDATE public.live_auction_sources SET last_successful_sync = now() - interval '4 minutes' WHERE slug = 'gooding';
+INSERT INTO public.vehicles_at_close (id, year, make, model, high_bid, auction_end_date, updated_at, created_at, origin_metadata, listing_url, title, listing_title, sale_status, platform_source)
+SELECT ('eeeeeeee-0000-0000-0000-00000000001' || n)::uuid, 1990, 'X', 'Y', bid, now() + ends, now(), now(),
+  jsonb_build_object('bid_count', cnt, clock, now() - age), url || n, t, lt, 'auction_live', house
+FROM (VALUES
+  (0, 325, 2, 'purplewave_observed_at', interval '55 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/A', NULL, 'Stored listing title', 'purplewave'),
+  (1, 400, 3, 'purplewave_observed_at', interval '3 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/B', 'Own title', 'Stored listing title', 'purplewave'),
+  (2, NULL, 0, 'purplewave_observed_at', interval '30 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/C', NULL, NULL, 'purplewave'),
+  (3, 500, 4, 'purplewave_observed_at', interval '55 hours', interval '-1 minute', 'https://purplewave.com/auction/261230/item/D', NULL, NULL, 'purplewave'),
+  (4, 9000, 5, 'last_sync', interval '40 hours', interval '1 hour', 'https://goodingco.com/lot/E', NULL, NULL, 'gooding')
+) x(n, bid, cnt, clock, age, ends, url, t, lt, house);
+SELECT pg_temp.ok('a bid read 55 h ago and a "no bids" read 30 h ago are withheld, a 3 h read stays, a lot past its close is off, and a quiet lot on a board read minutes ago keeps its bid',
+  (SELECT string_agg(format('%s:%s/%s/%s/%s', right(a->>0, 1), coalesce(a->>4, '-'), coalesce(a->>14, '-'),
+      round(extract(epoch FROM now() - (a->>16)::timestamptz) / 3600), coalesce(a->>11, '-')), ' ' ORDER BY a->>0)
+    FROM jsonb_array_elements(public.market_pulse_live_houses()->'auctions') a WHERE a->>0 LIKE 'eeeeeeee%')
+  = '0:-/-/55/Stored listing title 1:400/3/3/Own title 2:-/-/30/- 4:9000/5/0/-');
+SET ROLE anon;
+SELECT jsonb_array_length(public.market_pulse_live_houses()->'auctions') > 0 AS anon_reads_age \gset
+RESET ROLE;
+SELECT pg_temp.ok('a visitor still reads it', :'anon_reads_age'::boolean);
+\ir ../rollbacks/20261230233700_houses_board_read_age_down.sql
+\ir ../rollbacks/20261230233700_houses_board_read_age_down.sql
+SELECT pg_temp.ok('the rollback restores the body', (SELECT to_jsonb(p) - 'xmin' FROM pg_proc p WHERE oid = 'public.market_pulse_live_houses()'::regprocedure) = b.f) FROM age_before b;
