@@ -24,6 +24,10 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 
+-- One transaction: the deploy runs a file statement by statement, and ON COMMIT DROP took _gmc_rule away before the
+-- next statement (run 52699829515, 2026-12-30: "relation _gmc_rule does not exist"; nothing was applied).
+BEGIN;
+
 CREATE TEMP TABLE _gmc_rule (rule_key text, code text, y0 int, y1 int, locator text, qualifiers jsonb, value jsonb) ON COMMIT DROP;
 
 INSERT INTO _gmc_rule VALUES
@@ -76,3 +80,5 @@ BEGIN
     RAISE EXCEPTION 'gmc_truck_vin_layouts_1967_71: % layout(s) without chassis and weight character rows', v_bad;
   END IF;
 END $chk$;
+
+COMMIT;

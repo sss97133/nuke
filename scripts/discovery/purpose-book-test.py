@@ -2,6 +2,7 @@
 from pathlib import Path
 import importlib.util
 import unittest
+from unittest.mock import call, patch
 
 spec=importlib.util.spec_from_file_location('book',Path(__file__).with_name('purpose-book.py'))
 book=importlib.util.module_from_spec(spec)
@@ -237,6 +238,46 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(r['ranking'],'withheld')
         self.assertEqual(r['focus']['stack_id'],'S5')
         self.assertEqual(book.review([d],'S4')['focus']['stack_id'],'S4')
+
+    def test_interrupted_review_keeps_only_live_registry_and_source_leads(self):
+        q=dict(reading()['questions'][0],checked_at='now',status='building')
+        trace=dict(schema='public',table='car',reader='Only the worker',negative_case='Other account',
+                   sources=['AGENTS.md:1','AGENTS.md:2'])
+        for failure in ({'message':'private'}, [], [{'error':'private'}], TimeoutError(), book.subprocess.TimeoutExpired('q',70),
+                        book.subprocess.CalledProcessError(1,'q'), book.json.JSONDecodeError('bad','',0)):
+            with self.subTest(failure=failure), patch.object(book,'query',side_effect=[failure,[q]]) as read:
+                r=book.live_review(None,self.book,[trace])
+                self.assertEqual(read.call_args_list,[call('purpose-review.sql'),call('purpose-pickup.sql')])
+                self.assertEqual((r['ranking'],r['source'],r['checked_at']),('unknown','registry_only','now'))
+                self.assertEqual((r['open_needs'],r['completion_checks']),([],None))
+                self.assertNotIn('private',str(r))
+                self.assertNotIn('proposal_under_review',r['focus'])
+                self.assertNotIn('verdict',r['focus']['needs'][0])
+                self.assertEqual(r['focus']['source_leads']['by_table']['car']['counterexample'],'Other account')
+
+    def test_registry_recovery_never_guesses_or_substitutes_a_book(self):
+        q=dict(reading()['questions'][0],checked_at='now',status='building')
+        rows=[q,dict(q,stack_id='S5')]
+        for focus in (None,'S5','unknown'):
+            with patch.object(book,'query',side_effect=[[],rows]):
+                if focus=='unknown':
+                    with self.assertRaises(ValueError): book.live_review(focus,self.book,[])
+                elif focus:
+                    self.assertEqual(book.live_review(focus,self.book,[])['focus']['stack_id'],focus)
+                else:
+                    self.assertNotIn('focus',book.live_review(focus,self.book,[]))
+        with patch.object(book,'query',side_effect=[[],[]]):
+            r=book.live_review(None,self.book,[])
+            self.assertEqual((r['source'],r['checked_at']),('unavailable',None))
+            self.assertNotIn('focus',r)
+        with patch.object(book,'query',side_effect=[[reading()]]) as read:
+            self.assertEqual(book.live_review(None,None,[])['ranking'],'comparable')
+            read.assert_called_once_with('purpose-review.sql')
+        d=reading()
+        d['ranked'][0]['rank']=7
+        with patch.object(book,'query',side_effect=[[d]]) as read:
+            with self.assertRaisesRegex(ValueError,'Rank'): book.live_review(None,None,[])
+            read.assert_called_once_with('purpose-review.sql')
 
     def test_absence_does_not_imply_success(self):
         d=reading()

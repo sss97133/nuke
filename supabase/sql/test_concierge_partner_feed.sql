@@ -1,8 +1,9 @@
 -- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_concierge_partner_feed.sql
--- Proves 20261230093700_concierge_partner_feed_land.sql and 20261230094100_concierge_partner_feed_currency.sql: a shop's reading never
--- leaves a piece live twice, closes nothing unless the whole shop was read, and lands no price in a currency the shop's own page did not
--- confirm; an unchanged piece keeps its row and stays current; a refusal is written down and asked again later, one shop a tick; the saved
--- prices of three shops stop claiming euros. What a guest gets is read signed out, through the live readers.
+-- Proves 20261230093700_concierge_partner_feed_land.sql, 20261230094100_concierge_partner_feed_currency.sql and
+-- 20261230105341_concierge_partner_refusals_heard.sql: a shop's reading never leaves a piece live twice, closes nothing unless the whole
+-- shop was read, and lands no price in a currency the shop's own page did not confirm; an unchanged piece keeps its row and stays current;
+-- a refusal is written down, asked again later, one shop a tick, and fails the job when it lasts; the saved prices of three shops stop
+-- claiming euros. What a guest gets is read signed out, through the live readers.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int / 10000 <> 17
@@ -127,6 +128,8 @@ SELECT ok('the older reading of a doubled piece points at the newer one', (SELEC
 
 \ir ../migrations/20261230094100_concierge_partner_feed_currency.sql
 RESET lock_timeout; RESET statement_timeout;
+\ir ../migrations/20261230105341_concierge_partner_refusals_heard.sql
+RESET lock_timeout; RESET statement_timeout;
 CREATE FUNCTION public.live(shop text) RETURNS SETOF public.concierge_products LANGUAGE sql STABLE SECURITY DEFINER AS
 $$ SELECT * FROM public.concierge_products WHERE org_id = public.org(shop) AND status = 'live' AND NOT is_superseded $$;
 SELECT ok('the dollar shops'' saved prices are the same numbers, in dollars, with the date they were read',
@@ -235,11 +238,12 @@ SELECT ok('a shop being read is put off, so a run that dies holds up no other', 
 SELECT ok('twice an hour, inside its budget', (SELECT schedule = '23,53 * * * *' AND active FROM cron.job) AND (SELECT runs = 3 FROM budget));
 
 SELECT ok('a feed not read for two days fails the job and says which', concierge_partner_feeds_check() ->> 'status' = 'failed' AND concierge_partner_feeds_check() -> 'late' @> '[{"shop": "lolita.example"}, {"shop": "zolty.example"}]');
-SELECT concierge_partner_miss(run(s), 'unsigned', '{"refused": {"status": 429, "wants": "signature"}}') IS NOT NULL AS told FROM unnest('{zolty,lolita}'::text[]) s;
-SELECT ok('a shop whose owner has not signed us in is listed, and fails nothing', concierge_partner_feeds_check() @> '{"status": "passed", "late": [], "waiting_for_the_owner_to_sign": ["lolita.example", "zolty.example"]}');
-UPDATE concierge_partner_connections SET credential_secret_id = gen_random_uuid() WHERE id = conn('zolty');
-SELECT ok('a signature the shop stops taking does', concierge_partner_feeds_check() @> '{"status": "failed", "late": [{"shop": "zolty.example"}]}');
+SELECT concierge_partner_miss(run(s), 'asked for a signature', '{"refused": {"status": 429, "wants": "signature"}}') IS NOT NULL AS told FROM unnest('{zolty,lolita}'::text[]) s;
+SELECT ok('whatever the shops answered, and with their answer', (SELECT got @> '{"status": "failed", "feeds": 4, "read_whole": 2}' AND jsonb_array_length(got -> 'late') = 2
+  AND got #>> '{late,0,shop}' = 'lolita.example' AND got #>> '{late,0,last_error}' ~ '^asked for a signature \[.* UTC\]$' FROM concierge_partner_feeds_check() got));
 SELECT ok('and the job''s kept reading says so', (SELECT reading ->> 'status' = 'failed' FROM job_assay_readings WHERE jobname = 'concierge-partner-sync'));
+UPDATE concierge_partner_connections SET status = 'revoked' WHERE id IN (conn('zolty'), conn('lolita'));
+SELECT ok('it passes once every feed still asked was read whole', concierge_partner_feeds_check() = '{"status": "passed", "feeds": 2, "read_whole": 2, "late": []}');
 
 SELECT ok('nobody but the service key can land, and nobody signed out reaches the tables behind the shelf',
   NOT has_function_privilege('anon', 'concierge_partner_land(uuid,jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'concierge_partner_miss(uuid,text,jsonb,integer,integer,integer)', 'EXECUTE')

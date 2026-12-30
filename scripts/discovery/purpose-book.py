@@ -406,6 +406,42 @@ def review(rows, focus=None, book=None, traces=None):
     return result
 
 
+def try_read(name):
+    """Treat an API error body (even at exit 0) as a failed read. Never print it."""
+    try:
+        rows=query(name)
+    except (OSError,subprocess.SubprocessError,json.JSONDecodeError,UnicodeDecodeError):
+        return None
+    if isinstance(rows,list) and rows and all(isinstance(row,dict) and "checked_at" in row for row in rows):
+        return rows
+
+
+def live_review(focus,book,traces):
+    rows=try_read('purpose-review.sql')
+    if rows:
+        # Keep the existing strict checks. Contradictions in a returned
+        # measurement must not be hidden by retrying a different query.
+        return review(rows,focus,book,traces)
+    result=dict(ranking='unknown',open_needs=[],completion_checks=None,checked_at=None,
+                boundary='Full review failed. No measured priority, completion or authority is available.')
+    current=try_read('purpose-pickup.sql')
+    if not current:
+        return dict(result,source='unavailable',next_check=(
+            'Read docs/PRODUCT_BRIEF.md and the last verified handoff. Retry --review before relying on live state.'))
+    questions={q['stack_id']:q for q in current}
+    if len(questions)!=len(current) or (focus and focus not in questions):
+        raise ValueError('Ambiguous registry or unknown current question')
+    building=[k for k,q in questions.items() if q['status']=='building']
+    result.update(source='registry_only',checked_at=current[0]['checked_at'],building=building,
+                  next_check='Follow the current question and verify the reader. Retry --review for measurements and unfinished checks.')
+    if not focus and len(building)==1:
+        focus=building[0]
+    if focus:
+        q=questions[focus]
+        result['focus']=dict(q,source_leads=source_leads(q['needs'],traces))
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out',type=Path)
@@ -426,7 +462,9 @@ def main():
     if args.review:
         book=json.loads((out/'book.json').read_text()) if args.out else None
         traces=json.loads((HERE/'purpose-traces.json').read_text())
-        print(json.dumps(review(query('purpose-review.sql'),args.lookup,book,traces),indent=2))
+        result=live_review(args.lookup,book,traces)
+        print(json.dumps(result,indent=2))
+        if result.get('source')=='unavailable': raise SystemExit(1)
         return
     if args.lookup:
         print(json.dumps(packet(json.loads((out/'book.json').read_text()),args.lookup),indent=2))
