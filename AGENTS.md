@@ -7,9 +7,15 @@ other tools read it directly. It holds what is true everywhere and points to the
 Owner rule, 2026-12-01 (call): every agent works from the same product context.
 1. Read [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md) first. It says what Nuke is, what the vehicle card should
    feel like, what the ledger model means for the app, and what "done" looks like on each surface.
-2. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
+2. Read what the data model is waiting on, best repair first:
+   `scripts/data/q.sh "select rank, object, completes, waiting, reason, last_met_at from v_stack_needs_open order by rank limit 10"`.
+   `stacks` holds the registered questions and `stack_needs` what each one sits on; a job checks every need nightly.
+   `completes` names the questions that one repair would finish. If your job can close a row, close it and name it in
+   the PR. If a table you build is what a substrate was waiting for, declare it (`stack_substrates.declared_table`) in
+   the same migration. `v_stack_need_changes` shows what was gained and lost, and when.
+3. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
    `Serves the brief:` line of the PR body.
-3. After finishing, write one sentence on what you learned that belongs back in the brief, as the
+4. After finishing, write one sentence on what you learned that belongs back in the brief, as the
    `Learned for the brief:` line of the PR body (or "none"). On merge, `.github/workflows/brief-learnings.yml`
    copies it to `docs/brief/learnings.md` on one rolling PR. The coordinating agent promotes those lines into
    the brief in a curation pass and merges that PR.
