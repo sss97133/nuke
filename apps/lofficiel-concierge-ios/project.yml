@@ -61,6 +61,11 @@ targets:
         UIAppFonts:
           - DidotHTF-Medium.ttf
         ITSAppUsesNonExemptEncryption: false
+        # iOS may wake the app to ask whether the house has answered (PhoneNotices), only while the guest has notices on.
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - ag.nuke.lofficiel.notices
 
   LOfficiel-UITests:
     type: bundle.ui-testing
