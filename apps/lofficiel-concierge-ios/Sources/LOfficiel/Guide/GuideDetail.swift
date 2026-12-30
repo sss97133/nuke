@@ -345,7 +345,10 @@ struct GuideDetail: View {
                     NavigationLink {
                         GuideDetail(id:next.id)
                     } label: {
-                        Text("Next listing · " + IslandDay.label(next.day,"EEE d MMM") + " →")
+                        HStack(spacing:6) {
+                            Text("On again " + IslandDay.label(next.day,"EEE d MMM"))
+                            Image(systemName:"chevron.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
+                        }
                     }.buttonStyle(.glass).padding(.vertical,14)
                 } else {
                     Button("See today’s programme") {

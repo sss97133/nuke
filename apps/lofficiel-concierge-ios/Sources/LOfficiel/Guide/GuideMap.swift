@@ -476,7 +476,7 @@ struct GuideMap: View {
             return (place.id,.init(latitude:lat,longitude:lon))
         },in:mapSize)
         if next != points { points = next }
-        let hulls = value.project(yachts.map { ("\($0.id)",$0.coordinate) },in:mapSize)
+        let hulls = value.project(yachts.compactMap { yacht in yacht.coordinate.map { ("\(yacht.id)",$0) } },in:mapSize)
         if hulls != hullPoints { hullPoints = hulls }
     }
 
@@ -496,18 +496,20 @@ struct GuideMap: View {
             Map(position:$camera,interactionModes:[.pan,.zoom,.rotate]) {
                 // Drawn first, so a venue is never under a hull.
                 ForEach(clear.sorted { ($0.id == approached ? 0:1,$0.metres) > ($1.id == approached ? 0:1,$1.metres) }) { yacht in
-                    Annotation(yacht.title,coordinate:yacht.coordinate) {
-                        if harbourScale {
-                            Button { vessel = yacht } label: { VesselMark(vessel:yacht,named:approached == yacht.id,ground:ground) }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(yacht.title + ", " + yacht.shape)
-                                .accessibilityValue(yacht.signalLabel + " island time")
-                                .accessibilityIdentifier("map.vessel")
-                        } else {
-                            VesselDot(vessel:yacht).onTapGesture { approach(yacht) }
-                                .accessibilityHidden(true)
-                        }
-                    }.annotationTitles(.hidden)
+                    if let at = yacht.coordinate {
+                        Annotation(yacht.title,coordinate:at) {
+                            if harbourScale {
+                                Button { vessel = yacht } label: { VesselMark(vessel:yacht,named:approached == yacht.id,ground:ground) }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(yacht.title + ", " + yacht.shape)
+                                    .accessibilityValue(yacht.signalLabel + " island time")
+                                    .accessibilityIdentifier("map.vessel")
+                            } else {
+                                VesselDot(vessel:yacht).onTapGesture { approach(yacht) }
+                                    .accessibilityHidden(true)
+                            }
+                        }.annotationTitles(.hidden)
+                    }
                 }
                 if let pin = directory {
                     if pin.kind == .villa, let villa = live.villaModels.first(where: { $0.id == pin.id }) {
@@ -862,10 +864,10 @@ struct GuideMap: View {
     }
     /// From the wide view a dot brings its anchorage close enough to choose a hull.
     private func approach(_ yacht: IslandVessel) {
-        guard !yacht.pastVisit else { return }
+        guard !yacht.pastVisit, let at = yacht.coordinate else { return }
         approached = yacht.id
         withAnimation(reduceMotion ? nil:.smooth) {
-            camera = .region(.init(center:yacht.coordinate,span:.init(latitudeDelta:0.013,longitudeDelta:0.013)))
+            camera = .region(.init(center:at,span:.init(latitudeDelta:0.013,longitudeDelta:0.013)))
         }
     }
     private func frameDay() {

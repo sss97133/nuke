@@ -186,7 +186,11 @@ final class IslandProofTests: XCTestCase {
         shot("07-dossier-large")
         dossier.tap(); sleep(1); shot("08-dossier-state-definition"); close()
         let rates = app.descendants(matching: .any).matching(identifier: "dossier.rates").firstMatch
-        if rates.exists { rates.swipeUp(); sleep(1); shot("09-dossier-rates") }
+        if rates.exists {
+            // The nights and the request come first, so the rates can start below the fold.
+            for _ in 0..<4 where !rates.isHittable { app.swipeUp() }
+            sleep(1); shot("09-dossier-rates")
+        }
         app.swipeUp(); sleep(1); shot("10-dossier-bottom")
         app.buttons["dossier.close"].firstMatch.tap(); sleep(1)
         // Warm dossier: same pin again.

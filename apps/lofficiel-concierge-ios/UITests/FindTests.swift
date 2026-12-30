@@ -56,6 +56,50 @@ final class FindTests: XCTestCase {
         capture("place page")
     }
 
+    private func openShelf(of name: String, titled title: String) throws {
+        launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText(name)
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'place.' AND label CONTAINS[c] %@", name)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        row.tap()
+        XCTAssertTrue(self.title().waitForExistence(timeout: 6))
+        let shelf = app.buttons["place.shelf"].firstMatch
+        guard shelf.waitForExistence(timeout: 6) else { throw XCTSkip("The list of shops and menus was never read") }
+        reach(shelf)
+        XCTAssertTrue(shelf.label.hasPrefix(title), shelf.label)
+        XCTAssertNotNil(shelf.label.range(of: "As of [A-Z0-9]", options: .regularExpression), shelf.label)
+        capture(name + " page")
+        shelf.tap()
+    }
+
+    /// A menu reads by section, whole, and says how old it is. A dish isn't something to order here.
+    func testARestaurantOpensItsMenu() throws {
+        try openShelf(of: "Bagatelle", titled: "Menu")
+        let menu = app.descendants(matching: .any)["shelf.menu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "\\d+ on the menu · as of .+")).firstMatch.waitForExistence(timeout: 6))
+        capture("menu")
+        XCTAssertFalse(app.buttons["Order via concierge"].exists)
+        app.swipeUp()
+        capture("menu below")
+    }
+
+    /// A shop opens on its pieces, and a piece on the request for it.
+    func testAShopOpensItsPieces() throws {
+        try openShelf(of: "Vilebrequin", titled: "Shop")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 12))
+        sleep(4)
+        capture("shop")
+        let piece = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'trunks' OR label CONTAINS[c] 'swim'")).firstMatch
+        XCTAssertTrue(piece.waitForExistence(timeout: 6))
+        piece.tap()
+        sleep(3)
+        capture("piece")
+    }
+
     /// The page says when the restaurants were read, and never that a table is there now.
     func testTonightsTables() throws {
         launch()

@@ -17,6 +17,19 @@ final class GuideProofTests: XCTestCase {
         app.launch()
     }
 
+    /// Finds a yacht by typing her name, as a guest would. A blind scroll can stop with her row under the bar above the list.
+    private func openYacht(_ name: String) throws {
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        field.tap()
+        let clear = app.buttons["Clear text"].firstMatch
+        if clear.exists { clear.tap() }
+        field.typeText(name + "\n")
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'yachts.' AND label BEGINSWITH[c] %@", name)).firstMatch
+        guard row.wait(for: \.isHittable, toEqual: true, timeout: 6) else { throw XCTSkip("\(name) is not around the island") }
+        row.tap()
+    }
+
     private func navigateBack() {
         let control = app.navigationBars.buttons["BackButton"].firstMatch
         XCTAssertTrue(control.wait(for:\.isHittable,toEqual:true,timeout:4))
@@ -1017,10 +1030,7 @@ final class GuideProofTests: XCTestCase {
         guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
         chip.tap()
         XCTAssertTrue(app.buttons["yachts.sort"].firstMatch.waitForExistence(timeout:5))
-        let row = app.buttons.matching(NSPredicate(format:"label BEGINSWITH[c] %@",name)).firstMatch
-        for _ in 0..<16 where !row.isHittable { app.swipeUp() }
-        guard row.isHittable else { throw XCTSkip("\(name) is not around the island") }
-        row.tap()
+        try openYacht(name)
         let model = app.descendants(matching:.any)["vessel.model"].firstMatch
         guard model.waitForExistence(timeout:40) else {
             capture("\(name), model did not open")
@@ -1062,10 +1072,7 @@ final class GuideProofTests: XCTestCase {
         guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
         chip.tap()
         XCTAssertTrue(app.buttons["yachts.sort"].firstMatch.waitForExistence(timeout:5))
-        let row = app.buttons.matching(NSPredicate(format:"label BEGINSWITH[c] 'Halo'")).firstMatch
-        for _ in 0..<16 where !row.isHittable { app.swipeUp() }
-        guard row.isHittable else { throw XCTSkip("Halo is not around the island") }
-        row.tap()
+        try openYacht("Halo")
         XCTAssertTrue(app.buttons["Try again"].firstMatch.waitForExistence(timeout:10))
         XCTAssertTrue(app.descendants(matching:.any)["vessel.model.still"].firstMatch.exists)
         XCTAssertFalse(app.descendants(matching:.any)["vessel.model"].firstMatch.exists)
@@ -1082,12 +1089,8 @@ final class GuideProofTests: XCTestCase {
         guard chip.waitForExistence(timeout:8) else { throw XCTSkip("No vessel rows on this device") }
         chip.tap()
         XCTAssertTrue(app.buttons["yachts.sort"].firstMatch.waitForExistence(timeout:5))
-        app.swipeUp()
         for name in ["Moonrise","Blade"] {
-            let row = app.buttons.matching(NSPredicate(format:"label BEGINSWITH[c] %@",name)).firstMatch
-            for _ in 0..<16 where !row.isHittable { app.swipeUp() }
-            guard row.isHittable else { throw XCTSkip(name + " is not around the island") }
-            row.tap()
+            try openYacht(name)
             XCTAssertTrue(app.buttons["vessel.map"].firstMatch.waitForExistence(timeout:5))
             Thread.sleep(forTimeInterval:2)
             capture(name)

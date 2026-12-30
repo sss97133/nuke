@@ -14,6 +14,8 @@ enum WhatsNew {
          "In Search, open Tables tonight for the times restaurants showed on their booking pages today."),
         ("ferry", "Yachts",
          "In Search, open Yachts for every yacht heard here. The ones marked 3D can be turned. Past visits have their own list."),
+        ("bag", "Shops and menus",
+         "A shop’s page opens its pieces and a restaurant’s page opens its menu, each with the month it was read. Tap a piece to ask the house for it."),
         ("phone", "Reach a place",
          "A place’s page now has its address and phone, and a website opens over the app."),
         ("tray", "Requests on this phone",

@@ -439,12 +439,12 @@ struct PlacePage: View {
         .toolbarVisibility(.visible,for:.navigationBar)
         .accessibilityIdentifier("place.page")
         .sheet(isPresented:$showsShelf) {
-            if let shelf { BoutiqueSheet(orgId:shelf,fallbackName:place.title) { showsShelf = false }.presentationDetents([.large]) }
+            if let shelf { BoutiqueSheet(orgId:shelf.id,fallbackName:place.title,isMenu:shelf.isMenu,asOf:shelf.asOf) { showsShelf = false }.presentationDetents([.large]) }
         }
     }
 
     /// A guide venue inside a hotel carries the hotel's organisation, and the hotel's catalogue isn't its own.
-    private var shelf: String? {
+    private var shelf: Shelves.Catalogue? {
         let hotels = !place.listed && store.directory.contains { $0.org_id != nil && $0.org_id == place.org_id }
         return hotels ? nil : Shelves.shared.shelf(place.org_id)
     }
@@ -469,8 +469,10 @@ struct PlacePage: View {
                 }
                 link("Show on the map","mappin.and.ellipse",id:"place.map") { store.showMap(place) }
             }
-            if shelf != nil {
-                link(place.servesFood ? "Menu":"Shop",place.servesFood ? "fork.knife":"bag",id:"place.shelf") { showsShelf = true }
+            if let shelf {
+                link(shelf.isMenu ? "Menu":"Shop",shelf.isMenu ? "fork.knife":"bag",
+                     detail:shelf.isMenu ? nil:shelf.pieces.map { $0 == 1 ? "1 piece":"\($0.formatted()) pieces" },
+                     note:shelf.asOf.map { "As of " + $0 },id:"place.shelf") { showsShelf = true }
             }
             if let handle = place.handle, let url = IslandEdition.instagram(handle) {
                 link("Instagram","camera",detail:"@" + handle,id:"place.instagram") { openURL(url) }

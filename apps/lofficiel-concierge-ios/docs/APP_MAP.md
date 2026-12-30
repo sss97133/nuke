@@ -304,6 +304,11 @@ An empty Search lists what a guest can look for, each row with its live count, e
 - A search for a villa's name draws the same row (`VillaRow`).
 - H5's state line, calendar and rates are about the chosen night. **Request** follows the calendar.
 - A web page opens over the app (`OpenURLAction.Result.overTheApp`); addresses open Maps and numbers open Phone.
+- **Shop** or **Menu** on a place's page (`Guide/Shelves.swift`, from `v_island_shelf`): only where a catalogue exists,
+  with the month it was read ("As of 2024" for the printed guide). A shop opens its pieces, a menu reads by section
+  (`BoutiqueSheet`, `isMenu`). A piece leads to a request, a dish doesn't.
+- A yacht can have no position (`IslandVessel.coordinate` is nil) when the network that heard her doesn't let it be passed
+  on. She keeps her page and her place in the list, without a mark on the map.
 - Tests: `UITests/FindTests.swift`.
 
 ## G3 — 3D exteriors

@@ -112,14 +112,28 @@ final class IslandPlacesTests: XCTestCase {
         XCTAssertTrue(hotel.waitForExistence(timeout: 8))
         sleep(2)
         capture("map events")
+        slide(to: hotel)
         hotel.tap()
         sleep(3)
+        XCTAssertTrue(hotel.isSelected)
         capture("map hotels")
-        app.buttons["map.kind.shop"].firstMatch.tap()
+        let shop = app.buttons["map.kind.shop"].firstMatch
+        slide(to: shop)
+        shop.tap()
         sleep(3)
-        XCTAssertTrue(app.buttons["map.kind.shop"].firstMatch.isSelected)
+        XCTAssertTrue(shop.isSelected)
         capture("map shops")
-        app.buttons["map.kind.events"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["map.kind.events"].firstMatch.isSelected)
+        let events = app.buttons["map.kind.events"].firstMatch
+        slide(to: events)
+        events.tap()
+        XCTAssertTrue(events.isSelected)
+    }
+    /// The kinds sit in a row wider than the phone.
+    private func slide(to chip: XCUIElement) {
+        let screen = app.windows.firstMatch.frame
+        for _ in 0..<6 where chip.frame.minX < screen.minX || chip.frame.maxX > screen.maxX {
+            let row = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: chip.frame.midY))
+            row.press(forDuration: 0.05, thenDragTo: row.withOffset(CGVector(dx: chip.frame.maxX > screen.maxX ? -150 : 150, dy: 0)))
+        }
     }
 }

@@ -14,8 +14,9 @@ struct IslandVessel: Codable, Identifiable, Hashable {
     let rig: String?
     let length_m: Double?
     let flag: String?
-    let lat: Double
-    let lon: Double
+    /// Empty when the radio network that heard her doesn't let anyone pass her position on.
+    let lat: Double?
+    let lon: Double?
     let first_heard: String?
     let last_heard: String?
     let presence: String?
@@ -71,7 +72,10 @@ struct IslandVessel: Codable, Identifiable, Hashable {
 
     var id: String { vessel_id.value }
     var title: String { name.map { $0.isEmpty ? "Unnamed yacht" : $0.capitalized } ?? "Unnamed yacht" }
-    var coordinate: CLLocationCoordinate2D { .init(latitude: lat, longitude: lon) }
+    var coordinate: CLLocationCoordinate2D? {
+        guard let lat, let lon else { return nil }
+        return .init(latitude: lat, longitude: lon)
+    }
     var lastHeard: Date? { LooseDate.parse(last_heard) }
     var firstHeard: Date? { LooseDate.parse(first_heard) }
     var pastVisit: Bool { presence == "left" }
@@ -369,7 +373,7 @@ struct VesselSheet: View {
                     LabeledContent("Visit before that", value: before.formatted(.dateTime.day().month(.wide).year()))
                 }
             } footer: {
-                Text(["Position from the yacht’s own radio signal. It may have moved since.", vessel.position_credit]
+                Text([vessel.coordinate == nil ? "Heard by the yacht’s own radio signal." : "Position from the yacht’s own radio signal. It may have moved since.", vessel.position_credit]
                     .compactMap { $0 }.joined(separator: " "))
             }
         }
@@ -377,7 +381,7 @@ struct VesselSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("vessel.sheet")
         .toolbar {
-            if !vessel.pastVisit {
+            if !vessel.pastVisit, vessel.coordinate != nil {
                 ToolbarItem(placement: .primaryAction) {
                     Button { show(vessel) } label: { Image(systemName: "map") }
                         .accessibilityLabel("Show last reported position").accessibilityIdentifier("vessel.map")

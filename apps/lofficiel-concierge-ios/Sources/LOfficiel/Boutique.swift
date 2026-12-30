@@ -39,6 +39,8 @@ struct BoutiqueInstagram {
 }
 
 enum BoutiqueService {
+    /// Rows the feed sends per page.
+    static let pageSize = 60
     struct Page {
         let boutique: String
         let total: Int
@@ -102,6 +104,10 @@ enum BoutiqueService {
 struct BoutiqueSheet: View {
     let orgId: String
     let fallbackName: String
+    /// A menu has sections and no pictures, so it reads as a list.
+    var isMenu = false
+    /// The month the shelf was read, when the opener knows it.
+    var asOf: String? = nil
     let onClose: () -> Void
 
     @State private var boutique = ""
@@ -129,7 +135,7 @@ struct BoutiqueSheet: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.roomBackground.ignoresSafeArea())
-        .task { if products.isEmpty { await load(reset: true) } }
+        .task { if products.isEmpty { await open() } }
         .fullScreenCover(item: $igOpen) { start in
             if let ig { IgFeedPager(feed: ig, start: start) { igOpen = nil } }
         }
@@ -142,9 +148,13 @@ struct BoutiqueSheet: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Eyebrow("The boutique · St Barth")
+                Eyebrow(isMenu ? "The menu · St Barth" : "The boutique · St Barth")
                 Text(boutique.isEmpty ? fallbackName : boutique).font(.didot(28)).foregroundStyle(Color.roomInk)
-                if total > 0 { Text("\(total) pieces").font(.avenir(10, .medium)).foregroundStyle(Color.roomInkFaint) }
+                if total > 0 {
+                    Text([isMenu ? "\(total) on the menu" : total == 1 ? "1 piece" : "\(total.formatted()) pieces", asOf.map { "as of " + $0 }]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.avenir(12, .medium)).foregroundStyle(Color.roomInkFaint)
+                }
             }
             Spacer()
             Button { onClose() } label: {
@@ -182,18 +192,20 @@ struct BoutiqueSheet: View {
     private var grid: some View {
         ScrollView {
             if let ig { igSection(ig) }
-            LazyVGrid(columns: cols, spacing: 18) {
-                ForEach(products) { p in
-                    Button { Haptics.select(); detail = p } label: { card(p) }.buttonStyle(.plain)
-                        .onAppear { if p.id == products.last?.id { Task { await load(reset: false) } } }
+            if isMenu { menu } else {
+                LazyVGrid(columns: cols, spacing: 18) {
+                    ForEach(products) { p in
+                        Button { Haptics.select(); detail = p } label: { card(p) }.buttonStyle(.plain)
+                            .onAppear { if p.id == products.last?.id { Task { await load(reset: false) } } }
+                    }
                 }
+                .padding(20)
             }
-            .padding(20)
             if loadFailed && products.isEmpty && !loading {
                 VStack(spacing: 10) {
-                    Text("The boutique didn't answer.")
+                    Text(isMenu ? "The menu didn’t answer." : "The boutique didn’t answer.")
                         .font(.avenir(13)).foregroundStyle(Color.roomInkSoft)
-                    Button { Haptics.touch(); Task { await load(reset: true) } } label: {
+                    Button { Haptics.touch(); Task { await open() } } label: {
                         Text("Try again").font(.avenir(13, .semibold)).foregroundStyle(Color.roomRed)
                     }
                     .buttonStyle(.plain)
@@ -203,6 +215,33 @@ struct BoutiqueSheet: View {
             if loading { ProgressView().tint(Color.roomInkSoft).padding(.bottom, 24) }
         }
         .scrollIndicators(.hidden)
+    }
+
+    /// The restaurant's own sections, the fullest first. What it lists under none comes last.
+    private var menu: some View {
+        let named = Dictionary(grouping: products) { $0.type ?? "" }
+        let order = types.map(\.type).filter { named[$0] != nil }
+        let loose = products.filter { p in !order.contains(p.type ?? "") }
+        return LazyVStack(alignment: .leading, spacing: 28) {
+            ForEach(order, id: \.self) { course($0, named[$0] ?? []) }
+            if !loose.isEmpty { course(order.isEmpty ? nil : "Also on the menu", loose) }
+        }
+        .padding(20)
+        .accessibilityIdentifier("shelf.menu")
+    }
+    private func course(_ title: String?, _ dishes: [BoutiqueProduct]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if let title { Text(title).font(.didot(20)).foregroundStyle(Color.roomInk).accessibilityAddTraits(.isHeader) }
+            ForEach(dishes) { dish in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(dish.name).font(.avenir(15, .medium)).foregroundStyle(Color.roomInk)
+                    if let text = dish.description, !text.isEmpty { Text(text).font(.avenir(13)).foregroundStyle(Color.roomInkSoft) }
+                    if let price = dish.priceText { Text(price).font(.avenir(13, .semibold)).foregroundStyle(Color.roomInkSoft) }
+                }
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
+            }
+        }
     }
 
     /// The org's own Instagram — their physics (square grid, 1pt gutters), our
@@ -255,7 +294,13 @@ struct BoutiqueSheet: View {
     private func pick(_ type: String?) {
         guard type != selectedType else { return }
         selectedType = type; products = []; page = 1; reachedEnd = false
-        Task { await load(reset: true) }
+        Task { await open() }
+    }
+    /// A shop loads as the guest scrolls. A menu is read whole, or its sections would fill in out of order.
+    private func open() async {
+        await load(reset: true)
+        guard isMenu, !loadFailed else { return }
+        for _ in 1..<max(1, min(8, (total + BoutiqueService.pageSize - 1) / BoutiqueService.pageSize)) { await load(reset: false) }
     }
     private func load(reset: Bool) async {
         guard !loading, reset || !reachedEnd else { return }
