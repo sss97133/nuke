@@ -42,7 +42,7 @@ struct MarketSlice: Equatable {
     }
 
     struct Group: Equatable {
-        /// nil: the smaller ones together (`unnamed` of them).
+        /// nil: the smaller ones together.
         let key, name: String?
         let parts: [Part]
     }
@@ -55,7 +55,6 @@ struct MarketSlice: Equatable {
     let total: Sum
     let bars: [Bar]
     let groups: [Group]
-    let unnamed: Int
 
     // MARK: Cutting
 
@@ -96,8 +95,7 @@ struct MarketSlice: Equatable {
         }
         return MarketSlice(range: range, path: path + [step], unit: unit, total: total,
                            bars: zip(bars, sums).map { Bar(first: $0.first, last: $0.last, sum: $1) },
-                           groups: last ? [group] : group.parts.map { Group(key: $0.key, name: $0.name, parts: [Part(key: nil, name: nil, cells: $0.cells)]) },
-                           unnamed: 0)
+                           groups: last ? [group] : group.parts.map { Group(key: $0.key, name: $0.name, parts: [Part(key: nil, name: nil, cells: $0.cells)]) })
     }
 
     // MARK: Reading
@@ -137,8 +135,7 @@ struct MarketSlice: Equatable {
                 })
             })
         }
-        return MarketSlice(range: range, path: path, unit: unit, total: try sum(json["n"] ?? 0, json["usd"] ?? 0), bars: bars,
-                           groups: groups, unnamed: json["unnamed_groups"] as? Int ?? 0)
+        return MarketSlice(range: range, path: path, unit: unit, total: try sum(json["n"] ?? 0, json["usd"] ?? 0), bars: bars, groups: groups)
     }
 
     // MARK: Days

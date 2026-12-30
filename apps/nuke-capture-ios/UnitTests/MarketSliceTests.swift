@@ -55,7 +55,7 @@ final class MarketSliceTests: XCTestCase {
         """
         let answer = try MarketSlice.parse(Data(wire.utf8), range: .w1, path: [])
         let tiles = MarketTiles(answer, bar: nil)
-        XCTAssertEqual(tiles.nodes.map(\.label), ["BMW", "41 smaller makes"])
+        XCTAssertEqual(tiles.nodes.map(\.label), ["BMW", "Other makes"])
         XCTAssertEqual(tiles.nodes.map(\.opens), [true, false])
         XCTAssertEqual(tiles.nodes[0].children.map(\.label), ["Other", "3 Series", "Smaller ones"])
         XCTAssertEqual(tiles.path(to: tiles.nodes[0].children[1]), [MarketStep(key: "BMW", name: "BMW"), MarketStep(key: "3", name: "3 Series")])

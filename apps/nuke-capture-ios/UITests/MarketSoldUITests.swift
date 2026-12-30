@@ -57,10 +57,12 @@ final class MarketSoldUITests: XCTestCase {
         let now = total(app)
         XCTAssertNotEqual(now, before, "nothing changed", line: line)
         XCTAssertEqual(boxes(app, of: whole), now, "the map is not about the cars above it", line: line)
-        // The page keeps its place: the total is where it was, right under the periods.
-        let at = any(app, "sold.total").frame.minY - app.segmentedControls["sold.periods"].frame.maxY
-        if top == nil { top = at }
-        XCTAssertEqual(at, top!, accuracy: 1, "the page moved", line: line)
+        // The page keeps its place: once it rests, the total is where it was, right under the periods.
+        func gap() -> CGFloat { any(app, "sold.total").frame.minY - app.segmentedControls["sold.periods"].frame.maxY }
+        var at = gap(), next = at
+        repeat { at = next; RunLoop.current.run(until: Date().addingTimeInterval(0.4)); next = gap() } while abs(next - at) > 0.5 && Date() < end
+        if top == nil { top = next }
+        XCTAssertEqual(next, top!, accuracy: 1, "the page moved", line: line)
         return now
     }
 

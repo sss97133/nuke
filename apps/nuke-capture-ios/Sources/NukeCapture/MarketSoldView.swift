@@ -222,7 +222,7 @@ struct MarketTiles {
             } else {
                 node.kind = .unitemized
                 node.opens = false
-                node.label = box.key == nil && above.isEmpty ? "\(slice.unnamed.formatted()) smaller makes" : "Smaller ones"
+                node.label = box.key == nil && above.isEmpty ? "Other makes" : "Smaller ones"
             }
             return node
         }
