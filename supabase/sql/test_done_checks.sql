@@ -5,7 +5,8 @@
 -- moving; one that goes back and forth is not; one that reached 0 and came back rings; it closes when fewer are left; a count that cannot run
 -- rings and does not fail the job or the others; one bad day after a good count changes nothing, two do; a count cannot write; one cut off by the
 -- time limit leaves the rest for the next run; a row that stopped being counted rings; a closed row ends its alarm; the ticket gets numbers and
--- never the text; nobody but the owner can add a count or run it; the migration runs twice; the undo leaves nothing. Synthetic rows only.
+-- never the text; nobody but the owner can add a count or run it; the migration runs twice; the undo runs under the registry's
+-- guard and leaves nothing but the row there. Synthetic rows only.
 \ir test_failed_checks_are_heard.sql
 \set ON_ERROR_STOP on
 DELETE FROM public.job_health_failures;
@@ -13,6 +14,9 @@ CREATE FUNCTION public.job_registry_register(p_jobname text, p_owner text, p_pur
   p_max_failure_rate numeric, p_failure_window interval, p_max_daily_db_share numeric, p_budget_basis text, p_actor text,
   p_failure_is_signal boolean DEFAULT false, p_min_runs_for_rate integer DEFAULT 3, p_defined_in text DEFAULT NULL) RETURNS void LANGUAGE sql AS
 $$ INSERT INTO public.job_registry (jobname) VALUES (p_jobname) ON CONFLICT DO NOTHING $$;
+-- As in production (trg_job_registry_guard): a job is never taken out of the registry.
+CREATE FUNCTION public.t_registry_guard() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'job_registry rows are never deleted'; END $$;
+CREATE TRIGGER t_registry_guard BEFORE DELETE ON public.job_registry FOR EACH ROW EXECUTE FUNCTION public.t_registry_guard();
 CREATE FUNCTION cron.unschedule(n text) RETURNS boolean LANGUAGE sql AS $$ DELETE FROM cron.job WHERE jobname = n RETURNING true $$;
 \ir ../migrations/20261230091500_done_checks.sql
 \ir ../migrations/20261230091500_done_checks.sql
@@ -120,5 +124,5 @@ END $$;
 \ir ../rollbacks/20261230091500_done_checks_down.sql
 SELECT public.t_ok(to_regclass('public.done_checks') IS NULL AND to_regclass('public.v_done_checks') IS NULL AND to_regprocedure('public.done_checks_record()') IS NULL
   AND NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'done-checks') AND NOT EXISTS (SELECT 1 FROM public.job_health_alarms_due() WHERE jobname = 'done-checks')
-  AND NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'done-checks'), 'the undo leaves nothing');
+  AND EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'done-checks'), 'the undo leaves nothing but the registry row');
 SELECT 'done checks contract passed' AS result;

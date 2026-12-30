@@ -11,7 +11,7 @@ BEGIN
 END $guard$;
 DROP VIEW IF EXISTS public.v_library_career_work;
 SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'place-work-sessions';
-DELETE FROM public.job_registry WHERE jobname = 'place-work-sessions';
+-- Its row in job_registry stays: the guard there refuses every delete, which would undo this whole file.
 DROP FUNCTION IF EXISTS public.work_sessions_place_from_library(uuid, integer);
 UPDATE public.work_sessions SET place_id = NULL, evidence = evidence - 'place' WHERE place_id IS NOT NULL OR evidence ? 'place';
 ALTER TABLE public.work_sessions DROP COLUMN IF EXISTS located_photos;
