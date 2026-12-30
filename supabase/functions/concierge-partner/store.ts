@@ -20,7 +20,7 @@ export type StoreProduct = {
     price?: string; regular_price?: string; price_range?: { min_amount: string; max_amount: string } | null;
     currency_code?: string; currency_minor_unit?: number;
   };
-  images?: { src: string }[]; categories?: Named[]; brands?: Named[]; variations?: unknown[];
+  images?: { src: string; srcset?: string }[]; categories?: Named[]; brands?: Named[]; variations?: unknown[];
 };
 
 const PAGE = 100; // the most one page holds
@@ -83,6 +83,13 @@ function unitOf(shown: string | undefined): string {
   return per ? PER.find(([word]) => word.test(per))?.[1] ?? per.slice(0, 20) : "each";
 }
 
+/** WordPress keeps copies of a photograph in several sizes. A phone wants the one near 800 px: the original can be megabytes. */
+function photo({ src, srcset }: { src: string; srcset?: string }, source: string) {
+  const near = [...(srcset ?? "").matchAll(/(https:\/\/\S+) (\d+)w/g)].map(([, url, wide]) => ({ url, off: Math.abs(Number(wide) - 800) }))
+    .sort((a, b) => a.off - b.off)[0];
+  return { url: src, ...(near && near.off <= 200 && near.url !== src && { copy: near.url }), type: "image" as const, source };
+}
+
 export function storePiece(p: StoreProduct, shop: string, readAt: string): Piece {
   // 0 is how a store says that it gives no price. An old store leaves the minor unit out and gives whole euros.
   const money = (raw: string | undefined) => (amount(raw) ?? 0) / 10 ** (p.prices?.currency_minor_unit ?? 0) || null;
@@ -92,7 +99,7 @@ export function storePiece(p: StoreProduct, shop: string, readAt: string): Piece
     name: plain(p.name, letters) ?? String(p.id),
     description: plain(p.short_description, letters) ?? plain(p.description, letters),
     kind: kindOf(section), price, price_unit: unit,
-    media: [...new Set((p.images ?? []).map((i) => i.src).filter(Boolean))].slice(0, 4).map((url) => ({ url, type: "image", source: shop })),
+    media: [...new Map((p.images ?? []).filter((i) => i.src).map((i) => [i.src, i])).values()].slice(0, 4).map((i) => photo(i, shop)),
     structured_data: {
       product_type: section, brand: plain(p.brands?.[0]?.name, letters),
       categories: (p.categories ?? []).map((c) => plain(c.name, letters)).filter(Boolean), sku: text(p.sku),
