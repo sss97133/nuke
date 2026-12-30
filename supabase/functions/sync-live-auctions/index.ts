@@ -33,6 +33,7 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { archiveFetch } from "../_shared/archiveFetch.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { parseBatIdentityFromUrl, parseBatIdentityFromTitle } from "../_shared/batParser.ts";
+import { batTitle } from "./batTitle.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { postObservations, postResultsBeforeBids, auctionDispatchBudget, type AuctionDispatchBudget } from "./postObservations.ts";
 import { retainCcBidCapture, type CcNativeCapture } from "./ccBidCapture.ts";
@@ -179,7 +180,7 @@ async function syncBaT(supabase: Parameters<typeof batBoardReceipt>[0]): Promise
         // once the make is known, gives the full model and covers a slug without a year
         // ("coyote-powered-ford-mustang-gt-fastback-by-revology"). A title's first word is never the make: the
         // old first-word split left 8 live rows reading "Coyote-Powered" / "LS3-Powered" / "Pair" (2026-09-27).
-        const cleanTitle = item.title.replace(/&#\d+;/g, "'").replace(/&amp;/g, "&");
+        const { title, identity: cleanTitle } = batTitle(item.title);
         const ident = parseBatIdentityFromUrl(item.url);
         const fromTitle = parseBatIdentityFromTitle(cleanTitle, ident.make);
         const feedYear = /^\d{4}$/.test(String(item.year || "")) ? parseInt(item.year, 10) : null;
@@ -189,7 +190,7 @@ async function syncBaT(supabase: Parameters<typeof batBoardReceipt>[0]): Promise
 
         return {
           url: item.url.replace(/\/$/, ""),
-          title: item.title,
+          title,
           platform: "bringatrailer",
           auction_end_date: new Date(item.timestamp_end * 1000).toISOString(),
           // BaT sends current_bid: false for no-bid lots — that is "no bid yet",

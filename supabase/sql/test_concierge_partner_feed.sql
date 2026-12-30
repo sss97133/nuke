@@ -7,7 +7,8 @@
 -- shop's rows in another currency (20261230161200_concierge_partner_other_currency.sql); each shop that refuses is a failure of its own, and
 -- one that keeps asking for a signature is asked once a week (20261230162400_concierge_partner_each_refusal.sql); an open store, whose shop
 -- did not sign up, is read by the same rules, more seldom, never sold from and never asked again after a no
--- (20261230194700_concierge_open_stores.sql). What a guest gets is read signed out, through the live readers.
+-- (20261230194700_concierge_open_stores.sql); a day's rent names its currency (20261230214240_mag_shop_rate_currency.sql). What a guest gets
+-- is read signed out, through the live readers.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int / 10000 <> 17
@@ -388,10 +389,12 @@ CREATE FUNCTION public.rental() RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_ag
 SELECT concierge_partner_land(run('carla'), rental(), reading(2, true, 'EUR', '801:700:EUR')) AS got \gset
 SELECT concierge_partner_land(run('carla'), rental(), reading(2, true, 'EUR', '801:700:EUR')) AS again \gset
 SELECT ok('a price that is now for a day is another price, once', :'got'::jsonb @> '{"landed": 1, "superseded": 1}' AND :'again'::jsonb @> '{"landed": 0, "superseded": 0}');
+\ir ../migrations/20261230214240_mag_shop_rate_currency.sql
+RESET lock_timeout; RESET statement_timeout;
 SET ROLE anon;
-SELECT ok('a guest gets the price of a piece, and a day''s rent as a rate, never as a price',
-  (SELECT string_agg(concat_ws(' ', p->>'name', p->>'price', p #>> '{rate,price}', p #>> '{rate,per}'), ', ' ORDER BY p->>'name') FROM json_array_elements(mag_shop_products(org('carla'))->'products') p)
-  = 'A private viewing, Piece 801 700, Piece 803 25 day' AND (SELECT p->>'price' IS NULL FROM json_array_elements(mag_shop_products(org('carla'))->'products') p WHERE p->>'name' = 'Piece 803'));
+SELECT ok('a guest gets the price of a piece, and a day''s rent as a rate with its currency, never as a price',
+  (SELECT string_agg(concat_ws(' ', p->>'name', p->>'price', (p->>'rate')::jsonb::text), ', ' ORDER BY p->>'name') FROM json_array_elements(mag_shop_products(org('carla'))->'products') p)
+  = 'A private viewing, Piece 801 700, Piece 803 {"per": "day", "price": 25, "currency": "EUR"}' AND (SELECT p->>'price' IS NULL FROM json_array_elements(mag_shop_products(org('carla'))->'products') p WHERE p->>'name' = 'Piece 803'));
 SELECT ok('a link to July''s second copy opens the piece as it is now', opened('carla', :'july') = '1 carla Piece 801 700 ' || (SELECT id FROM live('carla') WHERE name = 'Piece 801'));
 RESET ROLE;
 

@@ -10,8 +10,12 @@
  *      extract-bat-core v4, which writes the rows and links (price from the page's sale record,
  *      buyer only when sold, VIN check digit, images as CDN links, a fetch receipt — no HTML).
  *
- * Stops after `caught_up_pages` consecutive pages with nothing new, or `max_pages`. Idempotent:
- * a re-run sees the same rows and queues nothing. No comment text, no page copies.
+ * Stops after `caught_up_pages` consecutive pages with nothing new, or `max_pages`, but never before the pages
+ * reach lots closed 96 h ago. Idempotent: a re-run sees the same rows and queues nothing. No comment text, no page copies.
+ * Sold after the close (1.5.0): a lot is read once, about 12 h after it closes, and BaT lets the seller and the high
+ * bidder agree a price for 72 h. A lot in that window the catalog now reports sold, whose auction_events row still says
+ * unsold, goes back in the queue through requeue_import_queue_item. Before this the second enqueue was dropped as a
+ * duplicate and the lot stayed unsold: 35 of the 79 post-auction sales of 2026-11-20..12-26 (read 2026-12-30).
  *
  * POST { "max_pages": 6, "per_page": 50, "caught_up_pages": 2, "dry_run": false,
  *        "minimum_year": null, "maximum_year": null }
@@ -22,7 +26,7 @@
  * unfiltered feed pages the newest ~10,000. The worker that drains import_queue must run too.
  */
 
-import { catalogTerms, preserveCatalogRow, queuePrice } from "../_shared/batCatalogTerms.mjs";
+import { catalogTerms, closedInDealWindow, preserveCatalogRow, queuePrice, soldSinceRead } from "../_shared/batCatalogTerms.mjs";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
@@ -34,13 +38,16 @@ const corsHeaders = {
 
 const API = "https://bringatrailer.com/wp-json/bringatrailer/1.0/data/listings-filter";
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-const SYNC_VERSION = "bat-closed-lots-sync:1.4.0";
+const SYNC_VERSION = "bat-closed-lots-sync:1.5.0";
 const BAT_SOURCE_SLUG = "bat";
 // import_queue.source_id for every row this sync queues: the scrape_sources row created by migration
 // 20260927083100 (import_queue.source_id has an FK to scrape_sources — the first run without that row
 // failed every enqueue with 23503). A drain scoped to this id (bat-settlement-drain, job 504) claims BaT
 // rows alone, without waking the dormant extractors behind the 3,600+ failed non-BaT rows of 2026-03/04.
 const BAT_SETTLEMENT_SOURCE_ID = "4d3f0c9e-7a6b-5b21-9c0d-2f5e8a1b6c37";
+
+const MAX_PAGES = 40;
+const UNSOLD = ["reserve_not_met", "bid_to", "no_sale"];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -107,7 +114,7 @@ Deno.serve(async (req) => {
     const supabase = createClient(supabaseUrl, serviceRoleKey);
 
     const body = await req.json().catch(() => ({}));
-    const maxPages = Math.max(1, Math.min(Number(body?.max_pages) || 6, 40));
+    const maxPages = Math.max(1, Math.min(Number(body?.max_pages) || 6, MAX_PAGES));
     const perPage = Math.max(10, Math.min(Number(body?.per_page) || 50, 50));
     const caughtUpPages = Math.max(1, Math.min(Number(body?.caught_up_pages) || 2, 10));
     const dryRun = body?.dry_run === true;
@@ -115,11 +122,12 @@ Deno.serve(async (req) => {
     if (body?.minimum_year) filter.minimum_year = Number(body.minimum_year);
     if (body?.maximum_year) filter.maximum_year = Number(body.maximum_year);
 
-    const stats = { pages: 0, items: 0, closed: 0, already_known: 0, listings_upserted: 0, queued: 0, queue_dupes: 0, requeued_known: 0, held_sale_terms: 0, preserved: 0, errors: [] as string[] };
+    const stats = { pages: 0, items: 0, closed: 0, already_known: 0, listings_upserted: 0, queued: 0, queue_dupes: 0, requeued_known: 0, sold_after_read: 0, reread: 0, reread_held: 0, held_sale_terms: 0, preserved: 0, errors: [] as string[] };
     let cleanPages = 0;
     let itemsTotal: number | null = null;
 
-    for (let page = 1; page <= maxPages; page++) {
+    let inWindow = true;
+    for (let page = 1; page <= (inWindow ? MAX_PAGES : maxPages); page++) {
       const data = await fetchFeedPage(page, perPage, filter);
       const items: any[] = Array.isArray(data?.items) ? data.items : [];
       if (page === 1 && Number.isInteger(data?.items_total)) itemsTotal = data.items_total;
@@ -130,6 +138,7 @@ Deno.serve(async (req) => {
       const closed = items.filter((it) => it?.active === false && canonicalLotUrl(it?.url));
       stats.closed += closed.length;
       if (closed.length === 0) { cleanPages++; if (cleanPages >= caughtUpPages) break; await sleep(750); continue; }
+      inWindow = closed.some((it) => closedInDealWindow(it, startedAt));
 
       const urls = closed.map((it) => canonicalLotUrl(it.url)!);
       const { data: known, error: knownErr } = await supabase
@@ -153,10 +162,39 @@ Deno.serve(async (req) => {
       // run that died between the two writes) is queued now — the queue, not bat_listings, decides.
       const { data: queuedAlready, error: qReadErr } = await supabase
         .from("import_queue")
-        .select("listing_url")
+        .select("id, listing_url, status")
         .in("listing_url", urls);
       if (qReadErr) stats.errors.push(`import_queue read p${page}: ${qReadErr.message}`);
       const queuedSet = new Set<string>((queuedAlready || []).map((r: any) => String(r.listing_url)));
+      // sold since the one read: the lot row still says unsold, the catalog says sold
+      const { data: lotRows, error: lotErr } = await supabase
+        .from("auction_events")
+        .select("source_url, outcome")
+        .eq("source", "bat")
+        .in("source_url", urls.flatMap((u) => [u, u.slice(0, -1)]))
+        .in("outcome", [...UNSOLD, "sold"]);
+      if (lotErr) stats.errors.push(`auction_events read p${page}: ${lotErr.message}`);
+      for (const r of soldSinceRead(rows, lotRows || [])) {
+        stats.sold_after_read++;
+        const item = (queuedAlready || []).find((q: any) => String(q.listing_url) === r.bat_listing_url);
+        if (!item || dryRun) continue; // no queue row: the enqueue below adds it
+        const { data: requeued, error: reErr } = await supabase.rpc("requeue_import_queue_item", {
+          p_id: item.id, p_reason: `${SYNC_VERSION}: catalog reports a sale, the lot row says unsold` });
+        if (reErr) stats.errors.push(`requeue ${r.bat_listing_url}: ${reErr.message}`);
+        else if (requeued) stats.reread++;
+        else if (item.status === "revision") {
+          // a thin-landing item never leaves revision through the queue; the reader is called for this lot, as the queue would
+          const res = await fetch(`${supabaseUrl}/functions/v1/extract-bat-core`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${serviceRoleKey}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ url: r.bat_listing_url, save_to_db: true }),
+            signal: AbortSignal.timeout(60000),
+          }).catch((e: any) => e);
+          if (res instanceof Response && res.ok) stats.reread++;
+          else stats.errors.push(`re-read ${r.bat_listing_url}: ${res instanceof Response ? `HTTP ${res.status}` : res?.message}`);
+        } else stats.reread_held++; // pending or processing: already on its way; skipped: not a vehicle
+      }
+
       const freshUrls = new Set(fresh.map((r) => r.bat_listing_url));
       const unqueuedKnown = rows.filter((r) => !freshUrls.has(r.bat_listing_url) && !queuedSet.has(r.bat_listing_url));
       const toQueue = [...fresh, ...unqueuedKnown];
@@ -164,7 +202,7 @@ Deno.serve(async (req) => {
 
       if (toQueue.length === 0) {
         cleanPages++;
-        if (cleanPages >= caughtUpPages) break;
+        if (cleanPages >= caughtUpPages && !inWindow) break;
         await sleep(750);
         continue;
       }

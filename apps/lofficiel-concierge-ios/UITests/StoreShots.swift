@@ -22,9 +22,9 @@ final class StoreShots: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
-    /// Drags the page until `element` stands near the top, below the bar.
-    private func raise(_ element: XCUIElement) {
-        let window = app.windows.firstMatch.frame, goal = window.height * 0.2
+    /// Drags the page until `element` stands at that part of the screen, near the top below the bar.
+    private func raise(_ element: XCUIElement, to part: Double = 0.2) {
+        let window = app.windows.firstMatch.frame, goal = window.height * part
         for _ in 0..<12 {
             let y = element.exists ? element.frame.minY : window.height
             guard y > goal + 24 else { return }
@@ -37,7 +37,7 @@ final class StoreShots: XCTestCase {
     func test1VillasByNight() {
         open(["LOFFICIEL_DEBUG_SCREEN": "map"])
         let chip = app.buttons["map.kind.villa"].firstMatch
-        XCTAssertTrue(chip.waitForExistence(timeout: 20))
+        XCTAssertTrue(chip.waitForExistence(timeout: 60))   // the first launch on a new phone reads every list
         chip.tap()
         let bars = app.descendants(matching: .any)["villas.arrival"].firstMatch
         XCTAssertTrue(bars.waitForExistence(timeout: 20))
@@ -45,12 +45,15 @@ final class StoreShots: XCTestCase {
         keep("1 villas by night", after: 9)
     }
 
+    /// TEST_RUNNER_STORE_NIGHT=2027-01-09 opens the villa on a night it is free. Without it the page is about tonight.
     func test2AVillaIn3DAndItsPrices() {
-        open(["LOFFICIEL_DEBUG_UNIT": "sbh-lurin-nirvana"])
-        XCTAssertTrue(app.descendants(matching: .any)["villa.model"].firstMatch.waitForExistence(timeout: 30))
+        let night = ProcessInfo.processInfo.environment["STORE_NIGHT"].map { "?night=" + $0 } ?? ""
+        open()
+        app.open(URL(string: "https://lofficiel-concierge.vercel.app/island/villa/sbh-lurin-nirvana" + night)!)
+        XCTAssertTrue(app.descendants(matching: .any)["villa.model"].firstMatch.waitForExistence(timeout: 60))
         keep("2 a villa in 3D", after: 12)
         let rate = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rate.'")).firstMatch
-        raise(rate)
+        raise(rate, to: 0.4)   // the request button stands whole above the prices
         keep("3 the price a night")
     }
 
@@ -83,6 +86,12 @@ final class StoreShots: XCTestCase {
         app.swipeLeft()
         app.swipeLeft()
         keep("6c a spread", after: 8)
+    }
+
+    func test8RentalCars() {
+        open(["LOFFICIEL_DEBUG_SCREEN": "cars"])
+        XCTAssertTrue(app.staticTexts["cars.free"].firstMatch.waitForExistence(timeout: 30))
+        keep("8 rental cars")
     }
 
     func test7ShopWindows() {
