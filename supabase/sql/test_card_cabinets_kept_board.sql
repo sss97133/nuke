@@ -1,0 +1,111 @@
+-- scripts/ci/run-db-contracts.sh test_card_cabinets_kept_board.sql
+-- Fresh PG17 only. The cases menu answers from the kept board with the answer the count gave, a car made private leaves it
+-- at once, and a board nobody refreshed is not believed.
+\set ON_ERROR_STOP on
+SET client_min_messages = warning;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
+END $$;
+CREATE FUNCTION public.ok(what text, passed boolean) RETURNS text LANGUAGE plpgsql AS
+$$ BEGIN IF passed IS NOT TRUE THEN RAISE EXCEPTION 'FAILED: %', what; END IF; RETURN 'ok: ' || what; END $$;
+CREATE FUNCTION public.car(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT md5(n::text)::uuid $$;
+
+CREATE SCHEMA cron;
+CREATE TABLE cron.job (jobid bigserial PRIMARY KEY, jobname text UNIQUE, schedule text, command text);
+CREATE FUNCTION cron.schedule(n text, s text, c text) RETURNS bigint LANGUAGE sql AS
+$$ INSERT INTO cron.job (jobname, schedule, command) VALUES (n, s, c) RETURNING jobid $$;
+CREATE FUNCTION cron.unschedule(i bigint) RETURNS boolean LANGUAGE sql AS $$ DELETE FROM cron.job WHERE jobid = i RETURNING true $$;
+CREATE TABLE public.registered (jobname text PRIMARY KEY, max_ms integer, per_hour integer);
+CREATE FUNCTION public.job_registry_register(p_jobname text, p_owner text, p_purpose text, p_max_runtime_ms integer,
+  p_max_runs_per_hour integer, p_max_failure_rate numeric, p_failure_window interval, p_max_daily_db_share numeric,
+  p_budget_basis text, p_actor text, p_failure_is_signal boolean DEFAULT false, p_min_runs_for_rate integer DEFAULT 3,
+  p_defined_in text DEFAULT NULL) RETURNS void LANGUAGE sql AS
+$$ INSERT INTO public.registered VALUES (p_jobname, p_max_runtime_ms, p_max_runs_per_hour) $$;
+
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean DEFAULT true, deleted_at timestamptz);
+CREATE TABLE public.vehicle_card_cohort (vehicle_id uuid REFERENCES public.vehicles, cabinet smallint, as_of timestamptz);
+CREATE TABLE public.auction_events (vehicle_id uuid REFERENCES public.vehicles, duplicate_of uuid, auction_end_date timestamptz);
+CREATE TABLE public.classified_asks_live (vehicle_id uuid REFERENCES public.vehicles, seen_at timestamptz, live_until timestamptz);
+CREATE TABLE public.card_dress_tiers (cabinet smallint, cabinet_label text, tier_key text, min_points smallint);
+ALTER TABLE public.vehicles ENABLE ROW LEVEL SECURITY;
+INSERT INTO public.card_dress_tiers VALUES (1, 'Top case', 'grail', 9), (2, 'Premium case', 'premium', 6), (3, 'Wall', 'standard', 3);
+INSERT INTO public.vehicles (id) SELECT car(i) FROM generate_series(1, 9) i;
+-- Cars 1 and 2 are live in case 1, car 3 is live and not shelved, cars 4 to 7 are asks: 4 and 5 in case 2, 6 unshelved, 7 last seen 5 days ago.
+INSERT INTO public.vehicle_card_cohort VALUES (car(1), 1, now()), (car(1), 3, now() - interval '9 days'), (car(2), 1, now()),
+  (car(4), 2, now()), (car(5), 2, now()), (car(7), 3, now());
+INSERT INTO public.auction_events VALUES (car(1), NULL, now() + interval '1 day'), (car(2), NULL, now() + interval '2 days'),
+  (car(3), NULL, now() + interval '3 days'), (car(8), NULL, now() - interval '1 hour');
+INSERT INTO public.classified_asks_live SELECT car(i), now() - interval '1 hour', now() + interval '1 day' FROM generate_series(4, 6) i;
+INSERT INTO public.classified_asks_live VALUES (car(7), now() - interval '5 days', now() + interval '1 day');
+
+\set before `sed -n '/^CREATE OR REPLACE FUNCTION public.card_cabinets(/,/^\$fn\$;/p' supabase/migrations/20261224100000_auction_events_and_comments_follow_vehicle_visibility.sql`
+:before
+GRANT EXECUTE ON FUNCTION public.card_cabinets(integer, uuid[]) TO anon;
+-- One line a caller can compare: case, label, live lots by car number, asks, in the order given.
+CREATE FUNCTION public.menu(p_hours integer, p_ids uuid[]) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(format('%s %s %s[%s] %s', m.cabinet, m.cabinet_label, m.live,
+           (SELECT string_agg(i::text, ',' ORDER BY i) FROM generate_series(1, 9) i WHERE car(i) = ANY (m.live_ids)), m.asks), ' | ' ORDER BY m.n)
+    FROM public.card_cabinets(p_hours, p_ids) WITH ORDINALITY AS m(cabinet, cabinet_label, tier_key, live, asks, live_ids, n) $$;
+GRANT EXECUTE ON FUNCTION public.menu(integer, uuid[]), public.ok(text, boolean), public.car(integer) TO anon;
+
+SET ROLE anon;
+SELECT public.menu(720, NULL) AS counted, public.menu(72, NULL) AS counted72, public.menu(720, ARRAY[car(4)]) AS mine \gset
+RESET ROLE;
+SELECT ok('fixture', :'counted' = '1 Top case 2[1,2] 0 | 2 Premium case 0[] 2 | 3 Wall 0[] 1 | 0 Not shelved yet 1[3] 1');
+
+\ir ../migrations/20261230041500_card_cabinets_kept_board.sql
+
+SET ROLE anon;
+SELECT ok('the ordinary call gives the answer the count gave', public.menu(720, NULL) = :'counted');
+SELECT ok('called with nothing it is the same', (SELECT count(*) = 4 AND sum(asks) = 4 FROM public.card_cabinets()));
+SELECT ok('another window still counts', public.menu(72, NULL) = :'counted72' AND :'counted72' <> :'counted');
+SELECT ok('a caller''s own lots still count', public.menu(720, ARRAY[car(4)]) = :'mine' AND :'mine' LIKE '%2 Premium case 1[4] 2%');
+RESET ROLE;
+
+-- The board is what answers: a new ask shows when the job has run, not before.
+INSERT INTO public.classified_asks_live VALUES (car(9), now(), now() + interval '1 day');
+SET ROLE anon;
+SELECT ok('phones read the board, not the asks', public.menu(720, NULL) = :'counted');
+RESET ROLE;
+SELECT ok('the job rewrites four rows', public.card_cabinet_board_keep() = 4);
+SET ROLE anon;
+SELECT ok('after the job the ask is in', public.menu(720, NULL) LIKE '%0 Not shelved yet 1[3] 2');
+RESET ROLE;
+
+-- A car made private or deleted leaves at once.
+UPDATE public.vehicles SET is_public = false WHERE id = car(1);
+UPDATE public.vehicles SET deleted_at = now() WHERE id = car(3);
+SET ROLE anon;
+SELECT ok('a private and a deleted car are gone before the job runs', public.menu(720, NULL) LIKE '1 Top case 1[2] 0 | %0 Not shelved yet 0[] 2');
+RESET ROLE;
+UPDATE public.vehicles SET is_public = true, deleted_at = NULL;
+
+-- A board nobody refreshed is not believed, and an empty one is counted.
+INSERT INTO public.classified_asks_live VALUES (car(8), now(), now() + interval '1 day');
+UPDATE public.card_cabinet_board SET as_of = now() - interval '31 minutes';
+SET ROLE anon;
+SELECT ok('after 30 minutes the reader counts for itself', public.menu(720, NULL) LIKE '%0 Not shelved yet 1[3] 3');
+RESET ROLE;
+DELETE FROM public.card_cabinet_board;
+SET ROLE anon;
+SELECT ok('so does an empty board', public.menu(720, NULL) LIKE '%0 Not shelved yet 1[3] 3');
+RESET ROLE;
+
+-- A case taken out of the ladder leaves the board.
+SELECT public.card_cabinet_board_keep();
+DELETE FROM public.card_dress_tiers WHERE cabinet = 3;
+SELECT ok('three cases are kept', public.card_cabinet_board_keep() = 3);
+SELECT ok('a case that is gone leaves', (SELECT array_agg(cabinet ORDER BY cabinet) = '{0,1,2}' FROM public.card_cabinet_board));
+
+-- Who can do what, and the job.
+SELECT ok('phones read only card_cabinets',
+  has_function_privilege('anon', 'public.card_cabinets(integer,uuid[])', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.card_cabinets_count(integer,uuid[])', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.card_cabinet_board_keep()', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.card_cabinet_board_keep()', 'EXECUTE')
+  AND NOT has_table_privilege('anon', 'public.card_cabinet_board', 'SELECT')
+  AND NOT has_table_privilege('authenticated', 'public.card_cabinet_board', 'SELECT'));
+SELECT ok('one job, registered for what it runs', (SELECT count(*) = 1 FROM cron.job WHERE jobname = 'card-cabinet-board'
+  AND command = 'SET statement_timeout = ''60s''; SELECT public.card_cabinet_board_keep()') AND (SELECT per_hour = 12 FROM public.registered WHERE jobname = 'card-cabinet-board'));
