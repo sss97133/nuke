@@ -305,22 +305,36 @@ BEGIN
 END $named$;
 RESET search_path;
 
--- Every other table there is, one short transaction each. What is still busy after ten rounds fails the file, which can be run again.
-DO $apply$
-DECLARE t text; v_todo text[]; v_left text;
+-- Every other table there is, one short transaction each. A table somebody is reading waits at most two seconds and gets another turn. Two refreshes of stored views,
+-- four times a day each, read nuke_estimates_v2 and nuke_estimate_supersessions for up to 430 seconds (cron.job_run_details, seven days to 2026-12-30), so there are
+-- five calls of up to 90 seconds: none runs into the time limit of a statement, and together they outlast such a refresh. What is still busy then fails the file,
+-- which can be run again and goes on where it stopped.
+CREATE OR REPLACE PROCEDURE pg_temp.car_rows_apply() LANGUAGE plpgsql AS $apply$
+DECLARE t text; v_busy boolean; v_pause numeric := 1; c_until constant timestamptz := statement_timestamp() + interval '90 seconds';
 BEGIN
-  FOR i IN 1..10 LOOP
-    v_todo := ARRAY(SELECT DISTINCT o.table_name FROM public.car_rows_open() o WHERE o.policy_name IS NOT NULL ORDER BY 1);
-    EXIT WHEN v_todo = '{}';
-    IF i > 1 THEN PERFORM pg_sleep(4); END IF;
-    FOREACH t IN ARRAY v_todo LOOP
+  LOOP
+    v_busy := false;
+    FOREACH t IN ARRAY ARRAY(SELECT DISTINCT o.table_name FROM public.car_rows_open() o WHERE o.policy_name IS NOT NULL ORDER BY 1) LOOP
+      EXIT WHEN clock_timestamp() > c_until;
       BEGIN
         PERFORM public.car_rows_follow_the_car(ARRAY[format('public.%I', t)::regclass::oid]);
-      EXCEPTION WHEN lock_not_available OR deadlock_detected THEN NULL;
+      EXCEPTION WHEN lock_not_available OR deadlock_detected THEN v_busy := true;
       END;
       COMMIT;
     END LOOP;
+    EXIT WHEN NOT v_busy OR clock_timestamp() > c_until;
+    PERFORM pg_sleep(v_pause);
+    v_pause := least(v_pause * 2, 10);
   END LOOP;
-  SELECT string_agg(DISTINCT o.table_name, ', ') INTO v_left FROM public.car_rows_open() o WHERE o.policy_name IS NOT NULL;
-  IF v_left IS NOT NULL THEN RAISE EXCEPTION 'not done yet: %', v_left; END IF;
 END $apply$;
+CALL pg_temp.car_rows_apply();
+CALL pg_temp.car_rows_apply();
+CALL pg_temp.car_rows_apply();
+CALL pg_temp.car_rows_apply();
+CALL pg_temp.car_rows_apply();
+DROP PROCEDURE pg_temp.car_rows_apply();
+DO $done$
+DECLARE v_left text := (SELECT string_agg(DISTINCT o.table_name, ', ') FROM public.car_rows_open() o WHERE o.policy_name IS NOT NULL);
+BEGIN
+  IF v_left IS NOT NULL THEN RAISE EXCEPTION 'busy, not done yet: %', v_left; END IF;
+END $done$;

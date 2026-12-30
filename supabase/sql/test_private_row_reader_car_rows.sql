@@ -280,8 +280,18 @@ END $$;
 DROP EVENT TRIGGER car_rows_follow_the_car;
 DO $$ BEGIN EXECUTE format('ALTER POLICY "Anyone can view evidence" ON public.field_evidence USING (%s)', (SELECT q FROM public.fx_rules_before WHERE p = 'Anyone can view evidence')); END $$;
 UPDATE public.private_row_policy_copies SET recorded_hash = repeat('1', 32) WHERE relation = 'field_evidence';
+-- meanwhile somebody reads one of the tables, for longer than the file waits for it at a time: it gets another turn
+ALTER POLICY "Anyone can read" ON public.fx_open USING (true);
+CREATE EXTENSION dblink;
+SELECT dblink_connect('reader', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user));
+SELECT dblink_exec('reader', 'BEGIN');
+SELECT * FROM dblink('reader', 'SELECT count(*) FROM public.fx_open') AS t(n bigint);
+SELECT dblink_send_query('reader', 'SELECT pg_sleep(3.5); COMMIT');
 \ir ../migrations/20261230135500_car_rows_follow_the_car.sql
 RESET lock_timeout;
+SELECT public.fx_ok('a table that was being read is done as well', public.fx_reads('fx_open', 'visitor') = 'merged | none | public', public.fx_reads('fx_open', 'visitor'));
+SELECT public.fx_ok('and the reader was not thrown out', (SELECT array_agg(s) FROM dblink_get_result('reader', false) AS t(s text)) IS NOT NULL);
+SELECT dblink_disconnect('reader');
 SELECT public.fx_ok('a drifted record stays drifted', (SELECT recorded_hash = repeat('1', 32) FROM public.private_row_policy_copies WHERE relation = 'field_evidence')
   AND (SELECT pg_get_expr(polqual, polrelid) ~ 'FROM vehicles v' FROM pg_policy WHERE polname = 'Anyone can view evidence'));
 
