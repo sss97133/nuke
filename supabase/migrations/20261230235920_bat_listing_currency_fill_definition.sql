@@ -32,6 +32,7 @@ AS $function$ select regexp_replace(rtrim(split_part(split_part(u,'?',1),'#',1),
 CREATE OR REPLACE FUNCTION public.vehicle_events_bat_listing_currency_fill()
  RETURNS trigger
  LANGUAGE plpgsql
+ -- house-ok: write-time fill for one house from a register of that house's own lots; no page reads it. Outside the body, so prosrc is unchanged.
 AS $function$
 declare r public.bat_listing_currency_v1;
 begin
