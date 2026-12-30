@@ -491,9 +491,11 @@ struct CareerMarks: View {
         Menu {
             // What an answer does and doesn't do, before it is given: the day stops counting, and its photos are filed nowhere
             // else. It is the menu's title, because iOS 26 draws a second line under a button but VoiceOver doesn't get it.
+            // Another day it clears comes first, where a long title is never cut.
             let also = CareerFold.also(days)
-            let title = ["The photos stay with this car", also.isEmpty ? nil : "Also clears \(CareerWords.list(also))",
-                         model.record?.canRefuse == true ? nil : "Stays on this phone"].compactMap { $0 }.joined(separator: " · ")
+            let title = [also.isEmpty ? nil : "Also clears \(CareerWords.list(also))",
+                         model.record?.canRefuse == true ? nil : "Stays on this phone",
+                         "The photos stay with this car"].compactMap { $0 }.joined(separator: " · ")
             Section(title) {
                 ForEach(WorkDaySkips.Reason.allCases, id: \.self) { reason in
                     Button(reason.words) { Task { await model.say(reason, days, row: key) } }
