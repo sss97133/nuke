@@ -75,9 +75,12 @@ class OwnGallery(unittest.TestCase):
 
 class Api:
     def __init__(self, urls):
-        self.urls, self.landed = urls, []
+        self.urls, self.landed, self.calls = urls, [], []
 
     def call(self, fn, p):
+        self.calls.append(fn)
+        if fn == 'island_fold_villa_photos':
+            return dict(villas=1)
         if not p:
             return {'wanted': [dict(property_id=str(i), host=h, url=u) for i, (h, u) in enumerate(self.urls)]}
         self.landed += p['listings']
@@ -110,6 +113,12 @@ class Landing(unittest.TestCase):
         api = Api([('marlavillas', 'http://www.fr.marlavillas.example/x.html/'), ('elan', 'https://elan.example/gone'), ('sibarth', 'https://sibarth.example/unread')])
         self.assertIn('wanted=3 pages=1', self.land(api))
         self.assertEqual([(x['property_id'], len(x['photos'])) for x in api.landed], [('0', 1)])
+        self.assertEqual(api.calls, ['island_land_listing_photos'] * 2 + ['island_fold_villa_photos'])
+
+    def test_a_day_without_pages_changes_nothing(self):
+        api = Api([('elan', 'https://elan.example/x')])
+        self.assertIn('pages=0', self.land(api))
+        self.assertEqual(api.calls, ['island_land_listing_photos'])
 
     def test_a_changed_page_is_noticed_after_the_others_landed(self):
         self.store('marlavillas', 'https://a.example/1', PAGES['marlavillas'])

@@ -891,6 +891,8 @@ def land_photos(api, data, snap):
         refused += res.pop('refused', [])
         tot.update(res)
     print(f'landed photos {snap}: wanted={len(want)} pages={len(found)} ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
+    if found:  # the daily job may have run before this
+        print('folded photos:', api.call('island_fold_villa_photos', {}))
     if refused or changed_pages:
         raise SystemExit(f'photos: refused {len(refused)} listings {json.dumps(refused[:5])}; pages without a photo: {", ".join(changed_pages) or "none"}')
 
