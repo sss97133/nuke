@@ -34,9 +34,9 @@ def save(path, text):
     os.replace(out.name, path)
 
 
-def query():
+def query(name='purpose-atlas.sql'):
     # Keep production's caller timeout. q.sh can return an HTTP error object at exit 0.
-    sql = (HERE/'purpose-atlas.sql').read_text()
+    sql = (HERE/name).read_text()
     raw = subprocess.run([str(Path.home()/'nuke/scripts/data/q.sh'),
                           'BEGIN READ ONLY; '+sql+'\nCOMMIT;'], capture_output=True, timeout=70, check=True)
     return json.loads(raw.stdout)
@@ -250,19 +250,116 @@ def packet(book,key):
         boundary='Metadata only. No user outcome, authorization or task completion follows from this packet.')
 
 
+def need_key(n):
+    return n['layer'], n['kind'], n['object']
+
+
+def review(rows, focus=None, book=None):
+    """Compare one complete nightly cohort to the questions in force now."""
+    if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict):
+        raise ValueError('Expected one registry and reading')
+    d=rows[0]
+    if not all(isinstance(d.get(k),list) for k in ('questions','reading','changes','ranked')) or not d['questions']:
+        raise ValueError('Incomplete registry response')
+    questions={q['stack_id']:q for q in d['questions']}
+    if len(questions)!=len(d['questions']) or (focus and focus not in questions):
+        raise ValueError('Ambiguous registry or unknown current question')
+    readings=collections.defaultdict(list)
+    for r in d['reading']: readings[r['stack_id']].append(r)
+    issues={}
+    for key in sorted(questions.keys() | readings.keys()):
+        q=questions.get(key)
+        if not q: issues[key]='absent from current registry'
+        elif len(readings[key])!=1: issues[key]='ambiguous or missing reading'
+        else:
+            r=readings[key][0]
+            if q['version']!=r['version']:
+                issues[key]=f"measured v{r['version']}, current v{q['version']}"
+            elif r['n_needs']!=len(r['needs']) or not q['needs'] or (
+                    sorted(map(need_key,q['needs']))!=sorted(map(need_key,r['needs']))):
+                issues[key]='need list differs or is empty'
+            elif any(n['verdict'] not in ('present','partial','missing') for n in r['needs']):
+                issues[key]='unknown verdict'
+    # Rank and indirect waits use the whole latest cohort. A partial batch can
+    # reorder even a question whose own row was measured at the right version.
+    ranks=d['ranked']
+    aligned=not issues and bool(d['measured_at']) and d['within_day'] is True
+    if aligned:
+        for i,row in enumerate(ranks,1):
+            if (row['rank']!=i or row['measured_at']!=d['measured_at'] or not row['waiting']
+                    or not set(row['completes'])<=set(row['waiting'])<=questions.keys()):
+                raise ValueError('Rank does not match the reading')
+    building=[k for k,q in questions.items() if q['status']=='building']
+    result=dict(building=building,checked_at=d['checked_at'],measured_at=d['measured_at'],within_day=d['within_day'],
+                registered=len(questions),measured=len(d['reading']),mismatches=issues,
+                ranking='comparable' if aligned else 'withheld',
+                open_needs=ranks if aligned else [],
+                boundary='A rank describes dependencies at measurement time. It grants no permissions and proves no user outcome.')
+    if not focus and len(building)==1:
+        focus=building[0]
+    if not focus and aligned and ranks:
+        top=ranks[0]
+        # An indirect waiter may have no observation of this object. Show
+        # a direct witness and its own reason, never another stack's reason.
+        focus=next((k for k in top['completes']+top['waiting']
+                    if any((n['kind'],n['object'])==(top['kind'],top['object']) and n['verdict']!='present'
+                           for n in readings[k][0]['needs'])),None)
+        if not focus: raise ValueError('No direct witness for the ranked object')
+    if not focus and issues:
+        focus=next((k for k in issues if k in questions),None)
+    if focus:
+        q=questions[focus]
+        need_rows=[]
+        if aligned:
+            observed={need_key(n):n for n in readings[focus][0]['needs']}
+            changes={need_key(c):c for c in d['changes'] if (c['stack_id'],c['version'])==(focus,q['version'])}
+            for n in q['needs']:
+                item=observed[need_key(n)]
+                change=changes.get(need_key(n))
+                need_rows.append(dict(**n,verdict=item['verdict'],reason=item['reason'],
+                                     change=change['change'] if change else None,
+                                     prior_measured_at=change['prior_measured_at'] if change else None))
+        detail=dict(q,needs=need_rows or q['needs'])
+        detail['missing_definition']=[k for k in ('who_cares','pass_rule') if not q[k]]
+        if book:
+            old=book['questions'].get(focus)
+            match=old and all(old[k]==q[k] for k in ('question','version','status','who_cares','pass_rule','vein_id','vein_version'))
+            if match:
+                match=sorted((n['layer'],n['kind'],n['name']) for n in old['needs'])==sorted(map(need_key,q['needs']))
+            detail['book_at']=book['at']
+            detail['book_matches']=bool(match)
+            if match and old.get('proposal'): detail['proposal_under_review']=old['proposal']
+        result['focus']=detail
+    if not aligned:
+        result['next_check']='Reconcile the dated reading with the current registry before choosing a repair. An empty list here is not evidence of completion.'
+    elif not focus:
+        result['next_check']='No ranked dependency was returned. Verify the actual action through the intended reader.'
+    else:
+        result['next_check']='Identify the beneficiary and pass rule where absent. Verify the action and a case that must stay separate through the permitted reader.'
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--out',type=Path,required=True)
+    parser.add_argument('--out',type=Path)
+    parser.add_argument('--review',action='store_true',help='Check the live rank against current questions without rebuilding. Optional --lookup stack ID and --out private book.')
     parser.add_argument('--refresh',action='store_true')
     parser.add_argument('--lookup')
     args=parser.parse_args()
-    out=args.out.expanduser().resolve()
-    if out==REPO or REPO in out.parents or any((p/'.git').exists() for p in (out,*out.parents)):
-        parser.error('Choose a private location outside version control')
+    if args.review and args.refresh: parser.error('Review and refresh are separate operations')
+    if not args.out and not args.review: parser.error('--out is required for a private book')
     os.umask(0o077)
-    out.mkdir(parents=True,exist_ok=True)
-    if out.stat().st_mode & 0o077:
-        parser.error('Use a private output directory (mode 0700)')
+    if args.out:
+        out=args.out.expanduser().resolve()
+        if out==REPO or REPO in out.parents or any((p/'.git').exists() for p in (out,*out.parents)):
+            parser.error('Choose a private location outside version control')
+        if not args.review: out.mkdir(parents=True,exist_ok=True)
+        if out.stat().st_mode & 0o077:
+            parser.error('Use a private output directory (mode 0700)')
+    if args.review:
+        book=json.loads((out/'book.json').read_text()) if args.out else None
+        print(json.dumps(review(query('purpose-review.sql'),args.lookup,book),indent=2))
+        return
     if args.lookup:
         print(json.dumps(packet(json.loads((out/'book.json').read_text()),args.lookup),indent=2))
         return

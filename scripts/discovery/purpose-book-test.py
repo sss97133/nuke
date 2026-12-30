@@ -89,4 +89,90 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'disagree'): compile_book(d)
 
 
+def reading():
+    need=dict(layer='key',kind='column',object='car.key1')
+    q=dict(stack_id='S4',version=2,question='Ready?',status='measured',needs=[need],
+           who_cares=None,pass_rule=None,vein_id=None,vein_version=None)
+    row=dict(stack_id='S4',version=2,n_needs=1,needs=[dict(**need,verdict='partial',reason='thin')])
+    rank=dict(rank=1,measured_at='today',kind='column',object='car.key1',waiting=['S4'],completes=['S4'])
+    return dict(questions=[q],reading=[row],checked_at='now',measured_at='today',within_day=True,
+                ranked=[rank],changes=[dict(**need,stack_id='S4',version=2,change='lost',prior_measured_at='yesterday')])
+
+
+class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.book=compile_book(fixture(),proposals=[['S4','2','Ready?','Buyer','Read','Exclude guesses']])
+
+    def test_partial_reading_does_not_use_catalog_presence(self):
+        r=book.review([reading()],book=self.book)
+        self.assertEqual(r['ranking'],'comparable')
+        q=r['focus']
+        self.assertTrue(self.book['questions']['S4']['needs'][0]['present'])
+        self.assertEqual((q['needs'][0]['verdict'],q['needs'][0]['change']),('partial','lost'))
+        self.assertEqual(q['proposal_under_review']['negative_case'],'Exclude guesses')
+        self.assertEqual(q['missing_definition'],['who_cares','pass_rule'])
+
+    def test_changed_version_hides_rank_and_old_proposal(self):
+        d=reading()
+        d['questions'][0].update(version=3,needs=[dict(layer='key',kind='column',object='car.key2')])
+        r=book.review([d],book=self.book)
+        self.assertEqual(r['ranking'],'withheld')
+        self.assertEqual(r['open_needs'],[])
+        self.assertEqual(r['focus']['needs'][0]['object'],'car.key2')
+        self.assertNotIn('verdict',r['focus']['needs'][0])
+        self.assertNotIn('proposal_under_review',r['focus'])
+
+    def test_changed_definition_or_question_requires_review(self):
+        for changed in [dict(pass_rule='new'),dict(question='Different?'),dict(who_cares='user')]:
+            d=reading()
+            d['questions'][0].update(changed)
+            self.assertNotIn('proposal_under_review',book.review([d],'S4',self.book)['focus'])
+
+    def test_one_missing_duplicate_or_retired_stack_invalidates_global_rank(self):
+        for mode in ('missing','retired','duplicate'):
+            d=reading()
+            if mode=='missing': d['questions'].append(dict(d['questions'][0],stack_id='S5'))
+            else: d['reading'].append(dict(d['reading'][0],stack_id='S5' if mode=='retired' else 'S4'))
+            self.assertEqual(book.review([d])['ranking'],'withheld')
+
+    def test_changed_key_or_verdict_or_age(self):
+        for field in ('kind','layer','object','verdict','age'):
+            d=reading()
+            if field=='age': d['within_day']=False
+            else: d['reading'][0]['needs'][0][field]='other'
+            self.assertEqual(book.review([d])['ranking'],'withheld')
+
+    def test_direct_evidence_and_same_version_changes_only(self):
+        d=reading()
+        dep=dict(layer='use',kind='stack',object='S4')
+        d['questions'].append(dict(d['questions'][0],stack_id='S1',needs=[dep]))
+        d['reading'].append(dict(d['reading'][0],stack_id='S1',needs=[dict(**dep,verdict='missing',reason=None)]))
+        d['ranked'][0].update(completes=['S1'],waiting=['S1','S4'])
+        d['changes'][0]['version']=1
+        q=book.review([d])['focus']
+        self.assertEqual(q['stack_id'],'S4')
+        self.assertIsNone(q['needs'][0]['change'])
+        self.assertEqual(book.review([d],'S1')['focus']['stack_id'],'S1')
+
+    def test_current_product_survives_missing_nightly_reading(self):
+        d=reading()
+        d['questions'].append(dict(d['questions'][0],stack_id='S5',status='building'))
+        r=book.review([d])
+        self.assertEqual(r['ranking'],'withheld')
+        self.assertEqual(r['focus']['stack_id'],'S5')
+        self.assertEqual(book.review([d],'S4')['focus']['stack_id'],'S4')
+
+    def test_absence_does_not_imply_success(self):
+        d=reading()
+        d.update(reading=[],ranked=[],measured_at=None,within_day=None)
+        self.assertEqual(book.review([d])['ranking'],'withheld')
+        for bad in ([],{},[{}],{'error':'timeout'}):
+            with self.assertRaises(ValueError): book.review(bad)
+        with self.assertRaises(ValueError): book.review([reading()],'S99')
+        for change in (dict(measured_at='older'),dict(object='something.else'),dict(waiting=['S5'])):
+            d=reading()
+            d['ranked'][0].update(change)
+            with self.assertRaises(ValueError): book.review([d])
+
+
 if __name__=='__main__': unittest.main()
