@@ -155,9 +155,10 @@ Nothing is broken. Find what finished work left behind, and have it counted.
 3. For each, one row in done_checks: a read-only SELECT that returns left_n and of_n, run on production with scripts/data/q.sh (under
    3 seconds, left_n above 0), and what will be true when it is finished, no wider than what the SELECT counts. left_n may go down
    only because the work gets done: not because time passes (count from a fixed day, never the next 14 days), and not because the
-   source is empty (return no number then). It is never below 0; something not yet seen is (count(*) = 0)::int. All in one migration
-   with its undo; supabase/migrations/20261230091500_done_checks.sql has the form. stall_days 3; 0 when nobody is on it; 30
-   when it only waits for something outside to happen (a sale, a photo, a phone).
+   source is empty. of_n is all of them, right and wrong, above 0 also when nothing is left; one that has no value yet counts as
+   left. left_n is never below 0; something not yet seen is (count(*) = 0)::int of 1. All in one migration with its undo;
+   supabase/migrations/20261230091500_done_checks.sql has the form. stall_days 3; 0 when nobody is on it; 30 when it only waits for
+   something outside to happen (a sale, a photo, a phone).
 4. Leave out what is counted already (v_done_checks, gm_truck_acceptance_runs, v_job_health, stack_needs); what waits for
    Skylar (money, messages to people, keys, permanent deletes, legal); and anything about a person, about his own cars, money or
    clients, or that would show a stranger where private data can be read. The migration, the pull request, its commits and branch and
