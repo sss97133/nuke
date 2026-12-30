@@ -29,12 +29,13 @@ const serve = Deno.serve;
 await import('./index.ts');
 (Deno as any).serve = serve;
 
-async function read() {
+async function read(page = html) {
   const res = await handler(new Request(`${base}/functions/v1/import-pcarmarket-listing`, { method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url, html }) }));
+    headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url, html: page }) }));
   return { status: res.status, body: await res.json() };
 }
 const test = (name: string, fn: () => Promise<void>) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
+const band = (label: string, amount: string) => `<span class="flex h-6 items-center"><span class="t">${label}</span></span><p data-slot="text">${amount}</p>`;
 const reasons = () => [...new Set(db.revisions().map((r) => r.p_detail.reason))];
 
 test('a VIN only a deleted vehicle holds: the lot makes its own car without it, and the second read lands on that car', async () => {
@@ -58,4 +59,26 @@ test('a lot on a merged vehicle writes to its keeper', async () => {
   db = fakeVehicleDb([car(DEAD, { discovery_url: url, status: 'merged', merged_into_vehicle_id: LIVE }), car(LIVE)], { terminals: { [DEAD]: LIVE } });
   const r = await read();
   assertEquals([r.status, db.vehicles.length, db.vehicles[1].mileage, db.touching(DEAD)], [200, 2, 37300, []], JSON.stringify(r.body));
+});
+
+test('a car the live board made with listing_url only: the lot lands on it and leaves its live bid and close alone', async () => {
+  const live = { listing_url: url, sale_status: 'auction_live', high_bid: 90000, bid_count: 21, auction_end_date: '2026-12-30T19:42:00Z' };
+  const openPage = html.replace('Sold |', '|').replace('<p data-slot="text">$127,000</p>', band('Current bid', '$91,000'));
+  db = fakeVehicleDb([car(LIVE, live)]);
+  const r = await read(openPage);
+  const v = db.vehicles[0];
+  assertEquals([r.status, db.vehicles.length, v.id, v.mileage, v.vin, v.discovery_url], [200, 1, LIVE, 37300, VIN, url], JSON.stringify(r.body));
+  assertEquals([v.high_bid, v.bid_count, v.auction_end_date, v.sale_status], [90000, 21, live.auction_end_date, 'auction_live']);
+});
+
+test('the same car once the page states a sale: the result is written', async () => {
+  db = fakeVehicleDb([car(LIVE, { listing_url: url, sale_status: 'auction_live', high_bid: 90000 })]);
+  const r = await read(html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000')));
+  assertEquals([r.status, db.vehicles.length, db.vehicles[0].sale_status, db.vehicles[0].high_bid], [200, 1, 'sold', 127000], JSON.stringify(r.body));
+});
+
+test('a deleted car with the same listing_url is not picked up', async () => {
+  db = fakeVehicleDb([car(DEAD, { listing_url: url, ...gone })]);
+  const r = await read();
+  assertEquals([r.status, db.vehicles.length, db.touching(DEAD)], [200, 2, []], JSON.stringify(r.body));
 });
