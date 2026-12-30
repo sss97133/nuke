@@ -13,7 +13,7 @@
  */
 
 export type Io = {
-  fetch: (url: string, init?: RequestInit) => Promise<Response>;
+  get: (url: string, init: RequestInit) => Promise<Response>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
 };
@@ -160,7 +160,7 @@ export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces
       let res: Response, raw: string;
       try {
         // A key is for this shop's address alone: never carried along a redirect.
-        res = await io.fetch(`https://${shop}${path}`, {
+        res = await io.get(`https://${shop}${path}`, {
           headers: key?.headers ?? {}, redirect: key ? "manual" : "follow", signal: AbortSignal.timeout(ANSWER_MS),
         });
         raw = await res.text();

@@ -83,7 +83,9 @@ Deno.serve(async (req) => {
     try {
       const secret = conn.credential_secret_id ? await call("concierge_read_partner_secret", { p_connection_id: conn.id }) : null;
       const { pieces, reading } = await readShop(shop, keyOf(secret), {
-        fetch: (u, init) => fetch(u, init), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(),
+        // Not archiveFetch: it goes out under a browser's name, and hides the headers a refusal comes with.
+        get: (u, init) => fetch(u, init), // guardrail-allow: raw-fetch (a shop is asked under our own name or not at all)
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(),
       });
       return json(pieces.length
         ? await call("concierge_partner_land", { p_run: run.id, p_rows: pieces, p_reading: reading })

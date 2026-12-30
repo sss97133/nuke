@@ -14,7 +14,7 @@ const LOCKED: Answer = {
 /** A shop that answers from a list: the last answer for a path repeats. */
 function shop(paths: Record<string, Answer | Answer[]>) {
   let clock = Date.parse("2026-12-30T06:00:00Z");
-  const asked: { path: string; init?: RequestInit; at: number }[] = [];
+  const asked: { path: string; init: RequestInit; at: number }[] = [];
   const slept: number[] = [];
   return {
     asked, slept,
@@ -22,7 +22,7 @@ function shop(paths: Record<string, Answer | Answer[]>) {
     io: {
       now: () => clock,
       sleep: (ms: number) => { slept.push(ms); clock += ms; return Promise.resolve(); },
-      fetch: (url: string, init?: RequestInit) => {
+      get: (url: string, init: RequestInit) => {
         const path = url.replace("https://shop.example", "");
         const nth = asked.filter((a) => a.path === path).length;
         asked.push({ path, init, at: clock });
@@ -98,7 +98,7 @@ Deno.test("an unsigned reader that is refused stops at once, says what the shop 
   assertEquals([s.paths(), s.slept, pieces.length], [["/meta.json", page(1)], [1000], 0]);
   assertEquals(reading.refused, { status: 429, path: page(1), at: "2026-12-30T06:00:02.400Z", retry_after_s: 60, wants: "signature" });
   assertMatch(reading.stopped!, /answered 429: the shop lets in only crawlers its owner has signed/);
-  assert(s.asked.every((a) => !new Headers(a.init?.headers).has("user-agent"))); // under the runtime's own name
+  assert(s.asked.every((a) => !new Headers(a.init.headers).has("user-agent"))); // under the runtime's own name
 });
 
 Deno.test("a shop's signature goes with every request, to that address alone, and a refused one is said to be refused", async () => {
@@ -106,8 +106,8 @@ Deno.test("a shop's signature goes with every request, to that address alone, an
   const s = shop({ "/meta.json": meta(1), [page(1)]: { body: { products: many(1, 1) } }, "/products/piece-1.json?country=IT": own(1) });
   assertEquals((await read(s, key)).reading.ended, true);
   for (const { init } of s.asked) {
-    assertEquals(init?.headers, { "Signature-Input": 'sig1=("@authority");expires=1', "Signature": "sig1=:abc:", "Signature-Agent": '"https://shopify.com"' });
-    assertEquals(init?.redirect, "manual");
+    assertEquals(init.headers, { "Signature-Input": 'sig1=("@authority");expires=1', "Signature": "sig1=:abc:", "Signature-Agent": '"https://shopify.com"' });
+    assertEquals(init.redirect, "manual");
   }
   assertMatch((await read(shop({ "/meta.json": meta(1), [page(1)]: LOCKED }), key)).reading.stopped!, /does not take our crawler signature/);
 });
@@ -157,7 +157,7 @@ Deno.test("an answer that is no feed is the shop's, and is written down", async 
   assertMatch((await read(shop({ ...about, [page(1)]: { status: 402, body: "" } }))).reading.stopped!, /answered 402$/);
   assertMatch((await read(shop({ "/meta.json": { body: { country: "IT" } } }))).reading.stopped!, /does not say its currency/);
   const s = shop(about);
-  s.io.fetch = () => Promise.reject(new TypeError("dns error"));
+  s.io.get = () => Promise.reject(new TypeError("dns error"));
   assertMatch((await read(s)).reading.stopped!, /^\/meta\.json: no answer \(dns error\)$/);
 });
 
@@ -177,7 +177,7 @@ Deno.test("with an Admin API token: the shop's own count, its stock, and every p
   assertEquals([reading.method, reading.published, reading.ended, reading.witness?.price_currency], ["shopify_admin_api", 2, true, "EUR"]);
   assertEquals(pieces.map((p) => (p.structured_data.availability as { in_stock: boolean }).in_stock), [true, false]);
   assertEquals(pieces[0].structured_data.tags, ["PRE-ORDER", "Silk"]);
-  assert(s.asked.every((a) => new Headers(a.init?.headers).get("x-shopify-access-token") === "shpat_x" && a.init?.redirect === "manual"));
+  assert(s.asked.every((a) => new Headers(a.init.headers).get("x-shopify-access-token") === "shpat_x" && a.init.redirect === "manual"));
 });
 
 Deno.test("fields: what is unset is null, a pre-order says so, a kind is a whole word, a text is never cut inside an emoji", () => {
