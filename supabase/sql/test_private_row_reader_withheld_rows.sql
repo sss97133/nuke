@@ -28,10 +28,10 @@ CREATE FUNCTION public.t_withheld(p_relation text, p_id uuid) RETURNS boolean LA
 CREATE FUNCTION public.listing_labels_hold_contact(p_data jsonb, p_metadata jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT coalesce(p_data->>'trim', '') ~ 'CONTACT' $$;
 CREATE FUNCTION public.reading_holds_contact(p_reading jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT p_reading::text ~ 'CONTACT' $$;
 
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, kind text, structured_data jsonb, extraction_metadata jsonb, ingested_at timestamptz DEFAULT now());
-CREATE TABLE public.description_discoveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, raw_extraction jsonb, discovered_at timestamptz DEFAULT now());
-CREATE TABLE public.comment_discoveries (LIKE public.description_discoveries INCLUDING ALL);
-CREATE TABLE public.vehicle_notes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, note text);
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), kind text, structured_data jsonb, extraction_metadata jsonb, ingested_at timestamptz DEFAULT now());
+CREATE TABLE public.description_discoveries (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), raw_extraction jsonb, discovered_at timestamptz DEFAULT now());
+CREATE TABLE public.comment_discoveries (LIKE public.description_discoveries INCLUDING ALL, FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id));
+CREATE TABLE public.vehicle_notes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), note text);
 DO $$
 DECLARE t text;
 BEGIN
@@ -46,11 +46,11 @@ BEGIN
 END $$;
 -- 60 of each hold a contact and are listed; 40 do not. The listed ones landed long ago.
 INSERT INTO public.vehicle_observations (vehicle_id, kind, structured_data, ingested_at)
-SELECT gen_random_uuid(), 'listing', jsonb_build_object('trim', CASE WHEN g <= 60 THEN 'LX CONTACT' ELSE 'LX' END), now() - CASE WHEN g <= 60 THEN interval '9 days' ELSE interval '0' END FROM generate_series(1, 100) g;
+SELECT (SELECT id FROM public.vehicles WHERE is_public ORDER BY id LIMIT 1), 'listing', jsonb_build_object('trim', CASE WHEN g <= 60 THEN 'LX CONTACT' ELSE 'LX' END), now() - CASE WHEN g <= 60 THEN interval '9 days' ELSE interval '0' END FROM generate_series(1, 100) g;
 INSERT INTO public.comment_discoveries (vehicle_id, raw_extraction, discovered_at)
-SELECT gen_random_uuid(), jsonb_build_object('quote', CASE WHEN g <= 60 THEN 'CONTACT' ELSE 'fine' END), now() - CASE WHEN g <= 60 THEN interval '9 days' ELSE interval '0' END FROM generate_series(1, 100) g;
+SELECT (SELECT id FROM public.vehicles WHERE is_public ORDER BY id LIMIT 1), jsonb_build_object('quote', CASE WHEN g <= 60 THEN 'CONTACT' ELSE 'fine' END), now() - CASE WHEN g <= 60 THEN interval '9 days' ELSE interval '0' END FROM generate_series(1, 100) g;
 INSERT INTO public.description_discoveries (vehicle_id, raw_extraction, discovered_at) SELECT vehicle_id, raw_extraction, discovered_at FROM public.comment_discoveries;
-INSERT INTO public.vehicle_notes (vehicle_id, note) SELECT gen_random_uuid(), 'a note' FROM generate_series(1, 5);
+INSERT INTO public.vehicle_notes (vehicle_id, note) SELECT (SELECT id FROM public.vehicles WHERE is_public ORDER BY id LIMIT 1), 'a note' FROM generate_series(1, 5);
 INSERT INTO public.contact_withheld_rows (relation, row_id)
 SELECT 'vehicle_observations', id FROM public.vehicle_observations WHERE structured_data->>'trim' ~ 'CONTACT'
 UNION ALL SELECT 'comment_discoveries', id FROM public.comment_discoveries WHERE raw_extraction::text ~ 'CONTACT'
@@ -80,9 +80,9 @@ DO $$ BEGIN IF public.t_watch() !~ 'description_discoveries \[contact-withheld\]
 CREATE POLICY withheld ON public.description_discoveries AS RESTRICTIVE FOR SELECT USING (NOT public.t_withheld('description_discoveries', id));
 
 -- A listing and a reading that land with a contact and are never listed: the register cannot show them, the rule does.
-INSERT INTO public.vehicle_observations (vehicle_id, kind, structured_data) VALUES (gen_random_uuid(), 'listing', '{"trim": "SE CONTACT"}'), (gen_random_uuid(), 'comment', '{"trim": "SE CONTACT"}');
+INSERT INTO public.vehicle_observations (vehicle_id, kind, structured_data) VALUES ((SELECT id FROM public.vehicles WHERE is_public ORDER BY id LIMIT 1), 'listing', '{"trim": "SE CONTACT"}'), ((SELECT id FROM public.vehicles WHERE is_public ORDER BY id LIMIT 1), 'comment', '{"trim": "SE CONTACT"}');
 SELECT public.t_is('an unlisted listing', 'comment_discoveries: 10/0/0, comment_discoveries: 0/0/0, description_discoveries: 10/0/0, vehicle_notes: 5/0/0, vehicle_observations: 10/0/0, vehicle_observations: 1/1/1');
-INSERT INTO public.comment_discoveries (vehicle_id, raw_extraction) VALUES (gen_random_uuid(), '{"quote": "CONTACT"}');
+INSERT INTO public.comment_discoveries (vehicle_id, raw_extraction) VALUES ((SELECT id FROM public.vehicles WHERE is_public ORDER BY id LIMIT 1), '{"quote": "CONTACT"}');
 SELECT public.t_is('and an unlisted reading', 'comment_discoveries: 10/0/0, comment_discoveries: 1/1/1, description_discoveries: 10/0/0, vehicle_notes: 5/0/0, vehicle_observations: 10/0/0, vehicle_observations: 1/1/1');
 INSERT INTO public.contact_withheld_rows (relation, row_id)
 SELECT 'vehicle_observations', id FROM public.vehicle_observations WHERE structured_data->>'trim' = 'SE CONTACT' AND kind = 'listing'
