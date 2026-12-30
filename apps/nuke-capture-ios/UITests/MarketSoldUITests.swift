@@ -20,6 +20,8 @@ final class MarketSoldUITests: XCTestCase {
         return app
     }
 
+    private var top: CGFloat?
+
     private func any(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
     private func keep(_ app: XCUIApplication, _ name: String) {
@@ -55,6 +57,10 @@ final class MarketSoldUITests: XCTestCase {
         let now = total(app)
         XCTAssertNotEqual(now, before, "nothing changed", line: line)
         XCTAssertEqual(boxes(app, of: whole), now, "the map is not about the cars above it", line: line)
+        // The page keeps its place: the total is where it was, right under the periods.
+        let at = any(app, "sold.total").frame.minY - app.segmentedControls["sold.periods"].frame.maxY
+        if top == nil { top = at }
+        XCTAssertEqual(at, top!, accuracy: 1, "the page moved", line: line)
         return now
     }
 
@@ -106,6 +112,7 @@ final class MarketSoldUITests: XCTestCase {
         box(app, "911").tap()
         let family = settled(app, from: month, of: "Porsche 911")
         XCTAssertLessThan(family, month)
+        XCTAssertTrue(app.navigationBars["Porsche 911"].exists)
         keep(app, "sold-911-1m")
         app.buttons["sold.up"].tap()
         XCTAssertEqual(settled(app, from: family, of: "Porsche"), month)
