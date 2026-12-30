@@ -720,6 +720,8 @@ describe('registry hook', () => {
     assert.match(sql, /Already needed by registered stacks[\s\S]*log table bat_bids: S02 \(1\)/);
     assert.match(sql, /key column bat_bids\.bidder_identity_id: S04 \(0\.5\)/);
     assert.deepEqual(totals, { needs: 5, substrates: 2, skipped: 0 });
+    assert.equal(sql.match(/nearest_table, nearest_lacks, nearest_checked_on\) VALUES \(.*, NULL, NULL, NULL\)/g).length, 2, 'the generator does not claim to have looked');
+    assert.ok(sql.indexOf('Look before registering') < sql.indexOf('INSERT INTO public.stack_substrates'));
     assert.equal(stack_id, stackIdFor("O'Brien's bidder graph"));
     assert.ok(!/DELETE|UPDATE|DROP|TRUNCATE/.test(sql), 'inserts only');
   });
