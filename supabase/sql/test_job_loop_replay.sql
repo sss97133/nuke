@@ -29,6 +29,9 @@
 --   no job-loop function; test_harness_component_requirements.sql)
 --   migrations/20261203021500_job_io_cadence.sql and migrations/20261203021600_refresh_job_health_registered_assays.sql
 --   (ops lane: pg_cron schedules and refresh_job_health's assay loop, no job-loop function; "job" is a cron job)
+--   migrations/20261230005300_job_run_alarm_default.sql and migrations/20261230011500_job_health_unchecked.sql (ops lane:
+--   scheduled-job run alarms and the v_job_health status word, no job-loop function; test_job_run_alarm_default.sql,
+--   test_job_health_unchecked.sql)
 --   migrations/20261209153000_cron_job_snapshot.sql (ops lane: ops_cron_job_snapshot, a copy of cron.job before the
 --   2026-12-09 untangle, no job-loop function; "job" is a cron job)
 --   migrations/20261203141900_listing_work_plan_policy_copy_reread.sql (security lane: one guarded UPDATE of the

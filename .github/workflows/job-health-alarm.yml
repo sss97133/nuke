@@ -1,10 +1,14 @@
 name: Job health alarm
 
-# Is any scheduled job failing past its alarm_after? Reads public.job_health_alarms_due() (migration
-# 20261125090700: open episodes in job_health_failures older than job_health_alarm_rules.alarm_after) every 15 minutes,
-# opens or comments one issue per (job, check) that is due, and closes the issues whose episode has cleared.
+# Is any scheduled job failing past its alarm_after? Reads public.job_health_alarms_due() (migrations 20261125090700 and
+# 20261230005300: open episodes in job_health_failures, every active job included) once an hour, opens or comments one issue
+# per (job, check) that is due, and closes the issues whose episode has cleared.
 # Issue bodies carry the reader's numbers and keys only: the repository is public.
+# The schedule was off from 2026-12-07 (#4555, during a database outage) to 2026-12-30. A run that fails because the database
+# does not answer is this check working, not a reason to remove it.
 on:
+  schedule:
+    - cron: '41 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -55,13 +59,15 @@ jobs:
             if jq -e 'now - (.updatedAt | fromdateiso8601) > 82800' <<<"$ISSUE" >/dev/null; then
               gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body "$BODY"
             fi
-            # Three days open on a failure three days old: scripts/ci/merge-train-fixer.sh has had its three tries, or is not
-            # running. Either way it is the owner's now.
-            if jq -e 'now - (.createdAt | fromdateiso8601) > 259200 and (.assignees | length) == 0' <<<"$ISSUE" >/dev/null \
-               && jq -e 'now - ((.first_failed_at // "")[0:19] + "Z" | fromdateiso8601) > 259200' <<<"$row" >/dev/null; then
+            # A week open on a failure a week old: scripts/ci/merge-train-fixer.sh has had its three tries, or is not running.
+            # Either way it is the owner's now.
+            if jq -e 'now - (.createdAt | fromdateiso8601) > 604800 and (.assignees | length) == 0' <<<"$ISSUE" >/dev/null \
+               && jq -e --argjson i "$ISSUE" 'now - ((.first_failed_at // $i.createdAt)[0:19] + "Z" | fromdateiso8601) > 604800' <<<"$row" >/dev/null; then
               gh issue edit "$NUM" --repo "$GITHUB_REPOSITORY" --add-assignee "$GITHUB_REPOSITORY_OWNER"
             fi
           done
+          # A list that could not be read says nothing about which alarms have cleared.
+          if grep -qxF "job-health-alarm (reader)" <<<"$WANT"; then exit 0; fi
           gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$PREFIX\" in:title" --json number,title --limit 100 \
             --jq '.[] | "\(.number)\t\(.title)"' | while IFS=$'\t' read -r num title; do
             case "$title" in "$PREFIX "*) ;; *) continue ;; esac
