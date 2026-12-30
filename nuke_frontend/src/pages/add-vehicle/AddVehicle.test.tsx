@@ -7,14 +7,18 @@ import { AuthContext } from '../../contexts/AuthContext';
 
 const fixture = vi.hoisted(() => ({
   ingest: vi.fn(), queue: vi.fn(), read: vi.fn(), event: vi.fn(), upsert: vi.fn(),
-  getUser: vi.fn(), close: vi.fn(), success: vi.fn(), navigate: vi.fn(),
+  getUser: vi.fn(), close: vi.fn(), success: vi.fn(), navigate: vi.fn(), preview: vi.fn(),
+  type: (() => {}) as (name: string, value: string) => void, known: vi.fn(),
 }));
 vi.mock('react-router-dom', async original => ({
   ...await original<typeof import('react-router-dom')>(), useNavigate: () => fixture.navigate,
 }));
 vi.mock('../../lib/supabase', () => ({ supabase: {
-  auth: { getUser: fixture.getUser }, rpc: fixture.read,
+  auth: { getUser: fixture.getUser }, rpc: fixture.read, functions: { invoke: fixture.preview },
   from: (table: string) => {
+    if (table === 'vehicles') return { select: () => ({ eq: () => ({ single: fixture.known }) }) };
+    if (table === 'user_contributions') return { select: () => ({ eq: () => ({ eq: async () => ({ count: 0 }) }) }), insert: async () => ({ error: null }) };
+    if (table === 'timeline_events') return { insert: async () => ({ error: null }) };
     if (table !== 'discovered_vehicles') throw new Error('Unexpected access');
     return { upsert: fixture.upsert };
   },
@@ -25,7 +29,9 @@ vi.mock('../../services/timelineEventService', () => ({
   TimelineEventService: { createVehicleCreationEvent: fixture.event },
 }));
 vi.mock('../../components/TitleScan', () => ({ default: () => null }));
-vi.mock('./components/VehicleFormFields', () => ({ default: () => null }));
+vi.mock('./components/VehicleFormFields', () => ({
+  default: ({ onFieldChange }: { onFieldChange: typeof fixture.type }) => { fixture.type = onFieldChange; return null; },
+}));
 vi.mock('./components/VerificationProgress', () => ({ default: () => null }));
 vi.mock('../../utils/imageMetadata', () => ({
   extractImageMetadata: async (file: File) => ({ fileName: file.name, fileSize: file.size }),
@@ -71,6 +77,7 @@ beforeEach(() => {
   fixture.read.mockResolvedValue({ data: { year: 1973, make: 'Fixture', model: 'Coupe' } });
   fixture.upsert.mockResolvedValue({ error: null });
   fixture.queue.mockResolvedValue(true);
+  fixture.known.mockResolvedValue({ data: null, error: { code: 'PGRST116' } });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -189,5 +196,57 @@ describe('saved vehicle with unconfirmed photos', () => {
     await submit([]);
     expect(fixture.queue).not.toHaveBeenCalled();
     expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith('/vehicle/saved-id');
+  });
+});
+
+describe('what a person types about a car', () => {
+  const type = (name: string, value: string) => act(async () => fixture.type(name, value));
+  const paste = async () => {
+    vi.useFakeTimers();
+    await type('import_url', 'https://reno.craigslist.org/cto/d/1973-chevrolet-k5-blazer/7000000001.html');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    vi.useRealTimers();
+  };
+
+  it('goes to ingest as their note, never as the description of the car', async () => {
+    await render('A', 'page');
+    await type('notes', ' ask 8, my friend knows the seller ');
+    await submit([]);
+    const [sent] = fixture.ingest.mock.calls[0];
+    expect([sent.notes, sent.description]).toEqual(['ask 8, my friend knows the seller', undefined]);
+  });
+
+  it('is as they left it after a pasted link filled in the car', async () => {
+    fixture.preview.mockResolvedValue({ data: { status: 'preview', parsed: { year: 1973, make: 'Chevrolet', model: 'K5 Blazer' }, price: 9000, location: 'Reno, NV' }, error: null });
+    await render('A', 'page');
+    await type('notes', 'mine');
+    await type('discoverer_opinion', 'worth a look');
+    await paste();
+    expect(fixture.preview).toHaveBeenCalledOnce();
+    await submit([]);
+    const [sent] = fixture.ingest.mock.calls[0];
+    expect([sent.year, sent.make, sent.notes, sent.description]).toEqual([1973, 'Chevrolet', 'mine', undefined]);
+    expect(fixture.upsert.mock.calls[0][0].discovery_context).toBe('worth a look');
+  });
+
+  it('goes with the car when the pasted link leads to one that is already here', async () => {
+    vi.stubGlobal('alert', vi.fn());
+    fixture.known.mockResolvedValue({ data: { id: 'known-id', year: 1973, make: 'Chevrolet', model: 'K5 Blazer' }, error: null });
+    await render('A', 'page');
+    await type('discoverer_opinion', 'worth a look');
+    await paste();
+    expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith('/vehicle/known-id');
+    expect(fixture.upsert.mock.calls[0][0]).toMatchObject({ vehicle_id: 'known-id', discovery_context: 'worth a look' });
+  });
+
+  it('stays in the form when the car is refused, with the reason', async () => {
+    fixture.ingest.mockResolvedValue({ status: 'rejected', reason: 'extractor skipped page: a parts listing' });
+    await render('A', 'page');
+    await type('notes', 'mine');
+    await submit([]);
+    expect(host.textContent).toContain('extractor skipped page: a parts listing');
+    expect(fixture.navigate).not.toHaveBeenCalled();
+    await submit([]);
+    expect(fixture.ingest.mock.calls[1][0].notes).toBe('mine');
   });
 });

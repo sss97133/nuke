@@ -64,7 +64,14 @@ WITH latest AS (
   VALUES (1,'contractor_work_contributions'), (1,'provider_record_confirmations'),
          (2,'receipt_vehicle_links'), (2,'receipt_items'),
          (3,'receipt_line_sources'), (3,'receipt_itemisation_outcomes'),
-         (4,'receipt_document_kind_rules'), (5,'organization_images')
+         (4,'receipt_document_kind_rules'), (5,'organization_images'),
+         (6,'technicians'), (6,'technician_work_evidence'),
+         (7,'equipment'), (7,'equipment_usage_evidence'),
+         (8,'receipt_source_custody_rules'), (8,'receipt_vendor_specialties'),
+         (9,'receipt_relation_rules'), (9,'receipt_relations'),
+         (10,'work_order_invoices'), (10,'work_order_payment_witnesses'),
+         (11,'facility_reservations'), (11,'facility_reservation_confirmations'),
+         (12,'facility_reservation_cancellations'), (12,'facility_asset_occupancy')
 ), history_gaps AS (
   SELECT p.step,p.relation,c.oid IS NULL AS missing_relation,
          c.oid IS NOT NULL AND COALESCE(obj_description(c.oid,'pg_class'),'') !~ '[^[:space:]]' AS missing_description,
@@ -83,7 +90,7 @@ WITH latest AS (
          to_json(ARRAY(SELECT g FROM history_gaps g
                         WHERE missing_relation OR missing_description OR cardinality(missing_fields)>0
                         ORDER BY step,relation)) AS gaps
-    FROM questions q WHERE q.stack_id='S62' AND q.version=5 AND q.status='building'
+    FROM questions q WHERE q.stack_id='S62' AND q.version=6 AND q.status='building'
 ), follow_up AS (
   SELECT * FROM checks WHERE state <> 'done'
 ), ranked AS (

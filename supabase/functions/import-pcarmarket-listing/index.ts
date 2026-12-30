@@ -887,6 +887,19 @@ Deno.serve(async (req: Request) => {
       if (existing) vehicleId = existing.id;
     }
 
+    // The live board (sync-live-auctions) makes a lot's car with listing_url only. Without this read the insert below hit
+    // idx_vehicles_listing_url_unique and the lot stayed a title and a bid (2026-12-30: 12 of 17 open lots).
+    if (!vehicleId) {
+      const { data: existing, error: lookupErr } = await supabase
+        .from('vehicles')
+        .select('id')
+        .eq('listing_url', listing.url)
+        .is('deleted_at', null)
+        .maybeSingle();
+      if (lookupErr) console.warn(`[pcarmarket] listing_url lookup error: ${lookupErr.message}`);
+      if (existing) vehicleId = existing.id;
+    }
+
     // Fallback: slug-based ILIKE lookup to handle URL normalization mismatches
     if (!vehicleId && listing.slug) {
       const { data: existing, error: slugErr } = await supabase
@@ -973,9 +986,9 @@ Deno.serve(async (req: Request) => {
 
     // Identity guard: a VIN/URL/slug match is not proof it is the same car. A different car is refused and raised as a
     // revision item (identity_match / different_car / relink); for the same car, year/make/model/vin are fill-only.
-    let existingIdentity: { year: number | null; make: string | null; model: string | null; vin: string | null; primary_image_url?: string | null } | null = null;
+    let existingIdentity: { year: number | null; make: string | null; model: string | null; vin: string | null; primary_image_url?: string | null; sale_status?: string | null } | null = null;
     if (vehicleId) {
-      const { data: idRow } = await supabase.from('vehicles').select('year,make,model,vin,primary_image_url').eq('id', vehicleId).maybeSingle();
+      const { data: idRow } = await supabase.from('vehicles').select('year,make,model,vin,primary_image_url,sale_status').eq('id', vehicleId).maybeSingle();
       existingIdentity = (idRow as typeof existingIdentity) ?? null;
       const conflict = existingIdentity ? identityConflict(existingIdentity, { year: vehicleData.year, make: vehicleData.make, model: vehicleData.model, vin: vehicleData.vin }) : null;
       if (conflict) {
@@ -994,6 +1007,11 @@ Deno.serve(async (req: Request) => {
 
     if (vehicleId) {
       const update: Record<string, unknown> = existingIdentity ? fillOnlyIdentity(vehicleData, existingIdentity) : { ...vehicleData };
+      // While a lot is open its bid, bid count and close belong to the live board, read every 5 minutes; this page may be an
+      // archived one, days old.
+      if (existingIdentity?.sale_status === 'auction_live' && !listing.auctionOutcome) {
+        delete update.high_bid; delete update.bid_count; delete update.auction_end_date;
+      }
       const { error: updateError } = await supabase.from('vehicles').update(update).eq('id', vehicleId);
       const dead = updateError && update.vin ? await deletedVinHolder(supabase, updateError, String(update.vin)) : null;
       if (dead) {

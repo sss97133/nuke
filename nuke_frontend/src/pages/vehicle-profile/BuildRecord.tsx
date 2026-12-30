@@ -123,7 +123,7 @@ export function BuildRecord({ record, evidence }: { record: BuildReconstruction;
       {record.amounts_visible && totals.recorded_amount != null && <div><dt>On the receipts</dt><dd>{money(totals.recorded_amount)}</dd><small>visible to you only</small></div>}
     </dl>
     <p className="vp-build-note">Paper hours, reference time and stage ranges are different measures and are not added together. Neither is the full labor in this build.
-      {evidence && <> {evidence.totals.lines_seen.toLocaleString('en-US')} of {evidence.totals.part_lines.toLocaleString('en-US')} bought parts are named in a photograph of the finished car; a photograph shows that kind of part is on the car, not that the receipt's unit is the one fitted.</>}
+      {evidence && <> {evidence.totals.lines_seen.toLocaleString('en-US')} of {evidence.totals.part_lines.toLocaleString('en-US')} bought parts are seen on the car in a photograph; a photograph shows that kind of part is on the car, not that the receipt's unit is the one fitted.</>}
       {record.systems_without_paper.length > 0 && <> Reconstructed from the evidence around them: {record.systems_without_paper.map(key => {
         const text = windowText(record.systems.find(system => system.system_key === key)?.window);
         return text ? `${name(key)} (${text.charAt(0).toLowerCase()}${text.slice(1)})` : `${name(key)} (known from photographs)`;

@@ -30,7 +30,7 @@ $$ BEGIN
   RAISE EXCEPTION 'FAILED: % (it was accepted)', what; END $$;
 
 -- The tables as they are live.
-CREATE TABLE public.organizations (id uuid PRIMARY KEY, business_name text NOT NULL, city text, logo_url text, website text);
+CREATE TABLE public.organizations (id uuid PRIMARY KEY, business_name text NOT NULL, city text, logo_url text, website text, metadata jsonb DEFAULT '{}');
 CREATE TABLE public.concierge_products (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid NOT NULL REFERENCES public.organizations, name text NOT NULL, description text,
   kind text NOT NULL DEFAULT 'other' CHECK (kind IN ('dish', 'drink', 'retail_item', 'artwork', 'treatment', 'experience', 'other')),
@@ -407,6 +407,39 @@ SELECT ok('the job''s reading names it, and it is no failure', :'got'::jsonb @> 
 UPDATE concierge_partner_connections SET created_at = now() - interval '7 days' WHERE id = conn('kalinas');
 SELECT concierge_partner_feeds_check() AS got \gset
 SELECT ok('one that was never read in twice its interval is late', :'got'::jsonb @> '{"status": "failed", "late": [{"shop": "www.kalinasperles.com"}]}' AND refusing() = 'www-kalinasperles-com');
+
+-- Six stores as their first readings left them: one is gone, one is gone but its record has a new address, two trade elsewhere, one that was
+-- gone has been read since, and one only failed.
+INSERT INTO public.organizations (id, business_name, website) SELECT org(s), s, 'https://' || CASE WHEN s IN ('gone', 'back') THEN 'www.ngcreationstbarth.com' ELSE s || '.example' END
+  FROM unnest('{gone,renamed,rebuilt,moved,back,other}'::text[]) s;
+INSERT INTO public.concierge_partner_connections (org_id, channel, endpoint, status, sync_interval_minutes, last_error, next_sync_at, read_whole_at)
+SELECT org(s), 'woocommerce', e, CASE s WHEN 'back' THEN 'connected' ELSE 'error' END, 4320, CASE s WHEN 'back' THEN NULL ELSE 'no answer' END,
+       now() + CASE s WHEN 'other' THEN interval '1 day' WHEN 'back' THEN interval '3 days' ELSE '0' END, CASE s WHEN 'back' THEN now() END
+  FROM (VALUES ('gone', 'www.ngcreationstbarth.com'), ('renamed', 'www.ngcreationstbarth.com'), ('rebuilt', 'caribwaterplay.com'), ('moved', 'www.tawabart.com'), ('back', 'www.ngcreationstbarth.com'), ('other', 'other.example')) v(s, e);
+INSERT INTO public.concierge_products (org_id, name, kind, price, source, method, observed_at, trust, provenance)
+SELECT org(s), 'Ring', 'retail_item', 50, s || '.example', 'woocommerce_store_api', '2026-07-20', 'T2', '{"woo_product_id": 9}' FROM unnest('{gone,renamed,rebuilt,moved,back,other}'::text[]) s;
+INSERT INTO public.concierge_products (org_id, name, kind, price, source, method, observed_at, trust) VALUES (org('gone'), 'Bracelet', 'retail_item', 70, 'hand', 'manual', now(), 'T2');
+INSERT INTO public.concierge_partner_sync_runs (connection_id, started_at, finished_at, ok, error) SELECT conn('gone'), now() - n * interval '1 day', now(), false, 'no answer' FROM generate_series(0, 1) n;
+SELECT concierge_partner_feeds_check() AS got \gset
+SELECT refusing() AS before \gset
+\ir ../migrations/20261230235830_concierge_stores_gone.sql
+RESET lock_timeout; RESET statement_timeout;
+SELECT concierge_partner_feeds_check() AS got \gset
+SELECT count(*) AS claimed FROM concierge_partner_claim_due() \gset
+SELECT ok('a store that is not there any more is not asked again, and says why', :claimed = 0 AND (SELECT count(*) = 4 AND bool_and(next_sync_at IS NULL AND last_error ~ '^the (web shop|store) is gone.* \[seen 2026-12-30\]$')
+  FROM concierge_partner_connections WHERE status = 'revoked' AND org_id IN (org('gone'), org('renamed'), org('rebuilt'), org('moved'), org('back'), org('other'))));
+SELECT ok('and its failure is over, while a store that only failed keeps its own',
+  :'before' ~ 'caribwaterplay-com' AND :'before' ~ 'www-ngcreationstbarth-com' AND :'before' ~ 'www-tawabart-com' AND refusing() ~ 'other-example' AND refusing() !~ 'caribwaterplay|ngcreation|tawabart');
+SELECT ok('what no page lists any more is withdrawn, with the reason and the last run; what came from elsewhere stays',
+  (SELECT string_agg(name, ',') FROM live('gone')) = 'Bracelet' AND (SELECT superseded_by IS NULL AND provenance->>'closed_because' = 'withdrawn: the web shop is gone: its address is no longer registered'
+    AND provenance->>'closed_by_run' = (SELECT id::text FROM concierge_partner_sync_runs WHERE connection_id = conn('gone') ORDER BY started_at DESC LIMIT 1)
+    FROM concierge_products WHERE org_id = org('gone') AND name = 'Ring'));
+SELECT ok('its page links to the dead address no more, its record keeps it, and every other shop keeps its link',
+  (SELECT website IS NULL AND metadata->'website_gone'->>'was' = 'https://www.ngcreationstbarth.com' AND metadata->'website_gone'->>'why' ~ 'no longer registered' FROM organizations WHERE id = org('gone'))
+  AND (SELECT count(*) = 5 AND bool_and(website IS NOT NULL AND metadata = '{}') FROM organizations WHERE id IN (org('renamed'), org('rebuilt'), org('moved'), org('back'), org('other'))));
+SELECT ok('a shop that trades elsewhere keeps its pieces, one that is back keeps all, and no other is touched',
+  (SELECT count(*) = 4 FROM concierge_products WHERE org_id IN (org('rebuilt'), org('moved'), org('back'), org('other')) AND status = 'live' AND NOT is_superseded)
+  AND (SELECT status = 'connected' FROM concierge_partner_connections WHERE id = conn('back')) AND (SELECT status = 'error' FROM concierge_partner_connections WHERE id = conn('other')));
 
 SELECT ok('nobody but the service key can land, and nobody signed out reaches the tables behind the shelf',
   NOT has_function_privilege('anon', 'concierge_partner_land(uuid,jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'concierge_partner_miss(uuid,text,jsonb,integer,integer,integer)', 'EXECUTE')
