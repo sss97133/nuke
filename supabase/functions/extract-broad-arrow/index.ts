@@ -42,7 +42,7 @@ import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
 import { archiveFetch } from '../_shared/archiveFetch.ts';
 import { fillOnlyIdentity, identityConflict } from '../_shared/identityMatch.ts';
 import { recordRevision } from '../_shared/revision.ts';
-import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin } from '../_shared/vinHolder.ts';
+import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin, urlBlocker } from '../_shared/vinHolder.ts';
 import { type Odometer, odometerColumns, toMiles, unitFromText } from '../_shared/odometer.ts';
 import { eventPageUrl, parseEventPage, parseListingCards, type RosterCard } from './roster.ts';
 import { estimateCurrency, galleryImageId, isVinClash, parseLotPage } from './lotPage.ts';
@@ -820,6 +820,11 @@ export async function saveToDatabase(
       }
     }
     updates.updated_at = new Date().toISOString();
+    const urlHolder = updates.discovery_url ? await urlBlocker(supabase, vehicleId, String(updates.discovery_url)) : null;
+    if (urlHolder) {
+      delete updates.discovery_url;
+      if (!urlHolder.merged) await recordRevision(supabase as any, { url: extracted.url, missing: ['identity_match'], reason: 'duplicate_key', next_action: 'relink', raised_by: 'extract-broad-arrow', vehicle_id: vehicleId, detail: { reason: 'discovery_url_held_by_another_vehicle', discovery_url_held_by_vehicle_id: urlHolder.id } });
+    }
 
     const { error: updateError } = await supabase
       .from('vehicles')

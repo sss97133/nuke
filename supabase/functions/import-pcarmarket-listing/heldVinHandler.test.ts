@@ -82,3 +82,85 @@ test('a deleted car with the same listing_url is not picked up', async () => {
   const r = await read();
   assertEquals([r.status, db.vehicles.length, db.touching(DEAD)], [200, 2, []], JSON.stringify(r.body));
 });
+
+// An open lot: the live board's row has the listing_url, no VIN and no discovery_url.
+const boardMeta = { bid_count: 7, last_sync: '2099-01-01T00:00:00Z', currency: 'USD' };
+const board = (over: Record<string, unknown> = {}) => car(LIVE, { listing_url: url, vin: null, discovery_url: null, sale_status: 'auction_live',
+  auction_status: 'active', high_bid: 27000, auction_end_date: '2099-01-03T18:20:00.000Z', primary_image_url: 'https://assets.basta.app/images/0',
+  origin_metadata: boardMeta, ...over });
+const openHtml = html.replace('— Sold |', '|').replace('<p data-slot="text">$127,000</p>', '');
+const episodes = () => db.writes.filter((w) => ['vehicle_events', 'auction_events'].includes(w.table));
+async function readOpen() {
+  const res = await handler(new Request(`${base}/functions/v1/import-pcarmarket-listing`, { method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url, html: openHtml }) }));
+  return { status: res.status, body: await res.json() };
+}
+
+test("an open lot lands on the board's row: identity filled, the board's bid, close and clock kept", async () => {
+  db = fakeVehicleDb([board()]);
+  const r = await readOpen();
+  const v = db.vehicles[0];
+  assertEquals([r.status, r.body.vehicle_id, db.vehicles.length, db.refused], [200, LIVE, 1, []], JSON.stringify(r.body));
+  assertEquals([v.vin, v.mileage, v.discovery_url], [VIN, 37300, url]);
+  assertEquals([v.sale_status, v.auction_status, v.high_bid, v.auction_end_date], ['auction_live', 'active', 27000, '2099-01-03T18:20:00.000Z']);
+  assertEquals([v.origin_metadata.bid_count, v.origin_metadata.last_sync, v.origin_metadata.sold_status, v.origin_metadata.pcarmarket_url], [7, boardMeta.last_sync, undefined, url]);
+});
+
+test('an open lot whose VIN another live car holds: its own row is written without the number, the pair is filed, the other car is untouched', async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  db = fakeVehicleDb([board(), car(OTHER, { vin: VIN })]);
+  const r = await readOpen();
+  assertEquals([r.status, r.body.vehicle_id, r.body.vin_held_by_vehicle_id, db.vehicles[0].vin, db.vehicles[0].mileage], [200, LIVE, OTHER, null, 37300], JSON.stringify(r.body));
+  assertEquals([db.touching(OTHER), reasons(), db.revisions().map((x) => x.p_vehicle_id)], [[], ['vin_held_by_another_vehicle'], [LIVE]]);
+  assertEquals([...new Set(episodes().map((w) => w.values.vehicle_id))], [LIVE]);   // no episode anywhere yet: it goes on the lot's own row
+});
+
+test('the same pair when the other car already has the lot\'s episode: a sale is written to that one episode, not to a second', async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const held = { id: 'e1', vehicle_id: OTHER, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  db = fakeVehicleDb([board(), car(OTHER, { vin: VIN })], { events: [held] });
+  const r = await read(html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000')));
+  assertEquals([r.status, r.body.vehicle_id, held.event_status, db.touching(OTHER).filter((w) => w.table === 'vehicles')], [200, LIVE, 'sold', []], JSON.stringify(r.body));
+  assertEquals([...new Set(episodes().map((w) => w.values.vehicle_id))], [OTHER]);
+});
+
+test("the other car holds the lot's discovery_url as well as its VIN: the lot's own row still gets the page", async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  db = fakeVehicleDb([board(), car(OTHER, { vin: VIN, discovery_url: url })]);
+  const r = await readOpen();
+  const v = db.vehicles[0];
+  assertEquals([r.status, r.body.vehicle_id, v.mileage, v.vin, v.discovery_url, db.refused], [200, LIVE, 37300, null, null, []], JSON.stringify(r.body));
+  assertEquals([v.origin_metadata.pcarmarket_url, db.vehicles[1].discovery_url, db.touching(OTHER), reasons()], [url, url, [], ['vin_held_by_another_vehicle']]);
+});
+
+test("another car holds only the lot's discovery_url: the VIN lands and the pair is filed once", async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  db = fakeVehicleDb([board(), car(OTHER, { discovery_url: url })]);
+  const r = await readOpen();
+  const v = db.vehicles[0];
+  assertEquals([r.status, v.vin, v.mileage, v.discovery_url, db.refused], [200, VIN, 37300, null, []], JSON.stringify(r.body));
+  assertEquals([db.touching(OTHER), reasons(), db.revisions().map((x) => x.p_vehicle_id)], [[], ['discovery_url_held_by_another_vehicle'], [LIVE]]);
+});
+
+test("a page without a VIN: the lot's episode on the car that holds its address is updated, not doubled", async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const held = { id: 'e1', vehicle_id: OTHER, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  const earlier = { id: 'e0', vehicle_id: OTHER, source_platform: 'pcarmarket', source_url: url + '-2019', event_status: 'sold' };
+  db = fakeVehicleDb([board(), car(OTHER, { discovery_url: url })], { events: [earlier, held] });
+  const r = await read(html.replace(`<div><dt>VIN</dt><dd>${VIN}</dd></div>`, '').replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000')));
+  assertEquals([r.status, r.body.vehicle_id, held.event_status, db.writes.filter((w) => w.table === 'vehicle_events').map((w) => [w.op, w.id])], [200, LIVE, 'sold', [['update', 'e1']]], JSON.stringify(r.body));
+  assertEquals(db.touching(OTHER).filter((w) => 'table' in w && w.table === 'vehicles'), []);
+});
+
+test("an episode left on a deleted car is not written to", async () => {
+  const held = { id: 'e1', vehicle_id: DEAD, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  db = fakeVehicleDb([board(), car(DEAD, gone)], { events: [held] });
+  const r = await readOpen();
+  assertEquals([r.status, r.body.vehicle_id, held.event_status, db.touching(DEAD)], [200, LIVE, 'active', []], JSON.stringify(r.body));
+});
+
+test('a different car at the same address is still refused', async () => {
+  db = fakeVehicleDb([board({ make: 'Datsun', model: '260Z', year: 1974 })]);
+  const r = await readOpen();
+  assertEquals([r.status, r.body.refused, db.vehicles[0].mileage], [409, 'different_car', undefined]);
+});
