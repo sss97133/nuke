@@ -191,6 +191,10 @@
       "status": "open",
       "reason": "an end user calls it on ids it names; ownership helper lands in the row_owner PR"
     },
+    "concierge-partner": {
+      "class": "service",
+      "reason": "cron concierge-partner-sync sends the service key; no end-user caller (grep of nuke_frontend/src, apps/ and the concierge site, 2026-12-30)"
+    },
     "connect-claude": {
       "class": "self",
       "reason": "stores the caller's own connection, keyed to the JWT user id"

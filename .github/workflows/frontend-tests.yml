@@ -775,6 +775,10 @@ jobs:
           deno test --no-check --allow-env supabase/functions/poll-listing-feeds/craigslistExtractor.test.ts
           deno test --no-check --node-modules-dir=none --allow-env supabase/functions/poll-listing-feeds/purplewave.test.ts supabase/functions/poll-listing-feeds/purplewaveDescription.test.ts
           deno test --no-check --allow-env supabase/functions/poll-listing-feeds/cards.test.ts supabase/functions/ingest/craigslistCard.test.ts
+      - name: Verify a partner shop's feed is read in a currency its own page confirms, to its own count, and a refusal stops the run
+        run: |
+          deno check --node-modules-dir=none supabase/functions/concierge-partner/index.ts
+          deno test --node-modules-dir=none supabase/functions/concierge-partner/feed.test.ts
       - name: Verify a sold lot seeds a recorded sale (one hammer milestone, recorded_unconfirmed), a relisted lot seeds nothing, and a party engaging gets the pipeline
         run: deno test --no-check --allow-read supabase/functions/_shared/transferSeed.test.ts
       - name: Verify the contributor link answers unknown, expired and revoked tokens with one 404, hashes the ip, and validates before storage
