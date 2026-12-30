@@ -3,8 +3,10 @@
 -- 20261230105341_concierge_partner_refusals_heard.sql: a shop's reading never leaves a piece live twice, closes nothing unless the whole
 -- shop was read, and lands no price in a currency the shop's own page did not confirm; an unchanged piece keeps its row and stays current;
 -- a refusal is written down, asked again later, one shop a tick, and fails the job when it lasts; the saved prices of three shops stop
--- claiming euros; a link to a piece opens the row that has replaced it (20261230142300_mag_shop_piece_links.sql). What a guest gets is read
--- signed out, through the live readers.
+-- claiming euros; a link to a piece opens the row that has replaced it (20261230142300_mag_shop_piece_links.sql); a whole reading closes the
+-- shop's rows in another currency (20261230161200_concierge_partner_other_currency.sql); each shop that refuses is a failure of its own, and
+-- one that keeps asking for a signature is asked once a week (20261230162400_concierge_partner_each_refusal.sql). What a guest gets is
+-- read signed out, through the live readers.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int / 10000 <> 17
@@ -52,6 +54,10 @@ CREATE TABLE public.job_assay_readings (
   jobname text PRIMARY KEY, reading jsonb, assayed_at timestamptz, elapsed_ms integer, attempted_at timestamptz, attempt_error text,
   refresh_every interval NOT NULL, fresh_for interval NOT NULL, CHECK (refresh_every > '0' AND fresh_for > refresh_every),
   CHECK ((assayed_at IS NULL) = (elapsed_ms IS NULL) AND elapsed_ms >= 0));
+CREATE TABLE public.job_health_failures (
+  id bigserial PRIMARY KEY, jobname text NOT NULL, check_key text NOT NULL, first_failed_at timestamptz NOT NULL, last_seen_at timestamptz NOT NULL,
+  cleared_at timestamptz, last_reading jsonb, CHECK (check_key = ANY (ARRAY['assay', 'runs']) OR check_key ~ '^item:[a-z0-9_-]+$'));
+CREATE UNIQUE INDEX job_health_failures_open ON public.job_health_failures (jobname, check_key) WHERE cleared_at IS NULL;
 ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.concierge_products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.concierge_partner_connections ENABLE ROW LEVEL SECURITY;
@@ -74,6 +80,15 @@ CREATE TABLE public.budget (jobname text, runs integer);
 CREATE FUNCTION public.job_registry_set_budget(p_jobname text, p_max_runtime_ms integer, p_max_runs_per_hour integer, p_max_failure_rate numeric,
   p_failure_window interval, p_max_daily_db_share numeric, p_budget_basis text, p_actor text, p_failure_is_signal boolean DEFAULT NULL,
   p_min_runs_for_rate integer DEFAULT NULL) RETURNS void LANGUAGE sql AS $$ INSERT INTO public.budget VALUES ($1, $3) $$;
+
+-- How a failed check is kept, as it is live (20261230012100 and before): opened once, then only its last reading moves, until it is cleared.
+CREATE FUNCTION public.job_health_failure_step(p_jobname text, p_check text, p_failed boolean, p_at timestamptz, p_reading jsonb) RETURNS void
+LANGUAGE plpgsql AS $$ BEGIN
+  IF p_failed THEN
+    UPDATE public.job_health_failures SET last_seen_at = greatest(last_seen_at, p_at), last_reading = p_reading WHERE jobname = p_jobname AND check_key = p_check AND cleared_at IS NULL;
+    IF NOT FOUND THEN INSERT INTO public.job_health_failures (jobname, check_key, first_failed_at, last_seen_at, last_reading) VALUES (p_jobname, p_check, p_at, p_at, p_reading); END IF;
+  ELSE UPDATE public.job_health_failures SET cleared_at = greatest(p_at, last_seen_at) WHERE jobname = p_jobname AND check_key = p_check AND cleared_at IS NULL; END IF;
+END $$;
 
 -- The guard over new views, and the readers guests use, from the migrations that last wrote them.
 \ir ../migrations/20261014214500_view_write_guard.sql
@@ -110,7 +125,10 @@ SELECT org(v.shop), 'Piece ' || v.id, 'retail_item', v.price, 'partner_feed', 's
     ('calypso', '11', 295, '2026-09-27', 'live'), ('calypso', '12', 225, '2026-07-02', 'live'), ('calypso', '13', 90, '2026-07-02', 'retired'),
     ('poupette', '21', 950, '2026-09-24', 'live'), ('zolty', '31', 1119, '2026-10-02', 'live'), ('zolty', '32', 64, '2026-09-24', 'live'),
     ('lolita', '41', 180, '2026-07-19', 'live'), ('mc2', '51', 789, '2026-07-02', 'live'), ('mc2', '51', 789, '2026-09-24', 'live'),
-    ('mc2', '52', 79, '2026-09-24', 'live')
+    ('mc2', '52', 79, '2026-09-24', 'live'),
+    -- Closed by an early sync, in euros the two shops never asked: three that are published again, one that is not, one a person holds back.
+    ('poupette', '21', 1900, '2026-07-02', 'retired'), ('poupette', '21', 1900, '2026-07-19', 'retired'), ('poupette', '22', 300, '2026-07-02', 'retired'),
+    ('calypso', '14', 620, '2026-07-02', 'retired'), ('calypso', '16', 70, '2026-07-02', 'quarantined'), ('mc2', '54', 20, '2026-07-02', 'retired')
   ) v(shop, id, price, seen, status);
 INSERT INTO public.concierge_products (org_id, name, kind, price, source, method, observed_at, structured_data) VALUES
   (org('restaurant'), 'Lobster', 'dish', 62, 'menu', 'menu_sweep', '2026-07-01', '{"section": "Mains"}'),
@@ -133,6 +151,26 @@ RESET lock_timeout; RESET statement_timeout;
 RESET lock_timeout; RESET statement_timeout;
 \ir ../migrations/20261230142300_mag_shop_piece_links.sql
 RESET lock_timeout; RESET statement_timeout;
+-- Poupette was read whole, in dollars, before the next migration ran; Calypso only in part.
+INSERT INTO public.concierge_partner_sync_runs (id, connection_id, started_at, finished_at, ok, reading) VALUES
+  (md5('read whole')::uuid, conn('poupette'), now() - interval '3 hours', now() - interval '3 hours', true, '{"currency": "USD", "ended": true}'),
+  (md5('read in part')::uuid, conn('calypso'), now() - interval '3 hours', now() - interval '3 hours', false, '{"currency": "USD", "ended": false}');
+\ir ../migrations/20261230161200_concierge_partner_other_currency.sql
+RESET lock_timeout; RESET statement_timeout;
+\ir ../migrations/20261230162400_concierge_partner_each_refusal.sql
+RESET lock_timeout; RESET statement_timeout;
+-- What became of a shop's closed rows: piece, price, currency, whether it still stands open, where it leads, and why.
+CREATE FUNCTION public.closed(shop text) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER AS $$
+  SELECT string_agg(concat_ws(' ', split_part(o.name, ' ', 2), o.price, o.currency, o.observed_at::date, CASE WHEN o.is_superseded THEN 'closed' ELSE 'open' END,
+           coalesce('now ' || n.price || ' ' || n.currency, 'gone'), split_part(o.provenance->>'closed_because', ' ', 1)), ', ' ORDER BY o.name, o.observed_at)
+    FROM public.concierge_products o LEFT JOIN public.concierge_products n ON n.id = o.superseded_by WHERE o.org_id = public.org(shop) AND o.status = 'retired' $$;
+SELECT ok('a shop read whole in dollars has no euro row left open: a piece it publishes leads to its current row, one it does not is withdrawn, and each keeps what it said',
+  closed('poupette') = '21 1900 EUR 2026-07-02 closed now 950 USD the, 21 1900 EUR 2026-07-19 closed now 950 USD the, 22 300 EUR 2026-07-02 closed gone withdrawn:'
+  AND (SELECT count(*) = 3 AND bool_and(provenance->>'closed_by_run' = md5('read whole')::uuid::text) FROM concierge_products WHERE org_id = org('poupette') AND status = 'retired'));
+SELECT ok('a shop read in part keeps its rows as they are', concierge_partner_close_other_currency(md5('read in part')::uuid) = 0
+  AND closed('calypso') = '13 90 EUR 2026-07-02 open gone, 14 620 EUR 2026-07-02 open gone');
+CREATE FUNCTION public.refusing() RETURNS text LANGUAGE sql AS
+$$ SELECT string_agg(split_part(check_key, ':', 2), ' ' ORDER BY check_key) FROM public.job_health_failures WHERE cleared_at IS NULL $$;
 CREATE FUNCTION public.live(shop text) RETURNS SETOF public.concierge_products LANGUAGE sql STABLE SECURITY DEFINER AS
 $$ SELECT * FROM public.concierge_products WHERE org_id = public.org(shop) AND status = 'live' AND NOT is_superseded $$;
 SELECT ok('the dollar shops'' saved prices are the same numbers, in dollars, with the date they were read',
@@ -169,10 +207,14 @@ RESET ROLE;
 SELECT ok('no piece is live twice, and none was lost', (SELECT string_agg(name || ' ' || price, ', ' ORDER BY name) FROM live('calypso')) = 'Piece 11 295, Piece 14 310');
 SELECT ok('the replaced row points at its new one', (SELECT n.observed_at > now() - interval '1 minute' AND n.provenance->>'currency_read' = 'USD' FROM concierge_products o JOIN concierge_products n ON n.id = o.superseded_by
   WHERE o.org_id = org('calypso') AND o.name = 'Piece 11' AND o.provenance ? 'currency_evidence'));
-SELECT ok('a piece the shop no longer publishes is closed, not deleted, and names the run', (SELECT status = 'retired' AND NOT is_superseded AND provenance->>'closed_by_run' = (SELECT id::text FROM concierge_partner_sync_runs WHERE ok)
+SELECT ok('a piece the shop no longer publishes is closed, not deleted, and names the run', (SELECT status = 'retired' AND NOT is_superseded AND provenance->>'closed_by_run' = (SELECT id::text FROM concierge_partner_sync_runs WHERE ok AND connection_id = conn('calypso'))
   FROM concierge_products WHERE org_id = org('calypso') AND name = 'Piece 12' AND currency = 'USD'));
+SELECT ok('the same reading closes the shop''s euro rows, and leaves the one a person holds back', closed('calypso') ~ '^12 225 USD 2026-07-02 open gone, 13 90 EUR 2026-07-02 closed gone withdrawn:, 14 620 EUR 2026-07-02 closed now 310 USD the$'
+  AND (SELECT status = 'quarantined' AND NOT is_superseded AND currency = 'EUR' AND NOT provenance ? 'closed_by_run' FROM concierge_products WHERE org_id = org('calypso') AND name = 'Piece 16'));
 SELECT ok('the connection says when its shop was read whole and comes back in a day', (SELECT status = 'connected' AND last_error IS NULL AND read_whole_at > now() - interval '1 minute'
   AND next_sync_at - now() BETWEEN interval '23 hours' AND interval '24 hours' FROM concierge_partner_connections WHERE id = conn('calypso')));
+SELECT concierge_partner_feeds_check() IS NOT NULL AS told \gset
+SELECT ok('each shop whose last run failed is a failure of its own, and one that was read is none', refusing() = 'lolita-example mc2-example poupette-example zolty-example');
 SET ROLE anon;
 SELECT ok('a guest gets the shop''s own currency and today''s date', guest('calypso') = 'Piece 11 295 USD ' || today() || ', Piece 14 310 USD ' || today());
 SELECT ok('and no price where none is proven, or where the reading is old', guest('zolty') = 'Piece 31 EUR 2026-10-02, Piece 32 EUR 2026-09-24' AND guest('poupette') = 'Piece 21 USD 2026-09-24');
@@ -197,6 +239,9 @@ SELECT ok('a partial reading lands what it read and closes nothing', :'got'::jso
   AND (SELECT string_agg(name || ' ' || price, ', ' ORDER BY name) FROM live('calypso')) = 'Piece 11 280, Piece 14 310, Piece 15 60');
 SELECT ok('it says so, with the time, and is asked again in three hours', (SELECT c.status = 'error' AND c.last_error ~ '^/products.json\?page=2 answered 429, ask again in 60 s; read 2 of 400 published pieces, closed none \[\d{4}-\d\d-\d\d \d\d:\d\d UTC\]$'
   AND c.next_sync_at - now() BETWEEN interval '179 minutes' AND interval '3 hours' AND c.read_whole_at = w.read_whole_at FROM concierge_partner_connections c, whole_at w WHERE c.id = conn('calypso')));
+SELECT concierge_partner_feeds_check() IS NOT NULL AND concierge_partner_feeds_check() IS NOT NULL AS told \gset
+SELECT ok('its refusal is heard at once, however lately it was read whole, and once', (SELECT count(*) = 1 AND bool_and(cleared_at IS NULL AND last_reading->>'reason' = 'last_run_failed'
+  AND last_reading->>'last_error' ~ '^/products.json\?page=2 answered 429') FROM job_health_failures WHERE jobname = 'concierge-partner-sync' AND check_key = 'item:calypso-example'));
 SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:280'), reading(3, true, 'USD', '11:280:USD')) AS short \gset
 SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:280'), reading(NULL, true, 'USD', '11:280:USD')) AS uncounted \gset
 SELECT ok('a feed that ends short of the shop''s own count closes nothing either', :'short'::jsonb @> '{"ok": false, "landed": 0}'
@@ -204,6 +249,8 @@ SELECT ok('a feed that ends short of the shop''s own count closes nothing either
 
 -- A link to a piece, by an id it had before. Piece 11 was 295, then 280, and is now 270; Piece 12 was withdrawn.
 SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:270', '14:310', '15:60'), reading(3, true, 'USD', '11:270:USD')) ->> 'superseded' AS changed \gset
+SELECT concierge_partner_feeds_check() IS NOT NULL AS told \gset
+SELECT ok('and it is over once the shop is read whole', refusing() !~ 'calypso' AND (SELECT count(*) = 1 FROM job_health_failures WHERE check_key = 'item:calypso-example' AND cleared_at IS NOT NULL));
 SELECT (SELECT id FROM before WHERE name = 'Piece 11') AS first11, (SELECT id FROM before WHERE name = 'Piece 12') AS first12, (SELECT id FROM live('calypso') WHERE name = 'Piece 11') AS now11 \gset
 -- Rows no writer should leave: two that replace each other, one replaced by a piece of another shop, and one whose chain leaves its shop and
 -- comes back. (The shop needs a current piece, or nothing asks where a link leads.)
@@ -242,11 +289,18 @@ UPDATE concierge_products SET status = 'quarantined' WHERE org_id = org('mc2') A
 SELECT concierge_partner_land(run('mc2'), pieces(now(), '51:789', '52:79'), reading(2, true, 'EUR', '51:789:EUR')) AS got \gset
 SELECT ok('a quarantined piece is not put back by the shop''s feed', :'got'::jsonb @> '{"ok": true, "landed": 1}'
   AND (SELECT string_agg(name, ',') FROM live('mc2')) = 'Piece 51');
+SELECT ok('a piece withdrawn earlier in the shop''s own currency stays as it was', closed('mc2') = '54 20 EUR 2026-07-02 open gone');
 SELECT refused('a run lands once', $q$SELECT concierge_partner_land((SELECT id FROM concierge_partner_sync_runs WHERE ok LIMIT 1), pieces(now(), '51:789'), reading(1, true, 'EUR', '51:789:EUR'))$q$, 'P0001');
 
 -- When a shop refuses.
 SELECT ok('each miss in a row waits longer, to a day at most', (SELECT array_agg(round(extract(epoch FROM (concierge_partner_miss(run('lolita'), 'no') ->> 'next_sync_at')::timestamptz - now()) / 3600)) FROM generate_series(1, 5)) = '{3,6,12,24,24}');
 SELECT ok('or as long as the shop asks', (concierge_partner_miss(run('zolty'), 'no', '{"refused": {"retry_after_s": 172800}}') ->> 'next_sync_at')::timestamptz - now() > interval '47 hours');
+SELECT ok('a shop that keeps asking for a signature is asked once a week from the third time', (SELECT array_agg(round(extract(epoch FROM (concierge_partner_miss(run('poupette'), 'sign',
+  '{"refused": {"status": 429, "wants": "signature"}}') ->> 'next_sync_at')::timestamptz - now()) / 3600)) FROM generate_series(1, 5)) = '{3,6,168,168,168}');
+SELECT ok('any other answer from it waits as before', round(extract(epoch FROM (concierge_partner_miss(run('poupette'), 'no') ->> 'next_sync_at')::timestamptz - now()) / 3600) = 24);
+SELECT concierge_partner_land(run('poupette'), pieces(now(), '21:950'), reading(1, true, 'USD', '21:950:USD')) ->> 'ok' AS got \gset
+SELECT ok('and once it was read whole the count starts again', :'got' = 'true' AND round(extract(epoch FROM (concierge_partner_miss(run('poupette'), 'sign',
+  '{"refused": {"status": 429, "wants": "signature"}}') ->> 'next_sync_at')::timestamptz - now()) / 3600) = 3);
 SELECT ok('a refusal touches no piece', (SELECT count(*) = 1 FROM live('lolita')) AND (SELECT count(*) = 2 FROM live('zolty')));
 
 -- The job: one shop a tick, the longest overdue first, never one that has no address or was revoked.
@@ -267,11 +321,13 @@ SELECT ok('whatever the shops answered, and with their answer', (SELECT got @> '
   AND got #>> '{late,0,shop}' = 'lolita.example' AND got #>> '{late,0,last_error}' ~ '^asked for a signature \[.* UTC\]$' FROM concierge_partner_feeds_check() got));
 SELECT ok('and the job''s kept reading says so', (SELECT reading ->> 'status' = 'failed' FROM job_assay_readings WHERE jobname = 'concierge-partner-sync'));
 UPDATE concierge_partner_connections SET status = 'revoked' WHERE id IN (conn('zolty'), conn('lolita'));
-SELECT ok('it passes once every feed still asked was read whole', concierge_partner_feeds_check() = '{"status": "passed", "feeds": 2, "read_whole": 2, "late": []}');
+SELECT concierge_partner_feeds_check() AS got \gset
+SELECT ok('it passes once every feed still asked was read whole, and a shop no longer asked is no failure', :'got'::jsonb = '{"status": "passed", "feeds": 2, "read_whole": 2, "late": []}' AND refusing() IS NULL);
 
 SELECT ok('nobody but the service key can land, and nobody signed out reaches the tables behind the shelf',
   NOT has_function_privilege('anon', 'concierge_partner_land(uuid,jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'concierge_partner_miss(uuid,text,jsonb,integer,integer,integer)', 'EXECUTE')
   AND NOT has_function_privilege('anon', 'concierge_partner_claim_due()', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'concierge_partner_feeds_check()', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'concierge_partner_close_other_currency(uuid)', 'EXECUTE') AND has_function_privilege('service_role', 'concierge_partner_close_other_currency(uuid)', 'EXECUTE')
   AND has_function_privilege('service_role', 'concierge_partner_land(uuid,jsonb,jsonb)', 'EXECUTE') AND NOT has_table_privilege('anon', 'concierge_shelf_piece', 'SELECT')
   AND NOT has_table_privilege('authenticated', 'concierge_shelf_piece', 'SELECT') AND has_table_privilege('service_role', 'concierge_shelf_piece', 'SELECT'));
 SET ROLE anon;
