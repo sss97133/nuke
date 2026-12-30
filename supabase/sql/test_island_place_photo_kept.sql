@@ -1,4 +1,4 @@
--- Contract: the photographs of places and beaches, their one writer and their weekly check (20261230173500). Run in a fresh database.
+-- Contract: the photographs of places and beaches, their one writer and their weekly check (20261230173500, 20261230184500). Run in a fresh database.
 -- Every place, address and photographer here is invented.
 \set ON_ERROR_STOP on
 DO $$
@@ -59,6 +59,7 @@ SELECT attrelid::regclass::text AS v, attnum, attname::text, atttypid::regtype::
  WHERE attrelid IN ('public.v_island_place'::regclass, 'public.v_island_beach'::regclass) AND attnum > 0;
 CREATE TABLE public.old_places AS SELECT * FROM public.v_island_place;
 \ir ../migrations/20261230173500_island_place_photo_kept.sql
+\ir ../migrations/20261230184500_island_place_photo_lost.sql
 
 CREATE FUNCTION pg_temp.id(n int) RETURNS text LANGUAGE sql AS $$ SELECT 'org:00000000-0000-4000-8000-' || lpad(n::text, 12, '0') $$;
 -- a picture as the loader measured it: name, then what differs from a good one
@@ -268,10 +269,51 @@ BEGIN
   r := public.island_check_place_photos();
   ASSERT (r ->> 'asked')::int = 4 AND (r ->> 'open')::int = 4, r::text;
   r := public.island_check_place_photos();
-  ASSERT (r ->> 'asked')::int = 0 AND (r ->> 'open')::int = 4, 'it asks on while four are open: ' || r;
+  ASSERT (r ->> 'asked')::int = 0 AND (r ->> 'open')::int = 4, 'it asks on while four are open: ' || r::text;
   UPDATE island.place_photo_check SET asked_at = asked_at - interval '11 minutes' WHERE heard_at IS NULL;
   r := public.island_check_place_photos();
   ASSERT (r ->> 'asked')::int = 4 AND (SELECT count(*) = 4 FROM island.place_photo_check WHERE applied_at IS NULL AND answer = 'no word' AND status IS NULL), r::text;
+END $$;
+
+-- one week without a word proves nothing. Two weeks do, for a photo this check had loaded before; one it never loaded stays.
+CREATE FUNCTION pg_temp.a_week_passes() RETURNS jsonb LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE island.place_photo SET read_at = read_at - interval '7 days', loaded_at = loaded_at - interval '7 days';
+  UPDATE island.place_photo_check SET asked_at = asked_at - interval '7 days', heard_at = heard_at - interval '7 days';
+  RETURN pg_temp.week();
+END $$;
+DO $$
+DECLARE r jsonb; s public.v_island_place;
+BEGIN
+  DELETE FROM public.web;
+  r := pg_temp.a_week_passes();
+  ASSERT r ->> 'works' = '52' AND r ->> 'lost' = '0', r::text;
+  -- place 7 is read again and its first photo refuses this server from then on; three of place 8 stop being served, each in another way
+  PERFORM pg_temp.land(pg_temp.id(7), (SELECT jsonb_agg(pg_temp.pic('p7-' || i)) FROM generate_series(1, 8) i));
+  INSERT INTO public.web VALUES ('https://pictures.test/p7-1.jpg', 403, 'text/html', 100), ('https://pictures.test/p8-1.jpg', NULL, NULL, NULL),
+    ('https://pictures.test/p8-2.jpg', 400, 'text/plain', 84), ('https://pictures.test/p8-3.jpg', 401, 'text/html', 0);
+  r := pg_temp.a_week_passes();
+  ASSERT r ->> 'no_word' = '4' AND r ->> 'lost' = '0' AND r ->> 'dropped' = '0' AND cardinality((pg_temp.shown(8)).photos) = 8, 'one silent week took a photo out: ' || r::text;
+  r := pg_temp.a_week_passes();
+  ASSERT r ->> 'status' = 'passed' AND r ->> 'no_word' = '4' AND r ->> 'lost' = '3' AND r ->> 'dropped' = '3', r::text;
+  s := pg_temp.shown(8);
+  ASSERT s.image = 'https://pictures.test/p8-4.jpg' AND s.photo_thumb = 'https://pictures.test/p8-4-small.jpg' AND cardinality(s.photos) = 5, s::text;
+  ASSERT (SELECT count(*) = 3 AND bool_and(gone_why = 'no word since ' || to_char(loaded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')) FROM island.place_photo WHERE gone_at IS NOT NULL), 'why they are gone';
+  ASSERT (pg_temp.shown(7)).image = 'https://pictures.test/p7-1.jpg', 'a photo this check never loaded was taken out';
+  r := pg_temp.a_week_passes();
+  ASSERT r ->> 'dropped' = '0' AND (SELECT count(*) FROM island.place_photo WHERE gone_at IS NOT NULL) = 3, 'counted twice: ' || r::text;
+  -- they are served again, and come back
+  DELETE FROM public.web;
+  r := pg_temp.a_week_passes();
+  ASSERT r ->> 'back' = '3' AND (pg_temp.shown(8)).image = 'https://pictures.test/p8-1.jpg' AND NOT EXISTS (SELECT FROM island.place_photo WHERE num_nonnulls(gone_at, gone_why) > 0), r::text;
+  -- when every site is silent for two weeks the fault is ours: nothing is dropped
+  INSERT INTO public.web SELECT DISTINCT url, NULL::int, NULL, NULL::bigint FROM island.place_photo WHERE ord IS NOT NULL;
+  PERFORM pg_temp.a_week_passes();
+  r := pg_temp.a_week_passes();
+  ASSERT r ->> 'status' = 'failed' AND r ->> 'why' LIKE 'too many%' AND r ->> 'lost' = '52' AND r ->> 'dropped' = '0' AND NOT EXISTS (SELECT FROM island.place_photo WHERE gone_at IS NOT NULL), r::text;
+  DELETE FROM public.web;
+  r := pg_temp.a_week_passes();
+  ASSERT r ->> 'status' = 'passed' AND r ->> 'works' = '52', r::text;
 END $$;
 
 -- what is left undone is counted, and the job is registered
