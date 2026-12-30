@@ -212,11 +212,7 @@ struct GuideMap: View {
                             ProgressView().frame(maxWidth:.infinity).padding(.vertical,24)
                         } else if rows.isEmpty, let close {
                             Button { vessel = close } label: {
-                                HStack {
-                                    VesselRow(vessel:close)
-                                    Spacer(minLength:8)
-                                    Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                                }.padding(.vertical,14).contentShape(Rectangle())
+                                VesselRow(vessel:close).padding(.vertical,14).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityIdentifier("map.close")
                             Divider()
                         } else if rows.isEmpty {
@@ -962,7 +958,7 @@ private struct ModelledVillas: View {
                             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(model.name).font(.didot(23))
-                            Text([model.area, model.bedrooms.map { "\($0) bedrooms" }].compactMap { $0 }.joined(separator: " · "))
+                            Text([model.area, model.bedrooms?.asBedrooms].compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption).foregroundStyle(.secondary)
                             Text("3D exterior · \(model.fileSize)").font(.caption2).foregroundStyle(.secondary)
                         }

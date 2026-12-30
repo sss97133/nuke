@@ -23,6 +23,7 @@ final class FindTests: XCTestCase {
         add(shot)
     }
     private func reach(_ element: XCUIElement) {
+        app.alongTheStrip(to: element)
         for _ in 0..<12 where !element.isHittable { app.swipeUp() }
         XCTAssertTrue(element.isHittable, element.debugDescription)
     }
@@ -175,6 +176,38 @@ final class FindTests: XCTestCase {
         XCTAssertFalse(app.buttons["request.commit"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["place.coming"].firstMatch.exists)
         capture("beach page")
+    }
+
+    /// A beach is seen from above, with what is near it and the villas free behind it. The count in that row is the list's count.
+    func testABeachLeadsOn() throws {
+        launch()
+        let beaches = app.buttons["kind.beach"].firstMatch
+        try XCTSkipUnless(beaches.waitForExistence(timeout: 6), "No beach in the app's lists")
+        reach(beaches)
+        beaches.tap()
+        let flamands = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'place.beach:' AND label CONTAINS 'Flamands'")).firstMatch
+        XCTAssertTrue(flamands.waitForExistence(timeout: 5))
+        reach(flamands)
+        flamands.tap()
+        XCTAssertTrue(title().waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["place.above"].firstMatch.exists)
+        sleep(6)
+        capture("a beach from above")
+        let near = buttons("place.near.").firstMatch
+        reach(near)
+        capture("near the beach")
+        for _ in 0..<4 { app.swipeDown() }
+        let villas = app.buttons["place.villas"].firstMatch
+        try XCTSkipUnless(villas.waitForExistence(timeout: 15), "No villa calendar could be read")
+        reach(villas)
+        let said = try XCTUnwrap(villas.label.split(separator: ",").compactMap { Int($0.split(separator: " ").first ?? "") }.first, villas.label)
+        villas.tap()
+        XCTAssertTrue(app.navigationBars["Villas"].waitForExistence(timeout: 5))
+        let free = app.staticTexts["villas.free"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        XCTAssertTrue(free.label.hasPrefix("\(said) villa"), "\(said) on the beach's page, here: \(free.label)")
+        XCTAssertTrue(app.staticTexts["villas.stay"].firstMatch.label.contains("Flamands"))
+        capture("villas behind the beach")
     }
 
     /// The number, the bars and the rows are one count, and the page a row opens is about the chosen night.
@@ -373,5 +406,14 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Yachts"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 5))
+    }
+}
+
+extension XCUIApplication {
+    /// The kinds run sideways under the guide's cover. In very large type they are rows further down.
+    func alongTheStrip(to element: XCUIElement) {
+        let strip = scrollViews["kinds.strip"].firstMatch
+        guard element.exists, element.identifier.hasPrefix("kind."), strip.exists else { return }
+        for _ in 0..<8 where !element.isHittable { strip.swipeLeft() }
     }
 }

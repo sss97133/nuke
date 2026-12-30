@@ -40,6 +40,7 @@
 		535626B0133B7B290CB7E107 /* IslandLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5618F105AA41AE17AB941785 /* IslandLive.swift */; };
 		55B4E64CD9AE2E4D23C61284 /* VesselYear.swift in Sources */ = {isa = PBXBuildFile; fileRef = 590B13EB4025B8E32CE7492B /* VesselYear.swift */; };
 		57DA8C2E183277105781BB57 /* PrintWardrobe.swift in Sources */ = {isa = PBXBuildFile; fileRef = E61D2C7FB2DA24F9EE72514C /* PrintWardrobe.swift */; };
+		5B49CEA5F94D0C06BA9AE831 /* FromAbove.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A5694A6673BFB7415CB6B82 /* FromAbove.swift */; };
 		5C2AC957AD9CEEB5D0F6B231 /* Boutiques.json in Resources */ = {isa = PBXBuildFile; fileRef = 367D29C69322E5C0EE2C689C /* Boutiques.json */; };
 		6027E24CC6F8CEC265494B05 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994CBEF20E46192E3E8905AA /* Haptics.swift */; };
 		645CC6EB4A0A5CC81031EC82 /* IslandPlanning.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B8719687047C1AB5AB0271D /* IslandPlanning.swift */; };
@@ -115,6 +116,7 @@
 		171D6ECAF63BC50E0BB4B838 /* LOfficiel-UITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = "LOfficiel-UITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		17416C03385EFCDAD5CDE7F2 /* GuideMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideMap.swift; sourceTree = "<group>"; };
 		17747866CC00155404B8C4F3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		1A5694A6673BFB7415CB6B82 /* FromAbove.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FromAbove.swift; sourceTree = "<group>"; };
 		1B8719687047C1AB5AB0271D /* IslandPlanning.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPlanning.swift; sourceTree = "<group>"; };
 		21861AE25F7525EAA8314AEE /* LindseyWixsonLeToiny81.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = LindseyWixsonLeToiny81.jpg; sourceTree = "<group>"; };
 		29A46307986BE0F2DA82DFCC /* IslandPulseView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPulseView.swift; sourceTree = "<group>"; };
@@ -320,6 +322,7 @@
 				A8DB902E97A3E6C296470F9E /* CoverCredits.swift */,
 				640D628A6376C0CAA864CAFC /* Directions.swift */,
 				E152F770802ADC951BF38C60 /* Find.swift */,
+				1A5694A6673BFB7415CB6B82 /* FromAbove.swift */,
 				EF4CD52CB2B62BFC37D02A8A /* GuideActivity.swift */,
 				DA8FC889F789DD65219FDDC4 /* GuideBrowse.swift */,
 				7539EFA0AF373BAA4E3999F5 /* GuideConversation.swift */,
@@ -473,6 +476,7 @@
 				92FD29B843350BFBB44F7FCE /* Directions.swift in Sources */,
 				75A21577CAEAF1AF75234B41 /* FaceStrip.swift in Sources */,
 				CD2D1AC1DAEE84FA5B5EF32F /* Find.swift in Sources */,
+				5B49CEA5F94D0C06BA9AE831 /* FromAbove.swift in Sources */,
 				49579E023AF6A240670E8DFE /* GuideActivity.swift in Sources */,
 				2718C91EB8AB76C32BA5B6DA /* GuideBrowse.swift in Sources */,
 				ECC3DD1F1B10EDB38BF4856C /* GuideConversation.swift in Sources */,

@@ -88,6 +88,11 @@ struct IslandPlace: Codable, Hashable, Identifiable {
     }
     /// The small copy for a list, when its site makes one.
     var face: URL? { photo_thumb.flatMap(URL.init(string:)) ?? pictures.first }
+    /// Where to look down on it. Only a beach is worth seeing from the air.
+    var above: (lat:Double,lon:Double)? {
+        guard kind == IslandKind.beach.rawValue, let lat, let lon else { return nil }
+        return (lat,lon)
+    }
     func matches(_ term:String) -> Bool {
         let text = [title,label,area,handle].compactMap { $0 }.joined(separator:" ")
         return term.split(separator:" ").allSatisfy { text.localizedStandardContains(String($0)) }
@@ -232,13 +237,8 @@ struct PlaceRow: View {
     var title: String?
     var detail: String?
     @Environment(\.dynamicTypeSize) private var type
-    @State private var photoIsGone = false
     var body: some View {
         HStack(spacing:14) {
-            // A place without a picture is a line of text, and with very large type the words need the width.
-            if let photo = place.face, !photoIsGone, !type.isAccessibilitySize {
-                Face(photo:photo,glyph:"photo",onFailure:{ photoIsGone = true })
-            }
             VStack(alignment:.leading,spacing:3) {
                 Text(title ?? place.title).font(.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
                 let detail = self.detail ?? [place.label,place.area].compactMap { $0 }
@@ -254,42 +254,127 @@ struct PlaceRow: View {
                         .font(.footnote.weight(.medium)).foregroundStyle(Color.roomRed).lineLimit(2)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
-            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+            // With very large type the words need the width.
+            Face(photo:type.isAccessibilitySize ? nil : place.face,above:type.isAccessibilitySize ? nil : place.above)
         }.multilineTextAlignment(.leading).padding(.vertical,11).frame(minHeight:52).contentShape(Rectangle())
     }
 }
 
-/// Entry rows for the guide and for an empty search.
+/// One way into the island: what it opens, how many there are, and a picture of something that is there today.
+private struct WayIn: Identifiable {
+    let id, title, glyph, says: String
+    let page: GuidePage
+    var photo: URL?
+    var above: (lat:Double,lon:Double)?
+}
+
+extension GuideStore {
+    /// Nothing without a count. The picture changes with the day and is always of something in the list it opens.
+    fileprivate var waysIn: [WayIn] {
+        let live = IslandLive.shared, today = IslandDay.key(now)
+        let turn = IslandDay.date(today).map { IslandDay.calendar.ordinality(of:.day,in:.era,for:$0) ?? 0 } ?? 0
+        func pick<T>(_ all:[T]) -> T? { all.isEmpty ? nil : all[turn % all.count] }
+        var ways = [WayIn]()
+        let tables = self.tables
+        if !tables.isEmpty {
+            let open = tables.filter { $0.night.table == .open }
+            ways.append(WayIn(id:"tables",title:"Tables tonight",glyph:"calendar.badge.checkmark",
+                              says:open.isEmpty ? "\(tables.count)" : "\(open.count) when checked",page:.tables,
+                              photo:pick((open.isEmpty ? tables : open).compactMap(\.page.face))))
+        }
+        if !live.villaNights.isEmpty {
+            let calendar = VillaCalendar(pins:live.pins,rows:live.villaNights,today:today)
+            let free = calendar.villas.filter { VillaCalendar.free($0,from:0,for:1) }
+            func pictured(_ villas:[VillaCalendar.Villa]) -> [URL] {
+                villas.compactMap { live.villaFaces[$0.id]?.photo_thumb.flatMap(URL.init(string:)) }
+            }
+            ways.append(WayIn(id:"villas",title:"Villas",glyph:"house",says:free.isEmpty ? "\(live.villaNights.count)" : "\(free.count) free tonight",
+                              page:.villas,photo:pick(pictured(free)) ?? pick(pictured(calendar.villas))))
+        }
+        if !live.vessels.isEmpty {
+            let heard = live.vessels.filter(\.heardLately)
+            let seen = (heard.isEmpty ? live.vessels : heard).filter { !$0.photoURLs.isEmpty }.sorted { $0.metres > $1.metres }
+            ways.append(WayIn(id:"yachts",title:"Yachts",glyph:"ferry",says:heard.isEmpty ? "\(live.vessels.count)" : "\(heard.count) heard today",
+                              page:.yachts,photo:pick(Array(seen.prefix(9)))?.photoURLs.first))
+        }
+        for kind in IslandKind.allCases {
+            if kind == .special {
+                if !specialEvents.isEmpty {
+                    ways.append(WayIn(id:kind.rawValue,title:kind.title,glyph:kind.glyph,says:"\(specialEvents.count)",page:.browse(kind)))
+                }
+                continue
+            }
+            let held = places(kind)
+            guard !held.isEmpty else { continue }
+            ways.append(WayIn(id:kind.rawValue,title:kind.title,glyph:kind.glyph,says:"\(held.count)",page:.browse(kind),
+                              photo:pick(held.compactMap(\.face)),above:pick(held.compactMap(\.above))))
+        }
+        return ways
+    }
+}
+
+/// Entry rows for an empty search, and for the guide in very large type.
 struct IslandKinds: View {
     @Environment(GuideStore.self) private var store
-    @State private var live = IslandLive.shared
     var body: some View {
         VStack(alignment:.leading,spacing:0) {
             Eyebrow("Explore the island").padding(.vertical,13).accessibilityIdentifier("kinds.title")
             Divider()
-            row("Tables tonight","calendar.badge.checkmark",store.tables.count,.tables,id:"tables")
-            let free = live.villasFree(on:IslandDay.key(store.now)), heard = live.vessels.count(where:\.heardLately)
-            row("Villas","house",live.villaNights.count,.villas,id:"villas",says:free == 0 ? nil : "\(free) free tonight")
-            row("Yachts","ferry",live.vessels.count,.yachts,id:"yachts",says:heard == 0 ? nil : "\(heard) heard today")
-            ForEach(IslandKind.allCases) { kind in
-                let count = kind == .special ? store.specialEvents.count : live.places.filter { $0.kind == kind.rawValue }.count
-                row(kind.title,kind.glyph,count,.browse(kind),id:kind.rawValue)
+            ForEach(store.waysIn) { way in
+                Button { store.follow(way.page) } label: {
+                    HStack(spacing:14) {
+                        Image(systemName:way.glyph).font(.body).frame(width:26)
+                        Text(way.title).font(.body.weight(.medium))
+                        Spacer()
+                        Text(way.says).monospacedDigit().foregroundStyle(.secondary)
+                        Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }.frame(minHeight:52).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("kind." + way.id)
+                Divider()
             }
-        }.task { await live.refreshCounts() }
+        }.task { await IslandLive.shared.refreshCounts() }
+    }
+}
+
+/// The same ways in as a strip of pictures under the cover. The programme below it holds the special events.
+struct KindStrip: View {
+    @Environment(GuideStore.self) private var store
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(alignment:.top,spacing:10) {
+                ForEach(store.waysIn.filter { $0.id != IslandKind.special.rawValue }) { way in
+                    Button { store.follow(way.page) } label: { tile(way) }
+                        .buttonStyle(.plain).accessibilityElement(children:.ignore).accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(way.title + ", " + way.says).accessibilityIdentifier("kind." + way.id)
+                }
+            }.scrollTargetLayout().padding(.horizontal,Edition.margin)
+        }
+        .scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).accessibilityIdentifier("kinds.strip")
+        .padding(.top,14).padding(.bottom,10)
+        .task { await IslandLive.shared.refreshCounts() }
     }
 
-    @ViewBuilder private func row(_ title:String,_ glyph:String,_ count:Int,_ page:GuidePage,id:String,says:String? = nil) -> some View {
-        if count > 0 {
-            Button { store.follow(page) } label: {
-                HStack(spacing:14) {
-                    Image(systemName:glyph).font(.body).frame(width:26)
-                    Text(title).font(.body.weight(.medium))
-                    Spacer()
-                    Text(says ?? "\(count)").monospacedDigit().foregroundStyle(.secondary)
-                    Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
-                }.frame(minHeight:52).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityIdentifier("kind." + id)
-            Divider()
+    private func tile(_ way:WayIn) -> some View {
+        VStack(alignment:.leading,spacing:1) {
+            TilePicture(way:way).frame(width:138,height:92).clipShape(RoundedRectangle(cornerRadius:6)).padding(.bottom,6)
+            Text(way.title).font(.subheadline.weight(.semibold))
+            Text(way.says).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }.lineLimit(1).frame(width:138,alignment:.leading).contentShape(Rectangle())
+    }
+}
+
+private struct TilePicture: View {
+    let way: WayIn
+    @State private var gone = false
+    var body: some View {
+        if let photo = way.photo, !gone {
+            Color.secondary.opacity(0.12).overlay {
+                CachedAsyncImage(url:photo.shown(138),onFailure:{ gone = true }) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+            }.id(photo)
+        } else if let above = way.above {
+            FromAbove(lat:above.lat,lon:above.lon)
+        } else {
+            Color.secondary.opacity(0.12).overlay { Image(systemName:way.glyph).font(.title2).foregroundStyle(.secondary) }
         }
     }
 }
@@ -391,6 +476,13 @@ struct PlacePage: View {
         let tables = store.tables(at:place)
         ScrollView {
             VStack(alignment:.leading,spacing:0) {
+                if place.pictures.isEmpty, let above = place.above {
+                    VStack(alignment:.leading,spacing:6) {
+                        FromAbove(lat:above.lat,lon:above.lon,span:520,tilt:64,heading:IslandLive.inland(above.lat,above.lon))
+                            .aspectRatio(1200.0 / 779.0,contentMode:.fit)
+                        Text("From above: Apple Maps").font(.caption2).foregroundStyle(.secondary).padding(.horizontal,Edition.margin)
+                    }.accessibilityElement(children:.ignore).accessibilityLabel(place.title + " from above").accessibilityIdentifier("place.above")
+                }
                 PhotoPages(urls:place.pictures,title:place.title,credit:place.pictures.first?.host.map { $0.replacingOccurrences(of:"www.",with:"") },id:"place.photos")
                 VStack(alignment:.leading,spacing:0) {
                     PageHead(title:place.title,line:[place.label,place.area].compactMap { $0 }.joined(separator:" · "),
@@ -439,6 +531,19 @@ struct PlacePage: View {
                             Divider()
                         }
                     }
+                    if let lat = place.lat, let lon = place.lon {
+                        let near = live.near(lat,lon,[.restaurant,.beach],except:place.id)
+                        if !near.isEmpty {
+                            PagePart(label:"Nearest restaurants and beaches",gap:4) {
+                                VStack(spacing:0) {
+                                    ForEach(near,id:\.place.id) { one in
+                                        Button { store.follow(.place(one.place)) } label: { NearRow(place:one.place,metres:one.metres) }
+                                            .buttonStyle(.plain).accessibilityIdentifier("place.near." + one.place.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }.padding(.horizontal,Edition.margin).padding(.vertical,18)
             }
         }
@@ -446,6 +551,7 @@ struct PlacePage: View {
         .pageBar(place.title,named:named)
         .toolbarVisibility(.visible,for:.navigationBar)
         .accessibilityIdentifier("place.page")
+        .task(id:live.villaNights.count) { store.villaStay.line(live,plan:store.currentStay) }
         .sheet(isPresented:$showsShelf) {
             if let shelf { BoutiqueSheet(orgId:shelf.id,fallbackName:place.title) { showsShelf = false }.presentationDetents([.large]) }
         }
@@ -476,6 +582,12 @@ struct PlacePage: View {
                     link("Directions","arrow.triangle.turn.up.right.circle",id:"place.directions") { openURL(route) }
                 }
                 link("Show on the map","mappin.and.ellipse",id:"place.map") { store.showMap(place) }
+            }
+            if let area = place.area, let next = store.villaStay.next(in:area) {
+                link("Villas in " + area,"house",detail:"\(next.count) free",note:next.night,id:"place.villas") {
+                    store.villaStay.look(in:area,at:next.at)
+                    store.follow(.villas)
+                }
             }
             if let shelf {
                 link(shelf.isMenu ? "Menu":"Shop",shelf.isMenu ? "fork.knife":"bag",

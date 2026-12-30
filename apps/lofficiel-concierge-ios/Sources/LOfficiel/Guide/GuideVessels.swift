@@ -357,15 +357,26 @@ struct PhotoPages: View {
     }
 }
 
-/// The picture at the head of a list row.
+/// The end of a list row: the picture of what it opens, or a chevron when there is none or it can't be had.
+/// The words of every row then start on the same edge.
 struct Face: View {
     let photo: URL?
-    let glyph: String
-    var onFailure: (() -> Void)?
+    /// Where it stands, for a beach: seen from above it needs no photograph.
+    var above: (lat: Double, lon: Double)?
+    @State private var gone = false
+    static let width: CGFloat = 104, height: CGFloat = 70
     var body: some View {
-        Color.secondary.opacity(0.12).frame(width: 104, height: 70)
-            .overlay { CachedAsyncImage(url: photo?.shown(104), onFailure: onFailure) { $0.resizable().scaledToFill() } placeholder: {
-                Image(systemName: glyph).foregroundStyle(.secondary) } }
+        if let photo, !gone {
+            framed { CachedAsyncImage(url: photo.shown(Self.width), onFailure: { gone = true }) { $0.resizable().scaledToFill() }
+                placeholder: { Color.clear } }
+        } else if let above {
+            framed { FromAbove(lat: above.lat, lon: above.lon) }
+        } else {
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+        }
+    }
+    private func framed(@ViewBuilder _ picture: () -> some View) -> some View {
+        Color.secondary.opacity(0.12).frame(width: Self.width, height: Self.height).overlay(content: picture)
             .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
     }
 }
@@ -556,7 +567,6 @@ struct VesselSheet: View {
 /// One yacht or villa in a list: its picture, its name, whether it turns in 3D, and what is known, a line each.
 struct FaceRow: View {
     let photo: URL?
-    let glyph: String
     let title: String
     var turns = false
     let lines: [String]
@@ -565,7 +575,6 @@ struct FaceRow: View {
     var body: some View {
         let said = lines.filter { !$0.isEmpty }
         HStack(spacing: 14) {
-            Face(photo: photo, glyph: glyph)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 7) {
                     Text(title).font(.headline)
@@ -578,16 +587,16 @@ struct FaceRow: View {
                 ForEach(said.prefix(1), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                 if let price { Text(price).font(.caption.weight(.semibold)).monospacedDigit() }
                 ForEach(said.dropFirst(), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-            }.multilineTextAlignment(.leading)
-        }
+            }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            Face(photo: photo)
+        }.contentShape(Rectangle())
     }
 }
 
 struct VesselRow: View {
     let vessel: IslandVessel
     var body: some View {
-        FaceRow(photo: vessel.photoURLs.first, glyph: vessel.rig == "sail" ? "sailboat" : "ferry",
-                title: vessel.title, turns: vessel.modelURL != nil,
+        FaceRow(photo: vessel.photoURLs.first, title: vessel.title, turns: vessel.modelURL != nil,
                 lines: [[vessel.length_m.map { "\(Int($0.rounded())) m" }, vessel.yard].compactMap { $0 }.joined(separator: " · "),
                         vessel.pastVisit ? vessel.visitLabel : vessel.seasonsLine ?? "",
                         vessel.pastVisit ? "" : vessel.signalLabel,
@@ -680,11 +689,7 @@ struct VesselList: View {
     private var list: some View {
             List(rows) { v in
                 Button { opened = v } label: {
-                    HStack {
-                        VesselRow(vessel: v)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                    }.contentShape(Rectangle())
+                    VesselRow(vessel: v)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(v.hasRateProfile ? "yachts.profile" : "yachts.row")

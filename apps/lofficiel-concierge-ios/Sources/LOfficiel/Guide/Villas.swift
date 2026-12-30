@@ -117,13 +117,6 @@ struct VillaCalendar: Equatable {
     }
 }
 
-extension IslandLive {
-    /// Tonight's free villas, for the row on Explore the island.
-    func villasFree(on today:String) -> Int {
-        VillaCalendar(pins:pins,rows:villaNights,today:today).villas.count { VillaCalendar.free($0,from:0,for:1) }
-    }
-}
-
 /// The stay a guest is looking at, and the villas free for it.
 @MainActor @Observable final class VillaStay {
     static let lengths = [1,3,7,10,14]
@@ -189,6 +182,22 @@ extension IslandLive {
             .sorted { ($0.price,$0.at) < ($1.price,$1.at) }.map(\.villa)
     }
     var night: String? { answer.flatMap { a in calendar?.day(a.from) } }
+
+    /// The first night from the chosen one with a villa free in this part of the island, by the filters the list applies.
+    func next(in area:String) -> (at:Int,count:Int,night:String)? {
+        guard let calendar, calendar.length > nights else { return nil }
+        let there = calendar.villas.filter { $0.pin.area == area && (rooms == 0 || ($0.pin.bedrooms ?? 0) >= rooms) }
+        guard !there.isEmpty else { return nil }
+        let last = calendar.length - nights
+        for i in min(arrival,last)...last {
+            let count = there.count { VillaCalendar.free($0,from:i,for:nights) && affords($0,i) }
+            if count > 0 {
+                return (i,count,i == 0 && nights == 1 ? "Tonight" : IslandDay.label(calendar.day(i),"EEE d MMM") + (nights == 1 ? "" : ", \(nights) nights"))
+            }
+        }
+        return nil
+    }
+    func look(in area:String,at night:Int) { self.area = area; arrival = night }
     var areas: [String] { Array(Set((calendar?.villas ?? []).compactMap(\.pin.area))).sorted() }
 
     /// Lines the letters up with the pins. The stay already in the guest's plan comes first, and a new day keeps the chosen night.
@@ -332,6 +341,10 @@ struct ArrivalBars: View {
     }
 }
 
+extension Int {
+    var asBedrooms: String { self == 1 ? "1 bedroom" : "\(self) bedrooms" }
+}
+
 /// A villa with its picture, its size and one line about it: the free list and a search draw the same row.
 struct VillaRow: View {
     let pin: IslandPin
@@ -340,13 +353,9 @@ struct VillaRow: View {
     @State private var live = IslandLive.shared
     var body: some View {
         let face = live.villaFaces[pin.id], model = live.villaModels.first { $0.id == pin.id }
-        HStack(spacing:12) {
-            FaceRow(photo:face?.photo_thumb.flatMap(URL.init(string:)) ?? model?.previewURL,glyph:"house",title:pin.name,turns:model != nil,
-                    lines:[[pin.bedrooms.map { $0 == 1 ? "1 bedroom" : "\($0) bedrooms" },face?.guests.map { "sleeps \($0)" }]
-                            .compactMap { $0 }.joined(separator:" · "),line],price:price)
-            Spacer(minLength:0)
-            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
-        }.padding(.vertical,9).contentShape(Rectangle())
+        FaceRow(photo:face?.photo_thumb.flatMap(URL.init(string:)) ?? model?.previewURL,title:pin.name,turns:model != nil,
+                lines:[[pin.bedrooms?.asBedrooms,face?.guests.map { "sleeps \($0)" }].compactMap { $0 }.joined(separator:" · "),line],price:price)
+            .padding(.vertical,9).frame(minHeight:52).contentShape(Rectangle())
     }
 }
 

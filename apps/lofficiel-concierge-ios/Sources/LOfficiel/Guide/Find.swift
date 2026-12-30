@@ -124,7 +124,7 @@ private extension [TableTonight] {
     }
 }
 
-private func wayOn(_ title:String,id:String,action:@escaping () -> Void) -> some View {
+func wayOn(_ title:String,id:String,action:@escaping () -> Void) -> some View {
     Button(action:action) {
         Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.roomRed)
             .frame(minHeight:48).contentShape(Rectangle())

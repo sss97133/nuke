@@ -92,7 +92,7 @@ struct UnitDossier: View {
     }
 
     private var shape: String {
-        [(listing?.bedrooms ?? pin.bedrooms).map { "\($0) bedrooms" }, listing?.guests.map { "sleeps \($0)" }, pin.area ?? listing?.area]
+        [(listing?.bedrooms ?? pin.bedrooms)?.asBedrooms, listing?.guests.map { "sleeps \($0)" }, pin.area ?? listing?.area]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -163,30 +163,13 @@ struct UnitDossier: View {
     /// The restaurants and beaches a walk or a short drive away, each opening its own page.
     @ViewBuilder private var nearby: some View {
         if pin.lat != 0 {
-            let here = CLLocation(latitude: pin.lat, longitude: pin.lon)
-            let near = live.places.compactMap { place -> (IslandPlace, Double)? in
-                guard [IslandKind.restaurant.rawValue, IslandKind.beach.rawValue].contains(place.kind), let lat = place.lat, let lon = place.lon
-                else { return nil }
-                return (place, CLLocation(latitude: lat, longitude: lon).distance(from: here))
-            }.sorted { $0.1 < $1.1 }.prefix(6)
+            let near = live.near(pin.lat, pin.lon, [.restaurant, .beach])
             if !near.isEmpty {
-                PagePart(label: "Nearest restaurants and beaches", gap: 10) {
+                PagePart(label: "Nearest restaurants and beaches", gap: 4) {
                     VStack(spacing: 0) {
-                        ForEach(Array(near), id: \.0.id) { place, metres in
-                            NavigationLink { PlacePage(place: place) } label: {
-                                HStack {
-                                    Image(systemName: place.kind == IslandKind.beach.rawValue ? "beach.umbrella" : "fork.knife")
-                                        .foregroundStyle(.secondary).frame(width: 22)
-                                    Text(place.title).font(.subheadline).lineLimit(1)
-                                    Spacer()
-                                    Text(metres < 1000 ? "\(Int(metres / 10) * 10) m" : String(format: "%.1f km", metres / 1000))
-                                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).accessibilityIdentifier("dossier.near.\(place.id)")
+                        ForEach(near, id: \.place.id) { one in
+                            NavigationLink { PlacePage(place: one.place) } label: { NearRow(place: one.place, metres: one.metres) }
+                                .buttonStyle(.plain).accessibilityIdentifier("dossier.near.\(one.place.id)")
                         }
                     }
                 }

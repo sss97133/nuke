@@ -307,6 +307,8 @@ struct GuideDayView: View {
     @State private var offsetHigh = false
     @State private var position = ScrollPosition(edge:.top)
     @State private var showEarlier = false
+    /// How tall the strip of kinds stands between the cover and the filter line.
+    @State private var strip: CGFloat = 0
     private struct CoverStory: Identifiable {
         let issue: MagazineService.Issue
         let photo: GuideFolio.Photograph
@@ -355,6 +357,7 @@ struct GuideDayView: View {
             ScrollViewReader { reader in
                 ScrollView {
                     programmeLine(onCover:false).id("top")
+                    if !size.isAccessibilitySize { KindStrip() }
                     programme()
                 }
                 .refreshable { await store.refresh(force:true) }
@@ -386,6 +389,9 @@ struct GuideDayView: View {
                         .accessibilityAction(named:"Previous day") { moveDay(-1) }
                         .accessibilityAction(named:"Next day") { moveDay(1) }
                 } else { compact(top:0).id("top") }
+                if !size.isAccessibilitySize {
+                    KindStrip().onGeometryChange(for:CGFloat.self) { $0.size.height } action: { strip = $0 }
+                }
                 Section {
                     programme()
                 } header: {
@@ -410,8 +416,8 @@ struct GuideDayView: View {
             g.contentOffset.y + g.contentInsets.top >= height - inset - 1
         } action: { _,raised in offsetHigh = raised }
         .onChange(of:store.day) { position.scrollTo(edge:.top) }
-        .onChange(of:store.area) { if offsetHigh { position.scrollTo(y:photo ? max(0,height-inset):0) } }
-        .onChange(of:store.eveningOnly) { if offsetHigh { position.scrollTo(y:photo ? max(0,height-inset):0) } }
+        .onChange(of:store.area) { if offsetHigh { position.scrollTo(y:photo ? max(0,height + strip - inset):0) } }
+        .onChange(of:store.eveningOnly) { if offsetHigh { position.scrollTo(y:photo ? max(0,height + strip - inset):0) } }
         .background(Color.roomBackground)
     }
 
@@ -571,7 +577,10 @@ struct GuideDayView: View {
                 }
                 Text("Chosen by the artists’ public following").font(.caption).foregroundStyle(.secondary).padding(.vertical,12)
             }
-            IslandKinds().padding(.top,18)
+            if !store.specialEvents.isEmpty {
+                wayOn("All \(store.specialEvents.count) special events",id:"guide.special") { store.follow(.browse(.special)) }
+            }
+            if size.isAccessibilitySize { IslandKinds().padding(.top,18) }
             if !board.earlier.isEmpty {
                 DisclosureGroup(isExpanded:$showEarlier) {
                     GuideList(events:board.earlier.reversed())

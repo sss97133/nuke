@@ -20,6 +20,7 @@ final class IslandPlacesTests: XCTestCase {
         add(shot)
     }
     private func reach(_ element: XCUIElement) {
+        app.alongTheStrip(to: element)
         for _ in 0..<9 where !element.isHittable { app.swipeUp() }
         XCTAssertTrue(element.isHittable, element.debugDescription)
     }
@@ -80,14 +81,23 @@ final class IslandPlacesTests: XCTestCase {
         reach(dated.firstMatch)
         capture("nikki dates")
     }
-    func testTheGuideLeadsToShopping() {
+    func testTheGuideNamesTheWeek() {
         launch()
         let names = app.descendants(matching: .any)["guide.names"].firstMatch
         reach(names)
         capture("guide names")
+        let special = app.buttons["guide.special"].firstMatch
+        reach(special)
+        special.tap()
+        XCTAssertTrue(app.navigationBars["Special events"].waitForExistence(timeout: 5))
+    }
+    func testTheGuideLeadsToShopping() {
+        launch()
         let shop = app.buttons["kind.shop"].firstMatch
-        reach(shop)
+        XCTAssertTrue(shop.waitForExistence(timeout: 6))
         capture("guide kinds")
+        reach(shop)
+        capture("guide kinds further along")
         shop.tap()
         XCTAssertTrue(app.navigationBars["Shopping"].waitForExistence(timeout: 5))
         capture("shopping")
