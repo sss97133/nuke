@@ -34,7 +34,7 @@ CREATE TABLE public.timeline_events (
 CREATE TABLE public.vehicle_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE RESTRICT,
   source_platform text, source_url text,
-  event_status text DEFAULT 'sold', final_price numeric, hammer_price numeric, gross_price numeric, price_basis text,
+  event_status text DEFAULT 'sold', final_price numeric, hammer_price numeric, gross_price numeric, high_bid numeric, current_price numeric, price_basis text,
   currency_code text, fx_to_usd numeric, sold_at timestamptz, ended_at timestamptz, bid_count integer, created_at timestamptz DEFAULT now(),
   duplicate_of_event_id uuid, source_suspect text[], identity_check text, sale_outcome text, sale_truth_role text,
   price_basis_conflict boolean, price_verification text, metadata jsonb DEFAULT '{}');
@@ -125,6 +125,7 @@ INSERT INTO public.timeline_events (vehicle_id, event_type, source, title, event
   (public.car(17), 'auction_sold', 'bat', 'sold', '2026-12-10', 8000, '{"sale_price":8000}'),
   (public.car(18), 'auction_sold', 'bat', 'sold', '2026-12-10', 9700, '{"sale_price":9700}'),
   (public.car(19), 'sale', 'user', 'sold', '2026-12-10', NULL, '{"final_price":4000,"currency":"cad","platform":"private"}'),
+  (public.car(34), 'auction_sold', 'bat', 'sold', '2026-12-10', 6400, '{"sale_price":6400}'),
   (public.car(43), 'auction_sold', 'bat', 'sold', '2026-11-13', 5000, '{"sale_price":5000}'),
   (public.car(2), 'maintenance', 'user', 'oil', '2026-12-11', 50, '{}'),
   (public.car(41), 'auction_sold', 'bat', 'sold', '2026-12-10', 1, '{"sale_price":1}');
@@ -152,11 +153,13 @@ INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, fina
   (public.car(41), 'mecum', 'https://www.mecum.com/p', 5000, NULL, NULL, 'USD', NULL, '2026-11-13'),
   (public.car(42), 'mecum', 'https://www.mecum.com/d', 5000, NULL, NULL, 'USD', NULL, '2026-11-13'),
   (public.car(43), 'mecum', 'https://www.mecum.com/m', 5000, NULL, NULL, 'USD', NULL, '2026-11-13');
+-- 34: another house's lot of the same car, two days away and in dollars, says nothing about this sale's currency.
 -- 16: the writer stated the currency in metadata only. 17 and 18: the timeline's sale, and the same lot held as an ended event.
 INSERT INTO public.vehicle_events (vehicle_id, source_platform, event_status, final_price, currency_code, sold_at, ended_at, metadata) VALUES
   (public.car(16), 'gooding', 'sold', 31900, NULL, '2026-12-10', NULL, '{"currency":"USD"}'),
   (public.car(17), 'bat', 'ended', 8000, 'USD', NULL, '2026-12-10', '{}'),
   (public.car(17), 'bat', 'ended', 8000, 'EUR', NULL, '2026-12-10', '{}'),
+  (public.car(34), 'mecum', 'ended', 7100, 'USD', NULL, '2026-12-08', '{}'),
   (public.car(18), 'bat', 'ended', 9700, 'USD', NULL, '2026-12-10', '{}');
 UPDATE public.vehicle_events SET fx_to_usd = 1.1 WHERE vehicle_id = public.car(17) AND currency_code = 'EUR';
 -- Cars 20 to 33 each hold one row that is not a sale.
@@ -215,7 +218,8 @@ BEGIN
     (16, '12-10/31900/Gooding & Co/USD/vehicle_events'),
     (17, '12-10/?8000/Bring a Trailer/timeline_events'),
     (18, '12-10/9700/Bring a Trailer/timeline_events'),
-    (19, '12-10/-/private/4000/CAD/timeline_events')) w(n, shown)
+    (19, '12-10/-/private/4000/CAD/timeline_events'),
+    (34, '12-10/?6400/Bring a Trailer/timeline_events')) w(n, shown)
   LOOP
     got := public.seen(want.n);
     IF got <> want.shown THEN RAISE EXCEPTION 'car %: got %, want %', want.n, got, want.shown; END IF;

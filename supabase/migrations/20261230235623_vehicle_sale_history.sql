@@ -23,7 +23,7 @@
 --   is of the same lot: the live boards state it there. The two agree on all 322 Bring a Trailer lots that have both.
 --   Currency not recorded: the amount is price_currency_unrecorded, and no key the screen prints as dollars is present.
 --   A timeline row rarely states one (cost_currency is the column default), so it takes the currency recorded on
---   an event of the same lot, whatever that event's status; events that disagree leave it unrecorded. On 2026-12-30 this
+--   an event of the same lot (same address, or same amount within three days), whatever its status; events that disagree leave it unrecorded. On 2026-12-30 this
 --   mends Bring a Trailer's euro and sterling sales, which the timeline shows as the same number of dollars.
 --   event_currency_rules, the register of cited house rules, is not read here: visitors cannot see it. Its one house-wide
 --   rule (PCarMarket, USD) covers 8 of December's sales; filling those is the writer's job.
@@ -61,7 +61,8 @@ CROSS JOIN LATERAL (
   WHERE e.vehicle_id = t.vehicle_id AND e.identity_check IS DISTINCT FROM 'mismatch'
     AND (public.sale_read_url_key(coalesce(t.metadata->>'listing_url', t.metadata->>'source_url'))
            = public.sale_read_url_key(e.source_url)
-      OR abs(t.event_date - (coalesce(e.sold_at, e.ended_at) AT TIME ZONE 'UTC')::date) <= 3)) lot
+      OR (abs(t.event_date - (coalesce(e.sold_at, e.ended_at) AT TIME ZONE 'UTC')::date) <= 3
+          AND paid.amount IN (e.final_price, e.hammer_price, e.gross_price, e.high_bid, e.current_price)))) lot
 WHERE t.event_type IN ('auction_sold', 'listing_sold', 'sale', 'sold')
 UNION ALL
 SELECT e.id, e.vehicle_id, 'auction_sold'::text, (e.sold_at AT TIME ZONE 'UTC')::date,
