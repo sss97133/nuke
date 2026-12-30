@@ -10,7 +10,8 @@
 --     event, the auction row and the lot's own monitored listing, which also states the currency. No house is named.
 --     On all 79 lots it equals the board's bid, without running the board (1.2 s).
 -- It answers NULL, and the header stays as it was, when no lot is open, when two are, when the open lot is already the
--- one in listing_url, or when another car holds the same open lot.
+-- one in listing_url, when another car holds the same open lot, or when the lot's monitored listing is gone or no longer
+-- live. The last is the board's own rule for taking a lot down; its 30-minute limit only picks which bid it shows.
 -- Contract: supabase/sql/test_profile_live_lot_price.sql. Undo: supabase/rollbacks/20261230235741_profile_live_lot_price_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '2s';
@@ -34,8 +35,9 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO '' AS $f$
       SELECT max(x.high_bid) AS high_bid FROM public.auction_events_canonical x
       WHERE x.vehicle_id = p_vehicle_id AND x.source = o.source_platform AND rtrim(x.source_url, '/') = o.url
         AND x.outcome = 'live' AND x.auction_end_date > now() HAVING count(*) = 1) a ON true
-    LEFT JOIN LATERAL (
-      -- The monitor files each open lot under its own address, one row an address.
+    JOIN LATERAL (
+      -- The monitor files each open lot under its own address, one row an address. The row is required: the board shows
+      -- a lot while it reads auction_live, and the house's board sync ends it once the lot is off that board.
       SELECT max(l.high_bid)::numeric AS high_bid, max(upper(btrim(l.origin_metadata->>'currency'))) AS currency
       FROM public.vehicles l
       WHERE l.listing_url IN (o.url, o.url || '/') AND l.id <> p_vehicle_id AND l.is_public AND l.deleted_at IS NULL

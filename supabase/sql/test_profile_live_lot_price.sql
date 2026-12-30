@@ -68,7 +68,7 @@ BEGIN
   got := public.head(public.relisted('nounit', '{}'));
   IF got <> '7800//Current bid · currency unrecorded/SOME HOUSE/https://h.test/nounit-2/Kept' THEN RAISE EXCEPTION 'an unstated currency is said so; got %', got; END IF;
 
-  FOREACH label IN ARRAY ARRAY['typed','qualified','closed','ended','two','same','claimed','mismatch','suspect','duplicate','norow','private','zero'] LOOP
+  FOREACH label IN ARRAY ARRAY['typed','qualified','closed','ended','two','same','claimed','mismatch','suspect','duplicate','norow','private','zero','left','unread'] LOOP
     car := public.relisted(label);
     CASE label
       WHEN 'closed' THEN UPDATE public.vehicle_events SET ended_at = now() - interval '1 minute' WHERE vehicle_id = car;
@@ -85,6 +85,8 @@ BEGIN
       WHEN 'zero' THEN UPDATE public.vehicle_events SET current_price = 0 WHERE vehicle_id = car;
         UPDATE public.auction_events_canonical SET high_bid = 0 WHERE vehicle_id = car;
         UPDATE public.vehicles SET high_bid = NULL WHERE listing_url = 'https://h.test/zero-2';
+      WHEN 'left' THEN UPDATE public.vehicles SET sale_status = 'ended' WHERE listing_url = 'https://h.test/left-2';
+      WHEN 'unread' THEN DELETE FROM public.vehicles WHERE listing_url = 'https://h.test/unread-2';
       ELSE NULL;
     END CASE;
     got := public.head(car);
