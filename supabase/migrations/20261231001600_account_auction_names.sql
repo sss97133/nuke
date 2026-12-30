@@ -3,6 +3,7 @@
 --   find_auction_name(text)                    new reader. The names stored at every house auction_source_identity_platforms
 --                                              lists, the exact name first, each with what stands under it. Takes a name, an
 --                                              @name or a member page's address; one row a name whatever its case.
+--   auction_name_lots(uuid[])                  new, for the readers: lots listed, sold and won under a set of names.
 --   request_external_identity_claim(...)       the existing writer. It made a second identity out of another spelling of a
 --                                              house or a name, and let any signed-in caller fill the page address of a name
 --                                              that had none. It now finds the identity that is there and writes nothing on it.
@@ -28,6 +29,25 @@ BEGIN
     RAISE EXCEPTION 'v_user_connections changed since this file was written (md5 %)', md5(pg_get_viewdef('public.v_user_connections'::regclass));
   END IF;
 END $guard$;
+
+-- One definition for every page that counts them. Plain SQL without settings, so the planner folds it into its caller.
+CREATE OR REPLACE FUNCTION public.auction_name_lots(p_ids uuid[])
+ RETURNS TABLE (listed bigint, sold bigint, won bigint)
+ LANGUAGE sql
+ STABLE
+AS $function$
+  SELECT s.listed, s.sold, w.won
+    FROM (SELECT count(*) AS listed, count(*) FILTER (WHERE l.was_sold) AS sold
+            FROM (SELECT bool_or(a.outcome = 'sold') AS was_sold FROM public.auction_events_canonical a
+                   WHERE a.seller_external_identity_id = ANY (p_ids) AND a.source_url IS NOT NULL
+                   GROUP BY lower(regexp_replace(regexp_replace(a.source_url, '[?#].*$', ''), '/+$', ''))) l) s
+   CROSS JOIN (SELECT count(*) AS won FROM public.auction_events_canonical a
+                WHERE a.winning_bidder_external_identity_id = ANY (p_ids) AND a.outcome = 'sold') w
+$function$;
+COMMENT ON FUNCTION public.auction_name_lots(uuid[]) IS
+  'What stands under a set of auction names (external_identities ids): lots listed and sold, one per listing page, and lots won.';
+REVOKE ALL ON FUNCTION public.auction_name_lots(uuid[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.auction_name_lots(uuid[]) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.find_auction_name(p_text text, p_limit integer DEFAULT 8)
  RETURNS jsonb
@@ -70,21 +90,14 @@ BEGIN
           FROM public.external_identities e WHERE e.platform = p.platform AND lower(e.handle) = p.name) i)
   SELECT jsonb_agg(jsonb_build_object(
            'id', p.id, 'house', p.platform, 'house_name', coalesce(os.display_name, p.platform), 'handle', p.handle, 'exact', p.far = 0,
-           'listed', s.listed, 'sold', s.sold, 'won', w.won, 'posts', least(c.n, 5000), 'more', c.n > 5000,
+           'listed', s.listed, 'sold', s.sold, 'won', s.won, 'posts', least(c.n, 5000), 'more', c.n > 5000,
            'yours', CASE WHEN v_me IS NULL THEN NULL WHEN p.holder = v_me THEN 'proven' ELSE mine.state END,
            'taken', p.holder IS NOT NULL AND p.holder IS DISTINCT FROM v_me)
-         ORDER BY p.far, (s.listed + w.won + c.n) DESC, p.name, p.platform)
+         ORDER BY p.far, (s.listed + s.won + c.n) DESC, p.name, p.platform)
     INTO v_names
     FROM people p
     LEFT JOIN public.observation_sources os ON os.slug = p.platform
-    CROSS JOIN LATERAL (
-      SELECT count(*) AS listed, count(*) FILTER (WHERE l.sold) AS sold
-        FROM (SELECT bool_or(a.outcome = 'sold') AS sold FROM public.auction_events_canonical a
-               WHERE a.seller_external_identity_id = ANY (p.ids) AND a.source_url IS NOT NULL
-               GROUP BY lower(regexp_replace(regexp_replace(a.source_url, '[?#].*$', ''), '/+$', ''))) l) s
-    CROSS JOIN LATERAL (
-      SELECT count(*) AS won FROM public.auction_events_canonical a
-       WHERE a.winning_bidder_external_identity_id = ANY (p.ids) AND a.outcome = 'sold') w
+    CROSS JOIN LATERAL public.auction_name_lots(p.ids) s
     -- every house stores a bid as a comment row, so this is both, counted from the index alone
     CROSS JOIN LATERAL (
       SELECT count(*) AS n FROM (SELECT 1 FROM public.auction_comments x WHERE x.external_identity_id = ANY (p.ids) LIMIT 5001) y) c
