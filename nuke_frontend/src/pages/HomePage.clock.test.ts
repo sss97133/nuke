@@ -56,6 +56,13 @@ describe('the ledger map legend measure', () => {
     expect(mapCaption('models', 27878, refresh, now)).toBe('27,878 vehicles with a confirmed sale, all time · updated 16 h ago');
     expect(mapCaption('vehicles', 37, refresh, now)).toBe('37 confirmed sales, all time · updated 16 h ago');
     expect(mapCaption('vehicles', 200, refresh, now)).toBe('largest 200 confirmed sales, all time · updated 16 h ago');
+    // The reader's own cell (treemap_sales cell_count, cell_median): the list ends at 200 and drops repeats, the cell does neither.
+    expect(mapCaption('vehicles', 197, refresh, now, '', { count: 937, median: 101200 })).toBe('937 confirmed sales, median $101K, largest 197 shown, all time · updated 16 h ago');
+    expect(mapCaption('vehicles', 183, refresh, now, '', { count: 190, median: 30000 })).toBe('190 confirmed sales, median $30K, 183 shown, all time · updated 16 h ago');
+    expect(mapCaption('vehicles', 3, refresh, now, '', { count: 3, median: null })).toBe('3 confirmed sales, all time · updated 16 h ago');
+    expect(mapCaptionShort('vehicles', 197, refresh, { count: 937, median: 101200 })).toBe('937 sold · 197 shown');
+    expect(mapCaptionShort('vehicles', 3, refresh, { count: 3, median: null })).toBe('3 sold');
+    expect(mapCaptionShort('vehicles', 37, refresh)).toBe('37 shown');
   });
   it('names no population without a confirmed-sale receipt', () => {
     const old = { refreshedAt: '2026-10-14T05:04:00+00:00', populations: null };
