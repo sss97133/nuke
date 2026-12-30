@@ -269,7 +269,35 @@ def clock_issue(writers):
     return None
 
 
-def review(rows, focus=None, book=None):
+def source_leads(needs, traces, repo=REPO):
+    """Current checkout guidance, kept separate from PG readings and private proposals."""
+    names=set()
+    for n in needs:
+        if n['kind']=='abstract':
+            name=n.get('declared_table')
+        elif n['kind'] in ('table','column','intake'):
+            name=n['object'].partition('.')[0]
+        else:
+            continue
+        if name: names.add(name)
+    found={}
+    for t in traces:
+        name=t['table']
+        if t['schema']!='public' or name not in names: continue
+        if name in found: raise ValueError('Ambiguous shared trace '+name)
+        refs=t['sources'][:2]
+        if not refs: raise ValueError('Unsourced reader '+name)
+        for ref in refs:
+            path,line=ref.rsplit(':',1)
+            file=(repo/path).resolve()
+            if repo not in file.parents or not file.is_file() or not 0<int(line)<=len(file.read_bytes().splitlines()):
+                raise ValueError('Invalid source '+ref)
+        found[name]=dict(reader=t['reader'],counterexample=t['negative_case'],start_here=refs)
+    return dict(by_table=found,without_trace=sorted(names-found.keys()),
+                boundary='Repository leads for direct public tables. Check live permissions and the counterexample before relying on a result.')
+
+
+def review(rows, focus=None, book=None, traces=None):
     """Compare one complete nightly cohort to the questions in force now."""
     if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict):
         raise ValueError('Expected one registry and reading')
@@ -356,6 +384,8 @@ def review(rows, focus=None, book=None):
             detail['book_at']=book['at']
             detail['book_matches']=bool(match)
             if match and old.get('proposal'): detail['proposal_under_review']=old['proposal']
+        if traces is not None:
+            detail['source_leads']=source_leads(q['needs'],traces)
         result['focus']=detail
     if clock:
         result['next_check']=(clock+' Inspect v_job_health and the latest governor decision before changing any schedule. '
@@ -388,7 +418,8 @@ def main():
             parser.error('Use a private output directory (mode 0700)')
     if args.review:
         book=json.loads((out/'book.json').read_text()) if args.out else None
-        print(json.dumps(review(query('purpose-review.sql'),args.lookup,book),indent=2))
+        traces=json.loads((HERE/'purpose-traces.json').read_text())
+        print(json.dumps(review(query('purpose-review.sql'),args.lookup,book,traces),indent=2))
         return
     if args.lookup:
         print(json.dumps(packet(json.loads((out/'book.json').read_text()),args.lookup),indent=2))
