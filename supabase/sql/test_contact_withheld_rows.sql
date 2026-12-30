@@ -34,14 +34,15 @@ CREATE TABLE public.vehicles (
   make text, model text, normalized_model text, title text, listing_title text, location text, listing_location text,
   listing_location_raw text, city text, trim text, series text, body_style text, engine_type text, engine_size text,
   engine_code text, transmission text, drivetrain text, fuel_type text, color text, interior_color text, title_status text);
-CREATE TABLE public.vehicle_contributors (vehicle_id uuid, user_id uuid);
+CREATE TABLE public.vehicle_contributors (vehicle_id uuid REFERENCES public.vehicles (id), user_id uuid);
 CREATE TABLE public.vehicle_observations (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, kind public.observation_kind NOT NULL, source_id uuid,
-  structured_data jsonb NOT NULL DEFAULT '{}', extraction_metadata jsonb, extraction_method text, source_observation_id uuid, note text);
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), kind public.observation_kind NOT NULL, source_id uuid,
+  structured_data jsonb NOT NULL DEFAULT '{}', extraction_metadata jsonb, extraction_method text, source_observation_id uuid REFERENCES public.vehicle_observations (id),
+  note text);
 CREATE TABLE public.field_evidence (
-  id uuid PRIMARY KEY, vehicle_id uuid NOT NULL, field_name text NOT NULL, proposed_value text NOT NULL, source_type text NOT NULL DEFAULT 'listing',
+  id uuid PRIMARY KEY, vehicle_id uuid NOT NULL REFERENCES public.vehicles (id), field_name text NOT NULL, proposed_value text NOT NULL, source_type text NOT NULL DEFAULT 'listing',
   UNIQUE (vehicle_id, field_name, source_type, proposed_value));
-CREATE TABLE public.extraction_metadata (id uuid PRIMARY KEY, vehicle_id uuid NOT NULL, field_name text NOT NULL, field_value text);
+CREATE TABLE public.extraction_metadata (id uuid PRIMARY KEY, vehicle_id uuid NOT NULL REFERENCES public.vehicles (id), field_name text NOT NULL, field_value text);
 CREATE TABLE public.vehicle_observation_private_shapes (shape_key text PRIMARY KEY, structured_match jsonb NOT NULL, active boolean NOT NULL DEFAULT true);
 INSERT INTO public.vehicle_observation_private_shapes VALUES ('image_deep_byok', '{"analysis_kind": "image_deep_byok"}');
 
