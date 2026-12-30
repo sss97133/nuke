@@ -8,8 +8,9 @@
 -- Fix: that join, as a reader. receipt_part_next_frames(vehicle) returns one row per bought part no photo has shown yet:
 --   ask                photos not tried for these words whose reading names the part, at most p_max_images, with the reading's id
 --   waiting            its question is open
---   answered_yes       a photo was already said to show it
---   rounds_used        asked p_max_rounds times without a yes
+--   answered_yes       a photo picked this way was said to show it on the car
+--   rounds_used        asked p_max_rounds times without that
+--   yes_unbacked       an earlier yes, on a photo whose own reading does not name the part, and no other photo to ask
 --   name_too_short     fewer than p_least_words words to find it by ("bearing" fits too many things)
 --   no_photo_names_it  no untried photo's reading names it
 -- "Names it": one thing a reading saw carries at least p_least_words of the part's words and p_least_share of their weight, a word
@@ -55,14 +56,17 @@ AS $fn$
      ORDER BY w.item_id, w.link_confidence DESC NULLS LAST, w.link_id
   ), question AS MATERIALIZED (
     -- everything asked about these same words; a withdrawn answer still says which photos were tried
-    SELECT j.id, line.item_id, j.status, j.answer, j.params -> 'candidate_image_ids' AS frames
+    -- unbacked: a yes to a question whose photos no reading had picked. It is a claim to check, so it neither ends the asking nor uses up its photos
+    SELECT j.id, line.item_id, j.status, j.answer, j.params -> 'candidate_image_ids' AS frames,
+           (j.answer ->> 'visible' = 'yes' AND NOT j.params ? 'chosen_because') IS TRUE AS unbacked
       FROM public.evidence_judgment_requests j JOIN line ON line.item_id = j.receipt_item_id
      WHERE j.vehicle_id = p_vehicle_id AND j.question_kind = 'receipt_part_visible'
        AND j.params ->> 'description' IS NOT DISTINCT FROM line.description
   ), asked AS MATERIALIZED (
     SELECT q.item_id, count(*) FILTER (WHERE q.answer IS NOT NULL)::int AS answers,
            bool_or(q.status IN ('pending', 'claimed')) AS waiting,
-           bool_or(q.status = 'answered' AND q.answer ->> 'visible' = 'yes') AS found
+           bool_or(q.status = 'answered' AND q.answer ->> 'installed' = 'yes' AND NOT q.unbacked) AS found,
+           bool_or(q.status = 'answered' AND q.unbacked) AS claimed
       FROM question q GROUP BY q.item_id
   ), tried AS MATERIALIZED (
     SELECT DISTINCT q.item_id, i.id AS image_id, date_trunc('second', i.taken_at) AS shot
@@ -70,7 +74,7 @@ AS $fn$
       CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(q.frames) = 'array' THEN q.frames ELSE '[]'::jsonb END) f(image_id)
       JOIN public.vehicle_images i
         ON i.id = CASE WHEN f.image_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN f.image_id::uuid END
-     WHERE q.answer IS NOT NULL
+     WHERE q.answer IS NOT NULL AND NOT q.unbacked
   ), component AS MATERIALIZED (
     -- one row per thing a standing reading saw in a photo of this vehicle
     SELECT o.id AS observation_id, c.ord, o.structured_data ->> 'image_id' AS image_id, c.j ->> 'label' AS label
@@ -134,6 +138,7 @@ AS $fn$
                 WHEN asked.waiting THEN 'waiting'
                 WHEN coalesce(asked.answers, 0) >= p_max_rounds THEN 'rounds_used'
                 WHEN coalesce(picked.untried, 0) > 0 THEN 'ask'
+                WHEN asked.claimed THEN 'yes_unbacked'
                 WHEN coalesce(line_total.words, 0) < p_least_words THEN 'name_too_short'
                 ELSE 'no_photo_names_it' END AS state
       FROM line LEFT JOIN asked USING (item_id) LEFT JOIN picked USING (item_id) LEFT JOIN line_total USING (item_id)

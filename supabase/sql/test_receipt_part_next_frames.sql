@@ -1,7 +1,7 @@
 -- Contract for 20261230231700_receipt_part_next_frames (disposable PG17). The receipt reader, the question store and the qualification of
 -- answers are the real ones; the page's list of parts and the readings of photos are stubbed here, with invented parts and dates.
 -- Asserts: a line answered without a yes moves on to the photos it did not try whose own reading names the part, and to no other; a line
--- with no photo area can be asked the same way; what each line waits for is said in one word; the check at claim and answer lets such a
+-- with no photo area can be asked the same way; a yes on photos no reading had picked is checked again; what each line waits for is said in one word; the check at claim and answer lets such a
 -- question through while its reasons stand and refuses it when one falls; every other question is checked as before; both answers of one
 -- line are kept by the unchanged qualification; clients cannot run the reader; the rollback puts the earlier check back.
 -- Stub rows in a disposable database: -- ALLOW_RAW_TESTIMONY_WRITE
@@ -100,6 +100,15 @@ BEGIN
   ASSERT (SELECT zone IS NULL AND NOT judgment_needed FROM receipt_work_lines(v, 90, 8) WHERE item_id = pg_temp.fx('d', 2)), 'fixture: line 2 must have no photo area';
   ASSERT (SELECT cardinality(x.image_ids) FROM receipt_part_next_frames(v, 2) x WHERE x.item_id = pg_temp.fx('d', 1)) = 2, 'more photos than asked for';
 
+  -- a yes to the area pick is a claim no reading backs: the part stays open, and the photo it cited can be asked about again
+  q1 := pg_temp.ask(1, NULL, NULL, NULL);
+  PERFORM pg_temp.answer(q1, jsonb_build_object('visible', 'yes', 'installed', 'yes', 'confidence', 0.9, 'image_id', pg_temp.fx('f', 2)));
+  SELECT * INTO r FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1);
+  ASSERT r.state = 'ask' AND r.round = 2 AND r.image_ids = ARRAY[pg_temp.fx('f', 2), pg_temp.fx('f', 4), pg_temp.fx('f', 3), pg_temp.fx('f', 5)],
+    'a yes no reading backs ended the asking, or used up its photos: ' || r::text;
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v, 8, 3, 9) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'yes_unbacked', 'with no photo left to ask, the claim must show';
+  DELETE FROM evidence_judgment_requests WHERE id = q1;
+
   -- the area pick is asked first and answered without a yes: its photos are not offered again
   q1 := pg_temp.ask(1, NULL, NULL, NULL);
   ASSERT receipt_part_visible_ineligibility(q1) = '{}', 'fixture: the ordinary question must pass: ' || receipt_part_visible_ineligibility(q1)::text
@@ -134,6 +143,9 @@ BEGIN
   ASSERT receipt_part_visible_ineligibility(q2) = '{}', 'a photo of the area landed: ' || receipt_part_visible_ineligibility(q2)::text;
   PERFORM pg_temp.answer(q2, jsonb_build_object('visible', 'yes', 'installed', 'yes', 'confidence', 0.9, 'image_id', pg_temp.fx('f', 3)));
   ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'answered_yes', 'a yes did not end the asking';
+  UPDATE evidence_judgment_requests SET answer = answer || '{"installed":"no"}' WHERE id = q2;
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'no_photo_names_it', 'a part seen off the car is not on it, and its photo was tried';
+  UPDATE evidence_judgment_requests SET answer = answer || '{"installed":"yes"}' WHERE id = q2;
 
   -- both answers of the line are kept by the qualification as it was; neither passes for an answer about the current area pick
   ASSERT (SELECT array_agg(q.qualification) FROM receipt_work_judgment_qualification(v) q WHERE q.judgment_id IN (q1, q2))
