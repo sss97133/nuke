@@ -10,6 +10,7 @@ DO $$ BEGIN
     RAISE EXCEPTION 'Requires an empty disposable database'; END IF;
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon NOLOGIN; END IF;
 END $$;
+-- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: stand-in matches production, which has no foreign key on this column (pg_constraint, 2026-12-30)
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year int, make text, model text, listing_url text, asking_price numeric,
   primary_image_url text, is_public boolean DEFAULT true, deleted_at timestamptz, merged_into_vehicle_id uuid, status text, listing_kind text);
 CREATE TABLE public.vehicle_images_public (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), thumbnail_url text,
