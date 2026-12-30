@@ -81,13 +81,19 @@ Location is used on the phone and not sent. No advertising identifier. No third-
 
 ## Screenshots (6.9 inch, 1320 × 2868)
 
-1. The villas free on a January night, on the map. 2. A villa in 3D with its nights. 3. The price a night at each agency.
-4. Tonight on the island. 5. A yacht and its year. 6. A magazine spread. 7. A request and the house's answer.
+1. The villas free on a January night, on the map. 2. A villa in 3D, free that night. 3. The price a night at each agency.
+4. Today on the island. 5. A yacht. 6. Its year. 7. The rental cars free for a week. 8. The magazine.
 
-Taken from the shipped build on live data, never drawn.
+Taken from the shipped build on live data by `UITests/StoreShots.swift`, never drawn. No picture with a private person's name
+in it, so the list of yachts with their reported owners stays out.
 
 ## Left for the account's owner
 
 - The App Privacy, age-rating and content-rights declarations are his signature. Content rights is the one to read
   slowly: the app shows agency photographs, yacht photographs and the printed issues.
-- Submit for review.
+- The EU trader status (App Store Connect, Business). Without it the app is not in the French store, or any other in the EU.
+- The review contact: a name, a telephone number and an email address for Apple's reviewer.
+- Submit for review. The version is set to go out by itself once Apple approves it.
+
+The text and the pictures are put on the draft page with a script kept with the release tools; it reads this file, so what
+stands here is what the page says.
