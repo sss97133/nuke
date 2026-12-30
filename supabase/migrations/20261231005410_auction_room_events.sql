@@ -36,7 +36,12 @@ DECLARE
 BEGIN
   WITH landed AS MATERIALIZED (
     SELECT c.id, c.source_url, c.platform, c.vehicle_id, c.comment_type, c.comment_text, c.bid_amount, c.author_username,
-           c.is_seller, c.posted_at, c.created_at, coalesce(c.bat_comment_id::text, c.source_comment_id, c.id::text) AS native
+           c.is_seller, c.posted_at, c.created_at,
+           -- Only BaT's own number is on both the comment and the taped bid. PCarMarket's bids land in both tables under different ids,
+           -- so away from BaT a bid is named by its second and amount, here and on the tape.
+           CASE WHEN c.bat_comment_id IS NULL AND c.comment_type = 'bid' AND c.bid_amount > 0
+                THEN concat_ws('/', extract(epoch FROM date_trunc('second', c.posted_at))::bigint, trim_scale(c.bid_amount))
+                ELSE coalesce(c.bat_comment_id::text, c.source_comment_id, c.id::text) END AS native
     FROM public.auction_comments c
     JOIN public.vehicles v ON v.id = c.vehicle_id AND v.is_public IS TRUE AND v.deleted_at IS NULL
     WHERE c.created_at > v_since AND c.created_at <= v_now
@@ -58,7 +63,9 @@ BEGIN
   ), taped AS (
     SELECT public.normalize_listing_url_key(b ->> 'source_url') AS lot,
            -- A polled house gives the state of its bidding, not a bid: the same state read twice is one event.
-           CASE WHEN b ->> 'event_kind' = 'bid' THEN b ->> 'source_event_id' ELSE concat_ws('/', b ->> 'bid_count', b ->> 'amount') END AS native,
+           CASE WHEN b ->> 'event_kind' = 'bid' AND b ->> 'house' = 'bringatrailer' THEN b ->> 'source_event_id'
+                WHEN b ->> 'event_kind' = 'bid' THEN concat_ws('/', extract(epoch FROM date_trunc('second', (b ->> 'bid_at')::timestamptz))::bigint, trim_scale((b ->> 'amount')::numeric))
+                ELSE concat_ws('/', b ->> 'bid_count', b ->> 'amount') END AS native,
            b ->> 'source_url' AS url, (b ->> 'vehicle_id')::uuid AS vehicle_id, b ->> 'house' AS house, (b ->> 'amount')::numeric AS amount,
            b ->> 'currency' AS currency, b ->> 'event_kind' <> 'bid' AS polled, (b ->> 'bid_at')::timestamptz AS at, (b ->> 'ingested_at')::timestamptz AS arrived
     FROM jsonb_array_elements(public.live_bid_tape(ceil(extract(epoch FROM v_now - v_since) / 60)::integer) -> 'bids') b

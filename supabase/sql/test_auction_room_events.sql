@@ -30,12 +30,17 @@ SELECT pg_temp.tape('one', 'public-live:1:comment:42:a', '{"public_live_frame":{
 SELECT pg_temp.tape('one', 'public-live:1:comment:43:a', '{"public_live_frame":{"data":{"comment":{"id":43,"bidAmount":5100}}}}', '4 minutes', 'https://bringatrailer.com/listing/one');
 SELECT pg_temp.tape('polled', 'collecting-cars-bid:5:42:1000', '{"amount":1000,"currency":"EUR","bid_count":42}', '3 minutes', 'https://collectingcars.com/for-sale/polled');
 SELECT pg_temp.tape('polled', 'collecting-cars-bid:5:42:1000b', '{"amount":1000,"currency":"EUR","bid_count":42}', '2 minutes', 'https://collectingcars.com/for-sale/polled');
+-- PCarMarket: the same bid in both tables under two ids, and a second bid half a minute later (one statement, so one clock)
+SELECT pg_temp.say('pcm', NULL, '3 minutes', 'bid', 'USD $5,000 bid', 5000.00, posted => '241 seconds', url => 'https://www.pcarmarket.com/auction/pcm', plat => 'pcarmarket'),
+  pg_temp.tape('pcm', 'pcarmarket-bid:1', '{"bid_id":"8c795862-0000-4000-8000-000000000001","amount":5000,"currency":"USD","clock":"source_event_time"}', '4 minutes', 'https://www.pcarmarket.com/auction/pcm'),
+  pg_temp.tape('pcm', 'pcarmarket-bid:2', '{"bid_id":"8c795862-0000-4000-8000-000000000002","amount":5250,"currency":"USD","clock":"source_event_time"}', '210 seconds', 'https://www.pcarmarket.com/auction/pcm');
 CREATE TEMP TABLE a AS SELECT * FROM pg_temp.e();
 SELECT pg_temp.ok('one bid in two tables and under two vehicles is one event', (SELECT count(*) FROM a WHERE j ->> 'id' = 'bringatrailer.com/listing/one#42') = 1);
 SELECT pg_temp.ok('the comment row wins: it knows who', (SELECT j ->> 'user' FROM a WHERE j ->> 'id' LIKE '%one#42') = 'someone');
 SELECT pg_temp.ok('a bid only the tape has still lands', (SELECT (j ->> 'amount', j ->> 'currency') = ('5100', 'USD') FROM a WHERE j ->> 'id' LIKE '%one#43'));
 SELECT pg_temp.ok('a polled state read twice is one event, marked polled', (SELECT count(*) = 1 AND bool_and((j ->> 'polled')::boolean) AND min(j ->> 'house') = 'Collecting Cars' AND min(j ->> 'currency') = 'EUR' FROM a WHERE j ->> 'lot' LIKE 'collectingcars%'));
-SELECT pg_temp.ok('nothing else', (SELECT count(*) FROM a) = 3);
+SELECT pg_temp.ok('a PCarMarket bid in both tables is one event, and the next bid another', (SELECT array_agg((j ->> 'amount')::numeric ORDER BY j ->> 'at') = ARRAY[5000, 5250]::numeric[] AND count(j ->> 'user') = 1 FROM a WHERE j ->> 'url' LIKE '%pcarmarket%'));
+SELECT pg_temp.ok('nothing else', (SELECT count(*) FROM a) = 5);
 DROP TABLE a;
 
 -- kinds, money, seller, contacts
