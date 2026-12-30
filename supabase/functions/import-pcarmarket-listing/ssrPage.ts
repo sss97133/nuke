@@ -51,24 +51,53 @@ export function plausibleAuctionInstant(value: string | undefined | null, now = 
 // "Oct 8, 2026, 6:58 PM": the page renders it in UTC (the bid history's dateTime stamps agree to the minute).
 const CLOCK = /([A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M)/;
 
-export function parseSsrPage(html: string): SsrListing | null {
-  if (!html.includes("Car Details")) return null;
+function detailList(html: string): Map<string, string> {
   const dl = new Map<string, string>();
   for (const m of html.matchAll(/<dt[^>]*>([^<]+)<\/dt><dd[^>]*>([\s\S]*?)<\/dd>/g)) {
     const k = text(m[1]);
     if (k && !dl.has(k)) dl.set(k, text(m[2]));
   }
+  return dl;
+}
+function statsBand(html: string): Map<string, string> {
+  const band = new Map<string, string>();
+  for (const m of html.matchAll(/<span class="flex h-6 items-center"><span[^>]*>([^<]+)<\/span><\/span><p[^>]*>([\s\S]*?)<\/p>/g)) {
+    const k = text(m[1]);
+    if (k && !band.has(k)) band.set(k, text(m[2]));
+  }
+  return band;
+}
+
+export interface LotResult { status: "sold" | "reserve_not_met" | "ended"; amount?: number; endedAt: string; slug: string }
+/**
+ * The result any lot's page states, a watch, a tool kit or a sign included ("Auction Details" / "Watch Details" pages have no
+ * "Car Details"). Null unless the page names its own lot, a close, and "Sold $n" or "Bid to". "open" while bids are taken.
+ */
+export function parseLotResult(html: string): LotResult | "open" | null {
+  const slug = html.match(/property="og:url" content="https?:\/\/(?:www\.)?pcarmarket\.com\/(?:auction|results|marketplace)\/([^"\/?#]+)/)?.[1];
+  const band = statsBand(html);
+  if (!slug) return null;
+  if (band.has("Current bid")) return "open";
+  const clock = detailList(html).get("Ended")?.match(CLOCK)?.[1];
+  const endedAt = clock ? plausibleAuctionInstant(`${clock} UTC`) : undefined;
+  if (!endedAt || Date.parse(endedAt) > Date.now()) return null;
+  const sold = num(band.get("Sold")), bidTo = band.get("Final bid") ?? band.get("Bid to");
+  if (sold) return { status: "sold", amount: sold, endedAt, slug };
+  if (band.has("Sold") || bidTo === undefined) return null;
+  const amount = num(bidTo);
+  return { status: amount ? "reserve_not_met" : "ended", amount, endedAt, slug };
+}
+
+export function parseSsrPage(html: string): SsrListing | null {
+  if (!html.includes("Car Details")) return null;
+  const dl = detailList(html);
   const year = num(dl.get("Year"));
   const make = dl.get("Make");
   const model = dl.get("Model");
   if (!year || !make || !model) return null;
 
   // Stats band: <span ...>Sold|Final bid</span></span><p ...>$127,000</p>
-  const band = new Map<string, string>();
-  for (const m of html.matchAll(/<span class="flex h-6 items-center"><span[^>]*>([^<]+)<\/span><\/span><p[^>]*>([\s\S]*?)<\/p>/g)) {
-    const k = text(m[1]);
-    if (k && !band.has(k)) band.set(k, text(m[2]));
-  }
+  const band = statsBand(html);
   const stat = (label: string) => {
     const m = html.match(new RegExp(`>${label}</p><p[^>]*>(?:<svg[\\s\\S]*?</svg>)?\\s*([0-9,]+)</p>`));
     return m ? num(m[1]) : undefined;
