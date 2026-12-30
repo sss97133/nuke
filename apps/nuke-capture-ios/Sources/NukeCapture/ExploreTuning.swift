@@ -48,11 +48,17 @@ struct ExploreTuning: Equatable {
     static let radiusRange = 25...500
     static let eraRange = 1900...2026
 
-    /// Sources this feed already names, in the same labels CapturedListings and the live board use.
-    static let sourceChoices = [
-        "Bring a Trailer", "Cars & Bids", "Collecting Cars", "PCarMarket", "Craigslist", "Facebook Marketplace",
-        "KSL", "Mecum", "Barrett-Jackson",
-    ]
+    /// The sources the filter offers: every one with a car in the loaded feed, most cars first. A source the
+    /// person already picked stays on the list when none of its cars are loaded, so it can be turned off.
+    static func sourceChoices(in feed: [ExploreFeedItem], picked: [String]) -> [String] {
+        var counts: [String: (name: String, cars: Int)] = [:]
+        for item in feed {
+            let key = sourceKey(item.source)
+            if !key.isEmpty { counts[key, default: (item.source, 0)].cars += 1 }
+        }
+        let loaded = counts.values.sorted { $0.cars != $1.cars ? $0.cars > $1.cars : $0.name < $1.name }.map(\.name)
+        return loaded + picked.filter { name in !loaded.contains { sameSource($0, name) } }
+    }
 
     static let priceBands: [(label: String, min: Double?, max: Double?)] = [
         ("Under $10k", nil, 10_000),

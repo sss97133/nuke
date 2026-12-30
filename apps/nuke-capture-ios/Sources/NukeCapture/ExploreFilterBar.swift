@@ -104,6 +104,7 @@ struct ExploreFilterBar: View {
 struct ExploreTuningSheet: View {
     @State private var draft: ExploreTuning
     let sample: [ExploreFeedItem]
+    private let sourceChoices: [String]
     private let privateSample: Bool
     @State private var includeShown: Bool
     let onApply: (ExploreTuning, Bool) -> Void
@@ -121,6 +122,7 @@ struct ExploreTuningSheet: View {
         _includeShown = State(initialValue: includeShown)
         _draft = State(initialValue: current)
         self.sample = sample
+        sourceChoices = ExploreTuning.sourceChoices(in: sample, picked: current.sources)
         privateSample = current.ebayPrivate
         self.onApply = onApply
     }
@@ -233,10 +235,10 @@ struct ExploreTuningSheet: View {
                     Text("Narrows classified listings. Auction lots have no location on record, so they are not narrowed by place. The count updates after Apply.")
                 }
 
-                if !draft.ebayPrivate {
+                if !draft.ebayPrivate, !sourceChoices.isEmpty {
                     Section("Source") {
                         chipRow {
-                            ForEach(ExploreTuning.sourceChoices, id: \.self) { name in
+                            ForEach(sourceChoices, id: \.self) { name in
                                 toggleChip(title: name, selected: draft.hasSource(name), logo: name) {
                                     draft.toggleSource(name)
                                 }
