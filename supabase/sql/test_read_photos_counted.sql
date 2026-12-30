@@ -1,5 +1,5 @@
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
--- Contract for 20261230234500_read_photos_counted (scripts/ci/run-db-contracts.sh runs it).
+-- Contract for 20261231001800_read_photos_counted (scripts/ci/run-db-contracts.sh runs it).
 -- Production's bodies come from the undo file. Asserts: before, a completed photo is neither counted nor listed; after, both states
 -- are counted by the trigger on insert, update and delete and by the recount, which corrects what was stored under the old rule;
 -- the list shows a scene the app knows, writes other types out, drops the Apple ML tail, keeps labels where there are any, never
@@ -29,7 +29,7 @@ CREATE TABLE public.user_image_counts (
   n_capture_analyzed integer NOT NULL DEFAULT 0, n_capture_pending integer NOT NULL DEFAULT 0,
   n_capture_filed integer NOT NULL DEFAULT 0, n_capture_taken integer NOT NULL DEFAULT 0, recorded_at timestamptz DEFAULT now());
 CREATE TABLE public.user_image_deep_reads (image_id uuid PRIMARY KEY, user_id uuid NOT NULL, updated_at timestamptz);
-\ir revert_20261230234500_read_photos_counted.sql
+\ir revert_20261231001800_read_photos_counted.sql
 CREATE TRIGGER trg_user_image_counts_ins AFTER INSERT ON public.vehicle_images REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.track_user_image_counts();
 CREATE TRIGGER trg_user_image_counts_upd AFTER UPDATE ON public.vehicle_images REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.track_user_image_counts();
 CREATE TRIGGER trg_user_image_counts_del AFTER DELETE ON public.vehicle_images REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.track_user_image_counts();
@@ -58,8 +58,8 @@ DO $$ BEGIN
 END $$;
 CREATE TABLE public.t_keys AS SELECT (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(public.t_row('labelled')) k) AS keys, public.t_row('labelled') AS labelled;
 
-\ir ../migrations/20261230234500_read_photos_counted.sql
-\ir ../migrations/20261230234500_read_photos_counted.sql
+\ir ../migrations/20261231001800_read_photos_counted.sql
+\ir ../migrations/20261231001800_read_photos_counted.sql
 DO $$
 DECLARE r jsonb;
 BEGIN
@@ -99,7 +99,7 @@ DELETE FROM public.vehicle_images WHERE file_name IN ('copy', 'labelled');
 INSERT INTO public.vehicle_images (user_id, source, ai_processing_status, taken_at) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'capture_relay_ios', 'completed', '2024-06-01'), ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'user_upload', 'completed', '2024-06-01');
 DO $$ BEGIN ASSERT public.t_count() = 11, 'two deleted, one phone photo in, an upload from elsewhere not counted'; END $$;
 
-\ir revert_20261230234500_read_photos_counted.sql
+\ir revert_20261231001800_read_photos_counted.sql
 SELECT DISTINCT format('SELECT public.backfill_user_image_counts(%L, %L, %L)', user_id, make_date(y, 1, 1), make_date(y + 1, 1, 1))
   FROM (SELECT user_id, extract(year FROM taken_day)::int AS y FROM public.user_image_counts WHERE n_capture <> 0 AND taken_day IS NOT NULL) d
 \gexec
@@ -113,7 +113,7 @@ CREATE OR REPLACE FUNCTION public.backfill_user_image_counts(p_user_id uuid, p_f
 -- In a transaction the guard's error stops the rest; had it let the file through, COMMIT would keep the replacement.
 \set ON_ERROR_STOP off
 BEGIN;
-\ir ../migrations/20261230234500_read_photos_counted.sql
+\ir ../migrations/20261231001800_read_photos_counted.sql
 COMMIT;
 \set ON_ERROR_STOP on
 DO $$ BEGIN

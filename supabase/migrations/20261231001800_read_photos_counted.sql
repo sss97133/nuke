@@ -21,7 +21,7 @@
 --   \gexec
 --
 -- No row is written here. Contract: supabase/sql/test_read_photos_counted.sql
--- Undo: supabase/sql/revert_20261230234500_read_photos_counted.sql, then the same recount.
+-- Undo: supabase/sql/revert_20261231001800_read_photos_counted.sql, then the same recount.
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 

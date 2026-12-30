@@ -1,4 +1,4 @@
--- Undo of 20261230234500_read_photos_counted.sql. Then recount, so the stored counts follow the old rule again:
+-- Undo of 20261231001800_read_photos_counted.sql. Then recount, so the stored counts follow the old rule again:
 --   SELECT DISTINCT format('SELECT public.backfill_user_image_counts(%L, %L, %L)', user_id, make_date(y, 1, 1), make_date(y + 1, 1, 1))
 --     FROM (SELECT user_id, extract(year FROM taken_day)::int AS y FROM public.user_image_counts WHERE n_capture <> 0 AND taken_day IS NOT NULL) d
 --   \gexec
