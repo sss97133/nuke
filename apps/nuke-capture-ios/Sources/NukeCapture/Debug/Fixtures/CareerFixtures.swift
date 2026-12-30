@@ -1,10 +1,11 @@
 // CareerFixtures.swift — an invented photo library for the Photos tab: ten full years, sixteen thin old ones, six places
 // and twenty-four cars that exist nowhere. The map is computed from the invented days by the server's own rules (runs
 // joined over gaps up to 30 days, places ranked by days, one letter per day), so its numbers agree with each other. So
-// are the work records: one per car and UTC day, which cuts an afternoon in two and puts its evening on the next date.
+// are the work records, one per car and UTC day, which cuts an afternoon in two and puts its evening on the next date, and
+// the days worked, which are the days the photos were taken on where they were taken.
 // Scenarios: career, career-old (a server that doesn't send each day's place and takes no names or refusals),
 // career-stale, career-not-built (the phone's days only), career-empty, career-fails.
-// career-files answers from NUKE_FIXTURE_CAREER_DIR on the Mac (map, sessions, places, cars, phone .json), to look at a
+// career-files answers from NUKE_FIXTURE_CAREER_DIR on the Mac (map, days, sessions, places, cars, phone .json), to look at a
 // real library without signing in as anyone. Those files are private: never commit one. Writers still stop here.
 // DEBUG only; shared with the unit tests.
 
@@ -165,6 +166,7 @@ enum CareerFixtures {
     nonisolated(unsafe) private static var given: [String: String] = [:]
     /// Days called wrong during this run, with the reason.
     nonisolated(unsafe) private static var refused: [String: String] = [:]
+    nonisolated(unsafe) private static var right: Set<String> = []
 
     static func map(_ library: Library = library, days letters: Bool, status: String = "current", names takesNames: Bool = true) -> [String: Any] {
         var seen: [Int: [Int]] = [:]
@@ -219,13 +221,37 @@ enum CareerFixtures {
     }
 
     private static var sessionRows: [[String: Any]] {
-        let gone = lock.withLock { refused }
-        return rows(library).filter { gone[$0["id"] as? String ?? ""] == nil }
+        let (gone, right) = lock.withLock { (refused, right) }
+        return rows(library, right: right).filter { gone[$0["id"] as? String ?? ""] == nil }
     }
-    static func rows(_ library: Library) -> [[String: Any]] {
+    static func rows(_ library: Library, right: Set<String> = []) -> [[String: Any]] {
         library.sessions.map { s in
             ["id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "start_time": time(s.shots[0]), "end_time": time(s.shots[s.shots.count - 1]),
-             "title": orNull(s.title), "place_id": orNull(s.place.map(place)), "image_count": s.shots.count, "owner_confirmed_at": NSNull()]
+             "title": orNull(s.title), "image_count": s.shots.count, "owner_confirmed_at": orNull(right.contains(s.id) ? "2020-01-01T00:00:00Z" : nil)]
+        }
+    }
+
+    /// work_days(), by the server's rules. What overlaps on one car is one visit, a merged car's records with it. A visit
+    /// stands on the days its records begin and end on where they were made; one without a place goes by the one before.
+    static func days(_ library: Library, without gone: [String: String] = [:], right: Set<String> = []) -> [[String: Any]] {
+        var visits: [Int: [(days: Set<Int>, ids: [String], place: Int?, end: Int)]] = [:], clock = spots[0].clock
+        for s in library.sessions.filter({ $0.user == FixtureBackend.clientId && gone[$0.id] == nil }).sorted(by: { ($0.shots[0], $0.id) < ($1.shots[0], $1.id) }) {
+            clock = s.place.map { spots[$0].clock } ?? clock
+            let start = s.shots[0], end = s.shots[s.shots.count - 1], on = s.car == merged ? 2 : s.car
+            let days = Set([start, end].map { CareerDay.at($0 + clock) })
+            if let last = visits[on]?.last, start <= last.end {
+                visits[on]?.removeLast()
+                visits[on]?.append((last.days.union(days), last.ids + [s.id], last.place ?? s.place, max(last.end, end)))
+            } else { visits[on, default: []].append((days, [s.id], s.place, end)) }
+        }
+        return visits.sorted { $0.key < $1.key }.flatMap { on, visits in
+            Set(visits.flatMap(\.days)).sorted().map { day -> [String: Any] in
+                let here = visits.filter { $0.days.contains(day) }, beside = Set(here.flatMap(\.days)).subtracting([day]).sorted().map(CareerDay.key)
+                return ["user_id": FixtureBackend.clientId, "vehicle_id": car(on), "day": CareerDay.key(day), "day_from": "place",
+                        "place_id": orNull(here.compactMap(\.place).first.map(place)), "session_ids": here.flatMap(\.ids),
+                        "also_days": beside.isEmpty ? NSNull() : beside as Any, "minutes": NSNull(),
+                        "confirmed": here.allSatisfy { !right.isDisjoint(with: $0.ids) }]
+            }
         }
     }
     private static func time(_ second: Int) -> String {
@@ -309,8 +335,8 @@ enum CareerFixtures {
         func send(_ value: Any) -> (Int, Data) {
             (200, (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data())
         }
-        let files = ["/rest/v1/rpc/library_career_map": "map.json", "/rest/v1/work_sessions": "sessions.json",
-                     "/rest/v1/v_library_career_work": "places.json", "/rest/v1/vehicles": "cars.json"]
+        let files = ["/rest/v1/rpc/library_career_map": "map.json", "/rest/v1/rpc/work_days": "days.json", "/rest/v1/work_sessions": "sessions.json",
+                     "/rest/v1/v_library_places_named": "places.json", "/rest/v1/vehicles": "cars.json"]
         if scenario == "career-files", let name = files[path] {
             return (200, file(name) ?? Data("[]".utf8))
         }
@@ -338,16 +364,25 @@ enum CareerFixtures {
             return send(["sessions": (args["p_session_ids"] as? [String] ?? []).map {
                 ["session_id": $0, "status": refuse($0, args["p_reason"] as? String)]
             }])
+        case "/rest/v1/rpc/work_days":
+            let (gone, right) = lock.withLock { (refused, right) }
+            return send(worked ? days(library, without: gone, right: right) : [])
         case "/rest/v1/work_sessions": return send(worked ? sessionRows : [])
-        case "/rest/v1/v_library_career_work":
-            return send(spots.indices.map { ["user_id": FixtureBackend.clientId, "place_id": place($0), "place": orNull(spots[$0].name),
-                                             "area": orNull(spots[$0].area)] as [String: Any] })
+        case "/rest/v1/v_library_places_named":
+            let given = lock.withLock { given }
+            return send(spots.indices.map { n -> [String: Any] in
+                let mine = given[place(n)]
+                return ["user_id": FixtureBackend.clientId, "place_id": place(n), "name": orNull(mine ?? spots[n].name), "area": orNull(spots[n].area),
+                        "name_ambiguous": mine == nil && spots[n].unsure]
+            })
         case "/rest/v1/vehicles": return send(carRows)
         case "/rest/v1/vehicle_images": return photos(request).map(send)
         case "/rest/v1/rpc/confirm_work_sessions_bulk":
             let args = body(request)
             FixtureBackend.log.record(rpc: "confirm_work_sessions_bulk", args: args)
-            return send((args["p_session_ids"] as? [String])?.count ?? 0)
+            let ids = args["p_session_ids"] as? [String] ?? []
+            lock.withLock { args["p_confirm"] as? Bool == true ? right.formUnion(ids) : right.subtract(ids) }
+            return send(ids.count)
         case "/rest/v1/rpc/record_library_place_name":
             let args = body(request), id = (args["p_place_id"] as? String ?? "").lowercased()
             FixtureBackend.log.record(rpc: "record_library_place_name", args: args)

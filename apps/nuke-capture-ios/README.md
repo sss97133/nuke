@@ -421,19 +421,21 @@ Standing rules the code carries:
   `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it over the simulator's own library; `ignition-days` shows the first run's
   step (no session, no site write, Continue inert).
 - **Photos opens on the years** (`Career/`). Every year is one row of the same day squares, all on one scale: a full
-  square is a day with work on record (`work_sessions`), a dot is a day with photos only, and the colour is the place.
+  square is a day with work on record (`work_days()`), a dot is a day with photos only, and the colour is the place.
   A day's place comes from `library_career_map()`'s `years[].days`, one letter per day. A letter is a rank in that
   year's own `top_places`, so the colour follows the `place_id` it points at, never the letter. Without the letters (an
   older reply) dots are grey: a `span` joins gaps up to 30 days, so it never colours a single day. Three places have
   their own colour, chosen by days and ordered by when they began; violet is a known place elsewhere, grey is a day
   whose place isn't known. The five colours pass every pair in light, dark and colour-blind sight; check a change
   against all pairs. Tapping a colour makes the whole screen about it (`CareerYear.only`): days, cars and both totals.
-  A work day is the day its photos were taken, cut as the map cuts it: UTC plus 240 seconds per degree of longitude, by
-  the record's place, else by the place with the most days, never by the phone's clock. `work_sessions` holds one row
-  per car and UTC day, which in America runs from one afternoon to the next, so a row can stand on two days
-  (`Session.days`). A square is every row with photos of that day, a merged car's too: it counts once and is answered
-  in one call, each id once. "Not right" names the day beside it that goes with it. `CareerFold.workDays` is the one
-  place that knows this; a server read of local days replaces it.
+  Which days were worked is the server's to say. `work_days()` has one row per car and day, cut where the photos were
+  taken, with merged cars as one; the app counts its rows and moves none, so the phone and the web show the same number.
+  Each row names the records behind it (`session_ids`). A record in `work_sessions` is one car on one UTC day, which in
+  America runs from one afternoon to the next, so two days can rest on the same one. It is read for its photo count, its
+  words and its times; its photos are cut between two such days at midnight there. A day is answered with all its
+  records in one call, each id once. "Not right" names another day only when nothing else stands on it
+  (`CareerFold.also`): `also_days` also lists days that stay. Names of places outside a year's list come from
+  `v_library_places_named`.
   A year opens in place: bigger squares, its places, its cars, each with its own days along the year. Cars are counted
   after following merges, and work on removed or unreadable records is listed apart. Read `work_sessions` with
   `user_id` = the signed-in person: row security also returns other people's sessions on a shared car
@@ -441,16 +443,16 @@ Standing rules the code carries:
   `confirm_work_sessions_bulk`; Undo clears only what that tap confirmed. "Not right" is kept on the phone with its
   reason and time (`WorkDaySkips.Note`) and sent with `refuse_work_sessions`: one call per answer, in order, tried again
   each time the tab opens until the server gives a status that ends it (`CareerReader.ends`). Only then do the words
-  "stays on this phone" go. The server takes a refused day off `work_sessions`, so it is read from `work_day_refusals`;
-  it counts nowhere and its row stays, with Undo. An Undo sends `p_reason` as null, never without the key. "Another car"
-  does not move the photos. `work_sessions.title` is a model's reading: it is shown with the day, labelled as read from
-  the photos, and a day whose reading says "off-subject" is left out of a one-tap "right". A place is named with
-  `record_library_place_name`, offered only when the map's places carry `named_by`; never write `user_sites` for it.
-  The phone's own photo days, without screenshots, add dots when Photos access is on and are sent nowhere; photos
-  without a location go by the time zone of the place with the most days. The camera
-  roll is one tap away (`photos.library`). Fixture scenarios: `career`, `career-old`, `career-stale`,
-  `career-not-built`, `career-empty`, `career-fails` (`CareerFixtures.swift`, an
-  invented library of 26 years); `career-files` reads local, private files to look at a real one.
+  "stays on this phone" go. The server takes a refused record off both reads, so it is read from `work_day_refusals`,
+  which has its UTC date and no times; it counts nowhere and its row stays, with Undo. An Undo sends `p_reason` as
+  null, never without the key. "Another car" does not move the photos. `work_sessions.title` is a model's reading: it is
+  shown with the day, labelled as read from the photos, and a day whose reading says "off-subject" is left out of a
+  one-tap "right". A place is named with `record_library_place_name`, offered only when the map's places carry
+  `named_by`; never write `user_sites` for it. The phone's own photo days, without screenshots, add dots when Photos
+  access is on and are sent nowhere; photos without a location go by the time zone of the place with the most days. The
+  camera roll is one tap away (`photos.library`). Fixture scenarios: `career`, `career-old`, `career-stale`,
+  `career-not-built`, `career-empty`, `career-fails` (`CareerFixtures.swift`, an invented library of 26 years);
+  `career-files` reads local, private files to look at a real one.
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled
   out of Release: `NUKE_DEBUG_VEHICLE_ID=<uuid>` roots on a profile as anon, `NUKE_DEBUG_SCREEN=app|

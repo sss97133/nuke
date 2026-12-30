@@ -22,12 +22,24 @@ final class CareerRecordTests: XCTestCase {
         #"{"year":\#(y),"dated_rows":100,"located_days":\#(located)\#(days.map { #","days":"\#($0)""# } ?? ""),"top_places":[\#(places.joined(separator: ","))]}"#
     }
     private func current(_ years: [String]) -> String { #"{"user_id":"u","status":"current","years":[\#(years.joined(separator: ","))]}"# }
-    /// Noon in UTC unless its times are given, so its date is its day on every clock used here.
-    private func session(_ id: String, _ date: String, _ from: String = "12:00", to: String? = nil, car: String = "car", place: String? = "a",
-                         user: String? = nil, photos: Int = 1, title: String? = nil, confirmed: Bool = false) -> CareerSessionWire {
-        .init(id: id, user_id: user ?? me, start_time: "\(date)T\(from):00.123456+00:00", end_time: "\(date)T\(to ?? from):30+00:00", vehicle_id: car,
-              place_id: place, owner_confirmed_at: confirmed ? "2030-01-01T00:00:00Z" : nil, title: title, image_count: photos)
+    /// One car on one day, as work_days() returns it.
+    private func work(_ ids: String..., on date: String, car: String = "car", place: String? = "a", also: [String] = [], user: String? = nil,
+                      confirmed: Bool = false) -> CareerWorkWire {
+        .init(user_id: user ?? me, vehicle_id: car, day: date, place_id: place, session_ids: ids, also_days: also.isEmpty ? nil : also, confirmed: confirmed)
     }
+    /// One of the records behind it. Noon in UTC unless its times are given.
+    private func session(_ id: String, _ date: String, _ from: String = "12:00", to: String? = nil, car: String = "car", user: String? = nil,
+                         photos: Int = 1, title: String? = nil, confirmed: Bool = false) -> CareerSessionWire {
+        .init(id: id, user_id: user ?? me, start_time: "\(date)T\(from):00.123456+00:00", end_time: "\(date)T\(to ?? from):30+00:00", vehicle_id: car,
+              owner_confirmed_at: confirmed ? "2030-01-01T00:00:00Z" : nil, title: title, image_count: photos)
+    }
+    private func made(_ rows: [CareerWorkWire], _ sessions: [CareerSessionWire] = [], from old: CareerRecord = CareerRecord()) -> CareerRecord {
+        var record = old
+        record.take(rows, total: rows.count, user: me)
+        record.take(sessions, user: me)
+        return record
+    }
+    private func days(_ record: CareerRecord) -> [CareerYear.WorkDay] { CareerFold.workDays(record.work, in: record) }
     private func refusal(_ id: String, _ date: String, car: String = "car", reason: String = "car", user: String? = nil) -> CareerRefusalWire {
         .init(session_id: id, user_id: user ?? me, vehicle_id: car, session_date: date, reason: reason, place_id: "a")
     }
@@ -64,29 +76,49 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertEqual(record.label("b"), "Sampleton")
         XCTAssertEqual(record.label("c"), "Unnamed place")
         XCTAssertNil(record.label("d"), "a place that wasn't read is not an unnamed one")
-        record.take([.init(user_id: me, place_id: "a", place: "Other words", area: nil), .init(user_id: me, place_id: "d", place: "Far Shop", area: nil),
-                     .init(user_id: other, place_id: "e", place: "Not mine", area: nil)], user: me)
+        record.take([.init(user_id: me, place_id: "a", name: "Other words", area: nil, name_ambiguous: false), .init(user_id: me, place_id: "d", name: "Far Shop", area: nil, name_ambiguous: true),
+                     .init(user_id: other, place_id: "e", name: "Not mine", area: nil, name_ambiguous: nil)], user: me)
         XCTAssertEqual(record.label("a"), "Test Yard", "the map's own words stay")
         XCTAssertEqual(record.label("d"), "Far Shop")
+        XCTAssertEqual(record.places["d"]?.unsure, true)
         XCTAssertNil(record.label("e"))
     }
 
     // MARK: Whose days
 
+    func testAWorkDayAsTheServerWritesIt() throws {
+        let rows = try JSONDecoder().decode([CareerWorkWire].self, from: Data("""
+            [{"user_id":"\(me)","vehicle_id":"car","day":"2030-05-02","day_from":"last place","place_id":null,"session_ids":["1","2"],"also_days":null,"minutes":95,"confirmed":true},
+             {"user_id":"\(me)","vehicle_id":"car","day":"2030-05-04","day_from":"place","place_id":"a","session_ids":["3"],"also_days":["2030-05-03","2030-05-05"],"minutes":null,"confirmed":false}]
+            """.utf8))
+        var record = CareerRecord()
+        record.take(rows, total: 5, user: me)
+        XCTAssertEqual(record.work, [.init(car: "car", day: day("2030-05-02"), place: nil, sessions: ["1", "2"], confirmed: true),
+                                     .init(car: "car", day: day("2030-05-04"), place: "a", sessions: ["3"], beside: [day("2030-05-03"), day("2030-05-05")])])
+        XCTAssertEqual(record.workUnread, 3)
+        // Nothing was read of the records behind them. The days stand, and an answer still names every record.
+        XCTAssertEqual(days(record).map(\.photos), [nil, nil])
+        XCTAssertEqual(CareerFold.records(days(record)).map(\.id), ["3", "1", "2"])
+        XCTAssertEqual(CareerModel.Answers(days(record)).right.map(\.day), [day("2030-05-02")])
+    }
+
     func testAnotherPersonsDayOnTheSameCarIsNeverMine() {
         var record = CareerRecord()
-        record.take([session("mine", "2030-05-01"), session("theirs", "2030-05-02", user: other), session("mine", "2030-05-01")], total: 1, user: me.uppercased())
-        XCTAssertEqual(record.sessions.map(\.id), ["mine"], "and a row that came on two pages counts once")
-        XCTAssertEqual(record.sessionsUnread, 0)
-        record.take([session("mine", "2030-05-01")], total: 4, user: me)
-        XCTAssertEqual(record.sessionsUnread, 3)
+        record.take([work("mine", on: "2030-05-01"), work("theirs", on: "2030-05-02", user: other), work("mine", on: "2030-05-01")], total: 2, user: me.uppercased())
+        record.take([session("mine", "2030-05-01"), session("theirs", "2030-05-02", user: other)], user: me.uppercased())
+        XCTAssertEqual(record.work.map(\.sessions), [["mine"]], "and a row that came on two pages counts once")
+        XCTAssertEqual(record.workUnread, 0)
+        XCTAssertEqual(record.sessions.keys.sorted(), ["mine"])
         XCTAssertEqual(CareerFold.years(record, device: nil, today: day("2030-12-31")).first?.workDays, 1)
     }
 
-    func testWorkFollowsAMergedCarAndSaysWhenACarIsGoneOrCannotBeRead() {
-        var record = CareerRecord()
-        record.take([session("1", "2030-05-01", car: "copy"), session("2", "2030-05-02", car: "kept"), session("3", "2030-05-03", car: "gone"),
-                     session("4", "2030-05-04", car: "hidden"), session("5", "2030-05-05", car: "loop")], total: 5, user: me)
+    func testACarSaysWhenItIsGoneOrCannotBeReadAndItsPhotosAreFoundWhereTheyAreFiled() {
+        var record = made([work("1", on: "2030-05-01", car: "kept"), work("2", on: "2030-05-02", car: "kept"), work("3", on: "2030-05-03", car: "gone"),
+                           work("7", on: "2030-05-03", car: "loop"), work("4", on: "2030-05-04", car: "hidden"), work("5", on: "2030-05-05", car: "loop")],
+                          [session("1", "2030-05-01", car: "copy"), session("2", "2030-05-02", car: "kept"), session("3", "2030-05-03", car: "gone"),
+                           session("7", "2030-05-03", car: "loop"), session("4", "2030-05-04", car: "hidden"), session("5", "2030-05-05", car: "loop")])
+        // A refusal names the car as it was filed then.
+        record.take([refusal("6", "2030-05-06", car: "copy")], user: me)
         record.take([carRow("copy", into: "middle", deleted: true), carRow("kept"), carRow("gone", deleted: true), carRow("loop", into: "loop")])
         XCTAssertEqual(record.missingCars, ["hidden", "middle"])
         record.take([carRow("middle", into: "kept", deleted: true)])
@@ -100,15 +132,16 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertEqual(year.carCount, 1)
         XCTAssertEqual(CareerFold.totals([year]).cars, 1)
         XCTAssertEqual(CareerFold.totals([year]).workDays, 5)
-        // Photos are asked for by the ids they are kept under; "removed" is none.
-        XCTAssertEqual(year.cars.flatMap { car in car.days.map { $0.cars(car.owner) } }, [["kept"], ["kept", "copy"], ["loop"], ["gone"], ["hidden"]])
+        XCTAssertEqual(year.cars[1].days.map { $0.sessions.map(\.id) }, [["5"], ["3", "7"]], "two removed cars on one day are one row")
+        // Photos are asked for by the ids they are filed under; "removed" is none.
+        XCTAssertEqual(year.cars.flatMap { car in car.days.map { $0.cars(car.owner) } },
+                       [["kept", "copy"], ["kept"], ["kept", "copy"], ["loop"], ["gone", "loop"], ["hidden"]])
     }
 
     // MARK: Days the person called wrong
 
     func testARefusedDayCountsNowhereAndItsRowStaysWhereItWas() {
-        var record = CareerRecord()
-        record.take([session("1", "2030-05-01", car: "a"), session("2", "2030-05-02", car: "a"), session("3", "2030-05-03", car: "b")], total: 3, user: me)
+        var record = made([work("1", on: "2030-05-01", car: "a"), work("2", on: "2030-05-02", car: "a"), work("3", on: "2030-05-03", car: "b")])
         record.take([carRow("a"), carRow("b"), carRow("c")])
         record.take([refusal("4", "2030-05-04", car: "b"), refusal("5", "2030-05-05", car: "c", reason: "date"), refusal("6", "2030-05-06", car: "c"),
                      refusal("7", "2030-05-07", car: "c"), refusal("8", "2030-05-08", user: other)], user: me)
@@ -125,149 +158,187 @@ final class CareerRecordTests: XCTestCase {
     }
 
     func testARefusalStandsUntilTheServerSaysOtherwise() {
-        var record = CareerRecord()
-        record.take([session("1", "2030-05-01")], total: 1, user: me)
+        var record = made([work("1", on: "2030-05-01")])
         record.take([refusal("2", "2030-05-02", reason: "work")], user: me)
         // Only the work days were read again.
-        record.take([session("1", "2030-05-01")], total: 1, user: me)
-        XCTAssertEqual(record.sessions.map(\.refusal), [nil, .init(reason: .work)])
-        // It was taken back somewhere else.
-        record.take([session("1", "2030-05-01"), session("2", "2030-05-02")], total: 2, user: me)
-        XCTAssertEqual(record.sessions.map(\.id), ["1", "2"])
-        XCTAssertEqual(record.sessions.map(\.refusal), [nil, nil])
+        record.take([work("1", on: "2030-05-01")], total: 1, user: me)
+        XCTAssertEqual(record.work.map(\.sessions), [["1"], ["2"]])
+        XCTAssertEqual(record.refused, ["2": .init(reason: .work)])
+        // It was taken back somewhere else: the server lists only what stands.
+        record.take([work("1", on: "2030-05-01"), work("2", on: "2030-05-02")], total: 2, user: me)
+        XCTAssertEqual(record.work.map(\.sessions), [["1"], ["2"]])
+        XCTAssertTrue(record.refused.isEmpty)
         // It landed between the two reads.
         record.take([refusal("2", "2030-05-02")], user: me)
-        XCTAssertEqual(record.sessions.map(\.refusal), [nil, .init(reason: .car)])
+        XCTAssertEqual(record.work.map(\.sessions), [["1"], ["2"]], "one row, not one more for the refusal")
+        XCTAssertEqual(record.refused, ["2": .init(reason: .car)])
         record.take(nil as [CareerRefusalWire]?, user: me)
         XCTAssertFalse(record.canRefuse, "a server without the table takes no refusal")
-        XCTAssertEqual(record.sessions.map(\.refusal), [nil, nil])
+        XCTAssertTrue(record.refused.isEmpty)
     }
 
-    /// The refusals have a record's date and nothing else, so what this phone has seen of the day is kept.
-    func testADayRefusedElsewhereKeepsItsTimesAndPhotos() {
-        var record = west
-        record.take([session("1", "2030-05-02", "02:00", to: "04:00", photos: 7, title: "Front brakes apart")], total: 1, user: me)
+    /// The refusals have a record's UTC date and nothing else, so what this phone has seen of the day is kept.
+    func testADayRefusedElsewhereKeepsItsRowPhotosAndWords() {
+        var record = made([work("1", on: "2030-05-01")], [session("1", "2030-05-02", "02:00", to: "04:00", photos: 7, title: "Front brakes apart")], from: west)
         record.take([refusal("1", "2030-05-02"), refusal("2", "2030-05-09")], user: me)
-        record.take([], total: 0, user: me)
-        XCTAssertEqual(record.sessions.map(\.days), [[day("2030-05-01")], [day("2030-05-09")]], "of the other only its date is known")
-        XCTAssertEqual(record.sessions.map(\.photos), [7, 0])
-        XCTAssertEqual(record.sessions.map(\.title), ["Front brakes apart", nil])
-        XCTAssertEqual(record.sessions.compactMap(\.refusal).count, 2)
+        record = made([], from: record)
+        XCTAssertEqual(days(record).map(\.day), [day("2030-05-09"), day("2030-05-01")], "of the other only its date is known")
+        XCTAssertEqual(days(record).map(\.photos), [nil, 7])
+        XCTAssertEqual(days(record).map { $0.titles(alone: false) }, [[], ["Front brakes apart"]])
+        XCTAssertFalse(days(record).contains(where: \.stands))
+        XCTAssertEqual(days(record)[0].hours.from, day("2030-05-09") * 86_400, "its photos are those of the UTC date")
         // Taken back elsewhere, and the work days can't be read: a day known only by its date is no work day.
         record.take([] as [CareerRefusalWire]?, user: me)
-        XCTAssertEqual(record.sessions.map(\.id), ["1"])
-        XCTAssertNil(record.sessions[0].refusal)
+        XCTAssertEqual(days(record).map(\.day), [day("2030-05-01")])
+        XCTAssertTrue(days(record)[0].stands)
+    }
+
+    /// One record of a day refused somewhere else, and one that stands. The day counts by the one that stands; the other
+    /// stays under it, read after read, so an answer is still about both.
+    func testARecordRefusedElsewhereStaysUnderItsDay() {
+        let kept = session("kept", "2030-05-01", "17:00", to: "23:00", photos: 4), gone = session("gone", "2030-05-02", "02:00", to: "22:00", photos: 9)
+        var record = made([work("kept", "gone", on: "2030-05-01", also: ["2030-05-02"]), work("gone", on: "2030-05-02", also: ["2030-05-01"])], [kept, gone], from: west)
+        XCTAssertEqual(days(record).map(\.photos), [nil, nil])
+        for read in 1...2 {
+            record.take([refusal("gone", "2030-05-02")], user: me)
+            record = made([work("kept", on: "2030-05-01", confirmed: read == 2)], [kept], from: record)
+            XCTAssertEqual(days(record).map(\.day), [day("2030-05-02"), day("2030-05-01")], "read \(read)")
+            XCTAssertEqual(days(record).map(\.stands), [false, true])
+            XCTAssertEqual(days(record).map { Set($0.sessions.map(\.id)) }, [["gone"], ["kept", "gone"]])
+            XCTAssertEqual(days(record).map(\.photos), [nil, 4])
+            XCTAssertEqual(days(record)[1].hours.to, day("2030-05-01") * 86_400 + 23 * 3600 + 30)
+            XCTAssertEqual(CareerFold.also([days(record)[1]]), [], "the second day doesn't count any more")
+            XCTAssertEqual(CareerModel.Answers(days(record)).right.count, read - 1)
+        }
+        // Taken back elsewhere, it is under both days again.
+        record.take([] as [CareerRefusalWire]?, user: me)
+        record = made([work("kept", "gone", on: "2030-05-01", also: ["2030-05-02"]), work("gone", on: "2030-05-02", also: ["2030-05-01"])], [kept, gone], from: record)
+        XCTAssertEqual(record.work.count, 2)
+        XCTAssertEqual(days(record).map(\.stands), [true, true])
     }
 
     // MARK: The days a record stands on
 
-    func testADayIsCutByTheClockOfThePlace() throws {
-        var record = try map(current([
+    func testEachPlaceHasItsClockAndTheUsualOneStandsInForTheRest() throws {
+        let record = try map(current([
             year(2030, [place("west", days: 9, rank: 1, extra: #","centroid":[40,-120]"#), place("east", days: 5, rank: 2, extra: #","centroid":[0,150]"#),
                         place("bare", days: 1, rank: 3, extra: #","centroid":null"#)]),
             year(2029, [place("east", days: 3, rank: 1, extra: #","centroid":[0,150]"#)])]))
-        XCTAssertEqual(record.places["west"]?.clock, -28_800)
-        XCTAssertNil(record.places["bare"]?.clock)
         XCTAssertEqual(record.usual, .init(clock: -28_800, zone: "America/Los_Angeles"), "nine days there, eight in the east over both years")
-        record.take([session("evening", "2030-05-02", "02:00", to: "05:00", place: "west"), session("daytime", "2030-05-03", "18:00", to: "20:00", place: "west"),
-                     session("morning", "2030-08-10", "20:00", to: "22:00", place: "east"),
-                     // Without a clock of their own they go by the usual place's.
-                     session("unplaced", "2030-05-08", "03:00", place: nil), session("unlisted", "2030-08-11", "07:00", place: "bare")], total: 5, user: me)
-        XCTAssertEqual(record.sessions.map(\.days), ["2030-05-01", "2030-05-03", "2030-08-11", "2030-05-07", "2030-08-10"].map { [day($0)] })
-        // No place at all: the server's own date.
-        var bare = CareerRecord()
-        bare.take([session("1", "2030-05-02", "02:00", place: nil)], total: 1, user: me)
-        XCTAssertEqual(bare.sessions[0].days, [day("2030-05-02")])
-        // The map came late: the days already read move to where they belong.
-        record.places = [:]
-        record.take([session("evening", "2030-05-02", "02:00", place: "west")], total: 1, user: me)
-        record.take(try JSONDecoder().decode(CareerMapWire.self, from: Data(current([year(2030, [place("west", days: 9, rank: 1, extra: #","centroid":[40,-120]"#)])]).utf8)))
-        XCTAssertEqual(record.sessions[0].days, [day("2030-05-01")])
+        XCTAssertEqual(["west", "east", "bare", "unlisted", nil].map(record.clock), [-28_800, 36_000, -28_800, -28_800, -28_800])
+        XCTAssertEqual(CareerRecord().clock(nil), 0)
     }
 
-    /// A photo a minute before midnight at the place and one a minute after, on phones far from it.
+    /// The server has cut the days. A photo a minute before midnight there and one a minute after stay where it put them.
     func testThisPhonesClockNeverMovesADay() {
         let home = NSTimeZone.default
         defer { NSTimeZone.default = home }
         for zone in ["America/Halifax", "Pacific/Auckland", "Pacific/Honolulu"] {
             NSTimeZone.default = TimeZone(identifier: zone)!
-            var record = west
-            record.take([session("before", "2030-05-02", "07:59", car: "a"), session("after", "2030-05-02", "08:01", car: "b")], total: 2, user: me)
+            var record = made([work("before", on: "2030-05-01", car: "a"), work("after", on: "2030-05-02", car: "b")],
+                              [session("before", "2030-05-02", "07:59", car: "a"), session("after", "2030-05-02", "08:01", car: "b")], from: west)
             record.take([carRow("a"), carRow("b")])
-            XCTAssertEqual(record.sessions.map(\.days), [[day("2030-05-01")], [day("2030-05-02")]], zone)
             let year = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0]
             XCTAssertEqual(year.marks.keys.sorted(), [day("2030-05-01"), day("2030-05-02")], zone)
             XCTAssertEqual(year.cars.map { $0.days.map { CareerWords.day($0.day) } }, [["Thu, May 2"], ["Wed, May 1"]], zone)
         }
     }
 
-    /// One UTC day runs from one American afternoon to the next, so one record can have photos of two days.
+    /// One UTC day runs from one American afternoon to the next, so two days can rest on one record.
     func testARecordOverMidnightStandsOnBothItsDaysAndIsAnsweredOnce() {
-        func years(_ rows: [CareerSessionWire], refused: Set<String> = []) -> [CareerYear] {
-            var record = west
-            record.take(rows, total: rows.count, user: me)
+        func years(_ rows: [CareerWorkWire], _ sessions: [CareerSessionWire], refused: Set<String> = []) -> [CareerYear] {
+            var record = made(rows, sessions, from: west)
             record.take(Dictionary(uniqueKeysWithValues: refused.map { ($0, WorkDaySkips.Note(reason: .car, at: .now)) }))
             return CareerFold.years(record, device: nil, today: day("2030-12-31"))
         }
-        let first = day("2030-05-01"), second = day("2030-05-02")
+        let first = day("2030-05-01"), second = day("2030-05-02"), one = "2030-05-01", two = "2030-05-02"
         // Six in the evening to two the next afternoon there.
-        let over = session("over", "2030-05-02", "02:00", to: "22:00", photos: 9, title: "Front brakes apart")
-        let alone = years([over])[0], days = alone.cars[0].days
+        let over = session("over", two, "02:00", to: "22:00", photos: 9, title: "Front brakes apart")
+        let both = [work("over", on: one, also: [two]), work("over", on: two, also: [one])]
+        let alone = years(both, [over])[0], days = alone.cars[0].days
         XCTAssertEqual(alone.marks.keys.sorted(), [first, second])
         XCTAssertEqual(alone.marks(of: alone.cars[0]), alone.marks)
         XCTAssertEqual([alone.workDays, alone.cars[0].workDays], [2, 2])
         XCTAssertEqual(days.map(\.day), [second, first])
-        XCTAssertEqual(days.map(\.also), [[first], [second]], "an answer on either is about both")
+        XCTAssertEqual(days.map { CareerFold.also([$0]) }, [[first], [second]], "an answer on either is about both")
         XCTAssertEqual(days.map(\.photos), [nil, nil], "how many are of each day isn't known")
-        XCTAssertEqual(days.map { $0.titles(alone: false) }, [["Front brakes apart"], []], "in a list its words stand once")
+        XCTAssertEqual(days.map { $0.titles(alone: false) }, [[], ["Front brakes apart"]], "in a list its words stand once, under the first day")
         XCTAssertEqual(days.map { $0.titles(alone: true) }, [["Front brakes apart"], ["Front brakes apart"]])
         let midnight = second * 86_400 + 28_800
         XCTAssertEqual(days.map(\.hours.from), [midnight, second * 86_400 + 7200], "each day opens its own photos")
         XCTAssertEqual(days.map(\.hours.to), [second * 86_400 + 22 * 3600 + 30, midnight - 1])
+        // Nothing says what time it is at this place, and by this phone's guess the whole record is on one side of midnight.
+        for hour in [0, 23] {
+            var lost = made(both, [over])
+            lost.usual = .init(clock: -hour * 3600, zone: nil)
+            let cut = self.days(lost).map(\.hours), start = second * 86_400 + 7200, end = second * 86_400 + 22 * 3600 + 30
+            XCTAssertEqual([cut[1].from, cut[0].to], [start, end])
+            XCTAssertEqual(cut[1].to + 1, cut[0].from, "no photo is lost or shown twice")
+            XCTAssertTrue(cut.allSatisfy { $0.from <= $0.to }, "each day has its own first or last photo")
+        }
         XCTAssertEqual(CareerFold.records(days).map(\.id), ["over"], "it goes to the server once")
         XCTAssertEqual(CareerFold.also(days), [], "both are being answered")
-        XCTAssertEqual(CareerFold.also([days[0]]), [first])
-        XCTAssertTrue(years([over], refused: ["over"])[0].marks.isEmpty)
+        XCTAssertTrue(years(both, [over], refused: ["over"])[0].marks.isEmpty)
 
-        // The first day also has a record of its own: it stands when the second goes, and takes the second with it.
-        let before = session("before", "2030-05-01", "17:00", to: "23:00")
-        XCTAssertEqual(years([before, over])[0].cars[0].days.map(\.also), [[], [second]])
-        XCTAssertEqual(years([before, over], refused: ["over"])[0].marks.keys.sorted(), [first])
-        XCTAssertTrue(years([before, over], refused: ["before", "over"])[0].marks.isEmpty)
+        // The first day also has a record of its own. The server still names it as sharing one; it stands when the second
+        // goes, so only the first day's answer says it takes the other along.
+        let before = session("before", one, "17:00", to: "23:00")
+        let shared = [work("before", "over", on: one, also: [two]), work("over", on: two, also: [one])]
+        XCTAssertEqual(years(shared, [before, over])[0].cars[0].days.map { CareerFold.also([$0]) }, [[], [second]])
+        XCTAssertEqual(years(shared, [before, over], refused: ["over"])[0].marks.keys.sorted(), [first])
+        XCTAssertTrue(years(shared, [before, over], refused: ["before", "over"])[0].marks.isEmpty)
         // Once the second day has a record nobody doubts, it stays.
         let after = session("after", "2030-05-03", "00:30", to: "03:00")
-        XCTAssertEqual(years([before, over, after])[0].cars[0].days.map(\.also), [[], []])
-        XCTAssertEqual(years([before, over, after], refused: ["after"])[0].cars[0].days.map(\.also), [[], [second]])
+        let three = [work("before", "over", on: one, also: [two]), work("over", "after", on: two, also: [one])]
+        XCTAssertEqual(years(three, [before, over, after])[0].cars[0].days.map { CareerFold.also([$0]) }, [[], []])
+        XCTAssertEqual(years(three, [before, over, after], refused: ["after"])[0].cars[0].days.map { CareerFold.also([$0]) }, [[], [second]])
+
+        // A day that rests on one record from each side goes only when both are answered.
+        let middle = [work("a", on: one, also: [two]), work("a", "b", on: two, also: [one, "2030-05-03"]), work("b", on: "2030-05-03", also: [two])]
+        let sides = years(middle, [session("a", two, "02:00", to: "12:00"), session("b", "2030-05-03", "02:00", to: "12:00")])[0].cars[0].days
+        XCTAssertEqual(sides.map { CareerFold.also([$0]) }, [[], [first, day("2030-05-03")], []])
+        XCTAssertEqual(CareerFold.also([sides[0], sides[2]]), [second])
 
         // Over New Year each year has its own day, and either names the other.
-        let turn = years([session("turn", "2030-01-01", "02:00", to: "22:00")])
+        let turn = years([work("turn", on: "2029-12-31", also: ["2030-01-01"]), work("turn", on: "2030-01-01", also: ["2029-12-31"])],
+                         [session("turn", "2030-01-01", "02:00", to: "22:00", title: "Heads off")])
         XCTAssertEqual(turn.map(\.year), [2030, 2029])
         XCTAssertEqual(turn.map(\.workDays), [1, 1])
-        XCTAssertEqual(turn.map { $0.cars[0].days[0].also }, [[day("2029-12-31")], [day("2030-01-01")]])
+        XCTAssertEqual(turn.map { CareerFold.also($0.cars[0].days) }, [[day("2029-12-31")], [day("2030-01-01")]])
+        XCTAssertEqual(turn.map { $0.cars[0].days[0].titles(alone: false) }, [["Heads off"], ["Heads off"]], "each year's list has its words")
     }
 
     /// An afternoon that runs past midnight in UTC is two records, and a car merged into another has its records twice.
     func testEveryRecordUnderASquareIsOneDay() {
-        var record = west
-        record.take([session("day", "2030-05-01", "17:00", to: "23:50", photos: 20, title: "Floor stripped"),
-                     session("copy", "2030-05-01", "17:00", to: "23:50", car: "copy", photos: 12, title: "Another reading of the same photos"),
-                     session("evening", "2030-05-02", "00:10", to: "04:00", photos: 5, title: "Front brakes apart")], total: 3, user: me)
-        record.take([carRow("car"), carRow("copy", into: "car", deleted: true)])
-        func only() -> CareerYear.Car { CareerFold.years(record, device: nil, today: day("2030-12-31"))[0].cars[0] }
-        XCTAssertEqual(only().days.map { $0.sessions.map(\.id) }, [["copy", "day", "evening"]])
-        XCTAssertEqual(only().workDays, 1)
-        XCTAssertEqual(only().days[0].photos, 25, "the same photos are counted once")
-        XCTAssertEqual(only().days[0].titles(alone: false), ["Floor stripped", "Front brakes apart"])
+        var record = made([work("day", "copy", "evening", on: "2030-05-01")],
+                          [session("day", "2030-05-01", "17:00", to: "23:50", photos: 20, title: "Floor stripped"),
+                           session("copy", "2030-05-01", "17:00", to: "23:50", car: "copy", photos: 12, title: "Another reading of the same photos"),
+                           session("evening", "2030-05-02", "00:10", to: "04:00", photos: 5, title: "Front brakes apart")], from: west)
+        XCTAssertEqual(days(record).map { $0.sessions.map(\.id) }, [["copy", "day", "evening"]])
+        XCTAssertEqual(days(record)[0].photos, 25, "the same photos are counted once")
+        XCTAssertEqual(days(record)[0].titles(alone: false), ["Floor stripped", "Front brakes apart"])
 
         // One of them refused somewhere else: the others go on counting, and the day still asks.
         record.take(["day": WorkDaySkips.Note(reason: .work, at: .now)])
-        XCTAssertTrue(only().days[0].stands)
-        XCTAssertEqual(CareerModel.Answers(only().days).open.count, 1)
-        XCTAssertEqual(only().days[0].photos, 17)
-        record.take(["day": WorkDaySkips.Note(reason: .work, at: .now), "copy": WorkDaySkips.Note(reason: .work, at: .now),
-                     "evening": WorkDaySkips.Note(reason: .work, at: .now)])
-        XCTAssertEqual(CareerModel.Answers(only().days).wrong.map(\.photos), [25], "it still says what it was")
-        XCTAssertEqual(only().workDays, 0)
+        XCTAssertTrue(days(record)[0].stands)
+        XCTAssertEqual(CareerModel.Answers(days(record)).open.count, 1)
+        XCTAssertEqual(days(record)[0].photos, 17)
+        record.take(["copy": WorkDaySkips.Note(reason: .work, at: .now), "evening": WorkDaySkips.Note(reason: .work, at: .now)])
+        XCTAssertEqual(CareerModel.Answers(days(record)).wrong.map(\.photos), [25], "it still says what it was")
+    }
+
+    func testAYesCoversEveryRecordOfTheDayAndCanBeTakenBack() {
+        var record = made([work("1", "2", on: "2030-05-01", also: ["2030-05-02"]), work("2", on: "2030-05-02", also: ["2030-05-01"]),
+                           work("3", "4", on: "2030-05-03", confirmed: true)],
+                          [session("1", "2030-05-01"), session("2", "2030-05-02"), session("3", "2030-05-03", confirmed: true), session("4", "2030-05-03")])
+        func right() -> [Int] { CareerModel.Answers(days(record)).right.map(\.day) }
+        XCTAssertEqual(right(), [day("2030-05-03")], "the server's yes also covers the other record of the same photos")
+        record.confirm(["1"], true)
+        XCTAssertEqual(right(), [day("2030-05-03")])
+        record.confirm(["2"], true)
+        XCTAssertEqual(right(), ["2030-05-03", "2030-05-02", "2030-05-01"].map(day))
+        record.confirm(["1", "2"], false)
+        XCTAssertEqual(right(), [day("2030-05-03")])
     }
 
     func testMomentsAsTheApiWritesThem() {
@@ -275,16 +346,15 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertEqual(CareerDay.second("1970-01-02T00:00:01.999999+00:00"), 86_401)
         XCTAssertEqual(CareerDay.second("1970-01-01T20:00:01-04:00"), 86_401)
         XCTAssertNil(CareerDay.second("yesterday"))
-        XCTAssertEqual(CareerDay.at(-1, 0), -1, "before 1970 too")
+        XCTAssertEqual(CareerDay.at(-1), -1, "before 1970 too")
     }
 
     func testWhatThisPhoneHoldsLiesOverTheServersAnswer() {
-        var record = CareerRecord()
-        record.take([session("1", "2030-05-01"), session("3", "2030-05-03")], total: 2, user: me)
+        var record = made([work("1", on: "2030-05-01"), work("3", on: "2030-05-03")])
         record.take([refusal("2", "2030-05-02")], user: me)
         record.take(["1": .init(reason: .work, at: .now), "2": .init(reason: nil, at: .now)])
-        XCTAssertEqual(record.sessions.map(\.id), ["1", "3", "2"])
-        XCTAssertEqual(record.sessions.map(\.refusal), [.init(reason: .work, unsent: true), nil, nil])
+        XCTAssertEqual(record.refused, ["1": .init(reason: .work, unsent: true)])
+        XCTAssertEqual(days(record).map(\.stands), [true, true, false])
     }
 
     // MARK: Days and years
@@ -326,8 +396,9 @@ final class CareerRecordTests: XCTestCase {
 
     func testWorkOutranksPhotosAndThisYearStopsToday() throws {
         var record = try map(current([year(2030, days: "1.1" + String(repeating: ".", count: 361) + "1", [place("a", days: 2, rank: 1)])]))
-        record.take([session("1", "2030-01-01", place: "b", photos: 5), session("2", "2030-01-01", place: "a", photos: 2), session("3", "2030-01-02", place: nil),
-                     session("5", "2030-01-03", place: nil), session("4", "2030-11-30")], total: 5, user: me)
+        record = made([work("1", on: "2030-01-01", place: "b"), work("2", on: "2030-01-01", car: "second", place: "a"), work("3", on: "2030-01-02", place: nil),
+                       work("5", on: "2030-01-03", place: nil), work("4", on: "2030-11-30")],
+                      [session("1", "2030-01-01", photos: 5), session("2", "2030-01-01", car: "second", photos: 2)], from: record)
         let phone = PhotoDays.fold(["2030-01-02", "2030-01-04"].map { PhotoFact(id: $0, date: PhotoDaysWords.dayDate(day($0)).addingTimeInterval(43_200), lat: nil, lon: nil) },
                                    sites: [], calendar: utc, now: PhotoDaysWords.dayDate(day("2030-06-15")))
         let y = CareerFold.years(record, device: phone, today: day("2030-06-15"))[0]
@@ -376,8 +447,7 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertFalse(belongs(.place("a"), .elsewhere))
         XCTAssertFalse(belongs(.unknown, .elsewhere))
         XCTAssertTrue(belongs(.unknown, .unknown))
-        var record = CareerRecord()
-        record.take([session("1", "2030-01-01", place: "a"), session("2", "2030-01-02", place: nil)], total: 2, user: me)
+        var record = made([work("1", on: "2030-01-01"), work("2", on: "2030-01-02", place: nil)])
         record.take([carRow("car")])
         let y = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0]
         XCTAssertEqual(y.only(nil, hues: hues), y)
@@ -392,7 +462,7 @@ final class CareerRecordTests: XCTestCase {
     /// The square says "work at a" when only the day's photos say where it was, so picking a keeps the car.
     func testWorkWithoutAPlaceCountsWhereItsDayWas() throws {
         var record = try map(current([year(2030, days: "1" + String(repeating: ".", count: 364), [place("a", days: 1, rank: 1)])]))
-        record.take([session("1", "2030-01-01", place: nil)], total: 1, user: me)
+        record = made([work("1", on: "2030-01-01", place: nil)], from: record)
         record.take([carRow("car")])
         let y = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0]
         XCTAssertEqual(y.marks, [day("2030-01-01"): .init(spot: .place("a"), worked: true)])
@@ -458,19 +528,20 @@ final class CareerRecordTests: XCTestCase {
             NSTimeZone.default = TimeZone(identifier: zone)!
             var record = CareerRecord()
             record.take(try JSONDecoder().decode(CareerMapWire.self, from: JSONSerialization.data(withJSONObject: CareerFixtures.map(library, days: true))))
-            let rows = try JSONDecoder().decode([CareerSessionWire].self, from: JSONSerialization.data(withJSONObject: CareerFixtures.rows(library)))
+            let rows = try JSONDecoder().decode([CareerWorkWire].self, from: JSONSerialization.data(withJSONObject: CareerFixtures.days(library)))
             record.take(rows, total: rows.count, user: FixtureBackend.clientId)
+            record.take(try JSONDecoder().decode([CareerSessionWire].self, from: JSONSerialization.data(withJSONObject: CareerFixtures.rows(library))), user: FixtureBackend.clientId)
             record.take(try JSONDecoder().decode([CareerCarWire].self, from: JSONSerialization.data(withJSONObject: CareerFixtures.carRows)))
             var drawn: [String: Set<Int>] = [:]
             for car in CareerFold.years(record, device: nil, today: today).flatMap(\.cars) where car.owner.car != nil {
                 drawn[car.id, default: []].formUnion(car.days.map(\.day))
             }
             XCTAssertEqual(drawn, photographed, zone)
-            let dated = record.sessions.filter { $0.days != [CareerDay.at($0.start, 0)] }
-            XCTAssertGreaterThan(dated.count, 100, "or this proves nothing: records the server dates on another day")
+            let evenings = record.work.count { row in row.sessions.contains { id in record.sessions[id].map { CareerDay.at($0.start) != row.day } ?? false } }
+            XCTAssertGreaterThan(evenings, 100, "or this proves nothing: days that aren't their record's UTC date")
             let years = CareerFold.years(record, device: nil, today: today)
             for year in years.prefix(5) {
-                let nights = year.cars[0].days.filter { !$0.also.isEmpty }
+                let nights = year.cars[0].days.filter { !CareerFold.also([$0]).isEmpty }
                 XCTAssertGreaterThanOrEqual(nights.count, 2, "\(year.year): the busiest car worked through a night")
             }
         }
@@ -482,8 +553,8 @@ final class CareerRecordTests: XCTestCase {
         let store = SavedCareer(file: URL.temporaryDirectory.appending(path: "career-test-\(UUID().uuidString).json"))
         defer { try? FileManager.default.removeItem(at: store.file) }
         XCTAssertNil(store.read(user: me))
-        var record = CareerRecord()
-        record.take([session("1", "2030-05-01", confirmed: true)], total: 1, user: me)
+        var record = made([work("1", on: "2030-05-01", also: ["2030-05-02"], confirmed: true)], [session("1", "2030-05-01", confirmed: true)], from: west)
+        record.take([refusal("2", "2030-05-03")], user: me)
         store.write(record, user: me.uppercased())
         XCTAssertEqual(store.read(user: me), record)
         XCTAssertNil(store.read(user: other))
@@ -503,7 +574,7 @@ final class CareerRecordTests: XCTestCase {
 final class CareerAnswerTests: XCTestCase {
     private let me = "00000000-0000-4000-8000-0000000000d1"
     private func rows(_ ids: [String]) -> [WorkDaySignEngine.WorkDay] {
-        CareerReader.workDays(ids.enumerated().map { n, id in .init(id: id, car: "car", place: nil, photos: 1, start: (20_000 - n) * 86_400, end: (20_000 - n) * 86_400) })
+        CareerReader.workDays(ids.enumerated().map { n, id in .init(id: id, car: "car", photos: 1, start: (20_000 - n) * 86_400, end: (20_000 - n) * 86_400) })
     }
     private func defaults() -> UserDefaults {
         let suite = "CareerAnswerTests." + UUID().uuidString, store = UserDefaults(suiteName: suite)!
@@ -584,10 +655,9 @@ final class CareerAnswerTests: XCTestCase {
         XCTAssertEqual(now, ["p_session_ids": .array([.string("a")]), "p_reason": .string("date"), "p_said_at": .null])
     }
 
-    /// The recheck compares dates, and it reads the days again without their places.
-    func testTheRecheckUsesTheServersOwnDate() {
-        let evening = CareerRecord.Session(id: "1", car: "car", place: "a", photos: 1, start: 20_000 * 86_400 + 7200, end: 20_000 * 86_400 + 7200, clock: -28_800)
-        XCTAssertEqual(evening.days, [19_999])
+    /// The recheck compares dates, and the engine's other callers use the record's own.
+    func testTheRecheckUsesTheRecordsOwnDate() {
+        let evening = CareerRecord.Session(id: "1", car: "car", photos: 1, start: 20_000 * 86_400 + 7200, end: 20_000 * 86_400 + 9000)
         XCTAssertEqual(CareerReader.workDays([evening]).map(\.sessionDate), [CareerDay.key(20_000)])
     }
 
@@ -599,9 +669,15 @@ final class CareerAnswerTests: XCTestCase {
 
     func testARowSaysWhatItsMarksCannot() {
         func one(_ id: String, day: Int, title: String? = nil, confirmed: Bool = false, refusal: CareerRecord.Refusal? = nil) -> CareerRecord.Session {
-            .init(id: id, car: "car", place: nil, photos: 1, start: day * 86_400 + 43_200, end: day * 86_400 + 43_200, title: title, confirmed: confirmed, refusal: refusal)
+            .init(id: id, car: "car", photos: 1, start: day * 86_400 + 43_200, end: day * 86_400 + 43_200, title: title, confirmed: confirmed, refusal: refusal)
         }
-        func answers(_ sessions: CareerRecord.Session...) -> CareerModel.Answers { .init(CareerFold.workDays(sessions)) }
+        func answers(_ sessions: CareerRecord.Session...) -> CareerModel.Answers {
+            var record = CareerRecord()
+            record.sessions = Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0) })
+            record.refused = sessions.reduce(into: [:]) { $0[$1.id] = $1.refusal }
+            record.work = Dictionary(grouping: sessions) { CareerDay.at($0.start) }.map { .init(car: "car", day: $0, place: nil, sessions: $1.map(\.id)) }
+            return .init(CareerFold.workDays(record.work, in: record))
+        }
         let plain = one("1", day: 1, title: "Front brakes apart"), doubted = one("2", day: 2, title: "Off-Subject: another car on the lift")
         let both = answers(plain, doubted)
         XCTAssertEqual(both.offered(together: true).map(\.day), [1], "a day whose reading doubts it is never confirmed along with others")

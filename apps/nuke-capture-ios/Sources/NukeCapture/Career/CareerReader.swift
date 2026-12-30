@@ -11,16 +11,18 @@ enum CareerReader {
     /// The reads run together. A part that fails keeps what `old` held and is named in `missed`.
     static func read(user: String, onto old: CareerRecord?) async -> (record: CareerRecord, missed: Set<Part>) {
         async let map = attempt { try await self.map() }
-        async let names = attempt { try await self.workPlaces(user) }
-        async let days = attempt { try await self.sessions(user) }
+        async let names = attempt { try await self.places(user) }
+        async let days = attempt { try await self.work() }
+        async let records = attempt { try await self.sessions(user) }
         async let refused = attempt { try await self.refusals(user) }
         var record = old ?? CareerRecord(), missed: Set<Part> = []
-        let read = await (map: map, names: names, days: days, refused: refused)
+        let read = await (map: map, names: names, days: days, records: records, refused: refused)
         if read.map != nil, read.names != nil { record.places = [:] }   // both are fresh, so nothing old stays
         if let map = read.map { record.take(map) } else { missed.insert(.places) }
-        if let names = read.names { record.take(names, user: user) }
+        if let names = read.names { record.take(names.rows, user: user) }
         if let refused = read.refused { record.take(refused, user: user) } else { missed.insert(.work) }
         if let days = read.days { record.take(days.rows, total: days.total, user: user) } else { missed.insert(.work) }
+        if let records = read.records { record.take(records.rows, user: user) } else { missed.insert(.work) }
 
         let before = record.cars
         record.cars = [:]
@@ -51,19 +53,27 @@ enum CareerReader {
         try await SupabaseService.client.rpc("library_career_map").execute().value
     }
 
-    private static func workPlaces(_ user: String) async throws -> [CareerWorkWire] {
-        try await SupabaseService.client.from("v_library_career_work").select("user_id,place_id,place,area")
-            .eq("user_id", value: user).order("year", ascending: false).limit(1000).execute().value
+    private static func places(_ user: String) async throws -> (rows: [CareerPlaceWire], total: Int) {
+        try await pages("place_id") {
+            SupabaseService.client.from("v_library_places_named").select("user_id,place_id,name,area,name_ambiguous", count: $0).eq("user_id", value: user)
+        }
+    }
+
+    /// The days worked, as the server counts them. It answers only for the person signed in.
+    private static func work() async throws -> (rows: [CareerWorkWire], total: Int) {
+        try await pages(newest: "day", "vehicle_id") { try SupabaseService.client.rpc("work_days", count: $0) }
     }
 
     private static func sessions(_ user: String) async throws -> (rows: [CareerSessionWire], total: Int) {
-        try await pages(id: "id") { SupabaseService.client.from("work_sessions").select(sessionColumns, count: $0).eq("user_id", value: user) }
+        try await pages(newest: "session_date", "id") {
+            SupabaseService.client.from("work_sessions").select(sessionColumns, count: $0).eq("user_id", value: user)
+        }
     }
 
     /// Nil when the server has no such table yet.
     private static func refusals(_ user: String) async throws -> [CareerRefusalWire]? {
         do {
-            return try await pages(id: "session_id") {
+            return try await pages(newest: "session_date", "session_id") {
                 SupabaseService.client.from("work_day_refusals")
                     .select("session_id,user_id,vehicle_id,place_id,session_date,reason", count: $0)
                     .eq("user_id", value: user).is("superseded_at", value: nil)
@@ -71,14 +81,15 @@ enum CareerReader {
         } catch let error as PostgrestError where error.code == "PGRST205" { return nil }
     }
 
-    /// The API returns at most 1,000 rows at a time, so days are paged, newest first, and held against its own count.
+    /// The API returns at most 1,000 rows at a time, so they are paged in a fixed order and held against its own count.
     private static func pages<Row: Decodable & Sendable>(
-        id: String, _ query: (CountOption?) -> PostgrestFilterBuilder
+        newest date: String? = nil, _ id: String, _ query: (CountOption?) throws -> PostgrestFilterBuilder
     ) async throws -> (rows: [Row], total: Int) {
         var rows: [Row] = [], total = 0
         repeat {
-            let page: PostgrestResponse<[Row]> = try await query(rows.isEmpty ? .exact : nil)
-                .order("session_date", ascending: false).order(id, ascending: true)
+            var asked: PostgrestTransformBuilder = try query(rows.isEmpty ? .exact : nil)
+            if let date { asked = asked.order(date, ascending: false) }
+            let page: PostgrestResponse<[Row]> = try await asked.order(id, ascending: true)
                 .range(from: rows.count, to: rows.count + 999).execute()
             if rows.isEmpty { total = page.count ?? page.value.count }
             if page.value.isEmpty { break }
@@ -87,7 +98,7 @@ enum CareerReader {
         return (rows, total)
     }
 
-    private static let sessionColumns = "id,user_id,vehicle_id,start_time,end_time,place_id,image_count,owner_confirmed_at,title"
+    private static let sessionColumns = "id,user_id,vehicle_id,start_time,end_time,image_count,owner_confirmed_at,title"
 
     private static func cars(_ ids: [String]) async throws -> [CareerCarWire] {
         var rows: [CareerCarWire] = []
@@ -110,15 +121,15 @@ enum CareerReader {
                 .in("id", values: Array(ids[start..<min(start + 100, ids.count)])).execute().value
         }
         var fresh = CareerRecord()
-        fresh.take(rows, total: rows.count, user: user)
+        fresh.take(rows, user: user)
         let asked = Set(ids)
-        return workDays(fresh.sessions.filter { asked.contains($0.id) && !$0.confirmed })
+        return workDays(fresh.sessions.values.filter { asked.contains($0.id) && !$0.confirmed })
     }
 
-    /// By the server's own date, which is the same however its place's clock was read.
+    /// Each record by its own UTC date, as the engine's other callers read them.
     static func workDays(_ sessions: [CareerRecord.Session]) -> [WorkDaySignEngine.WorkDay] {
         sessions.sorted { ($0.start, $1.id) > ($1.start, $0.id) }.map {
-            .init(id: $0.id, vehicleId: $0.car, sessionDate: CareerDay.key(CareerDay.at($0.start, 0)), durationMinutes: 0, vehicleLabel: "")
+            .init(id: $0.id, vehicleId: $0.car, sessionDate: CareerDay.key(CareerDay.at($0.start)), durationMinutes: 0, vehicleLabel: "")
         }
     }
 

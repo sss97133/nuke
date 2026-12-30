@@ -239,8 +239,8 @@ private struct CareerNotices: View {
                      ?? "Newer photos aren’t in your places yet.").accessibilityIdentifier("career.stale")
             }
         }
-        if let unread = model.record?.sessionsUnread, unread > 0 {
-            line("\(PhotoDaysWords.count(unread, "work record")) couldn’t be read this time.")
+        if let unread = model.record?.workUnread, unread > 0 {
+            line("\(CareerWords.workDays(unread)) couldn’t be read this time.")
         }
     }
 

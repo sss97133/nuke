@@ -117,7 +117,7 @@ final class CareerModel {
 
         init(_ days: [CareerYear.WorkDay]) {
             for day in days {
-                if !day.stands { wrong.append(day) } else if day.standing.allSatisfy(\.confirmed) { right.append(day) } else { open.append(day) }
+                if !day.stands { wrong.append(day) } else if day.confirmed { right.append(day) } else { open.append(day) }
             }
         }
 
@@ -156,7 +156,7 @@ final class CareerModel {
         engine.show(CareerReader.workDays(sessions))
         guard let batch = engine.batch() else { return }
         if await engine.signBatch(batch, selected: Set(ids)) {
-            change(ids) { $0.confirmed = true }
+            change { $0.confirm(ids, true) }
             undo[row] = ids
         } else {
             said[row] = engine.note ?? engine.loadError
@@ -171,7 +171,7 @@ final class CareerModel {
         do {
             let count = try await CareerReader.unconfirm(ids)
             undo[row] = nil
-            if count == ids.count { change(ids) { $0.confirmed = false } } else {
+            if count == ids.count { change { $0.confirm(ids, false) } } else {
                 said[row] = "\(count) of \(ids.count) taken back."
                 await refresh()
             }
@@ -179,10 +179,9 @@ final class CareerModel {
     }
 
     /// Writes what the server has just taken into the record on screen.
-    private func change(_ ids: [String], _ edit: (inout CareerRecord.Session) -> Void) {
-        let ids = Set(ids.map { $0.lowercased() })
+    private func change(_ edit: (inout CareerRecord) -> Void) {
         guard var record else { return }
-        for i in record.sessions.indices where ids.contains(record.sessions[i].id.lowercased()) { edit(&record.sessions[i]) }
+        edit(&record)
         keep(record)
     }
 
@@ -218,11 +217,10 @@ final class CareerModel {
             // A newer answer given meanwhile stays, and is sent next.
             let now = WorkDaySkips.shared.notes(for: user)
             WorkDaySkips.shared.settle(ended.values.flatMap(\.self).filter { now[$0] == note }, for: user)
-            change(["refused", "already_refused", "changed", "taken_back", "not_refused"].flatMap { ended[$0] ?? [] }) {
-                $0.refusal = note.reason.map { .init(reason: $0) }
-                // A day that was read as refused came without its photos and words.
-                if $0.refusal == nil, $0.photos == 0 { stale = true }
-            }
+            let stands = ["refused", "already_refused", "changed", "taken_back", "not_refused"].flatMap { ended[$0] ?? [] }
+            change { for id in stands { $0.refused[id] = note.reason.map { .init(reason: $0) } } }
+            // Of a day that was read as refused only a date is known.
+            if note.reason == nil, record?.work.contains(where: { $0.dated && !Set(stands).isDisjoint(with: $0.sessions) }) == true { stale = true }
             for id in ended["finalized"] ?? [] {
                 said[id] = "This job is closed. The day stays."
                 if let row { said[row] = said[id] }
