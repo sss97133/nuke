@@ -1,8 +1,8 @@
--- Isolated PostgreSQL 17 contract for 20261230235400_settled_lot_not_active.sql.
+-- Isolated PostgreSQL 17 contract for 20261230235400_settled_lot_not_active.sql and 20261230235900_auction_status_correctable.sql.
 -- Synthetic rows only; never production. Run in an empty disposable dm_refinement_* database:
 --   createdb dm_refinement_settled_lot_ci
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_settled_lot_ci -f supabase/sql/test_settled_lot_not_active.sql
--- The function below is the live body (pg_get_functiondef, read 2026-12-30 17:10Z). The migration is applied as shipped, twice.
+-- The function below is the live body (pg_get_functiondef, read 2026-12-30 17:10Z). Each migration is applied as shipped, twice.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR to_regclass('public.vehicles') IS NOT NULL THEN
@@ -394,3 +394,31 @@ SELECT public.correct_vehicle_sale_provenance_batch(jsonb_build_array(jsonb_buil
   'source', '{"ref": "https://example.invalid/lot"}'::jsonb, 'corrections', jsonb_build_object('sale_status', '{"value": "sold"}'::jsonb,
   'auction_end_date', jsonb_build_object('value', to_char(now() - interval '5 minutes', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'))))), 'test');
 SELECT pg_temp.ok('a corrected close that has passed ends the mark', auction_status = 'ended') FROM public.vehicles WHERE id::text LIKE '%2';
+
+-- ===== 20261230235900_auction_status_correctable.sql: the mark itself, corrected with its source =====
+CREATE FUNCTION pg_temp.mark(p_value text, p_expected text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT public.correct_vehicle_sale_provenance_batch(jsonb_build_array(jsonb_build_object('vehicle_id', '00000000-0000-4000-8000-000000000001',
+    'source', '{"ref": "auction_events/x"}'::jsonb,
+    'corrections', jsonb_build_object('auction_status', jsonb_build_object('value', p_value, 'expected', p_expected)))), 'test', 'the lot is settled') $$;
+UPDATE public.vehicles SET auction_status = 'active', provenance_metadata = NULL WHERE id::text LIKE '%1';
+DO $$ BEGIN
+  PERFORM pg_temp.mark('ended', 'active');
+  RAISE EXCEPTION 'Contract failed: auction_status was already correctable';
+EXCEPTION WHEN raise_exception THEN
+  IF SQLERRM NOT LIKE '%unsupported field auction_status%' THEN RAISE; END IF;
+END $$;
+
+\ir ../migrations/20261230235900_auction_status_correctable.sql
+\ir ../migrations/20261230235900_auction_status_correctable.sql
+
+SELECT pg_temp.ok('a stale expectation is reported, not written', jsonb_array_length(pg_temp.mark('ended', 'sold') -> 'stale') = 1);
+SELECT pg_temp.ok('a cited mark is corrected', (pg_temp.mark('ended', 'active') ->> 'fields_corrected')::int = 1);
+SELECT pg_temp.ok('nothing else moved, and the original and its source are kept', auction_status = 'ended' AND sale_status = 'sold' AND sale_price = 9500
+    AND provenance_metadata #>> '{sale_provenance_corrections,0,original}' = 'active'
+    AND provenance_metadata #>> '{sale_provenance_corrections,0,source,ref}' = 'auction_events/x')
+  FROM public.vehicles WHERE id::text LIKE '%1';
+SELECT pg_temp.ok('a second run changes nothing', (pg_temp.mark('ended', 'active') ->> 'vehicles_corrected')::int = 0);
+
+UPDATE public.vehicles SET auction_status = 'active', sale_status = 'auction_live' WHERE id::text LIKE '%1';
+SELECT pg_temp.settle();
+SELECT pg_temp.ok('settling past the close still ends the mark', auction_status = 'ended') FROM public.vehicles WHERE id::text LIKE '%1';
