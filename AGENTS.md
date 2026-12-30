@@ -266,9 +266,10 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    number, rather than calling it private information it first has to be categorized as a phone number, source cited and
    connected to the data. then its as simple as labeling that".)
    - From a public page: file it as a typed value with its source, page, row and car. A phone number or email address in an
-     ad or an auction comment is a row of `contact_points`; whether a visitor sees the value is the label on its type
-     (`observation_properties.visibility`: shown, masked or hidden). Do not call it private or a leak, and do not write
-     another mask or hide another row for it.
+     ad or an auction comment is a row of `contact_points`, and the label on its type (`observation_properties.visibility`:
+     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`. The older mask on
+     running text (`text_redact_contact`) and the rows on `contact_withheld_rows` do not follow the label yet. Do not call
+     such a value private or a leak, and do not write another mask or hide another row for it.
    - From a user: land the row with the user's key, so row-level security closes it there. Do not sort it later by what it
      looks like.
 

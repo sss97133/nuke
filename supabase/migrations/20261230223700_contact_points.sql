@@ -20,10 +20,10 @@
 --   triggers                 on listing observations, auction comments and a car's description: a new one lands with its contact points. They never raise.
 --   vehicle_contact_points   the public reader of one car: type, value or ****, source, page, first and last seen, how many pages and cars, and the other cars.
 --   contact-points-fill      reads what is already there, newest first, listings and comments side by side, about seven seconds a minute for a day and a half.
---                            Then it goes to one run every half hour over what landed since, which repairs what a trigger could not read.
+--                            Then it goes to one run every ten minutes over what landed since, which repairs what a trigger could not read.
 -- NOT HERE. No reader, policy or text that exists today changes. The label does not yet reach a running text (text_redact_contact) or the rows on
 --   contact_withheld_rows. Not found: a number in words, and an ad kept on a car's row that has no listing row.
--- Undo: supabase/rollbacks/20261230214500_contact_points_down.sql. Contract: supabase/sql/test_contact_points.sql.
+-- Undo: supabase/rollbacks/20261230223700_contact_points_down.sql. Contract: supabase/sql/test_contact_points.sql.
 SET statement_timeout = '60s';
 SET lock_timeout = '5s';
 
@@ -322,9 +322,9 @@ BEGIN
      SET pass_began = f.pass_began, down_to = f.down_to, landed_before = f.landed_before, after_id = f.after_id,
          read_n = f.read_n, found_n = f.found_n, touched_at = now(), done_at = f.done_at
    WHERE x.relation = p_relation;
-  -- Both tables read once: from every minute to every half hour.
+  -- Both tables read once: from every minute to every ten. A run reads about 2,400 listings, and a busy day lands 66,000.
   IF NOT EXISTS (SELECT 1 FROM public.contact_points_fill x WHERE x.done_at IS NULL) THEN
-    PERFORM cron.schedule(j.jobname, '*/30 * * * *', j.command) FROM cron.job j WHERE j.jobname = 'contact-points-fill' AND j.schedule <> '*/30 * * * *';
+    PERFORM cron.schedule(j.jobname, '*/10 * * * *', j.command) FROM cron.job j WHERE j.jobname = 'contact-points-fill' AND j.schedule <> '*/10 * * * *';
   END IF;
   RETURN jsonb_build_object('relation', p_relation, 'read', f.read_n, 'found', f.found_n, 'done', f.done_at IS NOT NULL);
 END $f$;
@@ -357,7 +357,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $f$
     CROSS JOIN LATERAL (
       SELECT count(*)::integer AS cars, (array_agg(v.id ORDER BY v.id) FILTER (WHERE v.id <> car.id))[1:24] AS also_on
         FROM public.vehicles v
-       WHERE v.is_public = true AND v.deleted_at IS NULL
+       WHERE v.is_public = true AND v.deleted_at IS NULL AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
          AND v.id IN (SELECT x.vehicle_id FROM public.contact_points x WHERE x.value = o.value LIMIT 2000)) a
    ORDER BY a.cars DESC, p.property_key, o.first_seen, o.source_url
 $f$;
@@ -422,17 +422,17 @@ SELECT pg_temp.contact_points_attach('auction_comments', ARRAY[
 
 DO $job$
 BEGIN
-  -- Applied again after the first pass has ended, the half-hourly run stays.
+  -- Applied again after the first pass has ended, the run every ten minutes stays.
   IF EXISTS (SELECT 1 FROM public.contact_points_fill WHERE done_at IS NULL) THEN
     PERFORM cron.schedule('contact-points-fill', '* * * * *',
       $cmd$SET client_min_messages = error; SET lock_timeout = '2s'; SELECT public.contact_points_fill_tick('vehicle_observations') WHERE NOT public.auction_close_yield('contact-points-fill'); SELECT public.contact_points_fill_tick('auction_comments') WHERE NOT public.auction_close_yield('contact-points-fill');$cmd$);
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'contact-points-fill') THEN
     PERFORM public.job_registry_register('contact-points-fill', 'skylar',
-      'Reads the public ads and auction comments already in the database for phone numbers and email addresses and files each with its page and car (contact_points). Once all are read it runs every half hour over what landed since.',
+      'Reads the public ads and auction comments already in the database for phone numbers and email addresses and files each with its page and car (contact_points). Once all are read it runs every ten minutes over what landed since.',
       30000, 60, 0.34, interval '1 day', 0.16,
       'Two calls a run, one a table, each about 3 s and the batch it is in, inside the role''s 10 s statement_timeout, which the job does not raise. Measured on 2026-12-30: 1,000 listings with their cars'' descriptions 1.1 to 1.5 s cold (about 3.3 million of them), 400 eBay pages with the parsing 2.6 and 3.6 s, 10,000 comments 0.6 to 2.3 s (25.6 million). That is about a day and a half with the pauses while auctions close, which it yields to.',
-      'migration 20261230214500_contact_points', false, 5, 'supabase/migrations/20261230214500_contact_points.sql');
+      'migration 20261230223700_contact_points', false, 5, 'supabase/migrations/20261230223700_contact_points.sql');
   END IF;
   UPDATE public.platform_config SET config_value = jsonb_set(config_value, '{jobs}', (config_value -> 'jobs') || '["contact-points-fill"]'::jsonb)
    WHERE config_key = 'auction_close_yield' AND jsonb_typeof(config_value -> 'jobs') = 'array' AND NOT (config_value -> 'jobs') ? 'contact-points-fill';
@@ -441,7 +441,7 @@ END $job$;
 -- What is left of the fill is counted every day like any other finished work.
 INSERT INTO public.done_checks (key, expectation, said_done_in, stall_days, count_sql) VALUES
   ('ads-and-comments-read-for-contacts', 'Every landed listing and auction comment is read for phone numbers and email addresses (contact_points). Counted in the two tables, from contact_points_fill.',
-   'migration 20261230214500', 3, $q$SELECT count(*) FILTER (WHERE f.done_at IS NULL) AS left_n, count(*) AS of_n FROM public.contact_points_fill f$q$)
+   'migration 20261230223700', 3, $q$SELECT count(*) FILTER (WHERE f.done_at IS NULL) AS left_n, count(*) AS of_n FROM public.contact_points_fill f$q$)
 ON CONFLICT (key) DO UPDATE SET closed_at = NULL, closed_reason = NULL WHERE done_checks.closed_reason = 'The migration that added it was rolled back.';
 
 -- The watch of private rows takes this table too: no visitor reads a row of it, whatever the label says.

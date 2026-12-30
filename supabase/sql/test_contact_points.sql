@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_contact_points -f this-file.sql (scripts/ci/run-db-contracts.sh test_contact_points.sql)
--- Proves 20261230214500: a phone number or email printed on a public page lands as a typed value with its source, page, row and car; what a user gives us does
+-- Proves 20261230223700: a phone number or email printed on a public page lands as a typed value with its source, page, row and car; what a user gives us does
 -- not; the points follow their row when its text, page or car changes; one label on the type says whether a visitor sees the value; the fill reads what was
 -- there before, once, and ends; a writer never fails; the file runs twice; its undo leaves the database as it was.
 -- Every name, number and address here is invented. Tables are the live shapes of 2026-12-30, cut to the columns the migration reads.
@@ -39,7 +39,7 @@ CREATE POLICY observation_properties_read ON public.observation_properties FOR S
 CREATE POLICY observation_properties_write_curator ON public.observation_properties USING (auth.role() = 'service_role' OR (auth.jwt() -> 'app_metadata' ->> 'curator')::boolean = true);
 INSERT INTO public.observation_properties (property_key, label, data_type, namespace, cardinality) VALUES ('engine_code', 'Engine code', 'string', 'core', 'single');
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, title text, is_public boolean DEFAULT true, deleted_at timestamptz, user_id uuid, owner_id uuid, uploaded_by uuid, created_by_user_id uuid,
-  merged_into_vehicle_id uuid, listing_url text, discovery_url text, platform_url text, bat_auction_url text, description text, description_source text);
+  merged_into_vehicle_id uuid, listing_url text, discovery_url text, platform_url text, bat_auction_url text, description text, description_source text, listing_kind text DEFAULT 'vehicle');
 ALTER TABLE public.vehicles ENABLE ROW LEVEL SECURITY;
 CREATE POLICY vehicles_read ON public.vehicles FOR SELECT USING (is_public OR user_id = (SELECT auth.uid()));
 CREATE TABLE public.vehicle_observations (
@@ -160,7 +160,7 @@ CREATE TEMP TABLE before_shape AS
   UNION ALL SELECT 'rel', oid::regclass::text FROM pg_class WHERE relnamespace = 'public'::regnamespace UNION ALL SELECT 'type', property_key FROM public.observation_properties
   UNION ALL SELECT 'cfg', config_value::text FROM public.platform_config UNION ALL SELECT 'rule', category FROM public.schema_proposal_quote_rules UNION ALL SELECT 'prop', id::text FROM public.schema_proposals;
 
-\ir ../migrations/20261230214500_contact_points.sql
+\ir ../migrations/20261230223700_contact_points.sql
 
 SELECT pg_temp.is('two types, taken by the registry''s gate, masked', (SELECT string_agg(concat_ws(' ', p.property_key, p.category, p.namespace, p.cardinality, p.visibility, r.status), ', ' ORDER BY p.property_key)
   FROM public.observation_properties p JOIN public.schema_proposals r ON r.id = p.proposed_by_proposal_id AND r.promoted_to_id = p.id), 'contact_email contact core multi masked approved, contact_phone contact core multi masked approved');
@@ -331,7 +331,7 @@ SELECT pg_temp.is('the comments, not the bid nor the chassis', concat_ws(' | ', 
 SELECT pg_temp.is('every row once', (SELECT string_agg(relation || ' ' || read_n, ', ' ORDER BY relation) FROM public.contact_points_fill),
   format('auction_comments %s, vehicle_observations %s', (SELECT count(*) FROM public.auction_comments), (SELECT count(*) FROM public.vehicle_observations WHERE kind = 'listing')));
 SELECT pg_temp.is('nothing is left', pg_temp.left_to_read(), '0 of 2');
-SELECT pg_temp.is('and the job goes to one run every half hour', (SELECT string_agg(schedule || ' ' || (command ~ 'auction_close_yield')::text, ',') FROM cron.job WHERE jobname = 'contact-points-fill'), '*/30 * * * * true');
+SELECT pg_temp.is('and the job goes to one run every ten minutes', (SELECT string_agg(schedule || ' ' || (command ~ 'auction_close_yield')::text, ',') FROM cron.job WHERE jobname = 'contact-points-fill'), '*/10 * * * * true');
 -- What landed a while ago is not read again; what landed since is, and with it what a trigger could not read.
 UPDATE public.vehicle_observations SET ingested_at = now() - interval '3 hours' WHERE kind = 'listing' AND ingested_at > now() - interval '1 hour';
 UPDATE public.auction_comments SET created_at = now() - interval '3 hours' WHERE created_at > now() - interval '1 hour';
@@ -365,6 +365,9 @@ INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source
 SELECT pg_temp.is(who || ': masked, with the page, the pages and the cars', pg_temp.as_role(who, u, :read1),
   'contact_email **** masked Craigslist https://reno.craigslist.org/cto/1.html 1 1 | contact_phone **** masked Craigslist https://reno.craigslist.org/cto/1b.html 2 3 2 | contact_phone **** masked Bring a Trailer https://bringatrailer.com/listing/a/#comment-1 1 1')
   FROM (VALUES ('anon', NULL::uuid), ('authenticated', :stranger::uuid)) x (who, u);
+INSERT INTO public.vehicles (id, listing_kind) VALUES (pg_temp.car(21), 'non_vehicle_item');
+INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, content_text) VALUES (pg_temp.row_id(66), pg_temp.car(21), 'listing', pg_temp.src('craigslist'), 'https://reno.craigslist.org/pts/66.html', '2026-05-01', 'wheels, 702-555-0101');
+SELECT pg_temp.is('a listing of parts under the same number is not one of the cars', pg_temp.as_role('anon', NULL, format('SELECT max(cars) || %L || bool_or(%L = ANY (also_on)) FROM public.vehicle_contact_points(%L)', ' ', pg_temp.car(21), pg_temp.car(1))), '3 false');
 SELECT pg_temp.is(who || ' has no way into the table', pg_temp.as_role(who, u, :rows_seen), '42501') FROM (VALUES ('anon', NULL::uuid), ('authenticated', :stranger::uuid), ('authenticated', :person::uuid)) x (who, u);
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, content_text) VALUES
   (pg_temp.row_id(64), pg_temp.car(3), 'listing', pg_temp.src('sbx-cars'), 'https://example.com/d/call-702-555-0164/64.html', '2026-05-03', '702-555-0164, lee@example.com'), (pg_temp.row_id(65), pg_temp.car(3), 'listing', pg_temp.src('sbx-cars'), 'https://example.com/?m=Kay%40example.com', '2026-05-03', 'kay@example.com');
@@ -399,16 +402,16 @@ SELECT pg_temp.is('the watch samples it, whatever the label says', (SELECT strin
 -- 9. Applied again: nothing moves, and the label stays where it was set.
 UPDATE public.observation_properties SET visibility = 'shown' WHERE property_key = 'contact_email';
 CREATE TEMP TABLE first_points AS SELECT * FROM public.contact_points;
-\ir ../migrations/20261230214500_contact_points.sql
+\ir ../migrations/20261230223700_contact_points.sql
 SELECT pg_temp.ok('a second apply changes no contact point', NOT EXISTS ((TABLE first_points EXCEPT TABLE public.contact_points) UNION ALL (TABLE public.contact_points EXCEPT TABLE first_points)));
-SELECT pg_temp.is('nor a label, the half-hourly run, the check, the probe or the job', concat_ws(' ', (SELECT visibility FROM public.observation_properties WHERE property_key = 'contact_email'), (SELECT schedule FROM cron.job WHERE jobname = 'contact-points-fill'),
-  (SELECT count(*) FROM public.done_checks), (SELECT count(*) FROM public.private_row_probes), (SELECT count(*) FROM public.job_registry), (SELECT jsonb_array_length(config_value -> 'jobs') FROM public.platform_config), (SELECT count(*) FROM public.schema_proposals), (SELECT count(done_at) FROM public.contact_points_fill)), 'shown */30 * * * * 1 1 1 2 2 2');
+SELECT pg_temp.is('nor a label, the later schedule, the check, the probe or the job', concat_ws(' ', (SELECT visibility FROM public.observation_properties WHERE property_key = 'contact_email'), (SELECT schedule FROM cron.job WHERE jobname = 'contact-points-fill'),
+  (SELECT count(*) FROM public.done_checks), (SELECT count(*) FROM public.private_row_probes), (SELECT count(*) FROM public.job_registry), (SELECT jsonb_array_length(config_value -> 'jobs') FROM public.platform_config), (SELECT count(*) FROM public.schema_proposals), (SELECT count(done_at) FROM public.contact_points_fill)), 'shown */10 * * * * 1 1 1 2 2 2');
 SELECT pg_temp.is('its triggers', (SELECT string_agg(tgrelid::regclass::text || ' ' || n, ', ' ORDER BY tgrelid::regclass::text) FROM (SELECT tgrelid, count(*) n FROM pg_trigger WHERE tgname LIKE 'trg_zz_contact_points_%' GROUP BY 1) x), 'auction_comments 2, vehicle_observations 2, vehicles 1');
 SELECT pg_temp.is('three keys into the tables it cites', (SELECT string_agg(conname, ' ' ORDER BY conname) FROM pg_constraint WHERE conrelid = 'public.contact_points'::regclass AND contype = 'f' AND confrelid IN ('public.vehicles'::regclass, 'public.vehicle_observations'::regclass, 'public.auction_comments'::regclass)),
   'contact_points_comment_id_fkey contact_points_observation_id_fkey contact_points_vehicle_id_fkey');
 
 -- 10. The undo.
-\ir ../rollbacks/20261230214500_contact_points_down.sql
+\ir ../rollbacks/20261230223700_contact_points_down.sql
 SELECT pg_temp.is('undone: tables, columns, functions, triggers and the guard''s list as they were, and the two types with their proposals', (SELECT string_agg(k || ' ' || n, ', ' ORDER BY k, n) FROM (
   (SELECT 'col' AS k, attrelid::regclass::text || '.' || attname AS n FROM pg_attribute WHERE attrelid IN ('public.observation_properties'::regclass, 'public.vehicles'::regclass, 'public.vehicle_observations'::regclass, 'public.auction_comments'::regclass) AND attnum > 0 AND NOT attisdropped
    UNION ALL SELECT 'trg', tgrelid::regclass::text || '.' || tgname FROM pg_trigger UNION ALL SELECT 'fn', oid::regprocedure::text FROM pg_proc WHERE pronamespace = 'public'::regnamespace
@@ -419,11 +422,11 @@ SELECT pg_temp.is('out of use', (SELECT string_agg(DISTINCT namespace || ' ' || 
 SELECT pg_temp.ok('no job, no probe, the check closed', NOT EXISTS (SELECT 1 FROM cron.job) AND NOT EXISTS (SELECT 1 FROM public.private_row_probes) AND (SELECT closed_at IS NOT NULL FROM public.done_checks));
 SELECT pg_temp.ok('and every row that was there reads as it did', NOT EXISTS (SELECT 1 FROM before_rows b WHERE b.j IS DISTINCT FROM
   CASE b.t WHEN 'o' THEN (SELECT to_jsonb(o) FROM public.vehicle_observations o WHERE o.id = b.id) ELSE (SELECT to_jsonb(c) FROM public.auction_comments c WHERE c.id = b.id) END));
-\ir ../rollbacks/20261230214500_contact_points_down.sql
+\ir ../rollbacks/20261230223700_contact_points_down.sql
 INSERT INTO public.vehicle_observations (vehicle_id, kind, source_id, source_url, content_text) VALUES (pg_temp.car(1), 'listing', pg_temp.src('craigslist'), 'https://reno.craigslist.org/cto/70.html', '702-555-0170');
 
 -- 11. Applied after an undo: the types are in use again, the check counts again, and the same contact points are read out of the same rows.
-\ir ../migrations/20261230214500_contact_points.sql
+\ir ../migrations/20261230223700_contact_points.sql
 SELECT pg_temp.is('the types, the check and the job are back', concat_ws(' ', (SELECT string_agg(concat_ws(' ', namespace, visibility, deprecated_at), ' ') FROM public.observation_properties WHERE property_key LIKE 'contact%'),
   pg_temp.left_to_read(), (SELECT (closed_at IS NULL)::text FROM public.done_checks), (SELECT schedule FROM cron.job), (SELECT count(*) FROM public.schema_proposals)), 'core masked core masked 2 of 2 true * * * * * 2');
 SELECT pg_temp.run_job();

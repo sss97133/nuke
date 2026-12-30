@@ -1,4 +1,4 @@
--- Undo of 20261230214500_contact_points.sql. Listings and comments are not touched: contact_points is read out of them, and applying the file again reads it
+-- Undo of 20261230223700_contact_points.sql. Listings and comments are not touched: contact_points is read out of them, and applying the file again reads it
 -- again. The day's readings of the check stay; its row is closed. The two types stay, marked deprecated; their label goes with the column.
 SET statement_timeout = '60s';
 SET lock_timeout = '5s';
