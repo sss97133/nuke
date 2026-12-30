@@ -1,6 +1,6 @@
 /**
  * Reads a Shopify shop's published catalogue, slowly, and says how the shop answered. It decides nothing about rows:
- * concierge_partner_land (migration 20261230083000) lands the pieces, and only when the reading proves its currency.
+ * concierge_partner_land (migration 20261230093700) lands the pieces, and only when the reading proves its currency.
  *
  *   Currency  products.json gives prices without one, and Shopify converts them to the money of whoever asks. So every request
  *             names the shop's own country, every page whose cart cookie names another currency stops the run, and one piece's

@@ -30,7 +30,7 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 BEGIN;
-SELECT set_config('app.writer', 'migration 20261230083000_concierge_partner_feed_land', true);
+SELECT set_config('app.writer', 'migration 20261230093700_concierge_partner_feed_land', true);
 
 DO $$ BEGIN
   IF md5(pg_get_viewdef('public.concierge_shelf_piece'::regclass, true)) <> '21f0b927fa2d510eaa6462c84b6a90c7' THEN
@@ -277,7 +277,7 @@ END
 $job$;
 SELECT public.job_registry_set_budget('concierge-partner-sync', 5000, 3, 0.34, interval '6 hours', 0.01,
   'Two runs an hour, each queueing at most one web call. The old command, which queued up to five, took 120 to 292 ms (job_run_hourly, 2026-12-30 01:00Z to 05:00Z).',
-  'migration 20261230083000_concierge_partner_feed_land');
+  'migration 20261230093700_concierge_partner_feed_land');
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

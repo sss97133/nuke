@@ -11,7 +11,7 @@
  * row, never overwritten, and a piece is closed only when the shop's whole catalogue was read. concierge_partner_miss records a shop
  * that refused, with when to ask again. A shop's refusal answers 200 with ok false: it is on the connection and in the job's own
  * check (concierge_partner_feeds_check). A 5xx is our own failure.
- * Caller: cron concierge-partner-sync, one shop a call (service key). Migration 20261230083000_concierge_partner_feed_land.sql.
+ * Caller: cron concierge-partner-sync, one shop a call (service key). Migration 20261230093700_concierge_partner_feed_land.sql.
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";

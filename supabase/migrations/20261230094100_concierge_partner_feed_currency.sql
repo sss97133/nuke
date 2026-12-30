@@ -1,6 +1,6 @@
 -- Three shops' saved prices stop claiming euros.
 --
--- The sync wrote EUR for every shop (20261230083000 says why). Each live row was compared with the shop's own feed, asked in the shop's
+-- The sync wrote EUR for every shop (20261230093700 says why). Each live row was compared with the shop's own feed, asked in the shop's
 -- own country on 2026-12-30, 05:21 to 05:29 UTC:
 --   Calypso         382 live rows, 325 still published: 288 equal today's dollar price, 17 the price now struck out for a sale, and 20
 --                   moved between round prices. Its base currency, its product pages and every country it was asked for say USD.
@@ -13,7 +13,7 @@
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 BEGIN;
-SELECT set_config('app.writer', 'migration 20261230084500_concierge_partner_feed_currency', true);
+SELECT set_config('app.writer', 'migration 20261230094100_concierge_partner_feed_currency', true);
 
 WITH shop (connection_id, dollars) AS (VALUES
   ('d337c727-c371-48f1-9a03-c0c438d5f236', true),    -- calypsostbarth.com

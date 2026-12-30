@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_concierge_partner_feed.sql
--- Proves 20261230083000_concierge_partner_feed_land.sql and 20261230084500_concierge_partner_feed_currency.sql: a shop's reading never
+-- Proves 20261230093700_concierge_partner_feed_land.sql and 20261230094100_concierge_partner_feed_currency.sql: a shop's reading never
 -- leaves a piece live twice, closes nothing unless the whole shop was read, and lands no price in a currency the shop's own page did not
 -- confirm; an unchanged piece keeps its row and stays current; a refusal is written down and asked again later, one shop a tick; the saved
 -- prices of three shops stop claiming euros. What a guest gets is read signed out, through the live readers.
@@ -116,7 +116,7 @@ INSERT INTO public.concierge_products (org_id, name, kind, price, source, method
 CREATE TABLE public.before AS SELECT * FROM public.concierge_products;
 CREATE TABLE public.shelf_before AS SELECT id, name, price, currency, observed_at, section FROM public.concierge_shelf_piece;
 
-\ir ../migrations/20261230083000_concierge_partner_feed_land.sql
+\ir ../migrations/20261230093700_concierge_partner_feed_land.sql
 RESET lock_timeout; RESET statement_timeout;
 SELECT ok('the shelf holds what it held, but for the older reading of a doubled piece',
   (SELECT count(*) = 1 AND bool_and(b.name = 'Piece 51' AND b.observed_at = '2026-07-02') FROM (SELECT * FROM shelf_before EXCEPT
@@ -125,7 +125,7 @@ SELECT ok('the shelf holds what it held, but for the older reading of a doubled 
 SELECT ok('the older reading of a doubled piece points at the newer one', (SELECT o.is_superseded AND n.observed_at = '2026-09-24' AND NOT n.is_superseded
   FROM concierge_products o JOIN concierge_products n ON n.id = o.superseded_by WHERE o.name = 'Piece 51'));
 
-\ir ../migrations/20261230084500_concierge_partner_feed_currency.sql
+\ir ../migrations/20261230094100_concierge_partner_feed_currency.sql
 RESET lock_timeout; RESET statement_timeout;
 CREATE FUNCTION public.live(shop text) RETURNS SETOF public.concierge_products LANGUAGE sql STABLE SECURITY DEFINER AS
 $$ SELECT * FROM public.concierge_products WHERE org_id = public.org(shop) AND status = 'live' AND NOT is_superseded $$;
