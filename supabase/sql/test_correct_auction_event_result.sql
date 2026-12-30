@@ -167,14 +167,20 @@ INSERT INTO vehicles (id, year, make, model, sale_price, sale_date, sale_status,
   (pg_temp.v(22), 1990, 'Ferrari', 'Testarossa', NULL, NULL, 'not_for_sale', NULL, false, pg_temp.u(22), NULL),    -- the owner said it did not sell
   (pg_temp.v(23), 1990, 'Ferrari', 'Testarossa', NULL, NULL, NULL, NULL, false, pg_temp.u(23), NULL),              -- the live row moved since the plan
   (pg_temp.v(24), 1990, 'Ferrari', 'Testarossa', NULL, NULL, NULL, NULL, false, pg_temp.u(24), NULL),              -- a duplicate row
+  (pg_temp.v(25), 1990, 'Ferrari', 'Testarossa', NULL, NULL, 'sold', NULL, false, pg_temp.u(25), NULL),            -- a cited correction took this price off
+  (pg_temp.v(26), 1990, 'Ferrari', 'Testarossa', 53500, '2024-06-10', 'sold', 'sold', false, pg_temp.u(26), NULL), -- a cited correction said not sold
+  (pg_temp.v(27), 1990, 'Ferrari', 'Testarossa', 53500, '2024-06-10', 'sold', 'sold', false, pg_temp.u(27), NULL), -- the same, with no correction behind it
   (pg_temp.v(30), 1990, 'Ferrari', 'Testarossa', NULL, NULL, NULL, NULL, false, NULL, NULL),
   (pg_temp.v(31), 1990, 'Ferrari', 'Testarossa', NULL, NULL, NULL, NULL, false, pg_temp.u(31), NULL);              -- a lot stored sold from the start
 UPDATE vehicles SET user_id = pg_temp.v(99) WHERE id = pg_temp.v(8);
 UPDATE vehicles SET merged_into_vehicle_id = pg_temp.v(1), status = 'merged' WHERE id = pg_temp.v(11);
 UPDATE vehicles SET deleted_at = now() WHERE id = pg_temp.v(12);
+UPDATE vehicles SET sale_status = 'not_sold', auction_outcome = 'reserve_not_met' WHERE id IN (pg_temp.v(26), pg_temp.v(27));  -- a price beside not_sold: the guard keeps such rows, it only refuses new ones
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_price","original":"53500","corrected":null,"asserted_by":"a","source":{"ref":"x"}}]}' WHERE id = pg_temp.v(25);
+UPDATE vehicles SET provenance_metadata = '{"sale_provenance_corrections":[{"field":"sale_status","original":"sold","corrected":"not_sold","asserted_by":"a","source":{"ref":"x"}}]}' WHERE id = pg_temp.v(26);
 INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, high_bid, auction_end_date, raw_data)
 SELECT pg_temp.e(n), pg_temp.v(n), 'bat', pg_temp.u(n), 'bid_to', 53500, '2024-06-10 19:00Z', '{"extractor":"create_missing_bat_auction_events"}'
-FROM generate_series(1, 24) n;
+FROM generate_series(1, 27) n;
 UPDATE auction_events SET high_bid = 31000, outcome = 'no_sale', price_kind = 'high_bid_unsold', price_kind_source = 'page', raw_data = NULL WHERE id = pg_temp.e(9);
 UPDATE auction_events SET auction_end_date = now() - interval '10 days' WHERE id = pg_temp.e(7);
 UPDATE auction_events SET outcome = 'reserve_not_met', high_bid = 100 WHERE id = pg_temp.e(17);
@@ -338,6 +344,13 @@ SELECT public.vehicle_sale_carry_tick(300, 0);
 SELECT pg_temp.ok('the cars follow again', pg_temp.car(2) = '53500|2024-06-10|sold' AND pg_temp.car(6) = '53500|2024-06-10|sold');
 SELECT pg_temp.ok('and that batch comes back out', public.undo_auction_event_result('b2', 'contract') ->> 'cars_restored' = '2');
 SELECT pg_temp.ok('to the first values', pg_temp.car(2) = '41000|2022-03-01|sold' AND pg_temp.car(6) = '-|-|sold');
+
+-- A sale somebody corrected away with a source: the lot is repaired, the car waits for a person -----------------------
+SELECT pg_temp.ok('three more lots corrected', pg_temp.fix((SELECT jsonb_agg(pg_temp.r(n, 53500)) FROM generate_series(25, 27) n), 'b3') ->> 'corrected' = '3');
+SELECT public.vehicle_sale_carry_tick(300, 0);
+SELECT pg_temp.ok('a price or a status corrected away stays away, held with its reason, and the car is not written', bool_and(pg_temp.same(n)
+  AND (SELECT verdict = 'held_sale_was_corrected_away' FROM vehicle_sale_carry_held WHERE vehicle_id = pg_temp.v(n)))) FROM generate_series(25, 26) n;
+SELECT pg_temp.ok('without one, the car is marked sold', pg_temp.car(27) = '53500|2024-06-10|sold');
 
 -- Closed to everyone but the service role ---------------------------------------------------------------------------
 SELECT pg_temp.ok('service role only', bool_and(NOT has_function_privilege(r, f, 'EXECUTE')) AND bool_and(NOT has_table_privilege(r, 'public.auction_event_result_corrections', 'SELECT')))
