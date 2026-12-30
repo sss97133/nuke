@@ -128,5 +128,13 @@ COMMENT ON FUNCTION public.live_price_look() IS
   'The rules and measured numbers that decide how a live auction price is drawn. Public; the same for everyone.';
 REVOKE ALL ON FUNCTION public.live_price_look() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.live_price_look() TO anon, authenticated, service_role;
+
+-- Every row must say where it comes from: the registry refuses a blank citation from now on.
+DO $register$ BEGIN
+  IF to_regprocedure('public.register_reference_table(text,text,text,text,text,text)') IS NOT NULL THEN
+    PERFORM public.register_reference_table('live_price_look_rule', 'enforced', 'policy', 'citation');
+    PERFORM public.register_reference_table('live_price_look_measure', 'enforced', 'policy', 'citation');
+  END IF;
+END $register$;
 RESET statement_timeout;
 RESET lock_timeout;
