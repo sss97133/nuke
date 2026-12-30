@@ -1,4 +1,4 @@
--- Disposable PG17: regrade_resold_hammer_predictions (20261230231500) and its rollback. Synthetic fixtures only.
+-- Disposable PG17: regrade_resold_hammer_predictions (20261230235600) and its rollback. Synthetic fixtures only.
 -- Covers: a model 31 row graded reserve_not_met whose lot is now sold is graded sold; one the grader will not key again
 -- keeps its old verdict; a lot still unsold, model 33, an already priced row and a row past the window are untouched;
 -- cron 727 gets one statement more, once; the rollback restores the command and drops the function.
@@ -54,8 +54,8 @@ SELECT t, l::uuid, l::uuid, m, now() - a::interval, o, now() - interval '4 days'
   ('refused', '00000000-0000-0000-0000-00000000000c', 31, '5 days',  'reserve_not_met', NULL)) v(t, l, m, a, o, h);
 CREATE TABLE public.before AS SELECT * FROM public.hammer_predictions;
 
-\ir ../migrations/20261230231500_regrade_resold_predictions.sql
-\ir ../migrations/20261230231500_regrade_resold_predictions.sql
+\ir ../migrations/20261230235600_regrade_resold_predictions.sql
+\ir ../migrations/20261230235600_regrade_resold_predictions.sql
 SELECT public.assert_true((SELECT command = 'SET statement_timeout = ''55s''; SELECT public.grade_closed_hammer_predictions(20000); SELECT public.regrade_resold_hammer_predictions(25); SELECT 1;' FROM cron.job), 'cron command gains one statement, once');
 SELECT public.assert_true(NOT has_function_privilege('anon', 'public.regrade_resold_hammer_predictions(integer, interval)', 'EXECUTE'), 'anon cannot run it');
 
@@ -65,7 +65,7 @@ SELECT public.assert_true((SELECT count(*) = 5 FROM public.hammer_predictions h 
   WHERE to_jsonb(h) = to_jsonb(b)), 'every other row, the refused one included, is as it was');
 SELECT public.assert_true(public.regrade_resold_hammer_predictions(100, interval '120 days') @> '{"released":2,"regraded":1,"kept":1}', 'a wider window reaches the old row');
 
-\ir ../rollbacks/20261230231500_regrade_resold_predictions_down.sql
+\ir ../rollbacks/20261230235600_regrade_resold_predictions_down.sql
 SELECT public.assert_true((SELECT command = 'SET statement_timeout = ''55s''; SELECT public.grade_closed_hammer_predictions(20000); SELECT 1;' FROM cron.job), 'rollback restores the command');
 SELECT public.assert_true(to_regprocedure('public.regrade_resold_hammer_predictions(integer, interval)') IS NULL, 'rollback drops the function');
 SELECT 'test_regrade_resold_predictions: ok' AS result;

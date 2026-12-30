@@ -13,7 +13,7 @@
 -- reserve is met, and for these lots reserve_not_met is the right answer (their training data says the same,
 -- scripts/market/live-finish-33.py: sold AND NOT sold_after).
 --
--- Reverse: supabase/rollbacks/20261230231500_regrade_resold_predictions_down.sql.
+-- Reverse: supabase/rollbacks/20261230235600_regrade_resold_predictions_down.sql.
 BEGIN;
 SET LOCAL statement_timeout = '15s';
 SET LOCAL lock_timeout = '3s';

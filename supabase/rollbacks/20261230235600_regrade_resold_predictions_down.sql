@@ -1,4 +1,4 @@
--- Reverses 20261230231500_regrade_resold_predictions.sql. Grades it wrote stay: they are the existing grader's.
+-- Reverses 20261230235600_regrade_resold_predictions.sql. Grades it wrote stay: they are the existing grader's.
 BEGIN;
 SET LOCAL statement_timeout = '15s';
 SET LOCAL lock_timeout = '3s';
