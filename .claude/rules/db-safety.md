@@ -78,5 +78,10 @@ Testimony is the rows that record what was observed, by whom, from what source a
   visibility test on `vehicles` itself: `is_public = true AND deleted_at IS NULL` (and `listing_kind` when it lists
   vehicles). A filter on `is_public` alone served 298 deleted ghost rows as a make's inventory (2026-10-20,
   `search_vehicles_browse`, fixed in #2345); a matview folded without the test publishes them nightly.
+- A row about a car is as readable as the car. A read policy that cannot tell one car from another (`USING (true)`, `status = 'active'`), on a table whose
+  rows name one, is narrowed to the cars its reader may open as it is created: event trigger `car_rows_follow_the_car` (`20261230135500`), with a NOTICE that says
+  so. One that has to stay open takes its row, with the reason, in `car_rows_open_on_purpose` first. `select * from car_rows_open()` has to return nothing, or
+  `private_row_exposure_watch()` fails. The same trigger refuses a read policy on `vehicles` that reads a table whose policy reads `vehicles` (every read of
+  `vehicles` would fail): ask through a SECURITY DEFINER function.
 - After it deploys, run `node scripts/ci/logged-out-live.mjs` (also runs on every deploy and every 30 minutes, and opens an issue named "Live site broken for logged-out visitors"). Say "live" only with its output.
 - Why: 2026-10-19, #2293 limited anon to column grants; every logged-out gallery failed with 42501 for hours while every check was green. Fixed by #2320 / #2322; the live check is #2323.
