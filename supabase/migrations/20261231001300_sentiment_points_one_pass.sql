@@ -12,7 +12,7 @@
 --   id order. Row security on auction_comments still applies to the caller; nothing is stored.
 -- CHANGED ANSWER. A signed-in person's own private cars no longer add points here, as they add none to the terminal's counts.
 -- NOT DONE: an index holding only scored comments would remove the rest of the cost. It is a build on a 25.6 M row table.
--- Reversal: supabase/rollbacks/20261230235700_sentiment_points_one_pass_down.sql.
+-- Reversal: supabase/rollbacks/20261231001300_sentiment_points_one_pass_down.sql.
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';

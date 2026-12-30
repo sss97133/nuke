@@ -1,4 +1,4 @@
--- Contract for 20261230235700_sentiment_points_one_pass in a fresh dm_refinement_* database: the one-pass comment map gives the
+-- Contract for 20261231001300_sentiment_points_one_pass in a fresh dm_refinement_* database: the one-pass comment map gives the
 -- answer the three-pass one gave, and a car that goes private takes its comments with it on the next read.
 -- The rollback file holds the earlier definition, so it is loaded first as the live one. Fixture rows only.
 -- ALLOW_RAW_TESTIMONY_WRITE
@@ -39,7 +39,7 @@ INSERT INTO public.auction_comments
          CASE WHEN n % 10 = 7 THEN 1000 END, n = 1, 'person' || n, n, 'Comment ' || v || '-' || n, 'https://example.test/' || v
     FROM generate_series(1, 4) v, generate_series(1, 40) n;
 
-\ir ../rollbacks/20261230235700_sentiment_points_one_pass_down.sql
+\ir ../rollbacks/20261231001300_sentiment_points_one_pass_down.sql
 SELECT pg_get_functiondef('public.get_make_model_sentiment_points(text,text,integer,text)'::regprocedure) AS def0 \gset
 SET ROLE anon;
 SELECT public.get_make_model_sentiment_points('porsche', 'nine eleven', 1987) AS before,
@@ -48,8 +48,8 @@ RESET ROLE;
 SELECT pg_temp.ok('the fixture has points and stances', (:'before'::jsonb #>> '{comment_points,n}')::int > 50
   AND (:'before'::jsonb #>> '{second_axis,n}')::int > 0 AND position('Comment 4-' IN :'before') = 0);
 
-\ir ../migrations/20261230235700_sentiment_points_one_pass.sql
-\ir ../migrations/20261230235700_sentiment_points_one_pass.sql
+\ir ../migrations/20261231001300_sentiment_points_one_pass.sql
+\ir ../migrations/20261231001300_sentiment_points_one_pass.sql
 SET ROLE anon;
 SELECT pg_temp.ok('the answer is the same',
   public.get_make_model_sentiment_points('porsche', 'nine eleven', 1987) = :'before'::jsonb);
@@ -71,6 +71,6 @@ SELECT pg_temp.ok('a cohort with no public car is empty, not an error', r #>> '{
   FROM public.get_make_model_sentiment_points('Porsche', '911', 1987) r;
 RESET ROLE;
 
-\ir ../rollbacks/20261230235700_sentiment_points_one_pass_down.sql
+\ir ../rollbacks/20261231001300_sentiment_points_one_pass_down.sql
 SELECT pg_temp.ok('the rollback restores the reader',
   pg_get_functiondef('public.get_make_model_sentiment_points(text,text,integer,text)'::regprocedure) = :'def0');
