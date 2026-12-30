@@ -343,6 +343,8 @@ struct ArrivalBars: View {
 
 extension Int {
     var asBedrooms: String { self == 1 ? "1 bedroom" : "\(self) bedrooms" }
+    /// Said only when it can be true: a count of guests below the count of bedrooms is a mistake on somebody's page.
+    func asGuests(in bedrooms:Int?) -> String? { self < (bedrooms ?? 1) ? nil : "sleeps \(self)" }
 }
 
 /// A villa with its picture, its size and one line about it: the free list and a search draw the same row.
@@ -354,7 +356,7 @@ struct VillaRow: View {
     var body: some View {
         let face = live.villaFaces[pin.id], model = live.villaModels.first { $0.id == pin.id }
         FaceRow(photo:face?.photo_thumb.flatMap(URL.init(string:)) ?? model?.previewURL,title:pin.name,turns:model != nil,
-                lines:[[pin.bedrooms?.asBedrooms,face?.guests.map { "sleeps \($0)" }].compactMap { $0 }.joined(separator:" · "),line],price:price)
+                lines:[[pin.bedrooms?.asBedrooms,face?.guests?.asGuests(in:pin.bedrooms)].compactMap { $0 }.joined(separator:" · "),line],price:price)
             .padding(.vertical,9).frame(minHeight:52).contentShape(Rectangle())
     }
 }

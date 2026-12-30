@@ -225,10 +225,18 @@ Owner, 2026-12-24: "theres not enough things on the island store wise theres not
 the map or even the data thats in the db ... we need to define maybe sub views of like shopping, special events,
 privatized events ... i have no clue how to investigate whats happening at eden rock or nikki beach".
 
-- **Kinds**: special events, eat & drink, shopping, hotels, things to do, food shops. `IslandKinds` lists them on the
-  Guide and on an empty Search; `IslandBrowse(kind:)` is one kind's list; the Map has the same kinds as chips.
+- **Kinds**: tables tonight, villas, yachts, eat & drink, beaches, things to do, shopping, hotels, food shops, practical.
+  On the Guide they are a strip of pictures under the cover (`KindStrip`), each a photograph of something in the list it
+  opens, another one each day. On an empty Search, and in very large type, they are rows (`IslandKinds`). Special events
+  stand in the programme, with a link to all of them after the week's biggest names. `IslandBrowse(kind:)` is one kind's
+  list; the Map has the same kinds as chips.
 - **Place page**: `PlacePage(place:)` answers "what is happening there": its dated programme, the bars and restaurants
   inside a hotel, map, Instagram and website. Reached from Search, a kind's list, a map pin or an event's page.
+- **What is around it**: the six nearest restaurants and beaches (`NearRow`, the same rows as on a villa's page), and
+  **Villas in Flamands**: how many are free in that part of the island on the first night any is, opening the list on that
+  night with the same count.
+- **A beach from above** (`Guide/FromAbove.swift`): no list has a photograph of a beach, so its page, row and tile show
+  Apple's map imagery of it, on the page from over the sea towards the island. A published photograph replaces it.
 - **Data**: `public.v_island_place` (one row per place, address-grade points only). `Resources/IslandPlaces.json` is the
   first-launch copy; the live answer replaces it. A place with no dated events says so.
 - **Private events**: no view. An invitation-only event never enters the public feed, the view or this repo. It needs a
@@ -257,8 +265,9 @@ An empty Search lists what a guest can look for, each row with its live count, e
 - A search for a villa's name draws the same row (`VillaRow`).
 - H5's state line, calendar and rates are about the chosen night. **Request** follows the calendar.
 - A web page opens over the app (`OpenURLAction.Result.overTheApp`); addresses open Maps and numbers open Phone.
-- **A place shows its photograph** in every list (`PlaceRow`, `Face`), those with one first; a place without one is a line of
-  text. Its page turns through up to eight (`PhotoPages`), and a picture that is gone closes up. Pictures from other sites are
+- **A picture closes its row** (`Face`): in every list of places, villas and yachts the words start on the left edge and the
+  picture stands on the right. A row without one ends in a chevron, never in an empty frame. Those with a picture come
+  first. A place's page turns through up to eight (`PhotoPages`), and a picture that is gone closes up. Pictures from other sites are
   decoded at the size they are drawn (`URL.shown(_:)` in `RemoteImage.swift`).
 - **Shop windows** open the Shopping page (`Guide/ShopWindows.swift`): one upright photograph from each catalogue, the
   fullest shops first, from `v_island_shelf.photos`. A window opens that shop's shelf. No photograph, no window.

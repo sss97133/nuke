@@ -92,7 +92,7 @@ struct UnitDossier: View {
     }
 
     private var shape: String {
-        [(listing?.bedrooms ?? pin.bedrooms)?.asBedrooms, listing?.guests.map { "sleeps \($0)" }, pin.area ?? listing?.area]
+        [(listing?.bedrooms ?? pin.bedrooms)?.asBedrooms, listing?.guests?.asGuests(in: listing?.bedrooms ?? pin.bedrooms), pin.area ?? listing?.area]
             .compactMap { $0 }.joined(separator: " · ")
     }
 

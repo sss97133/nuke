@@ -414,6 +414,7 @@ extension XCUIApplication {
     func alongTheStrip(to element: XCUIElement) {
         let strip = scrollViews["kinds.strip"].firstMatch
         guard element.exists, element.identifier.hasPrefix("kind."), strip.exists else { return }
-        for _ in 0..<8 where !element.isHittable { strip.swipeLeft() }
+        // Asking whether something far off the screen can be tapped is itself a failure, so this goes by where it stands.
+        for _ in 0..<8 where element.frame.midX > frame.maxX - 30 { strip.swipeLeft() }
     }
 }

@@ -279,7 +279,7 @@ extension GuideStore {
         if !tables.isEmpty {
             let open = tables.filter { $0.night.table == .open }
             ways.append(WayIn(id:"tables",title:"Tables tonight",glyph:"calendar.badge.checkmark",
-                              says:open.isEmpty ? "\(tables.count)" : "\(open.count) when checked",page:.tables,
+                              says:open.isEmpty ? "\(tables.count)" : "\(open.count) had a table",page:.tables,
                               photo:pick((open.isEmpty ? tables : open).compactMap(\.page.face))))
         }
         if !live.villaNights.isEmpty {
