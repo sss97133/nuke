@@ -6,6 +6,10 @@ Canonical definitions. Every term means exactly one thing. When in doubt, this i
 
 ## A
 
+**Agent task** — A request for work in `agent_tasks`. The requested role, the claiming session and the account entitled to act are distinct. A completion report needs an independently observable result.
+
+**Actor capability** — A skill recorded against an actor. Check `derivation` before using its evidence count. A derived count includes supporting records across tiers. One job can supply several records, and conflicts are counted separately.
+
 **Agentic Header** — A header design philosophy where the primary interaction is intent expression (typing, pasting, dropping) rather than navigation (clicking links). The system interprets intent and routes to the correct response. The user doesn't need to know the application's taxonomy — they express what they want and the system resolves it. This is simultaneously more accessible (new users type naturally) and more powerful (experts type VINs, URLs, complex queries). Historical lineage: command line (1964) → GUI navigation (1984) → command palette (2015) → agentic header (2026). See Paper: The Agentic Header.
 
 **Actor** — Any user or organization that touches an asset. Actors create, restore, sell, curate, transport, insure, authenticate, and exhibit assets. Actors are never assets. Actors leave traces in the graph through their actions.
@@ -200,6 +204,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 **Library** — Two meanings: (1) This documentation system, organized like a traditional library. (2) The reference data corpus (RPO codes, paint codes, catalogue raisonnés, service manuals) that the extraction pipeline validates against.
 
+**Library census** — A source's report of the assets it could enumerate in one run. A limited grant leaves part of the library unseen. A phone and a Mac can count the same image.
+
 ## M
 
 **Machine** — One of 11 Deleuzian assemblages that constitute Nuke's body: eye (vision), mouth (ingestion), gut (processing), skeleton (infrastructure), brain (intelligence), wallet (valuation), nose (discovery), memory (provenance), skin (UI), voice (API), hands (curation). See RHIZOME.md.
@@ -266,6 +272,10 @@ can supersede it without editing the original or guessing from model/year.
 **Pipeline Registry** — The `pipeline_registry` table mapping every table.column to its owning edge function. Prevents duplicate tools and data forks. Check before writing to any field.
 
 **Portal** — What a badge becomes when clicked. Every badge in the UI is a portal into the cluster it represents. Year portals, make portals, artist portals, medium portals. Clicking opens, clicking closes.
+
+**Production count on a vehicle card** — A cited figure selected for this car after checking the exact source revision, measure, model year, variant, body and region. When equally specific qualifying sources disagree on the count, the card withholds the mark.
+
+**Price basis** — Which amount a quoted price represents. A hammer price excludes the buyer premium. A gross buyer price includes it. Seller proceeds depend on separate deductions. The sale outcome determines whether the amount can support a sale comparison at all.
 
 **Progressive Density** — The principle that a vehicle profile renders at whatever resolution the data supports. Sparse vehicles show minimal facts (year/make/model, maybe a photo). Dense vehicles show full computational analysis (timeline, classified photos, seven-level benchmarks). Bedrock vehicles add scientific measurements. Empty sections never render. No placeholders, no skeleton UI, no "No data available" messages. The profile is honest about what it knows. See `docs/library/technical/design-book/vehicle-profile-computation-surface.md`.
 
