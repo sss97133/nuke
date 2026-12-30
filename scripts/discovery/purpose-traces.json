@@ -379,22 +379,27 @@
     "schema": "public",
     "table": "work_sessions",
     "purpose": "Let a person review a proposed work day and trace its car, time and place back to the evidence.",
-    "writer": "derive_work_sessions groups eligible vehicle images by capture day. work_sessions_place_from_library looks for a place. Confirmation and refusal have separate writers.",
-    "reader": "Read v_library_career_work as the person. Compare its year and place totals with the session IDs offered by WorkDaySignView for the account’s vehicles.",
+    "writer": "derive_work_sessions groups eligible captures by car and UTC date. photo_burst_minutes estimates work within that day. work_sessions_place_from_library looks for a place. A person can separately state hours, confirm or refuse a session.",
+    "reader": "Read v_library_career_work as the person. Compare its year and place totals with the session IDs offered by WorkDaySignView. Check minutes_by before interpreting duration_minutes.",
     "decision": "Whose work belongs in this history, and which days did that person actually verify?",
-    "limits": "The photo span estimates elapsed time. The review list covers up to 250 unconfirmed sessions with positive durations on selected vehicles. Confirmation alone cannot establish labor value, customer acceptance or payment.",
+    "limits": "A session can cross local midnight. The photo rule caps a UTC day at 480 minutes. The review list covers up to 250 unconfirmed sessions with positive durations on selected vehicles. Confirmation alone cannot establish labor value, customer acceptance or payment.",
     "negative_case": "A vehicle owner may see another person’s day on the car. It must stay out of the owner’s career. Check who confirmed it before counting a personal answer.",
     "sources": [
-      "supabase/migrations/20261230073500_work_day_refusals.sql:287",
+      "supabase/migrations/20261230073500_work_day_refusals.sql:286",
       "supabase/sql/test_work_session_places.sql:209",
       "supabase/migrations/20261230073500_work_day_refusals.sql:271",
-      "supabase/migrations/20261204201500_vehicle_work_now.sql:78",
-      "supabase/migrations/20261204201500_vehicle_work_now.sql:93",
+      "supabase/migrations/20261230095317_work_minutes_by_rule.sql:46",
+      "supabase/migrations/20261230095317_work_minutes_by_rule.sql:84",
+      "supabase/migrations/20261230095317_work_minutes_by_rule.sql:108",
+      "supabase/migrations/20261230095317_work_minutes_by_rule.sql:121",
+      "supabase/sql/test_work_minutes_rule.sql:115",
+      "supabase/migrations/20261230095347_stack_s62_hours_and_days.sql:32",
       "supabase/migrations/20261230021000_work_sessions_place_from_library.sql:8",
       "supabase/sql/test_work_session_places.sql:123",
       "supabase/migrations/20260613190000_asset_provenance_engine.sql:94",
-      "supabase/migrations/20261018201500_org_chronology_session_confirm_functions.sql:347",
-      "supabase/migrations/20261019121500_open_job_readers.sql:399",
+      "supabase/migrations/20261230085000_explicit_work_answer.sql:35",
+      "supabase/migrations/20261230085000_explicit_work_answer.sql:70",
+      "supabase/migrations/20261230085000_explicit_work_answer.sql:133",
       "apps/nuke-capture-ios/Sources/NukeCapture/WorkDaySignView.swift:233"
     ],
     "columns": {
@@ -402,36 +407,37 @@
       "user_id": "Person attributed to the session. For a derived session the writer can fall back to a vehicle account.",
       "vehicle_id": "Car attributed to the session. A standing refusal removes both car and person from this row.",
       "session_date": "UTC photo day for a capture-derived session. The library map uses a local day.",
-      "duration_minutes": "For a derived day, minutes between its first and last eligible captures.",
+      "duration_minutes": "Minutes credited under the recorded rule. Zero can mean the calculation is pending. Never deduct a start time from an end time to infer labor.",
       "created_at": "When the session entered the ledger, distinct from when the work occurred.",
       "place_id": "Library place supported by the session evidence, if resolved.",
       "evidence": "Check the place decision and its supporting photo counts before using the location.",
       "owner_confirmed_at": "Confirmation time when present. A cleared confirmation leaves no refusal.",
       "owner_confirmed_by": "Account that confirmed the session. Check it against the person whose history is being measured.",
-      "refusal_id": "Standing work_day_refusals answer that removed this session from the career totals."
+      "refusal_id": "Standing work_day_refusals answer that removed this session from the career totals.",
+      "minutes_by": "photo_bursts uses eligible photos, labor_photo_bursts uses photos classified as labor, and said marks stated time. An absent rule leaves the basis unknown."
     }
   },
   {
     "schema": "public",
     "table": "work_day_refusals",
     "purpose": "Keep a person’s explicit correction when the car, work or date of a proposed session is wrong.",
-    "writer": "refuse_work_sessions records the reason and detaches the person and car from the session. Changing the reason supersedes the prior answer. A null reason requests undo.",
+    "writer": "refuse_work_sessions orders dated decisions under a session lock. A refusal detaches the car and person. A new reason supersedes the prior answer. A null reason requests undo. Keep the original tap time on every retry.",
     "reader": "Read the person’s own answers under row policies. Match the standing answer to work_sessions.refusal_id and check v_library_career_work before and after undo.",
     "decision": "Should this particular session still count in the person’s work history?",
-    "limits": "Refusal leaves the photos filed. Check the per-session receipt and current standing answer before inferring any change to totals. A refusal alone cannot settle billing.",
+    "limits": "Photos stay filed. A standing correction overlapping photo evidence withholds the labor estimate in compute_vehicle_investment_proof. Check the actual session receipt before interpreting any other total. A refusal alone cannot settle billing.",
     "negative_case": "Skip stays on the device. Clearing confirmation records no refusal. Refusing one session must preserve another person’s work on the same car and day.",
     "sources": [
       "supabase/migrations/20261230073500_work_day_refusals.sql:55",
-      "supabase/migrations/20261230073500_work_day_refusals.sql:148",
-      "supabase/migrations/20261230073500_work_day_refusals.sql:23",
-      "supabase/migrations/20261230073500_work_day_refusals.sql:85",
-      "supabase/migrations/20261230073500_work_day_refusals.sql:127",
-      "supabase/migrations/20261230073500_work_day_refusals.sql:140",
+      "supabase/migrations/20261230074500_work_day_answer_order.sql:88",
+      "supabase/migrations/20261230074500_work_day_answer_order.sql:106",
+      "supabase/migrations/20261230074500_work_day_answer_order.sql:115",
+      "supabase/migrations/20261230094500_work_proof_refusals.sql:19",
       "supabase/migrations/20261230073500_work_day_refusals.sql:286",
       "apps/nuke-capture-ios/Sources/NukeCapture/WorkDaySignView.swift:10",
       "apps/nuke-capture-ios/UITests/WorkDayReviewUITests.swift:34",
-      "supabase/migrations/20260613190000_asset_provenance_engine.sql:106",
-      "supabase/functions/mcp-connector/index.ts:785"
+      "supabase/migrations/20261230085000_explicit_work_answer.sql:67",
+      "supabase/functions/mcp-connector/index.ts:785",
+      "supabase/functions/mcp-connector/workDayAnswer.ts:43"
     ],
     "columns": {
       "id": "One answer, retained when the reason changes or the person takes it back.",
@@ -446,6 +452,33 @@
       "recorded_at": "When the database recorded the answer.",
       "superseded_at": "Null for the one answer still in force, if any.",
       "taken_back_at": "Time of withdrawal. A replacement reason leaves this empty on the earlier answer."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "work_day_unpaired_undos",
+    "purpose": "Keep a late retry from overruling an undo that reached the server first.",
+    "writer": "refuse_work_sessions records the person and session when an undo arrives without a standing refusal.",
+    "reader": "Under the same person’s access, compare this receipt with work_day_refusals and the session. The writer checks both clocks on the next delivery.",
+    "decision": "Can this incoming statement still change which work counts?",
+    "limits": "The writer can order only the clocks it receives. Without the original timestamp, a retry can look like a new decision.",
+    "negative_case": "An undo received first must leave the session visible. It cannot count as a refusal, a confirmation or a second person’s answer.",
+    "sources": [
+      "supabase/migrations/20261230074500_work_day_answer_order.sql:106",
+      "supabase/sql/test_work_day_refusals.sql:226",
+      "supabase/migrations/20261230074500_work_day_answer_order.sql:39",
+      "supabase/migrations/20261230074500_work_day_answer_order.sql:55",
+      "supabase/migrations/20261230074500_work_day_answer_order.sql:88",
+      "supabase/migrations/20261230074500_work_day_answer_order.sql:92",
+      "supabase/sql/test_work_day_refusals.sql:238",
+      "supabase/sql/test_work_day_refusals.sql:482"
+    ],
+    "columns": {
+      "session_id": "The session a later refusal packet could affect.",
+      "user_id": "Person whose decision the clock protects.",
+      "said_at": "Stated undo time limited to server arrival time.",
+      "said_via": "Direct account or recording service.",
+      "recorded_at": "Time the server stored the receipt."
     }
   },
   {
