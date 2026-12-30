@@ -64,7 +64,12 @@ WITH latest AS (
   VALUES (1,'contractor_work_contributions'), (1,'provider_record_confirmations'),
          (2,'receipt_vehicle_links'), (2,'receipt_items'),
          (3,'receipt_line_sources'), (3,'receipt_itemisation_outcomes'),
-         (4,'receipt_document_kind_rules'), (5,'organization_images')
+         (4,'receipt_document_kind_rules'), (5,'organization_images'),
+         (6,'technicians'), (6,'technician_work_evidence'),
+         (7,'equipment'), (7,'equipment_usage_evidence'),
+         (8,'receipt_source_custody_rules'), (8,'receipt_vendor_specialties'),
+         (9,'receipt_relation_rules'), (9,'receipt_relations'),
+         (10,'work_order_invoices'), (10,'work_order_payment_witnesses')
 ), history_gaps AS (
   SELECT p.step,p.relation,c.oid IS NULL AS missing_relation,
          c.oid IS NOT NULL AND COALESCE(obj_description(c.oid,'pg_class'),'') !~ '[^[:space:]]' AS missing_description,
