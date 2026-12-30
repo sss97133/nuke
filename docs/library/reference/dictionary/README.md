@@ -275,6 +275,8 @@ can supersede it without editing the original or guessing from model/year.
 
 **Production count on a vehicle card** — A cited figure selected for this car after checking the exact source revision, measure, model year, variant, body and region. When equally specific qualifying sources disagree on the count, the card withholds the mark.
 
+**Price basis** — Which amount a quoted price represents. A hammer price excludes the buyer premium. A gross buyer price includes it. Seller proceeds depend on separate deductions. The sale outcome determines whether the amount can support a sale comparison at all.
+
 **Progressive Density** — The principle that a vehicle profile renders at whatever resolution the data supports. Sparse vehicles show minimal facts (year/make/model, maybe a photo). Dense vehicles show full computational analysis (timeline, classified photos, seven-level benchmarks). Bedrock vehicles add scientific measurements. Empty sections never render. No placeholders, no skeleton UI, no "No data available" messages. The profile is honest about what it knows. See `docs/library/technical/design-book/vehicle-profile-computation-surface.md`.
 
 **Provenance** — One of the five dimensional shadows. The complete chain of custody for an asset — who owned it, when, how acquired, how disposed, with citations. Provenance determines authenticity, legality, and a significant portion of value.

@@ -34,6 +34,14 @@ current/past personal ownership provides a fallback; other roles remain unclassi
 
 The existing daily `application-descriptions` check in `v_done_checks` counts missing PostgreSQL descriptions across public, private, civic, island, lofficiel and ui_registry. Each table and each live column counts once. Partition children are excluded and retained backups are included. A smaller gap can also reflect dropped fields. Verify the changed descriptions against the cited source.
 
+### Checking a market comparison or a wiring plan
+
+| Question | Follow the evidence | Check before using the result |
+|---|---|---|
+| Did someone pay this amount? | `listing_snapshots` → match the listing and vehicle → `vehicle_events` and `auction_events` → comparable sale reader | A listing ask, a high bid without a sale and seller proceeds represent different amounts. A later listing can belong to the same car. |
+| Has the market moved? | Qualifying sales → `record_family_price_index` → `family_price_index_read` | Check the mix of cars, fitted range, period and age of the series before comparing with the raw median. |
+| Does the proposed wiring exist on this vehicle? | `factory_harness_circuits` and `device_pin_maps` → compare with design endpoints, wire ends and routing → check `harness_evidence` and `harness_build_events` | A catalog part, designed route or recorded build step cannot establish installed condition. Unknown stock can appear unavailable in the browser. |
+
 ---
 
 ## Table of Contents
