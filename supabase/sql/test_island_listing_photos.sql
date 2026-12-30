@@ -128,6 +128,20 @@ BEGIN
 END $$;
 RESET ROLE;
 
+-- the page puts another outdoor picture first: harbor still opens on the one it shows, until that one leaves the page
+DO $$
+DECLARE p text := '{"listings": [{"property_id": "%s", "photos": [%s{"url": "https://backend.lebarthvillas.com/uploads/new_0a1b2c3d4f.jpg", "label": "Outdoor", "width": 3000, "height": 2000, "cover": true}, %s]}]}'; rest text; r jsonb;
+BEGIN
+  SELECT string_agg(jsonb_build_object('url', url, 'label', category, 'width', width, 'height', height, 'cover', false)::text, ', ' ORDER BY sort_order) INTO rest
+    FROM public.property_images WHERE property_id = md5('harborlebarth')::uuid AND url NOT LIKE '%/h4\_%';
+  r := public.island_land_listing_photos(format(p, md5('harborlebarth')::uuid, '', rest || ', {"url": "https://backend.lebarthvillas.com/uploads/h4_0a1b2c3d44.jpg", "label": "Outdoor", "width": 3000, "height": 2000, "cover": true}')::jsonb);
+  PERFORM public.island_fold_villa_photos();
+  ASSERT (SELECT photos[1] LIKE '%/large_h4_%' AND photo_thumb LIKE '%/small_h4_%' AND cardinality(photos) = 12 FROM island.villa_photo WHERE villa_id = md5('harbor')::uuid), 'a shuffled page changed the first photo';
+  r := public.island_land_listing_photos(format(p, md5('harborlebarth')::uuid, '', rest)::jsonb);
+  PERFORM public.island_fold_villa_photos();
+  ASSERT (SELECT photos[1] LIKE '%/large_new_%' FROM island.villa_photo WHERE villa_id = md5('harbor')::uuid), 'a photo that left the page still opens the gallery';
+END $$;
+
 -- what may not land: each is named, and the good one beside them lands
 DO $$
 DECLARE r jsonb; one text := '{"property_id": "%s", "photos": [{"url": "%s"}]}';

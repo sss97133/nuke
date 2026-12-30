@@ -17,7 +17,8 @@ SIBARTH = [{'data': 1}, {'villa-x': 2}, {'data': 3}, {'Villas': 4}, {'docs': 5},
            {'name': 17, 'photos': 18}, {'name': 19, 'photos': 20}, 'https://cms.example/b.jpg', 'Terrace', [7], 'Bedroom 1', [21],
            {'url': 22, 'width': 12, 'height': 11}, 'https://cms.example/c.jpg']
 LEBARTH = {'props': {'pageProps': {'currentVilla': {'images': [
-    {'isMainImage': False, 'order': 1, 'galleryCategory': {'name': 'Kitchen'}, 'image': {'url': '/uploads/c.jpg', 'width': 900, 'height': 600}},
+    {'id': 9, 'isMainImage': False, 'order': 1, 'galleryCategory': None, 'image': {'url': '/uploads/d.jpg', 'width': 900, 'height': 600}},
+    {'id': 8, 'isMainImage': False, 'order': 1, 'galleryCategory': {'name': 'Kitchen'}, 'image': {'url': '/uploads/c.jpg', 'width': 900, 'height': 600}},
     {'isMainImage': True, 'order': 5, 'galleryCategory': None, 'image': {'url': '/uploads/b.jpg', 'width': 3000, 'height': 2000}},
     {'isMainImage': True, 'order': 2, 'galleryCategory': {'name': 'Outdoor'}, 'image': {'url': '/uploads/a.jpg', 'width': 3000, 'height': 2000}},
     {'isMainImage': False, 'order': 3, 'galleryCategory': None, 'image': None}]}}}}
@@ -50,10 +51,10 @@ class OwnGallery(unittest.TestCase):
         self.assertEqual([(p['url'][-5:], p['label'], p['width'], p['height']) for p in photos_of('sibarth', PAGES['sibarth'])],
                          [('a.jpg', 'Terrace', 3000, 2000), ('b.jpg', None, 3000, 2000), ('c.jpg', 'Bedroom 1', 2000, 3000)])
 
-    def test_le_barth_opens_with_its_slider_and_marks_it(self):
+    def test_le_barth_opens_with_its_slider_and_the_id_settles_repeated_order_numbers(self):
         self.assertEqual([(p['url'], p['label'], p['width'], p['cover']) for p in photos_of('lebarth', PAGES['lebarth'])],
                          [('https://backend.lebarthvillas.com/uploads/a.jpg', 'Outdoor', 3000, True), ('https://backend.lebarthvillas.com/uploads/b.jpg', None, 3000, True),
-                          ('https://backend.lebarthvillas.com/uploads/c.jpg', 'Kitchen', 900, False)])
+                          ('https://backend.lebarthvillas.com/uploads/c.jpg', 'Kitchen', 900, False), ('https://backend.lebarthvillas.com/uploads/d.jpg', None, 900, False)])
         self.assertNotIn('cover', photos_of('corcoran', PAGES['corcoran'])[0])
 
     def test_only_the_villas_own_pictures(self):

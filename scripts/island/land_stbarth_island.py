@@ -827,7 +827,8 @@ def _lebarth_photos(page):
     m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
     images = json.loads(m.group(1))['props']['pageProps']['currentVilla']['images'] if m else []
     shown = [i for i in images if (i.get('image') or {}).get('url')]
-    for i in sorted(shown, key=lambda i: (not i.get('isMainImage'), i.get('order') or 0)):  # its opening slider, then its gallery
+    # its opening slider, then its gallery; most pages repeat order numbers and list the ties differently each day, so the id decides
+    for i in sorted(shown, key=lambda i: (not i.get('isMainImage'), i.get('order') or 0, i.get('id') or 0)):
         yield i['image']['url'], (i.get('galleryCategory') or {}).get('name'), i['image'].get('width'), i['image'].get('height'), bool(i.get('isMainImage'))
 
 

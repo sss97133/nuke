@@ -15,6 +15,7 @@
 --   island_fold_villa_photos(p)     reads placed photos only, through listing links of high confidence only. It reads the names of all
 --                                   of a villa's galleries before it picks one: ten photos are enough, one that opens outside or on the
 --                                   agency's own cover goes before one that opens on a room, then the agency shown now, then the rank.
+--                                   Of equally good first photos the one shown now stays.
 -- scripts/island/land_stbarth_island.py reads the pages after the morning calendars; no site is asked for anything new.
 -- Agencies that refuse or challenge us (WIMCO, Unique Villas) and Airbnb have no rule. Ici et La serves only originals of up to
 -- 2.9 MB, so it has none either. Contract: supabase/sql/test_island_listing_photos.sql
@@ -227,8 +228,10 @@ BEGIN
       LEFT JOIN island.villa_photo was ON was.villa_id = c.villa_id AND was.property_id = c.property_id
      ORDER BY c.villa_id, least(c.n, 10) DESC, (c.opens <= 1) DESC, (was.villa_id IS NOT NULL) DESC, c.rank, c.stored DESC, c.property_id
   ), led AS (
-    SELECT r.*, row_number() OVER (PARTITION BY r.villa_id ORDER BY r.opens, r.place) AS lead
+    -- of equally good ones the photo it opens on now stays, so a page that shuffles its gallery changes nothing in the app
+    SELECT r.*, row_number() OVER (PARTITION BY r.villa_id ORDER BY r.opens, (r.wide IS NOT DISTINCT FROM was.photos[1]) DESC, r.place) AS lead
       FROM ranked r JOIN chosen c ON c.villa_id = r.villa_id AND c.property_id = r.property_id
+      LEFT JOIN island.villa_photo was ON was.villa_id = r.villa_id
   ), seated AS (
     SELECT l.*, row_number() OVER (PARTITION BY l.villa_id ORDER BY (l.lead = 1) DESC, l.place) AS seat FROM led l
   )
@@ -260,7 +263,7 @@ BEGIN
 END
 $$;
 COMMENT ON FUNCTION public.island_fold_villa_photos(jsonb) IS
-  'Fold: island.villa_photo from property_images (photos with a place, listings linked with high confidence), photo_size, photo_word and photo_address; changed villas only. One listing per villa: ten photos are a full gallery; a full one that opens outside or on the agency''s own cover goes first, then the agency shown now, then photo_size.rank. Refuses to drop more than a tenth of the villas unless {"accept_fewer": true}. Daily by pg_cron island-fold-villa-photos. service_role only.';
+  'Fold: island.villa_photo from property_images (photos with a place, listings linked with high confidence), photo_size, photo_word and photo_address; changed villas only. One listing per villa: ten photos are a full gallery; a full one that opens outside or on the agency''s own cover goes first, then the agency shown now, then photo_size.rank. Of equally good first photos the one shown now stays. Refuses to drop more than a tenth of the villas unless {"accept_fewer": true}. Daily by pg_cron island-fold-villa-photos. service_role only.';
 
 -- What is left can reach zero: a listing that is off its agency's site has no calendar read this week, and one whose photos are all
 -- left out (photo_address says why) is not counted.
