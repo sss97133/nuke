@@ -23,6 +23,10 @@ enum IslandEndpoint {
     static let villaModels = "v_island_villa_model"
     /// A letter for each villa's next 60 nights.
     static let villaNights = "v_island_villa_nights"
+    /// The lowest published price a night of each villa, by season.
+    static let villaPrices = "v_island_villa_price"
+    /// Rental cars, each with its weeks and their price.
+    static let cars = "v_island_car"
     /// Restaurants, shops, hotels, food shops and things to do, one row per place.
     static let places = "v_island_place"
     static let beaches = "v_island_beach"
@@ -139,6 +143,10 @@ enum IslandCache {
     }
     static func url(_ name: String) -> URL { dir.appendingPathComponent(name + ".json") }
     static func read(_ name: String) -> (Data, Date)? {
+        #if DEBUG
+        // A phone that has never had the app: nothing saved is found.
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_NEW_PHONE"] != nil { return nil }
+        #endif
         let u = url(name)
         guard let d = try? Data(contentsOf: u),
               let at = (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date else { return nil }
@@ -239,6 +247,8 @@ final class IslandLive {
     private(set) var vessels: [IslandVessel] = []
     private(set) var villaModels: [VillaExterior] = []
     private(set) var villaNights: [VillaNights] = []
+    private(set) var villaPrices: [VillaPrice] = []
+    private(set) var cars: [IslandCar] = []
     /// Picture and guests by villa, for lists.
     private(set) var villaFaces: [String: VillaFace] = [:]
     private(set) var places: [IslandPlace] = []
@@ -303,17 +313,43 @@ final class IslandLive {
         timings["cache_ms"] = Int(Date().timeIntervalSince(t0) * 1000)
     }
 
-    /// The counts on Explore the island: what the phone holds at once, then the server's when
-    /// that is over half an hour old.
+    /// The counts on Explore the island and the kinds on the map: what the phone holds at once, then the
+    /// server's when that is over half an hour old. The reading outlives the screen that asked for it, so a
+    /// guest who goes straight on to the map still finds its villas.
     func refreshCounts() async {
         if pins.isEmpty { loadCached() }
         loadSavedVessels()
         loadSavedVillaNights()
+        loadSavedCars()
+        let reading = counting ?? Task { await readCounts(); counting = nil }
+        counting = reading
+        await reading.value
+    }
+    @ObservationIgnored private var counting: Task<Void, Never>?
+
+    private func readCounts() async {
         func due(_ name: String) -> Bool { fetchedAt[name].map { Date.now.timeIntervalSince($0) > 1800 } ?? true }
-        if due("venues") { await refreshVenues() }
-        if due("pins") { await refreshPins() }
-        if due("vessels") { await refreshVessels() }
-        if due("villa_nights") { await refreshVillaNights() }
+        let tables = due("venues"), places = due("pins"), hulls = due("vessels"), nights = due("villa_nights"), rentals = due("cars")
+        async let a: Void = tables ? refreshVenues() : ()
+        async let b: Void = places ? refreshPins() : ()
+        async let c: Void = hulls ? refreshVessels() : ()
+        async let d: Void = nights ? refreshVillaNights() : ()
+        async let e: Void = rentals ? refreshCars() : ()
+        _ = await (a, b, c, d, e)
+    }
+
+    /// The saved weeks first. A list drops the ones that are over.
+    func loadSavedCars() {
+        guard cars.isEmpty, let (d, _) = IslandCache.read("cars"), let rows = try? JSONDecoder().decode([IslandCar].self, from: d) else { return }
+        cars = rows
+    }
+
+    /// An empty answer counts: a car nobody has read for three days is no longer offered.
+    func refreshCars() async {
+        if let rows = await fetch("cars", IslandEndpoint.cars, [
+            .init(name: "select", value: "*"),
+            .init(name: "order", value: "unit_id.asc"),
+            .init(name: "limit", value: "500")], as: IslandCar.self), rows != cars { cars = rows }
     }
 
     private func fetch<Row: Decodable>(_ name: String, _ path: String, _ q: [URLQueryItem], as: Row.Type) async -> [Row]? {
@@ -373,6 +409,8 @@ final class IslandLive {
            let rows = try? JSONDecoder().decode([VillaNights].self, from: d) { villaNights = rows }
         if villaFaces.isEmpty, let (d, _) = IslandCache.read("villa_faces"),
            let rows = try? JSONDecoder().decode([VillaFace].self, from: d) { keep(rows) }
+        if villaPrices.isEmpty, let (d, _) = IslandCache.read("villa_prices"),
+           let rows = try? JSONDecoder().decode([VillaPrice].self, from: d) { villaPrices = rows }
     }
 
     private func keep(_ rows: [VillaFace]) {
@@ -389,8 +427,13 @@ final class IslandLive {
         async let faces = fetch("villa_faces", IslandEndpoint.listing, [
             .init(name: "select", value: "unit_id,guests,photo_thumb"),
             .init(name: "limit", value: "1000")], as: VillaFace.self)
+        async let prices = fetch("villa_prices", IslandEndpoint.villaPrices, [
+            .init(name: "select", value: "unit_id,currency,agencies,read_on"),
+            .init(name: "order", value: "unit_id.asc"),
+            .init(name: "limit", value: "1000")], as: VillaPrice.self)
         if let rows = await nights, !rows.isEmpty, rows != villaNights { villaNights = rows }
         if let rows = await faces { keep(rows) }
+        if let rows = await prices, rows != villaPrices { villaPrices = rows }
     }
 
     func refreshVessels() async {
@@ -405,6 +448,17 @@ final class IslandLive {
             .init(name: "limit", value: "500")], as: IslandVessel.self), rows != vessels {
             vessels = rows.filter { !$0.pastVisit }
         }
+    }
+
+    /// One yacht, also after she has left: a friend's link can be older than her visit.
+    func vessel(_ id: IslandVessel.ID) async -> IslandVessel? {
+        loadSavedVessels()
+        if !vessels.contains(where: { $0.id == id }) { await refreshVessels() }
+        if let here = vessels.first(where: { $0.id == id }) { return here }
+        return await fetch("vessel", IslandEndpoint.vessels, [
+            .init(name: "select", value: IslandVessel.columns),
+            .init(name: "vessel_id", value: "eq." + id),
+            .init(name: "limit", value: "1")], as: IslandVessel.self)?.first
     }
 
     func refreshVenues() async {

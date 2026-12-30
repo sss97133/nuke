@@ -72,3 +72,12 @@ final class Shelves {
         if known != shelves { shelves = known }
     }
 }
+
+extension IslandPlace {
+    /// What a list and its page show of it: its own photograph, else a shop's own pieces.
+    @MainActor var shown: [URL] {
+        if let face { return [face] }
+        guard kind == IslandKind.shop.rawValue, let shelf = Shelves.shared.shelf(org_id), !shelf.isMenu else { return [] }
+        return shelf.photos
+    }
+}

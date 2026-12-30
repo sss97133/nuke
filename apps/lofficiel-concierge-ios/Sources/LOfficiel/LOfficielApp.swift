@@ -5,8 +5,6 @@ import SwiftUI
 
 @main
 struct LOfficielApp: App {
-    init() { Typeface.ensureRegistered() }
-
     var body: some Scene {
         WindowGroup {
             rootView
