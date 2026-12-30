@@ -26,12 +26,12 @@ CREATE TABLE public.superseded_rows (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_table text NOT NULL, row_id uuid NOT NULL, row_data jsonb NOT NULL,
   superseded_at timestamptz NOT NULL DEFAULT now(), asserted_by text NOT NULL, source jsonb NOT NULL, reason text NOT NULL,
   restored_at timestamptz);
-CREATE TABLE public.vehicle_card_numbers (vehicle_id uuid PRIMARY KEY, make_key text NOT NULL, model_key text NOT NULL, n integer NOT NULL CHECK (n > 0), UNIQUE (make_key, model_key, n));
+CREATE TABLE public.vehicle_card_numbers (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id) ON DELETE CASCADE, make_key text NOT NULL, model_key text NOT NULL, n integer NOT NULL CHECK (n > 0), UNIQUE (make_key, model_key, n));
 CREATE TABLE public.card_number_families (make_key text, model_key text, total integer NOT NULL, updated_at timestamptz DEFAULT now(), PRIMARY KEY (make_key, model_key));
-CREATE TABLE public.vehicle_card_face_fold (vehicle_id uuid PRIMARY KEY, trim text, card_make_key text, card_model_key text, card_n integer, folded_at timestamptz NOT NULL);
-CREATE TABLE public.vehicle_field_provenance (vehicle_id uuid, field_name text, current_value text, updated_at timestamptz, PRIMARY KEY (vehicle_id, field_name));
-CREATE TABLE public.vehicle_model_text_decodes (vehicle_id uuid PRIMARY KEY, model_text text NOT NULL);
-CREATE TABLE public.classified_asks_live (vehicle_id uuid PRIMARY KEY, card jsonb NOT NULL);
+CREATE TABLE public.vehicle_card_face_fold (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id) ON DELETE CASCADE, trim text, card_make_key text, card_model_key text, card_n integer, folded_at timestamptz NOT NULL);
+CREATE TABLE public.vehicle_field_provenance (vehicle_id uuid REFERENCES public.vehicles (id) ON DELETE CASCADE, field_name text, current_value text, updated_at timestamptz, PRIMARY KEY (vehicle_id, field_name));
+CREATE TABLE public.vehicle_model_text_decodes (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id) ON DELETE CASCADE, model_text text NOT NULL);
+CREATE TABLE public.classified_asks_live (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id) ON DELETE CASCADE, card jsonb NOT NULL);
 
 -- The writer as it stood live on 2026-12-29 (20261225004000 was the last to widen its field list).
 CREATE OR REPLACE FUNCTION public.correct_vehicle_text_field(p_vehicle_id uuid, p_field text, p_expected text, p_value text, p_source jsonb, p_reason text)
