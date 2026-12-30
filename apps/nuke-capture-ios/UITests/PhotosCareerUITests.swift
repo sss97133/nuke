@@ -54,6 +54,15 @@ final class PhotosCareerUITests: XCTestCase {
         }
     }
 
+    /// What was sent after the first `seen` writes. A tap returns before its call does, so it is waited for.
+    private func write(after seen: Int, _ app: XCUIApplication) throws -> (rpc: String, args: [String: Any]) {
+        let end = Date().addingTimeInterval(10)
+        while writes(app).count <= seen, Date() < end { Thread.sleep(forTimeInterval: 0.25) }
+        let all = writes(app)
+        XCTAssertGreaterThan(all.count, seen, "nothing was sent")
+        return try XCTUnwrap(all.last)
+    }
+
     func testEveryYearShowsAtOnceAndTheCameraRollIsOneTapAway() {
         let app = launch("career")
         XCTAssertTrue(any("career.year.\(year)", app).waitForExistence(timeout: 15), app.debugDescription)
@@ -61,6 +70,7 @@ final class PhotosCareerUITests: XCTestCase {
         keep("1-years", app)
         for ago in 1...8 { XCTAssertTrue(any("career.year.\(year - ago)", app).exists, "\(year - ago)") }
         for id in ["0", "1", "2", "elsewhere", "unknown"] { XCTAssertTrue(app.buttons["career.place.\(id)"].exists, "no \(id) in the legend") }
+        XCTAssertFalse(says("be read this time", app), "the work days come in two pages, and both were read")
         XCTAssertFalse(app.buttons["photos.albums"].exists)
         app.buttons["photos.library"].firstMatch.tap()
         XCTAssertTrue(app.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
@@ -107,7 +117,7 @@ final class PhotosCareerUITests: XCTestCase {
         right.tap()
         XCTAssertTrue(any("career.done.\(key)", app).waitForExistence(timeout: 10), app.debugDescription)
         keep("5-right", app)
-        let sent = try XCTUnwrap(writes(app).last)
+        let sent = try write(after: 0, app)
         XCTAssertEqual(sent.rpc, "confirm_work_sessions_bulk")
         XCTAssertEqual(sent.args["p_confirm"] as? Bool, true)
         let ids = try XCTUnwrap(sent.args["p_session_ids"] as? [String])
@@ -115,9 +125,10 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertEqual(Set(ids).count, ids.count, "each record once, though it can stand on two of the days")
         XCTAssertFalse(ids.contains("00000000-0000-4000-8000-ffffffffffff"), "another person's day")
 
+        var seen = writes(app).count
         app.buttons["career.undo.\(key)"].firstMatch.tap()
         XCTAssertTrue(app.buttons["career.right.\(key)"].firstMatch.waitForExistence(timeout: 10))
-        let back = try XCTUnwrap(writes(app).last)
+        let back = try write(after: seen, app)
         XCTAssertEqual(back.args["p_confirm"] as? Bool, false)
         XCTAssertEqual(Set(back.args["p_session_ids"] as? [String] ?? []), Set(ids))
 
@@ -128,26 +139,30 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertTrue(another.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(says("The photos stay with this car", app), app.debugDescription)
         keep("6-reasons", app)
+        seen = writes(app).count
         another.tap()
         XCTAssertTrue(app.buttons["career.undo.\(key)"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(line("Another car", app).exists, app.debugDescription)
+        XCTAssertTrue(line("Another car", app).waitForExistence(timeout: 10), "it no longer says that it stays on this phone: \(app.debugDescription)")
         XCTAssertNotEqual(row.label, counted)
         keep("7-not-right", app)
-        let refused = try XCTUnwrap(writes(app).last)
+        let refused = try write(after: seen, app)
         XCTAssertEqual(refused.rpc, "refuse_work_sessions")
         XCTAssertEqual(refused.args["p_reason"] as? String, "car")
         XCTAssertTrue(refused.args["p_said_at"] is NSNull, "said and sent at once: the server's clock decides")
         let all = refused.args["p_session_ids"] as? [String] ?? []
         XCTAssertTrue(Set(all).isSuperset(of: ids))
         XCTAssertEqual(Set(all).count, all.count)
+        seen = writes(app).count
         app.buttons["career.undo.\(key)"].firstMatch.tap()
         XCTAssertTrue(app.buttons["career.right.\(key)"].firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(writes(app).last?.args["p_reason"] is NSNull, "\(writes(app).last as Any)")
+        let taken = try write(after: seen, app)
+        XCTAssertTrue(taken.args["p_reason"] is NSNull, "\(taken)")
+        XCTAssertEqual(Set(taken.args["p_session_ids"] as? [String] ?? []), Set(all))
         XCTAssertEqual(row.label, counted)
     }
 
-    /// Said to a server that can't take it: kept on this phone, still there after the app is closed, and sent by itself
-    /// once the server can.
+    /// Said to a server that can't take it: kept on this phone, still there after the app is closed and after a call that
+    /// failed, and sent by itself once the server can.
     func testNotRightWaitsOnThePhoneUntilTheServerTakesIt() throws {
         func open(_ scenario: String) -> XCUIApplication {
             let app = launch(scenario), row = any("career.year.\(year - 1)", app)
@@ -167,18 +182,21 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertEqual(any("fixture.writes", app).label, "no writes")
         app.terminate()
 
-        app = open("career-old")
+        app = open("career-refusal-fails")
+        XCTAssertEqual(try write(after: 0, app).rpc, "refuse_work_sessions")
         XCTAssertTrue(line("Not a work day · stays on this phone", app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["career.undo.\(key)"].firstMatch.exists, "and nothing spins: \(app.debugDescription)")
         app.terminate()
 
         app = open("career")
         XCTAssertTrue(line("Not a work day", app).waitForExistence(timeout: 10), app.debugDescription)
-        let sent = writes(app)
-        XCTAssertEqual(sent.map(\.rpc), ["refuse_work_sessions"], "once")
-        XCTAssertEqual(sent.first?.args["p_reason"] as? String, "work")
-        XCTAssertNotNil(sent.first?.args["p_said_at"] as? String, "it waited, so it brings the time of the tap")
+        let sent = try write(after: 0, app)
+        XCTAssertEqual(writes(app).map(\.rpc), ["refuse_work_sessions"], "once")
+        XCTAssertEqual(sent.args["p_reason"] as? String, "work")
+        XCTAssertNotNil(sent.args["p_said_at"] as? String, "it waited, so it brings the time of the tap")
         app.buttons["career.undo.\(key)"].firstMatch.tap()
         XCTAssertTrue(any("career.wrong.\(key)", app).waitForExistence(timeout: 10))
+        XCTAssertTrue(try write(after: 1, app).args["p_reason"] is NSNull)
         app.terminate()
 
         app = open("career-old")
@@ -199,7 +217,7 @@ final class PhotosCareerUITests: XCTestCase {
         keep("8-naming", app)
         app.buttons["career.name.save"].firstMatch.tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 8), app.debugDescription)
-        let sent = try XCTUnwrap(writes(app).last)
+        let sent = try write(after: 0, app)
         XCTAssertEqual(sent.rpc, "record_library_place_name")
         XCTAssertEqual(sent.args["p_place_id"] as? String, place)
         XCTAssertEqual(sent.args["p_name"] as? String, "North Fixture")
@@ -210,24 +228,24 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertTrue(any("career.readings", app).exists, "the words under the days say where they come from")
         XCTAssertTrue(any("career.reading", app).exists)
         keep("9-car-days", app)
+        let key = String(one.identifier.dropFirst("career.right.".count)), seen = writes(app).count
         one.tap()
-        XCTAssertLessThanOrEqual((writes(app).last?.args["p_session_ids"] as? [String])?.count ?? 99, 4, "one day at a time here")
-        // A day opens the photos of its own hours. Its row says how many only when its records have no other day.
+        XCTAssertLessThanOrEqual((try write(after: seen, app).args["p_session_ids"] as? [String])?.count ?? 99, 4, "one day at a time here")
+        XCTAssertTrue(any("career.done.\(key)", app).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["career.undo.\(key)"].firstMatch.exists)
+        XCTAssertTrue(any("career.wrong.\(key)", app).exists, "a day called right can still be called wrong")
+        keep("9a-right", app)
+        // A day opens the photos of its own hours, and its row says how many that will be.
         let days = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.workday.'"))
-        var counted = 0
+        XCTAssertTrue(days.matching(NSPredicate(format: "label CONTAINS ' photo'")).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         for n in 0..<4 {
             let words = days.element(boundBy: n).label
+            let said = try XCTUnwrap(words.firstMatch(of: #/(\d+ photos?)/#)?.1, "no number: \(words)")
             days.element(boundBy: n).tap()
-            if let said = words.firstMatch(of: #/(\d+ photos?)/#)?.1 {
-                counted += 1
-                XCTAssertTrue(app.staticTexts["\(said) shown"].waitForExistence(timeout: 8), "\(words): \(app.debugDescription)")
-            } else {
-                XCTAssertTrue(line(" shown", app).waitForExistence(timeout: 8), "\(words): \(app.debugDescription)")
-            }
+            XCTAssertTrue(app.staticTexts["\(said) shown"].waitForExistence(timeout: 8), "\(words): \(app.debugDescription)")
             if n == 0 { keep("9b-its-photos", app) }
             app.buttons["Done"].firstMatch.tap()
         }
-        XCTAssertGreaterThan(counted, 0, "no row said how many")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // A day square opens that day.
@@ -240,11 +258,36 @@ final class PhotosCareerUITests: XCTestCase {
 
         // Work on a car this account can't open: its photos are asked for by the id the work names.
         half.coordinate(withNormalizedOffset: CGVector(dx: 0.554, dy: 0.5)).tap()
-        let closed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.workday.unread.'")).firstMatch
-        XCTAssertTrue(closed.waitForExistence(timeout: 8), app.debugDescription)
-        closed.tap()
+        func work(_ car: Int) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "career.workday.00000000-0000-4000-8000-0000000fc0\(car).")).firstMatch
+        }
+        XCTAssertTrue(work(23).waitForExistence(timeout: 8), app.debugDescription)
+        work(23).tap()
         XCTAssertTrue(line(" shown", app).waitForExistence(timeout: 8), app.debugDescription)
         keep("10b-a-car-that-cannot-be-opened", app)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(line(" shown", app).waitForNonExistence(timeout: 8), app.debugDescription)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(work(23).waitForNonExistence(timeout: 8), app.debugDescription)
+
+        // The day after, two cars of a merge the server doesn't follow. Each has its row, and the photos of the one lie on
+        // the other: they are shown, with the car they are under.
+        half.coordinate(withNormalizedOffset: CGVector(dx: 0.554, dy: 0.646)).tap()
+        // The sheet at its full height, so every car of that day has its row on screen.
+        let top = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.workday.'")).firstMatch
+        XCTAssertTrue(top.waitForExistence(timeout: 8), app.debugDescription)
+        top.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)))
+        let counted = NSPredicate(format: "identifier BEGINSWITH 'career.workday.00000000-0000-4000-8000-0000000fc005.' AND label CONTAINS ' photo'")
+        XCTAssertTrue(app.buttons.matching(counted).firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(work(24).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(work(24).label.contains(" photo"), "a number its car can't show: \(work(24).label)")
+        keep("10c-two-cars-of-a-wrong-merge", app)
+        work(24).tap()
+        XCTAssertTrue(app.staticTexts["day.photos.note"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["day.photos.note"].firstMatch.label.hasPrefix("Filed under "), app.debugDescription)
+        XCTAssertTrue(line(" shown", app).exists, app.debugDescription)
+        keep("10d-photos-filed-on-another-car", app)
     }
 
     /// The server's record runs over midnight at the place, so an answer can be about the next day too. It is said before
@@ -272,13 +315,14 @@ final class PhotosCareerUITests: XCTestCase {
         let undone = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.undo.'"))
         XCTAssertEqual(undone.count, 2, app.debugDescription)
         keep("12b-both-days", app)
-        let sent = try XCTUnwrap(writes(app).last?.args["p_session_ids"] as? [String])
+        let sent = try XCTUnwrap(try write(after: 0, app).args["p_session_ids"] as? [String])
         XCTAssertEqual(Set(sent).count, sent.count)
         app.buttons["career.undo.\(key)"].firstMatch.tap()
         XCTAssertTrue(any("career.wrong.\(key)", app).waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(undone.count, 0, app.debugDescription)
-        XCTAssertEqual(Set(writes(app).last?.args["p_session_ids"] as? [String] ?? []), Set(sent))
-        XCTAssertTrue(writes(app).last?.args["p_reason"] is NSNull)
+        let back = try write(after: 1, app)
+        XCTAssertEqual(Set(back.args["p_session_ids"] as? [String] ?? []), Set(sent))
+        XCTAssertTrue(back.args["p_reason"] is NSNull)
     }
 
     func testEachStateSaysWhatItIs() {
@@ -291,6 +335,12 @@ final class PhotosCareerUITests: XCTestCase {
             keep("state-\(scenario)-\(photos)", app)
             app.terminate()
         }
+        // Without an index of the library there is no map to wait for, so nothing says that one is being made.
+        let none = launch("career-no-index")
+        XCTAssertTrue(any("career.year.\(year)", none).waitForExistence(timeout: 20), none.debugDescription)
+        XCTAssertFalse(any("career.notBuilt", none).exists, none.debugDescription)
+        keep("state-career-no-index", none)
+        none.terminate()
         for photos in ["full", "off"] {
             let app = launch("career-empty", photos: photos)
             XCTAssertTrue(app.staticTexts["No photo days yet"].waitForExistence(timeout: 20), app.debugDescription)
