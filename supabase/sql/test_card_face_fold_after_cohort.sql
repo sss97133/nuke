@@ -1,4 +1,4 @@
--- Contract: 20261230232500 moves card-face-fold behind card-cohort-fold and puts the species check ahead of the card check,
+-- Contract: 20261230232500 moves card-face-fold behind card-cohort-fold and puts the species check ahead of the card check, which allows 36 hours,
 -- changes nothing else, repeats safely, refuses a schedule it does not know, and undoes itself.
 \set ON_ERROR_STOP on
 CREATE SCHEMA cron;
@@ -18,12 +18,12 @@ CREATE TEMP TABLE was AS SELECT * FROM cron.job;
 DO $t$
 DECLARE c text;
 BEGIN
-  IF (SELECT schedule FROM cron.job WHERE jobid = 829) <> '12,42 * * * *' THEN RAISE EXCEPTION 'the fold did not move'; END IF;
+  IF (SELECT schedule FROM cron.job WHERE jobid = 829) <> '13,43 * * * *' THEN RAISE EXCEPTION 'the fold did not move'; END IF;
   IF EXISTS (SELECT 1 FROM cron.job j JOIN was w USING (jobid)
               WHERE (j.jobid <> 836 AND j.command <> w.command) OR (j.jobid <> 829 AND j.schedule <> w.schedule)) THEN
     RAISE EXCEPTION 'another command or schedule changed'; END IF;
   SELECT command INTO c FROM cron.job WHERE jobid = 836;
-  IF c <> 'SET client_min_messages = error; SET statement_timeout = ''50s''; SET lock_timeout = ''5s''; SELECT public.assay_cron_notice_risk(); SELECT public.assay_source_species_unlabelled(); SELECT public.assay_card_face_live_folds(50, interval ''24 hours'', 500)' THEN
+  IF c <> 'SET client_min_messages = error; SET statement_timeout = ''50s''; SET lock_timeout = ''5s''; SELECT public.assay_cron_notice_risk(); SELECT public.assay_source_species_unlabelled(); SELECT public.assay_card_face_live_folds(50, interval ''36 hours'', 500)' THEN
     RAISE EXCEPTION 'the watch runs %', c; END IF;
 END
 $t$;
