@@ -12,9 +12,10 @@
 #   scripts/ci/run-db-contracts.sh --list            print the contracts and exit
 #
 # Roles belong to a whole server, so contracts never share one: with --jobs each worker has its own (a second local
-# cluster, or in CI a second container of the service's image) and takes the next contract from one list. A contract
-# that fails beside others runs once more, alone on a new server, and that run is its result: the same test as without
-# --jobs. A contract left without a result, because its worker died, counts as failed.
+# cluster, or in CI a second container of the service's image) and takes the next contract from one list. A failure is a
+# failure, as without --jobs, with one exception: a contract whose log shows a statement or lock timeout runs once more,
+# alone on a new server, and that run is its result; when it passes there, its result reads "alone", not "pass". A contract
+# left without a result, because its worker died, counts as failed.
 #
 # Named files run regardless of the skip rules. Keeps going after a failure, prints a summary table, and exits 1 if
 # any contract failed.
@@ -190,12 +191,14 @@ run_contract() {  # run_contract <file>: sets result and took, and writes what t
   fi
 }
 
-lock() {
+lock() {  # the shell creates the file itself, only if it is not there. Not mkdir: Ubuntu 26.04's (uutils 0.8) also answers
+  # "created" when another worker made the directory a moment before, and two workers then hold one lock (run 52652005008).
   local i
-  for ((i = 0; i < 3000; i++)); do if mkdir "$work/lock" 2>/dev/null; then return 0; fi; sleep 0.02; done
+  for ((i = 0; i < 3000; i++)); do if (set -C; : >"$work/lock") 2>/dev/null; then return 0; fi; sleep 0.02; done
   echo '::error title=Database contract worker stopped::waited a minute for a turn'; return 1
 }
-unlock() { rmdir "$work/lock"; }
+unlock() { rm -f "$work/lock"; }
+timed_out() { grep -qE 'canceling statement due to (statement|lock) timeout' "$work/${1%.sql}.log"; }
 record() { cat "$report"; printf '%-6s %7s  %s\n' "$result" "$took" "$1" >>"$work/rows"; }
 worker() {
   local f turn
@@ -206,7 +209,7 @@ worker() {
     f="${contracts[$turn]}"
     run_contract "$f"
     lock
-    if [[ "$result" == fail && "$jobs" -gt 1 ]]; then echo "$f" >>"$work/again"; else record "$f"; fi
+    if [[ "$result" == fail && "$jobs" -gt 1 ]] && timed_out "$f"; then echo "$f" >>"$work/again"; else record "$f"; fi
     unlock
   done
 }
@@ -224,25 +227,27 @@ if [[ -s "$work/again" ]]; then
   for f in $(cat "$work/again"); do
     run_contract "$f"
     if [[ "$result" == pass ]]; then
-      echo "::warning file=supabase/sql/$f,title=Database contract passed alone::$f failed beside others and passed alone"
+      result=alone
+      echo "::warning file=supabase/sql/$f,title=Database contract passed only alone::$f ran out of time beside others and passed alone"
     fi
     record "$f"
   done
 fi
 
-rows=(); failed=0
+rows=(); failed=0; alone=0
 for f in "${contracts[@]}"; do
   row="$(awk -v f="$f" '$3 == f' "$work/rows")"
   if [[ -z "$row" ]]; then
     row="$(printf '%-6s %7s  %s' none - "$f")"
     echo "::error file=supabase/sql/$f,title=Database contract has no result::$f was not run to its end"
   fi
-  if [[ "$row" != "pass "* ]]; then failed=$((failed + 1)); fi
+  case "$row" in "pass "*) ;; "alone "*) alone=$((alone + 1)) ;; *) failed=$((failed + 1)) ;; esac
   rows+=("$row")
 done
 
 headline="db-contracts: $((${#contracts[@]} - failed)) passed, $failed failed in $(seconds "$started" "$(now)") s"
 if [[ "$jobs" -gt 1 ]]; then headline="$headline on $jobs servers"; fi
+if [[ "$alone" -gt 0 ]]; then headline="$headline; $alone of the passed ran out of time beside others and passed alone"; fi
 if [[ ${#requested[@]} -eq 0 ]]; then
   headline="$headline; not run here: $not_named named by a workflow job, $not_listed in $skip_list"
 fi
