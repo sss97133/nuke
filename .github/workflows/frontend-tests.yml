@@ -191,8 +191,9 @@ jobs:
           python -m unittest scripts/market/test_live_finish_33_input_timeouts.py
 
   db-contracts:
-    # Every supabase/sql/test_*.sql runs here, each in its own fresh database on this one service, unless a job in a
-    # workflow names it or scripts/ci/db-contracts-skip.txt lists it. A new contract needs only its file, not a job.
+    # Every supabase/sql/test_*.sql runs here, each in its own fresh database, unless a job in a workflow names it or
+    # scripts/ci/db-contracts-skip.txt lists it. A new contract needs only its file, not a job. Four run at a time, on
+    # this service and three more servers the script starts from the same image (one at a time took 28-47 minutes).
     runs-on: ubuntu-latest
     timeout-minutes: 50  # 2026-11-27 run 46063005896 hit 25 minutes; 2026-12-18 run 50401374468 was cancelled at 35 while still replaying migrations
     services:
@@ -240,7 +241,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/sql/test_component_supersession_currentness.sql
           PSQL_BIN="$(command -v psql)" deno test --node-modules-dir=none --allow-env --allow-run=psql supabase/functions/ingest-observation/componentEvidencePostgres.test.ts
       - name: Run each database contract in its own fresh database
-        run: scripts/ci/run-db-contracts.sh --ci-service
+        run: scripts/ci/run-db-contracts.sh --ci-service --jobs 4
 
   metric-fold-health-contract:
     runs-on: ubuntu-latest
