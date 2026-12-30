@@ -32,8 +32,17 @@ struct CardCabinet: Codable, Equatable, Identifiable, Sendable {
 
 /// The last answer of `card_cabinets`, in one file on the phone.
 struct KeptCabinets: Sendable {
-    static let shared = KeptCabinets(file: .cachesDirectory.appending(path: "card-cabinets.json"))
+    static let shared = KeptCabinets(file: place)
     let file: URL
+    private static var place: URL {
+        #if DEBUG
+        // A fixture launch starts without the cases another one kept.
+        if FixtureBackend.isActive {
+            return .temporaryDirectory.appending(path: "card-cabinets-\(ProcessInfo.processInfo.processIdentifier).json")
+        }
+        #endif
+        return .cachesDirectory.appending(path: "card-cabinets.json")
+    }
     /// Older than this the lots have mostly changed, and no cases is the truer answer.
     static let believed: TimeInterval = 24 * 3600
 
