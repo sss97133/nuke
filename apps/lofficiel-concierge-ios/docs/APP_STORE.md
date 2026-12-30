@@ -22,6 +22,9 @@ St Barth tonight, and for the stay you are planning.
 WHERE TO STAY
 Slide to a night and the map shows which villas are free. Each villa has a page: its next 60 nights, the price a night each agency publishes, photographs and, for some, the house itself in 3D.
 
+GETTING AROUND
+Rental cars by the week: which are free, what the week costs, and where to book.
+
 WHAT IS ON
 Dinners, DJs, openings and beach days, by day and by neighbourhood, with the time, the place and how to get there.
 
@@ -36,6 +39,9 @@ L'Officiel St Barth and L'Officiel Riviera, page by page, with the people, house
 
 ASK THE HOUSE
 One button sends your request to a person at L'Officiel St Barth. The answer comes back to your phone. No account and no phone number.
+
+SEND IT TO A FRIEND
+A villa, a restaurant or a yacht goes out as a link with its picture. It opens for anybody, with or without the app.
 
 Free nights, times and prices are read from public calendars and pages, and can change. The house or the agency confirms every booking.
 
@@ -75,15 +81,19 @@ Location is used on the phone and not sent. No advertising identifier. No third-
 
 ## Screenshots (6.9 inch, 1320 × 2868)
 
-1. The villas free on a January night, on the map. 2. A villa in 3D with its nights. 3. The price a night at each agency.
-4. Tonight on the island. 5. A yacht and its year. 6. A magazine spread. 7. A request and the house's answer.
+1. The villas free on a January night, on the map. 2. A villa in 3D, free that night. 3. The price a night at each agency.
+4. Today on the island. 5. A yacht. 6. Its year. 7. The rental cars free for a week. 8. The magazine.
 
-Taken from the shipped build on live data, never drawn.
+Taken from the shipped build on live data by `UITests/StoreShots.swift`, never drawn. No picture with a private person's name
+in it, so the list of yachts with their reported owners stays out.
 
 ## Left for the account's owner
 
 - The App Privacy, age-rating and content-rights declarations are his signature. Content rights is the one to read
   slowly: the app shows agency photographs, yacht photographs and the printed issues.
-- The headline font file, `DidotHTF-Medium.ttf`, is sold by its foundry with a licence per app. Either that licence exists,
-  or the app uses the Didot that iOS already carries (`Font.didot` in `Theme.swift` is the one place to change).
-- Submit for review.
+- The EU trader status (App Store Connect, Business). Without it the app is not in the French store, or any other in the EU.
+- The review contact: a name, a telephone number and an email address for Apple's reviewer.
+- Submit for review. The version is set to go out by itself once Apple approves it.
+
+The text and the pictures are put on the draft page with a script kept with the release tools; it reads this file, so what
+stands here is what the page says.

@@ -1,6 +1,7 @@
 /**
- * concierge-partner: a shop's own catalogue, kept in concierge_products. A partner's Shopify feed, or the store API that a WooCommerce shop
- * publishes for anyone (channel woocommerce): that shop did not sign up, so its pieces are T2 and never for sale here.
+ * concierge-partner: a shop's own catalogue, kept in concierge_products. A partner's Shopify feed, or what an open store publishes for anyone:
+ * a Shopify product feed or the WooCommerce store API. An open store (concierge_partner_connections.open_store) did not sign up, so its pieces
+ * are T2 and never for sale here.
  *
  *   register {org_id, channel, endpoint?, mandate?, access_tier?, consent?, crawler_signature? | token?}
  *            a shop's grant becomes a connection. Sent again, it changes only what it names: that is how a shop's crawler signature
@@ -67,7 +68,7 @@ Deno.serve(async (req) => {
 
   if (body.action === "sync") {
     const { data: conn, error } = await db.from("concierge_partner_connections")
-      .select("id, channel, endpoint, status, credential_secret_id").eq("id", body.connection_id).maybeSingle();
+      .select("id, channel, endpoint, status, credential_secret_id, open_store").eq("id", body.connection_id).maybeSingle();
     if (error) return json({ error: error.message }, 500);
     if (!conn) return json({ error: "connection not found" }, 404);
     if (conn.status === "revoked") return json({ error: "connection revoked" }, 409);
@@ -89,7 +90,7 @@ Deno.serve(async (req) => {
         get: (u, init) => fetch(u, init), // guardrail-allow: raw-fetch (a shop is asked under our own name or not at all)
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(),
       };
-      const { pieces, reading } = conn.channel === "woocommerce" ? await readStore(shop, io) : await readShop(shop, keyOf(secret), io);
+      const { pieces, reading } = conn.channel === "woocommerce" ? await readStore(shop, io) : await readShop(shop, keyOf(secret), io, conn.open_store);
       return json(pieces.length
         ? await call("concierge_partner_land", { p_run: run.id, p_rows: pieces, p_reading: reading })
         : await call("concierge_partner_miss", { p_run: run.id, p_error: reading.stopped ?? "the shop publishes no pieces", p_reading: reading }));

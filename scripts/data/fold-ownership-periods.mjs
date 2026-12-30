@@ -11,6 +11,8 @@
  *   dotenvx run -q -- node scripts/data/fold-ownership-periods.mjs --after <uuid>        # resume from a cursor
  *   dotenvx run -q -- node scripts/data/fold-ownership-periods.mjs --apply --max-chunks 5 # write five chunks, then stop
  *
+ * The job fold-ownership-periods keeps the periods in step by itself (since 20261230233741). This script is for a pass by hand.
+ *
  * Flags: --apply (write), --limit N (vehicles per call, default 400, max 2000), --after UUID (cursor),
  *        --max-chunks N (stop after N calls), --pause-ms N (between calls, default 300).
  * Prints the cursor after every chunk and the summed counts at the end. A re-run over the same inputs writes nothing.

@@ -6,8 +6,8 @@ file in the same commit as any UI change.**
 
 Conventions
 - **Node IDs** are stable (`R2.4.3` = reader → dock → person panel). Never renumber; append.
-- **Type**: `Didot` = display serif (Didot HTF M64 Medium, bundled `DidotHTF-Medium.ttf`,
-  matches web `--font-display`). `Avenir` = body/label (Avenir Next). Room-adaptive colors
+- **Type**: `Didot` = display serif (the one iOS carries; no font file ships with the app). `Avenir` = body/label
+  (Avenir Next). Room-adaptive colors
   (`roomInk` / `roomInkSoft` / `roomInkFaint` / `roomRed` / `roomBackground`) flip with the
   light "paper" room (#FAFAF8/ink) and dark "ink" room (#131312/paper); both clear WCAG AA.
 - **Data**: Supabase project `qkgaybvrernstplzjaam`. `REST` = anon PostgREST read; `WEB` =
@@ -103,7 +103,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     `miniSectionHeader` (`KIND · p.N` + title + byline) over `sectionContent` scoped to ONLY
     that section's pages via `scoped(pages)` — an ad's brand never contaminates the editorial
     neighbour. Kind dispatch (single or per-section): *cover* → R2.4.8; *ad* → brand portal +
-    The pieces + "Talk to the concierge" (R2.4.9); *toc* → **R2.4.10 Contents map**;
+    The pieces + "Ask the house" (R2.4.9); *toc* → **R2.4.10 Contents map**;
     *masthead* → **R2.4.11 Masthead org chart**.
   - **R2.4.10 Contents map** (`contentsBody`) — on a Contents/Sommaire spread, the dock IS the
     issue's own map: the EDITORIAL spine (`model.stories` kind `story`+`edito`, page-ordered)
@@ -140,7 +140,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     name + "€price · in the boutique") leads over the facade; tap → R3 native boutique via
     `org_id` (`onShop` → `onOpenBoutique`, never leaves the book). Then price/size/availability
     via `RootedValueView` (honest absence, never a guessed price); **Order — brought by your
-    concierge** (real `ConciergeService.assemble`); **Ask the concierge about this piece** →
+    concierge** (real `ConciergeService.assemble`); **Ask the house about this piece** →
     R2.4.9; Save / Closet → `Closet.shared` (R1.3). **Data**: `shop` = web `/pages` JOIN to
     `concierge_products`, decoded to `GarmentCredit.shop`, merged onto REST credits by page+brand+product.
   - **R2.4.6 Shop-it stockist card** — boutique (Didot 18) + level·inventory; "Browse the
@@ -225,10 +225,22 @@ Owner, 2026-12-24: "theres not enough things on the island store wise theres not
 the map or even the data thats in the db ... we need to define maybe sub views of like shopping, special events,
 privatized events ... i have no clue how to investigate whats happening at eden rock or nikki beach".
 
-- **Kinds**: special events, eat & drink, shopping, hotels, things to do, food shops. `IslandKinds` lists them on the
-  Guide and on an empty Search; `IslandBrowse(kind:)` is one kind's list; the Map has the same kinds as chips.
+- **Kinds**: tables tonight, villas, yachts, rental cars, eat & drink, beaches, things to do, shopping, hotels, food shops, practical.
+  On the Guide they are a strip of pictures under the cover (`KindStrip`), each a photograph of something in the list it
+  opens, another one each day. A phone on its side shows the day first and the strip after it. On an empty Search, and in very large type, they are rows (`IslandKinds`).
+  Rental cars and practical addresses have no photographs, so they are rows only. Special events
+  stand in the programme, with a link to all of them after the week's biggest names. `IslandBrowse(kind:)` is one kind's
+  list; the Map has the same kinds as chips.
 - **Place page**: `PlacePage(place:)` answers "what is happening there": its dated programme, the bars and restaurants
   inside a hotel, map, Instagram and website. Reached from Search, a kind's list, a map pin or an event's page.
+- **What is around it**: the six nearest restaurants and beaches (`NearRow`, the same rows as on a villa's page), and
+  **Villas in Flamands**: how many are free in that part of the island on the first night any is, opening the list on that
+  night with the same count. That page has a stay of its own (`VillaStay` at a place), so looking there leaves the guest's
+  dates as they were.
+- **Practical** (`v_island_service`): emergency numbers, doctors, taxis, banks and the rest, each checked in a second source.
+  The groups stand by how soon a guest needs them, not by name; a group the app doesn't know yet comes last.
+- **A beach from above** (`Guide/FromAbove.swift`): no list has a photograph of a beach, so its page, row and tile show
+  Apple's map imagery of it, on the page from over the sea towards the island. A published photograph replaces it.
 - **Data**: `public.v_island_place` (one row per place, address-grade points only). `Resources/IslandPlaces.json` is the
   first-launch copy; the live answer replaces it. A place with no dated events says so.
 - **Private events**: no view. An invitation-only event never enters the public feed, the view or this repo. It needs a
@@ -238,21 +250,40 @@ privatized events ... i have no clue how to investigate whats happening at eden 
 ## G2 — Find (`Guide/Find.swift`, `Guide/Villas.swift`, `Guide/YachtIndex.swift`), added 2026-12-29
 
 An empty Search lists what a guest can look for, each row with its live count, each opening a page of its own.
+A list whose rows can all change at once (villas, rental cars, tables, places, the map's own lists) stands in `PaperList`,
+Apple's list under the guide's margins. A lazy stack kept a row's old words after the row had moved to another part of the page.
 
 - **Tables tonight** (`TablesTonight`): times seen on booking pages in the last 26 hours, by hour. A row opens the place.
 - **Villas** (`VillaList`): the villas free for a stay. One bar per arrival day over the next 60 nights, from
   `v_island_villa_nights` (a letter a night: free, taken, closed, unknown). Tap or slide to choose the day, then the
   number of nights. A night is free only when a calendar that is read daily and kept up says so. Villas whose calendars
   don't say are counted under the list. A row opens H5 on the chosen night. Pictures and guest counts: `v_unit_listing`.
+- **What a night costs**: each row says what the cheapest agency asks a night for the whole villa, and the shortest stay it
+  sells at that price (`v_island_villa_price`, by agency and season). A stay is booked with one agency, so the nights of two
+  are never added up. For one night it is the first price on the villa's own page. The filter takes a budget in dollars and
+  can put the lowest price first; free villas without a price for every night are counted under the list. On the map the
+  prices stand beside the green dots once there are 24 or fewer in view, and a tap on a price opens its own villa.
+- **Rental cars** (`Guide/Cars.swift`, `v_island_car`): the cars free for a week, Saturday to Saturday, with one bar per week
+  the agencies publish. It opens on the week of the guest's own dates, else on the first week with a car, because the agencies
+  stop online sales over New Year; such a week says which agencies have closed it, leads to the first free one and lists its
+  cars, because the house can still ask. A week that has begun is gone: the car is picked up on the first day. The lowest
+  price comes first. A car's page has its price for the week, the request (first day and days, no guests; each week is a
+  request of its own), the agency's own booking page, its other weeks, and the same model at the other agency. A car nobody
+  has read for three days isn't listed. A search finds a car by name, agency or "rental cars", with its first free week.
 - **Villas on the map** (`VillaDots`, `VillaMapPanel`): the map's **Villas** chip, or the map button on the list. Every villa
   has a dot: green when it is free for the stay, small and pale when it isn't. Sliding along the bars fills and empties
   the island; no dot moves. Up to eight villas share a published position (a grid of about 100 metres), so those stand in
   a ring. Tap a dot for its page on that night; dots that touch come closer first. Under the map: the count, the stay, the
   bars, the lengths, then the free villas in view. The list and the map hold one stay (`VillaStay` in `GuideStore`).
+  The map reads the villas by itself, so the chip is there on a new phone whose owner goes straight to the map.
 - **Yachts** (`YachtIndex`): the map's `VesselList` as a page.
 - A search for a villa's name draws the same row (`VillaRow`).
 - H5's state line, calendar and rates are about the chosen night. **Request** follows the calendar.
 - A web page opens over the app (`OpenURLAction.Result.overTheApp`); addresses open Maps and numbers open Phone.
+- **A picture closes its row** (`Face`): in every list of places, villas and yachts the words start on the left edge and the
+  picture stands on the right. A row without one ends in a chevron, never in an empty frame. Those with a picture come
+  first. A place's page turns through up to eight (`PhotoPages`), and a picture that is gone closes up. Pictures from other sites are
+  decoded at the size they are drawn (`URL.shown(_:)` in `RemoteImage.swift`).
 - **Shop windows** open the Shopping page (`Guide/ShopWindows.swift`): one upright photograph from each catalogue, the
   fullest shops first, from `v_island_shelf.photos`. A window opens that shop's shelf. No photograph, no window.
 - **A read survives a weak signal** (`Net.swift`): a dropped or silent connection and a busy server are asked again, twice at
@@ -279,6 +310,13 @@ how to ask. They share one page.
 - **`PageFacts`**: a fact and its value on one line.
 - Order: picture or model, name, what is true now, the request, the year or the calendar, the facts, the record behind them.
 - `PlacePage`, `UnitDossier` (H5) and `VesselSheet` are built from these. A new kind of page uses them too.
+- **Sending a page** (`SharedPage`, the share mark in `pageBar`): its page on the web and one line about it. A villa's line says
+  the night it is free, and the link opens the calendar on that night. The web page carries the name, the line and the picture
+  for the message. The same address opens the same page in the app (`GuideStore.arrive`), from Safari's banner or a link. A
+  night that is over is dropped, and a yacht that has left still opens. The guide's own venues and the practical places have
+  no web page, so they have no share mark.
+- **A sheet closes when the guide goes somewhere** (`closesOnMove()`): a link, "Show on the map" or a row that opens a page of
+  the guide never leaves it hidden behind a sheet or a reader. A new sheet over a tab needs the modifier too.
 - **`HouseButton`**: the one red action on a page, and the one that ends a form. A page has a single one.
 - **`houseForm()`**: a form is a sheet of paper over the page, with white rows, never see-through. The table and villa
   request, the charter request and the Requests list all use it.

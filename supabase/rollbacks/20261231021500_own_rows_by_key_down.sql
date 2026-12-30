@@ -1,0 +1,21 @@
+-- Undo of 20261231021500_own_rows_by_key.sql: the four read policies and the grants of 2026-12-30 come back, and with them everyone's view of the rows.
+SET statement_timeout = '30s';
+SET lock_timeout = '5s';
+BEGIN;
+DELETE FROM public.private_row_probes WHERE owner_lane = 'own-rows';
+DROP POLICY IF EXISTS "sources and own rows" ON public.data_provider_trust;
+DROP POLICY IF EXISTS "own rows" ON public.build_activity_patterns;
+DROP POLICY IF EXISTS "own rows" ON public.user_labor_rates;
+DROP POLICY IF EXISTS "provider_trust_read" ON public.data_provider_trust;
+CREATE POLICY "provider_trust_read" ON public.data_provider_trust FOR SELECT USING (true);
+DROP POLICY IF EXISTS "build_activity_patterns_public_read" ON public.build_activity_patterns;
+CREATE POLICY "build_activity_patterns_public_read" ON public.build_activity_patterns FOR SELECT USING (true);
+DROP POLICY IF EXISTS "pc_select" ON public.profile_completion;
+CREATE POLICY "pc_select" ON public.profile_completion FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Public read user_labor_rates" ON public.user_labor_rates;
+CREATE POLICY "Public read user_labor_rates" ON public.user_labor_rates FOR SELECT USING (true);
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.build_activity_patterns TO anon;
+COMMIT;
+NOTIFY pgrst, 'reload schema';
+RESET statement_timeout;
+RESET lock_timeout;

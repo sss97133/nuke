@@ -188,6 +188,17 @@ export async function vinBlocker(db: Db, vehicleId: string, vin: string, make?: 
   return row ? { id: row.id, deleted: isDeleted(row) } : null;
 }
 
+/**
+ * The other vehicle that keeps this address off `vehicleId`'s discovery_url. vehicles_discovery_url_unique counts every row,
+ * deleted and merged ones too, and one clash refuses the whole update. Throws on a failed read.
+ */
+export async function urlBlocker(db: Db, vehicleId: string, url: string): Promise<{ id: string; merged: boolean } | null> {
+  const { data, error } = await db.from('vehicles').select(COLUMNS).eq('discovery_url', url).neq('id', vehicleId).limit(1);
+  if (error) throw new Error(`url lookup failed: ${text(error)}`);
+  const row = (data as Row[] | null)?.[0];
+  return row ? { id: row.id, merged: isMerged(row) } : null;
+}
+
 /** writeObservation options for a withheld VIN: kept as testimony and as evidence on this car, never written to its column. */
 export const heldVinObservation = (vin: string | null | undefined) => vin ? { testimonyOnly: ['vin'], evidenceOnly: { vin } } : {};
 

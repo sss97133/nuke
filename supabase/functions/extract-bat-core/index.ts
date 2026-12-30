@@ -2,6 +2,8 @@
 /**
  * extract-bat-core
  *
+ * Version: 4.8.0 — a lot sold after its reserve was not met keeps the auction's own result beside the sale, and a
+ *   reserve-not-met capture from inside the deal window is read again instead of replayed (2026-12-30)
  * Version: 4.7.1 — compare gallery hashes only with external BaT links (2026-12-21)
  * Version: 4.7.0 — stored BaT pages are gzip (.html.gz, storage_encoding gzip), read through the shared
  *   snapshot storage reader (2026-12-16)
@@ -66,7 +68,7 @@ import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../
 import { sourceReadClock } from "./sourceReadClock.ts";
 import { batPageMoney, moneyText, stateSaleCurrency } from "./pageCurrency.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
-import { liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
+import { fileBoardRecord, liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
 import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { auctionClose, planEndRows, writtenBeforeItsEnd, wrongCurrency, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
@@ -80,7 +82,7 @@ import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
-const EXTRACTOR_VERSION = 'extract-bat-core:4.7.1';
+const EXTRACTOR_VERSION = 'extract-bat-core:4.8.0';
 
 // Shared column list for the four vehicle-existence lookups below
 // (discovery_url / bat_auction_url / listing_url / update-existing-vehicle
@@ -1300,7 +1302,7 @@ Deno.serve(async (req) => {
           .limit(1)
           .maybeSingle();
 
-        const staleReason = !snapErr && snap?.html ? staleClosedSnapshot(String(snap.html), Date.now()) : null;
+        const staleReason = !snapErr && snap?.html ? staleClosedSnapshot(String(snap.html), Date.now(), snap.fetched_at ?? null) : null;
         if (staleReason) console.log(`extract-bat-core: snapshot skipped for ${listingUrlCanonical}: ${staleReason}`);
         if (!snapErr && !staleReason && snap?.html && String(snap.html).length > 1000) {
           html = String(snap.html);
@@ -1533,6 +1535,9 @@ Deno.serve(async (req) => {
           || (state?.last_frame_received_at && Date.parse(state.last_frame_received_at) > Date.parse(sourceFetchedAt || ""));
       });
     }
+    const boardRecordFiled = identityResolution.redirectedFrom
+      ? await fileBoardRecord(supabase, { boardId: identityResolution.redirectedFrom, vin: String(essentials.vin), url: listingUrlCanonical })
+      : false;
     const createdIds: string[] = [];
     const updatedIds: string[] = [];
 
@@ -2901,6 +2906,13 @@ Deno.serve(async (req) => {
             listing_url: listingUrlCanonical,
             // the "Private Party or Dealer" line exactly as the page states it (seller_type is its normalized value)
             party_type_raw: essentials.party_type_raw,
+            // Sold after the reserve was not met: outcome and winning_bid above are the later sale, so the auction's
+            // own result is kept here with its amount and clock. high_bid carries the price on every sold BaT row
+            // (vehicle_profile_read's bat_after_reserve_v1 reads it so), which left the closing bid nowhere on the lot.
+            ...(auction.soldAfterReserveNotMet && auction.reserveNotMet ? { reserve_result: {
+              reported: "reserve_not_met", amount: auction.reserveNotMetAmount, at: auction.reserveNotMetAt,
+              sale_recorded_at: auction.recordAt,
+            } } : {}),
             listing_details: {
               vin: essentials.vin,
               mileage: essentials.mileage,
@@ -3132,6 +3144,7 @@ Deno.serve(async (req) => {
         vehicle_resolution: identityResolution.redirectedFrom ? {
           basis: 'exact_source_vin_over_native_inventory_locator',
           inventory_locator_id: identityResolution.redirectedFrom,
+          inventory_locator_filed: boardRecordFiled,
           canonical_vehicle_id: vehicleId,
         } : null,
         issues: terminalCapture.status === "failed" || terminalCapture.status === "unavailable" ? ["terminal_evidence_" + terminalCapture.reason] : [],

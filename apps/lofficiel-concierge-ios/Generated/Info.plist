@@ -24,10 +24,6 @@
 	<false/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Sort areas by approximate distance to you on St Barth. Your location stays on this device.</string>
-	<key>UIAppFonts</key>
-	<array>
-		<string>DidotHTF-Medium.ttf</string>
-	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>
