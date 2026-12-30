@@ -232,7 +232,7 @@ enum CareerFixtures {
     }
 
     private static var sessionRows: [[String: Any]] {
-        let (gone, right) = lock.withLock { (refused, right) }
+        let (gone, right) = lock.withLock { (Self.refused, Self.right) }
         return rows(library, right: right).filter { gone[$0["id"] as? String ?? ""] == nil }
     }
     static func rows(_ library: Library, right: [String: String] = [:]) -> [[String: Any]] {
@@ -400,11 +400,11 @@ enum CareerFixtures {
             }])
         case "/rest/v1/library_inventory": return send(["career-no-index", "career-empty"].contains(scenario) ? [] : [["user_id": FixtureBackend.clientId]])
         case "/rest/v1/rpc/work_days":
-            let (gone, right) = lock.withLock { (refused, right) }
+            let (gone, right) = lock.withLock { (Self.refused, Self.right) }
             return send(worked ? days(library, without: Set(gone.keys), right: right) : [])
         case "/rest/v1/work_sessions": return send(worked ? sessionRows : [])
         case "/rest/v1/v_library_places_named":
-            let given = lock.withLock { given }
+            let given = lock.withLock { Self.given }
             return send(spots.indices.map { n -> [String: Any] in
                 let mine = given[place(n)]
                 return ["user_id": FixtureBackend.clientId, "place_id": place(n), "name": orNull(mine ?? spots[n].name), "area": orNull(spots[n].area),
