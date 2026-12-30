@@ -52,7 +52,7 @@ enum AsOf {
     static func relative(_ d: Date?) -> String {
         guard let d else { return "time unknown" }
         // Under a minute, and a server clock a second ahead of the phone's, both read as now.
-        return abs(d.timeIntervalSinceNow) < 60 ? "just now" : rel.localizedString(for: d, relativeTo: .now)
+        return Swift.abs(d.timeIntervalSinceNow) < 60 ? "just now" : rel.localizedString(for: d, relativeTo: .now)
     }
     /// "Wed 9 Dec, 05:15" in island time.
     static func absolute(_ d: Date?) -> String {
