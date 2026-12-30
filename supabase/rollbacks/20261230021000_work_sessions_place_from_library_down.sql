@@ -17,5 +17,5 @@ UPDATE public.work_sessions SET place_id = NULL, evidence = evidence - 'place' W
 ALTER TABLE public.work_sessions DROP CONSTRAINT IF EXISTS work_sessions_place_id_fkey;
 ALTER TABLE public.work_sessions ADD CONSTRAINT work_sessions_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.known_places (id);
 UPDATE public.platform_config SET config_value = config_value - 'session_place' WHERE config_key = 'library_career_map';
-DELETE FROM public.pipeline_registry WHERE table_name = 'work_sessions' AND column_name IN ('place_id', 'evidence') AND owned_by = 'work_sessions_place_from_library';
+DELETE FROM public.pipeline_registry WHERE table_name = 'work_sessions' AND column_name = 'place_id' AND owned_by = 'work_sessions_place_from_library';
 COMMIT;

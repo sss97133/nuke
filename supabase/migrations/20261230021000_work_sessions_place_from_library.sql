@@ -87,6 +87,8 @@ BEGIN
        AND (w.evidence -> 'place' IS NULL
             OR (w.evidence #>> '{place,until}')::timestamptz IS DISTINCT FROM w.end_time
             OR p.active IS FALSE
+            -- its place was deleted (ON DELETE SET NULL)
+            OR (w.place_id IS NULL AND w.evidence #>> '{place,by}' <> 'none')
             OR (w.evidence #>> '{place,by}' = 'none' AND (w.evidence #>> '{place,tried_at}')::timestamptz < least(v_built, now() - v_retry)))
      ORDER BY w.session_date DESC, w.id
      LIMIT GREATEST(1, LEAST(coalesce(p_max, 1000), 2000))
@@ -175,10 +177,7 @@ INSERT INTO public.pipeline_registry (table_name, column_name, owned_by, descrip
 VALUES
   ('work_sessions', 'place_id', 'work_sessions_place_from_library',
    'Where the session happened: library_places.place_id, from the car''s own GPS photos, else from the person''s library around the session.', true,
-   'cron place-work-sessions. A person''s own correction sets evidence.place.by = person and is kept.'),
-  ('work_sessions', 'evidence', 'work_sessions_place_from_library',
-   'What decided a derived fact of the session; place is the only key written.', true,
-   'work_sessions_place_from_library for evidence.place.')
+   'cron place-work-sessions, which also writes evidence.place (how it was decided) and no other key of evidence. A person''s own correction sets evidence.place.by = person and is kept.')
 ON CONFLICT (table_name, column_name) DO UPDATE SET owned_by = EXCLUDED.owned_by, description = EXCLUDED.description,
   do_not_write_directly = EXCLUDED.do_not_write_directly, write_via = EXCLUDED.write_via, updated_at = now();
 

@@ -142,6 +142,18 @@ SELECT pg_temp.ok('a session at a place that is no longer built moves with its c
 UPDATE public.work_sessions SET evidence = jsonb_set(evidence, '{place,tried_at}', to_jsonb(now() - interval '8 days')) WHERE id IN (pg_temp.k(202), pg_temp.k(200));
 SELECT pg_temp.ok('an unplaced session is tried again after a week, a placed one is not',
   public.work_sessions_place_from_library(pg_temp.k(1)) ->> 'tried' = '1' AND pg_temp.at(202) = 'home / library_window 10 of 10');
+-- A place row that is deleted empties the key; the session is read again, and what else its evidence says is kept.
+INSERT INTO public.library_places VALUES (pg_temp.k(13), pg_temp.k(1), true, 'a lot', 'Town');
+UPDATE public.library_place_cells SET place_id = pg_temp.k(13) WHERE user_id = pg_temp.k(1) AND cell_lat = 10.00;
+UPDATE public.library_place_cells SET place_id = pg_temp.k(13) WHERE user_id = pg_temp.k(1) AND cell_lat = 10.01;
+UPDATE public.work_sessions SET evidence = '{"basis": "owner_testimony"}' WHERE id = pg_temp.k(205);
+SELECT public.work_sessions_place_from_library(pg_temp.k(1));
+SELECT pg_temp.ok('a session at the new place', pg_temp.at(205) = 'a lot / own_photos 3 of 3' AND (SELECT evidence ->> 'basis' = 'owner_testimony' FROM public.work_sessions WHERE id = pg_temp.k(205)));
+UPDATE public.library_place_cells SET place_id = pg_temp.k(10) WHERE place_id = pg_temp.k(13);
+DELETE FROM public.library_places WHERE place_id = pg_temp.k(13);
+SELECT pg_temp.ok('a deleted place leaves the session without one', pg_temp.at(205) = 'none / own_photos 3 of 3');
+SELECT pg_temp.ok('and the next run finds its place again', public.work_sessions_place_from_library(pg_temp.k(1)) ->> 'tried' = '1');
+SELECT pg_temp.ok('with the testimony kept', pg_temp.at(205) = 'the shop / own_photos 3 of 3' AND (SELECT evidence ->> 'basis' = 'owner_testimony' FROM public.work_sessions WHERE id = pg_temp.k(205)));
 UPDATE public.work_sessions SET evidence = '{}' WHERE id IN (pg_temp.k(200), pg_temp.k(205), pg_temp.k(206));
 SELECT pg_temp.ok('a batch is bounded', public.work_sessions_place_from_library(pg_temp.k(1), 1) ->> 'tried' = '1');
 SELECT pg_temp.ok('and takes the newest session first', pg_temp.at(200) = 'the shop / untried'
@@ -178,8 +190,8 @@ SELECT command AS job_command FROM cron.job WHERE jobname = 'place-work-sessions
 UPDATE public.work_sessions SET evidence = '{}' WHERE id = pg_temp.k(200);
 :job_command
 SELECT pg_temp.ok('the job''s own command places a session', pg_temp.at(200) = 'the shop / own_photos 3 of 3');
-SELECT pg_temp.ok('the columns have an owner',
-  (SELECT count(*) = 2 FROM public.pipeline_registry WHERE table_name = 'work_sessions' AND owned_by = 'work_sessions_place_from_library'));
+SELECT pg_temp.ok('it owns the place column and does not claim evidence, which a person''s testimony also writes',
+  (SELECT array_agg(column_name) = '{place_id}' FROM public.pipeline_registry WHERE table_name = 'work_sessions' AND owned_by = 'work_sessions_place_from_library'));
 
 -- A second apply changes nothing; the rollback restores the old key and refuses to lose a person's place.
 UPDATE public.platform_config SET config_value = jsonb_set(config_value, '{session_place,window_min_share}', '0.9') WHERE config_key = 'library_career_map';
