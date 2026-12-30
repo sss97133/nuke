@@ -180,3 +180,25 @@ SELECT pg_temp.ok('a house with no live_auction_sources row keeps the lot-write 
   public.market_pulse_live_houses()->'houses' @> '[{"house": "cars-and-bids", "on_board": false}]'::jsonb);
 
 \ir helpers/houses_prior_lot_contract.sql
+
+-- 20261230051500_houses_board_opening_price: two slots after currency say when nobody has bid and what the lot opens at.
+CREATE TEMP TABLE slots_before AS SELECT public.market_pulse_live_houses() AS j,
+  (SELECT to_jsonb(p) - ARRAY['prosrc', 'xmin'] FROM pg_proc p WHERE oid = 'public.market_pulse_live_houses()'::regprocedure) AS f;
+\ir ../migrations/20261230051500_houses_board_opening_price.sql
+\ir ../migrations/20261230051500_houses_board_opening_price.sql
+SELECT pg_temp.ok('the first 14 slots, the order, the houses and the function''s rights and settings are as they were',
+  (SELECT jsonb_agg((SELECT jsonb_agg(s ORDER BY n) FROM jsonb_array_elements(a) WITH ORDINALITY t(s, n) WHERE n <= 14) ORDER BY i)
+     FROM jsonb_array_elements(public.market_pulse_live_houses()->'auctions') WITH ORDINALITY x(a, i)) = b.j->'auctions'
+  AND public.market_pulse_live_houses()->'houses' = b.j->'houses' AND jsonb_array_length(b.j->'auctions') > 0
+  AND (SELECT to_jsonb(p) - ARRAY['prosrc', 'xmin'] FROM pg_proc p WHERE oid = 'public.market_pulse_live_houses()'::regprocedure) = b.f) FROM slots_before b;
+SELECT pg_temp.ok('the two slots are named last', public.market_pulse_live_houses()->'columns' = (SELECT j->'columns' FROM slots_before) || '["bid_count", "opening_price"]'::jsonb);
+INSERT INTO public.vehicles_at_close (id, year, make, model, high_bid, auction_end_date, updated_at, created_at, origin_metadata, listing_url, sale_status, platform_source)
+SELECT ('dddddddd-0000-0000-0000-00000000001' || n)::uuid, 1990, 'X', 'Y', bid, now() + interval '1 hour', now(), now(), m::jsonb, 'https://collectingcars.com/for-sale/z' || n, 'auction_live', 'collecting-cars'
+FROM (VALUES (0, NULL, '{"bid_count": 0, "current_bid": "5000.50", "current_bid_kind": "opening_price"}'),
+             (1, 700, '{"bid_count": 4, "current_bid": "700", "current_bid_kind": "high_bid"}'),
+             (2, NULL, '{"bid_count": null, "current_bid": "900", "current_bid_kind": "unknown"}'),
+             (3, NULL, '{"bid_count": "many", "current_bid": "TBD", "current_bid_kind": "opening_price"}'),
+             (4, NULL, NULL)) t(n, bid, m);
+SELECT pg_temp.ok('no bid with its opening price, a bid, and three that say nothing', (SELECT string_agg(format('%s:%s/%s/%s', right(a->>0, 1),
+    coalesce(a->>4, '-'), coalesce(a->>14, '-'), coalesce(a->>15, '-')), ' ' ORDER BY a->>0)
+  FROM jsonb_array_elements(public.market_pulse_live_houses()->'auctions') a WHERE a->>0 LIKE 'dddddddd%') = '0:-/0/5000.50 1:700/4/- 2:-/-/- 3:-/-/- 4:-/-/-');
