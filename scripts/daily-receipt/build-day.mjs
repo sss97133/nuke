@@ -84,7 +84,7 @@ if (!photos || photos.length === 0) {
   if (s && !isConfirmed && hasPhantomLabor) {
     const parts = Number(s.total_parts_cost) || 0;
     await supabase.from('work_sessions').update({
-      duration_minutes: 0, total_labor_cost: 0, total_job_cost: parts,
+      duration_minutes: 0, minutes_by: 'labor_photo_bursts', total_labor_cost: 0, total_job_cost: parts,
       metadata: { ...(s.metadata || {}), stale_zeroed_at: new Date().toISOString(),
         stale_zero_reason: `no approved/labor-qualifying photos on re-derivation (was ${s.duration_minutes}min/$${s.total_labor_cost})` },
     }).eq('id', s.id);
@@ -278,6 +278,7 @@ const sessionRow = {
   start_time: startTime,
   end_time: endTime,
   duration_minutes: laborMinutes,
+  minutes_by: 'labor_photo_bursts',
   work_type: finalWorkType,
   work_description: finalDescription,   // synthesized day_narrative (was the join() concatenation)
   status: 'completed',

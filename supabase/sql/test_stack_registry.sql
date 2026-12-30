@@ -854,4 +854,29 @@ DROP TABLE public.organization_contributors;
 \ir ../migrations/20261230084000_stack_s62_roles_held.sql
 SELECT pg_temp.ok('re-applying version 4 adds nothing', (SELECT count(*) = :needs_before + 13 FROM public.stack_needs) AND (SELECT count(*) = 4 FROM public.stacks WHERE stack_id = 'S62'));
 
+-- S62 version 5: how long, and how many days (20261230095347).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230095347_stack_s62_hours_and_days.sql
+SELECT pg_temp.ok('version 5 adds two needs and carries the other thirteen word for word', (SELECT count(*) = 15 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5)
+  AND NOT EXISTS (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object ORDER BY object) = '{fold function work_days,feature column work_sessions.minutes_by}' FROM (SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5
+    EXCEPT SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4) added));
+SELECT pg_temp.ok('and asks the question in the same words', (SELECT b.supersedes_version = 4 AND b.status = a.status AND b.question = a.question AND b.path = a.path AND b.scoring = a.scoring
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id = 'S62' AND a.version = 4 AND b.version = 5));
+CREATE TABLE IF NOT EXISTS public.work_sessions (id integer, work_description text);
+ALTER TABLE public.work_sessions ADD COLUMN minutes_by text;
+INSERT INTO public.work_sessions (id, minutes_by) SELECT i, CASE WHEN i <= 78 THEN 'photo_bursts' END FROM generate_series(1, 100) i;
+DELETE FROM public.work_sessions WHERE id > 100 OR ctid NOT IN (SELECT max(ctid) FROM public.work_sessions GROUP BY id);
+ANALYZE public.work_sessions;
+SELECT pg_temp.ok('78 days in 100 with a named rule read as a gap with its size, and the unbuilt fold as missing',
+  (SELECT n ->> 'verdict' = 'partial' AND (n #>> '{evidence,fill}')::numeric = 0.78 FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.minutes_by')
+  AND (SELECT n ->> 'verdict' = 'missing' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_days'));
+CREATE FUNCTION public.work_days(p_user uuid) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+SELECT pg_temp.ok('which reads as met once it exists', (SELECT n ->> 'verdict' = 'present' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_days'));
+DROP FUNCTION public.work_days(uuid);
+DROP TABLE public.work_sessions;
+\ir ../migrations/20261230095347_stack_s62_hours_and_days.sql
+SELECT pg_temp.ok('re-applying version 5 adds nothing', (SELECT count(*) = :needs_before + 15 FROM public.stack_needs) AND (SELECT count(*) = 5 FROM public.stacks WHERE stack_id = 'S62'));
+
 SELECT pg_temp.ok('done: stack registry contract', true);
