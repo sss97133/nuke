@@ -574,7 +574,7 @@ struct RequestsTray: View {
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .glassEffect(.regular, in: .rect(cornerRadius: 12))
+                            .background(Color(uiColor: .secondarySystemFill), in: .rect(cornerRadius: 12))
                         }
                         if let u = r.serverUpdatedAt {
                             Text("Updated \(AsOf.relative(u))").font(.avenir(12)).foregroundStyle(Color.roomInkSoft)
