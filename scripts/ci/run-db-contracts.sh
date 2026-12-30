@@ -13,9 +13,9 @@
 #
 # Roles belong to a whole server, so contracts never share one: with --jobs each worker has its own (a second local
 # cluster, or in CI a second container of the service's image) and takes the next contract from one list. A failure is a
-# failure, as without --jobs, with one exception: a contract whose log shows a statement or lock timeout runs once more,
-# alone on a new server, and that run is its result; when it passes there, its result reads "alone", not "pass". A contract
-# left without a result, because its worker died, counts as failed.
+# failure, as without --jobs, with one exception: a contract whose log shows a statement or lock timeout, and that left its
+# server as it found it, runs once more, alone on a new server, and that run is its result; when it passes there, its result
+# reads "alone", not "pass". A contract left without a result, because its worker died, counts as failed.
 #
 # Named files run regardless of the skip rules. Keeps going after a failure, prints a summary table, and exits 1 if
 # any contract failed.
@@ -44,7 +44,7 @@ contracts=(); not_named=0; not_listed=0
 if [[ ${#requested[@]} -gt 0 ]]; then
   for f in "${requested[@]}"; do
     [[ -f "supabase/sql/$f" ]] || { echo "no such contract: supabase/sql/$f" >&2; exit 2; }
-    contracts+=("$f")
+    case " ${contracts[*]:-} " in *" $f "*) ;; *) contracts+=("$f") ;; esac
   done
 else
   named=" $(grep -ohE 'supabase/sql/test_[A-Za-z0-9_]+\.sql' .github/workflows/*.yml | sed 's#.*/##' | tr '\n' ' ' ||
@@ -108,7 +108,7 @@ start_server() {  # start_server <k>: worker k's own server; where it answers go
   if [[ "$mode" == local ]]; then
     "$pg_bin/initdb" -D "$d/data" -U postgres -A trust -E UTF8 --locale-provider=icu --icu-locale=en-US \
       --locale=en_US.UTF-8 >"$d/initdb.log" 2>&1
-    "$pg_bin/pg_ctl" -D "$d/data" -l "$d/server.log" -w -t 60 -o "-c listen_addresses= -k $d -p 5432" \
+    "$pg_bin/pg_ctl" -D "$d/data" -l "$d/server.log" -w -t 60 -o "-c listen_addresses= -c timezone=UTC -k $d -p 5432" \
       start >/dev/null
     echo "$d 5432" >"$d/address"
   elif [[ "$1" -eq 1 ]]; then
@@ -158,8 +158,8 @@ SELECT format('DROP ROLE %I', rolname) FROM pg_roles WHERE rolname <> ALL (strin
 SQL
 }
 
-run_contract() {  # run_contract <file>: sets result and took, and writes what to print to $report
-  local f="$1" name db log t0 status changed
+run_contract() {  # run_contract <file>: sets result, took and changed, and writes what to print to $report
+  local f="$1" name db log t0 status after
   name="${f#test_}"; db="dm_refinement_${name%.sql}"; db="${db:0:63}"; log="$work/${f%.sql}.log"
   report="$log.report"
   t0="$(now)"
@@ -169,7 +169,11 @@ run_contract() {  # run_contract <file>: sets result and took, and writes what t
   set -e
   took="$(seconds "$t0" "$(now)")"
   if reset_server "$db" >"$log.reset" 2>&1; then
-    changed="$(diff <(printf '%s\n' "$baseline") <(server_state) | sed -n 's/^< /  was: /p; s/^> /  now: /p' || true)"
+    after="$(server_state)"; changed=""
+    if [[ "$after" != "$baseline" ]]; then
+      changed="  changed:
+$(diff <(printf '%s\n' "$baseline") <(printf '%s\n' "$after") | sed -n 's/^< /  was: /p; s/^> /  now: /p' || true)"
+    fi
   else
     changed="  reset failed: $(tr '\n' ' ' <"$log.reset")"
   fi
@@ -204,12 +208,19 @@ worker() {
   local f turn
   use_server "$1"
   while :; do
-    lock; turn="$(<"$work/turn")"; echo $((turn + 1)) >"$work/turn"; unlock
-    [[ "$turn" -lt ${#contracts[@]} ]] || return 0
+    lock; turn="$(<"$work/turn")"; echo $((turn + 1)) >"$work/turn"
+    if [[ "$turn" -ge ${#contracts[@]} ]]; then unlock; return 0; fi
     f="${contracts[$turn]}"
+    echo "started $f"  # so a contract that never ends can be found in the log
+    unlock
     run_contract "$f"
     lock
-    if [[ "$result" == fail && "$jobs" -gt 1 ]] && timed_out "$f"; then echo "$f" >>"$work/again"; else record "$f"; fi
+    if [[ "$result" == fail && -z "$changed" && "$jobs" -gt 1 ]] && timed_out "$f"; then
+      echo "$f" >>"$work/again"
+      sed 's/^::error /::warning /' "$report"  # its second run overwrites this report
+    else
+      record "$f"
+    fi
     unlock
   done
 }
@@ -240,6 +251,7 @@ for f in "${contracts[@]}"; do
   if [[ -z "$row" ]]; then
     row="$(printf '%-6s %7s  %s' none - "$f")"
     echo "::error file=supabase/sql/$f,title=Database contract has no result::$f was not run to its end"
+    cat "$work/${f%.sql}.log.report" 2>/dev/null || tail -n 40 "$work/${f%.sql}.log" 2>/dev/null || true
   fi
   case "$row" in "pass "*) ;; "alone "*) alone=$((alone + 1)) ;; *) failed=$((failed + 1)) ;; esac
   rows+=("$row")
