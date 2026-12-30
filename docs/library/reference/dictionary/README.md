@@ -269,6 +269,11 @@ can supersede it without editing the original or guessing from model/year.
 
 **Permanent Interface** — An interface element that solves a problem which hasn't changed and won't change. The scroll bar (content exceeds container), the menu bar (applications have actions), the address bar (users need location awareness), the search box (information exceeds browsability). The test: remove the element; if the user is stuck within seconds, it's permanent. If they adjust within minutes, it was trend. The header is permanent because its function (identity + command + session) hasn't changed. See Contemplation: The Permanent Interface.
 
+**Phone album verdict** — What the photos already filed say about the car a phone album stands for: `settled`,
+`several_cars`, `name_contradicts`, `too_few` or `no_car_named`. Counted in filings (one picture on one car), judged by
+the `album_*` rows of `photo_adjacency_rules`, stored in `evidence_links`, read from `v_photo_album_cars`. The album's
+name can contradict an answer and never gives one.
+
 **Pipeline Registry** — The `pipeline_registry` table mapping every table.column to its owning edge function. Prevents duplicate tools and data forks. Check before writing to any field.
 
 **Portal** — What a badge becomes when clicked. Every badge in the UI is a portal into the cluster it represents. Year portals, make portals, artist portals, medium portals. Clicking opens, clicking closes.

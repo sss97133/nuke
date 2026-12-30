@@ -24,6 +24,7 @@ current/past personal ownership provides a fallback; other roles remain unclassi
 | Question | Follow the evidence | Check before using the result |
 |---|---|---|
 | Whose work appears on this day? | `library_inventory` → `library_place_cells` → `library_career_map`. Vehicle sessions separately use `work_session_capture_sources`. | A private place name cannot establish employment. A received photo can depict work someone else performed. |
+| Which car does a phone album stand for? | `image_sets` list → `library_inventory` → `vehicle_images` filings → `evidence_links` → `v_photo_album_cars` | Only `verdict = 'settled'` on the leading row answers it. `read_at` is when the phone last sent the album. `album_sync_map.vehicle_id` can name a deleted car. |
 | How much did the parts cost? | Receipt extraction → `work_session_parts.total_cost` → `finalize_work_session` | A missing line total can fall back to a single unit price even for multiple units. Verify the receipt. |
 | Who has evidence of a skill? | `capability_evidence_map` → `actor_capability_basis` → `actor_capabilities` → provider profile | Check attribution and conflicts. A pending technician affiliation in `organization_contributors` grants no active membership. |
 | Did the worker act? | `agent_registry` → `agent_tasks` → claimed result → check the affected record | The SQL claimant checks known prerequisites. The direct launcher can skip them. A read message or a claim alone cannot prove completion. |
