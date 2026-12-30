@@ -164,3 +164,22 @@ test('a different car at the same address is still refused', async () => {
   const r = await readOpen();
   assertEquals([r.status, r.body.refused, db.vehicles[0].mileage], [409, 'different_car', undefined]);
 });
+
+test('a car that was on PCarMarket before keeps the earlier lot\'s episode; the new lot gets its own, once', async () => {
+  const earlier = { id: 'e0', vehicle_id: LIVE, source_platform: 'pcarmarket', source_url: 'https://www.pcarmarket.com/auction/1996-porsche-911-turbo-1/',
+    event_status: 'reserve_not_met', current_price: 118000, ended_at: '2025-08-25T18:00:00Z' };
+  const events: any[] = [{ ...earlier }];
+  db = fakeVehicleDb([board()], { events });
+  const r = await readOpen();
+  assertEquals([r.status, r.body.event_write_error, events[0]], [200, null, earlier], JSON.stringify(r.body));
+  const made = episodes().filter((w) => w.table === 'vehicle_events');
+  assertEquals(made.map((w) => [w.op, w.values.source_url]), [['insert', url]]);
+  events.push({ id: 'e1', vehicle_id: LIVE, source_platform: 'pcarmarket', source_url: url.replace('://', '://www.') + '/', event_status: 'active' });
+  await readOpen();
+  assertEquals(episodes().filter((w) => w.table === 'vehicle_events').map((w) => w.op), ['insert', 'update']);
+  // The id is unique per car and often only the address's last word: when the earlier lot has it, the new one takes the slug.
+  const short = made[0].values.source_listing_id;
+  db = fakeVehicleDb([board()], { events: [{ ...earlier, source_listing_id: short }] });
+  await readOpen();
+  assertEquals(episodes().filter((w) => w.table === 'vehicle_events').map((w) => [w.op, w.values.source_listing_id !== short, url.endsWith(w.values.source_listing_id)]), [['insert', true, true]]);
+});
