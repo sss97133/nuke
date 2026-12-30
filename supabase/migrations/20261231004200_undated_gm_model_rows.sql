@@ -8,7 +8,9 @@
 -- the row's own name, as whole words ("3500" does not make a truck a Sierra, "topkick" a Pickup, "10bolt" a Bolt). Two
 -- different names that match equally well give no name, as today.
 -- FIRST YEARS. model_year_rules says, with its source, that Silverado and Sierra were trims before 1999 and 1988. The rows get
--- that year as name_from. It is not year_start: that would also bring them into the older search, where they replace names.
+-- that year as name_from. Chevrolet 3500 and 3500HD get 1988 from vehicle_decode_rules: until then Chevrolet's one-tons were
+-- C30 and K30 (model_year_rules). A name that is only a number or a code is read only when it has a name_from, so "4500" names
+-- nothing yet and a 1985 "c4", a Corvette, is no C4 truck. It is not year_start: that would also bring them into the older search, where they replace names.
 -- THE HELD GM RULE STAYS HELD: Chevrolet and GMC keep the older matching (v_repaired_rules stays false for them).
 -- TWO CARS WITHOUT A ROW. Nissan Pao was an alias of GT-R and of Figaro, Toyota Mega Cruiser of both Land Cruiser rows. Each gets
 -- its own row with cited years, and those four aliases are retired.
@@ -22,7 +24,7 @@ SET LOCAL lock_timeout = '5s';
 DO $guard$
 DECLARE live text := (SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.normalize_vehicle_model(text,text,integer)'));
 BEGIN
-  IF live IS DISTINCT FROM 'ccb9ca197de583b47eb74b908dc44bf0' AND live IS DISTINCT FROM '25ad5a17ccd1751125edf812ecbda9e4' THEN
+  IF live IS DISTINCT FROM 'ccb9ca197de583b47eb74b908dc44bf0' AND live IS DISTINCT FROM '501c6a221a8c2d1ce40a438d4cfe3450' THEN
     RAISE EXCEPTION 'normalize_vehicle_model is not the body of 20261231004100: %', live;
   END IF;
 END $guard$;
@@ -31,7 +33,7 @@ ALTER TABLE public.canonical_models
   ADD COLUMN IF NOT EXISTS name_from integer,
   ADD COLUMN IF NOT EXISTS name_source text;
 COMMENT ON COLUMN public.canonical_models.name_from IS 'First model year the name was a model and not a trim, for a row with no year_start. NULL: not known. normalize_vehicle_model gives the name to no earlier car.';
-COMMENT ON COLUMN public.canonical_models.name_source IS 'Citation of the model_year_rules row name_from was read from.';
+COMMENT ON COLUMN public.canonical_models.name_source IS 'Where name_from was read: the citation of the model_year_rules or vehicle_decode_rules row, or the page itself.';
 ALTER TABLE public.canonical_models DROP CONSTRAINT IF EXISTS canonical_models_name_from_cited;
 ALTER TABLE public.canonical_models ADD CONSTRAINT canonical_models_name_from_cited CHECK ((name_from IS NULL) = (name_source IS NULL));
 
@@ -41,11 +43,20 @@ UPDATE public.canonical_models cm
  WHERE lower(cm.make) IN ('chevrolet', 'gmc') AND cm.year_start IS NULL
    AND lower(r.make) = lower(cm.make) AND lower(r.model) = lower(cm.canonical_model) AND r.citation IS NOT NULL
    AND (cm.name_from, cm.name_source) IS DISTINCT FROM (coalesce(r.model_line_from, r.year_start), r.citation);
+UPDATE public.canonical_models SET name_from = 1949, year_end = 1952,
+       name_source = 'https://en.wikipedia.org/wiki/Chevrolet_Deluxe (read 2026-12-30, secondary): "In 1949, the Chevrolet lineup got its first postwar restyling." and "the new Styleline, a 3-box notchback" and "1952, the final year for this style"'
+ WHERE make = 'Chevrolet' AND canonical_model = 'Styleline' AND year_start IS NULL AND name_from IS NULL;
+UPDATE public.canonical_models cm SET name_from = r.year_min, name_source = r.citation_url
+  FROM (SELECT DISTINCT ON (year_min) year_min, citation_url FROM public.vehicle_decode_rules
+         WHERE rule_key = 'model_group_member' AND code = 'gm_ck_gmt400' AND make = 'Chevrolet' AND superseded_at IS NULL
+           AND qualifiers ->> 'name_pattern' ~ '[|]3500' ORDER BY year_min LIMIT 1) r
+ WHERE cm.make = 'Chevrolet' AND cm.canonical_model IN ('3500', '3500HD') AND cm.year_start IS NULL
+   AND (cm.name_from, cm.name_source) IS DISTINCT FROM (r.year_min, r.citation_url);
 DO $years$
 BEGIN
   IF EXISTS (SELECT 1 FROM public.canonical_models WHERE year_start IS NULL AND name_from IS NULL
-              AND (lower(make), canonical_model) IN (('chevrolet', 'Silverado'), ('gmc', 'Sierra'))) THEN
-    RAISE EXCEPTION 'Silverado or Sierra found no cited first year in model_year_rules: trucks from before it would take the name';
+              AND (lower(make), canonical_model) IN (('chevrolet', 'Silverado'), ('gmc', 'Sierra'), ('chevrolet', '3500'), ('chevrolet', '3500HD'))) THEN
+    RAISE EXCEPTION 'Silverado, Sierra, 3500 or 3500HD found no cited first year';
   END IF;
 END $years$;
 
@@ -210,7 +221,7 @@ BEGIN
   -- Chevrolet and GMC rows with no year_start are skipped above. No year_start means the years are unknown, not that the
   -- car is outside them, so those rows are read here, once no row with a stated start fits. Their years cannot be checked,
   -- so they answer only to an alias that carries their own name, as whole words, and from name_from when that is known.
-  -- "Pickup" is also a body, so it comes last. Two different names that match equally well give no name.
+  -- A name that is only a number or a code ("3500", "C4") says too little without one. "Pickup" is also a body, so it comes last. Two different names that match equally well give no name.
   IF p_year IS NOT NULL AND lower(p_make) IN ('chevrolet','gmc') THEN
     WITH hit AS (
       SELECT cm.canonical_model AS m, cm.canonical_series AS s, cm.id, matched.whole,
@@ -224,7 +235,7 @@ BEGIN
           AND cleaned_model ~ ('(?<![a-z0-9])' || regexp_replace(alias, '([^a-z0-9 ])', '\\\1', 'g') || '(?![a-z0-9])')
       ) matched
       WHERE lower(cm.make) = lower(p_make) AND cm.year_start IS NULL AND matched.alias_length IS NOT NULL
-        AND (cm.year_end IS NULL OR cm.year_end >= p_year) AND (cm.name_from IS NULL OR cm.name_from <= p_year)
+        AND (cm.year_end IS NULL OR cm.year_end >= p_year) AND CASE WHEN cm.name_from IS NULL THEN cm.canonical_model !~* '^[a-z]?[0-9][0-9a-z/]*$' ELSE cm.name_from <= p_year END
     )
     SELECT min(m), (array_agg(s ORDER BY s IS NULL, id))[1], (array_agg(g ORDER BY g IS NULL, id))[1], CASE WHEN bool_or(whole) THEN 100 ELSE 75 END
     INTO v_canonical_model, v_canonical_series, v_generation, v_confidence

@@ -140,6 +140,7 @@ BEGIN
   RETURN QUERY SELECT NULL::TEXT, NULL::TEXT, NULL::TEXT, 0;
 END;
 $function$;
+UPDATE public.canonical_models SET year_end = NULL WHERE make = 'Chevrolet' AND canonical_model = 'Styleline' AND year_start IS NULL AND year_end = 1952;
 ALTER TABLE public.canonical_models DROP CONSTRAINT IF EXISTS canonical_models_name_from_cited,
   DROP COLUMN IF EXISTS name_from, DROP COLUMN IF EXISTS name_source;
 DELETE FROM public.canonical_models WHERE (make, canonical_model, year_start) IN (('Nissan', 'Pao', 1989), ('Toyota', 'Mega Cruiser', 1995));
