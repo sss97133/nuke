@@ -118,15 +118,18 @@ Find why it fails and repair the cause, shipped the normal way: PR, merge on gre
 2. Do not quiet it. Do not loosen, narrow or remove the check, raise its limit, or pause or unschedule the job, unless the check
    itself is wrong; then the PR shows the reading that proves it, and a test that the check still fails on the real fault.
 3. If it waits on a background job on this Mac that is switched off (launchctl print-disabled gui/$(id -u)), someone switched that
-   off. Look for the reason in DONE.md, the pull requests and ~/nuke-logs. If the reason still holds, retire the watch that expects
-   the job, in a PR. If you find no reason, leave the job off and log that Skylar has to say.
+   off. Look for the reason in DONE.md, the pull requests, ~/nuke-logs and Codex's own notes (~/.codex/memories/MEMORY.md). If the
+   reason still holds, retire the watch that expects the job, in a PR. If you find no reason, leave the job off and log that Skylar
+   has to say.
 4. If the repair needs money, a message to a person, a key, a permanent delete or one of Skylar's settings, stop and log exactly
    what is needed.
 RULES
 )
 
-Finish by appending one line per item to ~/nuke-logs/merge-train/fixer.log: "<UTC time> #<n>: <what you did, sha or run id>",
-or for a job "<UTC time> job <name>: <cause>; <PR>; next check <passed or failed, at what time>".
+This run is cut off after 45 minutes, and the tests alone can take 27. So append one line per item to
+~/nuke-logs/merge-train/fixer.log as soon as its PR is open, before you wait for anything; the train merges a green PR by itself:
+"<UTC time> #<n>: <what you did, sha or run id>", or for a job "<UTC time> job <name>: <cause>; <PR>; next check <passed or
+failed, at what time, or not read yet>".
 EOF
 unset CLAUDECODE ANTHROPIC_API_KEY
 code=0
