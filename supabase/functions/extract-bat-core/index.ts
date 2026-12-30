@@ -65,7 +65,7 @@ import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChass
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
-import { liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
+import { fileBoardRecord, liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
 import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { auctionClose, planEndRows, writtenBeforeItsEnd, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
@@ -1523,6 +1523,9 @@ Deno.serve(async (req) => {
         return Object.values(state?.sessions || {}).some((s: any) => s.connected && Date.parse(s.at) > Date.now() - 15000)
           || (state?.last_frame_received_at && Date.parse(state.last_frame_received_at) > Date.parse(sourceFetchedAt || ""));
       });
+    }
+    if (identityResolution.redirectedFrom) {
+      await fileBoardRecord(supabase, { boardId: identityResolution.redirectedFrom, vin: String(essentials.vin), url: listingUrlCanonical });
     }
     const createdIds: string[] = [];
     const updatedIds: string[] = [];
