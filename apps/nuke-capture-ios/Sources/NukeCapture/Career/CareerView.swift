@@ -7,10 +7,11 @@ struct CareerView: View {
     let model: CareerModel
     let access: ProfileLibraryCount.Access
     @State private var open: Int?
-    /// The colour whose days stand out, in every year.
-    @State private var place: CareerYear.Spot?
+    /// The colour picked in the legend or under a year. The whole screen is then about it.
+    @State private var picked: CareerYear.Spot?
     @State private var earlier = false
     @State private var everyCar = false
+    @State private var choosing = false
     @State private var day: CareerDayPick?
     @State private var car: CareerCarPick?
     @Environment(\.scenePhase) private var phase
@@ -20,12 +21,12 @@ struct CareerView: View {
         ScrollViewReader { scroll in
             List {
                 Group {
-                    if !model.years.isEmpty { CareerHeader(model: model, place: $place) }
+                    if !model.years.isEmpty { CareerHeader(model: model, years: model.years.map(cut), picked: $picked) }
                     CareerNotices(model: model, access: access)
-                    ForEach(years.shown) { rows($0, scroll) }
+                    ForEach(years.shown) { rows($0) }
                     if !years.earlier.isEmpty {
-                        earlierRow(years.earlier)
-                        if earlier { ForEach(years.earlier) { rows($0, scroll) } }
+                        earlierRow(years.earlier.map(cut))
+                        if earlier { ForEach(years.earlier) { rows($0) } }
                     }
                 }
                 .listRowSeparator(.hidden)
@@ -33,18 +34,31 @@ struct CareerView: View {
             }
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 1)
+            // Once its rows are there, so the last year can come up too.
+            .onChange(of: open) { _, year in
+                if let year { withAnimation(.snappy) { scroll.scrollTo(year, anchor: .top) } }
+            }
         }
         .overlay { if model.years.isEmpty { waiting } }
         .refreshable { await model.load(access, force: true) }
-        .task(id: phase) { if phase == .active { await model.load(access) } }
+        .task(id: Wake(active: phase == .active, access: access)) { if phase == .active { await model.load(access) } }
         .sheet(item: $day) { CareerDaySheet(model: model, day: $0.id) }
         .navigationDestination(item: $car) { CareerCarDays(model: model, pick: $0) }
+        .navigationDestination(isPresented: $choosing) { PhotoDaysScreen() }
     }
+
+    private struct Wake: Equatable { let active: Bool; let access: ProfileLibraryCount.Access }
+
+    private func cut(_ year: CareerYear) -> CareerYear { year.only(picked, hues: model.hues) }
 
     @ViewBuilder private var waiting: some View {
         if !model.settled {
             ProgressView("Reading your years…")
-        } else if access != .none, model.missed.isEmpty {
+        } else if access == .none {
+            NukeEmptyState(icon: "calendar", title: "No photo days yet", message: "Your photos fill the years here.",
+                           actionTitle: "Choose photos") { choosing = true }
+                .accessibilityIdentifier("photos.access")
+        } else if model.missed.isEmpty {
             NukeEmptyState(icon: "calendar", title: "No photo days yet", message: "Days appear here as photos are taken.")
         }
     }
@@ -65,47 +79,39 @@ struct CareerView: View {
         .accessibilityIdentifier("career.earlier")
     }
 
-    @ViewBuilder private func rows(_ year: CareerYear, _ scroll: ScrollViewProxy) -> some View {
-        let isOpen = open == year.year
-        CareerYearRow(year: year, record: model.record, hues: model.hues, picked: place, isOpen: isOpen) {
+    @ViewBuilder private func rows(_ year: CareerYear) -> some View {
+        let isOpen = open == year.year, only = cut(year)
+        // An open year that never had the picked colour shows all of itself, not a blank.
+        let here = isOpen && only.isBlank ? nil : picked, shown = here == nil ? year : only
+        CareerYearRow(year: shown, record: model.record, hues: model.hues, isOpen: isOpen) {
             withAnimation(.snappy) {
                 open = isOpen ? nil : year.year
                 everyCar = false
-                if !isOpen { scroll.scrollTo(year.id, anchor: .top) }
             }
         }
         .id(year.id)
         if isOpen {
-            CareerYearDays(year: year, hues: model.hues, picked: place) { day = .init(id: $0) }
+            CareerYearDays(year: shown, hues: model.hues) { day = .init(id: $0) }
             ForEach(year.stays, id: \.place) { stay in
-                CareerPlaceRow(model: model, year: year, stay: stay, picked: $place)
+                CareerPlaceRow(model: model, stay: stay, picked: $picked)
             }
-            cars(year)
+            cars(shown, at: here)
         }
     }
 
-    @ViewBuilder private func cars(_ year: CareerYear) -> some View {
-        // A place this year never saw doesn't empty the year.
-        let here = place.flatMap { p in year.marks.values.contains { CareerFold.belongs($0.spot, to: p, hues: model.hues) } ? p : nil }
-        let all = year.cars.compactMap { $0.at(here, hues: model.hues) }.sorted { a, b in
-            (a.owner.car == nil) != (b.owner.car == nil) ? b.owner.car == nil : a.days > b.days
-        }
-        if !all.isEmpty {
+    @ViewBuilder private func cars(_ year: CareerYear, at here: CareerYear.Spot?) -> some View {
+        if year.cars.contains(where: { $0.owner.car != nil && !model.answers($0.sessions).open.isEmpty }) {
             Text("Are these work days right?").font(.footnote).foregroundStyle(.secondary).padding(.top, NukeSpace.sm)
-            ForEach(everyCar ? all : Array(all.prefix(8))) { row in
-                CareerCarRow(model: model, car: row, key: "\(year.year).\(row.id)" + (here == nil ? "" : ".\(row.sessions.count)")) {
-                    car = .init(year: year.year, car: row.id)
-                }
+        }
+        ForEach(everyCar ? year.cars : Array(year.cars.prefix(8))) { row in
+            CareerCarRow(model: model, year: year, car: row, key: [String(year.year), row.id, here?.id].compactMap { $0 }.joined(separator: ".")) {
+                car = .init(year: year.year, car: row.id)
             }
-            if all.count > 8, !everyCar {
-                Button("All \(CareerWords.cars(all.count))") { withAnimation(.snappy) { everyCar = true } }
-                    .frame(minHeight: NukeSize.minTap)
-                    .accessibilityIdentifier("career.allCars")
-            }
-            if year.cars.contains(where: { !model.answers($0.sessions).wrong.isEmpty }) {
-                Text("“Not right” stays on this phone.").font(.footnote).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("career.wrongNote")
-            }
+        }
+        if year.cars.count > 8, !everyCar {
+            Button("All \(CareerWords.cars(year.cars.count))") { withAnimation(.snappy) { everyCar = true } }
+                .frame(minHeight: NukeSize.minTap)
+                .accessibilityIdentifier("career.allCars")
         }
     }
 }
@@ -117,65 +123,70 @@ struct CareerCarPick: Hashable { let year: Int; let car: String }
 
 private struct CareerHeader: View {
     let model: CareerModel
-    @Binding var place: CareerYear.Spot?
+    /// Cut to the picked colour, so the numbers are about what is drawn.
+    let years: [CareerYear]
+    @Binding var picked: CareerYear.Spot?
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let totals = CareerFold.totals(model.years)
-        let marks = model.years.flatMap(\.marks.values)
+        let totals = CareerFold.totals(years), marks = model.years.flatMap(\.marks.values)
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(totals.cars > 0 ? CareerWords.cars(totals.cars) : CareerWords.days(model.years.reduce(0) { $0 + $1.known }))
+                Text(totals.cars > 0 ? CareerWords.cars(totals.cars) : CareerWords.days(years.reduce(0) { $0 + $1.known }))
                     .font(.nukeBigNumber)
                     .accessibilityIdentifier("career.total")
-                if totals.workDays > 0 {
-                    HStack(spacing: NukeSpace.md) {
-                        CareerKey(shape: .square, words: CareerWords.workDays(totals.workDays))
-                        if marks.contains(where: { !$0.worked }) { CareerKey(shape: .dot, words: "Photos only") }
+                if marks.contains(where: \.worked) {
+                    let keys = Group {
+                        CareerKey(dot: false, words: CareerWords.workDays(totals.workDays))
+                        if marks.contains(where: { !$0.worked }) { CareerKey(dot: true, words: "Photos only") }
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: NukeSpace.md) { keys }
+                        VStack(alignment: .leading, spacing: 2) { keys }
                     }
                 }
             }
             if !model.hues.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: NukeSpace.sm) {
-                        ForEach(model.hues.sorted { $0.value < $1.value }, id: \.key) { id, hue in
-                            chip(.place(id), model.record?.label(id) ?? "Unnamed place", "\(hue)")
-                        }
-                        if marks.contains(where: { CareerFold.belongs($0.spot, to: .elsewhere, hues: model.hues) }) {
-                            chip(.elsewhere, "Elsewhere", "elsewhere")
-                        }
-                        if marks.contains(where: { $0.spot == .unknown }) { chip(.unknown, "Unknown", "unknown") }
+                let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.sm))
+                                                      : AnyLayout(FlowLayout(spacing: NukeSpace.sm))
+                layout {
+                    ForEach(model.hues.sorted { $0.value < $1.value }, id: \.key) { id, hue in
+                        chip(.place(id), model.record?.label(id) ?? "Unnamed place", "\(hue)")
                     }
+                    if marks.contains(where: { CareerFold.belongs($0.spot, to: .elsewhere, hues: model.hues) }) {
+                        chip(.elsewhere, "Elsewhere", "elsewhere")
+                    }
+                    if marks.contains(where: { $0.spot == .unknown }) { chip(.unknown, "Unknown", "unknown") }
                 }
-                .scrollClipDisabled()
             }
         }
     }
 
-    /// The legend, and one tap to see only that colour.
+    /// The legend. One tap and the screen is only about that colour.
     private func chip(_ spot: CareerYear.Spot, _ words: String, _ id: String) -> some View {
-        Button { withAnimation(.snappy) { place = place == spot ? nil : spot } } label: {
+        Button { withAnimation(.snappy) { picked = picked == spot ? nil : spot } } label: {
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: 2).fill(CareerTone.color(spot, model.hues)).frame(width: 10, height: 10)
-                Text(words).font(.nukePill).foregroundStyle(.primary)
+                Text(CareerWords.short(words)).font(.nukePill).foregroundStyle(.primary).lineLimit(1)
             }
         }
         .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
-        .tint(place == spot ? CareerTone.color(spot, model.hues) : .secondary)
-        .accessibilityAddTraits(place == spot ? .isSelected : [])
+        .tint(picked == spot ? CareerTone.color(spot, model.hues) : .secondary)
+        .accessibilityLabel(words)
+        .accessibilityAddTraits(picked == spot ? .isSelected : [])
         .accessibilityIdentifier("career.place.\(id)")
     }
 }
 
 /// What a mark means, drawn as the mark it explains.
 private struct CareerKey: View {
-    enum Shape { case square, dot }
-    let shape: Shape
+    let dot: Bool
     let words: String
 
     var body: some View {
         HStack(spacing: 5) {
             RoundedRectangle(cornerRadius: 2).fill(.secondary)
-                .frame(width: shape == .dot ? 5 : 10, height: shape == .dot ? 5 : 10)
+                .frame(width: dot ? 5 : 10, height: dot ? 5 : 10)
             Text(words).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
@@ -188,11 +199,11 @@ private struct CareerNotices: View {
     let access: ProfileLibraryCount.Access
 
     var body: some View {
-        if access == .none {
+        if access == .none, !model.years.isEmpty {
             NavigationLink { PhotoDaysScreen() } label: { Label("Choose photos to view", systemImage: "photo.on.rectangle") }
                 .frame(minHeight: NukeSize.minTap)
                 .accessibilityIdentifier("photos.access")
-        } else if access == .limited {
+        } else if access == .limited, model.record?.years.contains(where: { $0.letters != nil }) != true {
             line("Dots count only the photos you picked for Nuke.")
         }
         if model.settled, !model.missed.isEmpty {
@@ -229,7 +240,6 @@ private struct CareerYearRow: View {
     let year: CareerYear
     let record: CareerRecord?
     let hues: [String: Int]
-    let picked: CareerYear.Spot?
     let isOpen: Bool
     let toggle: () -> Void
     @Environment(\.dynamicTypeSize) private var type
@@ -277,14 +287,14 @@ private struct CareerYearRow: View {
     }
 
     private var squares: some View {
-        CareerSquares(year: year, weeks: .year(year.jan1, length: year.length), hues: hues, picked: picked)
+        CareerSquares(marks: year.marks, weeks: .year(year.jan1, length: year.length), hues: hues)
     }
 }
 
-/// One place in the open year. Tapping it leaves only its days drawn; the pencil names it where it stands.
+/// One place in the open year. Tapping it picks it; the pencil names it where it stands. A label in grey is only the
+/// area: nobody has named the place yet.
 private struct CareerPlaceRow: View {
     let model: CareerModel
-    let year: CareerYear
     let stay: CareerRecord.Stay
     @Binding var picked: CareerYear.Spot?
     @State private var naming = false
@@ -315,7 +325,7 @@ private struct CareerPlaceRow: View {
                     Button { withAnimation(.snappy) { picked = picked == spot ? nil : spot } } label: {
                         VStack(alignment: .leading, spacing: 0) {
                             Text(model.record?.label(stay.place) ?? "Unnamed place").font(.body.weight(picked == spot ? .semibold : .regular))
-                                .foregroundStyle(row?.name == nil && row?.area == nil ? .secondary : .primary)
+                                .foregroundStyle(row?.name == nil ? .secondary : .primary)
                             Text(detail(row)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
@@ -323,7 +333,7 @@ private struct CareerPlaceRow: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(picked == spot ? .isSelected : [])
-                    .accessibilityHint("Shows only the days here")
+                    .accessibilityHint("Shows only this place")
                     .accessibilityIdentifier("career.stay.\(stay.place)")
                     if model.record?.canName == true {
                         Button {
@@ -338,7 +348,6 @@ private struct CareerPlaceRow: View {
                 }
             }
             .frame(minHeight: NukeSize.minTap)
-            CareerStayLine(spans: stay.spans, weeks: .year(year.jan1, length: year.length), color: color)
             if let problem { Text(problem).font(.footnote).foregroundStyle(.red).accessibilityIdentifier("career.name.problem") }
         }
         .onChange(of: naming) { _, now in if !now { problem = nil } }
@@ -360,17 +369,17 @@ private struct CareerPlaceRow: View {
     }
 }
 
-/// One car's work days, and whether they are right.
-struct CareerCarRow: View {
+/// One car's work days, drawn along the year, and whether they are right.
+private struct CareerCarRow: View {
     let model: CareerModel
+    let year: CareerYear
     let car: CareerYear.Car
     let key: String
     let open: () -> Void
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let words = CareerWords.name(car.owner)
-        let detail = "\(CareerWords.workDays(car.days)) · \(CareerWords.dates(car.sessions))"
+        let words = CareerWords.name(car.owner), detail = CareerWords.workDays(car.days)
         if let row = car.owner.car {
             let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.xs))
                                                   : AnyLayout(HStackLayout(alignment: .top, spacing: NukeSpace.sm))
@@ -378,12 +387,14 @@ struct CareerCarRow: View {
                 Button(action: open) {
                     NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(row.photo, width: 300), maxPixel: 300, name: words,
                                     year: row.year, make: row.make, model: row.model, detail: detail) {
+                        CareerSquares(marks: year.marks(of: car), weeks: .year(year.jan1, length: year.length), hues: model.hues)
+                            .accessibilityHidden(true)
                         CareerSaid(model: model, sessions: car.sessions, key: key)
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("career.car.\(row.id)")
-                CareerMarks(model: model, sessions: car.sessions, key: key, what: "\(CareerWords.workDays(car.days)) on \(words)")
+                CareerMarks(model: model, sessions: car.sessions, key: key, what: "\(detail) on \(words), \(CareerWords.dates(car.sessions))")
             }
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -431,8 +442,10 @@ struct CareerMarks: View {
                     .accessibilityLabel("Right: \(what)")
                     .accessibilityIdentifier("career.right.\(key)")
                 Menu {
-                    ForEach(WorkDaySkips.Reason.allCases, id: \.self) { reason in
-                        Button(reason.words) { model.wrong(answers.open, reason, row: key) }
+                    Section("Stays on this phone") {
+                        ForEach(WorkDaySkips.Reason.allCases, id: \.self) { reason in
+                            Button(reason.words) { model.wrong(answers.open, reason, row: key) }
+                        }
                     }
                 } label: { mark("xmark.circle", .secondary) }
                     .accessibilityLabel("Not right: \(what)")

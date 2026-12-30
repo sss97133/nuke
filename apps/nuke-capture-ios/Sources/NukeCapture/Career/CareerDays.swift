@@ -21,10 +21,10 @@ struct CareerCarDays: View {
                 }
                 Section {
                     ForEach(car.sessions) { session in
-                        CareerSessionRow(model: model, session: session, title: CareerWords.day(session.day)) { opened = session }
+                        CareerSessionRow(model: model, session: session, title: CareerWords.day(session.day), place: model.record?.label(session.place)) {
+                            opened = session
+                        }
                     }
-                } footer: {
-                    if !model.answers(car.sessions).wrong.isEmpty { Text("“Not right” stays on this phone.") }
                 }
             }
         }
@@ -43,21 +43,26 @@ struct CareerDaySheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let cars = model.years.flatMap(\.cars).compactMap { car -> CareerYear.Car? in
-            let sessions = car.sessions.filter { $0.day == day }
-            return sessions.isEmpty ? nil : .init(owner: car.owner, sessions: sessions)
-        }
+        let work = model.years.first { $0.year == CareerDay.year(day) }?.cars.flatMap { car in
+            car.sessions.filter { $0.day == day }.map { Work(owner: car.owner, session: $0) }
+        } ?? []
+        // Each place once, over the cars worked on there; work without a place last.
+        let places = Dictionary(grouping: work) { model.record?.label($0.session.place) }
         let photos = model.phone?.day(day)?.photos ?? 0
-        if cars.isEmpty, photos > 0, let phone = model.phone {
+        if work.isEmpty, photos > 0, let phone = model.phone {
             PhotoDaySheet(days: phone, day: day)
         } else {
             NavigationStack {
                 List {
-                    ForEach(cars) { car in
-                        ForEach(car.sessions) { session in
-                            CareerSessionRow(model: model, session: session, title: CareerWords.name(car.owner), car: car.owner.car) {
-                                opened = session
+                    ForEach(places.keys.sorted { ($0 ?? "\u{10FFFF}") < ($1 ?? "\u{10FFFF}") }, id: \.self) { place in
+                        Section {
+                            ForEach(places[place] ?? []) { row in
+                                CareerSessionRow(model: model, session: row.session, title: CareerWords.name(row.owner), car: row.owner.car) {
+                                    opened = row.session
+                                }
                             }
+                        } header: {
+                            if let place { Text(place) }
                         }
                     }
                     if photos > 0 {
@@ -66,7 +71,7 @@ struct CareerDaySheet: View {
                         }
                         .accessibilityIdentifier("career.day.photos")
                     }
-                    if cars.isEmpty, photos == 0 {
+                    if work.isEmpty, photos == 0 {
                         Text(place.map { "Photos at \($0). No work on record." } ?? "Photos, and no work on record.").foregroundStyle(.secondary)
                     }
                 }
@@ -80,6 +85,12 @@ struct CareerDaySheet: View {
         }
     }
 
+    private struct Work: Identifiable {
+        let owner: CareerRecord.Owner
+        let session: CareerRecord.Session
+        var id: String { session.id }
+    }
+
     private var place: String? {
         guard case .place(let id) = model.years.first(where: { $0.year == CareerDay.year(day) })?.marks[day]?.spot else { return nil }
         return model.record?.label(id)
@@ -91,11 +102,12 @@ private struct CareerSessionRow: View {
     let session: CareerRecord.Session
     let title: String
     var car: CareerRecord.Car? = nil
+    /// Left out where the list already says it.
+    var place: String? = nil
     let open: () -> Void
 
     var body: some View {
-        let detail = [model.record?.label(session.place), session.photos > 0 ? CareerWords.photos(session.photos) : nil]
-            .compactMap { $0 }.joined(separator: " · ")
+        let detail = [place, session.photos > 0 ? CareerWords.photos(session.photos) : nil].compactMap { $0 }.joined(separator: " · ")
         HStack(spacing: NukeSpace.sm) {
             Button(action: open) {
                 if let car {

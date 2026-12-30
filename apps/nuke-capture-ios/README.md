@@ -424,19 +424,20 @@ Standing rules the code carries:
   square is a day with work on record (`work_sessions`), a dot is a day with photos only, and the colour is the place.
   A day's place comes from `library_career_map()`'s `years[].days`, one letter per day. A letter is a rank in that
   year's own `top_places`, so the colour follows the `place_id` it points at, never the letter. Without the letters (an
-  older reply) dots are grey: a stay joins gaps up to 30 days, so it never colours a single day. Stays overlap, so each
-  place draws its own line in the open year. Three places have their own colour, chosen by days and ordered by when they
-  began; violet is a known place elsewhere, grey is a day whose place isn't known, and tapping a colour leaves only its
-  days. The five colours pass every pair in light, dark and colour-blind sight; check a change against all pairs. A year
-  opens in place: bigger squares, its places, its cars. Cars are counted after following merges, and work on removed
-  or unreadable records is listed apart. Read `work_sessions` with `user_id` = the signed-in person: row security also
-  returns other people's sessions on a shared car (`CareerRecord.take` drops them again). "Right" goes through
-  `WorkDaySignEngine`, which rechecks the days before `confirm_work_sessions_bulk`; Undo clears only what that tap
-  confirmed. Nothing in the database records "not right" yet: the id, the reason and the time stay on the phone
-  (`WorkDaySkips`), and the screen says so. A place is named with `record_library_place_name`, offered only when the
-  map's places carry `named_by`; never write `user_sites` for it. The phone's own photo days add dots when Photos
-  access is on and are sent nowhere. The camera roll is one tap away (`photos.library`). Fixture scenarios: `career`,
-  `career-old`, `career-stale`, `career-not-built`, `career-empty`, `career-fails` (`CareerFixtures.swift`, an
+  older reply) dots are grey: a `span` joins gaps up to 30 days, so it never colours a single day. Three places have
+  their own colour, chosen by days and ordered by when they began; violet is a known place elsewhere, grey is a day
+  whose place isn't known. The five colours pass every pair in light, dark and colour-blind sight; check a change
+  against all pairs. Tapping a colour makes the whole screen about it (`CareerYear.only`): days, cars and both totals.
+  A year opens in place: bigger squares, its places, its cars, each with its own days along the year. Cars are counted
+  after following merges, and work on removed or unreadable records is listed apart. Read `work_sessions` with
+  `user_id` = the signed-in person: row security also returns other people's sessions on a shared car
+  (`CareerRecord.take` drops them again). "Right" goes through `WorkDaySignEngine`, which rechecks the days before
+  `confirm_work_sessions_bulk`; Undo clears only what that tap confirmed. Nothing in the database records "not right"
+  yet: the id, the reason and the time stay on the phone (`WorkDaySkips`), and the menu says so. A place is named with
+  `record_library_place_name`, offered only when the map's places carry `named_by`; never write `user_sites` for it.
+  The phone's own photo days, without screenshots, add dots when Photos access is on and are sent nowhere. The camera
+  roll is one tap away (`photos.library`). Fixture scenarios: `career`, `career-old`, `career-stale`,
+  `career-not-built`, `career-empty`, `career-fails` (`CareerFixtures.swift`, an
   invented library of 26 years); `career-files` reads local, private files to look at a real one.
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled

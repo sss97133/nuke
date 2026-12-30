@@ -432,9 +432,12 @@ enum PhotoDaysWords {
 /// The PhotoKit read: every image asset's id, creationDate and location, newest first. Synchronous and
 /// nonisolated: call it from a detached task so a 50,000-photo library never blocks the main thread.
 enum PhotoDaysReader {
-    static func readLibrary() -> [PhotoFact] {
+    static func readLibrary(screenshots: Bool = true) -> [PhotoFact] {
         let options = PHFetchOptions()
-        options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        options.predicate = screenshots
+            ? NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+            : NSPredicate(format: "mediaType == %d AND NOT ((mediaSubtypes & %d) != 0)", PHAssetMediaType.image.rawValue,
+                          PHAssetMediaSubtype.photoScreenshot.rawValue)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let fetch = PHAsset.fetchAssets(with: options)
         var out: [PhotoFact] = []
@@ -447,15 +450,15 @@ enum PhotoDaysReader {
     }
 
     /// Read and fold off the main thread.
-    static func load(sites: [Site], calendar: Calendar = .current, now: Date = Date()) async -> PhotoDays {
-        await read(sites: sites, calendar: calendar, now: now).days
+    static func load(sites: [Site], screenshots: Bool = true, calendar: Calendar = .current, now: Date = Date()) async -> PhotoDays {
+        await read(sites: sites, screenshots: screenshots, calendar: calendar, now: now).days
     }
 
     /// The facts read and their fold, off the main thread.
-    static func read(sites: [Site], calendar: Calendar = .current, now: Date = Date()) async
+    static func read(sites: [Site], screenshots: Bool = true, calendar: Calendar = .current, now: Date = Date()) async
         -> (facts: [PhotoFact], days: PhotoDays) {
         await Task.detached(priority: .userInitiated) {
-            let facts = readLibrary()
+            let facts = readLibrary(screenshots: screenshots)
             return (facts, PhotoDays.fold(facts, sites: sites, calendar: calendar, now: now))
         }.value
     }

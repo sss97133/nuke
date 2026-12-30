@@ -4,11 +4,8 @@ import XCTest
 final class PhotosCareerUITests: XCTestCase {
     private var year: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
 
-    override func tearDown() { XCUIDevice.shared.appearance = .light; super.tearDown() }
-
-    private func launch(_ scenario: String, photos: String = "full", dark: Bool = false, type: String? = nil) -> XCUIApplication {
+    private func launch(_ scenario: String, photos: String = "full", type: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
-        XCUIDevice.shared.appearance = dark ? .dark : .light
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
         if let type { app.launchArguments += ["-UIPreferredContentSizeCategoryName", type] }
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": scenario, "NUKE_FIXTURE_PHOTOS_STATUS": photos]
@@ -54,10 +51,14 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(any("career.year.\(year)", app).waitForExistence(timeout: 8))
+        // One place: the numbers are about it too.
+        let every = app.staticTexts["career.total"].label
         app.buttons["career.place.0"].firstMatch.tap()
         XCTAssertTrue(app.buttons["career.place.0"].firstMatch.isSelected)
+        XCTAssertNotEqual(app.staticTexts["career.total"].label, every)
         keep("2-one-place", app)
         app.buttons["career.place.0"].firstMatch.tap()
+        XCTAssertEqual(app.staticTexts["career.total"].label, every)
         // The sixteen thin years are one row, and open where they stand.
         first("career.earlier", app).tap()
         XCTAssertTrue(first("career.year.\(year - 25)", app).exists)
@@ -73,10 +74,21 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertTrue(any("career.days.\(year - 1).1", app).waitForExistence(timeout: 8))
         XCTAssertTrue(any("career.days.\(year - 1).2", app).exists)
         keep("3-open-year", app)
+        // The last row comes up when it opens, and only one year is open.
+        let low = any("career.year.\(year - 9)", app)
+        for _ in 0..<6 where !low.isHittable { app.swipeUp(velocity: .slow) }
+        low.tap()
+        let days = any("career.days.\(year - 9).1", app)
+        XCTAssertTrue(days.waitForExistence(timeout: 8))
+        XCTAssertTrue(days.isHittable)
+        XCTAssertFalse(any("career.days.\(year - 1).1", app).exists)
+        keep("3b-last-year-open", app)
+        for _ in 0..<6 where !row.isHittable { app.swipeDown(velocity: .slow) }
+        row.tap()
 
         // Right: every open day of that car in that year, in one call, and only this person's own.
         let right = first("career.right.\(year - 1).", app), key = String(right.identifier.dropFirst("career.right.".count))
-        let days = try XCTUnwrap(Int(right.label.dropFirst("Right: ".count).prefix { $0.isNumber }))
+        let count = try XCTUnwrap(Int(right.label.dropFirst("Right: ".count).prefix { $0.isNumber }))
         keep("4-cars", app)
         right.tap()
         XCTAssertTrue(any("career.done.\(key)", app).waitForExistence(timeout: 10), app.debugDescription)
@@ -85,7 +97,7 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertEqual(sent.rpc, "confirm_work_sessions_bulk")
         XCTAssertEqual(sent.args["p_confirm"] as? Bool, true)
         let ids = try XCTUnwrap(sent.args["p_session_ids"] as? [String])
-        XCTAssertGreaterThanOrEqual(ids.count, days)
+        XCTAssertGreaterThanOrEqual(ids.count, count)
         XCTAssertFalse(ids.contains("00000000-0000-4000-8000-ffffffffffff"), "another person's day")
 
         app.buttons["career.undo.\(key)"].firstMatch.tap()
@@ -95,15 +107,16 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertEqual(Set(back.args["p_session_ids"] as? [String] ?? []), Set(ids))
 
         // Not right: nothing is sent, the reason shows, and Undo puts the days back.
-        let count = writes(app).count
+        let sentSoFar = writes(app).count
         any("career.wrong.\(key)", app).tap()
         let reason = app.buttons["Another car"].firstMatch
         XCTAssertTrue(reason.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(any("Stays on this phone", app).exists, app.debugDescription)
         keep("6-reasons", app)
         reason.tap()
         XCTAssertTrue(app.staticTexts["career.reason"].firstMatch.waitForExistence(timeout: 5) || app.staticTexts["Another car"].exists, app.debugDescription)
         keep("7-not-right", app)
-        XCTAssertEqual(writes(app).count, count)
+        XCTAssertEqual(writes(app).count, sentSoFar)
         app.buttons["career.undo.\(key)"].firstMatch.tap()
         XCTAssertTrue(app.buttons["career.right.\(key)"].firstMatch.waitForExistence(timeout: 5))
     }
@@ -155,7 +168,8 @@ final class PhotosCareerUITests: XCTestCase {
         }
         for photos in ["full", "off"] {
             let app = launch("career-empty", photos: photos)
-            XCTAssertTrue((photos == "off" ? any("photos.access", app) : app.staticTexts["No photo days yet"]).waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertTrue(app.staticTexts["No photo days yet"].waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertEqual(app.buttons["photos.access"].exists, photos == "off", app.debugDescription)
             XCTAssertFalse(app.staticTexts["career.total"].exists)
             keep("state-career-empty-\(photos)", app)
             app.terminate()
@@ -173,9 +187,38 @@ final class PhotosCareerUITests: XCTestCase {
         keep("old-open", app)
     }
 
-    func testDarkAndLargeType() {
-        for (name, dark, type) in [("dark", true, nil), ("large", false, "UICTContentSizeCategoryAccessibilityL"), ("xxxl", false, "UICTContentSizeCategoryXXXL")] as [(String, Bool, String?)] {
-            let app = launch("career", dark: dark, type: type)
+    /// A look at a real library from local, private files (`career-files`). Nothing is confirmed, named or kept in the repo.
+    func testALocalLibraryWhenItsFilesAreGiven() throws {
+        guard let files = ProcessInfo.processInfo.environment["NUKE_CAREER_DIR"], !files.isEmpty else { throw XCTSkip("No local library") }
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
+        app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "career-files", "NUKE_FIXTURE_CAREER_DIR": files, "NUKE_FIXTURE_PHOTOS_STATUS": "full"]
+        app.launch()
+        app.tabBars.buttons["Photos"].firstMatch.tap()
+        XCTAssertTrue(any("career.year.\(year)", app).waitForExistence(timeout: 30), app.debugDescription)
+        keep("real-years", app)
+        app.buttons["career.place.0"].firstMatch.tap()
+        keep("real-one-place", app)
+        app.buttons["career.place.0"].firstMatch.tap()
+        for ago in [0, 2, 7] {
+            let row = any("career.year.\(year - ago)", app)
+            for _ in 0..<10 where !row.isHittable { app.swipeUp(velocity: .slow) }
+            row.tap()
+            XCTAssertTrue(any("career.days.\(year - ago).1", app).waitForExistence(timeout: 8))
+            keep("real-\(ago)-open", app)
+            _ = first("career.car.", app)
+            app.swipeUp(velocity: .slow)
+            Thread.sleep(forTimeInterval: 4)   // the photos
+            keep("real-\(ago)-cars", app)
+            for _ in 0..<12 where !row.isHittable { app.swipeDown(velocity: .fast) }
+            row.tap()
+        }
+        XCTAssertEqual(any("fixture.writes", app).label, "no writes")
+    }
+
+    func testEveryTypeSizeHoldsTheYearsAndAnOpenYear() {
+        for (name, type) in [("usual", nil), ("large", "UICTContentSizeCategoryAccessibilityL"), ("xxxl", "UICTContentSizeCategoryXXXL")] as [(String, String?)] {
+            let app = launch("career", type: type)
             let row = any("career.year.\(year - 1)", app)
             XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
             keep("look-\(name)", app)

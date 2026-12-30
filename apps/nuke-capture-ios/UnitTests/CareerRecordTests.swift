@@ -89,7 +89,7 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertEqual(record.owner("hidden"), .unread)
         XCTAssertEqual(record.owner("loop"), .removed)
         let year = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0]
-        XCTAssertEqual(year.cars.map(\.id), ["kept", "unread", "removed"], "cars first, then the newest of what can't be opened")
+        XCTAssertEqual(year.cars.map(\.id), ["kept", "removed", "unread"], "cars first, then the most days of what can't be opened")
         XCTAssertEqual(year.cars[0].days, 2)
         XCTAssertEqual(year.carCount, 1)
         XCTAssertEqual(CareerFold.totals([year]).cars, 1)
@@ -98,14 +98,26 @@ final class CareerRecordTests: XCTestCase {
 
     // MARK: Days and years
 
-    func testAStayOverNewYearIsDrawnInBothYearsAndCutAtEach() throws {
-        let runs = [("2029-12-20", "2030-01-10"), ("2030-03-01", "2030-03-02")]
-        let record = try map(current([year(2029, [place("a", days: 9, rank: 1, spans: [runs[0]])]), year(2030, [place("a", days: 9, rank: 1, spans: runs)])]))
+    func testAPlaceOverNewYearKeepsItsColourThoughItsRankChanges() throws {
+        let run = [("2029-12-20", "2030-01-10")]
+        let record = try map(current([
+            year(2029, days: String(repeating: ".", count: 364) + "1", [place("a", days: 9, rank: 1, spans: run)]),
+            year(2030, days: "21" + String(repeating: ".", count: 363),
+                 [place("b", days: 90, rank: 1, spans: [("2030-01-02", "2030-09-01")]), place("a", days: 5, rank: 2, spans: run)])]))
         let years = CareerFold.years(record, device: nil, today: day("2031-06-01"))
         XCTAssertEqual(years.map(\.year), [2030, 2029])
-        XCTAssertEqual(years[0].stays[0].spans, [.init(first: day("2030-01-01"), last: day("2030-01-10")), .init(first: day("2030-03-01"), last: day("2030-03-02"))])
-        XCTAssertEqual(years[1].stays[0].spans, [.init(first: day("2029-12-20"), last: day("2029-12-31"))])
-        XCTAssertTrue(years.allSatisfy { $0.marks.isEmpty }, "a stay is not proof of any day in it")
+        XCTAssertEqual(years[1].marks, [day("2029-12-31"): .init(spot: .place("a"))])
+        XCTAssertEqual(years[0].marks, [day("2030-01-01"): .init(spot: .place("a")), day("2030-01-02"): .init(spot: .place("b"))])
+        XCTAssertEqual(CareerFold.hues(record), ["a": 0, "b": 1], "the run began the year before")
+    }
+
+    /// Runs join gaps of up to thirty days, so without the letters no single day is claimed.
+    func testAnOlderReplyWithoutDaysListsItsPlacesAndDrawsNoDay() throws {
+        let y = CareerFold.years(try map(current([year(2030, located: 9, [place("a", days: 9, rank: 1, spans: [("2030-03-01", "2030-06-01")])])])),
+                                 device: nil, today: day("2031-06-01"))[0]
+        XCTAssertTrue(y.marks.isEmpty)
+        XCTAssertEqual(y.known, 9)
+        XCTAssertEqual(y.stays.map(\.place), ["a"])
     }
 
     func testDayLettersPointAtThisYearsPlacesAndALeapYearHas366() throws {
@@ -176,9 +188,26 @@ final class CareerRecordTests: XCTestCase {
         var record = CareerRecord()
         record.take([session("1", "2030-01-01", place: "a"), session("2", "2030-01-02", place: nil)], total: 2, user: me)
         record.take([carRow("car")])
-        let car = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0].cars[0]
-        XCTAssertEqual(car.at(.unknown, hues: hues)?.sessions.map(\.id), ["2"])
-        XCTAssertNil(car.at(.place("b"), hues: hues))
+        let y = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0]
+        XCTAssertEqual(y.only(nil, hues: hues), y)
+        let unknown = y.only(.unknown, hues: hues)
+        XCTAssertEqual(unknown.cars.flatMap(\.sessions).map(\.id), ["2"])
+        XCTAssertEqual(unknown.marks.keys.sorted(), [day("2030-01-02")])
+        XCTAssertEqual(unknown.workDays, 1)
+        XCTAssertEqual(CareerFold.totals([unknown]).workDays, 1)
+        XCTAssertTrue(y.only(.place("b"), hues: hues).isBlank)
+    }
+
+    /// The square says "work at a" when only the day's photos say where it was, so picking a keeps the car.
+    func testWorkWithoutAPlaceCountsWhereItsDayWas() throws {
+        var record = try map(current([year(2030, days: "1" + String(repeating: ".", count: 364), [place("a", days: 1, rank: 1)])]))
+        record.take([session("1", "2030-01-01", place: nil)], total: 1, user: me)
+        record.take([carRow("car")])
+        let y = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0]
+        XCTAssertEqual(y.marks, [day("2030-01-01"): .init(spot: .place("a"), worked: true)])
+        XCTAssertEqual(y.only(.place("a"), hues: ["a": 0]).cars.flatMap(\.sessions).map(\.id), ["1"])
+        XCTAssertEqual(y.marks(of: y.cars[0]), y.marks, "and its own squares say the same")
+        XCTAssertTrue(y.only(.unknown, hues: ["a": 0]).isBlank)
     }
 
     // MARK: The grid
@@ -205,6 +234,8 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertEqual(CareerDay.key(day("2032-02-29")), "2032-02-29")
         XCTAssertEqual(CareerWords.name(.removed), "Removed records")
         XCTAssertEqual(CareerWords.workDays(1), "1 work day")
+        XCTAssertEqual(CareerWords.short("Test Yard"), "Test Yard")
+        XCTAssertEqual(CareerWords.short("A place with a very long name"), "A place with a very lon…")
         XCTAssertNil(CareerDay.instant("yesterday"))
     }
 

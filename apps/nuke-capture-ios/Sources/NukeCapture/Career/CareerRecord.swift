@@ -1,7 +1,7 @@
 // CareerRecord.swift — a person's photo library as their career: every year, the places in it, the cars worked on there.
 //
 // What it is made of. Each part can be missing without the others:
-//   • library_career_map()     places by year, their days, photos and stays
+//   • library_career_map()     each day's place, and the places of each year with their days and photos
 //   • work_sessions            one car on one day; only the signed-in person's own rows count
 //   • v_library_career_work    the names of work places outside a year's top places
 //   • vehicles                 a car's name and photo, and the record it was merged into
@@ -22,15 +22,14 @@ struct CareerRecord: Codable, Equatable, Sendable {
         var unsure = false
     }
 
-    struct Span: Codable, Equatable, Sendable { let first, last: Int }
-
     /// One place in one year.
     struct Stay: Codable, Equatable, Sendable {
         let place: String
         let days: Int
+        /// Photos taken there.
         let photos: Int
-        /// Runs of days there, with gaps up to 30 days joined. A run is not proof of any single day in it.
-        let spans: [Span]
+        /// The first day of the earliest run there, which can lie in the year before.
+        let first: Int?
     }
 
     struct Year: Codable, Equatable, Sendable {
@@ -117,7 +116,7 @@ struct CareerRecord: Codable, Equatable, Sendable {
 
 /// library_career_map() as it arrives. Unknown keys are ignored and missing ones tolerated, so the function can grow.
 struct CareerMapWire: Decodable {
-    struct Span: Decodable { let first_day, last_day: String }
+    struct Span: Decodable { let first_day: String }
     struct Place: Decodable {
         let place_id: String
         let name, area: String?
@@ -193,11 +192,8 @@ extension CareerRecord {
             }
             return Year(year: y.year, photos: y.dated_rows, locatedDays: y.located_days ?? 0,
                         stays: ranked.map { p in
-                            Stay(place: p.place_id, days: p.days_present, photos: p.photos, spans: (p.spans ?? []).compactMap {
-                                guard let a = BuildBarcode.epochDay($0.first_day), let b = BuildBarcode.epochDay($0.last_day),
-                                      a <= b else { return nil }
-                                return Span(first: a, last: b)
-                            })
+                            Stay(place: p.place_id, days: p.days_present, photos: p.photos,
+                                 first: (p.spans ?? []).compactMap { BuildBarcode.epochDay($0.first_day) }.min())
                         },
                         letters: y.days.flatMap { $0.utf8.count == CareerDay.length(y.year) ? $0 : nil })
         }
@@ -214,9 +210,9 @@ extension CareerRecord {
     /// Row security also returns sessions other people recorded on a car this person can see. Those are not their days.
     mutating func take(_ rows: [CareerSessionWire], total: Int, user: String) {
         var seen: Set<String> = []   // a row can come on two pages when one lands between them
-        let mine = rows.filter { Self.same($0.user_id, user) && seen.insert($0.id).inserted }
-        sessionsUnread = max(0, total - mine.count)
-        sessions = mine.compactMap { row in
+        let read = rows.filter { seen.insert($0.id).inserted }
+        sessionsUnread = max(0, total - read.count)
+        sessions = read.filter { Self.same($0.user_id, user) }.compactMap { row in
             guard let car = row.vehicle_id, let day = BuildBarcode.epochDay(row.session_date) else { return nil }
             return Session(id: row.id, day: day, car: car, place: row.place_id, photos: row.image_count ?? 0,
                            confirmed: row.owner_confirmed_at != nil)
@@ -277,7 +273,7 @@ struct CareerWeeks: Equatable {
     var end: Int { start + count - 1 }
     var first: Int { GarageAxis.weekday(start) }
     func square(_ day: Int) -> Int? { day >= start && day <= end ? day - start + first : nil }
-    /// A day's place along the weeks, for lines drawn under the squares.
+    /// A day's place along the weeks, for the months over the squares.
     func position(_ day: Int) -> Double { Double(day - start + first) / 7 }
 
     func day(at point: CGPoint, width: CGFloat) -> Int? {
@@ -298,7 +294,9 @@ struct CareerYear: Identifiable, Equatable {
     /// own colour.
     enum Spot: Equatable {
         case place(String), elsewhere, unknown
-        init(_ place: String?) { self = place.map(Self.place) ?? .unknown }
+
+        /// Part of a row's key.
+        var id: String { switch self { case .place(let id): id; case .elsewhere: "elsewhere"; case .unknown: "unknown" } }
     }
 
     /// What a day's square says.
@@ -311,9 +309,11 @@ struct CareerYear: Identifiable, Equatable {
         var id: String { owner.id }
         var days: Int { Set(sessions.map(\.day)).count }
 
-        func at(_ picked: Spot?, hues: [String: Int]) -> Car? {
-            let kept = sessions.filter { CareerFold.belongs(.init($0.place), to: picked, hues: hues) }
-            return kept.isEmpty ? nil : Car(owner: owner, sessions: kept)
+        /// Work without a car to open goes last; then the most days, then the newest.
+        static func before(_ a: Car, _ b: Car) -> Bool {
+            if (a.owner.car == nil) != (b.owner.car == nil) { return b.owner.car == nil }
+            if a.days != b.days { return a.days > b.days }
+            return (a.sessions[0].day, a.id) > (b.sessions[0].day, b.id)
         }
     }
 
@@ -322,7 +322,7 @@ struct CareerYear: Identifiable, Equatable {
     /// Days drawn: the whole year, or through today in the current one.
     let length: Int
     let marks: [Int: Mark]
-    /// Most days first, each with its runs cut to this year.
+    /// Most days first.
     let stays: [CareerRecord.Stay]
     let cars: [Car]
     let workDays: Int
@@ -332,6 +332,31 @@ struct CareerYear: Identifiable, Equatable {
     var carCount: Int { cars.count { $0.owner.car != nil } }
     /// Days this year is known by, from whichever source knows more.
     var known: Int { max(marks.count, locatedDays) }
+
+    var isBlank: Bool { marks.isEmpty && cars.isEmpty }
+
+    /// Where a car was worked on. A day of work without a place of its own counts where its square is drawn.
+    private func spot(_ session: CareerRecord.Session) -> Spot {
+        session.place.map(Spot.place) ?? marks[session.day]?.spot ?? .unknown
+    }
+
+    /// One car's days, as squares.
+    func marks(of car: Car) -> [Int: Mark] {
+        Dictionary(car.sessions.map { ($0.day, Mark(spot: spot($0), worked: true)) }) { a, _ in a }
+    }
+
+    /// The same year with only what belongs to one colour: its days, the cars worked on there and their days. The
+    /// places stay, so another can be picked.
+    func only(_ picked: Spot?, hues: [String: Int]) -> CareerYear {
+        guard let picked else { return self }
+        let fits = { (spot: Spot) in CareerFold.belongs(spot, to: picked, hues: hues) }
+        let kept = cars.compactMap { car -> Car? in
+            let sessions = car.sessions.filter { fits(spot($0)) }
+            return sessions.isEmpty ? nil : Car(owner: car.owner, sessions: sessions)
+        }.sorted(by: Car.before)
+        return CareerYear(year: year, jan1: jan1, length: length, marks: marks.filter { fits($0.value.spot) }, stays: stays, cars: kept,
+                          workDays: Set(kept.flatMap(\.sessions).map(\.day)).count, locatedDays: 0)
+    }
 }
 
 enum CareerFold {
@@ -365,25 +390,13 @@ enum CareerFold {
                 // Work without a place of its own was where the day's photos were.
                 marks[day] = .init(spot: place(of: rows).map(CareerYear.Spot.place) ?? marks[day]?.spot ?? .unknown, worked: true)
             }
-            // A run over New Year comes under both years.
-            let stays = (mapped[year]?.stays ?? []).map { stay in
-                CareerRecord.Stay(place: stay.place, days: stay.days, photos: stay.photos, spans: stay.spans.compactMap {
-                    let first = max($0.first, jan1), last = min($0.last, end)
-                    return first <= last ? .init(first: first, last: last) : nil
-                })
-            }
             let cars = Dictionary(grouping: work) { record?.owner($0.car).id ?? "unread" }.values.map { rows in
                 CareerYear.Car(owner: record?.owner(rows[0].car) ?? .unread,
                                sessions: rows.sorted { ($0.day, $1.id) > ($1.day, $0.id) })
             }
             return CareerYear(
-                year: year, jan1: jan1, length: length, marks: marks, stays: stays,
-                cars: cars.sorted { a, b in
-                    // Work without a car to open goes last; then the most days, then the newest.
-                    if (a.owner.car == nil) != (b.owner.car == nil) { return b.owner.car == nil }
-                    if a.days != b.days { return a.days > b.days }
-                    return (a.sessions[0].day, a.id) > (b.sessions[0].day, b.id)
-                },
+                year: year, jan1: jan1, length: length, marks: marks, stays: mapped[year]?.stays ?? [],
+                cars: cars.sorted(by: CareerYear.Car.before),
                 workDays: Set(work.map(\.day)).count, locatedDays: mapped[year]?.locatedDays ?? 0)
         }
     }
@@ -420,7 +433,7 @@ enum CareerFold {
         var days: [String: Int] = [:], first: [String: Int] = [:]
         for stay in record.years.flatMap(\.stays) {
             days[stay.place, default: 0] += stay.days
-            if let f = stay.spans.map(\.first).min() { first[stay.place] = min(first[stay.place] ?? f, f) }
+            if let f = stay.first { first[stay.place] = min(first[stay.place] ?? f, f) }
         }
         for s in record.sessions {
             guard let place = s.place else { continue }
@@ -478,16 +491,18 @@ enum CareerWords {
         }
     }
 
-    /// What VoiceOver says for a closed year.
+    /// A legend holds five names at once; the open year prints them whole.
+    static func short(_ label: String) -> String { label.count > 24 ? label.prefix(23).trimmingCharacters(in: .whitespaces) + "…" : label }
+
+    /// What VoiceOver says for a year.
     static func spoken(_ year: CareerYear, record: CareerRecord?) -> String {
         [String(year.year), year.carCount > 0 ? cars(year.carCount) : nil,
          year.workDays > 0 ? workDays(year.workDays) : days(year.known),
          year.stays.first.flatMap { record?.label($0.place) }.map { "mostly \($0)" }].compactMap { $0 }.joined(separator: ", ")
     }
 
-    /// The map's own terms, in the order a person meets them.
+    /// The map's own terms for what this screen shows, in the order a person meets them.
     static let terms: [(key: String, title: String)] = [
-        ("days_present", "Days at a place"), ("days", "A day's place"), ("day", "A day"), ("span", "A stay"), ("by_time", "Photos without a place"),
-        ("year_totals", "A year's photos"), ("name", "A place's name"),
+        ("days", "A day’s place"), ("day", "A day"), ("days_present", "Days at a place"), ("name", "A place’s name"),
     ]
 }

@@ -13,6 +13,8 @@ import UIKit
 enum CareerFixtures {
     static var scenario: String { FixtureBackend.scenario }
     static var enabled: Bool { scenario.hasPrefix("career") }
+    /// The invented cars' photos are drawn here; a real library's own come from where they are.
+    static var drawsPhotos: Bool { enabled && scenario != "career-files" }
 
     struct Spot { let name: String?, area: String?, unsure: Bool }
     static let spots = [
@@ -158,9 +160,8 @@ enum CareerFixtures {
         }
         return ["user_id": FixtureBackend.clientId, "status": status, "years": years,
                 "definitions": ["day": "Fixture wording: the local solar day a photo was taken.",
-                                "days_present": "Fixture wording: distinct days with at least one located photo at the place.",
-                                "span": "Fixture wording: present days with no gap longer than thirty days.",
-                                "by_time": "Fixture wording: photos without a location, placed by the nearest one that has it."],
+                                "days": "Fixture wording: the place with the most located photos that day.",
+                                "days_present": "Fixture wording: distinct days with at least one located photo at the place."],
                 "inherits": ["library_career_map_builds": ["built_at": "\(CareerDay.key(today - 3))T04:10:22.481093+00:00"]]]
     }
 
@@ -257,7 +258,7 @@ enum CareerFixtures {
 
     /// A drawn stand-in for a car's photo.
     static func png(_ url: URL?) -> Data? {
-        guard enabled, let name = url?.lastPathComponent, name.hasPrefix("career-car-"),
+        guard drawsPhotos, let name = url?.lastPathComponent, name.hasPrefix("career-car-"),
               let n = Int(name.dropFirst("career-car-".count).prefix { $0.isNumber }) else { return nil }
         let size = CGSize(width: 480, height: 360)
         return UIGraphicsImageRenderer(size: size).pngData { context in

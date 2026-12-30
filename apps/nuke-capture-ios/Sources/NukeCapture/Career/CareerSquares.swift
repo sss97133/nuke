@@ -28,40 +28,16 @@ enum CareerTone {
 }
 
 struct CareerSquares: View {
-    let year: CareerYear
+    let marks: [Int: CareerYear.Mark]
     let weeks: CareerWeeks
     let hues: [String: Int]
-    /// With a colour picked, only its days are drawn.
-    let picked: CareerYear.Spot?
 
     var body: some View {
-        var marks: [Int: DaySquares.Mark] = [:]
-        for (day, mark) in year.marks where CareerFold.belongs(mark.spot, to: picked, hues: hues) {
-            if let square = weeks.square(day) { marks[square] = .init(color: CareerTone.color(mark.spot, hues), dot: !mark.worked) }
+        var squares: [Int: DaySquares.Mark] = [:]
+        for (day, mark) in marks {
+            if let square = weeks.square(day) { squares[square] = .init(color: CareerTone.color(mark.spot, hues), dot: !mark.worked) }
         }
-        return DaySquares(columns: weeks.columns, rows: 7, first: weeks.first, count: weeks.count, marks: marks)
-    }
-}
-
-/// When a person was at one place, along the weeks of a year. Places overlap (two in one week is normal), so each has
-/// its own line and none is drawn over another.
-struct CareerStayLine: View {
-    let spans: [CareerRecord.Span]
-    let weeks: CareerWeeks
-    let color: Color
-
-    var body: some View {
-        Canvas { context, size in
-            let unit = size.width / (CGFloat(weeks.columns) - 0.16)
-            func line(_ from: Double, _ to: Double) -> Path {
-                Path(roundedRect: CGRect(x: from * unit, y: 0, width: max(size.height, (to - from) * unit - 1), height: size.height),
-                     cornerRadius: size.height / 2)
-            }
-            context.fill(line(weeks.position(weeks.start), weeks.position(weeks.end + 1)), with: .color(HeatRamp.color(0)))
-            for span in spans { context.fill(line(weeks.position(span.first), weeks.position(span.last + 1)), with: .color(color)) }
-        }
-        .frame(height: 4)
-        .accessibilityHidden(true)
+        return DaySquares(columns: weeks.columns, rows: 7, first: weeks.first, count: weeks.count, marks: squares)
     }
 }
 
@@ -69,7 +45,6 @@ struct CareerStayLine: View {
 struct CareerYearDays: View {
     let year: CareerYear
     let hues: [String: Int]
-    let picked: CareerYear.Spot?
     let open: (Int) -> Void
 
     var body: some View {
@@ -77,7 +52,7 @@ struct CareerYearDays: View {
             ForEach(CareerWeeks.halves(year.year, length: year.length), id: \.start) { weeks in
                 VStack(alignment: .leading, spacing: 2) {
                     CareerMonths(weeks: weeks)
-                    CareerHalf(year: year, weeks: weeks, hues: hues, picked: picked, open: open)
+                    CareerHalf(year: year, weeks: weeks, hues: hues, open: open)
                 }
             }
         }
@@ -88,17 +63,14 @@ private struct CareerHalf: View {
     let year: CareerYear
     let weeks: CareerWeeks
     let hues: [String: Int]
-    let picked: CareerYear.Spot?
     let open: (Int) -> Void
     @State private var width: CGFloat = 0
     /// VoiceOver's day.
     @State private var focus: Int?
 
     var body: some View {
-        let days = year.marks.filter {
-            $0.key >= weeks.start && $0.key <= weeks.end && CareerFold.belongs($0.value.spot, to: picked, hues: hues)
-        }.keys.sorted()
-        CareerSquares(year: year, weeks: weeks, hues: hues, picked: picked)
+        let days = year.marks.keys.filter { $0 >= weeks.start && $0 <= weeks.end }.sorted()
+        CareerSquares(marks: year.marks, weeks: weeks, hues: hues)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .contentShape(Rectangle())
             .gesture(SpatialTapGesture().onEnded { tap in

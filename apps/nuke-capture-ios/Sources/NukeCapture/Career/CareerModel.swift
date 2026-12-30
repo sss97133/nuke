@@ -24,34 +24,55 @@ final class CareerModel {
 
     @ObservationIgnored private var user: String?
     @ObservationIgnored private var readAt = Date.distantPast
-    @ObservationIgnored private var refreshing = false
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    /// Answers and names the server has taken since the tab opened.
+    @ObservationIgnored private var edits = 0
+    /// The grant this phone's days were last read under, and when.
+    @ObservationIgnored private var phoneRead: (access: ProfileLibraryCount.Access, at: Date)?
 
+    /// Reads what is older than five minutes, or not read yet. A changed photo grant reads the phone again.
     func load(_ access: ProfileLibraryCount.Access, force: Bool = false) async {
-        guard let user = SupabaseService.currentUserId else { settled = true; return }
+        let user = SupabaseService.currentUserId
         if self.user != user {
             self.user = user
-            record = SavedCareer().read(user: user)
+            record = user.flatMap { SavedCareer().read(user: $0) }
+            (missed, said, undo, readAt) = ([], [:], [:], .distantPast)
             fold()
         }
-        guard force || Date().timeIntervalSince(readAt) > 300 else { return }
-        async let server: Void = refresh()
-        async let library: Void = readPhone(access)
-        _ = await (server, library)
+        let old = { (at: Date) in Date().timeIntervalSince(at) > 300 }
+        let server = force || old(readAt), library = force || phoneRead.map { $0.access != access || old($0.at) } ?? true
+        await withTaskGroup(of: Void.self) { group in
+            if server { group.addTask { await self.refresh() } }
+            if library { group.addTask { await self.readPhone(access) } }
+        }
         if !Task.isCancelled { settled = true }
     }
 
+    /// One read at a time: a caller that meets one waits for it. It belongs to nobody's view, so a system prompt or
+    /// another tab doesn't end it half way.
     func refresh() async {
-        guard let user, !refreshing else { return }
-        refreshing = true
-        defer { refreshing = false }
-        let read = await CareerReader.read(user: user, onto: record)
-        guard !Task.isCancelled, self.user == user, SupabaseService.currentUserId == user else { return }
-        record = read.record
-        missed = read.missed
-        fold()
-        guard missed.isEmpty else { return }
-        readAt = Date()
-        SavedCareer().write(read.record, user: user)
+        if let reading { return await reading.value }
+        let task = Task { await read() }
+        reading = task
+        await task.value
+    }
+
+    private func read() async {
+        defer { reading = nil }
+        while let user, SupabaseService.currentUserId == user {
+            let before = edits
+            let read = await CareerReader.read(user: user, onto: record)
+            // Another account, or an answer given meanwhile: this read is older than what is on screen.
+            guard self.user == user, edits == before else { continue }
+            record = read.record
+            missed = read.missed
+            fold()
+            if missed.isEmpty {
+                readAt = Date()
+                SavedCareer().write(read.record, user: user)
+            }
+            return
+        }
     }
 
     private func readPhone(_ access: ProfileLibraryCount.Access) async {
@@ -62,11 +83,12 @@ final class CareerModel {
         }
         #endif
         // PhotoKit puts up its own prompt when it is asked without a grant.
-        guard access != .none, ProfileLibraryCount.now != .none else { phone = nil; return fold() }
-        // No sites: every dated photo counts here, not only the ones at places the person confirmed.
-        let days = await PhotoDaysReader.load(sites: [])
+        guard access != .none, ProfileLibraryCount.now != .none else { (phone, phoneRead) = (nil, nil); return fold() }
+        // No sites: every dated photo counts here, not only the ones at places the person confirmed. No screenshots:
+        // the server doesn't count a day by them either.
+        let days = await PhotoDaysReader.load(sites: [], screenshots: false)
         guard !Task.isCancelled else { return }
-        phone = days
+        (phone, phoneRead) = (days, (access, Date()))
         fold()
     }
 
@@ -164,6 +186,7 @@ final class CareerModel {
     }
 
     private func keep(_ changed: CareerRecord) {
+        edits += 1
         record = changed
         fold()
         if let user, missed.isEmpty { SavedCareer().write(changed, user: user) }
