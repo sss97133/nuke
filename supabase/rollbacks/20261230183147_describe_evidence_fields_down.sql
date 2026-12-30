@@ -307,4 +307,11 @@ BEGIN
 END;
 $descriptions$;
 
+-- Keep past readings and leave a modified count in place.
+UPDATE public.done_checks
+SET closed_at = now(), closed_reason = 'The evidence descriptions migration was reversed.'
+WHERE key = 'application-descriptions' AND closed_at IS NULL
+  AND said_done_in = '20261230183147_describe_evidence_fields'
+  AND encode(sha256(convert_to(count_sql, 'UTF8')), 'hex') = 'a047d3b5fba637c1a34c1f36a0018e5873506cba57602b5fc18816ac591bc92f';
+
 COMMIT;

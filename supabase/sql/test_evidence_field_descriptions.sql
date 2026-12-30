@@ -1,4 +1,4 @@
--- Run after 20261230183147_describe_evidence_fields.sql. Read only the catalog.
+-- Run after 20261230183147_describe_evidence_fields.sql. Check the catalog and its daily count definition.
 -- A future field in one of these paths needs an explanation alongside its writer.
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '5s';
@@ -7,6 +7,9 @@ DO $check$
 DECLARE
   relation_id regclass;
   missing text;
+  definition text;
+  gaps bigint;
+  population bigint;
 BEGIN
   FOREACH relation_id IN ARRAY ARRAY[
     'private.card_production_scope_reviews'::regclass,
@@ -33,17 +36,29 @@ BEGIN
     'public.work_session_capture_sources'::regclass,
     'public.work_session_parts'::regclass
   ] LOOP
-    IF nullif(btrim(obj_description(relation_id, 'pg_class')), '') IS NULL THEN
+    IF coalesce(obj_description(relation_id, 'pg_class'), '') !~ '[^[:space:]]' THEN
       RAISE EXCEPTION 'Missing table description for %', relation_id;
     END IF;
     SELECT string_agg(attname, ', ' ORDER BY attnum) INTO missing
       FROM pg_attribute
      WHERE attrelid = relation_id AND attnum > 0 AND NOT attisdropped
-       AND nullif(btrim(col_description(relation_id, attnum)), '') IS NULL;
+       AND coalesce(col_description(relation_id, attnum), '') !~ '[^[:space:]]';
     IF missing IS NOT NULL THEN
       RAISE EXCEPTION 'Missing descriptions on % for %', relation_id, missing;
     END IF;
   END LOOP;
+
+  SELECT count_sql INTO STRICT definition FROM public.done_checks
+   WHERE key = 'application-descriptions' AND closed_at IS NULL;
+  IF encode(sha256(convert_to(definition, 'UTF8')), 'hex') <> 'a047d3b5fba637c1a34c1f36a0018e5873506cba57602b5fc18816ac591bc92f' THEN
+    RAISE EXCEPTION 'Recheck the changed description count before evaluating it';
+  END IF;
+  -- Use the recorder's column contract under READ ONLY. Never invoke the recorder here.
+  EXECUTE 'SELECT x.left_n, x.of_n FROM (' || definition || ') x'
+    INTO STRICT gaps, population;
+  IF (population > 0 AND gaps BETWEEN 0 AND population) IS NOT TRUE THEN
+    RAISE EXCEPTION 'Invalid description count % of %', gaps, population;
+  END IF;
 END;
 $check$;
 ROLLBACK;

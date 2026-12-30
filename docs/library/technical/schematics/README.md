@@ -32,6 +32,8 @@ current/past personal ownership provides a fallback; other roles remain unclassi
 
 [Source locations and counterexamples](../../../../scripts/discovery/purpose-traces.json) accompany the PostgreSQL table and column descriptions. [Check the catalog](../../../../supabase/sql/test_evidence_field_descriptions.sql) after changing these tables.
 
+The existing daily `application-descriptions` check in `v_done_checks` counts missing PostgreSQL descriptions across public, private, civic, island, lofficiel and ui_registry. Each table and each live column counts once. Partition children are excluded and retained backups are included. A smaller gap can also reflect dropped fields. Verify the changed descriptions against the cited source.
+
 ---
 
 ## Table of Contents

@@ -308,4 +308,38 @@ BEGIN
 END;
 $descriptions$;
 
+-- A missing field or table description must stay visible after this batch.
+-- Count application tables, including retained backups, once per parent.
+-- Views, partition children, staging schemas and platform catalogs are outside
+-- this measure. Presence alone cannot establish that the wording is correct.
+INSERT INTO public.done_checks AS existing (key, expectation, said_done_in, stall_days, count_sql)
+VALUES (
+  'application-descriptions',
+  'Every application table and field has a PostgreSQL description. Verify each against its writer, reader and a case that must stay separate.',
+  '20261230183147_describe_evidence_fields', 3,
+  $count$WITH rel AS (
+  SELECT c.oid
+  FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname IN ('public', 'private', 'civic', 'island', 'lofficiel', 'ui_registry')
+    AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+), targets AS (
+  SELECT oid AS objoid, 0 AS objsubid FROM rel
+  UNION ALL
+  SELECT a.attrelid, a.attnum FROM rel r
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = r.oid
+  WHERE a.attnum > 0 AND NOT a.attisdropped
+)
+SELECT count(*) FILTER (WHERE d.description IS NULL OR d.description !~ '[^[:space:]]') AS left_n,
+       count(*) AS of_n
+FROM targets t
+LEFT JOIN pg_catalog.pg_description d
+  ON d.classoid = 'pg_catalog.pg_class'::regclass
+ AND d.objoid = t.objoid AND d.objsubid = t.objsubid$count$
+)
+ON CONFLICT (key) DO UPDATE SET closed_at = NULL, closed_reason = NULL
+WHERE existing.said_done_in = excluded.said_done_in
+  AND existing.count_sql = excluded.count_sql
+  AND existing.closed_reason = 'The evidence descriptions migration was reversed.';
+
 COMMIT;
