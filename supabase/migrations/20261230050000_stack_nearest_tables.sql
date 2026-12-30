@@ -63,7 +63,7 @@ INSERT INTO found VALUES
   ('funding topic code', NULL, 'Nothing close.', 'docs/features/opportunity-matching/SPEC.md'),
   ('harness residual against factory', 'v_harness_factory_residual', 'A view over one car, and this gauge reads tables only. It does not say replaced, deleted or new.', NULL),
   ('identity location', 'external_identities', 'A city sits in metadata for some identities (328 on 2026-10-06). No column, key or source for it.', 'docs/features/identity-origin/SPEC.md'),
-  ('image fold', 'surface_observations', '378,032 zone and damage flags from one model''s passes, March to May 2026. Nothing about when and where the camera says it was taken.', NULL),
+  ('image fold', 'surface_observations', '378,032 zone and damage flags from one model''s passes, March to May 2026. Nothing about when and where the camera says it was taken. For what was done in a work day, read work_sessions.metadata.synthesis first: 949 of 2,087 days have a written reading, made June and July 2026.', NULL),
   ('image zone dimension', 'image_coordinate_observations', '79,424 photos keyed to 14 of the 106 subject_taxonomy keys, all dated 2025-12-29. Later photos carry no key; vehicle_images.vehicle_zone is text on about 0.6% of photos.', 'docs/ledger/2026-11-10_image-keys-build-design.md'),
   ('job-health snapshots', 'job_cost_daily', 'Runs, failures and run time per job and day. The verdicts of v_job_health are not kept.', NULL),
   ('jurisdiction dimension', 'us_states', 'States and their FIPS codes. No tax, title or emissions rules.', NULL),
@@ -96,7 +96,7 @@ INSERT INTO found VALUES
   ('VIN build sequence', 'vehicle_spid_data', 'One row. Decoded VINs give the plant, not the sequence.', NULL),
   ('vision gate condition claims', 'image_condition_observations', '18,923 observations by zone from one model run on 2026-03-14.', NULL),
   ('watcher counts as a time series', 'hammer_predictions', 'watcher_count is kept with each prediction, on about 14% of them. No table of watchers by lot and time.', NULL),
-  ('work day refused by the person', 'work_sessions', 'owner_confirmed_at records a yes. There is nowhere to record a no.', NULL),
+  ('work day refused by the person', 'work_sessions', 'owner_confirmed_at records a yes. A connector tool can set status to rejected: no session has it and no reader looks for it.', NULL),
   ('work place to organization key', 'library_places', 'name_rows lists candidate organizations by id. No key says which one it is.', NULL);
 
 UPDATE public.stack_substrates g
