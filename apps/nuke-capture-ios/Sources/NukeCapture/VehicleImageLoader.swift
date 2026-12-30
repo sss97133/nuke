@@ -161,6 +161,16 @@ enum VehicleImageLoader {
         }
     }
 
+    /// A car's frames from one second to another, oldest first (up to 200), over every record it has been kept on.
+    /// Seconds since 1970. The first id is the car's own.
+    static func between(vehicleIds: [String], from: Int, to: Int) async throws -> [VehicleGalleryImage] {
+        let range = [from, to + 1].map { Date(timeIntervalSince1970: TimeInterval($0)).ISO8601Format() }
+        return try await rows(key(vehicleIds[0], "between", range[0], range[1])) {
+            gated().in("vehicle_id", values: vehicleIds).gte("taken_at", value: range[0]).lt("taken_at", value: range[1])
+                .order("taken_at", ascending: true).limit(200)
+        }
+    }
+
     /// Forget one vehicle's cached rows (pull-to-refresh, after an owner edit).
     static func invalidate(vehicleId: String) {
         cache.invalidate(prefix: vehicleId + "|")

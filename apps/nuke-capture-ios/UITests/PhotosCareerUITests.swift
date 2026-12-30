@@ -112,8 +112,9 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertEqual(Set(back.args["p_session_ids"] as? [String] ?? []), Set(ids))
 
         // Not right: the reason goes to the server, the days stop counting where they stood, and Undo puts them back.
-        let counted = row.label
-        any("career.wrong.\(key)", app).tap()
+        let counted = row.label, wrong = any("career.wrong.\(key)", app)
+        let asked = try XCTUnwrap(Int(wrong.label.dropFirst("Not right: ".count).prefix { $0.isNumber }))
+        wrong.tap()
         let reason = app.buttons["Another car"].firstMatch
         XCTAssertTrue(reason.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(any("The photos stay with this car", app).exists, app.debugDescription)
@@ -126,8 +127,10 @@ final class PhotosCareerUITests: XCTestCase {
         let refused = try XCTUnwrap(writes(app).last)
         XCTAssertEqual(refused.rpc, "refuse_work_sessions")
         XCTAssertEqual(refused.args["p_reason"] as? String, "car")
-        XCTAssertNotNil(refused.args["p_said_at"] as? String)
-        XCTAssertTrue(Set(refused.args["p_session_ids"] as? [String] ?? []).isSuperset(of: ids))
+        XCTAssertTrue(refused.args["p_said_at"] is NSNull, "said and sent at once: the server's clock decides")
+        let all = refused.args["p_session_ids"] as? [String] ?? []
+        XCTAssertTrue(Set(all).isSuperset(of: ids))
+        XCTAssertGreaterThan(all.count, asked, "every record under the squares goes, not one for each day")
         app.buttons["career.undo.\(key)"].firstMatch.tap()
         XCTAssertTrue(app.buttons["career.right.\(key)"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(writes(app).last?.args["p_reason"] is NSNull, "\(writes(app).last as Any)")
@@ -164,6 +167,7 @@ final class PhotosCareerUITests: XCTestCase {
         let sent = writes(app)
         XCTAssertEqual(sent.map(\.rpc), ["refuse_work_sessions"], "once")
         XCTAssertEqual(sent.first?.args["p_reason"] as? String, "work")
+        XCTAssertNotNil(sent.first?.args["p_said_at"] as? String, "it waited, so it brings the time of the tap")
         app.buttons["career.undo.\(key)"].firstMatch.tap()
         XCTAssertTrue(any("career.wrong.\(key)", app).waitForExistence(timeout: 10))
         app.terminate()
@@ -198,7 +202,17 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertTrue(any("career.reading", app).exists)
         keep("9-car-days", app)
         one.tap()
-        XCTAssertEqual((writes(app).last?.args["p_session_ids"] as? [String])?.count, 1, "one day at a time here")
+        XCTAssertLessThanOrEqual((writes(app).last?.args["p_session_ids"] as? [String])?.count ?? 99, 4, "one day at a time here")
+        // A day opens the photos of its own hours, an evening's too.
+        let days = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.workday.'"))
+        for n in 0..<4 {
+            let words = days.element(boundBy: n).label
+            let photos = try XCTUnwrap(words.split(separator: " · ").compactMap { $0.hasSuffix(" photo") || $0.contains(" photos") ? Int($0.prefix { $0.isNumber }) : nil }.first, words)
+            days.element(boundBy: n).tap()
+            XCTAssertTrue(app.staticTexts["\(photos) photo\(photos == 1 ? "" : "s") shown"].waitForExistence(timeout: 8), "\(words): \(app.debugDescription)")
+            if n == 0 { keep("9b-its-photos", app) }
+            app.buttons["Done"].firstMatch.tap()
+        }
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // A day square opens that day.
@@ -265,9 +279,9 @@ final class PhotosCareerUITests: XCTestCase {
             keep("real-\(ago)-cars", app)
             if ago == 2 {
                 first("career.car.", app).tap()
-                XCTAssertTrue(any("career.readings", app).waitForExistence(timeout: 8))
+                _ = first("career.workday.", app)
                 keep("real-car-days", app)
-                app.swipeUp(velocity: .slow)
+                for _ in 0..<14 where !any("career.reading", app).exists { app.swipeUp(velocity: .slow) }
                 keep("real-car-days-lower", app)
                 app.navigationBars.buttons.element(boundBy: 0).tap()
             }

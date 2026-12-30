@@ -104,37 +104,38 @@ final class CareerModel {
 
     /// What has been said about the days in a row.
     struct Answers {
-        private(set) var open: [CareerRecord.Session] = []
-        private(set) var right: [CareerRecord.Session] = []
-        private(set) var wrong: [CareerRecord.Session] = []
+        private(set) var open: [CareerYear.WorkDay] = []
+        private(set) var right: [CareerYear.WorkDay] = []
+        private(set) var wrong: [CareerYear.WorkDay] = []
 
-        init(_ sessions: [CareerRecord.Session]) {
-            for s in sessions {
-                if s.refusal != nil { wrong.append(s) } else if s.confirmed { right.append(s) } else { open.append(s) }
+        init(_ days: [CareerYear.WorkDay]) {
+            for day in days {
+                if !day.stands { wrong.append(day) } else if day.standing.allSatisfy(\.confirmed) { right.append(day) } else { open.append(day) }
             }
         }
 
         /// The open days "right" is offered for. One tap over many days leaves out the ones whose own reading doubts them.
-        func offered(together: Bool) -> [CareerRecord.Session] { together ? open.filter { !$0.doubted } : open }
+        func offered(together: Bool) -> [CareerYear.WorkDay] { together ? open.filter { !$0.doubted } : open }
 
         /// The line under a row, only for what its marks can't say.
         func line(together: Bool) -> String? {
             if !open.isEmpty {
-                let left = CareerFold.days(open)
-                return left < CareerFold.days(open + right) || offered(together: together).isEmpty ? "\(left) left to check" : nil
+                let left = CareerFold.count(open)
+                return left < CareerFold.count(open + right) || offered(together: together).isEmpty ? "\(left) left to check" : nil
             }
             if wrong.isEmpty { return nil }
-            if !right.isEmpty { return "\(CareerWords.days(CareerFold.days(wrong))) not right" }
-            let reasons = WorkDaySkips.Reason.allCases.filter { r in wrong.contains { $0.refusal?.reason == r } }.map(\.words)
+            if !right.isEmpty { return "\(CareerWords.days(CareerFold.count(wrong))) not right" }
+            let said = Set(wrong.flatMap(\.sessions).compactMap { $0.refusal?.reason })
+            let reasons = WorkDaySkips.Reason.allCases.filter(said.contains).map(\.words)
             return ((reasons.isEmpty ? ["Not right"] : reasons) + (onPhone ? ["stays on this phone"] : [])).joined(separator: " · ")
         }
 
         /// The server hasn't taken all of it.
-        var onPhone: Bool { wrong.contains { $0.refusal?.unsent == true } }
+        var onPhone: Bool { wrong.flatMap(\.sessions).contains { $0.refusal?.unsent == true } }
     }
 
-    func confirm(_ sessions: [CareerRecord.Session], row: String) async {
-        let ids = sessions.map(\.id)
+    func confirm(_ days: [CareerYear.WorkDay], row: String) async {
+        let sessions = days.flatMap(\.standing).filter { !$0.confirmed }, ids = sessions.map(\.id)
         guard !ids.isEmpty, sending.insert(row).inserted else { return }
         defer { sending.remove(row) }
         said[row] = nil
@@ -178,12 +179,13 @@ final class CareerModel {
         keep(record)
     }
 
-    /// Says days are wrong, or with no reason takes that back. It stands on this phone at once and goes to the server
-    /// when that can take it.
-    func say(_ reason: WorkDaySkips.Reason?, _ sessions: [CareerRecord.Session], row: String) async {
+    /// Says days are wrong, or with no reason takes that back: every record under each square, in one call. It stands on
+    /// this phone at once and goes to the server when that can take it.
+    func say(_ reason: WorkDaySkips.Reason?, _ days: [CareerYear.WorkDay], row: String) async {
         guard let user else { return }
-        said[row] = nil
-        WorkDaySkips.shared.say(reason, sessions.map(\.id), for: user)
+        let ids = days.flatMap(\.sessions).map(\.id)
+        for key in [row] + ids { said[key] = nil }
+        WorkDaySkips.shared.say(reason, ids, for: user)
         fold()
         guard record?.canRefuse == true, sending.insert(row).inserted else { return }
         defer { sending.remove(row) }

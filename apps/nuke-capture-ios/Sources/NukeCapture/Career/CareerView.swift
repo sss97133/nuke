@@ -100,7 +100,7 @@ struct CareerView: View {
     }
 
     @ViewBuilder private func cars(_ year: CareerYear, at here: CareerYear.Spot?) -> some View {
-        if year.cars.contains(where: { $0.owner.car != nil && !CareerModel.Answers($0.sessions).open.isEmpty }) {
+        if year.cars.contains(where: { $0.owner.car != nil && !CareerModel.Answers($0.days).open.isEmpty }) {
             Text("Are these work days right?").font(.footnote).foregroundStyle(.secondary).padding(.top, NukeSpace.sm)
         }
         ForEach(everyCar ? year.cars : Array(year.cars.prefix(8))) { row in
@@ -387,16 +387,16 @@ private struct CareerCarRow: View {
                 Button(action: open) {
                     NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(row.photo, width: 300), maxPixel: 300, name: words,
                                     year: row.year, make: row.make, model: row.model, detail: detail) {
-                        if car.days > 0 {
+                        if car.workDays > 0 {
                             CareerSquares(marks: year.marks(of: car), weeks: .year(year.jan1, length: year.length), hues: model.hues)
                                 .accessibilityHidden(true)
                         }
-                        CareerSaid(model: model, sessions: car.sessions, key: key, together: true)
+                        CareerSaid(model: model, days: car.days, key: key, together: true)
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("career.car.\(row.id)")
-                CareerMarks(model: model, sessions: car.sessions, key: key, what: words, together: true)
+                CareerMarks(model: model, days: car.days, key: key, what: words, together: true)
             }
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -411,15 +411,15 @@ private struct CareerCarRow: View {
 /// The line under a row, only when there is something the marks can't say.
 struct CareerSaid: View {
     let model: CareerModel
-    let sessions: [CareerRecord.Session]
+    let days: [CareerYear.WorkDay]
     let key: String
     /// The row stands for many days at once and doesn't show what was read from each.
     var together = false
 
     var body: some View {
-        if let said = model.said[key] {
+        if let said = model.said[key] ?? (together ? nil : days.flatMap(\.sessions).compactMap { model.said[$0.id] }.first) {
             Text(said).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("career.said")
-        } else if let line = CareerModel.Answers(sessions).line(together: together) {
+        } else if let line = CareerModel.Answers(days).line(together: together) {
             Text(line).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("career.line")
         }
     }
@@ -428,13 +428,13 @@ struct CareerSaid: View {
 /// Right, or not right, about the days in a row. One tap each; both can be taken back.
 struct CareerMarks: View {
     let model: CareerModel
-    let sessions: [CareerRecord.Session]
+    let days: [CareerYear.WorkDay]
     let key: String
     let what: String
     var together = false
 
     var body: some View {
-        let answers = CareerModel.Answers(sessions), offered = answers.offered(together: together)
+        let answers = CareerModel.Answers(days), offered = answers.offered(together: together)
         // A tap that left a doubted day open has still been answered, and can be taken back.
         let isOpen = !answers.open.isEmpty && !(offered.isEmpty && model.undo[key] != nil)
         HStack(spacing: 0) {
@@ -476,8 +476,8 @@ struct CareerMarks: View {
     }
 
     /// The days a mark is about, for VoiceOver.
-    private func spoken(_ sessions: [CareerRecord.Session]) -> String {
-        together ? "\(CareerWords.workDays(CareerFold.days(sessions))) on \(what), \(CareerWords.dates(sessions))" : what
+    private func spoken(_ days: [CareerYear.WorkDay]) -> String {
+        together ? "\(CareerWords.workDays(CareerFold.count(days))) on \(what), \(CareerWords.dates(days))" : what
     }
 
     private func mark(_ symbol: String, _ color: Color) -> some View {

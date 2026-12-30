@@ -1,6 +1,7 @@
 // CareerFixtures.swift — an invented photo library for the Photos tab: ten full years, sixteen thin old ones, six places
 // and twenty-four cars that exist nowhere. The map is computed from the invented days by the server's own rules (runs
-// joined over gaps up to 30 days, places ranked by days, one letter per day), so its numbers agree with each other.
+// joined over gaps up to 30 days, places ranked by days, one letter per day), so its numbers agree with each other. So
+// are the work records: one per car and UTC day, which cuts an afternoon in two and puts its evening on the next date.
 // Scenarios: career, career-old (a server that doesn't send each day's place and takes no names or refusals),
 // career-stale, career-not-built (the phone's days only), career-empty, career-fails.
 // career-files answers from NUKE_FIXTURE_CAREER_DIR on the Mac (map, sessions, places, cars, phone .json), to look at a
@@ -16,11 +17,15 @@ enum CareerFixtures {
     /// The invented cars' photos are drawn here; a real library's own come from where they are.
     static var drawsPhotos: Bool { enabled && scenario != "career-files" }
 
-    struct Spot { let name: String?, area: String?, unsure: Bool }
+    /// All of them lie on the equator, in open sea.
+    struct Spot {
+        let name: String?, area: String?, unsure: Bool, longitude: Int
+        var clock: Int { longitude * 240 }
+    }
     static let spots = [
-        Spot(name: "Fixture Bay", area: "Sampleton", unsure: false), Spot(name: nil, area: "Exampleville", unsure: false),
-        Spot(name: "Test Yard", area: "Sampleton", unsure: true), Spot(name: nil, area: nil, unsure: false),
-        Spot(name: nil, area: "Port Placeholder", unsure: false), Spot(name: nil, area: "Demo Springs", unsure: false),
+        Spot(name: "Fixture Bay", area: "Sampleton", unsure: false, longitude: -120), Spot(name: nil, area: "Exampleville", unsure: false, longitude: -120),
+        Spot(name: "Test Yard", area: "Sampleton", unsure: true, longitude: -120), Spot(name: nil, area: nil, unsure: false, longitude: 0),
+        Spot(name: nil, area: "Port Placeholder", unsure: false, longitude: -30), Spot(name: nil, area: "Demo Springs", unsure: false, longitude: -120),
     ]
     static func place(_ n: Int) -> String { "00000000-0000-4000-8000-0000000fa1\(two(n))" }
     static func car(_ n: Int) -> String { "00000000-0000-4000-8000-0000000fc0\(two(n))" }
@@ -44,7 +49,10 @@ enum CareerFixtures {
     struct Library {
         /// Photos by day and place; -1 holds photos without a location.
         var days: [Int: [Int: Int]] = [:]
-        var sessions: [(id: String, user: String, day: Int, car: Int, place: Int?, photos: Int, title: String?)] = []
+        /// `shots` are the times of its photos, in seconds since 1970.
+        var sessions: [(id: String, user: String, car: Int, place: Int?, shots: [Int], title: String?)] = []
+        /// The days each car was photographed at work, by the clock there. What the squares must agree with.
+        var worked: [Int: Set<Int>] = [:]
     }
 
     /// As long as real readings are. Every third day has none, and a few say themselves that they show another car.
@@ -74,6 +82,7 @@ enum CareerFixtures {
 
     static func make(today: Int) -> Library {
         var out = Library(), dice = Dice(state: 1229), serial = 0
+        var records: [Int: [Int: (place: Int?, shots: [Int])]] = [:]   // by UTC day, then car
         let now = CareerDay.year(today)
         for ago in (0..<10).reversed() {
             let jan1 = CareerDay.jan1(now - ago)
@@ -101,9 +110,26 @@ enum CareerFixtures {
                     cars.insert(roster[min(a, b)])
                 }
                 for car in cars.sorted() {
+                    // Work begins between eight in the morning and eight in the evening, and can run past midnight.
+                    let from = Int.random(in: 480...1200, using: &dice) * 60, gap = Int.random(in: 1...15, using: &dice) * 60
+                    let place = dice.chance(0.2) ? nil : main
+                    for n in 0..<Int.random(in: 1...24, using: &dice) {
+                        let there = day * 86_400 + from + n * gap, at = there - spots[main].clock
+                        out.worked[car, default: []].insert(there / 86_400)
+                        let old = records[at / 86_400]?[car]
+                        records[at / 86_400, default: [:]][car] = (old?.place ?? place, (old?.shots ?? []) + [at])
+                    }
+                }
+            }
+        }
+        for date in records.keys.sorted() {
+            for (car, record) in (records[date] ?? [:]).sorted(by: { $0.key < $1.key }) {
+                serial += 1
+                out.sessions.append((session(serial), FixtureBackend.clientId, car, record.place, record.shots, reading(serial)))
+                // The duplicate's records were made from the same photos as the ones of the car it was merged into.
+                if car == 2 {
                     serial += 1
-                    out.sessions.append((session(serial), FixtureBackend.clientId, day, car, dice.chance(0.2) ? nil : main,
-                                         Int.random(in: 1...24, using: &dice), reading(serial)))
+                    out.sessions.append((session(serial), FixtureBackend.clientId, merged, record.place, record.shots, reading(serial)))
                 }
             }
         }
@@ -111,8 +137,8 @@ enum CareerFixtures {
         for ago in 10..<26 {
             for n in 0..<(1 + ago * 5 % 8) { out.days[CareerDay.jan1(now - ago) + 20 + n * 41] = [n % 2 == 0 ? 1 : -1: 1 + n % 3] }
         }
-        if let last = out.sessions.last(where: { CareerDay.year($0.day) == now - 1 }) {
-            out.sessions.append((foreignSession, stranger, last.day, last.car, last.place, 4, nil))
+        if let last = out.sessions.last(where: { CareerDay.year($0.shots[0] / 86_400) == now - 1 }) {
+            out.sessions.append((foreignSession, stranger, last.car, last.place, last.shots, nil))
         }
         return out
     }
@@ -152,6 +178,7 @@ enum CareerFixtures {
                     var row: [String: Any] = [
                         "place_id": id, "rank": rank[spot] ?? 0, "name": orNull(mine ?? spots[spot].name), "area": orNull(spots[spot].area),
                         "name_ambiguous": mine == nil && spots[spot].unsure, "days_present": total.days, "photos": total.photos,
+                        "centroid": [0, spots[spot].longitude],
                         "spans": (spans[spot] ?? []).filter { $0.last >= jan1 && $0.first < jan1 + days.count }.map {
                             ["first_day": CareerDay.key($0.first), "last_day": CareerDay.key($0.last), "days_present": $0.days] as [String: Any]
                         },
@@ -177,18 +204,39 @@ enum CareerFixtures {
                 "inherits": ["library_career_map_builds": ["built_at": "\(CareerDay.key(today - 3))T04:10:22.481093+00:00"]]]
     }
 
-    static var sessionRows: [[String: Any]] {
+    private static var sessionRows: [[String: Any]] {
         let gone = lock.withLock { refused }
-        return library.sessions.filter { gone[$0.id] == nil }.map { s in
-            ["id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "session_date": CareerDay.key(s.day), "title": orNull(s.title),
-             "place_id": orNull(s.place.map(place)), "image_count": s.photos, "owner_confirmed_at": NSNull()]
+        return rows(library).filter { gone[$0["id"] as? String ?? ""] == nil }
+    }
+    static func rows(_ library: Library) -> [[String: Any]] {
+        library.sessions.map { s in
+            ["id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "start_time": time(s.shots[0]), "end_time": time(s.shots[s.shots.count - 1]),
+             "title": orNull(s.title), "place_id": orNull(s.place.map(place)), "image_count": s.shots.count, "owner_confirmed_at": NSNull()]
+        }
+    }
+    private static func time(_ second: Int) -> String {
+        "\(CareerDay.key(second / 86_400))T\(two(second / 3600 % 24)):\(two(second / 60 % 60)):\(two(second % 60)).25+00:00"
+    }
+
+    /// The photos of these cars from one moment to another, as vehicle_images returns them.
+    private static func photos(_ request: URLRequest) -> [[String: Any]]? {
+        let asked = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems ?? []
+        func value(_ name: String, _ prefix: String) -> String? {
+            asked.first { $0.name == name && $0.value?.hasPrefix(prefix) == true }?.value.map { String($0.dropFirst(prefix.count)) }
+        }
+        guard let ids = value("vehicle_id", "in."), let from = value("taken_at", "gte.").flatMap(CareerDay.second),
+              let to = value("taken_at", "lt.").flatMap(CareerDay.second) else { return nil }
+        let shots = library.sessions.filter { ids.contains(car($0.car)) }.flatMap { s in s.shots.map { [$0, s.car == merged ? 2 : s.car] } }
+        return Set(shots.filter { $0[0] >= from && $0[0] < to }).sorted { $0[0] < $1[0] }.map { shot in
+            ["id": "00000000-0000-4000-9000-" + String(format: "%012d", shot[0]), "taken_at": time(shot[0]),
+             "image_url": "https://fixture.nuke.invalid/career-car-\(shot[1]).png"]
         }
     }
 
     private static var refusalRows: [[String: Any]] {
         let gone = lock.withLock { refused }
         return library.sessions.filter { gone[$0.id] != nil }.map { s in
-            ["session_id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "session_date": CareerDay.key(s.day),
+            ["session_id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "session_date": CareerDay.key(s.shots[0] / 86_400),
              "place_id": orNull(s.place.map(place)), "reason": orNull(gone[s.id])]
         }
     }
@@ -278,6 +326,7 @@ enum CareerFixtures {
             return send(spots.indices.map { ["user_id": FixtureBackend.clientId, "place_id": place($0), "place": orNull(spots[$0].name),
                                              "area": orNull(spots[$0].area)] as [String: Any] })
         case "/rest/v1/vehicles": return send(carRows)
+        case "/rest/v1/vehicle_images": return photos(request).map(send)
         case "/rest/v1/rpc/confirm_work_sessions_bulk":
             let args = body(request)
             FixtureBackend.log.record(rpc: "confirm_work_sessions_bulk", args: args)

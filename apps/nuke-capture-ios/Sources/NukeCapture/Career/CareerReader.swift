@@ -19,8 +19,8 @@ enum CareerReader {
         if read.map != nil, read.names != nil { record.places = [:] }   // both are fresh, so nothing old stays
         if let map = read.map { record.take(map) } else { missed.insert(.places) }
         if let names = read.names { record.take(names, user: user) }
-        if let days = read.days { record.take(days.rows, total: days.total, user: user) } else { missed.insert(.work) }
         if let refused = read.refused { record.take(refused, user: user) } else { missed.insert(.work) }
+        if let days = read.days { record.take(days.rows, total: days.total, user: user) } else { missed.insert(.work) }
 
         let before = record.cars
         record.cars = [:]
@@ -87,7 +87,7 @@ enum CareerReader {
         return (rows, total)
     }
 
-    private static let sessionColumns = "id,user_id,vehicle_id,session_date,place_id,image_count,owner_confirmed_at,title"
+    private static let sessionColumns = "id,user_id,vehicle_id,start_time,end_time,place_id,image_count,owner_confirmed_at,title"
 
     private static func cars(_ ids: [String]) async throws -> [CareerCarWire] {
         var rows: [CareerCarWire] = []
@@ -115,9 +115,10 @@ enum CareerReader {
         return workDays(fresh.sessions.filter { asked.contains($0.id) && !$0.confirmed })
     }
 
+    /// By the server's own date, which is the same however its place's clock was read.
     static func workDays(_ sessions: [CareerRecord.Session]) -> [WorkDaySignEngine.WorkDay] {
-        sessions.sorted { ($0.day, $1.id) > ($1.day, $0.id) }.map {
-            .init(id: $0.id, vehicleId: $0.car, sessionDate: CareerDay.key($0.day), durationMinutes: 0, vehicleLabel: "")
+        sessions.sorted { ($0.start, $1.id) > ($1.start, $0.id) }.map {
+            .init(id: $0.id, vehicleId: $0.car, sessionDate: CareerDay.key(CareerDay.at($0.start, 0)), durationMinutes: 0, vehicleLabel: "")
         }
     }
 
@@ -138,10 +139,11 @@ enum CareerReader {
         return answered.sessions
     }
 
-    /// A missing reason is sent as null: without the key the API looks for another function and finds none.
-    static func refusal(_ ids: [String], _ note: WorkDaySkips.Note) -> [String: AnyJSON] {
+    /// Null is sent as null: without the key the API looks for another function and finds none. An answer sent as it is
+    /// given takes the server's time, as a "right" does. One that waited on the phone brings the time of the tap.
+    static func refusal(_ ids: [String], _ note: WorkDaySkips.Note, now: Date = Date()) -> [String: AnyJSON] {
         ["p_session_ids": .array(ids.map(AnyJSON.string)), "p_reason": note.reason.map { .string($0.rawValue) } ?? .null,
-         "p_said_at": .string(note.at.ISO8601Format(.init(includingFractionalSeconds: true)))]
+         "p_said_at": now.timeIntervalSince(note.at) < 10 ? .null : .string(note.at.ISO8601Format(.init(includingFractionalSeconds: true)))]
     }
 
     /// Whether a status ends an answer. Anything else, and no reply at all, leaves it on the phone to be sent again.
