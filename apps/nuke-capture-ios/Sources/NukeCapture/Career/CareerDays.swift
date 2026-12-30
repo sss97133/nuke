@@ -30,7 +30,7 @@ struct CareerCarDays: View {
                     ForEach(car.days) { work in
                         let day = CareerOpenedDay(owner: car.owner, work: work)
                         CareerDayRow(model: model, day: day, title: CareerWords.day(work.day), place: model.record?.label(work.place),
-                                     explains: work.id == first) { opened = day }
+                                     readings: work.titles(alone: false), explains: work.id == first) { opened = day }
                     }
                 }
             }
@@ -67,7 +67,7 @@ struct CareerDaySheet: View {
                         Section {
                             ForEach(places[place] ?? []) { row in
                                 CareerDayRow(model: model, day: row, title: CareerWords.name(row.owner), car: row.owner.car,
-                                             explains: row.id == first) { opened = row }
+                                             readings: row.work.titles(alone: true), explains: row.id == first) { opened = row }
                             }
                         } header: {
                             if let place { Text(place) }
@@ -109,6 +109,7 @@ private struct CareerDayRow: View {
     var car: CareerRecord.Car? = nil
     /// Left out where the list already says it.
     var place: String? = nil
+    let readings: [String]
     /// The first row with a description says where descriptions come from.
     let explains: Bool
     let open: () -> Void
@@ -116,7 +117,7 @@ private struct CareerDayRow: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let work = day.work, titles = work.titles(alone: car != nil), photos = work.photos ?? 0
+        let work = day.work, photos = work.photos ?? 0
         let detail = [place, photos > 0 ? CareerWords.photos(photos) : nil].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: NukeSpace.xs) {
             CareerLine(beside: .center) {
@@ -141,12 +142,12 @@ private struct CareerDayRow: View {
                 CareerMarks(model: model, days: [work], key: day.id, what: car == nil ? title : "\(title), \(CareerWords.day(work.day))")
             }
             // What the day is said to have been about, so there is something to answer. A tap shows the rest of it.
-            if !titles.isEmpty {
+            if !readings.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     if explains {
                         Text("Read from the photos").font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("career.readings")
                     }
-                    ForEach(Array(titles.enumerated()), id: \.offset) { _, words in
+                    ForEach(Array(readings.enumerated()), id: \.offset) { _, words in
                         Text(words).font(.footnote).lineLimit(whole ? nil : type.isAccessibilitySize ? 6 : 3)
                             .accessibilityIdentifier("career.reading")
                     }
@@ -164,9 +165,9 @@ private struct CareerPhotosOfDay: View {
     let day: CareerOpenedDay
 
     var body: some View {
-        let cars = [day.owner.id] + Set(day.work.sessions.map(\.car)).subtracting([day.owner.id]).sorted(), hours = day.work.hours
-        DayDrillSheet(vehicleId: day.owner.id, day: DayRecord(day: CareerDay.key(day.work.day)),
-                      analyze: { VehicleDetailView.analyzedPhoto($0, vehicleId: day.owner.id) },
+        let cars = day.work.cars(day.owner), hours = day.work.hours
+        DayDrillSheet(vehicleId: cars[0], day: DayRecord(day: CareerDay.key(day.work.day)),
+                      analyze: { VehicleDetailView.analyzedPhoto($0, vehicleId: cars[0]) },
                       read: { try await VehicleImageLoader.between(vehicleIds: cars, from: hours.from, to: hours.to) })
     }
 }

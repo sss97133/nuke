@@ -99,7 +99,11 @@ final class CareerModel {
     private func fold() {
         var shown = record
         shown?.take(WorkDaySkips.shared.notes(for: user))
-        years = CareerFold.years(shown, device: phone, today: CareerDay.today())
+        var today = CareerDay.today()
+        #if DEBUG
+        if CareerFixtures.invented { today = CareerFixtures.today }
+        #endif
+        years = CareerFold.years(shown, device: phone, today: today)
         hues = CareerFold.hues(shown)
     }
 

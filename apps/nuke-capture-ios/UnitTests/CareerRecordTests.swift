@@ -100,6 +100,8 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertEqual(year.carCount, 1)
         XCTAssertEqual(CareerFold.totals([year]).cars, 1)
         XCTAssertEqual(CareerFold.totals([year]).workDays, 5)
+        // Photos are asked for by the ids they are kept under; "removed" is none.
+        XCTAssertEqual(year.cars.flatMap { car in car.days.map { $0.cars(car.owner) } }, [["kept"], ["kept", "copy"], ["loop"], ["gone"], ["hidden"]])
     }
 
     // MARK: Days the person called wrong

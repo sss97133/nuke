@@ -444,6 +444,12 @@ struct CareerYear: Identifiable, Equatable {
         func titles(alone: Bool) -> [String] {
             runs.compactMap { run in run.filter { $0.title != nil && (alone || $0.main == day) }.max { $0.photos < $1.photos }?.title }
         }
+        /// The records its photos are kept on: the car's own first, then any merged into it. Work on a car that can't be
+        /// opened has only the ones it names.
+        func cars(_ owner: CareerRecord.Owner) -> [String] {
+            let own = owner.car.map { [$0.id] } ?? []
+            return own + Set(sessions.map(\.car)).subtracting(own).sorted()
+        }
         /// From the first to the last photo its records can have of this day, in seconds since 1970.
         var hours: (from: Int, to: Int) {
             let cut = sessions.map { s in

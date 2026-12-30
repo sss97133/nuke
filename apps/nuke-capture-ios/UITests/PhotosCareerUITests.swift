@@ -2,7 +2,8 @@ import XCTest
 
 /// Photos opens on the years. Everything here is the invented library in CareerFixtures; no writer leaves the fixture host.
 final class PhotosCareerUITests: XCTestCase {
-    private var year: Int { Calendar(identifier: .gregorian).component(.year, from: Date()) }
+    /// The invented library's last year. It ends on a day of its own, so nothing here changes with the calendar.
+    private let year = 2026
 
     private func launch(_ scenario: String, photos: String = "full", type: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
@@ -235,6 +236,15 @@ final class PhotosCareerUITests: XCTestCase {
         half.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         keep("10-a-day", app)
+        app.buttons["Done"].firstMatch.tap()
+
+        // Work on a car this account can't open: its photos are asked for by the id the work names.
+        half.coordinate(withNormalizedOffset: CGVector(dx: 0.554, dy: 0.5)).tap()
+        let closed = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.workday.unread.'")).firstMatch
+        XCTAssertTrue(closed.waitForExistence(timeout: 8), app.debugDescription)
+        closed.tap()
+        XCTAssertTrue(line(" shown", app).waitForExistence(timeout: 8), app.debugDescription)
+        keep("10b-a-car-that-cannot-be-opened", app)
     }
 
     /// The server's record runs over midnight at the place, so an answer can be about the next day too. It is said before
@@ -305,6 +315,7 @@ final class PhotosCareerUITests: XCTestCase {
     /// A look at a real library from local, private files (`career-files`). Nothing is confirmed, named or kept in the repo.
     func testALocalLibraryWhenItsFilesAreGiven() throws {
         guard let files = ProcessInfo.processInfo.environment["NUKE_CAREER_DIR"], !files.isEmpty else { throw XCTSkip("No local library") }
+        let year = Calendar(identifier: .gregorian).component(.year, from: Date())
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client", "-ignitionComplete", "YES"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "career-files", "NUKE_FIXTURE_CAREER_DIR": files, "NUKE_FIXTURE_PHOTOS_STATUS": "full"]

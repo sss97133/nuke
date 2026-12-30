@@ -14,8 +14,8 @@ import UIKit
 enum CareerFixtures {
     static var scenario: String { FixtureBackend.scenario }
     static var enabled: Bool { scenario.hasPrefix("career") }
-    /// The invented cars' photos are drawn here; a real library's own come from where they are.
-    static var drawsPhotos: Bool { enabled && scenario != "career-files" }
+    /// Not a real library read from files. Its cars' photos are drawn here, and it ends on a day of its own.
+    static var invented: Bool { enabled && scenario != "career-files" }
 
     /// All of them lie on the equator, in open sea.
     struct Spot {
@@ -77,7 +77,8 @@ enum CareerFixtures {
         mutating func chance(_ p: Double) -> Bool { Double.random(in: 0..<1, using: &self) < p }
     }
 
-    static let today = CareerDay.today()
+    /// The screen takes it for today, so pictures and tests don't change with the calendar.
+    static let today = BuildBarcode.epochDay(year: 2026, month: 12, day: 28)
     static let library = make(today: today)
 
     static func make(today: Int) -> Library {
@@ -237,8 +238,11 @@ enum CareerFixtures {
         func value(_ name: String, _ prefix: String) -> String? {
             asked.first { $0.name == name && $0.value?.hasPrefix(prefix) == true }?.value.map { String($0.dropFirst(prefix.count)) }
         }
-        guard let ids = value("vehicle_id", "in."), let from = value("taken_at", "gte.").flatMap(CareerDay.second),
+        guard let list = value("vehicle_id", "in."), let from = value("taken_at", "gte.").flatMap(CareerDay.second),
               let to = value("taken_at", "lt.").flatMap(CareerDay.second) else { return nil }
+        // One id that isn't one spoils the whole read on the live server too.
+        let ids = Set(list.trimmingCharacters(in: ["(", ")"]).split(separator: ",").map(String.init))
+        guard ids.allSatisfy({ UUID(uuidString: $0) != nil }) else { return [] }
         let shots = library.sessions.filter { ids.contains(car($0.car)) }.flatMap { s in s.shots.map { [$0, s.car == merged ? 2 : s.car] } }
         return Set(shots.filter { $0[0] >= from && $0[0] < to }).sorted { $0[0] < $1[0] }.map { shot in
             ["id": "00000000-0000-4000-9000-" + String(format: "%012d", shot[0]), "taken_at": time(shot[0]),
@@ -364,7 +368,7 @@ enum CareerFixtures {
 
     /// A drawn stand-in for a car's photo.
     static func png(_ url: URL?) -> Data? {
-        guard drawsPhotos, let name = url?.lastPathComponent, name.hasPrefix("career-car-"),
+        guard invented, let name = url?.lastPathComponent, name.hasPrefix("career-car-"),
               let n = Int(name.dropFirst("career-car-".count).prefix { $0.isNumber }) else { return nil }
         let size = CGSize(width: 480, height: 360)
         return UIGraphicsImageRenderer(size: size).pngData { context in
