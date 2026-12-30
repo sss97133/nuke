@@ -7,7 +7,7 @@ import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { parseSsrPage, plausibleAuctionInstant } from "./ssrPage.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
-import { deletedVinHolder, heldVinObservation, liveTarget, lotTarget, reportDeletedTarget, reportHeldVin, vinBlocker } from '../_shared/vinHolder.ts';
+import { deletedVinHolder, heldVinObservation, liveTarget, lotTarget, reportDeletedTarget, reportHeldVin, urlBlocker, vinBlocker } from '../_shared/vinHolder.ts';
 import { softWrite } from '../_shared/writeResult.ts';
 import { recordRevision } from '../_shared/revision.ts';
 import { openLotFields } from './openLot.ts';
@@ -909,6 +909,7 @@ Deno.serve(async (req: Request) => {
     }
     let heldVin: { vin: string; heldBy: string } | null = null;
     let pairedWith: string | null = null;
+    let urlHeldBy: string | null = null;
 
     // Step 4: Create or update vehicle
     const norm = normalizeVehicleFields({
@@ -1005,6 +1006,11 @@ Deno.serve(async (req: Request) => {
         pairedWith = blocker.id;
         delete update.vin;
       }
+      const urlHolder = update.discovery_url ? await urlBlocker(supabase, vehicleId, String(update.discovery_url)) : null;
+      if (urlHolder) {
+        delete update.discovery_url;
+        if (!urlHolder.merged) urlHeldBy = urlHolder.id;
+      }
       const { error: updateError } = await supabase.from('vehicles').update(update).eq('id', vehicleId);
       const dead = updateError && update.vin ? await deletedVinHolder(supabase, updateError, String(update.vin)) : null;
       if (dead) {
@@ -1062,6 +1068,12 @@ Deno.serve(async (req: Request) => {
         raised_by: 'import-pcarmarket-listing', vehicle_id: vehicleId,
         detail: { reason: 'vin_held_by_another_vehicle', vin: heldVin.vin, vin_held_by_vehicle_id: pairedWith } });
     } else if (heldVin) await reportHeldVin(supabase, { url: listing.url, raised_by: 'import-pcarmarket-listing', ...heldVin, vehicle_id: vehicleId });
+
+    if (urlHeldBy && urlHeldBy !== pairedWith) {
+      await recordRevision(supabase, { url: listing.url, missing: ['identity_match'], reason: 'duplicate_key', next_action: 'relink',
+        raised_by: 'import-pcarmarket-listing', vehicle_id: vehicleId,
+        detail: { reason: 'discovery_url_held_by_another_vehicle', discovery_url_held_by_vehicle_id: urlHeldBy } });
+    }
 
     // Fire-and-forget observation write
     if (vehicleId) {
