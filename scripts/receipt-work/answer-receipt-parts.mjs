@@ -7,19 +7,17 @@
 //
 // Blind: the task carries the line's words (description, part number) and the photo zone the reconciliation inferred, never
 // the vendor, the price, the dates, an earlier answer or the asker's conclusion (BLIND_FIELDS). The reader is the
-// subscription CLI (`claude -p`, the owner's login, cost 0) reading task.json and the frames from a fresh temp dir with the
-// Read tool only; the answer records the model id the CLI reports.
+// subscription CLI (`claude -p`, the owner's login, cost 0) with the frames inside the question, in one turn and without
+// tools (runClaudeDirect); the answer records the model id the CLI reports.
 //
 //   cd ~/nuke && dotenvx run -q -- node scripts/receipt-work/answer-receipt-parts.mjs [--limit 6] [--reclaim-minutes 30]
 //        [--budget-seconds 240] [--dry-run] [--out file.json] [--owner <uuid>]   (--owner/--out come from the batch)
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { producerVersion } from '../garage/derivation-evidence.mjs';
 import { client, arg } from '../doubts/db.mjs';
-import { runClaudeCli, readCliResult, answerJsonFrom, isUsageLimit } from '../doubts/readers.mjs';
+import { runClaudeDirect, readCliResult, answerJsonFrom, isUsageLimit } from '../doubts/readers.mjs';
 import { DEPARTMENT, QUESTION, ANSWER_SCHEMA } from './reconcile-receipt-work.mjs';
 
 export const SCRIPT = 'scripts/receipt-work/answer-receipt-parts.mjs';
@@ -28,9 +26,10 @@ export const MAX_LIMIT = 20;
 export const IMAGE_EDGE = 1600;
 // The only fields of a question's params a reader is shown.
 export const BLIND_FIELDS = ['description', 'part_number', 'zone', 'end_hint'];
+export const SYSTEM = 'You look at photographs and answer one closed question about them. You return one JSON object and nothing else.';
 
 const RULES = [
-  'You are a blind reader. Use ONLY the frames in this folder and the receipt line words in this file.',
+  'You are a blind reader. Use ONLY the frames above and the receipt line words here.',
   'visible: "yes" when the part the line names can be seen in at least one frame; "no" when the frames show the area where it would be and it is not there or not shown; "cannot_tell" when the frames do not let you decide.',
   'installed: "yes" only when it is mounted on this vehicle; "no" when it is loose, boxed, on a bench or on another vehicle; "cannot_tell" otherwise.',
   'frame: the file name of the frame that shows it best, for example "frame-2.jpg" (required when visible is "yes"); bbox: [x1,y1,x2,y2] on that frame, 0-999, or null.',
@@ -80,27 +79,27 @@ export function answerProblems(params, a) {
   return p;
 }
 
+// What the model gets, in order: each frame under its file name, then the question.
+export const questionParts = (params, frames) => [
+  ...frames.flatMap((f) => [{ text: f.file }, { jpeg: f.data }]),
+  { text: `${JSON.stringify(buildTask(params, frames))}\n\nReply with ONLY the answer JSON object, no other text.` },
+];
+
 async function readOne(db, q, env) {
   const ids = q.params.candidate_image_ids ?? [];
   if (!ids.length) throw new Error('no candidate frames');
   const { fetchImage } = await import('../photo-work-ledger/read-photos.mjs');
   const rows = await db.req(`vehicle_images?select=id,image_url&vehicle_id=eq.${q.vehicle_id}&id=in.(${ids.join(',')})`);
   const urls = new Map(rows.map((r) => [r.id, r.image_url]));
-  const dir = mkdtempSync(join(tmpdir(), 'receipt-part-'));
-  try {
-    const frames = [];
-    for (const id of ids) {
-      if (!urls.get(id)) continue;
-      const file = `frame-${frames.length + 1}.jpg`;
-      writeFileSync(join(dir, file), Buffer.from((await fetchImage(urls.get(id), IMAGE_EDGE)).data, 'base64'));
-      frames.push({ file, image_id: id });
-    }
-    if (!frames.length) throw new Error('no candidate frame could be fetched');
-    writeFileSync(join(dir, 'task.json'), JSON.stringify(buildTask(q.params, frames), null, 1));
-    const r = readCliResult(await runClaudeCli(dir, env));
-    if (r.error) throw Object.assign(new Error(r.error), { stop: r.stop });
-    return { ...r, frames };
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  const frames = [];
+  for (const id of ids) {
+    if (!urls.get(id)) continue;
+    frames.push({ file: `frame-${frames.length + 1}.jpg`, image_id: id, data: (await fetchImage(urls.get(id), IMAGE_EDGE)).data });
+  }
+  if (!frames.length) throw new Error('no candidate frame could be fetched');
+  const r = readCliResult(await runClaudeDirect({ system: SYSTEM, parts: questionParts(q.params, frames) }, env));
+  if (r.error) throw Object.assign(new Error(r.error), { stop: r.stop });
+  return { ...r, frames };
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env) {

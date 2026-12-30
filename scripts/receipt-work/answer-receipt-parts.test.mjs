@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTask, closedAnswer, answerProblems, BLIND_FIELDS } from './answer-receipt-parts.mjs';
+import { buildTask, closedAnswer, questionParts, answerProblems, BLIND_FIELDS } from './answer-receipt-parts.mjs';
 
 const params = {
   description: 'Front brake rotor', part_number: 'BR-1', zone: 'front_suspension', end_hint: 'front',
@@ -16,6 +16,13 @@ test('the blind task carries the whitelisted line words and frames only', () => 
   assert.deepEqual(Object.keys(t.receipt_line).sort(), [...BLIND_FIELDS].sort());
   const text = JSON.stringify(t);
   for (const leak of ['A Vendor', '140', '2026-01-02', 'photographed_after_window', 'printed_claims', 'context', 'a1', 'chosen_because', 'earlier reading', 'round']) assert.ok(!text.includes(leak), leak);
+});
+
+test('the model gets each frame under its own name, then the question, and nothing it is not to know', () => {
+  const parts = questionParts(params, frames.map((f, i) => ({ ...f, data: `picture-${i + 1}` })));
+  assert.deepEqual(parts.slice(0, 4), [{ text: 'frame-1.jpg' }, { jpeg: 'picture-1' }, { text: 'frame-2.jpg' }, { jpeg: 'picture-2' }]);
+  assert.equal(parts.length, 5); assert.ok(parts[4].text.startsWith(JSON.stringify(buildTask(params, frames))));
+  for (const known of ['a1', 'b2', 'chosen_because', 'purchase_date']) assert.ok(!JSON.stringify(parts).includes(known), known);
 });
 
 test('closedAnswer keeps the schema keys only and turns the frame named into its photo', () => {
