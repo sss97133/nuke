@@ -1,4 +1,4 @@
--- Contract: the cars behind a results day (20261230171500). Run in a fresh database. Dates count from today in California.
+-- Contract: the cars behind a results day (20261230171500, 20261230191500). Run in a fresh database. Dates count from today in California.
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
 DO $$
@@ -9,13 +9,14 @@ BEGIN
   END LOOP;
 END
 $$;
-CREATE TABLE public.canonical_makes (id uuid PRIMARY KEY, canonical_name text);
+CREATE TABLE public.canonical_makes (id uuid PRIMARY KEY, canonical_name text, display_name text);
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year int, make text, model text, title text, canonical_make_id uuid, primary_image_url text, reserve_status text,
   is_public boolean, deleted_at timestamptz, listing_kind text, origin_metadata jsonb);
 CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), source text, auction_end_date timestamptz, outcome text,
   high_bid numeric, winning_bid numeric, currency_code text, duplicate_of uuid);
 CREATE VIEW public.auction_events_canonical AS SELECT * FROM public.auction_events WHERE duplicate_of IS NULL;
 \ir ../migrations/20261230171500_market_day_cars.sql
+\ir ../migrations/20261230191500_market_day_cars_make_as_written.sql
 
 -- noon in California, n days from today
 CREATE FUNCTION pg_temp.noon(n int) RETURNS timestamptz LANGUAGE sql AS
@@ -23,7 +24,7 @@ $$ SELECT ((now() AT TIME ZONE 'America/Los_Angeles')::date + n + time '12:00') 
 CREATE FUNCTION pg_temp.lot(k text, outcome text, at timestamptz, high numeric, won numeric DEFAULT NULL, reserve text DEFAULT NULL, pub boolean DEFAULT true) RETURNS void LANGUAGE sql AS $$
   INSERT INTO public.vehicles VALUES (md5(k)::uuid, 1967, 'shelby', k, 'A title', '00000000-0000-0000-0000-000000000001', 'https://example.com/' || k || '.jpg', reserve, pub);
   INSERT INTO public.auction_events (vehicle_id, source, auction_end_date, outcome, high_bid, winning_bid) VALUES (md5(k)::uuid, 'bat', at, outcome, high, won) $$;
-INSERT INTO public.canonical_makes VALUES ('00000000-0000-0000-0000-000000000001', 'Shelby');
+INSERT INTO public.canonical_makes VALUES ('00000000-0000-0000-0000-000000000001', 'SHELBY', 'Shelby');
 SELECT pg_temp.lot('sold', 'sold', pg_temp.noon(0), 90, 100);
 SELECT pg_temp.lot('unmet', 'reserve_not_met', pg_temp.noon(0) + interval '1 minute', 80);
 SELECT pg_temp.lot('free', 'sold', pg_temp.noon(0) + interval '2 minutes', 70, 70, 'no_reserve');

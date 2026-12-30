@@ -28,21 +28,19 @@ export class ProfileService {
     return supabase.from('profiles').select(PUBLIC_PROFILE_FIELDS).eq('id', userId).single();
   }
 
-  // Per-day contribution aggregates for the profile timeline.
-  // Replaces the three wide row-level selects in getProfileData (each silently
-  // capped at 1000 rows by PostgREST db-max-rows, so the timeline rendered an
-  // arbitrary slice of history) with one (day, kind, n) GROUP BY RPC.
-  // kind ∈ photo | event | work. Bogus-EXIF floor (day >= 2000-01-01) is
-  // applied inside the RPC.
+  // A person's calendar, one entry a day and kind (photo | event | work), from the first day on. It is read as one JSON value because the API hands
+  // out at most 1,000 rows a call. Counts only, never images. The database decides who gets it: the person their own, and anybody else the public
+  // days of a profile whose activity is switched on.
   static async getContributionDays(
     userId: string
   ): Promise<Array<{ day: string; kind: string; n: number }>> {
-    // Counts only, never images; the database answers a stranger only when the owner leaves activity public.
-    const { data, error } = await supabase.rpc('get_user_activity_days', {
-      p_user_id: userId,
-    });
+    const { data, error } = await supabase.rpc('get_user_contribution_calendar', { p_user_id: userId });
     if (error) throw error;
-    return data || [];
+    return ((data || []) as Array<{ day: string; photos: number; events: number; work: number }>).flatMap((d) => [
+      { day: d.day, kind: 'photo', n: d.photos },
+      { day: d.day, kind: 'event', n: d.events },
+      { day: d.day, kind: 'work', n: d.work },
+    ].filter((k) => k.n > 0));
   }
 
   // Get comprehensive profile data
@@ -213,14 +211,8 @@ export class ProfileService {
       console.log('ProfileService: Built contributions sample:', realContributions.slice(0, 3));
       console.log('ProfileService: Contribution dates:', realContributions.map(c => c.contribution_date).slice(0, 10));
 
-      // Heatmap counts come from the uncapped server-side aggregate
-      // (get_user_contribution_days), NOT the three wide selects above — those are
-      // silently capped to 1000 rows by PostgREST db-max-rows, so for a >1000-image
-      // user the heatmap rendered an arbitrary recent slice (346 of 1,626 capture-days
-      // for user 0, nothing before 2017, while real history reaches further back). The
-      // RPC groups by COALESCE(taken_at, created_at) over ALL rows and floors bogus
-      // pre-2000 EXIF. Falls back to the capped client-built map if the RPC is
-      // unavailable; business events (not covered by the RPC) are preserved.
+      // Heatmap counts come from the person's calendar (getContributionDays), not from the three wide selects above: the API caps each of those at 1,000
+      // rows. If the calendar cannot be read, the map built from them stands in. Business events are not in the calendar and are kept.
       let finalContributions = realContributions;
       try {
         const days = await ProfileService.getContributionDays(userId);
@@ -244,7 +236,7 @@ export class ProfileService {
           finalContributions = [...rpcContribs, ...businessContribs];
         }
       } catch (e) {
-        console.warn('[ProfileService] get_user_contribution_days failed, using capped fallback:', e);
+        console.warn('[ProfileService] calendar not read, using the capped rows:', e);
       }
       
       console.log('ProfileService: Using REAL timeline-built contributions data');
