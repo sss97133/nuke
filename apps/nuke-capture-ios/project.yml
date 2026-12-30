@@ -82,7 +82,7 @@ targets:
         # Owner sets Team in Xcode after `xcodegen generate` (see header).
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         # App icon: the reactor (Icons/Reactor*.icon, Icon Composer / Liquid Glass; source
-        # Icons/make_reactor_icons.py). ReactorActive is primary (App Store, signed out); the
+        # Icons/make_reactor_icons.cjs). ReactorActive is primary (App Store, signed out); the
         # other three are alternates that ReactorIcon.swift picks from get_my_reaction_state().
         # actool renders every size and the light/dark/tinted 1024px images. Upload validation
         # rejects icon-less bundles (codes 90022/90713).
