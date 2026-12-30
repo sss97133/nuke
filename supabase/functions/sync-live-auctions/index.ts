@@ -43,7 +43,7 @@ import { ingestPcarBids } from "./pcarBidCapture.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import {
   type BonhamsBidState, type BonhamsLotDoc, type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind,
-  type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses, vouchingBoards,
+  type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses, releaseUnread, vouchingBoards,
 } from "./boards.ts";
 import { type AmLotDoc, amOpenTimedSales, amSales, amTimedLot, BROAD_ARROW_BID } from "./boards.ts";
 import {
@@ -1627,9 +1627,8 @@ Deno.serve(async (req) => {
 
       // Lots past their stored close. A house with a board: ended once a complete read after that close no longer lists them.
       // 'ended' says the lot closed; no reader observed a result here, so it is never written as 'not_sold'.
-      // A house no board covers (Purple Wave, Cars & Bids, the in-room ones): nobody has read the lot since, so it is neither
-      // open nor ended. auction_status goes back to unknown (null), sale_status keeps the last read, and the next read of the
-      // lot writes both. BaT soft closes need a native terminal record, and eBay's own reader ends its lots.
+      // A house no board covers (Purple Wave, Cars & Bids, the in-room ones): see releaseUnread. BaT soft closes need a native
+      // terminal record, and eBay's own reader ends its lots.
       let closesConfirmed = 0, closesUnconfirmed = 0;
       const nowIso = new Date().toISOString();
       const covered = vouchingBoards(boardReads).map((r) => r.platform);
@@ -1645,12 +1644,9 @@ Deno.serve(async (req) => {
         if (pastErr || endErr) console.error("[sync-live-auctions] Confirmed closes not written:", (pastErr ?? endErr)!.message);
         else closesConfirmed = ids.length;
       }
-      const { count: unread, error: unreadErr } = await supabase.from("vehicles")
-        .update({ auction_status: null }, { count: "exact" })
-        .eq("auction_status", "active").lt("auction_end_date", nowIso)
-        .not("platform_source", "in", `(${["bringatrailer", "ebay-motors", ...Object.keys(BOARD_SOURCES)].join(",")})`);
-      if (unreadErr) console.error("[sync-live-auctions] Unconfirmed closes not written:", unreadErr.message);
-      else closesUnconfirmed = unread ?? 0;
+      const unread = await releaseUnread(supabase, nowIso, ["bringatrailer", "ebay-motors", ...Object.keys(BOARD_SOURCES)]);
+      if (unread.error) console.error("[sync-live-auctions] Unconfirmed closes not written:", unread.error);
+      closesUnconfirmed = unread.count;
 
       const totalLive = results.reduce((sum, r) => sum + r.live_count, 0);
       const totalNew = results.reduce((sum, r) => sum + r.new_count, 0);

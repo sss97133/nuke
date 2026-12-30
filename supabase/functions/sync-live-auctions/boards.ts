@@ -712,3 +712,19 @@ export function confirmedCloses<T extends { platform_source: string | null; list
     return !!read && Number.isFinite(close) && close < read.began && !!lot.listing_url && !read.open.has(key(lot.listing_url));
   });
 }
+
+/**
+ * Lots past their stored close at a house no complete board covers: nobody has read them since, so they are neither open nor
+ * ended. Both statuses go back to unknown (null), and the next read of the lot writes them. A row with an asking price keeps
+ * its sale_status: with that empty, vehicle_price_facts would call the old asking price a current offer.
+ */
+// deno-lint-ignore no-explicit-any
+export async function releaseUnread(db: any, nowIso: string, readElsewhere: string[]): Promise<{ count: number; error: string | null }> {
+  const past = (q: any) => q.eq("auction_status", "active").lt("auction_end_date", nowIso) // deno-lint-ignore-line no-explicit-any
+    .not("platform_source", "in", `(${readElsewhere.join(",")})`);
+  const both = await past(db.from("vehicles").update({ auction_status: null, sale_status: null }, { count: "exact" }))
+    .eq("sale_status", "auction_live").is("asking_price", null);
+  if (both.error) return { count: 0, error: both.error.message };
+  const rest = await past(db.from("vehicles").update({ auction_status: null }, { count: "exact" }));
+  return { count: (both.count ?? 0) + (rest.count ?? 0), error: rest.error?.message ?? null };
+}
