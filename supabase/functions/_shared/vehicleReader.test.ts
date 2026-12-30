@@ -1,6 +1,6 @@
 // Who may read one car through the API, and with which client. The network is a stand-in for PostgREST.
 //   deno test --no-check --allow-env supabase/functions/_shared/vehicleReader.test.ts
-import { jsonForReader, ownClosedRows, rowsForReader, textForReader, vehicleIdForVin, vehicleReader } from "./vehicleReader.ts";
+import { ownClosedRows, rowsForReader, type RowWords, vehicleIdForVin, vehicleReader, wordsForReader } from "./vehicleReader.ts";
 
 const eq = (got: unknown, want: unknown, what: string) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
@@ -24,7 +24,7 @@ function service(car: any, opts: { access?: unknown; carError?: boolean; rpcErro
     rpc: (name: string) => {
       calls.push(name);
       if (opts.rpcError) return Promise.resolve({ data: null, error: { message: "down" } });
-      return Promise.resolve({ data: name === "text_redact_contact" ? "masked" : opts.access ?? false, error: null });
+      return Promise.resolve({ data: opts.access ?? false, error: null });
     },
   };
 }
@@ -66,30 +66,29 @@ Deno.test("a check that fails throws and never grants", OPTS, async () => {
   eq(await throws(() => vehicleReader(service({ ...base, is_public: true }, { rpcError: true }), { userId: ME }, CAR)), true, "access read");
   eq(await throws(() => vehicleIdForVin(service(null, { rpcError: true }), "X")), true, "vin lookup");
 });
-Deno.test("text is masked for a stranger, whole for a tied person, and withheld when masking fails", OPTS, async () => {
-  const s = service(null);
-  eq(await textForReader(s, { db: s, tied: true }, "call me"), "call me", "tied");
-  eq(await textForReader(s, { db: s, tied: false }, "call me"), "masked", "stranger");
-  eq(await textForReader(service(null, { rpcError: true }), { db: s, tied: false }, "call me"), null, "mask failed");
-});
-Deno.test("captured data is masked in one call for a stranger, whole for a tied person, and withheld when masking fails", OPTS, async () => {
+Deno.test("a row's words are the database's answer in one call for a stranger, whole for a tied person, and withheld when it fails", OPTS, async () => {
   // deno-lint-ignore no-explicit-any
-  const db = (reply: (items: any[]) => unknown, calls: unknown[] = []): any => ({ calls, rpc: (name: string, a: any) => {
-    calls.push(name);
-    const r = reply(a.p_j);
+  const db = (reply: (words: any[]) => unknown, calls: unknown[] = []): any => ({ calls, rpc: (name: string, a: any) => {
+    calls.push([name, ...a.p_items.map((i: RowWords) => `${i.relation} ${i.id}`)]);
+    const r = reply(a.p_items.map((i: RowWords) => i.words));
     return Promise.resolve(r === "down" ? { data: null, error: { message: "down" } } : { data: r, error: null });
   } });
-  const rows = [{ id: 1, structured_data: { note: "call me" } }, { id: 2, structured_data: null }, { id: 3, structured_data: { vin: "x" } }];
+  const rows = [{ id: "1", structured_data: { note: "call me" } }, { id: "2", structured_data: null }, { id: "3", structured_data: { vin: "x" } }];
   const good = db((items) => items.map((i) => i && { ...i, seen: true }));
   eq(await rowsForReader(good, { db: good, tied: true }, rows), rows, "tied");
   eq(good.calls, [], "a tied person's rows make no call");
-  eq((await rowsForReader(good, { db: good, tied: false }, rows)).map((r) => [r.id, r.structured_data]), [[1, { note: "call me", seen: true }], [2, null], [3, { vin: "x", seen: true }]], "stranger");
-  eq(good.calls, ["jsonb_redact_contact"], "one call for all rows");
+  eq((await rowsForReader(good, { db: good, tied: false }, rows)).map((r) => [r.id, r.structured_data]), [["1", { note: "call me", seen: true }], ["2", null], ["3", { vin: "x", seen: true }]], "stranger");
+  eq(good.calls, [["public_words_read", "vehicle_observations 1", "vehicle_observations 2", "vehicle_observations 3"]], "one call names every row");
   for (const bad of ["down", null, [{}]]) {
     const s = db(() => bad);
     eq((await rowsForReader(s, { db: s, tied: false }, rows)).map((r) => r.structured_data), [null, null, null], "withheld");
   }
-  eq(await jsonForReader(good, { db: good, tied: false }, [null, null]), [null, null], "nothing to mask");
+  const text = [{ words: "call me", relation: "vehicles", id: CAR }, { words: undefined, relation: "comment_discoveries" }];
+  eq(await wordsForReader(good, { db: good, tied: true }, text), ["call me", null], "a tied person reads the text");
+  eq(await wordsForReader(db(() => ["masked", null]), { db: good, tied: false }, text), ["masked", null], "a stranger reads the answer");
+  const none = db(() => "down");
+  eq(await wordsForReader(none, { db: none, tied: false }, [{ words: null, relation: "vehicles" }]), [null], "no words");
+  eq(none.calls, [], "no words, no call");
   eq(await rowsForReader(good, { db: good, tied: false }, null), [], "no rows");
 });
 
