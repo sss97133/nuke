@@ -43,11 +43,43 @@ CREATE TABLE public.ops_cron_job_snapshot (id bigserial PRIMARY KEY, taken_at ti
 SELECT cron.schedule('snapshot-stack-dominoes', '25 4 * * *', $cmd$SET client_min_messages = error; SET statement_timeout = '120s'; SELECT public.snapshot_stack_coverage('cron:snapshot-stack-dominoes'); SELECT public.snapshot_stack_dominoes_begin('cron:snapshot-stack-dominoes'); SELECT public.snapshot_stack_dominoes_read('bat', '2025-01-01', NULL); SELECT public.snapshot_stack_dominoes_read('mecum'); SELECT public.snapshot_stack_dominoes_finish();$cmd$);
 SELECT cron.schedule('another-job', '*/5 * * * *', 'SELECT 1');
 \ir ../migrations/20261216203000_cron_governor_observe.sql
--- Live since 2026-12-21 (scripts/ci/function-drift-accepted.tsv): a job's share is of at least one full day, not of whatever ran.
-DO $floor$ DECLARE v_def text := pg_get_functiondef('public.job_governor_tick()'::regprocedure); BEGIN
-  IF v_def NOT LIKE '%r.max_daily_db_share * v_total24%' THEN RAISE EXCEPTION 'the governor''s share rule has moved; read it again'; END IF;
-  EXECUTE replace(v_def, 'r.max_daily_db_share * v_total24', 'r.max_daily_db_share * greatest(v_total24, 86400000)');
-END $floor$;
+-- Replay the actual share rule, including the evidence a later operator reads.
+CREATE TEMP TABLE before_share AS
+SELECT p.oid AS fn, p.proowner, p.proacl, obj_description(p.oid,'pg_proc') AS prior,
+       (SELECT jsonb_agg(j ORDER BY j.jobid) FROM cron.job j) AS jobs,
+       (SELECT count(*) FROM public.job_governor_ledger) AS entries
+  FROM pg_proc p WHERE p.oid = 'public.job_governor_tick()'::regprocedure;
+\ir ../migrations/20261230121536_record_job_governor_share.sql
+\ir ../migrations/20261230121536_record_job_governor_share.sql
+SELECT pg_temp.ok('exact deployed body and same grants, jobs and ledger', (
+  SELECT md5(p.prosrc) = '3520e84af79ea4b64caa63cfe2f7c692' -- gitleaks:allow
+     AND p.proacl = b.proacl AND p.proowner = b.proowner AND p.prosecdef
+     AND b.jobs = (SELECT jsonb_agg(j ORDER BY j.jobid) FROM cron.job j)
+     AND b.entries = (SELECT count(*) FROM public.job_governor_ledger)
+    FROM before_share b JOIN pg_proc p ON p.oid = b.fn));
+SELECT pg_temp.ok('each field in the five budget and cost tables is described', (
+  SELECT count(*) = 60 AND bool_and(col_description(a.attrelid,a.attnum) IS NOT NULL)
+    FROM pg_attribute a WHERE a.attnum > 0 AND NOT a.attisdropped
+     AND a.attrelid IN ('public.job_registry'::regclass,'public.job_run_hourly'::regclass,
+         'public.job_cost_daily'::regclass,'public.job_governor_state'::regclass,'public.job_governor_settings'::regclass)));
+\ir ../rollbacks/20261230121536_record_job_governor_share_down.sql
+\ir ../rollbacks/20261230121536_record_job_governor_share_down.sql
+SELECT pg_temp.ok('undo restores the earlier function only for a fresh rebuild', (
+  SELECT md5(p.prosrc) = 'da472c58350b517aad3959480d9ad788' -- gitleaks:allow
+     AND obj_description(p.oid,'pg_proc') = b.prior FROM before_share b JOIN pg_proc p ON p.oid = b.fn));
+\ir ../migrations/20261230121536_record_job_governor_share.sql
+-- Start as on production, with the live body already installed independently.
+SELECT format('COMMENT ON FUNCTION public.job_governor_tick() IS %L',prior) FROM before_share \gexec
+CREATE TEMP TABLE deployed AS SELECT p.xmin AS revision FROM pg_proc p JOIN before_share b ON p.oid=b.fn;
+COMMENT ON COLUMN public.job_cost_daily.db_share IS 'Separate writer';
+\ir ../migrations/20261230121536_record_job_governor_share.sql
+\ir ../rollbacks/20261230121536_record_job_governor_share_down.sql
+SELECT pg_temp.ok('existing deployed function and independent column comment are untouched', (
+  SELECT p.xmin = d.revision AND obj_description(p.oid,'pg_proc') = b.prior
+     AND (SELECT col_description(attrelid,attnum) = 'Separate writer' FROM pg_attribute
+          WHERE attrelid='public.job_cost_daily'::regclass AND attname='db_share')
+    FROM before_share b JOIN pg_proc p ON p.oid=b.fn CROSS JOIN deployed d));
+\ir ../migrations/20261230121536_record_job_governor_share.sql
 -- What the governor did that night.
 SELECT public.job_registry_set_budget('snapshot-stack-dominoes', 900000, 2, 0.34, interval '48 hours', 0.011, 'seed', 'test');
 SELECT public.job_governor_pause('snapshot-stack-dominoes', 'test', 'stands for the governor''s own pause');
@@ -92,6 +124,14 @@ SELECT jobid, 'succeeded', now() - interval '2 hours', now() - interval '80 minu
 SELECT public.job_governor_tick();
 SELECT pg_temp.ok('a read that costs far more is switched off alone; the count stays on', (SELECT array_agg(jobname || ' ' || active ORDER BY jobname) = '{snapshot-stack-coverage true,snapshot-stack-dominoes false}'
   FROM cron.job WHERE jobname LIKE 'snapshot-stack-%'));
+
+SELECT pg_temp.ok('the pause records both denominators and both shares', (
+  SELECT 'db_share' = ANY(breaches) AND (evidence->>'share_denom_ms')::numeric = 86400000
+     AND (evidence->>'total_ms_24h')::numeric = 3453163
+     AND (evidence->>'share_24h')::numeric = round(3448163::numeric/86400000,4)
+     AND (evidence->>'raw_share_24h')::numeric = round(3448163::numeric/3453163,4)
+    FROM public.job_governor_ledger WHERE jobname='snapshot-stack-dominoes' AND action='paused'
+   ORDER BY id DESC LIMIT 1));
 
 -- A command nobody has read is not cut up.
 SELECT cron.alter_job(job_id := (SELECT jobid FROM cron.job WHERE jobname = 'snapshot-stack-dominoes'), schedule := '1 1 * * *',
