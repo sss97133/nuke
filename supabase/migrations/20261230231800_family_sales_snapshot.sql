@@ -9,17 +9,24 @@
 --   The app sends no p_limit, so it got the default 12,000 of the 911's 13,716 sales; the web asks for 15,000.
 -- WHAT. The market_pace_series pattern (20261213103700).
 --   1. treemap_family_sales_snapshot: one row per family, the function's own answer at 15,000 rows and when it was made.
---   2. treemap_family_sales: returns the stored answer when there is one and its window is at most 3 days old, cut to
---      p_limit. Its body is otherwise untouched; a family with no row is assembled inline as before. The default limit
---      becomes the function's own ceiling, 15,000.
---   3. treemap_family_sales_snapshot_refresh: families at or over p_min_sales, never tried first (largest of them
+--      No visitor role can read the table.
+--   2. treemap_family_sales_stored: the one way out of that table. On every call it checks each stored car against
+--      vehicles and leaves out one that is no longer public, or is deleted, merged or gone; n and returned count what
+--      is left. SECURITY DEFINER, because under a visitor's row policy the check must open the vehicles row
+--      (merged_into_vehicle_id is in no covering index) and costs what the inline lookup costs.
+--      Measured read-only on the 911, 13,825 cars, index-only: 4.3 s when 7,192 index pages came from disk, 0.13 s from
+--      memory (96,010 blocks), against 15.2 s and 4.7 s for the inline answer.
+--   3. treemap_family_sales: returns the stored answer when there is one and its window is at most 3 days old. Its body
+--      is otherwise untouched; a family with no row is assembled inline as before. The default limit becomes the
+--      function's own ceiling, 15,000.
+--   4. treemap_family_sales_snapshot_refresh: families at or over p_min_sales, never tried first (largest of them
 --      first), then least recently tried, inside a time budget. A family the budget does not reach keeps its older
---      answer, which the reader stops using after 3 days. It assembles as anon, because the reader is SECURITY INVOKER: a stored answer must hold what a
---      logged-out visitor could already read and nothing more.
---   4. No new job: appended to refresh-family-sales after its last statement. That job ran 11 to 76 s over the last 8
+--      answer, which the reader stops using after 3 days. It assembles as anon, because the reader is SECURITY INVOKER:
+--      a stored answer must hold what a logged-out visitor could already read and nothing more.
+--   5. No new job: appended to refresh-family-sales after its last statement. That job ran 11 to 76 s over the last 8
 --      days against a 306 s budget.
 -- Freshness: SELECT brand, family_key, computed_at, compute_ms, last_error FROM treemap_family_sales_snapshot ORDER BY computed_at;
--- Reversal: TRUNCATE treemap_family_sales_snapshot (every family is assembled inline again).
+-- Reversal: supabase/rollbacks/20261230231800_family_sales_snapshot_down.sql.
 
 BEGIN;
 SET LOCAL statement_timeout = '30s';
@@ -36,13 +43,52 @@ CREATE TABLE IF NOT EXISTS public.treemap_family_sales_snapshot (
   PRIMARY KEY (brand, family_key)
 );
 COMMENT ON TABLE public.treemap_family_sales_snapshot IS
-  'treemap_family_sales answers for the largest families, assembled as anon by treemap_family_sales_snapshot_refresh inside refresh-family-sales. Public data: the reader is SECURITY INVOKER, so anon reads it here. 20261230231800.';
+  'treemap_family_sales answers for the largest families, assembled as anon by treemap_family_sales_snapshot_refresh inside refresh-family-sales. No visitor reads it: treemap_family_sales_stored checks every car first. 20261230231800.';
 ALTER TABLE public.treemap_family_sales_snapshot ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.treemap_family_sales_snapshot FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.treemap_family_sales_snapshot TO anon, authenticated, service_role;
-DROP POLICY IF EXISTS treemap_family_sales_snapshot_read ON public.treemap_family_sales_snapshot;
-CREATE POLICY treemap_family_sales_snapshot_read ON public.treemap_family_sales_snapshot
-  FOR SELECT TO anon, authenticated USING (true);
+GRANT SELECT ON public.treemap_family_sales_snapshot TO service_role;
+
+CREATE OR REPLACE FUNCTION public.treemap_family_sales_stored(p_brand text, p_family_key text, p_limit integer)
+RETURNS jsonb
+LANGUAGE plpgsql
+STABLE SECURITY DEFINER
+SET search_path TO 'public', 'pg_temp'
+AS $function$
+DECLARE
+  v jsonb; v_hidden uuid[]; v_rows jsonb; v_kept integer;
+  v_limit integer := least(greatest(p_limit, 1), 15000);
+BEGIN
+  SELECT s.payload INTO v FROM public.treemap_family_sales_snapshot s
+   WHERE s.brand = p_brand AND s.family_key = p_family_key AND s.payload IS NOT NULL
+     AND (s.payload ->> 'window_from')::date >= current_date - 1828;
+  IF v IS NULL THEN RETURN NULL; END IF;
+
+  SELECT array_agg(i.id) INTO v_hidden
+    FROM (SELECT DISTINCT (e ->> 0)::uuid AS id FROM jsonb_array_elements(v -> 'rows') e) i
+   WHERE NOT EXISTS (
+     SELECT 1 FROM public.vehicles c
+      WHERE c.id = i.id AND c.is_public = true AND c.deleted_at IS NULL
+        AND NOT EXISTS (SELECT 1 FROM public.vehicles m WHERE m.id = c.id AND m.merged_into_vehicle_id IS NOT NULL));
+
+  v_kept := (v ->> 'returned')::integer;
+  IF v_hidden IS NOT NULL OR v_limit < v_kept THEN
+    SELECT count(*), coalesce(jsonb_agg(k.e ORDER BY k.o) FILTER (WHERE k.rn <= v_limit), '[]'::jsonb)
+      INTO v_kept, v_rows
+      FROM (SELECT e, o, row_number() OVER (ORDER BY o) AS rn
+              FROM jsonb_array_elements(v -> 'rows') WITH ORDINALITY a(e, o)
+             WHERE v_hidden IS NULL OR (e ->> 0)::uuid <> ALL (v_hidden)) k;
+    v := v || jsonb_build_object(
+      'n', (v ->> 'n')::integer - ((v ->> 'returned')::integer - v_kept),
+      'returned', least(v_kept, v_limit),
+      'truncated', (v ->> 'n')::integer - (v ->> 'returned')::integer + v_kept > least(v_kept, v_limit),
+      'rows', v_rows);
+  END IF;
+  RETURN v;
+END $function$;
+COMMENT ON FUNCTION public.treemap_family_sales_stored(text, text, integer) IS
+  'The stored treemap_family_sales answer of one large family, newest p_limit rows, without any car that is not public, or is deleted, merged or gone at the moment of the call; n and returned count what is left. NULL when nothing is stored or its window is over 3 days old. 20261230231800.';
+REVOKE ALL ON FUNCTION public.treemap_family_sales_stored(text, text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.treemap_family_sales_stored(text, text, integer) TO anon, authenticated, service_role;
 
 DO $patch$
 DECLARE
@@ -55,21 +101,11 @@ BEGIN
     RETURN;
   END IF;
   new_begin := $new$BEGIN
-  -- family_sales_snapshot_v1: a family with a stored answer returns it, cut to p_limit;
+  -- family_sales_snapshot_v1: a large family returns its stored answer, each car checked at this call;
   -- treemap_family_sales_snapshot_refresh assembles it
   IF coalesce(current_setting('app.family_sales_recompute', true), '') <> '1' THEN
-    SELECT s.payload INTO _res FROM public.treemap_family_sales_snapshot s
-     WHERE s.brand = p_brand AND s.family_key = p_family_key AND s.payload IS NOT NULL
-       AND (s.payload ->> 'window_from')::date >= current_date - 1828;
-    IF _res IS NOT NULL THEN
-      IF greatest(p_limit, 1) < (_res ->> 'returned')::integer THEN
-        _res := _res || jsonb_build_object(
-          'returned', greatest(p_limit, 1),
-          'truncated', true,
-          'rows', jsonb_path_query_array(_res -> 'rows', '$[0 to $k]', jsonb_build_object('k', greatest(p_limit, 1) - 1)));
-      END IF;
-      RETURN _res;
-    END IF;
+    _res := public.treemap_family_sales_stored(p_brand, p_family_key, p_limit);
+    IF _res IS NOT NULL THEN RETURN _res; END IF;
   END IF;
 
   SELECT _sub._val INTO _res FROM ($new$;
@@ -81,7 +117,7 @@ BEGIN
 END
 $patch$;
 COMMENT ON FUNCTION public.treemap_family_sales(text, text, integer) IS
-  'One model family''s confirmed sales with a date in the last five years (mv_family_sales) as one jsonb: n in the window, returned (at most 15,000), truncated, window_from, and rows newest first as [vehicle_id, sale_date, usd, source, year, model, trim_badge, sub_model]. One value, so the API''s 1,000-row cap does not apply. The largest families answer from treemap_family_sales_snapshot. 2026-12-30.';
+  'One model family''s confirmed sales with a date in the last five years (mv_family_sales) as one jsonb: n in the window, returned (at most 15,000), truncated, window_from, and rows newest first as [vehicle_id, sale_date, usd, source, year, model, trim_badge, sub_model]. One value, so the API''s 1,000-row cap does not apply. The largest families answer from treemap_family_sales_stored. 2026-12-30.';
 
 CREATE OR REPLACE FUNCTION public.treemap_family_sales_snapshot_refresh(p_min_sales integer DEFAULT 1000, p_budget_s integer DEFAULT 90)
 RETURNS jsonb
@@ -136,7 +172,7 @@ REVOKE ALL ON FUNCTION public.treemap_family_sales_snapshot_refresh(integer, int
 DO $jobs$
 DECLARE j record;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN RETURN; END IF;
+  IF to_regclass('cron.job') IS NULL THEN RETURN; END IF;
   SELECT jobid, command INTO j FROM cron.job WHERE jobname = 'refresh-family-sales';
   IF j.jobid IS NULL THEN RAISE EXCEPTION 'refresh-family-sales is not scheduled'; END IF;
   IF position('treemap_family_sales_snapshot_refresh' IN j.command) = 0 THEN
@@ -149,7 +185,7 @@ $jobs$;
 COMMIT;
 
 -- First fill, largest family first. A failure here is a notice; the daily job fills the table.
-SET statement_timeout = '120s';
+SET statement_timeout = '110s';
 DO $fill$
 BEGIN
   PERFORM public.treemap_family_sales_snapshot_refresh(1000, 60);
