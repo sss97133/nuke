@@ -57,6 +57,13 @@ BEGIN
   RETURN NEW;
 END $$;
 
+-- the three live rules (read 2026-12-30) that already take pedal cars, kiddie rides and coin-operated machines
+INSERT INTO public.listing_kind_rules (id, match_pattern, exclude_pattern, target_kind, rationale, created_by) VALUES
+  (3, '\m(pedal car|die-?cast|scale model|pewter)\M', '(w/|\mwith\M)', 'non_vehicle_item', 'live', 'listing_kind_rules_v1_20261108cl'),
+  (8, '\m(ejection seat|kiddie ride|children[''’]?s ride|coin-?op(erated)?)\M', '(w/|\mwith\M)', 'non_vehicle_item', 'live', 'listing_kind_rules_v2_slug_20261117'),
+  (10, '\mpedal cars\M', '(w/|\mwith\M)', 'non_vehicle_item', 'live', 'listing_kind_rules_v2_slug_20261117');
+ALTER TABLE public.listing_kind_rules ALTER COLUMN id RESTART WITH 25;
+
 \i supabase/migrations/20261231005200_listing_kind_karts_and_furniture.sql
 \i supabase/migrations/20261231005200_listing_kind_karts_and_furniture.sql
 
@@ -104,11 +111,13 @@ INSERT INTO public.kind_case (model, want, discovery_url) VALUES
 DO $check$
 DECLARE v_bad text; v_rule integer;
 BEGIN
-  IF (SELECT count(*) FROM public.listing_kind_rules) <> 1 THEN RAISE EXCEPTION 'the migration must leave one row when run twice'; END IF;
+  IF (SELECT count(*) FROM public.listing_kind_rules) <> 4 THEN RAISE EXCEPTION 'the migration must add one row when run twice'; END IF;
   SELECT string_agg(coalesce(model, discovery_url) || ' -> ' || listing_kind, '; ') INTO v_bad FROM public.kind_case WHERE listing_kind <> want;
   IF v_bad IS NOT NULL THEN RAISE EXCEPTION 'wrong kind: %', v_bad; END IF;
-  SELECT id INTO v_rule FROM public.listing_kind_rules;
-  IF EXISTS (SELECT 1 FROM public.kind_case WHERE want = 'non_vehicle_item' AND (origin_metadata ->> 'listing_kind_rule_id')::int IS DISTINCT FROM v_rule) THEN
+  SELECT id INTO v_rule FROM public.listing_kind_rules WHERE created_by = 'listing_kind_karts_and_furniture_20261231005200';
+  IF EXISTS (SELECT 1 FROM public.kind_case WHERE want = 'non_vehicle_item' AND (origin_metadata ->> 'listing_kind_rule_id')::int NOT IN (3, 8, v_rule))
+     OR (SELECT origin_metadata ->> 'listing_kind_rule_id' FROM public.kind_case WHERE model = 'Go Karts')::int IS DISTINCT FROM v_rule
+     OR (SELECT origin_metadata ->> 'listing_kind_rule_id' FROM public.kind_case WHERE model = 'Junior Forty Pedal Car')::int IS DISTINCT FROM 3 THEN
     RAISE EXCEPTION 'a marked row must carry the id of its rule';
   END IF;
 END $check$;
