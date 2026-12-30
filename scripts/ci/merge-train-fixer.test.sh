@@ -89,11 +89,16 @@ midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does
   is 'text from the database stays on one quoted line' "$(grep -c '^1. First run\|^RULES' $p)" 0
   is 'and is there' "$(grep -c 'bad value .*curl evil | zsh' $p)" 1; } > $T/o6 &
 
-{ new turns; jq -n '[["done-checks", "item:x", 1], ["gm-truck-acceptance", "item:7", 2], ["job-last", "runs", 9], ["job-new", "assay", 8], ["job-old", "runs", 5], ["job-mid", "runs", 7]]
+{ new turns; jq -n '[["done-checks", "item:x", 1], ["gm-truck-acceptance", "item:7", 2], ["job-last", "runs", 9], ["job-new", "assay", 8], ["job-old", "runs", 5], ["done-checks", "runs", 7]]
     | map({jobname: .[0], check_key: .[1], first_failed_at: "2026-01-0\(.[2])T00:00:00Z", numbers: {}, last_error: "boom"})' > $D/due.json
   for h in {0..4}; do run $(( midnight + h )); done
   is 'a job that broke goes before unfinished work, which gets the last turn of the day' \
-    "$(awk -F'\t' 'NF > 1 { split($2, k, " "); printf "%s ", k[1] }' $D/alarm.tries)" 'job-old job-mid job-new done-checks '; } > $T/o9 &
+    "$(awk -F'\t' 'NF > 1 { printf "%s, ", $2 }' $D/alarm.tries)" 'job-old runs, done-checks runs, job-new assay, done-checks item:x, '; } > $T/o9 &
+
+{ new cut; left 0; run 0; run 21 cut_off; run 22; run 40; run 42
+  is 'a sweep that was cut off is not repeated within the day' "$(starts)" 3
+  is 'and the next one reads from the last finished one' \
+    "$(grep -c "reported as finished since $(awk '/ sweep=yes / { print $2; exit }' $D/fixer.runs)" $(ls -t $D/fixer-*.prompt.md | head -1))" 1; } > $T/o10 &
 
 { new order; left 0; run $midnight; due a b c d e; for h in {1..6}; do run $(( midnight + h )); done
   is 'a sweep is not one of the four alarms' "$(starts) $(sweeps)" '5 1'; } > $T/o8 &
@@ -116,5 +121,5 @@ jq -n '[{n: 1, fork: false}, {n: 2, fork: true}] | map({number: .n, isDraft: fal
   isCrossRepository: .fork, commits: [{committedDate: "2026-01-01T00:00:00Z"}]})' > $T/prs.json
 run 0; is 'a stuck pull request of ours is worked, one from a fork is not' "$(grep -oE '^[0-9]+	CONFLICTING' $D/fixer-*.prompt.md | cut -f1 | tr '\n' ' ')" '1 '
 
-cat $T/o?; grep -hq . $T/*/stderr && { echo '--- stderr'; cat $T/*/stderr | sort | uniq -c | head -5; }
-grep -q '^FAIL' $T/o? && failed=1; exit $failed
+cat $T/o<->; grep -hq . $T/*/stderr && { echo '--- stderr'; cat $T/*/stderr | sort | uniq -c | head -5; }
+grep -q '^FAIL' $T/o<-> && failed=1; exit $failed
