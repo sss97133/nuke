@@ -370,7 +370,8 @@ enum FixtureBackend {
     }
 
     static func isReader(_ name: String) -> Bool {
-        readers.contains(name) || name.hasSuffix("_read") || name.hasPrefix("get_") || name.hasPrefix("my_")
+        // mark_notification_read writes, whatever its last word says.
+        readers.contains(name) || (name.hasSuffix("_read") && !name.hasPrefix("mark_")) || name.hasPrefix("get_") || name.hasPrefix("my_")
     }
 
     private static let zipPageLock = NSLock()
@@ -1363,6 +1364,7 @@ enum FixtureBackend {
             }
             return ok(#"{"request_id":"\#(ReviewFixtures.requestID)","status":"\#(ReviewFixtures.requestStatus)"}"#)
         case "respond_contact_request": return ok(#"{"request_id":"\#(args["p_id"] as? String ?? "")","status":"accepted"}"#)
+        case "mark_notification_read": return ok("true")
         case "post_contact_message" where scenario == "guest-request":
             ContactFixtures.replyToGuest(args["p_body"] as? String ?? "")
             return ok(#"{"message_id":"r0","created_at":"2026-12-30T15:00:00Z"}"#)
@@ -1438,6 +1440,7 @@ enum FixtureBackend {
         case "vehicle_images": return ok(persona == .client ? PostJobFixtures.photos : "[]")
         case "profiles": return ok(ParityFixtures.ownRow)
         case "tool_requirement_key_map": return ok(ParityFixtures.toolKeys)
+        case "user_notifications" where scenario == "guest-request": return ok(ContactFixtures.guestNotification)
         default: return ok("[]")
         }
     }

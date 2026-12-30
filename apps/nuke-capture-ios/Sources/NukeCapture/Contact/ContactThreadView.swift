@@ -1,7 +1,7 @@
 // ContactThreadView.swift — one Contact via Nuke conversation.
 //
 // The request and its messages from contact_thread_read; a composer only when the server says
-// can_post (after the recipient accepts). Refreshes on appear and on pull-to-refresh only.
+// can_post (after the recipient accepts). Refreshes on appear, on pull-to-refresh and when a notice comes in.
 
 import SwiftUI
 
@@ -109,6 +109,7 @@ struct ContactThreadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { if loadOnAppear { await load() } }
         .refreshable { await load() }
+        .onChange(of: PhoneNotices.shared.arrivals) { Task { await load() } }
     }
 
     @State private var reads = ReadRequestGuard()

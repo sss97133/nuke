@@ -228,6 +228,7 @@ the following data types and purposes:
 | Precise Location | Yes | Yes | No | App Functionality |
 | Email Address | Yes | Yes | No | App Functionality |
 | User ID | Yes | Yes | No | App Functionality |
+| Device ID (with notices on: Apple's address for this iPhone) | Yes | Yes | No | App Functionality |
 | Product Interaction | Yes | Yes | No | App Functionality, Product Personalization |
 
 "Do you or your third-party partners use data for tracking?" → **No.**

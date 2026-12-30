@@ -356,6 +356,8 @@ struct AccountView: View {
                         .accessibilityIdentifier("account.photos.explanation")
                 }
 
+                NoticeAccountSection()
+
                 // Confirmed work sites — rename in place (optional, never
                 // required; ignition confirms with one tap and defaults the
                 // name to SITE NN). "Sites" → "Work sites" per owner feedback.

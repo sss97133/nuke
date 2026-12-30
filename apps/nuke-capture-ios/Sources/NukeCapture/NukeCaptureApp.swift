@@ -8,7 +8,8 @@
 //   3. Sync on every foreground (scenePhase .active) — iOS gives no daemon,
 //      so foreground + periodic background refresh is the heartbeat. The
 //      common path is the honest one: the owner takes photos at the shop,
-//      opens the app (or iOS wakes it within hours), photos upload.
+//      opens the app (or iOS wakes it within hours), photos upload. The
+//      same wake collects the notices this iPhone hasn't shown yet.
 //   4. On first launch the welcome presents one search and a public market entry.
 //      Visitors get Market and Cars. Account setup and the sharing choice precede
 //      the three additional signed-in destinations.
@@ -19,7 +20,12 @@ import BackgroundTasks
 
 /// UIKit's door for the background upload session: when iOS relaunches the app because transfers
 /// finished with it closed, this hands the completion to the uploader, which inserts the rows first.
+/// Apple's push token comes in here too.
 final class CaptureAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        PhoneNotices.shared.got(token: deviceToken)
+    }
+
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
         guard identifier == Config.uploadSessionID else { completionHandler(); return }
@@ -52,6 +58,7 @@ struct NukeCaptureApp: App {
         Self.registerBackgroundRefresh()
         Self.registerBackgroundBackfill()
         Self.registerRecentUploads()
+        PhoneNotices.startForAccount()
         #if DEBUG
         WorkLiveActivitySample.startIfAsked()
         ExploreBrowseDensity.startFixtureRunOneAcross(fixtureRun: FixtureBackend.isActive)
@@ -441,8 +448,10 @@ struct NukeCaptureApp: App {
         scheduleBackgroundRefresh()
 
         let work = Task { @MainActor in
+            async let notices: Void = PhoneNotices.shared.look()
             let success = await SyncEngine.shared.sync(trigger: .refresh)
             await BackgroundUploader.shared.resumeAndSettle()
+            await notices
             task.setTaskCompleted(success: success)
         }
 
@@ -610,16 +619,25 @@ final class SessionStore: ObservableObject {
             _ = try? await SupabaseService.client.auth.session
             self?.refreshViewerId()
             self?.isSignedIn = SupabaseService.currentUserId != nil
+            Self.tellNotices(signedOut: false)
 
             // Then follow every subsequent auth event.
             for await (event, session) in SupabaseService.client.auth.authStateChanges {
                 // A queued logout or intervening account still ends a review even
                 // if the SDK already reports the original user again.
                 let changed = session.map { $0.user.id.uuidString.lowercased() != self?.viewerId } ?? false
-                self?.refreshViewerId(invalidateReview: changed || event == .signedOut || event == .userDeleted)
+                let signedOut = event == .signedOut || event == .userDeleted
+                self?.refreshViewerId(invalidateReview: changed || signedOut)
                 self?.isSignedIn = SupabaseService.currentUserId != nil
+                Self.tellNotices(signedOut: signedOut)
             }
         }
+    }
+
+    /// Only a sign-out ends the notices: no session can also mean the phone couldn't read it yet.
+    private static func tellNotices(signedOut: Bool) {
+        let owner = SupabaseService.currentUserId
+        if signedOut || owner != nil { PhoneNotices.shared.belongs(to: owner) }
     }
 
     deinit {

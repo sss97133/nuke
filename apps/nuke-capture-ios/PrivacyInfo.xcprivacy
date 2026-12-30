@@ -11,6 +11,8 @@
                             gate and stored with each uploaded row.
     • Email Address       — sign-in credential (Supabase auth).
     • User ID             — Supabase user id keys storage paths and rows.
+    • Device ID           — with notices on, Apple's address for this iPhone,
+                            so the account can be told on it.
     • Product Interaction — signed-in Explore views, opens and choices used
                             for the person's private activity and Browse.
 
@@ -81,6 +83,18 @@
         <dict>
             <key>NSPrivacyCollectedDataType</key>
             <string>NSPrivacyCollectedDataTypeUserID</string>
+            <key>NSPrivacyCollectedDataTypeLinked</key>
+            <true/>
+            <key>NSPrivacyCollectedDataTypeTracking</key>
+            <false/>
+            <key>NSPrivacyCollectedDataTypePurposes</key>
+            <array>
+                <string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSPrivacyCollectedDataType</key>
+            <string>NSPrivacyCollectedDataTypeDeviceID</string>
             <key>NSPrivacyCollectedDataTypeLinked</key>
             <true/>
             <key>NSPrivacyCollectedDataTypeTracking</key>

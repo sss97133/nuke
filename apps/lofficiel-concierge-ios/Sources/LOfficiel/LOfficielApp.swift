@@ -5,7 +5,12 @@ import SwiftUI
 
 @main
 struct LOfficielApp: App {
-    init() { Typeface.ensureRegistered() }
+    @UIApplicationDelegateAdaptor(LOfficielDelegate.self) private var delegate
+
+    init() {
+        Typeface.ensureRegistered()
+        PhoneNotices.startForGuest()
+    }
 
     var body: some Scene {
         WindowGroup {

@@ -15,7 +15,7 @@ struct InquiryForm: View {
 
     @State private var message = ""
     @State private var sending = false
-    @State private var sent = false
+    @State private var sent: IslandRequest?
     @State private var sendFailed = false
 
     private var canSend: Bool { !sending && !message.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -25,12 +25,13 @@ struct InquiryForm: View {
             Text("Tell the house what you’re after — someone will reach out. No checkout, no obligation.")
                 .font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
 
-            if sent {
+            if let sent {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal.fill").foregroundStyle(Color.roomRed)
                     Text("With the house — follow it in Requests.").font(.avenir(14, .medium)).foregroundStyle(Color.roomInk)
                 }
                 .frame(maxWidth: .infinity, minHeight: 60)
+                NoticeAsk(request: sent)
             } else {
                 field("Your request", text: $message, axis: .vertical)
                 // The app's one revenue action must never fail silently
@@ -80,7 +81,7 @@ struct InquiryForm: View {
                                                           slug: slug, page: page, productID: productID),
                     message: message)
                 if r.status == "unsent" { throw URLError(.cannotConnectToHost) }
-                sent = true; sendFailed = false
+                sent = r; sendFailed = false
             } catch { sendFailed = true }
             sending = false
         }

@@ -3,7 +3,12 @@ import SwiftUI
 /// The first screen is an index. Opening a mailbox is separate from signing,
 /// marking a notification read, accepting a request or attaching a receipt.
 struct InboxView: View {
+    /// A tapped notice: the Inbox opens on what it is about.
+    var arrived: PhoneNotice? = nil
     @StateObject private var reader = WorkConsoleReader()
+    @State private var question = NoticeQuestion()
+    @State private var opened: PhoneNotice?
+    @State private var began = false
 
     var body: some View {
         NavigationStack {
@@ -44,19 +49,28 @@ struct InboxView: View {
                              status: unread)
                 }
                 .accessibilityIdentifier("inbox.updates")
+                NoticeInboxRow(question: question)
             }
             .navigationTitle("Inbox")
+            .navigationDestination(item: $opened) { NotificationArrival(id: $0.about) }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink("Jobs") { WorkOrdersView() }
                         .accessibilityIdentifier("inbox.jobs")
                 }
             }
+            .task {
+                if !began { began = true; opened = arrived }
+                await question.appear()
+            }
             .task { await reader.loadInboxSections() }
             .refreshable { await reader.loadInboxSections() }
+            .onChange(of: PhoneNotices.shared.arrivals) { Task { await reader.loadInboxSections() } }
             .onReceive(reader.$notifications) {
                 guard case .loaded(let page) = $0 else { return }
                 InboxBadgeStore.shared.update(unread: page.unread, owner: SupabaseService.currentUserId)
+                // Read here, on the web or on another phone: its notice has nothing left to say.
+                PhoneNotices.shared.clear(Set(page.rows.filter(\.isRead).compactMap { UUID(uuidString: $0.id) }))
             }
         }
     }

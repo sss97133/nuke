@@ -4,8 +4,8 @@
 // Opening a row marks it read through mark_notification_read and shows its subject: the job, the
 // conversation, the vehicle or the organization, or the page on nuke.ag when the app has no screen
 // for it. A row with no subject is marked read in place. "Mark all read" calls
-// mark_all_notifications_read. Lists refresh when Work appears and on pull-to-refresh; there is no
-// push or background polling.
+// mark_all_notifications_read. Lists refresh when Work appears, on pull-to-refresh and when a notice
+// comes in (AccountNotices.swift).
 
 import SwiftUI
 

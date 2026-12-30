@@ -71,7 +71,7 @@ enum ContactFixtures {
                  message: "Is the truck still for sale?", messages: 0))
          ],
          "limits":{"requests_per_day":10,"requests_sent_last_day":3,"messages_per_thread_per_day":200},
-         "delivery":"in_app only; no e-mail, SMS or push","contact_fields":"never exposed"}
+         "delivery":"in_app, and a notice on each phone that asked for one; no e-mail or SMS","contact_fields":"never exposed"}
         """
     }
 
@@ -107,11 +107,20 @@ enum ContactFixtures {
         """
     }
 
+    /// The Inbox line of that request, and the notice of it on this iPhone (NUKE_FIXTURE_NOTICES).
+    static let phoneNotice = PhoneNotice(id: UUID(), request_id: nil, notification_id: UUID(uuidString: "00000000-0000-4000-8000-00000000f001"),
+                                         title: "Fixture House: Villa Fixture", body: "Guest request")
+    static let guestNotification = """
+    [{"id":"00000000-0000-4000-8000-00000000f001","type":"contact_request","notification_type":"guest_request",
+      "title":"Fixture House: Villa Fixture","message":"Is the villa free from 9 to 16 January? We are six.",
+      "metadata":{"contact_request_id":"\(guestRequestId)"},"is_read":false,"read_at":null,"created_at":"2026-12-30T14:05:00Z"}]
+    """
+
     static var guestInbox: String {
         """
         {"viewer":{"context":"self","slots":[]},"as_of":"2026-12-30T15:00:00Z","incoming":[\(guestRequest(guestLock.withLock { guestReplies }))],"outgoing":[],
          "limits":{"requests_per_day":10,"requests_sent_last_day":0,"messages_per_thread_per_day":200},
-         "delivery":"in_app only; no e-mail, SMS or push","contact_fields":"never exposed"}
+         "delivery":"in_app, and a notice on each phone that asked for one; no e-mail or SMS","contact_fields":"never exposed"}
         """
     }
 

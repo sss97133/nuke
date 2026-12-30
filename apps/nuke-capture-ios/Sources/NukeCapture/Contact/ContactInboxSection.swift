@@ -2,8 +2,8 @@
 //
 // Incoming requests can be accepted or declined; outgoing ones withdrawn while pending. Each row
 // names the counterpart by public handle (or "Unnamed party") and what the request is about, and
-// opens its thread. The list refreshes when Inbox appears and on pull-to-refresh; there is no
-// background polling, push or email.
+// opens its thread. The list refreshes when Inbox appears, on pull-to-refresh and when a notice comes
+// in. No e-mail or SMS is sent.
 
 import SwiftUI
 

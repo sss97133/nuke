@@ -10,7 +10,8 @@
 // request stays on the phone. Nothing leaves later unless the guest taps again.
 //
 // Nothing is sent to any supplier and no payment is taken. The house is told by
-// concierge-notify, which sweeps new rows every five minutes.
+// concierge-notify, which sweeps new rows every five minutes. The guest who asked for it is told
+// on this phone when the house answers (RequestNotices.swift).
 
 import Combine
 import SwiftUI
@@ -88,7 +89,23 @@ final class RequestStore {
     /// The device identity the house already keys requests on.
     var clientId: UUID { UUID(uuidString: DeviceID.value) ?? UUID() }
 
+    #if DEBUG
+    /// A screen test of the notices (`PhoneNotices.rehearse`). The house receives every request, in memory only, and a tapped
+    /// notice is about one it has answered.
+    static let noticeTest = GuideStore.testing ? ProcessInfo.processInfo.environment["LOFFICIEL_TEST_NOTICES"] : nil
+    #endif
+
     private init() {
+        #if DEBUG
+        if let test = Self.noticeTest {
+            if test.hasPrefix("tap") {
+                var asked = IslandRequest(id: UUID(), kind: "restaurant", subject: "Table for two", context: [:], createdAt: .now, status: "requested")
+                asked.houseReply = "Eight o’clock is yours."; asked.houseReplyAt = .now
+                requests = [asked]
+            }
+            return
+        }
+        #endif
         if let data = UserDefaults.standard.data(forKey: key),
            let saved = try? JSONDecoder.iso.decode([IslandRequest].self, from: data) {
             requests = saved.map { original in
@@ -100,6 +117,9 @@ final class RequestStore {
     }
 
     private func persist() {
+        #if DEBUG
+        if Self.noticeTest != nil { return }
+        #endif
         if let data = try? JSONEncoder.iso.encode(requests) {
             UserDefaults.standard.set(data, forKey: key)
         }
@@ -207,6 +227,7 @@ final class RequestStore {
         await askHouse(fresh: fresh)
         guard !saves else { return keep(r) }
         #if DEBUG
+        if Self.noticeTest != nil { r.acknowledge("requested"); replace(r); return r }
         if GuideStore.testing { return keep(r) }
         #endif
         struct Params: Encodable {
@@ -495,6 +516,7 @@ struct RequestSummary: View {
                 UnsentNote(request: request)
             } else {
                 Text("The answer appears in Plans, under Requests, on this phone.").font(.avenir(14))
+                NoticeAsk(request: request)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

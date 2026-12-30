@@ -206,9 +206,18 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 - **H6.1 Conversation** (`GuideConversation`). Every request that has left the phone has one: what was asked, what the
   house answered, and a line to write back. The status on a page opens its own conversation. Read and written through
   `/api/island/thread` with the request and device ids. An unsent line stays on the phone until it has a receipt.
+- **H7 Notices on this phone** (`RequestNotices.swift` over `apps/shared-ios/PhoneNotices.swift`). Under the first request the
+  house has: one line and **Tell me** (`NoticeAsk`, in H5.1's receipt, a yacht's request and "Ask the house"). It is shown
+  once. Refused or left alone, it does not come back; the switch stands in Guide preferences (`NoticeChoice`).
+  A notice says that the house answered or moved the request along, and the request's subject, never the words. A tap opens
+  H6.1 (`NoticeArrival`), over a page that is already open.
+  Apple's push brings it once the server has an Apple key. Until then, and for what a push misses, the app asks when iOS
+  wakes it (`ag.nuke.lofficiel.notices`) or when it is opened, so the text never promises a time. Doors:
+  `device_notice_register`, `device_notice_fetch`, `device_notice_withdraw`.
 
 DEBUG hooks: `LOFFICIEL_DEBUG_UNIT=<unit_id>` opens that villa; `LOFFICIEL_UITEST=1` prefixes request subjects with
-"TEST (app proof, ignore)". Proof: `UITests/IslandProofTests.swift`.
+"TEST (app proof, ignore)"; with `LOFFICIEL_GUIDE_TEST=1`, `LOFFICIEL_TEST_NOTICES=allow|refuse|tap|tap-later` stands in for iOS
+and the house, so nothing is asked or sent. Proof: `UITests/IslandProofTests.swift`, `UITests/NoticeTests.swift`.
 
 ---
 

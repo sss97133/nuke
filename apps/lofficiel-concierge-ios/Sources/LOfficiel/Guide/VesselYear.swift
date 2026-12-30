@@ -149,9 +149,12 @@ struct VesselRequest: View {
                 Section {
                     Text(asked.status == "unsent" ? "No receipt yet" : RequestLadder.label(asked.status)).font(.headline)
                         .accessibilityIdentifier("yacht.request.status")
-                    Text(asked.status == "unsent"
-                         ? requests.unsentLine(asked)
-                         : "Request received. Check Requests for a reply. Nothing is held until the broker confirms.")
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(asked.status == "unsent"
+                             ? requests.unsentLine(asked)
+                             : "Request received. Check Requests for a reply. Nothing is held until the broker confirms.")
+                        NoticeAsk(request: asked)
+                    }
                 }
             } else {
                 Section {

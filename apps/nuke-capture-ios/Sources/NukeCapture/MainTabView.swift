@@ -12,6 +12,9 @@ struct MainTabView: View {
     private var fullAccess: Bool { photoScope == .full }
     @State private var nav = NukeNavigationModel()
     @State private var showingProfile = false
+    @State private var notices = PhoneNotices.shared
+    /// The tapped notice the Inbox opens on. Each one starts the Inbox over, so its page is never under one left open there.
+    @State private var arrived: PhoneNotice?
     /// "<account scope>|<destination>": restores the place when the system rebuilds the scene (a fold, an
     /// unfold, a move between displays), never across accounts.
     @SceneStorage("nuke.destination") private var storedDestination = ""
@@ -58,7 +61,8 @@ struct MainTabView: View {
                         .environment(nav.photoFields)
                 }
                 Tab(NukeDestination.inbox.title, systemImage: NukeDestination.inbox.systemImage, value: NukeDestination.inbox) {
-                    InboxView()
+                    InboxView(arrived: arrived)
+                        .id(arrived)
                         .environment(nav.inboxFields)
                 }
                 .badge(inboxBadge.badge)
@@ -97,13 +101,16 @@ struct MainTabView: View {
         .id(accountScope)
         // Another account's open vehicle pages are dropped with the old model.
         .onChange(of: accountScope, initial: true) { old, new in
-            if old != new { showingProfile = false; nav = NukeNavigationModel() }
+            if old != new { showingProfile = false; arrived = nil; nav = NukeNavigationModel() }
             let request = sceneLaunch == Self.launchID ? storedDestination : ""
             nav.destination = Self.launchDestination(stored: request, accountScope: new,
                                                      signedIn: session.isSignedIn, fullAccess: fullAccess)
             storedDestination = NukeNavigationModel.stored(nav.destination, accountScope: new)
             sceneLaunch = Self.launchID
+            openTapped()
         }
+        .onChange(of: notices.tapped) { openTapped() }
+        .onChange(of: notices.arrivals) { Task { await inboxBadge.refresh() } }
         .onChange(of: nav.destination) { _, d in
             storedDestination = NukeNavigationModel.stored(d, accountScope: accountScope)
         }
@@ -132,6 +139,15 @@ struct MainTabView: View {
                 Task { await ReactorIcon.refresh(signedIn: session.isSignedIn) }
             }
         }
+    }
+
+    /// A tapped notice opens in the Inbox. With a sheet up it opens over that instead, and closing it leads back.
+    private func openTapped() {
+        guard session.isSignedIn, let notice = notices.tapped else { return }
+        notices.tapped = nil
+        if PhoneNotices.opensOver(NotificationArrivalSheet(id: notice.about).modifier(VehicleSavePresenter()).environmentObject(session)) { return }
+        arrived = notice
+        nav.destination = .inbox
     }
 
     private func rereadPhotoGrant() {

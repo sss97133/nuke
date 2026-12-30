@@ -50,12 +50,13 @@ The app has no account and nothing to buy. Everything opens without signing in.
 "Request" and "Send to the house" write to a real person at L'Officiel St Barth. Please put "App Review" in the note.
 Villas: Search, then Villas, or the Villas button on the map. Yachts are shown from public radio (AIS) signals.
 Location is asked for only when sorting areas by distance, and stays on the phone.
+Notices are optional. The app asks once, after a request is sent; the switch is in Plans, Guide preferences.
 
 ## App Privacy answers (they match `PrivacyInfo.xcprivacy`)
 
 | Data | Why | Linked to the person | Tracking |
 |---|---|---|---|
-| Device ID (a number the app makes for itself) | app functionality: the answer finds the phone that asked | yes | no |
+| Device ID (a number the app makes for itself and, with notices on, Apple's address for this phone) | app functionality: the answer finds the phone that asked | yes | no |
 | Other user content (dates, guests, the note) | app functionality | yes | no |
 | Emails or text messages (what is written to the house) | app functionality | yes | no |
 | Product interaction, only if switched on in Plans, Guide preferences | analytics | no | no |

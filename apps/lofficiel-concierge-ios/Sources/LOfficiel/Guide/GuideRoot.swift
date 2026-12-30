@@ -10,6 +10,7 @@ enum Edition {
 
 struct GuideRoot: View {
     @State private var store = GuideStore()
+    @State private var notices = PhoneNotices.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
@@ -52,9 +53,17 @@ struct GuideRoot: View {
                 UnitDossier(pin:pin, onShowOnMap: { _ in
                     store.returnTo(.map)
                 })
+            case .notice(let request): NoticeArrival(request:request)
             }
         }
         .environment(store)
+        .onChange(of:notices.tapped, initial:true) {
+            guard let notice = notices.tapped else { return }
+            notices.tapped = nil
+            // UIKit presents it there, and the page inherits nothing from this one.
+            if !PhoneNotices.opensOver(NoticeArrival(request:notice.request_id).environment(store)) { store.sheet = .notice(notice.request_id) }
+        }
+        .onChange(of:notices.arrivals) { Task { await RequestStore.shared.refresh() } }
         .onChange(of:phase) { _, value in
             if value == .background { store.activity.resetVisit() }
         }

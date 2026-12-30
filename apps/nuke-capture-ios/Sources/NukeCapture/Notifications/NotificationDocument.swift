@@ -218,6 +218,26 @@ enum NotificationReaders {
         }
     }
 
+    /// One of the account's rows, for a tapped notice.
+    static func one(_ id: String) async -> JobLoad<UserNotification> {
+        guard let uid = SupabaseService.currentUserId else {
+            return .refused(JobRefusal(reader: table, kind: .signInNeeded, title: "Sign in to see this",
+                                       detail: "Notifications are shown to signed-in accounts."))
+        }
+        do {
+            let data = try await SupabaseService.client.from(table).select(columns)
+                .eq("user_id", value: uid).eq("id", value: id).execute().data
+            guard let row = try NotificationPage.decode(data, total: nil, unread: nil, limit: 1).rows.first else {
+                return .refused(JobRefusal(reader: table, kind: .unavailable, title: "No longer in your Inbox",
+                                           detail: "The notification this notice was about is gone."))
+            }
+            return .loaded(row)
+        } catch {
+            NSLog("NukeCapture %@ failed: %@", table, String(describing: error))
+            return .refused(JobReaders.refusal(table, error))
+        }
+    }
+
     /// The server's unread count for this account; nil when it did not answer.
     static func unreadCount() async -> Int? {
         guard let uid = SupabaseService.currentUserId else { return nil }

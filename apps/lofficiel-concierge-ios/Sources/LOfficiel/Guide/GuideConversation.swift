@@ -83,6 +83,9 @@ struct GuideConversation: View {
                 }
                 await refresh()
             }.refreshable { await refresh() }
+            .onAppear { PhoneNotices.shared.opened(request.id) }
+            .onDisappear { PhoneNotices.shared.closed(request.id) }
+            .onChange(of:PhoneNotices.shared.arrivals) { Task { await refresh() } }
     }
 
     private func bubble(_ text: String, from: String, date: Date?, mine: Bool) -> some View {
@@ -110,6 +113,13 @@ struct GuideConversation: View {
     }
 
     private func load() async {
+        #if DEBUG
+        if RequestStore.noticeTest != nil, let reply = current.houseReply {
+            messages = [Message(id:request.id,sender:"house",body:reply,created_at:Date.now.ISO8601Format())]
+            loaded = true
+            return
+        }
+        #endif
         do {
             let result = try await call(Conversation.self)
             guard result.id == request.id else { throw URLError(.badServerResponse) }

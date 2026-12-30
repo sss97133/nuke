@@ -26,6 +26,8 @@ enum GuidePage: Hashable {
 enum GuideSheet: Identifiable {
     case calendar, consult, evening, inbox, shelf, today, preferences
     case place(IslandPin)
+    /// A tapped notice, by the request it is about.
+    case notice(UUID?)
     var id: String {
         switch self {
         case .calendar: "calendar"
@@ -36,6 +38,7 @@ enum GuideSheet: Identifiable {
         case .shelf: "shelf"
         case .preferences: "preferences"
         case let .place(pin): "place/" + pin.id
+        case let .notice(request): "notice/" + (request?.uuidString ?? "")
         }
     }
 }

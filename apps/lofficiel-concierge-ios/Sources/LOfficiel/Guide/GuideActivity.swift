@@ -174,7 +174,7 @@ struct GuideChoices: View {
         ScrollView {
             VStack(alignment:.leading,spacing:18) {
                 Text("Your guide").font(.didot(41)).tracking(-1.3)
-                Text("Both choices are optional. Explore, save and find matches with either one off.")
+                Text("Every choice is optional. Explore, save and find matches with all of them off.")
                     .foregroundStyle(Color.roomInkSoft).fixedSize(horizontal:false,vertical:true)
                 Divider()
                 Eyebrow("On this device")
@@ -203,6 +203,9 @@ struct GuideChoices: View {
                 if activity.sharing, let status = activity.delivery {
                     Text(status).font(.footnote).foregroundStyle(Color.roomInkSoft).accessibilityIdentifier("choices.delivery")
                 }
+                Divider()
+                NoticeChoice()
+                Divider()
                 if let url = URL(string:MagazineService.webBase+"/privacy") {
                     Link("Privacy policy",destination:url).font(.subheadline.weight(.medium)).frame(minHeight:44)
                 }
