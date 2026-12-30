@@ -25,31 +25,11 @@
   ],
   "groups": [
     {
-      "name": "Lens",
+      "name": "Marble",
       "layers": [
         {
-          "image-name": "lens.svg",
-          "name": "lens",
-          "glass": true
-        }
-      ],
-      "specular": true,
-      "translucency": {
-        "enabled": true,
-        "value": 0.35
-      },
-      "shadow": {
-        "kind": "none",
-        "opacity": 0
-      },
-      "lighting": "individual"
-    },
-    {
-      "name": "Reaction",
-      "layers": [
-        {
-          "image-name": "reaction.svg",
-          "name": "reaction",
+          "image-name": "marble.png",
+          "name": "marble",
           "glass": false
         }
       ],
@@ -57,25 +37,6 @@
       "shadow": {
         "kind": "none",
         "opacity": 0
-      }
-    },
-    {
-      "name": "Vessel",
-      "layers": [
-        {
-          "image-name": "vessel.svg",
-          "name": "vessel",
-          "glass": true
-        }
-      ],
-      "specular": true,
-      "translucency": {
-        "enabled": false,
-        "value": 0
-      },
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.6
       }
     }
   ],
