@@ -201,7 +201,7 @@ CREATE FUNCTION pg_temp.answer() RETURNS void LANGUAGE sql AS $$
 CREATE FUNCTION pg_temp.week() RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE r jsonb; before bigint;
 BEGIN
-  UPDATE island.place_photo_check SET asked_at = asked_at - interval '7 days';
+  UPDATE island.place_photo_check SET asked_at = asked_at - interval '4 days 20 hours';  -- from a run by hand on a Wednesday to Monday's
   FOR i IN 1..200 LOOP
     SELECT coalesce(max(id), 0) INTO before FROM net.asked;
     r := public.island_check_place_photos();
@@ -224,8 +224,9 @@ BEGIN
   ASSERT (SELECT bool_and(headers ->> 'Range' = 'bytes=0-0' AND headers ->> 'User-Agent' = 'photo-check/1.0' AND waits = 15000) FROM net.asked), 'one byte, by our own plain name';
   ASSERT (SELECT reading ->> 'status' = 'passed' AND attempt_error IS NULL AND fresh_for > refresh_every FROM public.job_assay_readings WHERE jobname = 'island-check-place-photos'), 'the output check';
   ASSERT (SELECT bool_and(bytes = 20000 AND loaded_at > now()) FROM island.place_photo WHERE ord IS NOT NULL), 'the size and the day are kept up';
-  -- the same week it asks nothing more
-  ASSERT public.island_check_place_photos() = '{"due": 0}' AND (SELECT count(*) FROM net.asked) = 60, 'asked twice in a week';
+  -- the same day it asks nothing more
+  UPDATE island.place_photo_check SET asked_at = asked_at - interval '20 hours';
+  ASSERT public.island_check_place_photos() = '{"due": 0}' AND (SELECT count(*) FROM net.asked) = 60, 'asked twice in a day';
 
   -- a first photo dies, one becomes a page, one grows too heavy, a small copy dies; a refusal and a silence prove nothing
   INSERT INTO public.web VALUES ('https://pictures.test/p4-1.jpg', 404, 'text/html', 100), ('https://pictures.test/p4-3.jpg', 200, 'text/html', 100),

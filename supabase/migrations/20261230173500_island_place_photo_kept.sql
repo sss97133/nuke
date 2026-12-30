@@ -33,6 +33,7 @@ CREATE TABLE island.place_site_read (
 COMMENT ON TABLE island.place_site_read IS
   'What a St Barth place''s own site gave when it was read for photographs, once and politely. refused: robots.txt or the server said no, and it is left alone. no photo: its pages show none of this place. leads elsewhere: the address opens somebody else''s site.';
 
+-- guardrail-allow(center-key-fk): island.place_photo.photo_id: this table's own row number, counted here; it names no vehicle photo, and vehicle_images holds none of these
 CREATE TABLE island.place_photo (
   photo_id    bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   org_id      uuid REFERENCES public.organizations (id) ON DELETE CASCADE,
@@ -278,7 +279,7 @@ BEGIN
      WHERE s.thumb_url IS NOT NULL
   ), state AS (
     SELECT a.*, lower(substring(a.url FROM '^https://([^/:?#]+)')) AS host, c.heard_at IS NULL AND c.photo_id IS NOT NULL AS open,
-           c.photo_id IS NULL OR c.asked_at < v_began - interval '6 days' AS due
+           c.photo_id IS NULL OR c.asked_at < v_began - interval '1 day' AS due
       FROM address a LEFT JOIN island.place_photo_check c ON c.photo_id = a.photo_id AND c.copy = a.copy
   ), turn AS (
     SELECT s.*, row_number() OVER (PARTITION BY s.host, s.due ORDER BY s.copy DESC, s.photo_id)
@@ -336,7 +337,7 @@ BEGIN
 END
 $fn$;
 COMMENT ON FUNCTION public.island_check_place_photos() IS
-  'One step of the weekly check of island.place_photo: hears the open answers, asks at most four more addresses per site, and when all have been asked applies the verdicts and writes the output check. Call it until it returns a status; it asks nothing again for six days.';
+  'One step of the weekly check of island.place_photo: hears the open answers, asks at most four more addresses per site, and when all have been asked applies the verdicts and writes the output check. Call it until it returns a status; it asks nothing again for a day, so a run by hand never leaves Monday''s with nothing to ask.';
 
 REVOKE ALL ON FUNCTION island.photo_answer(integer, text, bigint, integer), public.island_land_place_photos(jsonb), public.island_land_place_about(jsonb),
   public.island_check_place_photos() FROM PUBLIC, anon, authenticated, service_role;
