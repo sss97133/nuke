@@ -27,7 +27,8 @@ Nuke is pre-launch, and production is the test environment.
 **Start at the atlas.** It is computed from the live database, so it is always current:
 - `v_schema_atlas` has one row per table: live activity (written / read-only / idle), rows, size,
   description, columns described, owners, writers, triggers and links.
-- `v_job_health` does the same for scheduled jobs.
+- `v_job_health` does the same for scheduled jobs. `passed` means a fresh check of the job's output passed; `unchecked`
+  means it ran without an error and nothing has checked what it produced, so do not report it as working.
 
 For example: `scripts/data/q.sh "select * from v_schema_atlas where table_name = 'vehicles'"`.
 `docs/ledger/` is an older snapshot. Before you decide any function or table is alive or dead, check
