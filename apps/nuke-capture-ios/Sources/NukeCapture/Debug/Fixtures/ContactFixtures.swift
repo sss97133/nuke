@@ -4,6 +4,8 @@
 // is ever sent to production.
 
 #if DEBUG
+import Foundation
+
 enum ContactFixtures {
     static let profileId = "00000000-0000-4000-8000-0000000000c1"
 

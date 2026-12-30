@@ -31,6 +31,49 @@ final class CardCabinetsTests: XCTestCase {
         XCTAssertEqual(actual, expected)
     }
 
+    private func shelf() -> KeptCabinets {
+        KeptCabinets(file: .temporaryDirectory.appending(path: "cases-\(UUID().uuidString).json"))
+    }
+
+    /// A server slower than the budget shows the cases this phone kept, and its late answer is kept for the next opening.
+    func testASlowReadShowsTheKeptCasesAndKeepsTheLateAnswer() async throws {
+        let shelf = shelf(), old = cabinets, late = Array(cabinets.dropLast())
+        defer { try? FileManager.default.removeItem(at: shelf.file) }
+        shelf.keep(old)
+        let shown = try await CardCabinets.read(budget: .milliseconds(50), shelf: shelf) {
+            try await Task.sleep(for: .milliseconds(400))
+            return late
+        }
+        XCTAssertEqual(shown, old)
+        for _ in 0..<40 where shelf.kept() == old { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(shelf.kept(), late)
+    }
+
+    func testAnAnswerInTimeReplacesTheKeptCases() async throws {
+        let shelf = shelf(), old = cabinets, new = Array(cabinets.dropLast())
+        defer { try? FileManager.default.removeItem(at: shelf.file) }
+        shelf.keep(old)
+        let shown = try await CardCabinets.read(budget: .seconds(2), shelf: shelf) { new }
+        XCTAssertEqual(shown, new)
+        XCTAssertEqual(shelf.kept(), new)
+    }
+
+    /// Nothing kept, or kept too long ago, and the read still fails as a failure.
+    func testWithoutBelievableCasesTheReadFails() async {
+        let shelf = shelf()
+        defer { try? FileManager.default.removeItem(at: shelf.file) }
+        let failing: @Sendable () async throws -> [CardCabinet] = { throw URLError(.notConnectedToInternet) }
+        do { _ = try await CardCabinets.read(budget: .seconds(2), shelf: shelf, fetch: failing); XCTFail("Nothing was kept") }
+        catch { XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet) }
+        shelf.keep(cabinets)
+        do {
+            _ = try await CardCabinets.read(budget: .seconds(2), shelf: shelf, now: .now.addingTimeInterval(25 * 3600), fetch: failing)
+            XCTFail("Kept a day ago")
+        } catch { XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet) }
+        shelf.keep([])
+        XCTAssertEqual(shelf.kept(), cabinets, "An empty answer replaces nothing")
+    }
+
     func testStalledLookupCancelsAndUsesFailurePath() async {
         let cancelled = expectation(description: "cabinet request cancelled")
         do {
