@@ -13,6 +13,8 @@ BEGIN IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAIL: %', label; END IF; 
 CREATE TABLE public.vehicles(id uuid PRIMARY KEY, make text, status text, asking_price numeric, is_public boolean, deleted_at timestamptz, pad text);
 CREATE TABLE public.vehicle_location_observations(id bigserial PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), county_fips text, postal_code text,
   source_type text, confidence real, pad text);
+-- A helper process's pages are not counted by t_table_reads(): with helpers the same read counts 1,184 to 2,397 pages, without them 2,681.
+SET max_parallel_workers_per_gather = 0;
 SELECT setseed(0.42);
 INSERT INTO public.vehicles
 SELECT md5(g::text)::uuid, (ARRAY['Alpha',' alpha ','ALPHA','Beta','Gamma','',' ',NULL])[1 + floor(random()*8)::int],

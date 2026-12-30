@@ -103,7 +103,7 @@ in_actions=false
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then in_actions=true; fi
 
 start_server() {  # start_server <k>: worker k's own server; where it answers goes to $work/server.<k>/address
-  local d="$work/server.$1" port i
+  local d="$work/server.$1" host port i
   mkdir -p "$d"
   if [[ "$mode" == local ]]; then
     "$pg_bin/initdb" -D "$d/data" -U postgres -A trust -E UTF8 --locale-provider=icu --icu-locale=en-US \
@@ -126,6 +126,10 @@ start_server() {  # start_server <k>: worker k's own server; where it answers go
     "${psql[@]}" -qAt -h localhost -p "$port" -d postgres -c 'SELECT 1' >/dev/null
     echo "localhost $port" >"$d/address"
   fi
+  # No autovacuum. It locks a table while a contract is changing it (a deadlock stopped an unrelated pull request on 2026-12-30) and
+  # changes plans halfway through; a database here lives for seconds and needs none.
+  read -r host port <"$d/address"
+  "${psql[@]}" -qAt -h "$host" -p "$port" -d postgres -c 'ALTER SYSTEM SET autovacuum = off' -c 'SELECT pg_reload_conf()' >/dev/null
 }
 use_server() {  # use_server <k>: later commands in this shell go to worker k's server
   read -r PGHOST PGPORT <"$work/server.$1/address"
