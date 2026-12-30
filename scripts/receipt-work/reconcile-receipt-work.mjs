@@ -193,9 +193,13 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 
   let vehicles = many('--vehicle-id');
   if (!vehicles.length) vehicles = await discoverVehicles(db, userId);
-  const nextPhotosFor = new Set(nextPhotos > 0 ? [nextPhotosVehicle(vehicles), ...await justAnswered(db, userId)] : []);
   const summary = { run_id: runId, producer_version: version, window_days: windowDays, dry_run: noDb, vehicles: {}, written: 0, unchanged: 0,
     superseded: 0, retracted: 0, judgments: 0, judgments_inserted: 0, judgments_revived: 0, judgments_unchanged: 0, judgments_kept_answered: 0, judgments_retired: {}, errors: [] };
+  const nextPhotosFor = new Set(nextPhotos > 0 ? [nextPhotosVehicle(vehicles)] : []);
+  if (nextPhotos > 0) {
+    // without this list the vehicle in turn is still asked about, and every vehicle still gets its ordinary pass
+    try { for (const v of await justAnswered(db, userId)) nextPhotosFor.add(v); } catch (e) { summary.just_answered_failed = e.message.slice(0, 200); }
+  }
   const scratch = [];
   const rpc = (fn, body) => db.req(`rpc/${fn}`, { method: 'POST', body: JSON.stringify(body) });
   const supersede = (priorId, newId, reason) => db.req(`garage_derivation_evidence?id=eq.${priorId}&superseded_at=is.null`, { method: 'PATCH',

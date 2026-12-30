@@ -139,6 +139,7 @@ function fakeDb(state) {
       const id = q('id').slice(3); const e = state.evidence.find((x) => x.id === id); Object.assign(e, body); return ok();
     }
     if (path === 'evidence_judgment_requests' && q('answered_at')) {
+      if (state.recentFailure) return { ok: false, status: 400, text: async () => 'no such filter' };
       const since = q('answered_at').slice(4);
       return ok((state.judgments ?? []).filter((j) => q('status') === `eq.${j.status}` && j.answered_at >= since).map((j) => ({ vehicle_id: j.vehicle_id })));
     }
@@ -390,5 +391,8 @@ test('an answer opens its vehicle\'s next questions on the next run, the vehicle
   assert.deepEqual(fresh.raised.map((r) => [r.subject_id, r.params.round]), [[row.item_id, 2]], 'the answer opened round two');
   const { fetchFn } = fakeDb(answeredAgo(60)); const db = { req: async (p) => JSON.parse(await (await fetchFn(`https://x.supabase.co/rest/v1/${p}`)).text()) };
   assert.deepEqual(await justAnswered(db, row.user_id), [], 'an old answer waits for its vehicle\'s turn');
+  const broken = { ...answeredAgo(9), recentFailure: true, links: [{ vehicle_id: V1 }] }; const c = await runWith(broken, ['--keep-answered', '--next-photos', '4']);
+  assert.deepEqual(c.summary.errors, []); assert.match(c.summary.just_answered_failed, /no such filter/);
+  assert.deepEqual(broken.raised.map((r) => r.params.round), [2], 'without the list the vehicle in turn is still asked about');
   const off = answeredAgo(9); assert.equal(looked((await runWith(off, ['--keep-answered'])).calls).size, 0, 'off stays off');
 });
