@@ -23,8 +23,21 @@ struct LiveAuction: Decodable, Identifiable, Hashable {
     private(set) var bidCount: Int? = nil
     /// What the lot opens at while nobody has bid. Never a bid.
     private(set) var openingPrice: Double? = nil
+    /// When the house's reader last read this lot. Nil when no read is on record, on an older board and on a
+    /// Bring a Trailer lot.
+    private(set) var readAt: Date? = nil
     /// Only when the board says so: a count of zero, or the 0 Bring a Trailer's board carries before the first bid.
     var hasNoBids: Bool { (currentBid ?? 0) <= 0 && (bidCount == 0 || (house == nil && currentBid == 0)) }
+    /// The row's line when it has no bid to print. The board withholds the bid and the count once its last read
+    /// is older than the house allows, and somebody may have bid since: say when it was read, not that nobody has.
+    func noBidLine(now: Date) -> String {
+        let reserve = noReserve ? "no reserve" : nil
+        if !hasNoBids, let readAt {
+            return ["Last read " + ExploreAnalytics.ago(readAt, now: now), reserve].compactMap { $0 }.joined(separator: " · ")
+        }
+        return ["No bids yet", openingPrice.map { "opens at " + LiveMoney.text($0, currency: currency) }, reserve]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
     private(set) var endsAt: String?
     let updatedAt: String?
     let listedAt: String?
@@ -102,6 +115,7 @@ struct LiveAuction: Decodable, Identifiable, Hashable {
             // Sent after the first 14 slots since 20261230051500. An older board ends before them.
             if !c.isAtEnd { bidCount = int() }
             if !c.isAtEnd { openingPrice = num() }
+            if !c.isAtEnd { readAt = ProfileClock.date(str()) }
             band = nil
             endsAtDate = ProfileClock.date(endsAt)
             listedAtDate = ProfileClock.date(listedAt)
@@ -2004,8 +2018,7 @@ struct LiveBoardView: View {
                         live: CardFoilLive.strength(endsAt: lot.endsAtDate, now: ServerClock.now(now))) {
             HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
                 if bid == nil {
-                    Text(["No bids yet", lot.openingPrice.map { "opens at " + LiveMoney.text($0, currency: lot.currency) },
-                          lot.noReserve ? "no reserve" : nil].compactMap { $0 }.joined(separator: " · "))
+                    Text(lot.noBidLine(now: ServerClock.now(now)))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 if selection?.houseCounts.count ?? 0 > 1 || lot.house != nil {
