@@ -262,6 +262,15 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    table built for the reply. A status such as proven or contradicted exists only with a proof reference.
    An agent's own judgment is labelled as judgment and never seeded into a table. (Skylar, 2026-10-29:
    "you can only cite from the db".)
+6. **Where a value came from decides who sees it, not what it looks like.** (Skylar, 2026-12-30: "if you find a phone
+   number, rather than calling it private information it first has to be categorized as a phone number, source cited and
+   connected to the data. then its as simple as labeling that".)
+   - From a public page: file it as a typed value with its source, page, row and car. A phone number or email address in an
+     ad or an auction comment is a row of `contact_points`; whether a visitor sees the value is the label on its type
+     (`observation_properties.visibility`: shown, masked or hidden). Do not call it private or a leak, and do not write
+     another mask or hide another row for it.
+   - From a user: land the row with the user's key, so row-level security closes it there. Do not sort it later by what it
+     looks like.
 
 ## Writes and deploys
 Merging to `main` auto-deploys, and that is intended; see **Merge policy**.

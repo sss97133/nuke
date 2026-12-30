@@ -85,6 +85,10 @@ Not yet decided:
   changes as new evidence lands.
 - A value is promoted only through witnesses: a photo reading, a cited document page, shop paper or a VIN
   decode. A slot that can hold one value and has two shows a conflict. It never silently overwrites.
+- Where a value came from decides who sees it, not what it looks like (Skylar, 2026-12-30). A phone number on a public
+  page is a typed value with its page, its row and its car (`contact_points`), and one label on the type shows it, masks
+  it or hides it. What a user gives is theirs from the first row: land it with the user's key, so row-level security
+  closes it there.
 - For the app, this means the phone reads and displays; it does not decide. Every number on screen comes from
   a server reader and opens its source. Readers return counts by grade. The app never computes a value
   itself, and never shows `current_value` as a fact. A missing value is shown as missing.
