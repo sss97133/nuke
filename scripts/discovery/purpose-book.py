@@ -260,6 +260,8 @@ def clock_issue(writers):
     if len(writers)!=1: return 'Multiple jobs still call the coverage writer.'
     job=writers[0]
     if job.get('active') is not True: return 'The nightly coverage writer is paused or inactive.'
+    if job.get('last_run_at') is None and job.get('last_status') is None:
+        return 'The nightly coverage writer is active with no visible run.'
     if job.get('last_status')!='succeeded' or job.get('within_day') is not True:
         return 'No successful latest nightly run within the past day.'
     # Unchecked means the run succeeded without a fresh independent assay.
@@ -395,6 +397,12 @@ def review(rows, focus=None, book=None, traces=None):
             detail['source_leads']=source_leads(q['needs'],traces)
         result['focus']=detail
     if clock:
+        # Keep operational evidence separate from the product's dependencies.
+        if traces is not None:
+            tables=['job_registry']
+            if any(w.get('governor_action') or w.get('active') is False for w in writers):
+                tables.append('job_governor_ledger')
+            result['clock_sources']=source_leads([dict(kind='table',object=t) for t in tables],traces)
         result['next_check']=(clock+' Inspect v_job_health and the latest governor decision before changing any schedule. '
                               'Recheck the next successful snapshot against current questions. Use the current needs for investigation only.')
     elif not aligned:
