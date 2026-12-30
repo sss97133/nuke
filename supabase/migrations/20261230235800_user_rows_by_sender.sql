@@ -8,7 +8,7 @@
 --                              everyone when its source is labelled as shown. A row without a key (a public page, a feed, our own readings) keeps the
 --                              policies it had.
 --   observation_sources.user_row_visibility   the label: shown = everyone reads the rows people file under this source; hidden or empty = closed. Nine sources
---                              are labelled here: the eight a build's public wiring pages are drawn from, and the photo readings car pages show. To change it:
+--                              are labelled here: the eight that hold a build's published wiring specification, and the photo readings car pages show. To change it:
 --                              UPDATE observation_sources SET user_row_visibility = 'shown' WHERE slug = '...';
 --   viewer_text.user_row_open  the one test, called by the policy and by the readers below.
 --   Readers that run as their owner, past row security, and answer visitors: get_field_provenance, get_vehicle_specs (all three), listing_work_plan_read
