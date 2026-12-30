@@ -1,4 +1,4 @@
--- Contract: what a villa costs a night by date, the rates left out of it and why, and the page that must say the same (20261230124500).
+-- Contract: what a villa costs a night by date, the rates left out of it and why, and the page that must say the same (20261230124500, 20261230140500).
 -- Run in a fresh database. Dates count from tonight on the island, so the contract holds on any day.
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
@@ -60,6 +60,7 @@ SELECT pg_temp.rate('gap', 'aa', 'A', 7000, pg_temp.d(5), pg_temp.d(10), stay =>
 SELECT pg_temp.rate('part', 'aa', 'High season', 7000, pg_temp.d(0), pg_temp.d(90), rooms => 2), pg_temp.rate('part', 'aa', 'calendar', 900, pg_temp.d(0), pg_temp.d(90), rooms => NULL, per => 'night'),
        pg_temp.rate('part', 'aa', 'High season 4BR', 7000, NULL, NULL, rooms => NULL), pg_temp.rate('part', 'bb', '3 & 4 BR', 7000, pg_temp.d(0), pg_temp.d(90), rooms => NULL);
 SELECT pg_temp.rate('named', 'aa', 'Winter | 4 Bedrooms', 7000, pg_temp.d(0), pg_temp.d(9), rooms => NULL);
+SELECT pg_temp.rate('years', 'aa', 'Noel-Nouvel-An 26/27 / 4 chambres', 14000, pg_temp.d(0), pg_temp.d(9), rooms => NULL), pg_temp.rate('years', 'aa', 'Low Season 2026-27 / 2-4 chambres', 7000, pg_temp.d(0), pg_temp.d(9), rooms => NULL);
 INSERT INTO island.villa VALUES (md5('roomless')::uuid, 'roomless', 'roomless', 'lurin', NULL);
 SELECT pg_temp.rate('roomless', 'aa', 'Winter', 7000, pg_temp.d(0), pg_temp.d(9));
 SELECT pg_temp.rate('money', 'aa', 'A', 7000, pg_temp.d(0), pg_temp.d(9), cur => 'EUR'), pg_temp.rate('money', 'bb', 'A', 8400, pg_temp.d(5), pg_temp.d(9)),
@@ -112,13 +113,15 @@ CREATE TABLE public.before_rows AS SELECT * FROM public.v_unit_rates;
 SELECT coalesce(sum(hashtextextended(r::text, 0)), 0) AS stored FROM island.rate_period r \gset
 
 \ir ../migrations/20261230124500_island_villa_price_by_night.sql
+\ir ../migrations/20261230140500_island_rate_rooms_year_pair.sql
 
--- the rooms a rate is for, as the app's RateRow.roomCount reads them
+-- the rooms a rate is for, as the app's RateRow.roomCount reads them, but for a pair of years
 DO $$
 DECLARE r record;
 BEGIN
   FOR r IN SELECT x.label, x.want, island.rate_rooms(x.label, NULL) AS got FROM (VALUES ('Winter 5 br', 5), ('Hiver 3 ch.', 3), ('High | 4 Bedrooms', 4), ('High | 1 Bedroom (s)', 1), ('2 chambres', 2),
-             ('Festive 10BR', 10), ('Winter 2027', NULL), ('1 & 2 BR', NULL), ('2-3 br', NULL), ('1 to 3 bedrooms', NULL), ('2 à 3 chambres', NULL), ('2BR / 3BR', NULL), ('4 breakfasts', NULL), ('', NULL), (NULL, NULL)) x(label, want)
+             ('Festive 10BR', 10), ('Winter 2027', NULL), ('1 & 2 BR', NULL), ('2-3 br', NULL), ('1 to 3 bedrooms', NULL), ('2 à 3 chambres', NULL), ('2BR / 3BR', NULL), ('4 breakfasts', NULL),
+             ('Noel-Nouvel-An 26/27 / 3 chambres', 3), ('Low Season 2026-27 / 2 chambres', 2), ('Low Season 2027/28 / 1-2 chambres', NULL), ('26/27 / 2 à 3 chambres', NULL), ('27 / 3 chambres', NULL), ('', NULL), (NULL, NULL)) x(label, want)
   LOOP ASSERT r.got IS NOT DISTINCT FROM r.want, format('%s gives %s rooms', r.label, r.got); END LOOP;
   ASSERT (island.rate_rooms('Winter 5 br', 4), island.rate_rooms('Winter 5 br', 0)) = (4, 5), 'its own column first, unless it says 0';
 END $$;
@@ -145,7 +148,7 @@ BEGIN
       ('low', 'USD: 0-9 2000, 10-30 1500 5, 31-119 2000'),
       ('gap', 'USD: 5-10 1000, 15-20 1000'),
       ('part', NULL), ('roomless', NULL), ('moved', NULL), ('merged', NULL), ('backwards', NULL),
-      ('named', 'USD: 0-9 1000'),
+      ('named', 'USD: 0-9 1000'), ('years', 'USD: 0-9 2000'),
       ('money', 'USD: 5-9 1200'), ('euro', 'EUR: 0-9 1000'),
       ('reread', 'USD: 0-9 2000'),
       ('dollars', 'USD: 0-9 1000'), ('once', 'USD: 0-9 1000'), ('euros', 'EUR: 0-9 1000'), ('dated', 'USD: 10-60 1000'), ('newdate', 'USD: 1-5 1000'),
@@ -156,6 +159,7 @@ BEGIN
   LOOP ASSERT r.got IS NOT DISTINCT FROM r.want, format('%s costs %s, not %s', r.villa, r.want, r.got); END LOOP;
   ASSERT (SELECT bool_and(read_on = CASE unit_id WHEN 'reread' THEN '2026-12-20' WHEN 'low' THEN '2026-12-08' END::date) FROM public.v_island_villa_price WHERE unit_id IN ('reread', 'low')), 'when it was read';
 
+  ASSERT (SELECT array_agg(coalesce(bedrooms, 0) ORDER BY rate_per_night, bedrooms) FROM public.v_unit_rates WHERE unit_id IN ('years', 'part') AND season_start IS NOT NULL) = '{0,2,0,0,4}', 'the page is told the rooms';
   ASSERT pg_temp.page('typo') = 'aa 0-90 3000, bb 0-90 3100', 'the page leaves the same rate out: ' || pg_temp.page('typo');
   ASSERT pg_temp.page('nextday') = 'next 0-10 5000, next 11-30 3000, next 31-100 1000', 'a season gives its nights to the shorter ones, and a rate said twice is there once: ' || pg_temp.page('nextday');
   ASSERT pg_temp.page('sameday') = 'same 0-10 5000, same 10-30 3000, same 30-100 1000', 'where seasons share the day of change, the last night stays with both: ' || pg_temp.page('sameday');
