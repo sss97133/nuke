@@ -121,7 +121,7 @@ struct VillaCalendar: Equatable {
     static func free(_ villa:Villa,from night:Int,for nights:Int) -> Bool {
         villa.runs.indices.contains(night) && villa.runs[night] >= nights
     }
-    /// What the cheapest agency asks for a whole stay.
+    /// What the cheapest agency that sells a stay asks for all of it.
     struct Quote: Equatable {
         /// The average a night.
         let night: Int
@@ -135,7 +135,10 @@ struct VillaCalendar: Equatable {
         let end = night + nights
         guard nights > 0 else { return nil }
         let whole = villa.offers.filter { $0.spent.indices.contains(end) && $0.unpriced[end] == $0.unpriced[night] }
-        guard let best = whole.min(by:{ ($0.spent[end] - $0.spent[night],$0.least[night]) < ($1.spent[end] - $1.spent[night],$1.least[night]) }) else { return nil }
+        // An agency that sells a stay this short comes before a cheaper one that doesn't.
+        let sold = whole.filter { $0.least[night] <= nights }
+        guard let best = (sold.isEmpty ? whole : sold)
+            .min(by:{ ($0.spent[end] - $0.spent[night],$0.least[night]) < ($1.spent[end] - $1.spent[night],$1.least[night]) }) else { return nil }
         let first = best.spent[night + 1] - best.spent[night]
         return Quote(night:Int((Double(best.spent[end] - best.spent[night]) / Double(nights)).rounded()),
                      even:(night..<end).allSatisfy { best.spent[$0 + 1] - best.spent[$0] == first },least:best.least[night])
@@ -214,8 +217,6 @@ struct VillaCalendar: Equatable {
     private func affords(_ villa:VillaCalendar.Villa,_ from:Int) -> Bool {
         budget == 0 || dollars(villa,from).map { $0 <= budget } ?? false
     }
-    /// The guest has picked a day, a length or a filter.
-    var chosen: Bool { arrival > 0 || nights > 1 || rooms > 0 || !area.isEmpty || budget > 0 }
     var hasPrices: Bool { calendar?.villas.contains { $0.currency != nil } ?? false }
 
     /// "$4,286 a night", and the shortest stay sold at that price when this one is shorter.
@@ -527,27 +528,37 @@ extension IslandLive {
     }
 }
 
-/// Reads the pins and calendars while the page is up, and keeps the stay lined up with them.
-private struct ReadsVillas: ViewModifier {
+/// Keeps the stay lined up with the pins, calendars and prices as they are read, and with the guest's plan.
+private struct FollowsVillas: ViewModifier {
     @Environment(GuideStore.self) private var store
     @State private var live = IslandLive.shared
     private func line() { store.villaStay.line(live,plan:store.currentStay) }
     func body(content:Content) -> some View {
+        content.onAppear(perform:line)
+            .onChange(of:live.villaNights,line)
+            .onChange(of:live.villaPrices,line)
+            .onChange(of:live.pins,line)
+            .onChange(of:store.today,line)
+            .onChange(of:store.currentStay,line)
+    }
+}
+/// Reads the pins and calendars while the page is up.
+private struct ReadsVillas: ViewModifier {
+    @State private var live = IslandLive.shared
+    func body(content:Content) -> some View {
         content.task {
             if live.pins.isEmpty { live.loadCached() }
-            line()
             async let pins: Void = live.refreshPins()
             async let calendars: Void = live.refreshVillaNights()
             async let models: Void = live.refreshVillaModels()
             _ = await (pins,calendars,models)
-        }
-        .onChange(of:live.villaNights,line)
-        .onChange(of:live.villaPrices,line)
-        .onChange(of:live.pins,line)
-        .onChange(of:store.today,line)
+        }.followsVillas()
     }
 }
-extension View { func readsVillas() -> some View { modifier(ReadsVillas()) } }
+extension View {
+    func readsVillas() -> some View { modifier(ReadsVillas()) }
+    func followsVillas() -> some View { modifier(FollowsVillas()) }
+}
 
 // ─── On the map ─────────────────────────────────────────────────────────────────────────────────────────
 

@@ -282,18 +282,14 @@ extension GuideStore {
                               says:open.isEmpty ? "\(tables.count)" : "\(open.count) had a table",page:.tables,
                               photo:pick((open.isEmpty ? tables : open).compactMap(\.page.face))))
         }
-        if !live.villaNights.isEmpty {
-            let calendar = VillaCalendar(pins:live.pins,rows:live.villaNights,today:today)
-            // The stay and the filters the guest has chosen, because the list opens on them. Else tonight.
-            let chosen = villaStay.chosen ? villaStay.answer : nil
-            let free = chosen?.free ?? calendar.villas.filter { VillaCalendar.free($0,from:0,for:1) }
-            let when = chosen == nil ? "tonight" : villaStay.area.isEmpty
-                ? villaStay.night.map { $0 == today ? "tonight" : IslandDay.label($0,"d MMM") } ?? "tonight" : "in " + villaStay.area
+        if let calendar = villaStay.calendar, let answer = villaStay.answer {
+            // The list opens on this stay: the guest's own, else their plan's, else tonight.
+            let when = !villaStay.area.isEmpty ? "in " + villaStay.area : answer.from == 0 ? "tonight" : IslandDay.label(calendar.day(answer.from),"d MMM")
             func pictured(_ villas:[VillaCalendar.Villa]) -> [URL] {
                 villas.compactMap { live.villaFaces[$0.id]?.photo_thumb.flatMap(URL.init(string:)) }
             }
-            ways.append(WayIn(id:"villas",title:"Villas",glyph:"house",says:(free.isEmpty ? "None" : "\(free.count)") + " free " + when,
-                              page:.villas(villaStay),photo:pick(pictured(free)) ?? pick(pictured(calendar.villas))))
+            ways.append(WayIn(id:"villas",title:"Villas",glyph:"house",says:(answer.free.isEmpty ? "None" : "\(answer.free.count)") + " free " + when,
+                              page:.villas(villaStay),photo:pick(pictured(answer.free)) ?? pick(pictured(calendar.villas))))
         }
         if !live.vessels.isEmpty {
             let heard = live.vessels.filter(\.heardLately)
@@ -340,7 +336,7 @@ struct IslandKinds: View {
                 }.buttonStyle(.plain).accessibilityIdentifier("kind." + way.id)
                 Divider()
             }
-        }.task { await IslandLive.shared.refreshCounts() }
+        }.task { await IslandLive.shared.refreshCounts() }.followsVillas()
     }
 }
 
@@ -361,7 +357,7 @@ struct KindStrip: View {
         }
         .scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).accessibilityIdentifier("kinds.strip")
         .padding(.top,14).padding(.bottom,10)
-        .task { await IslandLive.shared.refreshCounts() }
+        .task { await IslandLive.shared.refreshCounts() }.followsVillas()
     }
 
     private func tile(_ way:WayIn) -> some View {
@@ -563,7 +559,7 @@ struct PlacePage: View {
         .pageBar(place.title,named:named,shares:SharedPage(place))
         .toolbarVisibility(.visible,for:.navigationBar)
         .accessibilityIdentifier("place.page")
-        .task(id:live.villaNights.count) { store.villaStay.line(live,plan:store.currentStay) }
+        .followsVillas()
         .sheet(isPresented:$showsShelf) {
             if let shelf { BoutiqueSheet(orgId:shelf.id,fallbackName:place.title) { showsShelf = false }.presentationDetents([.large]).closesOnMove() }
         }
