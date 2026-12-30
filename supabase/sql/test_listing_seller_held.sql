@@ -202,6 +202,11 @@ SELECT pg_temp.ok('service_role only: the rule, the lane, the view', (SELECT cou
   AND NOT has_table_privilege('anon', 'public.v_vehicle_owner_periods', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.v_vehicle_owner_periods', 'SELECT')
   AND (SELECT reloptions @> '{security_invoker=true}' FROM pg_class WHERE oid = 'public.v_vehicle_owner_periods'::regclass)
   AND (SELECT p.proacl::text = b.acl FROM pg_proc p JOIN _held_before b USING (proname) WHERE p.proname = 'listing_obs_backfill_next'));
+SELECT pg_temp.ok('the job waits while auctions close: its name is on the list that answers, once', (SELECT count(*) = 1 FROM public.platform_config c, jsonb_array_elements_text(c.config_value -> 'jobs') j WHERE c.config_key = 'auction_close_yield' AND j = 'listing-obs-backfill')
+  AND NOT public.auction_close_yield('listing-obs-backfill'));
+INSERT INTO public.closing_now VALUES (1);
+SELECT pg_temp.ok('and with a lot about to close the answer is yes', public.auction_close_yield('listing-obs-backfill'));
+TRUNCATE public.closing_now;
 SELECT pg_temp.ok('the job says what it is for', (SELECT purpose_source = 'stated' AND purpose ~ 'held' FROM public.job_registry WHERE jobname = 'listing-obs-backfill'));
 
 \ir ../rollbacks/20261231051500_listing_seller_held_down.sql
@@ -210,7 +215,8 @@ SELECT pg_temp.ok('the undo gives back both functions and the view word for word
          AND (SELECT relacl::text FROM pg_class WHERE oid = 'public.v_vehicle_owner_periods'::regclass) = acl FROM _held_view));
 SELECT pg_temp.ok('and leaves no reading, no lane and no word of it', to_regprocedure('public.listing_stated_start(text,date,integer)') IS NULL AND to_regprocedure('public.listing_obs_read_held(integer)') IS NULL
   AND NOT EXISTS (SELECT 1 FROM public.listing_observations) AND NOT EXISTS (SELECT 1 FROM public.listing_obs_cursors WHERE source = 'held')
-  AND NOT EXISTS (SELECT 1 FROM public.listing_observation_types WHERE type_key = 'seller.held') AND (SELECT closed_at IS NOT NULL FROM public.done_checks));
+  AND NOT EXISTS (SELECT 1 FROM public.listing_observation_types WHERE type_key = 'seller.held') AND (SELECT closed_at IS NOT NULL FROM public.done_checks)
+  AND (SELECT NOT (config_value -> 'jobs') ? 'listing-obs-backfill' AND (config_value -> 'jobs') ? 'fold-ownership-periods' FROM public.platform_config));
 \ir ../rollbacks/20261231051500_listing_seller_held_down.sql
 \ir ../migrations/20261231051500_listing_seller_held.sql
 SELECT pg_temp.ok('and the migration applies again after it', pg_temp.shape() IS NOT NULL AND (SELECT closed_at IS NULL FROM public.done_checks) AND public.listing_obs_read_held(100) = 7);

@@ -47,6 +47,8 @@ GRANT SELECT ON public.v_vehicle_owner_periods TO service_role;
 DELETE FROM public.listing_observations WHERE type_key = 'seller.held';
 DELETE FROM public.listing_observation_types WHERE type_key = 'seller.held';
 DELETE FROM public.listing_obs_cursors WHERE source = 'held';
+UPDATE public.platform_config SET config_value = jsonb_set(config_value, '{jobs}', (config_value -> 'jobs') - 'listing-obs-backfill')
+ WHERE config_key = 'auction_close_yield' AND (config_value -> 'jobs') ? 'listing-obs-backfill';
 UPDATE public.done_checks SET closed_at = now(), closed_reason = 'The migration that added it was rolled back.'
  WHERE key = 'listings-read-for-how-long-the-seller-held' AND closed_at IS NULL;
 COMMIT;

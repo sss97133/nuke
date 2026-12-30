@@ -263,6 +263,9 @@ COMMENT ON VIEW public.v_vehicle_owner_periods IS
 UPDATE public.job_registry SET purpose_source = 'stated', purpose =
   'Reads listings into typed, countable readings (listing_observations): the lanes over the price lists of December 2026 (done), and the lane held, which never ends: how long the seller had the car, from every lot''s own text, new lots first.'
  WHERE jobname = 'listing-obs-backfill';
+-- Its command has always asked auction_close_yield whether to wait, but its name was never on the list that answers, so the answer was no. Now it has work again.
+UPDATE public.platform_config SET config_value = jsonb_set(config_value, '{jobs}', (config_value -> 'jobs') || '["listing-obs-backfill"]'::jsonb)
+ WHERE config_key = 'auction_close_yield' AND jsonb_typeof(config_value -> 'jobs') = 'array' AND NOT (config_value -> 'jobs') ? 'listing-obs-backfill';
 
 INSERT INTO public.done_checks (key, expectation, said_done_in, stall_days, count_sql) VALUES
   ('listings-read-for-how-long-the-seller-held', 'Every lot was looked at once for how long its seller had the car (listing_observations, seller.held). Counted: the lots the first walk has not come to.',
