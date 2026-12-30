@@ -38,10 +38,13 @@ CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT nullif
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT (auth.jwt() ->> 'sub')::uuid $$;
 GRANT USAGE ON SCHEMA auth TO PUBLIC;
 
--- Live shapes (prod, 2026-12-30) of what the fold reads.
+-- Live shapes (prod, 2026-12-30) of what the fold reads, with the foreign keys live has. Three links have none there:
+-- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: disposable fixture; production has no foreign key on it (pg_constraint 2026-12-30)
+-- guardrail-allow(center-key-fk): album_sync_map.vehicle_id: disposable fixture; production has no foreign key on it (pg_constraint 2026-12-30), and an album whose car is gone is a case below
+-- guardrail-allow(center-key-fk): reattribution_audit.old_observation_id: disposable fixture; production has no foreign key on it (pg_constraint 2026-12-30)
 CREATE TYPE public.vision_gate_status AS ENUM ('pending', 'approved', 'rejected_misattributed', 'rejected_personal');
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year integer, make text, model text, status text DEFAULT 'active', deleted_at timestamptz, merged_into_vehicle_id uuid);
-CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid, source text, taken_at timestamptz, exif_data jsonb,
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid REFERENCES public.vehicles (id) ON DELETE RESTRICT, source text, taken_at timestamptz, exif_data jsonb,
   is_superseded boolean, vision_gate_status public.vision_gate_status);
 CREATE TABLE public.library_inventory (user_id uuid, asset_local_id text, creation_date timestamptz, PRIMARY KEY (user_id, asset_local_id));
 CREATE TABLE public.image_sets (id uuid PRIMARY KEY, user_id uuid, name text, metadata jsonb, source_contract text, source_observed_at timestamptz);
@@ -51,7 +54,7 @@ ALTER TABLE public.album_sync_map ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Users can manage own album map" ON public.album_sync_map USING (user_id = (SELECT auth.uid()));
 CREATE TABLE public.canonical_makes (canonical_name text, display_name text);
 CREATE TABLE public.make_alias_ref (alias_text text, canonical_make text, relation_type text, kind text, retired_at timestamptz);
-CREATE TABLE public.reattribution_audit (old_observation_id uuid, new_vehicle_id uuid, reason text);
+CREATE TABLE public.reattribution_audit (old_observation_id uuid, new_vehicle_id uuid REFERENCES public.vehicles (id), reason text);
 CREATE TABLE public.photo_adjacency_rules (rule_key text PRIMARY KEY, num_value numeric, text_values text[], enabled boolean NOT NULL DEFAULT true, note text NOT NULL,
   updated_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO public.photo_adjacency_rules (rule_key, num_value, note) VALUES ('window_s', 900, 'the filer''s own');
