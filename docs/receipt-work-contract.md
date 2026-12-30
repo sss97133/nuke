@@ -79,6 +79,16 @@ claims and answers recompute it and compare.
 `receipt_work_withdrawals(p_vehicle_id)`: active conclusions whose subject the reader no longer returns, with `reason`:
 `line_removed | receipt_removed | receipt_superseded | receipt_duplicate | link_retired | not_returned`.
 
+`receipt_part_next_frames(p_vehicle_id, p_max_images = 8, p_max_rounds = 3, p_least_words = 2, p_least_share = 0.6,
+p_window_days = 90)`: one row per bought part no photo has shown on the vehicle yet (the lines of
+`vehicle_part_installation_evidence` that are not `seen`). Returns `item_id, link_id, state, round, image_ids, chosen_because,
+photos_untried`. `state` is what the line waits for: `ask | waiting | answered_yes | rounds_used | name_too_short |
+no_photo_names_it`. For `ask`, `image_ids` are photos no earlier question about these same words tried, taken on or after the
+purchase, whose own standing reading (`vehicle_observations.structured_data.components_seen`) names the part: one thing seen
+holds at least `p_least_words` of the part's words and `p_least_share` of their weight, a word weighing more the fewer photos
+of the vehicle mention it. `chosen_because` holds, per photo, `image_id, observation_id, seen, share, day`. A one-word part
+("bearing") is not looked for this way: it fits too many things.
+
 ## Written
 
 ### `garage_derivation_evidence` (append-only; existing table), kind `receipt_work_correlation`
@@ -141,7 +151,14 @@ cancelled_reason, cancelled_by_run_id, retire_kind, superseded_by, answer_histor
   nor answered; re-running the producer re-asks it with a context.
 - `params`: `question, receipt_item_id, receipt_id, vehicle_id, vendor_name, description, part_number, total_price,
   purchase_date, anchor_source, zone, end_hint, candidate_image_ids, days_to_first_photo, trigger_conclusion,
-  logic_version, relationship, printed_claims, source_custody, lineage, reader_ineligible, context`.
+  logic_version, relationship, printed_claims, source_custody, lineage, reader_ineligible, context`. A question on next photos
+  (`reconcile-receipt-work.mjs --next-photos <n>`) also has `round` and `chosen_because`, and its `context` is the reader's own
+  with only `candidate_image_ids` replaced. Neither is shown to whoever looks at the photos (`BLIND_FIELDS`): a reader told what
+  an earlier reading said is not a second witness. For such a question the eligibility check leaves out `not_asked` and the
+  context keys that only describe the area pick (`candidate_image_ids`, `zone_photos_total`, `zone_photos_in_window`,
+  `first_photo_day`, `conclusion`), and `frame_ineligible` also covers a photo hidden from the gallery, taken before the purchase, or
+  whose naming reading no longer stands. Its answer qualifies as `historical_photo_context`: it is kept beside the line's other
+  answers and is not an answer about the current area pick.
 - `answer`: `visible, installed (yes | no | cannot_tell), confidence (0..1), image_id (one of candidate_image_ids;
   required when visible = yes), bbox ([x1,y1,x2,y2], 0..999), quote`. A malformed answer is refused with its problems.
 - Undo a producer run: `rollback_evidence_judgment_run(run_id, reason, dry_run)`. Questions it raised are retired;

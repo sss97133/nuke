@@ -33,7 +33,7 @@ const RULES = [
   'You are a blind reader. Use ONLY the frames in this folder and the receipt line words in this file.',
   'visible: "yes" when the part the line names can be seen in at least one frame; "no" when the frames show the area where it would be and it is not there or not shown; "cannot_tell" when the frames do not let you decide.',
   'installed: "yes" only when it is mounted on this vehicle; "no" when it is loose, boxed, on a bench or on another vehicle; "cannot_tell" otherwise.',
-  'image_id: the frame that shows it best (required when visible is "yes"; one of the image ids listed in frames); bbox: [x1,y1,x2,y2] on that frame, 0-999, or null.',
+  'frame: the file name of the frame that shows it best, for example "frame-2.jpg" (required when visible is "yes"); bbox: [x1,y1,x2,y2] on that frame, 0-999, or null.',
   'confidence 0..1. quote: one sentence on what in the frame shows it. Never guess: cannot_tell is an answer.',
 ];
 
@@ -44,17 +44,20 @@ export function buildTask(params, frames) {
   return {
     question: 'Is the part on this receipt line visible, installed on this vehicle, in any of these frames?',
     receipt_line: line,
-    frames,
+    frames: frames.map((f) => f.file),
     rules: RULES,
-    answer_format: { visible: 'yes|no|cannot_tell', installed: 'yes|no|cannot_tell', image_id: 'one of the frame image ids, or null',
+    answer_format: { visible: 'yes|no|cannot_tell', installed: 'yes|no|cannot_tell', frame: 'one of the frame file names, or null',
       bbox: '[x1,y1,x2,y2] 0-999, or null', confidence: '0..1', quote: 'one sentence' },
   };
 }
 
-// Only the schema's keys survive; nothing else a model wrote reaches the store.
-export function closedAnswer(a) {
+// Only the schema's keys survive; nothing else a model wrote reaches the store. The reader names the frame by its file, and this turns
+// the file into the photo's id: when it copied the id itself, some answers cited a photo they were not describing.
+export function closedAnswer(a, frames = []) {
   const out = {};
-  for (const k of Object.keys(ANSWER_SCHEMA.properties)) if (a?.[k] !== undefined) out[k] = a[k];
+  for (const k of Object.keys(ANSWER_SCHEMA.properties)) if (k !== 'image_id' && a?.[k] !== undefined) out[k] = a[k];
+  const named = a?.frame == null ? null : String(a.frame).trim().split('/').pop();
+  out.image_id = named ? (frames.find((f) => f.file === named)?.image_id ?? `no such frame: ${named}`.slice(0, 80)) : null;
   if (typeof out.confidence === 'string' && out.confidence.trim() !== '' && Number.isFinite(Number(out.confidence))) out.confidence = Number(out.confidence);
   return out;
 }
@@ -96,7 +99,7 @@ async function readOne(db, q, env) {
     writeFileSync(join(dir, 'task.json'), JSON.stringify(buildTask(q.params, frames), null, 1));
     const r = readCliResult(await runClaudeCli(dir, env));
     if (r.error) throw Object.assign(new Error(r.error), { stop: r.stop });
-    return r;
+    return { ...r, frames };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -105,7 +108,8 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   if (!(limit >= 1 && limit <= MAX_LIMIT)) throw new Error(`--limit must be 1..${MAX_LIMIT}`);
   const dry = argv.includes('--dry-run'); const out = arg(argv, '--out'); const budget = Number(arg(argv, '--budget-seconds', 240));
   const db = client(env); const version = producerVersion(SCRIPT); const runId = randomUUID(); const claimedBy = `${AGENT}:${runId}`;
-  const s = { cli: 'answer-receipt-parts', claimed: 0, answered: 0, refused: 0, refused_problems: {}, errors: 0, stopped: null, by_outcome: {}, usd_covered: 0, run_id: runId, dry_run: dry };
+  const s = { cli: 'answer-receipt-parts', claimed: 0, answered: 0, refused: 0, refused_problems: {}, errors: 0, stopped: null, by_outcome: {}, usd_covered: 0, run_id: runId, dry_run: dry,
+    frames_shown: 0, tokens: { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0 } };
   if (dry) {
     const pending = await db.req(`evidence_judgment_requests?select=id,priority&department=eq.${DEPARTMENT}&question_kind=eq.${QUESTION}&status=eq.pending&order=priority.desc,created_at&limit=${limit}`);
     return { ...s, would_claim: pending.length, usd_covered: pending.reduce((a, r) => a + (r.priority ?? 0), 0) };
@@ -119,13 +123,15 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     s.claimed++;
     try {
       const r = await readOne(db, q, env);
-      const answer = closedAnswer(answerJsonFrom(r.text));
+      // what the question cost, whether or not its answer is taken
+      s.frames_shown += r.frames.length; for (const k of Object.keys(s.tokens)) s.tokens[k] += r.usage?.[k] ?? 0;
+      const answer = closedAnswer(answerJsonFrom(r.text), r.frames);
       const problems = answerProblems(q.params, answer);
-      if (problems.length) { s.refused++; for (const x of problems) s.refused_problems[x] = (s.refused_problems[x] ?? 0) + 1; detail.push({ id: q.id, problems }); continue; }
+      if (problems.length) { s.refused++; for (const x of problems) s.refused_problems[x] = (s.refused_problems[x] ?? 0) + 1; detail.push({ id: q.id, problems, usage: r.usage }); continue; }
       await db.rpc('answer_evidence_judgment', { p_id: q.id, p_claimed_by: claimedBy, p_answer: answer, p_answer_agent: AGENT, p_answer_model: r.model ?? 'unknown', p_answer_version: version });
       s.answered++; s.usd_covered += q.priority ?? 0;
       const k = `${answer.visible}/${answer.installed}`; s.by_outcome[k] = (s.by_outcome[k] ?? 0) + 1;
-      detail.push({ id: q.id, outcome: k, model: r.model });
+      detail.push({ id: q.id, outcome: k, model: r.model, frames: r.frames.length, usage: r.usage });
     } catch (e) {
       s.errors++; detail.push({ id: q.id, error: String(e.message).slice(0, 200) });
       // a usage limit ends the run; the unanswered claim becomes reclaimable after --reclaim-minutes
