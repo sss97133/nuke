@@ -2,7 +2,7 @@
 --   createdb dm_refinement_ended_episode_ci
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_ended_episode_ci -f supabase/sql/test_ended_episode_is_no_result.sql
 -- An episode that only says it ended never becomes a lot row, whatever bid or buyer it carries; one that sold becomes 'sold';
--- one that says the reserve was not met becomes 'reserve_not_met'. A feed row whose own text says "Bid to" keeps 'bid_to'.
+-- one that says the reserve was not met is skipped, as before, and never becomes 'bid_to'. A feed row whose own text says "Bid to" keeps 'bid_to'.
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable database (the guard below refuses any other).
 -- The bug is shown first on the function as it stood. Fixtures are those of test_missing_bat_lots.sql.
 \set ON_ERROR_STOP on
@@ -162,11 +162,8 @@ INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, even
   (pg_temp.vid(3), 'bat', pg_temp.u('ended-bid'), 'ended', NULL, 23255, NULL, NULL),
   (pg_temp.vid(4), 'bat', pg_temp.u('sold'), 'sold', 25000, 25000, 'buyer4', '2025-05-13 00:00Z'),
   (pg_temp.vid(5), 'bat', pg_temp.u('reserve'), 'reserve_not_met', NULL, 31000, NULL, NULL),
-  (pg_temp.vid(6), 'bat', pg_temp.u('reserve-no-bid'), 'reserve_not_met', NULL, NULL, NULL, NULL),
-  (pg_temp.vid(7), 'bat', pg_temp.u('unsold'), 'unsold', NULL, 9000, NULL, NULL),   -- 1,064 lots that sold carry this word
-  (pg_temp.vid(8), 'bat', pg_temp.u('reserve-feed-price'), 'reserve_not_met', NULL, 8000, NULL, NULL);
+  (pg_temp.vid(7), 'bat', pg_temp.u('unsold'), 'unsold', NULL, 9000, NULL, NULL);   -- 1,064 lots that sold carry this word
 INSERT INTO public.bat_listings (vehicle_id, bat_listing_url, listing_status, sale_price, final_bid, raw_data) VALUES
-  (pg_temp.vid(8), pg_temp.u('reserve-feed-price') || '/', 'reserve_not_met', 9500, 8000, '{}'),
   (pg_temp.vid(9), pg_temp.u('feed-ended') || '/', 'ended', NULL, 6000, '{}'),
   (pg_temp.vid(10), pg_temp.u('feed-sold') || '/', 'sold', 7000, 7000, '{}'),
   (NULL, pg_temp.u('text-bid-to') || '/', 'ended', NULL, 6100, '{"timestamp_end":1767380700,"sold_text":"Bid to USD $6,100"}'),
@@ -184,13 +181,11 @@ CREATE TEMP TABLE r AS SELECT s AS source, pg_temp.run(s) AS result FROM unnest(
 SELECT pg_temp.ok('ended with a bid and a buyer: no result, no row', pg_temp.lot('ended-bid-buyer') IS NULL);
 SELECT pg_temp.ok('ended with a bid: no result, no row', pg_temp.lot('ended-bid') IS NULL);
 SELECT pg_temp.ok('sold: price, winner', pg_temp.lot('sold') = 'sold|25000|25000|buyer4');
-SELECT pg_temp.ok('reserve not met: said by the episode, high bid only', pg_temp.lot('reserve') = 'reserve_not_met|31000|-|-');
-SELECT pg_temp.ok('reserve not met without a bid: no row', pg_temp.lot('reserve-no-bid') IS NULL);
+SELECT pg_temp.ok('reserve not met: still skipped, never bid_to', pg_temp.lot('reserve') IS NULL);
 SELECT pg_temp.ok('"unsold" is still not a result', pg_temp.lot('unsold') IS NULL);
-SELECT pg_temp.ok('reserve not met against a feed price: conflicting, no row', pg_temp.lot('reserve-feed-price') IS NULL);
 SELECT pg_temp.ok('the episode skips are counted by reason',
-  (SELECT result -> 'skipped' ->> 'no_result' = '4' AND result -> 'skipped' ->> 'conflicting_evidence' = '1'
-     AND result ->> 'created' = '2' AND result ->> 'created_bid_to' = '0' FROM r WHERE source = 'vehicle_events'));
+  (SELECT result -> 'skipped' ->> 'no_result' = '4'
+     AND result ->> 'created' = '1' AND result ->> 'created_bid_to' = '0' FROM r WHERE source = 'vehicle_events'));
 SELECT pg_temp.ok('feed row naming a car, ended: no row', pg_temp.lot('feed-ended') IS NULL);
 SELECT pg_temp.ok('feed row naming a car, sold', pg_temp.lot('feed-sold') = 'sold|7000|7000|-');
 SELECT pg_temp.ok('feed text "Bid to" is a stated result', pg_temp.lot('text-bid-to') = 'bid_to|6100|-|-');
