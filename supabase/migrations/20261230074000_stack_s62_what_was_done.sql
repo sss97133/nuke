@@ -5,7 +5,7 @@
 -- scripts/daily-receipt/synthesize-day.mjs, last run 2026-08-02. The list showed a block nobody has built and hid 832 days
 -- anybody could read.
 -- Fix: version 3 measures that column (met at 90% filled) in place of the image fold, which S33 still waits for. Two notes carry
--- what was learned: a refusal has a writer now (20261230070000), and 75 of those 949 readings question whether the photos show
+-- what was learned: a refusal has a writer now (20261230073500), and 75 of those 949 readings question whether the photos show
 -- this car at all.
 -- Contract: supabase/sql/test_stack_registry.sql applies this file last. Append-only: a mistake is corrected by version 4. Idempotent.
 BEGIN;
@@ -17,7 +17,7 @@ INSERT INTO public.stacks
    thesis_vein_id, thesis_vein_version, source, supersedes_version, registered_by)
 SELECT s.stack_id, 3, s.name, s.question, s.family, s.path, s.external_dimensions, s.who_cares, s.scoring, s.status,
        s.thesis_vein_id, s.thesis_vein_version,
-       'Migration 20261230070500: measures what was done on a work day where it is written. Version 2 source: ' || s.source,
+       'Migration 20261230074000: measures what was done on a work day where it is written. Version 2 source: ' || s.source,
        2, 'claude-code (Opus 5.6), for the owner'
   FROM public.stacks s WHERE s.stack_id = 'S62' AND s.version = 2
 ON CONFLICT (stack_id, version) DO NOTHING;

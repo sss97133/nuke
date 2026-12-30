@@ -1,4 +1,4 @@
--- Isolated PostgreSQL 17 contract for 20261230070000_work_day_refusals.sql: a person says a work day is wrong, it stops counting
+-- Isolated PostgreSQL 17 contract for 20261230073500_work_day_refusals.sql: a person says a work day is wrong, it stops counting
 -- everywhere, it is not made again, and taking it back restores it whole.
 -- Fixture rows only, in a disposable database. The real map, place-name, deriver and driver migrations are applied, so what is
 -- tested against them is theirs. -- ALLOW_RAW_TESTIMONY_WRITE
@@ -145,14 +145,14 @@ SELECT pg_temp.k(101), pg_temp.k(1), 'iphoto', d + interval '15 hours' + make_in
   FROM unnest(ARRAY[date '2026-03-02', '2026-03-03', '2026-03-04']) d, generate_series(0, 30, 10) m;
 CREATE TEMP TABLE before AS SELECT w.id, to_jsonb(w) - 'updated_at' AS row FROM public.work_sessions w;
 
-\ir ../migrations/20261230070000_work_day_refusals.sql
+\ir ../migrations/20261230073500_work_day_refusals.sql
 
 SELECT pg_temp.ok('applying it changes no session', NOT EXISTS (
   SELECT 1 FROM before b JOIN public.work_sessions w ON w.id = b.id WHERE b.row IS DISTINCT FROM to_jsonb(w) - 'updated_at' - 'refusal_id'));
 SELECT pg_temp.ok('the block S62 waits for names its table, and only that block',
   (SELECT string_agg(substrate, ',') = 'work day refused by the person' FROM public.stack_substrates WHERE declared_table = 'work_day_refusals'));
 SELECT pg_temp.ok('the two columns say when they may be empty, once, after what they said before',
-  col_description('public.work_sessions'::regclass, 3) LIKE 'Vehicle worked on. Since 20261230070000 %refusal_id%');
+  col_description('public.work_sessions'::regclass, 3) LIKE 'Vehicle worked on. Since 20261230073500 %refusal_id%');
 
 SET enable_seqscan = off;
 SELECT pg_temp.ok('neither link back to a session needs a read of the whole table',
@@ -319,10 +319,10 @@ SELECT pg_temp.ok('taking it back moves it forward', (SELECT last_work_session_a
 
 -- A second apply --------------------------------------------------------------------------------------------------------
 CREATE TEMP TABLE standing AS SELECT to_jsonb(r) AS row FROM public.work_day_refusals r;
-\ir ../migrations/20261230070000_work_day_refusals.sql
+\ir ../migrations/20261230073500_work_day_refusals.sql
 SELECT pg_temp.ok('a second apply keeps every answer and every emptied session', (SELECT count(*) FROM standing) = (SELECT count(*) FROM public.work_day_refusals r JOIN standing s ON s.row = to_jsonb(r))
   AND (SELECT count(*) = 4 FROM public.work_sessions WHERE refusal_id IS NOT NULL));
-SELECT pg_temp.ok('and says each thing once', col_description('public.work_sessions'::regclass, 3) NOT LIKE '%Since 20261230070000%Since 20261230070000%'
+SELECT pg_temp.ok('and says each thing once', col_description('public.work_sessions'::regclass, 3) NOT LIKE '%Since 20261230073500%Since 20261230073500%'
   AND (SELECT count(*) = 1 FROM pg_trigger WHERE tgname = 'skip_refused_day') AND (SELECT count(*) = 2 FROM public.pipeline_registry WHERE owned_by = 'refuse_work_sessions'));
 
 -- A deleted account ---------------------------------------------------------------------------------------------------
@@ -334,7 +334,7 @@ SELECT pg_temp.ok('a deleted account leaves no answer and no emptied session beh
 ROLLBACK;
 
 -- The rollback ----------------------------------------------------------------------------------------------------------
-\ir ../rollbacks/20261230070000_work_day_refusals_down.sql
+\ir ../rollbacks/20261230073500_work_day_refusals_down.sql
 SELECT pg_temp.ok('the rollback gives every refused day its car and its person back', (SELECT count(*) = 7 AND bool_and(w.vehicle_id IS NOT NULL AND w.user_id IS NOT NULL) FROM public.work_sessions w WHERE w.id IN (SELECT id FROM before))
   AND pg_temp.days_of(2, 101) = '03-02' AND pg_temp.days_of(1, 103) = '03-02 03-05 03-06');
 SELECT pg_temp.ok('and takes the rest away', to_regclass('public.work_day_refusals') IS NULL AND to_regproc('public.refuse_work_sessions') IS NULL

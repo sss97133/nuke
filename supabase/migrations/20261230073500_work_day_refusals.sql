@@ -15,7 +15,7 @@
 --
 -- Not covered: 'car' does not move the photos. They stay filed to the car, and a reader that builds its days from photos
 -- (get_vehicle_work_sessions, the photo calendars) still shows them.
--- Contract: supabase/sql/test_work_day_refusals.sql. Rollback: supabase/rollbacks/20261230070000_work_day_refusals_down.sql.
+-- Contract: supabase/sql/test_work_day_refusals.sql. Rollback: supabase/rollbacks/20261230073500_work_day_refusals_down.sql.
 BEGIN;
 SET LOCAL statement_timeout = '60s';
 SET LOCAL lock_timeout = '5s';
@@ -77,7 +77,7 @@ BEGIN
       FROM pg_attribute a WHERE a.attrelid = 'public.work_sessions'::regclass AND a.attname = c;
     IF d NOT LIKE '%refusal_id%' THEN
       EXECUTE format('COMMENT ON COLUMN public.work_sessions.%I IS %L', c,
-        btrim(d || ' Since 20261230070000 it is null while the person''s refusal of the day stands (refusal_id), and only then: CHECK work_sessions_whole_or_refused.'));
+        btrim(d || ' Since 20261230073500 it is null while the person''s refusal of the day stands (refusal_id), and only then: CHECK work_sessions_whole_or_refused.'));
     END IF;
   END LOOP;
 END $comments$;
@@ -265,7 +265,7 @@ BEGIN
   RETURN jsonb_build_object('vehicles_due', v_due, 'vehicles_run', v_n, 'results', v_out);
 END $function$;
 COMMENT ON FUNCTION public.derive_work_sessions_due(integer) IS
-  'Driver: compares every account''s capture days (work_session_capture_sources frames with taken_at, per vehicle) with work_sessions and runs derive_work_sessions on vehicles with a missing day or a grown derived day, newest first, at most p_max_vehicles. A day its person refused (work_day_refusals) is not missing. Cron derive-work-sessions-due. 20261230070000.';
+  'Driver: compares every account''s capture days (work_session_capture_sources frames with taken_at, per vehicle) with work_sessions and runs derive_work_sessions on vehicles with a missing day or a grown derived day, newest first, at most p_max_vehicles. A day its person refused (work_day_refusals) is not missing. Cron derive-work-sessions-due. 20261230073500.';
 
 -- Read without a signed-in person, this view goes over every session; an emptied one would show as a group with no person.
 CREATE OR REPLACE VIEW public.v_library_career_work WITH (security_invoker = true) AS
@@ -300,7 +300,7 @@ DO $declare$
 BEGIN
   IF to_regclass('public.stack_substrates') IS NOT NULL THEN
     UPDATE public.stack_substrates SET declared_table = 'work_day_refusals', declared_at = now(),
-           declared_by = 'migration 20261230070000 (Claude Opus 5.6), for the owner'
+           declared_by = 'migration 20261230073500 (Claude Opus 5.6), for the owner'
      WHERE substrate = 'work day refused by the person' AND declared_table IS NULL;
   END IF;
 END $declare$;

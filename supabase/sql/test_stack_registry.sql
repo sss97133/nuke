@@ -808,9 +808,9 @@ SELECT count(*) AS needs_after_one FROM public.stack_needs \gset
 SELECT pg_temp.ok('a second apply adds nothing', (SELECT count(*) = :needs_after_one FROM public.stack_needs)
   AND (SELECT count(*) = 4 FROM public.stacks WHERE source LIKE 'Migration 20261230051000%') AND (SELECT count(*) = 1 FROM public.stack_substrates WHERE substrate = 'dated outside events'));
 
--- S62 version 3: what was done on a work day is measured where it is written (20261230070500).
+-- S62 version 3: what was done on a work day is measured where it is written (20261230074000).
 SELECT count(*) AS needs_before FROM public.stack_needs \gset
-\ir ../migrations/20261230070500_stack_s62_what_was_done.sql
+\ir ../migrations/20261230074000_stack_s62_what_was_done.sql
 SELECT pg_temp.ok('version 3 reads the written account in place of the image fold, and nothing else moves', (SELECT count(*) = 13 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3)
   AND (SELECT array_agg(object) = '{image fold}' FROM (SELECT layer, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2
     EXCEPT SELECT layer, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3) lost)
@@ -832,7 +832,7 @@ UPDATE public.work_sessions SET work_description = 'fitted the hood' WHERE id <=
 ANALYZE public.work_sessions;
 SELECT pg_temp.ok('95 in 100 read as met', (SELECT n ->> 'verdict' = 'present' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.work_description'));
 DROP TABLE public.work_sessions;
-\ir ../migrations/20261230070500_stack_s62_what_was_done.sql
+\ir ../migrations/20261230074000_stack_s62_what_was_done.sql
 SELECT pg_temp.ok('re-applying version 3 adds nothing', (SELECT count(*) = :needs_before + 13 FROM public.stack_needs) AND (SELECT count(*) = 3 FROM public.stacks WHERE stack_id = 'S62'));
 
 SELECT pg_temp.ok('done: stack registry contract', true);

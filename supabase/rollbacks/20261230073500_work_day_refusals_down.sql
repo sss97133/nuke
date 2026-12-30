@@ -1,4 +1,4 @@
--- Rollback for 20261230070000_work_day_refusals.sql. Every refused session gets its car and its person back first, so nothing is
+-- Rollback for 20261230073500_work_day_refusals.sql. Every refused session gets its car and its person back first, so nothing is
 -- lost but the refusals themselves; the S62 block goes back to undeclared. The driver returns to its live body of 2026-12-30.
 BEGIN;
 SET LOCAL statement_timeout = '60s';
@@ -42,7 +42,7 @@ BEGIN
   FOREACH c IN ARRAY ARRAY['vehicle_id', 'user_id'] LOOP
     SELECT col_description('public.work_sessions'::regclass, a.attnum) INTO d
       FROM pg_attribute a WHERE a.attrelid = 'public.work_sessions'::regclass AND a.attname = c;
-    EXECUTE format('COMMENT ON COLUMN public.work_sessions.%I IS %L', c, nullif(btrim(split_part(d, 'Since 20261230070000', 1)), ''));
+    EXECUTE format('COMMENT ON COLUMN public.work_sessions.%I IS %L', c, nullif(btrim(split_part(d, 'Since 20261230073500', 1)), ''));
   END LOOP;
 END $comments$;
 
