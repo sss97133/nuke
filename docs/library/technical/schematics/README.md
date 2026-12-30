@@ -23,6 +23,7 @@ current/past personal ownership provides a fallback; other roles remain unclassi
 
 | Question | Follow the evidence | Check before using the result |
 |---|---|---|
+| Did the shop hold a bay for this job? | `facility_reservations` → `facility_reservation_confirmations` → `facility_asset_occupancy` | Check `facility_reservation_state`, the interval, `released_at` and any `facility_reservation_cancellations`. A retry can return a past confirmation. Count the worker’s time separately. |
 | What did the provider start under? | `work_order_start_terms` → `start_work` → `work_order_work_starts` → `read_work_order_job_path` → `work_order_job_path_read` | Check the assignment, basis and hash. An offer-based start can coexist with a pending quote. Confirm the current quote separately before relying on its acceptance. |
 | Who signed off on the result? | `work_order_completion_attestations` → `work_order_completion_acceptances` | Match the provider statement to the customer's acceptance by ID and hash. Attached images and a completed status cannot substitute for either signature. Payment is separate. |
 | What does the contractor stand behind? | `contractor_work_contributions` → `provider_record_snapshot` → `confirm_provider_record` → `my_suggested_provider_links` | Changing reported hours invalidates the old match. Changing only the image leaves it intact. An image and a vehicle label do not identify a receipt line. |

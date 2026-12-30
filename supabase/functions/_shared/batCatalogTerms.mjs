@@ -51,3 +51,27 @@ export function preserveCatalogRow(existing, row) {
 export function queuePrice(row) {
   return row.listing_status === "sold" ? row.sale_price : row.final_bid;
 }
+
+// BaT gives a seller and the high bidder 72 h after a missed reserve to agree a price
+// (auction_source_post_auction_rules) and turns the lot to "Sold for" when they do. The catalog is
+// read back this far on every run, so each lot is seen after its last chance to change.
+export const DEAL_WINDOW_MS = 96 * 60 * 60 * 1000;
+
+export function closedInDealWindow(item, nowMs) {
+  const end = Number(item?.timestamp_end) * 1000;
+  return Number.isFinite(end) && end > 0 && nowMs - end < DEAL_WINDOW_MS;
+}
+
+// Lots the catalog now reports sold in dollars whose own lot row still says unsold: the page was
+// read once, before the sale was agreed. Decided from the stored result, not from the catalog's
+// change, so a failed re-read is asked for again on the next run. Other currencies are left out:
+// the page reader takes dollar amounts only.
+export function soldSinceRead(rows, lotRows) {
+  const slug = (u) => String(u ?? "").match(/bringatrailer\.com\/listing\/([^/?#]+)/i)?.[1].toLowerCase() ?? null;
+  const unsold = new Set(), sold = new Set();
+  for (const l of lotRows) (l.outcome === "sold" ? sold : unsold).add(slug(l.source_url));
+  return rows.filter((r) => {
+    const s = slug(r.bat_listing_url);
+    return s && r.listing_status === "sold" && r.raw_data?.catalog_result?.reported_sale_usd > 0 && unsold.has(s) && !sold.has(s);
+  });
+}

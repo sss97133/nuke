@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTask, closedAnswer, questionParts, answerProblems, BLIND_FIELDS } from './answer-receipt-parts.mjs';
+import { buildTask, closedAnswer, questionParts, answerProblems, main, BLIND_FIELDS } from './answer-receipt-parts.mjs';
 
 const params = {
   description: 'Front brake rotor', part_number: 'BR-1', zone: 'front_suspension', end_hint: 'front',
@@ -43,4 +43,44 @@ test('answerProblems mirrors the store and refuses an installed part nobody saw'
   assert.ok(answerProblems(params, { visible: 'no', installed: 'yes', confidence: 0.5 }).includes('installed = yes needs visible = yes'));
   assert.ok(answerProblems(params, { visible: 'no', installed: 'no', confidence: 2 }).length > 0);
   assert.ok(answerProblems(params, { visible: 'yes', installed: 'no', image_id: 'a1', bbox: [5, 5, 1, 1], confidence: 0.5 }).length > 0);
+});
+
+// ---- the run, with a fake store and a fake reader (no network, no model) ---------------------------------------------------
+const question = (id) => ({ id, priority: 40, params: { ...params, candidate_image_ids: ['a1', 'b2'] } });
+const good = { text: '{"visible":"yes","installed":"yes","frame":"frame-2.jpg","confidence":0.9}', model: 'claude-sonnet-5-5', frames, list_cost_usd: 0.02,
+  usage: { input_tokens: 10, output_tokens: 150, cache_read: 1000, cache_write: 20000 } };
+const runWith = async (readings, { unfiled = false, handOut = readings.length } = {}) => {
+  const calls = []; let n = 0;
+  const db = { rpc: async (fn, body) => {
+    calls.push([fn, body]);
+    if (fn === 'claim_evidence_judgments') return n < handOut ? [question(`q${++n}`)] : [];
+    if (fn === 'file_evidence_judgment_usage' && unfiled) throw new Error('no such function');
+    return null;
+  } };
+  const read = async (_db, q) => { const r = readings[Number(q.id.slice(1)) - 1]; if (r instanceof Error) throw r; return r; };
+  const s = await main([], {}, { db, read });
+  return { s, calls, of: (fn) => calls.filter(([f]) => f === fn).map(([, b]) => b) };
+};
+
+test('every reading files what it used once: taken, refused, failed, or stopped by the plan', async () => {
+  const shapeless = { ...good, text: '{"visible":"yes","installed":"yes","frame":"frame-9.jpg","confidence":0.9}' };
+  const { s, of, calls } = await runWith([good, shapeless, Object.assign(new Error('claude exited 1'), { photos: 2 }), new Error('no candidate frame could be fetched'),
+    Object.assign(new Error('usage limit: resets 3pm'), { stop: true, photos: 2 }), good]);
+  assert.deepEqual(of('file_evidence_judgment_usage').map((u) => [u.p_id, u.p_outcome, u.p_photos, u.p_input_tokens, u.p_output_tokens, u.p_list_cost_usd]), [
+    ['q1', 'done', 2, 21010, 150, 0.02], ['q2', 'failed', 2, 21010, 150, 0.02], ['q3', 'failed', 2, null, null, null], ['q5', 'plan_limit', 2, null, null, null]],
+  'tokens nobody reported stay unknown, and a question no photo was sent for used nothing');
+  assert.equal(new Set(of('file_evidence_judgment_usage').map((u) => u.p_claimed_by)).size, 1);
+  assert.equal(of('file_evidence_judgment_usage')[0].p_claimed_by, of('claim_evidence_judgments')[0].p_claimed_by);
+  assert.ok(calls.findIndex(([f]) => f === 'answer_evidence_judgment') < calls.findIndex(([f]) => f === 'file_evidence_judgment_usage'), 'the answer lands first');
+  assert.deepEqual([s.claimed, s.answered, s.refused, s.errors], [5, 1, 1, 3]); assert.match(s.stopped, /usage limit/); assert.equal(s.usage_unfiled, undefined);
+});
+
+test('a usage row that does not land is reported and costs no answer', async () => {
+  const { s } = await runWith([good, good], { unfiled: true });
+  assert.deepEqual([s.answered, s.errors, s.usage_unfiled], [2, 0, 2]);
+});
+
+test('when the day\'s cap hands out nothing, the run ends', async () => {
+  const { s, of } = await runWith([good, good, good], { handOut: 1 });
+  assert.deepEqual([s.claimed, s.answered], [1, 1]); assert.equal(of('claim_evidence_judgments').length, 2);
 });

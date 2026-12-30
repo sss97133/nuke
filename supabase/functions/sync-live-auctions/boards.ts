@@ -689,3 +689,42 @@ export function ccResultObservations(sold: CcSoldDoc[], closed: CcClosedLot[], v
   }
   return out;
 }
+
+/** One house's board read in this run. `complete`: no error, no page cap reached, and every lot of it written. */
+export interface BoardRead { platform: string; began: string; complete: boolean; urls: string[] }
+
+/** A board that can vouch for what it leaves out: complete, and not empty (a moved or blocked source also reads as empty). */
+export const vouchingBoards = (reads: BoardRead[]) => reads.filter((r) => r.complete && r.urls.length > 0);
+
+/**
+ * The stored lots a run may mark ended: past their stored close when the house's board read began, and absent from it. A
+ * stored close is what an earlier read said; houses extend and stagger closes (2026-12-30: 390 Purple Wave lots were ended
+ * by the clock while 387 of the 391 that left our board were still open on the site).
+ */
+export function confirmedCloses<T extends { platform_source: string | null; listing_url: string | null; auction_end_date: string | null }>(
+  lots: T[], reads: BoardRead[],
+): T[] {
+  const key = (u: string | null) => (u ?? "").toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");
+  const byHouse = new Map(vouchingBoards(reads).map((r) => [r.platform, { began: Date.parse(r.began), open: new Set(r.urls.map(key)) }]));
+  return lots.filter((lot) => {
+    const read = byHouse.get(lot.platform_source ?? "");
+    const close = Date.parse(lot.auction_end_date ?? "");
+    return !!read && Number.isFinite(close) && close < read.began && !!lot.listing_url && !read.open.has(key(lot.listing_url));
+  });
+}
+
+/**
+ * Lots past their stored close at a house no complete board covers: nobody has read them since, so they are neither open nor
+ * ended. Both statuses go back to unknown (null), and the next read of the lot writes them. A row with an asking price keeps
+ * its sale_status: with that empty, vehicle_price_facts would call the old asking price a current offer.
+ */
+// deno-lint-ignore no-explicit-any
+export async function releaseUnread(db: any, nowIso: string, readElsewhere: string[]): Promise<{ count: number; error: string | null }> {
+  const past = (q: any) => q.eq("auction_status", "active").lt("auction_end_date", nowIso) // deno-lint-ignore-line no-explicit-any
+    .not("platform_source", "in", `(${readElsewhere.join(",")})`);
+  const both = await past(db.from("vehicles").update({ auction_status: null, sale_status: null }, { count: "exact" }))
+    .eq("sale_status", "auction_live").is("asking_price", null);
+  if (both.error) return { count: 0, error: both.error.message };
+  const rest = await past(db.from("vehicles").update({ auction_status: null }, { count: "exact" }));
+  return { count: (both.count ?? 0) + (rest.count ?? 0), error: rest.error?.message ?? null };
+}

@@ -732,7 +732,8 @@ export async function ingestVehicle(input: IngestInput): Promise<IngestResult> {
   });
 
   if (error) {
-    return { status: 'error', error: error.message || 'Ingest call failed' };
+    const answer = await (error as { context?: Response }).context?.json?.().catch(() => null);
+    return { status: 'error', error: answer?.error || error.message || 'Ingest call failed' };
   }
 
   return data as IngestResult;
