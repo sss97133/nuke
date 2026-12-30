@@ -1,7 +1,10 @@
-// CareerFixtures.swift — an invented photo library for the Photos tab: ten full years, three thin old ones, six places
+// CareerFixtures.swift — an invented photo library for the Photos tab: ten full years, sixteen thin old ones, six places
 // and twenty-four cars that exist nowhere. The map is computed from the invented days by the server's own rules (runs
 // joined over gaps up to 30 days, places ranked by days, one letter per day), so its numbers agree with each other.
-// Scenarios: career, career-days (the map also sends each day's place), career-stale, career-not-built, career-fails.
+// Scenarios: career, career-old (a reply without each day's place), career-stale, career-not-built (the phone's days
+// only), career-empty, career-fails.
+// career-files answers from NUKE_FIXTURE_CAREER_DIR on the Mac (map, sessions, places, cars, phone .json), to look at a
+// real library without signing in as anyone. Those files are private: never commit one. Writers still stop here.
 // DEBUG only; shared with the unit tests.
 
 #if DEBUG
@@ -92,8 +95,9 @@ enum CareerFixtures {
                 }
             }
         }
-        for (ago, days) in [(14, 8), (17, 3), (21, 5)] {
-            for n in 0..<days { out.days[CareerDay.jan1(now - ago) + 30 + n * 37] = [n % 2 == 0 ? 1 : -1: 1 + n % 3] }
+        // Scans and early cameras: a handful of days a year.
+        for ago in 10..<26 {
+            for n in 0..<(1 + ago * 5 % 8) { out.days[CareerDay.jan1(now - ago) + 20 + n * 41] = [n % 2 == 0 ? 1 : -1: 1 + n % 3] }
         }
         if let last = out.sessions.last(where: { CareerDay.year($0.day) == now - 1 }) {
             out.sessions.append((foreignSession, stranger, last.day, last.car, last.place, 4))
@@ -176,14 +180,28 @@ enum CareerFixtures {
         }
     }
 
-    /// This phone's own photo days: the library again, plus a week the server hasn't seen.
+    private static func file(_ name: String) -> Data? {
+        ProcessInfo.processInfo.environment["NUKE_FIXTURE_CAREER_DIR"].flatMap { try? Data(contentsOf: URL(filePath: $0).appending(path: name)) }
+    }
+
+    /// This phone's own photo days: the library's last years again, plus this week, which the server hasn't seen.
     static var phone: PhotoDays? {
         guard enabled else { return nil }
-        let days = Array(library.days.filter { $0.key > today - 1400 }.map { ($0.key, $0.value.values.reduce(0, +)) }) + (0..<4).map { (today - $0, 6) }
+        var days: [(day: Int, photos: Int)] = []
+        if scenario == "career-files" {
+            let read = file("phone.json").flatMap { try? JSONDecoder().decode([[Int]].self, from: $0) } ?? []
+            days = read.map { ($0[0], $0[1]) }
+        } else if scenario != "career-empty" {
+            for (day, here) in library.days where day > today - 1400 { days.append((day, here.values.reduce(0, +))) }
+            for ago in 0..<4 { days.append((today - ago, 6)) }
+        }
         let noon = TimeInterval(43_200 - TimeZone.current.secondsFromGMT())
-        return PhotoDays.fold(days.flatMap { day, photos in
-            (0..<photos).map { PhotoFact(id: "career-\(day)-\($0)", date: PhotoDaysWords.dayDate(day).addingTimeInterval(noon + Double($0) * 60), lat: nil, lon: nil) }
-        }, sites: [])
+        var facts: [PhotoFact] = []
+        for (day, photos) in days {
+            let start = PhotoDaysWords.dayDate(day).addingTimeInterval(noon)
+            for n in 0..<photos { facts.append(PhotoFact(id: "career-\(day)-\(n)", date: start.addingTimeInterval(Double(n) * 60), lat: nil, lon: nil)) }
+        }
+        return PhotoDays.fold(facts, sites: [])
     }
 
     // MARK: The host
@@ -193,17 +211,22 @@ enum CareerFixtures {
         func send(_ value: Any) -> (Int, Data) {
             (200, (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data())
         }
+        let files = ["/rest/v1/rpc/library_career_map": "map.json", "/rest/v1/work_sessions": "sessions.json",
+                     "/rest/v1/v_library_career_work": "places.json", "/rest/v1/vehicles": "cars.json"]
+        if scenario == "career-files", let name = files[path] {
+            return (200, file(name) ?? Data("[]".utf8))
+        }
         if path == "/rest/v1/rpc/library_career_map" {
             switch scenario {
             case "career-fails": return (500, Data(#"{"message":"fixture: the map can't be read"}"#.utf8))
-            case "career": return send(map(days: false))
-            case "career-days": return send(map(days: true))
-            case "career-stale": return send(map(days: false, status: "stale"))
+            case "career": return send(map(days: true))
+            case "career-old": return send(map(days: false, names: false))
+            case "career-stale": return send(map(days: true, status: "stale"))
             default: return send(["user_id": FixtureBackend.clientId, "status": "not_built"])
             }
         }
         guard enabled else { return nil }
-        let worked = scenario != "career-not-built"
+        let worked = !["career-not-built", "career-empty"].contains(scenario)
         switch path {
         case "/rest/v1/work_sessions": return send(worked ? sessionRows : [])
         case "/rest/v1/v_library_career_work":

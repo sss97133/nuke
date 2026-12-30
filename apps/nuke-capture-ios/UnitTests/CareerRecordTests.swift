@@ -103,8 +103,8 @@ final class CareerRecordTests: XCTestCase {
         let record = try map(current([year(2029, [place("a", days: 9, rank: 1, spans: [runs[0]])]), year(2030, [place("a", days: 9, rank: 1, spans: runs)])]))
         let years = CareerFold.years(record, device: nil, today: day("2031-06-01"))
         XCTAssertEqual(years.map(\.year), [2030, 2029])
-        XCTAssertEqual(years[0].bands, [.init(place: "a", first: day("2030-01-01"), last: day("2030-01-10")), .init(place: "a", first: day("2030-03-01"), last: day("2030-03-02"))])
-        XCTAssertEqual(years[1].bands, [.init(place: "a", first: day("2029-12-20"), last: day("2029-12-31"))])
+        XCTAssertEqual(years[0].stays[0].spans, [.init(first: day("2030-01-01"), last: day("2030-01-10")), .init(first: day("2030-03-01"), last: day("2030-03-02"))])
+        XCTAssertEqual(years[1].stays[0].spans, [.init(first: day("2029-12-20"), last: day("2029-12-31"))])
         XCTAssertTrue(years.allSatisfy { $0.marks.isEmpty }, "a stay is not proof of any day in it")
     }
 
@@ -115,22 +115,24 @@ final class CareerRecordTests: XCTestCase {
         let record = try map(current([year(2032, days: letters, [place("b", days: 4, rank: 2, spans: runs), place("a", days: 9, rank: 1, spans: runs)])]))
         let y = CareerFold.years(record, device: nil, today: day("2033-01-01"))[0]
         let jan1 = day("2032-01-01")
-        XCTAssertEqual(y.marks, [jan1: .photos("a"), jan1 + 1: .photos("b"), jan1 + 2: .photos(nil), jan1 + 3: .photos(nil), day("2032-12-31"): .photos("a")])
-        XCTAssertTrue(y.bands.isEmpty, "the days say it themselves")
+        XCTAssertEqual(y.marks, [jan1: .init(spot: .place("a")), jan1 + 1: .init(spot: .place("b")), jan1 + 2: .init(spot: .elsewhere), jan1 + 3: .init(spot: .unknown),
+                                 day("2032-12-31"): .init(spot: .place("a"))], "a letter is a rank in this year's own list")
         // A string of the wrong length would shift every day, so it is not used.
         XCTAssertNil(try map(current([year(2031, days: letters, [])])).years[0].letters)
     }
 
     func testWorkOutranksPhotosAndThisYearStopsToday() throws {
-        var record = try map(current([year(2030, days: "1" + String(repeating: ".", count: 363) + "1", [place("a", days: 2, rank: 1)])]))
-        record.take([session("1", "2030-01-01", place: "b", photos: 2), session("2", "2030-01-01", place: "a", photos: 5), session("3", "2030-01-02", place: nil),
-                     session("4", "2030-11-30")], total: 4, user: me)
-        let phone = PhotoDays.fold(["2030-01-02", "2030-01-03"].map { PhotoFact(id: $0, date: PhotoDaysWords.dayDate(day($0)).addingTimeInterval(43_200), lat: nil, lon: nil) },
+        var record = try map(current([year(2030, days: "1.1" + String(repeating: ".", count: 361) + "1", [place("a", days: 2, rank: 1)])]))
+        record.take([session("1", "2030-01-01", place: "b", photos: 5), session("2", "2030-01-01", place: "a", photos: 2), session("3", "2030-01-02", place: nil),
+                     session("5", "2030-01-03", place: nil), session("4", "2030-11-30")], total: 5, user: me)
+        let phone = PhotoDays.fold(["2030-01-02", "2030-01-04"].map { PhotoFact(id: $0, date: PhotoDaysWords.dayDate(day($0)).addingTimeInterval(43_200), lat: nil, lon: nil) },
                                    sites: [], calendar: utc, now: PhotoDaysWords.dayDate(day("2030-06-15")))
         let y = CareerFold.years(record, device: phone, today: day("2030-06-15"))[0]
-        XCTAssertEqual(y.marks, [day("2030-01-01"): .work("a"), day("2030-01-02"): .work(nil), day("2030-01-03"): .photos(nil)])
+        XCTAssertEqual(y.marks, [day("2030-01-01"): .init(spot: .place("b"), worked: true), day("2030-01-02"): .init(spot: .unknown, worked: true),
+                                 day("2030-01-03"): .init(spot: .place("a"), worked: true), day("2030-01-04"): .init(spot: .unknown)],
+                       "work is where most of its photos are, then where the day was, then unknown")
         XCTAssertEqual(y.length, 166)
-        XCTAssertEqual(y.workDays, 2)
+        XCTAssertEqual(y.workDays, 3)
     }
 
     func testEachSourceStandsAlone() throws {
@@ -159,6 +161,24 @@ final class CareerRecordTests: XCTestCase {
             year(2030, [place("new", days: 90, rank: 1, spans: [("2030-02-01", "2030-06-01")]), place("mid", days: 60, rank: 2, spans: [("2029-08-01", "2030-01-01")])])]))
         XCTAssertEqual(CareerFold.hues(record), ["old": 0, "mid": 1, "new": 2])
         XCTAssertTrue(CareerFold.hues(nil).isEmpty)
+    }
+
+    func testAPickedColourKeepsOnlyItsOwnDays() {
+        let hues = ["a": 0], belongs = { (spot: CareerYear.Spot, picked: CareerYear.Spot?) in CareerFold.belongs(spot, to: picked, hues: hues) }
+        XCTAssertTrue(belongs(.unknown, nil))
+        XCTAssertTrue(belongs(.place("a"), .place("a")))
+        XCTAssertFalse(belongs(.place("b"), .place("a")))
+        XCTAssertTrue(belongs(.place("b"), .elsewhere), "a place without its own colour is drawn as elsewhere")
+        XCTAssertTrue(belongs(.elsewhere, .elsewhere))
+        XCTAssertFalse(belongs(.place("a"), .elsewhere))
+        XCTAssertFalse(belongs(.unknown, .elsewhere))
+        XCTAssertTrue(belongs(.unknown, .unknown))
+        var record = CareerRecord()
+        record.take([session("1", "2030-01-01", place: "a"), session("2", "2030-01-02", place: nil)], total: 2, user: me)
+        record.take([carRow("car")])
+        let car = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0].cars[0]
+        XCTAssertEqual(car.at(.unknown, hues: hues)?.sessions.map(\.id), ["2"])
+        XCTAssertNil(car.at(.place("b"), hues: hues))
     }
 
     // MARK: The grid
@@ -195,7 +215,7 @@ final class CareerRecordTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: CareerFixtures.map(library, days: true))
         var record = CareerRecord()
         record.take(try JSONDecoder().decode(CareerMapWire.self, from: data))
-        XCTAssertEqual(record.years.count, 13)
+        XCTAssertEqual(record.years.count, 26)
         for y in record.years {
             let letters = try XCTUnwrap(y.letters)
             XCTAssertEqual(letters.count, CareerDay.length(y.year))

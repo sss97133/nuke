@@ -81,7 +81,8 @@ struct CareerDaySheet: View {
     }
 
     private var place: String? {
-        model.years.first { $0.year == CareerDay.year(day) }?.marks[day]?.place.flatMap { model.record?.label($0) }
+        guard case .place(let id) = model.years.first(where: { $0.year == CareerDay.year(day) })?.marks[day]?.spot else { return nil }
+        return model.record?.label(id)
     }
 }
 

@@ -421,10 +421,13 @@ Standing rules the code carries:
   `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it over the simulator's own library; `ignition-days` shows the first run's
   step (no session, no site write, Continue inert).
 - **Photos opens on the years** (`Career/`). Every year is one row of the same day squares, all on one scale: a full
-  square is a day with work on record (`work_sessions`), a dot is a day with photos only, the colour is the place, and
-  the line under the squares is the stays from `library_career_map()`. A stay joins gaps up to 30 days, so it never
-  colours a single day; when the map sends `years[].days` (one letter per day) the dots take their place's colour and
-  the line goes. Three places have a colour, chosen by days and ordered by when they began; the rest are grey. A year
+  square is a day with work on record (`work_sessions`), a dot is a day with photos only, and the colour is the place.
+  A day's place comes from `library_career_map()`'s `years[].days`, one letter per day. A letter is a rank in that
+  year's own `top_places`, so the colour follows the `place_id` it points at, never the letter. Without the letters (an
+  older reply) dots are grey: a stay joins gaps up to 30 days, so it never colours a single day. Stays overlap, so each
+  place draws its own line in the open year. Three places have their own colour, chosen by days and ordered by when they
+  began; violet is a known place elsewhere, grey is a day whose place isn't known, and tapping a colour leaves only its
+  days. The five colours pass every pair in light, dark and colour-blind sight; check a change against all pairs. A year
   opens in place: bigger squares, its places, its cars. Cars are counted after following merges, and work on removed
   or unreadable records is listed apart. Read `work_sessions` with `user_id` = the signed-in person: row security also
   returns other people's sessions on a shared car (`CareerRecord.take` drops them again). "Right" goes through
@@ -433,7 +436,8 @@ Standing rules the code carries:
   (`WorkDaySkips`), and the screen says so. A place is named with `record_library_place_name`, offered only when the
   map's places carry `named_by`; never write `user_sites` for it. The phone's own photo days add dots when Photos
   access is on and are sent nowhere. The camera roll is one tap away (`photos.library`). Fixture scenarios: `career`,
-  `career-days`, `career-stale`, `career-not-built`, `career-fails` (`CareerFixtures.swift`, an invented library).
+  `career-old`, `career-stale`, `career-not-built`, `career-empty`, `career-fails` (`CareerFixtures.swift`, an
+  invented library of 26 years); `career-files` reads local, private files to look at a real one.
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled
   out of Release: `NUKE_DEBUG_VEHICLE_ID=<uuid>` roots on a profile as anon, `NUKE_DEBUG_SCREEN=app|

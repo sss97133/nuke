@@ -48,6 +48,7 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["career.total"].exists)
         keep("1-years", app)
         for ago in 1...8 { XCTAssertTrue(any("career.year.\(year - ago)", app).exists, "\(year - ago)") }
+        for id in ["0", "1", "2", "elsewhere", "unknown"] { XCTAssertTrue(app.buttons["career.place.\(id)"].exists, "no \(id) in the legend") }
         XCTAssertFalse(app.buttons["photos.albums"].exists)
         app.buttons["photos.library"].firstMatch.tap()
         XCTAssertTrue(app.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
@@ -56,6 +57,11 @@ final class PhotosCareerUITests: XCTestCase {
         app.buttons["career.place.0"].firstMatch.tap()
         XCTAssertTrue(app.buttons["career.place.0"].firstMatch.isSelected)
         keep("2-one-place", app)
+        app.buttons["career.place.0"].firstMatch.tap()
+        // The sixteen thin years are one row, and open where they stand.
+        first("career.earlier", app).tap()
+        XCTAssertTrue(first("career.year.\(year - 25)", app).exists)
+        keep("2b-the-oldest", app)
         XCTAssertEqual(any("fixture.writes", app).label, "no writes")
     }
 
@@ -138,7 +144,7 @@ final class PhotosCareerUITests: XCTestCase {
     }
 
     func testEachStateSaysWhatItIs() {
-        for (scenario, photos, id) in [("career-stale", "full", "career.stale"), ("career-not-built", "full", "career.notBuilt"),
+        for (scenario, photos, id) in [("career-old", "full", "career.place.0"), ("career-stale", "full", "career.stale"), ("career-not-built", "full", "career.notBuilt"),
                                        ("career-fails", "full", "career.retry"), ("career", "off", "photos.access")] {
             let app = launch(scenario, photos: photos)
             XCTAssertTrue(any(id, app).waitForExistence(timeout: 20), "\(scenario) \(photos): \(app.debugDescription)")
@@ -147,19 +153,38 @@ final class PhotosCareerUITests: XCTestCase {
             keep("state-\(scenario)-\(photos)", app)
             app.terminate()
         }
+        for photos in ["full", "off"] {
+            let app = launch("career-empty", photos: photos)
+            XCTAssertTrue((photos == "off" ? any("photos.access", app) : app.staticTexts["No photo days yet"]).waitForExistence(timeout: 20), app.debugDescription)
+            XCTAssertFalse(app.staticTexts["career.total"].exists)
+            keep("state-career-empty-\(photos)", app)
+            app.terminate()
+        }
     }
 
-    func testDarkLargeTypeAndDayPlaces() {
-        for (name, scenario, dark, type) in [("dark", "career", true, nil), ("day-places", "career-days", false, nil), ("day-places-dark", "career-days", true, nil),
-                                             ("large", "career", false, "UICTContentSizeCategoryAccessibilityL")] as [(String, String, Bool, String?)] {
-            let app = launch(scenario, dark: dark, type: type)
+    /// An older server doesn't take names: no pencil.
+    func testNamingIsNotOfferedWhenTheServerCannotTakeAName() {
+        let app = launch("career-old")
+        let row = any("career.year.\(year - 1)", app)
+        XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+        row.tap()
+        _ = first("career.stay.", app)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.name.'")).count, 0)
+        keep("old-open", app)
+    }
+
+    func testDarkAndLargeType() {
+        for (name, dark, type) in [("dark", true, nil), ("large", false, "UICTContentSizeCategoryAccessibilityL"), ("xxxl", false, "UICTContentSizeCategoryXXXL")] as [(String, Bool, String?)] {
+            let app = launch("career", dark: dark, type: type)
             let row = any("career.year.\(year - 1)", app)
             XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
             keep("look-\(name)", app)
             for _ in 0..<4 where !row.isHittable { app.swipeUp(velocity: .slow) }
             row.tap()
-            _ = first("career.right.", app)
+            XCTAssertTrue(any("career.days.\(year - 1).1", app).waitForExistence(timeout: 8))
             keep("look-\(name)-open", app)
+            _ = first("career.right.", app)
+            keep("look-\(name)-cars", app)
             app.terminate()
         }
     }

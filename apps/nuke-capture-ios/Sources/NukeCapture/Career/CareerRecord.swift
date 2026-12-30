@@ -294,17 +294,15 @@ struct CareerWeeks: Equatable {
 
 /// One year as the screen draws it.
 struct CareerYear: Identifiable, Equatable {
-    /// What a day's square says. A nil place is one that isn't known.
-    enum Mark: Equatable {
-        case work(String?)
-        case photos(String?)
-
-        var place: String? { switch self { case .work(let p), .photos(let p): p } }
-        var worked: Bool { if case .work = self { true } else { false } }
+    /// Where a day was. `elsewhere` is a known place outside the year's list; as a pick it is every place without its
+    /// own colour.
+    enum Spot: Equatable {
+        case place(String), elsewhere, unknown
+        init(_ place: String?) { self = place.map(Self.place) ?? .unknown }
     }
 
-    /// A stay, cut to this year.
-    struct Band: Equatable { let place: String; let first, last: Int }
+    /// What a day's square says.
+    struct Mark: Equatable { let spot: Spot; var worked = false }
 
     struct Car: Identifiable, Equatable {
         let owner: CareerRecord.Owner
@@ -313,9 +311,8 @@ struct CareerYear: Identifiable, Equatable {
         var id: String { owner.id }
         var days: Int { Set(sessions.map(\.day)).count }
 
-        func at(_ place: String?) -> Car? {
-            guard let place else { return self }
-            let kept = sessions.filter { $0.place == place }
+        func at(_ picked: Spot?, hues: [String: Int]) -> Car? {
+            let kept = sessions.filter { CareerFold.belongs(.init($0.place), to: picked, hues: hues) }
             return kept.isEmpty ? nil : Car(owner: owner, sessions: kept)
         }
     }
@@ -325,8 +322,7 @@ struct CareerYear: Identifiable, Equatable {
     /// Days drawn: the whole year, or through today in the current one.
     let length: Int
     let marks: [Int: Mark]
-    /// Longest first, so a week away is drawn over the home it interrupts. Empty when the days carry their own places.
-    let bands: [Band]
+    /// Most days first, each with its runs cut to this year.
     let stays: [CareerRecord.Stay]
     let cars: [Car]
     let workDays: Int
@@ -351,35 +347,37 @@ enum CareerFold {
             let end = jan1 + length - 1
             var marks: [Int: CareerYear.Mark] = [:]
             // Weakest first: a photo on this phone, then where the server saw the person, then work on record.
-            for d in phone[year]?.days ?? [] where d.photos > 0 && d.day <= end { marks[d.day] = .photos(nil) }
+            for d in phone[year]?.days ?? [] where d.photos > 0 && d.day <= end { marks[d.day] = .init(spot: .unknown) }
             if let map = mapped[year], let letters = map.letters {
                 for (i, letter) in letters.utf8.enumerated() where i < length {
                     switch letter {
                     case UInt8(ascii: "1")...UInt8(ascii: "9"):
                         let rank = Int(letter - UInt8(ascii: "1"))
-                        marks[jan1 + i] = .photos(map.stays.indices.contains(rank) ? map.stays[rank].place : nil)
-                    case UInt8(ascii: "o"), UInt8(ascii: "u"): marks[jan1 + i] = .photos(nil)
+                        marks[jan1 + i] = .init(spot: map.stays.indices.contains(rank) ? .place(map.stays[rank].place) : .elsewhere)
+                    case UInt8(ascii: "o"): marks[jan1 + i] = .init(spot: .elsewhere)
+                    case UInt8(ascii: "u"): marks[jan1 + i] = .init(spot: .unknown)
                     default: break
                     }
                 }
             }
             let work = sessions[year] ?? []
-            for (day, rows) in Dictionary(grouping: work, by: \.day) { marks[day] = .work(place(of: rows)) }
-            let stays = mapped[year]?.stays ?? []
-            let bands = mapped[year]?.letters != nil ? [] : stays.flatMap { stay in
-                stay.spans.compactMap { span -> CareerYear.Band? in
-                    let first = max(span.first, jan1), last = min(span.last, end)
-                    return first <= last ? .init(place: stay.place, first: first, last: last) : nil
-                }
+            for (day, rows) in Dictionary(grouping: work, by: \.day) {
+                // Work without a place of its own was where the day's photos were.
+                marks[day] = .init(spot: place(of: rows).map(CareerYear.Spot.place) ?? marks[day]?.spot ?? .unknown, worked: true)
+            }
+            // A run over New Year comes under both years.
+            let stays = (mapped[year]?.stays ?? []).map { stay in
+                CareerRecord.Stay(place: stay.place, days: stay.days, photos: stay.photos, spans: stay.spans.compactMap {
+                    let first = max($0.first, jan1), last = min($0.last, end)
+                    return first <= last ? .init(first: first, last: last) : nil
+                })
             }
             let cars = Dictionary(grouping: work) { record?.owner($0.car).id ?? "unread" }.values.map { rows in
                 CareerYear.Car(owner: record?.owner(rows[0].car) ?? .unread,
                                sessions: rows.sorted { ($0.day, $1.id) > ($1.day, $0.id) })
             }
             return CareerYear(
-                year: year, jan1: jan1, length: length, marks: marks,
-                bands: bands.sorted { ($0.last - $0.first, $1.first) > ($1.last - $1.first, $0.first) },
-                stays: stays,
+                year: year, jan1: jan1, length: length, marks: marks, stays: stays,
                 cars: cars.sorted { a, b in
                     // Work without a car to open goes last; then the most days, then the newest.
                     if (a.owner.car == nil) != (b.owner.car == nil) { return b.owner.car == nil }
@@ -398,6 +396,14 @@ enum CareerFold {
         return photos.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
     }
 
+    /// Whether a day belongs to what the person picked: everything, one place, every place without its own colour, or
+    /// the days whose place isn't known.
+    static func belongs(_ spot: CareerYear.Spot, to picked: CareerYear.Spot?, hues: [String: Int]) -> Bool {
+        guard let picked else { return true }
+        if picked == .elsewhere, case .place(let id) = spot { return hues[id] == nil }
+        return spot == picked
+    }
+
     /// The oldest years that hold next to nothing (scans, a camera with the wrong date) fold into one row. A year keeps
     /// its own row from a tenth of the fullest year's days, so a small library folds nothing.
     static func split(_ years: [CareerYear]) -> (shown: [CareerYear], earlier: [CareerYear]) {
@@ -406,8 +412,9 @@ enum CareerFold {
         return (Array(years.dropLast(thin)), Array(years.suffix(thin)))
     }
 
-    /// The three places with the most days get a colour, oldest first, so a colour stays with its place as days are
-    /// added. Three is how many stay apart for every pair in light, dark and colour-blind sight.
+    /// The three places with the most days get their own colour, oldest first, so a colour stays with its place as days
+    /// are added. With the one for "elsewhere" that is as many as stay apart for every pair in light, dark and
+    /// colour-blind sight.
     static func hues(_ record: CareerRecord?) -> [String: Int] {
         guard let record else { return [:] }
         var days: [String: Int] = [:], first: [String: Int] = [:]
