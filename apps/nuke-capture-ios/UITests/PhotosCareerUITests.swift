@@ -306,7 +306,9 @@ final class PhotosCareerUITests: XCTestCase {
         let key = String(mark.identifier.dropFirst("career.wrong.".count))
         let other = try XCTUnwrap(mark.label.components(separatedBy: ", with ").last)
         mark.tap()
-        XCTAssertTrue(line("Also clears \(other)", app).waitForExistence(timeout: 5), app.debugDescription)
+        // The other day opens the title, where it is never cut.
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Also clears \(other)")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(says("The photos stay with this car", app), app.debugDescription)
         XCTAssertEqual(any("fixture.writes", app).label, "no writes")
         keep("12-also-clears", app)
