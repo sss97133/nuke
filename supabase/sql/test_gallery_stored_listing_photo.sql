@@ -24,15 +24,19 @@ CREATE TYPE public.vision_gate_status AS ENUM ('pending','approved','rejected_pe
 CREATE TYPE public.content_approval_status AS ENUM ('pending','approved','auto_approved','rejected');
 CREATE TYPE public.content_redaction_level AS ENUM ('none','partial','full');
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean);
-CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid, user_id uuid, image_url text, source text,
+-- the three keys below are production's
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY,
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE RESTRICT, user_id uuid, image_url text, source text,
   source_url text, is_external boolean, is_document boolean, is_duplicate boolean, is_superseded boolean,
   is_sensitive boolean, image_vehicle_match_status text, vision_gate_status public.vision_gate_status, is_approved boolean,
   approval_status public.content_approval_status, verification_status text, redaction_level public.content_redaction_level,
   exif_data jsonb);
 CREATE VIEW public.vehicle_images_public WITH (security_invoker=true) AS SELECT * FROM public.vehicle_images;
-CREATE TABLE public.marketplace_listings (id int PRIMARY KEY, vehicle_id uuid, url text, image_url text, all_images text[]);
+CREATE TABLE public.marketplace_listings (id int PRIMARY KEY,
+  vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE SET NULL, url text, image_url text, all_images text[]);
 ALTER TABLE public.marketplace_listings ENABLE ROW LEVEL SECURITY;
-CREATE TABLE public.photo_extracted_fields (image_id uuid, field_name text, value text);
+CREATE TABLE public.photo_extracted_fields (image_id uuid REFERENCES public.vehicle_images(id) ON DELETE CASCADE,
+  field_name text, value text);
 CREATE TABLE public.image_privacy_rules (field_name text, applies_to text, min_alnum int, enabled boolean);
 INSERT INTO public.image_privacy_rules VALUES ('license_plate','custody',4,true);
 GRANT SELECT ON public.vehicles, public.vehicle_images, public.vehicle_images_public, public.marketplace_listings TO anon;
