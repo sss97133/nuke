@@ -17,6 +17,8 @@ export interface SsrListing {
   sellerType?: string;
   auctionEndDate?: string;
   salePrice?: number; // sold price when outcome is sold, otherwise the final high bid
+  /** ISO code of the prices and bids, from this lot's own item record; absent when the page does not state one. */
+  currency?: string;
   auctionOutcome: "sold" | "reserve_not_met" | "ended_unknown";
   /** The stats band reads "Current bid": the lot is still open, whatever its end clock says. */
   auctionLive?: boolean;
@@ -50,6 +52,24 @@ export function plausibleAuctionInstant(value: string | undefined | null, now = 
 }
 // "Oct 8, 2026, 6:58 PM": the page renders it in UTC (the bid history's dateTime stamps agree to the minute).
 const CLOCK = /([A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M)/;
+
+/**
+ * The page carries one record per lot shown, this one and its neighbours, each with its currency:
+ *   slugFullPath:"pcar/<lot slug>/<item slug>",…,currency:"USD",currentBid:…
+ * Only the records of the page's own lot count (its slug is the end of og:url), and they must agree. Read 2026-12-30
+ * on two sold, two passed and one open lot: all state USD. Nothing stated is undefined, never a default.
+ */
+function lotCurrency(html: string, pageUrl: string | undefined): string | undefined {
+  const slug = pageUrl?.replace(/[?#].*$/, "").replace(/\/+$/, "").split("/").pop();
+  if (!slug) return undefined;
+  const codes = new Set<string>();
+  for (const record of html.split('slugFullPath:"').slice(1)) {
+    const path = record.slice(0, record.indexOf('"')).split("/");
+    const code = record.match(/currency:"([A-Z]{3})"/)?.[1];
+    if (path[1] === slug && code) codes.add(code);
+  }
+  return codes.size === 1 ? [...codes][0] : undefined;
+}
 
 export function parseSsrPage(html: string): SsrListing | null {
   if (!html.includes("Car Details")) return null;
@@ -105,6 +125,7 @@ export function parseSsrPage(html: string): SsrListing | null {
     bids.push({ user: decode(m[1]).trim(), at: m[2], amount, kind });
   }
 
+  const canonicalUrl = html.match(/property="og:url" content="([^"]+)"/)?.[1];
   return {
     title,
     year,
@@ -120,6 +141,7 @@ export function parseSsrPage(html: string): SsrListing | null {
     sellerType: dl.get("Seller Type"),
     auctionEndDate: endedDate && !Number.isNaN(endedDate.getTime()) ? plausibleAuctionInstant(endedDate.toISOString()) : undefined,
     salePrice: soldPrice ?? finalBid,
+    currency: lotCurrency(html, canonicalUrl),
     auctionOutcome: soldPrice ? "sold" : finalBid ? "reserve_not_met" : "ended_unknown",
     auctionLive: live,
     bidCount: stat("Bids"),
@@ -129,6 +151,6 @@ export function parseSsrPage(html: string): SsrListing | null {
     photosClaimed: num(html.match(/See all photos \(\s*(?:<!-- -->)?\s*(\d+)/)?.[1] ?? html.match(/See all photos \((\d+)\)/)?.[1]),
     reserveMet: /Reserve met/.test(html) ? true : /Reserve not met/i.test(html) ? false : undefined,
     bids,
-    canonicalUrl: html.match(/property="og:url" content="([^"]+)"/)?.[1],
+    canonicalUrl,
   };
 }

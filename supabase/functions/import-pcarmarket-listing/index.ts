@@ -29,6 +29,8 @@ interface PCarMarketListing {
   vin?: string;
   mileage?: number;
   salePrice?: number;
+  /** ISO code the lot page states for salePrice and bids */
+  currency?: string;
   saleDate?: string;
   auctionEndDate?: string;
   auctionOutcome?: 'sold' | 'reserve_not_met' | null;
@@ -369,6 +371,7 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
         vin: ssr.vin,
         mileage: ssr.mileage,
         salePrice: ssr.salePrice,
+        currency: ssr.currency,
         auctionEndDate: ssr.auctionEndDate,
         saleDate: ssr.auctionOutcome === 'sold' ? ssr.auctionEndDate : undefined,
         auctionOutcome: ssr.auctionOutcome === 'sold' ? 'sold' : ssr.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : null,
@@ -1100,10 +1103,13 @@ Deno.serve(async (req: Request) => {
         extraction_method: 'ssr_parse',
         extractor_version: 'import-pcarmarket-listing:2',
         current_price: listing.salePrice || null,
+        // both this and metadata.currency, or neither: a page that states none leaves a stored label alone
+        ...(listing.currency ? { currency_code: listing.currency, currency_source: "pcarmarket lot page: item record" } : {}),
         bid_count: listing.bidCount || null,
         view_count: listing.viewCount || null,
         buyer_identifier: listing.auctionOutcome === 'sold' ? listing.buyerUsername ?? null : null,
         metadata: {
+          ...(listing.currency ? { currency: listing.currency } : {}),
           reserve_status: listing.reserveMet === true ? 'reserve_met' : listing.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : (listing.reserveStatus || 'unknown'),
           auction_type: listing.reserveStatus ?? null,
           location: listing.location ?? null,
