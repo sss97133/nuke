@@ -66,13 +66,22 @@ enum CardCabinets {
     /// The request outlives its budget, so a slow answer is there for the next opening.
     static func read(budget: Duration, shelf: KeptCabinets, now: Date = .now,
                      fetch: @escaping @Sendable () async throws -> [CardCabinet]) async throws -> [CardCabinet] {
-        let request = Task {
-            let rows = try await fetch()
-            shelf.keep(rows)
-            return rows
+        let (answers, answer) = AsyncThrowingStream.makeStream(of: [CardCabinet].self)
+        Task {
+            do {
+                let rows = try await fetch()
+                shelf.keep(rows)
+                answer.yield(rows)
+                answer.finish()
+            } catch { answer.finish(throwing: error) }
         }
-        do { return try await withinBrowseBudget(budget) { try await request.value } }
-        catch {
+        do {
+            // A stream stops waiting when the budget runs out. Waiting on the task itself would not.
+            return try await withinBrowseBudget(budget) {
+                for try await rows in answers { return rows }
+                throw CancellationError()
+            }
+        } catch {
             guard !Task.isCancelled, let kept = shelf.kept(now: now) else { throw error }
             return kept
         }
