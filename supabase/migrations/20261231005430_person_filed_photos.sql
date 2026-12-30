@@ -15,7 +15,8 @@
 --                                 so no lock on vehicle_images.
 --   person_filed_photos_check     builds a person's list, then compares it with the photos once a day and repairs it. Job person-filed-photos.
 --   person_filed_photos_builds    when each person's list was last compared, and how many rows were wrong.
---   _profile_vehicle_evidence_v1  same rows as before. Reads the list when the person has one; until then what it read before. Looks each car up
+--   person_filed_photos_missed    a write the list could not take. The upload stands, and the readers use the photos until the next comparison.
+--   _profile_vehicle_evidence_v1  same rows as before. Reads the list when the person has one and it missed nothing; else what it read before. Looks each car up
 --                                 once, and finds garage statements by the index on structured_data.
 --   profile_vehicle_relationships_read_v1   also says when the list was last compared: photos_checked_at.
 --
@@ -30,9 +31,9 @@ DO $guard$
 DECLARE r record;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
-    ('public._profile_vehicle_evidence_v1(uuid,uuid)', 'a91c14b209e8b806e2ba2c838b4659ec', '1961db1e9a63be52ad1aaf586a753858'),
+    ('public._profile_vehicle_evidence_v1(uuid,uuid)', 'a91c14b209e8b806e2ba2c838b4659ec', 'b82993d7711de3f6fbdb27603fc4bbf1'),
     ('public.profile_vehicle_relationships_read_v1(uuid)', '16574a20eeb325c84a27d518e93dc1e8', '399e285b709e7f765a27a8e0af047eeb'),
-    ('public.track_user_image_counts()', 'dc5fdaa2ff65f79a1ec34c9afbc509ed', '5d0f0ec7bb881c1df5982f930d2e9a66')) v(fn, was, is_now)
+    ('public.track_user_image_counts()', 'dc5fdaa2ff65f79a1ec34c9afbc509ed', 'b4b6c716de515b4721e540e6fcf3eb86')) v(fn, was, is_now)
   LOOP
     IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure(r.fn)) IN (r.was, r.is_now) IS NOT TRUE THEN
       RAISE EXCEPTION '% is not the body this starts from (20261230234600, 20261231002600); deploy those first, or read it again', r.fn USING ERRCODE = '55000';
@@ -66,10 +67,22 @@ COMMENT ON TABLE public.person_filed_photos_builds IS 'When each person''s list 
 COMMENT ON COLUMN public.person_filed_photos_builds.photos IS 'Photos on the list at the last comparison. Unit: count.';
 COMMENT ON COLUMN public.person_filed_photos_builds.repaired IS 'Rows the last comparison had to add, change or remove. Above 0 after the first build means a write went past the trigger. Unit: count.';
 
+CREATE TABLE IF NOT EXISTS public.person_filed_photos_missed (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id uuid NOT NULL,
+  missed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  reason text NOT NULL
+);
+CREATE INDEX IF NOT EXISTS person_filed_photos_missed_user ON public.person_filed_photos_missed (user_id);
+COMMENT ON TABLE public.person_filed_photos_missed IS 'A write to vehicle_images that the person''s list could not take. While a person has a row here the readers use vehicle_images; the next comparison clears it. Normally empty.';
+COMMENT ON COLUMN public.person_filed_photos_missed.reason IS 'SQLSTATE of the error, for example 55P03: the write waited for a comparison longer than its own lock_timeout.';
+
+ALTER TABLE public.person_filed_photos_missed ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.person_filed_photos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.person_filed_photos_builds ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.person_filed_photos, public.person_filed_photos_builds FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON public.person_filed_photos, public.person_filed_photos_builds, public.person_filed_photos_missed FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.person_filed_photos, public.person_filed_photos_builds TO authenticated, service_role;
+GRANT SELECT ON public.person_filed_photos_missed TO service_role;
 DO $policy$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND policyname = 'person_filed_photos_own') THEN
@@ -121,9 +134,10 @@ BEGIN
     WHERE n.user_id IS NOT NULL AND n.is_superseded IS NOT TRUE AND n.ai_scan_metadata ? 'byok_deep_analysis'
     ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, updated_at = excluded.updated_at;
 
-    -- An upload never fails for the list: on any error the person's list is set aside, readers go back to the photos, and the job builds it again.
-    BEGIN
-      IF EXISTS (SELECT 1 FROM new_rows n WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL) THEN
+    IF EXISTS (SELECT 1 FROM new_rows n WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL) THEN
+      -- An upload never fails for the list. On any error the person is noted as missed: readers go back to the photos, and the job compares again.
+      -- A note is only ever added here, so it waits for nobody, also not for a comparison under way, and that comparison cannot clear it.
+      BEGIN
         PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
           FROM (SELECT DISTINCT n.user_id FROM new_rows n WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL ORDER BY 1) u;
         INSERT INTO public.person_filed_photos AS f (image_id, user_id, vehicle_id, observed_at, counts)
@@ -132,11 +146,11 @@ BEGIN
         WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL
         ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, vehicle_id = excluded.vehicle_id,
           observed_at = excluded.observed_at, counts = excluded.counts;
-      END IF;
-    EXCEPTION WHEN OTHERS THEN
-      RAISE WARNING 'person_filed_photos: % (%); the list is set aside until the next build', SQLERRM, SQLSTATE;
-      DELETE FROM public.person_filed_photos_builds b WHERE b.user_id IN (SELECT n.user_id FROM new_rows n);
-    END;
+      EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'person_filed_photos: % (%); read from the photos until the next comparison', SQLERRM, SQLSTATE;
+        INSERT INTO public.person_filed_photos_missed (user_id, reason) SELECT u.user_id, SQLSTATE FROM (SELECT DISTINCT n.user_id FROM new_rows n) u WHERE u.user_id IS NOT NULL;
+      END;
+    END IF;
 
   ELSIF TG_OP = 'UPDATE' THEN
     INSERT INTO public.user_image_counts (user_id, taken_day, created_day, n_all, n_owned, n_capture,
@@ -183,13 +197,14 @@ BEGIN
     WHERE d.image_id = n.id
       AND (n.user_id IS NULL OR n.is_superseded IS TRUE OR NOT coalesce(n.ai_scan_metadata ? 'byok_deep_analysis', false));
 
-    -- An upload never fails for the list: on any error the person's list is set aside, readers go back to the photos, and the job builds it again.
-    BEGIN
-      -- Filed, refiled, unfiled, handed to another person, marked or unmarked a copy: only photos where one of those changed.
-      IF EXISTS (SELECT 1 FROM new_rows n JOIN old_rows o ON o.id = n.id
-        WHERE (n.user_id IS NOT NULL OR o.user_id IS NOT NULL)
-          AND (n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE)
-            IS DISTINCT FROM (o.user_id, o.vehicle_id, coalesce(o.taken_at, o.created_at), o.is_superseded IS NOT TRUE AND o.is_duplicate IS NOT TRUE)) THEN
+    -- Filed, refiled, unfiled, handed to another person, marked or unmarked a copy: only photos where one of those changed.
+    IF EXISTS (SELECT 1 FROM new_rows n JOIN old_rows o ON o.id = n.id
+      WHERE (n.user_id IS NOT NULL OR o.user_id IS NOT NULL)
+        AND (n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE)
+          IS DISTINCT FROM (o.user_id, o.vehicle_id, coalesce(o.taken_at, o.created_at), o.is_superseded IS NOT TRUE AND o.is_duplicate IS NOT TRUE)) THEN
+      -- An upload never fails for the list. On any error the person is noted as missed: readers go back to the photos, and the job compares again.
+      -- A note is only ever added here, so it waits for nobody, also not for a comparison under way, and that comparison cannot clear it.
+      BEGIN
         PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
           FROM (SELECT n.user_id FROM new_rows n WHERE n.user_id IS NOT NULL UNION SELECT o.user_id FROM old_rows o WHERE o.user_id IS NOT NULL ORDER BY 1) u;
         DELETE FROM public.person_filed_photos f USING new_rows n WHERE f.image_id = n.id AND (n.user_id IS NULL OR n.vehicle_id IS NULL);
@@ -201,11 +216,11 @@ BEGIN
             IS DISTINCT FROM (o.user_id, o.vehicle_id, coalesce(o.taken_at, o.created_at), o.is_superseded IS NOT TRUE AND o.is_duplicate IS NOT TRUE)
         ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, vehicle_id = excluded.vehicle_id,
           observed_at = excluded.observed_at, counts = excluded.counts;
-      END IF;
-    EXCEPTION WHEN OTHERS THEN
-      RAISE WARNING 'person_filed_photos: % (%); the list is set aside until the next build', SQLERRM, SQLSTATE;
-      DELETE FROM public.person_filed_photos_builds b WHERE b.user_id IN (SELECT n.user_id FROM new_rows n UNION SELECT o.user_id FROM old_rows o);
-    END;
+      EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'person_filed_photos: % (%); read from the photos until the next comparison', SQLERRM, SQLSTATE;
+        INSERT INTO public.person_filed_photos_missed (user_id, reason) SELECT u.user_id, SQLSTATE FROM (SELECT n.user_id FROM new_rows n UNION SELECT o.user_id FROM old_rows o) u WHERE u.user_id IS NOT NULL;
+      END;
+    END IF;
 
   ELSIF TG_OP = 'DELETE' THEN
     INSERT INTO public.user_image_counts (user_id, taken_day, created_day, n_all, n_owned, n_capture,
@@ -226,17 +241,18 @@ BEGIN
 
     DELETE FROM public.user_image_deep_reads d USING old_rows o WHERE d.image_id = o.id;
 
-    -- An upload never fails for the list: on any error the person's list is set aside, readers go back to the photos, and the job builds it again.
-    BEGIN
-      IF EXISTS (SELECT 1 FROM old_rows o WHERE o.user_id IS NOT NULL AND o.vehicle_id IS NOT NULL) THEN
+    IF EXISTS (SELECT 1 FROM old_rows o WHERE o.user_id IS NOT NULL AND o.vehicle_id IS NOT NULL) THEN
+      -- An upload never fails for the list. On any error the person is noted as missed: readers go back to the photos, and the job compares again.
+      -- A note is only ever added here, so it waits for nobody, also not for a comparison under way, and that comparison cannot clear it.
+      BEGIN
         PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
           FROM (SELECT DISTINCT o.user_id FROM old_rows o WHERE o.user_id IS NOT NULL AND o.vehicle_id IS NOT NULL ORDER BY 1) u;
         DELETE FROM public.person_filed_photos f USING old_rows o WHERE f.image_id = o.id;
-      END IF;
-    EXCEPTION WHEN OTHERS THEN
-      RAISE WARNING 'person_filed_photos: % (%); the list is set aside until the next build', SQLERRM, SQLSTATE;
-      DELETE FROM public.person_filed_photos_builds b WHERE b.user_id IN (SELECT o.user_id FROM old_rows o);
-    END;
+      EXCEPTION WHEN OTHERS THEN
+        RAISE WARNING 'person_filed_photos: % (%); read from the photos until the next comparison', SQLERRM, SQLSTATE;
+        INSERT INTO public.person_filed_photos_missed (user_id, reason) SELECT u.user_id, SQLSTATE FROM (SELECT DISTINCT o.user_id FROM old_rows o) u WHERE u.user_id IS NOT NULL;
+      END;
+    END IF;
   END IF;
   RETURN NULL;
 END
@@ -257,10 +273,11 @@ DECLARE
   v_repaired integer;
 BEGIN
   SELECT p.user_id INTO v_user
-  FROM (SELECT c.user_id FROM public.user_image_counts c UNION SELECT b.user_id FROM public.person_filed_photos_builds b) p
+  FROM (SELECT c.user_id FROM public.user_image_counts c UNION SELECT b.user_id FROM public.person_filed_photos_builds b UNION SELECT m.user_id FROM public.person_filed_photos_missed m) p
   LEFT JOIN public.person_filed_photos_builds b USING (user_id)
-  WHERE p.user_id IS NOT NULL AND (b.checked_at IS NULL OR b.checked_at < now() - interval '20 hours')
-  ORDER BY b.checked_at NULLS FIRST, p.user_id
+  CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM public.person_filed_photos_missed m WHERE m.user_id = p.user_id) AS missed) x
+  WHERE p.user_id IS NOT NULL AND (x.missed OR b.checked_at IS NULL OR b.checked_at < now() - interval '20 hours')
+  ORDER BY x.missed DESC, b.checked_at NULLS FIRST, p.user_id
   LIMIT 1;
   IF v_user IS NULL THEN RETURN 0; END IF;
 
@@ -271,6 +288,9 @@ BEGIN
   EXCEPTION WHEN lock_not_available THEN
     RETURN 0;
   END;
+
+  -- Before the photos are read: what is cleared here was committed with its photo, so the read below sees it. A write that ends later keeps its note.
+  DELETE FROM public.person_filed_photos_missed m WHERE m.user_id = v_user;
 
   WITH photo AS MATERIALIZED (
     SELECT vi.id, vi.vehicle_id, coalesce(vi.taken_at, vi.created_at) AS observed_at,
@@ -295,7 +315,7 @@ BEGIN
   RETURN v_repaired;
 END
 $function$;
-COMMENT ON FUNCTION public.person_filed_photos_check() IS 'Builds or compares the person_filed_photos of one person, the one whose comparison is oldest and at least 20 hours old. Returns rows repaired. Job person-filed-photos.';
+COMMENT ON FUNCTION public.person_filed_photos_check() IS 'Builds or compares the person_filed_photos of one person, first one whose list missed a write, else the one whose comparison is oldest and at least 20 hours old. Returns rows repaired. Job person-filed-photos.';
 REVOKE ALL ON FUNCTION public.person_filed_photos_check() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.person_filed_photos_check() TO service_role;
 
@@ -309,7 +329,8 @@ AS $function$
 #variable_conflict use_column
 BEGIN
   RETURN QUERY
-WITH listed AS MATERIALIZED (SELECT EXISTS (SELECT 1 FROM public.person_filed_photos_builds b WHERE b.user_id = p_user_id) AS yes),
+WITH listed AS MATERIALIZED (SELECT EXISTS (SELECT 1 FROM public.person_filed_photos_builds b WHERE b.user_id = p_user_id)
+    AND NOT EXISTS (SELECT 1 FROM public.person_filed_photos_missed m WHERE m.user_id = p_user_id) AS yes),
   filed AS MATERIALIZED (
     -- The user's photos that are filed to a vehicle. From person_filed_photos once the person's list was built: it knows which are copies or
     -- replaced. Until then from an index alone, and counts is unknown.
@@ -587,7 +608,8 @@ $function$;
 INSERT INTO public.pipeline_registry (table_name, column_name, owned_by, description, do_not_write_directly, write_via)
 SELECT t.name, NULL, t.owner, t.what, true, t.via
   FROM (VALUES ('person_filed_photos', 'track_user_image_counts', 'The photos each person filed to a car, one row per photo.', 'triggers trg_user_image_counts_* on vehicle_images'),
-               ('person_filed_photos_builds', 'person_filed_photos_check', 'When each person''s filed photos were last compared with vehicle_images.', 'cron person-filed-photos')) AS t (name, owner, what, via)
+               ('person_filed_photos_builds', 'person_filed_photos_check', 'When each person''s filed photos were last compared with vehicle_images.', 'cron person-filed-photos'),
+               ('person_filed_photos_missed', 'track_user_image_counts', 'Writes a person''s list of filed photos could not take, until the next comparison.', 'triggers trg_user_image_counts_* on vehicle_images')) AS t (name, owner, what, via)
  WHERE NOT EXISTS (SELECT 1 FROM public.pipeline_registry r WHERE r.table_name = t.name AND r.column_name IS NULL);
 
 DO $job$

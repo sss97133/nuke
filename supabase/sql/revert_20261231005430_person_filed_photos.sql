@@ -1,9 +1,9 @@
--- Undo 20261231005430_person_filed_photos: the three bodies as they were, then the job, its function and the two tables.
+-- Undo 20261231005430_person_filed_photos: the three bodies as they were, then the job, its function and the three tables.
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 SELECT cron.unschedule(jobname) FROM cron.job WHERE jobname = 'person-filed-photos';
 UPDATE public.job_registry SET status = 'retired' WHERE jobname = 'person-filed-photos';
-DELETE FROM public.pipeline_registry WHERE table_name IN ('person_filed_photos', 'person_filed_photos_builds');
+DELETE FROM public.pipeline_registry WHERE table_name IN ('person_filed_photos', 'person_filed_photos_builds', 'person_filed_photos_missed');
 
 CREATE OR REPLACE FUNCTION public.track_user_image_counts()
  RETURNS trigger
@@ -381,6 +381,6 @@ END;
 $function$;
 
 DROP FUNCTION IF EXISTS public.person_filed_photos_check();
-DROP TABLE IF EXISTS public.person_filed_photos, public.person_filed_photos_builds;
+DROP TABLE IF EXISTS public.person_filed_photos, public.person_filed_photos_builds, public.person_filed_photos_missed;
 RESET lock_timeout;
 RESET statement_timeout;

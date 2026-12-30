@@ -70,7 +70,7 @@ CREATE FUNCTION public.t_list_is_exact() RETURNS boolean LANGUAGE sql AS $$
            WHERE p.observed_at IS DISTINCT FROM f.observed_at OR f.image_id IS NULL) $$;
 SELECT public.t_same('no list');
 DO $$ BEGIN
-  ASSERT (SELECT count(*) FROM cron.job WHERE jobname = 'person-filed-photos') = 1 AND (SELECT count(*) FROM public.job_registry) = 1 AND (SELECT count(*) FROM public.pipeline_registry) = 2, 'one job, registered';
+  ASSERT (SELECT count(*) FROM cron.job WHERE jobname = 'person-filed-photos') = 1 AND (SELECT count(*) FROM public.job_registry) = 1 AND (SELECT count(*) FROM public.pipeline_registry) = 3, 'one job, registered';
   ASSERT (public.profile_vehicle_relationships_read_v1('cccccccc-cccc-4ccc-8ccc-cccccccccccc') ->> 'photos_checked_at') IS NULL, 'no list, no date';
 END $$;
 
@@ -179,7 +179,7 @@ SELECT round(extract(epoch FROM clock_timestamp() - :'let_go'::timestamptz) * 10
 SELECT dblink_disconnect('w'), dblink_disconnect('r');
 DO $$ BEGIN ASSERT public.t_list_is_exact(), 'both finished and the upload is on the list'; END $$;
 
--- The list cannot take a row: the upload stands, the list is set aside, the answer is right, and the next run builds the list again.
+-- The list cannot take a row: the upload stands, the miss is noted, the answer is right, and the next runs compare again.
 ALTER TABLE public.person_filed_photos ADD CONSTRAINT t_refuse CHECK (observed_at <> '1900-01-01') NOT VALID;
 SET client_min_messages = error;
 INSERT INTO public.vehicle_images (id, user_id, vehicle_id, taken_at) SELECT 'eeeeeeee-0000-4000-8000-00000000f001', id, 'eeeeeeee-0000-4000-8000-000000000001', '1900-01-01' FROM public.t_big;
@@ -187,12 +187,33 @@ UPDATE public.vehicle_images SET taken_at = '1900-01-01' WHERE id IN (SELECT i.i
 RESET client_min_messages;
 DO $$ BEGIN
   ASSERT EXISTS (SELECT 1 FROM public.vehicle_images WHERE id = 'eeeeeeee-0000-4000-8000-00000000f001'), 'the upload stands';
-  ASSERT NOT EXISTS (SELECT 1 FROM public.person_filed_photos_builds WHERE user_id IN ((SELECT id FROM public.t_big), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')), 'both lists are set aside';
+  ASSERT (SELECT count(DISTINCT user_id) FROM public.person_filed_photos_missed WHERE reason = '23514') = 2, 'both misses are noted';
 END $$;
-SELECT public.t_same('lists set aside');
+SELECT public.t_same('a miss on both lists');
 ALTER TABLE public.person_filed_photos DROP CONSTRAINT t_refuse;
-SELECT public.person_filed_photos_check(), public.person_filed_photos_check();
-DO $$ BEGIN ASSERT public.t_list_is_exact() AND (SELECT count(*) FROM public.person_filed_photos_builds WHERE built_at > now() - interval '1 minute' AND user_id IN ((SELECT id FROM public.t_big), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')) = 2, 'built again'; END $$;
+SELECT public.person_filed_photos_check();
+SELECT public.person_filed_photos_check();
+DO $$ BEGIN ASSERT public.t_list_is_exact() AND NOT EXISTS (SELECT 1 FROM public.person_filed_photos_missed), 'compared again'; END $$;
+
+-- The likeliest error: an upload whose own lock_timeout ends while a comparison is under way. It must not wait, and the comparison, which ends
+-- after it and without its photo, must not make the list look whole.
+SELECT dblink_connect('w', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user)), dblink_connect('r', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user));
+UPDATE public.person_filed_photos_builds SET checked_at = now() - interval '21 hours' WHERE user_id = (SELECT id FROM public.t_big);
+SELECT dblink_exec('w', 'BEGIN');
+SELECT * FROM dblink('w', 'SELECT public.person_filed_photos_check()') AS t(repaired int);
+SELECT dblink_exec('r', 'SET lock_timeout = ''100ms'''), dblink_exec('r', 'SET client_min_messages = error');
+SELECT dblink_exec('r', format('INSERT INTO public.vehicle_images (id, user_id, vehicle_id, taken_at) VALUES (''eeeeeeee-0000-4000-8000-00000000f002'', %L, ''eeeeeeee-0000-4000-8000-000000000001'', now())', (SELECT id FROM public.t_big)));
+SELECT dblink_exec('w', 'COMMIT');
+SELECT dblink_disconnect('w'), dblink_disconnect('r');
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.vehicle_images WHERE id = 'eeeeeeee-0000-4000-8000-00000000f002'), 'the upload stands';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.person_filed_photos WHERE image_id = 'eeeeeeee-0000-4000-8000-00000000f002'), 'the comparison did not see it';
+  ASSERT (SELECT checked_at > now() - interval '1 hour' FROM public.person_filed_photos_builds WHERE user_id = (SELECT id FROM public.t_big)), 'and says it is fresh';
+  ASSERT EXISTS (SELECT 1 FROM public.person_filed_photos_missed WHERE user_id = (SELECT id FROM public.t_big) AND reason = '55P03'), 'the miss outlives it';
+END $$;
+SELECT public.t_same('missed during a comparison');
+SELECT public.person_filed_photos_check();
+DO $$ BEGIN ASSERT public.t_list_is_exact() AND NOT EXISTS (SELECT 1 FROM public.person_filed_photos_missed), 'whole again'; END $$;
 
 -- 500 filed photos in one statement, and one.
 DO $$
@@ -212,6 +233,18 @@ BEGIN
   RAISE NOTICE 'TIMES 500 filed % ms, 500 refiled % ms, 1 filed % ms, 1 refiled % ms', v_ms[1], v_ms[2], v_ms[3], v_ms[4];
 END $$;
 
+-- 200 uploads of one photo each in one transaction.
+DO $$
+DECLARE v_big uuid := (SELECT id FROM public.t_big); v_t timestamptz := clock_timestamp(); v_ms numeric;
+BEGIN
+  FOR i IN 1..200 LOOP
+    INSERT INTO public.vehicle_images (user_id, vehicle_id, taken_at) VALUES (v_big, 'eeeeeeee-0000-4000-8000-000000000001', now());
+  END LOOP;
+  v_ms := round(extract(epoch FROM clock_timestamp() - v_t)::numeric * 1000, 1);
+  ASSERT public.t_list_is_exact() AND v_ms < 5000, 'all 200 are on the list';
+  RAISE NOTICE 'TIMES 200 one-photo statements in one transaction % ms', v_ms;
+END $$;
+
 -- Who may read it.
 GRANT USAGE ON SCHEMA public, auth TO anon, authenticated;
 SELECT set_config('test.auth_uid', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', false);
@@ -223,6 +256,7 @@ END $$;
 RESET ROLE;
 DO $$ BEGIN
   ASSERT NOT has_table_privilege('anon', 'public.person_filed_photos', 'SELECT') AND NOT has_table_privilege('anon', 'public.person_filed_photos_builds', 'SELECT')
+     AND NOT has_table_privilege('anon', 'public.person_filed_photos_missed', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.person_filed_photos_missed', 'SELECT')
      AND NOT has_table_privilege('authenticated', 'public.person_filed_photos', 'INSERT, UPDATE, DELETE'), 'a visitor none, and nobody writes';
   ASSERT NOT has_function_privilege('authenticated', 'public.person_filed_photos_check()', 'EXECUTE') AND NOT has_function_privilege('anon', 'public._profile_vehicle_evidence_v1(uuid,uuid)', 'EXECUTE')
      AND has_function_privilege('anon', 'public.profile_vehicle_relationships_read_v1(uuid)', 'EXECUTE'), 'functions as before';
