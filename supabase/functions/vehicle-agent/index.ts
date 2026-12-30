@@ -272,7 +272,7 @@ Deno.serve(async (req) => {
         vehicle_statements: rpc("vehicle_statements"),
         // Times and confirmation only; the money columns on this table are not read.
         work_sessions: (signal) => asCaller.from("work_sessions")
-          .select("session_date, duration_minutes, owner_confirmed_at")
+          .select("session_date, days, duration_minutes, owner_confirmed_at")
           .eq("vehicle_id", vehicleId).order("session_date", { ascending: true }).limit(1000).abortSignal(signal),
       });
     } catch (e) {

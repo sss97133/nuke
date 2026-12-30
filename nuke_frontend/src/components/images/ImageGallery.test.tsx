@@ -165,10 +165,16 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
   it('finds the thumbnail on its own date even when a wider copy arrived later', async () => {
     fixture.rows = auctionPhotos().slice(0, 2);
     fixture.rows[0].created_at = '2025-11-15T12:00:00Z';
-    await mount({ galleryFilter: { dateRange: ['2025-11-15', '2025-11-15'] } });
+    await mount({ galleryFilter: { day: { date: '2025-11-15', photos: null } } });
     expect(renders()).toHaveLength(1);
     await act(async () => renders()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[0].id);
+  });
+
+  it('shows an open day by its first and last photo, so an evening photo stays on the day it was taken', async () => {
+    fixture.rows = photos(4).map((row, i) => ({ ...row, taken_at: ['2026-09-11T17:00:00Z', '2026-09-12T04:30:00Z', '2026-09-12T15:00:00Z', null][i] }));
+    await mount({ galleryView: 'GRID', galleryFilter: { day: { date: '2026-09-11', photos: { first: '2026-09-11T17:00:00+00:00', last: '2026-09-12T04:30:00+00:00' } } } });
+    expect(galleryPhotos().map(img => img.getAttribute('src'))).toEqual(fixture.rows.slice(0, 2).map(row => `${row.image_url}?w=600`));
   });
 
   it('opens the exact thumbnail named in a session rather than losing it to another size', async () => {

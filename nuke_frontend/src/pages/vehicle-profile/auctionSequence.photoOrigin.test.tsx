@@ -31,6 +31,11 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const photo = (sourceUrl: string | null, source = 'external_import', takenAt: string | null = `${captureDay}T12:00:00Z`) => ({
   id: 'synthetic-photo', image_url: 'https://images.test/synthetic-source-photo.jpg', source, source_url: sourceUrl, taken_at: takenAt, is_duplicate: false,
 });
+/** get_vehicle_days over these photos, on a car whose day is the UTC day. */
+const photoDays = () => [...new Set(photos.filter(p => p.taken_at).map(p => p.taken_at.slice(0, 10)))].map(day => {
+  const times = photos.filter(p => p.taken_at?.startsWith(day)).map(p => p.taken_at).sort();
+  return { day, kind: 'photo', n: times.length, first_at: times[0], last_at: times[times.length - 1] };
+});
 const auction = (url: string, number: string, price: number) => ({ id: `auction-${number}`, source: 'bat', source_url: url, lot_number: number,
   outcome: 'sold', winning_bid: price, total_bids: 0, winning_bidder: null, seller_name: null, page_views: null, watchers: null, comments_count: 0 });
 const event = (url: string, day: string) => ({ id: `event-${day}`, source_platform: 'bat', source_url: url,
@@ -59,7 +64,8 @@ beforeEach(() => {
         if (path === '/rest/v1/rpc/get_vehicle_profile_data') return json({ vehicle: { id: vehicleId, is_public: true, make: 'Ford', model: 'Synthetic photo origin', listing_url: listingHint },
           images: [{ id: 'synthetic-image', image_url: 'https://images.test/own.jpg', source: 'owner_upload', is_primary: true }], timeline_events: timeline,
           stats: { comment_count: 0, observation_count: 0 } });
-        if (path === '/rest/v1/rpc/get_vehicle_contribution_days') return json([{ day: captureDay, kind: 'photo', n: 1 }]);
+        if (path === '/rest/v1/rpc/get_vehicle_days') return json(photoDays());
+        if (path === '/rest/v1/rpc/get_daily_work_receipt') return json({ photos: photos.filter(p => !p.is_duplicate && p.taken_at?.startsWith(read.body.p_date)) });
         if (path === '/rest/v1/rpc/get_vehicle_day_depth') return json([]);
         throw new Error('Synthetic transport denies writes and other functions');
       }
@@ -81,10 +87,6 @@ beforeEach(() => {
           expect(read.url.searchParams.get('or')).toBe('(source.ilike.%bat%,source_url.ilike.%bringatrailer.com%,taken_at.is.null)');
           expect(read.url.searchParams.get('limit')).toBe('600');
           selected = selected.filter(p => /bat/i.test(p.source ?? '') || /bringatrailer.com/i.test(p.source_url ?? '') || p.taken_at == null);
-        } else if (read.url.searchParams.has('taken_at')) {
-          expect(read.url.searchParams.get('limit')).toBe('1000'); expect(read.url.searchParams.get('order')).toBe('taken_at.asc');
-          const bounds = read.url.searchParams.getAll('taken_at');
-          selected = selected.filter(p => p.taken_at && bounds.every(bound => bound.startsWith('gte.') ? Date.parse(p.taken_at) >= Date.parse(bound.slice(4)) : Date.parse(p.taken_at) < Date.parse(bound.slice(3))));
         } else expect(read.url.searchParams.get('limit')).toBe('2000');
         return json(selected.map(p => Object.fromEntries(fields.map(field => [field, p[field]]))));
       }
@@ -169,7 +171,7 @@ it('retains an ordinary non-native captured photo and its useful cache', async (
   const first = await openDay(captureDay); expect(first).toHaveLength(1); expect(first[0].title).not.toContain('listing association inferred');
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close day"]')!.click());
   expect(await openDay(captureDay)).toEqual(first);
-  expect(reads.filter(r => r.url.pathname.endsWith('/vehicle_images') && r.url.searchParams.has('taken_at'))).toHaveLength(1);
+  expect(reads.filter(r => r.url.pathname.endsWith('/rpc/get_daily_work_receipt')).map(r => r.body.p_date)).toEqual([captureDay]);
 });
 
 
@@ -191,11 +193,11 @@ it.each([
   const displayed = await openDay(control.day); expect(displayed).toHaveLength(control.count);
   if (control.count) { expect(displayed).toEqual([listingPhoto]); expect(host.querySelector('[data-day-drawer]')?.textContent).toContain('LISTING ASSOCIATION INFERRED'); }
   const queries = reads.filter(r => r.url.pathname === '/rest/v1/vehicle_images' && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url');
-  expect(queries).toHaveLength(1); const params = queries[0].url.searchParams;
+  expect(queries).toHaveLength(control.mode === 'listing' ? 1 : 0); // no photo was taken that day: nothing to ask for
+  if (control.mode === 'capture') return;
+  const params = queries[0].url.searchParams;
   expect(params.get('vehicle_id')).toBe(`eq.${vehicleId}`); expect(params.get('is_duplicate')).toBe('not.is.true');
-  expect(params.has('or')).toBe(control.mode === 'listing');
-  if (control.mode === 'listing') { expect(params.get('or')).toBe('(source.ilike.%bat%,source_url.ilike.%bringatrailer.com%,taken_at.is.null)'); expect(params.get('limit')).toBe('600'); expect(params.has('taken_at')).toBe(false); }
-  else { expect(params.getAll('taken_at')).toEqual(['gte.2026-09-09T00:00:00Z', 'lt.2026-09-10T00:00:00.000Z']); expect(params.get('limit')).toBe('1000'); expect(params.get('order')).toBe('taken_at.asc'); }
+  expect(params.get('or')).toBe('(source.ilike.%bat%,source_url.ilike.%bringatrailer.com%,taken_at.is.null)'); expect(params.get('limit')).toBe('600'); expect(params.has('taken_at')).toBe(false);
 });
 
 
@@ -232,11 +234,11 @@ it.each([
   } else {
     expect(drawer.textContent).toContain('LISTING ASSOCIATION INFERRED'); expect(header).not.toMatch(/12:10|SPAN|IMPORTED PHOTO/);
   }
-  const drawerReads = () => reads.filter(r => r.url.pathname.endsWith('/vehicle_images') && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url');
-  expect(drawerReads()).toHaveLength(1); const query = drawerReads()[0].url.searchParams;
-  expect(query.get('vehicle_id')).toBe(`eq.${vehicleId}`); expect(query.get('is_duplicate')).toBe('not.is.true');
-  expect(query.get('limit')).toBe(control.listing ? '600' : '1000');
-  expect(query.getAll('taken_at')).toEqual(control.listing ? [] : ['gte.2026-09-02T00:00:00Z', 'lt.2026-09-03T00:00:00.000Z']);
+  const drawerReads = () => reads.filter(r => r.url.pathname.endsWith('/rpc/get_daily_work_receipt')
+    || (r.url.pathname.endsWith('/vehicle_images') && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url'));
+  expect(drawerReads()).toHaveLength(1); const { url: { searchParams: query }, body } = drawerReads()[0];
+  if (control.listing) { expect(query.get('vehicle_id')).toBe(`eq.${vehicleId}`); expect(query.get('is_duplicate')).toBe('not.is.true'); expect(query.get('limit')).toBe('600'); }
+  else expect(body).toEqual({ p_vehicle_id: vehicleId, p_date: selectedDay });
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close day"]')!.click());
   expect(await openDay(selectedDay)).toEqual(expected); expect(drawerReads()).toHaveLength(1);
 });

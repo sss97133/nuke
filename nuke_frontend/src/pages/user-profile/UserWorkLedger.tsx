@@ -14,10 +14,12 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
+import { workSessionDays } from '../vehicle-profile/vehicleDays';
 
 interface WorkSessionRow {
   id: string;
   session_date: string;
+  days?: string[] | null;
   duration_minutes: number;
   total_job_cost: number | string | null;
   vehicle_id: string;
@@ -48,12 +50,15 @@ const fmtCostK = (cost: number): string => {
 };
 
 const fmtDate = (iso: string): string => {
-  // session_date is a bare DATE — keep it literal, no TZ math
+  // A session's day is a bare DATE — keep it literal, no TZ math
   const [y, m, d] = iso.split('-');
   const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
   const mi = parseInt(m, 10) - 1;
   return `${y}-${months[mi] || m}-${d}`;
 };
+
+/** The day a session ended where the car was, which is the day its time counts on. */
+const lastDay = (session: WorkSessionRow): string | undefined => workSessionDays(session).at(-1);
 
 const UserWorkLedger: React.FC<UserWorkLedgerProps> = ({ userId, isOwnProfile }) => {
   const [sessions, setSessions] = useState<WorkSessionRow[]>([]);
@@ -69,7 +74,7 @@ const UserWorkLedger: React.FC<UserWorkLedgerProps> = ({ userId, isOwnProfile })
     (async () => {
       const captured: WorkSessionRow[] = [];
       let count: number | null = null;
-      const fields = 'id, session_date, duration_minutes, vehicle_id, title, work_type, status, finalized_at, owner_confirmed_at, technician_id';
+      const fields = 'id, session_date, days, duration_minutes, vehicle_id, title, work_type, status, finalized_at, owner_confirmed_at, technician_id';
       // A finite reader bound. Complete smaller populations; disclose larger ones.
       for (let offset = 0; offset < 10000; offset += 500) {
         const result = await supabase.from('work_sessions')
@@ -121,7 +126,7 @@ const UserWorkLedger: React.FC<UserWorkLedgerProps> = ({ userId, isOwnProfile })
       if (s.technician_id) technicianLinked++;
       if (s.vehicle_id) vehicles.add(s.vehicle_id);
 
-      const year = parseInt(s.session_date?.slice(0, 4) || '', 10);
+      const year = parseInt(lastDay(s)?.slice(0, 4) || '', 10);
       if (!Number.isNaN(year)) {
         minutesByYear.set(year, (minutesByYear.get(year) || 0) + mins);
         if (year < minYear) minYear = year;
@@ -300,7 +305,7 @@ const UserWorkLedger: React.FC<UserWorkLedgerProps> = ({ userId, isOwnProfile })
                 }}
               >
                 <span style={{ fontFamily: MONO, fontSize: '9px', flexShrink: 0, color: '#666' }}>
-                  {s.session_date ? fmtDate(s.session_date) : 'unknown date'}
+                  {lastDay(s) ? fmtDate(lastDay(s)!) : 'unknown date'}
                 </span>
                 <span
                   style={{

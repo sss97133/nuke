@@ -16,13 +16,22 @@ const at = '2026-09-12T10:25:00Z', date = '2026-09-12', clock = 'Sep 12, 2026, 1
 type Photo = { id: string; image_url: string; taken_at: string | null; source: string | null; source_url?: string | null };
 let root: Root, host: HTMLDivElement, serial = 0, rows: Photo[], calls: URL[];
 const directFields = 'id,image_url,taken_at,source,is_duplicate,duplicate_of,is_external';
-let fallbackRows: (Photo & { vehicle_id: string })[], deniedFallback: boolean;
+let fallbackRows: (Photo & { vehicle_id: string })[], deniedFallback: boolean, localDays: unknown[] | null;
 let reply: ((url: URL) => Response | Promise<Response> | undefined) | null;
 let frames: { text: string | null; photoParam: string | null }[];
 const json = (body: unknown, total = Array.isArray(body) ? body.length : null) => new Response(JSON.stringify(body), {
   status: 200,
   headers: { 'Content-Type': 'application/json', ...(total == null ? {} : { 'Content-Range': `0-0/${total}` }) },
 });
+/** get_vehicle_days over this car's photos, on a car whose day is the UTC day. */
+function photoDays() {
+  const own = new Map([...rows, ...fallbackRows.filter(row => row.vehicle_id === fixture.vehicleId)].map(row => [row.id, row.taken_at]));
+  const taken = [...own.values()].flatMap(time => time ? [time] : []).sort();
+  return [...new Set(taken.map(time => time.slice(0, 10)))].map(day => {
+    const times = taken.filter(time => time.startsWith(day));
+    return { day, kind: 'photo', n: times.length, first_at: times[0], last_at: times[times.length - 1] };
+  });
+}
 const photo = (name: string, source: string | null = 'bat_import', taken_at: string | null = at): Photo => ({
   id: `synthetic-${serial}-${name}`, image_url: `https://images.test/${serial}-${name}.jpg`, source, taken_at,
 });
@@ -32,12 +41,13 @@ beforeEach(() => {
   viewer.user = null; viewer.loading = false;
   fixture.vehicleId = `00000000-0000-4000-8000-${String(++serial).padStart(12, '0')}`;
   window.history.replaceState({}, '', `/vehicle/${fixture.vehicleId}`);
-  rows = [photo('native')]; calls = []; fallbackRows = []; deniedFallback = false; reply = null; frames = [];
+  rows = [photo('native')]; calls = []; fallbackRows = []; deniedFallback = false; localDays = null; reply = null; frames = [];
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Real network forbidden'); }));
   fixture.client = createClient('https://lightbox-clock.test', 'synthetic-anon', {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: `synthetic-lightbox-${serial}` },
     global: { fetch: async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === '/rest/v1/rpc/get_vehicle_days') return json(localDays ?? photoDays(), null);
       expect(init?.method ?? 'GET').toBe('GET'); calls.push(url);
       // A read that returns ai_scan_metadata goes through the view that strips withheld paths for untied viewers.
       expect(url.pathname).toBe(!url.searchParams.has('id') || (url.searchParams.get('select') ?? '').includes('ai_scan_metadata')
@@ -155,6 +165,14 @@ it('subject-binding retains an own missing-index fallback with the same entire r
   expect(fallbackQuery().searchParams.get('id')).toBe(`eq.${own.id}`); expect(atomsFor(own.id)).toHaveLength(1);
   expect(fallbackRows).toEqual(before);
 });
+it('names the day where the car was, not the UTC date of the photo', async () => {
+  rows = [photo('evening', 'user_upload', '2026-09-13T02:15:00Z')];
+  localDays = [{ day: date, kind: 'photo', n: 24, first_at: `${date}T17:00:00Z`, last_at: '2026-09-13T05:00:00Z' }];
+  await open(); const button = [...dialog().querySelectorAll('button')].find(b => b.textContent === `${date} — 24 PHOTOS`)!;
+  const opened = vi.fn(); window.addEventListener(VEHICLE_DAY_OPEN_EVENT, opened);
+  try { await act(async () => button.click()); expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ date }); }
+  finally { window.removeEventListener(VEHICLE_DAY_OPEN_EVENT, opened); }
+});
 it('subject-binding refuses an independently readable foreign fallback before portal, atoms or current index admission', async () => {
   const foreign = { ...photo('foreign-fallback', 'user_upload'), vehicle_id: foreignVehicle }; rows = []; fallbackRows = [foreign];
   await open(foreign.id);
@@ -193,6 +211,7 @@ function expectReadStatus(text: string) {
   expect(dialog().textContent).not.toContain(privateMessage); expect(dialog().querySelector('[aria-label="Close photo viewer"]')).not.toBeNull();
 }
 async function escape() { await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))); }
+const oneDay = [{ day: date, kind: 'photo', n: 1, first_at: at, last_at: at }];
 const pendingText = 'Reading photo…', errorText = 'Photo could not be read.', emptyText = 'No photo available in this read.';
 it.each(['index', 'fallback', 'empty', 'malformed-index', 'malformed-fallback'])('read-status makes settled %s explicit without fabricating evidence and close clears the param', async kind => {
   const target = photo('read-status-target', 'user_upload'); rows = [];
@@ -204,7 +223,7 @@ it.each(['index', 'fallback', 'empty', 'malformed-index', 'malformed-fallback'])
   await click('Close photo viewer'); expect(dialog()).toBeNull(); expect(window.location.search).toBe('');
 });
 it.each(['index', 'fallback'])('read-status keeps deferred %s pending until the existing read settles successfully', async phase => {
-  const target = photo('deferred', 'user_upload'), pending = deferred(); rows = [];
+  const target = photo('deferred', 'user_upload'), pending = deferred(); rows = []; localDays = oneDay;
   reply = url => (phase === 'index' ? indexRead(url) : fallbackRead(url)) ? pending.promise : undefined;
   await open(target.id); expectReadStatus(pendingText); expect(calls).toHaveLength(phase === 'index' ? 1 : 2);
   await act(async () => pending.resolve(json([target])));
@@ -231,7 +250,7 @@ it.each(['index-error', 'fallback-error', 'empty'])('read-status preserves exist
   expect(view()).toEqual(expectedView(target, `TAKEN${clock}`, 'OWNER UPLOAD')); expect(calls).toHaveLength(kind === 'index-error' ? 3 : 4);
 });
 it('read-status withholds old-target terminal error from the first committed new pending frame', async () => {
-  rows = []; reply = url => indexRead(url) ? unavailable() : undefined; await open(photo('old-error').id);
+  rows = []; localDays = oneDay; reply = url => indexRead(url) ? unavailable() : undefined; await open(photo('old-error').id);
   const target = photo('new-pending', 'user_upload'), pending = deferred(); reply = url => indexRead(url) ? pending.promise : undefined;
   const start = frames.length; await open(target.id);
   expect(frames.slice(start).find(frame => frame.photoParam === target.id)?.text ?? '').toContain(pendingText); expectReadStatus(pendingText);

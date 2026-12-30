@@ -52,14 +52,15 @@ beforeEach(() => {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
       requests.push({ method, url, body, authorization: new Headers(init?.headers).get('authorization') });
       const endpoint = url.pathname.replace('/rest/v1/', '');
-      const allowedRpc = ['get_vehicle_profile_data', 'get_vehicle_day_depth', 'get_vehicle_contribution_days'];
+      const allowedRpc = ['get_vehicle_profile_data', 'get_vehicle_day_depth', 'get_vehicle_days', 'get_daily_work_receipt'];
       if (method !== 'GET' && method !== 'HEAD' && !(method === 'POST' && allowedRpc.some(name => endpoint === `rpc/${name}`))) {
         return json({ code: '42501', message: 'Synthetic transport denies every write and function' }, 403);
       }
       if (endpoint === 'rpc/get_vehicle_profile_data') return path === 'fallback' ? json({ code: '57014', message: 'synthetic fallback' }, 500)
         : json({ vehicle: vehicle(), images: [photo()], timeline_events: nativeEvents, work_sessions: [row, ...extraSessions], stats: { comment_count: 0, observation_count: 0 } });
       if (endpoint === 'vehicles') return json(vehicle());
-      if (endpoint === 'vehicle_images') return json(url.searchParams.has('gte') || url.searchParams.get('taken_at')?.startsWith('gte.') ? [] : [photo()]);
+      if (endpoint === 'rpc/get_daily_work_receipt') return json({ photos: [] });
+      if (endpoint === 'vehicle_images') return json([photo()]);
       if (endpoint === 'timeline_events') return json(nativeEvents);
       if (endpoint === 'work_sessions') {
         const fields = url.searchParams.get('select')!.split(',');
