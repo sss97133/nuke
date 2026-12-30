@@ -22,6 +22,8 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Sources
+      # What this app and the Nuke app draw the same way.
+      - path: ../shared-ios
       - path: Resources
         excludes:
           - GuideFolio

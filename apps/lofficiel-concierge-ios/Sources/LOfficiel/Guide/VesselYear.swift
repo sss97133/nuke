@@ -31,7 +31,7 @@ struct VesselYear: View {
 
     static let here = Color(red: 0.07, green: 0.24, blue: 0.42)
     static let elsewhere = here.opacity(0.30)
-    static let blank = Color.secondary.opacity(0.13)
+    static let blank = HeatRamp.color(0)
     private static let calendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = TimeZone(identifier: "UTC")!
@@ -55,36 +55,53 @@ struct VesselYear: View {
         mark == "h" ? "at St Barth" : mark == "e" ? "heard elsewhere" : "not heard"
     }
 
+    private func squares(_ lead: Int) -> [Int: DaySquares.Mark] {
+        var squares: [Int: DaySquares.Mark] = [:]
+        for (i, mark) in marks.enumerated() where mark == "h" || mark == "e" {
+            squares[i + lead] = DaySquares.Mark(color: mark == "h" ? Self.here : Self.elsewhere)
+        }
+        return squares
+    }
+    /// The day under a finger, if there is one.
+    private func index(at point: CGPoint, width: CGFloat, lead: Int, columns: Int) -> Int? {
+        let unit: CGFloat = width / (CGFloat(columns) - 0.16)
+        let week = Int(point.x / unit), weekday = min(6, Int(point.y / unit))
+        let i = week * 7 + weekday - lead
+        return marks.indices.contains(i) ? i : nil
+    }
+    /// The day each month begins on, where its letter has room.
+    private func firsts(_ lead: Int, _ columns: Int) -> [Int] {
+        marks.indices.filter { i in
+            Self.calendar.component(.day, from: day(i)) == 1 && (i + lead) / 7 < columns - 2
+        }
+    }
+    /// Each month's letter under the week it begins in.
+    private func months(_ lead: Int, _ columns: Int) -> some View {
+        Text(" ").font(.caption2).frame(maxWidth: .infinity, alignment: .leading).overlay {
+            GeometryReader { box in
+                let unit = box.size.width / (CGFloat(columns) - 0.16)
+                ForEach(firsts(lead, columns), id: \.self) { i in
+                    Text(text(day(i), "MMMMM")).font(.caption2).foregroundStyle(.secondary).fixedSize().offset(x: CGFloat((i + lead) / 7) * unit)
+                }
+            }
+        }.dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
     var body: some View {
         let lead = lead, columns = columns, heard = heard
         VStack(alignment: .leading, spacing: 10) {
-            Canvas { context, size in
-                let unit = size.width / (CGFloat(columns) - 0.16)
-                for i in marks.indices {
-                    let at = i + lead
-                    let rect = CGRect(x: CGFloat(at / 7) * unit, y: CGFloat(at % 7) * unit, width: unit * 0.84, height: unit * 0.84)
-                    let color = marks[i] == "h" ? Self.here : marks[i] == "e" ? Self.elsewhere : Self.blank
-                    context.fill(Path(roundedRect: rect, cornerRadius: unit * 0.15), with: .color(color))
-                    if i == picked {
-                        context.stroke(Path(roundedRect: rect.insetBy(dx: -unit * 0.08, dy: -unit * 0.08), cornerRadius: unit * 0.2),
-                                       with: .color(.primary), lineWidth: 1.5)
+            VStack(alignment: .leading, spacing: 3) {
+                DaySquares(columns: columns, rows: 7, first: lead, count: marks.count,
+                           outlines: picked.map { [(square: $0 + lead, color: Color.primary)] } ?? [], marks: squares(lead))
+                    .overlay {
+                        GeometryReader { box in
+                            Color.clear.contentShape(Rectangle()).onTapGesture { point in
+                                let i = index(at: point, width: box.size.width, lead: lead, columns: columns)
+                                picked = i == picked ? nil : i
+                            }
+                        }
                     }
-                    let date = day(i)
-                    if Self.calendar.component(.day, from: date) == 1, at / 7 < columns - 2 {
-                        context.draw(Text(text(date, "MMMMM")).font(.caption2).foregroundStyle(.secondary),
-                                     at: CGPoint(x: CGFloat(at / 7) * unit, y: 7 * unit + 3), anchor: .topLeading)
-                    }
-                }
-            }
-            .aspectRatio((CGFloat(columns) - 0.16) / 9.2, contentMode: .fit)
-            .overlay {
-                GeometryReader { box in
-                    Color.clear.contentShape(Rectangle()).onTapGesture { point in
-                        let unit = box.size.width / (CGFloat(columns) - 0.16)
-                        let i = Int(point.x / unit) * 7 + min(6, Int(point.y / unit)) - lead
-                        picked = marks.indices.contains(i) && i != picked ? i : nil
-                    }
-                }
+                months(lead, columns)
             }
             if let picked {
                 Text(text(day(picked), "d MMM yyyy") + ", " + words(marks[picked])).font(.subheadline)

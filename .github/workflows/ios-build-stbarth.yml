@@ -12,11 +12,13 @@ on:
   pull_request:
     paths:
       - apps/lofficiel-concierge-ios/**
+      - apps/shared-ios/**
       - .github/workflows/ios-build-stbarth.yml
   push:
     branches: [main]
     paths:
       - apps/lofficiel-concierge-ios/**
+      - apps/shared-ios/**
 
 concurrency:
   group: ios-build-stbarth-${{ github.ref }}

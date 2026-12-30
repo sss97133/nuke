@@ -38,6 +38,8 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Sources
+      # What this app and the other one draw the same way.
+      - path: ../shared-ios
       # The Live Activity contract (NukeWorkAttributes), compiled into the app AND the widget extension.
       - path: Shared
       # Privacy manifest must land in the app bundle root as a resource —

@@ -14,6 +14,7 @@ on:
   pull_request:
     paths:
       - apps/nuke-capture-ios/**
+      - apps/shared-ios/**
       - .github/workflows/ios-build.yml
       # Fixtures the phone's tests share with the web (the hot/cold contract).
       - nuke_frontend/src/pages/market/__fixtures__/**
@@ -21,6 +22,7 @@ on:
     branches: [main]
     paths:
       - apps/nuke-capture-ios/**
+      - apps/shared-ios/**
       - nuke_frontend/src/pages/market/__fixtures__/**
 
 concurrency:
