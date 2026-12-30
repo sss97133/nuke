@@ -30,7 +30,7 @@ BEGIN
   END IF;
 END $$;
 
-CREATE VIEW public.concierge_shelf_piece AS
+CREATE VIEW public.concierge_shelf_piece WITH (security_invoker = true) AS
 SELECT cp.id, cp.org_id, cp.name, cp.description, cp.kind, cp.price, cp.currency, cp.method, cp.observed_at, cp.provenance,
        cp.media, cp.structured_data, cp.created_at, cp.ctid AS written,
        coalesce(nullif(cp.structured_data->>'product_type', ''), nullif(cp.structured_data->>'section', '')) AS section
@@ -48,6 +48,8 @@ SELECT cp.id, cp.org_id, cp.name, cp.description, cp.kind, cp.price, cp.currency
 COMMENT ON VIEW public.concierge_shelf_piece IS
   'What is on a public shop shelf or menu: live, not superseded, public, and not a printed-guide row that the business''s own newer reading repeats, or replaces by holding at least half as many pieces. The readers of concierge_products for guests go through it. written: where the row sits in the table, the order its reading wrote it.';
 REVOKE ALL ON public.concierge_shelf_piece FROM PUBLIC, anon, authenticated;
+-- It runs as its owner: v_island_shelf, read signed out, reaches concierge_products through it.
+ALTER VIEW public.concierge_shelf_piece RESET (security_invoker);
 GRANT SELECT ON public.concierge_shelf_piece TO service_role;
 
 CREATE FUNCTION public.mag_shelf_text(raw text) RETURNS text
