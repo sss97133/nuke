@@ -311,6 +311,19 @@ An empty Search lists what a guest can look for, each row with its live count, e
   on. She keeps her page and her place in the list, without a mark on the map.
 - Tests: `UITests/FindTests.swift`.
 
+## G4 — One page for a place, a villa and a yacht (`Theme.swift`), added 2026-12-30
+
+A place, a villa and a yacht are the same thing to a guest: a name, what is true now, what happens next, where it is and
+how to ask. They share one page.
+
+- **`PageHead`**: the name in Didot, one line under it. The bar stays empty until the name scrolls away, then shows it
+  (`pageBar(_:named:)`), so the name is never on screen twice.
+- **`PagePart`**: a red heading, a rule, the content and at most one small note. Nothing on these pages is a card or a
+  grouped list.
+- **`PageFacts`**: a fact and its value on one line.
+- Order: picture or model, name, what is true now, the request, the year or the calendar, the facts, the record behind them.
+- `PlacePage`, `UnitDossier` (H5) and `VesselSheet` are built from these. A new kind of page uses them too.
+
 ## G3 — 3D exteriors
 
 - On the unfiltered Map, **Villas in 3D** opens the photographed exteriors published
