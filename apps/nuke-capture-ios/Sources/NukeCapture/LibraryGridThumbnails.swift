@@ -21,6 +21,11 @@ final class LibraryGridPreheater {
     private weak var fetch: AnyObject?
     private var anchor = 0
 
+    func follow(from previous: Int?, to index: Int?, in fetch: AnyObject, update: (Int) -> Void) {
+        guard let previous, let index, previous != index else { return }
+        advance(to: index, in: fetch, update: update)
+    }
+
     func advance(to index: Int, in fetch: AnyObject, update: (Int) -> Void) {
         guard self.fetch !== fetch || abs(index - anchor) >= 12 else { return }
         self.fetch = fetch

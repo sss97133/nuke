@@ -57,6 +57,16 @@ final class MarketDayTests: XCTestCase {
                             now: now.addingTimeInterval(advance), priorReadings: prior)
     }
 
+    func testWithheldHouseStaysVisibleWhenTheChartAlsoOmitsIt() throws {
+        let wire = Data(#"{"houses":[{"house":"cars-and-bids","lots":69,"on_board":false},{"house":"pcarmarket","lots":0,"on_board":true}],"auctions":[]}"#.utf8)
+        let board = try LiveHouses.decode(wire)
+        XCTAssertEqual(board.excludedLabels(chartHouses: ["bringatrailer", "pcarmarket"]), ["Cars & Bids"])
+        XCTAssertEqual(board.excludedLabels(chartHouses: []), ["Cars & Bids"])
+        XCTAssertEqual(board.excludedLabels(chartHouses: ["cars-and-bids", "collecting-cars"]), ["Cars & Bids", "Collecting Cars"])
+        let restored = try LiveHouses.decode(Data(#"{"houses":[{"house":"cars-and-bids","on_board":true}],"auctions":[]}"#.utf8))
+        XCTAssertTrue(restored.excludedLabels(chartHouses: ["cars-and-bids"]).isEmpty)
+    }
+
     func testExcludedLiveHouseIsDifferentFromOneReportingAnEmptyList() throws {
         let wire = Data(#"{"houses":[{"house":"pcarmarket","on_board":false},{"house":"collecting-cars","on_board":true}],"auctions":[]}"#.utf8)
         let houses = try LiveHouses.decode(wire)
@@ -106,10 +116,38 @@ final class MarketDayTests: XCTestCase {
         XCTAssertTrue(now.newReports(since: now).isEmpty)
         XCTAssertTrue(prior.newReports(since: now).isEmpty)
         XCTAssertTrue(try now.newReports(since: tape("20:31:00", [])).isEmpty)
+        let added = now.recentReports(since: prior, retaining: [])
+        XCTAssertEqual(added, ["test-1", "snapshot"])
+        XCTAssertTrue(now.recentReports(since: nil, retaining: added).isEmpty)
+        let next = try tape("20:38:30", [receipt(), receipt(["id": "snapshot", "event_kind": "bid_snapshot"])])
+        XCTAssertEqual(next.recentReports(since: now, retaining: added), added)
+        XCTAssertTrue(try tape("20:39:10", [receipt()]).recentReports(since: next, retaining: added).isEmpty)
+        XCTAssertTrue(next.recentReports(since: prior, retaining: added).isEmpty)
+        XCTAssertTrue(prior.recentReports(since: next, retaining: added).isEmpty)
         let visible = try window([receipt()])
         XCTAssertEqual(visible.bids.rows.first?.reportDelay, 706)
         XCTAssertEqual(visible.bids.bins[17], 1)
         XCTAssertNil(visible.closing.rows.first?.reportDelay)
+    }
+
+    func testReportsOpenTheMatchedArrivalsEvenWhenTheNewestBidIsDifferent() throws {
+        let board = try window([
+            receipt(["id": "earlier", "bid_at": "2026-12-27T20:12:00Z", "ingested_at": "2026-12-27T20:37:40Z"]),
+            receipt(["id": "latest", "bid_at": "2026-12-27T20:35:00Z", "ingested_at": "2026-12-27T20:35:10Z"]),
+            receipt(["id": "tied", "bid_at": "2026-12-27T20:15:00Z", "ingested_at": "2026-12-27T20:37:40Z"]),
+            receipt(["id": "expired", "bid_at": "2026-12-27T19:58:00Z"]),
+            receipt(["id": "relist", "source_url": "https://pcarmarket.com/auction/other/"])
+        ])
+        XCTAssertEqual(board.bids.rows.map(\.id), ["latest", "tied", "earlier"])
+        let first = try XCTUnwrap(MarketReports(window: board, checked: now, house: nil, marked: []))
+        XCTAssertEqual(first.label, "Reports")
+        XCTAssertEqual(first.other.map(\.id), ["tied", "earlier", "latest"])
+        let marked: Set<String> = ["earlier", "tied", "expired", "relist"]
+        let page = try XCTUnwrap(MarketReports(window: board, checked: now, house: "pcarmarket", marked: marked))
+        XCTAssertEqual(page.label, "2 new reports")
+        XCTAssertEqual(page.added.map(\.id), ["tied", "earlier"])
+        XCTAssertEqual(page.other.map(\.id), ["latest"])
+        XCTAssertNil(MarketReports(window: board, checked: now, house: "bringatrailer", marked: marked))
     }
 
     func testSourceNotesDoNotTurnCoverageGapsIntoBidCounts() throws {
@@ -135,13 +173,19 @@ final class MarketDayTests: XCTestCase {
         XCTAssertEqual(try tape("unknown").bids.elements.count, 1)
     }
 
-    func testSelectedBinAndItsRowsRollTogetherAfterEachCheck() throws {
+    func testSelectedMinuteStaysOnItsSourceTimesWhenTheBarsAdvance() throws {
         let arriving = receipt(["bid_at": "2026-12-27T20:37:05Z"])
         let first = try window([arriving])
         let next = try window([arriving], advance: 15)
         XCTAssertEqual(first.bids.entries(in: 29).count, 1)
         XCTAssertEqual(next.bids.entries(in: 29).count, 0)
         XCTAssertEqual(next.bids.entries(in: 28).count, 1)
+        let minute = try XCTUnwrap(first.bids.interval(for: 29))
+        XCTAssertEqual(first.bids.entries(during: minute).map(\.id), ["test-1"])
+        XCTAssertEqual(next.bids.entries(during: minute).map(\.id), ["test-1"])
+        let later = try window([arriving], advance: 65)
+        XCTAssertEqual(later.bids.cursor(for: minute), 28)
+        XCTAssertEqual(later.bids.entries(during: minute).map(\.id), ["test-1"])
         for track in [first.bids, next.bids, first.closing, next.closing] {
             for i in track.bins.indices {
                 let interval = try XCTUnwrap(track.interval(for: i))
@@ -308,5 +352,240 @@ final class MarketDayTests: XCTestCase {
         XCTAssertNil(try MarketSeries(data: Data(missing.utf8)).total.week)
         let shifted = wire.replacingOccurrences(of: "lots_with_bid", with: "unexpected")
         XCTAssertThrowsError(try MarketSeries(data: Data(shifted.utf8)))
+    }
+}
+
+extension MarketDayTests {
+    func testMarketListingPhotoRequiresTheSameLivePublicAppearanceAndAnEmptyRecord() throws {
+        let id = UUID()
+        let url = "https://auction.test/lot/4"
+        let photo = "https://images.auction.test/covered-4.jpg"
+        let header = VehicleHeaderRow(id: id, year: 2004, make: "Land Rover", model: "Defender",
+                                      trim: nil, primary_image_url: photo, city: nil, state: nil,
+                                      image_count: 0, is_public: true)
+        func route(_ picture: String) throws -> MarketLotRoute {
+            let raw: [Any] = [id.uuidString, 2004, "Land Rover", "Defender", 1450,
+                              "2027-01-04T19:12:00Z", NSNull(), NSNull(), picture, false, url]
+            let lot = try JSONDecoder().decode(LiveAuction.self, from: JSONSerialization.data(withJSONObject: raw))
+            return try XCTUnwrap(MarketLotRoute(lot))
+        }
+        func claim(_ source: String, method: String = "bid") throws -> Claim {
+            let raw: [String: Any] = ["value": 1450, "trust": 0.9, "unit": "GBP",
+                                      "source": ["kind": "listing", "url": source, "method": method]]
+            return try JSONDecoder().decode(Claim.self, from: JSONSerialization.data(withJSONObject: raw))
+        }
+        let exact = try route(photo)
+        let active = try claim(url + "/")
+        let preview = try XCTUnwrap(exact.preview(vehicle: header, price: active, now: now))
+        XCTAssertEqual(preview.photo, photo)
+        XCTAssertEqual(preview.destination.absoluteString, url)
+        XCTAssertNil(exact.preview(vehicle: header, price: active, now: try XCTUnwrap(exact.ends)))
+        XCTAssertNil(exact.preview(vehicle: header, price: try claim(url + "-relisted"), now: now))
+        XCTAssertNil(exact.preview(vehicle: header, price: try claim(url, method: "sold"), now: now))
+        XCTAssertNil(exact.preview(vehicle: header, price: nil, now: now))
+        var changed = header
+        changed.image_count = 1
+        XCTAssertNil(exact.preview(vehicle: changed, price: active, now: now))
+        changed = header
+        changed.is_public = false
+        XCTAssertNil(exact.preview(vehicle: changed, price: active, now: now))
+        changed = header
+        changed.merged_into_vehicle_id = UUID()
+        XCTAssertNil(exact.preview(vehicle: changed, price: active, now: now))
+        changed = header
+        changed.deleted_at = "2026-12-20"
+        XCTAssertNil(exact.preview(vehicle: changed, price: active, now: now))
+        for other in ["http://auction.test/x.jpg", "https://notauction.test/x.jpg", "https://other.test/x.jpg"] {
+            let supplied = try route(other)
+            XCTAssertNil(supplied.preview(vehicle: header, price: active, now: now))
+            let another = VehicleHeaderRow(id: id, year: 2004, make: nil, model: nil, trim: nil,
+                                           primary_image_url: other, city: nil, state: nil,
+                                           image_count: 0, is_public: true)
+            XCTAssertNil(supplied.preview(vehicle: another, price: active, now: now))
+        }
+    }
+}
+
+extension MarketDayTests {
+    func testOpeningAHighPreservesExactAmountAndSourceWithoutChangingTheClaim() throws {
+        let board = try window([high(["amount": 19100])])
+        let event = try XCTUnwrap(board.highs.rows.first)
+        let route = try XCTUnwrap(event.vehicle)
+        let url = try XCTUnwrap(event.receipt?.source_url)
+        var header = VehicleHeaderRow(id: route.id, year: 1958, make: "Chevrolet", model: "Apache",
+                                      trim: nil, primary_image_url: nil, city: nil, state: nil,
+                                      image_count: 7, is_public: true)
+        func bid(_ source: String, method: String = "bid") throws -> Claim {
+            let raw: [String: Any] = ["value": 5000, "trust": 0.7, "unit": "USD",
+                                      "source": ["kind": "listing", "url": source, "method": method]]
+            return try JSONDecoder().decode(Claim.self, from: JSONSerialization.data(withJSONObject: raw))
+        }
+        let older = try bid(url)
+        let opened = try XCTUnwrap(route.reading(vehicle: header, price: older, now: now))
+        XCTAssertEqual(opened.receipt?.id, event.id)
+        XCTAssertEqual(opened.amount, 19100)
+        XCTAssertEqual(older.value.number, 5000)
+        XCTAssertNil(route.reading(vehicle: header, price: try bid("https://pcarmarket.com/auction/relist"), now: now))
+        XCTAssertNil(route.reading(vehicle: header, price: try bid(url, method: "sold"), now: now))
+        XCTAssertNil(route.reading(vehicle: header, price: older, now: try XCTUnwrap(route.ends)))
+        XCTAssertNil(route.reading(vehicle: header, price: older, now: now.addingTimeInterval(-120)))
+        XCTAssertEqual(route.reading(vehicle: header, price: nil, now: now, current: event.lot), event)
+        let different = try XCTUnwrap(board.open.first { $0.id != event.lot.id })
+        XCTAssertNil(route.reading(vehicle: header, price: older, now: now, current: different))
+        XCTAssertNil(route.reading(vehicle: header, price: older, now: try XCTUnwrap(route.ends), current: event.lot))
+        header.is_public = false
+        XCTAssertNil(route.reading(vehicle: header, price: older, now: now))
+        XCTAssertNil(route.reading(vehicle: header, price: older, now: now, current: event.lot))
+    }
+
+    func testOverviewShowsOtherAuctionsAndFullTapeKeepsBothBids() throws {
+        let w = try window([receipt(["id": "early"]), receipt(["id": "late", "bid_at": "2026-12-27T20:33:00Z",
+            "amount": 64000]), high(["id": "same"]),
+            high(["id": "other", "vehicle_id": "00000000-0000-4000-9000-000000000001",
+                  "house": "collecting-cars", "currency": "GBP", "amount": 41500,
+                  "source_url": "https://collectingcars.com/for-sale/fixture-1"])])
+        let bids = w.bids.rows
+        let other = try XCTUnwrap(w.highs.rows.first { $0.id == "other" })
+        let same = try XCTUnwrap(w.highs.rows.first { $0.id == "same" })
+        XCTAssertEqual(MarketWindow.overview(bids + [same]).map(\.id), ["late"])
+        XCTAssertTrue(MarketWindow.overview([]).isEmpty)
+        XCTAssertEqual(MarketWindow.overview(bids).map(\.id), ["late"])
+        XCTAssertEqual(MarketWindow.overview(bids + [other]).map(\.id), ["late", other.id])
+        XCTAssertEqual(MarketWindow.overview([other] + bids).map(\.id), [other.id, "late"])
+        XCTAssertEqual(w.bids.rows.map(\.id), ["late", "early"])
+    }
+
+    func testPreviousBidComesFromTheSameAuctionAndUnambiguousSourceTime() throws {
+        let a = receipt(["id": "lower", "bid_at": "2026-12-27T20:34:11Z", "amount": 57500])
+        let b = receipt(["id": "higher", "bid_at": "2026-12-27T20:36:13Z", "amount": 62000])
+        let other = receipt(["id": "relist", "source_url": "https://pcarmarket.com/auction/another",
+                             "bid_at": "2026-12-27T20:35:10Z", "amount": 60000])
+        let reports = try window([b, a, other, high(["amount": 71000]), b])
+        XCTAssertEqual(reports.bids.rows.map(\.id), ["higher", "lower"])
+        XCTAssertEqual(reports.bids.rows.first?.bidChange, 4500)
+        XCTAssertNil(reports.bids.rows.last?.bidChange)
+        XCTAssertNil(reports.highs.rows.first?.bidChange)
+        let sameSecond = receipt(["id": "tied", "bid_at": "2026-12-27T20:34:11Z", "amount": 58500])
+        XCTAssertNil(try window([a, b, sameSecond]).bids.rows.first?.bidChange)
+        XCTAssertNil(try window([b, other]).bids.rows.first?.bidChange)
+    }
+}
+
+extension MarketDayTests {
+    private func closingAuction(_ clock: Date) throws -> (LiveBoard, MarketTape, MarketLotRoute) {
+        let id = "00000000-0000-4000-8000-000000000033"
+        let url = "https://bringatrailer.com/listing/closing-33"
+        func stamp(_ offset: Double) -> String {
+            ISO8601DateFormatter().string(from: clock.addingTimeInterval(offset))
+        }
+        let row: [Any] = [id, 1956, "CHEVROLET", "Nomad", 106000, stamp(-1), stamp(-60),
+                          stamp(-7200), NSNull(), false, url, "1956 Chevrolet Nomad"]
+        let raw = try JSONSerialization.data(withJSONObject: ["auctions": [row]])
+        let board = try JSONDecoder().decode(LiveBoard.self, from: raw)
+        let route = try XCTUnwrap(MarketLotRoute(try XCTUnwrap(board.auctions.first)))
+        let report = receipt(["id": "extended", "vehicle_id": id, "source_url": url, "house": "bringatrailer",
+                              "bid_at": stamp(-5), "ingested_at": stamp(-4), "end_at": stamp(115), "amount": 109500])
+        let content: [String: Any] = ["receipt_version": 2, "minutes": 30, "as_of": stamp(0), "bids": [report]]
+        let tape = try MarketTape.decode(JSONSerialization.data(withJSONObject: content))
+        return (board, tape, route)
+    }
+
+    func testOpeningAtTheBellChecksTheSameBidBeforeExpiringTheLot() throws {
+        let (board, tape, route) = try closingAuction(now)
+        let id = route.id.uuidString
+        XCTAssertTrue(board.open(at: now).isEmpty)
+        let rows = tape.bids.elements
+        let update = try XCTUnwrap(VehicleScreenRules.openLot(vehicleId: id, on: board, opening: route, reports: rows, now: now))
+        let live = update.lot
+        XCTAssertEqual(update.standing?.id, "extended")
+        XCTAssertEqual(live.currentBid, 109500)
+        XCTAssertEqual(live.endsAtDate, now.addingTimeInterval(115))
+        XCTAssertEqual(MarketWindow(bat: board.auctions, houses: [], tape: tape, now: now).open, [live])
+        XCTAssertNil(VehicleScreenRules.openLot(vehicleId: id, on: board, opening: nil, reports: rows, now: now))
+        XCTAssertNil(VehicleScreenRules.openLot(vehicleId: id, on: board, opening: route, reports: [], now: now))
+        let missing = try JSONDecoder().decode(LiveBoard.self, from: LiveBoardScaleFixtures.bat(1, now: now))
+        XCTAssertNil(VehicleScreenRules.openLot(vehicleId: id, on: missing, opening: route, reports: rows, now: now))
+        XCTAssertNil(VehicleScreenRules.openLot(vehicleId: id, on: board, opening: route, reports: rows, now: now.addingTimeInterval(116)))
+        var header = VehicleHeaderRow(id: route.id, year: 1956, make: "Chevrolet", model: "Nomad",
+                                      trim: nil, primary_image_url: nil, city: nil, state: nil,
+                                      image_count: 7, is_public: true)
+        XCTAssertNil(route.reading(vehicle: header, price: nil, now: now))
+        XCTAssertEqual(route.closingReport(vehicle: header, now: now)?.amount, 106000)
+        XCTAssertEqual(route.reading(vehicle: header, price: nil, now: now, current: live)?.amount, 106000)
+        XCTAssertNil(route.closingReport(vehicle: header, now: now.addingTimeInterval(181)))
+        XCTAssertNil(route.closingReport(vehicle: header, now: now.addingTimeInterval(-61)))
+        XCTAssertEqual(route.laterReport(update, vehicle: header, now: now)?.amount, 109500)
+        XCTAssertEqual(route.laterReport(update, vehicle: header, now: now)?.observedAt, now.addingTimeInterval(-5))
+        XCTAssertNil(route.laterReport(route.entry, vehicle: header, now: now))
+        XCTAssertNil(route.laterReport(update, vehicle: header, now: now.addingTimeInterval(115)))
+        XCTAssertNil(route.laterReport(update, vehicle: header, now: now.addingTimeInterval(-6)))
+        header.is_public = false
+        XCTAssertNil(route.laterReport(update, vehicle: header, now: now))
+        XCTAssertNil(route.closingReport(vehicle: header, now: now))
+    }
+
+    func testOnlyTheSelectedCloseRetriesAnEmptyFirstBoard() {
+        XCTAssertEqual(VehicleScreenRules.marketFollowStep(.noOpenLot, retries: 0), .rest)
+        for (i, wait) in VehicleScreenRules.marketRetryWaits.enumerated() {
+            XCTAssertEqual(VehicleScreenRules.marketFollowStep(.noOpenLot, retries: i, checkingClose: true), .retry(after: wait))
+        }
+        XCTAssertEqual(VehicleScreenRules.marketFollowStep(.noOpenLot, retries: VehicleScreenRules.marketRetryWaits.count,
+                                                           checkingClose: true), .rest)
+        XCTAssertEqual(VehicleScreenRules.marketFollowStep(.open, retries: 0, checkingClose: true), .follow)
+    }
+
+    @MainActor
+    func testDisappearingExtendedLotRequiresFreshBoardEvidenceToReturn() async throws {
+        let clock = ServerClock.now()
+        let (board, tape, _) = try closingAuction(clock)
+        let missing = try JSONDecoder().decode(LiveBoard.self, from: Data(#"{"auctions":[]}"#.utf8))
+        let reads = MarketReads()
+        await reads.tape.read { tape }
+        await reads.firstBoard(true) { _ in board }
+        XCTAssertEqual(reads.window?.open.first?.currentBid, 109500)
+        XCTAssertFalse(try XCTUnwrap(reads.window).missingClose(on: board, at: clock))
+        XCTAssertFalse(try XCTUnwrap(reads.window).missingClose(on: missing, at: clock.addingTimeInterval(120)))
+        var ages = [TimeInterval]()
+        await reads.firstBoard(false) { age in
+            ages.append(age)
+            if ages.count == 1 { return missing }
+            XCTAssertEqual(reads.window?.open, [])
+            return board
+        }
+        XCTAssertEqual(ages, [30, 0])
+        XCTAssertEqual(reads.window?.open.first?.currentBid, 109500)
+        ages = []
+        await reads.firstBoard(false) { age in
+            ages.append(age)
+            return missing
+        }
+        XCTAssertEqual(ages, [30, 0])
+        XCTAssertEqual(reads.window?.open, [])
+    }
+}
+
+extension MarketDayTests {
+    func testTimeSelectionInTheMapKeepsOnlyThoseOpenListingsAndCountsEachLotOnce() throws {
+        let w = try window([receipt()])
+        let row = try XCTUnwrap(w.bids.rows.first)
+        let slice = try XCTUnwrap(w.bids.interval(for: 17))
+        let chosen = MarketBoardScope.Selection(period: .init(lane: .bids, range: slice), rows: [row, row])
+        let scope = MarketBoardScope(house: nil, label: nil, selection: chosen)
+        XCTAssertEqual(scope.visible(w.open, at: now), [row.lot])
+        let wrongHouse = MarketBoardScope(house: "bringatrailer", label: nil, selection: chosen)
+        XCTAssertTrue(wrongHouse.visible(w.open, at: now).isEmpty)
+        let end = try XCTUnwrap(row.lot.endsAtDate)
+        XCTAssertTrue(scope.visible(w.open, at: end).isEmpty)
+        XCTAssertTrue(scope.visible(w.open.filter { $0.id != row.lot.id }, at: now).isEmpty)
+        let clock = MarketWindow.Period(lane: .closing, range: DateInterval(start: now, end: end.addingTimeInterval(1)))
+        let due = MarketBoardScope.Selection(period: clock, rows: [row])
+        XCTAssertTrue(due.includes(row.lot))
+        let update = receipt(["bid_at":"2026-12-27T20:37:05Z","end_at":"2026-12-27T20:47:56Z"])
+        let renewed = try window([update])
+        let moved = try XCTUnwrap(renewed.closing.rows.first { $0.lot.id == row.lot.id })
+        XCTAssertFalse(due.includes(moved.lot))
+        XCTAssertTrue(chosen.includes(moved.lot))
+        let newer = MarketBoardScope(house: nil, label: nil, reports: renewed.updates, selection: due)
+        XCTAssertTrue(newer.visible(w.open, at: now).isEmpty, "A new end must be applied before the period check")
     }
 }

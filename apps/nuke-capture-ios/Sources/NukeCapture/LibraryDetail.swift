@@ -73,13 +73,16 @@ struct LibraryDetailView: View {
                             dismiss()
                         } label: {
                             VStack(spacing: 2) {
-                                Text(date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline.weight(.medium))
+                                Text(date.formatted(date: .abbreviated, time: .standard)).font(.subheadline.weight(.medium))
                                 Label("Show this day", systemImage: "square.grid.3x3").font(.caption)
                             }
                             .multilineTextAlignment(.center).foregroundStyle(.white)
                             .padding(.horizontal, 12).padding(.vertical, 6)
                             .background(.black.opacity(0.55), in: Capsule())
-                        }.accessibilityIdentifier("library.showDay")
+                        }
+                        .accessibilityLabel("Show this day")
+                        .accessibilityValue(date.formatted(date: .abbreviated, time: .standard))
+                        .accessibilityIdentifier("library.showDay")
                     } else {
                         Text(date.formatted(date: .abbreviated, time: .standard))
                             .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.white)

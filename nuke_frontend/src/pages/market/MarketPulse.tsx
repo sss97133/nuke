@@ -942,12 +942,12 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
   );
   const figure = view === 'inventory' ? (
     <section className="k-section market-figure" aria-label="The live board in numbers">
-      <Figure value={isLoading ? '…' : bidNumber(cohortBids, true)} label="Bid now" open={mapMeasure === 'bids'} onToggle={() => toggleMap('bids')}
-        ticker={isLoading ? null : ticker('bids')}
-        title={`${bidNumber(cohortBids)}: current bids in US dollars, added across ${make ? `${displayMake(make)} lots at ` : ''}${house ? houseName(house) : 'every house on the board'}${data?.source ? ` (${data.source})` : ''}.${fxNoteLine.length ? ` ${fxNoteLine.join('. ')}.` : ''}`} />
-      <Figure value={isLoading ? '…' : count(cohort.length)} label="Open lots" open={mapMeasure === 'lots'} onToggle={() => toggleMap('lots')}
-        ticker={isLoading ? null : ticker('lots')}
-        title={`Open ${make ? `${displayMake(make)} ` : ''}lots on the board, ${house ? houseName(house) : 'every house'}.`} />
+      <Figure value={!data ? '…' : bidNumber(cohortBids, true)} label="Bid now" open={mapMeasure === 'bids'} onToggle={() => toggleMap('bids')}
+        ticker={!data ? null : ticker('bids')}
+        title={!data ? undefined : `${bidNumber(cohortBids)}: current bids in US dollars, added across ${make ? `${displayMake(make)} lots at ` : ''}${house ? houseName(house) : 'every house on the board'}${data?.source ? ` (${data.source})` : ''}.${fxNoteLine.length ? ` ${fxNoteLine.join('. ')}.` : ''}`} />
+      <Figure value={!data ? '…' : count(cohort.length)} label="Open lots" open={mapMeasure === 'lots'} onToggle={() => toggleMap('lots')}
+        ticker={!data ? null : ticker('lots')}
+        title={!data ? undefined : `Open ${make ? `${displayMake(make)} ` : ''}lots on the board, ${house ? houseName(house) : 'every house'}.`} />
       {boardNotes.length > 0 && <Text role="caption" as="p" className="market-figure__note">
         {boardNotes.join(' · ')}
         {partial && !isError && <> <button type="button" className="market-control" disabled={reading} onClick={() => void readAgain()}>Retry live board</button></>}
@@ -996,8 +996,12 @@ export default function MarketPulse({ onUnavailable, collection }: { onUnavailab
       {scope}
 
       {view === 'inventory' && mapMeasure && <section id="market-composition" className="market-map" aria-label={mapMeasure === 'bids' ? 'What the bids are made of' : 'What the open lots are'}>
-        {!partial && <HouseMarket measure={mapMeasure} live={live} data={share.data} isError={share.isError} now={now} />}
-        {!partial && <BoardHistory key={`${make}:${familyName}:${era}:${mapMeasure}`} samples={history} measure={mapMeasure} />}
+        {!partial && (!data || (!share.data && !share.isError)
+          ? <div className="market-stock__empty" role="status">
+              {!data ? (isError ? 'Live auctions unavailable.' : 'Reading live auctions…') : 'Reading market history…'}
+            </div>
+          : <HouseMarket measure={mapMeasure} live={live} data={share.data} isError={share.isError} now={now} />)}
+        {data && !partial && <BoardHistory key={`${make}:${familyName}:${era}:${mapMeasure}`} samples={history} measure={mapMeasure} />}
         {mapAuctions.length > 0 && <MarketInventoryMap auctions={mapAuctions} lens={inventoryLens} taxonomy={taxonomy} measure={mapMeasure}
           taxonomyLoading={taxonomyQuery.isLoading} taxonomyError={taxonomyQuery.isError} onRetryTaxonomy={() => { void taxonomyQuery.refetch(); }}
           risenIds={risenIds} selectedModel={model} onLensChange={setInventoryLens} onSelect={selectMapGroup} />}

@@ -36,6 +36,7 @@ struct BuildStoryHero: View {
     /// When the lead photo was taken; shown on the lead page only.
     let takenAt: String?
     let loaded: Bool
+    var listingPhoto: MarketLotRoute.Preview? = nil
     /// Opens the full-screen gallery at the tapped page.
     let onOpenPhoto: (Int) -> Void
     /// Non-nil ⇔ the cohort node is real (make+model+year present). nil ⇒ flat title, no fake affordance.
@@ -60,11 +61,11 @@ struct BuildStoryHero: View {
     }
 
     @ViewBuilder private func hero(artwork: VehicleIdentityArtwork?) -> some View {
-        if !pages.isEmpty {
+        if !pages.isEmpty || listingPhoto != nil {
             // The ordinary title is an overlay sized to the pager, so it cannot widen the photo.
             // At accessibility sizes it flows below. Its tap opens the cohort; photo taps open the gallery.
             VStack(alignment: .leading, spacing: 0) {
-                pager
+                lead
                     .frame(maxWidth: .infinity)
                     .frame(height: Self.height)
                     .overlay(alignment: .bottom) { heroScrim.allowsHitTesting(false) }
@@ -117,6 +118,26 @@ struct BuildStoryHero: View {
                              year: identitySubject?.year ?? year, onScrim: onScrim,
                              model: identitySubject?.model ?? model, artwork: artwork,
                              tokenDoors: titleTokenDoors, onToken: onTitleToken, onDrill: onDrillCohort)
+    }
+
+    @ViewBuilder private var lead: some View {
+        if pages.isEmpty, let listingPhoto {
+            Link(destination: listingPhoto.destination) {
+                photo(listingPhoto.photo)
+                    .overlay(alignment: .topLeading) {
+                        Label("Listing photo", systemImage: "arrow.up.right")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(.black.opacity(0.65), in: Capsule())
+                            .padding(12)
+                    }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Listing photo")
+            .accessibilityHint("Opens the auction listing")
+            .accessibilityIdentifier("vehicle.listingPhoto")
+        } else { pager }
     }
 
     /// Swipe directly between photos; tap one to open the gallery there. Page dots only when

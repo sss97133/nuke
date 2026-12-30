@@ -1,4 +1,4 @@
-// MarketChart.swift — choose the measure or a venue. The activity below follows that venue.
+// MarketChart.swift — choose the measure or a venue. The activity above follows that venue.
 import SwiftUI
 import Charts
 
@@ -44,13 +44,24 @@ struct MarketChart: View {
                 }
             }.font(.caption.weight(.medium)).foregroundStyle(.secondary).frame(minHeight: 36)
 
-            let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                metric(lots: false, point: point)
-                metric(lots: true, point: point)
+            if type >= .xxLarge {
+                VStack(alignment: .leading) {
+                    metric(lots: false, point: point)
+                    metric(lots: true, point: point)
+                }
+                plot(line, point: point)
+                comparison(point)
+            } else {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        metric(lots: false, point: point, compact: true)
+                        metric(lots: true, point: point, compact: true)
+                    }
+                    .frame(width: 120, alignment: .leading)
+                    plot(line, point: point)
+                }
+                comparison(point)
             }
-            plot(line, point: point)
-            comparison(point)
             GeometryReader { geo in
                 let needed = CGFloat(max(1, series.ordered.count))
                 let width = max(type.isAccessibilitySize ? 100 : 48, (geo.size.width + 4) / needed - 4)
@@ -83,36 +94,38 @@ struct MarketChart: View {
         if let nearest = line.nearest(to: time), nearest.time != cursor { cursor = nearest.time }
     }
 
-    private func metric(lots: Bool, point: MarketSeries.Point) -> some View {
+    private func metric(lots: Bool, point: MarketSeries.Point, compact: Bool = false) -> some View {
         let change = line.change(inLots: lots, at: point)
         let active = counts == lots
         return Button {
             counts = lots
         } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
-                    if active { Image(systemName: "chart.xyaxis.line") }
-                    Text(lots ? "Open lots" : "High bids · USD")
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    if active, !compact { Image(systemName: "chart.xyaxis.line") }
+                    Text(lots ? "Open lots" : "Open bids · USD")
                 }
-                .font(.subheadline.weight(.medium))
+                .font(compact ? .caption.weight(.semibold) : .subheadline.weight(.medium))
                 .foregroundStyle(active ? Color.accentColor : Color.secondary)
                 Text(lots ? point.lots.formatted() : LiveBoardView.bidNumber(point.dollars, compact: true))
                     .monospacedDigit()
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .font(.system(compact ? .title2 : .largeTitle, design: .rounded, weight: .bold))
                     .minimumScaleFactor(0.75)
                     .lineLimit(1)
-                if let change {
+                if !lots, let note = line.comparison(at: point.time).bidGap {
+                    Text(note).font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
+                } else if let change {
                     HStack(spacing: 4) {
                         Text(change.formatted(.percent.sign(strategy: .always()).precision(.fractionLength(1))))
                             .fontWeight(.semibold)
                         let matched = line.reference(at: point.time)?.time == point.time.addingTimeInterval(-MarketSeries.weekLength)
-                        Text(matched ? "vs 7d ago" : "vs ~7d ago").foregroundStyle(.secondary)
-                    }.font(.caption).monospacedDigit()
+                        Text(matched ? "vs 7d" : "vs ~7d").foregroundStyle(.secondary)
+                    }.font(compact ? .caption2 : .caption).monospacedDigit().foregroundStyle(.secondary)
                 } else {
-                    Text(line.reference(at: point.time) == nil ? "No weekly match" : "No weekly rate").font(.caption).foregroundStyle(.secondary)
+                    Text(line.reference(at: point.time) == nil ? "No weekly match" : "No weekly rate").font(compact ? .caption2 : .caption).foregroundStyle(.secondary)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -143,7 +156,7 @@ struct MarketChart: View {
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
         .accessibilityLabel(name)
-        .accessibilityValue(amount)
+        .accessibilityValue(NukeDisplay.joined([amount, counts ? nil : point?.omission]) ?? amount)
         .accessibilityHint(active ? "Show all houses" : "Show just this house")
         .accessibilityIdentifier("market.house." + key)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -184,7 +197,7 @@ struct MarketChart: View {
                     }
                 }
             }
-            .frame(height: type.isAccessibilitySize ? 175 : 126)
+            .frame(height: type.isAccessibilitySize ? 175 : 118)
             .padding(.vertical, 4)
             // The area and line describe the same values. Expose one adjustable reading,
             // with both actual dates, instead of announcing each mark twice.
@@ -204,7 +217,7 @@ struct MarketChart: View {
         func reading(_ mark: MarketSeries.Point) -> String {
             let time = mark.time.formatted(date: .abbreviated, time: .shortened)
             let amount = counts ? mark.lots.formatted() : LiveBoardView.bidNumber(mark.dollars)
-            return "\(time), \(amount)"
+            return NukeDisplay.joined([time, amount, counts ? nil : mark.omission], separator: ", ") ?? amount
         }
         let comparison = prior.map { "Previous week, " + reading($0) } ?? "No weekly match"
         return reading(point) + ". " + comparison
@@ -276,6 +289,17 @@ private struct MarketTrace: View, Equatable {
                 LineMark(x: .value("Time", p.time), y: .value("Reading", value(p)), series: .value("Interval", p.segment))
                     .foregroundStyle(Color.accentColor).lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
             }
+            if !counts {
+                ForEach(line.points.filter(\.partial)) { p in
+                    PointMark(x: .value("Time", p.time), y: .value("Reading", p.dollars))
+                        .symbol(.diamond).symbolSize(28).foregroundStyle(Color.primary)
+                }
+                ForEach(line.earlier.filter(\.partial)) { p in
+                    PointMark(x: .value("Time", p.time.addingTimeInterval(MarketSeries.weekLength)),
+                              y: .value("Reading", p.dollars))
+                        .symbol(.diamond).symbolSize(24).foregroundStyle(Color.secondary)
+                }
+            }
             ForEach(MarketSeries.Line.isolated(in: line.earlier)) { prior in
                 PointMark(x: .value("Time", prior.time.addingTimeInterval(MarketSeries.weekLength)),
                           y: .value("Reading", value(prior)))
@@ -289,7 +313,7 @@ private struct MarketTrace: View, Equatable {
         .chartXScale(domain: line.last.time.addingTimeInterval(-MarketSeries.weekLength)...line.last.time)
         .chartYScale(domain: scale)
         .chartXAxis {
-            AxisMarks(values: .stride(by: .day, count: type.isAccessibilitySize ? 3 : (type >= .xxLarge ? 2 : 1))) { tick in
+            AxisMarks(values: .stride(by: .day, count: type.isAccessibilitySize ? 3 : 2)) { tick in
                 if let date = tick.as(Date.self) {
                     AxisValueLabel {
                         Text(date.formatted(.dateTime.weekday(.abbreviated))).fixedSize()
@@ -402,7 +426,7 @@ private struct MarketComparisonTable: View {
                     }
                 }
             }
-            .navigationTitle(counts ? "Open lots" : "High bids · USD")
+            .navigationTitle(counts ? "Open lots" : "Open bids · USD")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -438,6 +462,9 @@ private struct MarketComparisonTable: View {
                     }
                 }
                 .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                if !counts, let gap = pair.bidGap {
+                    Text(gap).font(.caption).foregroundStyle(.secondary)
+                }
                 if let extent, extent > 0, let difference {
                     // Absolute contributions use the same zero and maximum. A large percentage
                     // at a small venue can explain very little of the movement across all houses.

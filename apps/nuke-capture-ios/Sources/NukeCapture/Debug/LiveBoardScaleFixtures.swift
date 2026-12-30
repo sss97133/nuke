@@ -86,6 +86,14 @@ enum LiveBoardScaleFixtures {
                     "ingested_at": clock.string(from: now.addingTimeInterval(-180))
                 ]
                 var rows = [bid]
+                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_NEXT_BID"] == "1" {
+                    var later = bid
+                    later["id"] = "test-porsche-later"
+                    later["amount"] = 64_000
+                    later["bid_at"] = clock.string(from: now.addingTimeInterval(-120))
+                    later["ingested_at"] = clock.string(from: now.addingTimeInterval(-90))
+                    rows.append(later)
+                }
                 if ProcessInfo.processInfo.environment["NUKE_FIXTURE_HIGHS"] == "1" {
                     func high(_ id: String, _ amount: Int, _ count: Int, _ ago: Double) -> [String: Any] {
                         ["id": id, "event_kind": "bid_snapshot", "house": "collecting-cars",
@@ -116,14 +124,15 @@ enum LiveBoardScaleFixtures {
         let clock = ISO8601DateFormatter()
         let end = Date()
         var points = [[Any]]()
+        let gap = ProcessInfo.processInfo.environment["NUKE_FIXTURE_WEEK_PARTIAL"] == "1"
         for step in 0..<(336 * 4) where step < 48 * 4 || step.isMultiple(of: 4) {
             let at = clock.string(from: end.addingTimeInterval(-900 * Double(step)))
             let first = 25_000 + 500 * ((step / 4) % 31)
             let second = 62_000 + 100 * ((step / 4) % 79)
-            points.append([at, "bringatrailer", first, 3, 2, first])
-            points.append([at, "pcarmarket", second, 2, 1, second])
+            points.append([at, "bringatrailer", first, 3, 2, first, gap && step < 3 ? 1 : 0])
+            points.append([at, "pcarmarket", second, 2, 1, second, 0])
         }
-        return json(["columns": ["taken_at", "house", "bid_usd", "lots", "lots_with_bid", "bid_usd_converted"],
+        return json(["columns": ["taken_at", "house", "bid_usd", "lots", "lots_with_bid", "bid_usd_converted", "lots_unconverted"],
                      "points": points, "week_ago": [String: Any]()])
     }
 

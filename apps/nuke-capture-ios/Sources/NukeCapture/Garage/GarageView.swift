@@ -33,6 +33,8 @@ struct GarageView: View {
     @State private var agentVehicle: GarageVehicle?
     @State private var requests = ReadRequestGuard()
     @State private var openRoute: GarageRoute?
+    @State private var timelineID: String?
+    @State private var showingUnlinked = false
     @State private var addingCar = false
     @State private var section: GaragePage?
     @State private var liveByVehicle: [String: LiveListing] = [:]
@@ -57,29 +59,29 @@ struct GarageView: View {
 
     var body: some View {
         List {
-            if !isSearching {
-                garageLinks
-                identityLinks
-            }
+            if !isSearching { garageLinks }
             if let garage {
                 let matches = GarageSections.matching(garage.vehicles, query: query)
                 if isSearching && matches.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else if garage.vehicles.isEmpty {
                     Section {
+                        unlinkedStatements
                         Button { addingCar = true } label: { Label("Add a car", systemImage: "plus.circle") }
                     } header: {
-                        Text("No linked vehicles")
+                        vehicleHeading("No linked vehicles", first: true)
                     } footer: {
                         Text("You can save a car without adding it to your garage.")
                     }
                 } else {
                     let map = timelineMap
-                    ForEach(GarageOrder.grouped(matches, timelines: map)) { group in
+                    let groups = GarageOrder.grouped(matches, timelines: map)
+                    ForEach(groups) { group in
                         Section {
+                            if group.id == groups.first?.id { unlinkedStatements }
                             ForEach(group.vehicles) { v in card(v, timeline: map[v.vehicle_id.lowercased()]) }
                         } header: {
-                            Text("\(group.label) · \(group.vehicles.count)")
+                            vehicleHeading("\(group.label) · \(group.vehicles.count)", first: group.id == groups.first?.id)
                         }
                     }
                 }
@@ -96,6 +98,8 @@ struct GarageView: View {
                 Section { ProgressView().frame(maxWidth: .infinity) }
             }
         }
+        .listSectionSpacing(.custom(8))
+        .contentMargins(.top, 4, for: .scrollContent)
         .navigationTitle("Garage")
         .toolbar {
             if let profile {
@@ -127,6 +131,14 @@ struct GarageView: View {
             case .activity: GarageActivityPage(vehicles: garage?.vehicles ?? [])
             }
         }
+        .navigationDestination(item: $timelineID) { id in
+            if let car = garage?.vehicles.first(where: { $0.vehicle_id == id }),
+               let timeline = timelineMap[id.lowercased()] {
+                GarageRecordedDays(vehicle: car, timeline: timeline, axis: axis)
+            } else {
+                ContentUnavailableView("Timeline unavailable", systemImage: "calendar")
+            }
+        }
         .navigationDestination(item: $openRoute) { route in
             VehicleDetailView(vehicleId: route.id, embedInNavigationStack: false)
                 .accessibilityIdentifier(route.fromCard ? "garage.vehicle.profile.\(route.id)" : "garage.activity.profile.\(route.id)")
@@ -147,8 +159,9 @@ struct GarageView: View {
     private func card(_ v: GarageVehicle, timeline: GarageTimeline?) -> some View {
         GarageCard(vehicle: v, timeline: timeline, timelineFailed: timelineFailed, axis: axis,
                    live: liveByVehicle[v.vehicle_id.lowercased()],
-                   onOpen: { openRoute = GarageRoute(id: v.vehicle_id, fromCard: true) })
-            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                   onOpen: { openRoute = GarageRoute(id: v.vehicle_id, fromCard: true) },
+                   onLogBook: { logBookVehicle = v }, onTimeline: { timelineID = v.vehicle_id })
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .accessibilityElement(children: .contain)
@@ -165,8 +178,7 @@ struct GarageView: View {
             }
     }
 
-    /// Photos waiting for a vehicle and account-stated vehicles still waiting for identity: small rows above the
-    /// cards, so a garage of any size keeps them one glance away. Identity pending stays folded until opened.
+    /// Vehicle filing lives in Photos. Personal collections and job history open from the garage.
     private enum GaragePage: String, Hashable, CaseIterable {
         case saved, jobs, listings, activity
 
@@ -191,26 +203,45 @@ struct GarageView: View {
         }
     }
 
-    @ViewBuilder private var identityLinks: some View {
-        if let unresolved = garage?.unresolved, !unresolved.isEmpty {
-            Section {
-                DisclosureGroup {
-                    ForEach(unresolved) { source in
-                        NavigationLink {
-                            GarageUnresolvedSourceView(userId: userId, sourceId: source.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(source.label).font(.subheadline)
-                                Text("Account statement · vehicle not linked")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityIdentifier("garage.unresolved.\(source.id)")
+    /// One line for the year and the account statements that still need
+    /// a vehicle. Opening the disclosure preserves the car list underneath.
+    private func vehicleHeading(_ text: String, first: Bool) -> some View {
+        HStack {
+            Text(text)
+            if first, !isSearching, let count = garage?.unresolved.count, count > 0 {
+                Spacer()
+                Button { showingUnlinked.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Text("\(count) unlinked")
+                        Image(systemName: showingUnlinked ? "chevron.up" : "chevron.down")
                     }
-                } label: {
-                    Label("Identity pending · \(unresolved.count)", systemImage: "questionmark.circle")
-                        .accessibilityIdentifier("garage.identityPending")
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .textCase(nil)
+                .accessibilityLabel("Identity pending, \(count) unlinked vehicle statements")
+                .accessibilityValue(showingUnlinked ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("garage.identityPending")
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var unlinkedStatements: some View {
+        if showingUnlinked && !isSearching, let unresolved = garage?.unresolved {
+            ForEach(unresolved) { source in
+                NavigationLink {
+                    GarageUnresolvedSourceView(userId: userId, sourceId: source.id)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.label).font(.subheadline)
+                        Text("Account statement · vehicle not linked")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("garage.unresolved.\(source.id)")
             }
         }
     }

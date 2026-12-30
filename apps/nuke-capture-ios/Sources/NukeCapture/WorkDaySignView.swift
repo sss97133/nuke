@@ -1,6 +1,34 @@
 // Days are proposed from photographs. A skip stays local to the account on this
 // device. Confirmation always uses the existing accountable session writers.
 import SwiftUI
+import Observation
+
+/// An Inbox request, the work-day list and a vehicle's recorded labor can
+/// describe the same session. Persist only its ID, scoped to this account.
+/// A request missing from a partial response may still be pending.
+@MainActor @Observable
+final class WorkDaySkips {
+    static let shared = WorkDaySkips()
+    private var revision: UInt = 0
+
+    private func key(_ owner: String) -> String {
+        "workDays.skipped.v1." + owner.lowercased()
+    }
+
+    func ids(for owner: String?, in defaults: UserDefaults = .standard) -> Set<String> {
+        _ = revision
+        guard let owner, !owner.isEmpty else { return [] }
+        return Set((defaults.stringArray(forKey: key(owner)) ?? []).map { $0.lowercased() })
+    }
+
+    func set(_ skipped: Bool, id: String, for owner: String, in defaults: UserDefaults = .standard) {
+        guard !owner.isEmpty, !id.isEmpty else { return }
+        var values = ids(for: owner, in: defaults)
+        if skipped { values.insert(id.lowercased()) } else { values.remove(id.lowercased()) }
+        defaults.set(values.sorted(), forKey: key(owner))
+        revision &+= 1
+    }
+}
 
 @MainActor
 final class WorkDaySignEngine: ObservableObject {
@@ -32,7 +60,6 @@ final class WorkDaySignEngine: ObservableObject {
     private let confirmBatch: ConfirmBatch
     private var owner: String?
     @Published private(set) var days: [WorkDay] = []
-    @Published private(set) var skippedIDs = Set<String>()
     @Published private(set) var loaded = false
     @Published private(set) var isLoading = false
     @Published private(set) var isSigning = false
@@ -52,29 +79,26 @@ final class WorkDaySignEngine: ObservableObject {
         }
     }
 
-    var pending: [WorkDay] { days.filter { !skippedIDs.contains($0.id) } }
-    var skipped: [WorkDay] { days.filter { skippedIDs.contains($0.id) } }
+    private func rows(skipped: Bool) -> [WorkDay] {
+        let ids = WorkDaySkips.shared.ids(for: owner, in: defaults)
+        return days.filter { ids.contains($0.id.lowercased()) == skipped }
+    }
 
-    // Only IDs, no photos, calendar dates or project names. Do not prune days
-    // absent from a page. An older day can reappear when a newer one is signed.
-    private func key(_ owner: String) -> String { "workDays.skipped.v1." + owner.lowercased() }
-    private func saved(_ owner: String) -> Set<String> { Set(defaults.stringArray(forKey: key(owner)) ?? []) }
+    var pending: [WorkDay] { rows(skipped: false) }
+    var skipped: [WorkDay] { rows(skipped: true) }
 
     func skip(_ day: WorkDay) { setSkipped(true, day) }
     func restore(_ day: WorkDay) { setSkipped(false, day) }
     private func setSkipped(_ value: Bool, _ day: WorkDay) {
         guard let owner, owner == account(), days.contains(day), !isSigning, !isLoading else { return }
-        var ids = saved(owner)
-        if value { ids.insert(day.id) } else { ids.remove(day.id) }
-        defaults.set(ids.sorted(), forKey: key(owner))
-        skippedIDs = ids
+        WorkDaySkips.shared.set(value, id: day.id, for: owner, in: defaults)
         note = nil
     }
 
     @discardableResult private func stillCurrent(_ expected: String) -> Bool {
         guard account() == expected, owner == expected else {
+            owner = nil
             days = []
-            skippedIDs = []
             loaded = false
             note = nil
             loadError = "Account changed. Reopen work days."
@@ -89,10 +113,13 @@ final class WorkDaySignEngine: ObservableObject {
             owner = nil
             note = nil
             days = []
-            skippedIDs = []
             loaded = false
             loadError = "Sign in to load your work days."
             return
+        }
+        if owner != account {
+            days = []
+            loaded = false
         }
         owner = account
         note = nil
@@ -102,7 +129,6 @@ final class WorkDaySignEngine: ObservableObject {
             let fresh = try await read(account)
             guard stillCurrent(account), !Task.isCancelled else { return }
             days = fresh
-            skippedIDs = saved(account)
             loaded = true
             loadError = nil
         } catch {
@@ -123,7 +149,6 @@ final class WorkDaySignEngine: ObservableObject {
         let fresh = try await read(account)
         guard stillCurrent(account), !Task.isCancelled else { return false }
         days = fresh
-        skippedIDs = saved(account)
         let actual = pending.filter { vehicleId == nil || $0.vehicleId == vehicleId }
         guard single ? (rows.count == 1 && rows.allSatisfy(actual.contains)) : rows == actual else {
             note = "These days changed. Review the current list before confirming."
@@ -181,7 +206,6 @@ final class WorkDaySignEngine: ObservableObject {
                     let fresh = try await read(batch.owner)
                     guard stillCurrent(batch.owner) else { return }
                     days = fresh
-                    skippedIDs = saved(batch.owner)
                 } catch {
                     if stillCurrent(batch.owner) { loadError = "Couldn’t verify remaining days. Retry." }
                 }

@@ -8,13 +8,18 @@ struct MainTabView: View {
     @EnvironmentObject private var session: SessionStore
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("exploreMode") private var exploreMode = false
-    @State private var photoGrant = Self.currentPhotoGrant()
-    @State private var fullAccess = (Self.currentPhotoStatus() == .authorized)
+    @State private var photoScope = ProfileLibraryCount.access(Self.currentPhotoStatus())
+    private var fullAccess: Bool { photoScope == .full }
     @State private var nav = NukeNavigationModel()
     @State private var showingProfile = false
     /// "<account scope>|<destination>": restores the place when the system rebuilds the scene (a fold, an
     /// unfold, a move between displays), never across accounts.
     @SceneStorage("nuke.destination") private var storedDestination = ""
+    // Scene restoration also survives termination. A fresh launch should show
+    // today's market. Retain the selected tab during this run, including a
+    // resize, moving between displays, or returning from another app.
+    private static let launchID = UUID().uuidString
+    @SceneStorage("nuke.launchID") private var sceneLaunch = ""
     @ObservedObject private var inboxBadge = InboxBadgeStore.shared
     /// Live per-photo progress for this shooting session (feeds the Live Activity).
     @StateObject private var ingest = CaptureIngestStore()
@@ -48,8 +53,8 @@ struct MainTabView: View {
                     }
                 }
                 Tab(NukeDestination.photos.title, systemImage: NukeDestination.photos.systemImage, value: NukeDestination.photos) {
-                    PhotoHomeView(fullAccess: fullAccess, hasAccess: photoGrant)
-                        .id(fullAccess)
+                    PhotoHomeView(access: photoScope)
+                        .id(photoScope)
                         .environment(nav.photoFields)
                 }
                 Tab(NukeDestination.inbox.title, systemImage: NukeDestination.inbox.systemImage, value: NukeDestination.inbox) {
@@ -90,12 +95,14 @@ struct MainTabView: View {
         // Discard another account's navigation and private screen state. Merely
         // returning from a sheet or another tab must preserve the user's place.
         .id(accountScope)
-        // A new account starts from its own place: the scene's stored section when it was this account's,
-        // else the default. Another account's open vehicle pages are dropped with the old model.
+        // Another account's open vehicle pages are dropped with the old model.
         .onChange(of: accountScope, initial: true) { old, new in
             if old != new { showingProfile = false; nav = NukeNavigationModel() }
-            nav.destination = Self.launchDestination(stored: storedDestination, accountScope: new,
+            let request = sceneLaunch == Self.launchID ? storedDestination : ""
+            nav.destination = Self.launchDestination(stored: request, accountScope: new,
                                                      signedIn: session.isSignedIn, fullAccess: fullAccess)
+            storedDestination = NukeNavigationModel.stored(nav.destination, accountScope: new)
+            sceneLaunch = Self.launchID
         }
         .onChange(of: nav.destination) { _, d in
             storedDestination = NukeNavigationModel.stored(d, accountScope: accountScope)
@@ -128,9 +135,10 @@ struct MainTabView: View {
     }
 
     private func rereadPhotoGrant() {
-        photoGrant = Self.currentPhotoGrant()
-        fullAccess = (Self.currentPhotoStatus() == .authorized)
-        if fullAccess { LibraryStore.shared.readIfAllowed() }  // access given while we were away or on Photo days
+        let next = ProfileLibraryCount.access(Self.currentPhotoStatus())
+        // Clear the previous fetch before a view for another grant can use it.
+        if next != .none || photoScope != .none { LibraryStore.shared.readIfAllowed() }
+        photoScope = next
     }
 
     /// The in-app bar is only the fallback for a phone with Live Activities switched off, and only
@@ -175,12 +183,6 @@ struct MainTabView: View {
 
     static func availableTab(_ selected: NukeDestination, signedIn: Bool, fullAccess: Bool) -> NukeDestination {
         NukeDestination.sections(signedIn: signedIn).contains(selected) ? selected : defaultTab
-    }
-
-    /// Photo grant exists = .authorized or .limited (matches SyncEngine).
-    static func currentPhotoGrant() -> Bool {
-        let status = currentPhotoStatus()
-        return status == .authorized || status == .limited
     }
 
     /// Account and tabs describe the same PhotoKit status. Fixture overrides

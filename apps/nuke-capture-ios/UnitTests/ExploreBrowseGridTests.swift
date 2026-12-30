@@ -7,6 +7,21 @@ import XCTest
 final class ExploreBrowseGridTests: XCTestCase {
     private let floor = ExploreBrowseFloor.builtIn   // 2.86 pt per card mm: a card 180 pt wide
 
+    func testImpressionsRequireHalfAVisibleCardAtTheCurrentDensity() {
+        let anchors = ExploreBrowseAnchors()
+        anchors.frames = [
+            "half": (2, CGRect(x: 0, y: -50, width: 40, height: 100)),
+            "less": (2, CGRect(x: 40, y: 51, width: 40, height: 100)),
+            "off": (2, CGRect(x: 0, y: 110, width: 40, height: 100)),
+            "prior": (1, CGRect(x: 0, y: 0, width: 40, height: 100))
+        ]
+        XCTAssertTrue(anchors.visibleCards(columns: 2).isEmpty)
+        anchors.viewport = CGRect(x: 0, y: 0, width: 80, height: 100)
+        XCTAssertEqual(anchors.visibleCards(columns: 2), ["half"])
+        anchors.viewport.origin.y = 100
+        XCTAssertEqual(anchors.visibleCards(columns: 2), ["less", "off"])
+    }
+
     func testAFixtureRunStartsOneAcrossAndAnOrdinaryLaunchKeepsTheChoice() throws {
         let suite = "ExploreBrowseGridTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

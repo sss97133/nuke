@@ -86,6 +86,53 @@ final class WorkDayReviewUITests: XCTestCase {
         XCTAssertFalse(target("days.skipped").exists)
     }
 
+    func testSkipInInboxCarriesIntoDayReviewAndCanBeRestoredWithoutSigning() {
+        if target("days.skipped").waitForExistence(timeout: 3) {
+            tap("days.skipped")
+            tap("days.restore." + id(1))
+        }
+        app.terminate()
+        app.launchEnvironment["NUKE_DEBUG_SCREEN"] = "app"
+        app.launchEnvironment["NUKE_DEBUG_DESTINATION"] = "inbox"
+        app.launchEnvironment["NUKE_FIXTURE_PHOTOS_STATUS"] = "denied"
+        app.launch()
+        let row = "work.review.work_session" + id(1)
+        tap("inbox.review")
+        tap(row)
+        let skip = target("review.skip." + id(1))
+        XCTAssertTrue(skip.waitForExistence(timeout: 10), app.debugDescription)
+        if !skip.isHittable { app.swipeUp() }
+        keep("skipDay")
+        tap("review.skip." + id(1))
+        let skipped = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Skipped on this device")).firstMatch
+        XCTAssertTrue(skipped.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(target(row).exists)
+        XCTAssertTrue(target("work.review.work_session" + id(2)).exists)
+        keep("skippedInReview")
+        XCTAssertEqual(target("fixture.writes").label, "no writes")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(target("inbox.review").waitForExistence(timeout: 10))
+        tap("inbox.review")
+        XCTAssertTrue(skipped.waitForExistence(timeout: 10))
+        XCTAssertFalse(target(row).exists)
+        tap("review.days")
+        XCTAssertTrue(target("days.skipped").waitForExistence(timeout: 8))
+        XCTAssertFalse(target("days.open." + id(1)).exists)
+        XCTAssertTrue(target("days.open." + id(2)).exists)
+        keep("skippedEverywhere")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(skipped.waitForExistence(timeout: 8))
+        skipped.tap()
+        tap("review.restore." + id(1))
+        XCTAssertTrue(target(row).waitForExistence(timeout: 8), app.debugDescription)
+        keep("restoredInReview")
+        tap("review.days")
+        XCTAssertTrue(target("days.open." + id(1)).waitForExistence(timeout: 10))
+        XCTAssertFalse(target("days.skipped").exists)
+        XCTAssertEqual(target("fixture.writes").label, "no writes")
+    }
+
     func testRefusedSingleDayStaysPending() {
         tap("days.open." + id(4))
         let button = target("days.single." + id(4))

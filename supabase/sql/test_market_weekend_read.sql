@@ -88,6 +88,7 @@ CREATE VIEW public.timeline_events AS
     (38,38,'2024-12-22','2024-12-22T00:00:00.000Z'),
     (21,38,'2024-12-22','2024-12-22T00:00:00.000Z'),
     (38,21,'2024-12-22','2024-12-22T00:00:00.000Z'),
+    (21,21,'2024-12-19','2024-12-22T00:00:00Z'),
     (21,21,'2024-12-22','2024-12-22T19:00:00Z'),
     (21,21,'2024-12-22','invalid')
   ) t(car,listing,d,stamp);
@@ -139,6 +140,17 @@ RESET ROLE;
 \ir ../migrations/20261228143303_market_weekend_recorded_days.sql
 \ir ../migrations/20261228185504_market_weekend_bid_pace.sql
 
+-- Compare both reference periods across the change to the clock lookup.
+-- The same calendar fixtures include exact, mismatched and malformed clocks.
+SET ROLE anon;
+CREATE TEMP TABLE earlier_closings AS
+  SELECT source, lens, public.market_weekend_read('2024-12-29',source,lens) - 'asOf' AS reading
+  FROM (VALUES ('calendar','sales_year'), ('calendar','sales_prior'), ('bat','sales_year')) cases(source,lens);
+RESET ROLE;
+\ir ../migrations/20261228214922_market_weekend_date_lookup.sql
+\ir ../rollbacks/20261228214922_market_weekend_date_lookup_down.sql
+\ir ../migrations/20261228214922_market_weekend_date_lookup.sql
+
 SET ROLE anon;
 DO $$
 DECLARE
@@ -149,6 +161,10 @@ DECLARE
   ref text;
   part text;
 BEGIN
+  IF EXISTS (SELECT FROM earlier_closings
+             WHERE reading IS DISTINCT FROM (public.market_weekend_read('2024-12-29',source,lens) - 'asOf')) THEN
+    RAISE EXCEPTION 'Clock lookup changed the measured comparison';
+  END IF;
   -- The production classifier recognizes the final word "Drivetrain"
   -- even when the conjunction in the listing uses an ampersand.
   IF public.lot_class_from_title('Example Chassis & Drivetrain') IS DISTINCT FROM 'part'

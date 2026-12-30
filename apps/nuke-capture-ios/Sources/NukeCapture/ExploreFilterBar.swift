@@ -36,10 +36,26 @@ struct ExploreFilterBar: View {
     let tuning: ExploreTuning
     let onOpen: () -> Void
     let onRemove: (ExploreFilterChip) -> Void
+    var onRemoveShown: (() -> Void)? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: NukeSpace.sm) {
+                if let onRemoveShown {
+                    Button(action: onRemoveShown) {
+                        HStack(spacing: 6) {
+                            Text("Earlier cards").font(.subheadline)
+                            Image(systemName: "xmark").font(.caption2.weight(.bold)).opacity(0.6)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: NukeSize.minTap)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .nukeGlassCapsule()
+                    .accessibilityLabel("Go back to unseen cards")
+                    .accessibilityIdentifier("browse.unseenOnly")
+                }
                 ForEach(tuning.chips) { chip in
                     Button {
                         onRemove(chip)
@@ -89,7 +105,8 @@ struct ExploreTuningSheet: View {
     @State private var draft: ExploreTuning
     let sample: [ExploreFeedItem]
     private let privateSample: Bool
-    let onApply: (ExploreTuning) -> Void
+    @State private var includeShown: Bool
+    let onApply: (ExploreTuning, Bool) -> Void
     @State private var placeText = ""
     @State private var finding = false
     @State private var placeError: String?
@@ -99,7 +116,9 @@ struct ExploreTuningSheet: View {
     @State private var shareSignals = ExploreSignalLog.uploadEnabled(.standard)
     @AppStorage(ExploreGlassCardFlag.key) private var glassCard = false
 
-    init(current: ExploreTuning, sample: [ExploreFeedItem] = [], onApply: @escaping (ExploreTuning) -> Void) {
+    init(current: ExploreTuning, sample: [ExploreFeedItem] = [], includeShown: Bool,
+         onApply: @escaping (ExploreTuning, Bool) -> Void) {
+        _includeShown = State(initialValue: includeShown)
         _draft = State(initialValue: current)
         self.sample = sample
         privateSample = current.ebayPrivate
@@ -118,17 +137,10 @@ struct ExploreTuningSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(draft.ebayPrivate == privateSample ? draft.countLine(sample: sample) : "Count updates after Apply.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text("Match all groups. Any choice inside a group.")
-                        .font(.footnote)
-                        .foregroundStyle(.tertiary)
-                }
-
-                Section {
-                    Toggle(ExploreTuning.privateLabel, isOn: $draft.ebayPrivate)
-                        .accessibilityHint("Show only eBay classifieds that say Private Seller. Pauses listing and source filters.")
+                    TextField("Model or words",
+                              text: Binding(get: { draft.make ?? "" },
+                                            set: { draft.make = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }))
+                        .textInputAutocapitalization(.words)
                     if !draft.ebayPrivate {
                         chipRow {
                             ForEach(ExploreTuning.Phase.allCases, id: \.self) { phase in
@@ -138,23 +150,19 @@ struct ExploreTuningSheet: View {
                             }
                         }
                     }
-                } header: {
-                    Text("Listing")
+                    Toggle("Include cards shown earlier", isOn: $includeShown)
+                        .accessibilityIdentifier("browse.includeToggle")
+                    Toggle(ExploreTuning.privateLabel, isOn: $draft.ebayPrivate)
+                        .accessibilityHint("Show only eBay classifieds that say Private Seller. Pauses listing and source filters.")
                 } footer: {
                     if draft.ebayPrivate {
-                        Text("Only eBay ads marked Private Seller. Dealers, unknown sellers and auctions are excluded. Turn off to restore listing and source choices.")
-                    } else {
-                        Text("Live auctions and classifieds for sale. This feed has no sold listings.")
+                        Text("Only eBay ads marked Private Seller. Turn off to restore listing and source choices.")
+                    } else if !sample.isEmpty, !privateSample {
+                        Text(draft.countLine(sample: sample))
                     }
                 }
 
-                Section("Make") {
-                    makeGrid
-                    TextField("Model or words",
-                              text: Binding(get: { draft.make ?? "" },
-                                            set: { draft.make = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }))
-                        .textInputAutocapitalization(.words)
-                }
+                Section("Make") { makeGrid }
 
                 Section("Era") {
                     Toggle("Limit model years", isOn: eraOn)
@@ -255,9 +263,12 @@ struct ExploreTuningSheet: View {
                     }
                 }
 
-                if draft.isActive {
+                if draft.isActive || includeShown {
                     Section {
-                        Button("Reset", role: .destructive) { draft = ExploreTuning() }
+                        Button("Reset") {
+                            draft = ExploreTuning()
+                            includeShown = false
+                        }
                     }
                 }
             }
@@ -272,12 +283,13 @@ struct ExploreTuningSheet: View {
                             let viewer = SupabaseService.currentUserId
                             MapOpenHistory.standard.setEnabled(false, viewer: viewer, authenticated: viewer)
                         }
-                        onApply(draft); dismiss()
+                        onApply(draft, includeShown)
+                        dismiss()
                     }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationContentInteraction(.scrolls)
     }

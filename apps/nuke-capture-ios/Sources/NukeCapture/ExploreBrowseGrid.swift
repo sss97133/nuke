@@ -124,6 +124,19 @@ final class ExploreBrowseAnchors {
     /// The scroll's frame on the screen.
     var viewport: CGRect = .zero
 
+    /// Reuse pinch geometry after layout settles. Lazy preloading and a sliver at the edge do not
+    /// count as seeing a car, nor does a card still holding its frame from an earlier density.
+    func visibleCards(columns: Int) -> Set<String> {
+        guard !viewport.isEmpty else { return [] }
+        return Set(frames.compactMap { id, frame in
+            guard frame.columns == columns, !frame.rect.isEmpty else { return nil }
+            let onScreen = frame.rect.intersection(viewport)
+            guard !onScreen.isEmpty, onScreen.width * onScreen.height >= frame.rect.width * frame.rect.height / 2
+            else { return nil }
+            return id
+        })
+    }
+
     /// The frames drawn at `columns` that are on screen now (a card scrolled away keeps its last frame).
     private func shown(columns: Int) -> [String: CGRect] {
         frames.filter { $0.value.columns == columns && (viewport.isEmpty || $0.value.rect.intersects(viewport)) }

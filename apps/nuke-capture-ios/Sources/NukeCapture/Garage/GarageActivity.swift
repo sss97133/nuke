@@ -59,6 +59,14 @@ struct GarageActivityEvent: Hashable, Identifiable {
     /// The event's own photo, else the vehicle's cover. Raw storage URL; sized at display time.
     let imageURL: String?
 
+    /// One local calendar day can cross a UTC boundary. The original items
+    /// and capture clocks, not a reconstruction from the day, define the tap.
+    struct Frame: Hashable {
+        let id: String
+        let takenAt: Date
+    }
+    var frames: [Frame] = []
+
     /// Only job events carry a work order. Never infer one from a date or vehicle.
     var workOrderId: String? = nil
 
@@ -199,6 +207,7 @@ struct GarageActivityPhotoRow: Decodable, Equatable {
     let taken_at: String?
     let source: String?
     let photo_imported_at: String?
+    var is_sensitive: Bool? = nil
 
     /// Legacy importers copied the import clock into taken_at; that is not a camera date.
     var isImported: Bool { photo_imported_at != nil || source?.lowercased().contains("import") == true }
@@ -265,23 +274,47 @@ enum GarageActivityBuild {
                             calendar: Calendar = .current) -> [GarageActivityEvent] {
         struct Dated { let row: GarageActivityPhotoRow; let vehicleId: String; let at: Date }
         let dated: [Dated] = rows.compactMap { row in
-            guard !row.isImported, let vid = row.vehicle_id, !vid.isEmpty,
+            guard row.is_sensitive != true, !row.isImported, let vid = row.vehicle_id, !vid.isEmpty,
                   let at = EventTime.clock(takenAt: row.taken_at),
                   at <= now.addingTimeInterval(GarageActivityFeed.futureTolerance) else { return nil }
             return Dated(row: row, vehicleId: vid.lowercased(), at: at)
         }
         let groups = Dictionary(grouping: dated) { "\($0.vehicleId)|\(dayKey($0.at, calendar))" }
         return groups.values.compactMap { group -> GarageActivityEvent? in
-            guard let newest = group.max(by: { $0.at != $1.at ? $0.at < $1.at : $0.row.id < $1.row.id }) else { return nil }
+            let ordered = group.sorted { $0.at != $1.at ? $0.at > $1.at : $0.row.id > $1.row.id }
+            guard let newest = ordered.first else { return nil }
             let vid = newest.vehicleId
             let title = vehicles.title(vid)
             return GarageActivityEvent(
                 id: "photos:\(vid):\(dayKey(newest.at, calendar))", vehicleId: vid, kind: .photos, at: newest.at,
                 headline: GarageActivityFeed.photosHeadline(count: group.count, vehicleTitle: title),
                 vehicleTitle: title, detail: nil,
-                imageURL: NukeDisplay.text(newest.row.image_url) ?? NukeDisplay.text(newest.row.thumbnail_url) ?? vehicles.cover(vid))
+                imageURL: NukeDisplay.text(newest.row.image_url) ?? NukeDisplay.text(newest.row.thumbnail_url) ?? vehicles.cover(vid),
+                frames: ordered.map { .init(id: $0.row.id.lowercased(), takenAt: $0.at) })
         }
     }
+
+    /// Intersect a fresh gallery read with the exact frames the user opened.
+    /// No replacement from another car, another date, or a later import.
+    static func currentPhotos(for event: GarageActivityEvent,
+                              rows: [GarageActivityPhotoRow]) -> [VehicleGalleryImage] {
+        guard event.kind == .photos else { return [] }
+        let byID = Dictionary(grouping: rows) { $0.id.lowercased() }
+        var seen = Set<UUID>()
+        return event.frames.compactMap { frame in
+            guard let id = UUID(uuidString: frame.id), seen.insert(id).inserted,
+                  let matches = byID[frame.id], matches.count == 1, let row = matches.first,
+                  row.vehicle_id?.lowercased() == event.vehicleId, row.is_sensitive != true,
+                  !row.isImported, EventTime.clock(takenAt: row.taken_at) == frame.takenAt,
+                  let url = NukeImage.thumb(row.image_url, width: 2048),
+                  let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+                  url.host != nil, url.user == nil, url.password == nil else { return nil }
+            return VehicleGalleryImage(id: id, image_url: row.image_url, thumbnail_url: row.thumbnail_url,
+                is_primary: nil, taken_at: row.taken_at, labels: nil, ai_processing_status: nil,
+                image_category: nil, created_at: nil, vision_gate_agent_reasoning: nil, source: row.source)
+        }
+    }
+
 
     /// One event per vehicle per day of posting, at the newest posted_at.
     static func commentEvents(_ rows: [GarageActivityCommentRow], vehicles: GarageActivityVehicles, now: Date,

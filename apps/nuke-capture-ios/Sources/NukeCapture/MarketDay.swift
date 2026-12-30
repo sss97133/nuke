@@ -204,6 +204,19 @@ struct MarketTape: Decodable {
         })
     }
 
+    /// Keep a report reachable across a few checks, but never manufacture a
+    /// "new" marker from a first load, a replay or a gap in observations.
+    func recentReports(since previous: Self?, retaining marked: Set<String>) -> Set<String> {
+        guard let previous, let start = ProfileClock.date(previous.as_of), let end = ProfileClock.date(as_of),
+              end >= start, end.timeIntervalSince(start) <= 75 else { return [] }
+        var result = newReports(since: previous).union(newReports(since: previous, kind: "bid_snapshot"))
+        for row in bids.elements where marked.contains(row.id) {
+            guard let date = ProfileClock.date(row.ingested_at), date <= end, end.timeIntervalSince(date) < 120 else { continue }
+            result.insert(row.id)
+        }
+        return result
+    }
+
     static func decode(_ data: Data) throws -> Self {
         let tape = try JSONDecoder().decode(Self.self, from: data)
         guard tape.receipt_version == 2, tape.minutes == 30, ProfileClock.date(tape.as_of) != nil else {
@@ -218,15 +231,155 @@ struct MarketTape: Decodable {
     }
 }
 
+/// One car can be offered several times. Filters carried to another view
+/// match the original listing, even if its price or its closing time moves.
+struct MarketLotKey: Hashable {
+    let vehicle: UUID
+    let house, currency, listing: String
+
+    init?(_ lot: LiveAuction) {
+        guard let id = lot.vehicleUUID, let url = MarketTape.Receipt.listing(lot.listingUrl) else { return nil }
+        vehicle = id
+        house = lot.house ?? "bringatrailer"
+        currency = lot.currency
+        listing = url
+    }
+}
+
+/// Keep the auction the person opened separate from the car's other appearances.
+/// Only an image already on the public board can be offered as a listing link.
+struct MarketLotRoute: Hashable {
+    let id: UUID
+    let entry: MarketWindow.Entry
+    var listing: String? { entry.lot.listingUrl }
+    var photo: String? { entry.lot.imageUrl }
+    var ends: Date? { entry.lot.endsAtDate }
+
+    init?(_ lot: LiveAuction) {
+        guard let id = lot.vehicleUUID else { return nil }
+        self.id = id
+        entry = .init(id: lot.id, lot: lot, time: lot.endsAtDate ?? .distantPast, receipt: nil)
+    }
+
+    init?(selection: MarketWindow.Entry) {
+        guard let id = selection.lot.vehicleUUID else { return nil }
+        self.id = id
+        entry = selection
+    }
+
+    func matches(_ lot: LiveAuction) -> Bool {
+        guard let key = MarketLotKey(entry.lot) else { return false }
+        return key == MarketLotKey(lot)
+    }
+
+    /// The end of a Bring a Trailer lot can move while opening the car. Only
+    /// that handoff warrants checking both the board and the latest bids.
+    func nearClose(at now: Date, current: LiveAuction? = nil) -> Bool {
+        guard entry.house == "bringatrailer", MarketTape.Receipt.listing(listing) != nil,
+              let end = ends else { return false }
+        let close = current.flatMap { matches($0) ? $0.endsAtDate : nil } ?? end
+        return abs(close.timeIntervalSince(now)) <= 180
+    }
+
+    /// The report a person opened stays a dated observation. It is not a new
+    /// profile claim and can never be substituted for an ask, a sale or a relist.
+    func reading(vehicle: VehicleHeaderRow?, price: Claim?, now: Date, current: LiveAuction? = nil) -> MarketWindow.Entry? {
+        guard let report = observation(vehicle: vehicle, now: now) else { return nil }
+        if let current {
+            guard matches(current), let end = current.endsAtDate, end > now else { return nil }
+        } else {
+            guard let price, price.source.kind == .listing, price.source.method == "bid",
+                  MarketTape.Receipt.listing(listing) == MarketTape.Receipt.listing(price.source.url),
+                  let ends, ends > now else { return nil }
+        }
+        return report
+    }
+
+    /// The auction sheet can show both readings. Only compare amounts from
+    /// the same auction, with a later source clock and an open, public lot.
+    func laterReport(_ latest: MarketWindow.Entry?, vehicle: VehicleHeaderRow?, now: Date) -> MarketWindow.Entry? {
+        guard let latest, let next = latest.vehicle, let end = latest.lot.endsAtDate, end > now,
+              matches(latest.lot), latest.amount != entry.amount || end != ends,
+              observation(vehicle: vehicle, now: now) != nil,
+              let before = entry.observedAt, let after = latest.observedAt, after > before else { return nil }
+        return next.observation(vehicle: vehicle, now: now)
+    }
+
+    /// A link back to the exact report while a close is unresolved. A clock
+    /// crossing zero says nothing about a result. Never use this for live state.
+    func closingReport(vehicle: VehicleHeaderRow?, now: Date) -> MarketWindow.Entry? {
+        guard nearClose(at: now) else { return nil }
+        return observation(vehicle: vehicle, now: now)
+    }
+
+    private func observation(vehicle: VehicleHeaderRow?, now: Date) -> MarketWindow.Entry? {
+        guard let vehicle, vehicle.id == id, vehicle.is_public == true,
+              vehicle.deleted_at == nil, vehicle.merged_into_vehicle_id == nil,
+              MarketTape.Receipt.listing(listing) != nil,
+              let amount = entry.amount, amount.isFinite, amount > 0, amount < 10_000_000_000 else { return nil }
+        if let event = entry.receipt ?? entry.standing {
+            guard event.matches(entry.lot), event.amount == amount,
+                  let time = ProfileClock.date(event.bid_at), time <= now,
+                  let admitted = ProfileClock.date(event.ingested_at), admitted <= now else { return nil }
+        } else {
+            guard let time = ProfileClock.date(entry.lot.updatedAt), time <= now else { return nil }
+        }
+        return entry
+    }
+
+    struct Preview {
+        let photo: String
+        let destination: URL
+    }
+
+    /// Requires both the public record and a fresh matching bid claim. Never
+    /// turn this public link into a vehicle image, evidence row or share asset.
+    func preview(vehicle: VehicleHeaderRow?, price: Claim?, now: Date) -> Preview? {
+        guard let vehicle, vehicle.id == id, vehicle.is_public == true,
+              vehicle.deleted_at == nil, vehicle.merged_into_vehicle_id == nil, vehicle.image_count == 0,
+              let ends, ends > now, let photo, photo == vehicle.primary_image_url,
+              let price, price.source.kind == .listing, price.source.method == "bid",
+              let key = MarketTape.Receipt.listing(listing),
+              key == MarketTape.Receipt.listing(price.source.url),
+              let destination = WebLink.url(listing), var host = destination.host?.lowercased(),
+              MarketTape.Receipt.listing(photo) != nil, let imageHost = URL(string: photo)?.host?.lowercased()
+        else { return nil }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        guard host.contains("."), imageHost == host || imageHost.hasSuffix("." + host) else { return nil }
+        return Preview(photo: photo, destination: destination)
+    }
+}
+
 /// Both timelines use the same open lots. The quarter-hour aggregate remains a separate reading.
 struct MarketWindow {
-    struct Entry: Identifiable {
+    struct Entry: Identifiable, Hashable {
         let id: String
         let lot: LiveAuction
         let time: Date
         let receipt: MarketTape.Receipt?
         var standing: MarketTape.Receipt?
         var priorHigh: MarketTape.Receipt?
+        var priorBid: MarketTape.Receipt?
+
+        var amount: Double? { receipt?.amount ?? lot.currentBid }
+        var observedAt: Date? { ProfileClock.date(receipt?.bid_at ?? standing?.bid_at ?? lot.updatedAt) }
+
+        var bidChange: Double? {
+            guard let priorBid, priorBid.event_kind == "bid", priorBid.matches(lot),
+                  let amount, amount != priorBid.amount else { return nil }
+            return amount - priorBid.amount
+        }
+
+        func auctionCaption(vehicleTitle: String?) -> String {
+            if let title = NukeDisplay.text(lot.title).map(LiveAuction.decodeEntities),
+               title.caseInsensitiveCompare(vehicleTitle ?? "") != .orderedSame {
+                return title
+            }
+            if bidChange != nil, let priorBid {
+                return "Previous reported bid · " + LiveMoney.text(priorBid.amount, currency: lot.currency)
+            }
+            return "Auction report"
+        }
 
         var isHigh: Bool { receipt?.event_kind == "bid_snapshot" }
 
@@ -240,12 +393,18 @@ struct MarketWindow {
             return date.timeIntervalSince(time)
         }
 
-        var vehicle: VehicleHeaderRow? {
-            lot.vehicleUUID.map { VehicleHeaderRow(id: $0, year: lot.year, make: lot.make, model: lot.model,
-                                                    trim: nil, primary_image_url: lot.imageUrl, city: nil, state: nil) }
-        }
+        var vehicle: MarketLotRoute? { MarketLotRoute(selection: self) }
         var house: String { lot.house ?? "bringatrailer" }
         var venue: String { lot.houseName ?? LiveHouses.name(lot.house ?? "bringatrailer") }
+    }
+
+    /// The two spaces on the overview follow different auctions. The timeline
+    /// and the full list keep every report, including consecutive bids.
+    static func overview(_ ordered: [Entry]) -> [Entry] {
+        guard let first = ordered.first else { return [] }
+        guard let key = MarketLotKey(first.lot) else { return Array(ordered.prefix(2)) }
+        guard let other = ordered.dropFirst().first(where: { MarketLotKey($0.lot) != key }) else { return [first] }
+        return [first, other]
     }
 
     enum Lane: String {
@@ -272,6 +431,27 @@ struct MarketWindow {
         }
     }
 
+    /// Keep a selected period in absolute time. A bar number alone would
+    /// start selecting different reports at every 15-second refresh.
+    struct Period: Hashable {
+        let lane: Lane?
+        let range: DateInterval
+
+        var times: String {
+            range.start.formatted(date: .omitted, time: .standard) + " – " +
+                range.end.formatted(date: .omitted, time: .standard)
+        }
+
+        var label: String {
+            switch lane {
+            case .closing: "Scheduled closes"
+            case .bids: "Bids"
+            case .highs: "Recorded highs"
+            case nil: "Activity"
+            }
+        }
+    }
+
     struct Track {
         let lane: Lane
         let rows: [Entry]
@@ -284,8 +464,19 @@ struct MarketWindow {
         }
 
         func entries(in bin: Int?) -> [Entry] {
-            guard let bin, bins.indices.contains(bin) else { return rows }
-            return rows.filter { lane.index($0.time, now: anchor) == bin }
+            entries(during: interval(for: bin))
+        }
+
+        func entries(during range: DateInterval?) -> [Entry] {
+            guard let range else { return rows }
+            return rows.filter { lane.contains($0.time, in: range) }
+        }
+
+        /// Only for the chart cursor. Row membership always uses the precise
+        /// selected interval, even when it overlaps two moving columns.
+        func cursor(for range: DateInterval?) -> Int? {
+            guard let range else { return nil }
+            return lane.index(range.start.addingTimeInterval(range.duration / 2), now: anchor)
         }
 
         init(_ lane: Lane, _ rows: [Entry], now: Date) {
@@ -300,6 +491,15 @@ struct MarketWindow {
         }
     }
 
+    struct Recorded: Identifiable {
+        let entry: Entry
+        let date: Date
+        var id: String { entry.id }
+    }
+
+    /// The exact rows in the source-time charts, in the order Nuke recorded
+    /// them. No raw backlog, older highs, or scheduled closes enter this list.
+    let recorded: [Recorded]
     let bids: Track
     let highs: Track
     let recentHighs: [MarketTape.Receipt]
@@ -309,6 +509,18 @@ struct MarketWindow {
     let overlappingRows: Int
     let updates: [MarketTape.Receipt]
     let names: [String: String]
+
+    /// If a fresh bid still gives the lot time but the next catalog omits
+    /// the car entirely, check once more. Never copy a removed row forward.
+    func missingClose(on board: LiveBoard, at now: Date) -> Bool {
+        bids.rows.contains { row in
+            guard row.house == "bringatrailer", (0...120).contains(now.timeIntervalSince(row.time)),
+                  let bid = row.receipt, let end = ProfileClock.date(bid.end_at ?? bid.listing_end_at),
+                  end == row.lot.endsAtDate, end > now, end.timeIntervalSince(now) <= 180,
+                  bid.amount == row.lot.currentBid, bid.matches(row.lot) else { return false }
+            return !board.auctions.contains { $0.id.caseInsensitiveCompare(row.lot.id) == .orderedSame }
+        }
+    }
 
     func track(_ lane: Lane, house: String?) -> Track {
         let all = switch lane {
@@ -344,7 +556,6 @@ struct MarketWindow {
         }
         names = labels
         open = valid
-        closing = Track(.closing, scheduled.sorted { $0.time < $1.time }, now: now)
 
         // The RPC window is by admission. Restrict its individual bids to the source times shown,
         // so replaying a backlog can never paint an arrival spike at the right edge.
@@ -357,10 +568,44 @@ struct MarketWindow {
                   seen.insert(bid.id).inserted else { continue }
             events.append(Entry(id: bid.id, lot: lot, time: time, receipt: bid))
         }
-        bids = Track(.bids, events.sorted { $0.time > $1.time }, now: now)
+        // The previous *reported* bid on this particular listing. A snapshot of
+        // the high is not a bid. Conflicting amounts at the same second cannot
+        // establish an order, so neither that pair nor its neighbor gets a delta.
+        events.sort { $0.time == $1.time ? $0.id < $1.id : $0.time < $1.time }
+        var previous = [String: MarketTape.Receipt]()
+        var latest = [String: Entry]()
+        for group in Dictionary(grouping: events.indices, by: { events[$0].lot.id }).values {
+            let at = Dictionary(grouping: group, by: { events[$0].time })
+            for i in group {
+                let key = events[i].lot.id
+                guard at[events[i].time]?.count == 1 else {
+                    previous[key] = nil
+                    latest[key] = nil
+                    continue
+                }
+                events[i].priorBid = previous[key]
+                previous[key] = events[i].receipt
+                latest[key] = events[i]
+            }
+        }
+        for i in scheduled.indices {
+            guard let last = latest[scheduled[i].lot.id], last.amount == scheduled[i].amount,
+                  scheduled[i].standing == nil || scheduled[i].standing?.id == last.id else { continue }
+            scheduled[i].priorBid = last.priorBid
+        }
+        closing = Track(.closing, scheduled.sorted { $0.time == $1.time ? $0.id < $1.id : $0.time < $1.time }, now: now)
+        bids = Track(.bids, Array(events.reversed()), now: now)
         let observations = Self.observedHighs(tape: tape, prior: priorReadings, lots: lots, now: now)
         highs = Track(.highs, observations.entries, now: now)
         recentHighs = observations.recent
+        recorded = (events + observations.entries).compactMap { row -> Recorded? in
+            guard let date = ProfileClock.date(row.receipt?.ingested_at) else { return nil }
+            return Recorded(entry: row, date: date)
+        }.sorted { lhs, rhs in
+            if lhs.date != rhs.date { return lhs.date > rhs.date }
+            if lhs.entry.time != rhs.entry.time { return lhs.entry.time > rhs.entry.time }
+            return lhs.id < rhs.id
+        }
     }
 
     /// The latest standing high per open lot, at the time the source was read.

@@ -8,7 +8,7 @@ final class ExploreFindsUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func launch(grid: Bool = false, switchable: Bool = false) throws -> XCUIApplication {
+    private func launch(grid: Bool = false, switchable: Bool = false, missingCases: Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication()
         let now = Date()
         let stamp = now.addingTimeInterval(-3600).formatted(.iso8601)
@@ -76,6 +76,7 @@ final class ExploreFindsUITests: XCTestCase {
         }
         app.launchEnvironment["FINDS_FIRST"] = try board(first, next: ["id": "00000000-0000-4000-9000-000000000199", "listed_at": stamp])
         if grid { app.launchArguments += ["-exploreBrowseColumns", "2"] }
+        if missingCases { app.launchEnvironment["FINDS_RETRY"] = "1" }
         if switchable { app.launchEnvironment["NUKE_FIXTURE_SWITCH_ACCOUNT"] = "1" }
         app.launch()
         waitForForeground(app)
@@ -89,12 +90,47 @@ final class ExploreFindsUITests: XCTestCase {
         add(attachment)
     }
 
+    func testMissingCasesLeaveTheActualCarsAndAVisibleRetry() throws {
+        let app = try launch(missingCases: true)
+        let retry = app.buttons["browse.cases.retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.buttons["Comments"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["cabinet-plate-5"].exists)
+        XCTAssertTrue(retry.isHittable)
+        let price = app.buttons.matching(NSPredicate(format: "label CONTAINS '13,000' OR label CONTAINS '13k'")).firstMatch
+        XCTAssertTrue(price.isHittable)
+        let y = price.frame.midY
+        shot(app, "missing-cases")
+        retry.tap()
+        let menu = app.buttons["cabinet-plate-any"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertFalse(retry.exists)
+        XCTAssertTrue(price.isHittable)
+        XCTAssertEqual(price.frame.midY, y, accuracy: 3)
+        menu.tap()
+        let commons = app.buttons["cabinet-5"].firstMatch
+        XCTAssertTrue(commons.waitForExistence(timeout: 5))
+        commons.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["cabinet-plate-5"].firstMatch.waitForExistence(timeout: 12), app.debugDescription)
+        XCTAssertTrue(app.buttons["Comments"].firstMatch.exists)
+        shot(app, "recovered-cases")
+    }
+
     func testOpeningPriceAddsAnUpcomingCardWithoutTuning() throws {
         let app = try launch()
         let price = app.buttons.matching(NSPredicate(format: "label CONTAINS '13,000' OR label CONTAINS '13k'")).firstMatch
         XCTAssertTrue(price.waitForExistence(timeout: 20), app.debugDescription)
         let suggestion = app.descendants(matching: .any)["browse-suggestion"].firstMatch
         XCTAssertFalse(suggestion.exists)
+        // The first case heading consumes space even before a
+        // person applies a filter. The tab bar must leave the actions usable.
+        let tabs = app.tabBars.firstMatch
+        let comments = app.buttons["Comments"].firstMatch
+        XCTAssertTrue(comments.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["cabinet-plate-5"].firstMatch.exists)
+        XCTAssertTrue(tabs.exists && comments.isHittable)
+        XCTAssertLessThanOrEqual(comments.frame.maxY, tabs.frame.minY + 1,
+                                 "Comments at \(comments.frame) under tabs at \(tabs.frame)")
         let y = price.frame.midY
         shot(app, "before-opening")
         price.tap()
@@ -170,7 +206,7 @@ final class ExploreFindsUITests: XCTestCase {
         XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
         let bronco = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '1990 Ford Bronco'")).firstMatch
         XCTAssertTrue(bronco.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertFalse(app.descendants(matching: .any)["cabinet-rail"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["cabinet-plate-5"].exists)
         for excluded in ["1991 Ford Bronco", "2025 Ford Mustang", "1976 Chevrolet K10"] {
             XCTAssertFalse(app.staticTexts[excluded].exists)
         }
