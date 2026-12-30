@@ -13,6 +13,12 @@ D=${FIXER_DIR:-$HOME/nuke-logs/merge-train}
 LOG=$D/fixer.log
 LOCK=$D/FIXER_LOCK
 stamp() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+tell_once() {  # tell_once <key> <text>: one notification on this Mac for each key
+  grep -qxF -- "$1" $D/alarm.told 2>/dev/null && return
+  printf '%s\n' "$1" >> $D/alarm.told
+  ${FIXER_NOTIFY:-/usr/bin/osascript} -e 'on run argv' -e 'display notification (item 1 of argv) with title "Nuke needs you" sound name "Basso"' \
+    -e 'end run' "$2" >/dev/null 2>&1
+}
 [ -f $D/FIXER_OFF ] && exit 0
 if [ -f $LOCK ] && [ $(( $(date +%s) - $(stat -f %m $LOCK) )) -lt 5400 ]; then echo "$(stamp) skip: a fixer run is active" >> $LOG; exit 0; fi
 today=$(date +%Y-%m-%d)
@@ -49,14 +55,9 @@ if printf '%s' "$due" | jq -e 'type == "array"' >/dev/null 2>&1; then
     key=$(printf '%s' "$row" | jq -r '"\(.jobname) \(.check_key) \(.first_failed_at)"')
     tries=$(cut -f2 $D/alarm.tries 2>/dev/null | grep -cxF -- "$key")
     last=$(awk -F'\t' -v k="$key" '$2 == k { t = $1 } END { print t + 0 }' $D/alarm.tries 2>/dev/null)
-    if [ "${tries:-0}" -ge 3 ]; then   # out of tries: say so once, on this Mac; the ticket takes Skylar's name by itself
-      if [ "${FIXER_DRY:-}" != 1 ] && ! grep -qxF -- "$key" $D/alarm.told 2>/dev/null; then
-        printf '%s\n' "$key" >> $D/alarm.told
-        what=$(printf '%s' "$row" | jq -r '"\(.jobname) (\(.check_key))"')
-        echo "$(stamp) job $what: three tries did not repair it" >> $LOG
-        ${FIXER_NOTIFY:-/usr/bin/osascript} -e 'on run argv' -e 'display notification (item 1 of argv) with title "Nuke needs you" sound name "Basso"' -e 'end run' \
-          "An agent tried three times and could not repair $what. See ~/nuke-logs/merge-train/fixer.log" >/dev/null 2>&1
-      fi
+    if [ "${tries:-0}" -ge 3 ]; then   # out of tries: say so once; the ticket takes Skylar's name by itself
+      what=$(printf '%s' "$row" | jq -r '"\(.jobname) (\(.check_key))"')
+      [ "${FIXER_DRY:-}" = 1 ] || tell_once "$key" "An agent tried three times and could not repair $what. See ~/nuke-logs/merge-train/fixer.log"
       continue
     fi
     [ $(( now - ${last:-0} )) -lt 86400 ] && continue
@@ -105,7 +106,21 @@ Finish by appending one line per item to ~/nuke-logs/merge-train/fixer.log: "<UT
 or for a job "<UTC time> job <name>: <cause>; <PR>; next check <passed or failed, at what time>".
 EOF
 unset CLAUDECODE ANTHROPIC_API_KEY
+code=0
 /opt/homebrew/bin/timeout 2700 ${FIXER_CLAUDE:-$HOME/.local/bin/claude} -p "$(cat $D/fixer-$ts.prompt.md)" --model claude-opus-5-5 \
   --permission-mode bypassPermissions --max-turns 120 --output-format stream-json --verbose \
-  > $D/fixer-$ts.jsonl 2> $D/fixer-$ts.err || echo "$(stamp) run $ts exited $?" >> $LOG
-echo "$(stamp) run $ts done" >> $LOG
+  > $D/fixer-$ts.jsonl 2> $D/fixer-$ts.err || code=$?
+
+# How it ended, in one line. A start whose agent never answered (no internet, weekly limit, signed out) repaired nothing: of the
+# 110 starts to 2026-12-29, 37 ended that way and were logged as done. It counts neither against the day nor as one of an
+# alarm's three tries.
+end=$(jq -rR 'fromjson? | select(.type == "result")
+  | if .is_error | not then "done"
+    else (if (.total_cost_usd // 0) == 0 then "did not run: " else "stopped: " end) + (.result | tostring | gsub("\\s+"; " ") | .[0:160]) end' \
+  $D/fixer-$ts.jsonl 2>/dev/null | tail -n 1)
+echo "$(stamp) run $ts ${end:-stopped before it finished (exit $code)}" >> $LOG
+[[ "$end" == "did not run: "* ]] || exit 0
+sed -i '' '$ s/ run:/ did not run:/' $D/fixer.runs
+[ -n "$alarm_key" ] && sed -i '' '$ d' $D/alarm.tries
+[[ "$end" == *authenticate* ]] && tell_once "signed out $today" "The repair agent is signed out. In a terminal, run: claude /login"
+exit 0
