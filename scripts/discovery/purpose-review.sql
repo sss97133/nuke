@@ -2,6 +2,19 @@
 -- Read only metadata. Never collect row samples, job commands or error messages.
 WITH latest AS (
   SELECT max(measured_at) AS measured_at FROM public.stack_coverage_snapshots
+), writers AS (
+  -- The nightly call can move out of the slower cohort job. Check the call
+  -- itself, even while paused. Never return the command, error or free text.
+  SELECT j.jobname,j.schedule,j.active,j.health_status,j.last_status,j.last_run_at,
+         j.last_run_at BETWEEN statement_timestamp()-interval '24 hours' AND statement_timestamp() AS within_day,
+         g.action AS governor_action,g.at AS governor_at,g.budget_limit
+    FROM public.v_job_health j LEFT JOIN LATERAL (
+      SELECT action,at,substring(reason from '^budget breach: ([a-z_]+)$') AS budget_limit
+        FROM public.job_governor_ledger
+       WHERE jobid=j.jobid AND jobname=j.jobname ORDER BY at DESC,id DESC LIMIT 1
+    ) g ON true
+   WHERE j.jobname IN ('snapshot-stack-dominoes','snapshot-stack-coverage')
+     AND j.command ~* '\msnapshot_stack_coverage[[:space:]]*\('
 ), registry AS (
   SELECT DISTINCT ON (stack_id) stack_id, version, status, question, who_cares, scoring,
          thesis_vein_id, thesis_vein_version
@@ -10,7 +23,11 @@ WITH latest AS (
   SELECT s.stack_id, s.version, s.status, s.question, s.who_cares, s.scoring, v.pass_rule,
          s.thesis_vein_id AS vein_id, s.thesis_vein_version AS vein_version,
          ARRAY(SELECT json_build_object('layer',n.layer,'kind',n.kind,'object',n.object,
-                          'declared_table',sub.declared_table,'denominator',n.denominator,'fresh_within',n.fresh_within,'note',n.note)
+                          'declared_table',sub.declared_table,
+                          'nearest_table',CASE WHEN to_regclass('public.' || sub.nearest_table) IS NOT NULL
+                                               THEN sub.nearest_table END,'nearest_lacks',sub.nearest_lacks,
+                          'nearest_checked_on',sub.nearest_checked_on,'worked_out_in',sub.worked_out_in,
+                          'denominator',n.denominator,'fresh_within',n.fresh_within,'note',n.note)
                  FROM public.stack_needs n LEFT JOIN public.stack_substrates sub USING (substrate)
                 WHERE (n.stack_id,n.version)=(s.stack_id,s.version)
                 ORDER BY n.layer,n.kind,n.object) AS needs
@@ -34,11 +51,12 @@ WITH latest AS (
 ), ranked AS (
   SELECT rank,kind,object,waiting,completes,measured_at,
          reason AS example_reason,last_met_at AS last_met_any_version,
-         to_jsonb(o)->'building' AS building,to_jsonb(o)->>'note' AS note
+         building,note,nearest_table,nearest_lacks,worked_out_in
     FROM public.v_stack_needs_open o ORDER BY rank LIMIT 10
 )
 SELECT statement_timestamp() AS checked_at, latest.measured_at,
        latest.measured_at BETWEEN statement_timestamp()-interval '24 hours' AND statement_timestamp() AS within_day,
+       to_json(ARRAY(SELECT w FROM writers w ORDER BY jobname)) AS writers,
        to_json(ARRAY(SELECT q FROM questions q ORDER BY stack_id)) AS questions,
        to_json(ARRAY(SELECT r FROM reading r ORDER BY stack_id)) AS reading,
        to_json(ARRAY(SELECT c FROM shifts c ORDER BY stack_id,layer,kind,object)) AS changes,

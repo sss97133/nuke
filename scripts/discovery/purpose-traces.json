@@ -156,7 +156,11 @@
       "supabase/migrations/20261007233000_declare_platform_entity_observation_sources.sql:59",
       "scripts/stacks/lib/atlas.mjs:54",
       "scripts/discovery/purpose-atlas.sql:30",
-      "supabase/migrations/20261007234000_stack_coverage_snapshots.sql:103"
+      "supabase/migrations/20261007234000_stack_coverage_snapshots.sql:103",
+      "supabase/migrations/20261230050000_stack_nearest_tables.sql:19",
+      "supabase/migrations/20261230050000_stack_nearest_tables.sql:26",
+      "supabase/migrations/20261230050000_stack_nearest_tables.sql:28",
+      "scripts/discovery/purpose-review.sql:27"
     ],
     "columns": {
       "substrate": "Stable name for a shared requirement referenced by one or more questions.",
@@ -166,7 +170,11 @@
       "note": "Explanation of the requirement, its origin and any candidates still under consideration.",
       "source": "Reference to the record naming the requirement, distinct from evidence for the selected table.",
       "registered_at": "Time the requirement itself entered the registry, which can precede a table declaration.",
-      "registered_by": "Recorded author of the requirement entry."
+      "registered_by": "Recorded author of the requirement entry.",
+      "nearest_table": "Candidate to check before creating a table. An empty value means no candidate was found only if the search is dated.",
+      "nearest_lacks": "What the candidate cannot yet do, or where the search came up empty.",
+      "nearest_checked_on": "Date of the last search. No date means the search is unverified.",
+      "worked_out_in": "Repository document explaining the proposed solution. Only a declaration binds the requirement."
     }
   },
   {
@@ -365,6 +373,167 @@
       "provider_id": "Recorded provider receipt for a released message when available.",
       "approved_at": "Time of the decision on the held message.",
       "sent_at": "Time recorded for release, independent of recipient delivery."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "work_sessions",
+    "purpose": "Let a person review a proposed work day and trace its car, time and place back to the evidence.",
+    "writer": "derive_work_sessions groups eligible vehicle images by capture day. work_sessions_place_from_library looks for a place. Confirmation and refusal have separate writers.",
+    "reader": "Read v_library_career_work as the person. Compare its year and place totals with the session IDs offered by WorkDaySignView for the account’s vehicles.",
+    "decision": "Whose work belongs in this history, and which days did that person actually verify?",
+    "limits": "The photo span estimates elapsed time. The review list covers up to 250 unconfirmed sessions with positive durations on selected vehicles. Confirmation alone cannot establish labor value, customer acceptance or payment.",
+    "negative_case": "A vehicle owner may see another person’s day on the car. It must stay out of the owner’s career. Check who confirmed it before counting a personal answer.",
+    "sources": [
+      "supabase/migrations/20261230073500_work_day_refusals.sql:287",
+      "supabase/sql/test_work_session_places.sql:209",
+      "supabase/migrations/20261230073500_work_day_refusals.sql:271",
+      "supabase/migrations/20261204201500_vehicle_work_now.sql:78",
+      "supabase/migrations/20261204201500_vehicle_work_now.sql:93",
+      "supabase/migrations/20261230021000_work_sessions_place_from_library.sql:8",
+      "supabase/sql/test_work_session_places.sql:123",
+      "supabase/migrations/20260613190000_asset_provenance_engine.sql:94",
+      "supabase/migrations/20261018201500_org_chronology_session_confirm_functions.sql:347",
+      "supabase/migrations/20261019121500_open_job_readers.sql:399",
+      "apps/nuke-capture-ios/Sources/NukeCapture/WorkDaySignView.swift:233"
+    ],
+    "columns": {
+      "id": "Stable session key for review, evidence, refusal and undo.",
+      "user_id": "Person attributed to the session. For a derived session the writer can fall back to a vehicle account.",
+      "vehicle_id": "Car attributed to the session. A standing refusal removes both car and person from this row.",
+      "session_date": "UTC photo day for a capture-derived session. The library map uses a local day.",
+      "duration_minutes": "For a derived day, minutes between its first and last eligible captures.",
+      "created_at": "When the session entered the ledger, distinct from when the work occurred.",
+      "place_id": "Library place supported by the session evidence, if resolved.",
+      "evidence": "Check the place decision and its supporting photo counts before using the location.",
+      "owner_confirmed_at": "Confirmation time when present. A cleared confirmation leaves no refusal.",
+      "owner_confirmed_by": "Account that confirmed the session. Check it against the person whose history is being measured.",
+      "refusal_id": "Standing work_day_refusals answer that removed this session from the career totals."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "work_day_refusals",
+    "purpose": "Keep a person’s explicit correction when the car, work or date of a proposed session is wrong.",
+    "writer": "refuse_work_sessions records the reason and detaches the person and car from the session. Changing the reason supersedes the prior answer. A null reason requests undo.",
+    "reader": "Read the person’s own answers under row policies. Match the standing answer to work_sessions.refusal_id and check v_library_career_work before and after undo.",
+    "decision": "Should this particular session still count in the person’s work history?",
+    "limits": "Refusal leaves the photos filed. Check the per-session receipt and current standing answer before inferring any change to totals. A refusal alone cannot settle billing.",
+    "negative_case": "Skip stays on the device. Clearing confirmation records no refusal. Refusing one session must preserve another person’s work on the same car and day.",
+    "sources": [
+      "supabase/migrations/20261230073500_work_day_refusals.sql:55",
+      "supabase/migrations/20261230073500_work_day_refusals.sql:148",
+      "supabase/migrations/20261230073500_work_day_refusals.sql:23",
+      "supabase/migrations/20261230073500_work_day_refusals.sql:85",
+      "supabase/migrations/20261230073500_work_day_refusals.sql:127",
+      "supabase/migrations/20261230073500_work_day_refusals.sql:140",
+      "supabase/migrations/20261230073500_work_day_refusals.sql:286",
+      "apps/nuke-capture-ios/Sources/NukeCapture/WorkDaySignView.swift:10",
+      "apps/nuke-capture-ios/UITests/WorkDayReviewUITests.swift:34",
+      "supabase/migrations/20260613190000_asset_provenance_engine.sql:106",
+      "supabase/functions/mcp-connector/index.ts:785"
+    ],
+    "columns": {
+      "id": "One answer, retained when the reason changes or the person takes it back.",
+      "session_id": "The same work session remains identifiable through a refusal and its reversal.",
+      "user_id": "Person whose session the answer concerns.",
+      "vehicle_id": "Car named by the session at refusal.",
+      "session_date": "Original day under dispute.",
+      "place_id": "Place associated with the session at refusal, if retained.",
+      "reason": "The photos show another car, no work happened or the date is wrong.",
+      "said_at": "When the answer was given, allowing for delayed delivery.",
+      "said_via": "Distinguishes a signed-in person from a service recording their answer.",
+      "recorded_at": "When the database recorded the answer.",
+      "superseded_at": "Null for the one answer still in force, if any.",
+      "taken_back_at": "Time of withdrawal. A replacement reason leaves this empty on the earlier answer."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "library_places",
+    "purpose": "Group one person’s coarse photo locations so they can revisit a place across years and inspect its possible names.",
+    "writer": "library_career_map_build groups dated locations by account and seed cell. record_library_place_name stores the person’s wording separately so it survives a rebuild.",
+    "reader": "Read v_library_places_named as the library owner. Check named_by and name_rows for the displayed name and competing candidates, then find the place in library_career_map.",
+    "decision": "Which place can this person recognize, and what supports the name shown?",
+    "limits": "A place name cannot establish who commissioned the work. Location evidence alone gives no authority to name a client or employer.",
+    "negative_case": "Naming a place must leave work sites unchanged. Another person must be unable to name it, even if they know its ID.",
+    "sources": [
+      "supabase/migrations/20261230033000_library_place_names.sql:47",
+      "supabase/sql/test_library_place_names.sql:114",
+      "supabase/migrations/20261222040000_library_career_map_v1.sql:128",
+      "supabase/migrations/20261222040000_library_career_map_v1.sql:138",
+      "supabase/migrations/20261222040000_library_career_map_v1.sql:239",
+      "supabase/migrations/20261222040000_library_career_map_v1.sql:104",
+      "supabase/migrations/20261230033000_library_place_names.sql:71",
+      "supabase/sql/test_library_place_names.sql:83",
+      "supabase/sql/test_library_place_names.sql:92",
+      "supabase/sql/test_library_place_names.sql:94",
+      "supabase/migrations/20261230040000_library_career_map_days.sql:30"
+    ],
+    "columns": {
+      "place_id": "Key retained when the same seed cell is rebuilt for the same person.",
+      "user_id": "Library owner whose places the map represents.",
+      "active": "Whether the latest build still uses this place.",
+      "name": "Suggested name from matched records. The owner’s wording takes priority in the named view.",
+      "name_ambiguous": "Multiple candidate organizations or sites were found.",
+      "name_rows": "Candidate records behind a proposed label. An organization ID here leaves the work relationship unresolved.",
+      "built_at": "When the map builder last updated this place."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "library_inventory",
+    "purpose": "Keep the metadata of each accessible library asset so the person can revisit photo days independently of upload progress.",
+    "writer": "The phone calls library_inventory_upsert with metadata keyed by account and local asset ID. A rescan updates the last sighting while retaining the first and settled upload decisions.",
+    "reader": "Read library_career_map as the signed-in person. Check the build state before interpreting missing days. library_inventory_next_batch answers the separate upload question.",
+    "decision": "Which periods are represented in this person’s library, and where might limited access or a stale scan hide evidence?",
+    "limits": "Inventory alone cannot establish that the server holds a photo, that it shows a particular car or that its owner worked on the car.",
+    "negative_case": "A dated off-site photo with a location can contribute to the map while remaining ineligible for upload. A second account cannot read the first account’s map.",
+    "sources": [
+      "supabase/migrations/20261230040000_library_career_map_days.sql:30",
+      "supabase/migrations/20261117140000_library_coverage_v1.sql:45",
+      "supabase/migrations/20261117140000_library_coverage_v1.sql:57",
+      "supabase/migrations/20261112000000_library_inventory.sql:41",
+      "supabase/migrations/20261112000000_library_inventory.sql:57",
+      "supabase/migrations/20261112000000_library_inventory.sql:63",
+      "supabase/migrations/20261112000000_library_inventory.sql:143",
+      "apps/nuke-capture-ios/Sources/NukeCapture/LibraryInventory.swift:290",
+      "supabase/migrations/20261222040000_library_career_map_v1.sql:187",
+      "supabase/migrations/20261230040000_library_career_map_days.sql:51",
+      "supabase/sql/test_library_career_map_days.sql:88"
+    ],
+    "columns": {
+      "user_id": "Account whose library exposed the asset.",
+      "asset_local_id": "Asset identifier within the account’s inventory.",
+      "creation_date": "Reported asset time used for dating photos, distinct from the scan time.",
+      "first_seen_at": "First inventory observation for this key, even when the photo is much older.",
+      "last_seen_at": "Most recent scan that saw this asset.",
+      "origin_scope": "Extent of library access during enumeration. Limited access can omit other assets.",
+      "gate_verdict": "Device assessment used to select pending uploads.",
+      "drain_state": "Outcome of upload processing, separate from whether the asset contributes to a map."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "organization_contributors",
+    "purpose": "Relate an account to its organization roles. The map can use these roles to look for names near a group of photos.",
+    "writer": "The web affiliation service can submit role and status changes by affiliation ID. Check the effective write policies before assuming a change succeeded.",
+    "reader": "The map builder uses active account relationships to find possible names. My Organizations filters affiliations by the signed-in user.",
+    "decision": "Which related organizations could explain a place name, and what evidence supports the time of the relationship?",
+    "limits": "A place match cannot prove the identity of a customer. Check a stated role start separately from the creation time of the record.",
+    "negative_case": "A name in a discovered person’s history cannot grant an account access. A role held today cannot establish who commissioned an earlier work day.",
+    "sources": [
+      "supabase/migrations/20261222040000_library_career_map_v1.sql:196",
+      "nuke_frontend/src/services/myOrganizationsService.ts:59",
+      "nuke_frontend/src/services/myOrganizationsService.ts:76",
+      "nuke_frontend/src/services/myOrganizationsService.ts:283"
+    ],
+    "columns": {
+      "user_id": "Account linked to the organization. Separate from a person discovered in external records.",
+      "organization_id": "Organization whose known locations may support candidate names in a library.",
+      "role": "Role reported for the account at this organization.",
+      "start_date": "Check how this date was supplied before interpreting it as evidence of a role on a particular day.",
+      "status": "The map builder includes active affiliations and treats a null status as active."
     }
   }
 ]

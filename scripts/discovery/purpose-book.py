@@ -255,7 +255,49 @@ def need_key(n):
     return n['layer'], n['kind'], n['object']
 
 
-def review(rows, focus=None, book=None):
+def clock_issue(writers):
+    if not writers: return 'No recognized nightly coverage writer.'
+    if len(writers)!=1: return 'Multiple jobs still call the coverage writer.'
+    job=writers[0]
+    if job.get('active') is not True: return 'The nightly coverage writer is paused or inactive.'
+    if job.get('last_status')!='succeeded' or job.get('within_day') is not True:
+        return 'No successful latest nightly run within the past day.'
+    # Unchecked means the run succeeded without a fresh independent assay.
+    # We still compare its actual output against the whole current registry.
+    if job.get('health_status') not in ('passed','unchecked'):
+        return 'Inspect the coverage writer health check.'
+    return None
+
+
+def source_leads(needs, traces, repo=REPO):
+    """Current checkout guidance, kept separate from PG readings and private proposals."""
+    names=set()
+    for n in needs:
+        if n['kind']=='abstract':
+            name=n.get('declared_table')
+        elif n['kind'] in ('table','column','intake'):
+            name=n['object'].partition('.')[0]
+        else:
+            continue
+        if name: names.add(name)
+    found={}
+    for t in traces:
+        name=t['table']
+        if t['schema']!='public' or name not in names: continue
+        if name in found: raise ValueError('Ambiguous shared trace '+name)
+        refs=t['sources'][:2]
+        if not refs: raise ValueError('Unsourced reader '+name)
+        for ref in refs:
+            path,line=ref.rsplit(':',1)
+            file=(repo/path).resolve()
+            if repo not in file.parents or not file.is_file() or not 0<int(line)<=len(file.read_bytes().splitlines()):
+                raise ValueError('Invalid source '+ref)
+        found[name]=dict(reader=t['reader'],counterexample=t['negative_case'],start_here=refs)
+    return dict(by_table=found,without_trace=sorted(names-found.keys()),
+                boundary='Repository leads for direct public tables. Check live permissions and the counterexample before relying on a result.')
+
+
+def review(rows, focus=None, book=None, traces=None):
     """Compare one complete nightly cohort to the questions in force now."""
     if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict):
         raise ValueError('Expected one registry and reading')
@@ -287,7 +329,9 @@ def review(rows, focus=None, book=None):
     # Rank and indirect waits use the whole latest cohort. A partial batch can
     # reorder even a question whose own row was measured at the right version.
     ranks=d['ranked']
-    aligned=not issues and bool(d['measured_at']) and d['within_day'] is True
+    writers=d.get('writers') or []
+    clock=clock_issue(writers)
+    aligned=not clock and not issues and bool(d['measured_at']) and d['within_day'] is True
     if aligned:
         for i,row in enumerate(ranks,1):
             # The API serializes a timestamp differently inside a JSON array.
@@ -297,6 +341,7 @@ def review(rows, focus=None, book=None):
                 raise ValueError('Rank does not match the reading')
     building=[k for k,q in questions.items() if q['status']=='building']
     result=dict(building=building,checked_at=d['checked_at'],measured_at=d['measured_at'],within_day=d['within_day'],
+                coverage_writers=writers,clock_issue=clock,
                 registered=len(questions),measured=len(d['reading']),mismatches=issues,
                 ranking='comparable' if aligned else 'withheld',
                 open_needs=ranks if aligned else [],
@@ -339,8 +384,13 @@ def review(rows, focus=None, book=None):
             detail['book_at']=book['at']
             detail['book_matches']=bool(match)
             if match and old.get('proposal'): detail['proposal_under_review']=old['proposal']
+        if traces is not None:
+            detail['source_leads']=source_leads(q['needs'],traces)
         result['focus']=detail
-    if not aligned:
+    if clock:
+        result['next_check']=(clock+' Inspect v_job_health and the latest governor decision before changing any schedule. '
+                              'Recheck the next successful snapshot against current questions. Use the current needs for investigation only.')
+    elif not aligned:
         result['next_check']='Reconcile the dated reading with the current registry before choosing a repair. An empty list here is not evidence of completion.'
     elif not focus:
         result['next_check']='No ranked dependency was returned. Verify the actual action through the intended reader.'
@@ -368,7 +418,8 @@ def main():
             parser.error('Use a private output directory (mode 0700)')
     if args.review:
         book=json.loads((out/'book.json').read_text()) if args.out else None
-        print(json.dumps(review(query('purpose-review.sql'),args.lookup,book),indent=2))
+        traces=json.loads((HERE/'purpose-traces.json').read_text())
+        print(json.dumps(review(query('purpose-review.sql'),args.lookup,book,traces),indent=2))
         return
     if args.lookup:
         print(json.dumps(packet(json.loads((out/'book.json').read_text()),args.lookup),indent=2))

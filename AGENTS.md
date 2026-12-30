@@ -7,8 +7,10 @@ other tools read it directly. It holds what is true everywhere and points to the
 Owner rule, 2026-12-01 (call): every agent works from the same product context.
 1. Read [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md) first. It says what Nuke is, what the vehicle card should
    feel like, what the ledger model means for the app, and what "done" looks like on each surface.
-2. Read what the data model is waiting on, best repair first:
-   `scripts/data/q.sh "select rank, object, building, completes, waiting, reason, nearest_table, nearest_lacks, worked_out_in, note, last_met_at from v_stack_needs_open order by rank limit 10"`.
+2. Run `python3 scripts/discovery/purpose-book.py --review` to read the current question and the first ten
+   repairs from `v_stack_needs_open` together. If the ranking is withheld, inspect the clock and registry
+   mismatches. Follow the current question and reuse evidence while the ranking is unavailable.
+   Add `--lookup S03` to inspect a specific question. A failed query leaves the ranking unknown.
    `stacks` holds the registered questions and `stack_needs` what each one sits on; a job checks every need nightly.
    `building` names the question being built now (`stacks.status`): its needs come first. `note` carries what is
    already known about a need, dead ends included. `completes` names the questions that one repair would finish.
@@ -26,10 +28,8 @@ Owner rule, 2026-12-01 (call): every agent works from the same product context.
    copies it to `docs/brief/learnings.md` on one rolling PR. The coordinating agent promotes those lines into
    the brief in a curation pass and merges that PR.
 
-Before acting on a rank in step 2, check `python3 scripts/discovery/purpose-book.py --review`.
-It compares the nightly reading with today's registry. If the rank is withheld, inspect the current
-question and reconcile the mismatch. Closing its last measured dependency still leaves the user
-action and its counterexample to verify through the permitted reader.
+Closing a question's last measured dependency still leaves the user action and its counterexample
+to verify through the permitted reader.
 
 ## What this is
 Nuke (nuke.ag) is a data machine for physical assets: every observation about an asset is kept with its
@@ -485,6 +485,8 @@ function deploy, and never change compute, plan or disk.
 - `.claude/LANES.md` is retired (2026-12-02): the `list` command above is the lane list, and there is
   no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
+  What your work leaves undone, when one query can count it, goes into `done_checks` in the same PR (key, what will be
+  true, the query): it is counted every day and rings when it stops going down. `v_done_checks` shows what is left.
 - Merge policy is above: open the PR ready to merge, merge it on green, and do not open a draft or wait
   for a yes, except for the two Skylar checkpoints in Merge policy (user-data deletion and
   payment-touching production deploys). If it cannot land, write

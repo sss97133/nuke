@@ -96,12 +96,60 @@ def reading():
     row=dict(stack_id='S4',version=2,n_needs=1,needs=[dict(**need,verdict='partial',reason='thin')])
     rank=dict(rank=1,measured_at='2026-01-03T00:25:00-04:00',kind='column',object='car.key1',waiting=['S4'],completes=['S4'])
     return dict(questions=[q],reading=[row],checked_at='now',measured_at='2026-01-03 04:25:00+00',within_day=True,
+                writers=[dict(jobname='snapshot-stack-dominoes',active=True,health_status='unchecked',
+                              last_status='succeeded',within_day=True)],
                 ranked=[rank],changes=[dict(**need,stack_id='S4',version=2,change='lost',prior_measured_at='yesterday')])
 
 
 class ReviewTests(unittest.TestCase):
     def setUp(self):
         self.book=compile_book(fixture(),proposals=[['S4','2','Ready?','Buyer','Read','Exclude guesses']])
+
+    def test_paused_clock_keeps_the_current_question_and_reuse_evidence(self):
+        d=reading()
+        d['writers'][0].update(active=False,health_status='paused',budget_limit='db_share')
+        d['questions'][0].update(status='building')
+        for row in (d['questions'][0],d['reading'][0]):
+            row['needs'][0].update(kind='abstract',object='shared key',declared_table=None)
+        d['questions'][0]['needs'][0].update(nearest_table='car',nearest_lacks='key not yet linked',
+                                              nearest_checked_on='2026-01-03',worked_out_in='docs/car.md')
+        r=book.review([d])
+        self.assertEqual((r['ranking'],r['open_needs'],r['mismatches']),('withheld',[],{}))
+        self.assertEqual(r['coverage_writers'][0]['budget_limit'],'db_share')
+        self.assertIn('paused',r['next_check'])
+        self.assertEqual(r['focus']['needs'],d['questions'][0]['needs'])
+        self.assertNotIn('verdict',r['focus']['needs'][0])
+
+    def test_clock_must_be_unique_current_and_successful(self):
+        d=reading()
+        job=d['writers'][0]
+        for writers in (None,[],[job,job],[dict(job,last_status='failed')],[dict(job,within_day=False)],
+                        [dict(job,health_status='failed')],[dict(job,active=None)]):
+            r=book.review([dict(d,writers=writers)])
+            self.assertTrue(r['clock_issue'])
+            self.assertEqual(r['ranking'],'withheld')
+        job.update(jobname='snapshot-stack-coverage',health_status='passed')
+        self.assertEqual(book.review([d])['ranking'],'comparable')
+
+    def test_handoff_during_pause_keeps_reader_and_counterexample_separate_from_verdict(self):
+        d=reading()
+        d['writers'][0]['active']=False
+        d['questions'][0]['status']='building'
+        trace=dict(schema='public',table='car',reader='Only the worker',negative_case='Other account',
+                   sources=['AGENTS.md:1','AGENTS.md:2','AGENTS.md:3'])
+        r=book.review([d],traces=[trace,dict(trace,schema='other',reader='Wrong scope')])
+        self.assertEqual(r['ranking'],'withheld')
+        self.assertEqual(r['focus']['source_leads']['by_table'],{
+            'car':dict(reader='Only the worker',counterexample='Other account',start_here=trace['sources'][:2])})
+        self.assertNotIn('verdict',r['focus']['needs'][0])
+        needs=[dict(kind='abstract',object='shared',declared_table=None,nearest_table='car'),
+               dict(kind='function',object='car'),dict(kind='intake',object='other.clock')]
+        self.assertEqual(book.source_leads(needs,[trace])['by_table'],{})
+        self.assertEqual(book.source_leads(needs,[trace])['without_trace'],['other'])
+        needs[0]['declared_table']='car'
+        self.assertIn('car',book.source_leads(needs,[trace])['by_table'])
+        for bad in ([trace,trace],[dict(trace,sources=[])],[dict(trace,sources=['AGENTS.md:999999'])]):
+            with self.assertRaises(ValueError): book.source_leads(needs,bad)
 
     def test_partial_reading_does_not_use_catalog_presence(self):
         r=book.review([reading()],book=self.book)
