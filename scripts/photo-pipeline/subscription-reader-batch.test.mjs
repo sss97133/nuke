@@ -104,6 +104,7 @@ test('the first fire is a full one: checkout refreshed, documents then frames wi
     assert.match(r.calls[0].args, /--deadline-at \d+/, 'the document reader carries its deadline');
     assert.doesNotMatch(r.calls[2].args, /--deadline-at/, 'the frame reader does not end itself, so it carries none');
     assert.match(r.calls[2].args, /--limit 20 --concurrency 2 --status failed,pending --deep-limit 20 --keyed-limit 60 /);
+    assert.match(r.calls[6].args, /--keep-answered --next-photos 4 /, 'an answered part question opens the next one');
     assert.deepEqual([r.calls[0].pathFirst, r.calls[2].pathFirst], [join(home, '.local', 'bin'), join(home, '.local', 'bin')], 'both readers search ~/.local/bin first for the CLI');
     assert.deepEqual([r.stamp, r.hold], [true, false], 'the full fire is stamped; its clean ending leaves the fast fires on');
     assert.match(r.stdout, /subscription-document-reader exit=0 \{"frames":0/);

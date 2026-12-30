@@ -89,10 +89,10 @@ const rows = bands.filter((b) => !existing.has(b.vehicle_id)).map((b) => {
     predicted_hammer: p50,
     predicted_low: Number(b.p10),
     predicted_high: Number(b.p90),
-    confidence_score: Number(b.share),
+    confidence_score: b.share ? Number(b.share) : null,   // no page matched (basis model_words): no share, not zero
     predicted_at: now.toISOString(),
-    notes: JSON.stringify({ method: 'title-only CompBase band, variant-weighted (live-bands.sql)', cohort: b.cohort,
-                            match_share: Number(b.share), n_eff: Number(b.n_eff), p25: Number(b.p25), p75: Number(b.p75),
+    notes: JSON.stringify({ method: 'title-only CompBase band, variant-weighted (live-bands.sql)', basis: b.basis || 'page',
+                            cohort: b.cohort || null, match_share: b.share ? Number(b.share) : null, n_eff: Number(b.n_eff), p25: Number(b.p25), p75: Number(b.p75),
                             variant_level: Number(b.variant_level), variant_words: b.variant_words || null }),
   };
 });

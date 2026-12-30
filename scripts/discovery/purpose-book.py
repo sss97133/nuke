@@ -310,8 +310,17 @@ def source_leads(needs, traces, repo=REPO):
                 boundary='Repository leads for direct public tables. Check live permissions and the counterexample before relying on a result.')
 
 
-def documentation_work(data, building, questions):
+def documentation_work(data, building, questions, traces=None):
     """Live catalog of a bounded path. A role is distinct from a worker receipt."""
+    # The book hides links to an unreviewed revision. Tell the next worker why
+    # the path disappeared, even if the versioned SQL returned no gaps row.
+    if len(building)==1 and traces is not None:
+        key=building[0]
+        q=questions[key]
+        links=[t['related_to'] for t in traces if t.get('related_to',{}).get('stack_id')==key]
+        if any((ref['version'],ref['question'])!=(q['version'],q['question']) for ref in links):
+            return dict(stack_id=key,version=q['version'],state='review_question',next_tables=[],
+                        boundary='Recheck the evidence links and the review query against the current question and its needs before resuming.')
     if not data or building!=[data['stack_id']] or questions[building[0]]['version']!=data['version']:
         return None
     work=dict(stack_id=building[0],version=data['version'],role='scribe',next_tables=[],
@@ -384,7 +393,7 @@ def review(rows, focus=None, book=None, traces=None):
                 ranking='comparable' if aligned else 'withheld',
                 open_needs=ranks if aligned else [],
                 boundary='A rank describes dependencies at measurement time. It grants no permissions and proves no user outcome.')
-    result['documentation_work']=documentation_work(d.get('history_work'),building,questions)
+    result['documentation_work']=documentation_work(d.get('history_work'),building,questions,traces)
     # These are observed obligations, never substitutes for the owner's
     # current question. Do not copy the query text, errors or private notes.
     if 'follow_up' in d:

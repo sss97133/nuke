@@ -469,6 +469,16 @@ ALTER TABLE public.work_order_payments ADD COLUMN IF NOT EXISTS amount numeric,
 \ir ../migrations/20261224214500_work_order_activity_read_batch.sql
 \echo REPLAY 20261224235000_work_order_list_row_states.sql
 \ir ../migrations/20261224235000_work_order_list_row_states.sql
+\echo REPLAY 20261230233749_facility_evidence_descriptions.sql
+\ir ../migrations/20261230233749_facility_evidence_descriptions.sql
+SELECT t_assert(
+  COALESCE(obj_description('public.facility_reservations'::regclass, 'pg_class') LIKE '%completed_window%', false)
+  AND (SELECT count(*) = 32 AND bool_and(COALESCE(col_description(attrelid, attnum), '') ~ '[^[:space:]]')
+         FROM pg_attribute
+        WHERE attrelid IN ('public.facility_reservations'::regclass, 'public.facility_asset_occupancy'::regclass,
+                           'public.facility_reservation_confirmations'::regclass, 'public.facility_reservation_cancellations'::regclass)
+          AND attnum > 0 AND NOT attisdropped),
+  'the booking history explains the elapsed window and all reservation fields');
 -- Plan check and final state.
 \set replay_problems `scripts/ci/job-loop-replay-check.sh | tr '\n' ' '`
 SELECT t_assert(btrim(:'replay_problems') = '', 'replay plan covers the build in filename order: ' || COALESCE(NULLIF(btrim(:'replay_problems'), ''), 'ok'));
