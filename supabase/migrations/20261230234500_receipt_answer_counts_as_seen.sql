@@ -193,7 +193,8 @@ WITH v AS (
     SELECT lr.item_id, p.image_id, p.image_url, p.day, false, p.build_phase, p.observation_id, NULL, nullif(left(btrim(aq0.ans ->> 'quote'), 300), ''), false,
            aq0.request_id, CASE WHEN aq0.ans ->> 'confidence' ~ '^[0-9.]+$' THEN (aq0.ans ->> 'confidence')::numeric END, true
       FROM aq0 JOIN lr ON lr.item_id = aq0.item_id
-      CROSS JOIN LATERAL public.receipt_part_answer_photo(p_vehicle_id, aq0.because, aq0.ans, lr.anchor_date) p),
+      CROSS JOIN LATERAL public.receipt_part_answer_photo(p_vehicle_id, aq0.because, aq0.ans, lr.anchor_date) p
+     WHERE aq0.because IS NOT NULL),
   asked AS (
     -- a "no" or "cannot tell" is not evidence of absence; it is only counted, so a page can say "asked, not visible in the frames checked"
     SELECT item_id, count(*) AS n, count(*) FILTER (WHERE ans ->> 'visible' = 'no') AS n_no FROM aq0 GROUP BY item_id),
