@@ -84,7 +84,7 @@ struct ContactThreadView: View {
                 } header: {
                     Text("Messages")
                 } footer: {
-                    Text("\(ContactCopy.whoCanRead(t.request?.recipientKind)) \(ContactCopy.neverShared)")
+                    Text("\(ContactCopy.whoCanRead(t.request?.recipientKind, context: t.request?.contextKind)) \(ContactCopy.neverShared)")
                 }
                 if t.canPost {
                     Section {

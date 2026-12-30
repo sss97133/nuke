@@ -53,6 +53,19 @@ final class ContactTests: XCTestCase {
         XCTAssertEqual(ContactCopy.status("pending"), "Waiting for a reply")
     }
 
+    func testAGuestRequestNamesTheGuestAndTheHouse() throws {
+        let item = try XCTUnwrap(decode(ContactInbox.self, ContactFixtures.guestInbox).incoming.first)
+        XCTAssertEqual(item.counterpart?.text, "Guest · Fixture House")
+        XCTAssertEqual(ContactCopy.context(item.contextKind, item.contextLabel, incoming: true), "Villa Fixture")
+        XCTAssertTrue(item.allowsReply(to: ContactFixtures.guestRequestId))
+        let t = try decode(ContactThread.self, ContactFixtures.guestThread)
+        XCTAssertTrue(t.canPost)
+        XCTAssertEqual(t.messages.map { $0.author?.text }, ["Guest", "Fixture House"])
+        XCTAssertEqual(ContactCopy.whoCanRead(t.request?.recipientKind, context: t.request?.contextKind),
+                       "Only the guest and the people who answer for the house can read this.")
+        XCTAssertEqual(ContactCopy.whoCanRead("organization"), "Only you and the shop's team can read this.")
+    }
+
     func testThreadDecodesAndNamesYou() throws {
         let t = try decode(ContactThread.self, ContactFixtures.thread)
         XCTAssertTrue(t.canPost)

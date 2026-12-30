@@ -86,6 +86,46 @@ enum ContactFixtures {
      "can_post":true,"visibility":"the two parties only (and the recipient organization's owners and members)"}
     """
 
+    // MARK: A guest's request to a house this person answers for (concierge_request_item, 2026-12-30)
+
+    static let guestRequestId = "00000000-0000-4000-8000-00000000c010"
+    private static let house = #""kind":"organization","organization_id":"00000000-0000-4000-8000-0000000000f1","name":"Fixture House""#
+    private static let guestLock = NSLock()
+    private static var guestReplies: [String] = []
+    static func replyToGuest(_ body: String) { guestLock.withLock { guestReplies.append(body) } }
+
+    private static func guestRequest(_ replies: [String]) -> String {
+        """
+        {"request_id":"\(guestRequestId)","direction":"incoming","counterpart":{\(house),"label":"Guest"},"recipient_kind":"organization",
+         "context":{"kind":"guest_request","id":"\(guestRequestId)","label":"Villa Fixture","subject_kind":"villa"},
+         "message":"Is the villa free from 9 to 16 January? We are six.","status":"\(replies.isEmpty ? "pending" : "accepted")",
+         "house_status":"\(replies.isEmpty ? "requested" : "connected")","created_at":"2026-12-30T14:00:00Z","responded_at":null,"withdrawn_at":null,
+         "thread":{"messages":\(1 + replies.count),"last_message_at":"2026-12-30T14:05:00Z"},
+         "actions":\(replies.isEmpty ? #"["respond_contact_request","post_contact_message"]"# : #"["post_contact_message"]"#)}
+        """
+    }
+
+    static var guestInbox: String {
+        """
+        {"viewer":{"context":"self","slots":[]},"as_of":"2026-12-30T15:00:00Z","incoming":[\(guestRequest(guestLock.withLock { guestReplies }))],"outgoing":[],
+         "limits":{"requests_per_day":10,"requests_sent_last_day":0,"messages_per_thread_per_day":200},
+         "delivery":"in_app only; no e-mail, SMS or push","contact_fields":"never exposed"}
+        """
+    }
+
+    static var guestThread: String {
+        let replies = guestLock.withLock { guestReplies }
+        let answers = replies.enumerated().map {
+            #",{"message_id":"r\#($0.offset)","author":{"kind":"you"},"body":"\#($0.element)","created_at":"2026-12-30T15:0\#($0.offset):00Z"}"#
+        }.joined()
+        return """
+        {"viewer":{"context":"self","slots":[]},"as_of":"2026-12-30T15:00:00Z","request":\(guestRequest(replies)),
+         "messages":[{"message_id":"g1","author":{"kind":"guest","label":"Guest"},"body":"A sea view matters most.","created_at":"2026-12-30T14:05:00Z"},
+                     {"message_id":"g2","author":{\(house)},"body":"We are checking with the agency.","created_at":"2026-12-30T14:20:00Z"}\(answers)],
+         "can_post":true,"visibility":"the guest and the people who answer for this house"}
+        """
+    }
+
     static let sendReceipt = """
     {"request_id":"00000000-0000-4000-8000-00000000c009","status":"pending",
      "recipient":{"kind":"user","profile_id":"\(profileId)","handle":"fixture_tech"},"delivery":"in_app"}
