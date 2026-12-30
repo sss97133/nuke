@@ -12,8 +12,9 @@
 --   2. treemap_family_sales: returns the stored answer when there is one and its window is at most 3 days old, cut to
 --      p_limit. Its body is otherwise untouched; a family with no row is assembled inline as before. The default limit
 --      becomes the function's own ceiling, 15,000.
---   3. treemap_family_sales_snapshot_refresh: families at or over p_min_sales, least recently tried first, inside a
---      time budget. It assembles as anon, because the reader is SECURITY INVOKER: a stored answer must hold what a
+--   3. treemap_family_sales_snapshot_refresh: families at or over p_min_sales, never tried first (largest of them
+--      first), then least recently tried, inside a time budget. A family the budget does not reach keeps its older
+--      answer, which the reader stops using after 3 days. It assembles as anon, because the reader is SECURITY INVOKER: a stored answer must hold what a
 --      logged-out visitor could already read and nothing more.
 --   4. No new job: appended to refresh-family-sales after its last statement. That job ran 11 to 76 s over the last 8
 --      days against a 306 s budget.
@@ -94,12 +95,12 @@ BEGIN
   PERFORM set_config('app.family_sales_recompute', '1', true);
   FOR r IN
     SELECT f.brand, f.family_key
-      FROM (SELECT s.brand, s.family_key FROM public.mv_family_sales s
+      FROM (SELECT s.brand, s.family_key, count(*) AS n FROM public.mv_family_sales s
              WHERE s.sale_date > current_date - 1826 AND s.sale_date <= current_date
                AND s.brand IS NOT NULL AND s.family_key IS NOT NULL
              GROUP BY 1, 2 HAVING count(*) >= p_min_sales) f
       LEFT JOIN public.treemap_family_sales_snapshot k USING (brand, family_key)
-     ORDER BY k.attempted_at NULLS FIRST, f.brand, f.family_key
+     ORDER BY k.attempted_at NULLS FIRST, f.n DESC, f.brand, f.family_key
   LOOP
     IF clock_timestamp() - t0 > make_interval(secs => greatest(p_budget_s, 0)) THEN
       n_left := n_left + 1;
@@ -147,7 +148,7 @@ $jobs$;
 
 COMMIT;
 
--- First fill, so the 911 has its row before the next 10:10Z. A failure here is a notice; the daily job fills the table.
+-- First fill, largest family first. A failure here is a notice; the daily job fills the table.
 SET statement_timeout = '120s';
 DO $fill$
 BEGIN
