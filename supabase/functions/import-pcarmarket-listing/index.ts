@@ -1145,13 +1145,16 @@ Deno.serve(async (req: Request) => {
         if (soldAt) vehicleEventData.sold_at = soldAt;
       }
 
-      // Check if vehicle_event already exists
-      const { data: existingListing } = await supabase
+      // This lot's own episode, by its address. A car sold here before has an earlier lot's episode too, and that one is
+      // that sale's record: matching on the car alone wrote the new lot over it.
+      const lotKey = (u: string | null) => (u ?? '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+      const { data: episodes, error: episodesError } = await supabase
         .from('vehicle_events')
-        .select('id')
+        .select('id, source_url')
         .eq('vehicle_id', episodeVehicleId)
-        .eq('source_platform', 'pcarmarket')
-        .maybeSingle();
+        .eq('source_platform', 'pcarmarket');
+      if (episodesError) throw new Error(`episode lookup failed: ${episodesError.message}`);
+      const existingListing = (episodes ?? []).find((e: { source_url: string | null }) => lotKey(e.source_url) === lotKey(listing.url));
 
       let sellerEventId: string | null = existingListing?.id ?? null;
       if (existingListing) {
@@ -1170,6 +1173,7 @@ Deno.serve(async (req: Request) => {
           .select('id')
           .maybeSingle();
 
+        if (listingError) eventWriteError = `vehicle_events insert: ${listingError.message}`.slice(0, 300);
         if (!listingError && newListing) {
           console.log(`Created vehicle_event: ${newListing.id}`);
           sellerEventId = newListing.id;
