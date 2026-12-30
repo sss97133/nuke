@@ -94,8 +94,8 @@ def reading():
     q=dict(stack_id='S4',version=2,question='Ready?',status='measured',needs=[need],
            who_cares=None,pass_rule=None,vein_id=None,vein_version=None)
     row=dict(stack_id='S4',version=2,n_needs=1,needs=[dict(**need,verdict='partial',reason='thin')])
-    rank=dict(rank=1,measured_at='today',kind='column',object='car.key1',waiting=['S4'],completes=['S4'])
-    return dict(questions=[q],reading=[row],checked_at='now',measured_at='today',within_day=True,
+    rank=dict(rank=1,measured_at='2026-01-03T00:25:00-04:00',kind='column',object='car.key1',waiting=['S4'],completes=['S4'])
+    return dict(questions=[q],reading=[row],checked_at='now',measured_at='2026-01-03 04:25:00+00',within_day=True,
                 ranked=[rank],changes=[dict(**need,stack_id='S4',version=2,change='lost',prior_measured_at='yesterday')])
 
 
@@ -169,7 +169,7 @@ class ReviewTests(unittest.TestCase):
         for bad in ([],{},[{}],{'error':'timeout'}):
             with self.assertRaises(ValueError): book.review(bad)
         with self.assertRaises(ValueError): book.review([reading()],'S99')
-        for change in (dict(measured_at='older'),dict(object='something.else'),dict(waiting=['S5'])):
+        for change in (dict(measured_at='2026-01-02T04:25:00+00:00'),dict(object='something.else'),dict(waiting=['S5'])):
             d=reading()
             d['ranked'][0].update(change)
             with self.assertRaises(ValueError): book.review([d])

@@ -9,6 +9,7 @@ input grants permissions, supplies observations, or establishes a passed test.
 """
 import argparse
 import collections
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -286,7 +287,9 @@ def review(rows, focus=None, book=None):
     aligned=not issues and bool(d['measured_at']) and d['within_day'] is True
     if aligned:
         for i,row in enumerate(ranks,1):
-            if (row['rank']!=i or row['measured_at']!=d['measured_at'] or not row['waiting']
+            # The API serializes a timestamp differently inside a JSON array.
+            if (row['rank']!=i or datetime.fromisoformat(row['measured_at'])!=datetime.fromisoformat(d['measured_at'])
+                    or not row['waiting']
                     or not set(row['completes'])<=set(row['waiting'])<=questions.keys()):
                 raise ValueError('Rank does not match the reading')
     building=[k for k,q in questions.items() if q['status']=='building']
