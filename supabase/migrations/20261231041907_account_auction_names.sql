@@ -386,10 +386,10 @@ COMMENT ON VIEW public.v_user_connections IS
 INSERT INTO public.done_checks (key, expectation, count_sql, said_done_in) VALUES
   ('auction-name-claims-get-an-answer', 'No auction name an account has claimed waits longer than 14 days for proof or a refusal.',
    $q$SELECT count(*) FROM public.account_link_claims WHERE actor_id IS NULL AND status IN ('pending', 'pending_review') AND created_at < now() - interval '14 days'$q$,
-   'supabase/migrations/20261231001600_account_auction_names.sql'),
+   'supabase/migrations/20261231041907_account_auction_names.sql'),
   ('comment-counts-use-the-live-key', 'No view counts a person''s comments by author_external_identity_id, the key new comments no longer get.',
    $q$SELECT count(*) FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('v', 'm') AND pg_get_viewdef(c.oid) ~ '\mauthor_external_identity_id\M'$q$,
-   'supabase/migrations/20261231001500_actor_profile_read_live_counts.sql')
+   'supabase/migrations/20261231041307_actor_profile_read_live_counts.sql')
 ON CONFLICT (key) DO NOTHING;
 
 NOTIFY pgrst, 'reload schema';
