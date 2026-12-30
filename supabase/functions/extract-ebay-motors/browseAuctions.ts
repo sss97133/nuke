@@ -448,6 +448,12 @@ export async function auctions(supabase: any, client: BrowseClient, o: AuctionOp
 
     // 4. ended: only on a complete pass, only past the end time, never an outcome
     if (a.complete && !o.dryRun) await endAbsent(supabase, present, rep, now, o.maxEnded ?? 200);
+    // An unchanged lot is not rewritten, so the board's read clock is the pass itself (migration 20261230233700). It moves only
+    // when every changed lot of the pass was admitted or queued: a lost change would pass for a confirmed bid.
+    if (a.complete && !o.dryRun && !a.replay.retention_failed && !a.replay.overflow) {
+      const { error } = await supabase.from("live_board_houses").update({ last_full_read_at: nowIso }).eq("house", HOUSE);
+      if (error) rep.errors.push(`pass clock: ${error.message}`.slice(0, 300));
+    }
 
     // Drain old held-state debt using only slots left after current source reads.
     // Re-query current ownership/clocks: a newer projection or terminal lot wins.

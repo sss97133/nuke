@@ -203,7 +203,13 @@ SELECT pg_temp.ok('no bid with its opening price, a bid, and three that say noth
     coalesce(a->>4, '-'), coalesce(a->>14, '-'), coalesce(a->>15, '-')), ' ' ORDER BY a->>0)
   FROM jsonb_array_elements(public.market_pulse_live_houses()->'auctions') a WHERE a->>0 LIKE 'dddddddd%') = '0:-/0/5000.50 1:700/4/- 2:-/-/- 3:-/-/- 4:-/-/-');
 
--- 20261230233700_houses_board_read_age: a bid nobody has read for a day is not the current bid, and each lot says when it was read.
+-- 20261230233700_houses_board_read_age: each lot says when it was read, and past its house's own limit a bid is not the current bid.
+INSERT INTO public.live_board_houses (house, label, host_pattern, enabled) VALUES ('purplewave', 'Purple Wave', '^https?://(www\.)?purplewave\.com/', true),
+  ('ebay-motors', 'eBay Motors', '^https?://(www\.)?ebay\.com/', true) ON CONFLICT (house) DO UPDATE SET enabled = true;
+CREATE TABLE public.listing_page_snapshots (platform text, listing_url text, fetched_at timestamptz);
+INSERT INTO public.listing_page_snapshots
+SELECT 'ebay_motors', 'https://api.ebay.com/buy/browse/v1/item_summary/search?filter=buyingOptions%3A%7BAUCTION%7D&limit=200&offset=' || o, now() - h * interval '1 hour'
+FROM (VALUES (2800, 5), (2800, 11), (0, 1)) x(o, h);
 CREATE TEMP TABLE age_before AS SELECT public.market_pulse_live_houses() AS j,
   (SELECT to_jsonb(p) - 'xmin' FROM pg_proc p WHERE oid = 'public.market_pulse_live_houses()'::regprocedure) AS f;
 \ir ../migrations/20261230233700_houses_board_read_age.sql
@@ -211,24 +217,29 @@ CREATE TEMP TABLE age_before AS SELECT public.market_pulse_live_houses() AS j,
 SELECT pg_temp.ok('read_at is named last and the rights and settings are as they were',
   public.market_pulse_live_houses()->'columns' = (b.j->'columns') || '["read_at"]'::jsonb
   AND (SELECT to_jsonb(p) - ARRAY['prosrc', 'xmin'] FROM pg_proc p WHERE oid = 'public.market_pulse_live_houses()'::regprocedure) = b.f - 'prosrc') FROM age_before b;
-INSERT INTO public.live_board_houses (house, label, host_pattern, enabled) VALUES ('purplewave', 'Purple Wave', '^https?://(www\.)?purplewave\.com/', true)
-ON CONFLICT (house) DO UPDATE SET enabled = true;
-UPDATE public.live_auction_sources SET last_successful_sync = now() - interval '4 minutes' WHERE slug = 'gooding';
+SELECT pg_temp.ok('eBay starts from its newest retained complete pass, not the newest first page; an unmeasured house has no limit',
+  (SELECT round(extract(epoch FROM now() - last_full_read_at) / 3600) = 5 FROM public.live_board_houses WHERE house = 'ebay-motors')
+  AND (SELECT bid_max_age IS NULL FROM public.live_board_houses WHERE house = 'gooding'));
+UPDATE public.live_auction_sources SET last_successful_sync = NULL WHERE slug = 'gooding';
 INSERT INTO public.vehicles_at_close (id, year, make, model, high_bid, auction_end_date, updated_at, created_at, origin_metadata, listing_url, title, listing_title, sale_status, platform_source)
 SELECT ('eeeeeeee-0000-0000-0000-00000000001' || n)::uuid, 1990, 'X', 'Y', bid, now() + ends, now(), now(),
   jsonb_build_object('bid_count', cnt, clock, now() - age), url || n, t, lt, 'auction_live', house
 FROM (VALUES
-  (0, 325, 2, 'purplewave_observed_at', interval '55 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/A', NULL, 'Stored listing title', 'purplewave'),
-  (1, 400, 3, 'purplewave_observed_at', interval '3 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/B', 'Own title', 'Stored listing title', 'purplewave'),
-  (2, NULL, 0, 'purplewave_observed_at', interval '30 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/C', NULL, NULL, 'purplewave'),
-  (3, 500, 4, 'purplewave_observed_at', interval '55 hours', interval '-1 minute', 'https://purplewave.com/auction/261230/item/D', NULL, NULL, 'purplewave'),
-  (4, 9000, 5, 'last_sync', interval '40 hours', interval '1 hour', 'https://goodingco.com/lot/E', NULL, NULL, 'gooding')
+  (0, 325, 2, 'purplewave_observed_at', interval '13 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/', NULL, 'Stored listing title', 'purplewave'),
+  (1, 400, 3, 'purplewave_observed_at', interval '11 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/', 'Own title', 'Stored listing title', 'purplewave'),
+  (2, NULL, 0, 'purplewave_observed_at', interval '30 hours', interval '1 hour', 'https://purplewave.com/auction/261230/item/', NULL, NULL, 'purplewave'),
+  (3, 500, 4, 'purplewave_observed_at', interval '55 hours', interval '-1 minute', 'https://purplewave.com/auction/261230/item/', NULL, NULL, 'purplewave'),
+  (4, 9000, 5, 'last_sync', interval '90 hours', interval '1 hour', 'https://goodingco.com/lot/', NULL, NULL, 'gooding'),
+  (5, NULL, 0, 'source_observed_at', interval '90 hours', interval '1 hour', 'https://ebay.com/itm/', NULL, NULL, 'ebay-motors')
 ) x(n, bid, cnt, clock, age, ends, url, t, lt, house);
-SELECT pg_temp.ok('a bid read 55 h ago and a "no bids" read 30 h ago are withheld, a 3 h read stays, a lot past its close is off, and a quiet lot on a board read minutes ago keeps its bid',
-  (SELECT string_agg(format('%s:%s/%s/%s/%s', right(a->>0, 1), coalesce(a->>4, '-'), coalesce(a->>14, '-'),
+CREATE FUNCTION pg_temp.ages() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(format('%s:%s/%s/%s/%s', right(a->>0, 1), coalesce(a->>4, '-'), coalesce(a->>14, '-'),
       round(extract(epoch FROM now() - (a->>16)::timestamptz) / 3600), coalesce(a->>11, '-')), ' ' ORDER BY a->>0)
-    FROM jsonb_array_elements(public.market_pulse_live_houses()->'auctions') a WHERE a->>0 LIKE 'eeeeeeee%')
-  = '0:-/-/55/Stored listing title 1:400/3/3/Own title 2:-/-/30/- 4:9000/5/0/-');
+    FROM jsonb_array_elements(public.market_pulse_live_houses()->'auctions') a WHERE a->>0 LIKE 'eeeeeeee%' $$;
+SELECT pg_temp.ok('Purple Wave keeps an 11 h bid and withholds a 13 h one, a lot past its close is off, an unmeasured house keeps its bid, and an eBay lot unchanged for 90 h counts as read by the last pass',
+  pg_temp.ages() = '0:-/-/13/Stored listing title 1:400/3/11/Own title 2:-/-/30/- 4:9000/5/90/- 5:-/0/5/-');
+UPDATE public.live_board_houses SET last_full_read_at = now() - interval '37 hours' WHERE house = 'ebay-motors';
+SELECT pg_temp.ok('eBay''s "no bids" is withheld once its passes stop for 36 h', pg_temp.ages() LIKE '%5:-/-/37/-');
 SET ROLE anon;
 SELECT jsonb_array_length(public.market_pulse_live_houses()->'auctions') > 0 AS anon_reads_age \gset
 RESET ROLE;

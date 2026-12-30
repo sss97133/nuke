@@ -265,6 +265,7 @@ Deno.test("a partial pass writes held lots' live state and ends nothing, even a 
   const client = fakeClient([[lot("100000000001", { bids: 2, bid: "4100.00" })], [lot("100000000003")]]);
   const rep = await auctions(fakeSb(w), client, { replayStore: noReplay, maxPages: 1, maxItems: 0, now: () => NOW, ledger: open, snapshotWriter: admitted });
   assertEquals([rep.auctions.complete, rep.auctions.pages_read, rep.auctions.held_rows], [false, 1, 1]);
+  assertEquals(w.updates.filter((u) => u.table === "live_board_houses"), []);   // a partial pass confirms no unchanged lot
   assertEquals(w.rpcs.map((r) => r.name), ["upsert_live_auction_vehicles"]);
   assertEquals(w.rpcs[0].args.p_rows.map((r: any) => [r.listing_url, r.sale_price]), [["https://ebay.com/itm/100000000001", 4100]]);
   assertEquals(w.updates.length, 1);                                   // admitted episode state, no listing episode ended
@@ -285,6 +286,7 @@ Deno.test("ended is written only after a complete pass: absent and past its end,
   const client = fakeClient([[lot("100000000001", { bids: 2, bid: "4100.00" })], [lot("100000000002", { ends: at(30) })]]);
   const rep = await auctions(fakeSb(w), client, { replayStore: noReplay, maxPages: 5, maxItems: 0, now: () => NOW, ledger: open, snapshotWriter: admitted });
   assertEquals([rep.auctions.complete, rep.auctions.pages_read, rep.auctions.unchanged], [true, 2, 1]);
+  assertEquals(w.updates.filter((u) => u.table === "live_board_houses").map((u) => u.patch), [{ last_full_read_at: new Date(NOW).toISOString() }]);
   const end = w.rpcs.find((r) => r.name === "end_live_auctions_absent")!;
   assertEquals(end.args.p_platform, "ebay-motors");
   const keep = new Set(end.args.p_live_urls as string[]);
