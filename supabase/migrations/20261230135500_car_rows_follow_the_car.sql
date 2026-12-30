@@ -6,14 +6,16 @@
 -- it is made. A rule that looks at the car, at who is reading or at another table is somebody's decision and stays as it was written.
 --
 -- WHAT
---   car_rows_open()                lists those rules. By structure, from what each rule refers to (pg_depend), not by its text or name. It has to be empty.
+--   car_rows_open()                lists those rules, by what each one refers to (pg_depend) and not by its name; its text only tells "somebody is signed in" from
+--                                  "this person". It has to be empty.
 --   car_rows_follow_the_car()      narrows them: the rule stays what it was AND the car is one the reader may open, looked up under the reader's own policies on
 --                                  vehicles. A row that names no car stays as it was, and so does one that names its reader (a column that points at a person): what
 --                                  somebody wrote stays theirs, whatever becomes of the car. Only the open rule changes. What another rule gives, it still gives.
 --   car_rows_narrowed              what each rule said before and what it says since, one row each time. The undo reads it.
 --   event trigger car_rows_follow_the_car   calls it when a policy is created or altered or a table is altered. Nobody has to know about it. It stops no command
---                                  but one: a read rule of vehicles that reads a table whose rule reads vehicles, which would stop every read of vehicles.
---   car_rows_open_on_purpose       the exceptions, one row per policy with its reason, written before the policy is. Five to start with.
+--                                  but one: the one that makes a read rule of vehicles read a table whose rule reads vehicles, which would stop every read of
+--                                  vehicles (car_rows_read_by_vehicles() follows the rules of vehicles from table to table).
+--   car_rows_open_on_purpose       the exceptions, one row per policy with its reason, written before the policy is. Eight to start with.
 --   private_row_exposure_watch()   (every four hours) fails while car_rows_open() lists anything.
 --   By name                        field_evidence and business_vehicle_fleet, whose rules look at something, only not at the car. Both get a probe of their own
 --                                  in private_row_probes, because structure cannot tell.
@@ -21,14 +23,19 @@
 --                                  anything is done where that is not there: looking the car up would cost a lookup for each of the 180,000 links of one shop.
 --
 -- WHO READS THESE TABLES. Visitors' direct reads since 2026-12-24 (pg_stat_statements) ask by one car or a list of cars, where the rule costs a key lookup a car.
---   What goes through many rows at once (the asks board, the card cohorts) reads three folds that hold public cars only: exceptions. The functions a visitor calls
---   with their own rights fetch 0 to 8 rows of these tables a call (market_pulse_live, get_org_page, vehicle_profile_read, vehicle_price_facts, popup_vehicle_intel;
+--   What goes through many rows at once (the asks board, the card cohorts) reads three folds that hold public cars only: exceptions. So are the pages of public
+--   auctions (bat_listings): the deal page searches them by their address, and because a text search is not leakproof Postgres would ask about the car of every
+--   row first, 158,000 of them (0.9 s before; with it, cancelled at 10 s). Every direct read in the web app and the iOS app was gone through for others like it on
+--   a table over 1,500 rows: one, what the admin page for merge proposals falls back on when its function fails. A new one goes through a function. The functions a
+--   visitor calls with their own rights fetch 0 to 8 rows of these tables a call (market_pulse_live, get_org_page, vehicle_profile_read, vehicle_price_facts, popup_vehicle_intel;
 --   pg_stat_xact_user_tables, 2026-12-30). As a visitor and as somebody signed in the planner looks each car up by its key, on every table over 180,000 rows
 --   (EXPLAIN); it never reads vehicles whole. Edge functions use the service role, and definer functions run as the owner. Neither is bound by policies.
--- WHOSE CARS. All 166 columns point at vehicles: 151 by a validated foreign key, the others by a sample of 3,000 rows each; where one names a car that is no
---   longer there, the row goes with it.
+-- WHOSE CARS. vehicle_id, or else the columns that point at vehicles or are called something_vehicle_id; one that points at another table is about that. Most
+--   have a validated foreign key, the others were sampled on live (3,000 rows each). Where a row names a car that is no longer there, the row goes with it; where
+--   it stands without the car (the highest sale of a model, a website and a sample of its listings), the rule is an exception.
 -- LOCKS. One table at a time, each in a short transaction of its own; a table that is busy is tried again.
--- NOT CHANGED: no row, no grant, no rule for writing.
+-- NOT CHANGED: no row, no grant, no rule for writing. (A rule for every command that has no check of its own decides about both, and is narrowed for both. There is
+--   none today.)
 -- Contract: supabase/sql/test_private_row_reader_car_rows.sql. Undo: supabase/rollbacks/20261230135500_car_rows_follow_the_car_down.sql.
 DO $guard$
 BEGIN
@@ -59,7 +66,10 @@ INSERT INTO public.car_rows_open_on_purpose (table_name, policy_name, reason) VA
   ('vehicle_card_cohort', 'vehicle_card_cohort_read', 'Fold of the cars like each card, read in bulk by classified_ask_finds() and card_cohort(). card_cohort_fold_run() admits public cars only.'),
   ('vehicle_card_face_fold', 'vehicle_card_face_fold_read', 'Fold of each card''s face, read by list on every feed. card_face_fold_run() admits public cars only and removes one that stops being public.'),
   ('organization_vehicles', 'organization_vehicles_read_public', 'The rule is vehicle_readable: whether the public may open the car, kept on the link by triggers on both tables (20261126071500), so that a shop with 180,000 links is not looked up car by car.'),
-  ('vehicle_observations', 'vo_public_broadcast_read', 'What a public broadcast said is public, whatever car it names. On 2026-12-30 none of the 149 rows that name a car named one that belongs to a person.')
+  ('vehicle_observations', 'vo_public_broadcast_read', 'What a public broadcast said is public, whatever car it names. On 2026-12-30 none of the 149 rows that name a car named one that belongs to a person.'),
+  ('bat_listings', 'Anyone can view bat_listings', 'A row is what a public auction page says. Searched by address (deal page) and by seller, where a look at the car of all 158,000 rows would take longer than a visitor may wait.'),
+  ('record_prices', 'record_prices_read', 'A row is the highest recorded public sale of a model. It stands whatever became of the car: on 2026-12-30 three out of four name one that is deleted, gone or not shown.'),
+  ('scrape_sources', 'Allow public read access to scrape_sources', 'A row is about a website that is read; the car in it is a sample of what that site lists, and most samples are gone.')
 ON CONFLICT (table_name, policy_name) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS public.car_rows_narrowed (
@@ -81,17 +91,18 @@ CREATE OR REPLACE FUNCTION public.car_rows_open(p_tables oid[] DEFAULT NULL)
  LANGUAGE sql STABLE SET search_path TO 'pg_catalog', 'public'
 AS $fn$
   WITH car_tables AS MATERIALIZED (
-    -- a row names its car in vehicle_id; a table without one, in the columns that point at vehicles
-    SELECT c.oid, c.relname::text AS name, c.relrowsecurity, k.names, k.nums
+    -- A row names its car in vehicle_id; in a table without one, in the columns that point at vehicles or, where nothing says what they point at, are called
+    -- something_vehicle_id. A column that points at another table is about that, whatever it is called.
+    SELECT c.oid, c.relname::text AS name, c.relrowsecurity, k.names
       FROM pg_class c
      CROSS JOIN LATERAL (
-       SELECT array_agg(a.attname::text ORDER BY a.attnum) AS names, array_agg(a.attnum::integer) AS nums
-         FROM pg_attribute a
-        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.atttypid = 'uuid'::regtype
-          AND CASE WHEN EXISTS (SELECT 1 FROM pg_attribute i WHERE i.attrelid = c.oid AND i.attname = 'vehicle_id' AND i.atttypid = 'uuid'::regtype AND NOT i.attisdropped)
-                   THEN a.attname = 'vehicle_id'
-                   ELSE EXISTS (SELECT 1 FROM pg_constraint f WHERE f.conrelid = c.oid AND f.contype = 'f' AND f.confrelid = 'public.vehicles'::regclass
-                                                                AND f.conkey = ARRAY[a.attnum]) END) k
+       SELECT array_agg(x.name ORDER BY x.attnum) FILTER (WHERE x.name = 'vehicle_id' OR NOT x.has_one) AS names
+         FROM (SELECT a.attname::text AS name, a.attnum, bool_or(a.attname = 'vehicle_id') OVER () AS has_one
+                 FROM pg_attribute a
+                 LEFT JOIN LATERAL (SELECT bool_or(f.confrelid = 'public.vehicles'::regclass) AS car FROM pg_constraint f
+                                     WHERE f.conrelid = a.attrelid AND f.contype = 'f' AND f.conkey = ARRAY[a.attnum]) f ON true
+                WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.atttypid = 'uuid'::regtype
+                  AND coalesce(f.car, a.attname ~ '(^|_)vehicle_id$')) x) k
      WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND c.oid <> 'public.vehicles'::regclass
        AND (p_tables IS NULL OR c.oid = ANY (p_tables)) AND k.names IS NOT NULL
   )
@@ -103,10 +114,13 @@ AS $fn$
      AND (p.polroles = '{0}' OR p.polroles && ARRAY(SELECT o.oid FROM pg_roles o WHERE o.rolname IN ('anon', 'authenticated')))
      AND r.rule <> 'false'
      AND NOT EXISTS (SELECT 1 FROM public.car_rows_open_on_purpose x WHERE x.table_name = t.name AND x.policy_name = p.polname)
-     -- it refers to neither the car, nor another table, nor who is asking (auth.uid()) or any function that could
+     -- It reads no other table, does not ask who the reader is (auth.uid()) and calls nothing that could do either. That somebody is signed in does not count: anybody
+     -- can sign up. Nor does a look at the row's own car column: without another table or a function that cannot tell one car from another.
      AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_policy'::regclass AND d.objid = p.oid
-                        AND (d.refclassid = 'pg_class'::regclass AND (d.refobjid <> t.oid OR d.refobjsubid = ANY (t.nums))
-                             OR d.refclassid = 'pg_proc'::regclass AND d.refobjid NOT IN (SELECT f FROM unnest(ARRAY[to_regprocedure('auth.role()'), to_regprocedure('auth.jwt()')]) f WHERE f IS NOT NULL)))
+                        AND (d.refclassid = 'pg_class'::regclass AND d.refobjid <> t.oid
+                             OR d.refclassid = 'pg_proc'::regclass AND d.refobjid NOT IN (SELECT f FROM unnest(ARRAY[to_regprocedure('auth.role()'), to_regprocedure('auth.jwt()'),
+                                  CASE WHEN regexp_replace(r.rule, '(\( ?SELECT auth\.uid\(\) AS uid\)|auth\.uid\(\)) IS NOT NULL', '', 'g') !~ 'auth\.uid\(' THEN to_regprocedure('auth.uid()') END]) f
+                                  WHERE f IS NOT NULL)))
      -- a rule on the role alone is the server's own or an administrator's, unless it lets in everybody who is signed in, or everybody
      AND NOT (r.rule ~ 'auth\.(role|jwt)\(' AND r.rule !~ '''(anon|authenticated)''')
   UNION ALL
@@ -118,6 +132,28 @@ $fn$;
 COMMENT ON FUNCTION public.car_rows_open(oid[]) IS
   'Read rules for visitors or anybody signed in, on tables whose rows name a car, that look at neither the car, nor the reader, nor another table; less the ones in car_rows_open_on_purpose. All tables, or the ones given. Has to return nothing.';
 
+CREATE OR REPLACE FUNCTION public.car_rows_read_by_vehicles(p_commands text)
+ RETURNS SETOF oid LANGUAGE sql STABLE SET search_path TO 'pg_catalog', 'public'
+AS $fn$
+  WITH RECURSIVE reached(oid) AS (
+    SELECT d.refobjid FROM pg_policy p
+      JOIN pg_depend d ON d.classid = 'pg_policy'::regclass AND d.objid = p.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> p.polrelid
+     WHERE p.polrelid = to_regclass('public.vehicles') AND strpos(p_commands, p.polcmd::text) > 0
+    UNION
+    SELECT d.refobjid FROM reached t
+      JOIN pg_class c ON c.oid = t.oid AND c.oid <> to_regclass('public.vehicles')
+      JOIN pg_roles o ON o.oid = c.relowner
+      JOIN LATERAL (SELECT 'pg_policy'::regclass::oid AS class, p.oid FROM pg_policy p WHERE p.polrelid = c.oid AND p.polcmd IN ('r', '*')
+                    UNION ALL
+                    -- behind a view the policies go on for its reader, or for an owner who is bound by them; a stored view has read its tables already
+                    SELECT 'pg_rewrite'::regclass::oid, w.oid FROM pg_rewrite w
+                     WHERE w.ev_class = c.oid AND c.relkind = 'v' AND (c.reloptions::text ~* 'security_invoker=(true|on|yes|1)' OR NOT (o.rolsuper OR o.rolbypassrls))) q ON true
+      JOIN pg_depend d ON d.classid = q.class AND d.objid = q.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> c.oid)
+  SELECT oid FROM reached
+$fn$;
+COMMENT ON FUNCTION public.car_rows_read_by_vehicles(text) IS
+  'Tables and views that the policies of vehicles read, for the commands given (r, a, w, d, *), at any remove. A table in it cannot have a policy that reads vehicles; vehicles itself in it means that no car can be read.';
+
 CREATE OR REPLACE FUNCTION public.car_rows_follow_the_car(p_tables oid[] DEFAULT NULL)
  RETURNS integer LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'public'
 AS $fn$
@@ -126,25 +162,18 @@ BEGIN
   FOR r IN SELECT o.* FROM public.car_rows_open(p_tables) o WHERE o.policy_name IS NOT NULL LOOP
     -- done since: of two open rules on one table, the first one's ALTER POLICY sets off the event trigger, which does the second
     CONTINUE WHEN (SELECT pg_get_expr(p.polqual, p.polrelid) FROM pg_policy p WHERE p.polrelid = format('public.%I', r.table_name)::regclass AND p.polname = r.policy_name) IS DISTINCT FROM r.rule;
-    -- Tables that the policies of vehicles read, at any remove and through views: a rule there that reads vehicles would close a loop and stop every read of vehicles.
-    IF EXISTS (
-      WITH RECURSIVE reached(oid) AS (
-        SELECT 'public.vehicles'::regclass::oid
-        UNION
-        SELECT d.refobjid FROM reached t
-          JOIN LATERAL (SELECT 'pg_policy'::regclass::oid AS class, p.oid FROM pg_policy p WHERE p.polrelid = t.oid
-                        UNION ALL SELECT 'pg_rewrite'::regclass::oid, w.oid FROM pg_rewrite w WHERE w.ev_class = t.oid) q ON true
-          JOIN pg_depend d ON d.classid = q.class AND d.objid = q.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> t.oid)
-      SELECT 1 FROM reached t WHERE t.oid = format('public.%I', r.table_name)::regclass) THEN
+    -- a rule that reads vehicles, on a table that the policies of vehicles read, would close a loop and stop every read of vehicles
+    IF format('public.%I', r.table_name)::regclass::oid IN (SELECT public.car_rows_read_by_vehicles('rawd*')) THEN
       RAISE EXCEPTION 'car_rows_follow_the_car: the policies of vehicles read public.% themselves, so its rule cannot read vehicles', r.table_name;
     END IF;
     SELECT string_agg(format('(%1$I IS NULL OR EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = %2$I.%1$I))', c, r.table_name), ' AND ')
       INTO v_car FROM unnest(r.car_columns) c;
-    SELECT string_agg(format(' OR %I = (SELECT auth.uid())', a.attname), '' ORDER BY a.attnum) INTO v_reader
+    -- whose row it is comes first: it is known without a lookup
+    SELECT string_agg(format('%I = (SELECT auth.uid()) OR ', a.attname), '' ORDER BY a.attnum) INTO v_reader
       FROM pg_constraint f JOIN pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = f.conkey[1]
      WHERE f.conrelid = format('public.%I', r.table_name)::regclass AND f.contype = 'f' AND cardinality(f.conkey) = 1
        AND f.confrelid IN (to_regclass('auth.users'), to_regclass('public.profiles'));
-    IF v_reader IS NOT NULL THEN v_car := '((' || v_car || ')' || v_reader || ')'; END IF;
+    IF v_reader IS NOT NULL THEN v_car := '(' || v_reader || '(' || v_car || '))'; END IF;
     EXECUTE format('ALTER POLICY %I ON public.%I USING (%s)', r.policy_name, r.table_name, CASE r.rule WHEN 'true' THEN '' ELSE '(' || r.rule || ') AND ' END || v_car);
     INSERT INTO public.car_rows_narrowed (table_name, policy_name, was, became)
     SELECT r.table_name, r.policy_name, r.rule, pg_get_expr(p.polqual, p.polrelid) FROM pg_policy p
@@ -159,8 +188,9 @@ COMMENT ON FUNCTION public.car_rows_follow_the_car(oid[]) IS
 CREATE OR REPLACE FUNCTION public.car_rows_follow_the_car_on_ddl()
  RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'public'
 AS $fn$
-DECLARE v_tables oid[]; n integer;
+DECLARE v_vehicles oid := to_regclass('public.vehicles'); v_tables oid[]; v_reached oid[]; n integer;
 BEGIN
+  IF v_vehicles IS NULL THEN RETURN; END IF;  -- being renamed or replaced
   SELECT array_agg(DISTINCT CASE WHEN d.classid = 'pg_policy'::regclass THEN (SELECT p.polrelid FROM pg_policy p WHERE p.oid = d.objid) ELSE d.objid END)
     INTO v_tables FROM pg_event_trigger_ddl_commands() d WHERE d.classid IN ('pg_policy'::regclass, 'pg_class'::regclass);
   IF v_tables IS NULL THEN RETURN; END IF;
@@ -175,28 +205,20 @@ BEGIN
     RAISE WARNING 'car_rows_follow_the_car: % left as it is (%)', (SELECT string_agg(t::regclass::text, ', ') FROM unnest(v_tables) t), SQLERRM;
   END;
   -- One thing it does refuse. The rules of so many tables read vehicles that a read rule of vehicles which reads one of them closes a loop, and Postgres then refuses
-  -- every read of vehicles, at the first visitor and not when the rule is written.
-  IF EXISTS (
-    WITH RECURSIVE reached(oid) AS (
-      SELECT d.refobjid FROM pg_policy p
-        JOIN pg_depend d ON d.classid = 'pg_policy'::regclass AND d.objid = p.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> p.polrelid
-       WHERE p.polrelid = 'public.vehicles'::regclass AND p.polcmd IN ('r', '*')
-      UNION
-      SELECT d.refobjid FROM reached t
-        JOIN LATERAL (SELECT 'pg_policy'::regclass::oid AS class, p.oid FROM pg_policy p WHERE p.polrelid = t.oid AND p.polcmd IN ('r', '*')
-                      UNION ALL SELECT 'pg_rewrite'::regclass::oid, w.oid FROM pg_rewrite w WHERE w.ev_class = t.oid) q ON t.oid <> 'public.vehicles'::regclass
-        JOIN pg_depend d ON d.classid = q.class AND d.objid = q.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> t.oid)
-    SELECT 1 FROM reached t WHERE t.oid = 'public.vehicles'::regclass) THEN
+  -- every read of vehicles, at the first visitor and not when the rule is written. Only the command that has a hand in it: work on other tables goes on.
+  v_reached := ARRAY(SELECT public.car_rows_read_by_vehicles('r*'));
+  IF v_vehicles = ANY (v_reached) AND v_tables && v_reached THEN
     RAISE EXCEPTION 'this rule would stop every read of vehicles: a read rule of vehicles reads a table whose own read rule reads vehicles'
       USING ERRCODE = 'invalid_object_definition', HINT = 'Ask through a SECURITY DEFINER function instead, as vehicles_private_select does with vehicle_user_has_access().';
   END IF;
 END $fn$;
-REVOKE ALL ON FUNCTION public.car_rows_open(oid[]), public.car_rows_follow_the_car(oid[]), public.car_rows_follow_the_car_on_ddl() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.car_rows_open(oid[]), public.car_rows_follow_the_car(oid[]), public.car_rows_read_by_vehicles(text), public.car_rows_follow_the_car_on_ddl()
+  FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.car_rows_open(oid[]) TO service_role;
 
 DROP EVENT TRIGGER IF EXISTS car_rows_follow_the_car;
 CREATE EVENT TRIGGER car_rows_follow_the_car ON ddl_command_end
-  WHEN TAG IN ('CREATE POLICY', 'ALTER POLICY', 'ALTER TABLE')
+  WHEN TAG IN ('CREATE POLICY', 'ALTER POLICY', 'ALTER TABLE', 'CREATE VIEW', 'ALTER VIEW')
   EXECUTE FUNCTION public.car_rows_follow_the_car_on_ddl();
 COMMENT ON EVENT TRIGGER car_rows_follow_the_car IS
   'Narrows a read rule that cannot tell one car from another to the cars its reader may open, as it is created or altered. Exceptions: car_rows_open_on_purpose. Migration 20261230135500.';

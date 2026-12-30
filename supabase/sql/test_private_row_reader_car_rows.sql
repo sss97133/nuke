@@ -4,14 +4,17 @@
 --   * what another rule gives (a seller's own listing, a dealer's own stock) is still given, also where the car is private;
 --   * a row that names its reader (a column that points at a person) stays readable to them, and to nobody else for that;
 --   * rules that look at the car, a photo, the reader or a function, the server's own, and rules for writing are left as they were, to the letter;
---   * a car named by other columns; two open rules on one table; signed-in-only rules; a rule for every command; the exceptions;
+--   * a car named by other columns, also where only the name says so; a vehicle_id that points at another table is left alone;
+--   * two open rules on one table; signed-in-only rules, also those that only ask whether somebody is signed in; a rule for every command; the exceptions;
 --   * the record of the function that restates a rule moves with it, unless it had drifted;
 --   * nothing is done while the links of organizations do not carry their flag yet;
 --   * the event trigger: a new table, a rule set back to open, a column added later, a table of another role, an exception made first; it never stops the
 --     command, and it leaves alone a table that the policies of vehicles read (a loop) without holding up the next one;
---   * but one command: a read rule of vehicles that would close such a loop is refused as it is written, or no car could be read any more;
+--   * but one command: what would close such a loop is refused as it is written, or no car could be read any more. Work on other tables goes on while there is
+--     one, stored views and views that run as their owner close none, and vehicles itself can be renamed;
 --   * the watch fails while a rule is open or row security is off, and says which; run twice changes nothing;
---   * each change is on record, before and after; the undo brings every rule back to the letter, but one that somebody has changed since.
+--   * each change is on record, before and after; the undo brings every rule back to the letter, but one that somebody has changed since. Where the watch was
+--     changed since it stops with the rules back; it can be run again; it keeps what is still needed: what a renamed rule said, the exceptions of others.
 \ir test_private_row_reader_probes.sql
 CREATE TABLE public.platform_config (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), config_key text NOT NULL UNIQUE,
   config_value jsonb NOT NULL, description text, updated_at timestamptz DEFAULT now(), updated_by uuid);
@@ -74,12 +77,27 @@ CREATE TABLE public.fx_inbox (row text PRIMARY KEY, vehicle_id uuid REFERENCES p
 CREATE TABLE public.fx_pair (row text PRIMARY KEY, kept_id uuid REFERENCES public.vehicles (id), gone_id uuid REFERENCES public.vehicles (id));
 CREATE TABLE public.fx_nocar (row text PRIMARY KEY, title text);
 CREATE TABLE public.fx_note (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), note text DEFAULT 'x', writer uuid REFERENCES auth.users (id), about uuid REFERENCES public.profiles (id));
+CREATE TABLE public.fx_models (id uuid PRIMARY KEY);
+CREATE TABLE public.fx_related (row text PRIMARY KEY, related_vehicle_id uuid);                                         -- names its car, and nothing says what it points at
+CREATE TABLE public.fx_model (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.fx_models (id));                  -- names something else
+CREATE TABLE public.fx_both (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.fx_models (id), car_id uuid REFERENCES public.vehicles (id));
+CREATE TABLE public.fx_like (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), like_vehicle_id uuid REFERENCES public.vehicles (id));  -- about the first
+CREATE TABLE public.fx_named (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id));
+CREATE TABLE public.fx_somebody (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id));
+CREATE TABLE public.fx_somebody_too (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id));
+CREATE TABLE public.fx_mine (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), writer uuid DEFAULT 'a0000000-0000-0000-0000-000000000009');
 CREATE TABLE public.field_evidence (row text PRIMARY KEY, id uuid DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), source_type text DEFAULT 'listing', field_name text DEFAULT 'color');
 CREATE TABLE public.business_vehicle_fleet (row text PRIMARY KEY, id uuid DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), business text DEFAULT 'b1');
 CREATE TABLE public.vehicle_observations (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), source_id uuid DEFAULT 'e980c7bd-404f-41f6-8a17-1c7cabd1d8a4');
 CREATE TABLE public.organization_vehicles (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), vehicle_readable boolean);
 SELECT public.fx_fill(t) FROM unnest(ARRAY['fx_open', 'fx_two', 'fx_signed', 'fx_seller', 'fx_dealer', 'fx_all', 'fx_fold', 'fx_server', 'fx_admin', 'fx_shut', 'fx_already', 'fx_photo', 'fx_asks',
-  'fx_inbox', 'fx_note', 'field_evidence', 'business_vehicle_fleet', 'vehicle_observations', 'organization_vehicles']) t;
+  'fx_inbox', 'fx_note', 'fx_named', 'fx_somebody', 'fx_somebody_too', 'fx_mine', 'field_evidence', 'business_vehicle_fleet', 'vehicle_observations', 'organization_vehicles']) t;
+INSERT INTO public.fx_models VALUES ('d0000000-0000-0000-0000-000000000001');
+INSERT INTO public.fx_related SELECT row, vehicle_id FROM public.fx_open;
+INSERT INTO public.fx_model VALUES ('model', 'd0000000-0000-0000-0000-000000000001');
+INSERT INTO public.fx_both SELECT row, 'd0000000-0000-0000-0000-000000000001', vehicle_id FROM public.fx_open;
+INSERT INTO public.fx_like VALUES ('public, like private', 'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000002'),
+  ('private, like public', 'c0000000-0000-0000-0000-000000000002', 'c0000000-0000-0000-0000-000000000001');
 UPDATE public.organization_vehicles SET vehicle_readable = row IN ('public', 'merged');
 UPDATE public.fx_note SET writer = 'a0000000-0000-0000-0000-000000000009';  -- somebody signed in wrote them all, one is about the dealer, one is a draft
 UPDATE public.fx_note SET about = 'a0000000-0000-0000-0000-000000000003' WHERE row = 'private';
@@ -91,8 +109,9 @@ INSERT INTO public.fx_pair VALUES ('public, merged', 'c0000000-0000-0000-0000-00
   ('public, private', 'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000002'), ('private, none', 'c0000000-0000-0000-0000-000000000002', NULL), ('none', NULL, NULL);
 INSERT INTO public.fx_nocar VALUES ('a', 'x'), ('b', 'y');
 INSERT INTO public.field_evidence (row, vehicle_id, source_type) VALUES ('private, a receipt', 'c0000000-0000-0000-0000-000000000002', 'receipt');
-ALTER TABLE public.fx_pair ENABLE ROW LEVEL SECURITY; ALTER TABLE public.fx_nocar ENABLE ROW LEVEL SECURITY;
-GRANT SELECT ON public.fx_pair, public.fx_nocar, public.fx_members, public.vehicle_images TO anon, authenticated, service_role;
+ALTER TABLE public.fx_pair ENABLE ROW LEVEL SECURITY; ALTER TABLE public.fx_nocar ENABLE ROW LEVEL SECURITY; ALTER TABLE public.fx_related ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fx_model ENABLE ROW LEVEL SECURITY; ALTER TABLE public.fx_both ENABLE ROW LEVEL SECURITY; ALTER TABLE public.fx_like ENABLE ROW LEVEL SECURITY;
+GRANT SELECT ON public.fx_like, public.fx_pair, public.fx_related, public.fx_model, public.fx_both, public.fx_nocar, public.fx_members, public.vehicle_images TO anon, authenticated, service_role;
 GRANT INSERT ON public.fx_inbox TO authenticated; GRANT DELETE ON public.fx_all TO authenticated;
 CREATE FUNCTION public.fx_asks_shown(p_row text) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT p_row <> 'none' $$;
 CREATE FUNCTION public.vehicle_listing_viewer_tied(p_vehicle_id uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' AS
@@ -120,6 +139,14 @@ CREATE POLICY fx_inbox_edit ON public.fx_inbox FOR UPDATE TO authenticated USING
 CREATE POLICY fx_pair_read ON public.fx_pair FOR SELECT USING (true);
 CREATE POLICY fx_nocar_read ON public.fx_nocar FOR SELECT USING (true);
 CREATE POLICY fx_note_read ON public.fx_note FOR SELECT USING (note <> 'draft');
+CREATE POLICY fx_related_read ON public.fx_related FOR SELECT USING (true);
+CREATE POLICY fx_model_read ON public.fx_model FOR SELECT USING (true);
+CREATE POLICY fx_both_read ON public.fx_both FOR SELECT USING (true);
+CREATE POLICY fx_like_read ON public.fx_like FOR SELECT USING (true);
+CREATE POLICY fx_named_read ON public.fx_named FOR SELECT USING (vehicle_id IS NOT NULL);
+CREATE POLICY fx_somebody_read ON public.fx_somebody FOR SELECT USING (auth.uid() IS NOT NULL);
+CREATE POLICY fx_somebody_too_read ON public.fx_somebody_too FOR SELECT USING ((SELECT auth.uid()) IS NOT NULL);
+CREATE POLICY fx_mine_read ON public.fx_mine FOR SELECT USING (auth.uid() IS NOT NULL AND writer = auth.uid());
 -- the live rules of the three tables handled by name
 CREATE POLICY "Anyone can view evidence" ON public.field_evidence FOR SELECT USING (
   (COALESCE(source_type, '') <> ALL (ARRAY['invoice', 'receipt']) AND ((SELECT auth.role()) = 'authenticated' OR COALESCE(field_name, '') <> ALL (ARRAY['seller_name', 'seller_phone'])))
@@ -158,7 +185,7 @@ END $$;
 CREATE TABLE public.fx_before AS
   SELECT t.t, w.w, public.fx_reads(t.t, w.w) AS got
     FROM unnest(ARRAY['fx_open', 'fx_two', 'fx_signed', 'fx_seller', 'fx_dealer', 'fx_all', 'fx_fold', 'fx_server', 'fx_admin', 'fx_shut', 'fx_already', 'fx_photo', 'fx_asks', 'fx_inbox', 'fx_pair',
-                      'fx_nocar', 'fx_note', 'field_evidence', 'business_vehicle_fleet', 'vehicle_observations', 'organization_vehicles']) t
+                      'fx_nocar', 'fx_note', 'fx_related', 'fx_model', 'fx_both', 'fx_like', 'fx_named', 'fx_somebody', 'fx_somebody_too', 'fx_mine', 'field_evidence', 'business_vehicle_fleet', 'vehicle_observations', 'organization_vehicles']) t
    CROSS JOIN unnest(ARRAY['visitor', 'signed in', 'owner', 'seller', 'dealer', 'server']) w;
 CREATE TABLE public.fx_rules_before AS SELECT polrelid::regclass::text AS t, polname::text AS p, pg_get_expr(polqual, polrelid) AS q, pg_get_expr(polwithcheck, polrelid) AS c, polroles, polcmd, polpermissive FROM pg_policy;
 
@@ -196,6 +223,16 @@ BEGIN
       ('fx_note', 'visitor', 'merged | none | public'), ('fx_note', 'signed in', 'deleted | merged | none | private | public'), ('fx_note', 'owner', 'merged | none | private | public'),
       ('fx_note', 'seller', 'merged | none | public'), ('fx_note', 'dealer', 'merged | none | private | public'),
       ('fx_pair', 'visitor', 'none | public, merged'), ('fx_pair', 'signed in', 'none | public, merged'), ('fx_pair', 'seller', 'none | public, merged'), ('fx_pair', 'dealer', 'none | public, merged'),
+      ('fx_related', 'visitor', 'merged | none | public'), ('fx_related', 'signed in', 'merged | none | public'), ('fx_related', 'owner', 'merged | none | private | public'),
+      ('fx_related', 'seller', 'merged | none | public'), ('fx_related', 'dealer', 'merged | none | public'),
+      ('fx_both', 'visitor', 'merged | none | public'), ('fx_both', 'signed in', 'merged | none | public'), ('fx_both', 'owner', 'merged | none | private | public'),
+      ('fx_both', 'seller', 'merged | none | public'), ('fx_both', 'dealer', 'merged | none | public'),
+      ('fx_like', 'visitor', 'public, like private'), ('fx_like', 'signed in', 'public, like private'), ('fx_like', 'seller', 'public, like private'), ('fx_like', 'dealer', 'public, like private'),
+      ('fx_named', 'visitor', 'merged | public'), ('fx_named', 'signed in', 'merged | public'), ('fx_named', 'owner', 'merged | private | public'), ('fx_named', 'seller', 'merged | public'),
+      ('fx_named', 'dealer', 'merged | public'),
+      ('fx_somebody', 'signed in', 'merged | none | public'), ('fx_somebody', 'owner', 'merged | none | private | public'), ('fx_somebody', 'seller', 'merged | none | public'),
+      ('fx_somebody', 'dealer', 'merged | none | public'), ('fx_somebody_too', 'signed in', 'merged | none | public'), ('fx_somebody_too', 'owner', 'merged | none | private | public'),
+      ('fx_somebody_too', 'seller', 'merged | none | public'), ('fx_somebody_too', 'dealer', 'merged | none | public'),
       ('field_evidence', 'visitor', 'merged | none | public'), ('field_evidence', 'signed in', 'merged | none | public'),
       ('field_evidence', 'owner', 'merged | none | private | private, a receipt | public'), ('field_evidence', 'dealer', 'merged | none | public'),
       ('business_vehicle_fleet', 'visitor', 'merged | none | public'), ('business_vehicle_fleet', 'signed in', 'merged | none | public'),
@@ -212,6 +249,7 @@ BEGIN
      WHERE p.oid IS NULL OR (p.polroles, p.polcmd, p.polpermissive, pg_get_expr(p.polwithcheck, p.polrelid)) IS DISTINCT FROM (b.polroles, b.polcmd, b.polpermissive, b.c)
         OR (pg_get_expr(p.polqual, p.polrelid) IS DISTINCT FROM b.q
             AND b.p NOT IN ('Anyone can read', 'fx_two_visitors', 'fx_two_signed', 'fx_signed_read', 'fx_seller_active', 'fx_dealer_all', 'fx_all_signed', 'fx_pair_read', 'fx_note_read', 'Anyone can view evidence',
+                            'fx_related_read', 'fx_both_read', 'fx_like_read', 'fx_named_read', 'fx_somebody_read', 'fx_somebody_too_read',
                             'Public can view collection fleet'))));
   PERFORM public.fx_ok('no new rule', (SELECT count(*) FROM pg_policy) = (SELECT count(*) FROM public.fx_rules_before));
   PERFORM public.fx_ok('a second run changes nothing', NOT EXISTS (SELECT 1 FROM public.fx_rules_once o JOIN pg_policy p ON p.polrelid = o.t::regclass AND p.polname = o.p WHERE pg_get_expr(p.polqual, p.polrelid) IS DISTINCT FROM o.q));
@@ -219,9 +257,13 @@ BEGIN
     SELECT 1 FROM public.fx_rules_before b JOIN pg_policy p ON p.polrelid = b.t::regclass AND p.polname = b.p
       FULL JOIN public.car_rows_narrowed n ON n.table_name = b.t AND n.policy_name = b.p
      WHERE n.id IS NULL AND pg_get_expr(p.polqual, p.polrelid) IS DISTINCT FROM b.q OR n.id IS NOT NULL AND (n.was, n.became) IS DISTINCT FROM (b.q, pg_get_expr(p.polqual, p.polrelid))));
-  PERFORM public.fx_ok('once each', (SELECT count(*) = 11 AND count(DISTINCT (table_name, policy_name)) = 11 FROM public.car_rows_narrowed) AND (SELECT count(*) FROM public.fx_record_once) = 11,
+  PERFORM public.fx_ok('once each', (SELECT count(*) = 17 AND count(DISTINCT (table_name, policy_name)) = 17 FROM public.car_rows_narrowed) AND (SELECT count(*) FROM public.fx_record_once) = 17,
     (SELECT count(*)::text FROM public.car_rows_narrowed));
   PERFORM public.fx_ok('nothing open', NOT EXISTS (SELECT 1 FROM public.car_rows_open()), (SELECT string_agg(o::text, ', ') FROM public.car_rows_open() o));
+  PERFORM public.fx_ok('the exceptions', (SELECT string_agg(table_name || '/' || policy_name, ', ' ORDER BY table_name) FROM public.car_rows_open_on_purpose) = 'bat_listings/Anyone can view bat_listings, '
+    || 'classified_asks_live/classified_asks_live_read, fx_fold/fx_fold_read, organization_vehicles/organization_vehicles_read_public, record_prices/record_prices_read, '
+    || 'scrape_sources/Allow public read access to scrape_sources, vehicle_card_cohort/vehicle_card_cohort_read, vehicle_card_face_fold/vehicle_card_face_fold_read, '
+    || 'vehicle_observations/vo_public_broadcast_read', (SELECT string_agg(table_name || '/' || policy_name, ', ' ORDER BY table_name) FROM public.car_rows_open_on_purpose));
   -- records of functions that restate a rule
   PERFORM public.fx_ok('the record moved with the rule', (SELECT c.recorded_hash = h.policy_hash FROM public.private_row_policy_copies c, public.private_row_policy_hash('field_evidence', 'p.cmd IN (''SELECT'', ''ALL'')') h
                                                            WHERE c.relation = 'field_evidence'));
@@ -296,7 +338,40 @@ SELECT public.fx_ok('a loop that stops deletes only is let through', public.fx_r
 DROP POLICY fx_v ON public.vehicles;
 SELECT public.fx_ok('through a function is fine', public.fx_refusal('CREATE POLICY fx_v ON public.vehicles FOR SELECT USING (public.fx_on_list(id) AND false)') = 'taken');
 DROP POLICY fx_v ON public.vehicles;
+CREATE MATERIALIZED VIEW public.fx_stored AS SELECT v.id FROM public.vehicles v WHERE v.is_public;
+CREATE VIEW public.fx_owners_view AS SELECT o.vehicle_id FROM public.fx_open o;
+CREATE VIEW public.fx_readers_view WITH (security_invoker = true) AS SELECT NULL::uuid AS vehicle_id FROM public.fx_nocar n;
+GRANT SELECT ON public.fx_stored, public.fx_owners_view, public.fx_readers_view TO anon, authenticated;
+SELECT public.fx_ok('a stored view is fine', public.fx_refusal('CREATE POLICY fx_v ON public.vehicles FOR SELECT USING (EXISTS (SELECT 1 FROM public.fx_stored m WHERE m.id = vehicles.id) AND false)') = 'taken');
+SELECT public.fx_ok('and cars are read with it', public.fx_reads('fx_open', 'visitor') = 'merged | none | public', public.fx_reads('fx_open', 'visitor'));
+DROP POLICY fx_v ON public.vehicles;
+SELECT public.fx_ok('a view that runs as its owner is fine', public.fx_refusal('CREATE POLICY fx_v ON public.vehicles FOR SELECT USING (EXISTS (SELECT 1 FROM public.fx_owners_view o WHERE o.vehicle_id = vehicles.id) AND false)') = 'taken');
+SELECT public.fx_ok('and cars are read with that', public.fx_reads('fx_open', 'visitor') = 'merged | none | public', public.fx_reads('fx_open', 'visitor'));
+SELECT public.fx_ok('until its owner is somebody bound by the rules', public.fx_refusal('ALTER VIEW public.fx_owners_view OWNER TO dm_contract_maker') LIKE 'this rule would stop every read of vehicles%');
+SELECT public.fx_ok('until it runs as its reader', public.fx_refusal('ALTER VIEW public.fx_owners_view SET (security_invoker = true)') LIKE 'this rule would stop every read of vehicles%');
+DROP POLICY fx_v ON public.vehicles;
+CREATE POLICY fx_v ON public.vehicles FOR SELECT USING (EXISTS (SELECT 1 FROM public.fx_readers_view o WHERE o.vehicle_id = vehicles.id));
+SELECT public.fx_ok('a view that is made to read such a table', public.fx_refusal('CREATE OR REPLACE VIEW public.fx_readers_view WITH (security_invoker = true) AS SELECT o.vehicle_id FROM public.fx_open o') LIKE 'this rule would stop every read of vehicles%');
+DROP POLICY fx_v ON public.vehicles;
 SELECT public.fx_ok('and cars are still read', public.fx_reads('fx_open', 'visitor') = 'merged | none | public', public.fx_reads('fx_open', 'visitor'));
+
+-- a loop that is there already (made while the trigger was off) holds up nobody else's work, only the tables in it
+ALTER EVENT TRIGGER car_rows_follow_the_car DISABLE;
+CREATE POLICY fx_v ON public.vehicles FOR SELECT USING (EXISTS (SELECT 1 FROM public.fx_open o WHERE o.vehicle_id = vehicles.id));
+ALTER EVENT TRIGGER car_rows_follow_the_car ENABLE;
+CREATE TABLE public.fx_elsewhere (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id));
+SELECT public.fx_ok('work on another table goes on', public.fx_refusal('ALTER TABLE public.fx_elsewhere ENABLE ROW LEVEL SECURITY') = 'taken'
+  AND public.fx_refusal('CREATE POLICY fx_elsewhere_read ON public.fx_elsewhere FOR SELECT USING (true)') = 'taken');
+SELECT public.fx_ok('and is done as always', (SELECT pg_get_expr(polqual, polrelid) FROM pg_policy WHERE polname = 'fx_elsewhere_read') ~ 'FROM vehicles v');
+CREATE TEMP TABLE fx_passing (a integer); ALTER TABLE fx_passing ADD COLUMN b integer;
+SELECT public.fx_ok('on a table in the loop it does not', public.fx_refusal('ALTER TABLE public.fx_open ADD COLUMN extra integer') LIKE 'this rule would stop every read of vehicles%');
+DROP POLICY fx_v ON public.vehicles;
+
+-- vehicles can be renamed, and what is done while it has another name goes through
+ALTER TABLE public.vehicles RENAME TO vehicles_before;
+ALTER TABLE public.fx_nocar ADD COLUMN extra integer;
+ALTER TABLE public.vehicles_before RENAME TO vehicles;
+SELECT public.fx_ok('vehicles under its own name again', public.fx_reads('fx_open', 'visitor') = 'merged | none | public' AND NOT EXISTS (SELECT 1 FROM public.car_rows_open()));
 
 -- a table the policies of vehicles read, at one remove and through a view: left as it is, the command goes through, and vehicles is still read and written
 CREATE TABLE public.fx_hands (hand uuid PRIMARY KEY);
@@ -337,17 +412,41 @@ ALTER TABLE public.fx_open ENABLE ROW LEVEL SECURITY;
 ALTER POLICY "Public can view collection fleet" ON public.business_vehicle_fleet USING (EXISTS (SELECT 1 FROM public.fx_members m WHERE m.dealer = 'd1'));
 SELECT public.fx_ok('a rule that looks at something else is caught by its probe', public.fx_watch() LIKE '%business_vehicle_fleet [car-rows]%', public.fx_watch());
 
--- the undo: every rule as it was, to the letter, and nothing left behind; one that somebody has changed since is theirs
-ALTER POLICY fx_next_read ON public.fx_next USING (row = 'public' AND vehicle_id IS NOT NULL);
+-- the undo, where somebody has since changed a rule, renamed another and changed the watch: it stops at the watch, with every other rule as it was
+ALTER POLICY fx_next_read ON public.fx_next USING (row = 'public' AND vehicle_id IS NOT NULL AND vehicle_id IN (SELECT v.id FROM public.vehicles v));
+ALTER POLICY fx_two_signed ON public.fx_two RENAME TO fx_two_people;
 UPDATE public.private_row_policy_copies c SET recorded_hash = h.policy_hash FROM public.private_row_policy_hash('field_evidence', 'p.cmd IN (''SELECT'', ''ALL'')') h WHERE c.relation = 'field_evidence';
+CREATE FUNCTION public.fx_watch_text(p_was text, p_now text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE d text := pg_get_functiondef('public.private_row_exposure_watch()'::regprocedure);
+BEGIN IF strpos(d, p_was) = 0 THEN RAISE EXCEPTION 'Contract failed: the watch has no %', p_was; END IF; EXECUTE replace(d, p_was, p_now); END $$;
+SELECT public.fx_watch_text('OR open_rules IS NOT NULL THEN', 'OR length(open_rules) > 0 THEN');
+\set undo_said `"$DB_CONTRACT_PSQL" -X -v ON_ERROR_STOP=1 -d :'DBNAME' -f supabase/rollbacks/20261230135500_car_rows_follow_the_car_down.sql 2>&1 | grep ERROR`
+SELECT public.fx_ok('the undo says what stops it', :'undo_said' ~ 'the rules are back as they were; private_row_exposure_watch\(\) was changed since', :'undo_said');
+SELECT public.fx_ok('with every other rule back', (SELECT string_agg(b.p, ', ') FROM public.fx_rules_before b LEFT JOIN pg_policy p ON p.polrelid = b.t::regclass AND p.polname = b.p
+  WHERE pg_get_expr(p.polqual, p.polrelid) IS DISTINCT FROM b.q) = 'fx_two_signed');
+SELECT public.fx_ok('and the watch still runs', public.fx_watch() LIKE '%rule does not look at the car (car_rows_open): %', public.fx_watch());
+-- the watch as it was: the rest goes, but what the renamed rule said and the exceptions of others
+SELECT public.fx_watch_text('OR length(open_rules) > 0 THEN', 'OR open_rules IS NOT NULL THEN');
+SET client_min_messages = error;
 \ir ../rollbacks/20261230135500_car_rows_follow_the_car_down.sql
+SET client_min_messages = warning;
+SELECT public.fx_ok('what the renamed rule said is kept', (SELECT n.was FROM public.car_rows_narrowed n WHERE n.policy_name = 'fx_two_signed') = 'true'
+  AND (SELECT pg_get_expr(polqual, polrelid) FROM pg_policy WHERE polname = 'fx_two_people') ~ 'FROM vehicles v');
+SELECT public.fx_ok('the exceptions of others are kept, and only those', (SELECT string_agg(table_name, ', ' ORDER BY table_name) FROM public.car_rows_open_on_purpose) = 'fx_board, fx_fold');
+-- under its old name again: that rule goes back too. The rule that somebody has changed is dropped by them, and the exceptions with their tables
+ALTER POLICY fx_two_people ON public.fx_two RENAME TO fx_two_signed;
+SET client_min_messages = error;
+\ir ../rollbacks/20261230135500_car_rows_follow_the_car_down.sql
+SET client_min_messages = warning;
 SELECT public.fx_ok('undone', NOT EXISTS (SELECT 1 FROM public.fx_rules_before b LEFT JOIN pg_policy p ON p.polrelid = b.t::regclass AND p.polname = b.p WHERE pg_get_expr(p.polqual, p.polrelid) IS DISTINCT FROM b.q),
   (SELECT string_agg(b.t || '/' || b.p || ': ' || coalesce(pg_get_expr(p.polqual, p.polrelid), 'gone'), '; ') FROM public.fx_rules_before b LEFT JOIN pg_policy p ON p.polrelid = b.t::regclass AND p.polname = b.p
     WHERE pg_get_expr(p.polqual, p.polrelid) IS DISTINCT FROM b.q));
 SELECT public.fx_ok('the record moves back with the rule', (SELECT c.recorded_hash = h.policy_hash FROM public.private_row_policy_copies c, public.private_row_policy_hash('field_evidence', 'p.cmd IN (''SELECT'', ''ALL'')') h
   WHERE c.relation = 'field_evidence'));
-SELECT public.fx_ok('a rule changed since is left', (SELECT pg_get_expr(polqual, polrelid) FROM pg_policy WHERE polname = 'fx_next_read') = '(("row" = ''public''::text) AND (vehicle_id IS NOT NULL))',
-  (SELECT pg_get_expr(polqual, polrelid) FROM pg_policy WHERE polname = 'fx_next_read'));
+SELECT public.fx_ok('a rule changed since is left, and what it said is kept', (SELECT pg_get_expr(polqual, polrelid) FROM pg_policy WHERE polname = 'fx_next_read') ~ 'vehicle_id IN'
+  AND (SELECT string_agg(DISTINCT n.was, ', ') FROM public.car_rows_narrowed n WHERE n.policy_name = 'fx_next_read') = 'true', (SELECT pg_get_expr(polqual, polrelid) FROM pg_policy WHERE polname = 'fx_next_read'));
+ALTER POLICY fx_next_read ON public.fx_next USING (true); DELETE FROM public.car_rows_open_on_purpose;
+\ir ../rollbacks/20261230135500_car_rows_follow_the_car_down.sql
 SELECT public.fx_ok('a rule made later is as it was written', (SELECT bool_and(pg_get_expr(polqual, polrelid) = 'true') FROM pg_policy WHERE polname IN ('Public read', 'fx_theirs_read', 'fx_waits_read', 'fx_board_other')));
 SELECT public.fx_ok('nothing left', NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE 'car\_rows\_%') AND to_regclass('public.car_rows_open_on_purpose') IS NULL AND to_regclass('public.car_rows_narrowed') IS NULL
   AND NOT EXISTS (SELECT 1 FROM pg_event_trigger WHERE evtname = 'car_rows_follow_the_car') AND pg_get_functiondef('public.private_row_exposure_watch()'::regprocedure) !~ 'car_rows'

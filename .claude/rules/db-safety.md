@@ -82,6 +82,7 @@ Testimony is the rows that record what was observed, by whom, from what source a
   rows name one, is narrowed to the cars its reader may open as it is created: event trigger `car_rows_follow_the_car` (`20261230135500`), with a NOTICE that says
   so. One that has to stay open takes its row, with the reason, in `car_rows_open_on_purpose` first. `select * from car_rows_open()` has to return nothing, or
   `private_row_exposure_watch()` fails. The same trigger refuses a read policy on `vehicles` that reads a table whose policy reads `vehicles` (every read of
-  `vehicles` would fail): ask through a SECURITY DEFINER function.
+  `vehicles` would fail): ask through a SECURITY DEFINER function. Read such a table by car, by a key or through a function: under this rule a text search
+  (`ilike`) from the page looks the car up for every row before it looks at the text.
 - After it deploys, run `node scripts/ci/logged-out-live.mjs` (also runs on every deploy and every 30 minutes, and opens an issue named "Live site broken for logged-out visitors"). Say "live" only with its output.
 - Why: 2026-10-19, #2293 limited anon to column grants; every logged-out gallery failed with 42501 for hours while every check was green. Fixed by #2320 / #2322; the live check is #2323.
