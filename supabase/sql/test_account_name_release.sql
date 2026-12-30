@@ -10,7 +10,7 @@
 -- What a link touches beside the claim, with production's types (information_schema, 2026-12-30).
 RESET ROLE; SET ROLE dm_contract_deployer;
 ALTER TABLE public.external_identities ADD claim_confidence integer DEFAULT 0, ADD updated_at timestamptz DEFAULT now();
-CREATE TABLE public.ownership_transfers (id uuid PRIMARY KEY, vehicle_id uuid, from_user_id uuid, to_user_id uuid, from_identity_id uuid, to_identity_id uuid,
+CREATE TABLE public.ownership_transfers (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles, from_user_id uuid, to_user_id uuid, from_identity_id uuid, to_identity_id uuid,
   agreed_price numeric, sale_date timestamptz, updated_at timestamptz DEFAULT now());
 -- As production runs it (pg_get_functiondef and pg_get_triggerdef, 2026-12-30).
 CREATE FUNCTION public.upgrade_transfers_on_identity_claim() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $function$
