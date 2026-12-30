@@ -1,7 +1,7 @@
 // confirm_work_session: where a person's answer about a work day lands.
 //
 // Readers look for two things. A yes is work_sessions.owner_confirmed_at; a no is a standing refusal, written by
-// refuse_work_sessions (migration 20261230070000), which takes the day out of every total. Until 2026-12-30 this tool
+// refuse_work_sessions (migration 20261230073500), which takes the day out of every total. Until 2026-12-30 this tool
 // wrote only status 'confirmed' or 'rejected', which no reader checks, so neither answer counted. Nobody had used it yet.
 // The person comes from the credential, never from an argument. The service key answers for the person whose day it is,
 // and the refusal records that a tool said it.
