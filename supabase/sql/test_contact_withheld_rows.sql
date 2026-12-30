@@ -277,10 +277,12 @@ SELECT public.t_assert((SELECT count(*) = 3 AND bool_and(c.recorded_hash = h.pol
   FROM public.private_row_policy_copies c, LATERAL public.private_row_policy_hash(c.relation, c.policy_filter) h), 'the reader register records the live policies, once');
 SELECT public.t_assert((SELECT bool_and(length(note) - length(replace(note, '20261230031500', '')) = 14) FROM public.private_row_policy_copies), 'and a second run adds nothing to it');
 
+-- A random id whose last three digits t_seen can never take for one of the ids looked for here.
+CREATE FUNCTION public.t_id() RETURNS uuid LANGUAGE sql AS $$ SELECT overlay(gen_random_uuid()::text PLACING 'fff' FROM 34)::uuid $$;
 -- A new row is listed as it lands, in the same statement; an ordinary one is not. No json shape stops a writer.
 CREATE FUNCTION public.t_land(p_kind text, p_data jsonb, p_metadata jsonb DEFAULT NULL) RETURNS boolean LANGUAGE sql AS $$
   WITH x AS (INSERT INTO public.vehicle_observations (id, vehicle_id, kind, structured_data, extraction_metadata)
-             VALUES (gen_random_uuid(), '10000000-0000-0000-0000-000000000002', p_kind::public.observation_kind, p_data, p_metadata) RETURNING id)
+             VALUES (public.t_id(), '10000000-0000-0000-0000-000000000002', p_kind::public.observation_kind, p_data, p_metadata) RETURNING id)
   SELECT id IS NOT NULL FROM x $$;
 CREATE FUNCTION public.t_listed(p_kind text, p_data jsonb, p_metadata jsonb DEFAULT NULL) RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE v bigint := (SELECT count(*) FROM public.contact_withheld_rows);
@@ -342,7 +344,7 @@ CREATE TABLE public.t_contacts AS
   UNION SELECT unnest(ARRAY['a@b.co', 'x@y.org', 'call 555-0134', 'ph555-0134', 'text ann 555-0134', 'ann.example@mail.example.com', '@ 7025550134', 'cell 702 555-01', 'ph702555-0', '+44 20 7946 0134',
     'LX - 7025550134', 'LX | 7025550134 | Red', 'LX /7025550134', '7025550134, LX', '1967-1972', '350/350', '123,456', '911 993 2001', 'part no 388-462-3970', 'V8 5.7L']);
 SELECT public.t_assert((SELECT count(*) FILTER (WHERE public.label_contact_at(v) IS NOT NULL) > 4000 AND count(*) FILTER (WHERE public.label_contact_at(v) IS NULL) > 5 FROM public.t_contacts), 'the sample holds both');
-INSERT INTO public.field_evidence SELECT gen_random_uuid(), '10000000-0000-0000-0000-000000000002', 'trim', v FROM public.t_contacts;
+INSERT INTO public.field_evidence SELECT public.t_id(), '10000000-0000-0000-0000-000000000002', 'trim', v FROM public.t_contacts;
 SELECT public.t_assert(public.t_as('anon', 'SELECT string_agg(proposed_value, ''|'' ORDER BY proposed_value COLLATE "C") FROM public.field_evidence WHERE vehicle_id = ''10000000-0000-0000-0000-000000000002''')
   = (SELECT string_agg(v, '|' ORDER BY v COLLATE "C") FROM public.t_contacts WHERE public.label_contact_at(v) IS NULL), 'the policy withholds what the detector finds, no more and no less');
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
