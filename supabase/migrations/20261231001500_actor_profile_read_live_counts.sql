@@ -5,8 +5,9 @@
 --            12,785: none only on the old key, none different). Bids are stored as comments too and are now left out.
 --   Bidding  read the house's dated profiles; the largest house's are from 2026-02-09 and nothing reloads them. The
 --            figures now come from external_auction_bids and the lots' winning bidder: over 60 sampled handles 442 auctions
---            instead of 267, none lower. A house with keyed winners and no stored bids shows its wins. The rank still
---            compares the dated profiles with each other and carries their date.
+--            instead of 267, none lower. PCarMarket's bids are stored only as comments (in a sample of 300 names 239 had
+--            bid, on 431 auctions, every row naming its auction), so they are counted from there: those pages showed none.
+--            The rank still compares the dated profiles with each other and carries their date.
 --   Speed    the busiest handle (81,158 comments) ran into the 5 s limit, so its page failed. The comment count reads the
 --            index alone; rows are opened only up to 2,000 comments, or 10,000 bids.
 --
@@ -159,10 +160,12 @@ BEGIN
       'coverage', jsonb_build_object('n', 0, 'of', 0, 'grain', 'listings', 'as_of', NULL), 'items', '[]'::jsonb);
   END IF;
 
-  -- The actor's bids, counted from the index. Bids are stored as comments too, so Talking takes them off its own count.
+  -- The actor's bids and its comment rows, counted from their indexes. Every house stores a bid as a comment too, so
+  -- Talking takes bids off its own count; PCarMarket stores them nowhere else.
   IF ids IS NOT NULL THEN
     SELECT count(*) INTO b_rows FROM public.external_auction_bids b
      WHERE b.bidder_external_identity_id = ANY (ids) AND b.superseded_by IS NULL;
+    SELECT count(*) INTO t_comments FROM public.auction_comments c WHERE c.external_identity_id = ANY (ids);
   END IF;
 
   -- 2. Bidding (identity only): the handle's own bids and won lots as they stand now. The rank compares the counts the
@@ -184,6 +187,12 @@ BEGIN
     ELSIF b_rows > 10000 THEN
       -- too many bids to open at read time: the dated profile's count, under its own date
       b_entered := coalesce(p_entered, 0); b_won_of := coalesce(p_wins, 0); b_as_of := coalesce(b_snap, v_now);
+    ELSIF t_comments BETWEEN 1 AND 2000 THEN
+      -- no row in external_auction_bids: the bids stored as comments, each with the auction it was made in
+      SELECT count(DISTINCT c.auction_event_id), count(DISTINCT c.auction_event_id) FILTER (WHERE c.auction_event_id = ANY (b_won_ids))
+        INTO b_entered, b_won_of
+        FROM public.auction_comments c WHERE c.external_identity_id = ANY (ids) AND c.comment_type = 'bid'
+         AND EXISTS (SELECT 1 FROM public.auction_events_canonical canonical_event WHERE canonical_event.id = c.auction_event_id OFFSET 0);
     END IF;
     IF p_entered >= 5 THEN
       -- ranked within the house; one row a handle whatever its case (mv_bidder_profiles_house_handle_uq)
@@ -232,7 +241,6 @@ BEGIN
   -- the busiest handle answers in time. Up to 2,000 rows each is opened as well: bids and comments on a duplicate lot row
   -- are left out, and lots and answers to bidders on the actor's own listings are counted.
   IF ids IS NOT NULL THEN
-    SELECT count(*) INTO t_comments FROM public.auction_comments c WHERE c.external_identity_id = ANY (ids);
     t_opened := t_comments <= 2000;
     IF t_opened THEN
       SELECT count(*), count(DISTINCT c.vehicle_id),

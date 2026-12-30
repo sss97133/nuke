@@ -393,7 +393,8 @@ INSERT INTO public.external_identities VALUES
  ('00000000-0000-0000-0000-0000000005e1', 'cars_and_bids', 'newcomer', NULL),
  ('00000000-0000-0000-0000-0000000005e2', 'pcarmarket', 'winsonly', NULL),
  ('00000000-0000-0000-0000-0000000005e3', 'bat', 'talksalot', NULL),
- ('00000000-0000-0000-0000-0000000005e4', 'bat', 'bidsalot', NULL);
+ ('00000000-0000-0000-0000-0000000005e4', 'bat', 'bidsalot', NULL),
+ ('00000000-0000-0000-0000-0000000005e5', 'pcarmarket', 'bidsonly', NULL);
 -- newcomer joined after the profiles were loaded: bids on lots 5 (twice, one of them superseded), 6 and 7, won 7; two
 -- comments on two cars beside its three bids stored as comments, and one comment on a duplicate lot row.
 UPDATE public.auction_events SET winning_bidder_external_identity_id = '00000000-0000-0000-0000-0000000005e1'
@@ -410,11 +411,19 @@ INSERT INTO public.auction_comments (vehicle_id, external_identity_id, comment_t
  ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-0000000005e1', 'observation', '00000000-0000-0000-0000-000000000405'),
  ('00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-0000000005e1', 'question', NULL),
  ('00000000-0000-0000-0000-000000000103', '00000000-0000-0000-0000-0000000005e1', 'question', '00000000-0000-0000-0000-000000000499');
--- winsonly is at a house that names its buyers and whose bids are not stored.
+-- winsonly won lots at a house that names its buyers, and no bid of it is stored.
 INSERT INTO public.auction_events (source, source_url, outcome, winning_bidder_external_identity_id) VALUES
  ('pcarmarket', 'https://www.pcarmarket.com/auction/1', 'sold', '00000000-0000-0000-0000-0000000005e2'),
  ('pcarmarket', 'https://www.pcarmarket.com/auction/2', 'sold', '00000000-0000-0000-0000-0000000005e2'),
- ('pcarmarket', 'https://www.pcarmarket.com/auction/3', 'reserve_not_met', '00000000-0000-0000-0000-0000000005e2');
+ ('pcarmarket', 'https://www.pcarmarket.com/auction/3', 'reserve_not_met', '00000000-0000-0000-0000-0000000005e2'),
+ ('pcarmarket', 'https://www.pcarmarket.com/auction/4', 'sold', '00000000-0000-0000-0000-0000000005e5');
+-- bidsonly is at the house that stores bids as comments and nowhere else: two on the lot it won, one on another, one on a
+-- duplicate lot row.
+INSERT INTO public.auction_comments (vehicle_id, external_identity_id, comment_type, auction_event_id)
+SELECT '00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-0000000005e5', 'bid', x.lot
+  FROM (SELECT id AS lot FROM public.auction_events WHERE source_url IN ('https://www.pcarmarket.com/auction/3', 'https://www.pcarmarket.com/auction/4')
+        UNION ALL SELECT id FROM public.auction_events WHERE source_url = 'https://www.pcarmarket.com/auction/4'
+        UNION ALL SELECT '00000000-0000-0000-0000-000000000499') x;
 -- talksalot has 2,001 comments, one of them a bid; bidsalot has 10,001 bids and a dated profile that says 40 auctions.
 INSERT INTO public.auction_comments (vehicle_id, external_identity_id, comment_type)
 SELECT '00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-0000000005e3',
@@ -440,7 +449,12 @@ BEGIN
 
   d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000005e2');
   PERFORM public.t_assert((public.t_measure(d, 'bidding', 'Wins')->>'value')::int = 2 AND public.t_measure(d, 'bidding', 'Win rate') IS NULL
-    AND public.t_section(d, 'bidding')->'coverage'->>'grain' = 'lots won', format('wins at a house whose bids are not stored; got %s', d));
+    AND public.t_section(d, 'bidding')->'coverage'->>'grain' = 'lots won', format('wins without a stored bid; got %s', d));
+
+  d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000005e5');
+  PERFORM public.t_assert((public.t_measure(d, 'bidding', 'Auctions entered')->>'value')::int = 2 AND (public.t_measure(d, 'bidding', 'Wins')->>'value')::int = 1
+    AND (public.t_measure(d, 'bidding', 'Win rate')->>'value')::numeric = 50 AND public.t_measure(d, 'talking', 'Comments') IS NULL,
+    format('bids stored only as comments are bids, not talk; got %s', d));
 
   d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000005e3');
   m := public.t_measure(d, 'talking', 'Comments');
