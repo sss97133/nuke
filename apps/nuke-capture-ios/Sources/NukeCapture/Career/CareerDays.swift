@@ -109,39 +109,40 @@ private struct CareerSessionRow: View {
     /// Left out where the list already says it.
     var place: String? = nil
     let open: () -> Void
+    @State private var whole = false
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         let detail = [place, session.photos > 0 ? CareerWords.photos(session.photos) : nil].compactMap { $0 }.joined(separator: " · ")
-        HStack(spacing: NukeSpace.sm) {
-            Button(action: open) {
-                if let car {
-                    NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(car.photo, width: 300), maxPixel: 300, name: title,
-                                    year: car.year, make: car.make, model: car.model, detail: detail) {
-                        reading
-                        CareerSaid(model: model, sessions: [session], key: session.id)
+        VStack(alignment: .leading, spacing: NukeSpace.xs) {
+            HStack(spacing: NukeSpace.sm) {
+                Button(action: open) {
+                    if let car {
+                        NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(car.photo, width: 300), maxPixel: 300, name: title,
+                                        year: car.year, make: car.make, model: car.model, detail: detail) {
+                            CareerSaid(model: model, sessions: [session], key: session.id)
+                        }
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(title).monospacedDigit()
+                            if !detail.isEmpty { Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                            CareerSaid(model: model, sessions: [session], key: session.id)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(title).monospacedDigit()
-                        if !detail.isEmpty { Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
-                        reading
-                        CareerSaid(model: model, sessions: [session], key: session.id)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
-                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("career.session.\(session.id)")
+                CareerMarks(model: model, sessions: [session], key: session.id, what: "\(title), \(CareerWords.day(session.day))")
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("career.session.\(session.id)")
-            CareerMarks(model: model, sessions: [session], key: session.id, what: "\(title), \(CareerWords.day(session.day))")
-        }
-    }
-
-    /// What the day is said to have been about, so there is something to answer.
-    @ViewBuilder private var reading: some View {
-        if let words = session.title {
-            Text(words).font(.footnote).lineLimit(type.isAccessibilitySize ? 6 : 3).accessibilityIdentifier("career.reading")
+            // What the day is said to have been about, so there is something to answer. A tap shows the rest of it.
+            if let words = session.title {
+                Text(words).font(.footnote).lineLimit(whole ? nil : type.isAccessibilitySize ? 6 : 3)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.snappy) { whole.toggle() } }
+                    .accessibilityIdentifier("career.reading")
+            }
         }
     }
 }

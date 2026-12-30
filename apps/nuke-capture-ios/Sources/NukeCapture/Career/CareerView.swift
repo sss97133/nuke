@@ -435,10 +435,12 @@ struct CareerMarks: View {
 
     var body: some View {
         let answers = CareerModel.Answers(sessions), offered = answers.offered(together: together)
+        // A tap that left a doubted day open has still been answered, and can be taken back.
+        let isOpen = !answers.open.isEmpty && !(offered.isEmpty && model.undo[key] != nil)
         HStack(spacing: 0) {
             if model.sending.contains(key) {
                 ProgressView().frame(width: NukeSize.minTap * 2, height: NukeSize.minTap)
-            } else if !answers.open.isEmpty {
+            } else if isOpen {
                 if !offered.isEmpty {
                     Button { Task { await model.confirm(offered, row: key) } } label: { mark("checkmark.circle", .green) }
                         .buttonStyle(.borderless)
