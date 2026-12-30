@@ -665,38 +665,6 @@ enum MagazineService {
                          production: prod, inside: inside, stockists: stockists, faces: faces)
     }
 
-    /// Intent capture — "I want to talk about buying this." POSTs to the web
-    /// `/api/mag/inquire`; the concierge triages in /studio. No price invented,
-    /// no checkout — a routed request for a human.
-    /// A stable per-install identity — minted once, persisted locally. The
-    /// concierge one-ask keys off this (`clientId`), NOT a typed contact: the
-    /// house already knows who the tester is, and OAuth replaces it later. Mirrors
-    /// the web's keychain-minted clientId (contact fields are gone).
-    static var clientId: String {
-        let key = "lofficiel.concierge.clientId"
-        if let existing = UserDefaults.standard.string(forKey: key) { return existing }
-        let id = UUID().uuidString
-        UserDefaults.standard.set(id, forKey: key)
-        return id
-    }
-
-    static func inquire(subjectKind: String, subject: String, slug: String, page: Int,
-                        message: String?) async throws {
-        guard let url = URL(string: "\(webBase)/api/mag/inquire") else { throw URLError(.badURL) }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = [
-            "subjectKind": subjectKind, "subject": subject,
-            "context": ["slug": slug, "page": page],
-            "message": message ?? "", "clientId": clientId]
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, resp) = try await URLSession.shared.data(for: req)
-        guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-            throw NSError(domain: "MagazineService", code: -1, userInfo: [NSLocalizedDescriptionKey: "inquiry failed"])
-        }
-    }
-
     /// The public web reader — source of truth for the entity-drill API.
     static let webBase = "https://lofficiel-concierge.vercel.app"
 

@@ -200,6 +200,52 @@ struct VesselStory: Codable, Hashable {
 @Observable final class MapGround {
     var pointsPerMetre = 0.0
     var heading = 0.0
+    /// Where the camera is now, step by step, and where it last came to rest.
+    var frame: MapFrame?
+    var rested: MapFrame?
+}
+
+/// At a flat pitch, MapKit's Mercator coordinates map linearly to screen
+/// points. Use the completed camera's rect and heading together. Asking an
+/// old MapProxy for a just-zoomed camera can return no projected addresses.
+struct MapFrame: Equatable {
+    let centre: MKMapPoint
+    let box: MKMapRect
+    let angle: Double
+
+    init(_ value:MapCameraUpdateContext) {
+        centre = MKMapPoint(x:value.rect.midX, y:value.rect.midY)
+        box = value.rect
+        angle = value.camera.heading * .pi / 180
+    }
+    static func == (a:Self,b:Self) -> Bool {
+        a.angle == b.angle && MKMapRectEqualToRect(a.box,b.box)
+    }
+    private func scale(_ size:CGSize) -> Double {
+        guard size.width > 0, size.height > 0, !box.isEmpty else { return 0 }
+        return (size.width*abs(cos(angle)) + size.height*abs(sin(angle))) / box.width
+    }
+    func pointsPerMetre(in size:CGSize) -> Double {
+        scale(size) * MKMapPointsPerMeterAtLatitude(centre.coordinate.latitude)
+    }
+    func point(_ at:CLLocationCoordinate2D,in size:CGSize) -> CGPoint? {
+        let scale = scale(size)
+        guard scale > 0 else { return nil }
+        let c = cos(angle), s = sin(angle), point = MKMapPoint(at)
+        let x = point.x-centre.x, y = point.y-centre.y
+        return CGPoint(x:size.width/2 + scale*(x*c+y*s),y:size.height/2 + scale*(y*c-x*s))
+    }
+    func coordinate(_ at:CGPoint,in size:CGSize) -> CLLocationCoordinate2D? {
+        let scale = scale(size)
+        guard scale > 0 else { return nil }
+        let c = cos(angle), s = sin(angle), x = (at.x-size.width/2)/scale, y = (at.y-size.height/2)/scale
+        return MKMapPoint(x:centre.x + x*c-y*s,y:centre.y + x*s+y*c).coordinate
+    }
+    func project(_ spots:[(id:String,at:CLLocationCoordinate2D)],in size:CGSize) -> [String:CGPoint] {
+        var projected: [String:CGPoint] = [:]
+        for spot in spots { projected[spot.id] = point(spot.at,in:size) }
+        return projected
+    }
 }
 
 /// The yacht itself, from its model or cut out of its photo, and sized by length; a symbol when there is no photo to cut.

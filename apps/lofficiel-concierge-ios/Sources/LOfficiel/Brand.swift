@@ -1,9 +1,4 @@
-// L’Officiel edition. Keep the unbranded operations and data browser available.
 import Foundation
-
-enum Brand {
-    static let magazineEnabled = true
-}
 
 /// The device identity requests are keyed on. Same storage key as before, so existing
 /// requests stay attached to this phone.

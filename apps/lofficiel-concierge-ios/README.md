@@ -1,7 +1,7 @@
 # L'Officiel St Barth (iOS)
 
 The guest's app for the island: what is open, what is free, where it is, and one way to ask the house. It reads Nuke's
-database with the public key. It writes only a guest's own request, saves and account.
+database with the public key. It writes only a guest's own request and messages. No account, no staff screens, no packages.
 
 - What every screen is and why: `docs/APP_MAP.md`. What the owner has rejected: `docs/CRITIQUE_LEDGER.md`.
 - Build: `xcodegen generate`, scheme `LOfficiel-iOS`, iOS 26, iPhone only.

@@ -1,8 +1,5 @@
-// IslandProofTests.swift — walks every tap path on live rows, screenshots each
-// screen to PROOF_DIR, and measures the hub's first load and a dossier open,
-// cold and warm. Run:
-//   PROOF_DIR=~/nuke-logs/.../ios-proof/<build> xcodebuild test -scheme LOfficiel-iOS …
-// (TEST_RUNNER_PROOF_DIR is forwarded into the runner as PROOF_DIR.)
+// IslandProofTests.swift — a villa's page and its request, on live rows, with a screenshot of each step.
+// PROOF_DIR also writes them to a folder (TEST_RUNNER_PROOF_DIR is forwarded into the runner as PROOF_DIR).
 
 import XCTest
 
@@ -17,8 +14,6 @@ final class IslandProofTests: XCTestCase {
         continueAfterFailure = true
         app = XCUIApplication()
         app.launchEnvironment["LOFFICIEL_UITEST"] = "1"
-        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "operations"
-        app.launchArguments += ["-mapImagery", "NO"]   // the default map, not a toggle left on by an earlier run
     }
 
     func shot(_ name: String) {
@@ -41,165 +36,6 @@ final class IslandProofTests: XCTestCase {
         }
     }
 
-    /// First pin or cluster on the map.
-    func firstMark() -> XCUIElement {
-        let pin = app.descendants(matching: .any).matching(identifier: "pin.villa").firstMatch
-        if pin.exists { return pin }
-        return app.descendants(matching: .any).matching(identifier: "cluster").firstMatch
-    }
-
-    func waitForMap(_ timeout: TimeInterval = 30) -> Double? {
-        let t0 = Date()
-        while Date().timeIntervalSince(t0) < timeout {
-            if app.descendants(matching: .any).matching(identifier: "pin.villa").firstMatch.exists
-                || app.descendants(matching: .any).matching(identifier: "cluster").firstMatch.exists {
-                return Date().timeIntervalSince(t0)
-            }
-            usleep(50_000)
-        }
-        return nil
-    }
-
-    func close() {
-        let x = app.buttons["Close"].firstMatch
-        if x.waitForExistence(timeout: 3) { x.tap() } else { app.swipeDown() }
-        sleep(1)
-    }
-
-    func test01_HubColdAndWarm() {
-        // Cold: wipe caches by launching with a reset flag.
-        app.launchEnvironment["LOFFICIEL_RESET_CACHE"] = "1"
-        let t0 = Date(); app.launch()
-        let mapReady = waitForMap()
-        XCTAssertNotNil(mapReady, "no pin or cluster appeared")
-        record("hub_first_pins_cold", Date().timeIntervalSince(t0))
-        sleep(3)
-        shot("01-hub-cold")
-        app.terminate()
-        // Warm: cache on disk.
-        app.launchEnvironment["LOFFICIEL_RESET_CACHE"] = "0"
-        let t1 = Date(); app.launch()
-        _ = waitForMap()
-        record("hub_first_pins_warm", Date().timeIntervalSince(t1))
-        sleep(2)
-        shot("02-hub-warm")
-    }
-
-    func test02_HeaderDefinitions() {
-        app.launch(); _ = waitForMap()
-        let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'datum.header.'"))
-        XCTAssertTrue(tiles.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 15))
-        let ids = tiles.allElementsBoundByIndex.map(\.identifier)
-        XCTAssertEqual(Set(ids).count, ids.count)
-        XCTAssertTrue(ids.contains("datum.header.stays_booked"))
-        let definitions = ["datum.header.stays_booked": "free to unavailable",
-                           "datum.header.stays_value": "cannot establish a sale",
-                           "datum.header.nye_fill": "at least one blocked night"]
-        for id in ids {
-            let tile = app.buttons[id].firstMatch
-            XCTAssertTrue(tile.wait(for: \.isHittable, toEqual: true, timeout: 5))
-            tile.tap()
-            let close = app.buttons["Close"].firstMatch
-            XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 6))
-            if let phrase = definitions[id] {
-                let explanation = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", phrase)).firstMatch
-                XCTAssertTrue(explanation.waitForExistence(timeout: 5))
-            }
-            shot("03-header-\(id.replacingOccurrences(of: "datum.header.", with: ""))")
-            close.tap()
-            XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        }
-    }
-
-    func test03_FilterAndPinDossier() {
-        app.launch(); _ = waitForMap()
-        let villas = app.buttons["filter.villa"]
-        XCTAssertTrue(villas.waitForExistence(timeout:5))
-        villas.tap()
-        sleep(2)
-        shot("04-filter-villas")
-
-        // MapKit can expose a member to accessibility while a cluster still
-        // covers its tap point. Follow the visible cluster until a free villa
-        // can be tapped between the controls and the list on this device.
-        let screen = app.frame
-        let space = CGRect(x:screen.width * 0.04, y:screen.height * 0.31,
-                           width:screen.width * 0.92, height:screen.height * 0.34)
-        let marks = app.descendants(matching:.any)
-        let dossier = marks.matching(identifier:"dossier.state").firstMatch
-        func target(_ rect:CGRect) -> XCUICoordinate {
-            app.coordinate(withNormalizedOffset:CGVector(dx:rect.midX/screen.width,dy:rect.midY/screen.height))
-        }
-        var opened: XCUICoordinate?
-        var missed = [CGPoint]()
-        func distance(_ box:CGRect) -> CGFloat {
-            hypot(box.midX - space.midX,box.midY - space.midY)
-        }
-        for step in 0..<6 {
-            // Each snapshot describes one settled camera. Asking MapKit for
-            // each of hundreds of pin frames separately mixes different views.
-            guard let root = try? app.snapshot() else { break }
-            var queue = [root]
-            var clusters = [CGRect](), pins = [CGRect]()
-            while let element = queue.popLast() {
-                if element.identifier == "cluster" { clusters.append(element.frame) }
-                if element.identifier == "pin.villa" { pins.append(element.frame) }
-                queue.append(contentsOf:element.children)
-            }
-            // The whole-island and district overviews can both contain
-            // virtual members in the snapshot. First drill through the two
-            // visible levels. Prefer a central, unoccluded pin from there.
-            let cluster = clusters.filter { space.contains($0) && !$0.isEmpty }.min {
-                distance($0) < distance($1)
-            }
-            let free = pins.filter { box in
-                space.contains(box) && !box.isEmpty &&
-                !clusters.contains(where:{ $0.insetBy(dx:-5,dy:-5).intersects(box) }) &&
-                !missed.contains(where:{ box.insetBy(dx:-4,dy:-4).contains($0) })
-            }.min { distance($0) < distance($1) }
-            if let cluster, step < 2 || free == nil {
-                shot("04-district-\(step)")
-                target(cluster).tap()
-                sleep(2)
-                missed.removeAll()
-            } else if let free {
-                shot("05-zoomed")
-                let pin = target(free)
-                let t0 = Date()
-                pin.tap()
-                if dossier.waitForExistence(timeout:5) {
-                    opened = pin
-                    record("dossier_open_cold",Date().timeIntervalSince(t0))
-                    break
-                }
-                missed.append(CGPoint(x:free.midX,y:free.midY))
-            } else { break }
-        }
-        guard let pin = opened else {
-            shot("05-no-visible-dossier")
-            XCTFail("No villa in the open map reached the dossier")
-            return
-        }
-        sleep(2)
-        shot("06-dossier-medium")
-        app.swipeUp(); sleep(1)
-        shot("07-dossier-large")
-        dossier.tap(); sleep(1); shot("08-dossier-state-definition"); close()
-        let rates = app.descendants(matching: .any).matching(identifier: "dossier.rates").firstMatch
-        if rates.exists {
-            // The nights and the request come first, so the rates can start below the fold.
-            for _ in 0..<4 where !rates.isHittable { app.swipeUp() }
-            sleep(1); shot("09-dossier-rates")
-        }
-        app.swipeUp(); sleep(1); shot("10-dossier-bottom")
-        app.buttons["dossier.close"].firstMatch.tap(); sleep(1)
-        // Warm dossier: same pin again.
-        let t1 = Date()
-        pin.tap()
-        XCTAssertTrue(dossier.waitForExistence(timeout:10))
-        record("dossier_open_warm", Date().timeIntervalSince(t1))
-    }
-
     /// A villa page opened directly (debug hook), timed to its night strip and rates. This one has both.
     func test03b_VillaDossier() {
         app.launchEnvironment["LOFFICIEL_DEBUG_UNIT"] = "sbh-lurin-nirvana"
@@ -213,42 +49,6 @@ final class IslandProofTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "dossier.rates").firstMatch.exists)
         shot("09c-villa-rates")
         app.swipeUp(); sleep(1); shot("09d-villa-bottom")
-    }
-
-    func test04_DrawerFeedAndTonight() {
-        app.launch(); _ = waitForMap()
-        let drawer = app.descendants(matching: .any).matching(identifier: "hub.drawer").firstMatch
-        if drawer.exists { drawer.swipeUp(); sleep(1) }
-        shot("11-drawer-bookings")
-        let tonight = app.buttons["Tonight"].firstMatch
-        if tonight.exists { tonight.tap(); sleep(1); shot("12-drawer-tonight") }
-        let card = app.buttons.matching(identifier: "feed.card").firstMatch
-        if app.buttons["Calendar changes"].exists { app.buttons["Calendar changes"].tap(); sleep(1) }
-        if card.exists { card.tap(); sleep(2); shot("13-feed-card-opens-villa"); close() }
-    }
-
-    func test05_TrayNewsLibrary() {
-        app.launch(); _ = waitForMap()
-        app.buttons["hub.requests"].tap(); sleep(2); shot("14-requests-tray"); close()
-        let news = app.buttons["hub.whatsnew"]
-        _ = news.waitForExistence(timeout: 5)
-        for _ in 0..<3 where !app.otherElements["whatsnew"].exists && !app.navigationBars["What's new"].exists {
-            news.tap(); sleep(1)
-        }
-        shot("15-whats-new"); close()
-        // The L’Officiel edition exposes the reading room from the island too.
-        let library = app.buttons["hub.library"].firstMatch
-        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 6))
-        library.tap()
-        let exit = app.buttons["Close the reading room"].firstMatch
-        XCTAssertTrue(exit.wait(for: \.isHittable, toEqual: true, timeout: 8))
-        shot("15a-reading-room-from-the-island")
-        exit.tap()
-        XCTAssertTrue(exit.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(library.wait(for: \.isHittable, toEqual: true, timeout: 6))
-        shot("15b-reading-room-return")
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reopened'")).firstMatch.tap(); sleep(1); shot("16-feed-freed")
-        shot("17-back-on-island")
     }
 
     /// The disconnected path must work without calling the submission RPC.

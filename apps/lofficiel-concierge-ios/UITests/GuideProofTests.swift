@@ -1851,6 +1851,7 @@ final class GuideProofTests: XCTestCase {
         XCTAssertEqual(field.value as? String,"Chloe")
     }
 
+    /// The app has no account, so nothing in it asks a guest to sign in, and no staff screen is a tap away.
     func testGuestAccessToPrint() {
         tap("Search the island")
         let field = app.searchFields.firstMatch
@@ -1858,19 +1859,17 @@ final class GuideProofTests: XCTestCase {
         field.tap()
         field.typeText("Hermes")
         XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:5))
-        let research = app.descendants(matching:.any)["archive.research"].firstMatch
-        XCTAssertTrue(research.waitForExistence(timeout:15))
-        research.tap()
-        let login = app.buttons.matching(NSPredicate(format:"label == 'Sign in'")).firstMatch
-        XCTAssertTrue(login.waitForExistence(timeout:4))
-        XCTAssertFalse(app.staticTexts["Index coverage"].firstMatch.exists)
+        app.swipeUp()
         capture("Guest can read print")
-        login.tap()
-        XCTAssertTrue(app.staticTexts["Continue with email"].firstMatch.waitForExistence(timeout:6) || app.buttons["Continue with email"].firstMatch.exists)
-        capture("Existing sign in")
-        tap("Done")
-        XCTAssertTrue(app.staticTexts["archive.count"].firstMatch.waitForExistence(timeout:5))
-        XCTAssertEqual(field.value as? String,"Hermes")
+        let staff = NSPredicate(format:"label IN {'Sign in','Account','Brand research','House key','Island data & availability'}")
+        XCTAssertFalse(app.descendants(matching:.any).matching(staff).firstMatch.exists)
+        app.terminate()
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "plans"
+        app.launch()
+        XCTAssertTrue(app.descendants(matching:.any)["plans.consult"].firstMatch.waitForExistence(timeout:12))
+        app.swipeUp()
+        capture("Plans without staff screens")
+        XCTAssertFalse(app.descendants(matching:.any).matching(staff).firstMatch.exists)
     }
 
     func testPrintIndexDuringRefresh() {
@@ -1887,7 +1886,6 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(count.label.contains("44 pages"))
         XCTAssertTrue(app.staticTexts["archive.saved"].firstMatch.waitForExistence(timeout:3))
         XCTAssertTrue(app.buttons["Try again"].firstMatch.waitForExistence(timeout:4))
-        XCTAssertFalse(app.descendants(matching:.any)["archive.research"].firstMatch.exists)
         capture("Brand results")
         tap("Riviera")
         XCTAssertTrue(count.label.contains("17 pages"))

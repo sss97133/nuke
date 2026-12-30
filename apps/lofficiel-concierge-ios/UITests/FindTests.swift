@@ -205,6 +205,84 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(free.waitForExistence(timeout: 5))
     }
 
+    /// The list's stay goes with the guest onto the map, the dots are the same count, and a green dot opens that villa for
+    /// that night.
+    func testVillasFreeOnTheMap() throws {
+        launch()
+        let row = app.buttons["kind.villas"].firstMatch
+        try XCTSkipUnless(row.waitForExistence(timeout: 15), "No villa calendar could be read")
+        reach(row)
+        row.tap()
+        let free = app.staticTexts["villas.free"].firstMatch, stay = app.staticTexts["villas.stay"].firstMatch
+        let bars = app.descendants(matching: .any)["villas.arrival"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        func slide(to part: Double) { bars.coordinate(withNormalizedOffset: CGVector(dx: part, dy: 0.5)).tap() }
+        slide(to: 0.2)
+        let chosen = stay.label, count = free.label
+        XCTAssertTrue(chosen.hasPrefix("The night of "), chosen)
+        app.buttons["browse.map"].firstMatch.tap()
+
+        XCTAssertTrue(app.buttons["map.kind.villa"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["map.kind.villa"].firstMatch.isSelected)
+        XCTAssertTrue(free.waitForExistence(timeout: 8))
+        XCTAssertEqual(stay.label, chosen)
+        XCTAssertEqual(free.label, count)
+        let dots = app.descendants(matching: .any)["map.villas"].firstMatch
+        XCTAssertTrue(dots.waitForExistence(timeout: 12))
+        XCTAssertTrue((dots.value as? String ?? "").hasPrefix(count.prefix { $0.isNumber } + " free of "), dots.value as? String ?? "")
+        sleep(4)
+        capture("villas on the map in January")
+        slide(to: 0.01)
+        XCTAssertTrue(stay.label.hasPrefix("Tonight"), stay.label)
+        capture("villas on the map tonight")
+        slide(to: 0.2)
+        XCTAssertEqual(stay.label, chosen)
+
+        // Dots that touch come apart first, so a second or third tap can be needed.
+        let close = app.buttons["dossier.close"].firstMatch
+        for _ in 0..<4 where !close.exists {
+            guard let dot = greenDot(in: dots.frame) else { return XCTFail("No green dot in the picture") }
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dot.x, dy: dot.y)).tap()
+            _ = close.waitForExistence(timeout: 3)
+            if !close.exists { capture("closer") }
+        }
+        XCTAssertTrue(close.exists)
+        let state = app.buttons["dossier.state"].firstMatch
+        XCTAssertTrue(state.waitForExistence(timeout: 12))
+        XCTAssertTrue(state.label.hasPrefix("Marked free"), state.label)
+        XCTAssertFalse(state.label.contains("tonight"), state.label)
+        capture("the villa under the dot")
+        close.tap()
+        XCTAssertTrue(app.staticTexts["villas.seen"].firstMatch.exists || free.exists)
+        XCTAssertEqual(stay.label, chosen)
+        capture("back on the map")
+    }
+
+    /// The middle of a free villa's dot in part of the screen, found in the picture as a guest finds it.
+    private func greenDot(in area: CGRect) -> CGPoint? {
+        let image = XCUIScreen.main.screenshot().image
+        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        guard let data = context.data else { return nil }
+        let scale = CGFloat(cg.width) / app.windows.firstMatch.frame.width
+        let pixels = data.bindMemory(to: UInt8.self, capacity: cg.width * cg.height * 4)
+        // Clear of the chips above and the buttons at the foot.
+        let part = area.insetBy(dx: 24, dy: 0)
+        for y in stride(from: Int((part.minY + 190) * scale), to: Int((part.maxY - 110) * scale), by: 2) {
+            var run = 0
+            for x in Int(part.minX * scale)..<Int(part.maxX * scale) {
+                let i = (y * cg.width + x) * 4
+                let green = pixels[i] < 90 && pixels[i + 1] > 180 && pixels[i + 2] < 120
+                if green { run += 1; continue }
+                if run >= 18 { return CGPoint(x: (CGFloat(x) - CGFloat(run) / 2) / scale, y: CGFloat(y) / scale + 2) }
+                run = 0
+            }
+        }
+        return nil
+    }
+
     /// The yacht list is a page here and a sheet over the map; both open the same yacht.
     func testYachtsHaveAPage() throws {
         launch()

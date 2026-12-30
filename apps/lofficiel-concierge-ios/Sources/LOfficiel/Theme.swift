@@ -17,10 +17,6 @@ import CoreText
 // gray-on-gray.
 
 extension Color {
-    /// Near-white editorial paper (#FAFAF8) — the fixed light pigment.
-    static let lofficielPaper = Color(red: 0.980, green: 0.980, blue: 0.972)
-    /// Near-black ink (#131312) — the fixed dark pigment.
-    static let lofficielInk = Color(red: 0.075, green: 0.075, blue: 0.071)
     /// The house red (#DE0017) — the one accent, used sparingly.
     static let lofficielRed = Color(red: 0.871, green: 0.000, blue: 0.090)
 
@@ -302,5 +298,14 @@ struct SectionLabel: View {
             .font(.avenir(10, .semibold))
             .kerning(1.4)
             .foregroundStyle(Color.roomInkFaint)
+    }
+}
+
+extension OpenURLAction.Result {
+    /// What every `Link` does: a web page opens over the app, never in Safari (L1).
+    /// An address still opens in Maps and a number in Phone.
+    static func overTheApp(_ url: URL) -> Self {
+        ["http", "https"].contains(url.scheme) && url.host() != "maps.apple.com"
+            ? .systemAction(prefersInApp: true) : .systemAction
     }
 }

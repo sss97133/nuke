@@ -121,9 +121,9 @@ struct IslandPlace: Codable, Hashable, Identifiable {
 }
 
 /// The ways into the island. Special dates are the programme's one-off
-/// events; the rest are places.
+/// events and villas have their calendars; the rest are places.
 enum IslandKind: String, CaseIterable, Identifiable {
-    case special, restaurant, beach, activity, shop, hotel, grocery, service
+    case special, villa, restaurant, beach, activity, shop, hotel, grocery, service
     var id: String { rawValue }
     /// The kinds the island's lists hold a place for.
     @MainActor static var places: [IslandKind] {
@@ -133,6 +133,7 @@ enum IslandKind: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .special: "Special events"
+        case .villa: "Villas"
         case .restaurant: "Eat & drink"
         case .shop: "Shopping"
         case .hotel: "Hotels"
@@ -145,6 +146,7 @@ enum IslandKind: String, CaseIterable, Identifiable {
     var glyph: String {
         switch self {
         case .special: "sparkles"
+        case .villa: "house"
         case .restaurant: "fork.knife"
         case .shop: "bag"
         case .hotel: "bed.double"
@@ -495,5 +497,28 @@ struct PlacePage: View {
                 }.foregroundStyle(.secondary).multilineTextAlignment(.trailing)
             }.font(.subheadline.weight(.medium)).padding(.vertical,6).frame(minHeight:48).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier(id)
+    }
+}
+
+struct VenueRow: View {
+    let name: String
+    let area: String?
+    let night: VenueNight
+    private var tint: Color { night.table == .request ? Color.orange : .secondary }
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "fork.knife").foregroundStyle(tint).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.subheadline.weight(.semibold))
+                let detail = [area, night.meal].compactMap { $0 }.joined(separator: " · ")
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment:.trailing,spacing:4) {
+                Text(night.reading).font(.footnote.weight(.semibold))
+                Text(night.readTime(.now)).font(.caption2).foregroundStyle(.secondary)
+            }.multilineTextAlignment(.trailing)
+        }
+        .contentShape(Rectangle())
     }
 }

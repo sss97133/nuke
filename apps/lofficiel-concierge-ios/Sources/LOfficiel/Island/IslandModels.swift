@@ -15,14 +15,6 @@ enum PinKind: String, Codable, CaseIterable, Identifiable {
         case .harbour: return "sailboat.fill"
         }
     }
-    var plural: String {
-        switch self {
-        case .villa: return "Villas"
-        case .restaurant: return "Tables"
-        case .event: return "Tonight"
-        case .harbour: return "Harbour"
-        }
-    }
     init(loose: String) {
         switch loose.lowercased() {
         case "restaurant", "table", "table_shift", "dining", "bar", "beach_club": self = .restaurant
@@ -89,52 +81,6 @@ struct IslandPin: Identifiable, Hashable, Codable {
         default: return "tonight unknown"
         }
     }
-}
-
-struct BookingCard: Identifiable, Hashable, Codable {
-    let id: String
-    let unitId: String
-    let area: String?
-    let bedrooms: Int?
-    let nightStart: Date?
-    let nightEnd: Date?
-    let nights: Int?
-    let valueUSD: Double?
-    let isEstimate: Bool
-    let observedAt: Date?
-    let change: String?        // booked | released
-    let rateSource: String?
-}
-
-struct IslandFact: Identifiable, Hashable, Codable {
-    var id: String { key }
-    let key: String
-    let label: String?
-    let value: Double?
-    let low: Double?
-    let high: Double?
-    let unit: String?
-    let asOf: Date?
-    let isEstimate: Bool
-    let method: String?
-    let source: String?
-}
-
-struct TonightEvent: Identifiable, Hashable, Codable {
-    let id: String
-    let headline: String
-    let note: String?
-    let startsAt: Date?
-    let endsAt: Date?
-    let source: String?
-    let venue: String?
-    let area: String?
-    let lat: Double?
-    let lon: Double?
-    let orgId: String?
-    /// Source tags, e.g. utility_outage for island-wide water/power notices.
-    var fits: [String]? = nil
-    var isNotice: Bool { fits?.contains("utility_outage") ?? false }
 }
 
 struct VenueNight: Identifiable, Hashable, Codable {
@@ -212,33 +158,3 @@ extension VenueNight {
     }
 }
 
-/// Formatting helpers used across the island.
-enum Fmt {
-    static func usd(_ v: Double?) -> String {
-        guard let v else { return "—" }
-        switch abs(v) {
-        case 1_000_000...: return String(format: "$%.1fM", v / 1_000_000)
-        case 10_000...: return String(format: "$%.0fk", v / 1_000)
-        case 1_000...: return String(format: "$%.1fk", v / 1_000)
-        default: return String(format: "$%.0f", v)
-        }
-    }
-    static func pct(_ v: Double?) -> String {
-        guard let v else { return "—" }
-        return "\(Int((v * 100).rounded()))%"
-    }
-    static func count(_ v: Double?) -> String {
-        guard let v else { return "—" }
-        if v >= 10_000 { return String(format: "%.1fk", v / 1000) }
-        return NumberFormatter.localizedString(from: NSNumber(value: Int(v.rounded())), number: .decimal)
-    }
-    private static let day: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d MMM"; f.timeZone = TimeZone(identifier: "UTC"); return f
-    }()
-    static func span(_ a: Date?, _ b: Date?) -> String {
-        guard let a else { return "dates unknown" }
-        guard let b else { return day.string(from: a) }
-        return "\(day.string(from: a)) → \(day.string(from: b))"
-    }
-    static func day(_ d: Date?) -> String { d.map { day.string(from: $0) } ?? "—" }
-}

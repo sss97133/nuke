@@ -55,8 +55,9 @@ struct GuideMap: View {
     @State private var listsYachts = false
     @State private var listsVillas = false
     private var showsModelHomes: Bool {
-        origin == nil && directory == nil && kind == nil && !live.villaModels.isEmpty
+        origin == nil && directory == nil && (kind == nil || kind == .villa) && !live.villaModels.isEmpty
     }
+    @State private var villa: IslandPin?
     @Environment(\.scenePhase) private var scenePhase
     // Keep the 3D archive reachable even if every reported yacht has since left.
     // Other programme dates must never inherit these last known positions.
@@ -87,7 +88,7 @@ struct GuideMap: View {
         return mapped.map(\.place).filter { ids.insert($0.id).inserted }
     }
     @State private var mapSize: CGSize = .zero
-    @State private var footprint: Footprint?
+    @State private var footprint: MapFrame?
     private var hasFrame:Bool { footprint != nil && mapSize.width > 0 }
     private var visiblePlaces: [IslandEdition.Place] {
         // The Map is measured inside its safeAreaInset. It already excludes
@@ -368,6 +369,10 @@ struct GuideMap: View {
                         Spacer()
                         GlassButton(kind == nil ? "Back to events":"Back to the map","xmark") { store.directoryPin = nil; frameDay() }
                     }.frame(minHeight:100).padding(.horizontal,Edition.margin)
+                } else if kind == .villa {
+                    VillaMapPanel(ground:ground,size:mapSize,expanded:expanded,handle:handle,
+                                  toggle:{ resize(expanded ? .both:.listings) },open:{ villa = $0 })
+                        .frame(height:wide ? nil:listHeight(geo.size.height))
                 } else if let kind {
                     kindPanel(kind)
                         .frame(height:wide ? nil:listHeight(geo.size.height))
@@ -437,39 +442,7 @@ struct GuideMap: View {
         #endif
     }
 
-    // At a flat pitch, MapKit's Mercator coordinates map linearly to screen
-    // points. Use the completed camera's rect and heading together. Asking an
-    // old MapProxy for a just-zoomed camera can return no projected addresses.
-    private struct Footprint {
-        let centre: MKMapPoint
-        let box: MKMapRect
-        let angle: Double
-
-        init(_ value:MapCameraUpdateContext) {
-            centre = MKMapPoint(x:value.rect.midX, y:value.rect.midY)
-            box = value.rect
-            angle = value.camera.heading * .pi / 180
-        }
-        func pointsPerMetre(in size:CGSize) -> Double {
-            guard size.width > 0, size.height > 0, !box.isEmpty else { return 0 }
-            return (size.width*abs(cos(angle)) + size.height*abs(sin(angle))) / box.width * MKMapPointsPerMeterAtLatitude(centre.coordinate.latitude)
-        }
-        func project(_ spots:[(id:String,at:CLLocationCoordinate2D)],in size:CGSize) -> [String:CGPoint] {
-            let c = cos(angle),s = sin(angle)
-            guard size.width > 0, size.height > 0, !box.isEmpty else { return [:] }
-            let scale = (size.width*abs(c) + size.height*abs(s)) / box.width
-            var projected: [String:CGPoint] = [:]
-            for spot in spots {
-                let point = MKMapPoint(spot.at)
-                let x = point.x-centre.x, y = point.y-centre.y
-                projected[spot.id] = CGPoint(x:size.width/2 + scale*(x*c+y*s),
-                                             y:size.height/2 + scale*(y*c-x*s))
-            }
-            return projected
-        }
-    }
-
-    private func project(_ value:Footprint?) {
+    private func project(_ value:MapFrame?) {
         guard let value else { return }
         let next = value.project(places.compactMap { place in
             guard let lat = place.latitude, let lon = place.longitude else { return nil }
@@ -553,17 +526,22 @@ struct GuideMap: View {
                 }
             }.mapStyle(imagery ? MapStyle.imagery(elevation:.flat):.standard(elevation:.flat,pointsOfInterest:.excludingAll))
                 .mapControls { MapCompass() }
+                .overlay { if kind == .villa && directory == nil { VillaDots(ground:ground) } }
+                .onTapGesture { if kind == .villa && directory == nil { touch($0) } }
                 .onGeometryChange(for:CGSize.self) { $0.size } action: { size in
                     mapSize = size
                     project(footprint)
                 }
                 .onMapCameraChange(frequency:.continuous) { context in
-                    ground.pointsPerMetre = Footprint(context).pointsPerMetre(in:mapSize)
+                    let now = MapFrame(context)
+                    ground.pointsPerMetre = now.pointsPerMetre(in:mapSize)
                     ground.heading = context.camera.heading
+                    if kind == .villa { ground.frame = now }
                 }
                 .onMapCameraChange(frequency:.onEnd) { context in
-                    let value = Footprint(context)
+                    let value = MapFrame(context)
                     footprint = value
+                    ground.frame = value; ground.rested = value
                     harbourScale = context.region.span.longitudeDelta < 0.045
                     project(value)
                 }
@@ -571,6 +549,9 @@ struct GuideMap: View {
                 .onChange(of:yachts) { project(footprint) }
                 .sheet(item:$vessel) { yacht in
                     NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large])
+                }
+                .sheet(item:$villa) { pin in
+                    UnitDossier(pin:pin,onShowOnMap:{ chosen in villa = nil; store.directoryPin = chosen },night:store.villaStay.night)
                 }
                 .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts) { listsYachts = false; approach($0) }.presentationDetents([.medium,.large]) }
                 .sheet(isPresented: $listsVillas) {
@@ -734,6 +715,7 @@ struct GuideMap: View {
         ScrollView(.horizontal) {
             HStack(spacing:7) {
                 chip("Events",nil)
+                if !live.villaNights.isEmpty || kind == .villa { chip(IslandKind.villa.title,.villa) }
                 ForEach(IslandKind.places) { chip($0.title,$0) }
             }.padding(.horizontal,Edition.margin)
         }.scrollIndicators(.hidden).dynamicTypeSize(...DynamicTypeSize.xLarge)
@@ -751,6 +733,26 @@ struct GuideMap: View {
                 .frame(minHeight:44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected:[])
             .accessibilityIdentifier("map.kind." + (value?.rawValue ?? "events"))
+    }
+
+    /// A tap goes to the villa under it: a free one before one that is taken. Several together come closer first.
+    private func touch(_ at:CGPoint) {
+        let stay = store.villaStay
+        guard let calendar = stay.calendar, let answer = stay.answer, let frame = ground.rested else { return }
+        let free = Set(answer.free.map(\.id)), (width,points) = VillaDots.place(calendar,frame,in:mapSize)
+        let near = zip(calendar.villas,points).compactMap { villa,point in
+            point.map { (villa:villa,away:hypot($0.x - at.x,$0.y - at.y),free:free.contains(villa.id)) }
+        }.filter { $0.away < 24 }.sorted { $0.away < $1.away }
+        let choice = near.filter(\.free)
+        guard let first = choice.first ?? near.first else { return }
+        if choice.count > 1 && choice[1].away - first.away < width && frame.box.width > MKMapSize.world.width / 40_000 {
+            guard let middle = frame.coordinate(at,in:mapSize) else { return }
+            let span = MKCoordinateRegion(frame.box).span
+            withAnimation(reduceMotion ? nil:.smooth) {
+                camera = .region(.init(center:middle,span:.init(latitudeDelta:span.latitudeDelta/3,longitudeDelta:span.longitudeDelta/3)))
+            }
+            Haptics.select()
+        } else { villa = first.villa.pin }
     }
 
     private func dot(_ selected: Bool) -> some View {
@@ -811,12 +813,14 @@ struct GuideMap: View {
             HStack(spacing:6) {
                 // Same controls and island day as the Guide. One piece of
                 // glass provides contrast over the moving map, in either style.
-                ViewThatFits(in:.horizontal) {
-                    mapDate(short:false)
-                    mapDate(short:true)
+                if kind != .villa {
+                    ViewThatFits(in:.horizontal) {
+                        mapDate(short:false)
+                        mapDate(short:true)
+                    }
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .glassEffect(.regular.interactive(),in:Capsule())
                 }
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .glassEffect(.regular.interactive(),in:Capsule())
                 Spacer(minLength:0)
                 controls
                 GlassButton("Search the island","magnifyingglass") { store.follow(.search) }

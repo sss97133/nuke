@@ -19,7 +19,6 @@ struct MagazineShelfView: View {
     @State private var reading: MagazineService.Issue?
     @State private var readingPage = 1
     @State private var showCloset = false
-    @State private var showHouse = false
     @StateObject private var closet = Closet.shared
     // The room had NO exit — a fullScreenCover with the nav bar hidden and no
     // dismiss anywhere (nav audit 2026-07-18, trap #1: force-quit required).
@@ -61,18 +60,6 @@ struct MagazineShelfView: View {
                     .accessibilityLabel("Close the reading room")
                 }
                 HStack(spacing: 8) {
-                    // The publisher's own profile — the magazine drills to its
-                    // house like any other entity (org-profile doctrine).
-                    Button { Haptics.select(); showHouse = true } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "building.columns").font(.system(size: 12))
-                            Text("The house").font(.avenir(11, .semibold))
-                        }
-                        .foregroundStyle(Color.roomInk)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .overlay(Capsule().stroke(Color.roomHairline, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
                     Button { Haptics.select(); showCloset = true } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "square.grid.2x2").font(.system(size: 12))
@@ -92,11 +79,6 @@ struct MagazineShelfView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal).padding(.top, 8).padding(.bottom, 4)
-            // On the header block, not the ScrollView — it already owns a sheet
-            // (the two-`.sheet`-one-view pitfall).
-            .sheet(isPresented: $showHouse) {
-                DossierSheet(pin: .bare(orgId: Config.houseOrgId, name: Config.houseOrgName))
-            }
 
             if issues.isEmpty && loadError == nil {
                 ProgressView("Opening the reading room…")

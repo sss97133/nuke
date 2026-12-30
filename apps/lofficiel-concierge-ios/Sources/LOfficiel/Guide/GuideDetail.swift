@@ -32,7 +32,7 @@ struct GuideDetail: View {
             }
             else {
                 ContentUnavailableView("Listing changed",systemImage:"calendar.badge.exclamationmark",
-                                       description:Text("This date is no longer in the current selection. Check with the desk."))
+                                       description:Text("This date is no longer in the current selection. Ask the house."))
             }
         }.background(Color.roomBackground).navigationBarTitleDisplayMode(.inline)
             .navigationTitle(store.event(id).map { IslandDay.label($0.day,"EEE, d MMM") } ?? "Programme")
