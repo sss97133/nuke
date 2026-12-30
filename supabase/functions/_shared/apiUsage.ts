@@ -18,6 +18,7 @@
  */
 
 import { authenticateRequest as checkCaller, type AuthOptions, type AuthResult, logApiUsage as insertUsage } from "./apiKeyAuth.ts";
+import { checkRateLimit, getClientIp } from "./rateLimit.ts";
 
 declare const EdgeRuntime: { waitUntil(work: Promise<unknown>): void } | undefined;
 
@@ -40,6 +41,84 @@ export interface UsageNote {
 export interface ApiCaller extends AuthResult {
   /** assistant_platforms.key of the agent this key belongs to. Unset for a signed-in person and for the service key. */
   agent?: string;
+  /** api_keys.id of the key that made the call (check_api_key_rate_limit answers it). Unset without a key. */
+  keyId?: string;
+  /** True when the caller sent no credential and an endpoint that reads public data let it in (`anonymous` option). */
+  anonymous?: boolean;
+}
+
+/**
+ * Limits for a caller who sends no credential, on an endpoint that serves public data only. Three counters, all in
+ * rate_limits through rate_limit_increment: this endpoint per IP per minute, every anonymous endpoint per IP per hour,
+ * and this endpoint for all anonymous callers together per minute (one IP header can be forged; the shared ceiling
+ * bounds the database either way). A counter that cannot be read refuses the call: anonymous reads fail closed.
+ */
+export interface AnonymousLimits {
+  perIpPerMinute: number;
+  perIpPerHour: number;
+  allPerMinute: number;
+}
+
+export interface ApiAuthOptions extends AuthOptions {
+  /** Let a caller with no credential in, under these limits. Omit it and such a caller gets 401, as before. */
+  anonymous?: AnonymousLimits;
+}
+
+/** A bearer that only names the project (the publishable key, or a legacy anon JWT), which proves no identity. */
+function isProjectKeyOnly(token: string): boolean {
+  if (token.startsWith("sb_publishable_")) return true;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+    return payload?.role === "anon";
+  } catch {
+    return false;
+  }
+}
+
+/** Did the request carry a credential? A wrong, expired or revoked one still counts: it is answered 401, not let in. */
+export function sentCredential(req: Request): boolean {
+  if (req.headers.get("X-API-Key")) return true;
+  const authz = req.headers.get("Authorization");
+  if (!authz) return false;
+  const token = authz.replace(/^Bearer\s+/i, "").trim();
+  return token.length > 0 && !isProjectKeyOnly(token);
+}
+
+// deno-lint-ignore no-explicit-any
+async function admitAnonymous(req: Request, supabase: any, endpoint: string, limits: AnonymousLimits): Promise<ApiCaller> {
+  const ip = getClientIp(req);
+  const [minute, hour, all] = await Promise.all([
+    checkRateLimit(supabase, ip, { namespace: `api-v1-${endpoint}-anon`, windowSeconds: 60, maxRequests: limits.perIpPerMinute }),
+    checkRateLimit(supabase, ip, { namespace: "api-v1-anon-hour", windowSeconds: 3600, maxRequests: limits.perIpPerHour }),
+    checkRateLimit(supabase, "all", { namespace: `api-v1-${endpoint}-anon-all`, windowSeconds: 60, maxRequests: limits.allPerMinute }),
+  ]);
+  // checkRateLimit answers count 0 only when it could not count (it fails open); a counted call is at least 1.
+  if (minute.count === 0 || hour.count === 0 || all.count === 0) {
+    return { userId: null, error: "Rate limiter unavailable; retry shortly or use an API key", status: 503, headers: { "Retry-After": "30" } };
+  }
+  const refused = [minute, hour, all].find((r) => !r.allowed);
+  if (refused) {
+    const shared = refused === all;
+    return {
+      userId: null,
+      status: 429,
+      error: shared
+        ? "Too many anonymous requests to this endpoint right now. Retry shortly, or use a free API key."
+        : `Anonymous rate limit reached. Retry after ${refused.retryAfter ?? 60} seconds, or use a free API key.`,
+      headers: { "Retry-After": String(refused.retryAfter ?? 60) },
+    };
+  }
+  return {
+    userId: null,
+    anonymous: true,
+    headers: {
+      "X-RateLimit-Limit": String(limits.perIpPerMinute),
+      "X-RateLimit-Remaining": String(minute.remaining),
+      "X-RateLimit-Reset": String(minute.resetAt),
+    },
+  };
 }
 
 // deno-lint-ignore no-explicit-any
@@ -100,8 +179,10 @@ async function finishUsage(req: Request, status: number, ms: number): Promise<vo
 }
 
 /** apiKeyAuth.authenticateRequest, with the row the limiter opened kept for this request and the agent named. */
-export async function authenticateRequest(req: Request, supabase: Client, options: AuthOptions): Promise<ApiCaller> {
+export async function authenticateRequest(req: Request, supabase: Client, options: ApiAuthOptions): Promise<ApiCaller> {
+  if (options.anonymous && !sentCredential(req)) return admitAnonymous(req, supabase, options.endpoint, options.anonymous);
   let agent: string | undefined;
+  let keyId: string | undefined;
   const auth = await checkCaller(req, {
     auth: supabase.auth,
     rpc: async (fn: string, args: Record<string, unknown>) => {
@@ -109,11 +190,12 @@ export async function authenticateRequest(req: Request, supabase: Client, option
       if (fn === "check_api_key_rate_limit" && answer.data?.allowed) {
         openUsage(req, supabase, answer.data);
         if (typeof answer.data.agent === "string") agent = answer.data.agent;
+        if (typeof answer.data.key_id === "string") keyId = answer.data.key_id;
       }
       return answer;
     },
   }, options);
-  return agent ? { ...auth, agent } : auth;
+  return { ...auth, ...(agent ? { agent } : {}), ...(keyId ? { keyId } : {}) };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

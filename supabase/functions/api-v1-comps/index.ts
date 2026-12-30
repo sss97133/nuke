@@ -28,6 +28,7 @@ const headers = {
 };
 
 const RPC_TIMEOUT_MS = 9000;
+const ANON_LIMITS = { perIpPerMinute: 10, perIpPerHour: 100, allPerMinute: 60 };
 
 function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -76,11 +77,19 @@ Deno.serve(reportUsage(async (req) => {
     const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseKey);
 
-    // --- Auth (fire-and-forget for rate-limiting; don't block data query) ---
-    // Comps data is public auction results — no auth required for reads.
-    const authPromise = authenticateRequest(req, supabase, {
-      endpoint: "comps",
-    }).catch(() => {});
+    // --- Auth: comps are public auction results, so a caller with no credential is let in under the anonymous limits
+    // (per IP per minute and hour, and for all anonymous callers together). A credential that is sent must be valid.
+    const auth = await authenticateRequest(req, supabase, { endpoint: "comps", anonymous: ANON_LIMITS });
+    if (auth.error || (!auth.userId && !auth.anonymous && !auth.isServiceRole && !auth.keyId)) {
+      return new Response(JSON.stringify({ error: auth.error ?? "Unauthorized" }), {
+        status: auth.status ?? 401,
+        headers: { ...headers, ...(auth.headers ?? {}), "Content-Type": "application/json" },
+      });
+    }
+    // A vehicle named by id or VIN resolves only when it is public and undeleted, or is the caller's own.
+    const resolvable = (q: any) => auth.isServiceRole ? q
+      : auth.userId ? q.is("deleted_at", null).or(`is_public.eq.true,owner_id.eq.${auth.userId},user_id.eq.${auth.userId}`)
+      : q.eq("is_public", true).is("deleted_at", null);
 
     // --- Parse params (GET query string or POST JSON body) ---
     const url = new URL(req.url);
@@ -114,10 +123,10 @@ Deno.serve(reportUsage(async (req) => {
     let excludeVehicleId: string | null = null;
 
     if (vehicleId) {
-      const { data: v } = await supabase
+      const { data: v } = await resolvable(supabase
         .from("vehicles")
         .select("id, year, make, model")
-        .eq("id", vehicleId)
+        .eq("id", vehicleId))
         .maybeSingle();
       if (v) {
         resolvedMake = v.make;
@@ -126,10 +135,10 @@ Deno.serve(reportUsage(async (req) => {
         excludeVehicleId = v.id;
       }
     } else if (vin) {
-      const { data: v } = await supabase
+      const { data: v } = await resolvable(supabase
         .from("vehicles")
         .select("id, year, make, model")
-        .eq("vin", vin.toUpperCase())
+        .eq("vin", vin.toUpperCase()))
         .maybeSingle();
       if (v) {
         resolvedMake = v.make;
@@ -197,7 +206,6 @@ Deno.serve(reportUsage(async (req) => {
     }
 
     // Ensure auth completes in background (non-blocking)
-    authPromise.catch(() => {});
 
     // --- Map rows to API shape ---
     // deno-lint-ignore no-explicit-any
