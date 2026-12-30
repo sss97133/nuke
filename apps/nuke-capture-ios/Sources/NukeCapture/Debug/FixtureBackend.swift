@@ -359,6 +359,8 @@ enum FixtureBackend {
         "card_cabinets", "card_county",
         // The data pane's Postgres groups (Duo step 3): STABLE SECURITY DEFINER readers.
         "vehicle_graph_edges", "cohort_sellers", "vehicle_cohort_field_coverage",
+        // The Photos tab's days worked (20261230101517): a STABLE reader.
+        "work_days",
     ]
 
     /// Explore's anonymous market reads. Explore is the default tab, so they run in every launch that

@@ -453,7 +453,10 @@ final class NavigationUITests: XCTestCase {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.35 : 0.6))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.55 : 0.4)))
         }
-        photo.swipeLeft()
+        // Across most of the photo and slowly: it is 136 points wide, and a busy machine drops a flick that short.
+        photo.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: photo.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 8), "one swipe lands on the second photo")
         let top = XCTAttachment(screenshot: app.screenshot()); top.name = "garage-cards-top"; top.lifetime = .keepAlways; add(top)
         // The two recent cars are 2 and 40 days old (UTC), so early in a year they fall under two headings.
