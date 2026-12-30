@@ -10,7 +10,7 @@
 ALTER TABLE public.vehicles ADD COLUMN sale_status text, ADD COLUMN listing_url text;
 CREATE UNIQUE INDEX ON public.vehicles (listing_url) WHERE deleted_at IS NULL AND listing_url IS NOT NULL;
 ALTER TABLE public.vehicle_observations ADD COLUMN vehicle_match_signals jsonb;
-CREATE TABLE public.monitored_auctions (vehicle_id uuid, is_live boolean);
+CREATE TABLE public.monitored_auctions (vehicle_id uuid REFERENCES public.vehicles(id), is_live boolean);
 
 -- Pair k: the car v(1000+k) with the VIN, the board's row v(1100+k) for its new lot.
 CREATE TEMP TABLE bp (k int PRIMARY KEY, what text, sale_status text, watched boolean, close_names int, retired boolean, why text);
