@@ -453,7 +453,6 @@ struct CareerMarks: View {
 
     var body: some View {
         let answers = CareerModel.Answers(days), offered = answers.offered(together: together)
-        let also = CareerFold.also(answers.open)
         // A tap that left a doubted day open has still been answered, and can be taken back.
         let isOpen = !answers.open.isEmpty && !(offered.isEmpty && model.undo[key] != nil)
         HStack(spacing: 0) {
@@ -467,13 +466,11 @@ struct CareerMarks: View {
                         .accessibilityIdentifier("career.right.\(key)")
                 }
                 Menu {
-                    if !also.isEmpty { Text("Also clears \(CareerWords.list(also))") }
-                    // Saying so stops the day from counting. It doesn't file its photos anywhere else.
-                    Section(model.record?.canRefuse == true ? "The photos stay with this car" : "Stays on this phone") {
-                        ForEach(WorkDaySkips.Reason.allCases, id: \.self) { reason in
-                            Button(reason.words) { Task { await model.say(reason, answers.open, row: key) } }
-                        }
-                    }
+                    // What else an answer does, before it is given.
+                    let also = CareerFold.also(answers.open)
+                    let title = [also.isEmpty ? nil : "Also clears \(CareerWords.list(also))",
+                                 model.record?.canRefuse == true ? nil : "Stays on this phone"].compactMap { $0 }.joined(separator: " · ")
+                    if title.isEmpty { reasons(answers.open) } else { Section(title) { reasons(answers.open) } }
                 } label: { mark("xmark.circle", .secondary) }
                     .accessibilityLabel("Not right: \(spoken(answers.open))")
                     .accessibilityIdentifier("career.wrong.\(key)")
@@ -493,6 +490,16 @@ struct CareerMarks: View {
             }
         }
         .frame(minWidth: NukeSize.minTap * 2, alignment: .trailing)
+    }
+
+    private func reasons(_ days: [CareerYear.WorkDay]) -> some View {
+        ForEach(WorkDaySkips.Reason.allCases, id: \.self) { reason in
+            Button { Task { await model.say(reason, days, row: key) } } label: {
+                Text(reason.words)
+                // Saying so stops the day from counting. It doesn't file its photos anywhere else.
+                if reason == .car { Text("The photos stay with this car") }
+            }
+        }
     }
 
     /// The days a mark is about, for VoiceOver.

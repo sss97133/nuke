@@ -36,6 +36,15 @@ final class PhotosCareerUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label ENDSWITH %@", words, words)).firstMatch
     }
 
+    /// A reason in the open menu; what it doesn't do can stand under its name.
+    private func reason(_ words: String, _ app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch
+    }
+
+    private func says(_ words: String, _ app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch.exists
+    }
+
     /// The writers the fixture host received, as one JSON object a line.
     private func writes(_ app: XCUIApplication) -> [(rpc: String, args: [String: Any])] {
         any("fixture.writes", app).label.split(separator: "\n").compactMap { line in
@@ -114,11 +123,11 @@ final class PhotosCareerUITests: XCTestCase {
         // Not right: the reason goes to the server, the days stop counting where they stood, and Undo puts them back.
         let counted = row.label, wrong = any("career.wrong.\(key)", app)
         wrong.tap()
-        let reason = app.buttons["Another car"].firstMatch
-        XCTAssertTrue(reason.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(any("The photos stay with this car", app).exists, app.debugDescription)
+        let another = reason("Another car", app)
+        XCTAssertTrue(another.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(says("The photos stay with this car", app), app.debugDescription)
         keep("6-reasons", app)
-        reason.tap()
+        another.tap()
         XCTAssertTrue(app.buttons["career.undo.\(key)"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(line("Another car", app).exists, app.debugDescription)
         XCTAssertNotEqual(row.label, counted)
@@ -149,9 +158,9 @@ final class PhotosCareerUITests: XCTestCase {
         var app = open("career-old")
         let mark = first("career.wrong.", app), key = String(mark.identifier.dropFirst("career.wrong.".count))
         mark.tap()
-        XCTAssertTrue(app.buttons["Not a work day"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(any("Stays on this phone", app).exists, app.debugDescription)
-        app.buttons["Not a work day"].firstMatch.tap()
+        XCTAssertTrue(reason("Not a work day", app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(says("Stays on this phone", app), app.debugDescription)
+        reason("Not a work day", app).tap()
         XCTAssertTrue(line("Not a work day · stays on this phone", app).waitForExistence(timeout: 5), app.debugDescription)
         keep("11-kept-on-the-phone", app)
         XCTAssertEqual(any("fixture.writes", app).label, "no writes")
@@ -245,10 +254,10 @@ final class PhotosCareerUITests: XCTestCase {
         let other = try XCTUnwrap(mark.label.components(separatedBy: ", with ").last)
         mark.tap()
         XCTAssertTrue(line("Also clears \(other)", app).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(any("The photos stay with this car", app).exists, app.debugDescription)
+        XCTAssertTrue(says("The photos stay with this car", app), app.debugDescription)
         XCTAssertEqual(any("fixture.writes", app).label, "no writes")
         keep("12-also-clears", app)
-        app.buttons["Not a work day"].firstMatch.tap()
+        reason("Not a work day", app).tap()
         XCTAssertTrue(app.buttons["career.undo.\(key)"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         let undone = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.undo.'"))
         XCTAssertEqual(undone.count, 2, app.debugDescription)
