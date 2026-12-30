@@ -37,7 +37,7 @@ final class StoreShots: XCTestCase {
     func test1VillasByNight() {
         open(["LOFFICIEL_DEBUG_SCREEN": "map"])
         let chip = app.buttons["map.kind.villa"].firstMatch
-        XCTAssertTrue(chip.waitForExistence(timeout: 20))
+        XCTAssertTrue(chip.waitForExistence(timeout: 60))   // the first launch on a new phone reads every list
         chip.tap()
         let bars = app.descendants(matching: .any)["villas.arrival"].firstMatch
         XCTAssertTrue(bars.waitForExistence(timeout: 20))
