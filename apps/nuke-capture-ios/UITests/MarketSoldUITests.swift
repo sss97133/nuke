@@ -163,4 +163,46 @@ final class MarketSoldUITests: XCTestCase {
         XCTAssertEqual(total(app), week)
         XCTAssertEqual(boxes(app, of: "all sales"), week)
     }
+
+    /// Where the ink of the headline starts, in points below the period bar, read from the picture itself.
+    private func ink(_ shot: XCUIScreenshot, below y: CGFloat, width: CGFloat) -> CGFloat {
+        guard let image = shot.image.cgImage else { return -1 }
+        let scale = CGFloat(image.width) / width, w = image.width, h = image.height
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        guard let to = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return -2 }
+        to.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let from = Int((y + 3) * scale), left = Int(18 * scale), right = Int(190 * scale)
+        for row in from..<h {
+            var dark = 0
+            for column in left..<right where Int(pixels[(row * w + column) * 4]) + Int(pixels[(row * w + column) * 4 + 1]) + Int(pixels[(row * w + column) * 4 + 2]) < 240 { dark += 1 }
+            if dark > 3 { return CGFloat(row) / scale - y }
+        }
+        return -3
+    }
+
+    func testWhereItStandsInPictures() {
+        let app = open()
+        var k = 0
+        func say(_ step: String) {
+            RunLoop.current.run(until: Date().addingTimeInterval(1.8))
+            k += 1
+            let shot = app.screenshot(), bar = app.segmentedControls["sold.periods"].frame
+            let total = any(app, "sold.total").frame, bars = any(app, "sold.bars").frame, map = any(app, "sold.map").frame
+            print("LOOK \(k) \(step) ink \(ink(shot, below: bar.maxY, width: app.frame.width)) | periods \(bar.minY)-\(bar.maxY) total \(total.minY)-\(total.maxY) bars \(bars.minY)-\(bars.maxY) map \(map.minY)")
+            let kept = XCTAttachment(screenshot: shot)
+            kept.name = "look-\(k)-" + step.replacingOccurrences(of: " ", with: "-")
+            kept.lifetime = .keepAlways
+            add(kept)
+        }
+        say("open")
+        for name in ["1M", "ALL", "1W"] { period(app, name).tap(); say(name) }
+        any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 6.5 / 7, dy: 0.5)).tap(); say("day")
+        app.buttons["sold.whole"].tap(); say("whole")
+        box(app, "Porsche").tap(); say("porsche")
+        period(app, "3M").tap(); say("porsche 3M")
+        app.buttons["sold.up"].tap(); say("up")
+        app.swipeUp(); say("read down")
+        period(app, "1Y").tap(); say("1Y from below")
+    }
 }
