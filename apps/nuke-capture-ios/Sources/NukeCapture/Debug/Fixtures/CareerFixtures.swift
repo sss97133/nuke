@@ -1,8 +1,8 @@
 // CareerFixtures.swift — an invented photo library for the Photos tab: ten full years, sixteen thin old ones, six places
 // and twenty-four cars that exist nowhere. The map is computed from the invented days by the server's own rules (runs
 // joined over gaps up to 30 days, places ranked by days, one letter per day), so its numbers agree with each other.
-// Scenarios: career, career-old (a reply without each day's place), career-stale, career-not-built (the phone's days
-// only), career-empty, career-fails.
+// Scenarios: career, career-old (a server that doesn't send each day's place and takes no names or refusals),
+// career-stale, career-not-built (the phone's days only), career-empty, career-fails.
 // career-files answers from NUKE_FIXTURE_CAREER_DIR on the Mac (map, sessions, places, cars, phone .json), to look at a
 // real library without signing in as anyone. Those files are private: never commit one. Writers still stop here.
 // DEBUG only; shared with the unit tests.
@@ -44,7 +44,17 @@ enum CareerFixtures {
     struct Library {
         /// Photos by day and place; -1 holds photos without a location.
         var days: [Int: [Int: Int]] = [:]
-        var sessions: [(id: String, user: String, day: Int, car: Int, place: Int?, photos: Int)] = []
+        var sessions: [(id: String, user: String, day: Int, car: Int, place: Int?, photos: Int, title: String?)] = []
+    }
+
+    /// As long as real readings are. Every third day has none, and a few say themselves that they show another car.
+    private static let readings = [
+        "Carburetor off, gasket faces cleaned, two new jets laid out on the bench",
+        "Floor stripped to bare metal, both seams checked from below and one patch traced on card before cutting",
+        "Front brakes apart", "New hoses fitted at the radiator, the lower clamp still to be tightened",
+    ]
+    private static func reading(_ n: Int) -> String? {
+        n % 41 == 7 ? "Off-subject: another car on the lift, this one parked behind it" : n % 3 == 0 ? nil : readings[n % readings.count]
     }
 
     private struct Dice: RandomNumberGenerator {
@@ -93,7 +103,7 @@ enum CareerFixtures {
                 for car in cars.sorted() {
                     serial += 1
                     out.sessions.append((session(serial), FixtureBackend.clientId, day, car, dice.chance(0.2) ? nil : main,
-                                         Int.random(in: 1...24, using: &dice)))
+                                         Int.random(in: 1...24, using: &dice), reading(serial)))
                 }
             }
         }
@@ -102,7 +112,7 @@ enum CareerFixtures {
             for n in 0..<(1 + ago * 5 % 8) { out.days[CareerDay.jan1(now - ago) + 20 + n * 41] = [n % 2 == 0 ? 1 : -1: 1 + n % 3] }
         }
         if let last = out.sessions.last(where: { CareerDay.year($0.day) == now - 1 }) {
-            out.sessions.append((foreignSession, stranger, last.day, last.car, last.place, 4))
+            out.sessions.append((foreignSession, stranger, last.day, last.car, last.place, 4, nil))
         }
         return out
     }
@@ -113,6 +123,8 @@ enum CareerFixtures {
     private static let lock = NSLock()
     /// Names the person gave during this run.
     nonisolated(unsafe) private static var given: [String: String] = [:]
+    /// Days called wrong during this run, with the reason.
+    nonisolated(unsafe) private static var refused: [String: String] = [:]
 
     static func map(_ library: Library = library, days letters: Bool, status: String = "current", names takesNames: Bool = true) -> [String: Any] {
         var seen: [Int: [Int]] = [:]
@@ -166,9 +178,29 @@ enum CareerFixtures {
     }
 
     static var sessionRows: [[String: Any]] {
-        library.sessions.map { s in
-            ["id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "session_date": CareerDay.key(s.day),
+        let gone = lock.withLock { refused }
+        return library.sessions.filter { gone[$0.id] == nil }.map { s in
+            ["id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "session_date": CareerDay.key(s.day), "title": orNull(s.title),
              "place_id": orNull(s.place.map(place)), "image_count": s.photos, "owner_confirmed_at": NSNull()]
+        }
+    }
+
+    private static var refusalRows: [[String: Any]] {
+        let gone = lock.withLock { refused }
+        return library.sessions.filter { gone[$0.id] != nil }.map { s in
+            ["session_id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "session_date": CareerDay.key(s.day),
+             "place_id": orNull(s.place.map(place)), "reason": orNull(gone[s.id])]
+        }
+    }
+
+    /// refuse_work_sessions, for days nobody has closed or answered elsewhere.
+    private static func refuse(_ id: String, _ reason: String?) -> String {
+        guard library.sessions.contains(where: { $0.id == id && $0.user == FixtureBackend.clientId }) else { return "not_yours" }
+        return lock.withLock {
+            let before = refused[id]
+            refused[id] = reason
+            guard let reason else { return before == nil ? "not_refused" : "taken_back" }
+            return before == nil ? "refused" : before == reason ? "already_refused" : "changed"
         }
     }
 
@@ -228,7 +260,19 @@ enum CareerFixtures {
         }
         guard enabled else { return nil }
         let worked = !["career-not-built", "career-empty"].contains(scenario)
+        // As the live API answers for a table or a function it doesn't have.
+        let takesRefusals = !["career-old", "career-files"].contains(scenario)
+        func missing(_ code: String) -> (Int, Data) { (404, Data(#"{"code":"\#(code)","message":"fixture: not in the schema cache"}"#.utf8)) }
         switch path {
+        case "/rest/v1/work_day_refusals": return takesRefusals ? send(refusalRows) : missing("PGRST205")
+        case "/rest/v1/rpc/refuse_work_sessions":
+            let args = body(request)
+            // It is found by the names it is sent, so a reason left out is another function.
+            guard takesRefusals, args["p_reason"] != nil else { return missing("PGRST202") }
+            FixtureBackend.log.record(rpc: "refuse_work_sessions", args: args)
+            return send(["sessions": (args["p_session_ids"] as? [String] ?? []).map {
+                ["session_id": $0, "status": refuse($0, args["p_reason"] as? String)]
+            }])
         case "/rest/v1/work_sessions": return send(worked ? sessionRows : [])
         case "/rest/v1/v_library_career_work":
             return send(spots.indices.map { ["user_id": FixtureBackend.clientId, "place_id": place($0), "place": orNull(spots[$0].name),

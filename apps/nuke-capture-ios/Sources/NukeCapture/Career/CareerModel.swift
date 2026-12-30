@@ -25,6 +25,7 @@ final class CareerModel {
     @ObservationIgnored private var user: String?
     @ObservationIgnored private var readAt = Date.distantPast
     @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var lastSend: Task<Bool, Never>?
     /// Answers and names the server has taken since the tab opened.
     @ObservationIgnored private var edits = 0
     /// The grant this phone's days were last read under, and when.
@@ -42,7 +43,7 @@ final class CareerModel {
         let old = { (at: Date) in Date().timeIntervalSince(at) > 300 }
         let server = force || old(readAt), library = force || phoneRead.map { $0.access != access || old($0.at) } ?? true
         await withTaskGroup(of: Void.self) { group in
-            if server { group.addTask { await self.refresh() } }
+            group.addTask { if await self.send() || server { await self.refresh() } }
             if library { group.addTask { await self.readPhone(access) } }
         }
         if !Task.isCancelled { settled = true }
@@ -93,31 +94,43 @@ final class CareerModel {
     }
 
     private func fold() {
-        years = CareerFold.years(record, device: phone, today: CareerDay.today())
-        hues = CareerFold.hues(record)
+        var shown = record
+        shown?.take(WorkDaySkips.shared.notes(for: user))
+        years = CareerFold.years(shown, device: phone, today: CareerDay.today())
+        hues = CareerFold.hues(shown)
     }
 
     // MARK: Right, not right
 
+    /// What has been said about the days in a row.
     struct Answers {
-        var open: [CareerRecord.Session] = []
-        var right: [CareerRecord.Session] = []
-        var wrong: [CareerRecord.Session] = []
-        var reason: WorkDaySkips.Reason?
-    }
+        private(set) var open: [CareerRecord.Session] = []
+        private(set) var right: [CareerRecord.Session] = []
+        private(set) var wrong: [CareerRecord.Session] = []
 
-    func answers(_ sessions: [CareerRecord.Session]) -> Answers {
-        let skipped = WorkDaySkips.shared.ids(for: user)
-        var out = Answers()
-        for s in sessions {
-            if s.confirmed { out.right.append(s) } else if skipped.contains(s.id.lowercased()) { out.wrong.append(s) } else { out.open.append(s) }
+        init(_ sessions: [CareerRecord.Session]) {
+            for s in sessions {
+                if s.refusal != nil { wrong.append(s) } else if s.confirmed { right.append(s) } else { open.append(s) }
+            }
         }
-        if !out.wrong.isEmpty {
-            let notes = WorkDaySkips.shared.notes(for: user)
-            let reasons = Set(out.wrong.map { notes[$0.id.lowercased()]?.reason })
-            out.reason = reasons.count == 1 ? reasons.first ?? nil : nil
+
+        /// The open days "right" is offered for. One tap over many days leaves out the ones whose own reading doubts them.
+        func offered(together: Bool) -> [CareerRecord.Session] { together ? open.filter { !$0.doubted } : open }
+
+        /// The line under a row, only for what its marks can't say.
+        func line(together: Bool) -> String? {
+            if !open.isEmpty {
+                let left = CareerFold.days(open)
+                return left < CareerFold.days(open + right) || offered(together: together).isEmpty ? "\(left) left to check" : nil
+            }
+            if wrong.isEmpty { return nil }
+            if !right.isEmpty { return "\(CareerWords.days(CareerFold.days(wrong))) not right" }
+            let reasons = WorkDaySkips.Reason.allCases.filter { r in wrong.contains { $0.refusal?.reason == r } }.map(\.words)
+            return ((reasons.isEmpty ? ["Not right"] : reasons) + (onPhone ? ["stays on this phone"] : [])).joined(separator: " · ")
         }
-        return out
+
+        /// The server hasn't taken all of it.
+        var onPhone: Bool { wrong.contains { $0.refusal?.unsent == true } }
     }
 
     func confirm(_ sessions: [CareerRecord.Session], row: String) async {
@@ -125,11 +138,17 @@ final class CareerModel {
         guard !ids.isEmpty, sending.insert(row).inserted else { return }
         defer { sending.remove(row) }
         said[row] = nil
+        // A day taken back a moment ago is confirmed only once the server has given it back.
+        if record?.canRefuse == true {
+            _ = await send()
+            let waiting = WorkDaySkips.shared.notes(for: user)
+            guard !ids.contains(where: { waiting[$0.lowercased()] != nil }) else { return said[row] = "Couldn’t reach the server. Try again." }
+        }
         let engine = WorkDaySignEngine(read: { try await CareerReader.openDays(ids, user: $0) })
         engine.show(CareerReader.workDays(sessions))
         guard let batch = engine.batch() else { return }
         if await engine.signBatch(batch, selected: Set(ids)) {
-            mark(ids, confirmed: true)
+            change(ids) { $0.confirmed = true }
             undo[row] = ids
         } else {
             said[row] = engine.note ?? engine.loadError
@@ -144,30 +163,64 @@ final class CareerModel {
         do {
             let count = try await CareerReader.unconfirm(ids)
             undo[row] = nil
-            if count == ids.count { mark(ids, confirmed: false) } else {
+            if count == ids.count { change(ids) { $0.confirmed = false } } else {
                 said[row] = "\(count) of \(ids.count) taken back."
                 await refresh()
             }
         } catch { said[row] = "Couldn’t take that back. Try again." }
     }
 
-    private func mark(_ ids: [String], confirmed: Bool) {
-        let ids = Set(ids)
+    /// Writes what the server has just taken into the record on screen.
+    private func change(_ ids: [String], _ edit: (inout CareerRecord.Session) -> Void) {
+        let ids = Set(ids.map { $0.lowercased() })
         guard var record else { return }
-        for i in record.sessions.indices where ids.contains(record.sessions[i].id) { record.sessions[i].confirmed = confirmed }
+        for i in record.sessions.indices where ids.contains(record.sessions[i].id.lowercased()) { edit(&record.sessions[i]) }
         keep(record)
     }
 
-    /// The database has nowhere to put "not right" yet. The day, the reason and the time stay on this phone.
-    func wrong(_ sessions: [CareerRecord.Session], _ reason: WorkDaySkips.Reason, row: String) {
+    /// Says days are wrong, or with no reason takes that back. It stands on this phone at once and goes to the server
+    /// when that can take it.
+    func say(_ reason: WorkDaySkips.Reason?, _ sessions: [CareerRecord.Session], row: String) async {
         guard let user else { return }
         said[row] = nil
-        WorkDaySkips.shared.set(true, ids: sessions.map(\.id), reason: reason, for: user)
+        WorkDaySkips.shared.say(reason, sessions.map(\.id), for: user)
+        fold()
+        guard record?.canRefuse == true, sending.insert(row).inserted else { return }
+        defer { sending.remove(row) }
+        if await send(row) { await refresh() }
     }
 
-    func restore(_ sessions: [CareerRecord.Session]) {
-        guard let user else { return }
-        WorkDaySkips.shared.set(false, ids: sessions.map(\.id), for: user)
+    /// Sends what this phone still holds, after any send already under way, so an answer never overtakes the one before
+    /// it. True when the record has to be read again to see what stands.
+    private func send(_ row: String? = nil) async -> Bool {
+        let before = lastSend
+        let task = Task { _ = await before?.value; return await sendUnsent(row) }
+        lastSend = task
+        return await task.value
+    }
+
+    /// One call for each answer given. It stops at the first without a reply: the rest waits until the tab opens again.
+    private func sendUnsent(_ row: String?) async -> Bool {
+        var stale = false
+        for (note, ids) in WorkDaySkips.shared.unsent(for: user) {
+            guard let user, let days = try? await CareerReader.refuse(ids, note), self.user == user else { break }
+            let ended = Dictionary(grouping: days.filter { CareerReader.ends($0.status, refusing: note.reason != nil) }, by: \.status)
+                .mapValues { $0.map { $0.session_id.lowercased() } }
+            // A newer answer given meanwhile stays, and is sent next.
+            let now = WorkDaySkips.shared.notes(for: user)
+            WorkDaySkips.shared.settle(ended.values.flatMap(\.self).filter { now[$0] == note }, for: user)
+            change(["refused", "already_refused", "changed", "taken_back", "not_refused"].flatMap { ended[$0] ?? [] }) {
+                $0.refusal = note.reason.map { .init(reason: $0) }
+                // A day that was read as refused came without its photos and words.
+                if $0.refusal == nil, $0.photos == 0 { stale = true }
+            }
+            for id in ended["finalized"] ?? [] {
+                said[id] = "This job is closed. The day stays."
+                if let row { said[row] = said[id] }
+            }
+            if ["older", "not_yours", "replaced"].contains(where: { ended[$0] != nil }) { stale = true }
+        }
+        return stale
     }
 
     // MARK: A place's name

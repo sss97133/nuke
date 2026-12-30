@@ -1,6 +1,6 @@
-// CareerReader.swift — reads a person's career record, keeps the last good answer, and sends the three things they can
-// say about it: these work days are right, take that back, and what a place is called. Nothing from the phone's own
-// photo library is read or sent here.
+// CareerReader.swift — reads a person's career record, keeps the last good answer, and sends what they say about it:
+// these work days are right, or wrong and why, either of those taken back, and what a place is called. Nothing from the
+// phone's own photo library is read or sent here.
 
 import Foundation
 import Supabase
@@ -13,12 +13,14 @@ enum CareerReader {
         async let map = attempt { try await self.map() }
         async let names = attempt { try await self.workPlaces(user) }
         async let days = attempt { try await self.sessions(user) }
+        async let refused = attempt { try await self.refusals(user) }
         var record = old ?? CareerRecord(), missed: Set<Part> = []
-        let read = await (map: map, names: names, days: days)
+        let read = await (map: map, names: names, days: days, refused: refused)
         if read.map != nil, read.names != nil { record.places = [:] }   // both are fresh, so nothing old stays
         if let map = read.map { record.take(map) } else { missed.insert(.places) }
         if let names = read.names { record.take(names, user: user) }
         if let days = read.days { record.take(days.rows, total: days.total, user: user) } else { missed.insert(.work) }
+        if let refused = read.refused { record.take(refused, user: user) } else { missed.insert(.work) }
 
         let before = record.cars
         record.cars = [:]
@@ -54,25 +56,38 @@ enum CareerReader {
             .eq("user_id", value: user).order("year", ascending: false).limit(1000).execute().value
     }
 
-    /// The API returns at most 1,000 rows at a time, so the days are paged and held against the server's own count.
     private static func sessions(_ user: String) async throws -> (rows: [CareerSessionWire], total: Int) {
-        func page(from start: Int) async throws -> PostgrestResponse<[CareerSessionWire]> {
-            try await SupabaseService.client.from("work_sessions").select(sessionColumns, count: start == 0 ? .exact : nil)
-                .eq("user_id", value: user).order("session_date", ascending: false).order("id", ascending: true)
-                .range(from: start, to: start + 999).execute()
-        }
-        let first = try await page(from: 0)
-        var rows = first.value
-        let total = first.count ?? rows.count
-        while rows.count < total {
-            let next = try await page(from: rows.count).value
-            if next.isEmpty { break }
-            rows += next
-        }
+        try await pages(id: "id") { SupabaseService.client.from("work_sessions").select(sessionColumns, count: $0).eq("user_id", value: user) }
+    }
+
+    /// Nil when the server has no such table yet.
+    private static func refusals(_ user: String) async throws -> [CareerRefusalWire]? {
+        do {
+            return try await pages(id: "session_id") {
+                SupabaseService.client.from("work_day_refusals")
+                    .select("session_id,user_id,vehicle_id,place_id,session_date,reason", count: $0)
+                    .eq("user_id", value: user).is("superseded_at", value: nil)
+            }.rows
+        } catch let error as PostgrestError where error.code == "PGRST205" { return nil }
+    }
+
+    /// The API returns at most 1,000 rows at a time, so days are paged, newest first, and held against its own count.
+    private static func pages<Row: Decodable & Sendable>(
+        id: String, _ query: (CountOption?) -> PostgrestFilterBuilder
+    ) async throws -> (rows: [Row], total: Int) {
+        var rows: [Row] = [], total = 0
+        repeat {
+            let page: PostgrestResponse<[Row]> = try await query(rows.isEmpty ? .exact : nil)
+                .order("session_date", ascending: false).order(id, ascending: true)
+                .range(from: rows.count, to: rows.count + 999).execute()
+            if rows.isEmpty { total = page.count ?? page.value.count }
+            if page.value.isEmpty { break }
+            rows += page.value
+        } while rows.count < total
         return (rows, total)
     }
 
-    private static let sessionColumns = "id,user_id,vehicle_id,session_date,place_id,image_count,owner_confirmed_at"
+    private static let sessionColumns = "id,user_id,vehicle_id,session_date,place_id,image_count,owner_confirmed_at,title"
 
     private static func cars(_ ids: [String]) async throws -> [CareerCarWire] {
         var rows: [CareerCarWire] = []
@@ -110,6 +125,33 @@ enum CareerReader {
     static func unconfirm(_ ids: [String]) async throws -> Int {
         struct P: Encodable { let p_session_ids: [String]; let p_confirm = false }
         return try await SupabaseService.client.rpc("confirm_work_sessions_bulk", params: P(p_session_ids: ids)).execute().value
+    }
+
+    struct Answered: Decodable, Sendable {
+        struct Day: Decodable, Sendable { let session_id, status: String }
+        let sessions: [Day]
+    }
+
+    /// Says days are wrong and why, or takes that back. The reply has a status for each day.
+    static func refuse(_ ids: [String], _ note: WorkDaySkips.Note) async throws -> [Answered.Day] {
+        let answered: Answered = try await SupabaseService.client.rpc("refuse_work_sessions", params: refusal(ids, note)).execute().value
+        return answered.sessions
+    }
+
+    /// A missing reason is sent as null: without the key the API looks for another function and finds none.
+    static func refusal(_ ids: [String], _ note: WorkDaySkips.Note) -> [String: AnyJSON] {
+        ["p_session_ids": .array(ids.map(AnyJSON.string)), "p_reason": note.reason.map { .string($0.rawValue) } ?? .null,
+         "p_said_at": .string(note.at.ISO8601Format(.init(includingFractionalSeconds: true)))]
+    }
+
+    /// Whether a status ends an answer. Anything else, and no reply at all, leaves it on the phone to be sent again.
+    static func ends(_ status: String, refusing: Bool) -> Bool {
+        switch status {
+        case "older", "not_yours": true
+        case "refused", "already_refused", "changed", "finalized": refusing
+        case "taken_back", "not_refused", "replaced": !refusing
+        default: false
+        }
     }
 
     struct Named: Decodable, Sendable { let place_id: String; let name: String?; let name_ambiguous: Bool? }

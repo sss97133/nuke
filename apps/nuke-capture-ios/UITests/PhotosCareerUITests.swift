@@ -31,6 +31,11 @@ final class PhotosCareerUITests: XCTestCase {
         return found
     }
 
+    /// The line under a row, by its words.
+    private func line(_ words: String, _ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ OR label ENDSWITH %@", words, words)).firstMatch
+    }
+
     /// The writers the fixture host received, as one JSON object a line.
     private func writes(_ app: XCUIApplication) -> [(rpc: String, args: [String: Any])] {
         any("fixture.writes", app).label.split(separator: "\n").compactMap { line in
@@ -106,19 +111,65 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertEqual(back.args["p_confirm"] as? Bool, false)
         XCTAssertEqual(Set(back.args["p_session_ids"] as? [String] ?? []), Set(ids))
 
-        // Not right: nothing is sent, the reason shows, and Undo puts the days back.
-        let sentSoFar = writes(app).count
+        // Not right: the reason goes to the server, the days stop counting where they stood, and Undo puts them back.
+        let counted = row.label
         any("career.wrong.\(key)", app).tap()
         let reason = app.buttons["Another car"].firstMatch
         XCTAssertTrue(reason.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(any("Stays on this phone", app).exists, app.debugDescription)
+        XCTAssertTrue(any("The photos stay with this car", app).exists, app.debugDescription)
         keep("6-reasons", app)
         reason.tap()
-        XCTAssertTrue(app.staticTexts["career.reason"].firstMatch.waitForExistence(timeout: 5) || app.staticTexts["Another car"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["career.undo.\(key)"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(line("Another car", app).exists, app.debugDescription)
+        XCTAssertNotEqual(row.label, counted)
         keep("7-not-right", app)
-        XCTAssertEqual(writes(app).count, sentSoFar)
+        let refused = try XCTUnwrap(writes(app).last)
+        XCTAssertEqual(refused.rpc, "refuse_work_sessions")
+        XCTAssertEqual(refused.args["p_reason"] as? String, "car")
+        XCTAssertNotNil(refused.args["p_said_at"] as? String)
+        XCTAssertTrue(Set(refused.args["p_session_ids"] as? [String] ?? []).isSuperset(of: ids))
         app.buttons["career.undo.\(key)"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["career.right.\(key)"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["career.right.\(key)"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(writes(app).last?.args["p_reason"] is NSNull, "\(writes(app).last as Any)")
+        XCTAssertEqual(row.label, counted)
+    }
+
+    /// Said to a server that can't take it: kept on this phone, still there after the app is closed, and sent by itself
+    /// once the server can.
+    func testNotRightWaitsOnThePhoneUntilTheServerTakesIt() throws {
+        func open(_ scenario: String) -> XCUIApplication {
+            let app = launch(scenario), row = any("career.year.\(year - 1)", app)
+            XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+            row.tap()
+            _ = first("career.car.", app)
+            return app
+        }
+        var app = open("career-old")
+        let mark = first("career.wrong.", app), key = String(mark.identifier.dropFirst("career.wrong.".count))
+        mark.tap()
+        XCTAssertTrue(app.buttons["Not a work day"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(any("Stays on this phone", app).exists, app.debugDescription)
+        app.buttons["Not a work day"].firstMatch.tap()
+        XCTAssertTrue(line("Not a work day · stays on this phone", app).waitForExistence(timeout: 5), app.debugDescription)
+        keep("11-kept-on-the-phone", app)
+        XCTAssertEqual(any("fixture.writes", app).label, "no writes")
+        app.terminate()
+
+        app = open("career-old")
+        XCTAssertTrue(line("Not a work day · stays on this phone", app).waitForExistence(timeout: 5), app.debugDescription)
+        app.terminate()
+
+        app = open("career")
+        XCTAssertTrue(line("Not a work day", app).waitForExistence(timeout: 10), app.debugDescription)
+        let sent = writes(app)
+        XCTAssertEqual(sent.map(\.rpc), ["refuse_work_sessions"], "once")
+        XCTAssertEqual(sent.first?.args["p_reason"] as? String, "work")
+        app.buttons["career.undo.\(key)"].firstMatch.tap()
+        XCTAssertTrue(any("career.wrong.\(key)", app).waitForExistence(timeout: 10))
+        app.terminate()
+
+        app = open("career-old")
+        XCTAssertFalse(line("Not a work day · stays on this phone", app).exists, "nothing is left on the phone")
     }
 
     func testAPlaceIsNamedWhereItStandsAndSingleDaysOpen() throws {
@@ -143,6 +194,8 @@ final class PhotosCareerUITests: XCTestCase {
 
         first("career.car.", app).tap()
         let one = first("career.right.", app)
+        XCTAssertTrue(any("career.readings", app).exists, "the words under the days say where they come from")
+        XCTAssertTrue(any("career.reading", app).exists)
         keep("9-car-days", app)
         one.tap()
         XCTAssertEqual((writes(app).last?.args["p_session_ids"] as? [String])?.count, 1, "one day at a time here")
@@ -210,7 +263,22 @@ final class PhotosCareerUITests: XCTestCase {
             app.swipeUp(velocity: .slow)
             Thread.sleep(forTimeInterval: 4)   // the photos
             keep("real-\(ago)-cars", app)
+            if ago == 2 {
+                first("career.car.", app).tap()
+                XCTAssertTrue(any("career.readings", app).waitForExistence(timeout: 8))
+                keep("real-car-days", app)
+                app.swipeUp(velocity: .slow)
+                keep("real-car-days-lower", app)
+                app.navigationBars.buttons.element(boundBy: 0).tap()
+            }
             for _ in 0..<12 where !row.isHittable { app.swipeDown(velocity: .fast) }
+            if ago == 2 {
+                any("career.days.\(year - ago).1", app).coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.5)).tap()
+                XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+                Thread.sleep(forTimeInterval: 2)
+                keep("real-day", app)
+                app.buttons["Done"].firstMatch.tap()
+            }
             row.tap()
         }
         XCTAssertEqual(any("fixture.writes", app).label, "no writes")

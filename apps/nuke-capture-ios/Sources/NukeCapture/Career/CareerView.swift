@@ -100,7 +100,7 @@ struct CareerView: View {
     }
 
     @ViewBuilder private func cars(_ year: CareerYear, at here: CareerYear.Spot?) -> some View {
-        if year.cars.contains(where: { $0.owner.car != nil && !model.answers($0.sessions).open.isEmpty }) {
+        if year.cars.contains(where: { $0.owner.car != nil && !CareerModel.Answers($0.sessions).open.isEmpty }) {
             Text("Are these work days right?").font(.footnote).foregroundStyle(.secondary).padding(.top, NukeSpace.sm)
         }
         ForEach(everyCar ? year.cars : Array(year.cars.prefix(8))) { row in
@@ -379,7 +379,7 @@ private struct CareerCarRow: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let words = CareerWords.name(car.owner), detail = CareerWords.workDays(car.days)
+        let words = CareerWords.name(car.owner), detail = CareerWords.days(car)
         if let row = car.owner.car {
             let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.xs))
                                                   : AnyLayout(HStackLayout(alignment: .top, spacing: NukeSpace.sm))
@@ -387,14 +387,16 @@ private struct CareerCarRow: View {
                 Button(action: open) {
                     NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(row.photo, width: 300), maxPixel: 300, name: words,
                                     year: row.year, make: row.make, model: row.model, detail: detail) {
-                        CareerSquares(marks: year.marks(of: car), weeks: .year(year.jan1, length: year.length), hues: model.hues)
-                            .accessibilityHidden(true)
-                        CareerSaid(model: model, sessions: car.sessions, key: key)
+                        if car.days > 0 {
+                            CareerSquares(marks: year.marks(of: car), weeks: .year(year.jan1, length: year.length), hues: model.hues)
+                                .accessibilityHidden(true)
+                        }
+                        CareerSaid(model: model, sessions: car.sessions, key: key, together: true)
                     }
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("career.car.\(row.id)")
-                CareerMarks(model: model, sessions: car.sessions, key: key, what: "\(detail) on \(words), \(CareerWords.dates(car.sessions))")
+                CareerMarks(model: model, sessions: car.sessions, key: key, what: words, together: true)
             }
         } else {
             VStack(alignment: .leading, spacing: 0) {
@@ -411,15 +413,14 @@ struct CareerSaid: View {
     let model: CareerModel
     let sessions: [CareerRecord.Session]
     let key: String
+    /// The row stands for many days at once and doesn't show what was read from each.
+    var together = false
 
     var body: some View {
-        let answers = model.answers(sessions)
         if let said = model.said[key] {
             Text(said).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("career.said")
-        } else if !answers.open.isEmpty, answers.open.count < sessions.count {
-            Text("\(answers.open.count) left to check").font(.caption).foregroundStyle(.secondary)
-        } else if answers.open.isEmpty, let reason = answers.reason {
-            Text(reason.words).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("career.reason")
+        } else if let line = CareerModel.Answers(sessions).line(together: together) {
+            Text(line).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("career.line")
         }
     }
 }
@@ -430,42 +431,51 @@ struct CareerMarks: View {
     let sessions: [CareerRecord.Session]
     let key: String
     let what: String
+    var together = false
 
     var body: some View {
-        let answers = model.answers(sessions)
+        let answers = CareerModel.Answers(sessions), offered = answers.offered(together: together)
         HStack(spacing: 0) {
             if model.sending.contains(key) {
                 ProgressView().frame(width: NukeSize.minTap * 2, height: NukeSize.minTap)
             } else if !answers.open.isEmpty {
-                Button { Task { await model.confirm(answers.open, row: key) } } label: { mark("checkmark.circle", .green) }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Right: \(what)")
-                    .accessibilityIdentifier("career.right.\(key)")
+                if !offered.isEmpty {
+                    Button { Task { await model.confirm(offered, row: key) } } label: { mark("checkmark.circle", .green) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Right: \(spoken(offered))")
+                        .accessibilityIdentifier("career.right.\(key)")
+                }
                 Menu {
-                    Section("Stays on this phone") {
+                    // Saying so stops the day from counting. It doesn't file its photos anywhere else.
+                    Section(model.record?.canRefuse == true ? "The photos stay with this car" : "Stays on this phone") {
                         ForEach(WorkDaySkips.Reason.allCases, id: \.self) { reason in
-                            Button(reason.words) { model.wrong(answers.open, reason, row: key) }
+                            Button(reason.words) { Task { await model.say(reason, answers.open, row: key) } }
                         }
                     }
                 } label: { mark("xmark.circle", .secondary) }
-                    .accessibilityLabel("Not right: \(what)")
+                    .accessibilityLabel("Not right: \(spoken(answers.open))")
                     .accessibilityIdentifier("career.wrong.\(key)")
             } else {
                 let isWrong = answers.right.isEmpty
                 if isWrong || model.undo[key] != nil {
                     Button("Undo") {
-                        if isWrong { model.restore(answers.wrong) } else { Task { await model.takeBack(row: key) } }
+                        Task { if isWrong { await model.say(nil, answers.wrong, row: key) } else { await model.takeBack(row: key) } }
                     }
                     .buttonStyle(.borderless).font(.subheadline).frame(height: NukeSize.minTap)
                     .accessibilityIdentifier("career.undo.\(key)")
                 }
                 mark(isWrong ? "xmark.circle.fill" : "checkmark.circle.fill", isWrong ? .secondary : .green)
                     .accessibilityElement()
-                    .accessibilityLabel(isWrong ? "Marked not right on this phone" : "Confirmed")
+                    .accessibilityLabel(!isWrong ? "Confirmed" : answers.onPhone ? "Marked not right on this phone" : "Marked not right")
                     .accessibilityIdentifier("career.done.\(key)")
             }
         }
         .frame(minWidth: NukeSize.minTap * 2, alignment: .trailing)
+    }
+
+    /// The days a mark is about, for VoiceOver.
+    private func spoken(_ sessions: [CareerRecord.Session]) -> String {
+        together ? "\(CareerWords.workDays(CareerFold.days(sessions))) on \(what), \(CareerWords.dates(sessions))" : what
     }
 
     private func mark(_ symbol: String, _ color: Color) -> some View {

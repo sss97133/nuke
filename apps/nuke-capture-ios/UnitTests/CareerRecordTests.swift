@@ -1,3 +1,4 @@
+import Photos
 import Supabase
 import XCTest
 @testable import NukeCapture
@@ -23,7 +24,10 @@ final class CareerRecordTests: XCTestCase {
     private func current(_ years: [String]) -> String { #"{"user_id":"u","status":"current","years":[\#(years.joined(separator: ","))]}"# }
     private func session(_ id: String, _ date: String, car: String = "car", place: String? = "a", user: String? = nil, photos: Int = 1, confirmed: Bool = false) -> CareerSessionWire {
         .init(id: id, user_id: user ?? me, session_date: date, vehicle_id: car, place_id: place,
-              owner_confirmed_at: confirmed ? "2030-01-01T00:00:00Z" : nil, image_count: photos)
+              owner_confirmed_at: confirmed ? "2030-01-01T00:00:00Z" : nil, title: nil, image_count: photos)
+    }
+    private func refusal(_ id: String, _ date: String, car: String = "car", reason: String = "car", user: String? = nil) -> CareerRefusalWire {
+        .init(session_id: id, user_id: user ?? me, vehicle_id: car, session_date: date, reason: reason, place_id: "a")
     }
     private func carRow(_ id: String, into: String? = nil, deleted: Bool = false) -> CareerCarWire {
         .init(id: id, year: 1970, make: "Fixture", model: id, primary_image_url: nil, deleted_at: deleted ? "2030-01-01" : nil, merged_into_vehicle_id: into)
@@ -94,6 +98,54 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertEqual(year.carCount, 1)
         XCTAssertEqual(CareerFold.totals([year]).cars, 1)
         XCTAssertEqual(CareerFold.totals([year]).workDays, 5)
+    }
+
+    // MARK: Days the person called wrong
+
+    func testARefusedDayCountsNowhereAndItsRowStaysWhereItWas() {
+        var record = CareerRecord()
+        record.take([session("1", "2030-05-01", car: "a"), session("2", "2030-05-02", car: "a"), session("3", "2030-05-03", car: "b")], total: 3, user: me)
+        record.take([carRow("a"), carRow("b"), carRow("c")])
+        record.take([refusal("4", "2030-05-04", car: "b"), refusal("5", "2030-05-05", car: "c", reason: "date"), refusal("6", "2030-05-06", car: "c"),
+                     refusal("7", "2030-05-07", car: "c"), refusal("8", "2030-05-08", user: other)], user: me)
+        XCTAssertTrue(record.canRefuse)
+        let y = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0]
+        XCTAssertEqual(y.marks.keys.sorted(), ["2030-05-01", "2030-05-02", "2030-05-03"].map(day))
+        XCTAssertEqual(y.workDays, 3)
+        XCTAssertEqual(y.carCount, 2)
+        XCTAssertEqual(CareerFold.totals([y]).cars, 2)
+        XCTAssertEqual(y.cars.map(\.id), ["c", "b", "a"], "a row does not move when its days are refused")
+        XCTAssertEqual(y.cars.map(CareerWords.days), ["3 days", "1 work day", "2 work days"])
+        XCTAssertTrue(y.marks(of: y.cars[0]).isEmpty)
+        XCTAssertEqual(y.only(.place("a"), hues: ["a": 0]).workDays, 3)
+    }
+
+    func testARefusalStandsUntilTheServerSaysOtherwise() {
+        var record = CareerRecord()
+        record.take([session("1", "2030-05-01")], total: 1, user: me)
+        record.take([refusal("2", "2030-05-02", reason: "work")], user: me)
+        // Only the work days were read again.
+        record.take([session("1", "2030-05-01")], total: 1, user: me)
+        XCTAssertEqual(record.sessions.map(\.refusal), [nil, .init(reason: .work)])
+        // It was taken back somewhere else.
+        record.take([session("1", "2030-05-01"), session("2", "2030-05-02")], total: 2, user: me)
+        XCTAssertEqual(record.sessions.map(\.id), ["1", "2"])
+        XCTAssertEqual(record.sessions.map(\.refusal), [nil, nil])
+        // It landed between the two reads.
+        record.take([refusal("2", "2030-05-02")], user: me)
+        XCTAssertEqual(record.sessions.map(\.refusal), [nil, .init(reason: .car)])
+        record.take(nil as [CareerRefusalWire]?, user: me)
+        XCTAssertFalse(record.canRefuse, "a server without the table takes no refusal")
+        XCTAssertEqual(record.sessions.map(\.id), ["1"])
+    }
+
+    func testWhatThisPhoneHoldsLiesOverTheServersAnswer() {
+        var record = CareerRecord()
+        record.take([session("1", "2030-05-01"), session("3", "2030-05-03")], total: 2, user: me)
+        record.take([refusal("2", "2030-05-02")], user: me)
+        record.take(["1": .init(reason: .work, at: .now), "2": .init(reason: nil, at: .now)])
+        XCTAssertEqual(record.sessions.map(\.id), ["1", "3", "2"])
+        XCTAssertEqual(record.sessions.map(\.refusal), [.init(reason: .work, unsent: true), nil, nil])
     }
 
     // MARK: Days and years
@@ -270,7 +322,7 @@ final class CareerRecordTests: XCTestCase {
     private var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = .gmt; return c }
 }
 
-/// "Right" goes through the work-day engine and its recheck. "Not right" stays on the phone.
+/// "Right" goes through the work-day engine and its recheck. "Not right" waits on the phone until the server answers.
 @MainActor
 final class CareerAnswerTests: XCTestCase {
     private let me = "00000000-0000-4000-8000-0000000000d1"
@@ -311,22 +363,97 @@ final class CareerAnswerTests: XCTestCase {
         XCTAssertEqual(engine.note, "1 of 2 confirmed. Check the remaining days.")
     }
 
-    func testNotRightKeepsTheDayTheReasonAndTheTimeForThisAccount() {
-        let store = defaults(), at = Date(timeIntervalSince1970: 1_900_000_000), skips = WorkDaySkips()
-        skips.set(true, ids: ["A", "b", ""], reason: .car, for: me, in: store, now: at)
-        XCTAssertEqual(skips.ids(for: me, in: store), ["a", "b"], "the same list the inbox and the work days read")
-        XCTAssertEqual(skips.notes(for: me.uppercased(), in: store), ["a": .init(reason: .car, at: at), "b": .init(reason: .car, at: at)])
+    func testWhatWasSaidWaitsOnThePhoneUntilTheServerAnswers() {
+        let store = defaults(), skips = WorkDaySkips()
+        let at = (0..<3).map { Date(timeIntervalSince1970: 1_900_000_000 + Double($0) * 60) }
+        skips.say(.car, ["A", "b", ""], for: me, in: store, now: at[0])
+        skips.say(.work, ["c"], for: me, in: store, now: at[1])
+        skips.set(true, id: "d", for: me, in: store)
+        XCTAssertEqual(skips.ids(for: me, in: store), ["a", "b", "c", "d"], "the same list the inbox and the work days read")
+        XCTAssertEqual(skips.notes(for: me.uppercased(), in: store)["a"], .init(reason: .car, at: at[0]))
         XCTAssertTrue(skips.notes(for: "someone else", in: store).isEmpty)
-        skips.set(true, id: "a", for: me, in: store)
-        XCTAssertNil(skips.notes(for: me, in: store)["a"], "a plain skip gives no reason")
-        skips.set(false, ids: ["a", "b"], for: me, in: store)
-        XCTAssertTrue(skips.ids(for: me, in: store).isEmpty)
-        XCTAssertTrue(skips.notes(for: me, in: store).isEmpty)
+
+        skips.say(nil, ["a"], for: me, in: store, now: at[2])
+        let unsent = skips.unsent(for: me, in: store)
+        XCTAssertEqual(unsent.map(\.ids), [["b"], ["c"], ["a"]], "a plain skip is nobody's word about the day")
+        XCTAssertEqual(unsent.map(\.note), [.init(reason: .car, at: at[0]), .init(reason: .work, at: at[1]), .init(reason: nil, at: at[2])])
+        XCTAssertEqual(skips.ids(for: me, in: store), ["b", "c", "d"])
+
+        skips.settle(["A", "b"], for: me, in: store)
+        XCTAssertEqual(skips.notes(for: me, in: store).keys.sorted(), ["c"])
+        XCTAssertEqual(skips.ids(for: me, in: store), ["c", "d"])
+        // Put back from the list of skipped days: that takes the word back too.
+        skips.set(false, id: "c", for: me, in: store)
+        XCTAssertEqual(skips.unsent(for: me, in: store).map(\.note.reason), [nil])
+    }
+
+    func testACallHoldsAtMostAThousandDays() {
+        let store = defaults(), skips = WorkDaySkips()
+        skips.say(.date, (0..<2500).map { "day-\($0)" }, for: me, in: store)
+        let unsent = skips.unsent(for: me, in: store)
+        XCTAssertEqual(unsent.map(\.ids.count), [1000, 1000, 500])
+        XCTAssertEqual(Set(unsent.flatMap(\.ids)).count, 2500)
+    }
+
+    /// Without the key the API looks for a function that isn't there, and an Undo would never arrive.
+    func testAnUndoIsSentWithItsReasonAsNull() throws {
+        let sent = CareerReader.refusal(["a", "b"], .init(reason: nil, at: Date(timeIntervalSince1970: 1_900_000_000.25)))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(sent)) as? [String: Any])
+        XCTAssertEqual(body.keys.sorted(), ["p_reason", "p_said_at", "p_session_ids"])
+        XCTAssertTrue(body["p_reason"] is NSNull)
+        XCTAssertEqual(body["p_said_at"] as? String, "2030-03-17T17:46:40.250Z")
+        XCTAssertEqual(CareerReader.refusal(["a"], .init(reason: .date, at: .now))["p_reason"], .string("date"))
+    }
+
+    func testOnlyARealStatusEndsAnAnswer() {
+        let statuses = ["refused", "already_refused", "changed", "older", "finalized", "not_yours", "taken_back", "not_refused", "replaced", "something new", ""]
+        XCTAssertEqual(statuses.filter { CareerReader.ends($0, refusing: true) }, ["refused", "already_refused", "changed", "older", "finalized", "not_yours"])
+        XCTAssertEqual(statuses.filter { CareerReader.ends($0, refusing: false) }, ["older", "not_yours", "taken_back", "not_refused", "replaced"])
+    }
+
+    func testARowSaysWhatItsMarksCannot() {
+        func one(_ id: String, day: Int, title: String? = nil, confirmed: Bool = false, refusal: CareerRecord.Refusal? = nil) -> CareerRecord.Session {
+            .init(id: id, day: day, car: "car", place: nil, photos: 1, title: title, confirmed: confirmed, refusal: refusal)
+        }
+        let plain = one("1", day: 1, title: "Front brakes apart"), doubted = one("2", day: 2, title: "Off-Subject: another car on the lift")
+        let both = CareerModel.Answers([plain, doubted])
+        XCTAssertEqual(both.offered(together: true), [plain], "a day whose reading doubts it is never confirmed along with others")
+        XCTAssertEqual(both.offered(together: false), [plain, doubted], "on its own row the reading can be seen")
+        XCTAssertNil(both.line(together: true))
+        let left = CareerModel.Answers([one("1", day: 1, confirmed: true), doubted])
+        XCTAssertTrue(left.offered(together: true).isEmpty)
+        XCTAssertEqual(left.line(together: true), "1 left to check")
+        XCTAssertEqual(CareerModel.Answers([doubted]).line(together: true), "1 left to check")
+        XCTAssertNil(CareerModel.Answers([doubted]).line(together: false))
+        XCTAssertEqual(CareerModel.Answers([one("1", day: 1), one("2", day: 1), one("3", day: 1), one("4", day: 2, confirmed: true)]).line(together: true),
+                       "1 left to check", "days, not records")
+
+        let sent = one("1", day: 1, refusal: .init(reason: .car)), kept = one("2", day: 2, refusal: .init(reason: .date, unsent: true))
+        XCTAssertEqual(CareerModel.Answers([sent]).line(together: true), "Another car")
+        XCTAssertEqual(CareerModel.Answers([kept]).line(together: true), "Another date · stays on this phone")
+        XCTAssertEqual(CareerModel.Answers([sent, kept]).line(together: true), "Another car · Another date · stays on this phone")
+        XCTAssertEqual(CareerModel.Answers([sent, one("3", day: 3, confirmed: true)]).line(together: true), "1 day not right")
+        XCTAssertNil(CareerModel.Answers([one("3", day: 3, confirmed: true)]).line(together: true))
     }
 
     func testNamingFailuresSayWhatToDo() {
         XCTAssertEqual(CareerReader.namingFailure(PostgrestError(code: "22001", message: "")), "Use 80 characters or fewer.")
         XCTAssertEqual(CareerReader.namingFailure(PostgrestError(code: "P0002", message: "")), "This place has changed. Pull down to refresh.")
         XCTAssertEqual(CareerReader.namingFailure(URLError(.timedOut)), "Couldn’t save the name. Try again.")
+    }
+}
+
+/// The phone's own read, by PhotoKit itself: a predicate it doesn't take raises. Runs where the simulator's library may
+/// be read (`xcrun simctl privacy <udid> grant photos ag.nuke.capture`).
+final class CareerPhoneReadTests: XCTestCase {
+    func testPhotoKitLeavesScreenshotsOut() throws {
+        try XCTSkipUnless(ProfileLibraryCount.now == .full, "No photo access on this simulator")
+        let all = PhotoDaysReader.readLibrary()
+        XCTAssertFalse(all.isEmpty)
+        var screenshots = 0
+        PHAsset.fetchAssets(withLocalIdentifiers: all.map(\.id), options: nil).enumerateObjects { asset, _, _ in
+            if asset.mediaSubtypes.contains(.photoScreenshot) { screenshots += 1 }
+        }
+        XCTAssertEqual(PhotoDaysReader.readLibrary(screenshots: false).count, all.count - screenshots)
     }
 }

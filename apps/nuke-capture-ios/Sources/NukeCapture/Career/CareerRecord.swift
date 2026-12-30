@@ -3,6 +3,7 @@
 // What it is made of. Each part can be missing without the others:
 //   • library_career_map()     each day's place, and the places of each year with their days and photos
 //   • work_sessions            one car on one day; only the signed-in person's own rows count
+//   • work_day_refusals        the days that person said are wrong; the server takes those off work_sessions
 //   • v_library_career_work    the names of work places outside a year's top places
 //   • vehicles                 a car's name and photo, and the record it was merged into
 //   • the phone's library      photos per day (PhotoDays), when the person allows it; it never leaves the phone
@@ -51,7 +52,20 @@ struct CareerRecord: Codable, Equatable, Sendable {
         let car: String
         let place: String?
         let photos: Int
+        /// What a model read from the photos. Nobody has checked it.
+        var title: String?
         var confirmed: Bool
+        /// Set while the person's word that the day is wrong stands. Such a day counts nowhere.
+        var refusal: Refusal?
+
+        /// The reading itself says the photos show something else, so the day is never confirmed along with others.
+        var doubted: Bool { title?.localizedCaseInsensitiveContains("off-subject") == true }
+    }
+
+    struct Refusal: Codable, Equatable, Sendable {
+        let reason: WorkDaySkips.Reason?
+        /// The server hasn't answered, so it is only on this phone.
+        var unsent = false
     }
 
     struct Car: Codable, Equatable, Sendable {
@@ -68,6 +82,8 @@ struct CareerRecord: Codable, Equatable, Sendable {
     var builtAt: Date?
     /// The server takes a name for a place (its places carry `named_by`).
     var canName = false
+    /// The server keeps the days a person calls wrong.
+    var canRefuse = false
     /// The server's own words for what it counts, by key.
     var definitions: [String: String] = [:]
     var places: [String: Place] = [:]
@@ -167,8 +183,14 @@ struct CareerWorkWire: Decodable {
 
 struct CareerSessionWire: Decodable {
     let id, user_id, session_date: String
-    let vehicle_id, place_id, owner_confirmed_at: String?
+    let vehicle_id, place_id, owner_confirmed_at, title: String?
     let image_count: Int?
+}
+
+/// A standing row of work_day_refusals. How many photos the day has stays with its emptied session.
+struct CareerRefusalWire: Decodable {
+    let session_id, user_id, vehicle_id, session_date, reason: String
+    let place_id: String?
 }
 
 struct CareerCarWire: Decodable {
@@ -215,7 +237,29 @@ extension CareerRecord {
         sessions = read.filter { Self.same($0.user_id, user) }.compactMap { row in
             guard let car = row.vehicle_id, let day = BuildBarcode.epochDay(row.session_date) else { return nil }
             return Session(id: row.id, day: day, car: car, place: row.place_id, photos: row.image_count ?? 0,
-                           confirmed: row.owner_confirmed_at != nil)
+                           title: CareerWords.clean(row.title), confirmed: row.owner_confirmed_at != nil)
+        } + sessions.filter { $0.refusal != nil && !seen.contains($0.id) }
+    }
+
+    /// Nil when the server has nowhere to keep them yet.
+    mutating func take(_ refusals: [CareerRefusalWire]?, user: String) {
+        canRefuse = refusals != nil
+        let refused = (refusals ?? []).filter { Self.same($0.user_id, user) }.compactMap { row in
+            BuildBarcode.epochDay(row.session_date).map {
+                Session(id: row.session_id, day: $0, car: row.vehicle_id, place: row.place_id, photos: 0, confirmed: false,
+                        refusal: Refusal(reason: .init(rawValue: row.reason)))
+            }
+        }
+        let ids = Set(refused.map(\.id))
+        sessions = sessions.filter { $0.refusal == nil && !ids.contains($0.id) } + refused
+    }
+
+    /// Lays what was said on this phone, and not answered yet, over what the server returned.
+    mutating func take(_ notes: [String: WorkDaySkips.Note]) {
+        guard !notes.isEmpty else { return }
+        for i in sessions.indices {
+            guard let note = notes[sessions[i].id.lowercased()] else { continue }
+            sessions[i].refusal = note.reason.map { Refusal(reason: $0, unsent: true) }
         }
     }
 
@@ -307,13 +351,15 @@ struct CareerYear: Identifiable, Equatable {
         /// Newest first.
         let sessions: [CareerRecord.Session]
         var id: String { owner.id }
-        var days: Int { Set(sessions.map(\.day)).count }
+        /// Days with work, without the ones the person said are wrong.
+        var days: Int { CareerFold.days(sessions.filter { $0.refusal == nil }) }
 
-        /// Work without a car to open goes last; then the most days, then the newest.
+        /// Work without a car to open goes last; then the most days, then the newest. A refused day still counts here,
+        /// so a row stays where it was answered.
         static func before(_ a: Car, _ b: Car) -> Bool {
             if (a.owner.car == nil) != (b.owner.car == nil) { return b.owner.car == nil }
-            if a.days != b.days { return a.days > b.days }
-            return (a.sessions[0].day, a.id) > (b.sessions[0].day, b.id)
+            let days = (CareerFold.days(a.sessions), CareerFold.days(b.sessions))
+            return days.0 != days.1 ? days.0 > days.1 : (a.sessions[0].day, a.id) > (b.sessions[0].day, b.id)
         }
     }
 
@@ -329,7 +375,7 @@ struct CareerYear: Identifiable, Equatable {
     let locatedDays: Int
 
     var id: Int { year }
-    var carCount: Int { cars.count { $0.owner.car != nil } }
+    var carCount: Int { cars.count { $0.owner.car != nil && $0.days > 0 } }
     /// Days this year is known by, from whichever source knows more.
     var known: Int { max(marks.count, locatedDays) }
 
@@ -342,7 +388,7 @@ struct CareerYear: Identifiable, Equatable {
 
     /// One car's days, as squares.
     func marks(of car: Car) -> [Int: Mark] {
-        Dictionary(car.sessions.map { ($0.day, Mark(spot: spot($0), worked: true)) }) { a, _ in a }
+        Dictionary(car.sessions.filter { $0.refusal == nil }.map { ($0.day, Mark(spot: spot($0), worked: true)) }) { a, _ in a }
     }
 
     /// The same year with only what belongs to one colour: its days, the cars worked on there and their days. The
@@ -355,7 +401,7 @@ struct CareerYear: Identifiable, Equatable {
             return sessions.isEmpty ? nil : Car(owner: car.owner, sessions: sessions)
         }.sorted(by: Car.before)
         return CareerYear(year: year, jan1: jan1, length: length, marks: marks.filter { fits($0.value.spot) }, stays: stays, cars: kept,
-                          workDays: Set(kept.flatMap(\.sessions).map(\.day)).count, locatedDays: 0)
+                          workDays: CareerFold.days(kept.flatMap(\.sessions).filter { $0.refusal == nil }), locatedDays: 0)
     }
 }
 
@@ -385,8 +431,8 @@ enum CareerFold {
                     }
                 }
             }
-            let work = sessions[year] ?? []
-            for (day, rows) in Dictionary(grouping: work, by: \.day) {
+            let work = sessions[year] ?? [], standing = work.filter { $0.refusal == nil }
+            for (day, rows) in Dictionary(grouping: standing, by: \.day) {
                 // Work without a place of its own was where the day's photos were.
                 marks[day] = .init(spot: place(of: rows).map(CareerYear.Spot.place) ?? marks[day]?.spot ?? .unknown, worked: true)
             }
@@ -397,9 +443,12 @@ enum CareerFold {
             return CareerYear(
                 year: year, jan1: jan1, length: length, marks: marks, stays: mapped[year]?.stays ?? [],
                 cars: cars.sorted(by: CareerYear.Car.before),
-                workDays: Set(work.map(\.day)).count, locatedDays: mapped[year]?.locatedDays ?? 0)
+                workDays: days(standing), locatedDays: mapped[year]?.locatedDays ?? 0)
         }
     }
+
+    /// Two records of one day are one day.
+    static func days(_ sessions: [CareerRecord.Session]) -> Int { Set(sessions.map(\.day)).count }
 
     /// The place most of the day's photos are from. Work at two places in a day is still one square.
     static func place(of rows: [CareerRecord.Session]) -> String? {
@@ -435,7 +484,7 @@ enum CareerFold {
             days[stay.place, default: 0] += stay.days
             if let f = stay.first { first[stay.place] = min(first[stay.place] ?? f, f) }
         }
-        for s in record.sessions {
+        for s in record.sessions where s.refusal == nil {
             guard let place = s.place else { continue }
             if record.years.isEmpty { days[place, default: 0] += 1 }
             first[place] = min(first[place] ?? s.day, s.day)
@@ -447,7 +496,7 @@ enum CareerFold {
 
     /// Cars worked on and days with work, over every year shown.
     static func totals(_ years: [CareerYear]) -> (cars: Int, workDays: Int) {
-        (Set(years.flatMap(\.cars).filter { $0.owner.car != nil }.map(\.id)).count, years.reduce(0) { $0 + $1.workDays })
+        (Set(years.flatMap(\.cars).filter { $0.owner.car != nil && $0.days > 0 }.map(\.id)).count, years.reduce(0) { $0 + $1.workDays })
     }
 }
 
@@ -461,6 +510,8 @@ enum CareerWords {
 
     static func days(_ n: Int) -> String { PhotoDaysWords.count(n, "day") }
     static func workDays(_ n: Int) -> String { PhotoDaysWords.count(n, "work day") }
+    /// A car's days that count as work. When the person has called every one wrong, only how many there are.
+    static func days(_ car: CareerYear.Car) -> String { car.days > 0 ? workDays(car.days) : days(CareerFold.days(car.sessions)) }
     static func cars(_ n: Int) -> String { PhotoDaysWords.count(n, "car") }
     static func photos(_ n: Int) -> String { PhotoDaysWords.count(n, "photo") }
 

@@ -16,9 +16,9 @@ struct CareerCarDays: View {
                     NavigationLink { VehicleDetailView(vehicleId: row.id, embedInNavigationStack: false) } label: {
                         NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(row.photo, width: 300), maxPixel: 300,
                                         name: CareerWords.name(car.owner), year: row.year, make: row.make, model: row.model,
-                                        detail: CareerWords.workDays(car.days))
+                                        detail: CareerWords.days(car))
                     }
-                }
+                } footer: { CareerReadings(sessions: car.sessions) }
                 Section {
                     ForEach(car.sessions) { session in
                         CareerSessionRow(model: model, session: session, title: CareerWords.day(session.day), place: model.record?.label(session.place)) {
@@ -54,7 +54,7 @@ struct CareerDaySheet: View {
         } else {
             NavigationStack {
                 List {
-                    ForEach(places.keys.sorted { ($0 ?? "\u{10FFFF}") < ($1 ?? "\u{10FFFF}") }, id: \.self) { place in
+                    ForEach(places.keys.sorted(by: Self.before), id: \.self) { place in
                         Section {
                             ForEach(places[place] ?? []) { row in
                                 CareerSessionRow(model: model, session: row.session, title: CareerWords.name(row.owner), car: row.owner.car) {
@@ -63,6 +63,8 @@ struct CareerDaySheet: View {
                             }
                         } header: {
                             if let place { Text(place) }
+                        } footer: {
+                            if place == places.keys.max(by: Self.before) { CareerReadings(sessions: work.map(\.session)) }
                         }
                     }
                     if photos > 0 {
@@ -85,6 +87,8 @@ struct CareerDaySheet: View {
         }
     }
 
+    private static func before(_ a: String?, _ b: String?) -> Bool { (a ?? "\u{10FFFF}") < (b ?? "\u{10FFFF}") }
+
     private struct Work: Identifiable {
         let owner: CareerRecord.Owner
         let session: CareerRecord.Session
@@ -105,6 +109,7 @@ private struct CareerSessionRow: View {
     /// Left out where the list already says it.
     var place: String? = nil
     let open: () -> Void
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         let detail = [place, session.photos > 0 ? CareerWords.photos(session.photos) : nil].compactMap { $0 }.joined(separator: " · ")
@@ -113,12 +118,14 @@ private struct CareerSessionRow: View {
                 if let car {
                     NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(car.photo, width: 300), maxPixel: 300, name: title,
                                     year: car.year, make: car.make, model: car.model, detail: detail) {
+                        reading
                         CareerSaid(model: model, sessions: [session], key: session.id)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(title).monospacedDigit()
                         if !detail.isEmpty { Text(detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                        reading
                         CareerSaid(model: model, sessions: [session], key: session.id)
                     }
                     .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
@@ -128,6 +135,24 @@ private struct CareerSessionRow: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("career.session.\(session.id)")
             CareerMarks(model: model, sessions: [session], key: session.id, what: "\(title), \(CareerWords.day(session.day))")
+        }
+    }
+
+    /// What the day is said to have been about, so there is something to answer.
+    @ViewBuilder private var reading: some View {
+        if let words = session.title {
+            Text(words).font(.footnote).lineLimit(type.isAccessibilitySize ? 6 : 3).accessibilityIdentifier("career.reading")
+        }
+    }
+}
+
+/// Says once where the words under the days come from.
+private struct CareerReadings: View {
+    let sessions: [CareerRecord.Session]
+
+    var body: some View {
+        if sessions.contains(where: { $0.title != nil }) {
+            Text("Descriptions are read from the photos.").accessibilityIdentifier("career.readings")
         }
     }
 }

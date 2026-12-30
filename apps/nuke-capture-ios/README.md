@@ -432,8 +432,13 @@ Standing rules the code carries:
   after following merges, and work on removed or unreadable records is listed apart. Read `work_sessions` with
   `user_id` = the signed-in person: row security also returns other people's sessions on a shared car
   (`CareerRecord.take` drops them again). "Right" goes through `WorkDaySignEngine`, which rechecks the days before
-  `confirm_work_sessions_bulk`; Undo clears only what that tap confirmed. Nothing in the database records "not right"
-  yet: the id, the reason and the time stay on the phone (`WorkDaySkips`), and the menu says so. A place is named with
+  `confirm_work_sessions_bulk`; Undo clears only what that tap confirmed. "Not right" is kept on the phone with its
+  reason and time (`WorkDaySkips.Note`) and sent with `refuse_work_sessions`: one call per answer, in order, tried again
+  each time the tab opens until the server gives a status that ends it (`CareerReader.ends`). Only then do the words
+  "stays on this phone" go. The server takes a refused day off `work_sessions`, so it is read from `work_day_refusals`;
+  it counts nowhere and its row stays, with Undo. An Undo sends `p_reason` as null, never without the key. "Another car"
+  does not move the photos. `work_sessions.title` is a model's reading: it is shown with the day, labelled as read from
+  the photos, and a day whose reading says "off-subject" is left out of a one-tap "right". A place is named with
   `record_library_place_name`, offered only when the map's places carry `named_by`; never write `user_sites` for it.
   The phone's own photo days, without screenshots, add dots when Photos access is on and are sent nowhere. The camera
   roll is one tap away (`photos.library`). Fixture scenarios: `career`, `career-old`, `career-stale`,

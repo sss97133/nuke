@@ -11,7 +11,7 @@ final class WorkDaySkips {
     static let shared = WorkDaySkips()
     private var revision: UInt = 0
 
-    /// Why a day isn't right. The database can't record this yet, so it stays on this phone beside the skip.
+    /// Why a person says a day is wrong. refuse_work_sessions spells these the same.
     enum Reason: String, Codable, CaseIterable {
         case car, work, date
         var words: String {
@@ -22,7 +22,9 @@ final class WorkDaySkips {
             }
         }
     }
-    struct Note: Codable, Equatable { let reason: Reason; let at: Date }
+    /// What was said about a day, and when. Without a reason it takes an earlier answer back. A plain skip says nothing
+    /// about the day, so it has no note and is never sent.
+    struct Note: Codable, Hashable { let reason: Reason?; let at: Date }
 
     private func key(_ owner: String) -> String {
         "workDays.skipped.v1." + owner.lowercased()
@@ -31,7 +33,7 @@ final class WorkDaySkips {
         "workDays.notRight.v1." + owner.lowercased()
     }
 
-    /// The reasons given, by session id.
+    /// What the server hasn't answered yet, by session id.
     func notes(for owner: String?, in defaults: UserDefaults = .standard) -> [String: Note] {
         _ = revision
         guard let owner, !owner.isEmpty, let data = defaults.data(forKey: notesKey(owner)) else { return [:] }
@@ -41,22 +43,49 @@ final class WorkDaySkips {
     func ids(for owner: String?, in defaults: UserDefaults = .standard) -> Set<String> {
         _ = revision
         guard let owner, !owner.isEmpty else { return [] }
-        return Set((defaults.stringArray(forKey: key(owner)) ?? []).map { $0.lowercased() })
+        return Set(defaults.stringArray(forKey: key(owner)) ?? [])
     }
 
     func set(_ skipped: Bool, id: String, for owner: String, in defaults: UserDefaults = .standard) {
-        set(skipped, ids: [id], for: owner, in: defaults)
+        change([id], for: owner, in: defaults) { id, ids, notes in
+            if skipped { ids.insert(id) } else {
+                ids.remove(id)
+                if notes[id]?.reason != nil { notes[id] = Note(reason: nil, at: Date()) }
+            }
+        }
     }
 
-    func set(_ skipped: Bool, ids changed: [String], reason: Reason? = nil, for owner: String,
-             in defaults: UserDefaults = .standard, now: Date = Date()) {
+    /// A day said to be wrong leaves the lists that ask about it. No reason takes that back.
+    func say(_ reason: Reason?, _ said: [String], for owner: String, in defaults: UserDefaults = .standard, now: Date = Date()) {
+        change(said, for: owner, in: defaults) { id, ids, notes in
+            if reason == nil { ids.remove(id) } else { ids.insert(id) }
+            notes[id] = Note(reason: reason, at: now)
+        }
+    }
+
+    /// The server has answered for these days, so the phone stops keeping them.
+    func settle(_ answered: [String], for owner: String, in defaults: UserDefaults = .standard) {
+        change(answered, for: owner, in: defaults) { id, ids, notes in
+            if notes.removeValue(forKey: id)?.reason != nil { ids.remove(id) }
+        }
+    }
+
+    /// What is still to be sent, oldest first: a call takes one reason, one time and at most 1,000 days.
+    func unsent(for owner: String?, in defaults: UserDefaults = .standard) -> [(note: Note, ids: [String])] {
+        Dictionary(grouping: notes(for: owner, in: defaults), by: \.value).sorted { $0.key.at < $1.key.at }.flatMap { note, rows in
+            let ids = rows.map(\.key).sorted()
+            return stride(from: 0, to: ids.count, by: 1000).map { (note, Array(ids[$0..<min($0 + 1000, ids.count)])) }
+        }
+    }
+
+    private func change(_ changed: [String], for owner: String, in defaults: UserDefaults,
+                        _ edit: (String, inout Set<String>, inout [String: Note]) -> Void) {
         let changed = Set(changed.map { $0.lowercased() }).subtracting([""])
         guard !owner.isEmpty, !changed.isEmpty else { return }
-        let values = ids(for: owner, in: defaults)
-        defaults.set((skipped ? values.union(changed) : values.subtracting(changed)).sorted(), forKey: key(owner))
         let before = notes(for: owner, in: defaults)
-        var after = before
-        for id in changed { after[id] = skipped ? reason.map { Note(reason: $0, at: now) } : nil }
+        var skipped = ids(for: owner, in: defaults), after = before
+        for id in changed { edit(id, &skipped, &after) }
+        defaults.set(skipped.sorted(), forKey: key(owner))
         if after != before { defaults.set(try? JSONEncoder().encode(after), forKey: notesKey(owner)) }
         revision &+= 1
     }
