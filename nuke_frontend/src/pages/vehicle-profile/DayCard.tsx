@@ -498,7 +498,7 @@ const DayCard: React.FC<Props> = ({ session, detail, isLoading, onExpand, vehicl
                   )}
                 </div>
                 {session.work_description && (
-                  <div style={{ fontSize: '7px', color: 'var(--vp-pencil)', fontFamily: 'var(--vp-font-sans)', marginTop: '2px', maxWidth: '360px' }}>
+                  <div style={{ fontSize: '7px', color: 'var(--vp-pencil)', fontFamily: 'var(--vp-font-sans)', marginTop: '2px', maxWidth: '360px', whiteSpace: 'pre-line' }}>
                     {session.work_description}
                   </div>
                 )}

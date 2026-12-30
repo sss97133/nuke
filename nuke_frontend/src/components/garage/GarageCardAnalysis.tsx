@@ -9,6 +9,7 @@ import { supabase } from '../../lib/supabase';
 import { day, plural } from '../../kit';
 import { answerOf, evidenceOf, parseFamilyIndex, type FamilyIndex } from '../../pages/market/FamilyPriceIndex';
 import type { BuildReconstruction } from '../../pages/vehicle-profile/hooks/useBuildReconstruction';
+import { workSessionDays } from '../../pages/vehicle-profile/vehicleDays';
 
 /** Where a line sits on the frame: the money figures (spent and quoted apart), the hour lenses, logged work, the market, the record. */
 export type AnalysisGroup = 'money' | 'hours' | 'work' | 'market' | 'record';
@@ -23,7 +24,7 @@ export interface ClassPrice { vehicle_id?: string; status?: string | null; value
   value_high?: number | string | null; n?: number | string | null; subject_class?: string | null; basis?: string | null;
   blocked_reason?: string | null; computed_at?: string | null }
 
-export interface WorkSessionRow { session_date: string | null; duration_minutes: number | null; owner_confirmed_at: string | null }
+export interface WorkSessionRow { session_date: string | null; days?: string[] | null; duration_minutes: number | null; owner_confirmed_at: string | null }
 export interface TestimonySummary { total: number; by_kind?: Record<string, number> | null; first_observed?: string | null; last_observed?: string | null }
 export interface DayDepthRow { day: string; photos: number; seen: number; placed: number }
 export interface OpenQuestions { as_of?: string | null; counts?: { open?: number; answered?: number; questions?: number } | null }
@@ -68,7 +69,7 @@ function workLine(key: string, label: string, rows: WorkSessionRow[]): AnalysisL
   if (!rows.length) return null;
   const timed = rows.filter(row => num(row.duration_minutes) != null && num(row.duration_minutes)! > 0);
   const minutes = timed.reduce((sum, row) => sum + num(row.duration_minutes)!, 0);
-  const days = rows.map(row => row.session_date).filter((d): d is string => !!d).sort();
+  const days = rows.flatMap(workSessionDays).sort();
   return {
     key, group: 'work', label,
     value: timed.length ? hours(minutes / 60) : plural(rows.length, 'session'),
@@ -190,7 +191,7 @@ export async function readCardAnalysis(vehicleId: string, classPrice?: ClassPric
   const [build, sessions, testimony, depth, questions, familyRead, storedClass] = await Promise.all([
     settle(supabase.rpc('vehicle_build_reconstruction', id),
       data => (data as BuildReconstruction | null)?.version === 1 && (data as BuildReconstruction).totals ? data as BuildReconstruction : null),
-    settle(supabase.from('work_sessions').select('session_date, duration_minutes, owner_confirmed_at').eq('vehicle_id', vehicleId).limit(1000),
+    settle(supabase.from('work_sessions').select('session_date, days, duration_minutes, owner_confirmed_at').eq('vehicle_id', vehicleId).limit(1000),
       data => Array.isArray(data) ? data as WorkSessionRow[] : null),
     settle(supabase.rpc('vehicle_testimony_summary', id), data => data && typeof data === 'object' ? data as TestimonySummary : null),
     settle(supabase.rpc('get_vehicle_day_depth', id), data => Array.isArray(data) ? data as DayDepthRow[] : null),

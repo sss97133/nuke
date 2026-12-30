@@ -12,6 +12,7 @@ import ImageZoneSection, { groupImagesByZone } from './ImageZoneSection';
 import { ImageSetService } from '../../services/imageSetService';
 import { OnboardingSlideshow } from '../onboarding/OnboardingSlideshow';
 import type { GalleryFilter } from '../../pages/vehicle-profile/VehicleProfileContext';
+import { isPhotoOfDay } from '../../pages/vehicle-profile/vehicleDays';
 import { isRelatedFieldImage, useVehicleImageEvidence } from '../../pages/vehicle-profile/hooks/useVehicleImageEvidence';
 
 /** Profile toolbar mode: maps to viewMode + groupBySource + chronologicalMode */
@@ -594,11 +595,7 @@ const ImageGallery = ({
               if (!caption.includes(target) && !aiMeta.includes(target)) return false;
             }
           }
-          if (galleryFilter.dateRange) {
-            const [start, end] = galleryFilter.dateRange;
-            const imgDate = String(img.taken_at || img.created_at || '').slice(0, 10);
-            if (!imgDate || imgDate < start || imgDate > end) return false;
-          }
+          if (galleryFilter.day && !isPhotoOfDay(img, galleryFilter.day)) return false;
           return true;
         })
       : allImages;
@@ -1479,11 +1476,7 @@ const ImageGallery = ({
           if (!caption.includes(target) && !aiMeta.includes(target)) return false;
         }
       }
-      if (galleryFilter.dateRange) {
-        const [start, end] = galleryFilter.dateRange;
-        const imgDate = String(img.taken_at || img.created_at || '').slice(0, 10);
-        if (!imgDate || imgDate < start || imgDate > end) return false;
-      }
+      if (galleryFilter.day && !isPhotoOfDay(img, galleryFilter.day)) return false;
       return true;
     });
   }, [allImages, galleryFilter, citedImageIds]);

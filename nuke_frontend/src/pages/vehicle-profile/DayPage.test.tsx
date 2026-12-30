@@ -33,7 +33,7 @@ vi.mock('../../lib/supabase', () => {
   }
   return { supabase: { from: query, rpc: query } };
 });
-vi.mock('./DayCard', () => ({ default: ({ detail }: any) => <div data-testid="day-detail">{detail.vehicle.id}:{detail.receipt_date}</div> }));
+vi.mock('./DayCard', () => ({ default: ({ detail, session }: any) => <div data-testid="day-detail" data-photos={session.image_count}>{detail.vehicle.id}:{detail.receipt_date}</div> }));
 import DayPage from './DayPage';
 
 const PARENT = 'offline-vehicle', DATE = '2026-04-03';
@@ -50,14 +50,14 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); });
 async function mount() { await act(async () => root.render(<MemoryRouter><DayPage /></MemoryRouter>)); }
 
-it('gates both day readers on the visible parent and uses a bounded half-open UTC event interval', async () => {
+it('gates both day readers on the visible parent and asks for every hour the day can hold anywhere', async () => {
   await mount();
   expect(fixture.calls.map(c => c.table)).toEqual(['vehicles', 'get_daily_work_receipt', 'vehicle_observations']);
   expect(fixture.calls[1].params).toEqual({ p_vehicle_id: PARENT, p_date: DATE });
   expect(fixture.calls[2].filters).toContainEqual(['eq', 'vehicle_id', PARENT]);
-  expect(fixture.calls[2].filters).toContainEqual(['gte', 'observed_at', DATE + 'T00:00:00Z']);
-  expect(fixture.calls[2].filters).toContainEqual(['lt', 'observed_at', '2026-04-04T00:00:00.000Z']);
-  expect(fixture.calls[2].limit).toBe(500);
+  expect(fixture.calls[2].filters).toContainEqual(['gte', 'observed_at', '2026-04-02T12:00:00.000Z']);
+  expect(fixture.calls[2].filters).toContainEqual(['lt', 'observed_at', '2026-04-04T12:00:00.000Z']);
+  expect(fixture.calls[2].limit).toBe(1000);
   expect(fixture.calls.every(c => c.signal instanceof AbortSignal)).toBe(true);
   expect(host.textContent).toContain('2 PHOTOS · 3 PART ITEMS');
 });
@@ -88,8 +88,17 @@ it.each([DATE + 'T00:00:00.000001Z', DATE + 'T23:59:59.999999Z'])(
   },
 );
 
-it.each([{ vehicle_id: 'offline-other' }, { observed_at: '2026-04-04T00:00:00Z' }, { observed_at: null }])(
-  'refuses a collection whose response contradicts its vehicle or UTC day: %j', async extra => {
+it('keeps the observations of the day where the car was, and a date stored as midnight UTC on that date', async () => {
+  const times = ['2026-04-03T00:00:00Z', '2026-04-03T06:59:59Z', '2026-04-03T07:00:00Z', '2026-04-04T00:00:00Z', '2026-04-04T02:15:00Z', '2026-04-04T07:00:00Z'];
+  const rows = times.map(observed_at => observation({ id: observed_at, observed_at }));
+  const day = { day_start: '2026-04-03T07:00:00+00:00', day_end: '2026-04-04T07:00:00+00:00' };
+  fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt' ? receipt(day) : rows, error: null });
+  await mount(); expect(host.textContent).toContain('3 OBSERVATIONS RETURNED');
+  expect([...host.querySelectorAll('button')].map(button => /\d{2}:\d{2}/.exec(button.textContent ?? '')?.[0]).filter(Boolean)).toEqual(['00:00', '07:00', '02:15']);
+});
+
+it.each([{ vehicle_id: 'offline-other' }, { observed_at: '2026-04-04T12:00:00Z' }, { observed_at: null }])(
+  'refuses a collection whose response contradicts its vehicle or the hours asked for: %j', async extra => {
     fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt' ? receipt() : [observation(extra)], error: null });
     await mount(); expect(host.textContent).toContain('Observations unavailable');
     expect(host.textContent).not.toContain('OBSERVATIONS RETURNED');
@@ -124,8 +133,8 @@ it('distinguishes a completed empty observation read from a failed or missing re
 });
 
 it('labels a full read-limit response without claiming complete evidence coverage', async () => {
-  fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt' ? null : Array.from({ length: 500 }, (_, i) => observation({ id: `offline-${i}` })), error: null });
-  await mount(); expect(host.textContent).toContain('READ LIMIT 500; MORE MAY EXIST');
+  fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt' ? null : Array.from({ length: 1000 }, (_, i) => observation({ id: `offline-${i}` })), error: null });
+  await mount(); expect(host.textContent).toContain('READ LIMIT 1000; MORE MAY EXIST');
 });
 
 it('uses UTC row times and keeps the keyboard drill on the bound parent', async () => {
@@ -187,6 +196,13 @@ function publicDay(posts: unknown[], vehicle = {}, failure = false) {
 async function fromActivity(url: string) {
   await act(async () => root.render(<MemoryRouter initialEntries={['/?auction=' + encodeURIComponent(url)]}><DayPage /></MemoryRouter>));
 }
+
+it.each([[5, 27, '5'], [0, 27, '0'], [5, undefined, '5']])('counts the %s photos the day lists, not the %s of its longest session', async (listed, session, shown) => {
+  fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt'
+    ? receipt({ photo_count: listed, work_session: { title: 'Harness', image_count: session } }) : [] });
+  await act(async () => root.render(<MemoryRouter><DayPage /></MemoryRouter>));
+  expect(host.querySelector('[data-testid=day-detail]')?.getAttribute('data-photos')).toBe(shown);
+});
 
 it('reads the day of the selected lot without counting auction activity as build-log evidence', async () => {
   publicDay([post(), post({ id: 'b', auction_event_id: null, canonical: null,

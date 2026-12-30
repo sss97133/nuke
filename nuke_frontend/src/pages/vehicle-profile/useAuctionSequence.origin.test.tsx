@@ -64,7 +64,7 @@ beforeEach(() => {
         if (path === '/rest/v1/rpc/get_vehicle_profile_data') return json({ vehicle: { id: vehicleId, is_public: true, make: 'Ford', model: 'Synthetic origin', listing_url: hint },
           images: [{ id: 'synthetic-image', image_url: 'https://images.test/own.jpg', source: 'owner_upload', is_primary: true }], timeline_events: timeline, work_sessions: [],
           stats: { comment_count: 0, observation_count: 0 } });
-        if (['/rest/v1/rpc/get_vehicle_day_depth', '/rest/v1/rpc/get_vehicle_contribution_days'].includes(path)) return json([]);
+        if (['/rest/v1/rpc/get_vehicle_day_depth', '/rest/v1/rpc/get_vehicle_days'].includes(path)) return json([]);
         throw new Error('Synthetic transport denies writes and other functions');
       }
       if (!['GET', 'HEAD'].includes(read.method) || !path.startsWith('/rest/v1/')) throw new Error('Synthetic transport denies non-read requests');
@@ -173,7 +173,7 @@ it.each([
   expect(moments[0].textContent).toContain(label); expect(moments[0].textContent).toContain(basis);
   expect(moments[0].querySelector('a')?.getAttribute('href')).toBe(valid);
   expect(drawer.textContent).not.toContain('NO ACTIVITY'); expect(drawer.textContent).not.toContain('$');
-  expect(reads.filter(r => r.url.pathname === '/rest/v1/vehicle_images' && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url')).toHaveLength(1);
+  expect(reads.filter(r => r.url.pathname === '/rest/v1/vehicle_images' && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url')).toHaveLength(0);
 });
 it('keeps a date-only native end on its recorded day without inventing a closing time', async () => {
   timeline = []; comments = []; events = [{ ...event(valid), started_at: null, ended_at: `${day}T00:00:00Z`, sold_at: null }];

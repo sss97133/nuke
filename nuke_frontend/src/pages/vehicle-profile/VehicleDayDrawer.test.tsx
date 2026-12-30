@@ -10,7 +10,7 @@ const fixture = vi.hoisted(() => ({ client: null as any, vehicleId: '', timeline
 vi.mock('../../lib/supabase', () => ({ get supabase() { return fixture.client; } }));
 vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicleId: fixture.vehicleId, vehicle: { id: fixture.vehicleId },
   timelineEvents: fixture.timeline, setGalleryFilter: () => {} }) }));
-vi.mock('./useAuctionSequence', () => ({ useAuctionSequence: () => ({ auctions: fixture.auctions, importStampedDays: [],
+vi.mock('./useAuctionSequence', () => ({ useAuctionSequence: () => ({ auctions: fixture.auctions, importStamps: [],
   activityUnavailable: false, hasUnpositionedActivity: false }) }));
 vi.mock('./AuctionSequenceBand', () => ({ default: () => null }));
 vi.mock('./VehicleDayDrawer', async original => {
@@ -25,33 +25,6 @@ import BarcodeTimeline from './BarcodeTimeline';
 import { listingForPhoto } from './auctionSequence';
 
 const day = '2026-09-02', nextDay = '2026-09-03';
-const edgeDays = [
-  { date: '2026-09-30', next: '2026-10-01' },
-  { date: '2024-02-29', next: '2024-03-01' },
-  { date: '2026-12-31', next: '2027-01-01' },
-  { date: '2026-03-08', next: '2026-03-09' },
-  { date: '2026-11-01', next: '2026-11-02' },
-];
-const allowedDays = new Set(['2026-09-01', day, nextDay, ...edgeDays.flatMap(d => [d.date, d.next])]);
-// Generic UTC timestamp comparison for the local transport. Parse only whole seconds with Date;
-// retain all six fractional digits separately so fixture filtering never rounds microseconds.
-function utcMicros(timestamp: string): bigint {
-  const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?Z$/.exec(timestamp);
-  if (!match) throw new Error(`Unexpected synthetic timestamp: ${timestamp}`);
-  return BigInt(Date.parse(`${match[1]}Z`)) * 1000n + BigInt((match[2] ?? '').padEnd(6, '0'));
-}
-function matchesTime(timestamp: string | null, predicates: string[]): boolean {
-  if (timestamp == null) return false;
-  const value = utcMicros(timestamp);
-  return predicates.every(predicate => {
-    const dot = predicate.indexOf('.');
-    const operator = predicate.slice(0, dot), bound = utcMicros(predicate.slice(dot + 1));
-    if (operator === 'gte') return value >= bound;
-    if (operator === 'lt') return value < bound;
-    throw new Error(`Unexpected time operator: ${operator}`);
-  });
-}
-
 const image = (id: string, extra: Record<string, unknown> = {}) => ({ id, image_url: `https://photos.test/${id}.jpg`,
   taken_at: null, source: 'bat_import', source_url: null, is_duplicate: false, ...extra });
 const captured = image('captured', { source: 'owner_upload', taken_at: `${day}T12:30:00Z` });
@@ -67,39 +40,36 @@ function listing(key: string, at: string, ordinal = 1, listingCount = 1): Auctio
 const onlyA = () => [listing('episode-a', `${day}T12:00:00Z`)];
 const withNewer = () => [listing('episode-b', '2026-12-02T12:00:00Z', 2, 2), listing('episode-a', `${day}T12:00:00Z`, 1, 2)];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-let root: Root, host: HTMLDivElement, serial = 0, rows: any[], requests: URL[];
+let root: Root, host: HTMLDivElement, serial = 0, rows: any[], vehicleDays: any[], requests: { url: URL; body: any }[];
 let photoFrames: { date: string; photos: ReturnType<typeof visible> }[];
-let reply: ((url: URL) => Response | Promise<Response> | undefined) | null;
+let reply: ((request: { url: URL; body: any }) => Response | Promise<Response> | undefined) | null;
+/** The day a photo was taken where the car was, as the reader decides it; in these rows the UTC day unless a case says so. */
+let dayOf: (row: any) => string | undefined;
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   fixture.vehicleId = `00000000-0000-0000-0000-${String(++serial).padStart(12, '0')}`;
-  rows = [captured, addressed, unaddressed]; requests = []; reply = null; photoFrames = []; fixture.timeline = []; fixture.auctions = [];
+  rows = [captured, addressed, unaddressed]; vehicleDays = []; requests = []; reply = null; dayOf = row => row.taken_at?.slice(0, 10); photoFrames = []; fixture.timeline = []; fixture.auctions = [];
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('Real network forbidden'); }));
   fixture.client = createClient('https://day-photos.test', 'synthetic-anon', {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: `synthetic-photos-${serial}` },
     global: { fetch: async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
-      if ((init?.method ?? 'GET') === 'POST' && ['/rest/v1/rpc/get_vehicle_day_depth', '/rest/v1/rpc/get_vehicle_contribution_days'].includes(url.pathname)) return json([]);
-      if ((init?.method ?? 'GET') !== 'GET' || url.pathname !== '/rest/v1/vehicle_images') throw new Error('Only local photo read allowed');
-      requests.push(url);
-      const special = reply?.(url); if (special) return (await special).clone();
+      if ((init?.method ?? 'GET') === 'POST' && url.pathname === '/rest/v1/rpc/get_vehicle_day_depth') return json([]);
+      if ((init?.method ?? 'GET') === 'POST' && url.pathname === '/rest/v1/rpc/get_vehicle_days') return json(vehicleDays);
+      const request = { url, body: typeof init?.body === 'string' ? JSON.parse(init.body) : null };
+      const ofDay = init?.method === 'POST' && url.pathname === '/rest/v1/rpc/get_daily_work_receipt';
+      if (!ofDay && ((init?.method ?? 'GET') !== 'GET' || url.pathname !== '/rest/v1/vehicle_images')) throw new Error('Only local photo read allowed');
+      requests.push(request);
+      const special = reply?.(request); if (special) return (await special).clone();
+      if (ofDay) {
+        expect(request.body).toEqual({ p_vehicle_id: fixture.vehicleId, p_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
+        return json({ photos: rows.filter(row => dayOf(row) === request.body.p_date).sort((a, b) => a.taken_at < b.taken_at ? -1 : 1) });
+      }
       expect(url.searchParams.get('vehicle_id')).toBe(`eq.${fixture.vehicleId}`);
       expect(url.searchParams.get('is_duplicate')).toBe('not.is.true');
-      let selected = rows.filter(row => !row.is_duplicate);
-      if (url.searchParams.has('or')) {
-        expect(url.searchParams.get('or')).toBe('(source.ilike.%bat%,source_url.ilike.%bringatrailer.com%,taken_at.is.null)');
-        expect(url.searchParams.get('limit')).toBe('600');
-        selected = selected.filter(row => /bat/i.test(row.source ?? '') || /bringatrailer.com/i.test(row.source_url ?? '') || row.taken_at == null);
-      } else {
-        const requestedDay = url.searchParams.getAll('taken_at')[0].slice(4, 14);
-        expect(allowedDays.has(requestedDay)).toBe(true);
-        const predicates = url.searchParams.getAll('taken_at');
-        expect(predicates).toHaveLength(2); expect(predicates[0]).toBe(`gte.${requestedDay}T00:00:00Z`);
-        expect(predicates[1]).toMatch(/^lt\.\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/);
-        expect(url.searchParams.get('order')).toBe('taken_at.asc'); expect(url.searchParams.get('limit')).toBe('1000');
-        selected = selected.filter(row => matchesTime(row.taken_at, url.searchParams.getAll('taken_at')))
-          .sort((a, b) => utcMicros(a.taken_at) < utcMicros(b.taken_at) ? -1 : utcMicros(a.taken_at) > utcMicros(b.taken_at) ? 1 : 0);
-      }
+      expect(url.searchParams.get('or')).toBe('(source.ilike.%bat%,source_url.ilike.%bringatrailer.com%,taken_at.is.null)');
+      expect(url.searchParams.get('limit')).toBe('600'); expect(url.searchParams.has('taken_at')).toBe(false);
+      const selected = rows.filter(row => !row.is_duplicate && (/bat/i.test(row.source ?? '') || /bringatrailer.com/i.test(row.source_url ?? '') || row.taken_at == null));
       const fields = url.searchParams.get('select')!.split(',');
       return json(selected.map(row => Object.fromEntries(fields.map(field => [field, row[field]]))));
     } },
@@ -109,8 +79,14 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount()); host.remove(); expect(globalThis.fetch).not.toHaveBeenCalled(); vi.unstubAllGlobals(); vi.unstubAllEnvs();
 });
-async function draw(auctions: AuctionSequence[] = [], date = day) {
-  await act(async () => root.render(<MemoryRouter><VehicleDayDrawer date={date} auctions={auctions} onClose={() => {}} /></MemoryRouter>));
+type PhotoDay = React.ComponentProps<typeof VehicleDayDrawer>['photoDay'];
+/** The day's first and last photo, as get_vehicle_days gives them for these rows on a car whose day is the UTC day. */
+function photoDayOf(date: string): PhotoDay {
+  const times = rows.filter(row => !row.is_duplicate && row.taken_at?.startsWith(date)).map(row => row.taken_at).sort();
+  return times.length ? { first: times[0], last: times[times.length - 1] } : null;
+}
+async function draw(auctions: AuctionSequence[] = [], date = day, photoDay = photoDayOf(date)) {
+  await act(async () => root.render(<MemoryRouter><VehicleDayDrawer date={date} photoDay={photoDay} auctions={auctions} onClose={() => {}} /></MemoryRouter>));
 }
 async function close() { await act(async () => root.render(null)); }
 const visible = () => [...host.querySelectorAll('img')].map(img => ({ src: img.getAttribute('src'), title: img.closest('button')?.title }));
@@ -122,9 +98,24 @@ it('preserves a valid same-input capture cache and its recorded-time title', asy
   expect(first[0].title).not.toBe('listing association inferred; capture and publication times unknown');
   await close(); await draw(); expect(visible()).toEqual(first); expect(requests).toHaveLength(1);
 });
+it('lists every photo the day reader gives, asked by the name of the day, and asks the photo table nothing', async () => {
+  rows = ['a', 'b', 'c'].map((id, i) => image(id, { source: 'owner_upload', taken_at: `${day}T12:1${i}:00Z` }));
+  await draw(); expect(visible().map(p => p.src)).toEqual(rows.map(row => row.image_url));
+  expect(requests.map(r => [r.url.pathname, r.body.p_date])).toEqual([['/rest/v1/rpc/get_daily_work_receipt', day]]);
+});
+it('asks for no photo on a day that has none', async () => {
+  rows = []; await draw(); expect(host.textContent).toContain('NO ACTIVITY'); expect(requests).toHaveLength(0);
+});
 it('preserves a successful known-empty cache without repeated reads', async () => {
-  rows = []; await draw(); expect(host.textContent).toContain('NO ACTIVITY');
-  await close(); await draw(); expect(host.textContent).toContain('NO ACTIVITY'); expect(requests).toHaveLength(1);
+  const photoDay = photoDayOf(day); rows = []; // counted for the day, and not shown to this viewer
+  await draw([], day, photoDay); expect(host.textContent).toContain('NO ACTIVITY');
+  await close(); await draw([], day, photoDay); expect(host.textContent).toContain('NO ACTIVITY'); expect(requests).toHaveLength(1);
+});
+it('waits for the days of the car, and never calls a day empty that it could not read', async () => {
+  await draw([], day, 'reading'); expect(host.textContent).toContain('LOADING'); expect(host.textContent).not.toContain('NO ACTIVITY');
+  await draw([], day, 'unavailable'); expect(host.textContent).toContain('Photos unavailable'); expect(host.textContent).not.toContain('NO ACTIVITY');
+  expect(requests).toHaveLength(0);
+  await draw(); expect(visible().map(p => p.src)).toEqual([captured.image_url]); expect(requests).toHaveLength(1);
 });
 it('does not let a failed photo read permanently hide useful photos on reopen', async () => {
   reply = () => json({ code: '57014', message: 'Synthetic failed read' }, 500);
@@ -159,9 +150,9 @@ it('keeps a useful unchanged-context pending result without an extra query', asy
   expect(visible()).toEqual([listingPhoto('addressed'), listingPhoto('unaddressed')]); expect(requests).toHaveLength(1);
 });
 it('ignores an old capture read after a new listing read has already supplied useful photos', async () => {
-  const pending = deferred(); reply = url => url.searchParams.has('or') ? undefined : pending.promise;
+  const pending = deferred(); reply = request => request.body ? pending.promise : undefined;
   await draw(); await draw(onlyA()); expect(visible()).toHaveLength(2);
-  await act(async () => pending.resolve(json([captured])));
+  await act(async () => pending.resolve(json({ photos: [captured] })));
   expect(visible()).toEqual([listingPhoto('addressed'), listingPhoto('unaddressed')]);
 });
 
@@ -184,10 +175,10 @@ it('retains known work and auction content when photos are unavailable', async (
 });
 it('masks the previous photo in the first committed frame of a direct date change', async () => {
   await draw(); const pending = deferred(); reply = () => pending.promise;
-  await draw([], nextDay);
+  await draw([], nextDay, { first: `${nextDay}T12:00:00Z`, last: `${nextDay}T12:00:00Z` });
   expect(photoFrames.find(frame => frame.date === nextDay)?.photos).toEqual([]);
   expect(visible()).toEqual([]);
-  await act(async () => pending.resolve(json([image('next-capture', { source: 'owner_upload', taken_at: `${nextDay}T12:00:00Z` })])));
+  await act(async () => pending.resolve(json({ photos: [image('next-capture', { source: 'owner_upload', taken_at: `${nextDay}T12:00:00Z` })] })));
   expect(visible().map(p => p.src)).toEqual(['https://photos.test/next-capture.jpg']);
 });
 it('preserves listing truncation, storage thumbnails and the real photo-open identity', async () => {
@@ -203,57 +194,45 @@ it('preserves listing truncation, storage thumbnails and the real photo-open ide
 });
 it('does not cache a departed pending response over explicit reopen demand', async () => {
   const pending = deferred(); reply = () => pending.promise; await draw(); await close();
-  await act(async () => pending.resolve(json([captured]))); reply = null; await draw();
+  await act(async () => pending.resolve(json({ photos: [captured] }))); reply = null; await draw();
   expect(visible().map(p => p.src)).toEqual([captured.image_url]); expect(requests).toHaveLength(2);
 });
 it('uses the actual Barcode NEXT caller without committing the previous day photo under the next day', async () => {
   fixture.timeline = [{ id: 'day-a', event_date: day, event_type: 'photo_session' }, { id: 'day-b', event_date: nextDay, event_type: 'photo_session' }];
-  const pending = deferred(); reply = url => url.searchParams.getAll('taken_at').includes(`gte.${nextDay}T00:00:00Z`) ? pending.promise : undefined;
+  vehicleDays = [day, nextDay].map(date => ({ day: date, kind: 'photo', n: 1, first_at: `${date}T12:00:00Z`, last_at: `${date}T13:00:00Z` }));
+  const pending = deferred(); reply = request => request.body?.p_date === nextDay ? pending.promise : undefined;
   await act(async () => root.render(<MemoryRouter><BarcodeTimeline /></MemoryRouter>));
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Vehicle timeline"]')!.click());
   await act(async () => host.querySelector<HTMLElement>(`[data-date="${day}"]`)!.click());
   expect(visible().map(p => p.src)).toEqual([captured.image_url]);
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Next day"]')!.click());
   expect(photoFrames.find(frame => frame.date === nextDay)?.photos).toEqual([]);
-  await act(async () => pending.resolve(json([image('next-capture', { source: 'owner_upload', taken_at: `${nextDay}T12:00:00Z` })])));
+  await act(async () => pending.resolve(json({ photos: [image('next-capture', { source: 'owner_upload', taken_at: `${nextDay}T12:00:00Z` })] })));
   expect(visible().map(p => p.src)).toEqual(['https://photos.test/next-capture.jpg']);
 });
 
-it.each(['999000', '999001', '999999'])('shows a real capture at the final-day fractional second .%s instead of successful empty', async fraction => {
-  rows = [image(`edge-${fraction}`, { source: 'owner_upload', taken_at: `${day}T23:59:59.${fraction}Z` })];
-  await draw();
-  expect({ photos: visible().map(p => p.src), body: host.textContent, bounds: requests[0].searchParams.getAll('taken_at') }).toMatchObject({
-    photos: [rows[0].image_url], body: expect.not.stringContaining('NO ACTIVITY'),
-  });
-  expect(host.textContent).not.toContain('NO ACTIVITY');
-  expect(visible()[0].title).not.toBe('listing association inferred; capture and publication times unknown');
-  await close(); await draw(); expect(visible().map(p => p.src)).toEqual([rows[0].image_url]); expect(requests).toHaveLength(1);
+it('shows a Las Vegas day whole: the evening it reaches into the next UTC day, and none of the day after', async () => {
+  rows = [captured, image('evening', { source: 'owner_upload', taken_at: `${nextDay}T02:15:00Z` }), image('day-after', { source: 'owner_upload', taken_at: `${nextDay}T19:00:00Z` })];
+  dayOf = row => row.id === 'day-after' ? nextDay : day;
+  const photoDay = { first: `${day}T12:30:00Z`, last: `${nextDay}T02:15:00Z` };
+  await draw([], day, photoDay);
+  expect(visible().map(p => p.src)).toEqual(['captured', 'evening'].map(id => `https://photos.test/${id}.jpg`));
+  await close(); await draw([], day, photoDay); expect(visible()).toHaveLength(2); expect(requests).toHaveLength(1);
 });
-it('keeps start, ordinary and final-microsecond captures but excludes adjacent UTC days', async () => {
-  rows = [
-    image('previous-us', { source: 'owner_upload', taken_at: '2026-09-01T23:59:59.999999Z' }),
-    image('start', { source: 'owner_upload', taken_at: `${day}T00:00:00.000000Z` }),
-    captured,
-    image('before-final-ms', { source: 'owner_upload', taken_at: `${day}T23:59:59.998999Z` }),
-    image('last-us', { source: 'owner_upload', taken_at: `${day}T23:59:59.999999Z` }),
-    image('next-midnight', { source: 'owner_upload', taken_at: `${nextDay}T00:00:00.000000Z` }),
-  ];
-  await draw(); expect(visible().map(p => p.src)).toEqual(['start', 'captured', 'before-final-ms', 'last-us'].map(id => `https://photos.test/${id}.jpg`));
+it('reads the day again when its last photo has moved', async () => {
+  await draw(); expect(visible()).toHaveLength(1);
+  rows = [...rows, image('later', { source: 'owner_upload', taken_at: `${day}T18:00:00Z` })];
+  await draw(); expect(visible()).toHaveLength(2); expect(requests).toHaveLength(2);
 });
-it.each(edgeDays)('retains final microseconds across UTC calendar boundary $date -> $next', async ({ date, next }) => {
-  rows = [image('last-us', { source: 'owner_upload', taken_at: `${date}T23:59:59.999999Z` }),
-    image('next-midnight', { source: 'owner_upload', taken_at: `${next}T00:00:00.000000Z` })];
-  await draw([], date); expect(visible().map(p => p.src)).toEqual(['https://photos.test/last-us.jpg']);
-});
-it('includes exact next midnight on its own UTC day and excludes the previous final microsecond', async () => {
-  rows = [image('last-us', { source: 'owner_upload', taken_at: `${day}T23:59:59.999999Z` }),
-    image('next-midnight', { source: 'owner_upload', taken_at: `${nextDay}T00:00:00.000000Z` })];
-  await draw([], nextDay); expect(visible().map(p => p.src)).toEqual(['https://photos.test/next-midnight.jpg']);
+it('links to the journal of the UTC day its photos begin on, and to its own date without photos', async () => {
+  const links = () => [...host.querySelectorAll('a')].map(a => a.getAttribute('href')).filter(href => href?.startsWith('/journal/'));
+  await draw([], day, { first: `${nextDay}T02:15:00.5+00:00`, last: `${nextDay}T03:00:00+00:00` }); expect(links()).toEqual([`/journal/${nextDay}`]);
+  await draw([], day, null); expect(links()).toEqual([`/journal/${day}`]);
 });
 
 it('retains unavailable-photo handling for an invalid date instead of introducing a render exception', async () => {
   reply = () => json({ code: '22007', message: 'Synthetic invalid date' }, 400);
-  await draw([], 'invalid-date'); expect(host.textContent).toContain('Photos unavailable');
+  await draw([], 'invalid-date', { first: 'not a time', last: 'not a time' }); expect(host.textContent).toContain('Photos unavailable');
   expect(host.textContent).not.toContain('NO ACTIVITY');
 });
 
@@ -267,11 +246,11 @@ it.each([
   vi.stubEnv('TZ', control.tz); expect(new Date(`${day}T00:00:00Z`).getDate()).toBe(control.tz === 'UTC' ? 2 : 1);
   const auction = listing('synthetic-recorded-day', control.at);
   if (control.grain === 'day') auction.open = { ...auction.open!, grain: 'day', day, exact: false };
-  await draw([auction], control.date); expect(visible()).toHaveLength(control.count); expect(requests).toHaveLength(1);
-  const query = requests[0].searchParams; expect(query.has('or')).toBe(control.mode === 'listing');
-  if (control.mode === 'listing') { expect(query.get('limit')).toBe('600'); expect(visible().every(p => p.title === 'listing association inferred; capture and publication times unknown')).toBe(true); }
-  else { expect(query.get('limit')).toBe('1000'); expect(query.getAll('taken_at')).toEqual(['gte.2026-09-01T00:00:00Z', 'lt.2026-09-02T00:00:00.000Z']); }
-  const first = visible(); await close(); await draw([auction], control.date); expect(visible()).toEqual(first); expect(requests).toHaveLength(1);
+  const photoDay = { first: '2026-09-01T10:00:00Z', last: '2026-09-01T11:00:00Z' };
+  await draw([auction], control.date, photoDay); expect(visible()).toHaveLength(control.count); expect(requests).toHaveLength(1);
+  expect(requests[0].body?.p_date).toBe(control.mode === 'capture' ? control.date : undefined);
+  if (control.mode === 'listing') { expect(visible().every(p => p.title === 'listing association inferred; capture and publication times unknown')).toBe(true); }
+  const first = visible(); await close(); await draw([auction], control.date, photoDay); expect(visible()).toEqual(first); expect(requests).toHaveLength(1);
 });
 
 

@@ -20,7 +20,7 @@ export function contributionActivity(vehicleId: string, days: ContributionDay[])
 
 export function elapsedActivity(iso: string, now: number): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
-    const today = Date.parse(new Date(now).toISOString().slice(0, 10));
+    const today = Date.parse(new Date(now).toLocaleDateString('en-CA'));
     const days = Math.max(0, Math.round((today - Date.parse(iso)) / 86400000));
     return days === 0 ? 'today' : `${days}d ago`;
   }
