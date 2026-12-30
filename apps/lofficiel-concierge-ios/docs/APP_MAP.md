@@ -227,7 +227,7 @@ privatized events ... i have no clue how to investigate whats happening at eden 
 
 - **Kinds**: tables tonight, villas, yachts, eat & drink, beaches, things to do, shopping, hotels, food shops, practical.
   On the Guide they are a strip of pictures under the cover (`KindStrip`), each a photograph of something in the list it
-  opens, another one each day. On an empty Search, and in very large type, they are rows (`IslandKinds`). Special events
+  opens, another one each day. A phone on its side shows the day first and the strip after it. On an empty Search, and in very large type, they are rows (`IslandKinds`). Special events
   stand in the programme, with a link to all of them after the week's biggest names. `IslandBrowse(kind:)` is one kind's
   list; the Map has the same kinds as chips.
 - **Place page**: `PlacePage(place:)` answers "what is happening there": its dated programme, the bars and restaurants
@@ -295,6 +295,10 @@ how to ask. They share one page.
 - **`PageFacts`**: a fact and its value on one line.
 - Order: picture or model, name, what is true now, the request, the year or the calendar, the facts, the record behind them.
 - `PlacePage`, `UnitDossier` (H5) and `VesselSheet` are built from these. A new kind of page uses them too.
+- **Sending a page** (`SharedPage`, the share mark in `pageBar`): its page on the web and one line about it. A villa's line says
+  the night it is free, and the link opens the calendar on that night. The web page carries the name, the line and the picture
+  for the message. The same address opens the same page in the app (`GuideStore.arrive`), from Safari's banner or a link. The
+  guide's own venues and the practical places have no web page, so they have no share mark.
 - **`HouseButton`**: the one red action on a page, and the one that ends a form. A page has a single one.
 - **`houseForm()`**: a form is a sheet of paper over the page, with white rows, never see-through. The table and villa
   request, the charter request and the Requests list all use it.

@@ -91,7 +91,7 @@ final class IslandPlacesTests: XCTestCase {
         special.tap()
         XCTAssertTrue(app.navigationBars["Special events"].waitForExistence(timeout: 5))
     }
-    /// The page a friend is sent on the web opens the same page here, over whatever was open.
+    /// The page a friend is sent on the web opens the same page here.
     func testAPageIsSentAndALinkOpensIt() {
         launch("search")
         open("Eden Rock")
@@ -106,9 +106,10 @@ final class IslandPlacesTests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 12))
         XCTAssertEqual(title.label, "Colombier Beach")
         capture("a link opened")
+        // An address nobody has a page for opens the app where it always opens.
         app.open(URL(string: "https://lofficiel-concierge.vercel.app/island/place/beach:no-such-beach")!)
-        XCTAssertTrue(title.waitForExistence(timeout: 12))
-        XCTAssertEqual(title.label, "Colombier Beach")
+        XCTAssertTrue(app.buttons["kind.villas"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(title.exists)
     }
     func testTheGuideLeadsToShopping() {
         launch()

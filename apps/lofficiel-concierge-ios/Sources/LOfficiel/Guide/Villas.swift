@@ -294,6 +294,8 @@ struct ArrivalBars: View {
     let day: (Int) -> String
     @Binding var arrival: Int
     var height: CGFloat = 104
+    /// The line of dates grows with the type, under bars that keep their height.
+    @ScaledMetric(relativeTo:.caption2) private var dates: CGFloat = 24
 
     private var most: Int { max(1,counts.max() ?? 1) }
     private func pick(_ x:CGFloat,_ width:CGFloat) {
@@ -305,7 +307,7 @@ struct ArrivalBars: View {
         // The nights of the last stay follow the last arrival, so the line under it runs to the end of the stay.
         let slots = counts.count + nights - 1
         Canvas { context,size in
-            let unit = size.width / CGFloat(max(1,slots)), floor = size.height - 24
+            let unit = size.width / CGFloat(max(1,slots)), floor = size.height - dates
             for i in counts.indices {
                 let height = max(1.5,(floor - 4) * CGFloat(counts[i]) / CGFloat(most))
                 context.fill(Path(roundedRect:CGRect(x:CGFloat(i) * unit,y:floor - height,width:unit * 0.78,height:height),cornerRadius:min(1.5,unit * 0.2)),
@@ -322,7 +324,7 @@ struct ArrivalBars: View {
                 clear = x + width + 8
             }
         }
-        .frame(height:height)
+        .frame(height:height + dates - 24)
         .overlay {
             GeometryReader { box in
                 Color.clear.contentShape(Rectangle())
