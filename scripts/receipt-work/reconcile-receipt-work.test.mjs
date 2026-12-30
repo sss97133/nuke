@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { judgmentFor, nextPhotosJudgment, nextPhotosVehicle, staleJudgments, retireKind, discoverVehicles, equivalentQuestionParams, main, DEPARTMENT, QUESTION } from './reconcile-receipt-work.mjs';
+import { judgmentFor, nextPhotosJudgment, nextPhotosVehicle, justAnswered, staleJudgments, retireKind, discoverVehicles, equivalentQuestionParams, main, DEPARTMENT, QUESTION } from './reconcile-receipt-work.mjs';
 import { fromReceiptWorkLine, fromReceiptWorkWithdrawal } from '../garage/derivation-evidence.mjs';
 
 const row = { vehicle_id: '20d21fb0-4651-4469-a0ba-e751309a1e54', user_id: '0b9f107a-d124-49de-9ded-94698f63c1c4', receipt_id: '11111111-1111-1111-1111-111111111111',
@@ -137,6 +137,10 @@ function fakeDb(state) {
     if (path === 'garage_derivation_evidence' && method === 'POST') { const row = { ...body[0], id: `ev-${state.evidence.length + 1}` }; state.evidence.push(row); return ok([{ id: row.id }]); }
     if (path === 'garage_derivation_evidence' && method === 'PATCH') {
       const id = q('id').slice(3); const e = state.evidence.find((x) => x.id === id); Object.assign(e, body); return ok();
+    }
+    if (path === 'evidence_judgment_requests' && q('answered_at')) {
+      const since = q('answered_at').slice(4);
+      return ok((state.judgments ?? []).filter((j) => q('status') === `eq.${j.status}` && j.answered_at >= since).map((j) => ({ vehicle_id: j.vehicle_id })));
     }
     if (path === 'evidence_judgment_requests') return ok(q('vehicle_id') ? state.judgments.filter((j) => q('vehicle_id') === `eq.${j.vehicle_id}`) : state.judgments);
     throw new Error(`unexpected ${method} ${path}`);
@@ -370,4 +374,21 @@ test('each vehicle has its turn, whatever order they are listed in', () => {
   const at = (n) => nextPhotosVehicle(['c', 'a', 'b'], n * 600000);
   assert.deepEqual([at(0), at(1), at(2), at(3)], ['a', 'b', 'c', 'a']);
   assert.equal(nextPhotosVehicle([]), null);
+});
+
+test('an answer opens its vehicle\'s next questions on the next run, the vehicle\'s turn or not', async () => {
+  // twelve vehicles, one looked up in turn: whichever that is, the one just answered about is looked up beside it, and no third
+  const others = Array.from({ length: 11 }, (_, i) => `${String(i).padStart(8, '0')}-aaaa-aaaa-aaaa-aaaaaaaaaaaa`); const all = [V1, ...others];
+  const first = judgmentFor(row, evidenceOf(row), { runId: RUN, version: 'v' });
+  const answeredAgo = (minutes) => ({ links: all.map((vehicle_id) => ({ vehicle_id })), lines: { [V1]: [row] }, withdrawals: {}, raised: [], retired: [], problems: { j1: [] }, evidence: [],
+    judgments: [{ id: 'j1', vehicle_id: V1, subject_id: row.item_id, dedupe_key: first.dedupe_key, params: first.params, status: 'answered', answered_at: new Date(Date.now() - minutes * 60000).toISOString() }],
+    next: { [V1]: [nextFor(row)] } });
+  const looked = (calls) => new Set(calls.filter((c) => c.path === 'rpc/receipt_part_next_frames').map((c) => c.body.p_vehicle_id));
+  const fresh = answeredAgo(9); const a = await runWith(fresh, ['--keep-answered', '--next-photos', '4']);
+  assert.deepEqual(a.summary.errors, []);
+  assert.ok(looked(a.calls).has(V1)); assert.ok(looked(a.calls).size <= 2, 'only the vehicle in turn and the one just answered about');
+  assert.deepEqual(fresh.raised.map((r) => [r.subject_id, r.params.round]), [[row.item_id, 2]], 'the answer opened round two');
+  const { fetchFn } = fakeDb(answeredAgo(60)); const db = { req: async (p) => JSON.parse(await (await fetchFn(`https://x.supabase.co/rest/v1/${p}`)).text()) };
+  assert.deepEqual(await justAnswered(db, row.user_id), [], 'an old answer waits for its vehicle\'s turn');
+  const off = answeredAgo(9); assert.equal(looked((await runWith(off, ['--keep-answered'])).calls).size, 0, 'off stays off');
 });

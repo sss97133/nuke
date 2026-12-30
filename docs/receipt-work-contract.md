@@ -95,6 +95,9 @@ picture is often stored several times, so one copy is offered, and a copy of a s
 A yes says that such a part is on the vehicle, not which purchase it is, so two kinds of photo are not asked about: one from later than
 the window (`seen_later`: the vehicle may have another by then), and one where a line bought by that day has all the words that matched
 (`one_of_several`). Lines with the same words and the same day, such as a left and a right, do not count against each other.
+The scheduled run (`scripts/photo-pipeline/subscription-reader-batch.sh`, step 5) raises at most four such questions a vehicle, for
+the vehicle in turn and for each one with a part question answered in the last 25 minutes (`justAnswered`): an answer opens the next
+question on the next run, about ten minutes later.
 
 ## Written
 

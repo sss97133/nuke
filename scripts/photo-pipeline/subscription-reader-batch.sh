@@ -151,7 +151,10 @@ READER_PATH_FIRST="$HOME/.local/bin" run_reader fact-doubt-cycle "$MAIN/scripts/
 #    where a photographed zone after purchase needs a look; unchanged rows and identical questions are left alone. Until
 #    2026-11-24 nothing ran it after its hand runs of 11-09/10, so receipts and photos landed since raised no question.
 #    --keep-answered: an answered line keeps its answer until its receipt, line or frame is withdrawn.
-run_reader reconcile-receipt-work "$MAIN/scripts/receipt-work/reconcile-receipt-work.mjs" --user-id "$OWNER" --keep-answered
+#    --next-photos: a part no photo has shown yet is asked about again on photos whose own stored reading names it
+#    (receipt_part_next_frames): at most this many questions a vehicle, for the vehicle in turn and those just answered about.
+#    A part is asked three times at most, then it stops; step 6 answers. RECEIPT_NEXT_PHOTOS=0 turns it off.
+run_reader reconcile-receipt-work "$MAIN/scripts/receipt-work/reconcile-receipt-work.mjs" --user-id "$OWNER" --keep-answered --next-photos "${RECEIPT_NEXT_PHOTOS:-4}"
 # 6. the receipt_part_visible answerer (scripts/receipt-work/answer-receipt-parts.mjs): claim pending questions, highest
 #    line amount first, and have the subscription CLI read their candidate frames blind (line words and photo zone only;
 #    no vendor, price or dates). Capped per fire (RECEIPT_ANSWERS, default 6); answers land through answer_evidence_judgment.

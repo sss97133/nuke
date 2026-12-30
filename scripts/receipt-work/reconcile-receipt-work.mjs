@@ -96,6 +96,14 @@ export function nextPhotosVehicle(vehicles, now = Date.now()) {
   return sorted[Math.floor(now / 600000) % sorted.length] ?? null;
 }
 
+// Vehicles with a part question answered in the last minutes. An answer opens the vehicle's next questions on the next run, its turn or
+// not, so a no moves on to other photos within about ten minutes. The window covers two runs; asking twice raises nothing new.
+export async function justAnswered(db, userId, now = Date.now(), minutes = 25) {
+  const rows = await db.req(`evidence_judgment_requests?select=vehicle_id&department=eq.${DEPARTMENT}&question_kind=eq.${QUESTION}&user_id=eq.${userId}`
+    + `&status=eq.answered&answered_at=gte.${new Date(now - minutes * 60000).toISOString()}&limit=1000`);
+  return [...new Set((rows ?? []).map((r) => r.vehicle_id).filter(Boolean))];
+}
+
 // The database compares these photo lists as sets. Their order is a presentation
 // detail, so an old answer is not a new question merely because ordering changed.
 export function equivalentQuestionParams(a, b) {
@@ -185,7 +193,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 
   let vehicles = many('--vehicle-id');
   if (!vehicles.length) vehicles = await discoverVehicles(db, userId);
-  const nextPhotosFor = nextPhotos > 0 ? nextPhotosVehicle(vehicles) : null;
+  const nextPhotosFor = new Set(nextPhotos > 0 ? [nextPhotosVehicle(vehicles), ...await justAnswered(db, userId)] : []);
   const summary = { run_id: runId, producer_version: version, window_days: windowDays, dry_run: noDb, vehicles: {}, written: 0, unchanged: 0,
     superseded: 0, retracted: 0, judgments: 0, judgments_inserted: 0, judgments_revived: 0, judgments_unchanged: 0, judgments_kept_answered: 0, judgments_retired: {}, errors: [] };
   const scratch = [];
@@ -306,7 +314,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
           p_superseded_by: kind === 'content_changed' ? replacement : null });
         if (to !== 'unchanged') summary.judgments_retired[`${kind}:${to}`] = (summary.judgments_retired[`${kind}:${to}`] ?? 0) + 1;
       }
-      if (vid === nextPhotosFor) {
+      if (nextPhotosFor.has(vid)) {
         const nexts = await rpc('receipt_part_next_frames', { p_vehicle_id: vid });
         vs.next_photos = {};
         for (const n of nexts) vs.next_photos[n.state] = (vs.next_photos[n.state] ?? 0) + 1;
