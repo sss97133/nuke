@@ -111,7 +111,9 @@ Find why it fails and repair the cause, shipped the normal way: PR, merge on gre
    Skylar asked for that stopped getting closer to done; it closes when it passes or fewer are left than on the days before, so
    repair what should be doing the work every day, not one batch by hand. Reason 'paused_by_governor' means the job cost more than its budget
    (job_governor_ledger has the breach): make it cheaper, or show from v_job_cost_daily that the budget is wrong and set it with
-   job_registry_set_budget(), then bring it back with job_governor_resume(). After the deploy, wait for the next reading and read
+   job_registry_set_budget(), then bring it back with job_governor_resume(). A 'call:' alarm is a web call that keeps being
+   refused while the job that sends it reads as run; its minutes_of_the_hour point to the job, among those in cron.job with
+   net.http_ in the command, and it closes 26 hours after the last refusal. After the deploy, wait for the next reading and read
    it. If it still fails, say so.
 2. Do not quiet it. Do not loosen, narrow or remove the check, raise its limit, or pause or unschedule the job, unless the check
    itself is wrong; then the PR shows the reading that proves it, and a test that the check still fails on the real fault.
