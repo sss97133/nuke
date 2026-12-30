@@ -120,7 +120,7 @@ end=$(jq -rR 'fromjson? | select(.type == "result")
   $D/fixer-$ts.jsonl 2>/dev/null | tail -n 1)
 echo "$(stamp) run $ts ${end:-stopped before it finished (exit $code)}" >> $LOG
 [[ "$end" == "did not run: "* ]] || exit 0
-sed -i '' '$ s/ run:/ did not run:/' $D/fixer.runs
+sed -i '' '$ s/ run:/ never started:/' $D/fixer.runs   # the count above looks for " run:"
 [ -n "$alarm_key" ] && sed -i '' '$ d' $D/alarm.tries
 [[ "$end" == *authenticate* ]] && tell_once "signed out $today" "The repair agent is signed out. In a terminal, run: claude /login"
 exit 0
