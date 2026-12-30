@@ -1,0 +1,1 @@
+-only-testing:NukeCapture-UITests/MarketSoldUITests/testWhereItStandsInPictures
