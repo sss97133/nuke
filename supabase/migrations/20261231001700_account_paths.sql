@@ -1,0 +1,187 @@
+-- The ways into an account: what is connected, what it has given so far, and the one question to ask next.
+--
+--   account_paths                      rule rows, one per way: its name, its question, what it fills, what it counts, and why
+--                                      nobody can take it yet when it is closed. Order and words change here, not in an app.
+--   my_account_paths()                 reader, signed in. A state per open way, worked out from the rows the account already has
+--                                      (v_user_connections, its own cars, user_image_counts). Nobody types in a state.
+--   account_path_passes                "not me": one row per account and way, its own only. A row that arrives beats it.
+--   pass_account_path(text, boolean)   the only writer of account_path_passes; answers with the new list, so an answer brings
+--                                      the next question.
+--
+-- On 2026-12-30, 12 of the 13 accounts that signed in within 60 days had none of the ways on.
+-- Contract: supabase/sql/test_account_paths.sql.
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+SET LOCAL statement_timeout = '30s';
+
+CREATE TABLE IF NOT EXISTS public.account_paths (
+  path text PRIMARY KEY CHECK (path ~ '^[a-z_]{3,30}$'),
+  name text NOT NULL,
+  asks text NOT NULL,
+  gives text NOT NULL,
+  counts text,
+  is_open boolean NOT NULL,
+  closed_because text,
+  sort smallint NOT NULL UNIQUE,
+  CHECK (is_open OR closed_because IS NOT NULL)
+);
+COMMENT ON TABLE public.account_paths IS
+  'One row per way an account gets filled. name: what a page calls it. asks: the question while nothing is there. gives: what it fills. counts: the unit of its number, null when it has none. A closed way is never shown; closed_because says what it waits for. sort: the order of asking. Read through my_account_paths().';
+ALTER TABLE public.account_paths ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.account_paths FROM PUBLIC, anon, authenticated;
+
+INSERT INTO public.account_paths (path, name, asks, gives, counts, is_open, closed_because, sort) VALUES
+  ('car', 'Cars', 'Which car is yours?', 'Its own page: record, photos and what cars like it sell for', 'cars', true, NULL, 10),
+  ('auction_name', 'Auction name', 'Which auction name is yours?', 'The lots you listed and won, your bids and your comments', 'lots', true, NULL, 20),
+  ('photos', 'Photos', 'Which photos show your cars?', 'Each photo on its car, on the day it was taken', 'photos', true, NULL, 30),
+  ('assistant', 'Assistant', 'Do you use Claude or ChatGPT?', 'It reads your cars and files what you tell it', NULL, true, NULL, 40),
+  ('shop', 'Shop', 'Which shop do you work for?', 'Its jobs, and your part in them', NULL, true, NULL, 50),
+  ('ai_plan', 'AI plan', 'Which AI plan should read your photos?', 'Your photos read on a plan you already pay for', NULL, false,
+   'Nuke has not applied to OpenAI to let people sign in with their ChatGPT plan, and Anthropic lets no other app use a Claude plan (both read 2026-12-30).', 60),
+  ('mail', 'Mail', 'Where do your receipts arrive?', 'Each receipt on the car it was for', NULL, false,
+   'gmail-books-poller reads one mailbox, not one per account, and Google reviews an app before it may read other people''s mail.', 70),
+  ('books', 'Books', 'Do you keep your books in QuickBooks?', 'What each job cost and earned', NULL, false,
+   'quickbooks-connect holds one company, on parent_company, not one per account.', 80)
+ON CONFLICT (path) DO UPDATE SET name = EXCLUDED.name, asks = EXCLUDED.asks, gives = EXCLUDED.gives, counts = EXCLUDED.counts,
+  is_open = EXCLUDED.is_open, closed_because = EXCLUDED.closed_because, sort = EXCLUDED.sort;
+
+CREATE TABLE IF NOT EXISTS public.account_path_passes (
+  user_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  path text NOT NULL REFERENCES public.account_paths (path),
+  is_passed boolean NOT NULL,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, path)
+);
+COMMENT ON TABLE public.account_path_passes IS
+  'An account said "not me" to a way in, or took that back (is_passed false). It only stops the question; anything that arrives by that way still counts. Written by pass_account_path().';
+ALTER TABLE public.account_path_passes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.account_path_passes FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE FUNCTION public.my_account_paths()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+ SET statement_timeout TO '5s'
+AS $function$
+DECLARE
+  v_me uuid := auth.uid();
+  v_paths jsonb;
+BEGIN
+  IF v_me IS NULL THEN
+    RAISE EXCEPTION 'Sign in to see your account' USING ERRCODE = '42501';
+  END IF;
+
+  WITH link AS MATERIALIZED (
+    -- its own connections under their way; an outside name counts here when it is one at an auction house
+    SELECT CASE v.kind WHEN 'assistant' THEN 'assistant' WHEN 'organization' THEN 'shop' ELSE 'auction_name' END AS path,
+           v.counterparty_id AS id, v.granted_at AS since,
+           CASE v.kind WHEN 'external_account' THEN substr(v.counterparty_name, length(v.scope) + 2) ELSE v.counterparty_name END AS name,
+           CASE v.kind WHEN 'external_account' THEN coalesce(os.display_name, v.scope) WHEN 'organization' THEN v.scope END AS detail,
+           CASE WHEN v.kind = 'assistant' THEN CASE WHEN v.health = 'dead' THEN 'ended' ELSE 'on' END
+                WHEN v.kind = 'organization' THEN CASE v.status WHEN 'active' THEN 'on' WHEN 'pending' THEN 'waiting' ELSE 'left' END
+                ELSE CASE v.status WHEN 'verified' THEN 'on' WHEN 'rejected' THEN 'refused' ELSE 'waiting' END END AS state
+      FROM public.v_user_connections v
+      LEFT JOIN public.observation_sources os ON v.kind = 'external_account' AND os.slug = v.scope
+     WHERE v.kind IN ('assistant', 'organization')
+        OR (v.kind = 'external_account' AND v.scope IN (SELECT sp.platform FROM public.auction_source_identity_platforms sp))),
+  seen AS (SELECT max(a.last_seen_at) AS last_at FROM public.connected_assistants() a WHERE a.status = 'connected'),
+  -- what stands under its names, each in every spelling, counted as the lookup counts it
+  lots AS (SELECT l.listed + l.won AS n FROM public.auction_name_lots((
+             SELECT array_agg(DISTINCT same.id) FROM link k
+               JOIN public.external_identities e ON e.id = CASE WHEN k.id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN k.id::uuid END
+               JOIN public.external_identities same ON same.platform = e.platform AND lower(same.handle) = lower(e.handle)
+              WHERE k.path = 'auction_name' AND k.state <> 'refused')) l),
+  -- cars it owns by permission or approved title, and those it typed in itself
+  car AS (
+    SELECT count(*) AS n, min(x.at) AS since, max(x.at) AS last_at FROM (
+      SELECT t.vehicle_id, min(t.at) AS at FROM (
+        SELECT p.vehicle_id, coalesce(p.granted_at, p.created_at) AS at FROM public.vehicle_user_permissions p
+         WHERE p.user_id = v_me AND p.role IN ('owner', 'co_owner') AND p.revoked_at IS NULL AND coalesce(p.is_active, true)
+           AND (p.expires_at IS NULL OR p.expires_at > now())
+        UNION ALL
+        SELECT o.vehicle_id, coalesce(o.approved_at, o.created_at) AT TIME ZONE 'UTC' FROM public.ownership_verifications o
+         WHERE o.user_id = v_me AND o.status = 'approved'
+        UNION ALL
+        SELECT v.id, v.created_at FROM public.vehicles v WHERE v.user_id = v_me AND v.profile_origin = 'owner_typed') t
+      JOIN public.vehicles own ON own.id = t.vehicle_id AND own.deleted_at IS NULL AND own.merged_into_vehicle_id IS NULL
+     GROUP BY t.vehicle_id) x),
+  title AS (SELECT min(o.created_at) AT TIME ZONE 'UTC' AS since FROM public.ownership_verifications o
+             WHERE o.user_id = v_me AND o.status IN ('pending', 'documents_uploaded', 'ai_processing', 'human_review')),
+  photo AS (
+    SELECT coalesce((SELECT sum(c.n_all) FROM public.user_image_counts c WHERE c.user_id = v_me), 0) AS n,
+           (SELECT min(i.created_at) FROM public.vehicle_images i WHERE i.user_id = v_me) AS since,
+           (SELECT max(i.created_at) FROM public.vehicle_images i WHERE i.user_id = v_me) AS last_at),
+  stand AS (
+    SELECT 'car' AS path, c.n, CASE WHEN c.n > 0 THEN 'on' WHEN t.since IS NOT NULL THEN 'waiting' END AS state,
+           coalesce(c.since, t.since) AS since, c.last_at, NULL::jsonb AS has
+      FROM car c CROSS JOIN title t
+    UNION ALL
+    SELECT 'photos', p.n, CASE WHEN p.n > 0 THEN 'on' END, p.since, p.last_at, NULL FROM photo p
+    UNION ALL
+    SELECT k.path, CASE WHEN k.path = 'auction_name' THEN (SELECT l.n FROM lots l) END,
+           CASE WHEN bool_or(k.state = 'on') THEN 'on' WHEN bool_or(k.state = 'waiting') THEN 'waiting' WHEN bool_or(k.state = 'ended') THEN 'stopped' END,
+           min(k.since) FILTER (WHERE k.state IN ('on', 'waiting')), CASE WHEN k.path = 'assistant' THEN (SELECT s.last_at FROM seen s) END,
+           jsonb_agg(jsonb_build_object('id', k.id, 'name', k.name, 'detail', k.detail, 'state', k.state, 'since', k.since)
+                     ORDER BY array_position(ARRAY['on', 'waiting', 'ended', 'refused', 'left'], k.state), k.since, k.id)
+      FROM link k GROUP BY k.path)
+  SELECT jsonb_agg(jsonb_build_object(
+           'path', p.path, 'name', p.name, 'asks', p.asks, 'gives', p.gives,
+           'state', coalesce(s.state, CASE WHEN no.is_passed THEN 'passed' ELSE 'off' END),
+           'since', s.since, 'last_at', s.last_at, 'count', CASE WHEN s.state IS NOT NULL AND p.counts IS NOT NULL THEN s.n END, 'counts', p.counts,
+           'has', coalesce(s.has, '[]'::jsonb)) ORDER BY p.sort)
+    INTO v_paths
+    FROM public.account_paths p
+    LEFT JOIN stand s ON s.path = p.path
+    LEFT JOIN public.account_path_passes no ON no.path = p.path AND no.user_id = v_me
+   WHERE p.is_open;
+
+  RETURN jsonb_build_object('as_of', now(), 'paths', coalesce(v_paths, '[]'::jsonb),
+    -- what stopped comes back first, then the first way that has nothing
+    'next', (SELECT w.p ->> 'path' FROM jsonb_array_elements(v_paths) WITH ORDINALITY w(p, o)
+              WHERE w.p ->> 'state' IN ('stopped', 'off') ORDER BY (w.p ->> 'state' = 'stopped') DESC, w.o LIMIT 1));
+END
+$function$;
+COMMENT ON FUNCTION public.my_account_paths() IS
+  'The signed-in account''s setup: one entry per open way in account_paths, in the order of asking. state: on (it works), waiting (said, not proven or approved yet), stopped (an assistant whose access ended), passed ("not me"), off. count is in the unit "counts": cars it owns or typed in, lots under its auction names, photos in the account. "has" names each connection with its own state. "next" is the way to ask about now, null when none is left. Own rows only.';
+REVOKE ALL ON FUNCTION public.my_account_paths() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.my_account_paths() TO authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.pass_account_path(p_path text, p_passed boolean DEFAULT true)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE v_me uuid := auth.uid();
+BEGIN
+  IF v_me IS NULL THEN RAISE EXCEPTION 'Sign in first' USING ERRCODE = '42501'; END IF;
+  IF p_passed IS NULL OR NOT EXISTS (SELECT 1 FROM public.account_paths p WHERE p.path = p_path AND p.is_open) THEN
+    RAISE EXCEPTION 'There is no such way in' USING ERRCODE = '22023';
+  END IF;
+  INSERT INTO public.account_path_passes AS a (user_id, path, is_passed) VALUES (v_me, p_path, p_passed)
+  ON CONFLICT (user_id, path) DO UPDATE SET is_passed = EXCLUDED.is_passed, changed_at = now() WHERE a.is_passed <> EXCLUDED.is_passed;
+  RETURN public.my_account_paths();
+END;
+$function$;
+COMMENT ON FUNCTION public.pass_account_path(text, boolean) IS
+  'The signed-in account says "not me" to a way in, or takes that back with false. Answers with my_account_paths(), so the next question follows.';
+REVOKE ALL ON FUNCTION public.pass_account_path(text, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.pass_account_path(text, boolean) TO authenticated, service_role;
+
+INSERT INTO public.done_checks (key, expectation, count_sql, said_done_in, stall_days) VALUES
+  ('active-accounts-have-something-connected', 'Every account that signed in within 60 days has at least one way in: a car, an auction name, photos, an assistant or a shop.',
+   $q$SELECT count(*) FROM auth.users u WHERE u.deleted_at IS NULL AND u.last_sign_in_at > now() - interval '60 days'
+        AND NOT EXISTS (SELECT 1 FROM public.user_image_counts c WHERE c.user_id = u.id AND c.n_all > 0)
+        AND NOT EXISTS (SELECT 1 FROM public.account_link_claims c WHERE c.user_id = u.id AND c.actor_id IS NULL AND c.status NOT IN ('expired', 'rejected'))
+        AND NOT EXISTS (SELECT 1 FROM public.external_identities e WHERE e.claimed_by_user_id = u.id)
+        AND NOT EXISTS (SELECT 1 FROM public.vehicle_user_permissions p WHERE p.user_id = u.id AND p.role IN ('owner', 'co_owner') AND p.revoked_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM public.ownership_verifications o WHERE o.user_id = u.id AND o.status = 'approved')
+        AND NOT EXISTS (SELECT 1 FROM public.vehicles v WHERE v.user_id = u.id AND v.profile_origin = 'owner_typed' AND v.deleted_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM public.organization_contributors o WHERE o.user_id = u.id AND coalesce(o.status, 'active') = 'active')
+        AND NOT EXISTS (SELECT 1 FROM public.oauth_login_sessions s WHERE s.user_id = u.id AND s.completed_at IS NOT NULL AND s.revoked_at IS NULL)$q$,
+   'supabase/migrations/20261231001700_account_paths.sql', 30)
+ON CONFLICT (key) DO NOTHING;
+
+NOTIFY pgrst, 'reload schema';
+COMMIT;
