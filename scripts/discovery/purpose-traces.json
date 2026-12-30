@@ -535,5 +535,53 @@
       "start_date": "Check how this date was supplied before interpreting it as evidence of a role on a particular day.",
       "status": "The map builder includes active affiliations and treats a null status as active."
     }
+  },
+  {
+    "schema": "public",
+    "table": "done_checks",
+    "purpose": "Keep a measurable promise open after the person or agent that made it has left.",
+    "writer": "A reviewed migration registers the expectation, its population query and the work that made the claim.",
+    "reader": "The daily count feeds v_done_checks. Session review shows up to ten unfinished checks with their source PR when available.",
+    "decision": "Which earlier claim should someone recheck before relying on it?",
+    "limits": "The check covers its stated population. A count cannot authorize a repair, a payment or a change to an account.",
+    "negative_case": "A retired check has a reason for closing. It cannot demonstrate a successful outcome.",
+    "sources": [
+      "supabase/migrations/20261230091500_done_checks.sql:30",
+      "supabase/migrations/20261230091500_done_checks.sql:68",
+      "supabase/migrations/20261230091500_done_checks.sql:116",
+      "supabase/migrations/20261230091500_done_checks.sql:160",
+      "supabase/sql/test_done_check_evidence.sql:17",
+      "scripts/discovery/purpose-review.sql:60"
+    ],
+    "columns": {
+      "key": "Stable reference used by the count and alarm. Keep private details out.",
+      "expectation": "Outcome being checked from the perspective of someone using Nuke.",
+      "said_done_in": "Origin of the claim. Read it before choosing the repair.",
+      "closed_reason": "Why further work cannot meet the expectation."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "done_check_runs",
+    "purpose": "Keep a failed attempt from certifying an earlier claim of completion.",
+    "writer": "done_checks_record records a result or failure per expectation per Los Angeles day.",
+    "reader": "Read v_done_checks for the state and last measured counts. Use done_check_runs to distinguish the latest attempt from the last successful observation.",
+    "decision": "Is the count current enough to rely on, or does the outcome need checking again?",
+    "limits": "A valid zero covers only the cases in that query. The alarm has a grace period. Silence alone cannot verify completion.",
+    "negative_case": "A failed count after a recent zero is unverified. A new successful zero can establish completion again.",
+    "sources": [
+      "supabase/migrations/20261230091500_done_checks.sql:49",
+      "supabase/sql/test_done_check_evidence.sql:12",
+      "supabase/migrations/20261230091500_done_checks.sql:116",
+      "supabase/migrations/20261230091500_done_checks.sql:135",
+      "supabase/migrations/20261230103000_done_check_evidence.sql:23",
+      "supabase/sql/test_done_check_evidence.sql:24"
+    ],
+    "columns": {
+      "run_day": "Reporting date of this attempt.",
+      "measured_at": "Attempt timestamp, including failure.",
+      "left_n": "Cases still failing. Null when the attempt failed.",
+      "of_n": "Population of this particular count."
+    }
   }
 ]

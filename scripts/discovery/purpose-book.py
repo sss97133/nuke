@@ -346,6 +346,13 @@ def review(rows, focus=None, book=None, traces=None):
                 ranking='comparable' if aligned else 'withheld',
                 open_needs=ranks if aligned else [],
                 boundary='A rank describes dependencies at measurement time. It grants no permissions and proves no user outcome.')
+    # These are observed obligations, never substitutes for the owner's
+    # current question. Do not copy the query text, errors or private notes.
+    if 'follow_up' in d:
+        keys=('key','state','source_pr','latest_failed','counted_at','left_n','of_n')
+        result['completion_checks']=dict(monitored=d['monitored'],unfinished=d['unfinished'],
+            first=[{k:row[k] for k in keys} for row in d['follow_up']],
+            source='v_done_checks',boundary='Investigate the originating work. A check grants no authority to act.')
     if not focus and len(building)==1:
         focus=building[0]
     if not focus and aligned and ranks:
