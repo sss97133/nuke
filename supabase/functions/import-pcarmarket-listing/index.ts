@@ -7,8 +7,10 @@ import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { parseSsrPage, plausibleAuctionInstant } from "./ssrPage.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
-import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin } from '../_shared/vinHolder.ts';
+import { deletedVinHolder, heldVinObservation, liveTarget, lotTarget, reportDeletedTarget, reportHeldVin, vinBlocker } from '../_shared/vinHolder.ts';
 import { softWrite } from '../_shared/writeResult.ts';
+import { recordRevision } from '../_shared/revision.ts';
+import { openLotFields } from './openLot.ts';
 import { recordSellerTypes, sellerTypeRow } from '../_shared/sellerType.ts';
 import { parseLocation } from "../_shared/parseLocation.ts";
 import { batchFromTargets, discoverTargets, readEnded, revisePcm } from "./targets.ts";
@@ -872,23 +874,20 @@ Deno.serve(async (req: Request) => {
     // This ID matches both organizations and businesses tables
     const orgId = "2a2494ae-cc22-4300-accb-24ed9a054663";
 
-    // Step 3: Find existing vehicle
-    let vehicleId: string | null = null;
-    
-    if (listing.vin) vehicleId = (await liveTarget(supabase, null, listing.vin)).id;
-
-    if (!vehicleId) {
-      const { data: existing, error: lookupErr } = await supabase
-        .from('vehicles')
-        .select('id')
-        .eq('discovery_url', listing.url)
-        .maybeSingle();
-      if (lookupErr) console.warn(`[pcarmarket] discovery_url lookup error: ${lookupErr.message}`);
-      if (existing) vehicleId = existing.id;
-    }
+    // Step 3: Find existing vehicle. The live board (sync-live-auctions) keys an open lot by listing_url, with no VIN and no
+    // discovery_url, so that row is asked first, then the lot's own episode, then discovery_url, the slug and the VIN.
+    // Looking by VIN and discovery_url alone missed open lots: the insert then failed on idx_vehicles_listing_url_unique.
+    const [{ data: byListing, error: listingErr }, { data: byEpisode, error: episodeErr }] = await Promise.all([
+      supabase.from('vehicles').select('id').eq('listing_url', listing.url).is('deleted_at', null).limit(1),
+      supabase.from('vehicle_events').select('vehicle_id').eq('source_platform', 'pcarmarket').eq('source_url', listing.url).limit(5),
+    ]);
+    if (listingErr || episodeErr) throw new Error(`lot lookup failed: ${(listingErr ?? episodeErr)!.message}`);
+    let target = await lotTarget(supabase, {
+      found: [byListing?.[0]?.id, ...(byEpisode ?? []).map((e: { vehicle_id: string }) => e.vehicle_id)], urls: [listing.url],
+    });
 
     // Fallback: slug-based ILIKE lookup to handle URL normalization mismatches
-    if (!vehicleId && listing.slug) {
+    if (!target.id && !target.deleted && listing.slug) {
       const { data: existing, error: slugErr } = await supabase
         .from('vehicles')
         .select('id')
@@ -896,18 +895,20 @@ Deno.serve(async (req: Request) => {
         .limit(1)
         .maybeSingle();
       if (slugErr) console.warn(`[pcarmarket] slug lookup error: ${slugErr.message}`);
-      if (existing) vehicleId = existing.id;
+      if (existing) target = await liveTarget(supabase, existing.id);
     }
-
-    // The URL may name a merged-away duplicate (write to its keeper) or a deleted row (write nothing to it).
-    const target = await liveTarget(supabase, vehicleId);
-    vehicleId = target.id;
+    if (!target.id && listing.vin) {
+      const byVin = await liveTarget(supabase, null, listing.vin);
+      if (byVin.id) target = byVin;
+    }
+    let vehicleId: string | null = target.id;
     if (target.deleted) {
       await reportDeletedTarget(supabase, { url: listing.url, raised_by: 'import-pcarmarket-listing', vehicle_id: target.deleted });
       return new Response(JSON.stringify({ success: false, refused: 'lot_on_deleted_vehicle', vehicle_id: target.deleted }),
         { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
     let heldVin: { vin: string; heldBy: string } | null = null;
+    let pairedWith: string | null = null;
 
     // Step 4: Create or update vehicle
     const norm = normalizeVehicleFields({
@@ -973,9 +974,10 @@ Deno.serve(async (req: Request) => {
 
     // Identity guard: a VIN/URL/slug match is not proof it is the same car. A different car is refused and raised as a
     // revision item (identity_match / different_car / relink); for the same car, year/make/model/vin are fill-only.
-    let existingIdentity: { year: number | null; make: string | null; model: string | null; vin: string | null; primary_image_url?: string | null } | null = null;
+    let existingIdentity: { year: number | null; make: string | null; model: string | null; vin: string | null; primary_image_url?: string | null; sale_status?: string | null; origin_metadata?: Record<string, unknown> | null } | null = null;
     if (vehicleId) {
-      const { data: idRow } = await supabase.from('vehicles').select('year,make,model,vin,primary_image_url').eq('id', vehicleId).maybeSingle();
+      const { data: idRow, error: idErr } = await supabase.from('vehicles').select('year,make,model,vin,primary_image_url,sale_status,origin_metadata').eq('id', vehicleId).maybeSingle();
+      if (idErr) throw new Error(`vehicle read failed: ${idErr.message}`);
       existingIdentity = (idRow as typeof existingIdentity) ?? null;
       const conflict = existingIdentity ? identityConflict(existingIdentity, { year: vehicleData.year, make: vehicleData.make, model: vehicleData.model, vin: vehicleData.vin }) : null;
       if (conflict) {
@@ -993,7 +995,16 @@ Deno.serve(async (req: Request) => {
     }
 
     if (vehicleId) {
-      const update: Record<string, unknown> = existingIdentity ? fillOnlyIdentity(vehicleData, existingIdentity) : { ...vehicleData };
+      let update: Record<string, unknown> = existingIdentity ? fillOnlyIdentity(vehicleData, existingIdentity) : { ...vehicleData };
+      if (existingIdentity?.sale_status === 'auction_live' && !listing.auctionOutcome) update = openLotFields(update, existingIdentity.origin_metadata);
+      // Another live vehicle has this number: one car may be on two rows. The gallery lands on the lot's own row without the
+      // number, and the pair is filed. Nothing here says which row is right, and nothing is merged.
+      const blocker = update.vin ? await vinBlocker(supabase, vehicleId, String(update.vin), vehicleData.make) : null;
+      if (blocker && !blocker.deleted) {
+        heldVin = { vin: String(update.vin), heldBy: blocker.id };
+        pairedWith = blocker.id;
+        delete update.vin;
+      }
       const { error: updateError } = await supabase.from('vehicles').update(update).eq('id', vehicleId);
       const dead = updateError && update.vin ? await deletedVinHolder(supabase, updateError, String(update.vin)) : null;
       if (dead) {
@@ -1046,7 +1057,11 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    if (heldVin) await reportHeldVin(supabase, { url: listing.url, raised_by: 'import-pcarmarket-listing', ...heldVin, vehicle_id: vehicleId });
+    if (heldVin && pairedWith) {
+      await recordRevision(supabase, { url: listing.url, missing: ['vin'], reason: 'duplicate_key', next_action: 'relink',
+        raised_by: 'import-pcarmarket-listing', vehicle_id: vehicleId,
+        detail: { reason: 'vin_held_by_another_vehicle', vin: heldVin.vin, vin_held_by_vehicle_id: pairedWith } });
+    } else if (heldVin) await reportHeldVin(supabase, { url: listing.url, raised_by: 'import-pcarmarket-listing', ...heldVin, vehicle_id: vehicleId });
 
     // Fire-and-forget observation write
     if (vehicleId) {
@@ -1085,8 +1100,9 @@ Deno.serve(async (req: Request) => {
         });
     }
 
-    // Step 5b: Create/update vehicle_events record for countdown timer support
-    if (vehicleId) {
+    // Step 5b: Create/update vehicle_events record for countdown timer support. A pair's episode and bids
+    // stay where they are until the pair is settled: a second episode of one lot would count it twice.
+    if (vehicleId && !pairedWith) {
       const endedAlready = !listing.auctionLive && !!listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now();
       const eventStatus = listing.auctionOutcome === 'sold' ? 'sold'
         : endedAlready ? (listing.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : 'ended') : 'active';
@@ -1272,7 +1288,7 @@ Deno.serve(async (req: Request) => {
     // Step 8: auction_events row, and the visible bid history as bid rows in auction_comments under bidder identities.
     // PCarMarket renders the last few bids on the page (the rest, and the comment thread, load on demand); the claimed
     // counts go in raw_data so the gap is recorded, not hidden.
-    if (vehicleId) {
+    if (vehicleId && !pairedWith) {
       const bids = listing.bids ?? [];
       const ids = new Map<string, string>();
       const handles = [...new Set([...bids.map((b) => b.user), ...(listing.buyerUsername ? [listing.buyerUsername] : [])])];
@@ -1331,6 +1347,7 @@ Deno.serve(async (req: Request) => {
         success: true,
         vehicle_id: vehicleId,
         event_write_error: eventWriteError,
+        ...(pairedWith ? { vin_held_by_vehicle_id: pairedWith } : {}),
         ...(Object.keys(refusedClocks).length ? { refused_clocks: refusedClocks } : {}),
         organization_id: orgId,
         source_id: sourceId,
