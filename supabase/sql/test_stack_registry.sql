@@ -736,4 +736,19 @@ SELECT count(*) AS needs_before FROM public.stack_needs \gset
 SELECT pg_temp.ok('re-applying the S62 file adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs)
   AND (SELECT count(*) = 1 FROM public.stacks WHERE stack_id = 'S62'));
 
+-- S62 version 2: the person can say a work day is wrong (20261230040500).
+\ir ../migrations/20261230040500_stack_s62_refused_work_day.sql
+SELECT pg_temp.ok('version 2 carries every need of version 1 and adds one', (SELECT count(*) = 0 FROM (
+    SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 1
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2) lost)
+  AND (SELECT array_agg(object) = '{work day refused by the person}' FROM (
+    SELECT object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2 EXCEPT SELECT object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 1) added));
+SELECT pg_temp.ok('it is still the question being built, and the gauge takes all 13', (SELECT n_needs = 13 AND version = 2 AND status = 'building' FROM public.v_stacks WHERE stack_id = 'S62')
+  AND (SELECT n_present + n_partial + n_missing = 13 FROM public.stack_coverage('S62'))
+  AND (SELECT s2.path = s1.path AND s2.scoring = s1.scoring AND s2.supersedes_version = 1 FROM public.stacks s1, public.stacks s2 WHERE s1.stack_id = 'S62' AND s1.version = 1 AND s2.stack_id = 'S62' AND s2.version = 2));
+SELECT pg_temp.ok('the refusal is a building block nobody has built', (SELECT declared_table IS NULL FROM public.stack_substrates WHERE substrate = 'work day refused by the person'));
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230040500_stack_s62_refused_work_day.sql
+SELECT pg_temp.ok('re-applying version 2 adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs) AND (SELECT count(*) = 2 FROM public.stacks WHERE stack_id = 'S62'));
+
 SELECT pg_temp.ok('done: stack registry contract', true);
