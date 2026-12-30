@@ -65,7 +65,6 @@ AS $fn$
   ), asked AS MATERIALIZED (
     SELECT q.item_id, count(*) FILTER (WHERE q.answer IS NOT NULL)::int AS answers,
            bool_or(q.status IN ('pending', 'claimed')) AS waiting,
-           bool_or(q.status = 'answered' AND q.answer ->> 'installed' = 'yes' AND NOT q.unbacked) AS found,
            bool_or(q.status = 'answered' AND q.unbacked) AS claimed
       FROM question q GROUP BY q.item_id
   ), tried AS MATERIALIZED (
@@ -111,6 +110,11 @@ AS $fn$
       FROM public.vehicle_images i
      WHERE i.vehicle_id = p_vehicle_id AND i.id IN (SELECT n.image_id FROM named n)
        AND public.receipt_work_frame_eligible(i) AND public.vehicle_image_gallery_eligible(i)
+  ), found AS MATERIALIZED (
+    -- a yes holds while the photo it cites may be shown and its reading still names the part; when either falls the part is open again
+    SELECT DISTINCT q.item_id
+      FROM question q JOIN named n ON n.item_id = q.item_id AND n.image_id::text = q.answer ->> 'image_id' JOIN photo ON photo.id = n.image_id
+     WHERE q.status = 'answered' AND q.answer ->> 'installed' = 'yes' AND NOT q.unbacked
   ), best AS MATERIALIZED (
     -- per part and shot, the one thing seen that names it best; a photo taken before the purchase cannot show it
     SELECT DISTINCT ON (n.item_id, photo.shot) n.item_id, n.image_id, n.observation_id, n.ord, n.share, photo.day,
@@ -134,14 +138,14 @@ AS $fn$
      GROUP BY r.item_id
   ), judged AS (
     SELECT line.item_id, line.link_id, coalesce(asked.answers, 0) AS answers, coalesce(picked.untried, 0) AS untried, picked.image_ids, picked.chosen_because,
-           CASE WHEN asked.found THEN 'answered_yes'
+           CASE WHEN found.item_id IS NOT NULL THEN 'answered_yes'
                 WHEN asked.waiting THEN 'waiting'
                 WHEN coalesce(asked.answers, 0) >= p_max_rounds THEN 'rounds_used'
                 WHEN coalesce(picked.untried, 0) > 0 THEN 'ask'
                 WHEN asked.claimed THEN 'yes_unbacked'
                 WHEN coalesce(line_total.words, 0) < p_least_words THEN 'name_too_short'
                 ELSE 'no_photo_names_it' END AS state
-      FROM line LEFT JOIN asked USING (item_id) LEFT JOIN picked USING (item_id) LEFT JOIN line_total USING (item_id)
+      FROM line LEFT JOIN asked USING (item_id) LEFT JOIN found USING (item_id) LEFT JOIN picked USING (item_id) LEFT JOIN line_total USING (item_id)
   )
   SELECT j.item_id, j.link_id, j.state, j.answers + 1,
          CASE WHEN j.state = 'ask' THEN j.image_ids ELSE '{}'::uuid[] END,

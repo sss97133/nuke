@@ -146,6 +146,13 @@ BEGIN
   UPDATE evidence_judgment_requests SET answer = answer || '{"installed":"no"}' WHERE id = q2;
   ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'no_photo_names_it', 'a part seen off the car is not on it, and its photo was tried';
   UPDATE evidence_judgment_requests SET answer = answer || '{"installed":"yes"}' WHERE id = q2;
+  UPDATE vehicle_images SET ai_scan_metadata = '{"fixture_withheld":true}' WHERE id = pg_temp.fx('f', 3);
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'no_photo_names_it', 'the photo behind the yes was hidden';
+  UPDATE vehicle_images SET ai_scan_metadata = NULL WHERE id = pg_temp.fx('f', 3);
+  UPDATE vehicle_observations SET is_superseded = true WHERE id = pg_temp.fx('b', 3);
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'no_photo_names_it', 'the reading behind the yes was replaced';
+  UPDATE vehicle_observations SET is_superseded = false WHERE id = pg_temp.fx('b', 3);
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'answered_yes', 'both stand again';
 
   -- both answers of the line are kept by the qualification as it was; neither passes for an answer about the current area pick
   ASSERT (SELECT array_agg(q.qualification) FROM receipt_work_judgment_qualification(v) q WHERE q.judgment_id IN (q1, q2))
