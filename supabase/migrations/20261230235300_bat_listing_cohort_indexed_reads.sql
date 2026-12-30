@@ -20,6 +20,7 @@ CREATE OR REPLACE FUNCTION public.bat_listing_cohort(p_vehicle_id uuid, p_exclud
  SET search_path TO 'public', 'pg_temp'
  SET statement_timeout TO '8s'
 AS $function$
+  -- house-ok: the comparables beside one Bring a Trailer seller's sold cars; the name, the basis text and the page say so
   -- Comparable sales: same make and normalized model, model year within 2, BaT sold within 24 months of this car's own
   -- sale (or of today when it has none), this car and the excluded seller's cars left out. Trim-blind by design:
   -- normalized_model is the model family. Medians are withheld below 5 comparables.
