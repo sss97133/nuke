@@ -197,7 +197,11 @@ UPDATE public.listing_feeds SET last_error = 'feed answered 403';
 CREATE OR REPLACE FUNCTION public.get_pipeline_pulse_24h() RETURNS jsonb LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'pulse timed out'; END $$;
 SELECT public.pipeline_heartbeat();
 SELECT public.t_assert(public.t_open() = 'item:pulse_unreadable item:unknown_source item:vegas_feed_error', 'vehicles arrived, three other findings opened: ' || public.t_open());
-SELECT public.t_assert((SELECT last_reading::text !~ '403' FROM public.job_health_failures WHERE check_key = 'item:vegas_feed_error'), 'the feed''s own words stay out: tickets are public');
+-- Fractional seconds can contain 403. Verify every public field against the expected reading.
+SELECT public.t_assert((SELECT last_seen_at IS NOT NULL AND last_reading = jsonb_build_object(
+    'status', 'failed', 'reason', 'vegas_feed_error', 'new_24h', 1, 'unknown_24h', 1, 'checked_at', last_seen_at)
+  FROM public.job_health_failures WHERE check_key = 'item:vegas_feed_error'),
+  'the public ticket contains only the approved feed status, counts and check time');
 SELECT public.t_assert((SELECT count(*) FROM public.admin_notifications) = 1, 'one notice a day, as before');
 
 DELETE FROM public.vehicles WHERE source = 'unknown';
