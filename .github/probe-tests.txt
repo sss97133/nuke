@@ -1,0 +1,1 @@
+-only-testing:NukeCaptureTests/AccountPathsTests -only-testing:NukeCaptureUITests/AccountPathsUITests -only-testing:NukeCaptureUITests/ProfileAgentsUITests -only-testing:NukeCaptureUITests/StartCarUITests 
