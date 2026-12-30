@@ -43,7 +43,7 @@ import { ingestPcarBids } from "./pcarBidCapture.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import {
   type BonhamsBidState, type BonhamsLotDoc, type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind,
-  type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard,
+  type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses,
 } from "./boards.ts";
 import { type AmLotDoc, amOpenTimedSales, amSales, amTimedLot, BROAD_ARROW_BID } from "./boards.ts";
 import {
@@ -1424,6 +1424,7 @@ Deno.serve(async (req) => {
       };
 
       let commentDispatchDeferred = 0;
+      const boardReads: BoardRead[] = [];
       const dispatchBudget = auctionDispatchBudget(platforms.some(p => (platformAliases[p] || p) === "pcarmarket"));
       const functionStartTime = Date.now();
       const TIME_BUDGET_MS = 50_000; // 50s budget (edge function max ~60s)
@@ -1590,6 +1591,11 @@ Deno.serve(async (req) => {
           }
         }
 
+        if (boardSlug) {
+          boardReads.push({ platform: normalizedPlatform, began: new Date(startTime).toISOString(), urls: syncResult.auctions.map((a) => a.url),
+            complete: !syncResult.error && !skipVehicleSync && dbStats.write_errors.length === 0 });
+        }
+
         // Update source registry
         await updateSourceRegistry(supabase, normalizedPlatform, !syncResult.error);
 
@@ -1610,25 +1616,21 @@ Deno.serve(async (req) => {
         });
       }
 
-      // Cleanup: mark expired auctions as ended (catches C&B 7-day defaults and any stale auctions). 'ended' says the
-      // clock ran out; no reader observed a result here, so it is never written as 'not_sold'.
-      try {
-        const { count: endedCount } = await supabase
-          .from("vehicles")
-          .update({ auction_status: "ended", sale_status: "ended" })
-          .eq("auction_status", "active")
-          // BaT soft-close clocks require a native terminal record. eBay Motors lots are ended by their own reader
-          // (extract-ebay-motors auctions) as 'ended': eBay's API cannot say sold or unsold, so 'not_sold' would be invented.
-          .not("platform_source", "in", "(bringatrailer,ebay-motors)")
-          .lt("auction_end_date", new Date().toISOString())
-          .not("auction_end_date", "is", null)
-          .select("id", { count: "exact", head: true });
-
-        if (endedCount && endedCount > 0) {
-          console.log(`[sync-live-auctions] Cleanup: marked ${endedCount} expired auctions as ended`);
-        }
-      } catch (e) {
-        console.error("[sync-live-auctions] Cleanup error (non-fatal):", e);
+      // Lots past their stored close end only when their house's complete board, read after that close, no longer lists them.
+      // 'ended' says the lot closed; no reader observed a result here, so it is never written as 'not_sold'.
+      let closesConfirmed = 0;
+      const covered = boardReads.filter((r) => r.complete).map((r) => r.platform);
+      if (covered.length) {
+        const { data: past, error: pastErr } = await supabase.from("vehicles")
+          .select("id, platform_source, listing_url, auction_end_date")
+          .eq("auction_status", "active").in("platform_source", covered)
+          .lt("auction_end_date", new Date().toISOString()).limit(200);
+        const ids = confirmedCloses(past ?? [], boardReads).map((v) => v.id);
+        const { error: endErr } = ids.length
+          ? await supabase.from("vehicles").update({ auction_status: "ended", sale_status: "ended" }).in("id", ids).eq("auction_status", "active")
+          : { error: null };
+        if (pastErr || endErr) console.error("[sync-live-auctions] Confirmed closes not written:", (pastErr ?? endErr)!.message);
+        else closesConfirmed = ids.length;
       }
 
       const totalLive = results.reduce((sum, r) => sum + r.live_count, 0);
@@ -1645,6 +1647,7 @@ Deno.serve(async (req) => {
           new_vehicles: totalNew,
           updated_vehicles: totalUpdated,
           ended_auctions: totalEnded,
+          closes_confirmed: closesConfirmed,
         },
         results,
         internal_dispatch: { ...dispatchBudget.receipt(), bat_deferred: commentDispatchDeferred },

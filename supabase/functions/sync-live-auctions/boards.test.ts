@@ -1,6 +1,7 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import {
   type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind, parseBonhamsBidStates, parsePcarBids, parsePcarBoard,
+  confirmedCloses,
 } from "./boards.ts";
 import { type AmLotDoc, type AmSale, amIsVehicleLot, amOpenTimedSales, amSales, amTimedLot } from "./boards.ts";
 import {
@@ -422,4 +423,22 @@ Deno.test("CC v2 identity changes with end/currency, not read clock or equivalen
     assertEquals(ccBidObservation({ ...lot, ...change }, "v", "now")!.source_identifier === first.source_identifier, false);
   assertEquals(first.extraction_method, "cc_typesense_board_snapshot_v2");
   assertEquals(first.structured_data.capture_kind, "auction_bid_snapshot");
+});
+
+Deno.test("a lot past its stored close ends only when its house's complete board, read after that close, no longer lists it", () => {
+  const lot = (id: string, platform_source: string | null, auction_end_date: string | null, listing_url: string | null = `https://www.house.com/lot/${id}/`) =>
+    ({ id, platform_source, auction_end_date, listing_url });
+  const past = "2026-12-30T16:00:00.000Z";
+  const read = { platform: "collecting-cars", began: "2026-12-30T16:05:00.000Z", complete: true, urls: ["https://house.com/lot/still-open?x=1"] };
+  const lots = [
+    lot("gone", "collecting-cars", past),
+    lot("still-open", "collecting-cars", past),                               // the house extended it
+    lot("closed-mid-read", "collecting-cars", "2026-12-30T16:05:01.000Z"),
+    lot("no-url", "collecting-cars", past, null),
+    lot("no-close", "collecting-cars", null),
+    lot("pw", "purplewave", past), lot("cab", "cars-and-bids", past), lot("none", null, past),   // no board read covers them
+  ];
+  assertEquals(confirmedCloses(lots, [read]).map((l) => l.id), ["gone"]);
+  assertEquals(confirmedCloses(lots, [{ ...read, complete: false }]), []);
+  assertEquals(confirmedCloses(lots, []), []);
 });

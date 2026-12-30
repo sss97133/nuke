@@ -689,3 +689,24 @@ export function ccResultObservations(sold: CcSoldDoc[], closed: CcClosedLot[], v
   }
   return out;
 }
+
+/** One house's board read in this run. */
+export interface BoardRead { platform: string; began: string; complete: boolean; urls: string[] }
+
+/**
+ * The stored lots a run may mark ended: past their stored close when the house's complete board read began, and absent from
+ * it. A stored close is what an earlier read said; houses extend and stagger closes (2026-12-30: 390 Purple Wave lots were
+ * ended by the clock while 387 of the 391 that left our board were still open on the site). A lot no later read has covered
+ * keeps its last read state: its close is not confirmed.
+ */
+export function confirmedCloses<T extends { platform_source: string | null; listing_url: string | null; auction_end_date: string | null }>(
+  lots: T[], reads: BoardRead[],
+): T[] {
+  const key = (u: string | null) => (u ?? "").toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");
+  const byHouse = new Map(reads.filter((r) => r.complete).map((r) => [r.platform, { began: Date.parse(r.began), open: new Set(r.urls.map(key)) }]));
+  return lots.filter((lot) => {
+    const read = byHouse.get(lot.platform_source ?? "");
+    const close = Date.parse(lot.auction_end_date ?? "");
+    return !!read && Number.isFinite(close) && close < read.began && !!lot.listing_url && !read.open.has(key(lot.listing_url));
+  });
+}
