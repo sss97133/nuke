@@ -583,11 +583,12 @@ struct RequestsTray: View {
                 Section { Text(err).font(.avenir(13)).foregroundStyle(Color.roomInkSoft) }
             }
         }
+        .houseForm()
         .navigationTitle("Requests")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("Close")
+                Button { dismiss() } label: { Image(systemName: "xmark") }.tint(.primary).accessibilityLabel("Close")
             }
         }
         .task { await store.askHouse() }

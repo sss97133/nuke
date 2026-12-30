@@ -357,7 +357,7 @@ struct VesselSheet: View {
                 }
             }
         }
-        .sheet(isPresented: $asks) { NavigationStack { VesselRequest(vessel: vessel) }.presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $asks) { NavigationStack { VesselRequest(vessel: vessel) } }
     }
 
     @ViewBuilder private var photos: some View {

@@ -200,9 +200,9 @@ final class IslandProofTests: XCTestCase {
         record("dossier_open_warm", Date().timeIntervalSince(t1))
     }
 
-    /// A villa page opened directly (debug hook), timed to its night strip and rates.
+    /// A villa page opened directly (debug hook), timed to its night strip and rates. This one has both.
     func test03b_VillaDossier() {
-        app.launchEnvironment["LOFFICIEL_DEBUG_UNIT"] = "first"
+        app.launchEnvironment["LOFFICIEL_DEBUG_UNIT"] = "sbh-lurin-nirvana"
         let t0 = Date(); app.launch()
         let nights = app.descendants(matching: .any).matching(identifier: "dossier.nights").firstMatch
         XCTAssertTrue(nights.waitForExistence(timeout: 30), "villa night strip never appeared")

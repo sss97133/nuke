@@ -168,8 +168,12 @@ struct UnitDossier: View {
 
     @ViewBuilder private var villaSections: some View {
         if reading && nights.isEmpty && rates.isEmpty { ProgressView("Reading calendars and rates…").padding(.top, 26) }
-        if !nights.isEmpty {
+        if nights.contains(where: { PinState(loose: $0.state) != .unknown }) || (!rates.isEmpty && !nights.isEmpty) {
             NightStrip(nights: nights, selection: $selectedNight) { openDatum = $0 }
+        } else if !nights.isEmpty {
+            // Sixty grey squares would say the same thing sixty times.
+            Text("No agency publishes this villa’s calendar. The house can ask for your dates.")
+                .font(.subheadline).padding(.top, 18).accessibilityIdentifier("dossier.noCalendar")
         }
         request.padding(.top, 18)
         if !rates.isEmpty {
