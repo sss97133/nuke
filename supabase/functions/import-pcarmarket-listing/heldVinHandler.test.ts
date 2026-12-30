@@ -19,9 +19,18 @@ const car = (id: string, over: Record<string, unknown> = {}) => ({ id, year: 199
 const gone = { status: 'inactive', deleted_at: '2026-03-10T00:00:00Z' };
 
 let db = fakeVehicleDb([]);
-globalThis.fetch = vehicleRest(() => db, (req) => {
+let pages: Record<string, string> = {}, asked: string[] = [];
+let identityHidden = false;
+const rest = vehicleRest(() => db, (req) => {
   if (new URL(req.url).pathname.startsWith('/auth/')) return Response.json({ message: 'no user' }, { status: 401 });
+  if (new URL(req.url).hostname === 'www.pcarmarket.com' || req.url === url) { asked.push(new URL(req.url).pathname); const p = pages[new URL(req.url).pathname.split('/')[1]]; return new Response(p ?? 'gone', { status: p ? 200 : 404, headers: { 'Content-Type': 'text/html' } }); }
   throw new Error(`unexpected request ${req.method} ${req.url}`);
+});
+globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const u = new URL(input instanceof Request ? input.url : String(input));
+  // The read of the stored identity finds no row, while the row is there.
+  const identity = u.pathname.endsWith('/vehicles') && /origin_metadata/.test(u.searchParams.get('select') ?? '');
+  return identityHidden && identity ? Promise.resolve(Response.json([])) : rest(input, init);
 }) as typeof fetch;
 let handler!: (req: Request) => Response | Promise<Response>;
 const serve = Deno.serve;
@@ -182,4 +191,72 @@ test('a car that was on PCarMarket before keeps the earlier lot\'s episode; the 
   db = fakeVehicleDb([board()], { events: [{ ...earlier, source_listing_id: short }] });
   await readOpen();
   assertEquals(episodes().filter((w) => w.table === 'vehicle_events').map((w) => [w.op, w.values.source_listing_id !== short, url.endsWith(w.values.source_listing_id)]), [['insert', true, true]]);
+});
+
+// After a missed reserve the lot's address leads to /marketplace/: "Buy now price", the bids it took, no result and no end.
+const stats = '<p class="l">Bids</p><p class="n">13</p>';
+// Its address on both pages is the marketplace one. Padded: the fetcher refuses a page under 1,000 characters.
+const moved = `<meta property="og:url" content="https://www.pcarmarket.com/marketplace/1996-porsche-911-turbo-4"/><!--${'x'.repeat(1000)}-->`;
+const offerPage = moved + openHtml.replace('<h2>', band('Buy now price', '$65,000') + stats + '<h2>');
+const resultsPage = moved + openHtml.replace('<h2>', band('Bid to', '$32,000') + stats + '<h2>').replace('</dl>', '<div><dt>Ended</dt><dd>Dec 20, 2026, 7:40 PM</dd></div></dl>');
+const endedRow = () => board({ sale_status: 'ended', auction_status: 'ended', high_bid: 32000, auction_end_date: '2026-12-20T19:40:00.000Z' });
+async function readByUrl() {
+  asked = [];
+  const res = await handler(new Request(`${base}/functions/v1/import-pcarmarket-listing`, { method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) }));
+  return { status: res.status, body: await res.json() };
+}
+
+test('a lot offered at a price after its auction: the result comes from its results page, and no live episode is made', async () => {
+  pages = { auction: offerPage, results: resultsPage };
+  db = fakeVehicleDb([endedRow()]);
+  const r = await readByUrl();
+  const v = db.vehicles[0];
+  assertEquals([r.status, r.body.result_not_stated, asked.some((p) => p.startsWith('/results/'))], [200, undefined, true], JSON.stringify(r.body));
+  assertEquals([v.sale_status, v.sale_price ?? null, v.high_bid, v.auction_end_date], ['not_sold', null, 32000, '2026-12-20T19:40:00.000Z']);
+  assertEquals(episodes().map((w) => [w.table, w.values.event_status ?? w.values.outcome, w.values.ended_at ?? w.values.auction_end_date]),
+    [['vehicle_events', 'reserve_not_met', '2026-12-20T19:40:00.000Z'], ['auction_events', 'reserve_not_met', '2026-12-20T19:40:00.000Z']]);
+});
+
+test('the same lot when no page states a result: no episode is written, and the bid and close on file stay', async () => {
+  pages = { auction: offerPage };
+  const held = { id: 'e1', vehicle_id: LIVE, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  db = fakeVehicleDb([endedRow()], { events: [held] });
+  const r = await readByUrl();
+  const v = db.vehicles[0];
+  assertEquals([r.status, r.body.result_not_stated, episodes(), held.event_status], [200, true, [], 'active'], JSON.stringify(r.body));
+  assertEquals([v.sale_status, v.high_bid, v.auction_end_date, v.vin, v.origin_metadata.last_sync], ['ended', 32000, '2026-12-20T19:40:00.000Z', VIN, boardMeta.last_sync]);
+});
+
+test("no stated result, and another car has the lot's address and its episode: neither car gets an episode, the rest lands, the pair is filed", async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  pages = { auction: offerPage };
+  const held = { id: 'e1', vehicle_id: OTHER, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  db = fakeVehicleDb([endedRow(), car(OTHER, { discovery_url: url })], { events: [held] });
+  const r = await readByUrl();
+  const v = db.vehicles[0];
+  assertEquals([r.status, r.body.vehicle_id, r.body.result_not_stated, episodes(), held.event_status, db.touching(OTHER)], [200, LIVE, true, [], 'active', []], JSON.stringify(r.body));
+  assertEquals([v.vin, v.mileage, v.discovery_url, v.high_bid, db.refused, reasons()], [VIN, 37300, null, 32000, [], ['discovery_url_held_by_another_vehicle']]);
+});
+
+test("a result read from the results page updates the lot's episode on the car that has it", async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  pages = { auction: offerPage, results: resultsPage };
+  const held = { id: 'e1', vehicle_id: OTHER, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  db = fakeVehicleDb([endedRow(), car(OTHER, { discovery_url: url })], { events: [held] });
+  const r = await readByUrl();
+  assertEquals([r.status, r.body.vehicle_id, held.event_status, episodes().map((w) => [w.table, w.op, w.values.vehicle_id])],
+    [200, LIVE, 'reserve_not_met', [['vehicle_events', 'update', OTHER], ['auction_events', 'insert', OTHER]]], JSON.stringify(r.body));
+});
+
+test('an offer page when the stored identity cannot be read: no crash, and nothing on file is blanked', async () => {
+  pages = { auction: offerPage };
+  const before = endedRow();
+  db = fakeVehicleDb([{ ...before }]);
+  identityHidden = true;
+  const r = await readByUrl().finally(() => { identityHidden = false; });
+  const v = db.vehicles[0];
+  assertEquals([r.status, r.body.vehicle_id, r.body.result_not_stated, episodes(), v.mileage], [200, LIVE, true, [], 37300], JSON.stringify(r.body));
+  const lost = Object.entries(before).filter(([k, x]) => x != null && v[k] == null).map(([k]) => k);
+  assertEquals([lost, v.sale_status, v.high_bid, v.auction_end_date, v.origin_metadata], [[], 'ended', 32000, '2026-12-20T19:40:00.000Z', boardMeta]);
 });

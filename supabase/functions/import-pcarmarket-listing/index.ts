@@ -10,10 +10,10 @@ import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_
 import { deletedVinHolder, heldVinObservation, liveTarget, lotTarget, reportDeletedTarget, reportHeldVin, urlBlocker, vinBlocker } from '../_shared/vinHolder.ts';
 import { softWrite } from '../_shared/writeResult.ts';
 import { recordRevision } from '../_shared/revision.ts';
-import { openLotFields } from './openLot.ts';
+import { openLotFields, resultNotStated } from './openLot.ts';
 import { recordSellerTypes, sellerTypeRow } from '../_shared/sellerType.ts';
 import { parseLocation } from "../_shared/parseLocation.ts";
-import { batchFromTargets, discoverTargets, readEnded, revisePcm } from "./targets.ts";
+import { batchFromTargets, discoverTargets, readEnded, readResultsPage, revisePcm } from "./targets.ts";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
 
 const corsHeaders = {
@@ -36,6 +36,8 @@ interface PCarMarketListing {
   auctionOutcome?: 'sold' | 'reserve_not_met' | null;
   /** The page says the lot is still open (stats band "Current bid"): never settle it, whatever its end clock reads. */
   auctionLive?: boolean;
+  /** The address the page gives itself: /auction/, /results/ or /marketplace/. */
+  pageUrl?: string;
   description?: string;
   seller?: string;
   sellerUsername?: string;
@@ -390,6 +392,7 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
         photosClaimed: ssr.photosClaimed,
         buyerUsername: ssr.bids.find((b) => b.kind === 'sold')?.user,
         auctionLive: ssr.auctionLive,
+        pageUrl: ssr.canonicalUrl,
       };
     }
 
@@ -844,9 +847,14 @@ Deno.serve(async (req: Request) => {
     console.log(`Importing PCarMarket listing: ${listing_url}`);
 
     // Step 1: Scrape listing (or use provided HTML)
-    const listing = providedHtml
+    let listing = providedHtml
       ? await scrapePCarMarketListing(listing_url, providedHtml)
       : await scrapePCarMarketListing(listing_url);
+    if (listing && !providedHtml && resultNotStated(listing)) {
+      const results = await readResultsPage(listing_url);
+      const read = results ? await scrapePCarMarketListing(listing_url, results) : null;
+      if (read && !resultNotStated(read)) listing = read;
+    }
     if (!listing) {
       return new Response(
         JSON.stringify({ error: 'Failed to scrape listing' }),
@@ -998,6 +1006,9 @@ Deno.serve(async (req: Request) => {
     if (vehicleId) {
       let update: Record<string, unknown> = existingIdentity ? fillOnlyIdentity(vehicleData, existingIdentity) : { ...vehicleData };
       if (existingIdentity?.sale_status === 'auction_live' && !listing.auctionOutcome) update = openLotFields(update, existingIdentity.origin_metadata);
+      else if (!listing.auctionOutcome && (existingIdentity?.sale_status === 'ended' || resultNotStated(listing))) update = openLotFields(update, existingIdentity?.origin_metadata, []);
+      // Without the stored origin_metadata there is nothing to add the page's keys to: the column stays as it is.
+      if (!existingIdentity && resultNotStated(listing)) delete update.origin_metadata;
       // Another live vehicle has this number: one car may be on two rows. The gallery lands on the lot's own row without the
       // number, and the pair is filed. Nothing here says which row is right, and nothing is merged.
       const blocker = update.vin ? await vinBlocker(supabase, vehicleId, String(update.vin), vehicleData.make) : null;
@@ -1112,6 +1123,9 @@ Deno.serve(async (req: Request) => {
         });
     }
 
+    // No result to write yet: an episode already on file stays with the settle lane, and none is made.
+    const resultUnknown = resultNotStated(listing);
+
     // Step 5b: Create/update vehicle_events record for countdown timer support. One lot, one episode:
     // when another live car already has this lot's episode, it stays there until the pair is settled.
     const lotEpisodes = (byEpisode ?? []) as { id: string; vehicle_id: string }[];
@@ -1120,7 +1134,7 @@ Deno.serve(async (req: Request) => {
       if ((await liveTarget(supabase, e.vehicle_id)).id === e.vehicle_id) { lotEpisode = e; break; }
     }
     const episodeVehicleId = lotEpisode?.vehicle_id ?? vehicleId;
-    if (episodeVehicleId) {
+    if (episodeVehicleId && !resultUnknown) {
       const endedAlready = !listing.auctionLive && !!listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now();
       const eventStatus = listing.auctionOutcome === 'sold' ? 'sold'
         : endedAlready ? (listing.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : 'ended') : 'active';
@@ -1315,7 +1329,7 @@ Deno.serve(async (req: Request) => {
     // Step 8: auction_events row, and the visible bid history as bid rows in auction_comments under bidder identities.
     // PCarMarket renders the last few bids on the page (the rest, and the comment thread, load on demand); the claimed
     // counts go in raw_data so the gap is recorded, not hidden.
-    if (episodeVehicleId) {
+    if (episodeVehicleId && !resultUnknown) {
       const bids = listing.bids ?? [];
       const ids = new Map<string, string>();
       const handles = [...new Set([...bids.map((b) => b.user), ...(listing.buyerUsername ? [listing.buyerUsername] : [])])];
@@ -1375,6 +1389,7 @@ Deno.serve(async (req: Request) => {
         vehicle_id: vehicleId,
         event_write_error: eventWriteError,
         ...(pairedWith ? { vin_held_by_vehicle_id: pairedWith } : {}),
+        ...(resultUnknown ? { result_not_stated: true } : {}),
         ...(Object.keys(refusedClocks).length ? { refused_clocks: refusedClocks } : {}),
         organization_id: orgId,
         source_id: sourceId,
