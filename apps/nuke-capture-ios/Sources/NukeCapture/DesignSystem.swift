@@ -397,70 +397,67 @@ struct NukePill: View {
     }
 }
 
-/// A source's hosted mark at pill height on a plate shaped to the mark's own bounds, never a
-/// circle: square marks (BaT's) carry their own ground, and cropping them into a white disc cut the
-/// mark. The plate is the mark's only surface — no white card under it and no pill around it. A mark that
-/// is itself a control (the filter sheet's source chips) is glass, tinted while it is the selected one.
-/// VoiceOver reads the source's name. Known venue artwork ships with the app and prints on the
-/// first frame.
+/// An organization's own logo, floating straight on whatever it sits on: no plate, fill or border of its own. The
+/// artwork is the organization's set (organization_marks, bundled as OrgMark-*), so the system draws the light or the
+/// dark version by itself. A house whose only artwork is an app-icon tile prints its name, because a tile inside a
+/// control is a button inside a button (organization_mark_placements). VoiceOver reads the source's name.
 struct NukeSourceLogo: View {
     let url: URL
     let name: String
-    /// The mark's height; a printed card's line passes its own (CardKit), sheets keep 26.
+    /// The line the logo stands in. A long wordmark is drawn lower than a compact emblem, so both carry the same weight.
     var height: CGFloat = 26
-    /// Until the file loads (or when it fails) the name prints as plain text in the caller's font, not a pill.
-    var plainFallback = false
-    /// The mark is printed straight on its surface: no glass plate, pill or box behind it (a trading card's venue mark).
-    var bare = false
-    /// Selected state (a filter chip): the mark's own glass takes an accent tint.
-    var prominent = false
-    /// The mark itself is the control (a filter chip): its glass answers the touch.
-    var interactive = false
+    /// The most width it may take; a longer mark shrinks to it.
+    var maxWidth: CGFloat = 132
+    /// The surface it is printed on when that is not the screen's own (a photo, a printed card).
+    var ground: ColorScheme? = nil
 
     var body: some View {
         Group {
             if let bundled = Self.bundledMark(url: url, name: name) {
-                artwork(Image(uiImage: bundled))
+                let size = Self.size(aspect: bundled.size.width / max(bundled.size.height, 1), line: height, maxWidth: maxWidth)
+                Self.image(url).resizable().scaledToFit().frame(width: size.width, height: size.height)
+            } else if Self.isHosted(url) {
+                Text(name).lineLimit(1)
             } else {
                 CachedAsyncImage(url: url, maxPixel: 160) { image in
-                    artwork(image)
+                    image.resizable().scaledToFit().frame(height: height * 0.92)
                 } placeholder: {
-                    if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
+                    Text(name).lineLimit(1)
                 }
             }
         }
+        .frame(minHeight: height)
+        .modifier(NukeLogoGround(scheme: ground))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(name))
     }
 
+    /// Equal weight by area: an emblem fills the line, a 5:1 wordmark takes about two thirds of it.
+    static func size(aspect: CGFloat, line: CGFloat, maxWidth: CGFloat) -> CGSize {
+        let ratio = max(aspect, 0.1)
+        let tall = min(line * 0.92, line * 1.5 / ratio.squareRoot(), maxWidth / ratio)
+        return CGSize(width: tall * ratio, height: tall)
+    }
+
     static func bundledMark(url: URL, name: String) -> UIImage? {
-        guard url == VehicleFirstScreen.sourceMarkURL(label: name) else { return nil }
+        if let own = VehicleFirstScreen.sourceMarkURL(label: name), own != url { return nil }
+        return isHosted(url) ? UIImage(named: asset(url)) : nil
+    }
+
+    private static func isHosted(_ url: URL) -> Bool { url.host == "nuke.ag" && url.path.hasPrefix("/source-logos/") }
+    /// One copy of eBay's file is hosted under the source's slug.
+    private static func asset(_ url: URL) -> String {
         let file = url.deletingPathExtension().lastPathComponent
-        switch file {
-        case "bat", "cars-and-bids": return UIImage(named: file + "-listing-mark")
-        default: return UIImage(named: file)
-        }
+        return "OrgMark-" + (file == "ebay_motors" ? "ebay-motors" : file)
     }
+    private static func image(_ url: URL) -> Image { Image(asset(url)) }
+}
 
-    /// The mark's glass: plain Liquid Glass, accent-tinted while the mark is the selected one.
-    private var glass: Glass {
-        prominent ? .regular.tint(Color.accentColor.opacity(0.45)).interactive() : .regular.interactive()
-    }
-
-    @ViewBuilder private func artwork(_ image: Image) -> some View {
-        if bare {
-            image.resizable().scaledToFit().frame(height: height)
-        } else {
-            let shape = RoundedRectangle(cornerRadius: height * 0.23, style: .continuous)
-            let mark = image.resizable().scaledToFit()
-                .frame(height: height)
-                .padding(.horizontal, height * 0.15)
-            if interactive {
-                mark.glassEffect(glass, in: shape) // glass-control: source filter chip
-            } else {
-                mark.nukePlate(in: shape)
-            }
-        }
+/// Holds a logo to its surface's own ground; nil follows the screen.
+private struct NukeLogoGround: ViewModifier {
+    let scheme: ColorScheme?
+    func body(content: Content) -> some View {
+        if let scheme { content.environment(\.colorScheme, scheme) } else { content }
     }
 }
 

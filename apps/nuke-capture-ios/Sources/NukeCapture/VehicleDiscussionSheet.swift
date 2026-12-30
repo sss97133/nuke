@@ -300,7 +300,7 @@ struct VehicleDiscussionSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 14) {
                 if let url = VehicleFirstScreen.sourceMarkURL(label: listingSource) {
-                    NukeSourceLogo(url: url, name: listingSource, height: 32, plainFallback: true)
+                    NukeSourceLogo(url: url, name: listingSource, height: 32)
                 }
                 EvidenceSheetHeader(eyebrow: "Listing discussion",
                                     title: EvidenceWords.source(label: listingSource, url: scope.listingURL))

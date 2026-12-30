@@ -689,7 +689,7 @@ struct VehicleVenueMark: View {
 
     var body: some View {
         if let url = VehicleFirstScreen.sourceMarkURL(label: name) {
-            NukeSourceLogo(url: url, name: name, height: 22, plainFallback: true)
+            NukeSourceLogo(url: url, name: name, height: 22)
                 .font(.caption.weight(.semibold))
                 .accessibilityIdentifier("vehicle.market.venue")
         } else {
@@ -817,7 +817,7 @@ struct VehicleAuctionFormStrip: View {
                 if let name = line.auctioneer {
                     Group {
                         if let logo = line.logo {
-                            NukeSourceLogo(url: logo, name: name, height: 22, plainFallback: true)
+                            NukeSourceLogo(url: logo, name: name, height: 22)
                         } else {
                             Text(name).lineLimit(1).minimumScaleFactor(0.8)
                         }

@@ -108,7 +108,7 @@ struct WelcomeView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    if let url = lot.sourceLogoURL { NukeSourceLogo(url: url, name: lot.source) } else { NukePill(text: lot.source) }
+                    if let url = lot.sourceLogoURL { NukeSourceLogo(url: url, name: lot.source, ground: .dark) } else { NukePill(text: lot.source) }
                     if lot.kind == .live, let left = lot.timeLeft(now: context.date) {
                         Label(left, systemImage: "clock")
                             .font(.subheadline.monospacedDigit().weight(.semibold))
