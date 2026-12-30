@@ -1,4 +1,4 @@
--- Contract: what a villa costs a night by date, the rates left out of it and why, and the page that must say the same (20261230124500, 20261230140500).
+-- Contract: what a villa costs a night by date, the rates left out of it and why, and the page that must say the same (20261230124500, 20261230140500, 20261230163500).
 -- Run in a fresh database. Dates count from tonight on the island, so the contract holds on any day.
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
@@ -56,6 +56,10 @@ INSERT INTO island.host VALUES ('elan', 'Agency elan');
 SELECT pg_temp.rate('low', 'aa', 'High season', 14000, pg_temp.d(-10), pg_temp.d(200)), pg_temp.rate('low', 'bb', 'A', 10500, pg_temp.d(10), pg_temp.d(19), stay => 5),
        pg_temp.rate('low', 'bb', 'B', 10500, pg_temp.d(20), pg_temp.d(30), stay => 5);
 SELECT pg_temp.rate('gap', 'aa', 'A', 7000, pg_temp.d(5), pg_temp.d(10), stay => 1), pg_temp.rate('gap', 'aa', 'B', 7000, pg_temp.d(15), pg_temp.d(20));
+-- change: the lowest price changes hands during a week. alike: two agencies ask the same. shortest: one of them sells no less than a week
+SELECT pg_temp.rate('change', 'aa', 'Winter', 21000, pg_temp.d(0), pg_temp.d(9)), pg_temp.rate('change', 'bb', 'Peak', 24500, pg_temp.d(0), pg_temp.d(4)), pg_temp.rate('change', 'bb', 'High', 10500, pg_temp.d(5), pg_temp.d(30)),
+       pg_temp.rate('alike', 'aa', 'Winter', 14000, pg_temp.d(0), pg_temp.d(20)), pg_temp.rate('alike', 'bb', 'High', 14000, pg_temp.d(0), pg_temp.d(20)),
+       pg_temp.rate('shortest', 'aa', 'Winter', 14000, pg_temp.d(0), pg_temp.d(20), stay => 7), pg_temp.rate('shortest', 'bb', 'High', 14000, pg_temp.d(0), pg_temp.d(20), stay => 1);
 -- rooms: only a price for the whole villa counts; the season's name may say the rooms
 SELECT pg_temp.rate('part', 'aa', 'High season', 7000, pg_temp.d(0), pg_temp.d(90), rooms => 2), pg_temp.rate('part', 'aa', 'calendar', 900, pg_temp.d(0), pg_temp.d(90), rooms => NULL, per => 'night'),
        pg_temp.rate('part', 'aa', 'High season 4BR', 7000, NULL, NULL, rooms => NULL), pg_temp.rate('part', 'bb', '3 & 4 BR', 7000, pg_temp.d(0), pg_temp.d(90), rooms => NULL);
@@ -114,6 +118,7 @@ SELECT coalesce(sum(hashtextextended(r::text, 0)), 0) AS stored FROM island.rate
 
 \ir ../migrations/20261230124500_island_villa_price_by_night.sql
 \ir ../migrations/20261230140500_island_rate_rooms_year_pair.sql
+\ir ../migrations/20261230163500_island_villa_price_by_agency.sql
 
 -- the rooms a rate is for, as the app's RateRow.roomCount reads them, but for a pair of years
 DO $$
@@ -137,6 +142,11 @@ SET ROLE anon;
 CREATE FUNCTION pg_temp.list(villa text) RETURNS text LANGUAGE sql AS $$
   SELECT v.currency || ': ' || string_agg(concat_ws(' ', ((s ->> 'from')::date - pg_temp.d(0)) || '-' || ((s ->> 'to')::date - pg_temp.d(0)), s ->> 'night', s ->> 'min'), ', ' ORDER BY n)
     FROM public.v_island_villa_price v, jsonb_array_elements(v.seasons) WITH ORDINALITY x(s, n) WHERE v.unit_id = villa GROUP BY v.currency $$;
+-- the agencies a stay is priced from, each with its own prices: 'Agency aa 0-9 3000; Agency bb 0-4 3500, 5-30 1500'
+CREATE FUNCTION pg_temp.asked(villa text) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(o.o ->> 'agency' || ' ' || (SELECT string_agg(concat_ws(' ', ((s ->> 'from')::date - pg_temp.d(0)) || '-' || ((s ->> 'to')::date - pg_temp.d(0)), s ->> 'night', s ->> 'min'), ', ' ORDER BY m)
+                                                  FROM jsonb_array_elements(o.o -> 'seasons') WITH ORDINALITY x(s, m)), '; ' ORDER BY o.n)
+    FROM public.v_island_villa_price v, jsonb_array_elements(v.agencies) WITH ORDINALITY o(o, n) WHERE v.unit_id = villa $$;
 -- the page: what each agency's rows still say, first night, last night, price
 CREATE FUNCTION pg_temp.page(villa text, of_host text DEFAULT NULL) RETURNS text LANGUAGE sql AS $$
   SELECT string_agg(concat_ws(' ', r.host, coalesce((r.season_start - pg_temp.d(0)) || '-' || (r.season_end - pg_temp.d(0)), 'undated'), r.rate_per_night), ', ' ORDER BY r.host, r.season_start, r.season_end)
@@ -147,6 +157,7 @@ BEGIN
   FOR r IN SELECT x.villa, x.want, pg_temp.list(x.villa) AS got FROM (VALUES
       ('low', 'USD: 0-9 2000, 10-30 1500 5, 31-119 2000'),
       ('gap', 'USD: 5-10 1000, 15-20 1000'),
+      ('change', 'USD: 0-4 3000, 5-30 1500'), ('alike', 'USD: 0-20 2000'), ('shortest', 'USD: 0-20 2000'),
       ('part', NULL), ('roomless', NULL), ('moved', NULL), ('merged', NULL), ('backwards', NULL),
       ('named', 'USD: 0-9 1000'), ('years', 'USD: 0-9 2000'),
       ('money', 'USD: 5-9 1200'), ('euro', 'EUR: 0-9 1000'),
@@ -157,6 +168,11 @@ BEGIN
       ('big1', 'USD: 0-100 10000'), ('tenth', NULL), ('eleven', NULL), ('cheap', 'USD: 0-100 1000'),
       ('nextday', 'USD: 0-10 5000, 11-30 3000, 31-100 1000'), ('sameday', 'USD: 0-9 5000, 10-29 3000, 30-100 1000')) x(villa, want)
   LOOP ASSERT r.got IS NOT DISTINCT FROM r.want, format('%s costs %s, not %s', r.villa, r.want, r.got); END LOOP;
+  FOR r IN SELECT x.villa, x.want, pg_temp.asked(x.villa) AS got FROM (VALUES
+      ('low', 'Agency aa 0-119 2000; Agency bb 10-30 1500 5'),
+      ('change', 'Agency aa 0-9 3000; Agency bb 0-4 3500, 5-30 1500'),
+      ('alike', 'Agency aa 0-20 2000'), ('shortest', 'Agency bb 0-20 2000'), ('gap', 'Agency aa 5-10 1000, 15-20 1000'), ('euro', 'Agency aa 0-9 1000'), ('money', 'Agency bb 5-9 1200')) x(villa, want)
+  LOOP ASSERT r.got IS NOT DISTINCT FROM r.want, format('%s is asked by %s, not %s', r.villa, r.want, r.got); END LOOP;
   ASSERT (SELECT bool_and(read_on = CASE unit_id WHEN 'reread' THEN '2026-12-20' WHEN 'low' THEN '2026-12-08' END::date) FROM public.v_island_villa_price WHERE unit_id IN ('reread', 'low')), 'when it was read';
 
   ASSERT (SELECT array_agg(coalesce(bedrooms, 0) ORDER BY rate_per_night, bedrooms) FROM public.v_unit_rates WHERE unit_id IN ('years', 'part') AND season_start IS NOT NULL) = '{0,2,0,0,4}', 'the page is told the rooms';
@@ -197,7 +213,7 @@ DO $$
 DECLARE r jsonb; n int;
 BEGIN
   r := public.island_fold_villa_prices();
-  ASSERT r @> '{"status": "passed", "changed": 0, "removed": 0, "cuts_changed": 0, "cuts_dropped": 0, "differ": 0}' AND (r ->> 'compared')::int > 50 AND (r ->> 'tonight')::int > 10, 'a second run: ' || r::text;
+  ASSERT r @> '{"status": "passed", "changed": 0, "removed": 0, "cuts_changed": 0, "cuts_dropped": 0, "differ": 0, "stays_differ": 0}' AND (r ->> 'compared')::int > 50 AND (r ->> 'stays_compared')::int > 50 AND (r ->> 'tonight')::int > 10, 'a second run: ' || r::text;
   ASSERT (SELECT reading = r AND attempt_error IS NULL AND elapsed_ms >= 0 FROM public.job_assay_readings WHERE jobname = 'island-fold-villa-prices'), 'the check is kept for v_job_health';
   PERFORM pg_temp.rate('digit', h, 'Winter', 210000, pg_temp.d(0), pg_temp.d(90), read => '2026-12-20 20:00+00') FROM unnest('{aa,bb}'::text[]) h;
   PERFORM pg_temp.rate('typo', 'dd', 'Winter', 21000, pg_temp.d(0), pg_temp.d(90), read => '2026-12-20 20:00+00');
@@ -228,7 +244,7 @@ DO $$ BEGIN
   ASSERT NOT EXISTS ((TABLE public.before_columns) EXCEPT (SELECT attname, atttypid, atttypmod, attnum FROM pg_attribute WHERE attrelid = 'public.v_unit_rates'::regclass))
      AND (SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.v_unit_rates'::regclass AND attnum > 0) = 15, 'a column installed apps read has moved';
   ASSERT (SELECT string_agg(attname || ' ' || format_type(atttypid, atttypmod), ', ' ORDER BY attnum) FROM pg_attribute WHERE attrelid = 'public.v_island_villa_price'::regclass AND attnum > 0)
-       = 'unit_id text, currency text, seasons jsonb, read_on date', 'the list''s columns';
+       = 'unit_id text, currency text, seasons jsonb, read_on date, agencies jsonb', 'the list''s columns';
   ASSERT NOT EXISTS (SELECT FROM unnest('{anon,authenticated}'::text[]) r, unnest('{v_unit_rates,v_island_villa_price}'::text[]) v WHERE NOT has_table_privilege(r, 'public.' || v, 'SELECT'))
      AND NOT EXISTS (SELECT FROM unnest('{anon,authenticated}'::text[]) r WHERE has_table_privilege(r, 'public.v_island_villa_price', 'INSERT, UPDATE, DELETE, TRUNCATE')
                         OR has_function_privilege(r, 'public.island_fold_villa_prices(jsonb)', 'EXECUTE')), 'guests read both views and run nothing';
