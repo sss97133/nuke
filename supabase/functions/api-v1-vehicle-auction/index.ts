@@ -11,7 +11,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { FORECAST_SEGMENT, handleForecast } from "./forecast.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
+import { jsonForReader, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -64,7 +64,8 @@ Deno.serve(reportUsage(async (req) => {
 
     // Resolve VIN → vehicle
     const vehicleId = await vehicleIdForVin(supabase, vin);
-    if (!vehicleId || !(await vehicleReader(supabase, auth, vehicleId))) {
+    const reader = vehicleId ? await vehicleReader(supabase, auth, vehicleId) : null;
+    if (!vehicleId || !reader) {
       return jsonResponse({ error: "Vehicle not found for VIN", vin }, 404);
     }
     const { data: vehicle, error: vehicleError } = await supabase
@@ -121,6 +122,13 @@ Deno.serve(reportUsage(async (req) => {
         .maybeSingle(),
     ]);
 
+    // What a commenter or the seller wrote can hold a phone number: masked for a caller not tied to the car, in one call.
+    const recent = recentCommentsResult.data || [];
+    const [details, ...words] = await jsonForReader(supabase, reader, [
+      sentimentResult.data?.raw_extraction ?? null,
+      ...recent.map((c) => c.comment_text),
+    ]);
+
     const response = {
       data: {
         vehicle: {
@@ -134,14 +142,14 @@ Deno.serve(reportUsage(async (req) => {
         listings: listingsResult.data || [],
         comments: {
           total_count: commentCountResult.count || 0,
-          recent: recentCommentsResult.data || [],
+          recent: recent.map((c, i) => ({ ...c, comment_text: words[i] })),
         },
         sentiment: sentimentResult.data ? {
           overall: sentimentResult.data.overall_sentiment,
           score: sentimentResult.data.sentiment_score,
           comment_count_analyzed: sentimentResult.data.comment_count,
           fields_extracted: sentimentResult.data.total_fields,
-          details: sentimentResult.data.raw_extraction,
+          details,
           analyzed_at: sentimentResult.data.discovered_at,
         } : null,
       },
