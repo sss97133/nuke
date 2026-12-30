@@ -78,6 +78,7 @@ CREATE TABLE public.fx_pair (row text PRIMARY KEY, kept_id uuid REFERENCES publi
 CREATE TABLE public.fx_nocar (row text PRIMARY KEY, title text);
 CREATE TABLE public.fx_note (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), note text DEFAULT 'x', writer uuid REFERENCES auth.users (id), about uuid REFERENCES public.profiles (id));
 CREATE TABLE public.fx_models (id uuid PRIMARY KEY);
+-- guardrail-allow(center-key-fk): fx_related.related_vehicle_id: a test table; a car that only the name of its column gives away is the case tested
 CREATE TABLE public.fx_related (row text PRIMARY KEY, related_vehicle_id uuid);                                         -- names its car, and nothing says what it points at
 CREATE TABLE public.fx_model (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.fx_models (id));                  -- names something else
 CREATE TABLE public.fx_both (row text PRIMARY KEY, vehicle_id uuid REFERENCES public.fx_models (id), car_id uuid REFERENCES public.vehicles (id));
