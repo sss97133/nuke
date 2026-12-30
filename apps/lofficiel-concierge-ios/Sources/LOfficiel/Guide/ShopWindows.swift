@@ -60,7 +60,7 @@ struct ShopWindows: View {
     private func face(_ window: Window) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Color.white.aspectRatio(0.72, contentMode: .fit).overlay {
-                CachedAsyncImage(url: window.photo) { $0.resizable().scaledToFill() } placeholder: { Color.roomHairline }
+                CachedAsyncImage(url: window.photo.shown(150)) { $0.resizable().scaledToFill() } placeholder: { Color.roomHairline }
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline))

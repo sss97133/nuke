@@ -283,7 +283,7 @@ struct BoutiqueSheet: View {
             ZStack {
                 Color.white
                 if let img = p.image, let u = URL(string: img) {
-                    CachedAsyncImage(url: u) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) }
+                    CachedAsyncImage(url: u.shown(180)) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) }
                 }
             }
             .aspectRatio(0.8, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 6))
@@ -337,7 +337,7 @@ private struct BoutiqueProductDetail: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let img = product.image, let u = URL(string: img), !photoIsGone {
                     // The frame follows the picture, so nothing pads its sides.
-                    CachedAsyncImage(url: u, onFailure: { photoIsGone = true }) { i in
+                    CachedAsyncImage(url: u.shown(400), onFailure: { photoIsGone = true }) { i in
                         i.resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline))
                     } placeholder: { ProgressView().tint(Color.roomInkSoft) }

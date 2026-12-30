@@ -17,6 +17,19 @@ struct VillaNights: Decodable, Equatable {
     let read_at: String?
 }
 
+/// The lowest price a night the agencies publish for the whole villa, by season. Nights without one have a gap.
+struct VillaPrice: Decodable, Equatable {
+    struct Season: Decodable, Equatable {
+        let from, to: String
+        let night: Int
+        /// The shortest stay sold at that price.
+        let min: Int?
+    }
+    let unit_id, currency: String
+    let seasons: [Season]
+    let read_on: String?
+}
+
 /// What a list row shows of a villa beside its pin.
 struct VillaFace: Decodable, Equatable {
     let unit_id: String
@@ -31,6 +44,11 @@ struct VillaCalendar: Equatable {
         let letters: [UInt8]
         /// How many nights in a row it is free, counted from each night.
         let runs: [Int]
+        /// What the nights before each one cost together, and how many of them have no price.
+        fileprivate(set) var spent = [Int](), unpriced = [Int]()
+        /// The shortest stay sold at each night's price, 0 when it says none.
+        fileprivate(set) var least = [Int]()
+        fileprivate(set) var currency: String?
         /// Its place on the ring around a position it shares with other villas, in dot widths. Positions are on a
         /// grid of about a hundred metres, so up to eight villas have the same one.
         fileprivate(set) var aside = CGVector.zero
@@ -40,8 +58,10 @@ struct VillaCalendar: Equatable {
     let start: String
     let villas: [Villa]
     let readAt: Date?
+    /// The day the prices were read.
+    let pricedOn: String?
 
-    init(pins: [IslandPin], rows: [VillaNights], today: String) {
+    init(pins: [IslandPin], rows: [VillaNights], prices: [VillaPrice] = [], today: String) {
         start = today
         let byID = Dictionary(pins.filter { $0.kind == .villa }.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
         var found = rows.compactMap { row -> Villa? in
@@ -62,14 +82,38 @@ struct VillaCalendar: Equatable {
                 found[i].aside = CGVector(dx:radius * cos(turn),dy:radius * sin(turn))
             }
         }
+        let nights = found.map(\.letters.count).max() ?? 0
+        let days = (0..<nights).map { IslandDay.shift(today,$0) }
+        let priced = Dictionary(prices.map { ($0.unit_id,$0) },uniquingKeysWith:{ a,_ in a })
+        for i in found.indices {
+            guard let price = priced[found[i].id] else { continue }
+            var night = days.map { _ in 0 }, least = night
+            for season in price.seasons where season.night > 0 {
+                for d in days.indices where season.from <= days[d] && days[d] <= season.to {
+                    night[d] = season.night
+                    least[d] = season.min ?? 0
+                }
+            }
+            found[i].spent = night.reduce(into:[0]) { $0.append($0[$0.count - 1] + $1) }
+            found[i].unpriced = night.reduce(into:[0]) { $0.append($0[$0.count - 1] + ($1 == 0 ? 1 : 0)) }
+            found[i].least = least
+            found[i].currency = price.currency
+        }
         villas = found
         readAt = rows.compactMap { LooseDate.parse($0.read_at) }.max()
+        pricedOn = prices.compactMap(\.read_on).max()
     }
 
     var length: Int { villas.map(\.letters.count).max() ?? 0 }
     func day(_ night:Int) -> String { IslandDay.shift(start,night) }
     static func free(_ villa:Villa,from night:Int,for nights:Int) -> Bool {
         villa.runs.indices.contains(night) && villa.runs[night] >= nights
+    }
+    /// The average price a night over a stay. Nil when one of its nights has no published price.
+    static func price(_ villa:Villa,from night:Int,for nights:Int) -> Int? {
+        let end = night + nights
+        guard nights > 0, villa.spent.indices.contains(end), villa.unpriced[end] == villa.unpriced[night] else { return nil }
+        return Int((Double(villa.spent[end] - villa.spent[night]) / Double(nights)).rounded())
     }
 }
 
@@ -83,11 +127,16 @@ extension IslandLive {
 /// The stay a guest is looking at, and the villas free for it.
 @MainActor @Observable final class VillaStay {
     static let lengths = [1,3,7,10,14]
+    /// Dollars a night. Nearly every published price is in dollars; one that is only in euros isn't compared.
+    static let budgets = [2_000,3_500,5_000,10_000,20_000]
     private(set) var calendar: VillaCalendar?
     var arrival = 0
     var nights = 1
     var rooms = 0
     var area = ""
+    /// The most a night may cost, 0 for any price.
+    var budget = 0
+    var cheapestFirst = false
     @ObservationIgnored private var started = false
 
     struct Answer {
@@ -97,6 +146,8 @@ extension IslandLive {
         let free: [VillaCalendar.Villa]
         /// Villas whose calendars say nothing for any night.
         let unknown: Int
+        /// Villas that are free but publish no price to hold against the budget.
+        let unpriced: Int
         var title: String { free.isEmpty ? "No villas free" : free.count == 1 ? "1 villa free" : "\(free.count) villas free" }
     }
 
@@ -107,16 +158,40 @@ extension IslandLive {
     var answer: Answer? {
         guard let calendar, calendar.length > nights else { return nil }
         let fitting = calendar.villas.filter(fits)
-        let counts = (0...(calendar.length - nights)).map { i in fitting.count { VillaCalendar.free($0,from:i,for:nights) } }
+        func takes(_ villa:VillaCalendar.Villa,_ i:Int) -> Bool { VillaCalendar.free(villa,from:i,for:nights) && affords(villa,i) }
+        let counts = (0...(calendar.length - nights)).map { i in fitting.count { takes($0,i) } }
         let from = min(arrival,counts.count - 1)
-        return Answer(counts:counts,from:from,free:fitting.filter { VillaCalendar.free($0,from:from,for:nights) },unknown:fitting.count { !$0.known })
+        return Answer(counts:counts,from:from,free:fitting.filter { takes($0,from) },unknown:fitting.count { !$0.known },
+                      unpriced:budget == 0 ? 0 : fitting.count { VillaCalendar.free($0,from:from,for:nights) && dollars($0,from) == nil })
+    }
+    private func dollars(_ villa:VillaCalendar.Villa,_ from:Int) -> Int? {
+        villa.currency == "USD" ? VillaCalendar.price(villa,from:from,for:nights) : nil
+    }
+    private func affords(_ villa:VillaCalendar.Villa,_ from:Int) -> Bool {
+        budget == 0 || dollars(villa,from).map { $0 <= budget } ?? false
+    }
+    var hasPrices: Bool { calendar?.villas.contains { $0.currency != nil } ?? false }
+
+    /// "$4,286 a night", and the shortest stay sold at that price when this one is shorter.
+    func price(_ villa:VillaCalendar.Villa,_ from:Int) -> String? {
+        guard let night = VillaCalendar.price(villa,from:from,for:nights), let text = Money.text(Double(night),villa.currency) else { return nil }
+        let least = villa.least[from]
+        return text + " a night" + (least > nights ? ", \(least) nights or more" : "")
+    }
+
+    /// The order of a list: the lowest price first when asked, else those with a picture first, then by name.
+    func ordered(_ villas:[VillaCalendar.Villa],_ from:Int,_ live:IslandLive) -> [VillaCalendar.Villa] {
+        let named = live.pictured(villas)
+        guard cheapestFirst else { return named }
+        return named.enumerated().map { (at:$0.offset,villa:$0.element,price:dollars($0.element,from) ?? .max) }
+            .sorted { ($0.price,$0.at) < ($1.price,$1.at) }.map(\.villa)
     }
     var night: String? { answer.flatMap { a in calendar?.day(a.from) } }
     var areas: [String] { Array(Set((calendar?.villas ?? []).compactMap(\.pin.area))).sorted() }
 
     /// Lines the letters up with the pins. The stay already in the guest's plan comes first, and a new day keeps the chosen night.
     func line(_ live:IslandLive,plan:GuideBrief?) {
-        let next = VillaCalendar(pins:live.pins,rows:live.villaNights,today:IslandDay.key(.now))
+        let next = VillaCalendar(pins:live.pins,rows:live.villaNights,prices:live.villaPrices,today:IslandDay.key(.now))
         guard !next.villas.isEmpty, next != calendar else { return }
         if let was = calendar, let a = IslandDay.date(was.start), let b = IslandDay.date(next.start) {
             arrival = max(0,arrival - (IslandDay.calendar.dateComponents([.day],from:a,to:b).day ?? 0))
@@ -135,7 +210,8 @@ extension IslandLive {
     /// "Tonight, Wed 30 Dec", or the first and last day of a longer stay, and what narrows it.
     func words(_ from:Int) -> String {
         guard let calendar else { return "" }
-        let filters = [rooms == 0 ? nil : "\(rooms) bedrooms or more",area.isEmpty ? nil : area].compactMap { $0 }
+        let filters = [rooms == 0 ? nil : "\(rooms) bedrooms or more",area.isEmpty ? nil : area,
+                       budget == 0 ? nil : "up to " + Self.dollars(budget) + " a night"].compactMap { $0 }
         let first = IslandDay.label(calendar.day(from),"EEE d MMM")
         let when = nights > 1 ? first + " – " + IslandDay.label(calendar.day(from + nights),"EEE d MMM")
                               : from == 0 ? "Tonight, " + first : "The night of " + first
@@ -147,10 +223,16 @@ extension IslandLive {
         return end < villa.letters.count ? "Free to " + IslandDay.label(calendar.day(end),"d MMM")
                                          : "Free past " + IslandDay.label(calendar.day(end - 1),"d MMM")
     }
-    func note(_ unknown:Int) -> String {
+    static func dollars(_ amount:Int) -> String { Money.text(Double(amount),"USD") ?? "" }
+    func note(_ answer:Answer) -> String {
         let read = calendar?.readAt.map { "From the agencies’ calendars, read " + IslandVessel.signalTime($0) + ". " } ?? ""
-        let rest = unknown == 0 ? "" : unknown == 1 ? " One more villa’s calendar doesn’t say." : " The calendars of \(unknown) more villas don’t say."
-        return read + "The agency confirms a stay." + rest
+        let prices = !hasPrices ? "" : "A price is the lowest an agency publishes for the whole villa"
+            + (calendar?.pricedOn.map { ", read " + IslandDay.label($0,"d MMMM") } ?? "") + ". "
+        let unknown = answer.unknown == 0 ? "" : answer.unknown == 1 ? " One more villa’s calendar doesn’t say."
+            : " The calendars of \(answer.unknown) more villas don’t say."
+        let unpriced = answer.unpriced == 0 ? "" : answer.unpriced == 1 ? " One free villa publishes no price in dollars for these nights."
+            : " \(answer.unpriced) free villas publish no price in dollars for these nights."
+        return read + prices + "The agency confirms both." + unknown + unpriced
     }
 }
 
@@ -171,19 +253,26 @@ struct StayPicker: View {
 
 struct StayFilter: View {
     @Bindable var stay: VillaStay
-    private var narrowed: Bool { stay.rooms != 0 || !stay.area.isEmpty }
+    private var narrowed: Bool { stay.rooms != 0 || !stay.area.isEmpty || stay.budget != 0 }
     var body: some View {
         Menu {
             Picker("Bedrooms",selection:$stay.rooms) {
                 Text("Any size").tag(0)
                 ForEach(2...7,id:\.self) { Text("\($0) bedrooms or more").tag($0) }
             }
+            if stay.hasPrices {
+                Picker("Price a night",selection:$stay.budget) {
+                    Text("Any price").tag(0)
+                    ForEach(VillaStay.budgets,id:\.self) { Text("Up to " + VillaStay.dollars($0)).tag($0) }
+                }.pickerStyle(.menu)
+                Toggle("Lowest price first",isOn:$stay.cheapestFirst)
+            }
             Picker("Area",selection:$stay.area) {
                 Text("All areas").tag("")
                 ForEach(stay.areas,id:\.self) { Text($0).tag($0) }
             }.pickerStyle(.menu)
         } label: { Image(systemName:narrowed ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease") }
-            .accessibilityLabel("Bedrooms and area").accessibilityIdentifier("villas.filter")
+            .accessibilityLabel("Bedrooms, price and area").accessibilityIdentifier("villas.filter")
     }
 }
 
@@ -245,13 +334,14 @@ struct ArrivalBars: View {
 struct VillaRow: View {
     let pin: IslandPin
     let line: String
+    var price: String?
     @State private var live = IslandLive.shared
     var body: some View {
         let face = live.villaFaces[pin.id], model = live.villaModels.first { $0.id == pin.id }
         HStack(spacing:12) {
             FaceRow(photo:face?.photo_thumb.flatMap(URL.init(string:)) ?? model?.previewURL,glyph:"house",title:pin.name,turns:model != nil,
                     lines:[[pin.bedrooms.map { $0 == 1 ? "1 bedroom" : "\($0) bedrooms" },face?.guests.map { "sleeps \($0)" }]
-                            .compactMap { $0 }.joined(separator:" · "),line])
+                            .compactMap { $0 }.joined(separator:" · "),line],price:price)
             Spacer(minLength:0)
             Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
         }.padding(.vertical,9).contentShape(Rectangle())
@@ -304,24 +394,31 @@ struct VillaList: View {
             .padding(.top,18).padding(.bottom,4).accessibilityAddTraits(.isHeader).accessibilityIdentifier("villas.free")
         Text(stay.words(answer.from)).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("villas.stay")
         VStack(spacing:14) { StayPicker(stay:stay,answer:answer) }.padding(.vertical,14)
-        ForEach(shelves(answer.free)) { shelf in
+        ForEach(shelves(stay,answer)) { shelf in
             Eyebrow(shelf.id + " · \(shelf.villas.count)").padding(.top,22).padding(.bottom,8).accessibilityAddTraits(.isHeader)
             Divider()
             ForEach(shelf.villas) { villa in
-                Button { opened = villa.pin } label: { VillaRow(pin:villa.pin,line:stay.until(villa,answer.from)) }
+                Button { opened = villa.pin } label: {
+                    VillaRow(pin:villa.pin,line:[stay.cheapestFirst ? villa.pin.area : nil,stay.until(villa,answer.from)].compactMap { $0 }.joined(separator:" · "),
+                             price:stay.price(villa,answer.from))
+                }
                     .buttonStyle(.plain).accessibilityIdentifier("villas.row." + villa.id)
                 Divider()
             }
         }
         if answer.free.isEmpty {
-            Text(stay.nights == 1 ? "Try another night." : "Try another arrival day or a shorter stay.")
+            Text((stay.nights == 1 ? "Try another night" : "Try another arrival day or a shorter stay") + (stay.budget == 0 ? "." : ", or a higher price."))
                 .foregroundStyle(.secondary).padding(.top,18)
         }
-        Text(stay.note(answer.unknown)).font(.footnote).foregroundStyle(.secondary).padding(.top,18).accessibilityIdentifier("villas.note")
+        Text(stay.note(answer)).font(.footnote).foregroundStyle(.secondary).padding(.top,18).accessibilityIdentifier("villas.note")
     }
 
-    private func shelves(_ villas:[VillaCalendar.Villa]) -> [Shelf] {
-        Dictionary(grouping:villas) { $0.pin.area ?? "Elsewhere" }
+    /// By area, or one list from the lowest price up.
+    private func shelves(_ stay:VillaStay,_ answer:VillaStay.Answer) -> [Shelf] {
+        if stay.cheapestFirst {
+            return answer.free.isEmpty ? [] : [Shelf(id:"Lowest price first",villas:stay.ordered(answer.free,answer.from,live))]
+        }
+        return Dictionary(grouping:answer.free) { $0.pin.area ?? "Elsewhere" }
             .map { Shelf(id:$0.key,villas:live.pictured($0.value)) }
             .sorted { $0.id < $1.id }
     }
@@ -352,6 +449,7 @@ private struct ReadsVillas: ViewModifier {
             _ = await (pins,calendars,models)
         }
         .onChange(of:live.villaNights,line)
+        .onChange(of:live.villaPrices,line)
         .onChange(of:live.pins,line)
         .onChange(of:store.today,line)
     }
@@ -376,6 +474,8 @@ struct VillaDots: View {
         })
     }
 
+    /// With this many free villas in view or fewer, their prices fit beside them.
+    private static let fewest = 24
     private static func dot(_ at:CGPoint,_ wide:CGFloat) -> CGRect { CGRect(x:at.x - wide / 2,y:at.y - wide / 2,width:wide,height:wide) }
     private static func ring(_ at:CGPoint,_ wide:CGFloat) -> Path { Path(ellipseIn:dot(at,wide)) }
 
@@ -386,10 +486,11 @@ struct VillaDots: View {
             Canvas { context,size in
                 let (width,points) = Self.place(calendar,frame,in:size)
                 let bounds = CGRect(origin:.zero,size:size).insetBy(dx:-width,dy:-width)
-                var pale = Path(), green = [CGPoint]()
+                var pale = Path(), green = [CGPoint](), priced = [(CGPoint,VillaCalendar.Villa)]()
                 for (villa,point) in zip(calendar.villas,points) {
                     guard let point, bounds.contains(point) else { continue }
-                    if free.contains(villa.id) { green.append(point) } else { pale.addEllipse(in:Self.dot(point,width * 0.45)) }
+                    if free.contains(villa.id) { green.append(point); priced.append((point,villa)) }
+                    else { pale.addEllipse(in:Self.dot(point,width * 0.45)) }
                 }
                 context.stroke(pale,with:.color(.black.opacity(0.35)),lineWidth:1)
                 context.fill(pale,with:.color(.white.opacity(0.75)))
@@ -397,6 +498,20 @@ struct VillaDots: View {
                 for point in green.sorted(by:{ $0.y < $1.y }) {
                     context.fill(Self.ring(point,width + max(1.6,width * 0.24)),with:.color(.white))
                     context.fill(Self.ring(point,width),with:.color(.green))
+                }
+                // Close enough to tell the villas apart, each says what its night costs. One that would cover another stays quiet.
+                guard priced.count <= Self.fewest else { return }
+                var taken = green.map { Self.dot($0,width) }
+                for (point,villa) in priced.sorted(by:{ $0.0.y < $1.0.y }) {
+                    guard let night = VillaCalendar.price(villa,from:answer.from,for:stay.nights), let currency = villa.currency else { continue }
+                    let words = Text(night.formatted(.currency(code:currency).notation(.compactName).precision(.significantDigits(1...3))))
+                        .font(.caption2.weight(.semibold)).foregroundStyle(Color.black)
+                    let text = context.resolve(words), measured = text.measure(in:size)
+                    let plate = CGRect(x:point.x - measured.width / 2 - 5,y:point.y + width / 2 + 4,width:measured.width + 10,height:measured.height + 4)
+                    guard !taken.contains(where:{ $0.intersects(plate) }) else { continue }
+                    taken.append(plate)
+                    context.fill(Path(roundedRect:plate,cornerRadius:plate.height / 2),with:.color(.white))
+                    context.draw(text,at:CGPoint(x:plate.midX,y:plate.midY),anchor:.center)
                 }
             }
             .accessibilityElement(children:.ignore)
@@ -465,12 +580,15 @@ struct VillaMapPanel<Handle:Gesture>: View {
                     Text(seen.isEmpty ? "None of them in this view" : "\(seen.count) in this view").font(.caption).monospacedDigit()
                         .foregroundStyle(Color.roomInkSoft).padding(.top,12).accessibilityIdentifier("villas.seen")
                 }
-                ForEach(live.pictured(seen)) { villa in
-                    Button { open(villa.pin) } label: { VillaRow(pin:villa.pin,line:[villa.pin.area,stay.until(villa,answer.from)].compactMap { $0 }.joined(separator:" · ")) }
+                ForEach(stay.ordered(seen,answer.from,live)) { villa in
+                    Button { open(villa.pin) } label: {
+                        VillaRow(pin:villa.pin,line:[villa.pin.area,stay.until(villa,answer.from)].compactMap { $0 }.joined(separator:" · "),
+                                 price:stay.price(villa,answer.from))
+                    }
                         .buttonStyle(.plain).accessibilityIdentifier("villas.row." + villa.id)
                     Divider()
                 }
-                Text(stay.note(answer.unknown)).font(.footnote).foregroundStyle(.secondary).padding(.top,14).accessibilityIdentifier("villas.note")
+                Text(stay.note(answer)).font(.footnote).foregroundStyle(.secondary).padding(.top,14).accessibilityIdentifier("villas.note")
             }.padding(.horizontal,Edition.margin).padding(.bottom,12)
         }.accessibilityIdentifier("map.list")
     }

@@ -318,34 +318,55 @@ struct PhotoPages: View {
     let title: String
     let credit: String?
     let id: String
-    @State private var page: Int? = 0
+    @State private var page: URL?
+    /// Pictures that can't be had any more. The page closes up over them.
+    @State private var gone = Set<URL>()
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 0) {
-                    ForEach(urls.indices, id: \.self) { i in
-                        Color.secondary.opacity(0.12)
-                            .overlay { CachedAsyncImage(url: urls[i]) { $0.resizable().scaledToFill() } placeholder: { ProgressView() } }
-                            .clipped()
-                            .containerRelativeFrame(.horizontal).id(i)
-                    }
-                }.scrollTargetLayout()
+        let shown = urls.filter { !gone.contains($0) }
+        if !shown.isEmpty {
+            let at = page.flatMap(shown.firstIndex(of:)) ?? 0
+            VStack(alignment: .leading, spacing: 6) {
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 0) {
+                        ForEach(shown, id: \.self) { url in
+                            Color.secondary.opacity(0.12)
+                                .overlay {
+                                    CachedAsyncImage(url: url.shown(440), onFailure: { gone.insert(url) }) { $0.resizable().scaledToFill() }
+                                        placeholder: { ProgressView() }
+                                }
+                                .clipped()
+                                .containerRelativeFrame(.horizontal)
+                        }
+                    }.scrollTargetLayout()
+                }
+                .scrollIndicators(.hidden).scrollTargetBehavior(.paging).scrollPosition(id: $page)
+                .aspectRatio(1200.0 / 779.0, contentMode: .fit)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Photo \(at + 1) of \(shown.count), \(title)")
+                .accessibilityAdjustableAction { move in
+                    page = shown[min(max(at + (move == .increment ? 1 : -1), 0), shown.count - 1)]
+                }
+                .accessibilityIdentifier(id)
+                HStack {
+                    if let credit { Text((shown.count == 1 ? "Photo: " : "Photos: ") + credit) }
+                    Spacer()
+                    if shown.count > 1 { Text("\(at + 1) of \(shown.count)").monospacedDigit() }
+                }.font(.caption2).foregroundStyle(.secondary).padding(.horizontal, Edition.margin)
             }
-            .scrollIndicators(.hidden).scrollTargetBehavior(.paging).scrollPosition(id: $page)
-            .aspectRatio(1200.0 / 779.0, contentMode: .fit)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Photo \((page ?? 0) + 1) of \(urls.count), \(title)")
-            .accessibilityAdjustableAction { move in
-                let step = move == .increment ? 1 : -1
-                page = min(max((page ?? 0) + step, 0), urls.count - 1)
-            }
-            .accessibilityIdentifier(id)
-            HStack {
-                if let credit { Text("Photos: \(credit)") }
-                Spacer()
-                if urls.count > 1 { Text("\((page ?? 0) + 1) of \(urls.count)").monospacedDigit() }
-            }.font(.caption2).foregroundStyle(.secondary).padding(.horizontal, Edition.margin)
         }
+    }
+}
+
+/// The picture at the head of a list row.
+struct Face: View {
+    let photo: URL?
+    let glyph: String
+    var onFailure: (() -> Void)?
+    var body: some View {
+        Color.secondary.opacity(0.12).frame(width: 104, height: 70)
+            .overlay { CachedAsyncImage(url: photo?.shown(104), onFailure: onFailure) { $0.resizable().scaledToFill() } placeholder: {
+                Image(systemName: glyph).foregroundStyle(.secondary) } }
+            .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
     }
 }
 
@@ -539,12 +560,12 @@ struct FaceRow: View {
     let title: String
     var turns = false
     let lines: [String]
+    /// What a night costs, under the first line and darker than the rest.
+    var price: String?
     var body: some View {
+        let said = lines.filter { !$0.isEmpty }
         HStack(spacing: 14) {
-            Color.secondary.opacity(0.12).frame(width: 104, height: 70)
-                .overlay { CachedAsyncImage(url: photo) { $0.resizable().scaledToFill() } placeholder: {
-                    Image(systemName: glyph).foregroundStyle(.secondary) } }
-                .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
+            Face(photo: photo, glyph: glyph)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 7) {
                     Text(title).font(.headline)
@@ -554,7 +575,9 @@ struct FaceRow: View {
                             .background(Color.roomRed.opacity(0.08), in: Capsule())
                     }
                 }
-                ForEach(lines.filter { !$0.isEmpty }, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                ForEach(said.prefix(1), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                if let price { Text(price).font(.caption.weight(.semibold)).monospacedDigit() }
+                ForEach(said.dropFirst(), id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
             }.multilineTextAlignment(.leading)
         }
     }

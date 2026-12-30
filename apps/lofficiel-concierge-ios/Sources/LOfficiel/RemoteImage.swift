@@ -90,6 +90,19 @@ enum NukeImage {
     }
 }
 
+/// How large a picture is decoded is written after the "#", so each size is kept apart and the file is fetched once.
+extension URL {
+    func longest(_ pixels: Int) -> URL { URL(string: unsized.absoluteString + "#px=\(max(1, pixels))") ?? self }
+    /// For a view so many points wide, with room for an upright picture that fills it.
+    func shown(_ width: CGFloat) -> URL { longest(Int(width * 4.5)) }
+    fileprivate var longest: Int? { fragment.flatMap { $0.hasPrefix("px=") ? Int($0.dropFirst(3)) : nil } }
+    fileprivate var unsized: URL {
+        guard longest != nil, var parts = URLComponents(url: self, resolvingAgainstBaseURL: false) else { return self }
+        parts.fragment = nil
+        return parts.url ?? self
+    }
+}
+
 /// Decoded-bitmap + HTTP cache shared by every CachedAsyncImage. Plain SwiftUI
 /// AsyncImage keeps no persistent cache and re-decodes on every re-appear; in a
 /// scrolling grid that means re-download + re-decode per cell on every pass.
@@ -130,44 +143,26 @@ final class RemoteImageCache {
 
     /// Fetch (HTTP-cached) and decode once off the main thread; memoize the bitmap.
     func image(_ url: URL) async -> UIImage? {
-        if let hit = decoded.object(forKey: url as NSURL) { return hit }
-        do {
-            let raw: UIImage
-            if url.path.contains("/object/public/magazines/") {
-                var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
-                let width = parts?.fragment.flatMap { $0.hasPrefix("mag-width=") ? Int($0.dropFirst(10)) : nil }
-                parts?.fragment = nil
-                guard let original = parts?.url, let data = await pages.bytes(original, session: session) else { return nil }
-                if let hit = cached(url) { return hit }
-                if let width, let source = CGImageSourceCreateWithData(data as CFData, nil) {
-                    let options: [CFString: Any] = [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: min(2000, width * 2),
-                        kCGImageSourceShouldCacheImmediately: true
-                    ]
-                    guard let preview = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-                    raw = UIImage(cgImage: preview)
-                } else {
-                    guard let page = UIImage(data: data) else { return nil }
-                    raw = page
-                }
-            } else {
-                let (data, response) = try await session.data(from: url)
-                guard let source = UIImage(data: data) else {
-                    if response is HTTPURLResponse {
-                        session.configuration.urlCache?.removeCachedResponse(for: URLRequest(url: url))
-                    }
-                    return nil
-                }
-                raw = source
-            }
-            let img = raw.preparingForDisplay() ?? raw   // force decode off the draw path
-            decoded.setObject(img, forKey: url as NSURL, cost: cost(of: img))
-            return img
-        } catch {
-            return nil
+        if let hit = cached(url) { return hit }
+        guard let data = await pages.bytes(url.unsized, session: session) else { return nil }
+        // Another view may have decoded it while this one waited.
+        if let hit = cached(url) { return hit }
+        let raw: UIImage?
+        if let longest = url.longest, let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: longest,
+                kCGImageSourceShouldCacheImmediately: true
+            ]
+            raw = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map { UIImage(cgImage: $0) }
+        } else {
+            raw = UIImage(data: data)
         }
+        guard let raw else { return nil }
+        let img = raw.preparingForDisplay() ?? raw   // force decode off the draw path
+        decoded.setObject(img, forKey: url as NSURL, cost: cost(of: img))
+        return img
     }
 
     /// Warm a set of URLs in the background so a page-turn lands on already-cached

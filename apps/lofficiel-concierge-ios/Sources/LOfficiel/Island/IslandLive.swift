@@ -23,6 +23,8 @@ enum IslandEndpoint {
     static let villaModels = "v_island_villa_model"
     /// A letter for each villa's next 60 nights.
     static let villaNights = "v_island_villa_nights"
+    /// The lowest published price a night of each villa, by season.
+    static let villaPrices = "v_island_villa_price"
     /// Restaurants, shops, hotels, food shops and things to do, one row per place.
     static let places = "v_island_place"
     static let beaches = "v_island_beach"
@@ -239,6 +241,7 @@ final class IslandLive {
     private(set) var vessels: [IslandVessel] = []
     private(set) var villaModels: [VillaExterior] = []
     private(set) var villaNights: [VillaNights] = []
+    private(set) var villaPrices: [VillaPrice] = []
     /// Picture and guests by villa, for lists.
     private(set) var villaFaces: [String: VillaFace] = [:]
     private(set) var places: [IslandPlace] = []
@@ -373,6 +376,8 @@ final class IslandLive {
            let rows = try? JSONDecoder().decode([VillaNights].self, from: d) { villaNights = rows }
         if villaFaces.isEmpty, let (d, _) = IslandCache.read("villa_faces"),
            let rows = try? JSONDecoder().decode([VillaFace].self, from: d) { keep(rows) }
+        if villaPrices.isEmpty, let (d, _) = IslandCache.read("villa_prices"),
+           let rows = try? JSONDecoder().decode([VillaPrice].self, from: d) { villaPrices = rows }
     }
 
     private func keep(_ rows: [VillaFace]) {
@@ -389,8 +394,13 @@ final class IslandLive {
         async let faces = fetch("villa_faces", IslandEndpoint.listing, [
             .init(name: "select", value: "unit_id,guests,photo_thumb"),
             .init(name: "limit", value: "1000")], as: VillaFace.self)
+        async let prices = fetch("villa_prices", IslandEndpoint.villaPrices, [
+            .init(name: "select", value: "unit_id,currency,seasons,read_on"),
+            .init(name: "order", value: "unit_id.asc"),
+            .init(name: "limit", value: "1000")], as: VillaPrice.self)
         if let rows = await nights, !rows.isEmpty, rows != villaNights { villaNights = rows }
         if let rows = await faces { keep(rows) }
+        if let rows = await prices, rows != villaPrices { villaPrices = rows }
     }
 
     func refreshVessels() async {
