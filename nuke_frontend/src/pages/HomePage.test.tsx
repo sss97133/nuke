@@ -246,7 +246,7 @@ describe('phone vehicle browsing', () => {
       ] }),
       treemap_years: Promise.resolve({ error: null, data: [{ name: '1974', count: 12, value: 1_200_000 }] }),
       treemap_sales: Promise.resolve({ error: null, data: [{
-        id: '1974-sale', year: 1974, make: 'Porsche', model: '911', sold_amount: 100_000,
+        id: '1974-sale', year: 1974, make: 'Porsche', model: '911', sold_amount: 100_000, cell_count: 12, cell_median: 100_000,
       }] }),
     });
   });
@@ -308,6 +308,7 @@ describe('phone vehicle browsing', () => {
     expect(fixture.client.rpc).toHaveBeenCalledWith('treemap_years', { p_source: null, p_make: 'Porsche', p_model: '911' });
     await choose('year', '1974');
     expect(fixture.client.rpc).toHaveBeenCalledWith('treemap_sales', { p_make: 'Porsche', p_model: '911', p_year: 1974 });
+    expect(container.textContent).toContain('12 sold · 1 shown');
     const sale = container.querySelector<HTMLButtonElement>('button[aria-label="Open 1974 Porsche 911"]')!;
     expect(sale).not.toBeNull();
     await act(async () => sale.click());
