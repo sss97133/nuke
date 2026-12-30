@@ -1,0 +1,132 @@
+-- live_price_look: how a live auction price is drawn, decided by rows instead of app code.
+--
+-- Why: an app that hardcodes its look cannot follow the data, and changing the look needs an app release. A live price has
+-- six states (nobody has bid, normal bidding, a bid far bigger than usual, past its market, last two minutes, closed).
+-- Which one a lot is in, and what the glass does in that state, are data.
+--
+--   live_price_look_rule      one row per state; the lowest rank whose condition holds wins
+--   live_price_look_measure   the measured numbers the conditions use, each with where it came from
+--   live_price_look()         both as one object, for the app and the website
+--
+-- glass and tint are settings Apple's Glass has (regular, clear, identity, tint). Apple has none for the bent line of
+-- light, so bend names Nuke's own layer, drawn over the glass.
+--
+-- Touches: two new tables, one new function. Nothing reads them yet. A changed number is an UPDATE of one row.
+-- Contract: supabase/sql/test_live_price_look.sql
+-- Undo: supabase/rollbacks/20261230230300_live_price_look_down.sql
+SET lock_timeout = '5s';
+SET statement_timeout = '30s';
+
+CREATE TABLE IF NOT EXISTS public.live_price_look_rule (
+  state       text PRIMARY KEY CHECK (state IN ('closed', 'no_bid', 'last_two_minutes', 'surge', 'past_market', 'calm')),
+  rank        smallint NOT NULL UNIQUE,
+  title       text NOT NULL,
+  applies     text NOT NULL,
+  glass       text NOT NULL CHECK (glass IN ('regular', 'clear', 'identity')),
+  tint        text NOT NULL CHECK (tint IN ('none', 'heat', 'red')),
+  bend        text NOT NULL CHECK (bend IN ('off', 'white', 'flare', 'ember', 'molten')),
+  description text NOT NULL,
+  citation    text NOT NULL,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE public.live_price_look_rule IS
+  'How a live auction price is drawn, one row per state; the lowest rank whose condition holds wins. glass and tint are settings of Apple''s Glass; bend is Nuke''s own light over it. Read through live_price_look().';
+COMMENT ON COLUMN public.live_price_look_rule.applies IS 'The condition in words. Its numbers are in live_price_look_measure.';
+COMMENT ON COLUMN public.live_price_look_rule.tint IS 'heat: the tint follows the lot''s heat. red: one steady colour.';
+
+CREATE TABLE IF NOT EXISTS public.live_price_look_measure (
+  name       text PRIMARY KEY,
+  value      numeric NOT NULL,
+  unit       text NOT NULL,
+  citation   text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (CASE WHEN name LIKE '%slope%' THEN value BETWEEN -2 AND 0 ELSE value > 0 END)
+);
+COMMENT ON TABLE public.live_price_look_measure IS
+  'Measured numbers behind live_price_look_rule. jump_<stage>_<typical|p90|p99>: how big one bid''s jump is, as a share of the larger of the car''s listing-time value and the bid it beats, by time to the close (open: first bid, hour: first hour, week, day: last 24 hours, end: last two minutes). jump_slope_<stage>: how that share falls as the car gets dearer. no_value_*: the same for a car with no value, against the bid it beats. cool_minutes_*: when half a surge is gone. end_seconds, end_power: heat in the last two minutes, 1/(1+(seconds left/end_seconds)^end_power).';
+
+ALTER TABLE public.live_price_look_rule ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.live_price_look_measure ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS live_price_look_rule_read ON public.live_price_look_rule;
+CREATE POLICY live_price_look_rule_read ON public.live_price_look_rule FOR SELECT TO anon, authenticated USING (true);
+DROP POLICY IF EXISTS live_price_look_measure_read ON public.live_price_look_measure;
+CREATE POLICY live_price_look_measure_read ON public.live_price_look_measure FOR SELECT TO anon, authenticated USING (true);
+REVOKE ALL ON public.live_price_look_rule, public.live_price_look_measure FROM anon, authenticated;
+GRANT SELECT ON public.live_price_look_rule, public.live_price_look_measure TO anon, authenticated;
+
+INSERT INTO public.live_price_look_rule (state, rank, title, applies, glass, tint, bend, description, citation) VALUES
+  ('closed', 1, 'Closed', 'The clock ran out', 'identity', 'none', 'off', 'No glass. A final price is a fact, not a control.', 'Owner, 2026-12-30: cold is no bid; red hot is the last two minutes or a price past its market; an outsize bid surges, then cools'),
+  ('no_bid', 2, 'No bids', 'Nobody has bid', 'clear', 'none', 'off', 'Clear and unlit. Cold means no bid, never early.', 'Owner, 2026-12-30: cold is no bid; red hot is the last two minutes or a price past its market; an outsize bid surges, then cools'),
+  ('last_two_minutes', 3, 'Last two minutes', 'Under 2:00 on the clock', 'clear', 'heat', 'molten', 'Warms as the clock runs down, molten in the last ten seconds. Any bid resets it to 2:00.', 'Owner, 2026-12-30: cold is no bid; red hot is the last two minutes or a price past its market; an outsize bid surges, then cools'),
+  ('surge', 4, 'Surge', 'A jump bigger than 9 in 10', 'clear', 'heat', 'flare', 'Flares, never fully molten, then cools: half gone in 1.6 minutes, faster on the last day.', 'Owner, 2026-12-30: cold is no bid; red hot is the last two minutes or a price past its market; an outsize bid surges, then cools'),
+  ('past_market', 5, 'Past its market', 'Above the top of similar cars', 'clear', 'red', 'ember', 'Steady deep red until it closes.', 'Owner, 2026-12-30: cold is no bid; red hot is the last two minutes or a price past its market; an outsize bid surges, then cools'),
+  ('calm', 6, 'Bidding normally', 'Inside its market, normal jumps', 'clear', 'none', 'white', 'Clear glass and the white bend. Most cars, most of the time.', 'Owner, 2026-12-30: cold is no bid; red hot is the last two minutes or a price past its market; an outsize bid surges, then cools')
+ON CONFLICT (state) DO NOTHING;
+
+INSERT INTO public.live_price_look_measure (name, value, unit, citation) VALUES
+  ('jump_open_typical', 0.0833, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_open_p90', 0.365, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_open_p99', 0.852, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_hour_typical', 0.0423, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_hour_p90', 0.305, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_hour_p99', 0.837, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_week_typical', 0.0202, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_week_p90', 0.133, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_week_p99', 0.481, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_day_typical', 0.0115, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_day_p90', 0.0462, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_day_p99', 0.158, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_end_typical', 0.00978, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_end_p90', 0.0281, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_end_p99', 0.0733, 'share of the larger of value and the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_slope_open', 0, 'power of value over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_slope_hour', 0, 'power of value over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_slope_week', 0, 'power of value over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_slope_day', -0.1, 'power of value over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('jump_slope_end', -0.25, 'power of value over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_hour_typical', 0.0977, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_hour_p90', 1.2, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_hour_p99', 8.27, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_week_typical', 0.0253, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_week_p90', 0.207, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_week_p99', 1.33, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_day_typical', 0.0143, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_day_p90', 0.0531, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_day_p99', 0.208, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_end_typical', 0.0121, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_end_p90', 0.035, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_jump_end_p99', 0.0898, 'share of the bid it beats', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_slope_hour', -0.73, 'power of bid over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_slope_week', -0.73, 'power of bid over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_slope_day', -0.38, 'power of bid over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('no_value_slope_end', -0.31, 'power of bid over price_ref', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('price_ref', 30000, 'dollars', 'Where the price slopes are 1; a fixed reference, not a measurement'),
+  ('cool_minutes_week', 1.6, 'minutes to half', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('cool_minutes_last_day', 0.6, 'minutes to half', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('cool_minutes_last_hour', 0.4, 'minutes to half', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('last_minutes', 2, 'minutes', 'Bring a Trailer: a bid in the last two minutes sets the clock back to two minutes'),
+  ('end_seconds', 18, 'seconds', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('end_power', 1.05, 'power', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical'),
+  ('flare_cap', 1, 'heat', 'Owner, 2026-12-30: the full molten look is for the last seconds, so a single bid never reaches it'),
+  ('surge_at', 0.35, 'heat', 'Bring a Trailer closes 2026-10-05 to 2026-12-25, replayed 2026-12-30: bids from external_auction_bids, value from hammer_predictions version 31, results from auction_events_canonical; the heat a jump near the 90th percentile gives')
+ON CONFLICT (name) DO NOTHING;
+
+CREATE OR REPLACE FUNCTION public.live_price_look()
+RETURNS jsonb
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public
+AS $$
+  SELECT jsonb_build_object(
+    'rules', (SELECT jsonb_agg(jsonb_build_object('state', state, 'rank', rank, 'title', title, 'applies', applies,
+                'glass', glass, 'tint', tint, 'bend', bend, 'description', description) ORDER BY rank) FROM live_price_look_rule),
+    'measures', (SELECT jsonb_object_agg(name, value) FROM live_price_look_measure),
+    'updated_at', greatest((SELECT max(updated_at) FROM live_price_look_rule), (SELECT max(updated_at) FROM live_price_look_measure)))
+$$;
+COMMENT ON FUNCTION public.live_price_look() IS
+  'The rules and measured numbers that decide how a live auction price is drawn. Public; the same for everyone.';
+REVOKE ALL ON FUNCTION public.live_price_look() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.live_price_look() TO anon, authenticated, service_role;
+RESET statement_timeout;
+RESET lock_timeout;
