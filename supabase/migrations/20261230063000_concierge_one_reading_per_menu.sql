@@ -78,7 +78,8 @@ BEGIN
   t := regexp_replace(t, '[ \t\r\u00a0]+', ' ', 'g');
   t := regexp_replace(t, ' ?\n ?', E'\n', 'g');
   t := btrim(regexp_replace(t, '\n{2,}', E'\n\n', 'g'), E' \n');
-  IF t ~ '(\mwindow\.|\mfunction *\(|"[a-zA-Z_]+" *:|\{\s*")' THEN RETURN NULL; END IF;   -- still code: better no text than that
+  -- still code: better no text than that ("in a new window. For care" and "form and function (and" are prose)
+  IF t ~ '(\mwindow\.[a-zA-Z]|\mfunction *\([a-zA-Z_, ]{0,20}\) *\{|\(function\M|"[a-z][a-zA-Z_]*" *:|\{\s*")' THEN RETURN NULL; END IF;
   RETURN nullif(t, '');
 END
 $$;

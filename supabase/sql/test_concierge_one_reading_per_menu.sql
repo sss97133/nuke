@@ -132,6 +132,8 @@ SELECT reads('script and style go, the text after them stays',
   E'.shogun-editor .bodyLoading {\n  display: none !important;\n}\n  COMPLIMENT YOUR ROUTINE\n   {\n "__shgProductCallback": { "id": "s-1", "format": "${{amount}}", "cb": { "x": [1] } } }();\n FAQS  Is it sticky? No.',
   E'COMPLIMENT YOUR ROUTINE\nFAQS Is it sticky? No.');
 SELECT reads('text that is still code is not served', 'window.SHOGUN = window.SHOGUN || new Array(); ABOUT THE COLLABORATION', NULL);
+SELECT reads('prose with the same words is', 'Click here, opens in a new window. The perfect blend of form and function (and warm). In "Navy": last pieces.',
+  'Click here, opens in a new window. The perfect blend of form and function (and warm). In "Navy": last pieces.');
 SELECT reads('a script cut short goes to the end', E'KEY INGREDIENTS { "__shgImage": { "uuid": "s-1" }, "sty', 'KEY INGREDIENTS');
 SELECT reads('a style rule in the middle goes too', 'Hand wash cold. .sr-only-product-1 { position: absolute; width: 1px; } a:not([target="_blank"]) > span.x-1 { display: none; } Lay flat.', 'Hand wash cold. Lay flat.');
 SELECT reads('brackets and braces a shop typed stay', 'Sizes [S, M, L] {limited}', 'Sizes [S, M, L] {limited}');
