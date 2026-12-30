@@ -1,5 +1,7 @@
 -- Isolated PostgreSQL 17 contract for 20261006130000_idx_auction_events_bat_lot_slug.sql and
 -- 20261006131500_create_missing_bat_auction_events.sql. Synthetic rows only; never production.
+-- As shipped on 2026-10-06, when an 'ended' episode with a bid became 'bid_to'; 20261231002100 made that no result
+-- (test_ended_episode_is_no_result.sql).
 -- Run in an empty disposable dm_refinement_* database:
 --   createdb dm_refinement_missing_bat_lots_ci
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_missing_bat_lots_ci -f supabase/sql/test_missing_bat_lots.sql
