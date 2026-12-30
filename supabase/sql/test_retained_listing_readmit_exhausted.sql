@@ -16,6 +16,7 @@ CREATE TABLE cron.job(jobname text PRIMARY KEY, active boolean NOT NULL);
 INSERT INTO cron.job VALUES('project-retained-listing-properties', true);
 CREATE FUNCTION public.seed_retained_listing_properties() RETURNS void LANGUAGE sql AS $$ SELECT $$;
 -- Columns and checks as live on 2026-12-30 (constraints that need other tables omitted).
+-- guardrail-allow(center-key-fk): retained_listing_property_work: disposable test stub; the live table keys source_observation_id, observation_id and vehicle_id (20261008071324)
 CREATE TABLE public.retained_listing_property_work(
   source_observation_id uuid NOT NULL, property_id uuid NOT NULL, vehicle_id uuid,
   status text NOT NULL CHECK (status = ANY (ARRAY['pending','claimed','done','skipped','failed'])),
