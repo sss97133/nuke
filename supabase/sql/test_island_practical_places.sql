@@ -1,4 +1,4 @@
--- Contract: the practical places of St Barth in v_island_service (20261230181500). Run in a fresh database.
+-- Contract: the practical places of St Barth in v_island_service (20261230181500, corrected by 20261230203000). Run in a fresh database.
 -- Every number, person and address here is invented; the ids of the first rows are some that the migration names.
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
@@ -42,9 +42,15 @@ DO $$ BEGIN
   PERFORM public.directory('843cf53c-de2a-4b34-96e5-fba3a309ce5f', 'dentistes', 'MOLAIRE Ode', '05 90 00 02 03', 'Rue du Test, Gustavia', 'Gustavia');
   -- a chef under a first name, whose own page prints this mobile
   PERFORM public.directory('453b38de-5f6b-4b4d-bf63-28e5f53b61b4', 'chefs-prives', 'CHEZ ZOE', '06 90 00 02 04', 'Maison Test, Flamands', 'Flamands', 'https://zoe.test');
-  -- a trade name with its own mobile, and one whose second number is the one, listed with a person's name behind it
+  -- a trade name with its own mobile, and a trade name made from its owner's first name, with that name behind it
   PERFORM public.directory('46e143ef-0ca7-41e4-8140-85d8cdded5a2', 'transports', 'DRIVERS', '06 90 00 02 05', 'Maison Test, Colombier', 'Colombier', 'https://drivers.test');
   PERFORM public.directory('53eef7e9-e443-484e-993e-95723dfd69f9', 'massages', 'BRAND - TEST Eve', '05 90 00 02 06 / 06 91 00 02 06', 'Chez Eve, Lurin', 'Lurin', 'https://massage.test');
+  -- a chef with a website and nothing else, an agency at an address it borrows, a bank known by its initials, two kinds of police
+  PERFORM public.directory('c6de2958-e229-41db-8888-5d1f55006a7b', 'chefs-prives', 'TEST Ivo - CHEF', '06 90 00 02 40', NULL, 'St Jean', 'https://ivo.test');
+  PERFORM public.directory('59a1b057-561b-42dc-b1d0-ff66c5d6d466', 'scooters', 'SCOOTERS', '06 90 00 02 41', '65, rue du Test, Gustavia', 'Gustavia');
+  PERFORM public.directory('7ab2ad88-72e3-4528-aba2-95c747c3dd1e', 'banques', 'BANK', '05 90 00 02 42', 'Centre du Test, St Jean', 'St Jean');
+  PERFORM public.directory('c776bc14-1596-42a5-9c7d-3087be6f6f56', 'police', 'NATIONAL', '05 90 00 02 43', 'Rue du Test, Gustavia', 'Gustavia');
+  PERFORM public.directory('c5d46311-1553-42c7-a623-fcf9ca9b4a03', 'police', 'TERRITORIAL', '05 90 00 02 44', 'Rue du Test, Gustavia', 'Gustavia');
   -- the airport: the desk that stands for the terminal, an agency there, and one whose number no page confirms
   PERFORM public.directory('f9743d81-9d70-4b76-b901-5f0b33168dd5', 'aeroport', 'WELCOME', '05 90 00 02 07', 'Aéroport du Test, St Jean', 'St Jean', 'https://welcome.test');
   PERFORM public.directory('e68b439f-d8e0-44c4-8f41-1d19000da88d', 'voitures', 'TEST CAR RENTAL', '05 90 00 02 08', 'Lorient', 'Lorient', 'https://cars.test', 'locality');
@@ -71,6 +77,11 @@ SELECT id, business_name, city, 'restaurants', website FROM public.organizations
 INSERT INTO island.place_phone_check SELECT id, phone, 1, 'https://table.test', '2026-12-25' FROM public.organizations WHERE business_name = 'TABLE';
 CREATE TABLE public.places_before AS SELECT * FROM public.v_island_place;
 \ir ../migrations/20261230181500_island_practical_places.sql
+DO $$ BEGIN
+  ASSERT (SELECT count(DISTINCT xmin::text) = 1 FROM pg_class WHERE oid IN ('island.service_member'::regclass, 'island.service_point'::regclass, 'public.v_island_service'::regclass)),
+         'the migration is not one transaction';
+END $$;
+\ir ../migrations/20261230203000_island_practical_places_sources.sql
 
 BEGIN;
 CREATE FUNCTION pg_temp.id(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('00000000-0000-4000-9000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -133,7 +144,10 @@ DECLARE r public.v_island_service;
 BEGIN
   ASSERT (pg_temp.shown('46e143ef-0ca7-41e4-8140-85d8cdded5a2')).phone = '+590690000205', 'own mobile';
   r := pg_temp.shown('53eef7e9-e443-484e-993e-95723dfd69f9');
-  ASSERT r.phone = '+590691000206' AND r.name !~* 'eve|test', 'the second number, and no person''s name';
+  ASSERT r.website = 'https://massage.test' AND r.name !~* 'eve|test' AND r.phone IS NULL, 'the mobile or the name of someone who trades under a play on their first name is shown';
+  ASSERT (SELECT own_no FROM island.place_phone_check WHERE org_id = r.org_id) = 2, 'the test needs a mobile that its page confirms';
+  PERFORM pg_temp.member(17, 'TWO NUMBERS', '05 90 00 02 37 / 06 91 00 02 37', own_no => 2, own_mobile => true);
+  ASSERT (pg_temp.shown(17)).phone = '+590691000237', 'the second number is the one';
   PERFORM pg_temp.member(2, 'MOBILE', '06 90 00 02 22');
   ASSERT (pg_temp.shown(2)).place_id IS NOT NULL AND (pg_temp.shown(2)).phone IS NULL, 'a mobile nobody called the business''s own is shown';
 END $$;
@@ -168,16 +182,21 @@ END $$;
 
 -- numbers no organization holds: dialled as they are, and one line for both taxi stands
 DO $$
-DECLARE r public.v_island_service;
+DECLARE r public.v_island_service; v text;
 BEGIN
   ASSERT (SELECT string_agg(phone, ' ' ORDER BY phone) FROM public.v_island_service WHERE place_id LIKE 'service:%' AND label = 'Emergency') = '112 15 17 18 196', 'emergency numbers';
   ASSERT (SELECT bool_and(org_id IS NULL AND contact_read_on = '2026-12-30') FROM public.v_island_service WHERE label = 'Emergency'), 'nothing to do with an organization';
-  ASSERT NOT EXISTS (SELECT FROM island.service_point WHERE short_number IS NOT NULL AND source_url !~ '\.(gouv\.fr|gov\.uk)/|^https://(chsaintbarth|www\.sante)\.fr/'),
-         'an emergency number without an official page';
+  FOREACH v IN ARRAY ARRAY['https://www.gov.uk/foreign-travel-advice', 'https://notgouv.fr/17', 'https://www.gouv.fr.test/17', 'http://www.sante.fr/17', 'https://test.test/www.sante.fr/17'] LOOP
+    BEGIN
+      UPDATE island.service_point SET source_url = v WHERE short_number = '17';
+      RAISE EXCEPTION 'an emergency number rests on %', v;
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+  END LOOP;
   r := pg_temp.shown('service:taxi-airport');
   ASSERT r.phone = '+590590000310' AND r.address = 'Aéroport du Test, St Jean' AND r.area = 'Saint Jean' AND r.lat = 17.9, 'the stand at the airport';
   ASSERT (pg_temp.shown('service:taxi-gustavia')).phone = r.phone, 'the stand in Gustavia';
-  ASSERT (SELECT count(*) FROM public.v_island_service WHERE label = 'Taxis') = 2, 'two stands and nothing else';
+  ASSERT (SELECT count(*) = 2 AND bool_and(about !~* 'one line') FROM public.v_island_service WHERE label = 'Taxis'), 'two stands and nothing else, and no claim that the tourist office contradicts';
   UPDATE public.organizations SET phone = '05 90 00 03 99' WHERE business_name = 'STATION';
   ASSERT (SELECT count(*) = 2 AND count(phone) = 0 FROM public.v_island_service WHERE label = 'Taxis'), 'the stands kept a line that changed';
   UPDATE public.organizations SET phone = '06 90 00 02 98' WHERE business_name = 'STATION';
@@ -207,6 +226,20 @@ BEGIN
   ASSERT r.address = 'Test d''Or, Gustavia' AND r.lat IS NULL AND r.lon IS NULL, 'an address without its post box, and no point for a rough one';
   ASSERT (pg_temp.shown(13)).address IS NOT NULL AND (pg_temp.shown(13)).lat IS NULL, 'a point known to be wrong is shown';
   ASSERT num_nulls((pg_temp.shown(14)).address, (pg_temp.shown(15)).address, (pg_temp.shown(16)).address) = 3, 'a post box, an e-mail or the bare area is shown as an address';
+END $$;
+
+-- a website that answers is not a business that trades, and a borrowed address is not a place to walk into
+DO $$
+DECLARE r public.v_island_service;
+BEGIN
+  ASSERT pg_temp.shown('c6de2958-e229-41db-8888-5d1f55006a7b') IS NULL, 'a chef nobody can confirm is listed';
+  ASSERT (SELECT reason FROM island.service_left_out WHERE org_id = 'c6de2958-e229-41db-8888-5d1f55006a7b') = 'unconfirmed'
+     AND NOT EXISTS (SELECT FROM island.place_phone_check WHERE org_id = 'c6de2958-e229-41db-8888-5d1f55006a7b'), 'left out, with its reason and without a check';
+  r := pg_temp.shown('59a1b057-561b-42dc-b1d0-ff66c5d6d466');
+  ASSERT r.area = 'Gustavia' AND r.phone = '+590690000241' AND num_nulls(r.address, r.lat, r.lon) = 3, 'a guest is sent to a borrowed address';
+  ASSERT (pg_temp.shown('7ab2ad88-72e3-4528-aba2-95c747c3dd1e')).name = 'BRED Banque Populaire', 'initials alone, which the app writes as a word';
+  ASSERT (SELECT count(*) = 2 AND bool_and(a.source_url ~ '^https://[a-z.-]+\.gouv\.fr/') FROM public.v_island_service s JOIN island.place_about a USING (org_id) WHERE s.label = 'Police'),
+         'the line that says call 17 rests on another page';
 END $$;
 
 -- reported closed on the island, it goes; a report that was withdrawn changes nothing
@@ -263,8 +296,6 @@ BEGIN
       ASSERT (SELECT relrowsecurity FROM pg_class WHERE oid = t::regclass), t || ' has no row security';
     END LOOP;
   END LOOP;
-  ASSERT (SELECT count(DISTINCT xmin::text) = 1 FROM pg_class WHERE oid IN ('island.service_member'::regclass, 'island.service_point'::regclass, 'public.v_island_service'::regclass)),
-         'the migration is not one transaction';
 END $$;
 SET LOCAL ROLE anon;
 DO $$ BEGIN
