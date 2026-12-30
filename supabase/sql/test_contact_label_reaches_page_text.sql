@@ -1,7 +1,8 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_contact_label -f this-file.sql (scripts/ci/run-db-contracts.sh test_contact_label_reaches_page_text.sql)
--- Proves 20261231002500: one label on the type decides what a visitor reads of a phone number or an email printed on a public page, in every reader that masks
--- text; masked and hidden answer exactly as before; what a person wrote, a paper, our own notes, an account's car and a row eBay asked to clean stay masked
--- whatever the label says; a row withheld whole opens when both types are shown; the file runs twice; its undo puts every reader back.
+-- Proves 20261231002500: one label on the type decides what a visitor reads of a phone number or an email in the text of a public ad; masked and hidden answer
+-- exactly as before; what a person wrote, a paper, our own notes, a row eBay asked to clean, and the words on an account's or a saved car, or on one it was merged
+-- into, stay masked whatever the label says, and are not filed either; a listing withheld whole opens when both types are shown; the file runs twice; its undo puts
+-- every reader back.
 -- Every name, number and address here is invented: 702-555-01NN and pNN@example.com, NN naming the row the words stand in.
 -- The short readers are production's of 2026-12-30, word for word. The long ones are stand-ins that carry the production lines the migration replaces.
 -- guardrail-allow(center-key-fk): disposable fixture columns
@@ -10,6 +11,8 @@
 -- The cars, the sources, the helpers and 20261230223700 with both types masked come from here.
 \ir test_contact_points.sql
 SET client_min_messages = warning;
+ALTER TYPE public.source_category ADD VALUE 'shop';
+ALTER TYPE public.source_category ADD VALUE 'laboratory';
 ALTER TABLE public.vehicles ADD COLUMN origin_metadata jsonb, ADD COLUMN description_generated_at timestamptz;
 ALTER TABLE public.vehicle_observations ADD COLUMN source_comment_id uuid, ADD COLUMN source_observation_id uuid, ADD COLUMN property_id uuid;
 CREATE FUNCTION public.vehicle_user_has_access(uuid, uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$;
@@ -206,6 +209,10 @@ BEGIN
       claims := claims || (CASE WHEN public.vehicle_viewer_tied(v.id) THEN item - 'extra' ELSE public.jsonb_redact_contact(item - 'extra') END || jsonb_build_object('ref', r.id));
     END LOOP;
   END LOOP;
+  FOR r IN SELECT o.id, jsonb_build_object('text', o.structured_data->'condition_item') AS items FROM public.vehicle_observations o WHERE o.vehicle_id = v.id AND o.structured_data ? 'condition_item' ORDER BY o.id LOOP
+    item := r.items;
+    claims := claims || jsonb_build_object('kind', 'condition', 'text', CASE WHEN public.vehicle_viewer_tied(v.id) THEN item->>'text' ELSE public.text_redact_contact(item->>'text') END, 'ref', r.id);
+  END LOOP;
   RETURN jsonb_build_object('description', descr, 'claims', claims);
 END $function$;
 CREATE FUNCTION public.get_field_provenance(p_vehicle_id uuid, p_field text) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO 'pg_catalog', 'public' AS $function$
@@ -214,7 +221,7 @@ BEGIN
   _res := (
   with viewer as materialized (select coalesce(public.vehicle_viewer_tied(p_vehicle_id), false) as privileged),
   readable_observation_rows as materialized (
-    select o.id, o.structured_data from public.vehicle_observations o
+    select o.id, o.structured_data, o.content_text from public.vehicle_observations o
     left join public.vehicle_observations a on a.id = o.source_observation_id
     where o.vehicle_id = p_vehicle_id and o.structured_data->p_field is not null
       -- contact_withheld_rows_v1 (20261230031500): vo_contact_withheld_read hides a listed row from a caller not tied to the
@@ -223,7 +230,8 @@ BEGIN
         or not exists (select 1 from public.contact_withheld_rows w
                         where w.relation = 'vehicle_observations' and w.row_id in (o.id, a.id)))
   )
-  select jsonb_build_object('value', to_jsonb(v)->p_field, 'observations', (select jsonb_agg(jsonb_build_object('id',o.id,'value',o.structured_data->>p_field,
+  select jsonb_build_object('value', to_jsonb(v)->p_field, 'observations', (select jsonb_agg(jsonb_build_object('id',o.id,'content',case when (select privileged from viewer) then left(o.content_text,400)
+              else left(public.text_redact_contact(left(o.content_text,440)),400) end,'value',o.structured_data->>p_field,
       'source_observation_id',o.structured_data->>'source_observation_id') order by o.id) from readable_observation_rows o)) from public.vehicles v where v.id = p_vehicle_id
   );
   -- public_prose_redaction_v1: a caller not tied to the vehicle gets prose without contact details.
@@ -330,39 +338,59 @@ CREATE FUNCTION public.listing_labels_hold_contact(p_data jsonb, p_metadata json
 CREATE FUNCTION public.reading_holds_contact(p_reading jsonb) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT public.jsonb_redact_contact(p_reading) IS DISTINCT FROM p_reading $$;
 
 -- The cars. 51 a page's. 52 has an account. 53's description is the note a person typed when they saved it. 54 was saved with other words. 55 has no page.
--- 56's description was written, not imported. 57 is a page's, and a person sent one of its rows.
+-- 56's description was written, not imported. 57 is a page's, and a person sent one of its rows. 31, 32 and 33 have an account in another column. 34 was saved without
+-- a note. A car was merged into each of 35 to 39: into 35 one that was saved (41), into 36 one with an account (42), into 37 one whose description was written (43), into
+-- 38 one that a saved car had been merged into before (44, 45), into 39 a page's (46). The merges carried the words over.
 CREATE FUNCTION pg_temp.words(n integer) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT format('Runs well, call 702-555-01%1$s or p%1$s@example.com', n) $$;
 INSERT INTO public.vehicles (id, title, listing_url, description, description_source, user_id, origin_metadata)
 SELECT pg_temp.car(n), 'label case', CASE WHEN n <> 55 THEN 'https://reno.craigslist.org/cto/' || n || '.html' END, pg_temp.words(n), CASE WHEN n = 56 THEN 'user_input' END,
        CASE WHEN n = 52 THEN 'eeeeeeee-0000-4000-8000-000000000001'::uuid END, CASE n WHEN 51 THEN jsonb_build_object('seller', pg_temp.words(61)) WHEN 52 THEN jsonb_build_object('seller', pg_temp.words(62)) END
   FROM generate_series(51, 57) n;
+\set person '''eeeeeeee-0000-4000-8000-000000000001'''
+INSERT INTO public.vehicles (id, title, listing_url, description, owner_id, uploaded_by, created_by_user_id)
+SELECT pg_temp.car(n), 'label case', 'https://reno.craigslist.org/cto/' || n || '.html', pg_temp.words(n), CASE WHEN n = 31 THEN :person::uuid END, CASE WHEN n = 32 THEN :person::uuid END, CASE WHEN n = 33 THEN :person::uuid END
+  FROM generate_series(31, 39) n;
+CREATE FUNCTION pg_temp.cars() RETURNS uuid[] LANGUAGE sql AS $$ SELECT array_agg(v.id ORDER BY v.id) FROM public.vehicles v WHERE v.title = 'label case' $$;
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at)
-SELECT pg_temp.row_id(300 + n), pg_temp.car(n), 'listing', pg_temp.src('craigslist'), 'https://reno.craigslist.org/cto/' || n || '.html', '2026-06-01' FROM generate_series(51, 57) n;
+SELECT pg_temp.row_id(300 + n), pg_temp.car(n), 'listing', pg_temp.src('craigslist'), 'https://reno.craigslist.org/cto/' || n || '.html', '2026-06-01' FROM generate_series(31, 57) n WHERE n < 40 OR n > 50;
 INSERT INTO public.user_vehicle_discoveries (user_id, vehicle_id, source_url, notes) VALUES
-  ('eeeeeeee-0000-4000-8000-000000000001', pg_temp.car(53), 'https://reno.craigslist.org/cto/53.html', '  ' || pg_temp.words(53) || ' '), ('eeeeeeee-0000-4000-8000-000000000001', pg_temp.car(54), 'https://reno.craigslist.org/cto/54.html', 'worth a look');
--- The rows. 81, 82 and 88 are a page's. 83 a person sent, 84 came through the connector for one, 85 is a paper, 86 is cleaned for eBay, 87 cites no page.
+  ('eeeeeeee-0000-4000-8000-000000000001', pg_temp.car(53), 'https://reno.craigslist.org/cto/53.html', '  ' || pg_temp.words(53) || ' '), ('eeeeeeee-0000-4000-8000-000000000001', pg_temp.car(54), 'https://reno.craigslist.org/cto/54.html', 'worth a look'),
+  (:person, pg_temp.car(34), 'https://reno.craigslist.org/cto/34.html', NULL);
+INSERT INTO public.vehicles (id, title, is_public, merged_into_vehicle_id, listing_url, description, description_source, user_id)
+SELECT pg_temp.car(m.n), 'merged away', false, pg_temp.car(m.kept), 'https://reno.craigslist.org/cto/' || m.n || '.html', pg_temp.words(m.says), CASE WHEN m.n = 43 THEN 'user_input' END, CASE WHEN m.n = 42 THEN :person::uuid END
+  FROM (VALUES (41, 35, 35), (42, 36, 36), (43, 37, 37), (44, 38, 38), (45, 44, 38), (46, 39, 39)) m (n, kept, says);
+INSERT INTO public.user_vehicle_discoveries (user_id, vehicle_id, source_url) SELECT :person, pg_temp.car(n), 'https://reno.craigslist.org/cto/' || n || '.html' FROM (VALUES (41), (45)) x (n);
+-- The rows. 81, 82 and 88 are a page's. 83 a person sent, 84 came through the connector for one, 85 is a paper, 86 is cleaned for eBay, 87 cites no page. 78 is a shop's and
+-- 79 of a kind of source nobody has said publishes pages; both give a web address.
+INSERT INTO public.observation_sources VALUES ('10000000-0000-4000-8000-000000000078', 'a-shop', 'A shop', 'shop'), ('10000000-0000-4000-8000-000000000079', 'a-laboratory', 'A laboratory', 'laboratory');
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, content_text, structured_data, submitted_by_user_id, observer_raw, extraction_metadata)
-SELECT pg_temp.row_id(300 + r.n), pg_temp.car(r.car), 'listing', pg_temp.src(r.src), r.url, '2026-06-02', pg_temp.words(r.n), CASE WHEN r.car = 57 THEN jsonb_build_object('description', 'as sent') ELSE '{}' END,
+SELECT pg_temp.row_id(300 + r.n), pg_temp.car(r.car), 'listing', pg_temp.src(r.src), r.url, '2026-06-02', pg_temp.words(r.n), jsonb_build_object('mileage', r.n) || CASE WHEN r.car = 57 THEN jsonb_build_object('description', 'as sent') ELSE '{}' END,
        r.sender, r.raw, r.meta
   FROM (VALUES
     (81, 51, 'craigslist', 'https://reno.craigslist.org/cto/81.html', NULL::uuid, NULL::jsonb, NULL::jsonb), (82, 57, 'craigslist', 'https://reno.craigslist.org/cto/82.html', NULL, '{"via": "poller"}', NULL),
     (83, 57, 'craigslist', 'https://reno.craigslist.org/cto/83.html', 'eeeeeeee-0000-4000-8000-000000000001', NULL, NULL), (84, 55, 'craigslist', 'https://reno.craigslist.org/cto/84.html', NULL, '{"user_id": "eeeeeeee-0000-4000-8000-000000000001"}', NULL),
     (85, 55, 'shop-papers', 'https://example.com/85', NULL, NULL, NULL), (86, 55, 'ebay_motors', 'https://www.ebay.com/itm/86', NULL, NULL, '{"privacy_redactions": [{"reason": "ebay_marketplace_account_deletion"}]}'),
-    (87, 55, 'craigslist', NULL, NULL, NULL, NULL), (88, 55, 'craigslist', 'https://reno.craigslist.org/cto/88.html', NULL, NULL, NULL)) r (n, car, src, url, sender, raw, meta);
+    (87, 55, 'craigslist', NULL, NULL, NULL, NULL), (88, 55, 'craigslist', 'https://reno.craigslist.org/cto/88.html', NULL, NULL, NULL),
+    (78, 55, 'a-shop', 'https://example.com/78', NULL, NULL, NULL), (79, 55, 'a-laboratory', 'https://example.com/79', NULL, NULL, NULL)) r (n, car, src, url, sender, raw, meta);
 -- Two listings withheld whole for a number in their title: 89 a page's, 90 sent by a person. 92 is a fact drawn from 89.
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, structured_data, submitted_by_user_id) VALUES
-  (pg_temp.row_id(389), pg_temp.car(51), 'listing', pg_temp.src('craigslist'), 'https://reno.craigslist.org/cto/89.html', '2026-06-03', '{"title": "Chevelle 702-555-0189"}', NULL),
+  (pg_temp.row_id(389), pg_temp.car(51), 'listing', pg_temp.src('craigslist'), 'https://reno.craigslist.org/cto/89.html', '2026-06-03', jsonb_build_object('title', 'Chevelle 702-555-0189', 'seller_line', pg_temp.words(89)), NULL),
   (pg_temp.row_id(390), pg_temp.car(57), 'listing', pg_temp.src('craigslist'), 'https://reno.craigslist.org/cto/90.html', '2026-06-03', '{"title": "Chevelle 702-555-0190"}', 'eeeeeeee-0000-4000-8000-000000000001');
--- Facts with the words they were read from: 91 from a page, 93 from a paper, 94 another reading of the same fact from a page. Their subject labels say 21 to 24.
+-- Facts with the words they were read from: 91 from a page, 93 from a paper, 94 another reading of the same fact from a page, 97 one from a paper. Their subject labels say 21 to 27.
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, property_id, source_observation_id, structured_data)
 SELECT pg_temp.row_id(300 + r.n), pg_temp.car(51), 'specification', pg_temp.src(r.src), 'https://example.com/' || r.n, '2026-06-04', (SELECT id FROM public.observation_properties WHERE property_key = 'engine_code'), r.parent,
        jsonb_build_object('engine_code', 'L78 ' || pg_temp.words(r.n), 'source_value', pg_temp.words(r.n), 'source_subject_label', pg_temp.words(r.n - 70), 'limitation', pg_temp.words(r.n)) || r.more
-  FROM (VALUES (91, 'craigslist', NULL::uuid, '{}'::jsonb), (92, 'craigslist', pg_temp.row_id(389), '{}'), (93, 'shop-papers', NULL, '{}'), (94, 'craigslist', NULL, '{"other_reading": true}')) r (n, src, parent, more);
--- An auction comment, a claim quoted from it, and what was read from the comments and from the description.
+  FROM (VALUES (91, 'craigslist', NULL::uuid, '{}'::jsonb), (92, 'craigslist', pg_temp.row_id(389), '{}'), (93, 'shop-papers', NULL, '{}'), (94, 'craigslist', NULL, '{"other_reading": true}'), (97, 'shop-papers', NULL, '{"other_reading": true}')) r (n, src, parent, more);
+-- The condition of the car as a page tells it (64) and as a paper does (65).
+INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, structured_data)
+SELECT pg_temp.row_id(300 + r.n), pg_temp.car(51), 'specification', pg_temp.src(r.src), 'https://example.com/' || r.n, '2026-06-04', jsonb_build_object('condition_item', pg_temp.words(r.n)) FROM (VALUES (64, 'craigslist'), (65, 'shop-papers')) r (n, src);
+-- An auction comment, a claim quoted from it, and what was read from the comments and from the description. 98 is a comment written here, not on a page, and 99 its claim.
 INSERT INTO public.auction_comments (id, vehicle_id, platform, source_url, posted_at, comment_type, comment_text) VALUES
-  (pg_temp.row_id(395), pg_temp.car(51), 'sbx_cars', 'https://sbxcars.com/listing/95', '2026-06-05', 'observation', 'Hello. ' || pg_temp.words(95) || ' Bye.');
+  (pg_temp.row_id(395), pg_temp.car(51), 'sbx_cars', 'https://sbxcars.com/listing/95', '2026-06-05', 'observation', 'Hello. ' || pg_temp.words(95) || ' Bye.'),
+  (pg_temp.row_id(398), pg_temp.car(51), 'nuke', 'https://nuke.ag/vehicle/51', '2026-06-05', 'observation', 'Hello. ' || pg_temp.words(98) || ' Bye.');
 INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, source_url, observed_at, source_comment_id, content_text, structured_data) VALUES
-  (pg_temp.row_id(396), pg_temp.car(51), 'comment', pg_temp.src('sbx-cars'), 'https://sbxcars.com/listing/95', '2026-06-05', pg_temp.row_id(395), pg_temp.words(95), jsonb_build_object('claim', pg_temp.words(96)));
+  (pg_temp.row_id(396), pg_temp.car(51), 'comment', pg_temp.src('sbx-cars'), 'https://sbxcars.com/listing/95', '2026-06-05', pg_temp.row_id(395), pg_temp.words(95), jsonb_build_object('claim', pg_temp.words(96))),
+  (pg_temp.row_id(399), pg_temp.car(51), 'comment', pg_temp.src('sbx-cars'), NULL, '2026-06-05', pg_temp.row_id(398), pg_temp.words(98), jsonb_build_object('claim', pg_temp.words(99)));
 INSERT INTO public.comment_discoveries (id, vehicle_id, raw_extraction) VALUES (pg_temp.row_id(371), pg_temp.car(51), jsonb_build_object('seller_disclosures', jsonb_build_array('No rust', pg_temp.words(71)))),
   (pg_temp.row_id(372), pg_temp.car(52), jsonb_build_object('party_type', pg_temp.words(72)));
 INSERT INTO public.description_discoveries (id, vehicle_id, raw_extraction) SELECT pg_temp.row_id(300 + n), pg_temp.car(n - 22), jsonb_build_object('work', pg_temp.words(n)) FROM generate_series(73, 75) n;
@@ -377,49 +405,84 @@ GRANT SELECT ON reads TO anon, authenticated, service_role;
 INSERT INTO reads (what, q, phones, emails, both_shown) VALUES
   ('text_for_viewer', format('SELECT string_agg(public.text_for_viewer(o), '' '' ORDER BY o.id) FROM public.vehicle_observations o WHERE o.id BETWEEN %L AND %L', pg_temp.row_id(300), pg_temp.row_id(400)), 't81 t82 t88 t95', 'e81 e82 e88 e95', 'e81 e82 e88 e95 t81 t82 t88 t95'),
   ('observation_text_for_viewer', format('SELECT string_agg(viewer_text.observation_text_for_viewer(o.id), '' '' ORDER BY o.id) FROM public.vehicle_observations o WHERE o.id BETWEEN %L AND %L', pg_temp.row_id(300), pg_temp.row_id(400)), 't81 t82 t88 t95', 'e81 e82 e88 e95', 'e81 e82 e88 e95 t81 t82 t88 t95'),
-  -- A key that can hold any contact (party_type) stays out until every type is shown.
-  ('comment_reading', format('SELECT string_agg(r.raw_extraction::text, '' '') FROM unnest(%L::uuid[]) c, viewer_text.comment_reading(c) r', ARRAY[pg_temp.car(51), pg_temp.car(52)]), 't71', 'e71', 'e71 e72 t71 t72'),
-  ('description_reading', format('SELECT string_agg(r.raw_extraction::text, '' '') FROM unnest(%L::uuid[]) c, viewer_text.description_reading(c) r', ARRAY[pg_temp.car(51), pg_temp.car(52), pg_temp.car(53)]), 't73', 'e73', 'e73 t73'),
-  ('popup_vehicle_intel', format('SELECT public.popup_vehicle_intel(%L)::text', pg_temp.car(51)), 't71 t73 t95 t96', 'e71 e73 e95 e96', 'e71 e73 e95 e96 t71 t73 t95 t96'),
-  ('vehicle_descriptions_read', format('SELECT string_agg(d.description, '' '' ORDER BY d.vehicle_id) FROM public.vehicle_descriptions_read(%L::uuid[]) d', ARRAY(SELECT pg_temp.car(c) FROM generate_series(51, 57) c)), 't51 t54 t57', 'e51 e54 e57', 'e51 e54 e57 t51 t54 t57'),
-  ('search_vehicles_fulltext', 'SELECT string_agg(d.description, '' '' ORDER BY d.id) FROM public.search_vehicles_fulltext(''label case'') d', 't51 t54 t57', 'e51 e54 e57', 'e51 e54 e57 t51 t54 t57'),
-  ('vehicle_row_public_projection', format('SELECT string_agg(public.vehicle_row_public_projection(to_jsonb(v))::text, '' '' ORDER BY v.id) FROM public.vehicles v WHERE v.id = ANY (%L::uuid[])', ARRAY(SELECT pg_temp.car(c) FROM generate_series(51, 57) c)),
-    't51 t54 t57 t61', 'e51 e54 e57 e61', 'e51 e54 e57 e61 t51 t54 t57 t61'),
+  -- What an agent read out of the words stays masked at every label: it names no row it came from.
+  ('comment_reading', format('SELECT string_agg(r.raw_extraction::text, '' '') FROM unnest(%L::uuid[]) c, viewer_text.comment_reading(c) r', ARRAY[pg_temp.car(51), pg_temp.car(52)]), '', '', ''),
+  ('description_reading', format('SELECT string_agg(r.raw_extraction::text, '' '') FROM unnest(%L::uuid[]) c, viewer_text.description_reading(c) r', ARRAY[pg_temp.car(51), pg_temp.car(52), pg_temp.car(53)]), '', '', ''),
+  ('popup_vehicle_intel', format('SELECT public.popup_vehicle_intel(%L)::text', pg_temp.car(51)), 't95 t96', 'e95 e96', 'e95 e96 t95 t96'),
+  ('vehicle_descriptions_read', format('SELECT string_agg(d.description, '' '' ORDER BY d.vehicle_id) FROM public.vehicle_descriptions_read(%L::uuid[]) d', pg_temp.cars()), 't39 t51 t57', 'e39 e51 e57', 'e39 e51 e57 t39 t51 t57'),
+  ('search_vehicles_fulltext', 'SELECT string_agg(d.description, '' '' ORDER BY d.id) FROM public.search_vehicles_fulltext(''label case'') d', 't39 t51 t57', 'e39 e51 e57', 'e39 e51 e57 t39 t51 t57'),
+  ('vehicle_row_public_projection', format('SELECT string_agg(public.vehicle_row_public_projection(to_jsonb(v))::text, '' '' ORDER BY v.id) FROM public.vehicles v WHERE v.id = ANY (%L::uuid[])', pg_temp.cars()), 't39 t51 t57', 'e39 e51 e57', 'e39 e51 e57 t39 t51 t57'),
   ('vehicle_row_public_projection, a row without an id', format('SELECT string_agg(public.vehicle_row_public_projection(j)::text, '' '') FROM public.vehicles v, LATERAL (VALUES (to_jsonb(v) - ''id''), (to_jsonb(v) || ''{"id": 7}'')) x (j) WHERE v.id = %L', pg_temp.car(51)), '', '', ''),
-  ('listing_work_plan_read', format('SELECT string_agg(public.listing_work_plan_read(c)::text, '' '') FROM unnest(%L::uuid[]) c', ARRAY[pg_temp.car(51), pg_temp.car(52), pg_temp.car(53)]), 't51 t73', 'e51 e73', 'e51 e73 t51 t73'),
-  ('get_field_provenance, a description', format('SELECT public.get_field_provenance(%L, ''description'')::text', pg_temp.car(51)), 't51', 'e51', 'e51 t51'),
-  ('get_field_provenance, a withheld title', format('SELECT public.get_field_provenance(%L, ''title'')::text', pg_temp.car(51)), '', '', 't89'),
-  ('get_field_provenance, one of its rows is a person''s', format('SELECT public.get_field_provenance(%L, ''description'')::text', pg_temp.car(57)), '', '', ''),
+  ('listing_work_plan_read', format('SELECT string_agg(public.listing_work_plan_read(c)::text, '' '') FROM unnest(%L::uuid[]) c', ARRAY[pg_temp.car(51), pg_temp.car(52), pg_temp.car(53)]), 't51 t64', 'e51 e64', 'e51 e64 t51 t64'),
+  -- The excerpt of each row follows the label. An answer about the car's own words is masked whole: its evidence names no row.
+  ('get_field_provenance, the rows it cites', format('SELECT string_agg(public.get_field_provenance(c, ''mileage'')::text, '' '') FROM unnest(%L::uuid[]) c', ARRAY[pg_temp.car(51), pg_temp.car(55), pg_temp.car(57)]), 't81 t82 t88', 'e81 e82 e88', 'e81 e82 e88 t81 t82 t88'),
+  ('get_field_provenance, a description', format('SELECT public.get_field_provenance(%L, ''description'')::text', pg_temp.car(51)), '', '', ''),
+  ('get_field_provenance, a withheld row', format('SELECT public.get_field_provenance(%L, ''seller_line'')::text', pg_temp.car(51)), '', '', 'e89 t89'),
   ('get_vehicle_specs', format('SELECT public.get_vehicle_specs(%L::uuid)::text', pg_temp.car(51)), 't51 t81', 'e51 e81', 'e51 e81 t51 t81'),
   ('get_vehicle_specs, one of its rows is a person''s', format('SELECT public.get_vehicle_specs(%L::uuid)::text', pg_temp.car(57)), '', '', ''),
+  ('get_vehicle_specs, a saved car', format('SELECT public.get_vehicle_specs(%L::uuid)::text', pg_temp.car(53)), '', '', ''),
   ('get_vehicle_specs, claims', format('SELECT string_agg(x::text, '' '') FROM public.get_vehicle_specs(%L::uuid[], true) x', ARRAY[pg_temp.car(51)]), 't21 t22 t24 t91 t92 t94', 'e21 e22 e24 e91 e92 e94', 'e21 e22 e24 e91 e92 e94 t21 t22 t24 t91 t92 t94'),
   ('get_vehicle_specs, a page of claims', format('SELECT string_agg(x::text, '' '') FROM public.get_vehicle_specs(%L::uuid[], true, ''{}'') x', ARRAY[pg_temp.car(51)]), 't91 t92 t94', 'e91 e92 e94', 'e91 e92 e94 t91 t92 t94'),
   ('a withheld row, read from its table', format('SELECT string_agg(x.j, '' '') FROM (SELECT o.structured_data::text AS j FROM public.vehicle_observations o WHERE o.id IN (%L, %L) UNION ALL SELECT d.raw_extraction::text FROM public.comment_discoveries d
-    UNION ALL SELECT d.raw_extraction::text FROM public.description_discoveries d) x', pg_temp.row_id(389), pg_temp.row_id(390)), '', '', 'e71 e72 e73 t71 t72 t73 t89');
+    UNION ALL SELECT d.raw_extraction::text FROM public.description_discoveries d) x', pg_temp.row_id(389), pg_temp.row_id(390)), '', '', 'e89 t89');
 INSERT INTO reads (what, q) VALUES ('a fact drawn from a withheld row', format('SELECT count(*)::text FROM public.retained_projection_verdicts_for(ARRAY[%L::uuid])', pg_temp.row_id(392)));
-\set person '''eeeeeeee-0000-4000-8000-000000000001'''
 CREATE FUNCTION pg_temp.answers() RETURNS TABLE (n integer, who text, answer text) LANGUAGE sql AS $$
   SELECT r.n, w.who, pg_temp.as_role(w.who, w.u, r.q) FROM reads r, (VALUES ('anon', NULL::uuid), ('authenticated', 'eeeeeeee-0000-4000-8000-000000000002'), ('authenticated', 'eeeeeeee-0000-4000-8000-000000000001'), ('service_role', NULL)) w (who, u) $$;
 CREATE FUNCTION pg_temp.readers() RETURNS text LANGUAGE sql AS $$
   SELECT md5(string_agg(pg_get_functiondef(p.oid) || coalesce(p.proacl::text, ''), '' ORDER BY p.oid::regprocedure::text)) FROM pg_proc p WHERE p.pronamespace IN ('public'::regnamespace, 'viewer_text'::regnamespace) AND p.prokind = 'f' $$;
 CREATE FUNCTION pg_temp.watch() RETURNS text LANGUAGE sql AS $$ SELECT string_agg(sample_filter, '|' ORDER BY rank) FROM public.private_row_probes $$;
+-- The listings the watch asks a visitor for: those on the list, and a fresh one with a contact in a label.
+CREATE FUNCTION pg_temp.sampled() RETURNS text LANGUAGE plpgsql AS $$ DECLARE r record; v text; o text := ''; BEGIN
+  FOR r IN SELECT * FROM public.private_row_probes WHERE rank IN (52, 55) ORDER BY rank LOOP
+    EXECUTE format('SELECT string_agg(right(x.id::text, 3), '' '' ORDER BY x.id) FROM public.%I x WHERE x.id BETWEEN pg_temp.row_id(300) AND pg_temp.row_id(400) AND %s', r.relation, r.sample_filter) INTO v;
+    o := concat_ws(' | ', nullif(o, ''), coalesce(v, 'none'));
+  END LOOP; RETURN o; END $$;
+-- What is filed. Without cars 36 to 38 and rows 378 and 379: the undo does not read them again, as its header says.
 CREATE FUNCTION pg_temp.filed() RETURNS text LANGUAGE sql AS $$
-  SELECT md5(string_agg(concat_ws(' ', p.property_id, p.observation_id, p.comment_id, p.value, p.found_field, p.vehicle_id), ',' ORDER BY p.property_id, p.observation_id, p.comment_id, p.value)) FROM public.contact_points p $$;
+  SELECT md5(string_agg(concat_ws(' ', p.property_id, p.observation_id, p.comment_id, p.value, p.found_field, p.vehicle_id), ',' ORDER BY p.property_id, p.observation_id, p.comment_id, p.value))
+    FROM public.contact_points p WHERE coalesce(p.vehicle_id <> ALL (ARRAY[pg_temp.car(36), pg_temp.car(37), pg_temp.car(38)]), true)
+     AND coalesce(p.observation_id NOT IN (pg_temp.row_id(378), pg_temp.row_id(379)), true) $$;
+CREATE FUNCTION pg_temp.filed_cars() RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(right(c.vehicle_id::text, 2), ' ' ORDER BY right(c.vehicle_id::text, 2)) FROM (SELECT DISTINCT vehicle_id FROM public.contact_points WHERE found_field = 'description' AND vehicle_id = ANY (pg_temp.cars())) c $$;
 CREATE TEMP TABLE before_answers AS SELECT row_number() OVER () AS k, * FROM pg_temp.answers();
 CREATE TEMP TABLE before_state AS SELECT pg_temp.readers() AS readers, pg_temp.watch() AS filters,
   pg_temp.filed() AS points;
 SELECT pg_temp.is('before: a visitor reads no contact in ' || r.what, pg_temp.contacts(b.answer), '') FROM before_answers b JOIN reads r USING (n) WHERE b.who = 'anon' AND r.both_shown IS NOT NULL;
 SELECT pg_temp.is('before: every read runs', (SELECT string_agg(r.what || ' as ' || b.who || ' ' || b.answer, ', ') FROM before_answers b JOIN reads r USING (n) WHERE b.answer ~ '^[0-9A-Z]{5}$'), NULL);
-SELECT pg_temp.is('before: the words of the saved car are not filed', pg_temp.points(354), NULL);
+SELECT pg_temp.is('before: the words of a saved car are not filed, those of a car it was merged into are', pg_temp.filed_cars(), '35 36 37 38 39 51 57');
+SELECT pg_temp.ok('before: so is what a shop''s row says', pg_temp.points(378) IS NOT NULL AND pg_temp.points(379) IS NOT NULL);
+SELECT pg_temp.is('before: the watch asks for both listings on the list', pg_temp.sampled(), '389 390 | 389 390');
 
 -- 1. Applied with both types masked: every answer is the one it was.
 \ir ../migrations/20261231002500_contact_label_reaches_page_text.sql
 SET client_min_messages = notice;
+CREATE TEMP TABLE applied_state AS SELECT pg_temp.readers() AS readers, pg_temp.watch() AS filters, pg_temp.filed() AS points;
 CREATE FUNCTION pg_temp.same_as_before() RETURNS text LANGUAGE sql AS $$
   SELECT string_agg(DISTINCT r.what || ' as ' || b.who, ', ') FROM (SELECT row_number() OVER () AS k, * FROM pg_temp.answers()) a JOIN before_answers b USING (k) JOIN reads r ON r.n = b.n WHERE a.answer IS DISTINCT FROM b.answer $$;
 SELECT pg_temp.is('masked: every reader answers as before, to a visitor, an account, the car''s own and the service role', pg_temp.same_as_before(), NULL);
 SELECT pg_temp.is('both types are closed', viewer_text.contact_types_closed()::text, '{contact_email,contact_phone}');
 SELECT pg_temp.is('each rule about a type names it', (SELECT string_agg(concat_ws(' ', rule_key, property_key), ', ' ORDER BY ordinal) FROM public.contact_redaction_rules), 'contact_keys, email contact_email, phone contact_phone');
+SELECT pg_temp.is('the watch asks for the same listings', pg_temp.sampled(), '389 390 | 389 390');
+BEGIN;
+CREATE OR REPLACE FUNCTION viewer_text.contact_withheld(p_relation text, p_row_id uuid) RETURNS boolean LANGUAGE sql AS 'SELECT false';
+CREATE OR REPLACE FUNCTION viewer_text.contact_types_closed() RETURNS text[] LANGUAGE sql AS 'SELECT ''{}''::text[]';
+SELECT pg_temp.is('and it still does when the functions it checks are wrong', pg_temp.sampled(), '389 390 | 389 390');
+ROLLBACK;
+SELECT pg_temp.is('a role that reads every table reads the projection as it did', pg_temp.as_role('pg_read_all_data', NULL, format('SELECT public.vehicle_row_public_projection(%L::jsonb) ->> ''description''', jsonb_build_object('id', pg_temp.car(51), 'description', pg_temp.words(51)))),
+  public.text_redact_contact(pg_temp.words(51)));
+-- A structured value may be one string or one number, with no object around it.
+CREATE FUNCTION pg_temp.bare(p_row uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT concat_ws(' | ', viewer_text.public_words(to_jsonb(pg_temp.words(51)), 'vehicle_observations', p_row) #>> '{}', viewer_text.public_words(to_jsonb(7025550151), 'vehicle_observations', p_row) #>> '{}',
+    viewer_text.public_words(to_jsonb('Runs well'::text), 'vehicle_observations', p_row) #>> '{}', coalesce(viewer_text.public_words(NULL::jsonb, 'vehicle_observations', p_row)::text, 'nothing')) $$;
+SELECT pg_temp.is('a value that stands by itself is masked like one in a list', pg_temp.bare(pg_temp.row_id(381)), concat_ws(' | ', public.text_redact_contact(pg_temp.words(51)), public.jsonb_redact_contact('[7025550151]') ->> 0, 'Runs well', 'nothing'));
+SELECT pg_temp.is('and the mask does find a number in a list', (public.jsonb_redact_contact('[7025550151]') ->> 0 <> '7025550151')::text, 'true');
+-- An answer that names rows, by each key that can: the page's row 81, the person's 83.
+CREATE FUNCTION pg_temp.named(p_key text, p_rows integer[]) RETURNS text LANGUAGE sql AS $$
+  SELECT pg_temp.contacts(viewer_text.public_words(jsonb_build_object('text', pg_temp.words(51), 'rows', (SELECT jsonb_agg(jsonb_build_object(p_key, pg_temp.row_id(n))) FROM unnest(p_rows) n)), 'vehicles', pg_temp.car(51))::text) $$;
+-- The same words as text and as a structured value.
+CREATE FUNCTION pg_temp.both_ways(p_words text) RETURNS text LANGUAGE sql AS $$
+  SELECT CASE WHEN a.t = a.j THEN a.t ELSE 'text: ' || a.t || ' / value: ' || a.j END FROM (SELECT viewer_text.public_words(p_words, 'vehicle_observations', pg_temp.row_id(381)) AS t,
+    viewer_text.public_words(jsonb_build_object('d', p_words), 'vehicle_observations', pg_temp.row_id(381)) ->> 'd' AS j) a $$;
 
 -- 2. The label moves, one type at a time.
 CREATE FUNCTION pg_temp.wrong(p_column text) RETURNS text LANGUAGE plpgsql AS $$ DECLARE v text; BEGIN
@@ -427,17 +490,34 @@ CREATE FUNCTION pg_temp.wrong(p_column text) RETURNS text LANGUAGE plpgsql AS $$
     WHERE a.who = 'anon' AND r.%1$I IS NOT NULL AND (pg_temp.contacts(a.answer) IS DISTINCT FROM r.%1$I OR a.answer ~ '^[0-9A-Z]{5}$')$q$, p_column) INTO v; RETURN v; END $$;
 UPDATE public.observation_properties SET visibility = 'shown' WHERE property_key = 'contact_phone';
 SELECT pg_temp.is('phones shown: a visitor reads a page''s phone numbers and nothing else', pg_temp.wrong('phones'), NULL);
+SELECT pg_temp.is('a value that stands by itself follows the label', pg_temp.bare(pg_temp.row_id(381)), 'Runs well, call 702-555-0151 or [contact through Nuke] | 7025550151 | Runs well | nothing');
+SELECT pg_temp.is('and a person''s stays masked', pg_temp.bare(pg_temp.row_id(383)), concat_ws(' | ', public.text_redact_contact(pg_temp.words(51)), public.jsonb_redact_contact('[7025550151]') ->> 0, 'Runs well', 'nothing'));
+SELECT pg_temp.is('an answer opens when every row it names is a page''s, whatever key names it', (SELECT string_agg(concat_ws(' ', k, '[' || pg_temp.named(k, '{381}') || ']', '[' || pg_temp.named(k, '{381, 383}') || ']'), ', ' ORDER BY k) FROM unnest(ARRAY['id', 'observation_id', 'source_observation_id']) k),
+  'id [t51] [], observation_id [t51] [], source_observation_id [t51] []');
+CREATE FUNCTION pg_temp.keyed() RETURNS text LANGUAGE sql AS $$ SELECT viewer_text.public_words(jsonb_build_object('party_type', 'Dealer 702-555-0151', 'says', 'Call 702-555-0151'), 'vehicles', pg_temp.car(51))::text $$;
+SELECT pg_temp.is('a key that a rule names stays out while a type is closed, and the rest follows the label', pg_temp.keyed(), '{"says": "Call 702-555-0151"}');
 SELECT pg_temp.is('and the mark stands where the email was', pg_temp.as_role('anon', NULL, format('SELECT description FROM public.vehicle_descriptions_read(ARRAY[%L::uuid])', pg_temp.car(51))), 'Runs well, call 702-555-0151 or [contact through Nuke]');
 UPDATE public.observation_properties SET visibility = CASE property_key WHEN 'contact_email' THEN 'shown' ELSE 'hidden' END WHERE property_key LIKE 'contact%';
 SELECT pg_temp.is('emails shown, phones hidden: a page''s emails and nothing else', pg_temp.wrong('emails'), NULL);
+SELECT pg_temp.is('a number beside an address that is shown is masked', pg_temp.both_ways('Mail p97@example.com or call 702-555-0197'), 'Mail p97@example.com or call [contact through Nuke]');
+SELECT pg_temp.is('one written right after it, or after an address that ends like the word before a chassis number, too', (SELECT string_agg(w, ' ') FROM unnest(ARRAY['p97@example.com7025550197', 'p97@example.vin 7025550197', 'p97@example.com702-555-0197 p98@example.com']) w
+  WHERE pg_temp.contacts(pg_temp.both_ways(w)) ~ 't'), NULL);
+BEGIN;
+INSERT INTO public.contact_redaction_rules (rule_key, action, pattern, replacement, ordinal, enabled, property_key, reason, measured_at)
+  SELECT v.k, 'redact', v.p, '[contact through Nuke]', v.o, true, 'contact_phone', 'a second rule about the same type', '2026-12-30' FROM (VALUES ('extension', 'ext\. \d+', 30), ('switchboard', 'desk \d+', 7)) v (k, p, o);
+SELECT pg_temp.is('every rule about a closed type is applied', pg_temp.both_ways('p97@example.com, 702-555-0197, ext. 44, desk 9'), 'p97@example.com, [contact through Nuke], [contact through Nuke], [contact through Nuke]');
+ROLLBACK;
 UPDATE public.observation_properties SET visibility = 'shown' WHERE property_key LIKE 'contact%';
 SELECT pg_temp.is('both shown: a page''s words as they are, the withheld rows too; a person''s, a paper''s, an account''s and a cleaned row''s stay masked', pg_temp.wrong('both_shown'), NULL);
+SELECT pg_temp.is('the key is back too', pg_temp.keyed(), '{"says": "Call 702-555-0151", "party_type": "Dealer 702-555-0151"}');
 SELECT pg_temp.is('a fact drawn from a withheld row is back', pg_temp.as_role('anon', NULL, (SELECT q FROM reads WHERE what = 'a fact drawn from a withheld row')), '1');
 SELECT pg_temp.is('what the service role read in full it reads the same', (SELECT string_agg(r.what, ', ') FROM (SELECT row_number() OVER () AS k, * FROM pg_temp.answers()) a JOIN before_answers b USING (k)
   JOIN reads r ON r.n = b.n WHERE b.who = 'service_role' AND pg_temp.contacts(b.answer) <> '' AND a.answer IS DISTINCT FROM b.answer), NULL);
 SELECT pg_temp.is('an account''s car: its own person reads it, another account does not', concat_ws(' | ', pg_temp.contacts(pg_temp.as_role('authenticated', :person, q)), pg_temp.contacts(pg_temp.as_role('authenticated', 'eeeeeeee-0000-4000-8000-000000000002', q))), 'e52 t52 | ')
   FROM (VALUES (format('SELECT description FROM public.vehicle_descriptions_read(ARRAY[%L::uuid])', pg_temp.car(52)))) x (q);
-SELECT pg_temp.is('the watch no longer asks for the rows that opened, and still asks for a person''s', (SELECT string_agg(right(w.row_id::text, 3), ' ' ORDER BY w.row_id) FROM public.contact_withheld_rows w WHERE w.row_id BETWEEN pg_temp.row_id(300) AND pg_temp.row_id(400) AND viewer_text.contact_withheld(w.relation, w.row_id)), '374 375 390');
+SELECT pg_temp.is('the listing that opened is off the list, a person''s stays on it, and so does what was read out of the words', (SELECT string_agg(right(w.row_id::text, 3), ' ' ORDER BY w.row_id) FROM public.contact_withheld_rows w
+  WHERE w.row_id BETWEEN pg_temp.row_id(300) AND pg_temp.row_id(400) AND viewer_text.contact_withheld(w.relation, w.row_id)), '371 372 373 374 375 390');
+SELECT pg_temp.is('the watch no longer asks for the listing that opened, and still asks for a person''s', pg_temp.sampled(), '390 | 390');
 UPDATE public.observation_properties SET visibility = 'hidden' WHERE property_key LIKE 'contact%';
 SELECT pg_temp.is('hidden: running text answers as masked does', pg_temp.same_as_before(), NULL);
 UPDATE public.observation_properties SET visibility = NULL WHERE property_key LIKE 'contact%';
@@ -454,34 +534,33 @@ UPDATE public.contact_redaction_rules SET enabled = false WHERE rule_key = 'emai
 SELECT pg_temp.is('a rule switched off: a structured value is what the mask makes of it', pg_temp.as_role('anon', NULL, format('SELECT description FROM public.vehicle_descriptions_read(ARRAY[%L::uuid])', pg_temp.car(51))),
   public.jsonb_redact_contact(jsonb_build_object('d', pg_temp.words(51))) ->> 'd');
 ROLLBACK;
-SELECT pg_temp.is('a row of a relation it does not know is no page', concat_ws(' ', viewer_text.is_page('vehicle_notes', pg_temp.row_id(381)), viewer_text.is_page(NULL, pg_temp.row_id(381)), viewer_text.is_page('comment_discoveries', NULL), viewer_text.is_page('vehicles', NULL), viewer_text.is_page('description_discoveries', pg_temp.row_id(1))), 'f f f f f');
+SELECT pg_temp.is('a row of a relation it does not know is no page', concat_ws(' ', viewer_text.is_page('vehicle_notes', pg_temp.row_id(381)), viewer_text.is_page(NULL, pg_temp.row_id(381)), viewer_text.is_page('comment_discoveries', pg_temp.row_id(371)), viewer_text.is_page('vehicles', NULL), viewer_text.is_page('description_discoveries', pg_temp.row_id(373))), 'f f f f f');
 SELECT pg_temp.is(who || ' does not change a label', pg_temp.as_role(who, u, 'UPDATE public.observation_properties SET visibility = ''shown'' WHERE property_key = ''contact_email'' RETURNING 1'), NULL) FROM (VALUES ('anon', NULL::uuid), ('authenticated', :person::uuid)) x (who, u);
 
--- 4. What is filed and what the readers open are the same rows and the same cars.
-SELECT pg_temp.is('the words kept on a car are filed when they are its page''s', (SELECT string_agg(right(c.vehicle_id::text, 2), ' ' ORDER BY c.vehicle_id) FROM (SELECT DISTINCT vehicle_id FROM public.contact_points WHERE found_field = 'description' AND vehicle_id IN (SELECT pg_temp.car(n) FROM generate_series(51, 57) n)) c),
-  (SELECT string_agg(right(v.id::text, 2), ' ' ORDER BY v.id) FROM public.vehicles v WHERE v.title = 'label case' AND viewer_text.is_page('vehicles', v.id)));
-SELECT pg_temp.is('they are 51, 54 and 57', (SELECT string_agg(right(v.id::text, 2), ' ' ORDER BY v.id) FROM public.vehicles v WHERE v.title = 'label case' AND viewer_text.is_page('vehicles', v.id)), '51 54 57');
-SELECT pg_temp.is('and a listing''s own words when they are its page''s', (SELECT string_agg(right(o.id::text, 3), ' ' ORDER BY o.id) FROM public.vehicle_observations o WHERE o.kind = 'listing' AND EXISTS (SELECT 1 FROM public.contact_points_in(o.content_text)) AND o.is_superseded IS NOT TRUE
+-- 4. What is filed is what the label opens: the same question of the same words.
+SELECT pg_temp.is('the words kept on a car are its page''s on 39, 51 and 57', (SELECT string_agg(right(v.id::text, 2), ' ' ORDER BY right(v.id::text, 2)) FROM public.vehicles v WHERE v.id = ANY (pg_temp.cars()) AND viewer_text.is_page('vehicles', v.id)), '39 51 57');
+SELECT pg_temp.is('and those are the ones filed', pg_temp.filed_cars(), '39 51 57');
+SELECT pg_temp.is('a listing''s own words are filed when they are its page''s', (SELECT string_agg(right(o.id::text, 3), ' ' ORDER BY o.id) FROM public.vehicle_observations o WHERE o.kind = 'listing' AND EXISTS (SELECT 1 FROM public.contact_points_in(o.content_text)) AND o.is_superseded IS NOT TRUE
     AND (viewer_text.is_page('vehicle_observations', o.id) IS DISTINCT FROM EXISTS (SELECT 1 FROM public.contact_points c WHERE c.observation_id = o.id AND c.found_field = 'content_text'))), NULL);
-SELECT pg_temp.is('the saved car is filed now, its page cited', pg_temp.points(354), 'phone +17025550154 description car 54, email p54@example.com description car 54');
-INSERT INTO public.user_vehicle_discoveries (user_id, vehicle_id, source_url, notes) VALUES (:person, pg_temp.car(51), 'https://reno.craigslist.org/cto/51.html', NULL), (:person, pg_temp.car(57), 'https://reno.craigslist.org/cto/57.html', pg_temp.words(57));
-SELECT pg_temp.is('saving a car leaves its page''s contacts; a note that is what the description says takes them away', concat_ws(' | ', pg_temp.points(351), coalesce(pg_temp.points(357), 'none')), 'phone +17025550151 description car 51, email p51@example.com description car 51 | none');
-DELETE FROM public.user_vehicle_discoveries WHERE vehicle_id IN (pg_temp.car(51), pg_temp.car(57));
-SELECT public.contact_points_land('vehicle_observations', ARRAY[pg_temp.row_id(357)]);
+SELECT pg_temp.is('a page is landed on by its own source''s row, not a shop''s', concat_ws(' ', public.contact_points_landing(pg_temp.car(55), 'https://reno.craigslist.org/cto/88.html') = pg_temp.row_id(388), public.contact_points_landing(pg_temp.car(55), 'https://example.com/78') IS NULL), 't t');
+INSERT INTO public.user_vehicle_discoveries (user_id, vehicle_id, source_url, notes) VALUES (:person, pg_temp.car(51), 'https://reno.craigslist.org/cto/51.html', NULL);
+SELECT pg_temp.is('saving a car takes what its description says off the list', pg_temp.filed_cars(), '39 57');
+DELETE FROM public.user_vehicle_discoveries WHERE vehicle_id = pg_temp.car(51);
+SELECT public.contact_points_land('vehicle_observations', ARRAY[pg_temp.row_id(351)]);
+SELECT pg_temp.is('and back it comes', pg_temp.filed_cars(), '39 51 57');
 
 -- 5. Applied again: nothing moves.
-CREATE TEMP TABLE after_state AS SELECT pg_temp.readers() AS readers, pg_temp.watch() AS filters, pg_temp.filed() AS points;
 \ir ../migrations/20261231002500_contact_label_reaches_page_text.sql
 SELECT pg_temp.ok('a second apply changes no reader, no filter of the watch, no contact point and no label', (SELECT (readers, filters, points) IS NOT DISTINCT FROM (SELECT ROW (pg_temp.readers(), pg_temp.watch(),
-  pg_temp.filed())) FROM after_state) AND (SELECT string_agg(visibility, ' ' ORDER BY property_key) FROM public.observation_properties WHERE property_key LIKE 'contact%') = 'masked shown');
-SELECT pg_temp.is('the watch runs its new filters', (SELECT count(*)::text FROM public.private_row_probes WHERE sample_filter LIKE '%viewer_text.contact_%'), '5');
-DO $$ DECLARE r record; BEGIN FOR r IN SELECT * FROM public.private_row_probes WHERE sample_filter LIKE '%viewer_text.contact_%' LOOP EXECUTE format('SELECT count(*) FROM public.%I x WHERE %s', r.relation, r.sample_filter); END LOOP; END $$;
+  pg_temp.filed())) FROM applied_state) AND (SELECT string_agg(visibility, ' ' ORDER BY property_key) FROM public.observation_properties WHERE property_key LIKE 'contact%') = 'masked shown');
+SELECT pg_temp.is('two filters of the watch ask whose words they are, once each', (SELECT string_agg(rank || ' ' || (length(sample_filter) - length(replace(sample_filter, 'viewer_text.is_page', ''))) / length('viewer_text.is_page'), ', ' ORDER BY rank) FROM public.private_row_probes WHERE sample_filter LIKE '%viewer_text.is_page%'), '52 1, 55 1');
 
 -- 6. The undo, with the label left on shown.
 \ir ../rollbacks/20261231002500_contact_label_reaches_page_text_down.sql
 SELECT pg_temp.is('undone: every reader, the watch and the filed contacts as they were', concat_ws(' ', readers = pg_temp.readers(), filters = pg_temp.watch(),
   points = pg_temp.filed()), 't t t') FROM before_state;
 SELECT pg_temp.is('and every answer, whatever the label says', pg_temp.same_as_before(), NULL);
+SELECT pg_temp.is('the car that a saved one was merged into is filed as before', pg_temp.points(335), 'phone +17025550135 description car 35, email p35@example.com description car 35');
 SELECT pg_temp.ok('the column is gone', NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.contact_redaction_rules'::regclass AND attname = 'property_key' AND NOT attisdropped));
 \ir ../rollbacks/20261231002500_contact_label_reaches_page_text_down.sql
 

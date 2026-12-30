@@ -267,12 +267,12 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    connected to the data. then its as simple as labeling that".)
    - From a public page: file it as a typed value with its source, page, row and car. A phone number or email address in an
      ad or an auction comment is a row of `contact_points`, and the label on its type (`observation_properties.visibility`:
-     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`, and in the words a page
-     is quoted with. A reader that hands a visitor text calls `viewer_text.public_words(words, relation, row id)`, naming the
-     row the words come from: a public page's follow the label, a person's, a paper's and our own notes stay masked. Two masks
-     outside the database do not follow it yet: `nuke_frontend/src/lib/redactContact.ts` and the API functions'
-     `_shared/vehicleReader.ts`. Do not call such a value private or a leak, and do not write another mask or hide another
-     row for it.
+     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`, and in the text of an ad.
+     A reader that hands a visitor an ad's text calls `viewer_text.public_words(words, relation, row id)`, naming the row the
+     words come from: a page's follow the label, and a person's, a paper's and our own notes stay masked. `viewer_text.is_page`
+     is the one place that tells them apart. What does not follow the label yet is listed at the top of
+     `supabase/migrations/20261231002500_contact_label_reaches_page_text.sql`. Do not call such a value private or a leak, and
+     do not write another mask or hide another row for it.
    - From a user: land the row with the user's key, so row-level security closes it there. Do not sort it later by what it
      looks like.
 

@@ -1,38 +1,40 @@
--- One label decides what a visitor reads of a phone number or an email address printed on a public page.
+-- One label decides what a visitor reads of a phone number or an email address in the text of a public ad.
 --
 -- WHY. Skylar, 2026-12-30: "its as simple as labeling that with rls or sql to display of hide that data". 20261230223700 filed these values by type and put the
---   label on the type (observation_properties.visibility). Only its own reader followed the label. The masks on running text and the rows hidden whole did not.
+--   label on the type (observation_properties.visibility). Only its own reader followed the label. The masks on running text and the listings hidden whole did not.
 -- WHAT A LABEL DOES from here on, each type by itself.
---   shown             a visitor reads a public page's words as the page has them.
+--   shown             a visitor reads the ad's words as the page has them.
 --   masked, hidden    as before this file: a mark stands where the contact was. Hidden leaves the mark too, since a quotation has to say that something is missing.
 --   To show the phone numbers:  UPDATE public.observation_properties SET visibility = 'shown' WHERE property_key = 'contact_phone';
---   A row on contact_withheld_rows opens when every type is shown, because a policy cannot take a word out of a row. What a visitor misses until then, counted on
---   2026-12-30: the listing row itself. Of the 2,032 listings on the list none had a fact drawn from it, and each still stands on its car's page through its event.
--- WHAT STAYS MASKED WHATEVER THE LABEL SAYS, because it is not a public page: a car with an account on it, a note a person typed that stands as the car's
---   description, a row a person sent or that comes from a person's or our own source, shop paper, and a row that an eBay account deletion has cleaned. An answer
---   put together from several rows stays masked when one of them is such a row. Also the boxes of a car's own labels (field_evidence, extraction_metadata) that hold
---   a phone number: it is no make, model or place, and the number is filed as what it is.
+--   A listing on contact_withheld_rows opens when every type is shown, because a policy cannot take a word out of a row.
+-- WHOSE WORDS THEY ARE is asked in one place, viewer_text.is_page, by the readers and by contact_points_land. Words stay masked whatever the label says when they
+--   are not a page's: a row a person sent, a source that publishes no pages (a person's, a shop's paper, our own notes), a row an eBay account deletion has cleaned,
+--   and the words on a car with an account or a saved row on it or on a car merged into it, since a merge carries words over and leaves behind what tells whose
+--   they are.
+-- WHAT THE LABEL DOES NOT REACH.
+--   Always masked: what an agent read out of the words (comment_discoveries, description_discoveries), which names no row it came from; the boxes of a car's own
+--     labels that hold a phone number; ads landed by two importers that take contacts out before the row is written (batch-extract-snapshots, vinCitation).
+--   Never masked, as before: the text of auction comments and the excerpts of the site's search.
+--   Masked outside the database until a change of their own: the web server's (nuke_frontend/src/lib/redactContact.ts) and the API functions'
+--     (supabase/functions/_shared/vehicleReader.ts).
 -- OBJECTS.
 --   viewer_text.contact_types_closed()        the types not labelled shown. The one place the older masks read the label.
---   viewer_text.is_page(relation, id)         whether the words kept in a row are a public page's. The tests contact_points_land files by.
+--   viewer_text.page_categories()             the kinds of source that publish pages. A kind that is not listed does not.
+--   viewer_text.is_page(relation, id)         whether the words kept in a row are a public page's: vehicle_observations, vehicles, auction_comments. Else false.
 --   viewer_text.public_words(words, relation, id)   the words of that row as a visitor reads them (text, and jsonb).
---   contact_redaction_rules.property_key      the type a rule is about (empty: a key that can hold any contact).
---   Patched in place, one call each, naming the row the words come from: text_for_viewer, observation_text_for_viewer, comment_reading, description_reading,
---   vehicle_descriptions_read, search_vehicles_fulltext, vehicle_row_public_projection, listing_work_plan_read, get_field_provenance, get_vehicle_specs (all
---   three), popup_vehicle_intel(uuid), retained_projection_verdicts_for. viewer_text.contact_withheld and the watch rows 52 to 56 ask the label too.
---   contact_points_land skipped the description of every car a signed-in person had filed. Now only when a note of theirs is what the description says; the
---   pages of those cars are read again here.
+--   contact_redaction_rules.property_key      the type a rule is about. Empty: a rule about keys, applied until every type is shown.
+--   Patched in place, one call each, naming the row the words come from: text_for_viewer, observation_text_for_viewer, vehicle_descriptions_read,
+--   search_vehicles_fulltext, vehicle_row_public_projection, listing_work_plan_read, get_field_provenance, get_vehicle_specs (all three), popup_vehicle_intel(uuid),
+--   retained_projection_verdicts_for. viewer_text.contact_withheld and the watch rows on listings ask the label too.
 -- COST. A text without a contact is settled by the mask itself, as before. The label is read for the few that hold one, and the row only once a type is shown.
--- NOT HERE. No observation, car or label changes value. Two masks outside the database follow in a change of their own: the web server's
---   (nuke_frontend/src/lib/redactContact.ts) and the API functions' (supabase/functions/_shared/vehicleReader.ts).
+-- NOT HERE. No observation, car or label changes value.
 -- Undo: supabase/rollbacks/20261231002500_contact_label_reaches_page_text_down.sql. Contract: supabase/sql/test_contact_label_reaches_page_text.sql.
 SET statement_timeout = '60s';
 SET lock_timeout = '5s';
 
 DO $guard$
 BEGIN
-  IF to_regprocedure('public.contact_points_land(text,uuid[])') IS NULL OR to_regprocedure('viewer_text.contact_withheld(text,uuid)') IS NULL
-     OR to_regprocedure('viewer_text.comment_reading(uuid)') IS NULL OR to_regprocedure('viewer_text.description_reading(uuid)') IS NULL THEN
+  IF to_regprocedure('public.contact_points_land(text,uuid[])') IS NULL OR to_regprocedure('viewer_text.contact_withheld(text,uuid)') IS NULL THEN
     RAISE EXCEPTION 'contact_label_reaches_page_text: 20261230223700 and 20261230064500 must be live first';
   END IF;
   IF (SELECT count(*) FROM public.observation_properties WHERE property_key IN ('contact_phone', 'contact_email')) <> 2 THEN
@@ -58,7 +60,7 @@ END $rules$;
 UPDATE public.contact_redaction_rules SET property_key = CASE rule_key WHEN 'email' THEN 'contact_email' ELSE 'contact_phone' END
  WHERE rule_key IN ('email', 'phone') AND property_key IS NULL;
 COMMENT ON COLUMN public.contact_redaction_rules.property_key IS
-  'The type of contact this rule is about (observation_properties.property_key). viewer_text.public_words applies the rules of the types not labelled shown. Empty: a rule about a key that can hold any contact, applied until every type is shown.';
+  'The type of contact this rule is about (observation_properties.property_key). viewer_text.public_words applies the rules of the types not labelled shown. Empty: a rule about keys, applied until every type is shown.';
 
 CREATE OR REPLACE FUNCTION viewer_text.contact_types_closed() RETURNS text[]
 LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path TO '' AS $f$
@@ -70,53 +72,65 @@ END $f$;
 COMMENT ON FUNCTION viewer_text.contact_types_closed() IS
   'The contact types a visitor does not read in full: those whose label (observation_properties.visibility) is not shown.';
 
+CREATE OR REPLACE FUNCTION viewer_text.page_categories() RETURNS text[]
+LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path TO '' AS $f$
+  SELECT ARRAY['auction', 'dealer', 'marketplace', 'classifieds', 'aggregator', 'forum', 'social_media', 'registry', 'museum', 'media', 'event']
+$f$;
+COMMENT ON FUNCTION viewer_text.page_categories() IS
+  'The kinds of source (observation_sources.category) that publish pages. Not here, so never a page''s: a person''s own source, documents, a shop''s records, an agent''s and our own notes, and any kind added later until it is listed.';
+
 CREATE OR REPLACE FUNCTION viewer_text.is_page(p_relation text, p_row_id uuid) RETURNS boolean
 LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path TO '' AS $f$
 BEGIN
   IF p_relation = 'vehicle_observations' THEN
-    -- It cites a public page, no person sent it, its source is not a person's or our own, and no eBay account deletion has cleaned it.
+    -- It cites a public page, its source publishes pages, no person sent it, and no eBay account deletion has cleaned it.
     RETURN EXISTS (
       SELECT 1 FROM public.vehicle_observations o JOIN public.observation_sources s ON s.id = o.source_id
-       WHERE o.id = p_row_id AND s.category NOT IN ('owner', 'documentation', 'agent', 'internal') AND public.is_public_page(o.source_url)
+       WHERE o.id = p_row_id AND s.category::text = ANY (viewer_text.page_categories()) AND public.is_public_page(o.source_url)
          AND o.submitted_by_user_id IS NULL AND NOT coalesce(o.observer_raw ? 'user_id', false)
          AND NOT coalesce(o.extraction_metadata -> 'privacy_redactions' @> '[{"reason": "ebay_marketplace_account_deletion"}]', false));
   ELSIF p_relation = 'vehicles' THEN
-    -- The words kept on a car: it has a page, no account is on it, its description was imported, and no note a person typed stands in it.
+    -- The words kept on a car. The car has a page, and neither it nor a car merged into it has an account, a description that was not imported, or a saved row.
     RETURN EXISTS (
-      SELECT 1 FROM public.vehicles v
-       WHERE v.id = p_row_id AND num_nonnulls(v.user_id, v.owner_id, v.uploaded_by, v.created_by_user_id) = 0
-         AND coalesce(v.description_source, 'source_imported') IN ('source_imported', 'external_import')
-         AND (public.is_public_page(v.listing_url) OR public.is_public_page(v.discovery_url) OR public.is_public_page(v.platform_url) OR public.is_public_page(v.bat_auction_url))
-         AND NOT EXISTS (SELECT 1 FROM public.user_vehicle_discoveries d WHERE d.vehicle_id = v.id AND position(nullif(btrim(d.notes), '') IN v.description) > 0));
+        SELECT 1 FROM public.vehicles v
+         WHERE v.id = p_row_id
+           AND (public.is_public_page(v.listing_url) OR public.is_public_page(v.discovery_url) OR public.is_public_page(v.platform_url) OR public.is_public_page(v.bat_auction_url)))
+      AND NOT EXISTS (
+        WITH RECURSIVE car (id) AS (SELECT p_row_id UNION SELECT m.id FROM car JOIN public.vehicles m ON m.merged_into_vehicle_id = car.id)
+        SELECT 1 FROM car JOIN public.vehicles v ON v.id = car.id
+         WHERE num_nonnulls(v.user_id, v.owner_id, v.uploaded_by, v.created_by_user_id) > 0
+            OR coalesce(v.description_source, 'source_imported') NOT IN ('source_imported', 'external_import')
+            OR EXISTS (SELECT 1 FROM public.user_vehicle_discoveries d WHERE d.vehicle_id = v.id));
   ELSIF p_relation = 'auction_comments' THEN
     RETURN EXISTS (SELECT 1 FROM public.auction_comments c WHERE c.id = p_row_id AND public.is_public_page(c.source_url));
-  ELSIF p_relation = 'description_discoveries' THEN
-    -- Read from the words kept on its car.
-    RETURN coalesce((SELECT viewer_text.is_page('vehicles', d.vehicle_id) FROM public.description_discoveries d WHERE d.id = p_row_id), false);
   END IF;
-  -- Read from the auction comments of its car, which stand on the auction's page. Anything else is not known to be a page.
-  RETURN coalesce(p_relation = 'comment_discoveries' AND p_row_id IS NOT NULL, false);
+  RETURN false;
 END $f$;
 COMMENT ON FUNCTION viewer_text.is_page(text, uuid) IS
-  'Whether the words kept in a row are a public page''s, for vehicle_observations, vehicles, auction_comments, comment_discoveries and description_discoveries. A person''s words, shop paper, our own notes and an account''s car are not. Any other relation: false.';
+  'Whether the words kept in a row are a public page''s, for vehicle_observations, vehicles and auction_comments; false for anything else. A person''s words, shop paper, our own notes, an account''s car and a car somebody saved are not. Asked by the readers (viewer_text.public_words) and by contact_points_land.';
 
 CREATE OR REPLACE FUNCTION viewer_text.public_words(p_words text, p_relation text, p_row_id uuid) RETURNS text
 LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path TO '' AS $f$
 DECLARE
   v_masked text := public.text_redact_contact(p_words);
   v_closed text[];
-  v_type text;
-  v_rule record;
+  v_shown text;
+  r record;
 BEGIN
   IF v_masked IS NOT DISTINCT FROM p_words THEN RETURN p_words; END IF;
   v_closed := viewer_text.contact_types_closed();
   IF cardinality(v_closed) = 2 OR NOT viewer_text.is_page(p_relation, p_row_id) THEN RETURN v_masked; END IF;
-  FOREACH v_type IN ARRAY v_closed LOOP
-    SELECT c.pattern, c.replacement INTO v_rule FROM public.contact_redaction_rules c WHERE c.property_key = v_type AND c.action = 'redact';
-    IF NOT FOUND THEN RETURN v_masked; END IF;
-    p_words := regexp_replace(p_words, v_rule.pattern, v_rule.replacement, 'g');
+  IF cardinality(v_closed) = 0 THEN RETURN p_words; END IF;
+  FOR r IN SELECT c.* FROM public.contact_redaction_rules c WHERE c.property_key = ANY (v_closed) AND c.action = 'redact' ORDER BY c.ordinal LOOP
+    p_words := regexp_replace(p_words, r.pattern, r.replacement, 'g');
   END LOOP;
-  RETURN p_words;
+  -- A number written right after an address that is shown is seen by its rule only once the address is out, and a type can lose its rule. So what the whole mask still
+  -- takes out of the answer has to be of the shown types alone.
+  v_shown := p_words;
+  FOR r IN SELECT c.* FROM public.contact_redaction_rules c WHERE c.property_key <> ALL (v_closed) AND c.action = 'redact' ORDER BY c.ordinal LOOP
+    v_shown := regexp_replace(v_shown, r.pattern, r.replacement, 'g');
+  END LOOP;
+  RETURN CASE WHEN public.text_redact_contact(p_words) IS NOT DISTINCT FROM v_shown THEN p_words ELSE v_masked END;
 END $f$;
 COMMENT ON FUNCTION viewer_text.public_words(text, text, uuid) IS
   'The words of a row as a visitor reads them. A public page''s words follow the label of each contact type (observation_properties.visibility); in any other row every contact is masked. The caller has already answered for a viewer tied to the car.';
@@ -124,10 +138,16 @@ COMMENT ON FUNCTION viewer_text.public_words(text, text, uuid) IS
 CREATE OR REPLACE FUNCTION viewer_text.public_words(p_words jsonb, p_relation text, p_row_id uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path TO '' AS $f$
 DECLARE
-  v_masked jsonb := public.jsonb_redact_contact(p_words);
+  v_masked jsonb;
   v_closed text[];
   v_rules jsonb;
+  v_shown jsonb;
 BEGIN
+  IF jsonb_typeof(p_words) NOT IN ('object', 'array') THEN
+    -- The mask leaves a value that stands by itself as it is, so it goes in as a list of one.
+    RETURN viewer_text.public_words(jsonb_build_array(p_words), p_relation, p_row_id) -> 0;
+  END IF;
+  v_masked := public.jsonb_redact_contact(p_words);
   IF v_masked IS NOT DISTINCT FROM p_words THEN RETURN p_words; END IF;
   v_closed := viewer_text.contact_types_closed();
   IF cardinality(v_closed) = 2 OR NOT viewer_text.is_page(p_relation, p_row_id) OR EXISTS (
@@ -139,10 +159,14 @@ BEGIN
     RETURN v_masked;
   END IF;
   IF cardinality(v_closed) = 0 THEN RETURN p_words; END IF;
-  SELECT jsonb_agg(to_jsonb(c) ORDER BY c.ordinal) INTO v_rules FROM public.contact_redaction_rules c
-   WHERE c.enabled AND (c.property_key IS NULL OR c.property_key = ANY (v_closed))
-  HAVING count(DISTINCT c.property_key) = cardinality(v_closed);
-  RETURN CASE WHEN v_rules IS NULL THEN v_masked ELSE public.jsonb_redact_contact_leaves(p_words, v_rules) END;
+  SELECT jsonb_agg(to_jsonb(c) ORDER BY c.ordinal) FILTER (WHERE c.property_key IS NULL OR c.property_key = ANY (v_closed)),
+         jsonb_agg(to_jsonb(c) ORDER BY c.ordinal) FILTER (WHERE c.property_key <> ALL (v_closed))
+    INTO v_rules, v_shown FROM public.contact_redaction_rules c WHERE c.enabled
+  HAVING count(DISTINCT c.property_key) FILTER (WHERE c.property_key = ANY (v_closed)) = cardinality(v_closed);
+  IF v_rules IS NULL THEN RETURN v_masked; END IF;
+  p_words := public.jsonb_redact_contact_leaves(p_words, v_rules);
+  -- As above: what the whole mask still takes out of the answer has to be of the shown types alone.
+  RETURN CASE WHEN public.jsonb_redact_contact(p_words) IS NOT DISTINCT FROM public.jsonb_redact_contact_leaves(p_words, v_shown) THEN p_words ELSE v_masked END;
 END $f$;
 COMMENT ON FUNCTION viewer_text.public_words(jsonb, text, uuid) IS
   'viewer_text.public_words(text, text, uuid) for a structured value, leaf by leaf. One that names observations (id, observation_id, source_observation_id) opens only when each of them is a page''s.';
@@ -150,12 +174,12 @@ COMMENT ON FUNCTION viewer_text.public_words(jsonb, text, uuid) IS
 DO $acl$
 DECLARE f text;
 BEGIN
-  FOREACH f IN ARRAY ARRAY['contact_types_closed()', 'is_page(text, uuid)', 'public_words(text, text, uuid)', 'public_words(jsonb, text, uuid)'] LOOP
+  FOREACH f IN ARRAY ARRAY['contact_types_closed()', 'page_categories()', 'is_page(text, uuid)'] LOOP
     EXECUTE format('REVOKE ALL ON FUNCTION viewer_text.%s FROM PUBLIC', f);
-    -- Readers that run as whoever asks call these. The API does not expose this schema.
     EXECUTE format('GRANT EXECUTE ON FUNCTION viewer_text.%s TO anon, authenticated, service_role', f);
   END LOOP;
 END $acl$;
+-- public_words is called by readers that run as whoever asks, and everybody may call those. The API does not expose this schema.
 
 CREATE OR REPLACE FUNCTION viewer_text.contact_withheld(p_relation text, p_row_id uuid) RETURNS boolean
 LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path TO '' AS $function$
@@ -171,8 +195,6 @@ LANGUAGE sql AS $f$
   VALUES
   ('public.text_for_viewer(public.vehicle_observations)', $a$public.text_redact_contact(o.content_text)$a$, $b$viewer_text.public_words(o.content_text, 'vehicle_observations', o.id)$b$),
   ('viewer_text.observation_text_for_viewer(uuid)', $a$RETURN v_masked;$a$, $b$RETURN viewer_text.public_words(v_text, 'vehicle_observations', p_observation_id);$b$),
-  ('viewer_text.comment_reading(uuid)', $a$public.jsonb_redact_contact(r.raw_extraction)$a$, $b$viewer_text.public_words(r.raw_extraction, 'comment_discoveries', r.id)$b$),
-  ('viewer_text.description_reading(uuid)', $a$public.jsonb_redact_contact(r.raw_extraction)$a$, $b$viewer_text.public_words(r.raw_extraction, 'description_discoveries', r.id)$b$),
   ('public.popup_vehicle_intel(uuid)', $a$public.text_redact_contact(a.content_text)$a$, $b$viewer_text.public_words(a.content_text, 'auction_comments', a.source_comment_id)$b$),
   ('public.popup_vehicle_intel(uuid)', $a$public.jsonb_redact_contact(a.structured_data)$a$, $b$viewer_text.public_words(a.structured_data, 'auction_comments', a.source_comment_id)$b$),
   ('public.vehicle_descriptions_read(uuid[])', $a$public.jsonb_redact_contact(jsonb_build_object('description', v.description))$a$,
@@ -182,11 +204,9 @@ LANGUAGE sql AS $f$
   -- It takes any row a caller hands it: an id that is not one leaves the words masked instead of failing the read.
   ('public.vehicle_row_public_projection(jsonb)', $a$public.text_redact_contact(m.j ->> 'description')$a$,
    $b$viewer_text.public_words(m.j ->> 'description', 'vehicles', CASE WHEN pg_input_is_valid(m.j ->> 'id', 'uuid') THEN (m.j ->> 'id')::uuid END)$b$),
-  ('public.vehicle_row_public_projection(jsonb)', $a$public.jsonb_redact_contact(r.j -> 'origin_metadata')$a$,
-   $b$viewer_text.public_words(r.j -> 'origin_metadata', 'vehicles', CASE WHEN pg_input_is_valid(r.j ->> 'id', 'uuid') THEN (r.j ->> 'id')::uuid END)$b$),
   ('public.listing_work_plan_read(uuid)', $a$public.text_redact_contact(v.description)$a$, $b$viewer_text.public_words(v.description, 'vehicles', v.id)$b$),
-  ('public.listing_work_plan_read(uuid)', $a$public.jsonb_redact_contact(item - 'extra')$a$, $b$viewer_text.public_words(item - 'extra', 'vehicles', v.id)$b$),
-  ('public.get_field_provenance(uuid,text)', $a$_res := public.jsonb_redact_contact(_res);$a$, $b$_res := viewer_text.public_words(_res, 'vehicles', p_vehicle_id);$b$),
+  ('public.listing_work_plan_read(uuid)', $a$public.text_redact_contact(item->>'text')$a$, $b$viewer_text.public_words(item->>'text', 'vehicle_observations', r.id)$b$),
+  ('public.get_field_provenance(uuid,text)', $a$public.text_redact_contact(left(o.content_text,440))$a$, $b$viewer_text.public_words(left(o.content_text,440), 'vehicle_observations', o.id)$b$),
   ('public.get_field_provenance(uuid,text)', $a$where w.relation = 'vehicle_observations' and w.row_id in (o.id, a.id)))$a$,
    $b$where w.relation = 'vehicle_observations' and w.row_id in (o.id, a.id) and viewer_text.contact_withheld(w.relation, w.row_id)))$b$),
   ('public.retained_projection_verdicts_for(uuid[])', $a$WHERE w.relation = 'vehicle_observations' AND w.row_id IN (p.id, o.id))$a$,
@@ -202,11 +222,13 @@ LANGUAGE sql AS $f$
   ('public.get_vehicle_specs(uuid[],boolean,jsonb)', $a$(SELECT public.jsonb_redact_contact(jsonb_build_object($a$, $b$(SELECT viewer_text.public_words(jsonb_build_object($b$),
   ('public.get_vehicle_specs(uuid[],boolean,jsonb)', $a$'limitation',structured_data->'limitation')) AS words) quoted$a$,
    $b$'limitation',structured_data->'limitation'),'vehicle_observations',id) AS words) quoted$b$),
-  -- What a person typed kept a car's description out of the contact points for good; now only while it stands in it.
+  -- The filing asks the same question of the same words. A description that holds no contact is not asked about.
+  ('public.contact_points_land(text,uuid[])', $a$s.category NOT IN ('owner', 'documentation', 'agent', 'internal')$a$, $b$s.category::text = ANY (viewer_text.page_categories())$b$),
   ('public.contact_points_land(text,uuid[])', $a$-- A car a signed-in person filed through ingest: their notes become its description, and only this table names them.
            AND NOT EXISTS (SELECT 1 FROM public.user_vehicle_discoveries d WHERE d.vehicle_id = v.id)$a$,
-   $b$-- A note a signed-in person typed when they filed the car stood as its description until 20261230231500, and only this table names it.
-           AND NOT EXISTS (SELECT 1 FROM public.user_vehicle_discoveries d WHERE d.vehicle_id = v.id AND position(nullif(btrim(d.notes), '') IN v.description) > 0)$b$)
+   $b$-- Nor words a person typed, on this car or on one merged into it.
+           AND CASE WHEN public.may_hold_contact(v.description) THEN viewer_text.is_page('vehicles', v.id) ELSE false END$b$),
+  ('public.contact_points_landing(uuid,text)', $a$s.category NOT IN ('owner', 'documentation', 'agent', 'internal')$a$, $b$s.category::text = ANY (viewer_text.page_categories())$b$)
 $f$;
 DO $readers$
 DECLARE
@@ -228,9 +250,9 @@ BEGIN
 END $readers$;
 
 COMMENT ON COLUMN public.observation_properties.visibility IS
-  'The label on a type whose values come from public pages. shown = a visitor sees the value; masked = a visitor sees that there is one, its page and its cars, and **** for the value; hidden = nothing. NULL = not labelled. Followed by vehicle_contact_points. For the contact types it also decides the words a public page is quoted with (viewer_text.public_words): shown leaves them as the page has them, anything else puts a mark where the contact was. A row on contact_withheld_rows opens when every contact type is shown.';
+  'The label on a type whose values come from public pages. shown = a visitor sees the value; masked = a visitor sees that there is one, its page and its cars, and **** for the value; hidden = nothing. NULL = not labelled. Followed by vehicle_contact_points. For the contact types it also decides the words a public ad is quoted with (viewer_text.public_words): shown leaves them as the page has them, anything else puts a mark where the contact was. A listing on contact_withheld_rows opens when every contact type is shown.';
 COMMENT ON TABLE public.contact_withheld_rows IS
-  'Listing observations whose title, trim, model or item-specific box holds a phone number or an email: ids only, never the text. Policy vo_contact_withheld_read shows them only to a viewer tied to the car. Written by trg_listing_contact_withheld and contact_withheld_scan; service_role takes a row off by deleting its entry. The label opens a public page''s rows while every contact type is shown (viewer_text.contact_withheld).';
+  'Rows withheld whole because a phone number or an email stands where no mask reaches: listing observations (title, trim, model or an item-specific box) and what an agent read out of comments and descriptions. Ids only, never the text. The read policies show them only to a viewer tied to the car. Written by trg_listing_contact_withheld, trg_reading_contact_withheld and the two scans; service_role takes a row off by deleting its entry. The label opens a public page''s listing while every contact type is shown (viewer_text.contact_withheld); a reading stays withheld.';
 COMMENT ON FUNCTION viewer_text.contact_withheld(text, uuid) IS
   'Whether one row is withheld from a visitor, for the read policies: it is on contact_withheld_rows, and either a contact type is not labelled shown or its words are not a public page''s. It answers for an id the caller already has; it cannot list ids.';
 COMMENT ON FUNCTION public.text_for_viewer(public.vehicle_observations) IS
@@ -238,29 +260,17 @@ COMMENT ON FUNCTION public.text_for_viewer(public.vehicle_observations) IS
 COMMENT ON FUNCTION public.vehicle_descriptions_read(uuid[]) IS
   'Vehicle descriptions for up to 200 cars: as captured for a tied viewer, for anyone else phone numbers and e-mail addresses are masked, or follow the label of their type when the words are a public page''s. Read this instead of selecting vehicles.description.';
 
--- The four-hourly watch: a row that the label opens is not an exposure.
-UPDATE public.private_row_probes SET sample_filter = replace(sample_filter, ' ORDER BY random()', ' AND viewer_text.contact_withheld(w.relation, w.row_id) ORDER BY random()')
- WHERE sample_filter LIKE '%public.contact_withheld_rows w WHERE w.relation = %' AND position('viewer_text.contact_withheld' IN sample_filter) = 0;
-UPDATE public.private_row_probes SET sample_filter = sample_filter || ' AND cardinality(viewer_text.contact_types_closed()) > 0'
- WHERE (sample_filter LIKE '%public.listing_labels_hold_contact(%' OR sample_filter LIKE '%public.reading_holds_contact(%') AND position('contact_types_closed' IN sample_filter) = 0;
+-- The four-hourly watch: a listing that the label opens is not an exposure. It reads the label itself, not through the functions it is there to check.
+UPDATE public.private_row_probes SET sample_filter = CASE WHEN sample_filter LIKE '% ORDER BY random() LIMIT %'
+         THEN replace(sample_filter, ' ORDER BY random() LIMIT ', ' AND (' || w.label || ' OR NOT viewer_text.is_page(w.relation, w.row_id)) ORDER BY random() LIMIT ')
+         ELSE sample_filter || ' AND (' || w.label || ' OR NOT viewer_text.is_page(''vehicle_observations'', x.id))' END
+  FROM (SELECT '(SELECT count(*) FROM public.observation_properties p WHERE p.property_key IN (''contact_phone'', ''contact_email'') AND p.visibility = ''shown'') < 2' AS label) w
+ WHERE relation = 'vehicle_observations' AND position('viewer_text.is_page' IN sample_filter) = 0
+   AND (sample_filter LIKE '%public.contact_withheld_rows w WHERE w.relation = ''vehicle_observations''%' OR sample_filter LIKE '%public.listing_labels_hold_contact(%');
 
--- The cars signed-in people filed: their pages are read again, one landing a page, for the words the old rule left out.
-DO $again$
-DECLARE v_ids uuid[];
-BEGIN
-  FOR v_ids IN
-    SELECT array_agg(x.id) FROM (
-      SELECT landing.id, row_number() OVER (ORDER BY landing.id) AS n
-        FROM (SELECT DISTINCT public.contact_points_landing(car.id, page.url) AS id
-                FROM (SELECT DISTINCT u.vehicle_id FROM public.user_vehicle_discoveries u) d JOIN public.vehicles v ON v.id = d.vehicle_id
-                CROSS JOIN LATERAL unnest(ARRAY[v.id, v.merged_into_vehicle_id]) car (id)
-                CROSS JOIN LATERAL unnest(ARRAY[v.listing_url, v.discovery_url, v.platform_url, v.bat_auction_url]) page (url)
-               WHERE public.may_hold_contact(v.description) AND car.id IS NOT NULL AND page.url IS NOT NULL) landing
-       WHERE landing.id IS NOT NULL) x
-     GROUP BY (x.n - 1) / 100 LOOP
-    PERFORM public.contact_points_land('vehicle_observations', v_ids);
-  END LOOP;
-END $again$;
+-- What was filed by the wider test is read again: a source that publishes no pages, and the words of a car that are not its page's.
+SELECT public.contact_points_land('vehicle_observations', ARRAY(SELECT DISTINCT c.observation_id FROM public.contact_points c JOIN public.observation_sources s ON s.id = c.source_id
+  WHERE c.observation_id IS NOT NULL AND (s.category::text <> ALL (viewer_text.page_categories()) OR (c.found_field = 'description' AND NOT viewer_text.is_page('vehicles', c.vehicle_id)))));
 
 DO $verify$
 BEGIN

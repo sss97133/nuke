@@ -1,5 +1,6 @@
 -- Undo of 20261231002500_contact_label_reaches_page_text.sql: the older masks and the withheld rows ignore the label again, whatever it says.
--- No observation, car or label was changed. The contact points stay; those read from a car's description because of this change are read again by the old rule.
+-- No observation, car or label was changed. A contact point that the stricter filing took away comes back when its page is next read; those of cars that a saved car was merged
+-- into are read again here.
 SET statement_timeout = '60s';
 SET lock_timeout = '5s';
 
@@ -9,8 +10,6 @@ LANGUAGE sql AS $f$
   VALUES
   ('public.text_for_viewer(public.vehicle_observations)', $a$public.text_redact_contact(o.content_text)$a$, $b$viewer_text.public_words(o.content_text, 'vehicle_observations', o.id)$b$),
   ('viewer_text.observation_text_for_viewer(uuid)', $a$RETURN v_masked;$a$, $b$RETURN viewer_text.public_words(v_text, 'vehicle_observations', p_observation_id);$b$),
-  ('viewer_text.comment_reading(uuid)', $a$public.jsonb_redact_contact(r.raw_extraction)$a$, $b$viewer_text.public_words(r.raw_extraction, 'comment_discoveries', r.id)$b$),
-  ('viewer_text.description_reading(uuid)', $a$public.jsonb_redact_contact(r.raw_extraction)$a$, $b$viewer_text.public_words(r.raw_extraction, 'description_discoveries', r.id)$b$),
   ('public.popup_vehicle_intel(uuid)', $a$public.text_redact_contact(a.content_text)$a$, $b$viewer_text.public_words(a.content_text, 'auction_comments', a.source_comment_id)$b$),
   ('public.popup_vehicle_intel(uuid)', $a$public.jsonb_redact_contact(a.structured_data)$a$, $b$viewer_text.public_words(a.structured_data, 'auction_comments', a.source_comment_id)$b$),
   ('public.vehicle_descriptions_read(uuid[])', $a$public.jsonb_redact_contact(jsonb_build_object('description', v.description))$a$,
@@ -20,11 +19,9 @@ LANGUAGE sql AS $f$
   -- It takes any row a caller hands it: an id that is not one leaves the words masked instead of failing the read.
   ('public.vehicle_row_public_projection(jsonb)', $a$public.text_redact_contact(m.j ->> 'description')$a$,
    $b$viewer_text.public_words(m.j ->> 'description', 'vehicles', CASE WHEN pg_input_is_valid(m.j ->> 'id', 'uuid') THEN (m.j ->> 'id')::uuid END)$b$),
-  ('public.vehicle_row_public_projection(jsonb)', $a$public.jsonb_redact_contact(r.j -> 'origin_metadata')$a$,
-   $b$viewer_text.public_words(r.j -> 'origin_metadata', 'vehicles', CASE WHEN pg_input_is_valid(r.j ->> 'id', 'uuid') THEN (r.j ->> 'id')::uuid END)$b$),
   ('public.listing_work_plan_read(uuid)', $a$public.text_redact_contact(v.description)$a$, $b$viewer_text.public_words(v.description, 'vehicles', v.id)$b$),
-  ('public.listing_work_plan_read(uuid)', $a$public.jsonb_redact_contact(item - 'extra')$a$, $b$viewer_text.public_words(item - 'extra', 'vehicles', v.id)$b$),
-  ('public.get_field_provenance(uuid,text)', $a$_res := public.jsonb_redact_contact(_res);$a$, $b$_res := viewer_text.public_words(_res, 'vehicles', p_vehicle_id);$b$),
+  ('public.listing_work_plan_read(uuid)', $a$public.text_redact_contact(item->>'text')$a$, $b$viewer_text.public_words(item->>'text', 'vehicle_observations', r.id)$b$),
+  ('public.get_field_provenance(uuid,text)', $a$public.text_redact_contact(left(o.content_text,440))$a$, $b$viewer_text.public_words(left(o.content_text,440), 'vehicle_observations', o.id)$b$),
   ('public.get_field_provenance(uuid,text)', $a$where w.relation = 'vehicle_observations' and w.row_id in (o.id, a.id)))$a$,
    $b$where w.relation = 'vehicle_observations' and w.row_id in (o.id, a.id) and viewer_text.contact_withheld(w.relation, w.row_id)))$b$),
   ('public.retained_projection_verdicts_for(uuid[])', $a$WHERE w.relation = 'vehicle_observations' AND w.row_id IN (p.id, o.id))$a$,
@@ -40,11 +37,13 @@ LANGUAGE sql AS $f$
   ('public.get_vehicle_specs(uuid[],boolean,jsonb)', $a$(SELECT public.jsonb_redact_contact(jsonb_build_object($a$, $b$(SELECT viewer_text.public_words(jsonb_build_object($b$),
   ('public.get_vehicle_specs(uuid[],boolean,jsonb)', $a$'limitation',structured_data->'limitation')) AS words) quoted$a$,
    $b$'limitation',structured_data->'limitation'),'vehicle_observations',id) AS words) quoted$b$),
-  -- What a person typed kept a car's description out of the contact points for good; now only while it stands in it.
+  -- The filing asks the same question of the same words. A description that holds no contact is not asked about.
+  ('public.contact_points_land(text,uuid[])', $a$s.category NOT IN ('owner', 'documentation', 'agent', 'internal')$a$, $b$s.category::text = ANY (viewer_text.page_categories())$b$),
   ('public.contact_points_land(text,uuid[])', $a$-- A car a signed-in person filed through ingest: their notes become its description, and only this table names them.
            AND NOT EXISTS (SELECT 1 FROM public.user_vehicle_discoveries d WHERE d.vehicle_id = v.id)$a$,
-   $b$-- A note a signed-in person typed when they filed the car stood as its description until 20261230231500, and only this table names it.
-           AND NOT EXISTS (SELECT 1 FROM public.user_vehicle_discoveries d WHERE d.vehicle_id = v.id AND position(nullif(btrim(d.notes), '') IN v.description) > 0)$b$)
+   $b$-- Nor words a person typed, on this car or on one merged into it.
+           AND CASE WHEN public.may_hold_contact(v.description) THEN viewer_text.is_page('vehicles', v.id) ELSE false END$b$),
+  ('public.contact_points_landing(uuid,text)', $a$s.category NOT IN ('owner', 'documentation', 'agent', 'internal')$a$, $b$s.category::text = ANY (viewer_text.page_categories())$b$)
 $f$;
 DO $readers$
 DECLARE
@@ -65,9 +64,8 @@ BEGIN
   END LOOP;
 END $readers$;
 
-UPDATE public.private_row_probes SET sample_filter = replace(replace(sample_filter, ' AND viewer_text.contact_withheld(w.relation, w.row_id) ORDER BY random()', ' ORDER BY random()'),
-         ' AND cardinality(viewer_text.contact_types_closed()) > 0', '')
- WHERE sample_filter LIKE '%viewer_text.contact_withheld(w.relation, w.row_id)%' OR sample_filter LIKE '%viewer_text.contact_types_closed()%';
+UPDATE public.private_row_probes SET sample_filter = regexp_replace(sample_filter, ' AND \(\(SELECT count\(\*\) FROM public\.observation_properties p WHERE [^<]* < 2 OR NOT viewer_text\.is_page\([^()]*\)\)', '')
+ WHERE position('viewer_text.is_page' IN sample_filter) > 0;
 
 CREATE OR REPLACE FUNCTION viewer_text.contact_withheld(p_relation text, p_row_id uuid) RETURNS boolean
 LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path TO '' AS $function$
@@ -84,11 +82,13 @@ COMMENT ON FUNCTION public.text_for_viewer(public.vehicle_observations) IS
   'content_text as the caller may see it: whole for the submitter and for viewers tied to the vehicle, contact details masked for anyone else. Select it from the API as content_text:text_for_viewer.';
 COMMENT ON FUNCTION public.vehicle_descriptions_read(uuid[]) IS
   'Vehicle descriptions for up to 200 cars: as captured for a tied viewer, without phone numbers and e-mail addresses for anyone else. Read this instead of selecting vehicles.description.';
-DROP FUNCTION IF EXISTS viewer_text.public_words(text, text, uuid), viewer_text.public_words(jsonb, text, uuid), viewer_text.is_page(text, uuid), viewer_text.contact_types_closed();
+DROP FUNCTION IF EXISTS viewer_text.public_words(text, text, uuid), viewer_text.public_words(jsonb, text, uuid), viewer_text.is_page(text, uuid), viewer_text.page_categories(), viewer_text.contact_types_closed();
 
-SELECT public.contact_points_land('vehicle_observations', ARRAY(SELECT DISTINCT c.observation_id FROM public.contact_points c
-  WHERE c.found_field = 'description' AND c.vehicle_id IN (SELECT unnest(ARRAY[v.id, v.merged_into_vehicle_id]) FROM public.vehicles v
-    WHERE EXISTS (SELECT 1 FROM public.user_vehicle_discoveries d WHERE d.vehicle_id = v.id))));
+-- A car that somebody's saved car was merged into: the old rule files its description, so its pages are read again.
+SELECT public.contact_points_land('vehicle_observations', ARRAY(SELECT DISTINCT public.contact_points_landing(v.id, page.url)
+  FROM public.user_vehicle_discoveries d JOIN public.vehicles m ON m.id = d.vehicle_id JOIN public.vehicles v ON v.id = m.merged_into_vehicle_id
+  CROSS JOIN LATERAL unnest(ARRAY[v.listing_url, v.discovery_url, v.platform_url, v.bat_auction_url]) page (url)
+ WHERE page.url IS NOT NULL AND public.may_hold_contact(v.description)));
 
 DO $rules$
 BEGIN
