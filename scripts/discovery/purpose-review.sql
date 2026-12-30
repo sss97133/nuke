@@ -61,7 +61,10 @@ WITH latest AS (
 ), history_path(step, relation) AS (
   -- Curated dependencies of the current personal work history question.
   -- These are investigation leads. Never send catalog text to a launcher.
-  VALUES (1,'contractor_work_contributions'), (1,'provider_record_confirmations'),
+  -- Planned location is a separate check from evidence of work. Review in step order.
+  VALUES (11,'facility_reservations'), (11,'facility_reservation_confirmations'),
+         (12,'facility_reservation_cancellations'), (12,'facility_asset_occupancy'),
+         (1,'contractor_work_contributions'), (1,'provider_record_confirmations'),
          (2,'receipt_vehicle_links'), (2,'receipt_items'),
          (3,'receipt_line_sources'), (3,'receipt_itemisation_outcomes'),
          (4,'receipt_document_kind_rules'), (5,'organization_images')

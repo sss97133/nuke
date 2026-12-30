@@ -140,6 +140,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 ## F
 
+**Facility reservation** — A customer or accepted provider asks a shop to hold an asset for a specific time. Confirmation assigns one slot. Check the current state and unreleased interval before counting it as booked. The calendar records reserved time. A work history needs separate evidence of attendance.
+
 **Function Word Fingerprint** — The unconscious writing signature derived from function word usage rates (the, of, and, to, etc.). The top 100 English function words are produced unconsciously and are the single most diagnostic feature for authorship attribution (Mosteller & Wallace 1964). Topic-independent: they reveal HOW someone thinks, not WHAT they think about. Stored per user in `bat_user_profiles.metadata.stylometric_profile.function_word_fingerprint`. Computed by `scripts/user-stylometric-analyzer.mjs`.
 
 **Five Dimensional Shadows** — See Dimensional Shadow. Spec, current state, condition, provenance, evidence. Every entity exists across all five.
