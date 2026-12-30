@@ -10,8 +10,11 @@ DECLARE
 BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public.market_pulse_live()'::regprocedure,
+     'locator.title,',
+     'locator.title,locator.listing_title,'),
+    ('public.market_pulse_live()'::regprocedure,
      'coalesce(bound.title,v.title) title',
-     'coalesce(bound.title,v.title,v.listing_title) title'),
+     'coalesce(bound.title,bound.listing_title,v.title,v.listing_title) title'),
     ('public.market_pulse_live()'::regprocedure,
      'WHERE h.vehicle_id=n.id AND h.model_version=31 ORDER BY',
      'WHERE h.vehicle_id=n.id AND h.model_version=31 AND h.predicted_at>n.ends_at-interval ''16 days'' ORDER BY'),

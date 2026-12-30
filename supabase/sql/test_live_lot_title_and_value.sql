@@ -49,6 +49,19 @@ DO $$ BEGIN
   ASSERT pg_temp.lot('current-1')->>11 = 'Stored in the other column', 'the title falls back';
   ASSERT pg_temp.lot('relisted-200')->>13 IS NULL, 'a value from an earlier auction is not shown';
 END $$;
+
+-- A relisted lot read from its own live page: a title held only in its listing_title is used, and the title of the car's
+-- older record is not borrowed.
+BEGIN;
+CREATE TEMP TABLE relisted AS SELECT key::uuid AS car, (value#>>'{source_listing_claims,monitor_vehicle_id}')::uuid AS listing,
+  value#>>'{source_listing_claims,source_url}' AS url
+FROM value_before, jsonb_each(j->'native_state') WHERE value#>>'{source_listing_claims,monitor_vehicle_id}' IS NOT NULL LIMIT 1;
+DO $$ BEGIN ASSERT (SELECT count(*) = 1 AND bool_and(car <> listing) FROM relisted), 'the fixture has a relisted lot read live'; END $$;
+UPDATE public.vehicles_before_units SET title = NULL, listing_title = 'This listing' WHERE id = (SELECT listing FROM relisted);
+UPDATE public.vehicles_before_units SET title = 'An older listing', listing_title = 'An older listing' WHERE id = (SELECT car FROM relisted);
+DO $$ DECLARE v text := (SELECT a->>11 FROM jsonb_array_elements(public.market_pulse_live()->'auctions') a, relisted r WHERE rtrim(a->>10,'/') = rtrim(r.url,'/'));
+BEGIN ASSERT v = 'This listing', 'title: ' || coalesce(v, 'none'); END $$;
+ROLLBACK;
 INSERT INTO public.hammer_predictions (vehicle_id, model_version, predicted_low, predicted_hammer, predicted_high, price_tier, comp_count, predicted_at)
 SELECT car, 31, 100, 200, 300, 'b', 9, closes - interval '7 days' FROM picked
 UNION ALL SELECT car, 33, 1, 2, 3, 'd', 1, closes - interval '1 day' FROM picked;

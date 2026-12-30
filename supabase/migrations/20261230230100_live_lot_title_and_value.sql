@@ -7,7 +7,7 @@
 --      filed under the second one, so it is never found.
 --   A car sold here before could also show the value set for its earlier auction.
 --
--- What: title falls back to listing_title; an empty value is looked up again under the id the row ends with; a value
+-- What: title falls back to listing_title, the current listing's own before the car's older record; an empty value is looked up again under the id the row ends with; a value
 -- counts only if it was set within 16 days before this auction closes. Same columns, order, grants and settings.
 -- The live bodies are edited in place: each term must be there exactly once, or the migration stops. Safe to re-run.
 -- Contract: supabase/sql/test_live_lot_title_and_value.sql
@@ -31,8 +31,11 @@ BEGIN
   v_build := pg_get_functiondef('public.market_pulse_live_build()'::regprocedure);
   FOR r IN SELECT * FROM (VALUES
     ('public.market_pulse_live()'::regprocedure,
+     'locator.title,',
+     'locator.title,locator.listing_title,'),
+    ('public.market_pulse_live()'::regprocedure,
      'coalesce(bound.title,v.title) title',
-     'coalesce(bound.title,v.title,v.listing_title) title'),
+     'coalesce(bound.title,bound.listing_title,v.title,v.listing_title) title'),
     ('public.market_pulse_live()'::regprocedure,
      'WHERE h.vehicle_id=n.id AND h.model_version=31 ORDER BY',
      'WHERE h.vehicle_id=n.id AND h.model_version=31 AND h.predicted_at>n.ends_at-interval ''16 days'' ORDER BY'),
