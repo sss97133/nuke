@@ -54,7 +54,7 @@ struct SearchResultListRow: View {
     @ViewBuilder private var sourceMark: some View {
         if let label = SearchRowText.sourceName(meta?.source) {
             if let url = VehicleFirstScreen.sourceMarkURL(label: label) {
-                NukeSourceLogo(url: url, name: label, height: 14, plainFallback: true)
+                NukeSourceLogo(url: url, name: label, height: 14)
                     .frame(maxWidth: 84, alignment: .trailing)
             } else {
                 Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1)

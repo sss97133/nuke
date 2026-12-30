@@ -312,5 +312,14 @@ Deno.test("a store's fields: a name as people read it, the broad section, what a
   const priced = (more: Partial<StoreProduct> = {}) => { const { compare_at_price, price_min, price_max } = as({ prices: range, ...more }).structured_data; return [compare_at_price, price_min, price_max]; };
   assertEquals([priced(), priced({ on_sale: true }), priced({ on_sale: true, price_html: "45 € / day" })], [[null, 45, 90], [60, 45, 90], [undefined, undefined, undefined]]);
   assertEquals(as({ images: ["a", "a", "b", "", "c", "d", "e"].map((src) => ({ src })) }).media, ["a", "b", "c", "d"].map((url) => ({ url, type: "image" as const, source: "shop.example" })));
+  // The copy nearest 800 px goes with the photograph, not in its place. None when the store keeps no such copy, or only the photograph itself.
+  const at = (n: string) => `https://shop.example/${n}.jpg`;
+  const copyIn = (...sizes: [string, number][]) => {
+    const [m] = as({ images: [{ src: at("a"), srcset: sizes.map(([n, w]) => `${at(n)} ${w}w`).join(", ") }] }).media as { url: string; copy?: string }[];
+    return [m.url, m.copy];
+  };
+  assertEquals(copyIn(["a", 2000], ["a-300", 300], ["a-1024", 1024], ["a-768", 768], ["a-900", 900]), [at("a"), at("a-768")]);
+  assertEquals(copyIn(["a", 2000], ["a-300", 300], ["a-1024", 1024]), [at("a"), undefined]);
+  assertEquals(copyIn(["a", 810], ["a-300", 300]), [at("a"), undefined]);
   assertEquals(as({ is_in_stock: false }).structured_data.availability, { in_stock: false, backorder: false });
 });

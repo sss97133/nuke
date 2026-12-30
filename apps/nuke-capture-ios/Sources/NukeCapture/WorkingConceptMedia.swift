@@ -152,7 +152,7 @@ private struct ConceptIllustration: View {
                     Image(uiImage: image).resizable().scaledToFit()
                         .overlay(alignment: .bottomTrailing) {
                             Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .padding(8).glassEffect().padding(8)
+                                .padding(8).glassEffect().padding(8) // glass-control: enlarge-photo button
                         }
                 }
                 .buttonStyle(.plain)

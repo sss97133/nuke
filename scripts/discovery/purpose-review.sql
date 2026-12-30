@@ -58,6 +58,32 @@ WITH latest AS (
          CASE WHEN error IS NULL THEN left_n END AS left_n,
          CASE WHEN error IS NULL THEN of_n END AS of_n
     FROM public.v_done_checks WHERE state <> 'closed'
+), history_path(step, relation) AS (
+  -- Curated dependencies of the current personal work history question.
+  -- These are investigation leads. Never send catalog text to a launcher.
+  VALUES (1,'contractor_work_contributions'), (1,'provider_record_confirmations'),
+         (2,'receipt_vehicle_links'), (2,'receipt_items'),
+         (3,'receipt_line_sources'), (3,'receipt_itemisation_outcomes'),
+         (4,'receipt_document_kind_rules'), (5,'organization_images')
+), history_gaps AS (
+  SELECT p.step,p.relation,c.oid IS NULL AS missing_relation,
+         c.oid IS NOT NULL AND COALESCE(obj_description(c.oid,'pg_class'),'') !~ '[^[:space:]]' AS missing_description,
+         ARRAY(SELECT a.attname FROM pg_attribute a
+                WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+                  AND COALESCE(col_description(c.oid,a.attnum),'') !~ '[^[:space:]]'
+                ORDER BY a.attnum) AS missing_fields
+    FROM history_path p LEFT JOIN pg_class c
+      ON c.relnamespace='public'::regnamespace AND c.relname=p.relation
+     AND c.relkind IN ('r','p') AND NOT c.relispartition
+), history_work AS (
+  SELECT q.stack_id,q.version,
+         EXISTS (SELECT FROM public.agent_registry
+                  WHERE id='scribe' AND status='active' AND is_external IS FALSE) AS role_active,
+         EXISTS (SELECT FROM checks WHERE key='application-descriptions') AS tracked,
+         to_json(ARRAY(SELECT g FROM history_gaps g
+                        WHERE missing_relation OR missing_description OR cardinality(missing_fields)>0
+                        ORDER BY step,relation)) AS gaps
+    FROM questions q WHERE q.stack_id='S62' AND q.version=5 AND q.status='building'
 ), follow_up AS (
   SELECT * FROM checks WHERE state <> 'done'
 ), ranked AS (
@@ -78,6 +104,7 @@ WITH latest AS (
 )
 SELECT statement_timestamp() AS checked_at, latest.measured_at,
        latest.measured_at BETWEEN statement_timestamp()-interval '24 hours' AND statement_timestamp() AS within_day,
+       (SELECT row_to_json(h) FROM history_work h) AS history_work,
        (SELECT count(*) FROM checks) AS monitored,
        (SELECT count(*) FROM follow_up) AS unfinished,
        to_json(ARRAY(SELECT f FROM follow_up f

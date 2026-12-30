@@ -999,9 +999,6 @@ struct VehicleDetailView: View {
                         if liveListing?.isLive != true, liveStripShown || marketLive, let openedReport {
                             auctionTitle(openedReport)
                         }
-                        // The cards from the price line down to the actors sit close together: one container, so
-                        // their glass is sampled once and reads as one material.
-                        GlassEffectContainer(spacing: 0) {
                         VStack(alignment: .leading, spacing: 0) {
                         priceHeadline
                         buildInstrument.id("history")
@@ -1010,7 +1007,7 @@ struct VehicleDetailView: View {
                             VehicleBuyerNextStep(vehicleId: vehicleId).id("buyer")
                         }
                         VehicleWorkingConceptLinks(vehicleId: vehicleId, accountID: saveSession.viewerId)
-                        // The seller heads the strip: a row on the page, so its bubble is real glass.
+                        // The seller heads the strip: a row on the page.
                         if let seller = market.seller {
                             VehicleSellerRow(seller: seller)
                                 .padding(.horizontal, NukeSpace.lg)
@@ -1021,7 +1018,6 @@ struct VehicleDetailView: View {
                         // The seller and the venue the market block drew are not repeated here.
                         VehicleActorLinks(vehicleId: vehicleId, sellerShownElsewhere: true, venueShownElsewhere: marketVenue)
                             .id("actors")
-                        }
                         }
                         .task(id: vehicleId) { await market.follow(vehicleId, opening: openedListing) }
                         // The first value is the load above; a later one is a live update the screen heard.
@@ -1069,8 +1065,6 @@ struct VehicleDetailView: View {
                     }
                     Spacer(minLength: 0)
                 }
-                // Every card on this screen is Liquid Glass (owner, 2026-12-04): nukeSurface reads this.
-                .environment(\.nukeSurfaceStyle, .glass)
             }
             .background(pageBackground.ignoresSafeArea())
             .coordinateSpace(name: "vdscroll")
@@ -2273,7 +2267,7 @@ struct VehicleDetailView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
                     .frame(width: 36, height: 16)
-                    .glassEffect(.regular, in: Capsule())
+                    .glassEffect(.regular, in: Capsule()) // glass-control: show-navigation button
                     .frame(width: 64, height: 44)
                     .contentShape(Rectangle())
             }
@@ -2513,7 +2507,7 @@ struct VehicleDetailView: View {
                 .font(.body)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, NukeSpace.xs)
-                .glassEffect(.regular, in: Capsule())
+                .glassEffect(.regular, in: Capsule()) // glass-control: vehicle action bar
             }
             if let testimonySummary, testimonySummary.total > 0 {
                 Text(testimonySummary.sentence)

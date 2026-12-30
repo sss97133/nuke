@@ -62,6 +62,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 ## C
 
+**Contractor contribution** — Work attributed to an account at a shop. An image upload can supply the attribution before the person has made a statement. Check the source and confirmation separately. Self-confirmation refers to the selected fields in a version of that report. A rate can be part of the version even when absent from the displayed summary. Verify shop approval, time worked and payment separately.
+
 **Catalogue Raisonné** — The definitive published catalog of an artist's complete works. The ground truth reference for art, like a factory build sheet is for vehicles. Highest trust source for artwork identification and attribution.
 
 **Click Anxiety** — The fear of clicking because the system might navigate away, lose context, break, or dead-end. The fear correlates with the irreversibility of the action — hovering creates zero anxiety, expanding in place creates low anxiety, navigating to a new page creates high anxiety. Nuke eliminates click anxiety through reversible-in-place interactions. Every click opens, every click closes. Trust accumulates through repetition: ~7 successful interactions establish a model, ~20 build habit, ~50 build love. One broken interaction destroys the trust built by four good ones — the asymmetry of trust destruction mandates zero exceptions in the interaction model. See Contemplation: Click Anxiety and Digital Trust.
@@ -85,6 +87,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 **Condition** — One of the five dimensional shadows. The conservation/restoration assessment of an asset over time. Spectral, not binary — a 0-100 score derived from observations, not a label.
 
 **Confidence Score** — A 0-1 numeric value attached to every observation indicating how reliable the data is. Derived from: source trust weight, match quality, content substance, and corroboration.
+
+**Contact Point** — A phone number or email address printed on a public page: in an ad, or in an auction comment. Stored in `contact_points`, one row for each value in each landed row, with its type (`observation_properties`: `contact_phone`, `contact_email`), source, page, the observation or comment it was read from, and the car. The same number on several cars points to one advertiser: evidence for `external_identities`, not an identity itself. What a user gives us is not a contact point. Read with `vehicle_contact_points(vehicle_id)`, which follows the type's Visibility; the older masks on running text do not yet. Written only by `contact_points_land`.
 
 **Content Hash** — SHA256 hash of an observation's content. Used for deduplication. If two observations produce the same hash, the second is a duplicate.
 
@@ -308,6 +312,8 @@ name can contradict an answer and never gives one.
 
 ## R
 
+**Receipt line source** — A rule identifying where to find lines in a saved reading and which keys describe each item. Check the latest decision for that receipt. The source of a price and the evidence that work occurred are separate questions.
+
 **Resource image sighting** — One retained tool/component array member in a canonical image observation, identified by source observation and JSON pointer. Several sightings may describe the same physical object; an equipment association is separately qualified. Presence, use, ownership, purchase cost, market value and contribution to labor are different claims. See [Work Order Intelligence](../../technical/work-order-intelligence.md).
 
 **Resource performer candidate** — A canonical `actors` reference proposed for a skill or inspection requirement. The contracting supplier can be unknown; an actor label does not establish account identity, qualification, consent or completion. A retained-operation basis includes an exact row snapshot and is withheld from current reads after that operation changes. See [Work Order Intelligence](../../technical/work-order-intelligence.md).
@@ -379,6 +385,8 @@ name can contradict an answer and never gives one.
 ## V
 
 **Value Badge** — A subtle badge on vehicle cards in browse results indicating deal quality relative to the system's estimate. Levels: GOOD DEAL (10-20% below estimate), GREAT DEAL (20%+ below), ABOVE MARKET (10%+ above), no badge (within ±10% or no estimate). Green for good/great deals, amber for above market. Source: `nuke_estimate` vs. current listing price. See Design Book Ch. 11: ValueBadge.
+
+**Visibility (of a type)** — The label on a type whose values come from public pages, in `observation_properties.visibility`. For contacts it is followed by `vehicle_contact_points`, not yet by the masks on running text. `shown`: a visitor sees the value. `masked`: a visitor sees that there is one, its page and its cars, and `****` for the value. `hidden`: nothing. Empty: not labelled. It is about public pages only: what a user gives us is closed by row-level security on the user's key.
 
 **Vehicle Briefing** — The master intelligence component on the vehicle profile page. Positioned below the hero image, above the sub-header. Contains the BriefingHeadline (L0) and up to 5 SignalCards (L1), each expandable to an evidence layer (L2). Self-guards: renders nothing if no intelligence data is available (progressive density). Implements the Briefing Model — the system presents rather than waiting to be queried. The single highest-leverage feature for making data depth serve vanilla users. See Design Book Ch. 11, Engineering Manual: Intelligence Surface Build Guide, Discourse: The Knowing System.
 

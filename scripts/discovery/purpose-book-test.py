@@ -49,6 +49,22 @@ class Tests(unittest.TestCase):
         self.assertFalse(f['constraints'][0]['valid'])
         self.assertEqual(b['objects']['island.car']['incoming'][0]['source'],'public.car')
 
+    def test_related_evidence_is_separate_from_declared_needs(self):
+        ref=dict(stack_id='S4',version=2,question='Ready?')
+        trace=dict(schema='island',table='car',columns={},sources=['AGENTS.md:1'],
+                   related_to=ref,**{k:'test' for k in book.TRACE})
+        b=compile_book(fixture(),[trace])
+        q=book.packet(b,'S4')['question']
+        self.assertEqual(q['related_evidence'],['island.car'])
+        self.assertEqual(book.packet(b,'island.car')['related_question'],'S4')
+        self.assertEqual(b['objects']['island.car']['questions'],[])
+        self.assertEqual(q['needs'],compile_book(fixture())['questions']['S4']['needs'])
+        self.assertEqual(b['coverage']['all']['linked'],1)
+        for drift in (dict(version=3),dict(question='Different?'),dict(stack_id='S9')):
+            b=compile_book(fixture(),[dict(trace,related_to={**ref,**drift})])
+            self.assertNotIn('related_evidence',b['questions']['S4'])
+            self.assertIsNone(book.packet(b,'island.car')['related_question'])
+
     def test_partial_capture(self):
         d=fixture()
         d['fields'].pop()
@@ -105,6 +121,41 @@ def reading():
 class ReviewTests(unittest.TestCase):
     def setUp(self):
         self.book=compile_book(fixture(),proposals=[['S4','2','Ready?','Buyer','Read','Exclude guesses']])
+
+    def test_documentation_progress_uses_live_fields_even_without_a_rank(self):
+        d=reading()
+        q=d['questions'][0]
+        q['status']='building'
+        d['reading']=[]
+        gap=dict(step=2,relation='receipt_items',missing_description=False,missing_fields=['quantity'],missing_relation=False)
+        d['history_work']=dict(stack_id=q['stack_id'],version=q['version'],role_active=True,tracked=True,
+                               gaps=[dict(gap,step=3),gap,dict(gap,relation='receipt_vehicle_links',
+                                     missing_fields=[],missing_description=True)],prompt_template='private')
+        r=book.review([d])
+        self.assertEqual(r['ranking'],'withheld')
+        w=r['documentation_work']
+        self.assertEqual((w['role'],w['state'],w['step']),('scribe','open',2))
+        self.assertEqual(len(w['next_tables']),2)
+        self.assertEqual(w['next_tables'][0]['fields'],['quantity'])
+        self.assertTrue(w['next_tables'][1]['table_description_needed'])
+        self.assertNotIn('private',str(w))
+        d['history_work']['gaps']=[]
+        self.assertEqual(book.review([d])['documentation_work']['state'],'descriptions_present')
+
+    def test_no_documentation_assignment_when_scope_or_ownership_changes(self):
+        d=reading()
+        q=d['questions'][0]
+        work=dict(stack_id=q['stack_id'],version=q['version'],role_active=True,tracked=True,gaps=[])
+        d['history_work']=work
+        self.assertIsNone(book.review([d])['documentation_work'])
+        q['status']='building'
+        for change,state in [({'tracked':False},'tracking_unavailable'),({'role_active':False},'role_unavailable'),
+                             ({'gaps':[dict(relation='absent',missing_relation=True)]},'review_schema')]:
+            d['history_work']=dict(work,**change)
+            w=book.review([d])['documentation_work']
+            self.assertEqual((w['state'],w['next_tables']),(state,[]))
+        d['history_work']=dict(work,version=99)
+        self.assertIsNone(book.review([d])['documentation_work'])
 
     def test_completion_checks_are_separate_from_ranking_without_private_text(self):
         d=reading()

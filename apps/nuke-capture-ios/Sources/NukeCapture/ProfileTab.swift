@@ -793,8 +793,6 @@ struct ProfileView: View {
                         .padding(.horizontal, NukeSpace.md + 2).padding(.vertical, NukeSpace.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        // Liquid Glass (owner, 2026-12-09): native .glassEffect through nukeSurface.
-                        .environment(\.nukeSurfaceStyle, .glass)
                         .nukeSurface()
                 }
                 .buttonStyle(.plain)
