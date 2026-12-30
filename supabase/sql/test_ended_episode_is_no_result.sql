@@ -28,6 +28,10 @@ CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE 
 END $$;
 
 -- Prod shapes (columns the writer and the trigger touch; constraints as on prod 2026-10-06).
+-- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: disposable test fixture
+-- guardrail-allow(center-key-fk): vehicle_events.vehicle_id: disposable test fixture
+-- guardrail-allow(center-key-fk): bat_listings.vehicle_id: disposable test fixture
+-- guardrail-allow(center-key-fk): auction_comments.vehicle_id: disposable test fixture
 CREATE TABLE public.vehicles (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), status text DEFAULT 'active',
   merged_into_vehicle_id uuid, deleted_at timestamptz
