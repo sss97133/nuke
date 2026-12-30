@@ -62,7 +62,8 @@ export function readCliResult(stdout) {
   if (o.is_error) return { stop: isUsageLimit(result) || o.api_error_status === 429 || o.api_error_status === 529, error: `reader error: ${result.slice(0, 200)}` };
   if (isUsageLimit(result) && !result.includes('{')) return { stop: true, error: `usage limit: ${result.slice(0, 200)}` };
   const u = o.usage ?? {};
-  return { text: result, model: models.find((m) => /sonnet|opus|haiku/.test(m)) ?? models[0] ?? null,
+  // list_cost_usd: the CLI's own price for these tokens at the vendor's list. On the subscription nobody is billed it.
+  return { text: result, model: models.find((m) => /sonnet|opus|haiku/.test(m)) ?? models[0] ?? null, list_cost_usd: typeof o.total_cost_usd === 'number' ? o.total_cost_usd : null,
     usage: { input_tokens: u.input_tokens ?? 0, output_tokens: u.output_tokens ?? 0, cache_read: u.cache_read_input_tokens ?? 0, cache_write: u.cache_creation_input_tokens ?? 0 } };
 }
 

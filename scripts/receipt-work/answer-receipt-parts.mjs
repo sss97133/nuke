@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { producerVersion } from '../garage/derivation-evidence.mjs';
 import { client, arg } from '../doubts/db.mjs';
-import { runClaudeDirect, readCliResult, answerJsonFrom, isUsageLimit } from '../doubts/readers.mjs';
+import { runClaudeDirect, readCliResult, answerJsonFrom, isUsageLimit, DIRECT_MODEL } from '../doubts/readers.mjs';
 import { DEPARTMENT, QUESTION, ANSWER_SCHEMA } from './reconcile-receipt-work.mjs';
 
 export const SCRIPT = 'scripts/receipt-work/answer-receipt-parts.mjs';
@@ -97,16 +97,22 @@ async function readOne(db, q, env) {
     frames.push({ file: `frame-${frames.length + 1}.jpg`, image_id: id, data: (await fetchImage(urls.get(id), IMAGE_EDGE)).data });
   }
   if (!frames.length) throw new Error('no candidate frame could be fetched');
-  const r = readCliResult(await runClaudeDirect({ system: SYSTEM, parts: questionParts(q.params, frames) }, env));
-  if (r.error) throw Object.assign(new Error(r.error), { stop: r.stop });
+  let r;
+  try { r = readCliResult(await runClaudeDirect({ system: SYSTEM, parts: questionParts(q.params, frames) }, env)); } catch (e) { r = { error: e.message }; }
+  if (r.error) throw Object.assign(new Error(r.error), { stop: r.stop, photos: frames.length });  // photos: they were sent, answer or not
   return { ...r, frames };
 }
 
-export async function main(argv = process.argv.slice(2), env = process.env) {
+// What a reading used, for the person's usage ledger (file_evidence_judgment_usage). Tokens in include the cached ones, as in its other rows.
+export const usageRow = (q, claimedBy, { outcome, photos, model = null, usage = null, list_cost_usd = null }) => ({
+  p_id: q.id, p_claimed_by: claimedBy, p_outcome: outcome, p_model: model ?? DIRECT_MODEL, p_photos: photos,
+  p_input_tokens: usage ? usage.input_tokens + usage.cache_read + usage.cache_write : null, p_output_tokens: usage?.output_tokens ?? null, p_list_cost_usd: list_cost_usd });
+
+export async function main(argv = process.argv.slice(2), env = process.env, { db = client(env), read = readOne } = {}) {
   const limit = Number(arg(argv, '--limit', 6)); const reclaim = Number(arg(argv, '--reclaim-minutes', 30));
   if (!(limit >= 1 && limit <= MAX_LIMIT)) throw new Error(`--limit must be 1..${MAX_LIMIT}`);
   const dry = argv.includes('--dry-run'); const out = arg(argv, '--out'); const budget = Number(arg(argv, '--budget-seconds', 240));
-  const db = client(env); const version = producerVersion(SCRIPT); const runId = randomUUID(); const claimedBy = `${AGENT}:${runId}`;
+  const version = producerVersion(SCRIPT); const runId = randomUUID(); const claimedBy = `${AGENT}:${runId}`;
   const s = { cli: 'answer-receipt-parts', claimed: 0, answered: 0, refused: 0, refused_problems: {}, errors: 0, stopped: null, by_outcome: {}, usd_covered: 0, run_id: runId, dry_run: dry,
     frames_shown: 0, tokens: { input_tokens: 0, output_tokens: 0, cache_read: 0, cache_write: 0 } };
   if (dry) {
@@ -115,27 +121,33 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   }
   // One claim at a time, highest amount first, until the limit or the wall-time budget: a fire never strands claims it
   // will not read (a stranded claim waits --reclaim-minutes), and six slow reads cannot hold the batch for 24 minutes.
+  // The claim hands out no more than the day's cap for this kind of question allows (platform_config evidence_judgment_daily_caps).
   const t0 = Date.now(); const detail = [];
+  const file = async (q, used) => {
+    try { await db.rpc('file_evidence_judgment_usage', usageRow(q, claimedBy, used)); } catch (e) { s.usage_unfiled = (s.usage_unfiled ?? 0) + 1; detail.push({ id: q.id, usage_unfiled: String(e.message).slice(0, 200) }); }
+  };
   while (s.claimed < limit && !s.stopped && (Date.now() - t0) / 1000 < budget) {
     const [q] = await db.rpc('claim_evidence_judgments', { p_department: DEPARTMENT, p_question_kind: QUESTION, p_limit: 1, p_claimed_by: claimedBy, p_stale_minutes: reclaim });
     if (!q) break;
     s.claimed++;
+    let used = null;  // what the question cost, whether or not its answer is taken
     try {
-      const r = await readOne(db, q, env);
-      // what the question cost, whether or not its answer is taken
+      const r = await read(db, q, env);
+      used = { outcome: 'failed', photos: r.frames.length, model: r.model, usage: r.usage, list_cost_usd: r.list_cost_usd };
       s.frames_shown += r.frames.length; for (const k of Object.keys(s.tokens)) s.tokens[k] += r.usage?.[k] ?? 0;
       const answer = closedAnswer(answerJsonFrom(r.text), r.frames);
       const problems = answerProblems(q.params, answer);
       if (problems.length) { s.refused++; for (const x of problems) s.refused_problems[x] = (s.refused_problems[x] ?? 0) + 1; detail.push({ id: q.id, problems, usage: r.usage }); continue; }
       await db.rpc('answer_evidence_judgment', { p_id: q.id, p_claimed_by: claimedBy, p_answer: answer, p_answer_agent: AGENT, p_answer_model: r.model ?? 'unknown', p_answer_version: version });
-      s.answered++; s.usd_covered += q.priority ?? 0;
+      used.outcome = 'done'; s.answered++; s.usd_covered += q.priority ?? 0;
       const k = `${answer.visible}/${answer.installed}`; s.by_outcome[k] = (s.by_outcome[k] ?? 0) + 1;
       detail.push({ id: q.id, outcome: k, model: r.model, frames: r.frames.length, usage: r.usage });
     } catch (e) {
       s.errors++; detail.push({ id: q.id, error: String(e.message).slice(0, 200) });
       // a usage limit ends the run; the unanswered claim becomes reclaimable after --reclaim-minutes
       if (e.stop || isUsageLimit(e.message)) s.stopped = String(e.message).slice(0, 120);
-    }
+      if (!used && e.photos) used = { outcome: s.stopped ? 'plan_limit' : 'failed', photos: e.photos };
+    } finally { if (used) await file(q, used); }
   }
   s.seconds = Math.round((Date.now() - t0) / 1000);
   // the heartbeat's terms (reader-heartbeat.mjs): questions taken up and answered, so a run of fires that answers none is seen

@@ -19,7 +19,8 @@
 //   - next photos (--next-photos <n>, off by default): a bought part no photo has shown yet is asked again, or for the first time
 //     when its words name no photo area, on photos not tried whose own stored reading names it (receipt_part_next_frames,
 //     migration 20261230231700). At most n such questions a run, highest amount first, from one vehicle: the named one, or each
-//     in turn by the clock. The question carries round and chosen_because; an open one stands until the database's check
+//     in turn by the clock, and never more than is left of the day's cap for all vehicles (evidence_judgment_cap_left, a row in
+//     platform_config). The question carries round and chosen_because; an open one stands until the database's check
 //     finds something against it, so a reading that lands meanwhile does not re-ask it.
 // Undo a run: rollback_garage_derivation_run(run_id, reason, false) and rollback_evidence_judgment_run(run_id, reason, false).
 //
@@ -94,6 +95,14 @@ export function nextPhotosJudgment(row, next, evidence, opts) {
 export function nextPhotosVehicle(vehicles, now = Date.now()) {
   const sorted = [...vehicles].sort();
   return sorted[Math.floor(now / 600000) % sorted.length] ?? null;
+}
+
+// Vehicles with a part question answered in the last minutes. An answer opens the vehicle's next questions on the next run, its turn or
+// not, so a no moves on to other photos within about ten minutes. The window covers two runs; asking twice raises nothing new.
+export async function justAnswered(db, userId, now = Date.now(), minutes = 25) {
+  const rows = await db.req(`evidence_judgment_requests?select=vehicle_id&department=eq.${DEPARTMENT}&question_kind=eq.${QUESTION}&user_id=eq.${userId}`
+    + `&status=eq.answered&answered_at=gte.${new Date(now - minutes * 60000).toISOString()}&limit=1000`);
+  return [...new Set((rows ?? []).map((r) => r.vehicle_id).filter(Boolean))];
 }
 
 // The database compares these photo lists as sets. Their order is a presentation
@@ -185,11 +194,23 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
 
   let vehicles = many('--vehicle-id');
   if (!vehicles.length) vehicles = await discoverVehicles(db, userId);
-  const nextPhotosFor = nextPhotos > 0 ? nextPhotosVehicle(vehicles) : null;
   const summary = { run_id: runId, producer_version: version, window_days: windowDays, dry_run: noDb, vehicles: {}, written: 0, unchanged: 0,
     superseded: 0, retracted: 0, judgments: 0, judgments_inserted: 0, judgments_revived: 0, judgments_unchanged: 0, judgments_kept_answered: 0, judgments_retired: {}, errors: [] };
   const scratch = [];
   const rpc = (fn, body) => db.req(`rpc/${fn}`, { method: 'POST', body: JSON.stringify(body) });
+  // How many questions on next photos this run may raise, all vehicles together: what is left of the day's cap (a row, see
+  // evidence_judgment_cap_left) less the questions already waiting. No cap to read, no question.
+  let room = 0;
+  const nextPhotosFor = new Set();
+  if (nextPhotos > 0) {
+    try { room = Number(await rpc('evidence_judgment_cap_left', { p_question_kind: QUESTION, p_less_open: true })) || 0; } catch (e) { summary.next_photos_cap_failed = e.message.slice(0, 200); }
+    summary.next_photos_room = room;
+  }
+  if (room > 0) {
+    nextPhotosFor.add(nextPhotosVehicle(vehicles));
+    // without this list the vehicle in turn is still asked about, and every vehicle still gets its ordinary pass
+    try { for (const v of await justAnswered(db, userId)) nextPhotosFor.add(v); } catch (e) { summary.just_answered_failed = e.message.slice(0, 200); }
+  }
   const supersede = (priorId, newId, reason) => db.req(`garage_derivation_evidence?id=eq.${priorId}&superseded_at=is.null`, { method: 'PATCH',
     headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ superseded_at: new Date().toISOString(), superseded_by: newId, superseded_reason: reason }) });
   const insertEvidence = async (ev) => (await db.req('garage_derivation_evidence?on_conflict=dedupe_key&select=id', { method: 'POST',
@@ -283,7 +304,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
       const raised = new Map();
       for (const jr of wanted.values()) {
         const [r] = await rpc('raise_evidence_judgment', { p_row: jr, p_run_id: runId });
-        raised.set(jr.dedupe_key, r);
+        raised.set(jr.dedupe_key, r); if (r.action !== 'unchanged') room--;  // read under the same cap
         summary.judgments++; summary[`judgments_${r.action}`] = (summary[`judgments_${r.action}`] ?? 0) + 1;
       }
       const live = await db.req(`evidence_judgment_requests?select=id,dedupe_key,subject_id,status,round:params->round&department=eq.${DEPARTMENT}&question_kind=eq.${QUESTION}&vehicle_id=eq.${vid}&status=in.(pending,claimed,answered)&limit=100000`);
@@ -306,18 +327,19 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
           p_superseded_by: kind === 'content_changed' ? replacement : null });
         if (to !== 'unchanged') summary.judgments_retired[`${kind}:${to}`] = (summary.judgments_retired[`${kind}:${to}`] ?? 0) + 1;
       }
-      if (vid === nextPhotosFor) {
+      if (room > 0 && nextPhotosFor.has(vid)) {
         const nexts = await rpc('receipt_part_next_frames', { p_vehicle_id: vid });
         vs.next_photos = {};
         for (const n of nexts) vs.next_photos[n.state] = (vs.next_photos[n.state] ?? 0) + 1;
         const rowFor = new Map(rows.filter((r) => r.item_id).map((r) => [`${r.item_id}|${r.link_id}`, r]));
         const asks = nexts.map((n) => ({ n, row: rowFor.get(`${n.item_id}|${n.link_id}`) })).filter((x) => x.row)
           .map(({ n, row }) => nextPhotosJudgment(row, n, fromReceiptWorkLine(row, { runId }, ctx), { runId, version })).filter(Boolean)
-          .sort((a, b) => b.priority - a.priority || a.subject_id.localeCompare(b.subject_id)).slice(0, nextPhotos);
+          .sort((a, b) => b.priority - a.priority || a.subject_id.localeCompare(b.subject_id)).slice(0, Math.min(nextPhotos, room));
         vs.next_photos_asked = [];
         for (const jr of asks) {
           const [r] = await rpc('raise_evidence_judgment', { p_row: jr, p_run_id: runId });
           summary.judgments++; summary[`judgments_${r.action}`] = (summary[`judgments_${r.action}`] ?? 0) + 1;
+          if (r.action !== 'unchanged') room--;
           vs.next_photos_asked.push(r.id);
         }
       }
