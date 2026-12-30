@@ -6,6 +6,10 @@ organisation edges) through the sanctioned public.island_* writers.
   python3 -I scripts/island/land_stbarth_island.py <data_dir> --dry-run                     # parse and count only
   ISLAND_PSQL=<db> python3 -I scripts/island/land_stbarth_island.py <data_dir> --psql       # land into a local test DB
   dotenvx run -q -- python3 -I scripts/island/land_stbarth_island.py <data_dir> --snapshot 2026-12-10   # one daily snapshot
+  python3 -I scripts/island/land_stbarth_island.py <data_dir> --dry-run --snapshot <date> --inspect-sibarth <url>
+
+--inspect-sibarth compares one retained listing with its weekly extract and read ledger, offline.
+It emits JSON for a complete match or a held comparison. Neither case can invoke a writer.
 
 --snapshot <date> (repeatable) lands only calendar reads from availability/snapshots/<date>/: one island.calendar_read
 per listing the snapshot's read ledger (_calendar_reads.csv) marks read_ok=true, with the spans of that listing's
@@ -906,6 +910,11 @@ def main():
     args = sys.argv[1:]
     if not args:
         raise SystemExit(__doc__)
+    if any(arg.split('=', 1)[0] == '--inspect-sibarth' for arg in args):
+        # The isolated interpreter omits the script directory. Import only in offline mode.
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from sibarth_schedule import inspect_cli
+        return inspect_cli(args)
     data = os.path.abspath(args[0])
     if '--hosts' in args:  # host -> organisation links only
         docs, out, problems, stats = parse(data)
