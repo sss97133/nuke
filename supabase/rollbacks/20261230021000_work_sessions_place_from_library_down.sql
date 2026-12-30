@@ -14,6 +14,7 @@ SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'place-work-sessions
 DELETE FROM public.job_registry WHERE jobname = 'place-work-sessions';
 DROP FUNCTION IF EXISTS public.work_sessions_place_from_library(uuid, integer);
 UPDATE public.work_sessions SET place_id = NULL, evidence = evidence - 'place' WHERE place_id IS NOT NULL OR evidence ? 'place';
+ALTER TABLE public.work_sessions DROP COLUMN IF EXISTS located_photos;
 ALTER TABLE public.work_sessions DROP CONSTRAINT IF EXISTS work_sessions_place_id_fkey;
 ALTER TABLE public.work_sessions ADD CONSTRAINT work_sessions_place_id_fkey FOREIGN KEY (place_id) REFERENCES public.known_places (id);
 UPDATE public.platform_config SET config_value = config_value - 'session_place' WHERE config_key = 'library_career_map';

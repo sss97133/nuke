@@ -40,6 +40,12 @@ ALTER TABLE public.work_sessions DROP CONSTRAINT IF EXISTS work_sessions_place_i
 ALTER TABLE public.work_sessions ADD CONSTRAINT work_sessions_place_id_fkey
   FOREIGN KEY (place_id) REFERENCES public.library_places (place_id) ON DELETE SET NULL;
 
+-- How many located photos the place was read from, NULL when there were none: a session with no located photo has no
+-- place to find, so the share of sessions placed is place_id over this column, not over every session.
+ALTER TABLE public.work_sessions ADD COLUMN IF NOT EXISTS located_photos integer
+  GENERATED ALWAYS AS (nullif((evidence #>> '{place,of}')::integer, 0)) STORED;
+COMMENT ON COLUMN public.work_sessions.located_photos IS
+  'Photos with a place that fall in the session (the car''s own, else the person''s library around it), as counted when place_id was last read; generated from evidence.place.of. NULL: none, or not read yet.';
 COMMENT ON COLUMN public.work_sessions.place_id IS
   'Place where the session happened: library_places.place_id of the same person, uuid, nullable, ON DELETE SET NULL. A cell of about 1 km, not an address. Written by work_sessions_place_from_library; evidence.place says what decided it; NULL when no photo or no clear majority places it. Grain: one vehicle-day. Clock: evidence.place.tried_at.';
 COMMENT ON COLUMN public.work_sessions.evidence IS

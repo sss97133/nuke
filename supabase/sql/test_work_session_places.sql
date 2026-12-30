@@ -131,6 +131,12 @@ SELECT pg_temp.ok('a place a person set stays, with its other evidence', pg_temp
 SELECT pg_temp.ok('the window reaches past midnight', pg_temp.at(209) = 'home / library_window 4 of 4');
 SELECT pg_temp.ok('replaced photos and photos outside the session do not count', pg_temp.at(210) = 'none / none 0 of 0');
 
+SELECT pg_temp.ok('a session counts the located photos it was read from, and none is empty, not zero',
+  (SELECT array_agg(coalesce(located_photos::text, '-') ORDER BY n) = '{3,10,10,5,-,3,3,-,-,4,-}'
+     FROM generate_series(200, 210) n JOIN public.work_sessions s ON s.id = pg_temp.k(n)));
+SELECT pg_temp.ok('so the share placed is over the sessions that can be placed',
+  (SELECT count(place_id) FILTER (WHERE located_photos IS NOT NULL) = 6 AND count(located_photos) = 7 AND count(*) = 11 FROM public.work_sessions));
+
 SELECT pg_temp.ok('a second run finds nothing to do', public.work_sessions_place_from_library(pg_temp.k(1)) ->> 'tried' = '0');
 UPDATE public.work_sessions SET end_time = '2026-03-02 13:00' WHERE id = pg_temp.k(201);
 SELECT pg_temp.lib('2026-03-02 12:30', 12.00, -22.00, 30);
@@ -208,6 +214,7 @@ UPDATE public.work_sessions SET evidence = '{}', place_id = NULL WHERE id = pg_t
 SELECT pg_temp.ok('the rollback clears derived places, the job, the reader and the rule, and points the key back',
   (SELECT count(*) = 0 FROM public.work_sessions WHERE place_id IS NOT NULL OR evidence ? 'place') AND (SELECT count(*) = 0 FROM cron.job)
   AND to_regclass('public.v_library_career_work') IS NULL
+  AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'work_sessions' AND column_name = 'located_photos')
   AND (SELECT NOT config_value ? 'session_place' FROM public.platform_config WHERE config_key = 'library_career_map')
   AND (SELECT confrelid = 'public.known_places'::regclass FROM pg_constraint WHERE conname = 'work_sessions_place_id_fkey'));
 SELECT pg_temp.ok('done: work session places contract', true);
