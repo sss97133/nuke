@@ -51,10 +51,20 @@ jobs:
           jq -c '.[]' "$RUNNER_TEMP/due.json" | while read -r row; do
             T="$PREFIX $(jq -r '"\(.jobname) (\(.check_key))"' <<<"$row")"
             BODY=$(printf 'Run: %s\n\n```json\n%s\n```\n' "$RUN_URL" "$(jq '.' <<<"$row")")
-            NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$T\" in:title" --json number,title \
-                  | jq -r --arg t "$T" '[.[] | select(.title == $t)][0].number // empty')
-            if [ -n "$NUM" ]; then gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body "$BODY"
-            else gh issue create --repo "$GITHUB_REPOSITORY" --title "$T" --body "$BODY"; fi
+            ISSUE=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$T\" in:title" \
+                    --json number,title,createdAt,updatedAt,assignees | jq -c --arg t "$T" '[.[] | select(.title == $t)][0] // empty')
+            if [ -z "$ISSUE" ]; then gh issue create --repo "$GITHUB_REPOSITORY" --title "$T" --body "$BODY"; continue; fi
+            NUM=$(jq -r '.number' <<<"$ISSUE")
+            # Once a day, not every run.
+            if jq -e 'now - (.updatedAt | fromdateiso8601) > 82800' <<<"$ISSUE" >/dev/null; then
+              gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body "$BODY"
+            fi
+            # Three days open on a failure three days old: scripts/ci/merge-train-fixer.sh has had its three tries, or is not
+            # running. Either way it is the owner's now.
+            if jq -e 'now - (.createdAt | fromdateiso8601) > 259200 and (.assignees | length) == 0' <<<"$ISSUE" >/dev/null \
+               && jq -e 'now - ((.first_failed_at // "")[0:19] + "Z" | fromdateiso8601) > 259200' <<<"$row" >/dev/null; then
+              gh issue edit "$NUM" --repo "$GITHUB_REPOSITORY" --add-assignee "$GITHUB_REPOSITORY_OWNER"
+            fi
           done
           gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$PREFIX\" in:title" --json number,title --limit 100 \
             --jq '.[] | "\(.number)\t\(.title)"' | while IFS=$'\t' read -r num title; do
