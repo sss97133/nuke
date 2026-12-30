@@ -93,15 +93,16 @@ struct MeasuresCard: View {
             Text(section.title.uppercased())
                 .font(.caption2.monospaced()).foregroundStyle(.secondary)
             if section.items.isEmpty {
-                Text("Nothing measured yet · \(section.coverage.sentence)")
+                Text(["Nothing measured yet", section.coverage.sentence].compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 ForEach(Array(section.items.enumerated()), id: \.offset) { _, m in
                     MeasureRow(measure: m)
                     if m.label != section.items.last?.label { Divider() }
                 }
-                Text(section.coverage.sentence)
-                    .font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
+                if let sentence = section.coverage.sentence {
+                    Text(sentence).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
+                }
             }
         }
         .padding(14)
@@ -264,7 +265,9 @@ struct RoleTableCard: View {
                     }
                 }
             }
-            Text(table.coverage.sentence).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
+            if let sentence = table.coverage.sentence {
+                Text(sentence).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
