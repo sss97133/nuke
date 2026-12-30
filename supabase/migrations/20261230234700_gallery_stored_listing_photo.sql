@@ -5,7 +5,7 @@
 -- redacted, and stored_photo_on_vehicle_listing() finds the photo's own address on a marketplace listing of the same
 -- public vehicle. Sensitive, rejected, duplicate and plate-withheld photos stay out through the tests around the branch.
 -- Both overloads change together. The changed body also changes vehicle_labor_appraisal_logic_key().
--- Rollback: supabase/sql/revert_20261230231500_gallery_stored_listing_photo.sql
+-- Rollback: supabase/sql/revert_20261230234700_gallery_stored_listing_photo.sql
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL statement_timeout = '20s';

@@ -1,4 +1,4 @@
--- Restores both vehicle_image_gallery_eligible bodies as they stood before 20261230231500 and drops its helper.
+-- Restores both vehicle_image_gallery_eligible bodies as they stood before 20261230234700 and drops its helper.
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL statement_timeout = '20s';

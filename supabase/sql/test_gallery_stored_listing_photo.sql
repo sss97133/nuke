@@ -1,6 +1,6 @@
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 -- psql -X -v ON_ERROR_STOP=1 -d dm_refinement_listing_photo -f supabase/sql/test_gallery_stored_listing_photo.sql
--- Proves 20261230231500_gallery_stored_listing_photo.sql through both vehicle_image_gallery_eligible overloads, as anon:
+-- Proves 20261230234700_gallery_stored_listing_photo.sql through both vehicle_image_gallery_eligible overloads, as anon:
 -- our stored copy of a photo whose own address is on its vehicle's marketplace listing becomes visible; a person's
 -- upload, a shop or work photo, a photo with a private (plate) reading, a rejected, sensitive, redacted or duplicate
 -- photo, one with no listing address, and one whose address is on another vehicle's listing all stay hidden. A visitor
@@ -245,9 +245,9 @@ CREATE TABLE prior_bodies AS SELECT bodies() b;
 SET test.role = 'anon';
 SET ROLE anon; SELECT check_cases(false); RESET ROLE;
 
-\ir ../migrations/20261230231500_gallery_stored_listing_photo.sql
+\ir ../migrations/20261230234700_gallery_stored_listing_photo.sql
 SET ROLE anon; SELECT check_cases(true); RESET ROLE;
-\ir ../migrations/20261230231500_gallery_stored_listing_photo.sql
+\ir ../migrations/20261230234700_gallery_stored_listing_photo.sql
 SET ROLE anon; SELECT check_cases(true);
 DO $$ BEGIN
   IF EXISTS (SELECT FROM public.marketplace_listings) THEN RAISE EXCEPTION 'anon can read marketplace_listings'; END IF;
@@ -262,7 +262,7 @@ DO $$ DECLARE line text; plan text := ''; BEGIN
     RAISE EXCEPTION 'gate no longer inlines: %', plan; END IF;
 END $$;
 
-\ir revert_20261230231500_gallery_stored_listing_photo.sql
+\ir revert_20261230234700_gallery_stored_listing_photo.sql
 DO $$ BEGIN
   IF bodies() IS DISTINCT FROM (SELECT b FROM prior_bodies) THEN RAISE EXCEPTION 'revert did not restore the bodies'; END IF;
   IF to_regprocedure('public.stored_photo_on_vehicle_listing(uuid)') IS NOT NULL THEN RAISE EXCEPTION 'helper left behind'; END IF;
@@ -272,7 +272,7 @@ SET ROLE anon; SELECT check_cases(false); RESET ROLE;
 -- a drifted body stops the migration (the errors printed here are expected)
 CREATE OR REPLACE FUNCTION public.vehicle_image_gallery_eligible(vehicle_images) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$;
 \set ON_ERROR_STOP off
-\ir ../migrations/20261230231500_gallery_stored_listing_photo.sql
+\ir ../migrations/20261230234700_gallery_stored_listing_photo.sql
 ROLLBACK;
 \set ON_ERROR_STOP on
 DO $$ BEGIN
