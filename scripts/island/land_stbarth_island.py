@@ -14,7 +14,8 @@ It emits JSON for a complete match or a held comparison. Neither case can invoke
 --snapshot <date> (repeatable) lands only calendar reads from availability/snapshots/<date>/: one island.calendar_read
 per listing the snapshot's read ledger (_calendar_reads.csv) marks read_ok=true, with the spans of that listing's
 rows (none = open). A listing the run failed to read lands nothing, so its previous read stays current. Listing keys
-still come from availability/*_listings.csv.
+still come from availability/*_listings.csv. It then lands the photos on the villa pages the same run stored under
+availability/raw_cal/<date>/, for the listings island_land_listing_photos asks for.
 
 <data_dir> is the private download folder (nothing from it is committed). Inputs, relative to it:
   availability/*_listings.csv, *_sales.csv, *_unavailable.csv, sibarth_availability.csv, wimco_booked_days.csv,
@@ -32,6 +33,7 @@ import collections
 import csv
 import glob
 import hashlib
+import html
 import json
 import os
 import re
@@ -753,6 +755,149 @@ def parse(data, snapshot=None):
     return docs, out, problems, stats
 
 
+# ------------------------------------------------------------------------------------------------ listing photos
+# The photos an agency's own villa page shows, in its order, read from the page the calendar run already stored. Only the
+# villa's own gallery: every site also shows other villas further down.
+def _nuxt(page):
+    """The data block of a Nuxt page: a flat list whose integers point at other slots."""
+    m = re.search(r'<script[^>]*id="__NUXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+    if not m:
+        return None
+    slots, memo = json.loads(m.group(1)), {}
+
+    def at(i, depth=0):
+        if not isinstance(i, int) or i < 0 or depth > 60:
+            return None
+        if i in memo:
+            return memo[i]
+        v = slots[i]
+        if isinstance(v, list):
+            if v and v[0] in ('Reactive', 'ShallowReactive', 'Ref', 'ShallowRef') and len(v) > 1:
+                memo[i] = None
+                memo[i] = at(v[1], depth + 1)
+                return memo[i]
+            memo[i] = out = []
+            out.extend(at(x, depth + 1) if isinstance(x, int) else x for x in v)
+            return out
+        if isinstance(v, dict):
+            memo[i] = out = {}
+            out.update((k, at(x, depth + 1) if isinstance(x, int) else x) for k, x in v.items())
+            return out
+        memo[i] = v
+        return v
+    return at(0)
+
+
+def _sibarth_photos(page):
+    for v in ((_nuxt(page) or {}).get('data') or {}).values():
+        docs = (((v.get('data') or {}).get('Villas') or {}).get('docs') or []) if isinstance(v, dict) else []
+        for villa in docs[:1]:
+            for x, room in ([(villa.get('cover'), None)] + [(x, None) for x in villa.get('photos') or []]
+                            + [(x, r.get('name')) for r in villa.get('rooms') or [] for x in r.get('photos') or []]):
+                if isinstance(x, dict) and x.get('url'):
+                    yield x['url'], room, x.get('width'), x.get('height')
+
+
+def _found(pattern):
+    """Reads (address, width, height) out of a page; a pattern without sizes gives none."""
+    def read(page):
+        for m in re.finditer(pattern, page):
+            g = m.groupdict()
+            yield html.unescape(g['url']), None, intval(g.get('w')), intval(g.get('h'))
+    return read
+
+
+def _ld_images(prefix):
+    """The image list of the villa's own JSON-LD block."""
+    def read(page):
+        m = re.search(r'"image"\s*:\s*\[\s*"' + prefix + r'[^\]]*\]', page)
+        for u in json.loads(m.group(0).split(':', 1)[1]) if m else ():
+            yield html.unescape(u).split('?')[0], None, None, None
+    return read
+
+
+def _myvilla_photos(page):
+    """Every picture under the villa's own number, which is the one its list block names first."""
+    m = re.search(r'"image"\s*:\s*\[\s*"https://cdn2?\.myvillainstbarth\.com/(\d+)/', page)
+    for u in re.findall(r'https://cdn2?\.myvillainstbarth\.com/' + m.group(1) + r'/[^"\s?<>]+(?=\?class=)', page) if m else ():
+        yield html.unescape(u), None, None, None
+
+
+def _lebarth_photos(page):
+    m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.S)
+    images = json.loads(m.group(1))['props']['pageProps']['currentVilla']['images'] if m else []
+    shown = [i for i in images if (i.get('image') or {}).get('url')]
+    # its opening slider, then its gallery; most pages repeat order numbers and list the ties differently each day, so the id decides
+    for i in sorted(shown, key=lambda i: (not i.get('isMainImage'), i.get('order') or 0, i.get('id') or 0)):
+        yield i['image']['url'], (i.get('galleryCategory') or {}).get('name'), i['image'].get('width'), i['image'].get('height'), bool(i.get('isMainImage'))
+
+
+LISTING_PHOTOS = {
+    'sibarth': _sibarth_photos,
+    'lebarth': _lebarth_photos,
+    'myvilla': _myvilla_photos,
+    'elan': _ld_images(r'https://media\.elanvillarental\.com/'),
+    'corcoran': _found(r'data-image-src="(?P<url>/uploads/villa/pictures/[^"]+)"'),
+    'marlavillas': _found(r'data-type="image"\s+href=\s*"(?P<url>https://static\.marlavillas\.com/icache/size/1340c767/[^"]+)"'),
+    'bucketlistvilla': _found(r'<a\s+href="(?P<url>https://www\.booking\.bucketlistvilla\.com/vacation/fotos/[^"]+)"\s+id="ft_\d+"\s+data-size="(?P<w>\d+)x(?P<h>\d+)"'),
+    'terredestbarth': _found(r'<meta property="og:image" content="(?P<url>https://terredestbarth\.com/wp-content/uploads/[^"]+)" />\s*'
+                             r'<meta property="og:image:width" content="(?P<w>\d+)" />\s*<meta property="og:image:height" content="(?P<h>\d+)" />'),
+}
+PHOTO_ORIGIN = {'corcoran': 'https://www.corcoranstbarth.com', 'lebarth': 'https://backend.lebarthvillas.com'}
+MAX_LISTING_PHOTOS = 60  # as the first Le Barth loader took; the app shows 12
+
+
+def photos_of(host, page):
+    """The villa's own photos on one stored page, in the page's order, each once: [{url, label, width, height, cover}].
+    cover only where the page marks its covers; elsewhere the first photo is the cover."""
+    out = {}
+    for url, label, w, h, *cover in LISTING_PHOTOS[host](page):
+        url = urllib.parse.quote(PHOTO_ORIGIN.get(host, '') + url, safe="%/:=&?~#+!$,;'@()*[]")  # some names hold spaces or accents
+        p = out.setdefault(url, dict(url=url, label=None, width=w or None, height=h or None))
+        p['label'] = p['label'] or clean(label)
+        if cover:
+            p['cover'] = cover[0]
+    return list(out.values())[:MAX_LISTING_PHOTOS]
+
+
+def land_photos(api, data, snap):
+    """The photos of the listings that want them, from the villa pages this day's calendar run stored. Asks no site anything."""
+    want = {(w['host'], norm_url(w['url'])): w['property_id'] for w in api.call('island_land_listing_photos', {})['wanted']}
+    found, changed_pages = [], []
+    for host in LISTING_PHOTOS:
+        folder = os.path.join(data, 'availability', 'raw_cal', snap, host)
+        pages, empty = {}, 0
+        if os.path.exists(os.path.join(folder, 'index.tsv')):
+            with open(os.path.join(folder, 'index.tsv'), encoding='utf-8') as f:
+                for line in f:  # time, method, status, bytes, n, url
+                    c = line.rstrip('\n').split('\t')
+                    if len(c) > 5 and c[1] == 'GET' and c[2] == '200' and (host, norm_url(c[5])) in want:
+                        pages[want[(host, norm_url(c[5]))]] = hashlib.sha1(f'GET {c[5]}'.encode()).hexdigest()[:20] + '.html'
+        for property_id, name in pages.items():
+            try:
+                with open(os.path.join(folder, name), encoding='utf-8', errors='replace') as f:
+                    photos = photos_of(host, f.read())
+            except (OSError, ValueError, TypeError, AttributeError):
+                photos = []
+            if photos:
+                found.append(dict(property_id=property_id, photos=photos))
+            else:
+                empty += 1
+        if empty and empty * 2 > len(pages):  # a few listings have no photo; most of them having none is a new page layout
+            changed_pages.append(f'{host} {empty} of {len(pages)}')
+    tot, refused = collections.Counter(), []
+    for b in batches(found, max_n=100):
+        res = api.call('island_land_listing_photos', {'listings': b})
+        refused += res.pop('refused', [])
+        tot.update(res)
+    print(f'landed photos {snap}: wanted={len(want)} pages={len(found)} ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
+    if found:  # the daily job may have run before this
+        print('folded photos:', api.call('island_fold_villa_photos', {}))
+    if refused or changed_pages:
+        raise SystemExit(f'photos: refused {len(refused)} listings {json.dumps(refused[:5])}; pages without a photo: {", ".join(changed_pages) or "none"}')
+
+
+
 # ------------------------------------------------------------------------------------------------ landing
 class Rest:
     def __init__(self):
@@ -836,6 +981,7 @@ def land_snapshot(data, snap, args):
                 tot[k] += v
     print(f'landed calendar {snap}: ' + ', '.join(f'{k}={v}' for k, v in sorted(tot.items())))
     print('folded header facts:', api.call('island_fold_header_facts', {}))
+    land_photos(api, data, snap)
 
 
 HOST_COUNTRY = {'airbnb': 'US', 'lecollectionist': 'FR'}  # hosts with no SIREN whose seat is known; others are not created
