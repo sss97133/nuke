@@ -11,7 +11,9 @@
 -- estimate, and an old row nobody confirmed is still never shown.
 --
 -- Both bodies are production's of 2026-12-30 (md5 of prosrc f7c460ed99ef104ec63ed75e739b3c6d and
--- 08c8c7053e69cec7986ef815c5041676) with three lines changed in each: the join, the age and the time returned.
+-- 08c8c7053e69cec7986ef815c5041676) with three lines changed in each: the join, the age and the time returned. The second
+-- also stops naming one house: its event is already fixed by the id the board gives and by the lot's own address (all 481
+-- open events at a Bring a Trailer address carry that house's source, and none another's).
 
 SET lock_timeout = '3s';
 
@@ -180,7 +182,8 @@ BEGIN
                    OR (jsonb_typeof(n.value->'source_listing_claims') = 'object'
                        AND rtrim(n.value#>>'{source_listing_claims,source_url}', '/') = b.listing_url))))
         AND v.is_public AND v.deleted_at IS NULL AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
-        AND e.vehicle_id = v.id AND e.source = 'bat' AND e.outcome = 'live'
+        -- the event the board names for this lot, at this lot's own address: which house it is follows from that
+        AND e.vehicle_id = v.id AND e.outcome = 'live'
         AND rtrim(e.source_url, '/') = b.listing_url AND e.auction_end_date > now()
     ), chosen AS MATERIALIZED (
       SELECT c.*, h.predicted_hammer, h.predicted_low, h.predicted_high, h.confidence_score,
