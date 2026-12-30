@@ -351,6 +351,9 @@ final class PhotosCareerUITests: XCTestCase {
             keep("look-\(name)-open", app)
             _ = first("career.right.", app)
             keep("look-\(name)-cars", app)
+            first("career.car.", app).tap()
+            _ = first("career.right.", app)
+            keep("look-\(name)-days", app)
             app.terminate()
         }
     }

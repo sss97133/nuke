@@ -121,6 +121,19 @@ enum CareerFixtures {
                     }
                 }
             }
+            // One long night a year on the car with the most days, at home and with nothing else done to it around then: from
+            // six in the evening to ten in the morning, which the server keeps as one record.
+            let spent = out.worked.filter { $0.key != removed && $0.key != unread }.mapValues { days in days.count { $0 >= jan1 } }
+            if let car = spent.max(by: { ($0.value, $1.key) < ($1.value, $0.key) })?.key, let worked = out.worked[car],
+               let night = (jan1 + 2..<max(jan1 + 3, min(jan1 + 360, today - 2))).last(where: { day in
+                   out.days[day]?[home] != nil && out.days[day + 1]?[home] != nil && !(day - 2...day + 3).contains(where: worked.contains)
+               }) {
+                for minute in Array(stride(from: 18 * 60, to: 24 * 60, by: 40)) + Array(stride(from: 33 * 60, through: 34 * 60, by: 20)) {
+                    let there = night * 86_400 + minute * 60, at = there - spots[home].clock
+                    out.worked[car, default: []].insert(there / 86_400)
+                    records[at / 86_400, default: [:]][car] = (home, (records[at / 86_400]?[car]?.shots ?? []) + [at])
+                }
+            }
         }
         for date in records.keys.sorted() {
             for (car, record) in (records[date] ?? [:]).sorted(by: { $0.key < $1.key }) {

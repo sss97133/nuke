@@ -152,7 +152,7 @@ final class CareerRecordTests: XCTestCase {
         XCTAssertEqual(record.sessions.map(\.title), ["Front brakes apart", nil])
         XCTAssertEqual(record.sessions.compactMap(\.refusal).count, 2)
         // Taken back elsewhere, and the work days can't be read: a day known only by its date is no work day.
-        record.take([], user: me)
+        record.take([] as [CareerRefusalWire]?, user: me)
         XCTAssertEqual(record.sessions.map(\.id), ["1"])
         XCTAssertNil(record.sessions[0].refusal)
     }
@@ -466,6 +466,11 @@ final class CareerRecordTests: XCTestCase {
             XCTAssertEqual(drawn, photographed, zone)
             let dated = record.sessions.filter { $0.days != [CareerDay.at($0.start, 0)] }
             XCTAssertGreaterThan(dated.count, 100, "or this proves nothing: records the server dates on another day")
+            let years = CareerFold.years(record, device: nil, today: today)
+            for year in years.prefix(5) {
+                let nights = year.cars[0].days.filter { !$0.also.isEmpty }
+                XCTAssertGreaterThanOrEqual(nights.count, 2, "\(year.year): the busiest car worked through a night")
+            }
         }
     }
 

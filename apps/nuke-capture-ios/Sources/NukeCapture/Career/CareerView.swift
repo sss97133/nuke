@@ -66,8 +66,10 @@ struct CareerView: View {
     private func earlierRow(_ years: [CareerYear]) -> some View {
         Button { withAnimation(.snappy) { earlier.toggle() } } label: {
             HStack {
-                Text(CareerWords.range(years) ?? "").font(.headline.monospacedDigit())
-                Text(CareerWords.days(years.reduce(0) { $0 + $1.known })).font(.caption).foregroundStyle(.secondary)
+                CareerLine(beside: .firstTextBaseline) {
+                    Text(CareerWords.range(years) ?? "").font(.headline.monospacedDigit()).fixedSize()
+                    Text(CareerWords.days(years.reduce(0) { $0 + $1.known })).font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     .rotationEffect(.degrees(earlier ? 180 : 0))
@@ -116,6 +118,19 @@ struct CareerView: View {
     }
 }
 
+/// Side by side, and one under the other at the accessibility sizes, where there is no room for two.
+struct CareerLine<Content: View>: View {
+    var beside: VerticalAlignment = .top
+    @ViewBuilder let content: Content
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.xs))
+                                              : AnyLayout(HStackLayout(alignment: beside, spacing: NukeSpace.sm))
+        layout { content }
+    }
+}
+
 struct CareerDayPick: Identifiable, Hashable { let id: Int }
 struct CareerCarPick: Hashable { let year: Int; let car: String }
 
@@ -127,13 +142,15 @@ private struct CareerHeader: View {
     let years: [CareerYear]
     @Binding var picked: CareerYear.Spot?
     @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .caption) private var swatch: CGFloat = 10
 
     var body: some View {
         let totals = CareerFold.totals(years), marks = model.years.flatMap(\.marks.values)
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(totals.cars > 0 ? CareerWords.cars(totals.cars) : CareerWords.days(years.reduce(0) { $0 + $1.known }))
-                    .font(.nukeBigNumber)
+                    // The app's big number keeps its size, so at these sizes it would be the smallest line here.
+                    .font(type.isAccessibilitySize ? .system(.title, design: .rounded).weight(.bold) : .nukeBigNumber)
                     .accessibilityIdentifier("career.total")
                 if marks.contains(where: \.worked) {
                     let keys = Group {
@@ -166,7 +183,7 @@ private struct CareerHeader: View {
     private func chip(_ spot: CareerYear.Spot, _ words: String, _ id: String) -> some View {
         Button { withAnimation(.snappy) { picked = picked == spot ? nil : spot } } label: {
             HStack(spacing: 6) {
-                RoundedRectangle(cornerRadius: 2).fill(CareerTone.color(spot, model.hues)).frame(width: 10, height: 10)
+                RoundedRectangle(cornerRadius: 2).fill(CareerTone.color(spot, model.hues)).frame(width: swatch, height: swatch)
                 Text(CareerWords.short(words)).font(.nukePill).foregroundStyle(.primary).lineLimit(1)
             }
         }
@@ -182,11 +199,12 @@ private struct CareerHeader: View {
 private struct CareerKey: View {
     let dot: Bool
     let words: String
+    @ScaledMetric(relativeTo: .subheadline) private var side: CGFloat = 10
 
     var body: some View {
         HStack(spacing: 5) {
             RoundedRectangle(cornerRadius: 2).fill(.secondary)
-                .frame(width: dot ? 5 : 10, height: dot ? 5 : 10)
+                .frame(width: dot ? side / 2 : side, height: dot ? side / 2 : side)
             Text(words).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
@@ -250,8 +268,10 @@ private struct CareerYearRow: View {
             Group {
                 if isOpen {
                     HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
-                        Text(String(year.year)).font(.nukeHeadline.monospacedDigit())
-                        Text(summary).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        CareerLine(beside: .firstTextBaseline) {
+                            Text(String(year.year)).font(.nukeHeadline.monospacedDigit()).fixedSize()
+                            Text(summary).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Image(systemName: "chevron.up").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     }
@@ -302,13 +322,14 @@ private struct CareerPlaceRow: View {
     @State private var name = ""
     @State private var problem: String?
     @FocusState private var typing: Bool
+    @ScaledMetric(relativeTo: .body) private var swatch: CGFloat = 14
 
     var body: some View {
         let row = model.record?.places[stay.place]
         let spot = CareerYear.Spot.place(stay.place), color = CareerTone.color(spot, model.hues)
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: NukeSpace.md) {
-                RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 14, height: 14)
+                RoundedRectangle(cornerRadius: 3).fill(color).frame(width: swatch, height: swatch)
                 if naming {
                     TextField(row?.area ?? "Name this place", text: $name)
                         .focused($typing).submitLabel(.done).onSubmit(save).disabled(saving)
@@ -316,7 +337,7 @@ private struct CareerPlaceRow: View {
                         .onChange(of: name) { _, new in if new.count > 80 { name = String(new.prefix(80)) } }
                         .accessibilityIdentifier("career.name.field")
                     if saving { ProgressView() } else {
-                        Button { naming = false } label: { Image(systemName: "xmark").frame(width: NukeSize.minTap, height: NukeSize.minTap) }
+                        Button { naming = false } label: { Image(systemName: "xmark").frame(minWidth: NukeSize.minTap, minHeight: NukeSize.minTap) }
                             .buttonStyle(.borderless).foregroundStyle(.secondary).accessibilityLabel("Cancel")
                         Button("Save", action: save).buttonStyle(.borderless).fontWeight(.semibold)
                             .accessibilityIdentifier("career.name.save")
@@ -340,7 +361,7 @@ private struct CareerPlaceRow: View {
                             name = row?.name ?? ""
                             problem = nil
                             naming = true
-                        } label: { Image(systemName: "pencil").frame(width: NukeSize.minTap, height: NukeSize.minTap) }
+                        } label: { Image(systemName: "pencil").frame(minWidth: NukeSize.minTap, minHeight: NukeSize.minTap) }
                             .buttonStyle(.borderless)
                             .accessibilityLabel("Name this place")
                             .accessibilityIdentifier("career.name.\(stay.place)")
@@ -376,14 +397,11 @@ private struct CareerCarRow: View {
     let car: CareerYear.Car
     let key: String
     let open: () -> Void
-    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         let words = CareerWords.name(car.owner), detail = CareerWords.days(car)
         if let row = car.owner.car {
-            let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: NukeSpace.xs))
-                                                  : AnyLayout(HStackLayout(alignment: .top, spacing: NukeSpace.sm))
-            layout {
+            CareerLine {
                 Button(action: open) {
                     NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(row.photo, width: 300), maxPixel: 300, name: words,
                                     year: row.year, make: row.make, model: row.model, detail: detail) {
@@ -465,7 +483,7 @@ struct CareerMarks: View {
                     Button("Undo") {
                         Task { if isWrong { await model.say(nil, answers.wrong, row: key) } else { await model.takeBack(row: key) } }
                     }
-                    .buttonStyle(.borderless).font(.subheadline).frame(height: NukeSize.minTap)
+                    .buttonStyle(.borderless).font(.subheadline).frame(minHeight: NukeSize.minTap)
                     .accessibilityIdentifier("career.undo.\(key)")
                 }
                 mark(isWrong ? "xmark.circle.fill" : "checkmark.circle.fill", isWrong ? .secondary : .green)
@@ -486,6 +504,6 @@ struct CareerMarks: View {
 
     private func mark(_ symbol: String, _ color: Color) -> some View {
         Image(systemName: symbol).font(.title2).foregroundStyle(color)
-            .frame(width: NukeSize.minTap, height: NukeSize.minTap).contentShape(Rectangle())
+            .frame(minWidth: NukeSize.minTap, minHeight: NukeSize.minTap).contentShape(Rectangle())
     }
 }

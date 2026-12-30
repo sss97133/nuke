@@ -119,7 +119,7 @@ private struct CareerDayRow: View {
         let work = day.work, titles = work.titles(alone: car != nil), photos = work.photos ?? 0
         let detail = [place, photos > 0 ? CareerWords.photos(photos) : nil].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: NukeSpace.xs) {
-            HStack(spacing: NukeSpace.sm) {
+            CareerLine(beside: .center) {
                 Button(action: open) {
                     if let car {
                         NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(car.photo, width: 300), maxPixel: 300, name: title,
