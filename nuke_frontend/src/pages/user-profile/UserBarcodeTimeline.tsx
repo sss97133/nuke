@@ -95,6 +95,13 @@ function formatMoney(n: number | null | undefined): string {
   return `$${Math.round(v).toLocaleString()}`;
 }
 
+/** The journal page that holds this photo. It files photos by UTC date, while this drawer's day is the person's own: 5:30 pm in Las Vegas
+ *  is already the next date there. */
+function journalDate(photo: DayReceiptPhoto, day: string): string {
+  const at = photo.taken_at ? new Date(photo.taken_at) : null;
+  return at && !isNaN(at.getTime()) ? at.toISOString().slice(0, 10) : day;
+}
+
 // ── Interfaces ──
 
 // Grid cells are STRUCTURE ONLY (date string); counts/colors are resolved at
@@ -536,12 +543,12 @@ const UserBarcodeTimeline: React.FC = () => {
                       )}
                     </div>
 
-                    {/* Photo thumb strip — lazy; click-through to the full-page
-                        day receipt at /journal/:date */}
+                    {/* Photo thumb strip — lazy; click-through to the photo's
+                        page in the journal */}
                     {receipt.photos.length > 0 && (
                       <div className="up-day-receipt__photos">
                         {receipt.photos.map((p) => (
-                          <Link key={p.id} to={`/journal/${receiptDate}`}>
+                          <Link key={p.id} to={`/journal/${journalDate(p, receiptDate)}`}>
                             <img
                               src={getThumbnailUrl(p.thumb) || p.thumb}
                               loading="lazy"
