@@ -22,7 +22,7 @@ const BOARD = `queries:$R[22]=[$R[30]={state:$R[31]={data:$R[32]={search:$R[33]=
   `edges:$R[35]=[$R[36]={node:$R[37]={__typename:"Item",id:"28d8dfc0-a0e5-40e7-b4cb-51349093f862",saleId:"20bdc48d2f",` +
   `slugFullPath:"pcar/1968-chevrolet-camaro-ss/1968-chevrolet-camaro-ss",itemNumber:1,status:"ITEM_OPEN",itemResult:null,` +
   `title:"350-Powered 1968 Chevrolet Camaro 4-Speed \\"Modified\\"",currency:"USD",currentBid:300000,totalBids:9,estimates:$R[50]={low:0,high:0},` +
-  `images:$R[51]=[$R[52]={url:"https://assets.basta.app/x.jpg"}],location:"Florida",closingTimeCountdown:120000,` +
+  `images:$R[51]=[$R[52]={url:"https://assets.basta.app/accounts/a/images/lead",order:48},$R[53]={url:"https://assets.basta.app/accounts/a/images/second",order:49}],location:"Florida",closingTimeCountdown:120000,` +
   `dates:$R[55]={openDate:"2026-10-12T12:00:00Z",closingEnd:"2026-10-19T18:42:00Z"},schema:$R[57]={data:$R[58]={schemaName:"Vehicle",country:"United States"}},imageCount:83}},` +
   `$R[60]={node:$R[61]={__typename:"Item",id:"c8f2",slugFullPath:"pcar/omega-speedmaster/omega-speedmaster",status:"ITEM_OPEN",title:"Omega",` +
   `currency:"USD",currentBid:0,totalBids:0,dates:$R[62]={closingEnd:"2026-10-20T18:00:00Z"},schema:$R[63]={data:$R[64]={schemaName:"Watches"}},imageCount:12}}]`;
@@ -49,9 +49,16 @@ Deno.test("parsePcarBoard reads each open item with dollars, bid count, close ti
     ends: "2026-10-19T18:42:00Z",
     schema: "Vehicle",
     image_count: 83,
+    image: "https://assets.basta.app/accounts/a/images/lead",
   });
   assertEquals(items[1].schema, "Watches");
   assertEquals(items[1].current_bid, null);
+  assertEquals(items[1].image, null);
+});
+
+Deno.test("parsePcarBoard gives a lot with an empty photo list no photo, never another address in its data", () => {
+  const { items } = parsePcarBoard(BOARD.replace('dates:$R[62]', 'images:$R[59]=[],video:$R[65]={url:"https://example.test/v.mp4"},dates:$R[62]'));
+  assertEquals(items.map((i) => i.image), ["https://assets.basta.app/accounts/a/images/lead", null]);
 });
 
 Deno.test("parsePcarBids reads the lot's bid history with Basta ids and clocks, not other arrays", () => {
