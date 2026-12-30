@@ -1,0 +1,150 @@
+import XCTest
+
+/// Sold: pick a period, a bar or a box, and the total, the bars, the map and the cars are all that cut. The made-up sales
+/// behind it are cut the way the database cuts them, so the page's parts are held against each other, not against a picture.
+final class MarketSoldUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    private func open(_ mode: String? = nil) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor", "-exploreMode", "YES", "-explore.signals.upload", "NO"]
+        app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "live-two-houses", "NUKE_FIXTURE_WEEK": "1", "NUKE_FIXTURE_DAY": "closed"]
+        if let mode { app.launchEnvironment["NUKE_FIXTURE_SLICE"] = mode }
+        app.launch()
+        waitForForegroundAndElement(app, app.buttons["market.sales"])
+        app.buttons["market.sales"].firstMatch.tap()
+        XCTAssertTrue(any(app, "sold.total").waitForExistence(timeout: 12))
+        return app
+    }
+
+    private func any(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+
+    private func keep(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    private func period(_ app: XCUIApplication, _ name: String) -> XCUIElement { app.segmentedControls["sold.periods"].buttons[name] }
+
+    /// "…, 1,204 cars …" → 1204.
+    private func count(_ label: String) -> Int {
+        guard let found = label.range(of: #"[\d,]+(?= cars?\b)"#, options: .regularExpression) else { return 0 }
+        return Int(label[found].replacingOccurrences(of: ",", with: "")) ?? -1
+    }
+
+    private func total(_ app: XCUIApplication) -> Int { count(any(app, "sold.total").label) }
+
+    /// The cars of every box that divides `whole`, added up from what the map says about itself.
+    private func boxes(_ app: XCUIApplication, of whole: String) -> Int {
+        any(app, "sold.map").buttons.matching(NSPredicate(format: "label ENDSWITH %@", " of " + whole)).allElementsBoundByIndex.map { count($0.label) }.reduce(0, +)
+    }
+
+    private func box(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        any(app, "sold.map").buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ", ")).firstMatch
+    }
+
+    /// Waits for the page to be about something else than `before`, then holds its parts against each other.
+    @discardableResult private func settled(_ app: XCUIApplication, from before: Int, of whole: String = "all sales", line: UInt = #line) -> Int {
+        let end = Date().addingTimeInterval(10)
+        while total(app) == before, Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        let now = total(app)
+        XCTAssertNotEqual(now, before, "nothing changed", line: line)
+        XCTAssertEqual(boxes(app, of: whole), now, "the map is not about the cars above it", line: line)
+        return now
+    }
+
+    func testEveryPeriodChangesTheTotalAndTheMapTogether() {
+        let app = open()
+        XCTAssertTrue(period(app, "1W").isSelected)
+        XCTAssertTrue(any(app, "sold.total").label.contains("23") && any(app, "sold.total").label.contains("29"), any(app, "sold.total").label)
+        var seen = settled(app, from: 0), all = [seen]
+        XCTAssertFalse(box(app, "Packard").exists)
+        keep(app, "sold-1w")
+        for name in ["1M", "3M", "1Y", "5Y", "ALL"] {
+            period(app, name).tap()
+            seen = settled(app, from: seen)
+            XCTAssertTrue(period(app, name).isSelected)
+            XCTAssertGreaterThan(seen, all.last!)
+            all.append(seen)
+            keep(app, "sold-" + name.lowercased())
+        }
+        XCTAssertTrue(box(app, "Packard").exists, "a make last sold years ago is in All")
+    }
+
+    func testADayCutsEverythingAndWholeWeekBringsItBack() {
+        let app = open()
+        let week = settled(app, from: 0)
+        any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 6.5 / 7, dy: 0.5)).tap()
+        let day = settled(app, from: week)
+        XCTAssertLessThan(day, week)
+        XCTAssertTrue(any(app, "sold.total").label.contains("29"))
+        keep(app, "sold-one-day")
+        any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 6.5 / 7, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 3.5 / 7, dy: 0.5)))
+        settled(app, from: day)
+        app.buttons["sold.whole"].tap()
+        XCTAssertEqual(settled(app, from: day), week)
+    }
+
+    func testAMakeKeepsThePeriodAndBackKeepsWhatWasPickedInside() {
+        let app = open()
+        let week = settled(app, from: 0), porsche = count(box(app, "Porsche").label)
+        box(app, "Porsche").tap()
+        XCTAssertEqual(settled(app, from: week, of: "Porsche"), porsche, "the make holds other cars than its box said")
+        XCTAssertTrue(period(app, "1W").isSelected)
+        XCTAssertTrue(app.navigationBars["Porsche"].exists)
+        keep(app, "sold-porsche-1w")
+        period(app, "1M").tap()
+        let month = settled(app, from: porsche, of: "Porsche")
+        XCTAssertGreaterThan(month, porsche)
+        keep(app, "sold-porsche-1m")
+        box(app, "911").tap()
+        let family = settled(app, from: month, of: "Porsche 911")
+        XCTAssertLessThan(family, month)
+        keep(app, "sold-911-1m")
+        app.buttons["sold.up"].tap()
+        XCTAssertEqual(settled(app, from: family, of: "Porsche"), month)
+        // The edge of the screen goes up one box too, not off the page.
+        app.coordinate(withNormalizedOffset: .init(dx: 0.0, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.8, dy: 0.5)))
+        XCTAssertGreaterThan(settled(app, from: month), month)
+        XCTAssertTrue(period(app, "1M").isSelected, "back forgot the period")
+        XCTAssertTrue(app.navigationBars["Sold"].exists)
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["market.verdict"].waitForExistence(timeout: 8))
+    }
+
+    func testTheCarsAreOfTheCutAndOneOpens() {
+        let app = open()
+        settled(app, from: 0)
+        box(app, "Porsche").tap()
+        XCTAssertTrue(app.navigationBars["Porsche"].waitForExistence(timeout: 6))
+        let middle = any(app, "sold.middle")
+        for _ in 0..<3 where !(middle.exists && middle.isHittable) { app.swipeUp() }
+        XCTAssertTrue(middle.waitForExistence(timeout: 6))
+        XCTAssertTrue(middle.label.contains("$"), middle.label)
+        let cars = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sold.car.'"))
+        XCTAssertTrue(cars.firstMatch.waitForExistence(timeout: 6))
+        for car in cars.allElementsBoundByIndex { XCTAssertTrue(car.label.contains("Porsche"), car.label) }
+        keep(app, "sold-cars")
+        cars.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars.buttons["BackButton"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Porsche"].waitForExistence(timeout: 8))
+        XCTAssertTrue(cars.firstMatch.exists)
+    }
+
+    func testAPeriodThatCannotBeReadIsNotClaimed() {
+        let app = open("fail-1y")
+        let week = settled(app, from: 0)
+        period(app, "1Y").tap()
+        XCTAssertTrue(any(app, "sold.failure").waitForExistence(timeout: 10))
+        XCTAssertTrue(period(app, "1W").wait(for: \.isSelected, toEqual: true, timeout: 5))
+        XCTAssertEqual(total(app), week)
+        XCTAssertEqual(boxes(app, of: "all sales"), week)
+    }
+}

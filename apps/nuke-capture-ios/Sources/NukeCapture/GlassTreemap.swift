@@ -160,8 +160,9 @@ enum TreemapLayout {
     }
 
     /// Stable identity hue for a group: the same make is the same colour on every screen and every launch.
+    /// No green and no red: those say met or not met, up or down.
     static func hue(for key: String) -> Color {
-        let palette: [Color] = [.blue, .teal, .green, .orange, .pink, .purple, .indigo, .mint, .cyan, .yellow, .red, .brown]
+        let palette: [Color] = [.blue, .teal, .orange, .pink, .purple, .indigo, .mint, .cyan, .yellow, .brown]
         var h: UInt64 = 1469598103934665603
         for b in key.lowercased().utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
         return palette[Int(h % UInt64(palette.count))]
