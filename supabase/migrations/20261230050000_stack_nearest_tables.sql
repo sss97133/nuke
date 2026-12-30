@@ -63,7 +63,7 @@ INSERT INTO found VALUES
   ('funding topic code', NULL, 'Nothing close.', 'docs/features/opportunity-matching/SPEC.md'),
   ('harness residual against factory', 'v_harness_factory_residual', 'A view over one car, and this gauge reads tables only. It does not say replaced, deleted or new.', NULL),
   ('identity location', 'external_identities', 'A city sits in metadata for some identities (328 on 2026-10-06). No column, key or source for it.', 'docs/features/identity-origin/SPEC.md'),
-  ('image fold', 'surface_observations', '378,032 zone and damage flags from one model''s passes, March to May 2026. Nothing about when and where the camera says it was taken. For what was done in a work day, read work_sessions.metadata.synthesis first: 949 of 2,087 days have a written reading, made June and July 2026.', NULL),
+  ('image fold', 'surface_observations', '378,032 zone and damage flags from one model''s passes, March to May 2026. Nothing about when and where the camera says it was taken. For what was done in a work day, read work_sessions.metadata.synthesis first: 949 of 2,087 days have a written reading, the last made 2026-08-02.', NULL),
   ('image zone dimension', 'image_coordinate_observations', '79,424 photos keyed to 14 of the 106 subject_taxonomy keys, all dated 2025-12-29. Later photos carry no key; vehicle_images.vehicle_zone is text on about 0.6% of photos.', 'docs/ledger/2026-11-10_image-keys-build-design.md'),
   ('job-health snapshots', 'job_cost_daily', 'Runs, failures and run time per job and day. The verdicts of v_job_health are not kept.', NULL),
   ('jurisdiction dimension', 'us_states', 'States and their FIPS codes. No tax, title or emissions rules.', NULL),
