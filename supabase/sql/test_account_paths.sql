@@ -34,7 +34,6 @@ CREATE TABLE public.profiles (id uuid PRIMARY KEY);
 INSERT INTO public.profiles SELECT id FROM auth.users;
 CREATE TABLE public.canonical_makes (canonical_name text, display_name text, aliases text[]);
 INSERT INTO public.canonical_makes VALUES ('BMW', 'BMW', '{bmw}');
-CREATE TABLE public.photo_sharing_choices (user_id uuid, way text);
 CREATE TABLE public.photo_reading_switches (user_id uuid PRIMARY KEY, is_on boolean NOT NULL);
 CREATE TABLE public.ownership_verifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid REFERENCES public.vehicles, status text NOT NULL,
   created_at timestamp DEFAULT now(), approved_at timestamp);
@@ -50,7 +49,14 @@ CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images) RET
 \ir ../migrations/20261225090300_garage_owner_reported.sql
 SELECT pg_temp.ok('the Garage is the one production runs: ' || md5(pg_get_functiondef('public.get_user_garage(uuid)'::regprocedure)),
   md5(pg_get_functiondef('public.get_user_garage(uuid)'::regprocedure)) = '2002ce305d99a302a537e081bbedadab');
+CREATE TABLE public.reattribution_audit (observation_type text, old_observation_id uuid REFERENCES public.vehicle_images, new_observation_id uuid REFERENCES public.vehicle_images,
+  new_vehicle_id uuid REFERENCES public.vehicles, reason text, actor_user_id uuid);
+-- Who may file onto a car is what this contract asks; the writer behind file_my_photos says no to every photo here.
+CREATE FUNCTION public.attribute_testimony(text, uuid, uuid, text, uuid, numeric, text) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{"success": false}'::jsonb $$;
+\ir ../migrations/20261217160000_guest_owner_photo_intake.sql
 \ir ../migrations/20261218120000_start_my_vehicle_generated_user_id.sql
+SELECT pg_temp.ok('the photo filer it changes is the one production runs: ' || md5(pg_get_functiondef('public.file_my_photos(uuid,uuid[])'::regprocedure)),
+  md5(pg_get_functiondef('public.file_my_photos(uuid,uuid[])'::regprocedure)) = 'edebadb9c64eb3b5eb20cd1af16ad246');
 \ir ../migrations/20261016201000_user_image_counts.sql
 
 INSERT INTO public.vehicles (id, year, make, model, uploaded_by, profile_origin, deleted_at, merged_into_vehicle_id) VALUES
@@ -76,6 +82,9 @@ CREATE FUNCTION pg_temp.way(p text) RETURNS jsonb LANGUAGE sql AS $$
 -- the cars the Garage shows as the reader's own
 CREATE FUNCTION pg_temp.garage() RETURNS bigint LANGUAGE sql AS $$
   SELECT count(*) FROM public.get_user_garage(auth.uid()) WHERE relationship IN ('owner', 'owner_reported') $$;
+-- the photo filer lets the reader's account file onto this car
+CREATE FUNCTION pg_temp.files(car uuid) RETURNS boolean LANGUAGE sql AS $$
+  SELECT NOT pg_temp.fails(format('SELECT public.file_my_photos(%L, ARRAY[%L]::uuid[])', car, pg_temp.u(999)), '42501') $$;
 CREATE FUNCTION pg_temp.agrees() RETURNS boolean LANGUAGE sql AS $$ SELECT coalesce((pg_temp.way('car') ->> 'count')::bigint, 0) = pg_temp.garage() $$;
 
 -- 1. Signed out there is no account, and nobody reaches the tables behind it.
@@ -97,6 +106,9 @@ SELECT pg_temp.ok('and it is on the list as said: ' || pg_temp.list(), pg_temp.l
 SELECT pg_temp.ok('taken back, the question is back', public.pass_account_path('auction_name', false) ->> 'next' = 'auction_name');
 SELECT pg_temp.ok('the car, typed in as the app does it', public.start_my_vehicle('1972 BMW 2002') ->> 'status' = 'started');
 SELECT pg_temp.ok('it beats "not me", and the Garage has the same one: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name off, photos off, assistant off > auction_name' AND pg_temp.agrees());
+SELECT pg_temp.ok('with its name and who can see its page: ' || (pg_temp.way('car') -> 'has')::text, jsonb_array_length(pg_temp.way('car') -> 'has') = 1
+  AND pg_temp.way('car') -> 'has' -> 0 @> '{"name": "1972 BMW 2002", "detail": "Private page", "state": "on"}');
+SELECT pg_temp.ok('its photos go onto it, and not onto another account''s', pg_temp.files((pg_temp.way('car') -> 'has' -> 0 ->> 'id')::uuid) AND NOT pg_temp.files(pg_temp.u(708)));
 
 -- 3. A name it claims waits, with the lots under it in every spelling; now there is a car, the photos are asked for.
 SELECT public.request_external_identity_claim('bat', 'RoadsterRon');
@@ -160,6 +172,9 @@ INSERT INTO public.vehicle_ownerships (vehicle_id, owner_profile_id, is_current)
 RESET ROLE; SET ROLE authenticated;
 SELECT pg_temp.ok('its title is the same car, and the one it owns today is the second', pg_temp.way('car') ->> 'count' = '2' AND pg_temp.agrees()
   AND (pg_temp.way('car') ->> 'since')::timestamptz = '2026-05-01');
+SELECT pg_temp.ok('each car on the list takes its photos: by title and by ownership; one it worked on, one it once owned and one taken away do not',
+  (SELECT count(*) = 2 AND bool_and(pg_temp.files((h ->> 'id')::uuid)) FROM jsonb_array_elements(pg_temp.way('car') -> 'has') h)
+  AND NOT pg_temp.files(pg_temp.u(702)) AND NOT pg_temp.files(pg_temp.u(704)) AND NOT pg_temp.files(pg_temp.u(703)));
 SELECT pg_temp.ok('nothing of the other account', position('Ron' IN public.my_account_paths()::text) = 0 AND position('Corner' IN public.my_account_paths()::text) = 0);
 
 -- 8. The nightly count: one of the three accounts has nothing connected.

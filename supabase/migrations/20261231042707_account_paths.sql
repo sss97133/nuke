@@ -4,6 +4,9 @@
 --                                      nobody can take it yet when it is closed. Order and words change here, not in an app.
 --   my_account_paths()                 reader, signed in. A state per open way, worked out from the rows the account already has
 --                                      (v_user_connections, its own cars, user_image_counts). Nobody types in a state.
+--   account_own_cars(uuid)             which cars are an account's own, by the Garage's rule. The reader lists them; file_my_photos
+--                                      takes a photo onto any of them (it knew only a car's user_id and owner_id, and refused 2 of
+--                                      the 5 cars the Garage showed as owned on 2026-12-30).
 --   account_path_passes                "not me": one row per account and way, its own only. A row that arrives beats it.
 --   pass_account_path(text, boolean)   the only writer of account_path_passes; answers with the new list, so an answer brings
 --                                      the next question.
@@ -13,6 +16,14 @@
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '30s';
+
+DO $guard$
+BEGIN
+  IF md5(pg_get_functiondef(to_regprocedure('public.file_my_photos(uuid,uuid[])'))) NOT IN ('edebadb9c64eb3b5eb20cd1af16ad246', 'fec57fa988f6833e84522e262f834d58') THEN
+    RAISE EXCEPTION 'file_my_photos is not the version this migration changes: rebuild on the live one';
+  END IF;
+END
+$guard$;
 
 CREATE TABLE IF NOT EXISTS public.account_paths (
   path text PRIMARY KEY CHECK (path ~ '^[a-z_]{3,30}$'),
@@ -60,6 +71,36 @@ COMMENT ON TABLE public.account_path_passes IS
 ALTER TABLE public.account_path_passes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.account_path_passes FROM PUBLIC, anon, authenticated;
 
+CREATE OR REPLACE FUNCTION public.account_own_cars(p_user uuid)
+ RETURNS TABLE (vehicle_id uuid, since timestamptz)
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  WITH tie AS (
+    SELECT p.vehicle_id, CASE WHEN p.role IN ('owner', 'co_owner') THEN 1 ELSE 2 END AS rank, coalesce(p.granted_at, p.created_at) AS at
+      FROM public.vehicle_user_permissions p
+     WHERE p.user_id = p_user AND p.revoked_at IS NULL AND coalesce(p.is_active, true) AND p.role IN ('owner', 'co_owner', 'previously_owned', 'consigned')
+    UNION ALL
+    SELECT o.vehicle_id, 1, coalesce(o.approved_at, o.created_at) AT TIME ZONE 'UTC' FROM public.ownership_verifications o
+     WHERE o.user_id = p_user AND o.status = 'approved'
+    UNION ALL SELECT w.vehicle_id, 1, w.created_at FROM public.vehicle_ownerships w WHERE w.owner_profile_id = p_user AND w.is_current
+    UNION ALL SELECT d.vehicle_id, 2, NULL FROM public.discovered_vehicles d WHERE d.user_id = p_user AND d.is_active AND d.relationship_type = 'previously_owned'
+    UNION ALL SELECT v.id, 3, v.created_at FROM public.vehicles v
+     WHERE v.user_id = p_user AND v.profile_origin = 'owner_typed' AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL)
+  SELECT v.id, min(t.at)
+    FROM tie t
+    JOIN public.vehicles t0 ON t0.id = t.vehicle_id
+    LEFT JOIN public.vehicles t1 ON t1.id = t0.merged_into_vehicle_id
+    LEFT JOIN public.vehicles t2 ON t2.id = t1.merged_into_vehicle_id
+    JOIN public.vehicles v ON v.id = coalesce(t2.id, t1.id, t0.id) AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
+   GROUP BY v.id HAVING min(t.rank) <> 2
+$function$;
+COMMENT ON FUNCTION public.account_own_cars(uuid) IS
+  'The cars that are an account''s own, one row per car, by the Garage''s rule (get_user_garage; test_account_paths.sql holds the two equal): a permission as owner, an approved title, a current ownership, or a car it typed in, unless a past or a selling role says otherwise. A merged record counts as the car it became. since: when the first of those began.';
+REVOKE ALL ON FUNCTION public.account_own_cars(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.account_own_cars(uuid) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.my_account_paths()
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -95,29 +136,13 @@ BEGIN
                JOIN public.external_identities e ON e.id = CASE WHEN k.id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN k.id::uuid END
                JOIN public.external_identities same ON same.platform = e.platform AND lower(same.handle) = lower(e.handle)
               WHERE k.path = 'auction_name' AND k.state <> 'refused')) l),
-  -- its own cars, by the Garage's rule (get_user_garage; the contract holds the two equal): 'owner' is a permission, an approved
-  -- title or a current ownership; 'owner_reported' is a car it typed in, unless a past or a selling role says otherwise. A merged
-  -- record counts as the car it became.
-  tie AS (
-    SELECT p.vehicle_id, CASE WHEN p.role IN ('owner', 'co_owner') THEN 1 ELSE 2 END AS rank, coalesce(p.granted_at, p.created_at) AS at
-      FROM public.vehicle_user_permissions p
-     WHERE p.user_id = v_me AND p.revoked_at IS NULL AND coalesce(p.is_active, true) AND p.role IN ('owner', 'co_owner', 'previously_owned', 'consigned')
-    UNION ALL
-    SELECT o.vehicle_id, 1, coalesce(o.approved_at, o.created_at) AT TIME ZONE 'UTC' FROM public.ownership_verifications o
-     WHERE o.user_id = v_me AND o.status = 'approved'
-    UNION ALL SELECT w.vehicle_id, 1, w.created_at FROM public.vehicle_ownerships w WHERE w.owner_profile_id = v_me AND w.is_current
-    UNION ALL SELECT d.vehicle_id, 2, NULL FROM public.discovered_vehicles d WHERE d.user_id = v_me AND d.is_active AND d.relationship_type = 'previously_owned'
-    UNION ALL SELECT v.id, 3, v.created_at FROM public.vehicles v
-     WHERE v.user_id = v_me AND v.profile_origin = 'owner_typed' AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL),
   car AS (
-    SELECT count(*) AS n, min(x.at) AS since, max(x.at) AS last_at FROM (
-      SELECT v.id, min(t.at) AS at
-        FROM tie t
-        JOIN public.vehicles t0 ON t0.id = t.vehicle_id
-        LEFT JOIN public.vehicles t1 ON t1.id = t0.merged_into_vehicle_id
-        LEFT JOIN public.vehicles t2 ON t2.id = t1.merged_into_vehicle_id
-        JOIN public.vehicles v ON v.id = coalesce(t2.id, t1.id, t0.id) AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
-       GROUP BY v.id HAVING min(t.rank) <> 2) x),
+    SELECT count(*) AS n, min(c.since) AS since, max(c.since) AS last_at,
+           jsonb_agg(jsonb_build_object('id', c.vehicle_id, 'name', concat_ws(' ', v.year, v.make, v.model),
+                                        'detail', CASE WHEN v.is_public THEN 'Public page' ELSE 'Private page' END, 'state', 'on', 'since', c.since)
+                     ORDER BY c.k) FILTER (WHERE c.k <= 200) AS has
+      FROM (SELECT o.*, row_number() OVER (ORDER BY o.since DESC NULLS LAST, o.vehicle_id) AS k FROM public.account_own_cars(v_me) o) c
+      JOIN public.vehicles v ON v.id = c.vehicle_id),
   title AS (SELECT min(o.created_at) AT TIME ZONE 'UTC' AS since FROM public.ownership_verifications o
              WHERE o.user_id = v_me AND o.status IN ('pending', 'documents_uploaded', 'ai_processing', 'human_review')),
   photo AS (
@@ -126,7 +151,7 @@ BEGIN
            (SELECT max(i.created_at) FROM public.vehicle_images i WHERE i.user_id = v_me) AS last_at),
   stand AS (
     SELECT 'car' AS path, c.n, CASE WHEN c.n > 0 THEN 'on' WHEN t.since IS NOT NULL THEN 'waiting' END AS state,
-           coalesce(c.since, t.since) AS since, c.last_at, NULL::timestamptz AS ended, NULL::jsonb AS has
+           coalesce(c.since, t.since) AS since, c.last_at, NULL::timestamptz AS ended, c.has
       FROM car c CROSS JOIN title t
     UNION ALL
     SELECT 'photos', p.n, CASE WHEN p.n > 0 THEN 'on' END, p.since, p.last_at, NULL, NULL FROM photo p
@@ -185,6 +210,51 @@ COMMENT ON FUNCTION public.pass_account_path(text, boolean) IS
   'The signed-in account says "not me" to a way in, or takes that back with false. Answers with my_account_paths(), so the next question follows.';
 REVOKE ALL ON FUNCTION public.pass_account_path(text, boolean) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.pass_account_path(text, boolean) TO authenticated, service_role;
+
+-- The live writer with one more way to be a car of theirs; nothing else in it changes.
+CREATE OR REPLACE FUNCTION public.file_my_photos(p_vehicle_id uuid, p_image_ids uuid[])
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+ SET lock_timeout TO '2s'
+AS $function$
+DECLARE uid uuid := auth.uid(); r record; v_res jsonb; v_status text; v_out jsonb := '[]'::jsonb;
+BEGIN
+  IF uid IS NULL THEN RAISE EXCEPTION 'sign in first' USING ERRCODE = '42501'; END IF;
+  IF p_image_ids IS NULL OR cardinality(p_image_ids) NOT BETWEEN 1 AND 100 THEN
+    RAISE EXCEPTION '1 to 100 photos a call' USING ERRCODE = '22023';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM vehicles v WHERE v.id = p_vehicle_id AND v.deleted_at IS NULL
+                  AND v.status IS DISTINCT FROM 'merged' AND (v.user_id = uid OR v.owner_id = uid OR v.id IN (SELECT c.vehicle_id FROM public.account_own_cars(uid) c))) THEN
+    RAISE EXCEPTION 'that is not a car of yours' USING ERRCODE = '42501';
+  END IF;
+  -- Hold each photo before reading where it is, so a filer working on the same one cannot be overwritten.
+  PERFORM 1 FROM vehicle_images i WHERE i.id = ANY (p_image_ids) AND i.user_id = uid ORDER BY i.id FOR UPDATE;
+  FOR r IN SELECT i.id, x.id AS asked, i.user_id, i.vehicle_id, i.is_superseded
+             FROM (SELECT DISTINCT unnest(p_image_ids) AS id) x LEFT JOIN vehicle_images i ON i.id = x.id ORDER BY x.id LOOP
+    v_status := CASE
+      WHEN r.id IS NULL OR r.user_id IS DISTINCT FROM uid OR r.is_superseded IS TRUE THEN 'not_found'
+      WHEN r.vehicle_id = p_vehicle_id THEN 'already'
+      WHEN r.vehicle_id IS NOT NULL THEN 'on_another_car' END;
+    IF v_status IS NULL THEN
+      v_res := public.attribute_testimony('image', r.id, p_vehicle_id, 'picked by the photo''s owner', uid, 1, 'owner_pick');
+      v_status := CASE WHEN (v_res ->> 'success')::boolean THEN 'filed'
+                       WHEN v_res ->> 'error' = 'file_hash_exists_on_target' THEN 'already' ELSE 'on_another_car' END;
+    END IF;
+    -- The photo gate puts a rejected photo back without an error: say what the row says, not what the call said.
+    IF v_status = 'filed' AND NOT EXISTS (SELECT 1 FROM vehicle_images i WHERE i.id = r.id AND i.vehicle_id = p_vehicle_id) THEN
+      v_status := 'refused';
+    END IF;
+    -- A pick of a photo that some filer had already put here is the person's confirmation of it: same audit, same signal.
+    IF v_status = 'already' AND r.vehicle_id = p_vehicle_id AND NOT public.owner_confirmed_photo(r.id, p_vehicle_id, uid) THEN
+      INSERT INTO reattribution_audit (observation_type, old_observation_id, old_vehicle_id, new_observation_id, new_vehicle_id, reason, actor_user_id)
+      VALUES ('image', r.id, p_vehicle_id, r.id, p_vehicle_id, 'confirms existing filing: picked by the photo''s owner; signal=owner_pick', uid);
+    END IF;
+    v_out := v_out || jsonb_build_object('image_id', r.asked, 'status', v_status);
+  END LOOP;
+  RETURN jsonb_build_object('vehicle_id', p_vehicle_id, 'photos', v_out);
+END $function$;
 
 INSERT INTO public.done_checks (key, expectation, count_sql, said_done_in, stall_days) VALUES
   ('active-accounts-have-something-connected', 'Every account that signed in within 60 days has at least one way in: a car, an auction name, photos, an assistant or a shop.',
