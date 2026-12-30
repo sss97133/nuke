@@ -28,7 +28,7 @@ CREATE FUNCTION pg_temp.k(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE RETURN 
 CREATE SCHEMA auth;
 CREATE TABLE auth.users (id uuid PRIMARY KEY);
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.uid', true), '')::uuid $$;
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY);
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, owner_id uuid);
 CREATE TABLE public.known_places (id uuid PRIMARY KEY, name text);
 CREATE TABLE public.platform_config (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), config_key text UNIQUE, config_value jsonb);
 INSERT INTO public.platform_config (config_key, config_value) VALUES ('library_career_map', '{"version": 1, "span_gap_days": 30}');
@@ -59,14 +59,15 @@ CREATE FUNCTION public.job_registry_register(p_jobname text, p_owner text, p_pur
 $$ INSERT INTO public.job_registry VALUES (p_jobname, p_max_runtime_ms) ON CONFLICT (jobname) DO UPDATE SET max_runtime_ms = EXCLUDED.max_runtime_ms $$;
 ALTER TABLE public.work_sessions ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own ON public.work_sessions FOR SELECT USING (auth.uid() = user_id);
+CREATE POLICY shared_car ON public.work_sessions FOR SELECT USING (EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = vehicle_id AND v.owner_id = auth.uid()));
 ALTER TABLE public.library_places ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own ON public.library_places FOR SELECT TO authenticated USING (auth.uid() = user_id);
 GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
-GRANT SELECT ON public.work_sessions, public.library_places TO anon, authenticated, service_role;
+GRANT SELECT ON public.work_sessions, public.library_places, public.vehicles TO anon, authenticated, service_role;
 
 -- Two people. Person 1 has a map of three places: the shop (two cells), the yard, and home. Person 2 has none.
 INSERT INTO auth.users VALUES (pg_temp.k(1)), (pg_temp.k(2));
-INSERT INTO public.vehicles SELECT pg_temp.k(n) FROM generate_series(100, 112) n;
+INSERT INTO public.vehicles (id) SELECT pg_temp.k(n) FROM generate_series(100, 112) n;
 INSERT INTO public.library_career_map_builds VALUES (pg_temp.k(1), now());
 INSERT INTO public.library_places VALUES (pg_temp.k(10), pg_temp.k(1), true, 'the shop', 'Town'),
   (pg_temp.k(11), pg_temp.k(1), true, NULL, 'Town'), (pg_temp.k(12), pg_temp.k(1), true, 'home', 'Town');
@@ -205,6 +206,32 @@ UPDATE public.platform_config SET config_value = jsonb_set(config_value, '{sessi
 SELECT pg_temp.ok('a second apply keeps the rule row, one job and every place',
   (SELECT config_value #>> '{session_place,window_min_share}' = '0.9' FROM public.platform_config WHERE config_key = 'library_career_map')
   AND (SELECT count(*) = 1 FROM cron.job) AND pg_temp.at(200) = 'the shop / own_photos 3 of 3' AND pg_temp.at(208) = 'home / person');
+-- A shared car (20261230030000). Person 2 owns the car person 1 worked on at the shop, so the table shows them that session.
+UPDATE public.vehicles SET owner_id = pg_temp.k(2) WHERE id = pg_temp.k(100);
+CREATE FUNCTION pg_temp.career(p integer) RETURNS text LANGUAGE sql AS $$
+  SELECT set_config('request.uid', pg_temp.k(p)::text, false);
+  SELECT coalesce(sum(sessions) FILTER (WHERE user_id = pg_temp.k(p)), 0) || ' own, ' || coalesce(sum(sessions) FILTER (WHERE user_id <> pg_temp.k(p)), 0) || ' of others' FROM public.v_library_career_work $$;
+SET ROLE authenticated;
+SELECT pg_temp.ok('before: a shared car puts another person''s day in the reader''s career', pg_temp.career(2) = '1 own, 1 of others');
+RESET ROLE;
+\ir ../migrations/20261230030000_library_career_work_own_rows.sql
+SET ROLE authenticated;
+SELECT pg_temp.ok('after: only their own work', pg_temp.career(2) = '1 own, 0 of others');
+SELECT pg_temp.ok('the other person keeps all of theirs', pg_temp.career(1) = '10 own, 0 of others');
+SELECT pg_temp.ok('the table still shows the shared car''s session to its owner', (SELECT set_config('request.uid', pg_temp.k(2)::text, false) IS NOT NULL)
+  AND (SELECT count(*) = 2 FROM public.work_sessions));
+RESET ROLE;
+SELECT set_config('request.uid', '', false);
+SELECT pg_temp.ok('a job with no caller still reads everyone, and visitors still cannot', (SELECT count(DISTINCT user_id) = 2 AND sum(sessions) = 11 FROM public.v_library_career_work)
+  AND NOT has_table_privilege('anon', 'public.v_library_career_work', 'SELECT') AND has_table_privilege('authenticated', 'public.v_library_career_work', 'SELECT'));
+SELECT pg_temp.ok('it still runs with the reader''s own permissions', (SELECT 'security_invoker=true' = ANY (reloptions) FROM pg_class WHERE oid = 'public.v_library_career_work'::regclass));
+\ir ../migrations/20261230030000_library_career_work_own_rows.sql
+\ir ../rollbacks/20261230030000_library_career_work_own_rows_down.sql
+SET ROLE authenticated;
+SELECT pg_temp.ok('the rollback restores the earlier view', pg_temp.career(2) = '1 own, 1 of others');
+RESET ROLE;
+SELECT set_config('request.uid', '', false);
+
 \set ON_ERROR_STOP off
 \ir ../rollbacks/20261230021000_work_sessions_place_from_library_down.sql
 \set ON_ERROR_STOP on
