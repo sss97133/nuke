@@ -35,14 +35,14 @@ CREATE TABLE public.canonical_makes (canonical_name text, display_name text, ali
 INSERT INTO public.canonical_makes VALUES ('BMW', 'BMW', '{bmw}');
 CREATE TABLE public.photo_sharing_choices (user_id uuid, way text);
 CREATE TABLE public.photo_reading_switches (user_id uuid PRIMARY KEY, is_on boolean NOT NULL);
-CREATE TABLE public.ownership_verifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid, status text NOT NULL,
+CREATE TABLE public.ownership_verifications (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid REFERENCES public.vehicles, status text NOT NULL,
   created_at timestamp DEFAULT now(), approved_at timestamp);
-CREATE TABLE public.vehicle_ownerships (vehicle_id uuid, owner_profile_id uuid, is_current boolean, created_at timestamptz DEFAULT now());
-CREATE TABLE public.discovered_vehicles (vehicle_id uuid, user_id uuid, is_active boolean, relationship_type text);
-CREATE TABLE public.work_sessions (id uuid, vehicle_id uuid, user_id uuid, session_date date, image_count integer);
-CREATE TABLE public.vehicle_contributors (vehicle_id uuid, user_id uuid, status text);
-CREATE TABLE public.vehicle_class_price (vehicle_id uuid, status text, value numeric);
-CREATE TABLE public.vehicle_activity (vehicle_id uuid, last_activity_at timestamptz);
+CREATE TABLE public.vehicle_ownerships (vehicle_id uuid REFERENCES public.vehicles, owner_profile_id uuid, is_current boolean, created_at timestamptz DEFAULT now());
+CREATE TABLE public.discovered_vehicles (vehicle_id uuid REFERENCES public.vehicles, user_id uuid, is_active boolean, relationship_type text);
+CREATE TABLE public.work_sessions (id uuid, vehicle_id uuid REFERENCES public.vehicles, user_id uuid, session_date date, image_count integer);
+CREATE TABLE public.vehicle_contributors (vehicle_id uuid REFERENCES public.vehicles, user_id uuid, status text);
+CREATE TABLE public.vehicle_class_price (vehicle_id uuid REFERENCES public.vehicles, status text, value numeric);
+CREATE TABLE public.vehicle_activity (vehicle_id uuid REFERENCES public.vehicles, last_activity_at timestamptz);
 CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;
 \ir helpers/garage_photo_branch_live_20261224.sql
 \ir ../migrations/20261224234000_garage_photo_branch.sql
