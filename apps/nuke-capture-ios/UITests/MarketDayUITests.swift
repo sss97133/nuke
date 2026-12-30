@@ -283,9 +283,10 @@ final class MarketDayUITests: XCTestCase {
         XCTAssertTrue(app.buttons["market.series.info"].waitForExistence(timeout: 8))
 
         let y = chart.frame.minY
-        let up = chart.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.65))
-        up.press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.05)))
-        XCTAssertTrue(!chart.exists || !chart.isHittable || chart.frame.minY < y - 70)
+        // The day and the makes sit above the chart, so the page has room to scroll that way.
+        let down = chart.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.35))
+        down.press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.92)))
+        XCTAssertTrue(!chart.exists || !chart.isHittable || chart.frame.minY > y + 70)
         XCTAssertFalse(latest.exists)
         XCTAssertTrue(app.descendants(matching: .any)["market.history"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["market.retry"].exists)

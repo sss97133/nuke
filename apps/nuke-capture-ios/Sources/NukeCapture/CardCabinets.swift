@@ -12,7 +12,7 @@
 import SwiftUI
 
 /// One row of card_cabinets.
-struct CardCabinet: Decodable, Equatable, Identifiable, Sendable {
+struct CardCabinet: Codable, Equatable, Identifiable, Sendable {
     let cabinet: Int
     let cabinet_label: String
     let tier_key: String?
@@ -30,14 +30,60 @@ struct CardCabinet: Decodable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// The last answer of `card_cabinets`, in one file on the phone.
+struct KeptCabinets: Sendable {
+    static let shared = KeptCabinets(file: .cachesDirectory.appending(path: "card-cabinets.json"))
+    let file: URL
+    /// Older than this the lots have mostly changed, and no cases is the truer answer.
+    static let believed: TimeInterval = 24 * 3600
+
+    func keep(_ rows: [CardCabinet]) {
+        guard !rows.isEmpty, let data = try? JSONEncoder().encode(rows) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
+    func kept(now: Date = .now) -> [CardCabinet]? {
+        guard let written = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+              now.timeIntervalSince(written) < Self.believed, let data = try? Data(contentsOf: file),
+              let rows = try? JSONDecoder().decode([CardCabinet].self, from: data), !rows.isEmpty else { return nil }
+        return rows
+    }
+}
+
 enum CardCabinets {
     /// The walk: top case down to commons, then the cards not shelved yet.
     static let walk = [1, 2, 3, 4, 5, 0]
 
+    /// The cases on the board now. When the server is slower than `budget`, or doesn't answer, the last cases this phone
+    /// kept: a menu a few hours old beats none, and a lot that joined since is still reached, as not shelved yet.
     static func read(hours: Int, budget: Duration = .seconds(2)) async throws -> [CardCabinet] {
-        struct Params: Encodable { let p_hours: Int }
-        return try await withinBrowseBudget(budget) {
-            try await SupabaseService.client.rpc("card_cabinets", params: Params(p_hours: hours)).execute().value
+        try await read(budget: budget, shelf: .shared) {
+            struct Params: Encodable { let p_hours: Int }
+            return try await SupabaseService.client.rpc("card_cabinets", params: Params(p_hours: hours)).execute().value
+        }
+    }
+
+    /// The request outlives its budget, so a slow answer is there for the next opening.
+    static func read(budget: Duration, shelf: KeptCabinets, now: Date = .now,
+                     fetch: @escaping @Sendable () async throws -> [CardCabinet]) async throws -> [CardCabinet] {
+        let (answers, answer) = AsyncThrowingStream.makeStream(of: [CardCabinet].self)
+        Task {
+            do {
+                let rows = try await fetch()
+                shelf.keep(rows)
+                answer.yield(rows)
+                answer.finish()
+            } catch { answer.finish(throwing: error) }
+        }
+        do {
+            // A stream stops waiting when the budget runs out. Waiting on the task itself would not.
+            return try await withinBrowseBudget(budget) {
+                for try await rows in answers { return rows }
+                throw CancellationError()
+            }
+        } catch {
+            guard !Task.isCancelled, let kept = shelf.kept(now: now) else { throw error }
+            return kept
         }
     }
 

@@ -1104,6 +1104,8 @@ enum FixtureBackend {
         case "provider_job_record_read": return ok(ProviderFixtures.jobRecord)
         case "my_contact_requests" where scenario == "inbox-terms" || scenario == "inbox-revised":
             return ok(ContactFixtures.inboxWithRequest(status: ReviewFixtures.requestStatus))
+        case "my_contact_requests" where scenario == "guest-request": return ok(ContactFixtures.guestInbox)
+        case "contact_thread_read" where scenario == "guest-request": return ok(ContactFixtures.guestThread)
         case "my_contact_requests": return ok(ContactFixtures.inbox)
         case "contact_thread_read" where args["p_request_id"] as? String == ReviewFixtures.requestID:
             return ok(ReviewFixtures.thread)
@@ -1360,6 +1362,9 @@ enum FixtureBackend {
             }
             return ok(#"{"request_id":"\#(ReviewFixtures.requestID)","status":"\#(ReviewFixtures.requestStatus)"}"#)
         case "respond_contact_request": return ok(#"{"request_id":"\#(args["p_id"] as? String ?? "")","status":"accepted"}"#)
+        case "post_contact_message" where scenario == "guest-request":
+            ContactFixtures.replyToGuest(args["p_body"] as? String ?? "")
+            return ok(#"{"message_id":"r0","created_at":"2026-12-30T15:00:00Z"}"#)
         case "post_contact_message": return ok(#"{"message_id":"m3","created_at":"2026-10-19T09:10:00Z"}"#)
         case "publish_work_order":
             return ok(#"{"work_order_id":"\#(args["p_work_order_id"] as? String ?? "")","visibility":"\#(args["p_visibility"] as? String ?? "")","providers_notified":false,"payment_authorized":false}"#)
