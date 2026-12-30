@@ -241,7 +241,7 @@ final class FindTests: XCTestCase {
         // Dots that touch come apart first, so a second or third tap can be needed.
         let close = app.buttons["dossier.close"].firstMatch
         for _ in 0..<4 where !close.exists {
-            guard let dot = greenDot(in: dots.frame) else { return XCTFail("No green dot in the picture") }
+            guard let dot = greenDot(in: dots.frame) else { return XCTFail("No green dot in the picture, looked in \(dots.frame)") }
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: dot.x, dy: dot.y)).tap()
             _ = close.waitForExistence(timeout: 3)
             if !close.exists { capture("closer") }
@@ -260,23 +260,22 @@ final class FindTests: XCTestCase {
 
     /// The middle of a free villa's dot in part of the screen, found in the picture as a guest finds it.
     private func greenDot(in area: CGRect) -> CGPoint? {
-        let image = XCUIScreen.main.screenshot().image
-        guard let cg = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let cg = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width * 4,
                                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
         guard let data = context.data else { return nil }
         let scale = CGFloat(cg.width) / app.windows.firstMatch.frame.width
         let pixels = data.bindMemory(to: UInt8.self, capacity: cg.width * cg.height * 4)
-        // Clear of the chips above and the buttons at the foot.
-        let part = area.insetBy(dx: 24, dy: 0)
-        for y in stride(from: Int((part.minY + 190) * scale), to: Int((part.maxY - 110) * scale), by: 2) {
+        // The frame is the part of the map in sight; keep a finger's width off its edges.
+        let part = area.insetBy(dx: 24, dy: 24)
+        for y in stride(from: Int(part.minY * scale), to: Int(part.maxY * scale), by: 2) {
             var run = 0
             for x in Int(part.minX * scale)..<Int(part.maxX * scale) {
                 let i = (y * cg.width + x) * 4
                 let green = pixels[i] < 90 && pixels[i + 1] > 180 && pixels[i + 2] < 120
                 if green { run += 1; continue }
-                if run >= 18 { return CGPoint(x: (CGFloat(x) - CGFloat(run) / 2) / scale, y: CGFloat(y) / scale + 2) }
+                if run >= 10 { return CGPoint(x: (CGFloat(x) - CGFloat(run) / 2) / scale, y: CGFloat(y) / scale + 2) }
                 run = 0
             }
         }
