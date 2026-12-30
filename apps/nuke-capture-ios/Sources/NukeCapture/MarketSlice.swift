@@ -194,9 +194,13 @@ struct MarketSold: Decodable, Equatable {
         var link: VehicleHeaderRow {
             VehicleHeaderRow(id: id, year: year, make: make, model: model, trim: nil, primary_image_url: image, city: nil, state: nil)
         }
-        /// Where and when it sold.
-        var receipt: String {
-            [house, MarketSlice.day(on).map { $0.formatted(MarketSlice.style.month(.abbreviated).day().year()) }].compactMap { $0 }.joined(separator: " · ")
+        /// Where and when it sold; the year when it was not this one.
+        func receipt(_ now: Date = ServerClock.now()) -> String {
+            let day = MarketSlice.day(on).map { day in
+                let style = MarketSlice.style.month(.abbreviated).day()
+                return day.formatted(MarketSlice.calendar.isDate(day, equalTo: now, toGranularity: .year) ? style : style.year())
+            }
+            return [house, day].compactMap { $0 }.joined(separator: " · ")
         }
     }
 
@@ -264,7 +268,10 @@ final class MarketSales {
         self.read = read
         self.readCars = readCars
         #if DEBUG
-        choice.range = ProcessInfo.processInfo.environment["NUKE_DEBUG_LEDGER_RANGE"].flatMap(MarketRange.init(rawValue:)) ?? .w1
+        // Screenshot loop: NUKE_DEBUG_LEDGER_RANGE=1w|1m|3m|1y|5y|all, NUKE_DEBUG_LEDGER_MAKE=Porsche.
+        let env = ProcessInfo.processInfo.environment
+        choice.range = env["NUKE_DEBUG_LEDGER_RANGE"].flatMap(MarketRange.init(rawValue:)) ?? .w1
+        if let make = env["NUKE_DEBUG_LEDGER_MAKE"], !make.isEmpty { choice.path = [MarketStep(key: make, name: make)] }
         #endif
     }
 

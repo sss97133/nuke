@@ -7,8 +7,14 @@ import SwiftUI
 struct MarketSoldView: View {
     let sales: MarketSales
     @Environment(\.accessibilityReduceMotion) private var still
+    @State private var place = ScrollPosition(edge: .top)
 
     private var path: [MarketStep] { sales.choice.path }
+
+    private static func title(_ path: [MarketStep]) -> String {
+        guard let make = path.first, let last = path.last else { return "Sold" }
+        return path.count == 1 ? make.name : make.name + " " + last.name
+    }
 
     var body: some View {
         ScrollView {
@@ -42,6 +48,10 @@ struct MarketSoldView: View {
             .frame(maxWidth: 800)
             .frame(maxWidth: .infinity)
         }
+        // Another period or another box is another page: it is read from its total down.
+        .scrollPosition($place)
+        .defaultScrollAnchor(.top, for: .sizeChanges)
+        .onChange(of: sales.choice) { place.scrollTo(edge: .top) }
         .safeAreaBar(edge: .top) { periods }
         .refreshable { await sales.refresh() }
         .task(id: sales.choice) {
@@ -52,15 +62,21 @@ struct MarketSoldView: View {
             if sales.listed != nil { try? await Task.sleep(for: .milliseconds(200)) }
             if !Task.isCancelled { await sales.list() }
         }
-        .navigationTitle(path.last?.name ?? "Sold")
+        .navigationTitle(Self.title(path))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(!path.isEmpty)
         .toolbar {
             if !path.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { sales.up() } label: { Label(path.dropLast().last?.name ?? "Sold", systemImage: "chevron.left").labelStyle(.titleAndIcon) }
-                        .accessibilityLabel("Back to \(path.dropLast().last?.name ?? "every make")")
+                    Button { sales.up() } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Back to \(path.count == 1 ? "every make" : Self.title(path.dropLast()))")
                         .accessibilityIdentifier("sold.up")
+                }
+            }
+            if path.count == 1 {
+                ToolbarItem(placement: .principal) {
+                    MakeIdentityView(make: path[0].key, height: 18, maxWidth: 170).markGroundFollowsScheme()
+                        .font(.headline).accessibilityAddTraits(.isHeader)
                 }
             }
         }
@@ -121,7 +137,7 @@ struct MarketSoldView: View {
         let tiles = MarketTiles(slice, bar: sales.bar)
         // One box says nothing the total above it doesn't.
         if tiles.nodes.count > 1 {
-            GlassTreemapView(nodes: tiles.nodes, scope: tiles.scope, root: slice.path.isEmpty, countNoun: "cars", valueTitle: "Sold",
+            GlassTreemapView(nodes: tiles.nodes, scope: tiles.scope, root: slice.path.isEmpty, titled: false, countNoun: "cars", valueTitle: "Sold",
                              onOpen: { tile, _ in if let path = tiles.path(to: tile) { sales.choose(path: path) } },
                              onZoomOut: { sales.up() })
                 .aspectRatio(1.05, contentMode: .fit)
@@ -188,7 +204,9 @@ struct MarketTiles {
         // The scope's id is the whole choice: a remainder opened under another one closes.
         scope = TreemapDatum(id: "\(slice.range.rawValue)|\(bar.map(String.init) ?? "")|\(place)",
                              label: slice.path.count > 1 ? slice.path.map(\.name).joined(separator: " ") : slice.path.first?.name ?? "all sales",
-                             value: sum.dollars, count: sum.cars, wordmark: slice.path.count == 1 ? slice.path[0].key : nil)
+                             value: sum.dollars, count: sum.cars,
+                             // A family keeps its make's colour.
+                             tint: slice.path.first.map { TreemapLayout.hue(for: $0.key) })
         var steps: [String: [MarketStep]] = [:]
         func tile(_ box: MarketSlice.Box, under above: [MarketStep], in id: String) -> TreemapDatum {
             let own = id + "/" + (box.key ?? "*")
@@ -306,7 +324,7 @@ private struct MarketSoldRow: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(car.name).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                Text(car.receipt).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(car.receipt()).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: NukeSpace.sm)
             Text(MarketSoldView.price(car.usd)).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).layoutPriority(1)
