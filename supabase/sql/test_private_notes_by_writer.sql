@@ -10,6 +10,7 @@
 SET statement_timeout = '30s';
 
 -- The notes table as it is live: no key to vehicles (a note is written before its car is), row security on, both API roles granted.
+-- guardrail-allow(center-key-fk): vehicle_notes.vehicle_id: this fixture copies the live table, which has no key here
 DROP TABLE public.vehicle_notes;
 CREATE TABLE public.vehicle_notes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, note text NOT NULL, source text DEFAULT 'manual',
   created_by text, created_at timestamptz DEFAULT now());
