@@ -350,15 +350,8 @@ struct RequestControl: View {
                 if last.status == "unsent" { UnsentNote(request: last) }
             }
             if last.map({ RequestLadder.isFinished($0.status) }) ?? true {
-                Button { Haptics.press(); asking = true } label: {
-                    Label(last == nil ? "Request" : again, systemImage: "hand.tap")
-                        .font(.avenir(16, .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Color.lofficielRed)
-                .accessibilityIdentifier("request.commit")
+                HouseButton(title: last == nil ? "Request" : again, symbol: "hand.tap") { Haptics.press(); asking = true }
+                    .accessibilityIdentifier("request.commit")
                 if let line = store.gateLine {
                     Text(line).font(.avenir(14)).foregroundStyle(Color.roomInkSoft)
                         .fixedSize(horizontal: false, vertical: true)
@@ -414,14 +407,13 @@ private struct RequestForm: View {
                     Text(store.promise).font(.avenir(13)).accessibilityIdentifier("request.promise")
                 }
                 Section {
-                    Button { send() } label: {
-                        HStack { Text(store.sendLabel); if sending { Spacer(); ProgressView() } }
-                    }
-                    .disabled(sending || (facts == .line && line.isEmpty))
-                    .accessibilityIdentifier("request.send")
-                }
+                    HouseButton(title: store.sendLabel, busy: sending) { send() }
+                        .disabled(sending || (facts == .line && line.isEmpty))
+                        .accessibilityIdentifier("request.send")
+                }.houseRow()
             }
         }
+        .houseForm()
         .font(.avenir(16)).tint(.roomRed)
         .environment(\.timeZone, IslandDay.zone)
         .navigationTitle("Ask the house").navigationBarTitleDisplayMode(.inline)

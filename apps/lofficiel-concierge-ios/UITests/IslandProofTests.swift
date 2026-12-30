@@ -319,24 +319,37 @@ final class IslandProofTests: XCTestCase {
         shot("Offline draft removed")
     }
 
-    /// One real request, marked TEST in its subject (the app prefixes it under LOFFICIEL_UITEST).
+    /// One real request, sent the way a guest sends it and marked TEST in its subject (the app prefixes it under
+    /// LOFFICIEL_UITEST). It reaches the house's inbox and nobody else.
     func test06_RequestLadder() throws {
         guard ProcessInfo.processInfo.environment["PROOF_REQUEST"] == "1" else { throw XCTSkip("set PROOF_REQUEST=1") }
-        app.launch(); _ = waitForMap()
-        for _ in 0..<4 {
-            let pin = app.descendants(matching: .any).matching(identifier: "pin.villa").firstMatch
-            if pin.exists && pin.isHittable { break }
-            let c = app.descendants(matching: .any).matching(identifier: "cluster").firstMatch
-            if c.exists && c.isHittable { c.tap(); sleep(2) } else { break }
-        }
-        app.descendants(matching: .any).matching(identifier: "pin.villa").firstMatch.tap()
-        let commit = app.buttons["request.commit"]
-        XCTAssertTrue(commit.waitForExistence(timeout: 10))
-        commit.tap(); sleep(1); shot("18-request-confirm")
-        app.buttons["Send request to the house"].tap()
-        let status = app.buttons["request.status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 15))
-        sleep(2); shot("19-request-status")
-        status.tap(); sleep(3); shot("20-request-ladder")
+        continueAfterFailure = false
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "search"
+        app.launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap(); field.typeText("Bagatelle")
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'place.' AND label CONTAINS[c] 'Bagatelle'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let ask = app.buttons["request.commit"].firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["request.house"].waitForExistence(timeout: 6), "The house must be taking requests")
+        ask.tap()
+        let send = app.buttons["request.send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !send.isHittable { app.swipeUp() }
+        XCTAssertEqual(send.label, "Send to the house")
+        shot("18-request-form")
+        send.tap()
+        let result = app.staticTexts["request.result"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 20))
+        XCTAssertEqual(result.label, "Received")
+        shot("19-request-received")
+        app.buttons["request.close"].firstMatch.tap()
+        let status = app.buttons["request.status"].firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 8))
+        shot("20-request-on-the-page")
+        status.tap(); sleep(3); shot("21-requests")
     }
 }

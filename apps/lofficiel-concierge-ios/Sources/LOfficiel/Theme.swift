@@ -196,10 +196,36 @@ struct PageFacts: LabeledContentStyle {
             }.font(.subheadline).padding(.vertical, 12)
             Divider()
         }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The page's one red action, and the last thing in a form opened from it.
+struct HouseButton: View {
+    let title: String
+    var symbol: String? = nil
+    var busy = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Group { if let symbol { Label(title, systemImage: symbol) } else { Text(title) } }
+                .opacity(busy ? 0 : 1)
+                .overlay { if busy { ProgressView().tint(.white) } }
+                .font(.avenir(16, .semibold)).frame(maxWidth: .infinity).padding(.vertical, 12)
+        }
+        .buttonStyle(.glassProminent).tint(Color.lofficielRed)
     }
 }
 
 extension View {
+    /// A form that asks the house for something: on the page's paper, so the page behind it never shows through.
+    func houseForm() -> some View {
+        scrollContentBackground(.hidden).background(Color.roomBackground).presentationBackground(Color.roomBackground)
+    }
+
+    /// A form's red action: the whole width, without a card behind it.
+    func houseRow() -> some View { listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
+
     /// The bar of a page that has a `PageHead`: it says the name once the page no longer does.
     func pageBar(_ title: String, named: Bool) -> some View {
         navigationTitle(title).navigationBarTitleDisplayMode(.inline)

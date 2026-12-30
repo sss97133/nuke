@@ -942,11 +942,12 @@ final class GuideProofTests: XCTestCase {
         Thread.sleep(forTimeInterval:2)
         capture("Yacht with a reported owner")
         // The words that keep the claim honest and the time that keeps the position honest.
-        for words in ["As published. This doesn’t say who is aboard.","Last heard here"] {
-            let line = app.staticTexts[words].firstMatch
-            for _ in 0..<5 where !line.exists { app.swipeUp() }
-            XCTAssertTrue(line.exists,words)
-        }
+        let signal = app.descendants(matching:.any)["vessel.signal"].firstMatch
+        XCTAssertTrue(signal.exists)
+        XCTAssertTrue(signal.label.hasPrefix("Last signal · "),signal.label)
+        let caveat = app.staticTexts["As published. This doesn’t say who is aboard."].firstMatch
+        for _ in 0..<5 where !caveat.exists { app.swipeUp() }
+        XCTAssertTrue(caveat.exists)
         capture("Yacht, owner and position")
         app.navigationBars.buttons.firstMatch.tap()
         // A yacht with a profile page: photos with their credit, the yard, the charter rate.
