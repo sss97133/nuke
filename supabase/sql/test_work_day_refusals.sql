@@ -160,6 +160,124 @@ SELECT pg_temp.ok('neither link back to a session needs a read of the whole tabl
   AND pg_temp.plan(format('SELECT 1 FROM public.work_sessions WHERE refusal_id = %L', pg_temp.k(1))) LIKE '%Index Cond: (refusal_id = %');
 RESET enable_seqscan;
 
+-- A delayed answer cannot roll a newer one back.
+CREATE TEMP TABLE original_writer AS SELECT prosrc FROM pg_proc WHERE oid = 'public.refuse_work_sessions(uuid[],text,timestamptz,uuid)'::regprocedure;
+\ir ../migrations/20261230074500_work_day_answer_order.sql
+-- Synthetic data from test_work_day_refusals.sql only. Each permutation starts with a whole session.
+-- Keep the person, the car, the source photos and the user's stated times distinct.
+BEGIN;
+SELECT pg_temp.sign_in(1);
+DO $replay$
+DECLARE
+  test record;
+  i integer;
+  answer text;
+  got text;
+  failures integer := 0;
+  base timestamptz := '2026-01-01 10:00:00+00';
+BEGIN
+  FOR test IN SELECT * FROM (VALUES
+    ('no, undo, original no retried', ARRAY['work',NULL,'work'], ARRAY[0,30,0], 'none'),
+    ('undo delivered first', ARRAY[NULL,'car'], ARRAY[30,0], 'none'),
+    ('undo repeated later before delayed no', ARRAY['date',NULL,NULL,'work'], ARRAY[0,120,360,240], 'none'),
+    ('same reason advances past delayed undo', ARRAY['car','car',NULL], ARRAY[0,240,120], 'car'),
+    ('same reason advances past different reason', ARRAY['work','work','date'], ARRAY[0,240,120], 'work'),
+    ('latest reason first, older reason 1 second away', ARRAY['date','work'], ARRAY[1,0], 'date'),
+    ('latest no first, older undo 1 second away', ARRAY['car',NULL], ARRAY[1,0], 'car'),
+    ('new reason after undo survives duplicate undo', ARRAY['work',NULL,'date',NULL], ARRAY[0,10,20,10], 'date'),
+    ('same no repeated exactly', ARRAY['work','work'], ARRAY[0,0], 'work'),
+    ('same undo repeated exactly', ARRAY['car',NULL,NULL], ARRAY[0,10,10], 'none'),
+    ('undo, new no, delayed first no', ARRAY[NULL,'date','car'], ARRAY[10,20,0], 'date'),
+    ('no undo no in order', ARRAY['car',NULL,'work'], ARRAY[0,10,20], 'work')
+  ) AS t(label, reasons, offsets, expected) LOOP
+    BEGIN
+      FOR i IN 1..cardinality(test.reasons) LOOP
+        answer := pg_temp.say(ARRAY[1], test.reasons[i], base + make_interval(secs => test.offsets[i]));
+      END LOOP;
+      got := split_part(pg_temp.standing(1), ' ', 1);
+      IF got IS DISTINCT FROM test.expected THEN
+        failures := failures + 1;
+        RAISE NOTICE 'FAIL replay % -> % expected % (last reply %)', test.label, got, test.expected, answer;
+      ELSE
+        RAISE NOTICE 'PASS replay % -> %', test.label, got;
+      END IF;
+      -- Roll back just this case. PL/pgSQL variables retain their values.
+      RAISE SQLSTATE 'Z0010';
+    EXCEPTION WHEN SQLSTATE 'Z0010' THEN NULL;
+    END;
+  END LOOP;
+  IF failures <> 0 THEN RAISE EXCEPTION '% replay cases failed', failures; END IF;
+END $replay$;
+ROLLBACK;
+
+-- An undo arriving before its refusal protects just this person's session. It cannot
+-- manufacture a refusal, erase a different actor's work, or mutate the accepted day.
+BEGIN;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO PUBLIC;
+SELECT pg_temp.sign_in(1);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.ok('an unmatched undo is scoped to its speaker',
+  pg_temp.say(ARRAY[1, 4], NULL, '2026-01-01 10:00:30Z') = 'not_refused not_yours');
+SELECT pg_temp.ok('an undo on a finalized job is unchanged and leaves no new receipt',
+  pg_temp.say(ARRAY[6], NULL, '2026-01-01 10:00:30Z') = 'not_refused');
+SELECT pg_temp.ok('its exact retry is idempotent', pg_temp.say(ARRAY[1], NULL, '2026-01-01 10:00:30Z') = 'not_refused');
+SELECT pg_temp.ok('one signed-in receipt, no invented refusal',
+  (SELECT count(*) = 1 AND bool_and(session_id = pg_temp.k(1) AND user_id = pg_temp.k(1)
+      AND said_at = '2026-01-01 10:00:30Z' AND said_via = 'person' AND recorded_at >= said_at) FROM public.work_day_unpaired_undos)
+  AND NOT EXISTS (SELECT 1 FROM public.work_day_refusals));
+SELECT pg_temp.ok('a conflicting tie cannot reverse the stored undo',
+  pg_temp.say(ARRAY[1], 'date', '2026-01-01 10:00:30Z') = 'older');
+SELECT pg_temp.ok('earlier refusal of a different session belonging to this person still counts',
+  pg_temp.say(ARRAY[5], 'date', '2026-01-01 10:00:00Z') = 'refused');
+SELECT pg_temp.ok('direct changes to unmatched undo evidence are refused',
+  pg_temp.refusal('DELETE FROM public.work_day_unpaired_undos') = '42501'
+  AND pg_temp.refusal('UPDATE public.work_day_unpaired_undos SET said_at = now()') = '42501'
+  AND pg_temp.refusal('INSERT INTO public.work_day_unpaired_undos DEFAULT VALUES') = '42501');
+SELECT pg_temp.sign_in(2);
+SELECT pg_temp.ok('second person cannot read or alter first receipt',
+  NOT EXISTS (SELECT 1 FROM public.work_day_unpaired_undos)
+  AND pg_temp.say(ARRAY[1], NULL, '2026-01-01 10:00:31Z') = 'not_yours');
+SELECT pg_temp.ok('another person on the same car and day can refuse their own session',
+  pg_temp.say(ARRAY[4], 'work', '2026-01-01 10:00:00Z') = 'refused');
+RESET ROLE;
+SELECT pg_temp.ok('the original session is unchanged', pg_temp.whole(1) = (SELECT row FROM before WHERE id = pg_temp.k(1)));
+SELECT pg_temp.sign_in(NULL);
+SET LOCAL ROLE anon;
+SELECT pg_temp.ok('anonymous reads of undo evidence are refused',
+  pg_temp.refusal('SELECT * FROM public.work_day_unpaired_undos') = '42501');
+RESET ROLE;
+SELECT set_config('request.role','service_role',true);
+SET LOCAL ROLE service_role;
+SELECT pg_temp.ok('service can record an unmatched undo only under the named person',
+  public.refuse_work_sessions(ARRAY[pg_temp.k(3)], NULL, '2026-01-01 10:00:30Z', pg_temp.k(1))
+    #>> '{sessions,0,status}' = 'not_refused');
+RESET ROLE;
+SELECT pg_temp.ok('the service origin survives independently of the signed-in person',
+  (SELECT said_via = 'service' AND user_id = pg_temp.k(1) FROM public.work_day_unpaired_undos WHERE session_id = pg_temp.k(3)));
+ROLLBACK;
+
+BEGIN;
+SELECT pg_temp.sign_in(1);
+SELECT pg_temp.ok('a second dated refusal with the same reason advances the clock',
+  pg_temp.say(ARRAY[1], 'work', '2026-01-01 10:00:00Z') = 'refused'
+  AND pg_temp.say(ARRAY[1], 'work', '2026-01-01 10:00:20Z') = 'changed'
+  AND pg_temp.say(ARRAY[1], 'work', '2026-01-01 10:00:20Z') = 'already_refused');
+SELECT pg_temp.ok('both original times survive, only the latest stands',
+  (SELECT count(*) = 2 AND count(*) FILTER (WHERE superseded_at IS NULL AND said_at = '2026-01-01 10:00:20Z') = 1
+     AND count(*) FILTER (WHERE superseded_at IS NOT NULL AND said_at = '2026-01-01 10:00:00Z') = 1
+   FROM public.work_day_refusals WHERE session_id = pg_temp.k(1)));
+SELECT pg_temp.ok('both delayed and tied undo leave that refusal alone',
+  pg_temp.say(ARRAY[1], NULL, '2026-01-01 10:00:19Z') = 'older'
+  AND pg_temp.say(ARRAY[1], NULL, '2026-01-01 10:00:20Z') = 'older'
+  AND pg_temp.standing(1) = 'work person emptied');
+ROLLBACK;
+
+\ir ../rollbacks/20261230074500_work_day_answer_order_down.sql
+SELECT pg_temp.ok('empty rollback restores the original writer and leaves no undo table',
+  (SELECT prosrc FROM pg_proc WHERE oid = 'public.refuse_work_sessions(uuid[],text,timestamptz,uuid)'::regprocedure)
+      = (SELECT prosrc FROM original_writer) AND to_regclass('public.work_day_unpaired_undos') IS NULL);
+\ir ../migrations/20261230074500_work_day_answer_order.sql
+
 -- Refusing --------------------------------------------------------------------------------------------------------------
 SELECT pg_temp.sign_in(1);
 SELECT pg_temp.ok('a derived day and a confirmed one are both refused', pg_temp.say(ARRAY[1, 2], 'car') = 'refused refused');
@@ -219,7 +337,21 @@ SELECT pg_temp.ok('a word from before the standing one changes nothing', pg_temp
   AND pg_temp.words() = '4 said, 2 standing' AND pg_temp.standing(1) = 'date person emptied');
 SELECT public.confirm_work_sessions_bulk(ARRAY[pg_temp.k(3), pg_temp.k(5)]);
 SELECT pg_temp.ok('nor does a refusal from before a yes', pg_temp.say(ARRAY[3, 5], 'work', now() - interval '1 day') = 'older older' AND pg_temp.days_of(1, 101) = '03-04 03-09');
-SELECT pg_temp.ok('a phone clock half a minute behind is not an older word', pg_temp.say(ARRAY[3], 'work', now() - interval '30 seconds') = 'refused');
+-- Session 5 has only a server-stamped yes. Session 3 also has an explicit undo moments ago.
+BEGIN;
+SELECT pg_temp.ok('a refusal stated thirty seconds before confirmation cannot displace it',
+  pg_temp.say(ARRAY[5], 'work', now() - interval '30 seconds') = 'older'
+  AND pg_temp.standing(5) = 'none'
+  AND EXISTS (SELECT 1 FROM public.work_sessions WHERE id = pg_temp.k(5) AND user_id = pg_temp.k(1)
+      AND vehicle_id = pg_temp.k(102) AND owner_confirmed_by = pg_temp.k(1) AND owner_confirmed_at IS NOT NULL));
+SELECT pg_temp.ok('confirmation wins a tie with an offline refusal',
+  pg_temp.say(ARRAY[5], 'car', (SELECT owner_confirmed_at FROM public.work_sessions WHERE id = pg_temp.k(5))) = 'older');
+SELECT pg_temp.ok('a genuine later refusal can still replace the confirmation',
+  pg_temp.say(ARRAY[5], 'car', clock_timestamp()) = 'refused' AND pg_temp.standing(5) = 'car person emptied');
+ROLLBACK;
+SELECT pg_temp.ok('a stale refusal cannot override an explicit undo',
+  pg_temp.say(ARRAY[3], 'work', now() - interval '30 seconds') = 'older'
+  AND pg_temp.say(ARRAY[3], 'work') = 'refused');
 SELECT pg_temp.ok('one ahead is taken as now', pg_temp.say(ARRAY[3], 'car', now() + interval '3 days') = 'changed');
 SELECT pg_temp.ok('and never kept as the future', (SELECT count(*) = 6 AND bool_and(said_at <= recorded_at) FROM public.work_day_refusals));
 SELECT pg_temp.ok('a phone that was offline', pg_temp.say(ARRAY[7], 'work', '2026-12-01 10:00Z') = 'refused');
@@ -318,12 +450,18 @@ SELECT pg_temp.say(ARRAY[2], NULL);
 SELECT pg_temp.ok('taking it back moves it forward', (SELECT last_work_session_at = '2026-03-03 16:30Z' FROM public.vehicle_activity WHERE vehicle_id = pg_temp.k(101)));
 
 -- A second apply --------------------------------------------------------------------------------------------------------
+-- The session stays whole while we cycle the migration. It has no prior refusal at this timestamp.
+SELECT pg_temp.ok('a fresh unmatched undo is stored before reapplying',
+  pg_temp.say(ARRAY[2], NULL, clock_timestamp()) = 'not_refused');
+CREATE TEMP TABLE saved_undo AS SELECT u.* FROM public.work_day_unpaired_undos u WHERE u.session_id = pg_temp.k(2);
+SELECT pg_temp.ok('a receipt predates the next migration pass', (SELECT count(*) = 1 FROM saved_undo));
 CREATE TEMP TABLE standing AS SELECT to_jsonb(r) AS row FROM public.work_day_refusals r;
 \ir ../migrations/20261230073500_work_day_refusals.sql
+\ir ../migrations/20261230074500_work_day_answer_order.sql
 SELECT pg_temp.ok('a second apply keeps every answer and every emptied session', (SELECT count(*) FROM standing) = (SELECT count(*) FROM public.work_day_refusals r JOIN standing s ON s.row = to_jsonb(r))
   AND (SELECT count(*) = 4 FROM public.work_sessions WHERE refusal_id IS NOT NULL));
 SELECT pg_temp.ok('and says each thing once', col_description('public.work_sessions'::regclass, 3) NOT LIKE '%Since 20261230073500%Since 20261230073500%'
-  AND (SELECT count(*) = 1 FROM pg_trigger WHERE tgname = 'skip_refused_day') AND (SELECT count(*) = 2 FROM public.pipeline_registry WHERE owned_by = 'refuse_work_sessions'));
+  AND (SELECT count(*) = 1 FROM pg_trigger WHERE tgname = 'skip_refused_day') AND (SELECT count(*) = 3 FROM public.pipeline_registry WHERE owned_by = 'refuse_work_sessions'));
 
 -- A deleted account ---------------------------------------------------------------------------------------------------
 BEGIN;
@@ -334,12 +472,21 @@ SELECT pg_temp.ok('a deleted account leaves no answer and no emptied session beh
 ROLLBACK;
 
 -- The rollback ----------------------------------------------------------------------------------------------------------
+\ir ../rollbacks/20261230074500_work_day_answer_order_down.sql
+SELECT pg_temp.ok('rollback retains private answers when present',
+  (SELECT prosrc FROM pg_proc WHERE oid = 'public.refuse_work_sessions(uuid[],text,timestamptz,uuid)'::regprocedure)
+      = (SELECT prosrc FROM original_writer)
+  AND EXISTS (SELECT 1 FROM public.work_day_unpaired_undos u JOIN saved_undo s ON to_jsonb(s) = to_jsonb(u)));
+\ir ../migrations/20261230074500_work_day_answer_order.sql
+SELECT pg_temp.ok('reapplying honors retained undos',
+  pg_temp.say(ARRAY[2], 'date', (SELECT said_at FROM saved_undo)) = 'older' AND pg_temp.standing(2) = 'none');
+\ir ../rollbacks/20261230074500_work_day_answer_order_down.sql
 \ir ../rollbacks/20261230073500_work_day_refusals_down.sql
 SELECT pg_temp.ok('the rollback gives every refused day its car and its person back', (SELECT count(*) = 7 AND bool_and(w.vehicle_id IS NOT NULL AND w.user_id IS NOT NULL) FROM public.work_sessions w WHERE w.id IN (SELECT id FROM before))
   AND pg_temp.days_of(2, 101) = '03-02' AND pg_temp.days_of(1, 103) = '03-02 03-05 03-06');
 SELECT pg_temp.ok('and takes the rest away', to_regclass('public.work_day_refusals') IS NULL AND to_regproc('public.refuse_work_sessions') IS NULL
   AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'skip_refused_day') AND NOT EXISTS (SELECT 1 FROM public.stack_substrates WHERE declared_table IS NOT NULL)
-  AND NOT EXISTS (SELECT 1 FROM public.pipeline_registry WHERE owned_by = 'refuse_work_sessions')
+  AND NOT EXISTS (SELECT 1 FROM public.pipeline_registry WHERE owned_by = 'refuse_work_sessions' AND table_name IN ('work_sessions','work_day_refusals'))
   AND (SELECT count(*) = 2 FROM pg_attribute WHERE attrelid = 'public.work_sessions'::regclass AND attname IN ('vehicle_id', 'user_id') AND attnotnull)
   AND col_description('public.work_sessions'::regclass, 3) = 'Vehicle worked on.');
 SELECT pg_temp.ok('the driver runs as before', (public.derive_work_sessions_due(40) ->> 'vehicles_due')::int >= 0);
