@@ -33,7 +33,8 @@ globalThis.fetch = ((...args: Parameters<typeof fetch>) => network(...args)) as 
 type Handler = (request: Request) => Promise<Response>;
 const handlers: Record<string, Handler> = {};
 const serve = Deno.serve;
-for (const name of ["ingest-observation", "api-v1-events", "api-v1-observations", "api-v1-batch", "vehicle-agent", "agent-chat", "ingest"]) {
+for (const name of ["ingest-observation", "api-v1-events", "api-v1-observations", "api-v1-batch", "vehicle-agent", "agent-chat", "ingest",
+  "ingest-receipts-as-observations", "derive-title-ownership"]) {
   // deno-lint-ignore no-explicit-any
   (Deno as any).serve = (fn: Handler) => { handlers[name] = fn; };
   await import(`../${name}/index.ts`);
@@ -69,8 +70,14 @@ async function landed(name: string, headers: Record<string, string>, body: unkno
         return answer([{ observation_id: DRAFT, observed_at: "2026-12-01T00:00:00Z", content_text: "A payment", structured_data: { needs_owner_confirmation: true, amount_usd: 1 } }]);
       case "vehicles":
         return list({ id: CAR, vin: VIN, year: 1984, make: "Chevrolet", model: "K10", status: "active", is_public: true, deleted_at: null, owner_id: ME, user_id: ME });
-      case "observation_sources": return list({ id: SOURCE, slug: "owner-input", base_trust_score: .5, supported_observations: ["condition", "work_record"] });
+      case "observation_sources": return list({ id: SOURCE, slug: "owner-input", base_trust_score: .5, supported_observations: ["condition", "work_record", "ownership"] });
       case "user_ai_providers": return list({ api_key_encrypted: btoa("sk-test") });
+      case "secure_documents": return list({ id: DRAFT, storage_path: "title.jpg", created_at: "2026-12-01T00:00:00Z" });
+      case "receipts": { // only the columns asked for, as the API answers
+        const asked = url.searchParams.get("select")?.split(",") ?? [];
+        const receipt = { id: DRAFT, vehicle_id: CAR, vendor_name: "Oil filter", total_amount: 12, ...key };
+        return list(Object.fromEntries(Object.entries(receipt).filter(([column]) => asked.includes(column))));
+      }
       case "vehicle_observations": {
         if (req.method === "GET") return answer(one ? null : []);
         const written = await sent();
@@ -128,6 +135,12 @@ Deno.test("the car's agent and the owner's chat: what the person confirms is the
     summary: "", args: { kind: "condition", summary: "Scuff on the left door", fields: {}, confidence: "high" } }, SECRET);
   assertEquals(whose(await landed("vehicle-agent", SIGNED_IN, { vehicle_id: CAR, confirm })), [ME], "vehicle-agent");
   assertEquals(whose(await landed("agent-chat", SIGNED_IN, { messages: [{ role: "user", content: "yes" }], context: { vehicle_id: CAR } })), [ME], "agent-chat");
+});
+
+Deno.test("a receipt or a title filed for someone: the row is theirs", WIRE, async () => {
+  const filed = async (key: Row) => whose(await landed("ingest-receipts-as-observations", SERVICE, { batch_size: 1 }, key));
+  assertEquals([await filed(ofPerson), await filed(ofAgent)], [[ME], [null]], "a receipt with an owner, and one without");
+  assertEquals(whose(await landed("derive-title-ownership", { ...SERVICE, "x-nuke-internal": SECRET }, { user_id: ME })), [ME], "a title");
 });
 
 Deno.test("a pasted listing: words with no platform behind them are the sender's, a platform's page is nobody's", WIRE, async () => {
