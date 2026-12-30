@@ -87,7 +87,7 @@ final class MarketReads {
         dates = day.value?.calendar ?? []
     }
 
-    /// Confirmed sales are counted hourly on the server, so the map is read once and again after half an hour.
+    /// Sales of all years move slowly: the map is read once, and again after half an hour.
     private func sold(_ force: Bool) async {
         if !force, let read = makes.checked, ServerClock.now().timeIntervalSince(read) < 1_800 { return }
         await makes.read { try await LedgerMap.brands() }

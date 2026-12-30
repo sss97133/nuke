@@ -24,7 +24,6 @@ struct MarketFront: View {
     private var shown: MarketDay.Slot? {
         dates.first { $0.id == dateID } ?? dates.last { $0.result != nil } ?? today
     }
-    private var open: Int { (day.upcoming ?? 0) + (day.upcoming_no_reserve ?? 0) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
@@ -114,7 +113,7 @@ struct MarketFront: View {
             }
             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             MarketKey(counts: Dictionary(grouping: lots, by: { $0.result == .openNoReserve ? .open : $0.result }).mapValues(\.count))
-        } else if let today {
+        } else if day.lots != nil, let today {
             Text("No auctions close on \(today.name(asOf: today)).").font(.subheadline).foregroundStyle(.secondary)
         }
     }
@@ -361,7 +360,7 @@ struct MarketMakes: View {
             .frame(maxHeight: 560)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("market.makes")
-            Text("Size is dollars sold, all years. Green sold more cars in the last 12 months than in the 12 before, red fewer.")
+            Text("Size is dollars sold, all years. Color is cars sold in the last 12 months against the 12 before.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
