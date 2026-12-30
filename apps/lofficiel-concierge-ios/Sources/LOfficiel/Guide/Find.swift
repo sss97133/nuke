@@ -130,11 +130,3 @@ private func wayOn(_ title:String,id:String,action:@escaping () -> Void) -> some
             .frame(minHeight:48).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityIdentifier(id)
 }
-
-/// The island's villas by area.
-struct VillaList: View {
-    var body: some View {
-        ScrollView {}.background(Color.roomBackground)
-            .navigationTitle("Villas").navigationBarTitleDisplayMode(.inline)
-    }
-}

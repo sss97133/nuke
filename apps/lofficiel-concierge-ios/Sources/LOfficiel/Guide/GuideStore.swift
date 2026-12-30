@@ -76,6 +76,8 @@ final class GuideStore {
     private(set) var eveningOnly = false
     private(set) var view = GuestView.following
     var directoryPin: IslandPin?
+    /// A yacht to go to when the map next shows.
+    var yachtFocus: IslandVessel?
     var directoryPlace: IslandPlace?
     /// The map shows this kind of place in place of the day's events.
     var mapKind: IslandKind?
@@ -201,6 +203,9 @@ final class GuideStore {
         case "calendar": sheet = .calendar
         case "privacy": sheet = .preferences
         case "search": follow(.search)
+        case "tables": follow(.tables)
+        case "villas": follow(.villas)
+        case "yachts": follow(.yachts)
         case "detail": if let focus { follow(.event(focus.id)) }
         default: break
         }

@@ -8,6 +8,8 @@ import CoreLocation
 struct UnitDossier: View {
     let pin: IslandPin
     var onShowOnMap: ((IslandPin) -> Void)? = nil
+    /// The night it was opened for, from a list of villas free on that day.
+    var night: String? = nil
 
     @State private var live = IslandLive.shared
     @State private var listing: IslandLive.ListingRow?
@@ -34,8 +36,7 @@ struct UnitDossier: View {
                     case .harbour: harbourSections
                     }
                     nearby
-                    RequestControl(kind: pin.kind.rawValue, subject: requestSubject, unitKey: pin.id,
-                                   context: requestContext)
+                    if pin.kind != .villa { request }
                     if let loadNote {
                         Text(loadNote).font(.caption).foregroundStyle(.secondary)
                         Button("Try again") { Task { loaded = false; self.loadNote = nil; await load() } }.buttonStyle(.glass)
@@ -67,6 +68,10 @@ struct UnitDossier: View {
         .accessibilityIdentifier("dossier.\(pin.kind.rawValue)")
     }
 
+    private var request: some View {
+        RequestControl(kind: pin.kind.rawValue, subject: requestSubject, unitKey: pin.id, context: requestContext)
+    }
+
     private var displayName: String { listing?.name ?? pin.name }
     private var requestContext: [String: String] {
         var facts = ["unit_kind": pin.kind.rawValue, "name": displayName, "area": pin.area ?? ""]
@@ -90,7 +95,9 @@ struct UnitDossier: View {
         if pin.kind == .villa, let villa = live.villaModels.first(where: { $0.id == pin.id }) {
             ExteriorModelView(villa: villa).id(villa.model_sha256)
         }
-        if let img = listing?.lead_image, let src = listing?.lead_image_source, !src.isEmpty,
+        if let photos = listing?.photos?.compactMap(URL.init(string:)), photos.count > 1 {
+            PhotoPages(urls: photos, title: displayName, credit: listing?.lead_image_source, id: "dossier.photos")
+        } else if let img = listing?.lead_image, let src = listing?.lead_image_source, !src.isEmpty,
            !src.lowercased().contains("airbnb"), let url = URL(string: img) {
             Color.clear
                 .aspectRatio(16 / 10, contentMode: .fit)
@@ -113,30 +120,35 @@ struct UnitDossier: View {
             let shape = [
                 (listing?.bedrooms ?? pin.bedrooms).map { "\($0) bedrooms" },
                 listing?.guests.map { "sleeps \($0)" },
-                listing?.area ?? pin.area,
+                pin.area ?? listing?.area,
             ].compactMap { $0 }
             if !shape.isEmpty { Text(shape.joined(separator: " · ")).foregroundStyle(.secondary) }
         }
     }
 
-    /// The pin as opened; a villa opened from a booking card has no map state, so tonight
-    /// comes from the first square of its night strip (same reader, v_unit_nights).
+    /// The night the page is about: the one chosen in the calendar, or tonight.
+    private var nightKey: String { selectedNight ?? IslandDay.key(.now) }
+    private var nightWords: String { nightKey == IslandDay.key(.now) ? "tonight" : IslandDay.label(nightKey, "EEE d MMM") }
+    /// The pin with that night's state from its calendar. Until the calendar loads, a pin off the map keeps its own.
     private var shown: IslandPin {
-        guard pin.kind == .villa, pin.state == .unknown, let n = nights.first,
-              n.night == LooseDate.dayString(Date().addingTimeInterval(-4 * 3600)) else { return pin }
-        return IslandPin(id: pin.id, kind: pin.kind, name: pin.name, area: pin.area, lat: pin.lat, lon: pin.lon,
-                         bedrooms: pin.bedrooms, state: PinState(loose: n.state), metric: pin.metric,
-                         asOf: LooseDate.parse(n.as_of), orgId: pin.orgId)
+        guard pin.kind == .villa, let n = nights.first(where: { $0.night == nightKey }) else {
+            return nightWords == "tonight" ? pin : with(.unknown, pin.asOf)
+        }
+        return with(PinState(loose: n.state), LooseDate.parse(n.as_of))
+    }
+    private func with(_ state: PinState, _ asOf: Date?) -> IslandPin {
+        IslandPin(id: pin.id, kind: pin.kind, name: pin.name, area: pin.area, lat: pin.lat, lon: pin.lon,
+                  bedrooms: pin.bedrooms, state: state, metric: pin.metric, asOf: asOf, orgId: pin.orgId)
     }
 
     private var stateLine: some View {
         Button {
-            openDatum = Datum(key: "unit.tonight", label: "tonight", value: shown.stateWords,
+            openDatum = Datum(key: "unit.tonight", label: nightWords, value: shown.stateWords(nightWords),
                               definition: stateDefinition, cite: stateCite, asOf: shown.asOf, isEstimate: false)
         } label: {
             HStack(spacing: 8) {
                 Circle().fill(shown.stateColor).frame(width: 10, height: 10)
-                Text(shown.stateWords.capitalizedFirst).font(.subheadline.weight(.semibold))
+                Text(shown.stateWords(nightWords).capitalizedFirst).font(.subheadline.weight(.semibold))
                 Spacer()
                 Text(AsOf.relative(shown.asOf)).font(.caption).foregroundStyle(.secondary)
                 Image(systemName: "info.circle").font(.caption).foregroundStyle(.tertiary)
@@ -152,7 +164,7 @@ struct UnitDossier: View {
 
     private var stateDefinition: String {
         switch pin.kind {
-        case .villa: return "Whether tonight is blocked on the calendars we can read for this villa (agency and booking-site calendars). Unknown means no calendar we read covers tonight."
+        case .villa: return "Whether \(nightWords) is blocked on the calendars we can read for this villa (agency and booking-site calendars). Unknown means no calendar we read covers tonight."
         case .restaurant: return "A public calendar observation. Only the restaurant can confirm a table for your party."
         case .event: return "This event is on tonight, from the island's party and event schedule."
         case .harbour: return "Harbour capacity from the port's published figures."
@@ -174,6 +186,7 @@ struct UnitDossier: View {
         if !nights.isEmpty {
             NightStrip(nights: nights, selection: $selectedNight) { openDatum = $0 }
         }
+        request
         if !rates.isEmpty {
             VillaRates(rates: rates, bedrooms: listing?.bedrooms ?? pin.bedrooms,
                        date: selectedNight ?? IslandDay.key(.now)) { openDatum = $0 }
@@ -276,6 +289,7 @@ struct UnitDossier: View {
     private func load() async {
         guard !loaded else { return }
         loaded = true
+        if selectedNight == nil { selectedNight = night }
         let t0 = Date()
         guard pin.kind == .villa else { Diagnostics.mark("dossier.open", since: t0); return }
         reading = true
@@ -427,6 +441,9 @@ struct NightStrip: View {
                 }
             }
         }
+        .onAppear {
+            if let selection, let at = nights.firstIndex(where: { $0.night == selection }) { offset = at / pageSize * pageSize }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dossier.nights")
     }
@@ -460,7 +477,7 @@ struct VillaRates: View {
 
     var body: some View {
         let result = groups
-        SectionCard(title: "Rates by agency · " + date) {
+        SectionCard(title: "Rates by agency · " + IslandDay.label(date, "EEE d MMM")) {
             if rates.count >= 1000 { Text("Showing the first 1,000 published rates.").font(.caption) }
             if result.matched.isEmpty {
                 Text("No rate confirms both this date and bedroom count.").font(.subheadline)
@@ -495,8 +512,9 @@ struct VillaRates: View {
     private func offer(_ item: Offer) -> some View {
         let r = item.rate
         let rooms = item.rooms.map { "\($0) " + ($0 == 1 ? "bedroom" : "bedrooms") } ?? "Bedrooms unspecified"
-        let period = [r.season_start, r.season_end].compactMap { $0 }
-        let dates = period.count == 2 ? period.joined(separator: " – ") : "Dates unconfirmed"
+        let dates = r.season_start.flatMap { start in r.season_end.map { end in
+            IslandDay.label(start, start.prefix(4) == end.prefix(4) ? "d MMM" : "d MMM yyyy") + " – " + IslandDay.label(end, "d MMM yyyy")
+        } } ?? "Dates unconfirmed"
         let minimum = r.min_nights.map { "Minimum \($0) " + ($0 == 1 ? "night" : "nights") }
         let terms = [rooms, r.season_label, minimum].compactMap { $0 }.joined(separator: " · ")
         let value = price(r.rate_per_night?.value, r.currency) + " / night"

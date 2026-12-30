@@ -249,12 +249,14 @@ struct VesselDot: View {
     }
 }
 
-/// Photos on the profile page, one per swipe, with whose page they are on.
-struct VesselPhotos: View {
-    let vessel: IslandVessel
+/// Photos of one yacht or villa, one per swipe, with whose page they are on.
+struct PhotoPages: View {
+    let urls: [URL]
+    let title: String
+    let credit: String?
+    let id: String
     @State private var page: Int? = 0
     var body: some View {
-        let urls = vessel.photoURLs
         VStack(alignment: .leading, spacing: 6) {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
@@ -270,14 +272,14 @@ struct VesselPhotos: View {
             .aspectRatio(1200.0 / 779.0, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Photo \((page ?? 0) + 1) of \(urls.count), \(vessel.title)")
+            .accessibilityLabel("Photo \((page ?? 0) + 1) of \(urls.count), \(title)")
             .accessibilityAdjustableAction { move in
                 let step = move == .increment ? 1 : -1
                 page = min(max((page ?? 0) + step, 0), urls.count - 1)
             }
-            .accessibilityIdentifier("vessel.photos")
+            .accessibilityIdentifier(id)
             HStack {
-                if let credit = vessel.photo_credit { Text("Photos: \(credit)") }
+                if let credit { Text("Photos: \(credit)") }
                 Spacer()
                 if urls.count > 1 { Text("\((page ?? 0) + 1) of \(urls.count)").monospacedDigit() }
             }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.bottom, 8)
@@ -307,7 +309,7 @@ struct VesselSheet: View {
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             if !vessel.photoURLs.isEmpty {
-                Section { VesselPhotos(vessel: vessel) }
+                Section { PhotoPages(urls: vessel.photoURLs, title: vessel.title, credit: vessel.photo_credit, id: "vessel.photos") }
                     .listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
             if let stories = vessel.stories, !stories.isEmpty {
@@ -447,38 +449,51 @@ struct VesselSheet: View {
 }
 
 /// One yacht in a line: her photograph, size, yard, winters and reported owner.
-struct VesselRow: View {
-    let vessel: IslandVessel
+/// One yacht or villa in a list: its picture, its name, whether it turns in 3D, and what is known, a line each.
+struct FaceRow: View {
+    let photo: URL?
+    let glyph: String
+    let title: String
+    var turns = false
+    let lines: [String]
     var body: some View {
-        HStack(spacing: 12) {
-            Color.secondary.opacity(0.12).frame(width: 72, height: 48)
-                .overlay { CachedAsyncImage(url: vessel.photoURLs.first) { $0.resizable().scaledToFill() } placeholder: {
-                    Image(systemName: vessel.rig == "sail" ? "sailboat" : "ferry").foregroundStyle(.secondary) } }
+        HStack(spacing: 14) {
+            Color.secondary.opacity(0.12).frame(width: 104, height: 70)
+                .overlay { CachedAsyncImage(url: photo) { $0.resizable().scaledToFill() } placeholder: {
+                    Image(systemName: glyph).foregroundStyle(.secondary) } }
                 .clipShape(RoundedRectangle(cornerRadius: 6)).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 7) {
-                    Text(vessel.title).font(.headline)
-                    if vessel.modelURL != nil {
+                    Text(title).font(.headline)
+                    if turns {
                         Text("3D").font(.caption2.weight(.bold)).foregroundStyle(Color.roomRed)
                             .padding(.horizontal, 5).padding(.vertical, 2)
                             .background(Color.roomRed.opacity(0.08), in: Capsule())
                     }
                 }
-                Text([vessel.length_m.map { "\(Int($0.rounded())) m" }, vessel.yard].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
-                if vessel.pastVisit {
-                    Text(vessel.visitLabel).font(.caption).foregroundStyle(.secondary)
-                } else {
-                    if let line = vessel.seasonsLine {
-                        Text(line).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text(vessel.signalLabel).font(.caption).foregroundStyle(.secondary)
-                }
-                if let owner = vessel.reported_owner {
-                    Text("\(vessel.ownerLabel) \(owner)").font(.caption).foregroundStyle(.secondary)
-                }
-            }
+                ForEach(lines.filter { !$0.isEmpty }, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+            }.multilineTextAlignment(.leading)
         }
+    }
+}
+
+struct VesselRow: View {
+    let vessel: IslandVessel
+    var body: some View {
+        FaceRow(photo: vessel.photoURLs.first, glyph: vessel.rig == "sail" ? "sailboat" : "ferry",
+                title: vessel.title, turns: vessel.modelURL != nil,
+                lines: [[vessel.length_m.map { "\(Int($0.rounded())) m" }, vessel.yard].compactMap { $0 }.joined(separator: " · "),
+                        vessel.pastVisit ? vessel.visitLabel : vessel.seasonsLine ?? "",
+                        vessel.pastVisit ? "" : vessel.signalLabel,
+                        vessel.reported_owner.map { "\(vessel.ownerLabel) \($0)" } ?? ""])
+    }
+}
+
+/// On a page of its own a list lies on the guide's paper, line by line, like the pages beside it.
+private struct PagedList: ViewModifier {
+    let paged: Bool
+    func body(content: Content) -> some View {
+        if paged { content.listStyle(.plain).scrollContentBackground(.hidden).background(Color.roomBackground) } else { content }
     }
 }
 
@@ -486,12 +501,16 @@ struct VesselRow: View {
 struct VesselList: View {
     let vessels: [IslandVessel]
     let show: (IslandVessel) -> Void
+    /// On a page it uses that page's back button. Over the map it brings its own bar.
+    let paged: Bool
+    @State private var opened: IslandVessel?
     @State private var byWinters = false
     @State private var charterOnly = false
     private enum SectionChoice: Hashable { case recent, models, past }
     @State private var choice: SectionChoice
-    init(vessels: [IslandVessel], show: @escaping (IslandVessel) -> Void) {
+    init(vessels: [IslandVessel], paged: Bool = false, show: @escaping (IslandVessel) -> Void) {
         self.vessels = vessels
+        self.paged = paged
         self.show = show
         _choice = State(initialValue: vessels.isEmpty ? .past : .recent)
     }
@@ -543,14 +562,29 @@ struct VesselList: View {
     }
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        NavigationStack {
+        if paged { list.toolbarVisibility(.visible, for: .navigationBar) }
+        else {
+            NavigationStack {
+                list.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            }
+            .accessibilityIdentifier("vessel.list")
+        }
+    }
+
+    private var list: some View {
             List(rows) { v in
-                NavigationLink(value: v) {
-                    VesselRow(vessel: v)
+                Button { opened = v } label: {
+                    HStack {
+                        VesselRow(vessel: v)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    }.contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier(v.hasRateProfile ? "yachts.profile" : "yachts.row")
             }
-            .searchable(text: $query, prompt: "Yacht, former name or yard")
+            .modifier(PagedList(paged: paged))
+            .searchable(text: $query, placement: paged ? .navigationBarDrawer(displayMode: .always) : .automatic, prompt: "Yacht, former name or yard")
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !vessels.isEmpty && (modelCount > 0 || !past.isEmpty || pastError || choice == .past) {
                     Picker("Yacht models", selection: $choice) {
@@ -580,11 +614,11 @@ struct VesselList: View {
             .onChange(of: vessels.isEmpty) { _, empty in
                 if empty { choice = .past }
             }
-            .navigationTitle(choice == .past ? "Past visits in 3D" : "Last reported positions")
+            .navigationTitle(paged ? "Yachts" : choice == .past ? "Past visits in 3D" : "Last reported positions")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: IslandVessel.self) { VesselSheet(vessel: $0, show: show) }
+            .navigationDestination(item: $opened) { VesselSheet(vessel: $0, show: show) }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: paged ? .topBarTrailing : .topBarLeading) {
                     Menu {
                         Picker("Order", selection: $byWinters) {
                             Text("Longest first").tag(false)
@@ -594,9 +628,6 @@ struct VesselList: View {
                     } label: { Image(systemName: "line.3.horizontal.decrease") }
                     .accessibilityLabel("Sort and filter").accessibilityIdentifier("yachts.sort")
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-        }
-        .accessibilityIdentifier("vessel.list")
     }
 }

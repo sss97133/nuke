@@ -200,6 +200,12 @@ extension GuideStore {
         mapKind = kind == .special ? nil : kind
         returnTo(.map)
     }
+    func showMap(_ yacht:IslandVessel) {
+        guard !yacht.pastVisit else { return }
+        mapFocus = nil; mapKind = nil; directoryPin = nil
+        yachtFocus = yacht
+        returnTo(.map)
+    }
     func showMap(_ place:IslandPlace) {
         guard let lat = place.lat, let lon = place.lon else { return }
         mapFocus = nil
@@ -246,6 +252,9 @@ struct IslandKinds: View {
             Eyebrow("Explore the island").padding(.vertical,13).accessibilityIdentifier("kinds.title")
             Divider()
             row("Tables tonight","calendar.badge.checkmark",store.tables.count,.tables,id:"tables")
+            let free = live.villasFree(on:IslandDay.key(store.now)), heard = live.vessels.count(where:\.heardLately)
+            row("Villas","house",live.villaNights.count,.villas,id:"villas",says:free == 0 ? nil : "\(free) free tonight")
+            row("Yachts","ferry",live.vessels.count,.yachts,id:"yachts",says:heard == 0 ? nil : "\(heard) heard today")
             ForEach(IslandKind.allCases) { kind in
                 let count = kind == .special ? store.specialEvents.count : live.places.filter { $0.kind == kind.rawValue }.count
                 row(kind.title,kind.glyph,count,.browse(kind),id:kind.rawValue)
@@ -253,14 +262,14 @@ struct IslandKinds: View {
         }.task { await live.refreshCounts() }
     }
 
-    @ViewBuilder private func row(_ title:String,_ glyph:String,_ count:Int,_ page:GuidePage,id:String) -> some View {
+    @ViewBuilder private func row(_ title:String,_ glyph:String,_ count:Int,_ page:GuidePage,id:String,says:String? = nil) -> some View {
         if count > 0 {
             Button { store.follow(page) } label: {
                 HStack(spacing:14) {
                     Image(systemName:glyph).font(.body).frame(width:26)
                     Text(title).font(.body.weight(.medium))
                     Spacer()
-                    Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                    Text(says ?? "\(count)").monospacedDigit().foregroundStyle(.secondary)
                     Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
                 }.frame(minHeight:52).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("kind." + id)

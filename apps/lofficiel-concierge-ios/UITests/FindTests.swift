@@ -110,4 +110,73 @@ final class FindTests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["place.coming"].firstMatch.exists)
         capture("beach page")
     }
+
+    /// The number, the bars and the rows are one count, and the page a row opens is about the chosen night.
+    func testVillasFreeForAStay() throws {
+        launch()
+        let row = app.buttons["kind.villas"].firstMatch
+        try XCTSkipUnless(row.waitForExistence(timeout: 15), "No villa calendar could be read")
+        reach(row)
+        let said = row.label
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Villas"].waitForExistence(timeout: 5))
+        let free = app.staticTexts["villas.free"].firstMatch, stay = app.staticTexts["villas.stay"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        func count() -> Int { free.label.hasPrefix("No ") ? 0 : Int(free.label.prefix { $0.isNumber }) ?? -1 }
+        XCTAssertTrue(stay.label.hasPrefix("Tonight"), stay.label)
+        if said.contains("free tonight") { XCTAssertTrue(said.contains("\(count()) free tonight"), said + " / " + free.label) }
+        capture("villas tonight")
+
+        let first = stay.label, bars = app.descendants(matching: .any)["villas.arrival"].firstMatch
+        bars.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
+        XCTAssertNotEqual(stay.label, first)
+        XCTAssertGreaterThan(count(), 0, stay.label)
+        XCTAssertTrue((bars.value as? String ?? "").contains("\(count()) villas free"), bars.value as? String ?? "")
+
+        // Sliding goes on from there, and a longer stay never has more villas.
+        bars.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: bars.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)))
+        let slid = stay.label, one = count()
+        XCTAssertTrue(slid.hasPrefix("The night of "), slid)
+        app.segmentedControls["villas.nights"].buttons["7"].tap()
+        XCTAssertLessThanOrEqual(count(), one)
+        XCTAssertGreaterThan(count(), 0, stay.label)
+        capture("villas for a week in January")
+
+        let villa = buttons("villas.row.").firstMatch
+        reach(villa)
+        villa.tap()
+        XCTAssertTrue(app.buttons["dossier.close"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.descendants(matching: .any)["dossier.nights"].firstMatch.waitForExistence(timeout: 10))
+        // The page is about the chosen night, not tonight.
+        let state = app.buttons["dossier.state"].firstMatch
+        XCTAssertTrue(state.label.hasPrefix("Marked free"), state.label)
+        XCTAssertFalse(state.label.contains("tonight"), state.label)
+        capture("villa page")
+        app.swipeUp()
+        capture("villa nights and rates")
+        app.buttons["dossier.close"].firstMatch.tap()
+        XCTAssertTrue(free.waitForExistence(timeout: 5))
+    }
+
+    /// The yacht list is a page here and a sheet over the map; both open the same yacht.
+    func testYachtsHaveAPage() throws {
+        launch()
+        let row = app.buttons["kind.yachts"].firstMatch
+        try XCTSkipUnless(row.waitForExistence(timeout: 15), "No yacht signal could be read")
+        reach(row)
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Yachts"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Done"].exists)
+        let yacht = app.buttons.matching(NSPredicate(format: "identifier IN {'yachts.profile', 'yachts.row'}")).firstMatch
+        XCTAssertTrue(yacht.waitForExistence(timeout: 10))
+        capture("yachts")
+        yacht.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["vessel.signal"].firstMatch.waitForExistence(timeout: 6))
+        capture("yacht page")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Yachts"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 5))
+    }
 }

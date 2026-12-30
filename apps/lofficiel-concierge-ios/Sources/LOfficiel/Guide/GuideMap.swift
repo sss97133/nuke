@@ -422,6 +422,11 @@ struct GuideMap: View {
         .onChange(of:store.area) { frameDay() }
         .onChange(of:store.mapFocus) { frameDay() }
         .onChange(of:store.directoryPin) { frameDay() }
+        .task(id:store.yachtFocus) {
+            guard origin == nil, let yacht = store.yachtFocus else { return }
+            store.yachtFocus = nil
+            approach(yacht)
+        }
         .onChange(of:store.edition?.revision) { frameDay() }
     }
 
