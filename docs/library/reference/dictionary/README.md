@@ -362,6 +362,8 @@ name can contradict an answer and never gives one.
 
 ## T
 
+**Technician work evidence** — A record that attributes an operation or time to a person. One writer copies session minutes onto a representative image. Check the attribution method, the image’s current vehicle and the date used for the calculation. Provider productivity excludes these estimates.
+
 **Trust Assessment Card** — One of five signal cards on the Vehicle Briefing. Shows documentation depth: total observation count, source diversity, VIN confirmation status, and three sub-dimensions (Identity: STRONG/MODERATE/THIN, Provenance: same, Condition: same). The trust card always renders if the vehicle exists — even a sparse vehicle shows "limited data." Expandable to source list with observation counts and trust scores. The trust card is how the system communicates its own uncertainty — honest about what it knows and doesn't know. See Design Book Ch. 11.
 
 **Testimony** — What observations actually are. Data is testimony from sources with varying reliability. Testimony has half-lives. A seller's description is testimony. A museum catalog entry is testimony. Both decay, at different rates.
