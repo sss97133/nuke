@@ -19,18 +19,29 @@ $$ INSERT INTO cron.job (jobname, schedule, command) VALUES (n, s, c) RETURNING 
 CREATE FUNCTION cron.alter_job(job_id bigint, schedule text DEFAULT NULL) RETURNS void LANGUAGE sql AS
 $$ UPDATE cron.job j SET schedule = coalesce(alter_job.schedule, j.schedule) WHERE j.jobid = alter_job.job_id $$;
 CREATE FUNCTION cron.unschedule(i bigint) RETURNS boolean LANGUAGE sql AS $$ DELETE FROM cron.job WHERE jobid = i RETURNING true $$;
-CREATE TABLE public.registered (jobname text PRIMARY KEY, max_ms integer, per_hour integer);
+CREATE TABLE public.registered (jobname text PRIMARY KEY, max_ms integer, per_hour integer, status text NOT NULL DEFAULT 'active',
+  paused_at timestamptz, budget_set_at timestamptz DEFAULT clock_timestamp());
+CREATE VIEW public.job_registry AS SELECT * FROM public.registered;
 CREATE FUNCTION public.job_registry_register(p_jobname text, p_owner text, p_purpose text, p_max_runtime_ms integer,
   p_max_runs_per_hour integer, p_max_failure_rate numeric, p_failure_window interval, p_max_daily_db_share numeric,
   p_budget_basis text, p_actor text, p_failure_is_signal boolean DEFAULT false, p_min_runs_for_rate integer DEFAULT 3,
   p_defined_in text DEFAULT NULL) RETURNS void LANGUAGE sql AS
-$$ INSERT INTO public.registered VALUES (p_jobname, p_max_runtime_ms, p_max_runs_per_hour) $$;
+$$ INSERT INTO public.registered (jobname, max_ms, per_hour) VALUES (p_jobname, p_max_runtime_ms, p_max_runs_per_hour) $$;
 CREATE FUNCTION public.job_registry_set_budget(p_jobname text, p_max_runtime_ms integer, p_max_runs_per_hour integer,
   p_max_failure_rate numeric, p_failure_window interval, p_max_daily_db_share numeric, p_budget_basis text, p_actor text,
   p_failure_is_signal boolean DEFAULT NULL, p_min_runs_for_rate integer DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS
 $$ BEGIN
-  UPDATE public.registered SET max_ms = p_max_runtime_ms, per_hour = p_max_runs_per_hour WHERE jobname = p_jobname;
+  UPDATE public.registered SET max_ms = p_max_runtime_ms, per_hour = p_max_runs_per_hour, budget_set_at = clock_timestamp() WHERE jobname = p_jobname;
   IF NOT FOUND THEN RAISE EXCEPTION 'job % is not registered', p_jobname; END IF;
+END $$;
+
+-- As on production: only a paused job resumes, and one the governor paused only with a budget set after the pause.
+CREATE FUNCTION public.job_governor_resume(p_jobname text, p_actor text, p_reason text) RETURNS void LANGUAGE plpgsql AS
+$$ BEGIN
+  IF length(btrim(coalesce(p_reason, ''))) < 10 THEN RAISE EXCEPTION 'a reason is required'; END IF;
+  UPDATE public.registered SET status = 'active', paused_at = NULL
+   WHERE jobname = p_jobname AND status <> 'active' AND NOT (status = 'paused_by_governor' AND budget_set_at <= paused_at);
+  IF NOT FOUND THEN RAISE EXCEPTION 'job % cannot resume', p_jobname; END IF;
 END $$;
 
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean DEFAULT true, deleted_at timestamptz);
@@ -124,3 +135,15 @@ SELECT ok('phones read only card_cabinets',
 SELECT ok('one job, registered for what it runs', (SELECT count(*) = 1 FROM cron.job WHERE jobname = 'card-cabinet-board'
   AND schedule = '2-59/15 * * * *'
   AND command = 'SET statement_timeout = ''60s''; SELECT public.card_cabinet_board_keep()') AND (SELECT per_hour = 4 FROM public.registered WHERE jobname = 'card-cabinet-board'));
+
+-- The governor paused it for runs of the old schedule; the next migration resumes it. One paused by hand is left alone, and running
+-- it again on an active job changes nothing.
+UPDATE public.registered SET status = 'paused_by_human', paused_at = clock_timestamp() WHERE jobname = 'card-cabinet-board';
+\ir ../migrations/20261230061500_card_cabinet_board_resume.sql
+SELECT ok('a job paused by hand stays paused', (SELECT status = 'paused_by_human' FROM public.registered WHERE jobname = 'card-cabinet-board'));
+UPDATE public.registered SET status = 'paused_by_governor', paused_at = clock_timestamp() WHERE jobname = 'card-cabinet-board';
+\ir ../migrations/20261230061500_card_cabinet_board_resume.sql
+SELECT ok('a job the governor paused runs again, on four an hour',
+  (SELECT status = 'active' AND paused_at IS NULL AND per_hour = 4 AND max_ms = 45000 FROM public.registered WHERE jobname = 'card-cabinet-board'));
+\ir ../migrations/20261230061500_card_cabinet_board_resume.sql
+SELECT ok('an active job is left alone', (SELECT status = 'active' FROM public.registered WHERE jobname = 'card-cabinet-board'));
