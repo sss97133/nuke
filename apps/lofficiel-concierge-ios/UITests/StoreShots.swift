@@ -22,9 +22,9 @@ final class StoreShots: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
-    /// Drags the page until `element` stands near the top, below the bar.
-    private func raise(_ element: XCUIElement) {
-        let window = app.windows.firstMatch.frame, goal = window.height * 0.2
+    /// Drags the page until `element` stands at that part of the screen, near the top below the bar.
+    private func raise(_ element: XCUIElement, to part: Double = 0.2) {
+        let window = app.windows.firstMatch.frame, goal = window.height * part
         for _ in 0..<12 {
             let y = element.exists ? element.frame.minY : window.height
             guard y > goal + 24 else { return }
@@ -53,7 +53,7 @@ final class StoreShots: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["villa.model"].firstMatch.waitForExistence(timeout: 60))
         keep("2 a villa in 3D", after: 12)
         let rate = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rate.'")).firstMatch
-        raise(rate)
+        raise(rate, to: 0.4)   // the request button stands whole above the prices
         keep("3 the price a night")
     }
 
