@@ -26,18 +26,21 @@ BEGIN
   PERFORM pg_temp.listing('d', '1', 1, 'refused', -30, 365);                                    -- a page that would not answer is no reading
   PERFORM pg_temp.listing('e', '1', 1, 'spans', -30, 365), pg_temp.held('e', '1', 58, 90, 'option'), pg_temp.held('e', '1', 58, 59, 'blocked');
   PERFORM pg_temp.listing('g', '1', 1, 'spans', NULL, NULL), pg_temp.held('g', '1', 4, NULL, 'busy');  -- no stated horizon, a span of one night
+  PERFORM pg_temp.listing('h', '1', 1, 'spans', -30, 5), pg_temp.held('h', '1', 3, 9, 'booked'),
+          pg_temp.listing('h', '2', 1, 'spans', -30, 365);                                      -- a booking counts only as far as its own calendar goes
   INSERT INTO island.villa VALUES (md5('off map')::uuid, 'off map', 'Off the map', 'saint-jean', 3, NULL, NULL, NULL);
 
-  ASSERT (SELECT count(*) = 6 AND bool_and(length(nights) = 60 AND nights_from = d) FROM public.v_island_villa_nights), 'a row per villa on the map, sixty letters each';
+  ASSERT (SELECT count(*) = 7 AND bool_and(length(nights) = 60 AND nights_from = d) FROM public.v_island_villa_nights), 'a row per villa on the map, sixty letters each';
   ASSERT (SELECT nights FROM public.v_island_villa_nights WHERE unit_id = 'a') = 'ttfffc' || repeat('f', 54), 'taken, free, closed, free';
   ASSERT (SELECT nights = repeat('u', 60) AND read_at = now() - interval '61 hours' FROM public.v_island_villa_nights WHERE unit_id = 'b'), 'an old reading says nothing, and says when it was';
   ASSERT (SELECT nights FROM public.v_island_villa_nights WHERE unit_id = 'c') = 'ftt' || repeat('f', 7) || repeat('u', 50), 'one agency''s booking holds for all of them';
   ASSERT (SELECT nights = repeat('u', 60) AND read_at IS NULL FROM public.v_island_villa_nights WHERE unit_id = 'd'), 'never read';
   ASSERT (SELECT right(nights, 3) FROM public.v_island_villa_nights WHERE unit_id = 'e') = 'ftt', 'the last night counts; taken comes before closed';
   ASSERT (SELECT left(nights, 6) FROM public.v_island_villa_nights WHERE unit_id = 'g') = 'fffftf', 'a calendar without a stated end';
+  ASSERT (SELECT nights FROM public.v_island_villa_nights WHERE unit_id = 'h') = 'fffttf' || repeat('f', 54), 'a booking past the end of its own calendar';
 
   -- the slow view is the reference, villa by villa and night by night
-  ASSERT (SELECT count(*) = 6 * 60 AND bool_and(left(o.state, 1) = substr(n.nights, o.night - n.nights_from + 1, 1))
+  ASSERT (SELECT count(*) = 7 * 60 AND bool_and(left(o.state, 1) = substr(n.nights, o.night - n.nights_from + 1, 1))
             FROM public.v_island_villa_nights n JOIN public.v_unit_nights o USING (unit_id)), 'the two views disagree';
 
   ASSERT NOT EXISTS (SELECT FROM pg_class WHERE oid = 'public.v_island_villa_nights'::regclass AND reloptions IS NOT NULL), 'the view does not run as its owner';
@@ -46,5 +49,5 @@ BEGIN
                          OR NOT has_table_privilege(r, 'public.v_island_villa_nights', 'SELECT')), 'grants';
 END $$;
 SET LOCAL ROLE anon;
-DO $$ BEGIN ASSERT (SELECT count(*) FROM public.v_island_villa_nights) = 6, 'anon reads it'; END $$;
+DO $$ BEGIN ASSERT (SELECT count(*) FROM public.v_island_villa_nights) = 7, 'anon reads it'; END $$;
 ROLLBACK;
