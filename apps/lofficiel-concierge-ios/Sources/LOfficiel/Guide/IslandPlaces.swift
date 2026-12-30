@@ -497,3 +497,26 @@ struct PlacePage: View {
         }.buttonStyle(.plain).accessibilityIdentifier(id)
     }
 }
+
+struct VenueRow: View {
+    let name: String
+    let area: String?
+    let night: VenueNight
+    private var tint: Color { night.table == .request ? Color.orange : .secondary }
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "fork.knife").foregroundStyle(tint).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.subheadline.weight(.semibold))
+                let detail = [area, night.meal].compactMap { $0 }.joined(separator: " · ")
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment:.trailing,spacing:4) {
+                Text(night.reading).font(.footnote.weight(.semibold))
+                Text(night.readTime(.now)).font(.caption2).foregroundStyle(.secondary)
+            }.multilineTextAlignment(.trailing)
+        }
+        .contentShape(Rectangle())
+    }
+}

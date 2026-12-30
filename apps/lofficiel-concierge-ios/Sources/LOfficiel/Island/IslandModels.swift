@@ -91,52 +91,6 @@ struct IslandPin: Identifiable, Hashable, Codable {
     }
 }
 
-struct BookingCard: Identifiable, Hashable, Codable {
-    let id: String
-    let unitId: String
-    let area: String?
-    let bedrooms: Int?
-    let nightStart: Date?
-    let nightEnd: Date?
-    let nights: Int?
-    let valueUSD: Double?
-    let isEstimate: Bool
-    let observedAt: Date?
-    let change: String?        // booked | released
-    let rateSource: String?
-}
-
-struct IslandFact: Identifiable, Hashable, Codable {
-    var id: String { key }
-    let key: String
-    let label: String?
-    let value: Double?
-    let low: Double?
-    let high: Double?
-    let unit: String?
-    let asOf: Date?
-    let isEstimate: Bool
-    let method: String?
-    let source: String?
-}
-
-struct TonightEvent: Identifiable, Hashable, Codable {
-    let id: String
-    let headline: String
-    let note: String?
-    let startsAt: Date?
-    let endsAt: Date?
-    let source: String?
-    let venue: String?
-    let area: String?
-    let lat: Double?
-    let lon: Double?
-    let orgId: String?
-    /// Source tags, e.g. utility_outage for island-wide water/power notices.
-    var fits: [String]? = nil
-    var isNotice: Bool { fits?.contains("utility_outage") ?? false }
-}
-
 struct VenueNight: Identifiable, Hashable, Codable {
     var id: String { venue + (date ?? "") + (shift ?? "") }
     let venue: String

@@ -10,23 +10,14 @@
 // if it had just changed.
 
 import Foundation
-import Supabase
 import SwiftUI
 
 enum IslandEndpoint {
     static let pins = "v_island_pin"
-    static let feed = "v_island_booking_feed"
-    static let header = "v_island_header"
     static let nights = "v_unit_nights"
     static let rates = "v_unit_rates"
     static let listing = "v_unit_listing"
     static let venueNight = "v_venue_night"
-    /// Tonight's events (concierge_pulse is private; this view exposes the event fields only).
-    static let pulse = "v_island_tonight"
-    static let bookingHistory = "v_island_booking_feed"
-    /// One row: newest timestamp per island ledger. Polled as the change signal
-    /// (the island tables are not in the Realtime publication).
-    static let changes = "v_island_changes"
     /// Yachts of 24 m and over heard by radio near the island.
     static let vessels = "v_island_vessel"
     static let villaModels = "v_island_villa_model"
@@ -118,67 +109,6 @@ struct PinRow: Codable {
     }
 }
 
-struct FeedRow: Codable {
-    let event_id: LooseID
-    let unit_id: String
-    let area: String?
-    let bedrooms: Int?
-    let night_start: String?
-    let night_end: String?
-    let nights: Int?
-    let change: String?
-    let value_usd: Double?
-    let value_is_estimate: Bool?
-    let rate_source: String?
-    let observed_at: String?
-
-    var card: BookingCard {
-        BookingCard(id: event_id.value, unitId: unit_id, area: area, bedrooms: bedrooms,
-                    nightStart: LooseDate.parse(night_start), nightEnd: LooseDate.parse(night_end),
-                    nights: nights, valueUSD: value_usd, isEstimate: value_is_estimate ?? true,
-                    observedAt: LooseDate.parse(observed_at), change: change, rateSource: rate_source)
-    }
-}
-
-struct HeaderRow: Codable {
-    let key: String
-    let label: String?
-    let value: Double?
-    let low: Double?
-    let high: Double?
-    let unit: String?
-    let as_of: String?
-    let is_estimate: Bool?
-    let method: String?
-    let source: String?
-
-    var fact: IslandFact {
-        IslandFact(key: key, label: label, value: value, low: low, high: high, unit: unit,
-                   asOf: LooseDate.parse(as_of), isEstimate: is_estimate ?? false, method: method, source: source)
-    }
-}
-
-struct PulseRow: Codable {
-    let id: String
-    let org_id: String?
-    let headline: String
-    let note: String?
-    let starts_at: String?
-    let ends_at: String?
-    let source: String?
-    let venue: String?
-    let area: String?
-    let lat: Double?
-    let lon: Double?
-    let fits: [String]?
-
-    var event: TonightEvent {
-        TonightEvent(id: id, headline: headline, note: note, startsAt: LooseDate.parse(starts_at),
-                     endsAt: LooseDate.parse(ends_at), source: source, venue: venue, area: area,
-                     lat: lat, lon: lon, orgId: org_id, fits: fits)
-    }
-}
-
 struct VenueNightRow: Codable {
     let unit_id: LooseID?
     let org_id: String?
@@ -220,18 +150,42 @@ enum IslandCache {
 // ─── REST ───────────────────────────────────────────────────────────────────
 
 enum IslandREST {
+    /// The error domain of an answer outside 200–299; the code is the HTTP status.
+    static let domain = "IslandREST"
+
     /// Raw GET against PostgREST with the public anon key. Returns the body bytes.
     static func get(_ path: String, query: [URLQueryItem]) async throws -> Data {
         var comps = URLComponents(url: Config.supabaseURL.appendingPathComponent("rest/v1/\(path)"), resolvingAgainstBaseURL: false)!
         comps.queryItems = query
-        var req = URLRequest(url: comps.url!, timeoutInterval: 20)
+        return try await answer(URLRequest(url: comps.url!, timeoutInterval: 20), path)
+    }
+
+    /// Calls a function. Its rows come back with the server's own times.
+    static func rpc<Row: Decodable>(_ name: String, _ params: some Encodable, as: Row.Type) async throws -> [Row] {
+        var req = URLRequest(url: Config.supabaseURL.appendingPathComponent("rest/v1/rpc/\(name)"), timeoutInterval: 20)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(params)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { d in
+            let words = try d.singleValueContainer().decode(String.self)
+            guard let date = LooseDate.parse(words) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: d.codingPath, debugDescription: "not a time: \(words)"))
+            }
+            return date
+        }
+        return try decoder.decode([Row].self, from: await answer(req, name))
+    }
+
+    private static func answer(_ request: URLRequest, _ path: String) async throws -> Data {
+        var req = request
         req.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(Config.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, resp) = try await URLSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard (200..<300).contains(http.statusCode) else {
-            throw NSError(domain: "IslandREST", code: http.statusCode,
+            throw NSError(domain: domain, code: http.statusCode,
                           userInfo: [NSLocalizedDescriptionKey: "\(path) answered \(http.statusCode)"])
         }
         return data
@@ -279,9 +233,6 @@ final class IslandLive {
     static let shared = IslandLive()
 
     private(set) var pins: [IslandPin] = []
-    private(set) var feed: [BookingCard] = []
-    private(set) var facts: [String: IslandFact] = [:]
-    private(set) var tonight: [TonightEvent] = []
     private(set) var venues: [VenueNight] = []
     /// Last reported positions with no subsequent fix away. A silent vessel may have moved.
     private(set) var vessels: [IslandVessel] = []
@@ -294,13 +245,8 @@ final class IslandLive {
     private(set) var fetchedAt: [String: Date] = [:]
     /// Which sets failed on the last attempt, with a plain reason.
     private(set) var failures: [String: String] = [:]
-    /// Change poll answering, and when a ledger last moved.
-    private(set) var realtimeOn = false
-    private(set) var lastSignal: Date?
     /// Measured timings (ms) for the proof report.
     private(set) var timings: [String: Int] = [:]
-
-    private var realtimeTask: Task<Void, Never>?
 
     /// The three lists `places` joins, each with its shipped copy. They are read apart, so one
     /// that can't be read keeps what it had and takes nothing from the others.
@@ -350,29 +296,10 @@ final class IslandLive {
         if let (d, at) = IslandCache.read("pins"), let rows = try? JSONDecoder().decode([PinRow].self, from: d) {
             pins = rows.compactMap(\.pin); fetchedAt["pins.cache"] = at
         }
-        if let (d, _) = IslandCache.read("feed"), let rows = try? JSONDecoder().decode([FeedRow].self, from: d) {
-            feed = rows.map(\.card)
-        }
-        if let (d, _) = IslandCache.read("header"), let rows = try? JSONDecoder().decode([HeaderRow].self, from: d) {
-            facts = Dictionary(rows.map { ($0.key, $0.fact) }, uniquingKeysWith: { a, _ in a })
-        }
-        if let (d, _) = IslandCache.read("pulse"), let rows = try? JSONDecoder().decode([PulseRow].self, from: d) {
-            tonight = rows.map(\.event)
-        }
         if let (d, _) = IslandCache.read("venues"), let rows = try? JSONDecoder().decode([VenueNightRow].self, from: d) {
             venues = rows.map(\.night)
         }
         timings["cache_ms"] = Int(Date().timeIntervalSince(t0) * 1000)
-    }
-
-    func refreshAll() async {
-        async let a: Void = refreshPins()
-        async let b: Void = refreshFeed()
-        async let c: Void = refreshHeader()
-        async let d: Void = refreshTonight()
-        async let e: Void = refreshVenues()
-        async let f: Void = refreshPlaces()
-        _ = await (a, b, c, d, e, f)
     }
 
     /// The counts on Explore the island: what the phone holds at once, then the server's when
@@ -479,32 +406,6 @@ final class IslandLive {
         }
     }
 
-    func refreshFeed() async {
-        if let rows = await fetch("feed", IslandEndpoint.feed, [
-            .init(name: "select", value: "event_id,unit_id,area,bedrooms,night_start,night_end,nights,change,value_usd,value_is_estimate,rate_source,observed_at"),
-            .init(name: "order", value: "observed_at.desc"),
-            .init(name: "limit", value: "60")], as: FeedRow.self) {
-            feed = rows.map(\.card)
-        }
-    }
-
-    func refreshHeader() async {
-        if let rows = await fetch("header", IslandEndpoint.header, [
-            .init(name: "select", value: "*")], as: HeaderRow.self) {
-            facts = Dictionary(rows.map { ($0.key, $0.fact) }, uniquingKeysWith: { a, _ in a })
-        }
-    }
-
-    func refreshTonight() async {
-        // The view holds tonight's window (running now, starting before 06:00 tomorrow island time).
-        if let rows = await fetch("pulse", IslandEndpoint.pulse, [
-            .init(name: "select", value: "id,org_id,headline,note,venue,area,starts_at,ends_at,source,fits"),
-            .init(name: "order", value: "starts_at.asc"),
-            .init(name: "limit", value: "200")], as: PulseRow.self) {
-            tonight = rows.map(\.event)
-        }
-    }
-
     func refreshVenues() async {
         let today = LooseDate.dayString(Date().addingTimeInterval(-4 * 3600)) // island time is UTC−4
         if let rows = await fetch("venues", IslandEndpoint.venueNight, [
@@ -519,51 +420,6 @@ final class IslandLive {
     func tables(_ now: Date) -> [VenueNight] {
         let lunchOver = IslandDay.calendar.component(.hour, from: now) >= 15
         return venues.filter { $0.isTonight(now) && $0.table != nil && !(lunchOver && $0.meal == "Lunch") }
-    }
-
-    // ─── Realtime ───────────────────────────────────────────────────────────
-
-    /// Poll the change row every 60 s while the hub is on screen; refetch what moved.
-    func startRealtime() {
-        guard realtimeTask == nil else { return }
-        realtimeTask = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.pollChanges()
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
-    }
-
-    func stopRealtime() { realtimeTask?.cancel(); realtimeTask = nil }
-
-    private var lastChanges: [String: String] = [:]
-
-    private func pollChanges() async {
-        guard let data = try? await IslandREST.get(IslandEndpoint.changes, query: [.init(name: "select", value: "*")]),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]], let row = rows.first else {
-            realtimeOn = false
-            return
-        }
-        realtimeOn = true
-        var now: [String: String] = [:]
-        for (k, v) in row { now[k] = (v as? String) ?? "" }
-        defer { lastChanges = now }
-        guard !lastChanges.isEmpty else { return }
-        let moved = Set(now.keys.filter { now[$0] != lastChanges[$0] })
-        guard !moved.isEmpty else { return }
-        lastSignal = .now
-        if moved.contains("booking_event_landed_at") || moved.contains("fact_computed_at") {
-            await refreshFeed(); await refreshHeader()
-        }
-        if moved.contains("calendar_read_fetched_at") { await refreshPins(); await refreshHeader() }
-        if moved.contains("unit_observation_observed_at") { await refreshVenues(); await refreshHeader() }
-        if moved.contains("pulse_created_at") { await refreshTonight(); await refreshPins() }
-    }
-
-    /// Is a set fresh within its cadence? Villas and bookings: daily at 05:15; restaurants: 16:00.
-    func isStale(_ asOf: Date?, cadenceHours: Double = 26) -> Bool {
-        guard let h = AsOf.ageHours(asOf) else { return true }
-        return h > cadenceHours
     }
 
     // ─── Dossier reads ──────────────────────────────────────────────────────
@@ -624,13 +480,5 @@ final class IslandLive {
             .init(name: "unit_id", value: "eq.\(unit)"),
             .init(name: "limit", value: "1")])
         return try JSONDecoder().decode([ListingRow].self, from: data).first
-    }
-    func history(unit: String) async throws -> [BookingCard] {
-        let data = try await IslandREST.get(IslandEndpoint.bookingHistory, query: [
-            .init(name: "select", value: "event_id,unit_id,area,bedrooms,night_start,night_end,nights,change,value_usd,value_is_estimate,rate_source,observed_at"),
-            .init(name: "unit_id", value: "eq.\(unit)"),
-            .init(name: "order", value: "observed_at.desc"),
-            .init(name: "limit", value: "100")])
-        return try JSONDecoder().decode([FeedRow].self, from: data).map(\.card)
     }
 }

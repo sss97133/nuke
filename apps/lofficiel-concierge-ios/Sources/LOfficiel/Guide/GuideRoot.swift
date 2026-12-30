@@ -47,9 +47,6 @@ struct GuideRoot: View {
             case .evening: NavigationStack { Consultation(evening:true) }
             case .today: NavigationStack { Consultation(todayOnly:true) }
             case .preferences: NavigationStack { GuideChoices() }
-            case .operations: NavigationStack { HubView().toolbar {
-                ToolbarItem(placement:.cancellationAction) { GuideClose() }
-            } }
             case .inbox: NavigationStack { RequestsTray() }
             case .shelf: NavigationStack { MagazineShelfView() }
             case .place(let pin):

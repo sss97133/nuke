@@ -14,7 +14,6 @@
 
 import Combine
 import SwiftUI
-import Supabase
 
 /// The ladder, in plain words. Server states only (concierge_inquiries_status_chk).
 enum RequestLadder {
@@ -210,19 +209,17 @@ final class RequestStore {
         r.submissionAttempted = true
         replace(r)
         do {
-            let rows: [Row] = try await ConciergeService.client
-                .rpc("concierge_request", params: Params(
-                    p_id: r.id, p_client_id: clientId, p_subject_kind: r.kind,
-                    p_subject: r.subject, p_context: r.context.merging(["surface": "ios_island"]) { a, _ in a },
-                    p_message: message))
-                .execute().value
+            let rows = try await IslandREST.rpc("concierge_request", Params(
+                p_id: r.id, p_client_id: clientId, p_subject_kind: r.kind,
+                p_subject: r.subject, p_context: r.context.merging(["surface": "ios_island"]) { a, _ in a },
+                p_message: message), as: Row.self)
             guard let receipt = rows.first(where: { $0.id == r.id }) else { throw URLError(.badServerResponse) }
             r.acknowledge(receipt.status)
             Haptics.commit()
         } catch {
             if GuideDeskStatus.noConnection(error) {
                 house = .offline
-            } else if (error as? PostgrestError)?.code == "PT429" {
+            } else if (error as NSError).domain == IslandREST.domain, (error as NSError).code == 429 {
                 unclear[r.id] = "Saved on this phone. Too many requests in the last hour. Try again later."
             } else {
                 unclear[r.id] = "Saved on this phone. The house didn’t confirm it. Try again."
@@ -270,9 +267,7 @@ final class RequestStore {
             // The status function caps its answer at 200 rows per read.
             for start in stride(from:0, to:ids.count, by:200) {
                 let batch = Array(ids[start..<min(start + 200, ids.count)])
-                let rows: [IslandStatus] = try await ConciergeService.client
-                    .rpc("concierge_request_status", params: Params(p_client_id:clientId,p_ids:batch))
-                    .execute().value
+                let rows = try await IslandREST.rpc("concierge_request_status", Params(p_client_id:clientId,p_ids:batch), as: IslandStatus.self)
                 for row in rows {
                     guard var r = requests.first(where: { $0.id == row.id }) else { continue }
                     guard r.apply(row) else { continue }
@@ -364,7 +359,16 @@ struct RequestControl: View {
         .sheet(isPresented: $asking) {
             NavigationStack { RequestForm(kind: kind, subject: subject, unitKey: unitKey, context: context) }
         }
-        .sheet(isPresented: $openTray) { NavigationStack { RequestsTray() } }
+        .sheet(isPresented: $openTray) {
+            NavigationStack {
+                // Straight to what was said about this one. A request still on the phone has nothing to read yet.
+                if let last, !["unsent", "sending"].contains(last.status) {
+                    GuideConversation(request: last).toolbar {
+                        ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { openTray = false }.tint(.primary) }
+                    }
+                } else { RequestsTray() }
+            }
+        }
     }
 }
 
@@ -526,7 +530,6 @@ struct UnsentNote: View {
 struct RequestsTray: View {
     @State private var store = RequestStore.shared
     @Environment(\.dismiss) private var dismiss
-    @State private var legacyCount = LocalBriefStore.shared.requestIds().count
     private let ticker = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -563,20 +566,14 @@ struct RequestsTray: View {
                         }
                         if r.status == "unsent" {
                             UnsentNote(request: r)
-                        } else if r.isGuide && r.status != "sending" && store.house == .open {
+                        } else if r.status != "sending" {
                             NavigationLink {
                                 GuideConversation(request:r)
                             } label: { Label("Conversation",systemImage:"bubble.left.and.bubble.right").font(.avenir(16)) }
+                                .accessibilityIdentifier("request.conversation")
                         }
                     }
                     .padding(.vertical, 4)
-                }
-            }
-            if legacyCount > 0 {
-                Section {
-                    NavigationLink { RequestsView() } label: {
-                        Label("Earlier trip quotes (\(legacyCount))", systemImage: "clock.arrow.circlepath").font(.avenir(16))
-                    }
                 }
             }
             if let err = store.refreshError {

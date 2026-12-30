@@ -319,7 +319,7 @@ struct GuidePlans: View {
                         else {
                             VStack(alignment:.leading,spacing:9) {
                                 Text(saved.title).font(.title2)
-                                Text(IslandDay.label(saved.day) + " · No longer listed. Check with the desk.")
+                                Text(IslandDay.label(saved.day) + " · No longer listed. Ask the house.")
                                 Button("Remove bookmark") { store.removeSaved(saved.id) }
                             }.padding(21)
                         }
@@ -345,14 +345,6 @@ struct GuidePlans: View {
                         Image(systemName:"chevron.right")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("plans.consult")
-                Divider().padding(.horizontal,Edition.margin)
-                Button { store.sheet = .operations } label: {
-                    HStack {
-                        Label("Island data & availability",systemImage:"globe.americas")
-                        Spacer()
-                        Image(systemName:"chevron.right")
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain).padding(21).accessibilityIdentifier("guide.operations")
             }.padding(.bottom,22)
         }.refreshable { await store.refresh(force:true) }
             .task { await requests.refresh() }

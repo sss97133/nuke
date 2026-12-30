@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The first request still uses concierge_request. Follow-ups belong to the
-/// same device and thread. No automated answer, phone number or address book.
+/// One request and everything said about it since. The first message went with the request; what follows
+/// belongs to the same phone and the same thread. A person answers, and no phone number is asked for.
 struct GuideConversation: View {
     let request: IslandRequest
     @State private var store = RequestStore.shared
@@ -31,7 +31,8 @@ struct GuideConversation: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
-                Text(request.subject).font(.didot(30))
+                Text(request.subject).font(.didot(30)).fixedSize(horizontal:false,vertical:true)
+                if !request.isGuide { VStack(alignment:.leading,spacing:4) { RequestWords(request:request) } }
                 LadderView(status:current.status)
                 if let placement = current.placement {
                     Label(placement,systemImage:"calendar.badge.checkmark").font(.callout)
@@ -40,10 +41,10 @@ struct GuideConversation: View {
                     bubble(original, from:"Your request", date:request.createdAt, mine:true)
                 }
                 ForEach(messages) { m in
-                    bubble(m.body,from:m.sender == "client" ? "You" : "L’Officiel",date:m.sentAt,mine:m.sender == "client")
+                    bubble(m.body,from:m.sender == "client" ? "You" : "The house",date:m.sentAt,mine:m.sender == "client")
                 }
                 if !loaded && messages.isEmpty, let reply = current.houseReply {
-                    bubble(reply,from:"L’Officiel",date:current.houseReplyAt,mine:false)
+                    bubble(reply,from:"The house",date:current.houseReplyAt,mine:false)
                 }
                 if let error { Text(error).font(.footnote).foregroundStyle(Color.roomRed) }
                 if !loaded && !busy {
@@ -52,7 +53,7 @@ struct GuideConversation: View {
                 if busy { ProgressView() }
                 if !closed {
                     Divider()
-                    TextField("Reply to the desk",text:$draft,axis:.vertical)
+                    TextField("Write to the house",text:$draft,axis:.vertical)
                         .lineLimit(2...8).disabled(busy || pending != nil)
                         .onChange(of:draft) { draft = String(draft.prefix(1000)) }
                         .accessibilityIdentifier("thread.draft")
@@ -63,12 +64,12 @@ struct GuideConversation: View {
                             }.buttonStyle(.glass).disabled(busy)
                         }
                         Spacer()
-                        Button(pending == nil ? "Send reply" : "Retry reply") { Task { await send() } }
-                            .buttonStyle(.glassProminent).tint(Color.roomInk).foregroundStyle(Color.roomBackground)
+                        Button(pending == nil ? "Send" : "Try again") { Task { await send() } }
+                            .buttonStyle(.glassProminent).tint(Color.roomRed)
                             .disabled(busy || !loaded || draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                             .accessibilityIdentifier("thread.send")
                     }
-                    Text("This goes to the L’Officiel desk. The host still needs to confirm any change.")
+                    Text("The house still has to confirm any change.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }.frame(maxWidth:.infinity,alignment:.leading).padding(21)
@@ -115,7 +116,7 @@ struct GuideConversation: View {
             messages = result.messages
             if let pending, messages.contains(where: { $0.id == pending.id }) { clearPending() }
             loaded = true
-            error = pending == nil ? nil : "A reply is awaiting a receipt."
+            error = pending == nil ? nil : "Your last message isn’t with the house yet."
         } catch { loaded = false; self.error = "Couldn’t load the conversation. Pull down to retry." }
     }
 
@@ -143,6 +144,6 @@ struct GuideConversation: View {
             guard receipt.id == value.id, receipt.request == request.id else { throw URLError(.badServerResponse) }
             clearPending()
             await load()
-        } catch { self.error = "No receipt yet. Refresh or retry this reply." }
+        } catch { self.error = "The house didn’t receive it. Your words are kept here." }
     }
 }

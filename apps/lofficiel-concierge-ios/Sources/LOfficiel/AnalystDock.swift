@@ -1588,9 +1588,6 @@ private struct PieceDetail: View {
     var onShop: (MagazineService.ShopLink) -> Void = { _ in }
 
     @ObservedObject private var closet = Closet.shared
-    @State private var confirming = false
-    @State private var ordering = false
-    @State private var result: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1687,21 +1684,6 @@ private struct PieceDetail: View {
                 }
                 .buttonStyle(.glass)
             }
-            Button { confirming = true } label: {
-                HStack {
-                    if ordering { ProgressView() }
-                    Text(result ?? "Request sourcing").font(.subheadline)
-                    Spacer()
-                    if result == nil { Image(systemName:"chevron.right").font(.caption) }
-                }.frame(minHeight:44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).disabled(ordering || (result != nil && result != "Try again"))
-            .confirmationDialog("Send this piece and its print reference to L’Officiel?",isPresented:$confirming,titleVisibility:.visible) {
-                Button("Send sourcing request") { placeOrder() }
-                Button("Cancel",role:.cancel) {}
-            } message: {
-                Text("The concierge will need to check size, price and availability.")
-            }
         }
     }
 
@@ -1728,19 +1710,4 @@ private struct PieceDetail: View {
         let price = link.price.map { "\(sym)\(Int($0.rounded()))" } ?? "price on request"
         return "\(price) · in the boutique"
     }
-    private func placeOrder() {
-        ordering = true
-        let look = [credit.brand, credit.product].compactMap { $0 }.joined(separator: " ")
-        let brief = ConciergeService.Brief(needs: ["shopping"], guests: nil, arrival: nil, departure: nil,
-                                           budget_weekly: nil, notes: "MAGAZINE ORDER — \(issue.title) p.\(page): \(look)")
-        Task {
-            do {
-                let res = try await ConciergeService.assemble(brief)
-                LocalBriefStore.shared.rememberRequest(quoteId: res.quote.id, label: "\(look) · \(issue.brandName)")
-                result = "With the house — \(res.quote.id.prefix(8))"; Haptics.commit()
-            } catch { Haptics.reject(); result = "Try again" }
-            ordering = false
-        }
-    }
 }
-

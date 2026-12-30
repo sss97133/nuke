@@ -68,8 +68,8 @@ enum Diagnostics {
             }
         case let e as URLError:
             return "network: \(e.code.rawValue) \(e.localizedDescription)"
-        case let e as NSError where e.domain == "ConciergeService":
-            return "organ: HTTP \(e.code) \(e.localizedDescription)"
+        case let e as NSError where e.domain == IslandREST.domain:
+            return "HTTP \(e.code) \(e.localizedDescription)"
         default:
             return String(describing: error)
         }

@@ -232,7 +232,7 @@ struct MatchResults: View {
                 }
                 if matches.isEmpty {
                     Eyebrow("Nothing fits all the details")
-                    Text("Try different dates or let the desk check other options. We won’t relax your limits.").font(.body)
+                    Text("Try different dates, or let the house look at other options. Your limits stay as they are.").font(.body)
                 } else {
                     if pick == nil { matchHeader(matches) }
                     ForEach(!comparison.isEmpty ? comparison : all ? fits:Array(unique.prefix(5))) { result in
@@ -243,7 +243,7 @@ struct MatchResults: View {
                     }
                 }
                 NavigationLink { GuideEnquiry(event:nil,brief:brief) } label: {
-                    Label("Ask the desk for advice",systemImage:"bubble.left")
+                    Label("Ask the house for advice",systemImage:"bubble.left")
                         .font(.headline).frame(maxWidth:.infinity,minHeight:34)
                 }.buttonStyle(.glass).controlSize(.large).tint(.primary)
                 Text("Matching uses the selected programme and your choices. The host still needs to confirm space.").font(.footnote).foregroundStyle(.secondary)

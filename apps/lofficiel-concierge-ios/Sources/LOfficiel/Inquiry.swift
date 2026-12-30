@@ -130,7 +130,7 @@ struct BrandMark: View {
                 // in pinDot(); this is that rule ported, not a new one.
                 Image(systemName: "house.fill")
                     .font(.system(size: size * 0.52, weight: .medium))
-                    .foregroundStyle(Color.lofficielGold)
+                    .foregroundStyle(Color.lofficielRed)
             } else if let logo, let url = URL(string: logo) {
                 CachedAsyncImage(url: url) { img in
                     img.resizable().scaledToFit()

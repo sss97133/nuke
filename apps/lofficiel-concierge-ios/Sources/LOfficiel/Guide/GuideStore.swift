@@ -24,7 +24,7 @@ enum GuidePage: Hashable {
     case tables, villas, yachts
 }
 enum GuideSheet: Identifiable {
-    case calendar, consult, evening, operations, inbox, shelf, today, preferences
+    case calendar, consult, evening, inbox, shelf, today, preferences
     case place(IslandPin)
     var id: String {
         switch self {
@@ -32,7 +32,6 @@ enum GuideSheet: Identifiable {
         case .consult: "consult"
         case .evening: "evening"
         case .today: "today"
-        case .operations: "island"
         case .inbox: "inbox"
         case .shelf: "shelf"
         case .preferences: "preferences"
@@ -208,6 +207,14 @@ final class GuideStore {
         case "yachts": follow(.yachts)
         case "detail": if let focus { follow(.event(focus.id)) }
         default: break
+        }
+        // A villa's own page, once its pin is read.
+        if let unit = environment["LOFFICIEL_DEBUG_UNIT"] {
+            Task {
+                IslandLive.shared.loadCached()
+                if IslandLive.shared.pins.isEmpty { await IslandLive.shared.refreshPins() }
+                if let pin = IslandLive.shared.pins.first(where:{ $0.id == unit }) { sheet = .place(pin) }
+            }
         }
         #endif
     }

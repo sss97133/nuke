@@ -1,6 +1,5 @@
-// UnitDossier.swift — every pin opens here. Sections follow the kind and the
-// state: a villa shows its nights and its rates across agencies; a restaurant shows tonight against its usual night; an event shows
-// when and where. Each number opens its definition. One Request control.
+// UnitDossier.swift — a villa's page: its nights and its rates across agencies, who lists it and what is near.
+// Each night opens its definition. One Request control. Every other kind of place has PlacePage.
 
 import SwiftUI
 import CoreLocation
@@ -20,7 +19,6 @@ struct UnitDossier: View {
     @State private var reading = false
     @State private var loadNote: String?
     @State private var openDatum: Datum?
-    @State private var orgProfile: ConciergeService.MapPin?
     @State private var named = false
     @Environment(\.dismiss) private var dismiss
 
@@ -32,14 +30,8 @@ struct UnitDossier: View {
                     VStack(alignment: .leading, spacing: 0) {
                         PageHead(title: displayName, line: shape, id: "dossier.title", passed: $named)
                         stateLine.padding(.top, 8)
-                        switch pin.kind {
-                        case .villa: villaSections
-                        case .restaurant: restaurantSections
-                        case .event: eventSections
-                        case .harbour: harbourSections
-                        }
+                        villaSections
                         nearby
-                        if pin.kind != .villa { request.padding(.top, 26) }
                         if let loadNote {
                             Text(loadNote).font(.caption).foregroundStyle(.secondary).padding(.top, 18)
                             Button("Try again") { Task { loaded = false; self.loadNote = nil; await load() } }.frame(minHeight: 44)
@@ -63,12 +55,9 @@ struct UnitDossier: View {
                 }
             }
             .sheet(item: $openDatum) { DefinitionSheet(datum: $0) }
-            .sheet(item: $orgProfile) { p in DossierSheet(pin: p).presentationDetents([.large]) }
         }
         .task { await load() }
-        .task(id: pin.id) {
-            if pin.kind == .villa { await live.refreshVillaModels() }
-        }
+        .task(id: pin.id) { await live.refreshVillaModels() }
         .accessibilityIdentifier("dossier.\(pin.kind.rawValue)")
     }
 
@@ -79,25 +68,19 @@ struct UnitDossier: View {
     private var displayName: String { listing?.name ?? pin.name }
     private var requestContext: [String: String] {
         var facts = ["unit_kind": pin.kind.rawValue, "name": displayName, "area": pin.area ?? ""]
-        if pin.kind == .villa, let selectedNight { facts["from"] = selectedNight }
-        if let start = event?.startsAt { facts["from"] = IslandDay.key(max(start, .now)) }
+        if let selectedNight { facts["from"] = selectedNight }
         return facts
     }
 
     private var requestSubject: String {
-        switch pin.kind {
-        case .villa: return "\(displayName)\(pin.area.map { " · \($0)" } ?? "")"
-        case .restaurant: return "A table at \(displayName)"
-        case .event: return "Entry: \(displayName)"
-        case .harbour: return "A berth: \(displayName)"
-        }
+        "\(displayName)\(pin.area.map { " · \($0)" } ?? "")"
     }
 
     // ─── Picture and name ───────────────────────────────────────────────────
 
     /// Its 3D exterior when there is one, then its photographs. A photo from Airbnb is never shown.
     @ViewBuilder private var picture: some View {
-        if pin.kind == .villa, let villa = live.villaModels.first(where: { $0.id == pin.id }) {
+        if let villa = live.villaModels.first(where: { $0.id == pin.id }) {
             ExteriorModelView(villa: villa).id(villa.model_sha256)
         }
         if let photos = listing?.photos?.compactMap(URL.init(string:)), photos.count > 1 {
@@ -148,21 +131,9 @@ struct UnitDossier: View {
     }
 
     private var stateDefinition: String {
-        switch pin.kind {
-        case .villa: return "Whether \(nightWords) is blocked on the calendars we can read for this villa (agency and booking-site calendars). Unknown means no calendar we read covers tonight."
-        case .restaurant: return "A public calendar observation. Only the restaurant can confirm a table for your party."
-        case .event: return "This event is on tonight, from the island's party and event schedule."
-        case .harbour: return "Harbour capacity from the port's published figures."
-        }
+        "Whether \(nightWords) is blocked on the calendars we can read for this villa (agency and booking-site calendars). Unknown means no calendar we read covers tonight."
     }
-    private var stateCite: String {
-        switch pin.kind {
-        case .villa: return "island.calendar_span: newest read of each listing's public calendar"
-        case .restaurant: return "restaurant covers snapshot (SevenRooms, Zenchef, read daily 16:00)"
-        case .event: return "concierge_pulse (party schedule)"
-        case .harbour: return "harbour capacity (Port de Gustavia)"
-        }
-    }
+    private var stateCite: String { "The newest reading of each listing’s public calendar" }
 
     // ─── Villa ──────────────────────────────────────────────────────────────
 
@@ -187,80 +158,35 @@ struct UnitDossier: View {
         }
     }
 
-    // ─── Restaurant ─────────────────────────────────────────────────────────
-
-    @ViewBuilder private var restaurantSections: some View {
-        let services = live.tables(.now).filter { $0.matches(pin) }
-        PagePart(label: "Tables tonight", gap: 10) {
-            VStack(alignment:.leading,spacing:10) {
-                if services.isEmpty {
-                    Text("No table was checked for tonight. Ask the restaurant.").font(.callout).foregroundStyle(.secondary)
-                }
-                ForEach(services) { night in
-                    VenueRow(name:night.venue,area:pin.area,night:night)
-                }
-                if !services.isEmpty {
-                    Text(VenueNight.caution).font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-        }
-        if let org = pin.orgId {
-            Button { orgProfile = .bare(orgId: org, name: displayName, category: "dining") } label: {
-                Label("The house's record of \(displayName)", systemImage: "text.book.closed")
-                    .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).padding(.top, 10)
-        }
-    }
-
-    // ─── Event ──────────────────────────────────────────────────────────────
-
-    private var event: TonightEvent? { live.tonight.first { "pulse:\($0.id)" == pin.id } }
-
-    @ViewBuilder private var eventSections: some View {
-        if let e = event {
-            PagePart(label: "When and where", gap: 10) {
-                VStack(alignment: .leading, spacing: 8) {
-                    EventRow(event: e)
-                    if let n = e.note { Text(n).font(.callout).foregroundStyle(.secondary) }
-                    if let s = e.source { Text("Source: \(s)").font(.caption2).foregroundStyle(.tertiary) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var harbourSections: some View {
-        PagePart(label: "Harbour", gap: 10) {
-            Text("Berths are assigned by the harbour office in order of arrival. A request goes to the house, who arranges it with the port.")
-                .font(.callout)
-        }
-    }
-
     // ─── Nearby ─────────────────────────────────────────────────────────────
 
+    /// The restaurants and beaches a walk or a short drive away, each opening its own page.
     @ViewBuilder private var nearby: some View {
         if pin.lat != 0 {
             let here = CLLocation(latitude: pin.lat, longitude: pin.lon)
-            let near = live.pins
-                .filter { $0.id != pin.id && ($0.kind == .restaurant || $0.kind == .event) }
-                .map { ($0, CLLocation(latitude: $0.lat, longitude: $0.lon).distance(from: here)) }
-                .sorted { $0.1 < $1.1 }.prefix(5)
+            let near = live.places.compactMap { place -> (IslandPlace, Double)? in
+                guard [IslandKind.restaurant.rawValue, IslandKind.beach.rawValue].contains(place.kind), let lat = place.lat, let lon = place.lon
+                else { return nil }
+                return (place, CLLocation(latitude: lat, longitude: lon).distance(from: here))
+            }.sorted { $0.1 < $1.1 }.prefix(6)
             if !near.isEmpty {
-                PagePart(label: "Nearest dining and events", gap: 10) {
-                    VStack(spacing: 8) {
-                        ForEach(Array(near), id: \.0.id) { p, d in
-                            NavigationLink { UnitDossier(pin: p) } label: {
+                PagePart(label: "Nearest restaurants and beaches", gap: 10) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(near), id: \.0.id) { place, metres in
+                            NavigationLink { PlacePage(place: place) } label: {
                                 HStack {
-                                    Image(systemName: p.kind.glyph).foregroundStyle(p.stateColor).frame(width: 22)
-                                    Text(p.name).font(.subheadline).lineLimit(1)
+                                    Image(systemName: place.kind == IslandKind.beach.rawValue ? "beach.umbrella" : "fork.knife")
+                                        .foregroundStyle(.secondary).frame(width: 22)
+                                    Text(place.title).font(.subheadline).lineLimit(1)
                                     Spacer()
-                                    Text(d < 1000 ? "\(Int(d / 10) * 10) m" : String(format: "%.1f km", d / 1000))
+                                    Text(metres < 1000 ? "\(Int(metres / 10) * 10) m" : String(format: "%.1f km", metres / 1000))
                                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
                                 }
+                                .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.plain).accessibilityIdentifier("dossier.near.\(place.id)")
                         }
                     }
                 }
@@ -275,7 +201,6 @@ struct UnitDossier: View {
         loaded = true
         if selectedNight == nil { selectedNight = night }
         let t0 = Date()
-        guard pin.kind == .villa else { Diagnostics.mark("dossier.open", since: t0); return }
         reading = true
         defer { reading = false }
         async let l = live.listing(unit: pin.id)
