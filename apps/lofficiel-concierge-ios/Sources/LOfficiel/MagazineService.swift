@@ -253,7 +253,7 @@ enum MagazineService {
         let productId: String
         let productName: String
         let price: Double?
-        let currency: String
+        let currency: String?
         let image: String?
         let orgId: String
         let url: String
@@ -290,7 +290,7 @@ enum MagazineService {
 
     // ─── Reads (PostgREST, anon — the public editorial layer) ────────────────
 
-    static func restGET(_ path: String, timeout:TimeInterval = 60, query: [URLQueryItem]) async throws -> [[String: Any]] {
+    static func restGET(_ path: String, timeout:TimeInterval = 10, query: [URLQueryItem]) async throws -> [[String: Any]] {
         #if DEBUG
         // Honor the same simulator failure mode as ConciergeService.
         if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_OFFLINE"] != nil {
@@ -301,10 +301,10 @@ enum MagazineService {
             url: Config.supabaseURL.appendingPathComponent("rest/v1/\(path)"),
             resolvingAgainstBaseURL: false)!
         comps.queryItems = query
-        var req = URLRequest(url: comps.url!,timeoutInterval:timeout)
+        var req = URLRequest(url: comps.url!)
         req.setValue(Config.supabaseAnonKey, forHTTPHeaderField: "apikey")
         req.setValue("Bearer \(Config.supabaseAnonKey)", forHTTPHeaderField: "Authorization")
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await Net.read(req, patience: [timeout, 20, 20])
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
             let body = String(data: data, encoding: .utf8) ?? "unknown"
             throw NSError(domain: "MagazineService", code: (resp as? HTTPURLResponse)?.statusCode ?? -1,
@@ -354,7 +354,7 @@ enum MagazineService {
     /// not the collapsed representative) is inherited automatically. Parity forever.
     static func stories(slug: String) async throws -> [Story] {
         guard let url = URL(string: "\(webBase)/api/mag/\(slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug)/pages") else { return [] }
-        let (data, resp) = try await URLSession.shared.data(from: url)
+        let (data, resp) = try await Net.read(url)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = j["stories"] as? [[String: Any]] else { return [] }
@@ -435,7 +435,7 @@ enum MagazineService {
     static func shopLinks(slug: String) async throws -> [String: [ShopLink]] {
         let path = slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug
         guard let url = URL(string: "\(webBase)/api/mag/\(path)/pages") else { return [:] }
-        let (data, resp) = try await URLSession.shared.data(from: url)
+        let (data, resp) = try await Net.read(url)
         guard (resp as? HTTPURLResponse)?.statusCode == 200,
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let pages = j["pages"] as? [String: Any] else { return [:] }
@@ -452,7 +452,7 @@ enum MagazineService {
                     let price = (s["price"] as? Double) ?? (s["price"] as? Int).map(Double.init)
                     return ShopLink(productId: (s["product_id"] as? String) ?? UUID().uuidString,
                                     productName: name, price: price,
-                                    currency: (s["currency"] as? String) ?? "EUR",
+                                    currency: s["currency"] as? String,
                                     image: (s["image"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                                     orgId: orgId, url: (s["url"] as? String) ?? "")
                 }
@@ -544,7 +544,7 @@ enum MagazineService {
     static func entitySummary(type: String, name: String) async throws -> EntitySummary {
         var comps = URLComponents(string: "\(webBase)/api/mag/entity")!
         comps.queryItems = [.init(name: "type", value: type), .init(name: "name", value: name)]
-        let (data, resp) = try await URLSession.shared.data(from: comps.url!)
+        let (data, resp) = try await Net.read(comps.url!)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NSError(domain: "MagazineService", code: -1,
@@ -631,7 +631,7 @@ enum MagazineService {
 
     static func cover(slug: String) async throws -> CoverInfo? {
         guard let url = URL(string: "\(webBase)/api/mag/cover/\(slug.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? slug)") else { return nil }
-        let (data, resp) = try await URLSession.shared.data(from: url)
+        let (data, resp) = try await Net.read(url)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200,
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         let prod: CoverInfo.Production? = (j["production"] as? [String: Any]).map { p in

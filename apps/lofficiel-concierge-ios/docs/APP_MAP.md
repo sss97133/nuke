@@ -253,6 +253,13 @@ An empty Search lists what a guest can look for, each row with its live count, e
 - A search for a villa's name draws the same row (`VillaRow`).
 - H5's state line, calendar and rates are about the chosen night. **Request** follows the calendar.
 - A web page opens over the app (`OpenURLAction.Result.overTheApp`); addresses open Maps and numbers open Phone.
+- **Shop windows** open the Shopping page (`Guide/ShopWindows.swift`): one upright photograph from each catalogue, the
+  fullest shops first, from `v_island_shelf.photos`. A window opens that shop's shelf. No photograph, no window.
+- **A read survives a weak signal** (`Net.swift`): a dropped or silent connection and a busy server are asked again, twice at
+  most. A round that reached nothing runs again after 20 seconds, and an open page keeps checking on the house until it
+  answers. Writes are never repeated by themselves.
+- **A price** is written one way everywhere (`Money.swift`): the currency's sign, whole or with both decimals. Without a
+  currency there is no price.
 - **Shop** or **Menu** on a place's page (`Guide/Shelves.swift`, from `v_island_shelf`): only where a catalogue exists,
   with the month it was read ("As of 2024" for the printed guide). A shop opens its pieces, a menu reads by section
   (`BoutiqueSheet`, `isMenu`). A piece leads to a request, a dish doesn't.

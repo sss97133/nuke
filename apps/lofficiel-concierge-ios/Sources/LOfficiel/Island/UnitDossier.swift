@@ -464,6 +464,6 @@ struct VillaRates: View {
 
     private func price(_ value: Double?, _ currency: String?) -> String {
         guard let value else { return "—" }
-        return (currency ?? "Currency unknown") + " " + value.formatted(.number.precision(.fractionLength(0...2)))
+        return Money.text(value, currency) ?? value.formatted(.number.precision(.fractionLength(0...2))) + ", currency unknown"
     }
 }

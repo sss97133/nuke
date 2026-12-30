@@ -367,6 +367,8 @@ final class GuideStore {
         value.period = "any"
         return value
     }
+    /// False after a round that couldn't reach the island, and the next one then comes soon.
+    @ObservationIgnored private(set) var reached = true
     func refresh(force: Bool = false) async {
         #if DEBUG
         if Self.testing { return }
@@ -381,12 +383,14 @@ final class GuideStore {
         async let calendars: Void = IslandLive.shared.refreshVenues()
         async let places: Void = IslandLive.shared.refreshPlaces()
         _ = await (edition,shelf,inquiries,calendars,places)
+        if !reached { lastAttempt = nil }
     }
 
     private func refreshEdition() async {
         guard let url = URL(string:MagazineService.webBase + "/api/island/guide") else { return }
         do {
-            let (bytes, response) = try await URLSession.shared.data(for: URLRequest(url:url, timeoutInterval:10))
+            let (bytes, response) = try await Net.read(url)
+            reached = true
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { checkedOnline = false; return }
             let document = try IslandEdition.decode(bytes)
             guard document.revision > (edition?.revision ?? 0) || document == edition else {
@@ -396,7 +400,10 @@ final class GuideStore {
             install(document)
             checkedOnline = true
             IslandCache.write(Self.editionKey,bytes)
-        } catch { checkedOnline = false }
+        } catch {
+            checkedOnline = false
+            if error is URLError { reached = false }
+        }
     }
 
     func fetchShelf() async {

@@ -88,6 +88,26 @@ final class FindTests: XCTestCase {
         capture("menu below")
     }
 
+    /// The Shopping page opens on windows, and a window on that shop's own pieces.
+    func testAShopWindowOpensItsShelf() throws {
+        launch(live: true)
+        let row = app.buttons["kind.shop"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        reach(row)
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Shopping"].waitForExistence(timeout: 6))
+        let window = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'window.'")).firstMatch
+        try XCTSkipUnless(window.waitForExistence(timeout: 15), "No shop has a picture")
+        sleep(4)
+        capture("shop windows")
+        let name = window.label
+        window.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts[name].firstMatch.exists, name)
+        sleep(3)
+        capture("the shelf behind the window")
+    }
+
     /// A shop opens on its pieces, and a piece on the request for it.
     func testAShopOpensItsPieces() {
         openShelf(of: "Vilebrequin", titled: "Shop")

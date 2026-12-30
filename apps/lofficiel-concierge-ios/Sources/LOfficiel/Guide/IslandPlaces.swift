@@ -311,6 +311,7 @@ struct IslandBrowse: View {
                 } else {
                     let places = all.filter { (area.isEmpty || $0.area == area) && (term.isEmpty || $0.matches(term)) }
                     if kind == .restaurant && area.isEmpty && term.isEmpty { TablesOpen() }
+                    if kind == .shop && term.isEmpty { ShopWindows(shops:places) }
                     ForEach(shelves(places)) { shelf in
                         if !shelf.id.isEmpty { Eyebrow(shelf.id + " · \(shelf.places.count)").padding(.top,22).padding(.bottom,8); Divider() }
                         ForEach(shelf.places) { place in
@@ -399,14 +400,9 @@ struct PlacePage: View {
                             .fixedSize(horizontal:false,vertical:true).padding(.bottom,22).accessibilityIdentifier("place.address")
                     }
 
-                    if place.takesRequests || !events.isEmpty {
+                    if !events.isEmpty {
                         Eyebrow("Coming up").padding(.bottom,10).accessibilityIdentifier("place.coming")
                         Divider()
-                    }
-                    if place.takesRequests && events.isEmpty {
-                        Text(place.handle == nil && place.site == nil ? "No dated events found here yet." :
-                             "No dated events found here yet. Its own page may have more.")
-                            .font(.subheadline).foregroundStyle(.secondary).padding(.vertical,14)
                     }
                     ForEach(everything ? events:Array(events.prefix(8))) { event in
                         GuideRow(event:event,scope:"place.event.",dated:true) { store.follow(.event(event.id,.search)) }

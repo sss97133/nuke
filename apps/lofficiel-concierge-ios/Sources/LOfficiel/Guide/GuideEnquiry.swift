@@ -19,8 +19,8 @@ import UniformTypeIdentifiers
         struct Status: Decodable { let available: Bool }
         guard let url = URL(string:MagazineService.webBase + "/api/island/guide/desk") else { return .unknown }
         do {
-            let request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:6)
-            let (bytes,response) = try await URLSession.shared.data(for:request)
+            let request = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData)
+            let (bytes,response) = try await Net.read(request,patience:[6,12])
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { return .unknown }
             return try JSONDecoder().decode(Status.self,from:bytes).available ? .open : .closed
         } catch { return noConnection(error) ? .offline : .unknown }
@@ -205,7 +205,7 @@ struct GuideEnquiry: View {
                 ToolbarItemGroup(placement:.keyboard) { Spacer(); Button("Done") { editing = false } }
             }
             .interactiveDismissDisabled(sending)
-            .task { await requests.askHouse() }
+            .task { await requests.watchHouse() }
     }
 
     private var sendButton: some View {

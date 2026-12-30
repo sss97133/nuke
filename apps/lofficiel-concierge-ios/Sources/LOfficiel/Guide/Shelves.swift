@@ -19,6 +19,8 @@ final class Shelves {
         let asOf: String?
         /// A menu's own order: starters before desserts, food before drinks. Empty when the reading didn't keep it.
         let sections: [String]
+        /// Pictures of its own pieces, the best first.
+        let photos: [URL]
     }
 
     /// One row of `v_island_shelf`: a catalogue, and the listed place it belongs to when there is one.
@@ -29,8 +31,10 @@ final class Shelves {
         let pieces: Int?
         let as_of: String?
         let sections: [String]?
+        let photos: [String]?
         var catalogue: Catalogue {
-            .init(id: shelf_org_id, isMenu: offers == "menu", pieces: pieces, asOf: Shelves.month(as_of), sections: sections ?? [])
+            .init(id: shelf_org_id, isMenu: offers == "menu", pieces: pieces, asOf: Shelves.month(as_of), sections: sections ?? [],
+                  photos: (photos ?? []).compactMap(URL.init(string:)))
         }
     }
     private var shelves: [String: Catalogue] = [:]
