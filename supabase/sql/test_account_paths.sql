@@ -1,6 +1,6 @@
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 -- Run: scripts/ci/run-db-contracts.sh test_account_paths.sql
--- Contract for 20261231001700_account_paths.sql.
+-- Contract for 20261231042707_account_paths.sql.
 -- A new account is asked one question at a time. What it then has, never what it says about itself, turns a way on; "not me"
 -- only stops the question; an answer brings the next one. Another account sees none of it, a closed way is never asked.
 -- The car is typed in through start_my_vehicle, the photos are counted by their own triggers, the name is claimed through its
@@ -13,7 +13,7 @@ DO $$ BEGIN
   END IF;
 END $$;
 \ir fixtures/account_names_base.sql
-\ir ../migrations/20261231001600_account_auction_names.sql
+\ir ../migrations/20261231041907_account_auction_names.sql
 
 -- The columns and tables those four read beside the fixture's, with production's types (information_schema, 2026-12-30).
 RESET ROLE;
@@ -64,8 +64,8 @@ INSERT INTO public.auction_events VALUES
   ('https://bringatrailer.com/listing/four/', 'sold', NULL, pg_temp.u(602), false);
 INSERT INTO public.organizations (id, business_name) VALUES (pg_temp.u(801), 'Corner Garage'), (pg_temp.u(802), 'Old Shop');
 
-\ir ../migrations/20261231001700_account_paths.sql
-\ir ../migrations/20261231001700_account_paths.sql
+\ir ../migrations/20261231042707_account_paths.sql
+\ir ../migrations/20261231042707_account_paths.sql
 
 CREATE FUNCTION pg_temp.list() RETURNS text LANGUAGE sql AS $$
   SELECT string_agg((w ->> 'path') || ' ' || (w ->> 'state') || coalesce(' ' || (w ->> 'count'), ''), ', ' ORDER BY o) || ' > ' || coalesce(r ->> 'next', 'nothing')

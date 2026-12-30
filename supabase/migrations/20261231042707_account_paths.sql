@@ -196,7 +196,7 @@ INSERT INTO public.done_checks (key, expectation, count_sql, said_done_in, stall
         AND NOT EXISTS (SELECT 1 FROM public.vehicles v WHERE v.user_id = u.id AND v.profile_origin = 'owner_typed' AND v.deleted_at IS NULL)
         AND NOT EXISTS (SELECT 1 FROM public.organization_contributors o WHERE o.user_id = u.id AND coalesce(o.status, 'active') = 'active')
         AND NOT EXISTS (SELECT 1 FROM public.oauth_login_sessions s WHERE s.user_id = u.id AND s.completed_at IS NOT NULL AND s.revoked_at IS NULL)$q$,
-   'supabase/migrations/20261231001700_account_paths.sql', 30)
+   'supabase/migrations/20261231042707_account_paths.sql', 30)
 ON CONFLICT (key) DO NOTHING;
 
 NOTIFY pgrst, 'reload schema';
