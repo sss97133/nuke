@@ -90,6 +90,4 @@ Taken from the shipped build on live data, never drawn.
 
 - The App Privacy, age-rating and content-rights declarations are his signature. Content rights is the one to read
   slowly: the app shows agency photographs, yacht photographs and the printed issues.
-- The headline font file, `DidotHTF-Medium.ttf`, is sold by its foundry with a licence per app. Either that licence exists,
-  or the app uses the Didot that iOS already carries (`Font.didot` in `Theme.swift` is the one place to change).
 - Submit for review.

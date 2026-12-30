@@ -1,11 +1,10 @@
 // Theme.swift — the L'Officiel editorial visual language, ported from the web
 // tokens (src/app/globals.css): a light paper base, near-black ink, the house
-// red as the SOLE accent, Didot HTF for display and Avenir Next for body —
+// red as the SOLE accent, Didot for display and Avenir Next for body —
 // rendered over iOS 26 Liquid Glass. Vogue-app editorial meets Apple materials.
 
 import SwiftUI
 import UIKit
-import CoreText
 
 // ─── Palette (web parity: --background/--foreground/--accent) ────────────────
 //
@@ -80,26 +79,13 @@ enum ReaderRoom: String, CaseIterable {
     }
 }
 
-// ─── Didot HTF registration + type ramp ──────────────────────────────────────
-
-enum Typeface {
-    /// The bundled Didot's PostScript name (see Resources/Fonts). Registered via
-    /// UIAppFonts; this constant is the reference the SwiftUI Font API needs.
-    static let didot = "Didot-HTF-M64-Medium"
-
-    /// Ensure registration even if the Info.plist path is missed (belt + braces).
-    static func ensureRegistered() {
-        guard UIFont(name: didot, size: 12) == nil,
-              let url = Bundle.main.url(forResource: "DidotHTF-Medium", withExtension: "ttf")
-        else { return }
-        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
-    }
-}
+// ─── Type ramp ───────────────────────────────────────────────────────────────
 
 extension Font {
-    /// Editorial display serif — mastheads, issue titles, big numerals.
+    /// Editorial display serif: mastheads, issue titles, big numerals. The Didot that iOS carries, so no font file ships with
+    /// the app; its figures stand on the line, which a price and a date need.
     static func didot(_ size: CGFloat, relativeTo style: Font.TextStyle = .largeTitle) -> Font {
-        .custom(Typeface.didot, size: size, relativeTo: style)
+        .custom("Didot", size: size, relativeTo: style)
     }
     /// Body / UI sans — Avenir Next ships with iOS, matching the web body face.
     static func avenir(_ size: CGFloat, _ weight: Font.Weight = .regular,

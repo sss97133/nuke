@@ -6,8 +6,8 @@ file in the same commit as any UI change.**
 
 Conventions
 - **Node IDs** are stable (`R2.4.3` = reader → dock → person panel). Never renumber; append.
-- **Type**: `Didot` = display serif (Didot HTF M64 Medium, bundled `DidotHTF-Medium.ttf`,
-  matches web `--font-display`). `Avenir` = body/label (Avenir Next). Room-adaptive colors
+- **Type**: `Didot` = display serif (the one iOS carries; no font file ships with the app). `Avenir` = body/label
+  (Avenir Next). Room-adaptive colors
   (`roomInk` / `roomInkSoft` / `roomInkFaint` / `roomRed` / `roomBackground`) flip with the
   light "paper" room (#FAFAF8/ink) and dark "ink" room (#131312/paper); both clear WCAG AA.
 - **Data**: Supabase project `qkgaybvrernstplzjaam`. `REST` = anon PostgREST read; `WEB` =

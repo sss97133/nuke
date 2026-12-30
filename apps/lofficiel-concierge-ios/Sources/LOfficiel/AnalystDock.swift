@@ -1174,9 +1174,8 @@ struct AnalystDock: View {
                     Button { Haptics.select(); jump(to: g.anchor) } label: {
                         VStack(spacing: 4) {
                             pageThumb(issue,page:g.anchor,width:80)
-                            // Avenir, not Didot: the HTF face ships OLDSTYLE
-                            // figures whose descender digits read as superscript
-                            // soup at 12pt ("PP.36–37" — owner: "hard to read").
+                            // Not Didot: its hairlines are too fine for figures at
+                            // 12pt ("PP.36–37" — owner: "hard to read").
                             Text(g.label).font(.caption).monospacedDigit()
                                 .foregroundStyle(onSpread ? Color.roomRed : Color.roomInkFaint)
                         }
