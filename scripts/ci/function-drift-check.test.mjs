@@ -138,6 +138,19 @@ test('a migration that redefines a listed function must be what is live', () => 
   assert.equal(run([row('a', 'old')], { files, accepted: listed('old'), added: ['3.sql'] }).fail.length, 1);
 });
 
+test('a renamed function keeps its body and its place on the list; a hand edit of it still fails', () => {
+  const RENAME = { file: '4.sql', sql: '-- ALTER FUNCTION public.b() RENAME TO never;\nALTER FUNCTION public.a() RENAME TO a_count;\n' + mk('a', 'reads the board') };
+  const files = [...FILES, RENAME], live = (body) => [row('a', 'reads the board'), row('a_count', body), row('b', 'one')];
+  assert.deepEqual(run(live('one'), { files, added: ['4.sql'] }).fail, []); // 2026-12-30: card_cabinets_count was called unmigrated for nine hours
+  assert.deepEqual(run(live('hand edit'), { files, added: ['4.sql'] }).fail.map((f) => f.why), ['live body differs from its latest migration']);
+  // The old name was listed with a patched body: the new name is that function.
+  const r = run(live('old'), { files, accepted: listed('old'), added: ['4.sql'] });
+  assert.deepEqual([r.fail, r.known, [...r.next.keys()]], [[], 1, ['a_count()']]);
+  assert.equal(run(live('old'), { files, accepted: r.next }).fail.length, 0);
+  assert.equal(run(live('hand edit'), { files, accepted: r.next }).fail.length, 1);
+  assert.equal(run([row('a_count', 'one')], { files, added: ['4.sql'] }).fail.length, 0);
+});
+
 test('the unescaped BaT pattern fails even when the digest is accepted', () => {
   assert.equal(run([row('a', 'old', { bat_regex: true })], { accepted: listed('old') }).fail.length, 1);
   assert.equal(run([row('a', 'old', { bat_text: true })], { accepted: listed('old') }).fail.length, 0);
