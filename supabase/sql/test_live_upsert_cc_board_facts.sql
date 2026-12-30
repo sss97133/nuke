@@ -17,11 +17,12 @@ CREATE TABLE public.vehicles (
   auction_status text, sale_status text, auction_end_date text, high_bid integer, sale_price integer,
   primary_image_url text, platform_source text, origin_metadata jsonb, is_public boolean,
   mileage integer, mileage_source text, transmission text, transmission_source text, fuel_type text,
-  listing_location text, listing_location_raw text, listing_location_source text,
+  listing_location text, listing_location_raw text, listing_location_source text, country text DEFAULT 'USA',
   updated_at timestamptz DEFAULT now(), deleted_at timestamptz);
 CREATE UNIQUE INDEX idx_vehicles_listing_url_unique ON public.vehicles (listing_url)
   WHERE deleted_at IS NULL AND listing_url IS NOT NULL AND listing_url <> '';
-CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, source text, source_url text, outcome text,
+CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE RESTRICT,
+  source text, source_url text, outcome text,
   high_bid numeric, winning_bid numeric);
 \ir helpers/upsert_live_auction_vehicles_live_20261016.sql
 \ir ../migrations/20261018040000_live_auction_upsert_skip_closed_lots.sql
@@ -31,10 +32,11 @@ CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
 CREATE TEMP TABLE was AS SELECT prosrc FROM pg_proc WHERE proname = 'upsert_live_auction_vehicles';
 SELECT md5(prosrc) AS body_before FROM was;
 
-CREATE FUNCTION pg_temp.lot(p_slug text, p_miles text, p_platform text DEFAULT 'collecting-cars', p_bid integer DEFAULT 300) RETURNS jsonb LANGUAGE sql AS $f$
+CREATE FUNCTION pg_temp.lot(p_slug text, p_miles text, p_platform text DEFAULT 'collecting-cars', p_bid integer DEFAULT 300,
+  p_place text DEFAULT 'Bromsgrove', p_country text DEFAULT 'gb') RETURNS jsonb LANGUAGE sql AS $f$
   SELECT jsonb_build_array(jsonb_build_object('listing_url', 'https://example.test/' || p_slug, 'title', 't', 'year', '2015', 'make', 'Ford', 'model', 'Focus',
     'sale_status', 'auction_live', 'auction_end_date', '2027-01-06T19:20:00Z', 'sale_price', p_bid, 'platform_source', p_platform,
-    'origin_metadata', jsonb_build_object('location', 'Bromsgrove', 'country', 'gb',
+    'origin_metadata', jsonb_build_object('location', p_place, 'country', p_country,
       'features', jsonb_strip_nulls(jsonb_build_object('mileage', p_miles, 'transmission', 'Automatic', 'fuelType', 'Petrol'))))) $f$;
 CREATE FUNCTION pg_temp.car(p_slug text) RETURNS public.vehicles LANGUAGE sql AS $f$ SELECT v FROM public.vehicles v WHERE listing_url = 'https://example.test/' || p_slug $f$;
 CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
@@ -61,8 +63,8 @@ BEGIN
   PERFORM pg_temp.ok('an existing lot is filled at its next read', public.upsert_live_auction_vehicles(pg_temp.lot('old', '25,511 Miles')) = 1);
   v := pg_temp.car('old');
   PERFORM pg_temp.ok('with the listing as source', v.mileage = 25511 AND v.mileage_source = 'Collecting Cars listing' AND v.transmission = 'Automatic'
-    AND v.transmission_source = 'Collecting Cars listing' AND v.fuel_type = 'Petrol' AND v.listing_location = 'Bromsgrove, GB'
-    AND v.listing_location_raw = 'Bromsgrove, GB' AND v.listing_location_source = 'collecting-cars' AND v.high_bid = 300);
+    AND v.transmission_source = 'Collecting Cars listing' AND v.fuel_type = 'Petrol' AND v.listing_location = 'Bromsgrove' AND v.country = 'GB'
+    AND v.listing_location_raw = 'Bromsgrove' AND v.listing_location_source = 'collecting-cars' AND v.high_bid = 300);
   PERFORM pg_temp.ok('an unchanged lot is not written again', public.upsert_live_auction_vehicles(pg_temp.lot('old', '25,511 Miles')) = 0);
 
   PERFORM public.upsert_live_auction_vehicles(pg_temp.lot('new', '36,733 Km (Approx)'));
@@ -76,10 +78,32 @@ BEGIN
   PERFORM public.upsert_live_auction_vehicles(pg_temp.lot('held', '25,511 Miles'));
   v := pg_temp.car('held');
   PERFORM pg_temp.ok('a filled column and its source are kept', v.mileage = 90000 AND v.mileage_source = 'owner' AND v.transmission = '6-Speed Manual'
-    AND v.transmission_source IS NULL AND v.listing_location = 'Leeds' AND v.listing_location_source IS NULL AND v.fuel_type = 'Petrol' AND v.high_bid = 300);
+    AND v.transmission_source IS NULL AND v.listing_location = 'Leeds' AND v.listing_location_source IS NULL AND v.country = 'USA' AND v.fuel_type = 'Petrol' AND v.high_bid = 300);
+
+  -- the country is the document's, never a code on the end of the place
+  PERFORM public.upsert_live_auction_vehicles(pg_temp.lot('de', '9 Miles', p_place => 'Karlsbad', p_country => 'DE'));
+  PERFORM pg_temp.ok('a German lot', (pg_temp.car('de')).listing_location = 'Karlsbad' AND (pg_temp.car('de')).country = 'DE');
+  -- the other country codes that are also US states
+  FOR k IN SELECT * FROM (VALUES ('Munich', 'DE'), ('Toronto', 'CA'), ('Mumbai', 'IN')) x(place, code) LOOP
+    PERFORM public.upsert_live_auction_vehicles(pg_temp.lot(k.place, '9 Miles', p_place => k.place, p_country => k.code));
+    PERFORM pg_temp.ok(format('%s: the place carries no code', k.place),
+      (pg_temp.car(k.place)).listing_location = k.place AND (pg_temp.car(k.place)).country = k.code);
+  END LOOP;
+  PERFORM public.upsert_live_auction_vehicles(pg_temp.lot('au', '9 Miles', p_place => 'Blacktown, NSW', p_country => 'AU'));
+  PERFORM pg_temp.ok('an Australian lot', (pg_temp.car('au')).listing_location = 'Blacktown, NSW' AND (pg_temp.car('au')).country = 'AU');
+  PERFORM public.upsert_live_auction_vehicles(pg_temp.lot('noplace', '9 Miles', p_place => '', p_country => 'GB'));
+  PERFORM pg_temp.ok('no place stated: the country alone', (pg_temp.car('noplace')).listing_location IS NULL AND (pg_temp.car('noplace')).country = 'GB');
+  PERFORM pg_temp.ok('and it is not written again', public.upsert_live_auction_vehicles(pg_temp.lot('noplace', '9 Miles', p_place => '', p_country => 'GB')) = 0);
+  PERFORM public.upsert_live_auction_vehicles(pg_temp.lot('us', '9 Miles', p_place => 'Austin, TX', p_country => 'US'));
+  PERFORM pg_temp.ok('a US lot keeps the default', (pg_temp.car('us')).listing_location = 'Austin, TX' AND (pg_temp.car('us')).country = 'USA');
+  INSERT INTO public.vehicles (listing_url, sale_status, auction_status, listing_location, high_bid, auction_end_date, year, make, platform_source)
+  VALUES ('https://example.test/same', 'auction_live', 'active', 'Perth, WA', 100, '2027-01-06T19:20:00Z', 2015, 'Ford', 'collecting-cars');
+  PERFORM public.upsert_live_auction_vehicles(pg_temp.lot('same', '9 Miles', p_place => 'Perth, WA', p_country => 'AU'));
+  PERFORM pg_temp.ok('the same place already held gets its country', (pg_temp.car('same')).country = 'AU');
 
   PERFORM public.upsert_live_auction_vehicles(pg_temp.lot('other', '25,511 Miles', 'pcarmarket'));
-  PERFORM pg_temp.ok('another house is not read this way', (pg_temp.car('other')).mileage IS NULL AND (pg_temp.car('other')).listing_location IS NULL);
+  PERFORM pg_temp.ok('another house is not read this way', (pg_temp.car('other')).mileage IS NULL AND (pg_temp.car('other')).listing_location IS NULL
+    AND (pg_temp.car('other')).country = 'USA');
 
   INSERT INTO public.vehicles (listing_url, sale_status, auction_status, high_bid) VALUES ('https://example.test/done', 'sold', 'ended', 500);
   INSERT INTO public.auction_events (vehicle_id, source_url, outcome) VALUES ((pg_temp.car('done')).id, 'https://example.test/done', 'sold');
