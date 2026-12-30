@@ -21,6 +21,9 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
   };
   const urlClash = (url: unknown) => url && vehicles.some((v) => v.discovery_url === url)
     ? { code: '23505', message: 'duplicate key value violates unique constraint "vehicles_discovery_url_unique"' } : null;
+  // idx_vehicles_listing_url_unique counts undeleted rows only.
+  const listingClash = (url: unknown) => url && vehicles.some((v) => v.listing_url === url && !v.deleted_at)
+    ? { code: '23505', message: 'duplicate key value violates unique constraint "idx_vehicles_listing_url_unique"' } : null;
   const rowsOf = (table: string): any[] => table === 'vehicles' ? vehicles : table === 'vehicle_events' ? opts.events ?? [] : opts.rows?.[table] ?? [];
   const from = (table: string) => {
     let op = 'select', values: any = null;
@@ -45,7 +48,7 @@ export function fakeVehicleDb(vehicles: Record<string, any>[], opts: { events?: 
         return { data: hit, error: null };
       }
       const row = Array.isArray(values) ? values[0] : values;
-      const error = table === 'vehicles' ? clash(row?.vin) ?? shortClash(row?.vin, row?.make) ?? urlClash(row?.discovery_url) : null;
+      const error = table === 'vehicles' ? clash(row?.vin) ?? shortClash(row?.vin, row?.make) ?? urlClash(row?.discovery_url) ?? listingClash(row?.listing_url) : null;
       if (error) { refused.push({ table, op, values: { ...row } }); return { data: null, error }; }
       const made = { id: crypto.randomUUID(), ...row };
       writes.push({ table, op, values: Array.isArray(values) ? values : { ...row }, id: made.id });
