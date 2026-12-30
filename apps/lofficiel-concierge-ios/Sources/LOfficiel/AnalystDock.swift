@@ -344,7 +344,7 @@ struct AnalystDock: View {
         case .cover:  return "The cover"
         case .entity(let kind, _): return kind == "person" ? "Person" : "Brand"
         case .piece:  return "The piece"
-        case .inquiry: return "Talk to the concierge"
+        case .inquiry: return "Ask the house"
         }
     }
 
@@ -594,7 +594,7 @@ struct AnalystDock: View {
             if !e.credits.isEmpty { section("The pieces") { pieceRows(e.credits) } }
         }
         // Demoted: a route to a human, not the loudest element on the panel.
-        concierge("Ask the concierge", kind: "ad",
+        concierge("Ask the house", kind: "ad",
                   subject: b.first?.name ?? issue.title, prominence: .secondary)
         adDisclosure
     }
@@ -890,7 +890,7 @@ struct AnalystDock: View {
                 }
             }
             if case .entity(_, let name) = route {
-                concierge("Talk to the concierge about \(name)", kind: "brand", subject: name)
+                concierge("Ask the house about \(name)", kind: "brand", subject: name)
             }
         }
     }
@@ -1079,7 +1079,7 @@ struct AnalystDock: View {
                 }
                 .buttonStyle(.plain).padding(.top, 2)
             } else {
-                Text("Order or reserve through the L’Officiel concierge.")
+                Text("Order or reserve through the house.")
                     .font(.avenir(11)).foregroundStyle(Color.roomInkSoft).padding(.top, 1)
             }
         }

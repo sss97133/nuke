@@ -68,7 +68,6 @@
 		8E6D1558F25FF7D4EB4E3CC0 /* ZoomableSpread.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A1A5841C2A647A42BDB60DC /* ZoomableSpread.swift */; };
 		8F69B4BF4280829F5B94C336 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 06BD328056E341443D6AECF1 /* Assets.xcassets */; };
 		92FD29B843350BFBB44F7FCE /* Directions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 640D628A6376C0CAA864CAFC /* Directions.swift */; };
-		9F7210745D641D3BE2045A36 /* DidotHTF-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 5F48646AB3F9EA1AD87FC690 /* DidotHTF-Medium.ttf */; };
 		A0AB8E8F0FA5DBEF4FFDD73F /* GuideStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DAD18D8AA71CBD8448FC64C /* GuideStore.swift */; };
 		A41F472150A1BDDED65E2B4C /* IslandAreas.json in Resources */ = {isa = PBXBuildFile; fileRef = 4D240BC907525BEF019D96DB /* IslandAreas.json */; };
 		A50A78E546A666966B202AE7 /* LindseyWixsonLeToiny81.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 21861AE25F7525EAA8314AEE /* LindseyWixsonLeToiny81.jpg */; };
@@ -140,7 +139,6 @@
 		58BBC155EF4DD4C559046A4F /* Cars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Cars.swift; sourceTree = "<group>"; };
 		590B13EB4025B8E32CE7492B /* VesselYear.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VesselYear.swift; sourceTree = "<group>"; };
 		5D679854ACD5977A17D98CA7 /* Net.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Net.swift; sourceTree = "<group>"; };
-		5F48646AB3F9EA1AD87FC690 /* DidotHTF-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "DidotHTF-Medium.ttf"; sourceTree = "<group>"; };
 		61F045D9F44065316421ADCB /* GuideDetail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideDetail.swift; sourceTree = "<group>"; };
 		640D628A6376C0CAA864CAFC /* Directions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Directions.swift; sourceTree = "<group>"; };
 		648D77CEFCDAA98F73B617FE /* Occasion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Occasion.swift; sourceTree = "<group>"; };
@@ -265,14 +263,6 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		81D08B6A219FD54B3EA9C174 /* Fonts */ = {
-			isa = PBXGroup;
-			children = (
-				5F48646AB3F9EA1AD87FC690 /* DidotHTF-Medium.ttf */,
-			);
-			path = Fonts;
-			sourceTree = "<group>";
-		};
 		C14C645BC926BA237E070A56 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
@@ -288,7 +278,6 @@
 				21861AE25F7525EAA8314AEE /* LindseyWixsonLeToiny81.jpg */,
 				95ABBC456C13318A67943FC1 /* LindseyWixsonLeToiny87.jpg */,
 				C7C8E99191CE4687FCEACCEF /* StBarthLibrary.json */,
-				81D08B6A219FD54B3EA9C174 /* Fonts */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -446,7 +435,6 @@
 				7EFD5380302B981108413568 /* BarryGuyGerber.jpg in Resources */,
 				5C2AC957AD9CEEB5D0F6B231 /* Boutiques.json in Resources */,
 				8A480471D7BC523FE409F978 /* CoverCredits.json in Resources */,
-				9F7210745D641D3BE2045A36 /* DidotHTF-Medium.ttf in Resources */,
 				0C52C416EC94FE16C26037EA /* GuideFolio in Resources */,
 				A41F472150A1BDDED65E2B4C /* IslandAreas.json in Resources */,
 				B1A6C88CFE19D32E4ACF104D /* IslandBeaches.json in Resources */,

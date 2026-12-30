@@ -45,9 +45,12 @@ final class StoreShots: XCTestCase {
         keep("1 villas by night", after: 9)
     }
 
+    /// TEST_RUNNER_STORE_NIGHT=2027-01-09 opens the villa on a night it is free. Without it the page is about tonight.
     func test2AVillaIn3DAndItsPrices() {
-        open(["LOFFICIEL_DEBUG_UNIT": "sbh-lurin-nirvana"])
-        XCTAssertTrue(app.descendants(matching: .any)["villa.model"].firstMatch.waitForExistence(timeout: 30))
+        let night = ProcessInfo.processInfo.environment["STORE_NIGHT"].map { "?night=" + $0 } ?? ""
+        open()
+        app.open(URL(string: "https://lofficiel-concierge.vercel.app/island/villa/sbh-lurin-nirvana" + night)!)
+        XCTAssertTrue(app.descendants(matching: .any)["villa.model"].firstMatch.waitForExistence(timeout: 60))
         keep("2 a villa in 3D", after: 12)
         let rate = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rate.'")).firstMatch
         raise(rate)
@@ -83,6 +86,12 @@ final class StoreShots: XCTestCase {
         app.swipeLeft()
         app.swipeLeft()
         keep("6c a spread", after: 8)
+    }
+
+    func test8RentalCars() {
+        open(["LOFFICIEL_DEBUG_SCREEN": "cars"])
+        XCTAssertTrue(app.staticTexts["cars.free"].firstMatch.waitForExistence(timeout: 30))
+        keep("8 rental cars")
     }
 
     func test7ShopWindows() {

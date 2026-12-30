@@ -103,7 +103,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     `miniSectionHeader` (`KIND · p.N` + title + byline) over `sectionContent` scoped to ONLY
     that section's pages via `scoped(pages)` — an ad's brand never contaminates the editorial
     neighbour. Kind dispatch (single or per-section): *cover* → R2.4.8; *ad* → brand portal +
-    The pieces + "Talk to the concierge" (R2.4.9); *toc* → **R2.4.10 Contents map**;
+    The pieces + "Ask the house" (R2.4.9); *toc* → **R2.4.10 Contents map**;
     *masthead* → **R2.4.11 Masthead org chart**.
   - **R2.4.10 Contents map** (`contentsBody`) — on a Contents/Sommaire spread, the dock IS the
     issue's own map: the EDITORIAL spine (`model.stories` kind `story`+`edito`, page-ordered)
@@ -140,7 +140,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     name + "€price · in the boutique") leads over the facade; tap → R3 native boutique via
     `org_id` (`onShop` → `onOpenBoutique`, never leaves the book). Then price/size/availability
     via `RootedValueView` (honest absence, never a guessed price); **Order — brought by your
-    concierge** (real `ConciergeService.assemble`); **Ask the concierge about this piece** →
+    concierge** (real `ConciergeService.assemble`); **Ask the house about this piece** →
     R2.4.9; Save / Closet → `Closet.shared` (R1.3). **Data**: `shop` = web `/pages` JOIN to
     `concierge_products`, decoded to `GarmentCredit.shop`, merged onto REST credits by page+brand+product.
   - **R2.4.6 Shop-it stockist card** — boutique (Didot 18) + level·inventory; "Browse the
