@@ -194,8 +194,8 @@ END $$;
 -- the weekly check. web says how a server answers one address; an address it does not name loads.
 CREATE TABLE public.web (url text PRIMARY KEY, status int, type text, size bigint);
 CREATE FUNCTION pg_temp.answer() RETURNS void LANGUAGE sql AS $$
-  INSERT INTO net._http_response (id, status_code, content_type, headers, timed_out)
-  SELECT a.id, CASE WHEN w.url IS NULL THEN 206 ELSE w.status END, CASE WHEN w.url IS NULL THEN 'image/jpeg' ELSE w.type END,
+  INSERT INTO net._http_response (id, content, status_code, content_type, headers, timed_out)
+  SELECT a.id, CASE WHEN w.url IS NULL OR w.status IS NOT NULL THEN 'a body' END, CASE WHEN w.url IS NULL THEN 206 ELSE w.status END, CASE WHEN w.url IS NULL THEN 'image/jpeg' ELSE w.type END,
          CASE WHEN w.url IS NULL OR w.status = 206 THEN jsonb_build_object('Content-Range', 'bytes 0-0/' || coalesce(w.size, 20000)) ELSE jsonb_build_object('content-length', w.size) END,
          w.url IS NOT NULL AND w.status IS NULL
     FROM net.asked a LEFT JOIN public.web w ON w.url = a.url WHERE NOT EXISTS (SELECT FROM net._http_response r WHERE r.id = a.id) $$;
@@ -219,7 +219,10 @@ BEGIN
   SELECT count(*) INTO n_shown FROM island.place_photo WHERE ord IS NOT NULL;
   ASSERT n_shown = 52, n_shown::text;  -- 1 + 8 + 5 x 8 places' photos and 3 of a beach
 
+  INSERT INTO net._http_response (id, status_code, content) VALUES (-1, 500, 'the answer to another job');
   r := pg_temp.week();
+  ASSERT NOT EXISTS (SELECT FROM net._http_response h JOIN net.asked a ON a.id = h.id WHERE h.content IS NOT NULL), 'picture bytes left where other jobs read';
+  ASSERT (SELECT content = 'the answer to another job' FROM net._http_response WHERE id = -1), 'it cleared the answer to another job';
   ASSERT r ->> 'status' = 'passed' AND (r ->> 'photos')::int = 52 AND (r ->> 'works')::int = 52 AND r ->> 'dropped' = '0' AND NOT r ? 'why', r::text;
   ASSERT (SELECT count(*) FROM net.asked) = 52 + 8, 'each large copy once, and the small one of each place''s first photo';
   ASSERT (SELECT bool_and(headers ->> 'Range' = 'bytes=0-0' AND headers ->> 'User-Agent' = 'photo-check/1.0' AND waits = 15000) FROM net.asked), 'one byte, by our own plain name';

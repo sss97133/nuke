@@ -3,6 +3,7 @@
 -- Six answered 400, 401 or 403, or did not answer at all. The check called that "no word" and would have kept them for good.
 -- Now a photo the check has loaded before, and has not loaded for two weeks, is taken out. It comes back by itself when it loads again.
 -- A photo the check has never loaded stays: its site may refuse this server and serve a phone. The done_checks row sbh-place-photos-load counts it.
+-- The check also clears the bodies of its own answers in net._http_response once it has read them: they are picture bytes in a text column.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -11,7 +12,7 @@ ALTER TABLE island.place_photo_check DROP CONSTRAINT place_photo_check_answer_ch
 ALTER TABLE island.place_photo_check ADD CONSTRAINT place_photo_check_answer_check
   CHECK (answer IN ('works', 'gone', 'too heavy', 'no word', 'lost'));
 COMMENT ON TABLE island.place_photo_check IS
-  'The last question the weekly check asked about each photo address (request_id in net._http_response, kept there for six hours) and what came back. no word: refused, broken or silent; it proves nothing and changes nothing. lost: no word, for a photo this check had loaded before and has not loaded for two weeks; it is taken out.';
+  'The last question the weekly check asked about each photo address (request_id in net._http_response, kept there for six hours without its body) and what came back. no word: refused, broken or silent; it proves nothing and changes nothing. lost: no word, for a photo this check had loaded before and has not loaded for two weeks; it is taken out.';
 
 CREATE OR REPLACE FUNCTION public.island_check_place_photos() RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
@@ -38,6 +39,11 @@ BEGIN
    WHERE c.photo_id = r.photo_id AND c.copy = r.copy;
   UPDATE island.place_photo_check SET heard_at = v_began, answer = 'no word'
    WHERE heard_at IS NULL AND asked_at < v_began - interval '10 minutes';
+  -- pg_net keeps a body as text, and a picture's bytes are not valid text: a job that reads everybody's answers can fail on them
+  -- (web_call_refusals_fold, on Postgres 17.8 and later). These are ours and have been heard, so their bodies go.
+  UPDATE net._http_response h SET content = NULL
+    FROM island.place_photo_check c
+   WHERE h.id = c.request_id AND c.heard_at = v_began AND h.content IS NOT NULL;
 
   -- 2. ask on, a few at a time at each site: every large copy, and the small one a list draws
   WITH address AS (
