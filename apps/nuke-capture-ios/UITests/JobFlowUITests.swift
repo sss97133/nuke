@@ -104,6 +104,13 @@ final class JobFlowUITests: XCTestCase {
 
     // MARK: Helpers
 
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     private func diagnose(_ app: XCUIApplication) {
         // The CI log filter retains error lines. Keep the failing UI tree visible there.
         for line in app.debugDescription.split(separator: "\n") { print("error: UI diagnostic: \(line)") }
@@ -480,6 +487,32 @@ extension JobFlowUITests {
         let args = call(app, "accept_offer")
         XCTAssertEqual(args?["p_offer_id"] as? String, cosignedOfferId)
         XCTAssertEqual(args?["p_offer_hash"] as? String, cosignedTermsHash)
+        XCTAssertEqual(writes(app).count, 1)
+    }
+
+    /// A guest who wrote to a house you answer for: named as a guest, answered from the same screen, once.
+    func testAGuestRequestIsAnsweredFromMessages() {
+        let app = launch("provider", scenario: "guest-request", ["NUKE_DEBUG_SCREEN": "work"])
+        let messages = app.buttons["inbox.messages"].firstMatch
+        XCTAssertTrue(messages.waitForExistence(timeout: 10))
+        shot(app, "guest-1-inbox")
+        messages.tap()
+        XCTAssertTrue(text(app, contains: "From Guest · Fixture House").waitForExistence(timeout: 8), app.debugDescription)
+        shot(app, "guest-2-messages")
+        text(app, contains: "Is the villa free").tap()
+        let draft = app.descendants(matching: .any)["thread.draft"].firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Guest"].firstMatch.exists)
+        XCTAssertFalse(text(app, contains: "Unnamed party").exists)
+        shot(app, "guest-3-thread")
+        draft.tap()
+        draft.typeText("Yes, all seven nights.")
+        app.buttons["thread.send"].firstMatch.tap()
+        waitForWrite(app, "post_contact_message")
+        XCTAssertTrue(app.staticTexts["Yes, all seven nights."].firstMatch.waitForExistence(timeout: 8))
+        shot(app, "guest-4-answered")
+        let sent = call(app, "post_contact_message")
+        XCTAssertEqual(sent?["p_body"] as? String, "Yes, all seven nights.")
         XCTAssertEqual(writes(app).count, 1)
     }
 
