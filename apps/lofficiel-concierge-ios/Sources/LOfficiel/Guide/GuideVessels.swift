@@ -425,7 +425,7 @@ struct VesselSheet: View {
             .labeledContentStyle(PageFacts())
         }
         .background(Color.roomBackground)
-        .pageBar(vessel.title, named: named)
+        .pageBar(vessel.title, named: named, shares: SharedPage(vessel))
         .accessibilityIdentifier("vessel.sheet")
         .toolbar {
             if !vessel.pastVisit, vessel.coordinate != nil {

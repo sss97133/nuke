@@ -222,12 +222,20 @@ extension View {
     /// A form's red action: the whole width, without a card behind it.
     func houseRow() -> some View { listRowBackground(Color.clear).listRowInsets(EdgeInsets()) }
 
-    /// The bar of a page that has a `PageHead`: it says the name once the page no longer does.
-    func pageBar(_ title: String, named: Bool) -> some View {
+    /// The bar of a page that has a `PageHead`: it says the name once the page no longer does, and sends the page to a friend.
+    func pageBar(_ title: String, named: Bool, shares: SharedPage? = nil) -> some View {
         navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Text(title).font(.headline).lineLimit(1).opacity(named ? 1 : 0).accessibilityHidden(!named)
+                }
+                if let shares {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ShareLink(item: shares.url, subject: Text(title), message: Text(shares.line)) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier("page.share")
+                    }
                 }
             }
     }

@@ -548,7 +548,7 @@ struct PlacePage: View {
             }
         }
         .background(Color.roomBackground)
-        .pageBar(place.title,named:named)
+        .pageBar(place.title,named:named,shares:SharedPage(place))
         .toolbarVisibility(.visible,for:.navigationBar)
         .accessibilityIdentifier("place.page")
         .task(id:live.villaNights.count) { store.villaStay.line(live,plan:store.currentStay) }

@@ -41,7 +41,8 @@ struct UnitDossier: View {
                 }
             }
             .background(Color.roomBackground)
-            .pageBar(displayName, named: named)
+            .pageBar(displayName, named: named, shares: SharedPage(villa: pin.id, night: selectedNight, [
+                displayName, shape, shown.state == .free ? "free " + IslandDay.label(nightKey, "EEE d MMM") : nil]))
             .toolbar {
                 if pin.lat != 0, let onShowOnMap {
                     ToolbarItem(placement: .topBarLeading) {

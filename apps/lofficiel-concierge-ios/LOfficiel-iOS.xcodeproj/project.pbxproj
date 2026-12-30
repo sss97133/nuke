@@ -36,6 +36,7 @@
 		49579E023AF6A240670E8DFE /* GuideActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF4CD52CB2B62BFC37D02A8A /* GuideActivity.swift */; };
 		4ABD730DAD1714C33E96065D /* Consultation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9936E3AE8A8E469F8047913C /* Consultation.swift */; };
 		4C5A4E067361820A31E87016 /* IslandEdition.json in Resources */ = {isa = PBXBuildFile; fileRef = BDC556FC4463A6E4DE36DC8F /* IslandEdition.json */; };
+		4CB182B00ACB88123DDF0207 /* SharedPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D99BF2783225C78AE1D7C5 /* SharedPage.swift */; };
 		4F4271B9CF9F0175607FC901 /* GuideFolio.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F3FECF8B9A8C42A88E6E10 /* GuideFolio.swift */; };
 		535626B0133B7B290CB7E107 /* IslandLive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5618F105AA41AE17AB941785 /* IslandLive.swift */; };
 		55B4E64CD9AE2E4D23C61284 /* VesselYear.swift in Sources */ = {isa = PBXBuildFile; fileRef = 590B13EB4025B8E32CE7492B /* VesselYear.swift */; };
@@ -172,6 +173,7 @@
 		BDC556FC4463A6E4DE36DC8F /* IslandEdition.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = IslandEdition.json; sourceTree = "<group>"; };
 		C13CA6965170D11AD748E030 /* IslandPlaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IslandPlaces.swift; sourceTree = "<group>"; };
 		C24F31172FC948160E105658 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		C4D99BF2783225C78AE1D7C5 /* SharedPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedPage.swift; sourceTree = "<group>"; };
 		C7C8E99191CE4687FCEACCEF /* StBarthLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = StBarthLibrary.json; sourceTree = "<group>"; };
 		CDEEC8EF8FDD1C70FA6BD6BB /* Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Diagnostics.swift; sourceTree = "<group>"; };
 		D4A7D7EAF7F5900D7CC9F0B1 /* GuideRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideRoot.swift; sourceTree = "<group>"; };
@@ -341,6 +343,7 @@
 				EA0BD4025715478825418A02 /* ProgrammeArt.swift */,
 				E47FD306E5A04474F3A31FE4 /* ReaderTaste.swift */,
 				7ED19263A17BC7DCB13F93FC /* ScanTextCheck.swift */,
+				C4D99BF2783225C78AE1D7C5 /* SharedPage.swift */,
 				1112E49963CC0D973F2A3FB9 /* Shelves.swift */,
 				E50030434B333C0A45E4A012 /* ShopWindows.swift */,
 				AD8E765682CEFB95D5B84516 /* VenueMark.swift */,
@@ -513,6 +516,7 @@
 				41C0EB55789F02251A4B1702 /* RequestState.swift in Sources */,
 				E78AEBB8152058851354873F /* Requests.swift in Sources */,
 				12B43CD10A12FE86D49B5C50 /* ScanTextCheck.swift in Sources */,
+				4CB182B00ACB88123DDF0207 /* SharedPage.swift in Sources */,
 				431FEEFE106D7C7632D0F097 /* Shelves.swift in Sources */,
 				FBDC61A27B3CF6AFD97B05B2 /* ShopWindows.swift in Sources */,
 				6EA5ACD7595E26B3E97A39F3 /* SubjectLift.swift in Sources */,

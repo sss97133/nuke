@@ -91,6 +91,25 @@ final class IslandPlacesTests: XCTestCase {
         special.tap()
         XCTAssertTrue(app.navigationBars["Special events"].waitForExistence(timeout: 5))
     }
+    /// The page a friend is sent on the web opens the same page here, over whatever was open.
+    func testAPageIsSentAndALinkOpensIt() {
+        launch("search")
+        open("Eden Rock")
+        let share = app.buttons["page.share"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 5))
+        share.tap()
+        let sheet = app.descendants(matching: .any)["ActivityListView"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 12))
+        capture("send a page")
+        app.open(URL(string: "https://lofficiel-concierge.vercel.app/island/place/beach:colombier")!)
+        let title = app.staticTexts["place.title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 12))
+        XCTAssertEqual(title.label, "Colombier Beach")
+        capture("a link opened")
+        app.open(URL(string: "https://lofficiel-concierge.vercel.app/island/place/beach:no-such-beach")!)
+        XCTAssertTrue(title.waitForExistence(timeout: 12))
+        XCTAssertEqual(title.label, "Colombier Beach")
+    }
     func testTheGuideLeadsToShopping() {
         launch()
         let shop = app.buttons["kind.shop"].firstMatch

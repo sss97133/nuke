@@ -22,10 +22,11 @@ enum GuidePage: Hashable {
     case browse(IslandKind)
     case place(IslandPlace)
     case tables, villas, yachts
+    case yacht(IslandVessel)
 }
 enum GuideSheet: Identifiable {
     case calendar, consult, evening, inbox, shelf, today, preferences
-    case place(IslandPin)
+    case place(IslandPin,night:String? = nil)
     var id: String {
         switch self {
         case .calendar: "calendar"
@@ -35,7 +36,7 @@ enum GuideSheet: Identifiable {
         case .inbox: "inbox"
         case .shelf: "shelf"
         case .preferences: "preferences"
-        case let .place(pin): "place/" + pin.id
+        case let .place(pin,_): "place/" + pin.id
         }
     }
 }
@@ -69,6 +70,37 @@ final class GuideStore {
         sheet = nil
         path.removeAll()
         tab = target
+    }
+
+    /// One of our own pages on the web, opened in the app: from Safari's banner or a friend's link.
+    /// An address this version doesn't know leaves the guest where they were.
+    func arrive(_ url:URL) async {
+        guard let link = SharedPage.Address(url) else { return }
+        let live = IslandLive.shared
+        live.loadCached()
+        switch link {
+        case .villa(let id,let night):
+            if live.pins.isEmpty { await live.refreshPins() }
+            guard let pin = live.pins.first(where:{ $0.id == id }) else { return }
+            returnTo(.guide)
+            sheet = .place(pin,night:night)
+        case .place(let id):
+            guard let place = live.places.first(where:{ $0.place_id == id }) else { return }
+            returnTo(.guide)
+            follow(.place(place))
+        case .yacht(let id):
+            live.loadSavedVessels()
+            if !live.vessels.contains(where:{ $0.id == id }) { await live.refreshVessels() }
+            guard let vessel = live.vessels.first(where:{ $0.id == id }) else { return }
+            returnTo(.guide)
+            follow(.yacht(vessel))
+        case .event(let id):
+            if event(id) == nil { await refresh() }
+            guard let event = event(id) else { return }
+            select(event.day)
+            returnTo(.guide)
+            follow(.event(id))
+        }
     }
     var day = IslandDay.key(.now)
     var area = ""

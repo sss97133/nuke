@@ -35,6 +35,7 @@ struct GuideRoot: View {
                 case .tables: TablesTonight()
                 case .villas: VillaList()
                 case .yachts: YachtIndex()
+                case .yacht(let vessel): VesselSheet(vessel:vessel) { store.showMap($0) }.toolbarVisibility(.visible,for:.navigationBar)
                 }
             }
         }
@@ -48,13 +49,14 @@ struct GuideRoot: View {
             case .preferences: NavigationStack { GuideChoices() }
             case .inbox: NavigationStack { RequestsTray() }
             case .shelf: NavigationStack { MagazineShelfView() }
-            case .place(let pin):
+            case .place(let pin,let night):
                 UnitDossier(pin:pin, onShowOnMap: { _ in
                     store.returnTo(.map)
-                })
+                }, night:night)
             }
         }
         .environment(store)
+        .onOpenURL { url in Task { await store.arrive(url) } }
         .onChange(of:phase) { _, value in
             if value == .background { store.activity.resetVisit() }
         }
@@ -357,8 +359,11 @@ struct GuideDayView: View {
             ScrollViewReader { reader in
                 ScrollView {
                     programmeLine(onCover:false).id("top")
-                    if !size.isAccessibilitySize { KindStrip() }
+                    // On its side a phone has room for the strip or for the day. The day comes first.
+                    let low = bounds.height < 600
+                    if !size.isAccessibilitySize && !low { KindStrip() }
                     programme()
+                    if !size.isAccessibilitySize && low { KindStrip().padding(.bottom,20) }
                 }
                 .refreshable { await store.refresh(force:true) }
                 .onChange(of:store.day) { reader.scrollTo("top",anchor:.top) }
