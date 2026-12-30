@@ -10,7 +10,7 @@ Owner rule, 2026-12-01 (call): every agent works from the same product context.
 2. Run `python3 scripts/discovery/purpose-book.py --review` to read the current question and the first ten
    repairs from `v_stack_needs_open` together. If the ranking is withheld, inspect the clock and registry
    mismatches. Follow the current question and reuse evidence while the ranking is unavailable.
-   Add `--lookup S03` to inspect a specific question. A failed query leaves the ranking unknown.
+   Use `--lookup S03` for one question. In `registry_only` mode, follow the live question and retry for rankings and checks.
    `stacks` holds the registered questions and `stack_needs` what each one sits on; a job checks every need nightly.
    `building` names the question being built now (`stacks.status`): its needs come first. `note` carries what is
    already known about a need, dead ends included. `completes` names the questions that one repair would finish.
