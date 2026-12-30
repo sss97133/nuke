@@ -21,7 +21,9 @@ def run(args, cwd=None, env=None, data=None):
     if args and args[0] == 'git':
         # Private recovery plumbing must not execute an unfinished checkout's
         # hooks. This command-only override never changes normal repo checks.
-        args = ['git', '-c', 'core.hooksPath=/dev/null', *args[1:]]
+        # Nor start `git maintenance` in the background after a commit or a
+        # fetch: it still writes to .git while a temporary copy is removed.
+        args = ['git', '-c', 'core.hooksPath=/dev/null', '-c', 'maintenance.auto=false', *args[1:]]
     result = subprocess.run(args, cwd=cwd, env=env, input=data, capture_output=True, timeout=180)
     if result.returncode:
         raise ValueError(result.stderr.decode(errors='replace')[:1500] or 'Command failed')
