@@ -231,7 +231,7 @@ extension View {
                 }
                 if let shares {
                     ToolbarItem(placement: .topBarTrailing) {
-                        ShareLink(item: shares.url, subject: Text(title), message: Text(shares.line)) {
+                        ShareLink(item: shares.url, subject: Text(title), message: Text(shares.line), preview: SharePreview(title)) {
                             Label("Share", systemImage: "square.and.arrow.up")
                         }
                         .accessibilityIdentifier("page.share")

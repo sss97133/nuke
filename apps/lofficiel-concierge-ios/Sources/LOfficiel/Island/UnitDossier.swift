@@ -41,8 +41,6 @@ struct UnitDossier: View {
                 }
             }
             .background(Color.roomBackground)
-            .pageBar(displayName, named: named, shares: SharedPage(villa: pin.id, night: selectedNight, [
-                displayName, shape, shown.state == .free ? "free " + IslandDay.label(nightKey, "EEE d MMM") : nil]))
             .toolbar {
                 if pin.lat != 0, let onShowOnMap {
                     ToolbarItem(placement: .topBarLeading) {
@@ -54,7 +52,11 @@ struct UnitDossier: View {
                     Button { dismiss() } label: { Image(systemName: "xmark") }.tint(.primary)
                         .accessibilityLabel("Close").accessibilityIdentifier("dossier.close")
                 }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
+            // After the bar above, so the close button keeps the corner.
+            .pageBar(displayName, named: named, shares: SharedPage(villa: pin.id, night: selectedNight, [
+                displayName, shape, shown.state == .free ? "free " + IslandDay.label(nightKey, "EEE d MMM") : nil]))
             .sheet(item: $openDatum) { DefinitionSheet(datum: $0) }
         }
         .task { await load() }
