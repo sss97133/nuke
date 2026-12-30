@@ -52,7 +52,7 @@ final class AccountPathsTests: XCTestCase {
 
     func testANameSaysWhatStandsUnderIt() throws {
         let found = try JobReaders.decode(AuctionNames.self, from: Data(AccountPathFixtures.names.utf8)).found
-        XCTAssertEqual(found.map(\.record), ["Bring a Trailer · 2 listed · 1 won · 4 bids and comments", "cars_and_bids",
+        XCTAssertEqual(found.map(\.record), ["Bring a Trailer · 2 listed · 1 won · 4 bids and comments", "Cars & Bids",
                                             "Bring a Trailer · \(5000.formatted())+ bids and comments"])
         XCTAssertEqual(found.map(\.word), [nil, nil, nil])
         func word(_ more: String) throws -> String? {

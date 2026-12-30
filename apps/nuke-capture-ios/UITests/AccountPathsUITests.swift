@@ -94,7 +94,7 @@ final class AccountPathsUITests: XCTestCase {
     }
 
     /// The id my_account_paths gives the car in the sample.
-    private let carID = "2c9b4d80-0a70-4a82-b533-68cc2edf7792"
+    private let carID = "c4b6a384-f5fd-46f7-9fb5-1f80a22b89b6"
 
     func testAnAssistantThatRanOutIsAskedAboutFirst() {
         let app = launch("ended")
