@@ -102,6 +102,7 @@ midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does
   echo '[]' > $D/due.json; run 1; run 2; run 20; is 'one sweep in 20 hours' "$(sweeps)" 1
   first=$(awk '/ sweep=yes / { print $2 }' $D/fixer.runs); run 22; p=$(ls $D/fixer-*.prompt.md | tail -n 1)
   is 'the next one reads from the last one on' "$(grep -c "finished since $first:" $p) $(grep -c 'At most 5, those' $p) $(grep -c 'Failing production job' $p)" '1 1 0'
+  is 'and what a count may be' "$(grep -c 'left_n may go down' $p) $(grep -c 'never below 0; something not yet seen is (count' $p)" '1 1'
   is 'bots are not read, and it is told what is public' "$(grep -c 'author:@me' $p) $(grep -c 'The migration, the pull request, its commits' $p)" '1 1'
   left 10; run 50; is 'it fills the list up to twelve' "$(grep -c 'At most 2, those' $(ls $D/fixer-*.prompt.md | tail -n 1))" 1
   left 12; run 80; is 'and not past that' "$(sweeps)" 3
