@@ -15,8 +15,10 @@ struct BoutiqueProduct: Identifiable, Hashable {
     let image: String?
     let type: String?
     let colors: [String]
+    /// What it is rented by: "day". Nil for a piece that is sold.
+    var per: String?
 
-    var priceText: String? { Money.text(price, currency) }
+    var priceText: String? { Money.text(price, currency).map { text in per.map { text + " a " + $0 } ?? text } }
 }
 
 struct IgFeedPost: Identifiable, Hashable {
@@ -62,11 +64,13 @@ enum BoutiqueService {
             guard let id = p["id"] as? String, let name = p["name"] as? String else { return nil }
             // image is {url:…} in the feed; tolerate a bare string too.
             let img: String? = (p["image"] as? [String: Any])?["url"] as? String ?? p["image"] as? String
+            // Something for hire has a rate in place of a price.
+            let rate = p["rate"] as? [String: Any], money = rate ?? p
             return BoutiqueProduct(
                 id: id, name: name, description: p["description"] as? String,
-                price: (p["price"] as? Double) ?? (p["price"] as? Int).map(Double.init),
-                currency: p["currency"] as? String, image: img, type: p["type"] as? String,
-                colors: (p["colors"] as? [String]) ?? [])
+                price: (money["price"] as? Double) ?? (money["price"] as? Int).map(Double.init),
+                currency: money["currency"] as? String ?? p["currency"] as? String, image: img, type: p["type"] as? String,
+                colors: (p["colors"] as? [String]) ?? [], per: rate?["per"] as? String)
         }
         var instagram: BoutiqueInstagram? = nil
         if let ig = j["instagram"] as? [String: Any], let handle = ig["handle"] as? String {

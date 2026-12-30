@@ -39,30 +39,57 @@ enum BundledPages {
     }()
 }
 
+/// What came of asking for a picture. Only a server that answers can say it is gone; without a signal nobody knows.
+enum Fetched<Value: Sendable>: Sendable {
+    case found(Value), gone, missed
+}
+
 /// A turn can request the same page for the reader, prefetch and subject
 /// selection. Share a single load, including when the storage service is slow.
+/// It stops when nobody waits for it any more, so rows scrolled past don't hold the line.
 private actor PageDownloads {
-    private var active = [URL: Task<Data?, Never>]()
+    private struct Load {
+        let task: Task<Fetched<Data>, Never>
+        var waiting = 1
+    }
+    private var active = [URL: Load]()
 
-    func bytes(_ url: URL, session: URLSession) async -> Data? {
-        if let task = active[url] { return await task.value }
-        let task = Task<Data?, Never> {
+    func bytes(_ url: URL, session: URLSession) async -> Fetched<Data> {
+        let task: Task<Fetched<Data>, Never>
+        if let load = active[url] {
+            active[url]?.waiting += 1
+            task = load.task
+        } else {
+            task = fetch(url, session)
+            active[url] = Load(task: task)
+        }
+        return await withTaskCancellationHandler {
+            let result = await task.value
+            if active[url]?.task == task { active[url] = nil }
+            return result
+        } onCancel: { Task { await self.leave(url, task) } }
+    }
+
+    private func leave(_ url: URL, _ task: Task<Fetched<Data>, Never>) {
+        guard let load = active[url], load.task == task else { return }
+        if load.waiting > 1 { active[url]?.waiting -= 1 } else { active[url] = nil; task.cancel() }
+    }
+
+    private func fetch(_ url: URL, _ session: URLSession) -> Task<Fetched<Data>, Never> {
+        Task {
             if let name = BundledPages.resources[url],
                let file = Bundle.main.url(forResource:name,withExtension:nil),
-               let data = try? Data(contentsOf:file,options:.mappedIfSafe) { return data }
+               let data = try? Data(contentsOf:file,options:.mappedIfSafe) { return .found(data) }
             let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
-            guard let (data, response) = try? await session.data(for: request),
-                  (response as? HTTPURLResponse)?.statusCode == 200,
-                  let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  CGImageSourceGetCount(source) > 0 else {
-                session.configuration.urlCache?.removeCachedResponse(for: request)
-                return nil
+            guard let (data, response) = try? await session.data(for: request) else { return .missed }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status == 200, let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 {
+                return .found(data)
             }
-            return data
+            session.configuration.urlCache?.removeCachedResponse(for: request)
+            // A busy server is asked again later. An answer that is no picture won't become one.
+            return status == 200 || (400..<500).contains(status) && ![408, 425, 429].contains(status) ? .gone : .missed
         }
-        active[url] = task
-        defer { active[url] = nil }
-        return await task.value
     }
 }
 
@@ -143,10 +170,21 @@ final class RemoteImageCache {
 
     /// Fetch (HTTP-cached) and decode once off the main thread; memoize the bitmap.
     func image(_ url: URL) async -> UIImage? {
-        if let hit = cached(url) { return hit }
-        guard let data = await pages.bytes(url.unsized, session: session) else { return nil }
+        if case .found(let picture) = await load(url) { return picture }
+        return nil
+    }
+
+    func load(_ url: URL) async -> Fetched<UIImage> {
+        if let hit = cached(url) { return .found(hit) }
+        let data: Data
+        switch await pages.bytes(url.unsized, session: session) {
+        case .found(let bytes): data = bytes
+        case .gone: return .gone
+        case .missed: return .missed
+        }
         // Another view may have decoded it while this one waited.
-        if let hit = cached(url) { return hit }
+        if let hit = cached(url) { return .found(hit) }
+        guard !Task.isCancelled else { return .missed }
         let raw: UIImage?
         if let longest = url.longest, let source = CGImageSourceCreateWithData(data as CFData, nil) {
             let options: [CFString: Any] = [
@@ -159,10 +197,10 @@ final class RemoteImageCache {
         } else {
             raw = UIImage(data: data)
         }
-        guard let raw else { return nil }
+        guard let raw else { return .gone }
         let img = raw.preparingForDisplay() ?? raw   // force decode off the draw path
         decoded.setObject(img, forKey: url as NSURL, cost: cost(of: img))
-        return img
+        return .found(img)
     }
 
     /// Warm a set of URLs in the background so a page-turn lands on already-cached
@@ -180,7 +218,8 @@ final class RemoteImageCache {
 struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     let url: URL?
     let retryLabel: String?
-    /// Called when the picture can't be had, so a page can close the space it kept for it.
+    /// Called when the picture is gone for good, so a page can close the space it kept for it. Without a signal the space
+    /// stays, and the picture is asked for again.
     let onFailure: (() -> Void)?
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
@@ -222,11 +261,16 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
             loadedURL = url
             if let hit = RemoteImageCache.shared.cached(url) { image = hit; return }
             image = nil
-            let result = await RemoteImageCache.shared.image(url)
-            guard !Task.isCancelled else { return }
-            image = result
-            failed = result == nil
-            if failed { onFailure?() }
+            for wait in [6, 20, 60, 180, 0] {
+                let result = await RemoteImageCache.shared.load(url)
+                guard !Task.isCancelled else { return }
+                switch result {
+                case .found(let picture): image = picture; failed = false; return
+                case .gone: failed = true; onFailure?(); return
+                case .missed: failed = true
+                }
+                guard wait > 0, (try? await Task.sleep(for: .seconds(wait))) != nil else { return }
+            }
         }
     }
 }

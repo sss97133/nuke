@@ -72,10 +72,13 @@ struct VillaCalendar: Equatable {
     init(pins: [IslandPin], rows: [VillaNights], prices: [VillaPrice] = [], today: String) {
         start = today
         let byID = Dictionary(pins.filter { $0.kind == .villa }.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
+        // A saved copy starts on the day it was read, so its first letters can be nights that have passed.
+        let day = IslandDay.date(today)
+        let gone = Dictionary(Set(rows.map(\.nights_from)).map { from in
+            (from,IslandDay.date(from).flatMap { a in day.flatMap { IslandDay.calendar.dateComponents([.day],from:a,to:$0).day } })
+        },uniquingKeysWith:{ a,_ in a })
         var found = rows.compactMap { row -> Villa? in
-            // A saved copy starts on the day it was read, so its first letters can be nights that have passed.
-            guard let pin = byID[row.unit_id], let from = IslandDay.date(row.nights_from), let day = IslandDay.date(today),
-                  let passed = IslandDay.calendar.dateComponents([.day],from:from,to:day).day, passed >= 0 else { return nil }
+            guard let pin = byID[row.unit_id], let passed = gone[row.nights_from] ?? nil, passed >= 0 else { return nil }
             let letters = Array(row.nights.utf8.dropFirst(passed))
             var runs = letters.map { _ in 0 }
             for i in letters.indices.reversed() where letters[i] == UInt8(ascii:"f") {
@@ -109,7 +112,7 @@ struct VillaCalendar: Equatable {
             found[i].currency = price.currency
         }
         villas = found
-        readAt = rows.compactMap { LooseDate.parse($0.read_at) }.max()
+        readAt = LooseDate.parse(rows.compactMap(\.read_at).max())
         pricedOn = prices.compactMap(\.read_on).max()
     }
 
@@ -140,7 +143,10 @@ struct VillaCalendar: Equatable {
 }
 
 /// The stay a guest is looking at, and the villas free for it.
-@MainActor @Observable final class VillaStay {
+@MainActor @Observable final class VillaStay: Hashable {
+    nonisolated static func == (a:VillaStay,b:VillaStay) -> Bool { a === b }
+    nonisolated func hash(into hasher:inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+
     static let lengths = [1,3,7,10,14]
     /// Dollars a night. Nearly every published price is in dollars; one that is only in euros isn't compared.
     static let budgets = [2_000,3_500,5_000,10_000,20_000]
@@ -152,7 +158,30 @@ struct VillaCalendar: Equatable {
     /// The most a night may cost, 0 for any price.
     var budget = 0
     var cheapestFirst = false
-    @ObservationIgnored private var started = false
+
+    private struct Choice: Equatable {
+        var arrival, nights, rooms: Int
+        var area: String
+        var budget: Int
+        var cheapestFirst: Bool
+    }
+    private var choice: Choice {
+        get { .init(arrival:arrival,nights:nights,rooms:rooms,area:area,budget:budget,cheapestFirst:cheapestFirst) }
+        set {
+            arrival = newValue.arrival; nights = newValue.nights; rooms = newValue.rooms
+            area = newValue.area; budget = newValue.budget; cheapestFirst = newValue.cheapestFirst
+        }
+    }
+    /// What the calendar was built from.
+    private struct Read: Equatable {
+        let day: String
+        let pins: [IslandPin]
+        let nights: [VillaNights]
+        let prices: [VillaPrice]
+    }
+    @ObservationIgnored private var read: Read?
+    /// The plan the stay last followed.
+    @ObservationIgnored private var planned: GuideBrief?
 
     struct Answer {
         /// How many villas are free from each arrival day.
@@ -218,25 +247,49 @@ struct VillaCalendar: Equatable {
         }
         return nil
     }
-    func look(in area:String,at night:Int) { self.area = area; arrival = night }
+    /// A stay of its own for the villas around one place, so that looking there leaves the guest's own as it was.
+    func copy(in area:String,at night:Int) -> VillaStay {
+        let stay = VillaStay()
+        stay.choice = choice
+        stay.area = area; stay.arrival = night; stay.calendar = calendar
+        return stay
+    }
+    /// The guest goes on with this stay, on the map for one.
+    func adopt(_ other:VillaStay) {
+        if other !== self { choice = other.choice }
+    }
     var areas: [String] { Array(Set((calendar?.villas ?? []).compactMap(\.pin.area))).sorted() }
 
     /// Lines the letters up with the pins. The stay already in the guest's plan comes first, and a new day keeps the chosen night.
     func line(_ live:IslandLive,plan:GuideBrief?) {
-        let next = VillaCalendar(pins:live.pins,rows:live.villaNights,prices:live.villaPrices,today:IslandDay.key(.now))
-        guard !next.villas.isEmpty, next != calendar else { return }
+        let now = Read(day:IslandDay.key(.now),pins:live.pins,nights:live.villaNights,prices:live.villaPrices)
+        if now != read {
+            let next = VillaCalendar(pins:now.pins,rows:now.nights,prices:now.prices,today:now.day)
+            guard !next.villas.isEmpty else { return }
+            read = now
+            take(next)
+        }
+        // A plan made or changed later counts too, and only once, so what the guest picks here afterwards stands.
+        guard let calendar, let plan, !follows(plan), let from = IslandDay.date(plan.from),
+              let to = IslandDay.date(plan.through), let today = IslandDay.date(calendar.start) else { return }
+        planned = plan
+        let away = IslandDay.calendar.dateComponents([.day],from:today,to:from).day ?? 0
+        let length = IslandDay.calendar.dateComponents([.day],from:from,to:to).day ?? 0
+        nights = Self.lengths.last { $0 <= max(1,length) } ?? 1
+        arrival = min(max(0,away),max(0,calendar.length - nights))
+    }
+    /// A plan that has begun is the same plan with its first days gone.
+    private func follows(_ plan:GuideBrief) -> Bool {
+        guard let planned, let calendar, planned.through == plan.through else { return false }
+        return planned.from == plan.from || planned.from < plan.from && plan.from == calendar.start
+    }
+    /// A new day keeps the chosen night.
+    func take(_ next:VillaCalendar?) {
+        guard let next, next != calendar else { return }
         if let was = calendar, let a = IslandDay.date(was.start), let b = IslandDay.date(next.start) {
             arrival = max(0,arrival - (IslandDay.calendar.dateComponents([.day],from:a,to:b).day ?? 0))
         }
         calendar = next
-        guard !started else { return }
-        started = true
-        if let plan, let from = IslandDay.date(plan.from), let to = IslandDay.date(plan.through), let today = IslandDay.date(next.start) {
-            let away = IslandDay.calendar.dateComponents([.day],from:today,to:from).day ?? 0
-            let length = IslandDay.calendar.dateComponents([.day],from:from,to:to).day ?? 0
-            nights = Self.lengths.last { $0 <= max(1,length) } ?? 1
-            arrival = min(max(0,away),max(0,next.length - nights))
-        }
     }
 
     /// "Tonight, Wed 30 Dec", or the first and last day of a longer stay, and what narrows it.
@@ -390,13 +443,13 @@ struct VillaRow: View {
 /// The villas free for a stay, by area, each with its picture and the day it is next taken. Those with a picture come first.
 struct VillaList: View {
     @Environment(GuideStore.self) private var store
+    let stay: VillaStay
     @State private var live = IslandLive.shared
     @State private var opened: IslandPin?
 
     private struct Shelf: Identifiable { let id: String; let villas: [VillaCalendar.Villa] }
 
     var body: some View {
-        let stay = store.villaStay
         ScrollView {
             LazyVStack(alignment:.leading,spacing:0) {
                 if let answer = stay.answer {
@@ -416,16 +469,17 @@ struct VillaList: View {
         .toolbar {
             ToolbarItemGroup(placement:.topBarTrailing) {
                 StayFilter(stay:stay)
-                Button { store.showMap(.villa) } label: { Image(systemName:"map") }
+                Button { store.villaStay.adopt(stay); store.showMap(.villa) } label: { Image(systemName:"map") }
                     .accessibilityLabel("Show on the map").accessibilityIdentifier("browse.map")
             }
         }
         .sheet(item:$opened) { pin in
             UnitDossier(pin:pin,onShowOnMap:{ chosen in
-                opened = nil; store.directoryPin = chosen; store.returnTo(.map)
+                opened = nil; store.villaStay.adopt(stay); store.directoryPin = chosen; store.returnTo(.map)
             },night:stay.night).closesOnMove()
         }
         .readsVillas()
+        .onChange(of:store.villaStay.calendar) { stay.take(store.villaStay.calendar) }
     }
 
     @ViewBuilder private func page(_ stay:VillaStay,_ answer:VillaStay.Answer) -> some View {

@@ -4,11 +4,11 @@ import XCTest
 final class IslandPlacesTests: XCTestCase {
     private let app = XCUIApplication()
 
-    private func launch(_ screen: String? = nil) {
+    private func launch(_ screen: String? = nil, today: String = "2026-12-24") {
         continueAfterFailure = false
         app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1"
-        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
-        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = today
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = today
         if let screen { app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = screen }
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -164,6 +164,38 @@ final class IslandPlacesTests: XCTestCase {
         XCTAssertTrue(name.contains(place.label), name + " / " + place.label)
         XCTAssertTrue(place.isHittable)
         capture("the next place, without the villa over it")
+    }
+    /// The villas around a beach are a look of their own: the first page and the guest's own list stay on their night.
+    func testVillasAroundAPlaceLeaveTheGuestsStay() throws {
+        app.launchEnvironment["LOFFICIEL_DEBUG_LINK"] = "12 https://lofficiel-concierge.vercel.app/island/place/beach:flamands"
+        // The calendars start on the day itself, so the guide is on it too.
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX"); day.timeZone = TimeZone(identifier: "America/St_Barthelemy"); day.dateFormat = "yyyy-MM-dd"
+        launch(today: day.string(from: .now))
+        let tile = app.buttons["kind.villas"].firstMatch
+        XCTAssertTrue(tile.waitForExistence(timeout: 12))
+        let read = expectation(for: NSPredicate(format: "label CONTAINS 'free tonight'"), evaluatedWith: tile)
+        guard XCTWaiter.wait(for: [read], timeout: 10) == .completed else { throw XCTSkip("No villa calendar could be read") }
+        let tonight = tile.label
+        let place = app.staticTexts["place.title"].firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 25))
+        XCTAssertEqual(place.label, "Flamands Beach")
+        let villas = app.buttons["place.villas"].firstMatch
+        XCTAssertTrue(villas.waitForExistence(timeout: 10))
+        for _ in 0..<8 where !villas.isHittable { app.swipeUp() }
+        capture("villas around a beach, the way in")
+        villas.tap()
+        let stay = app.staticTexts["villas.stay"].firstMatch
+        XCTAssertTrue(stay.waitForExistence(timeout: 8))
+        XCTAssertTrue(stay.label.contains("Flamands"), stay.label)
+        capture("villas around a beach")
+        for _ in 0..<2 { app.navigationBars.buttons.element(boundBy: 0).tap() }
+        XCTAssertTrue(tile.waitForExistence(timeout: 8))
+        XCTAssertEqual(tile.label, tonight)
+        tile.tap()
+        XCTAssertTrue(stay.waitForExistence(timeout: 8))
+        XCTAssertFalse(stay.label.contains("Flamands"), stay.label)
+        capture("the guest's own list")
     }
     func testTheGuideLeadsToShopping() {
         launch()

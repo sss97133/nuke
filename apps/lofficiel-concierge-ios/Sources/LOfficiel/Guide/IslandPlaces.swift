@@ -287,12 +287,13 @@ extension GuideStore {
             // The stay and the filters the guest has chosen, because the list opens on them. Else tonight.
             let chosen = villaStay.chosen ? villaStay.answer : nil
             let free = chosen?.free ?? calendar.villas.filter { VillaCalendar.free($0,from:0,for:1) }
-            let when = chosen.flatMap { _ in villaStay.night }.map { $0 == today ? "tonight" : IslandDay.label($0,"d MMM") } ?? "tonight"
+            let when = chosen == nil ? "tonight" : villaStay.area.isEmpty
+                ? villaStay.night.map { $0 == today ? "tonight" : IslandDay.label($0,"d MMM") } ?? "tonight" : "in " + villaStay.area
             func pictured(_ villas:[VillaCalendar.Villa]) -> [URL] {
                 villas.compactMap { live.villaFaces[$0.id]?.photo_thumb.flatMap(URL.init(string:)) }
             }
             ways.append(WayIn(id:"villas",title:"Villas",glyph:"house",says:(free.isEmpty ? "None" : "\(free.count)") + " free " + when,
-                              page:.villas,photo:pick(pictured(free)) ?? pick(pictured(calendar.villas))))
+                              page:.villas(villaStay),photo:pick(pictured(free)) ?? pick(pictured(calendar.villas))))
         }
         if !live.vessels.isEmpty {
             let heard = live.vessels.filter(\.heardLately)
@@ -596,8 +597,7 @@ struct PlacePage: View {
             }
             if let area = place.area, let next = store.villaStay.next(in:area) {
                 link("Villas in " + area,"house",detail:"\(next.count) free",note:next.night,id:"place.villas") {
-                    store.villaStay.look(in:area,at:next.at)
-                    store.follow(.villas)
+                    store.follow(.villas(store.villaStay.copy(in:area,at:next.at)))
                 }
             }
             if let shelf {

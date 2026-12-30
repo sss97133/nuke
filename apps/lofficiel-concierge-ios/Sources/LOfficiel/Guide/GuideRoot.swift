@@ -33,7 +33,7 @@ struct GuideRoot: View {
                 case .browse(let kind): IslandBrowse(kind:kind)
                 case .place(let place): PlacePage(place:place)
                 case .tables: TablesTonight()
-                case .villas: VillaList()
+                case .villas(let stay): VillaList(stay:stay)
                 case .yachts: YachtIndex()
                 case .cars: CarList()
                 case .car(let car,let week): CarPage(car:car,week:week)

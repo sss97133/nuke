@@ -44,6 +44,8 @@ struct CarBoard {
     /// The first day of each week, in order.
     let weeks: [String]
     init?(_ cars:[IslandCar],today:String) {
+        // The server shows no car that nobody has read for three days, and a copy saved on the phone follows the same rule.
+        let cars = cars.filter { LooseDate.parse($0.read_at).map { Date.now.timeIntervalSince($0) < 3 * 86_400 } ?? false }
         // The car is picked up on the first day, so a week that has begun is no longer for hire.
         let weeks = Set(cars.flatMap { $0.weeks.filter { $0.from >= today }.map(\.from) }).sorted()
         guard !weeks.isEmpty else { return nil }
@@ -193,6 +195,8 @@ struct CarPage: View {
     }
 
     var body: some View {
+        // A newer answer replaces the copy the page was opened with.
+        let car = IslandLive.shared.cars.first { $0.id == self.car.id } ?? self.car
         let weeks = car.weeks.filter { $0.from >= store.today }
         let now = car.week(week)
         ScrollView {

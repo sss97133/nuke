@@ -21,7 +21,9 @@ enum GuidePage: Hashable {
     case event(String, GuideSurface = .guide)
     case browse(IslandKind)
     case place(IslandPlace)
-    case tables, villas, yachts, cars
+    case tables, yachts, cars
+    /// Free villas for a stay: the guest's own, or one around a place.
+    case villas(VillaStay)
     case yacht(IslandVessel)
     /// A rental car and the first day of the week it is wanted.
     case car(IslandCar,String)
@@ -84,25 +86,28 @@ final class GuideStore {
         guard let link = SharedPage.Address(url) else { return }
         let live = IslandLive.shared
         live.loadCached()
+        // An answer that comes late doesn't take the guest away from what they have opened since.
+        let (pages,over,at) = (path,sheet?.id,tab)
+        var waited: Bool { path == pages && sheet?.id == over && tab == at }
         switch link {
         case .villa(let id,let night):
             if live.pins.isEmpty { await live.refreshPins() }
-            guard let pin = live.pins.first(where:{ $0.id == id }) else { return }
+            guard waited, let pin = live.pins.first(where:{ $0.id == id }) else { return }
             returnTo(.guide)
             sheet = .place(pin,night:night)
         case .place(let id):
             // The first launch has no list of its own yet.
             if !live.places.contains(where:{ $0.place_id == id }) { await live.refreshPlaces() }
-            guard let place = live.places.first(where:{ $0.place_id == id }) else { return }
+            guard waited, let place = live.places.first(where:{ $0.place_id == id }) else { return }
             returnTo(.guide)
             follow(.place(place))
         case .yacht(let id):
-            guard let vessel = await live.vessel(id) else { return }
+            guard let vessel = await live.vessel(id), waited else { return }
             returnTo(.guide)
             follow(.yacht(vessel))
         case .event(let id):
             if event(id) == nil { await refresh() }
-            guard let event = event(id) else { return }
+            guard waited, let event = event(id) else { return }
             select(event.day)
             returnTo(.guide)
             follow(.event(id))
@@ -242,7 +247,7 @@ final class GuideStore {
         case "privacy": sheet = .preferences
         case "search": follow(.search)
         case "tables": follow(.tables)
-        case "villas": follow(.villas)
+        case "villas": follow(.villas(villaStay))
         case "yachts": follow(.yachts)
         case "cars": follow(.cars)
         case "detail": if let focus { follow(.event(focus.id)) }
