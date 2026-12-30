@@ -18,11 +18,10 @@ Conventions
 
 ## A — App shell (`LOfficielApp.swift`)
 
-- **A1 Root router** — `@main` scene. Env `LOFFICIEL_DEBUG_SCREEN` (DEBUG only) roots on
-  `darkroom` / `reader` (shelf) / `reader_issue` (deep-link a slug+page) for the screenshot
-  loop; otherwise roots **H Hub** (`HubView`, 2026-12 overhaul; I1 below is no longer rooted). Session watched by `SessionStore` (Supabase auth).
-- **A2 SessionStore** — auth-state stream; `isSignedIn` gates the promote/order paths, never
-  the reading room (public editorial layer is anon-readable).
+- **A1 Root** — `GuideRoot`: Guide, Map, Magazine, Plans. A debug build can root on `reader` (shelf) or `reader_issue`
+  (a slug and page) through `LOFFICIEL_DEBUG_SCREEN`.
+- **No account.** A request belongs to the phone it was made on. **No staff screen**: the house reads and answers from
+  the Nuke app. The operator map, staff key door, brief, darkroom, agent and sign-in were removed on 2026-12-30.
 
 DEBUG-only launch hooks (never ship; gated `#if DEBUG`): `LOFFICIEL_DEBUG_NOAUTOHIDE` keeps
 reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on launch;
@@ -35,7 +34,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 ## R — Reading Room  *(this agent's domain — full detail)*
 
 ### R1 — Shelf (`MagazineShelfView.swift`)
-- **Trigger**: tap the library/books icon on **I1**, or debug root `reader`.
+- **Trigger**: the Magazine tab, or debug root `reader`.
 - **Shows**: masthead header `THE READING ROOM` (Eyebrow/Avenir·roomRed) + `L'Officiel`
   (Didot 40); per-title sections (`L'Officiel St Barth`, `L'Officiel Riviera`, Didot 22); a
   grid of every owned issue as its real page-1 cover. Each cover: image + cover-star title
@@ -183,35 +182,9 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 
 ---
 
-## H — Hub (`Island/HubView.swift`) — the root since the 2026-12 overhaul
-One spine: the map is the hub; every other surface is a descent from it and returns to it.
-Data: `IslandLive` reads public views with PostgREST (publishable key; the legacy anon JWT
-was disabled 2026-10-14) and caches each answer on disk (`Caches/island/*.json`), then
-polls `v_island_changes` (one row: newest timestamp per island ledger) every 60 s and
-refetches only the sets whose ledger moved (island tables are not in the Realtime
-publication). The header's status dot is green while that poll answers.
-- **H1 Map** (`ClusterMap`, MKMapView) — pins from `v_island_pin` (restaurant tonight state from
-  the venue's table readings; one pin per venue); glyph = kind
-  (house / fork.knife / sparkles / sailboat), colour = tonight (red taken/full, green
-  free/open, orange request-only, grey unknown/closed). MapKit clusters; only pins inside
-  the visible rect ±50 % are attached. Cluster tap zooms to its members (same-point stack
-  opens the first); pin tap → **H5**.
-- **H2 Top bar** (glass) — wordmark; marks only: reading room (→ R1, full-screen, its ✕
-  returns here), satellite toggle, requests tray (→ **H6**, badge = open requests),
-  what's new (→ **H7**, badge until seen for this build).
-- **H3 Header** (`IslandHeader`) — facts from `v_island_header`: calendar blocks since the last
-  read, their rate estimate, villa bedrooms with a block during New Year’s week, people on
-  the island (estimate). Each tile → `DefinitionSheet` (value, plain definition, method,
-  source, as-of absolute + relative). Hidden while no fact is published.
-- **H4 Kind filter** — one glass capsule per kind with its count; empty kinds hidden;
-  none selected = all.
-- **H4.1 Drawer** (in-hierarchy, not a sheet, so map taps keep working) — two heights;
-  tabs *Calendar changes* (`v_island_booking_feed`; card tap → villa H5; value capsule →
-  definition) and *Tonight* (`v_island_tonight` events, the public face of the private
-  `concierge_pulse`; restaurants are the rows of
-  `v_venue_night` for island today, fill vs own baseline, request-only marked; a row whose
-  venue has a pin opens it, otherwise it is read-only).
-- **H5 Unit dossier** (`UnitDossier`, sheet medium/large). A villa with a published
+## H — A villa and its request (`Island/`)
+`IslandLive` reads public views with the publishable key and keeps each answer on disk (`Caches/island/*.json`).
+- **H5 A villa’s page** (`UnitDossier`, a sheet). A villa with a published
   exterior opens with the 3D viewer. Other homes show an agency photograph when
   available. Tap one of the next 60 nights (`v_unit_nights`) to see how many
   listing calendars cover it, what the mark means and when the data was read.
@@ -222,52 +195,20 @@ publication). The header's status dot is green while that poll answers.
   Other seasons and configurations expand. A villa whose calendar nobody publishes
   says so in one line, without squares (58 of 528 on 30 December). Listings come from
   `v_unit_listing`.
-  Restaurants show tonight's fill, the usual pace and the organization record.
-  Events show time and place. The harbour explains berths. Nearby dining and
-  events open their own dossiers.
+  **Nearest restaurants and beaches**: six, by straight-line distance, each opening its `PlacePage`.
 - **H5.1 Request** (`RequestControl`). The guest chooses dates, nights and guests
   for a villa. While the house is unreachable, the form offers **Save on this phone**.
   Sending requires a desk check and a receipt for the same request ID from
   `concierge_request`. A saved request stays on the device until sent or removed.
 - **H6 Requests tray** (`RequestsTray`). Shows this device's requests and replies,
   including unsent drafts. Reconciles status via `concierge_request_status`.
-  Magazine and island requests use the same store. Links to earlier trip quotes
-  (H2 legacy `RequestsView`).
-- **H7 What's new** (`WhatsNewSheet`) — this build's changes and what waits on the owner.
+  Magazine and island requests use the same store.
+- **H6.1 Conversation** (`GuideConversation`). Every request that has left the phone has one: what was asked, what the
+  house answered, and a line to write back. The status on a page opens its own conversation. Read and written through
+  `/api/island/thread` with the request and device ids. An unsent line stays on the phone until it has a receipt.
 
-DEBUG hooks: `LOFFICIEL_DEBUG_UNIT=<unit_id>|first`, `LOFFICIEL_DEBUG_SCREEN=requests|
-whatsnew|library|tonight|drawer`, `LOFFICIEL_DEBUG_KIND=<kind>`, `LOFFICIEL_RESET_CACHE=1`,
-`LOFFICIEL_UITEST=1` (prefixes request subjects "TEST (app proof, ignore)").
-Proof: `UITests/IslandProofTests.swift` walks H1–H7, screenshots to `PROOF_DIR`, and writes
-`timings.tsv` (hub first pins cold/warm, dossier open cold/warm).
-
-## I — Island front door (`IslandMapView.swift`)  *(unrooted since the 2026-12 overhaul; kept)*
-- **I1 Island map** — the app's default root: a map of St Barth with service pins, category
-  filter chips, a search FAB, and the `L'Officiel` wordmark entry to the brief.
-  - **I1.1 GreetingSheet** (first launch) — "The house, at your service" + optional name + "Enter the island".
-  - **I1.2 Pin sheet** (`.sheet(item: selected)`) — a tapped pin's detail.
-  - **I1.3 Loupe/examine** (`.sheet(item: examining)` → `LoupeOverlay` / `DossierSheet`) — deep pin dossier.
-  - Leads: brief (B1), requests (H2), search (Misc), reading room (R1).
-
-## B — Brief flow (`BriefView.swift`, `HouseView.swift`)
-- **B1 Brief composer** — utterance → on-device comprehension → structured brief; need chips
-  (`FlowChips`); `.sheet` SignIn (S1). Leads → **D1 Darkroom**.
-- **H1 House** (`HouseView`, nav "The house") — the assembled offer; quote sections (`HouseQuoteSection`).
-
-## D — Darkroom (`DarkroomView.swift`, nav "Darkroom")
-- **D1 Darkroom** — the grounding loop over the brief. **D1.1 Evidence sheet**
-  (`ClaimEvidenceSheet`, `.sheet(item: drilledClaim)`, nav "Evidence") — a claim's roots.
-
-## H2 — Requests (`RequestsView.swift`, nav "With the house")
-- The client's placed orders/requests (incl. magazine orders from R2.4.5), local-first.
-
-## S — Sign in (`SignInView.swift`)
-- **S1 Sign-in constellation** — providers; **S1.1 Email** (`EmailSignInView`, nav "Email").
-  Optional door; never blocks the reading room.
-
-## Misc
-- **SearchView** (nav "Search the island") — pin search; `.sheet(item: selected)`.
-- **AgentSheet** (nav "L'O") — the concierge agent surface.
+DEBUG hooks: `LOFFICIEL_DEBUG_UNIT=<unit_id>` opens that villa; `LOFFICIEL_UITEST=1` prefixes request subjects with
+"TEST (app proof, ignore)". Proof: `UITests/IslandProofTests.swift`.
 
 ---
 

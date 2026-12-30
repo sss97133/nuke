@@ -1,17 +1,11 @@
-# project.yml — XcodeGen spec for L'Officiel Concierge (iOS).
-#
-# FORKED from apps/nuke-capture-ios (the blur move): same shell organs
-# (SessionStore, SignIn constellation, RootedValue grounding gate, GRDB local
-# store pattern, RemoteImage, NetworkMonitor), capture pipeline DROPPED —
-# no camera, no photo library, no background modes. The organ here is the
-# brief → darkroom grounding loop against the Nuke mainframe.
+# project.yml — XcodeGen spec for the St Barth app (iOS).
 #
 #   brew install xcodegen
 #   cd apps/lofficiel-concierge-ios
 #   xcodegen generate
 #
-# DEVELOPMENT_TEAM intentionally not pinned (same policy as the capture app);
-# pass it on the xcodebuild command line or set in Xcode for device builds.
+# No packages: the app reads the database over plain HTTPS and keeps what it needs in files.
+# DEVELOPMENT_TEAM is not pinned (same policy as the Nuke app); pass it on the xcodebuild command line.
 
 name: LOfficiel-iOS
 
@@ -20,14 +14,6 @@ options:
   deploymentTarget:
     iOS: "26.0"
   createIntermediateGroups: true
-
-packages:
-  Supabase:
-    url: https://github.com/supabase/supabase-swift
-    from: 2.0.0
-  GRDB:
-    url: https://github.com/groue/GRDB.swift
-    from: 6.0.0
 
 targets:
   LOfficiel-iOS:
@@ -44,11 +30,6 @@ targets:
         buildPhase: resources
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
-    dependencies:
-      - package: Supabase
-        product: Supabase
-      - package: GRDB
-        product: GRDB
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.lofficiel
@@ -60,24 +41,12 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-    # Sign in with Apple — requires the ag.nuke.lofficiel App ID registered
-    # with the capability in the developer portal before a signed device
-    # build will provision (Skylar's-hands gate, FABLE_HANDOFF §6.2).
-    entitlements:
-      path: Generated/LOfficiel-iOS.entitlements
-      properties:
-        com.apple.developer.applesignin:
-          - Default
     info:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: St Barth
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleURLTypes:
-          - CFBundleURLName: ag.nuke.lofficiel.oauth
-            CFBundleURLSchemes:
-              - ag.nuke.lofficiel
         NSLocationWhenInUseUsageDescription: Sort areas by approximate distance to you on St Barth. Your location stays on this device.
         UILaunchScreen: {}
         # Reader supports landscape (double-page spread); the rest of the app is
