@@ -1,7 +1,7 @@
 import { type InboxEmail, useInboxReply } from '../../hooks/useInboxReply';
 import React, { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
-
+import '../InboxReplies.css';
 type Filter = 'all' | 'unread' | 'read' | 'replied' | 'archived';
 
 const MAILBOX_COLORS: Record<string, string> = {
@@ -129,7 +129,7 @@ export default function AdminInbox() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 60px)', fontFamily: "'Courier New', monospace" }}>
       {/* Header */}
-      <div style={{
+      <div className="inbox-admin-filters" style={{
         padding: '12px 16px',
         borderBottom: '1px solid var(--border)',
         display: 'flex',
@@ -194,9 +194,9 @@ export default function AdminInbox() {
       </div>
 
       {/* Main content */}
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+      <div className="inbox-mail-view" data-open={!!selected} style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         {/* Email list */}
-        <div style={{
+        <div className="inbox-middle-pane" style={{
           width: selected ? '35%' : '100%',
           borderRight: selected ? '1px solid var(--border)' : 'none',
           overflowY: 'auto',
@@ -275,10 +275,10 @@ export default function AdminInbox() {
 
         {/* Email detail */}
         {selected && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div className="inbox-detail-pane" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {/* Detail header */}
             <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div className="inbox-sender" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div>
                   <div style={{ fontSize: '15px', color: 'var(--text)', fontWeight: 600 }}>{selected.subject}</div>
                   <div style={{ fontSize: '12px', color: 'var(--text-disabled)', marginTop: 4 }}>
@@ -291,7 +291,7 @@ export default function AdminInbox() {
                     {new Date(selected.received_at).toLocaleString()}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div className="inbox-actions" style={{ display: 'flex', gap: 6 }}>
                   {selected.status === 'replied' && (
                     <span style={{ fontSize: '11px', padding: '2px 6px', background: 'var(--success)', color: 'var(--bg)'}}>replied</span>
                   )}
@@ -318,7 +318,7 @@ export default function AdminInbox() {
             </div>
 
             {/* Email body */}
-            <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
+            <div className="inbox-message-body" style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
               {selected.body_html ? (
                 <div
                   dangerouslySetInnerHTML={{ __html: selected.body_html }}
@@ -385,7 +385,7 @@ export default function AdminInbox() {
                   )}
                 </div>
               )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
+              <div className="inbox-reply-actions" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
                 <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
                   Replying from {selected.to_address}
                 </span>

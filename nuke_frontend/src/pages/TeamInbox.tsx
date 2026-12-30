@@ -3,7 +3,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../hooks/useAuth';
-
+import './InboxReplies.css';
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type AgentMessage = {
@@ -339,7 +339,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
   ).sort();
 
   return (
-    <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+    <div className="inbox-mail-view inbox-team" data-open={!!selected} style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* ── Middle pane: email list (360px) ── */}
       <div
         className="inbox-middle-pane"
@@ -545,7 +545,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
               background: 'var(--surface)',
             }}>
               {/* Sender row */}
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+              <div className="inbox-sender" style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
                 <SenderAvatar name={selected.from_name} email={selected.from_address} size={48} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text)', lineHeight: 1.2 }}>
@@ -556,7 +556,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
                   </div>
                 </div>
                 {/* Actions */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <div className="inbox-actions" style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                   <StatusBadge status={selected.status} />
                   {!alertsOnly && (
                     <>
@@ -686,7 +686,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
             })()}
 
             {/* Email body */}
-            <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
+            <div className="inbox-message-body" style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
               {selected.body_html ? (
                 <div
                   className="email-body"
@@ -779,7 +779,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
                     )}
                   </div>
                 )}
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                <div className="inbox-reply-actions" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
                   <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
                     Sending from {selected.to_address}
                   </span>
@@ -1402,8 +1402,6 @@ export default function TeamInbox() {
       {/* Scoped styles for responsive behavior + email body rendering */}
       <style>{`
         @media (max-width: 768px) {
-          .inbox-middle-pane { width: 100% !important; max-width: 100% !important; min-width: 0 !important; border-right: none !important; }
-          .inbox-detail-pane { display: none !important; }
           .inbox-left-sidebar { display: none !important; }
           .inbox-mobile-tabbar { display: flex !important; }
         }

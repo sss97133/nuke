@@ -250,4 +250,19 @@ describe.each([
     await open(first.subject);
     expect(replied()).toBe(true);
   });
+
+  it('can close and reopen a held draft without losing the warning or enabling another send', async () => {
+    mail.invoke.mockResolvedValue({ data: { held: true, outbox_id: 'hold-1' }, error: null, response: { status: 202 } });
+    await submit();
+    const panes = host.querySelector('.inbox-mail-view')!;
+    expect(panes.getAttribute('data-open')).toBe('true');
+    await act(async () => button(/^close$/i)!.click());
+    expect(panes.getAttribute('data-open')).toBe('false');
+    expect(composer()).toBeNull();
+    await open(first.subject);
+    expect(panes.getAttribute('data-open')).toBe('true');
+    expectPreserved();
+    expect(feedback()).toMatch(/held|on hold/i);
+    await expectRetryBlocked();
+  });
 });
