@@ -8,6 +8,8 @@ struct MarketSoldView: View {
     let sales: MarketSales
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var place = ScrollPosition(edge: .top)
+    @State private var geo = ""
+    static let kind = ProcessInfo.processInfo.environment["NUKE_SOLD_PROBE"] ?? "a"
 
     private var path: [MarketStep] { sales.choice.path }
 
@@ -17,6 +19,39 @@ struct MarketSoldView: View {
     }
 
     var body: some View {
+        page.modifier(SoldHold(kind: Self.kind, choice: sales.choice, place: $place, geo: $geo) { periods })
+        .overlay(alignment: .bottomLeading) { Text(geo).font(.caption2).accessibilityIdentifier("probe.geo").allowsHitTesting(false) }
+        .refreshable { await sales.refresh() }
+        .task(id: sales.choice) {
+            await sales.follow { change in withAnimation(still || Self.kind == "g" ? nil : ExploreGlassMotion.curve) { change() } }
+        }
+        .task(id: sales.wanted) {
+            // A finger on the bars passes many of them: read the cars where it stops.
+            if sales.listed != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            if !Task.isCancelled { await sales.list() }
+        }
+        .navigationTitle(Self.title(path))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(!path.isEmpty)
+        .toolbar {
+            if !path.isEmpty {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { sales.up() } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Back to \(path.count == 1 ? "every make" : Self.title(path.dropLast()))")
+                        .accessibilityIdentifier("sold.up")
+                }
+            }
+            if path.count == 1 {
+                ToolbarItem(placement: .principal) {
+                    MakeIdentityView(make: path[0].key, height: 18, maxWidth: 170).markGroundFollowsScheme()
+                        .font(.headline).accessibilityAddTraits(.isHeader)
+                }
+            }
+        }
+        .gesture(MarketEdgeBack(on: !path.isEmpty) { sales.up() })
+    }
+
+    private var page: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: NukeSpace.md) {
                 if let failure = sales.failure, sales.shown != nil {
@@ -48,39 +83,6 @@ struct MarketSoldView: View {
             .frame(maxWidth: 800)
             .frame(maxWidth: .infinity)
         }
-        // Another period or another box is another page: it is read from its total down.
-        .scrollPosition($place)
-        .defaultScrollAnchor(.top, for: .sizeChanges)
-        .onChange(of: sales.choice) { place.scrollTo(edge: .top) }
-        .safeAreaBar(edge: .top) { periods }
-        .refreshable { await sales.refresh() }
-        .task(id: sales.choice) {
-            await sales.follow { change in withAnimation(still ? nil : ExploreGlassMotion.curve) { change() } }
-        }
-        .task(id: sales.wanted) {
-            // A finger on the bars passes many of them: read the cars where it stops.
-            if sales.listed != nil { try? await Task.sleep(for: .milliseconds(200)) }
-            if !Task.isCancelled { await sales.list() }
-        }
-        .navigationTitle(Self.title(path))
-        .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(!path.isEmpty)
-        .toolbar {
-            if !path.isEmpty {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { sales.up() } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel("Back to \(path.count == 1 ? "every make" : Self.title(path.dropLast()))")
-                        .accessibilityIdentifier("sold.up")
-                }
-            }
-            if path.count == 1 {
-                ToolbarItem(placement: .principal) {
-                    MakeIdentityView(make: path[0].key, height: 18, maxWidth: 170).markGroundFollowsScheme()
-                        .font(.headline).accessibilityAddTraits(.isHeader)
-                }
-            }
-        }
-        .gesture(MarketEdgeBack(on: !path.isEmpty) { sales.up() })
     }
 
     private var periods: some View {
@@ -352,5 +354,39 @@ private struct MarketEdgeBack: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ pan: UIScreenEdgePanGestureRecognizer, context: Context) {
         if pan.state == .ended, pan.translation(in: pan.view).x > 60 || pan.velocity(in: pan.view).x > 400 { back() }
+    }
+}
+
+
+/// The probe: ways of holding the page still, told apart by a letter.
+private struct SoldHold<Bar: View>: ViewModifier {
+    let kind: String
+    let choice: MarketSales.Choice
+    @Binding var place: ScrollPosition
+    @Binding var geo: String
+    @ViewBuilder let bar: Bar
+
+    private struct Read: Equatable { var y, inset, height, box: CGFloat }
+
+    @ViewBuilder private func held(_ content: Content) -> some View {
+        switch kind {
+        case "b": content.safeAreaBar(edge: .top) { bar }
+        case "c": content.id(choice).safeAreaBar(edge: .top) { bar }
+        case "d": content.scrollPosition($place).onChange(of: choice) { place.scrollTo(edge: .top) }.safeAreaBar(edge: .top) { bar }
+        case "e": content.safeAreaInset(edge: .top) { bar.background(.background) }
+        case "f": content.safeAreaBar(edge: .top, spacing: 0) { bar }
+        case "h": content.scrollPosition($place).onChange(of: choice) { place.scrollTo(y: 0) }.safeAreaBar(edge: .top, spacing: 0) { bar }
+        default: content.scrollPosition($place).defaultScrollAnchor(.top, for: .sizeChanges)
+                .onChange(of: choice) { place.scrollTo(edge: .top) }.safeAreaBar(edge: .top) { bar }
+        }
+    }
+
+    func body(content: Content) -> some View {
+        held(content)
+            .onScrollGeometryChange(for: Read.self) { g in
+                Read(y: g.contentOffset.y, inset: g.contentInsets.top, height: g.contentSize.height, box: g.containerSize.height)
+            } action: { _, now in
+                geo = String(format: "y %.1f inset %.1f height %.0f box %.0f", now.y, now.inset, now.height, now.box)
+            }
     }
 }

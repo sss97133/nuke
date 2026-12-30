@@ -66,6 +66,34 @@ final class MarketSoldUITests: XCTestCase {
         return now
     }
 
+    /// The probe: every way of holding the page, and where the total stands after every tap.
+    func testWhereThePageRests() {
+        for kind in ["a", "b", "c", "d", "e", "f", "g", "h"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor", "-exploreMode", "YES", "-explore.signals.upload", "NO"]
+            app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "live-two-houses", "NUKE_FIXTURE_WEEK": "1", "NUKE_FIXTURE_DAY": "closed", "NUKE_SOLD_PROBE": kind]
+            app.launch()
+            waitForForegroundAndElement(app, app.buttons["market.sales"])
+            app.buttons["market.sales"].firstMatch.tap()
+            guard any(app, "sold.total").waitForExistence(timeout: 12) else { print("PROBE \(kind) never opened"); continue }
+            func say(_ step: String) {
+                RunLoop.current.run(until: Date().addingTimeInterval(1.6))
+                let total = any(app, "sold.total").frame, bar = app.segmentedControls["sold.periods"].frame
+                print("PROBE \(kind) \(step) gap \(Int((total.minY - bar.maxY).rounded())) bar \(Int(bar.minY))-\(Int(bar.maxY)) total \(Int(total.minY)) | \(any(app, "probe.geo").label)")
+            }
+            say("open")
+            for name in ["1M", "ALL", "1W"] { period(app, name).tap(); say(name) }
+            any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 6.5 / 7, dy: 0.5)).tap(); say("day")
+            if app.buttons["sold.whole"].exists { app.buttons["sold.whole"].tap(); say("whole") }
+            let porsche = box(app, "Porsche")
+            if porsche.exists { porsche.tap(); say("porsche") }
+            period(app, "3M").tap(); say("porsche 3M")
+            if app.buttons["sold.up"].exists { app.buttons["sold.up"].tap(); say("up") }
+            app.swipeUp(); say("read down")
+            period(app, "1Y").tap(); say("1Y from below")
+        }
+    }
+
     func testEveryPeriodChangesTheTotalAndTheMapTogether() {
         let app = open()
         XCTAssertTrue(period(app, "1W").isSelected)
