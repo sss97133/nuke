@@ -74,7 +74,7 @@ struct ContactThreadView: View {
                                 .padding(8)
                                 .background(m.fromYou ? Color.accentColor.opacity(0.15) : Color(.secondarySystemFill),
                                             in: RoundedRectangle(cornerRadius: 10))
-                            if let when = JobClock.text(m.createdAt) {
+                            if let when = JobClock.local(m.createdAt) {
                                 Text(when).font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
                             }
                         }
