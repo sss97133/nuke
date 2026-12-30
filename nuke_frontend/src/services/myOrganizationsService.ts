@@ -17,7 +17,7 @@ export interface MyOrganization {
   };
   role: string;
   status: string;
-  start_date: string;
+  start_date: string | null;
   end_date?: string;
   contribution_count: number;
   stats?: {
@@ -31,6 +31,10 @@ export interface MyOrganization {
     display_order: number;
   };
 }
+
+/** When a role began, as somebody said it; null when nobody did. Read as a calendar day: a stored day must not slip by one in the reader's zone. */
+export const roleBegan = (day: string | null | undefined): string | null =>
+  day ? new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC' }) : null;
 
 export interface OrganizationStats {
   vehicle_count: number;
@@ -93,7 +97,7 @@ export class MyOrganizationsService {
           break;
         case 'recent':
         default:
-          query = query.order('start_date', { ascending: false });
+          query = query.order('start_date', { ascending: false, nullsFirst: false });
           break;
         // 'name' will be sorted in memory after fetching
       }
