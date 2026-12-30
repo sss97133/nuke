@@ -879,7 +879,7 @@ Deno.serve(async (req: Request) => {
     // Looking by VIN and discovery_url alone missed open lots: the insert then failed on idx_vehicles_listing_url_unique.
     const [{ data: byListing, error: listingErr }, { data: byEpisode, error: episodeErr }] = await Promise.all([
       supabase.from('vehicles').select('id').eq('listing_url', listing.url).is('deleted_at', null).limit(1),
-      supabase.from('vehicle_events').select('vehicle_id').eq('source_platform', 'pcarmarket').eq('source_url', listing.url).limit(5),
+      supabase.from('vehicle_events').select('id, vehicle_id').eq('source_platform', 'pcarmarket').eq('source_url', listing.url).limit(5),
     ]);
     if (listingErr || episodeErr) throw new Error(`lot lookup failed: ${(listingErr ?? episodeErr)!.message}`);
     let target = await lotTarget(supabase, {
@@ -1113,8 +1113,13 @@ Deno.serve(async (req: Request) => {
     }
 
     // Step 5b: Create/update vehicle_events record for countdown timer support. One lot, one episode:
-    // when the car that holds the VIN already has this lot's episode, it stays there until the pair is settled.
-    const episodeVehicleId = pairedWith && (byEpisode ?? []).some((e: { vehicle_id: string }) => e.vehicle_id === pairedWith) ? pairedWith : vehicleId;
+    // when another live car already has this lot's episode, it stays there until the pair is settled.
+    const lotEpisodes = (byEpisode ?? []) as { id: string; vehicle_id: string }[];
+    let lotEpisode = lotEpisodes.find((e) => e.vehicle_id === vehicleId);
+    for (const e of lotEpisode ? [] : lotEpisodes) {
+      if ((await liveTarget(supabase, e.vehicle_id)).id === e.vehicle_id) { lotEpisode = e; break; }
+    }
+    const episodeVehicleId = lotEpisode?.vehicle_id ?? vehicleId;
     if (episodeVehicleId) {
       const endedAlready = !listing.auctionLive && !!listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now();
       const eventStatus = listing.auctionOutcome === 'sold' ? 'sold'
@@ -1158,7 +1163,7 @@ Deno.serve(async (req: Request) => {
       }
 
       // Check if vehicle_event already exists
-      const { data: existingListing } = await supabase
+      const { data: existingListing } = lotEpisode ? { data: { id: lotEpisode.id } } : await supabase
         .from('vehicle_events')
         .select('id')
         .eq('vehicle_id', episodeVehicleId)

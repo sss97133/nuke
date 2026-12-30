@@ -142,6 +142,23 @@ test("another car holds only the lot's discovery_url: the VIN lands and the pair
   assertEquals([db.touching(OTHER), reasons(), db.revisions().map((x) => x.p_vehicle_id)], [[], ['discovery_url_held_by_another_vehicle'], [LIVE]]);
 });
 
+test("a page without a VIN: the lot's episode on the car that holds its address is updated, not doubled", async () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const held = { id: 'e1', vehicle_id: OTHER, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  const earlier = { id: 'e0', vehicle_id: OTHER, source_platform: 'pcarmarket', source_url: url + '-2019', event_status: 'sold' };
+  db = fakeVehicleDb([board(), car(OTHER, { discovery_url: url })], { events: [earlier, held] });
+  const r = await read(html.replace(`<div><dt>VIN</dt><dd>${VIN}</dd></div>`, '').replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000')));
+  assertEquals([r.status, r.body.vehicle_id, held.event_status, db.writes.filter((w) => w.table === 'vehicle_events').map((w) => [w.op, w.id])], [200, LIVE, 'sold', [['update', 'e1']]], JSON.stringify(r.body));
+  assertEquals(db.touching(OTHER).filter((w) => 'table' in w && w.table === 'vehicles'), []);
+});
+
+test("an episode left on a deleted car is not written to", async () => {
+  const held = { id: 'e1', vehicle_id: DEAD, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  db = fakeVehicleDb([board(), car(DEAD, gone)], { events: [held] });
+  const r = await readOpen();
+  assertEquals([r.status, r.body.vehicle_id, held.event_status, db.touching(DEAD)], [200, LIVE, 'active', []], JSON.stringify(r.body));
+});
+
 test('a different car at the same address is still refused', async () => {
   db = fakeVehicleDb([board({ make: 'Datsun', model: '260Z', year: 1974 })]);
   const r = await readOpen();
