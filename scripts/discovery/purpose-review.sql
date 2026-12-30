@@ -65,6 +65,16 @@ WITH latest AS (
          reason AS example_reason,last_met_at AS last_met_any_version,
          building,note,nearest_table,nearest_lacks,worked_out_in
     FROM public.v_stack_needs_open o ORDER BY rank LIMIT 10
+), comparable AS (
+  -- These two historical views are the expensive part of startup. Skip them
+  -- when a different version was measured. Python still verifies every need,
+  -- writer and rank before showing any result.
+  SELECT latest.measured_at BETWEEN statement_timestamp()-interval '24 hours' AND statement_timestamp()
+         AND NOT EXISTS (
+           SELECT FROM questions q FULL JOIN reading r USING (stack_id,version)
+            WHERE q.stack_id IS NULL OR r.stack_id IS NULL
+         ) AS possible
+    FROM latest
 )
 SELECT statement_timestamp() AS checked_at, latest.measured_at,
        latest.measured_at BETWEEN statement_timestamp()-interval '24 hours' AND statement_timestamp() AS within_day,
@@ -75,6 +85,8 @@ SELECT statement_timestamp() AS checked_at, latest.measured_at,
        to_json(ARRAY(SELECT w FROM writers w ORDER BY jobname)) AS writers,
        to_json(ARRAY(SELECT q FROM questions q ORDER BY stack_id)) AS questions,
        to_json(ARRAY(SELECT r FROM reading r ORDER BY stack_id)) AS reading,
-       to_json(ARRAY(SELECT c FROM shifts c ORDER BY stack_id,layer,kind,object)) AS changes,
-       to_json(ARRAY(SELECT r FROM ranked r ORDER BY rank)) AS ranked
-  FROM latest;
+       CASE WHEN comparable.possible THEN to_json(ARRAY(SELECT c FROM shifts c ORDER BY stack_id,layer,kind,object))
+            ELSE '[]'::json END AS changes,
+       CASE WHEN comparable.possible THEN to_json(ARRAY(SELECT r FROM ranked r ORDER BY rank))
+            ELSE '[]'::json END AS ranked
+  FROM latest CROSS JOIN comparable;
