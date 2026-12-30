@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('../lib/supabase', () => ({ supabase: {} }));
-import { familyCoverage, familyNamesShown, legendFor, mapCaptionShort, ledgerViewsClock, ledgerViewsStamp, mapCaption, mapLegend, SALES_CHART_LEGEND, windowBridge } from './HomePage';
+import { makeSalesCaption, familyCoverage, familyNamesShown, legendFor, mapCaptionShort, ledgerViewsClock, ledgerViewsStamp, mapCaption, mapLegend, SALES_CHART_LEGEND, windowBridge } from './HomePage';
 
 describe('the ledger map legend clock', () => {
   it('says how long ago the views were refreshed, and keeps the exact time for the title', () => {
@@ -121,5 +121,33 @@ describe('the legend under the map', () => {
     expect(SALES_CHART_LEGEND).not.toMatch(/area =|nominal|percentile/);
     expect(legendFor('models', false)).toBe(mapLegend('models'));
     expect(legendFor('brands', false, false)).toBe(mapLegend('brands', false));
+  });
+});
+
+describe('the make drill counts priced sales and keeps the larger sold population distinct', () => {
+  const refresh = { refreshedAt: '2026-01-02T03:00:00Z', populations: null };
+  const now = Date.parse('2026-01-03T03:00:00Z');
+  const families = [{ count: 8, sold_any: 12 }, { count: 2, sold_any: 3 }];
+
+  it('uses the family read at both widths and preserves the wider caption', () => {
+    expect(makeSalesCaption(families, 10, true, refresh, '', now)).toBe('10 priced sales');
+    expect(makeSalesCaption(families, 10, false, refresh, ' · window', now))
+      .toBe('10 priced sales of 15 marked sold, all time · window · updated 24 h ago');
+  });
+
+  it('keeps the posted amount count without inventing a sold total from incomplete evidence', () => {
+    for (const sold_any of [null, undefined, -1, 1, 4.5, Number.MAX_SAFE_INTEGER]) {
+      expect(makeSalesCaption([families[0], { count: 2, sold_any }], 10, false, refresh, '', now))
+        .toBe('10 priced sales, all time · updated 24 h ago');
+    }
+    expect(makeSalesCaption([{ count: 0, sold_any: 6 }], 0, false, refresh, '', now))
+      .toContain('0 priced sales of 6 marked sold');
+  });
+
+  it('does not borrow a denominator when the displayed group differs', () => {
+    expect(makeSalesCaption(families, 8, false, refresh, '', now))
+      .toBe('8 priced sales, all time · updated 24 h ago');
+    expect(makeSalesCaption([{ count: 1.1, sold_any: 2 }, { count: 8.9, sold_any: 12 }], 10, false, refresh, '', now))
+      .toBe('10 priced sales, all time · updated 24 h ago');
   });
 });
