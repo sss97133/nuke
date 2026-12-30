@@ -121,9 +121,9 @@ struct IslandPlace: Codable, Hashable, Identifiable {
 }
 
 /// The ways into the island. Special dates are the programme's one-off
-/// events; the rest are places.
+/// events and villas have their calendars; the rest are places.
 enum IslandKind: String, CaseIterable, Identifiable {
-    case special, restaurant, beach, activity, shop, hotel, grocery, service
+    case special, villa, restaurant, beach, activity, shop, hotel, grocery, service
     var id: String { rawValue }
     /// The kinds the island's lists hold a place for.
     @MainActor static var places: [IslandKind] {
@@ -133,6 +133,7 @@ enum IslandKind: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .special: "Special events"
+        case .villa: "Villas"
         case .restaurant: "Eat & drink"
         case .shop: "Shopping"
         case .hotel: "Hotels"
@@ -145,6 +146,7 @@ enum IslandKind: String, CaseIterable, Identifiable {
     var glyph: String {
         switch self {
         case .special: "sparkles"
+        case .villa: "house"
         case .restaurant: "fork.knife"
         case .shop: "bag"
         case .hotel: "bed.double"

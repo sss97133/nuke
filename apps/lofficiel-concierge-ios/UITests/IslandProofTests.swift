@@ -45,8 +45,8 @@ final class IslandProofTests: XCTestCase {
         record("villa_dossier_nights_from_launch", Date().timeIntervalSince(t0))
         sleep(2); shot("09a-villa-dossier")
         app.swipeUp(); sleep(1); shot("09b-villa-dossier-large")
-        let rates = app.descendants(matching: .any).matching(identifier: "dossier.rates").firstMatch
-        if rates.exists { rates.swipeUp(); sleep(1) }
+        app.swipeUp(); sleep(1)
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "dossier.rates").firstMatch.exists)
         shot("09c-villa-rates")
         app.swipeUp(); sleep(1); shot("09d-villa-bottom")
     }

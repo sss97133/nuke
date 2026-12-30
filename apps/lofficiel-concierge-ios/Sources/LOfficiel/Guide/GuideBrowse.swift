@@ -39,7 +39,7 @@ struct GuideSearch: View {
         let matches = searchResults(term)
         let directory = term.isEmpty ? [] : store.search(term)
         let known = Set(directory.map { IslandPlace.plain($0.name) })
-        let places = term.isEmpty ? [] : live.pins.filter {
+        let places = term.isEmpty ? [] : live.pins.filter { $0.kind == .villa }.filter {
             $0.kind != .event && ($0.name + " " + ($0.area ?? "")).localizedStandardContains(term) &&
             !known.contains(IslandPlace.plain($0.name))
         }

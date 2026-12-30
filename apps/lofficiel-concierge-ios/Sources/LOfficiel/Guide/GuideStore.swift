@@ -80,6 +80,7 @@ final class GuideStore {
     var directoryPlace: IslandPlace?
     /// The map shows this kind of place in place of the day's events.
     var mapKind: IslandKind?
+    let villaStay = VillaStay()
     var mapFocus: String?
     var now = Date()
     private(set) var edition: IslandEdition?

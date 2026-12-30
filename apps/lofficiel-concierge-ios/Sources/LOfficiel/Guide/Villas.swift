@@ -3,8 +3,11 @@
 // v_island_villa_nights gives each villa on the map a letter for each of the next 60 nights. Everything
 // here is counted from those letters: a stay is free when every one of its nights is. The database calls a
 // night free only when a calendar that is read daily and kept up says so; the rest are left out and counted.
+//
+// The list and the map show the same stay (`VillaStay`), so going from one to the other keeps the night.
 
 import SwiftUI
+import MapKit
 
 /// f free, t taken, c closed or not on sale, u no calendar we can go by covers the night.
 struct VillaNights: Decodable, Equatable {
@@ -28,6 +31,9 @@ struct VillaCalendar: Equatable {
         let letters: [UInt8]
         /// How many nights in a row it is free, counted from each night.
         let runs: [Int]
+        /// Its place on the ring around a position it shares with other villas, in dot widths. Positions are on a
+        /// grid of about a hundred metres, so up to eight villas have the same one.
+        fileprivate(set) var aside = CGVector.zero
         var id: String { pin.id }
         var known: Bool { letters.contains { $0 != UInt8(ascii:"u") } }
     }
@@ -38,7 +44,7 @@ struct VillaCalendar: Equatable {
     init(pins: [IslandPin], rows: [VillaNights], today: String) {
         start = today
         let byID = Dictionary(pins.filter { $0.kind == .villa }.map { ($0.id,$0) },uniquingKeysWith:{ a,_ in a })
-        villas = rows.compactMap { row in
+        var found = rows.compactMap { row -> Villa? in
             // A saved copy starts on the day it was read, so its first letters can be nights that have passed.
             guard let pin = byID[row.unit_id], let from = IslandDay.date(row.nights_from), let day = IslandDay.date(today),
                   let passed = IslandDay.calendar.dateComponents([.day],from:from,to:day).day, passed >= 0 else { return nil }
@@ -49,6 +55,14 @@ struct VillaCalendar: Equatable {
             }
             return Villa(pin:pin,letters:letters,runs:runs)
         }
+        for ring in Dictionary(grouping:found.indices,by:{ [found[$0].pin.lat,found[$0].pin.lon] }).values where ring.count > 1 {
+            let radius = max(0.6,Double(ring.count) * 0.19)
+            for (n,i) in ring.enumerated() {
+                let turn = 2 * Double.pi * Double(n) / Double(ring.count)
+                found[i].aside = CGVector(dx:radius * cos(turn),dy:radius * sin(turn))
+            }
+        }
+        villas = found
         readAt = rows.compactMap { LooseDate.parse($0.read_at) }.max()
     }
 
@@ -66,12 +80,120 @@ extension IslandLive {
     }
 }
 
+/// The stay a guest is looking at, and the villas free for it.
+@MainActor @Observable final class VillaStay {
+    static let lengths = [1,3,7,10,14]
+    private(set) var calendar: VillaCalendar?
+    var arrival = 0
+    var nights = 1
+    var rooms = 0
+    var area = ""
+    @ObservationIgnored private var started = false
+
+    struct Answer {
+        /// How many villas are free from each arrival day.
+        let counts: [Int]
+        let from: Int
+        let free: [VillaCalendar.Villa]
+        /// Villas whose calendars say nothing for any night.
+        let unknown: Int
+        var title: String { free.isEmpty ? "No villas free" : free.count == 1 ? "1 villa free" : "\(free.count) villas free" }
+    }
+
+    private func fits(_ villa:VillaCalendar.Villa) -> Bool {
+        (rooms == 0 || (villa.pin.bedrooms ?? 0) >= rooms) && (area.isEmpty || villa.pin.area == area)
+    }
+    /// Nothing until the calendars are read.
+    var answer: Answer? {
+        guard let calendar, calendar.length > nights else { return nil }
+        let fitting = calendar.villas.filter(fits)
+        let counts = (0...(calendar.length - nights)).map { i in fitting.count { VillaCalendar.free($0,from:i,for:nights) } }
+        let from = min(arrival,counts.count - 1)
+        return Answer(counts:counts,from:from,free:fitting.filter { VillaCalendar.free($0,from:from,for:nights) },unknown:fitting.count { !$0.known })
+    }
+    var night: String? { answer.flatMap { a in calendar?.day(a.from) } }
+    var areas: [String] { Array(Set((calendar?.villas ?? []).compactMap(\.pin.area))).sorted() }
+
+    /// Lines the letters up with the pins. The stay already in the guest's plan comes first, and a new day keeps the chosen night.
+    func line(_ live:IslandLive,plan:GuideBrief?) {
+        let next = VillaCalendar(pins:live.pins,rows:live.villaNights,today:IslandDay.key(.now))
+        guard !next.villas.isEmpty, next != calendar else { return }
+        if let was = calendar, let a = IslandDay.date(was.start), let b = IslandDay.date(next.start) {
+            arrival = max(0,arrival - (IslandDay.calendar.dateComponents([.day],from:a,to:b).day ?? 0))
+        }
+        calendar = next
+        guard !started else { return }
+        started = true
+        if let plan, let from = IslandDay.date(plan.from), let to = IslandDay.date(plan.through), let today = IslandDay.date(next.start) {
+            let away = IslandDay.calendar.dateComponents([.day],from:today,to:from).day ?? 0
+            let length = IslandDay.calendar.dateComponents([.day],from:from,to:to).day ?? 0
+            nights = Self.lengths.last { $0 <= max(1,length) } ?? 1
+            arrival = min(max(0,away),max(0,next.length - nights))
+        }
+    }
+
+    /// "Tonight, Wed 30 Dec", or the first and last day of a longer stay, and what narrows it.
+    func words(_ from:Int) -> String {
+        guard let calendar else { return "" }
+        let filters = [rooms == 0 ? nil : "\(rooms) bedrooms or more",area.isEmpty ? nil : area].compactMap { $0 }
+        let first = IslandDay.label(calendar.day(from),"EEE d MMM")
+        let when = nights > 1 ? first + " – " + IslandDay.label(calendar.day(from + nights),"EEE d MMM")
+                              : from == 0 ? "Tonight, " + first : "The night of " + first
+        return ([when] + filters).joined(separator:" · ")
+    }
+    func until(_ villa:VillaCalendar.Villa,_ from:Int) -> String {
+        guard let calendar, villa.runs.indices.contains(from) else { return "" }
+        let end = from + villa.runs[from]
+        return end < villa.letters.count ? "Free to " + IslandDay.label(calendar.day(end),"d MMM")
+                                         : "Free past " + IslandDay.label(calendar.day(end - 1),"d MMM")
+    }
+    func note(_ unknown:Int) -> String {
+        let read = calendar?.readAt.map { "From the agencies’ calendars, read " + IslandVessel.signalTime($0) + ". " } ?? ""
+        let rest = unknown == 0 ? "" : unknown == 1 ? " One more villa’s calendar doesn’t say." : " The calendars of \(unknown) more villas don’t say."
+        return read + "The agency confirms a stay." + rest
+    }
+}
+
+/// Which day and how many nights: the bars and the lengths under them.
+struct StayPicker: View {
+    @Bindable var stay: VillaStay
+    let answer: VillaStay.Answer
+    var height: CGFloat = 104
+    var body: some View {
+        if let calendar = stay.calendar {
+            ArrivalBars(counts:answer.counts,nights:stay.nights,day:calendar.day,arrival:Binding(get:{ answer.from },set:{ stay.arrival = $0 }),height:height)
+            Picker("Nights",selection:$stay.nights) {
+                ForEach(VillaStay.lengths,id:\.self) { Text($0 == 1 ? "1 night" : "\($0)").tag($0) }
+            }.pickerStyle(.segmented).accessibilityIdentifier("villas.nights")
+        }
+    }
+}
+
+struct StayFilter: View {
+    @Bindable var stay: VillaStay
+    private var narrowed: Bool { stay.rooms != 0 || !stay.area.isEmpty }
+    var body: some View {
+        Menu {
+            Picker("Bedrooms",selection:$stay.rooms) {
+                Text("Any size").tag(0)
+                ForEach(2...7,id:\.self) { Text("\($0) bedrooms or more").tag($0) }
+            }
+            Picker("Area",selection:$stay.area) {
+                Text("All areas").tag("")
+                ForEach(stay.areas,id:\.self) { Text($0).tag($0) }
+            }.pickerStyle(.menu)
+        } label: { Image(systemName:narrowed ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease") }
+            .accessibilityLabel("Bedrooms and area").accessibilityIdentifier("villas.filter")
+    }
+}
+
 /// How many villas are free for the whole stay from each arrival day. Slide along it or tap to choose the day.
 struct ArrivalBars: View {
     let counts: [Int]
     let nights: Int
     let day: (Int) -> String
     @Binding var arrival: Int
+    var height: CGFloat = 104
 
     private var most: Int { max(1,counts.max() ?? 1) }
     private func pick(_ x:CGFloat,_ width:CGFloat) {
@@ -100,7 +222,7 @@ struct ArrivalBars: View {
                 clear = x + width + 8
             }
         }
-        .frame(height:104)
+        .frame(height:height)
         .overlay {
             GeometryReader { box in
                 Color.clear.contentShape(Rectangle())
@@ -140,25 +262,16 @@ struct VillaRow: View {
 struct VillaList: View {
     @Environment(GuideStore.self) private var store
     @State private var live = IslandLive.shared
-    @State private var calendar: VillaCalendar?
-    @State private var arrival = 0
-    @State private var nights = 1
-    @State private var rooms = 0
-    @State private var area = ""
     @State private var opened: IslandPin?
-    @State private var started = false
-    private static let stays = [1,3,7,10,14]
 
     private struct Shelf: Identifiable { let id: String; let villas: [VillaCalendar.Villa] }
-    private func fits(_ villa:VillaCalendar.Villa) -> Bool {
-        (rooms == 0 || (villa.pin.bedrooms ?? 0) >= rooms) && (area.isEmpty || villa.pin.area == area)
-    }
 
     var body: some View {
+        let stay = store.villaStay
         ScrollView {
             LazyVStack(alignment:.leading,spacing:0) {
-                if let calendar, calendar.length > nights {
-                    page(calendar)
+                if let answer = stay.answer {
+                    page(stay,answer)
                 } else if live.failures["villa_nights"] != nil {
                     Text("The villas’ calendars didn’t load. Check your connection.").padding(.top,18)
                     Button("Try again") { Task { await live.refreshVillaNights() } }
@@ -171,13 +284,66 @@ struct VillaList: View {
         .background(Color.roomBackground)
         .navigationTitle("Villas").navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible,for:.navigationBar)
-        .toolbar { ToolbarItem(placement:.topBarTrailing) { filter } }
+        .toolbar {
+            ToolbarItemGroup(placement:.topBarTrailing) {
+                StayFilter(stay:stay)
+                Button { store.showMap(.villa) } label: { Image(systemName:"map") }
+                    .accessibilityLabel("Show on the map").accessibilityIdentifier("browse.map")
+            }
+        }
         .sheet(item:$opened) { pin in
             UnitDossier(pin:pin,onShowOnMap:{ chosen in
                 opened = nil; store.directoryPin = chosen; store.returnTo(.map)
-            },night:calendar?.day(arrival))
+            },night:stay.night)
         }
-        .task {
+        .readsVillas()
+    }
+
+    @ViewBuilder private func page(_ stay:VillaStay,_ answer:VillaStay.Answer) -> some View {
+        Text(answer.title).font(.didot(34,relativeTo:.largeTitle)).contentTransition(.numericText())
+            .padding(.top,18).padding(.bottom,4).accessibilityAddTraits(.isHeader).accessibilityIdentifier("villas.free")
+        Text(stay.words(answer.from)).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("villas.stay")
+        VStack(spacing:14) { StayPicker(stay:stay,answer:answer) }.padding(.vertical,14)
+        ForEach(shelves(answer.free)) { shelf in
+            Eyebrow(shelf.id + " · \(shelf.villas.count)").padding(.top,22).padding(.bottom,8).accessibilityAddTraits(.isHeader)
+            Divider()
+            ForEach(shelf.villas) { villa in
+                Button { opened = villa.pin } label: { VillaRow(pin:villa.pin,line:stay.until(villa,answer.from)) }
+                    .buttonStyle(.plain).accessibilityIdentifier("villas.row." + villa.id)
+                Divider()
+            }
+        }
+        if answer.free.isEmpty {
+            Text(stay.nights == 1 ? "Try another night." : "Try another arrival day or a shorter stay.")
+                .foregroundStyle(.secondary).padding(.top,18)
+        }
+        Text(stay.note(answer.unknown)).font(.footnote).foregroundStyle(.secondary).padding(.top,18).accessibilityIdentifier("villas.note")
+    }
+
+    private func shelves(_ villas:[VillaCalendar.Villa]) -> [Shelf] {
+        Dictionary(grouping:villas) { $0.pin.area ?? "Elsewhere" }
+            .map { Shelf(id:$0.key,villas:live.pictured($0.value)) }
+            .sorted { $0.id < $1.id }
+    }
+}
+
+extension IslandLive {
+    /// Those with a picture first, then by name.
+    func pictured(_ villas:[VillaCalendar.Villa]) -> [VillaCalendar.Villa] {
+        villas.sorted {
+            let a = villaFaces[$0.id]?.photo_thumb == nil, b = villaFaces[$1.id]?.photo_thumb == nil
+            return a == b ? $0.pin.name.localizedStandardCompare($1.pin.name) == .orderedAscending : b
+        }
+    }
+}
+
+/// Reads the pins and calendars while the page is up, and keeps the stay lined up with them.
+private struct ReadsVillas: ViewModifier {
+    @Environment(GuideStore.self) private var store
+    @State private var live = IslandLive.shared
+    private func line() { store.villaStay.line(live,plan:store.currentStay) }
+    func body(content:Content) -> some View {
+        content.task {
             if live.pins.isEmpty { live.loadCached() }
             line()
             async let pins: Void = live.refreshPins()
@@ -189,94 +355,126 @@ struct VillaList: View {
         .onChange(of:live.pins,line)
         .onChange(of:store.today,line)
     }
+}
+extension View { func readsVillas() -> some View { modifier(ReadsVillas()) } }
 
-    /// Lines the letters up with the pins. The stay already in the guest's plan comes first.
-    private func line() {
-        let next = VillaCalendar(pins:live.pins,rows:live.villaNights,today:IslandDay.key(.now))
-        guard !next.villas.isEmpty else { return }
-        calendar = next
-        guard !started else { return }
-        started = true
-        if let stay = store.currentStay, let from = IslandDay.date(stay.from), let to = IslandDay.date(stay.through),
-           let today = IslandDay.date(next.start) {
-            let away = IslandDay.calendar.dateComponents([.day],from:today,to:from).day ?? 0
-            let length = IslandDay.calendar.dateComponents([.day],from:from,to:to).day ?? 0
-            nights = Self.stays.last { $0 <= max(1,length) } ?? 1
-            arrival = min(max(0,away),max(0,next.length - nights))
-        }
+// ─── On the map ─────────────────────────────────────────────────────────────────────────────────────────
+
+/// Every villa where it stands: green when it is free for the stay, a small pale dot when it isn't. The dots stay where
+/// they are while the night changes, so the island fills and empties as the bars are slid along.
+struct VillaDots: View {
+    let ground: MapGround
+    @Environment(GuideStore.self) private var store
+
+    /// The screen point of each villa, and how wide its dot is.
+    static func place(_ calendar:VillaCalendar,_ frame:MapFrame,in size:CGSize) -> (width:CGFloat,points:[CGPoint?]) {
+        let width = min(20,max(9,9 * sqrt(frame.pointsPerMetre(in:size) / 0.04)))
+        return (width,calendar.villas.map { villa in
+            frame.point(.init(latitude:villa.pin.lat,longitude:villa.pin.lon),in:size).map {
+                CGPoint(x:$0.x + villa.aside.dx * width,y:$0.y + villa.aside.dy * width)
+            }
+        })
     }
 
-    @ViewBuilder private func page(_ calendar:VillaCalendar) -> some View {
-        let fitting = calendar.villas.filter(fits)
-        let counts = (0...(calendar.length - nights)).map { i in fitting.count { VillaCalendar.free($0,from:i,for:nights) } }
-        let from = min(arrival,counts.count - 1)
-        let free = fitting.filter { VillaCalendar.free($0,from:from,for:nights) }
-        let unknown = fitting.count { !$0.known }
+    var body: some View {
+        let stay = store.villaStay, answer = stay.answer
+        if let calendar = stay.calendar, let answer, let frame = ground.frame {
+            let free = Set(answer.free.map(\.id))
+            Canvas { context,size in
+                let (width,points) = Self.place(calendar,frame,in:size)
+                let bounds = CGRect(origin:.zero,size:size).insetBy(dx:-width,dy:-width)
+                var pale = Path(), green = Path()
+                for (villa,point) in zip(calendar.villas,points) {
+                    guard let point, bounds.contains(point) else { continue }
+                    let on = free.contains(villa.id), d = on ? width : width * 0.45
+                    let dot = CGRect(x:point.x - d / 2,y:point.y - d / 2,width:d,height:d)
+                    if on { green.addEllipse(in:dot) } else { pale.addEllipse(in:dot) }
+                }
+                context.stroke(pale,with:.color(.black.opacity(0.35)),lineWidth:1)
+                context.fill(pale,with:.color(.white.opacity(0.75)))
+                context.stroke(green,with:.color(.white),lineWidth:3)
+                context.fill(green,with:.color(.green))
+            }
+            .accessibilityElement(children:.ignore)
+            .accessibilityLabel("Villas on the map")
+            .accessibilityValue("\(answer.free.count) free of \(calendar.villas.count)")
+            .accessibilityIdentifier("map.villas")
+            .allowsHitTesting(false)
+        }
+    }
+}
 
-        Text(free.isEmpty ? "No villas free" : free.count == 1 ? "1 villa free" : "\(free.count) villas free").font(.didot(34,relativeTo:.largeTitle)).contentTransition(.numericText())
-            .padding(.top,18).padding(.bottom,4).accessibilityAddTraits(.isHeader).accessibilityIdentifier("villas.free")
-        Text(stay(calendar,from)).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("villas.stay")
-        ArrivalBars(counts:counts,nights:nights,day:calendar.day,arrival:Binding(get:{ from },set:{ arrival = $0 })).padding(.top,14)
-        Picker("Nights",selection:$nights) {
-            ForEach(Self.stays,id:\.self) { Text($0 == 1 ? "1 night" : "\($0)").tag($0) }
-        }.pickerStyle(.segmented).padding(.vertical,14).accessibilityIdentifier("villas.nights")
-        ForEach(shelves(free)) { shelf in
-            Eyebrow(shelf.id + " · \(shelf.villas.count)").padding(.top,22).padding(.bottom,8).accessibilityAddTraits(.isHeader)
-            Divider()
-            ForEach(shelf.villas) { villa in
-                Button { opened = villa.pin } label: { row(villa,calendar,from) }
-                    .buttonStyle(.plain).accessibilityIdentifier("villas.row." + villa.id)
+/// The map's foot while it shows villas: the count, the stay, and the free villas in view.
+struct VillaMapPanel<Handle:Gesture>: View {
+    let ground: MapGround
+    let size: CGSize
+    let expanded: Bool
+    let handle: Handle
+    let toggle: () -> Void
+    let open: (IslandPin) -> Void
+    @Environment(GuideStore.self) private var store
+    @State private var live = IslandLive.shared
+
+    var body: some View {
+        let stay = store.villaStay
+        VStack(alignment:.leading,spacing:0) {
+            if let answer = stay.answer {
+                HStack(spacing:12) {
+                    Button(action:toggle) {
+                        HStack(spacing:10) {
+                            VStack(alignment:.leading,spacing:2) {
+                                Text(answer.title).font(.didot(24,relativeTo:.title2)).contentTransition(.numericText()).accessibilityIdentifier("villas.free")
+                                Text(stay.words(answer.from)).font(.caption).monospacedDigit().foregroundStyle(Color.roomInkSoft).accessibilityIdentifier("villas.stay")
+                            }
+                            Spacer(minLength:0)
+                            Image(systemName:"chevron.up").font(.caption.weight(.bold)).rotationEffect(.degrees(expanded ? 180:0))
+                        }.frame(maxWidth:.infinity,minHeight:54,alignment:.leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).highPriorityGesture(handle).accessibilityIdentifier("map.scope")
+                    StayFilter(stay:stay).frame(minWidth:44,minHeight:44)
+                }
+                .padding(.horizontal,Edition.margin).padding(.top,11)
+                .overlay(alignment:.top) {
+                    Capsule().fill(.tertiary).frame(width:36,height:4).padding(.top,7).accessibilityHidden(true)
+                }
+                VStack(spacing:8) { StayPicker(stay:stay,answer:answer,height:78) }.padding(.horizontal,Edition.margin).padding(.bottom,12)
                 Divider()
+                rows(stay,answer)
+            } else if live.failures["villa_nights"] != nil {
+                VStack(alignment:.leading,spacing:6) {
+                    Text("The villas’ calendars didn’t load. Check your connection.")
+                    Button("Try again") { Task { await live.refreshVillaNights() } }.font(.subheadline.weight(.medium)).frame(minHeight:44)
+                }.padding(Edition.margin)
+            } else {
+                ProgressView("Reading the calendars…").frame(maxWidth:.infinity).padding(.top,40)
             }
         }
-        if free.isEmpty {
-            Text(nights == 1 ? "Try another night." : "Try another arrival day or a shorter stay.")
-                .foregroundStyle(.secondary).padding(.top,18)
-        }
-        Text(note(calendar,unknown)).font(.footnote).foregroundStyle(.secondary).padding(.top,18).accessibilityIdentifier("villas.note")
+        .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        .background(Color.roomBackground).clipped()
+        .readsVillas()
     }
 
-    private func stay(_ calendar:VillaCalendar,_ from:Int) -> String {
-        let out = calendar.day(from + nights)
-        let filters = [rooms == 0 ? nil : "\(rooms) bedrooms or more",area.isEmpty ? nil : area].compactMap { $0 }
-        let first = IslandDay.label(calendar.day(from),"EEE d MMM")
-        let when = nights > 1 ? first + " – " + IslandDay.label(out,"EEE d MMM") : from == 0 ? "Tonight, " + first : "The night of " + first
-        return ([when] + filters).joined(separator:" · ")
+    private func rows(_ stay:VillaStay,_ answer:VillaStay.Answer) -> some View {
+        let seen = inView(answer.free)
+        return ScrollView {
+            LazyVStack(alignment:.leading,spacing:0) {
+                if seen.count < answer.free.count {
+                    Text(seen.isEmpty ? "None of them in this view" : "\(seen.count) in this view").font(.caption).monospacedDigit()
+                        .foregroundStyle(Color.roomInkSoft).padding(.top,12).accessibilityIdentifier("villas.seen")
+                }
+                ForEach(live.pictured(seen)) { villa in
+                    Button { open(villa.pin) } label: { VillaRow(pin:villa.pin,line:[villa.pin.area,stay.until(villa,answer.from)].compactMap { $0 }.joined(separator:" · ")) }
+                        .buttonStyle(.plain).accessibilityIdentifier("villas.row." + villa.id)
+                    Divider()
+                }
+                Text(stay.note(answer.unknown)).font(.footnote).foregroundStyle(.secondary).padding(.top,14).accessibilityIdentifier("villas.note")
+            }.padding(.horizontal,Edition.margin).padding(.bottom,12)
+        }.accessibilityIdentifier("map.list")
     }
 
-    private func note(_ calendar:VillaCalendar,_ unknown:Int) -> String {
-        let read = calendar.readAt.map { "From the agencies’ calendars, read " + IslandVessel.signalTime($0) + ". " } ?? ""
-        let rest = unknown == 0 ? "" : unknown == 1 ? " One more villa’s calendar doesn’t say." : " The calendars of \(unknown) more villas don’t say."
-        return read + "The agency confirms a stay." + rest
-    }
-
-    private func row(_ villa:VillaCalendar.Villa,_ calendar:VillaCalendar,_ from:Int) -> some View {
-        let end = from + villa.runs[from]
-        return VillaRow(pin:villa.pin,line:end < villa.letters.count ? "Free to " + IslandDay.label(calendar.day(end),"d MMM")
-                                                                     : "Free past " + IslandDay.label(calendar.day(end - 1),"d MMM"))
-    }
-
-    private func shelves(_ villas:[VillaCalendar.Villa]) -> [Shelf] {
-        Dictionary(grouping:villas) { $0.pin.area ?? "Elsewhere" }
-            .map { Shelf(id:$0.key,villas:$0.value.sorted {
-                let a = live.villaFaces[$0.id]?.photo_thumb == nil, b = live.villaFaces[$1.id]?.photo_thumb == nil
-                return a == b ? $0.pin.name.localizedStandardCompare($1.pin.name) == .orderedAscending : b
-            }) }
-            .sorted { $0.id < $1.id }
-    }
-
-    private var filter: some View {
-        let areas = Array(Set((calendar?.villas ?? []).compactMap(\.pin.area))).sorted()
-        return Menu {
-            Picker("Bedrooms",selection:$rooms) {
-                Text("Any size").tag(0)
-                ForEach(2...7,id:\.self) { Text("\($0) bedrooms or more").tag($0) }
-            }
-            Picker("Area",selection:$area) {
-                Text("All areas").tag("")
-                ForEach(areas,id:\.self) { Text($0).tag($0) }
-            }.pickerStyle(.menu)
-        } label: { Image(systemName:rooms == 0 && area.isEmpty ? "line.3.horizontal.decrease":"line.3.horizontal.decrease.circle.fill") }
-            .accessibilityLabel("Bedrooms and area").accessibilityIdentifier("villas.filter")
+    /// Once the map has stopped, not at every step of a pan.
+    private func inView(_ villas:[VillaCalendar.Villa]) -> [VillaCalendar.Villa] {
+        guard let frame = ground.rested, size.width > 0 else { return villas }
+        let bounds = CGRect(origin:.zero,size:size)
+        return villas.filter { frame.point(.init(latitude:$0.pin.lat,longitude:$0.pin.lon),in:size).map(bounds.contains) ?? false }
     }
 }

@@ -244,6 +244,11 @@ An empty Search lists what a guest can look for, each row with its live count, e
   `v_island_villa_nights` (a letter a night: free, taken, closed, unknown). Tap or slide to choose the day, then the
   number of nights. A night is free only when a calendar that is read daily and kept up says so. Villas whose calendars
   don't say are counted under the list. A row opens H5 on the chosen night. Pictures and guest counts: `v_unit_listing`.
+- **Villas on the map** (`VillaDots`, `VillaMapPanel`): the map's **Villas** chip, or the map button on the list. Every villa
+  has a dot: green when it is free for the stay, small and pale when it isn't. Sliding along the bars fills and empties
+  the island; no dot moves. Up to eight villas share a published position (a grid of about 100 metres), so those stand in
+  a ring. Tap a dot for its page on that night; dots that touch come closer first. Under the map: the count, the stay, the
+  bars, the lengths, then the free villas in view. The list and the map hold one stay (`VillaStay` in `GuideStore`).
 - **Yachts** (`YachtIndex`): the map's `VesselList` as a page.
 - A search for a villa's name draws the same row (`VillaRow`).
 - H5's state line, calendar and rates are about the chosen night. **Request** follows the calendar.
