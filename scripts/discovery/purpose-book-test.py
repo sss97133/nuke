@@ -106,6 +106,41 @@ class ReviewTests(unittest.TestCase):
     def setUp(self):
         self.book=compile_book(fixture(),proposals=[['S4','2','Ready?','Buyer','Read','Exclude guesses']])
 
+    def test_documentation_progress_uses_live_fields_even_without_a_rank(self):
+        d=reading()
+        q=d['questions'][0]
+        q['status']='building'
+        d['reading']=[]
+        gap=dict(step=2,relation='receipt_items',missing_description=False,missing_fields=['quantity'],missing_relation=False)
+        d['history_work']=dict(stack_id=q['stack_id'],version=q['version'],role_active=True,tracked=True,
+                               gaps=[dict(gap,step=3),gap,dict(gap,relation='receipt_vehicle_links',
+                                     missing_fields=[],missing_description=True)],prompt_template='private')
+        r=book.review([d])
+        self.assertEqual(r['ranking'],'withheld')
+        w=r['documentation_work']
+        self.assertEqual((w['role'],w['state'],w['step']),('scribe','open',2))
+        self.assertEqual(len(w['next_tables']),2)
+        self.assertEqual(w['next_tables'][0]['fields'],['quantity'])
+        self.assertTrue(w['next_tables'][1]['table_description_needed'])
+        self.assertNotIn('private',str(w))
+        d['history_work']['gaps']=[]
+        self.assertEqual(book.review([d])['documentation_work']['state'],'descriptions_present')
+
+    def test_no_documentation_assignment_when_scope_or_ownership_changes(self):
+        d=reading()
+        q=d['questions'][0]
+        work=dict(stack_id=q['stack_id'],version=q['version'],role_active=True,tracked=True,gaps=[])
+        d['history_work']=work
+        self.assertIsNone(book.review([d])['documentation_work'])
+        q['status']='building'
+        for change,state in [({'tracked':False},'tracking_unavailable'),({'role_active':False},'role_unavailable'),
+                             ({'gaps':[dict(relation='absent',missing_relation=True)]},'review_schema')]:
+            d['history_work']=dict(work,**change)
+            w=book.review([d])['documentation_work']
+            self.assertEqual((w['state'],w['next_tables']),(state,[]))
+        d['history_work']=dict(work,version=99)
+        self.assertIsNone(book.review([d])['documentation_work'])
+
     def test_completion_checks_are_separate_from_ranking_without_private_text(self):
         d=reading()
         d['writers'][0]['active']=False
