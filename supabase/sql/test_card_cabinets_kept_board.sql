@@ -16,6 +16,8 @@ CREATE SCHEMA cron;
 CREATE TABLE cron.job (jobid bigserial PRIMARY KEY, jobname text UNIQUE, schedule text, command text);
 CREATE FUNCTION cron.schedule(n text, s text, c text) RETURNS bigint LANGUAGE sql AS
 $$ INSERT INTO cron.job (jobname, schedule, command) VALUES (n, s, c) RETURNING jobid $$;
+CREATE FUNCTION cron.alter_job(job_id bigint, schedule text DEFAULT NULL) RETURNS void LANGUAGE sql AS
+$$ UPDATE cron.job j SET schedule = coalesce(alter_job.schedule, j.schedule) WHERE j.jobid = alter_job.job_id $$;
 CREATE FUNCTION cron.unschedule(i bigint) RETURNS boolean LANGUAGE sql AS $$ DELETE FROM cron.job WHERE jobid = i RETURNING true $$;
 CREATE TABLE public.registered (jobname text PRIMARY KEY, max_ms integer, per_hour integer);
 CREATE FUNCTION public.job_registry_register(p_jobname text, p_owner text, p_purpose text, p_max_runtime_ms integer,
@@ -23,6 +25,13 @@ CREATE FUNCTION public.job_registry_register(p_jobname text, p_owner text, p_pur
   p_budget_basis text, p_actor text, p_failure_is_signal boolean DEFAULT false, p_min_runs_for_rate integer DEFAULT 3,
   p_defined_in text DEFAULT NULL) RETURNS void LANGUAGE sql AS
 $$ INSERT INTO public.registered VALUES (p_jobname, p_max_runtime_ms, p_max_runs_per_hour) $$;
+CREATE FUNCTION public.job_registry_set_budget(p_jobname text, p_max_runtime_ms integer, p_max_runs_per_hour integer,
+  p_max_failure_rate numeric, p_failure_window interval, p_max_daily_db_share numeric, p_budget_basis text, p_actor text,
+  p_failure_is_signal boolean DEFAULT NULL, p_min_runs_for_rate integer DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS
+$$ BEGIN
+  UPDATE public.registered SET max_ms = p_max_runtime_ms, per_hour = p_max_runs_per_hour WHERE jobname = p_jobname;
+  IF NOT FOUND THEN RAISE EXCEPTION 'job % is not registered', p_jobname; END IF;
+END $$;
 
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean DEFAULT true, deleted_at timestamptz);
 CREATE TABLE public.vehicle_card_cohort (vehicle_id uuid REFERENCES public.vehicles, cabinet smallint, as_of timestamptz);
@@ -56,6 +65,7 @@ RESET ROLE;
 SELECT ok('fixture', :'counted' = '1 Top case 2[1,2] 0 | 2 Premium case 0[] 2 | 3 Wall 0[] 1 | 0 Not shelved yet 1[3] 1');
 
 \ir ../migrations/20261230041500_card_cabinets_kept_board.sql
+\ir ../migrations/20261230060000_card_cabinet_board_every_15_minutes.sql
 
 SET ROLE anon;
 SELECT ok('the ordinary call gives the answer the count gave', public.menu(720, NULL) = :'counted');
@@ -84,9 +94,13 @@ UPDATE public.vehicles SET is_public = true, deleted_at = NULL;
 
 -- A board nobody refreshed is not believed, and an empty one is counted.
 INSERT INTO public.classified_asks_live VALUES (car(8), now(), now() + interval '1 day');
-UPDATE public.card_cabinet_board SET as_of = now() - interval '31 minutes';
+UPDATE public.card_cabinet_board SET as_of = now() - interval '47 minutes';
 SET ROLE anon;
-SELECT ok('after 30 minutes the reader counts for itself', public.menu(720, NULL) LIKE '%0 Not shelved yet 1[3] 3');
+SELECT ok('two missed runs and the board still answers', public.menu(720, NULL) LIKE '%0 Not shelved yet 1[3] 2');
+RESET ROLE;
+UPDATE public.card_cabinet_board SET as_of = now() - interval '51 minutes';
+SET ROLE anon;
+SELECT ok('after 50 minutes the reader counts for itself', public.menu(720, NULL) LIKE '%0 Not shelved yet 1[3] 3');
 RESET ROLE;
 DELETE FROM public.card_cabinet_board;
 SET ROLE anon;
@@ -108,4 +122,5 @@ SELECT ok('phones read only card_cabinets',
   AND NOT has_table_privilege('anon', 'public.card_cabinet_board', 'SELECT')
   AND NOT has_table_privilege('authenticated', 'public.card_cabinet_board', 'SELECT'));
 SELECT ok('one job, registered for what it runs', (SELECT count(*) = 1 FROM cron.job WHERE jobname = 'card-cabinet-board'
-  AND command = 'SET statement_timeout = ''60s''; SELECT public.card_cabinet_board_keep()') AND (SELECT per_hour = 12 FROM public.registered WHERE jobname = 'card-cabinet-board'));
+  AND schedule = '2-59/15 * * * *'
+  AND command = 'SET statement_timeout = ''60s''; SELECT public.card_cabinet_board_keep()') AND (SELECT per_hour = 4 FROM public.registered WHERE jobname = 'card-cabinet-board'));
