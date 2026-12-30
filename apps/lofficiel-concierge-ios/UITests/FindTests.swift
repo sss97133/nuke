@@ -6,9 +6,10 @@ import XCTest
 final class FindTests: XCTestCase {
     private let app = XCUIApplication()
 
-    private func launch(_ screen: String = "search") {
+    /// `live` runs the app as a guest has it: the lists are read from the server, not from what the phone kept.
+    private func launch(_ screen: String = "search", live: Bool = false) {
         continueAfterFailure = false
-        app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1"
+        if !live { app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1" }
         app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = screen
@@ -56,8 +57,8 @@ final class FindTests: XCTestCase {
         capture("place page")
     }
 
-    private func openShelf(of name: String, titled title: String) throws {
-        launch()
+    private func openShelf(of name: String, titled title: String) {
+        launch(live: true)
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 6))
         field.tap()
@@ -67,7 +68,7 @@ final class FindTests: XCTestCase {
         row.tap()
         XCTAssertTrue(self.title().waitForExistence(timeout: 6))
         let shelf = app.buttons["place.shelf"].firstMatch
-        guard shelf.waitForExistence(timeout: 6) else { throw XCTSkip("The list of shops and menus was never read") }
+        XCTAssertTrue(shelf.waitForExistence(timeout: 15), "No way to open what this place offers")
         reach(shelf)
         XCTAssertTrue(shelf.label.hasPrefix(title), shelf.label)
         XCTAssertNotNil(shelf.label.range(of: "As of [A-Z0-9]", options: .regularExpression), shelf.label)
@@ -76,26 +77,27 @@ final class FindTests: XCTestCase {
     }
 
     /// A menu reads by section, whole, and says how old it is. A dish isn't something to order here.
-    func testARestaurantOpensItsMenu() throws {
-        try openShelf(of: "Bagatelle", titled: "Menu")
+    func testARestaurantOpensItsMenu() {
+        openShelf(of: "Bagatelle", titled: "Menu")
         let menu = app.descendants(matching: .any)["shelf.menu"].firstMatch
         XCTAssertTrue(menu.waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "\\d+ on the menu · as of .+")).firstMatch.waitForExistence(timeout: 6))
         capture("menu")
-        XCTAssertFalse(app.buttons["Order via concierge"].exists)
+        XCTAssertFalse(app.buttons["Request this piece"].exists)
         app.swipeUp()
         capture("menu below")
     }
 
     /// A shop opens on its pieces, and a piece on the request for it.
-    func testAShopOpensItsPieces() throws {
-        try openShelf(of: "Vilebrequin", titled: "Shop")
+    func testAShopOpensItsPieces() {
+        openShelf(of: "Vilebrequin", titled: "Shop")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 12))
         sleep(4)
         capture("shop")
         let piece = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'trunks' OR label CONTAINS[c] 'swim'")).firstMatch
         XCTAssertTrue(piece.waitForExistence(timeout: 6))
         piece.tap()
+        XCTAssertTrue(app.buttons["Request this piece"].waitForExistence(timeout: 6))
         sleep(3)
         capture("piece")
     }

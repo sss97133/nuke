@@ -362,6 +362,8 @@ struct PlacePage: View {
     @State private var live = IslandLive.shared
     @State private var everything = false
     @State private var showsShelf = false
+    /// The picture can't be had, so the page closes the space kept for it.
+    @State private var photoIsGone = false
 
     var body: some View {
         let events = store.upcoming(at:place)
@@ -369,9 +371,9 @@ struct PlacePage: View {
         let tables = store.tables(at:place)
         ScrollView {
             VStack(alignment:.leading,spacing:0) {
-                if let photo = place.photo {
+                if let photo = place.photo, !photoIsGone {
                     Color.clear.aspectRatio(16/10,contentMode:.fit).overlay {
-                        CachedAsyncImage(url:photo) { $0.resizable().scaledToFill() }
+                        CachedAsyncImage(url:photo,onFailure:{ photoIsGone = true }) { $0.resizable().scaledToFill() }
                             placeholder: { Rectangle().fill(.secondary.opacity(0.12)) }
                     }.clipped().accessibilityHidden(true)
                     Text("Photo: " + (photo.host ?? "")).font(.caption2).foregroundStyle(.secondary)
@@ -439,7 +441,7 @@ struct PlacePage: View {
         .toolbarVisibility(.visible,for:.navigationBar)
         .accessibilityIdentifier("place.page")
         .sheet(isPresented:$showsShelf) {
-            if let shelf { BoutiqueSheet(orgId:shelf.id,fallbackName:place.title,isMenu:shelf.isMenu,asOf:shelf.asOf) { showsShelf = false }.presentationDetents([.large]) }
+            if let shelf { BoutiqueSheet(orgId:shelf.id,fallbackName:place.title) { showsShelf = false }.presentationDetents([.large]) }
         }
     }
 

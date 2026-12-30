@@ -185,6 +185,8 @@ final class RemoteImageCache {
 struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     let url: URL?
     let retryLabel: String?
+    /// Called when the picture can't be had, so a page can close the space it kept for it.
+    let onFailure: (() -> Void)?
     @ViewBuilder let content: (Image) -> Content
     @ViewBuilder let placeholder: () -> Placeholder
 
@@ -193,11 +195,12 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     @State private var failed = false
     @State private var attempt = 0
 
-    init(url: URL?, retryLabel: String? = nil,
+    init(url: URL?, retryLabel: String? = nil, onFailure: (() -> Void)? = nil,
          @ViewBuilder content: @escaping (Image) -> Content,
          @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.url = url
         self.retryLabel = retryLabel
+        self.onFailure = onFailure
         self.content = content
         self.placeholder = placeholder
         // Seed from the decoded cache so a re-appearing cell paints with no flash.
@@ -228,6 +231,7 @@ struct CachedAsyncImage<Content: View, Placeholder: View>: View {
             guard !Task.isCancelled else { return }
             image = result
             failed = result == nil
+            if failed { onFailure?() }
         }
     }
 }

@@ -17,6 +17,8 @@ final class Shelves {
         let pieces: Int?
         /// "July 2026", or "2024" when it was read from a printed guide.
         let asOf: String?
+        /// A menu's own order: starters before desserts, food before drinks. Empty when the reading didn't keep it.
+        let sections: [String]
     }
 
     /// One row of `v_island_shelf`: a catalogue, and the listed place it belongs to when there is one.
@@ -26,7 +28,10 @@ final class Shelves {
         let offers: String?
         let pieces: Int?
         let as_of: String?
-        var catalogue: Catalogue { .init(id: shelf_org_id, isMenu: offers == "menu", pieces: pieces, asOf: Shelves.month(as_of)) }
+        let sections: [String]?
+        var catalogue: Catalogue {
+            .init(id: shelf_org_id, isMenu: offers == "menu", pieces: pieces, asOf: Shelves.month(as_of), sections: sections ?? [])
+        }
     }
     private var shelves: [String: Catalogue] = [:]
 
@@ -48,7 +53,7 @@ final class Shelves {
 
     func refresh() async {
         do {
-            let data = try await IslandREST.get("v_island_shelf", query: [.init(name: "select", value: "shelf_org_id,org_id,offers,pieces,as_of")])
+            let data = try await IslandREST.get("v_island_shelf", query: [.init(name: "select", value: "*")])
             let rows = try JSONDecoder().decode([Row].self, from: data)
             guard !rows.isEmpty else { return }
             IslandCache.write("shelves", data)

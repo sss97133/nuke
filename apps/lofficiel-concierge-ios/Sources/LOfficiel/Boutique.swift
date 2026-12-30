@@ -104,11 +104,13 @@ enum BoutiqueService {
 struct BoutiqueSheet: View {
     let orgId: String
     let fallbackName: String
-    /// A menu has sections and no pictures, so it reads as a list.
-    var isMenu = false
-    /// The month the shelf was read, when the opener knows it.
-    var asOf: String? = nil
     let onClose: () -> Void
+
+    /// What the island's list of shops and menus says of this one. A menu has sections and no pictures, so it reads as a list.
+    private var catalogue: Shelves.Catalogue? { Shelves.shared.shelf(orgId) }
+    private var isMenu: Bool { catalogue?.isMenu ?? false }
+    /// The name on the page it was opened from.
+    private var name: String { fallbackName.isEmpty ? boutique : fallbackName }
 
     @State private var boutique = ""
     @State private var total = 0
@@ -123,7 +125,7 @@ struct BoutiqueSheet: View {
     @State private var ig: BoutiqueInstagram?
     @State private var igOpen: IgFeedPost?
 
-    private let cols = [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 14)]
+    private let cols = [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 14, alignment: .top)]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -140,7 +142,7 @@ struct BoutiqueSheet: View {
             if let ig { IgFeedPager(feed: ig, start: start) { igOpen = nil } }
         }
         .sheet(item: $detail) { p in
-            BoutiqueProductDetail(orgId: orgId, product: p, boutique: boutique.isEmpty ? fallbackName : boutique)
+            BoutiqueProductDetail(orgId: orgId, product: p, boutique: name)
                 .presentationDetents([.large]).presentationBackground(.ultraThinMaterial)
         }
     }
@@ -149,9 +151,9 @@ struct BoutiqueSheet: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Eyebrow(isMenu ? "The menu · St Barth" : "The boutique · St Barth")
-                Text(boutique.isEmpty ? fallbackName : boutique).font(.didot(28)).foregroundStyle(Color.roomInk)
+                Text(name).font(.didot(28)).foregroundStyle(Color.roomInk)
                 if total > 0 {
-                    Text([isMenu ? "\(total) on the menu" : total == 1 ? "1 piece" : "\(total.formatted()) pieces", asOf.map { "as of " + $0 }]
+                    Text([isMenu ? "\(total) on the menu" : total == 1 ? "1 piece" : "\(total.formatted()) pieces", catalogue?.asOf.map { "as of " + $0 }]
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.avenir(12, .medium)).foregroundStyle(Color.roomInkFaint)
                 }
@@ -168,7 +170,7 @@ struct BoutiqueSheet: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 chip("All", n: total, active: selectedType == nil) { pick(nil) }
-                ForEach(types, id: \.type) { t in
+                ForEach(isMenu ? menuOrder.compactMap { s in types.first { $0.type == s } } : types, id: \.type) { t in
                     chip(t.type, n: t.n, active: selectedType == t.type) { pick(t.type) }
                 }
             }
@@ -217,10 +219,14 @@ struct BoutiqueSheet: View {
         .scrollIndicators(.hidden)
     }
 
-    /// The restaurant's own sections, the fullest first. What it lists under none comes last.
+    /// The sections in the menu's own order. What it lists under none comes last.
+    private var menuOrder: [String] {
+        let own = catalogue?.sections ?? [], here = types.map(\.type)
+        return own.filter(here.contains) + here.filter { !own.contains($0) }
+    }
     private var menu: some View {
         let named = Dictionary(grouping: products) { $0.type ?? "" }
-        let order = types.map(\.type).filter { named[$0] != nil }
+        let order = menuOrder.filter { named[$0] != nil }
         let loose = products.filter { p in !order.contains(p.type ?? "") }
         return LazyVStack(alignment: .leading, spacing: 28) {
             ForEach(order, id: \.self) { course($0, named[$0] ?? []) }
@@ -328,18 +334,20 @@ private struct BoutiqueProductDetail: View {
     let boutique: String
     @Environment(\.dismiss) private var dismiss
     @State private var enquiring = false
+    @State private var photoIsGone = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ZStack {
-                    Color.white
-                    if let img = product.image, let u = URL(string: img) {
-                        CachedAsyncImage(url: u) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) }
-                    }
+                if let img = product.image, let u = URL(string: img), !photoIsGone {
+                    // The frame follows the picture, so nothing pads its sides.
+                    CachedAsyncImage(url: u, onFailure: { photoIsGone = true }) { i in
+                        i.resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
+                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline))
+                    } placeholder: { ProgressView().tint(Color.roomInkSoft) }
+                    .frame(maxWidth: .infinity).frame(height: 360)
+                    .accessibilityHidden(true)
                 }
-                .frame(height: 320).clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline))
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text(boutique.uppercased()).font(.avenir(10, .semibold)).kerning(1.2).foregroundStyle(Color.roomRed)
@@ -354,7 +362,7 @@ private struct BoutiqueProductDetail: View {
                                 slug: orgId, page: 0, productID: product.id)
                 } else {
                     Button { Haptics.select(); enquiring = true } label: {
-                        Text("Order via concierge").font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
+                        Text("Request this piece").font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
                             .frame(maxWidth: .infinity, minHeight: 50).background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
                     }
                     .buttonStyle(.plain)
