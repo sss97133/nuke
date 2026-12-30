@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { HeaderPopover } from '../components/vehicle/HeaderPopover';
 import type { Claim, Role } from './types';
 import { Text } from './Text';
-import { day } from './format';
+import { day, sourceEventDate } from './format';
 import { resolveSourceLogo } from './sourceLogo';
 
 // Creating the lazy component has no side effects. Lists that need a source
@@ -75,6 +75,11 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
   const play = useRef<HTMLButtonElement>(null);
   const closeVideo = () => { setVideoOpen(false); play.current?.focus(); };
   const url = claim.source.url && /^https?:\/\//i.test(claim.source.url) ? claim.source.url : null;
+  const eventDate = sourceEventDate(claim.source);
+  const vehicleDay = claim.priceEvent?.kind === 'sold' ? claim.priceEvent.on : null;
+  const separateDays = eventDate !== undefined && (!eventDate || eventDate.on !== vehicleDay);
+  const unconfirmed = eventDate?.precision === 'unrecorded';
+  const saleLabel = separateDays ? 'Date on vehicle record' : unconfirmed ? 'Both records (UTC)' : 'Sale date';
   const sourceName = claim.source.label ?? SOURCE_KIND_LABEL[claim.source.kind];
   const logoUrl = claim.source.logoUrl ?? resolveSourceLogo(claim.source.label, url);
   const lotNumber = claim.source.lotNumber ?? claim.source.video?.lotNumber ?? null;
@@ -99,10 +104,19 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
 
   return (
     <div className="k-claim__source">
-      <p>
-        <Text role="label">{claim.priceEvent?.kind === 'bid' ? 'Bid date' : claim.priceEvent?.kind === 'sold' ? 'Sale date' : 'Observed'}</Text>
-        <Text role="body">{day(claim.priceEvent?.on ?? claim.observed_at)}</Text>
-      </p>
+      {separateDays && (
+        <p>
+          <Text role="label">{unconfirmed ? 'Event record (UTC)' : 'Sale event date (UTC)'}</Text>
+          <Text role="body">{day(eventDate?.on)}</Text>
+        </p>
+      )}
+      {(!separateDays || claim.priceEvent || claim.observed_at) && (
+        <p>
+          <Text role="label">{claim.priceEvent?.kind === 'bid' ? 'Bid date' : claim.priceEvent?.kind === 'sold' ? saleLabel : 'Observed'}</Text>
+          <Text role="body">{day(claim.priceEvent?.on ?? claim.observed_at)}</Text>
+        </p>
+      )}
+      {unconfirmed && <Text role="caption">Exact sale day unconfirmed.</Text>}
       <p className="k-claim__source-row">
         <Text role="label">Source</Text>
         <span className="k-claim__source-identity">
