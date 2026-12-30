@@ -91,6 +91,7 @@ struct AccountWayPage: View {
                 NavigationLink { ActorProfileView(route: ActorRoute(kind: "identity", id: one.id, name: one.name)) } label: { words }
                     .navigationLinkIndicatorVisibility(.hidden)
                     .accessibilityIdentifier("account.held.\(one.id)")
+                Spacer(minLength: 0)
                 if one.state == "waiting" {
                     Text("Waiting").font(.footnote).foregroundStyle(.secondary)
                     Button("Take back") { Task { await takeBack(one) } }

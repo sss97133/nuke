@@ -9,6 +9,8 @@ struct AccountSteps {
     /// Pick photos for this car.
     let addPhotos: (StartCarView.Car) -> Void
     let openCar: (String) -> Void
+    /// Typing began: what is found stands under the field, so the question goes up where the keyboard doesn't cover it.
+    var typing: () -> Void = {}
 }
 
 struct AccountQuestionSection: View {
@@ -17,6 +19,8 @@ struct AccountQuestionSection: View {
     /// The profile's own read of the assistants.
     let agents: MyAgents?
     let steps: AccountSteps
+    /// The question's own row, for a list that scrolls to it.
+    static let rowID = "account.question"
     @ObservedObject private var setup = AccountSetup.shared
     @State private var skipping = false
 
@@ -35,6 +39,7 @@ struct AccountQuestionSection: View {
                 if let gives = way.gives { Text(gives).font(.subheadline).foregroundStyle(.secondary) }
             }
             .padding(.vertical, 2)
+            .id(Self.rowID)
             AccountControl(way: way, cars: Array(cars.prefix(5)), agents: agents, steps: steps)
         } footer: {
             // A skip or a claim that didn't go through: the question is still there, and this says why.
@@ -60,15 +65,15 @@ struct AccountControl: View {
     var body: some View {
         switch way.kind {
         case .car:
-            StartCarLine(openPage: steps.openCar) { car in
+            StartCarLine(openPage: steps.openCar, typing: steps.typing) { car in
                 steps.addPhotos(car)
                 Task { await AccountSetup.shared.load() }
             }
         case .auctionName:
-            AuctionNameFinder()
+            AuctionNameFinder(typing: steps.typing)
         // Photos go onto a car, so without one this starts with the car.
         case .photos where cars.isEmpty:
-            StartCarLine(openPage: steps.openCar, onCar: steps.addPhotos)
+            StartCarLine(openPage: steps.openCar, typing: steps.typing, onCar: steps.addPhotos)
         case .photos:
             ForEach(cars) { car in
                 Button { steps.addPhotos(.init(id: car.id, title: car.name ?? "Your car", page: car.detail)) } label: {
@@ -94,6 +99,8 @@ struct AccountControl: View {
 
 /// Finds a name at the auction houses as it is typed, and says it is theirs after a confirmation.
 struct AuctionNameFinder: View {
+    var typing: () -> Void = {}
+    @FocusState private var focused: Bool
     @State private var text = ""
     /// What was asked and what came back; nil before the first answer.
     @State private var answer: (term: String, read: JobLoad<AuctionNames>)?
@@ -108,6 +115,8 @@ struct AuctionNameFinder: View {
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
+                .focused($focused)
+                .onChange(of: focused) { if focused { typing() } }
                 .accessibilityIdentifier("auctionName.input")
             if term.count > 1, answer?.term != term { ProgressView() }
         }
@@ -143,7 +152,7 @@ struct AuctionNameFinder: View {
         claiming = true; refused = nil
         defer { claiming = false }
         if case .refused(let why) = await AccountPathReaders.claim(name) { refused = why; return }
-        text = ""
+        text = ""; focused = false
         await AccountSetup.shared.load()
     }
 }

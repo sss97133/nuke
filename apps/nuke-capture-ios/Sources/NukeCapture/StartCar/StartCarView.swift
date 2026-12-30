@@ -122,6 +122,7 @@ struct StartCarView: View {
 /// The line that starts a car, and what the server says when it can't.
 struct StartCarLine: View {
     let openPage: (String) -> Void
+    var typing: () -> Void = {}
     let onCar: (StartCarView.Car) -> Void
 
     @AppStorage(StartCar.pendingTextKey) private var pendingText = ""
@@ -138,6 +139,7 @@ struct StartCarLine: View {
             .autocorrectionDisabled()
             .submitLabel(.go)
             .focused($focused)
+            .onChange(of: focused) { if focused { typing() } }
             .onSubmit { Task { await begin() } }
             .onAppear { if text.isEmpty { text = pendingText } }
             .accessibilityIdentifier("startCar.input")

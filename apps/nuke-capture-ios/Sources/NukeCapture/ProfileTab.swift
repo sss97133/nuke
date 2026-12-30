@@ -389,7 +389,9 @@ struct ProfileView: View {
         return asked.kind == .assistant && asked.offered(loadedAgents).isEmpty ? nil : asked
     }
 
-    var body: some View {
+    var body: some View { ScrollViewReader { document($0) } }
+
+    private func document(_ scroll: ScrollViewProxy) -> some View {
         List {
             // THE PHOTO RECORD — the headline (owner, 2026-11-12: "Good to see the 82k images. Bad
             // everything else"). The count on the record, how long it has been kept, photos per month
@@ -415,7 +417,8 @@ struct ProfileView: View {
 
             if let question {
                 AccountQuestionSection(way: question, cars: setup.paths(for: userId)?.cars ?? [], agents: loadedAgents,
-                                       steps: AccountSteps(addPhotos: { photosFor = $0 }, openCar: { openLiveVehicleId = $0 }))
+                                       steps: AccountSteps(addPhotos: { photosFor = $0 }, openCar: { openLiveVehicleId = $0 },
+                                                           typing: { showQuestion(scroll) }))
             }
 
             if isOwn {
@@ -558,6 +561,8 @@ struct ProfileView: View {
             }
         }
         .navigationDestination(isPresented: $showGarage) { GarageView(userId: userId) }
+        // An answer changes the list above and below it. The next question stays where the last one was read.
+        .onChange(of: question?.path) { before, now in if before != nil, now != nil { showQuestion(scroll) } }
         .sheet(item: $photosFor, onDismiss: { Task { await setup.load(); await loadGarage() } }) { car in
             NavigationStack { StartCarView(userId: userId, car: car) { _ in photosFor = nil } }
         }
@@ -588,6 +593,14 @@ struct ProfileView: View {
         }
         .onChange(of: libraryIngest.running) { _, running in
             if !running && isOwn { Task { await loadPhotoEvidence() } }
+        }
+    }
+
+    /// After the pass that changed the rows, so the list knows where the question is now.
+    private func showQuestion(_ scroll: ScrollViewProxy) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation { scroll.scrollTo(AccountQuestionSection.rowID, anchor: .top) }
         }
     }
 

@@ -25,6 +25,11 @@ final class AccountPathsUITests: XCTestCase {
     private func question(_ words: String, _ app: XCUIApplication, line: UInt = #line) {
         let shown = app.staticTexts.matching(NSPredicate(format: "identifier == 'account.question' AND label == %@", words)).firstMatch
         XCTAssertTrue(shown.waitForExistence(timeout: 12), "not asked: \(words)\n\(app.debugDescription)", line: line)
+        // Asked where it is read: under the bar, not scrolled away by the answer before it.
+        let bar = app.navigationBars.firstMatch.frame.maxY
+        let end = Date().addingTimeInterval(5)
+        while !(shown.exists && shown.frame.minY > bar && shown.frame.maxY < app.frame.maxY), Date() < end { usleep(200_000) }
+        XCTAssertTrue(shown.exists && shown.frame.minY > bar && shown.frame.maxY < app.frame.maxY, "out of sight: \(words)", line: line)
     }
 
     private func row(_ way: String, _ says: String, _ app: XCUIApplication, line: UInt = #line) {
@@ -51,6 +56,8 @@ final class AccountPathsUITests: XCTestCase {
         let mine = app.buttons["auctionName.claim.20000000-0000-4000-8000-000000000601"].firstMatch
         XCTAssertTrue(mine.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["Bring a Trailer · 2 listed · 1 won · 4 bids and comments"].exists, app.debugDescription)
+        let keys = app.keyboards.firstMatch
+        if keys.exists { XCTAssertLessThan(mine.frame.maxY, keys.frame.minY, "the first name is under the keyboard") }
         keep("3 names", app)
         mine.tap()
         let yes = app.buttons["Yes, it's me"].firstMatch
@@ -87,7 +94,7 @@ final class AccountPathsUITests: XCTestCase {
         keep("9 auction name", app)
         back.tap()
         XCTAssertTrue(back.waitForNonExistence(timeout: 8), app.debugDescription)
-        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars["Auction name"].buttons.firstMatch.tap()
         row("auction_name", "None yet", app)
         app.buttons["Done"].firstMatch.tap()
         question("Which auction name is yours?", app)
