@@ -176,21 +176,17 @@ COMMENT ON FUNCTION public.get_vehicle_days(uuid) IS
 REVOKE ALL ON FUNCTION public.get_vehicle_days(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_vehicle_days(uuid) TO anon, authenticated, service_role;
 
--- The job that says where a session was now also puts it on its day.
-DO $job$
-BEGIN
-  PERFORM cron.unschedule(jobid) FROM cron.job WHERE jobname = 'place-work-sessions';
-  PERFORM cron.schedule('place-work-sessions', '22,52 * * * *',
-    $cmd$SET lock_timeout = '5s'; SELECT public.work_sessions_place_from_library(b.user_id) FROM (SELECT m.user_id FROM public.library_career_map_builds m ORDER BY m.built_at DESC LIMIT 5) b; SELECT public.work_sessions_set_longitude(u.user_id) FROM (SELECT w.user_id FROM public.work_sessions w WHERE w.user_id IS NOT NULL GROUP BY 1 ORDER BY max(w.updated_at) DESC LIMIT 20) u;$cmd$);
-END
-$job$;
-
-SELECT public.job_registry_register('place-work-sessions', 'library',
-  'Sets work_sessions.place_id from the car''s own located photos, else from the person''s library around the session, for the five most recently built maps. Then sets at_longitude, and with it the days, for the 20 people whose sessions changed last.',
-  9000, 2, 0.2, interval '1 day', 0.02,
+-- The job that says where a session was now also puts it on its day. It is scheduled and registered already (20261230021000): the same name takes the new
+-- command, and its budget is restated.
+SELECT cron.schedule('place-work-sessions', '22,52 * * * *',
+  $cmd$SET lock_timeout = '5s'; SELECT public.work_sessions_place_from_library(b.user_id) FROM (SELECT m.user_id FROM public.library_career_map_builds m ORDER BY m.built_at DESC LIMIT 5) b; SELECT public.work_sessions_set_longitude(u.user_id) FROM (SELECT w.user_id FROM public.work_sessions w WHERE w.user_id IS NOT NULL GROUP BY 1 ORDER BY max(w.updated_at) DESC LIMIT 20) u;$cmd$);
+SELECT public.job_registry_set_budget('place-work-sessions', 9000, 2, 0.2, interval '1 day', 0.02,
   'Two runs an hour. The place step took 3.1 s at most over its first 16 runs and the days step reads one person''s 2,083 sessions in 0.4 s, 2026-12-30. Each step is a statement of its own inside the role''s 10 s statement_timeout, which the job does not raise.',
-  'migration 20261230133412_vehicle_days', false, 3,
-  'supabase/migrations/20261230133412_vehicle_days.sql');
+  'migration 20261230133412_vehicle_days');
+UPDATE public.job_registry
+   SET purpose = 'Sets work_sessions.place_id from the car''s own located photos, else from the person''s library around the session, for the five most recently built maps. Then sets at_longitude, and with it the days, for the 20 people whose sessions changed last.',
+       defined_in = 'supabase/migrations/20261230133412_vehicle_days.sql'
+ WHERE jobname = 'place-work-sessions';
 
 CREATE OR REPLACE FUNCTION public.get_vehicle_contribution_days(p_vehicle_id uuid)
  RETURNS TABLE(day date, kind text, n integer)
