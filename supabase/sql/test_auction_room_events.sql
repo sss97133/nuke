@@ -74,6 +74,10 @@ SELECT pg_temp.ok('no cursor: ten minutes; an old one: thirty', (SELECT (r ->> '
   AND (SELECT (r ->> 'from')::timestamptz = (r ->> 'as_of')::timestamptz - interval '30 minutes' FROM (SELECT public.auction_room_events('2020-01-01') r) x));
 SELECT pg_temp.ok('a cursor from the future returns nothing and does not move on', (SELECT r -> 'events' = '[]' AND r ->> 'next' = r ->> 'as_of' FROM (SELECT public.auction_room_events(now() + interval '1 day') r) x));
 
+SELECT pg_temp.say('burst', n, make_interval(secs => 9 - n), 'observation', 'now') FROM generate_series(1, 8) n;
+SELECT pg_temp.ok('a full page does not pass the guard', (SELECT (r ->> 'more')::boolean AND r ->> 'next' = to_jsonb((r ->> 'as_of')::timestamptz - interval '15 seconds') #>> '{}' FROM (SELECT public.auction_room_events(now() - interval '20 seconds', 4) r) x));
+SELECT pg_temp.ok('asked from the guard it goes on', (SELECT (r ->> 'more')::boolean AND (r ->> 'next')::timestamptz > (r ->> 'as_of')::timestamptz - interval '15 seconds' FROM (SELECT public.auction_room_events(now() - interval '15 seconds', 4) r) x));
+
 -- pages: 25 minutes back there are 20 bids by comment row, 5 at one instant, and 6 the tape alone has between them
 SELECT pg_temp.say('page', 100 + n, interval '25 minutes' - make_interval(secs => CASE WHEN n BETWEEN 8 AND 12 THEN 8 ELSE n END), 'bid', '$1', 100 + n) FROM generate_series(1, 20) n;
 SELECT pg_temp.tape('page', 'public-live:9:comment:' || (200 + n) || ':a', jsonb_build_object('public_live_frame', jsonb_build_object('data', jsonb_build_object('comment', jsonb_build_object('id', 200 + n, 'bidAmount', 200 + n)))),

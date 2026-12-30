@@ -85,7 +85,9 @@ BEGIN
            coalesce((SELECT max(p.arrived) FROM page p), v_since) AS last_at
   )
   SELECT jsonb_build_object('v', 1, 'as_of', v_now, 'from', v_since, 'more', t.more,
-    'next', CASE WHEN t.more THEN t.last_at ELSE greatest(v_since, v_now - interval '15 seconds') END,
+    -- A full page stops at the same guard; asked again from there it goes on past it, so paging always ends.
+    'next', CASE WHEN t.more AND (t.last_at <= v_now - interval '15 seconds' OR v_since >= v_now - interval '15 seconds') THEN t.last_at
+                 ELSE greatest(v_since, v_now - interval '15 seconds') END,
     'events', coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
         'id', p.lot || '#' || p.native, 'kind', p.kind, 'lot', p.lot, 'url', p.url, 'vehicle_id', p.vehicle_id, 'house', p.house,
         'amount', p.amount, 'currency', p.currency, 'user', p.username, 'seller', p.seller,
