@@ -97,7 +97,7 @@ Deno.test("an unsigned reader that is refused stops at once, says what the shop 
   const { pieces, reading } = await read(s);
   assertEquals([s.paths(), s.slept, pieces.length], [["/meta.json", page(1)], [1000], 0]);
   assertEquals(reading.refused, { status: 429, path: page(1), at: "2026-12-30T06:00:02.400Z", retry_after_s: 60, wants: "signature" });
-  assertMatch(reading.stopped!, /answered 429: the shop lets in only crawlers its owner has signed/);
+  assertMatch(reading.stopped!, /answered 429: it asked for a crawler signature/);
   assert(s.asked.every((a) => !new Headers(a.init.headers).has("user-agent"))); // under the runtime's own name
 });
 
