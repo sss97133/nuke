@@ -420,6 +420,20 @@ Standing rules the code carries:
   `NUKE_DEBUG_SCREEN=photo-days` (with `NUKE_DEBUG_SITE=lat,lon,radius`, `NUKE_DEBUG_PHOTO_YEAR`,
   `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it over the simulator's own library; `ignition-days` shows the first run's
   step (no session, no site write, Continue inert).
+- **Photos opens on the years** (`Career/`). Every year is one row of the same day squares, all on one scale: a full
+  square is a day with work on record (`work_sessions`), a dot is a day with photos only, the colour is the place, and
+  the line under the squares is the stays from `library_career_map()`. A stay joins gaps up to 30 days, so it never
+  colours a single day; when the map sends `years[].days` (one letter per day) the dots take their place's colour and
+  the line goes. Three places have a colour, chosen by days and ordered by when they began; the rest are grey. A year
+  opens in place: bigger squares, its places, its cars. Cars are counted after following merges, and work on removed
+  or unreadable records is listed apart. Read `work_sessions` with `user_id` = the signed-in person: row security also
+  returns other people's sessions on a shared car (`CareerRecord.take` drops them again). "Right" goes through
+  `WorkDaySignEngine`, which rechecks the days before `confirm_work_sessions_bulk`; Undo clears only what that tap
+  confirmed. Nothing in the database records "not right" yet: the id, the reason and the time stay on the phone
+  (`WorkDaySkips`), and the screen says so. A place is named with `record_library_place_name`, offered only when the
+  map's places carry `named_by`; never write `user_sites` for it. The phone's own photo days add dots when Photos
+  access is on and are sent nowhere. The camera roll is one tap away (`photos.library`). Fixture scenarios: `career`,
+  `career-days`, `career-stale`, `career-not-built`, `career-fails` (`CareerFixtures.swift`, an invented library).
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled
   out of Release: `NUKE_DEBUG_VEHICLE_ID=<uuid>` roots on a profile as anon, `NUKE_DEBUG_SCREEN=app|
@@ -606,6 +620,7 @@ Sources/NukeCapture/
   NukeCaptureApp.swift             @main; BGAppRefreshTask register/schedule; routing
   SignInView.swift                 sign in / sign out / account deletion (5.1.1(v))
   TodayView.swift                  native value screen: counters, thumbs, Sync Now (CaptureSections)
+  Career/                          the Photos tab's first screen: every year by place, cars and work days
   Work/WorkConsoleView.swift       the Work tab: signature queue, jobs in motion, Capture
   Work/WorkSessionSignSheet.swift  confirm one work day (confirm_work_session), explicit button
   Account/ProviderLinkView.swift   technician-profile link: my_identity_read claims + self-claim filing

@@ -1,0 +1,281 @@
+import Supabase
+import XCTest
+@testable import NukeCapture
+
+/// The Photos tab's record and fold. Every place, car and day here is invented.
+final class CareerRecordTests: XCTestCase {
+    private let me = "00000000-0000-4000-8000-0000000000d1", other = "00000000-0000-4000-8000-0000000000d9"
+    private func day(_ s: String) -> Int { BuildBarcode.epochDay(s)! }
+
+    private func map(_ json: String) throws -> CareerRecord {
+        var record = CareerRecord()
+        record.take(try JSONDecoder().decode(CareerMapWire.self, from: Data(json.utf8)))
+        return record
+    }
+
+    private func place(_ id: String, days: Int, rank: Int, spans: [(String, String)] = [], extra: String = "") -> String {
+        let runs = spans.map { #"{"first_day":"\#($0.0)","last_day":"\#($0.1)","days_present":3,"photos":9}"# }.joined(separator: ",")
+        return #"{"place_id":"\#(id)","rank":\#(rank),"days_present":\#(days),"photos":\#(days * 10),"spans":[\#(runs)]\#(extra)}"#
+    }
+    private func year(_ y: Int, located: Int = 0, days: String? = nil, _ places: [String]) -> String {
+        #"{"year":\#(y),"dated_rows":100,"located_days":\#(located)\#(days.map { #","days":"\#($0)""# } ?? ""),"top_places":[\#(places.joined(separator: ","))]}"#
+    }
+    private func current(_ years: [String]) -> String { #"{"user_id":"u","status":"current","years":[\#(years.joined(separator: ","))]}"# }
+    private func session(_ id: String, _ date: String, car: String = "car", place: String? = "a", user: String? = nil, photos: Int = 1, confirmed: Bool = false) -> CareerSessionWire {
+        .init(id: id, user_id: user ?? me, session_date: date, vehicle_id: car, place_id: place,
+              owner_confirmed_at: confirmed ? "2030-01-01T00:00:00Z" : nil, image_count: photos)
+    }
+    private func carRow(_ id: String, into: String? = nil, deleted: Bool = false) -> CareerCarWire {
+        .init(id: id, year: 1970, make: "Fixture", model: id, primary_image_url: nil, deleted_at: deleted ? "2030-01-01" : nil, merged_into_vehicle_id: into)
+    }
+
+    // MARK: The wire
+
+    func testStatesAndTheKeysThatMayBeMissing() throws {
+        let empty = try map(#"{"user_id":"u","status":"not_built","inherits":{"library_inventory":{"rows":0}}}"#)
+        XCTAssertEqual(empty.status, .notBuilt)
+        XCTAssertTrue(empty.years.isEmpty)
+        XCTAssertFalse(empty.canName)
+
+        let stale = try map(#"{"status":"stale","years":[],"definitions":{"day":"words"},"inherits":{"library_career_map_builds":{"built_at":"2031-02-03T04:05:06.123456+00:00"}}}"#)
+        XCTAssertEqual(stale.status, .stale)
+        XCTAssertEqual(stale.builtAt, ISO8601DateFormatter().date(from: "2031-02-03T04:05:06Z"))
+        XCTAssertEqual(stale.definitions, ["day": "words"])
+    }
+
+    /// The key says the server takes names, also when no place has one.
+    func testNamingShowsOnlyWhenTheServerTakesNames() throws {
+        XCTAssertFalse(try map(current([year(2030, [place("a", days: 3, rank: 1)])])).canName)
+        XCTAssertTrue(try map(current([year(2030, [place("a", days: 3, rank: 1, extra: #","named_by":null"#)])])).canName)
+    }
+
+    func testAPlaceIsItsNameThenItsAreaThenUnnamedAndUnreadIsNotUnnamed() throws {
+        var record = try map(current([year(2030, [
+            place("a", days: 3, rank: 1, extra: #","name":"Test Yard","area":"Sampleton","name_ambiguous":true"#),
+            place("b", days: 2, rank: 2, extra: #","name":" ","area":"Sampleton""#), place("c", days: 1, rank: 3)])]))
+        XCTAssertEqual(record.label("a"), "Test Yard")
+        XCTAssertEqual(record.places["a"]?.unsure, true)
+        XCTAssertEqual(record.label("b"), "Sampleton")
+        XCTAssertEqual(record.label("c"), "Unnamed place")
+        XCTAssertNil(record.label("d"), "a place that wasn't read is not an unnamed one")
+        record.take([.init(user_id: me, place_id: "a", place: "Other words", area: nil), .init(user_id: me, place_id: "d", place: "Far Shop", area: nil),
+                     .init(user_id: other, place_id: "e", place: "Not mine", area: nil)], user: me)
+        XCTAssertEqual(record.label("a"), "Test Yard", "the map's own words stay")
+        XCTAssertEqual(record.label("d"), "Far Shop")
+        XCTAssertNil(record.label("e"))
+    }
+
+    // MARK: Whose days
+
+    func testAnotherPersonsDayOnTheSameCarIsNeverMine() {
+        var record = CareerRecord()
+        record.take([session("mine", "2030-05-01"), session("theirs", "2030-05-02", user: other), session("mine", "2030-05-01")], total: 1, user: me.uppercased())
+        XCTAssertEqual(record.sessions.map(\.id), ["mine"], "and a row that came on two pages counts once")
+        XCTAssertEqual(record.sessionsUnread, 0)
+        record.take([session("mine", "2030-05-01")], total: 4, user: me)
+        XCTAssertEqual(record.sessionsUnread, 3)
+        XCTAssertEqual(CareerFold.years(record, device: nil, today: day("2030-12-31")).first?.workDays, 1)
+    }
+
+    func testWorkFollowsAMergedCarAndSaysWhenACarIsGoneOrCannotBeRead() {
+        var record = CareerRecord()
+        record.take([session("1", "2030-05-01", car: "copy"), session("2", "2030-05-02", car: "kept"), session("3", "2030-05-03", car: "gone"),
+                     session("4", "2030-05-04", car: "hidden"), session("5", "2030-05-05", car: "loop")], total: 5, user: me)
+        record.take([carRow("copy", into: "middle", deleted: true), carRow("kept"), carRow("gone", deleted: true), carRow("loop", into: "loop")])
+        XCTAssertEqual(record.missingCars, ["hidden", "middle"])
+        record.take([carRow("middle", into: "kept", deleted: true)])
+        XCTAssertEqual(record.owner("copy").id, "kept")
+        XCTAssertEqual(record.owner("gone"), .removed)
+        XCTAssertEqual(record.owner("hidden"), .unread)
+        XCTAssertEqual(record.owner("loop"), .removed)
+        let year = CareerFold.years(record, device: nil, today: day("2030-12-31"))[0]
+        XCTAssertEqual(year.cars.map(\.id), ["kept", "unread", "removed"], "cars first, then the newest of what can't be opened")
+        XCTAssertEqual(year.cars[0].days, 2)
+        XCTAssertEqual(year.carCount, 1)
+        XCTAssertEqual(CareerFold.totals([year]).cars, 1)
+        XCTAssertEqual(CareerFold.totals([year]).workDays, 5)
+    }
+
+    // MARK: Days and years
+
+    func testAStayOverNewYearIsDrawnInBothYearsAndCutAtEach() throws {
+        let runs = [("2029-12-20", "2030-01-10"), ("2030-03-01", "2030-03-02")]
+        let record = try map(current([year(2029, [place("a", days: 9, rank: 1, spans: [runs[0]])]), year(2030, [place("a", days: 9, rank: 1, spans: runs)])]))
+        let years = CareerFold.years(record, device: nil, today: day("2031-06-01"))
+        XCTAssertEqual(years.map(\.year), [2030, 2029])
+        XCTAssertEqual(years[0].bands, [.init(place: "a", first: day("2030-01-01"), last: day("2030-01-10")), .init(place: "a", first: day("2030-03-01"), last: day("2030-03-02"))])
+        XCTAssertEqual(years[1].bands, [.init(place: "a", first: day("2029-12-20"), last: day("2029-12-31"))])
+        XCTAssertTrue(years.allSatisfy { $0.marks.isEmpty }, "a stay is not proof of any day in it")
+    }
+
+    func testDayLettersPointAtThisYearsPlacesAndALeapYearHas366() throws {
+        XCTAssertEqual(CareerDay.length(2032), 366)
+        let letters = "12ou" + String(repeating: ".", count: 361) + "1"
+        let runs = [("2032-01-01", "2032-01-02")]
+        let record = try map(current([year(2032, days: letters, [place("b", days: 4, rank: 2, spans: runs), place("a", days: 9, rank: 1, spans: runs)])]))
+        let y = CareerFold.years(record, device: nil, today: day("2033-01-01"))[0]
+        let jan1 = day("2032-01-01")
+        XCTAssertEqual(y.marks, [jan1: .photos("a"), jan1 + 1: .photos("b"), jan1 + 2: .photos(nil), jan1 + 3: .photos(nil), day("2032-12-31"): .photos("a")])
+        XCTAssertTrue(y.bands.isEmpty, "the days say it themselves")
+        // A string of the wrong length would shift every day, so it is not used.
+        XCTAssertNil(try map(current([year(2031, days: letters, [])])).years[0].letters)
+    }
+
+    func testWorkOutranksPhotosAndThisYearStopsToday() throws {
+        var record = try map(current([year(2030, days: "1" + String(repeating: ".", count: 363) + "1", [place("a", days: 2, rank: 1)])]))
+        record.take([session("1", "2030-01-01", place: "b", photos: 2), session("2", "2030-01-01", place: "a", photos: 5), session("3", "2030-01-02", place: nil),
+                     session("4", "2030-11-30")], total: 4, user: me)
+        let phone = PhotoDays.fold(["2030-01-02", "2030-01-03"].map { PhotoFact(id: $0, date: PhotoDaysWords.dayDate(day($0)).addingTimeInterval(43_200), lat: nil, lon: nil) },
+                                   sites: [], calendar: utc, now: PhotoDaysWords.dayDate(day("2030-06-15")))
+        let y = CareerFold.years(record, device: phone, today: day("2030-06-15"))[0]
+        XCTAssertEqual(y.marks, [day("2030-01-01"): .work("a"), day("2030-01-02"): .work(nil), day("2030-01-03"): .photos(nil)])
+        XCTAssertEqual(y.length, 166)
+        XCTAssertEqual(y.workDays, 2)
+    }
+
+    func testEachSourceStandsAlone() throws {
+        let phone = PhotoDays.fold([PhotoFact(id: "p", date: PhotoDaysWords.dayDate(day("2030-05-05")).addingTimeInterval(43_200), lat: nil, lon: nil)], sites: [], calendar: utc,
+                                   now: PhotoDaysWords.dayDate(day("2030-06-15")))
+        let device = CareerFold.years(nil, device: phone, today: day("2030-06-15"))
+        XCTAssertEqual(device.map(\.known), [1])
+        XCTAssertEqual(device[0].cars, [])
+        let server = CareerFold.years(try map(current([year(2030, located: 80, [place("a", days: 80, rank: 1)])])), device: nil, today: day("2030-06-15"))
+        XCTAssertEqual(server.map(\.known), [80], "located days count before any square is drawn")
+        XCTAssertTrue(CareerFold.years(nil, device: nil, today: 0).isEmpty)
+    }
+
+    func testThinOldYearsFoldTogetherAndASmallLibraryFoldsNothing() throws {
+        let years = [year(2010, located: 9, []), year(2012, located: 40, []), year(2020, located: 5, []), year(2029, located: 200, []), year(2030, located: 100, [])]
+        let split = CareerFold.split(CareerFold.years(try map(current(years)), device: nil, today: day("2030-12-31")))
+        XCTAssertEqual(split.shown.map(\.year), [2030, 2029, 2020, 2012], "a thin year between full ones keeps its place")
+        XCTAssertEqual(split.earlier.map(\.year), [2010])
+        let small = CareerFold.split(CareerFold.years(try map(current([year(2029, located: 1, []), year(2030, located: 6, [])])), device: nil, today: day("2030-12-31")))
+        XCTAssertTrue(small.earlier.isEmpty)
+    }
+
+    func testThreePlacesGetAColourInTheOrderTheyBegan() throws {
+        let record = try map(current([
+            year(2029, [place("old", days: 50, rank: 1, spans: [("2029-01-01", "2029-06-01")]), place("few", days: 2, rank: 2, spans: [("2029-02-01", "2029-02-02")])]),
+            year(2030, [place("new", days: 90, rank: 1, spans: [("2030-02-01", "2030-06-01")]), place("mid", days: 60, rank: 2, spans: [("2029-08-01", "2030-01-01")])])]))
+        XCTAssertEqual(CareerFold.hues(record), ["old": 0, "mid": 1, "new": 2])
+        XCTAssertTrue(CareerFold.hues(nil).isEmpty)
+    }
+
+    // MARK: The grid
+
+    func testEveryDayHasOneSquareInEveryYear() {
+        for year in 1990...2060 {
+            let length = CareerDay.length(year), whole = CareerWeeks.year(CareerDay.jan1(year), length: length)
+            XCTAssertLessThanOrEqual(whole.first + length, 54 * 7, "\(year)")
+            let halves = CareerWeeks.halves(year, length: length)
+            XCTAssertEqual(halves.map(\.count).reduce(0, +), length)
+            for half in halves { XCTAssertLessThanOrEqual(half.first + half.count, 28 * 7, "\(year)") }
+        }
+        XCTAssertEqual(CareerWeeks.halves(2030, length: 40).map(\.count), [40], "a year that has just begun has one half")
+        let half = CareerWeeks.halves(2030, length: 365)[1], unit = 280 / (28 - 0.16)
+        for day in half.start...half.end {
+            let square = half.square(day)!
+            XCTAssertEqual(half.day(at: CGPoint(x: (Double(square / 7) + 0.4) * unit, y: (Double(square % 7) + 0.4) * unit), width: 280), day)
+        }
+        XCTAssertNil(half.square(half.start - 1))
+        XCTAssertNil(half.day(at: CGPoint(x: -1, y: 0), width: 280))
+    }
+
+    func testWordsAndKeys() {
+        XCTAssertEqual(CareerDay.key(day("2032-02-29")), "2032-02-29")
+        XCTAssertEqual(CareerWords.name(.removed), "Removed records")
+        XCTAssertEqual(CareerWords.workDays(1), "1 work day")
+        XCTAssertNil(CareerDay.instant("yesterday"))
+    }
+
+    // MARK: The invented library agrees with itself
+
+    func testTheFixtureMapKeepsTheServersOwnChecks() throws {
+        let today = day("2030-10-10"), library = CareerFixtures.make(today: today)
+        let data = try JSONSerialization.data(withJSONObject: CareerFixtures.map(library, days: true))
+        var record = CareerRecord()
+        record.take(try JSONDecoder().decode(CareerMapWire.self, from: data))
+        XCTAssertEqual(record.years.count, 13)
+        for y in record.years {
+            let letters = try XCTUnwrap(y.letters)
+            XCTAssertEqual(letters.count, CareerDay.length(y.year))
+            XCTAssertEqual(letters.filter { $0.isNumber || $0 == "o" }.count, y.locatedDays, "placed days add up to the year's located days")
+        }
+    }
+
+    // MARK: What is kept
+
+    func testTheSavedRecordOpensForItsOwnAccountOnly() {
+        let store = SavedCareer(file: URL.temporaryDirectory.appending(path: "career-test-\(UUID().uuidString).json"))
+        defer { try? FileManager.default.removeItem(at: store.file) }
+        XCTAssertNil(store.read(user: me))
+        var record = CareerRecord()
+        record.take([session("1", "2030-05-01", confirmed: true)], total: 1, user: me)
+        store.write(record, user: me.uppercased())
+        XCTAssertEqual(store.read(user: me), record)
+        XCTAssertNil(store.read(user: other))
+    }
+
+    private var utc: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = .gmt; return c }
+}
+
+/// "Right" goes through the work-day engine and its recheck. "Not right" stays on the phone.
+@MainActor
+final class CareerAnswerTests: XCTestCase {
+    private let me = "00000000-0000-4000-8000-0000000000d1"
+    private func rows(_ ids: [String]) -> [WorkDaySignEngine.WorkDay] {
+        CareerReader.workDays(ids.enumerated().map { .init(id: $0.element, day: 20_000 - $0.offset, car: "car", place: nil, photos: 1, confirmed: false) })
+    }
+    private func defaults() -> UserDefaults {
+        let suite = "CareerAnswerTests." + UUID().uuidString, store = UserDefaults(suiteName: suite)!
+        addTeardownBlock { store.removePersistentDomain(forName: suite) }
+        return store
+    }
+
+    func testShownDaysAreCheckedAgainBeforeTheyAreConfirmed() async throws {
+        var sent: [[String]] = [], fresh = rows(["a", "b"])
+        let engine = WorkDaySignEngine(defaults: defaults(), account: { self.me }, read: { _ in fresh }, confirmBatch: { sent.append($0); return $0.count })
+        engine.show(rows(["a", "b"]))
+        let first = try XCTUnwrap(engine.batch())
+        let ok = await engine.signBatch(first, selected: ["a", "b"])
+        XCTAssertTrue(ok)
+        XCTAssertEqual(sent, [["a", "b"]])
+
+        // One of the days was confirmed or taken away elsewhere since it was drawn.
+        fresh = rows(["a"])
+        engine.show(rows(["a", "b"]))
+        let second = try XCTUnwrap(engine.batch())
+        let changed = await engine.signBatch(second, selected: ["a", "b"])
+        XCTAssertFalse(changed)
+        XCTAssertEqual(sent.count, 1, "nothing was sent")
+        XCTAssertEqual(engine.note, "These days changed. Review the current list before confirming.")
+    }
+
+    func testAPartialAnswerIsNotAYes() async throws {
+        let engine = WorkDaySignEngine(defaults: defaults(), account: { self.me }, read: { _ in self.rows(["a", "b"]) }, confirmBatch: { _ in 1 })
+        engine.show(rows(["a", "b"]))
+        let batch = try XCTUnwrap(engine.batch())
+        let ok = await engine.signBatch(batch, selected: ["a", "b"])
+        XCTAssertFalse(ok)
+        XCTAssertEqual(engine.note, "1 of 2 confirmed. Check the remaining days.")
+    }
+
+    func testNotRightKeepsTheDayTheReasonAndTheTimeForThisAccount() {
+        let store = defaults(), at = Date(timeIntervalSince1970: 1_900_000_000), skips = WorkDaySkips()
+        skips.set(true, ids: ["A", "b", ""], reason: .car, for: me, in: store, now: at)
+        XCTAssertEqual(skips.ids(for: me, in: store), ["a", "b"], "the same list the inbox and the work days read")
+        XCTAssertEqual(skips.notes(for: me.uppercased(), in: store), ["a": .init(reason: .car, at: at), "b": .init(reason: .car, at: at)])
+        XCTAssertTrue(skips.notes(for: "someone else", in: store).isEmpty)
+        skips.set(true, id: "a", for: me, in: store)
+        XCTAssertNil(skips.notes(for: me, in: store)["a"], "a plain skip gives no reason")
+        skips.set(false, ids: ["a", "b"], for: me, in: store)
+        XCTAssertTrue(skips.ids(for: me, in: store).isEmpty)
+        XCTAssertTrue(skips.notes(for: me, in: store).isEmpty)
+    }
+
+    func testNamingFailuresSayWhatToDo() {
+        XCTAssertEqual(CareerReader.namingFailure(PostgrestError(code: "22001", message: "")), "Use 80 characters or fewer.")
+        XCTAssertEqual(CareerReader.namingFailure(PostgrestError(code: "P0002", message: "")), "This place has changed. Pull down to refresh.")
+        XCTAssertEqual(CareerReader.namingFailure(URLError(.timedOut)), "Couldn’t save the name. Try again.")
+    }
+}

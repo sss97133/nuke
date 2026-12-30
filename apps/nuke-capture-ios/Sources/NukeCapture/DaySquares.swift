@@ -11,8 +11,12 @@ struct DaySquares: View {
     var first = 0
     let count: Int
     /// Heat step by square. A day that happened with nothing recorded is heat 0, never a gap.
-    let heat: [Int: Int]
+    var heat: [Int: Int] = [:]
     var outlines: [(square: Int, color: Color)] = []
+    /// Squares that say which, not how much: their own colour, or a dot of it for the lesser kind of day.
+    var marks: [Int: Mark] = [:]
+
+    struct Mark: Equatable { let color: Color; var dot = false }
 
     private static let bleed: CGFloat = 2
 
@@ -35,6 +39,11 @@ struct DaySquares: View {
             }
             for (i, step) in heat {
                 context.fill(Path(roundedRect: rect(i), cornerRadius: radius), with: .color(HeatRamp.color(step)))
+            }
+            for (i, mark) in marks {
+                let inset = mark.dot ? -side * 0.24 : 0
+                context.fill(Path(roundedRect: rect(i, inset: inset), cornerRadius: mark.dot ? side * 0.26 : radius),
+                             with: .color(mark.color))
             }
             for o in outlines {
                 context.stroke(Path(roundedRect: rect(o.square, inset: unit * 0.08), cornerRadius: unit * 0.2),

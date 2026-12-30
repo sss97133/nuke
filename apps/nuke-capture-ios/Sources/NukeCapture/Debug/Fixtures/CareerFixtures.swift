@@ -1,0 +1,249 @@
+// CareerFixtures.swift — an invented photo library for the Photos tab: ten full years, three thin old ones, six places
+// and twenty-four cars that exist nowhere. The map is computed from the invented days by the server's own rules (runs
+// joined over gaps up to 30 days, places ranked by days, one letter per day), so its numbers agree with each other.
+// Scenarios: career, career-days (the map also sends each day's place), career-stale, career-not-built, career-fails.
+// DEBUG only; shared with the unit tests.
+
+#if DEBUG
+import UIKit
+
+enum CareerFixtures {
+    static var scenario: String { FixtureBackend.scenario }
+    static var enabled: Bool { scenario.hasPrefix("career") }
+
+    struct Spot { let name: String?, area: String?, unsure: Bool }
+    static let spots = [
+        Spot(name: "Fixture Bay", area: "Sampleton", unsure: false), Spot(name: nil, area: "Exampleville", unsure: false),
+        Spot(name: "Test Yard", area: "Sampleton", unsure: true), Spot(name: nil, area: nil, unsure: false),
+        Spot(name: nil, area: "Port Placeholder", unsure: false), Spot(name: nil, area: "Demo Springs", unsure: false),
+    ]
+    static func place(_ n: Int) -> String { "00000000-0000-4000-8000-0000000fa1\(two(n))" }
+    static func car(_ n: Int) -> String { "00000000-0000-4000-8000-0000000fc0\(two(n))" }
+    /// The last three cars are a duplicate merged into the third, a removed record, and one this account can't read.
+    static let merged = 21, removed = 22, unread = 23
+    /// A day another person recorded on a car this person can see. It must never be counted or confirmed here.
+    static let foreignSession = "00000000-0000-4000-8000-ffffffffffff"
+    private static let stranger = "00000000-0000-4000-8000-0000000000d9"
+    private static func orNull(_ value: String?) -> Any { value ?? NSNull() }
+    private static func two(_ n: Int) -> String { n < 10 ? "0\(n)" : "\(n)" }
+
+    private static let names: [(Int, String, String)] = [
+        (1971, "Datsun", "240Z"), (1966, "Volvo", "122S"), (1959, "Edsel", "Ranger"), (1987, "Saab", "900 Turbo"),
+        (1974, "Fiat", "124 Spider"), (1970, "Citroën", "DS 21"), (1965, "Rambler", "Marlin"), (1983, "Peugeot", "505"),
+        (1968, "Opel", "Kadett Rallye"), (1979, "Subaru", "BRAT"), (1962, "Studebaker", "Lark Daytona"), (1976, "AMC", "Pacer X"),
+        (1954, "Hudson", "Hornet"), (1969, "Triumph", "GT6"), (1981, "Renault", "Le Car"), (1972, "Lancia", "Fulvia Coupe"),
+        (1964, "Austin-Healey", "3000"), (1957, "Nash", "Metropolitan"), (1985, "Isuzu", "Impulse"), (1978, "Mercury", "Bobcat"),
+        (1973, "Jensen", "Interceptor"), (1971, "Datsun", "240Z"), (1967, "Sunbeam", "Alpine"), (1960, "Borgward", "Isabella"),
+    ]
+
+    struct Library {
+        /// Photos by day and place; -1 holds photos without a location.
+        var days: [Int: [Int: Int]] = [:]
+        var sessions: [(id: String, user: String, day: Int, car: Int, place: Int?, photos: Int)] = []
+    }
+
+    private struct Dice: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state &+= 0x9e3779b97f4a7c15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
+            z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
+            return z ^ (z >> 31)
+        }
+        mutating func chance(_ p: Double) -> Bool { Double.random(in: 0..<1, using: &self) < p }
+    }
+
+    static let today = CareerDay.today()
+    static let library = make(today: today)
+
+    static func make(today: Int) -> Library {
+        var out = Library(), dice = Dice(state: 1229), serial = 0
+        let now = CareerDay.year(today)
+        for ago in (0..<10).reversed() {
+            let jan1 = CareerDay.jan1(now - ago)
+            let home = ago > 6 ? 1 : ago > 2 ? 2 : 0
+            let present = [0.62, 0.74, 0.8, 0.85, 0.72, 0.64, 0.6, 0.5, 0.46, 0.38][ago]
+            let roster = (0..<(ago < 5 ? 14 : 7)).map { ($0 * 5 + ago * 3) % names.count }
+            // Two trips a year, to the places without a home.
+            let trips = [(3 + ago % 2, 40 + ago * 9, 6 + ago), (4 + ago % 2, 215 + ago * 6, 12)]
+            for offset in 0..<CareerDay.length(now - ago) where jan1 + offset <= today {
+                let day = jan1 + offset
+                guard dice.chance(present) else { continue }
+                if dice.chance(0.05) { out.days[day] = [-1: Int.random(in: 1...9, using: &dice)]; continue }
+                let trip = trips.first { offset >= $0.1 && offset < $0.1 + $0.2 }?.0
+                // The move from one shop to the next takes a season.
+                let moving = (ago == 6 || ago == 2) && offset < 90
+                let main = trip ?? (moving && dice.chance(0.6) ? (ago == 6 ? 1 : 2) : dice.chance(0.08) ? 5 : home)
+                var here = [main: Int.random(in: 4...60, using: &dice)]
+                if trip == nil, dice.chance(0.07) { here[main == 0 ? 2 : 0] = Int.random(in: 1...3, using: &dice) }
+                out.days[day] = here
+                guard trip == nil, dice.chance(0.46) else { continue }
+                var cars: Set<Int> = []
+                for _ in 0..<Int.random(in: 1...3, using: &dice) {
+                    // The lower of two throws, so a few cars carry most of the year.
+                    let a = Int.random(in: 0..<roster.count, using: &dice), b = Int.random(in: 0..<roster.count, using: &dice)
+                    cars.insert(roster[min(a, b)])
+                }
+                for car in cars.sorted() {
+                    serial += 1
+                    out.sessions.append((session(serial), FixtureBackend.clientId, day, car, dice.chance(0.2) ? nil : main,
+                                         Int.random(in: 1...24, using: &dice)))
+                }
+            }
+        }
+        for (ago, days) in [(14, 8), (17, 3), (21, 5)] {
+            for n in 0..<days { out.days[CareerDay.jan1(now - ago) + 30 + n * 37] = [n % 2 == 0 ? 1 : -1: 1 + n % 3] }
+        }
+        if let last = out.sessions.last(where: { CareerDay.year($0.day) == now - 1 }) {
+            out.sessions.append((foreignSession, stranger, last.day, last.car, last.place, 4))
+        }
+        return out
+    }
+    private static func session(_ n: Int) -> String { "00000000-0000-4000-8000-" + String(format: "%012d", 500_000 + n) }
+
+    // MARK: The map, by the server's rules
+
+    private static let lock = NSLock()
+    /// Names the person gave during this run.
+    nonisolated(unsafe) private static var given: [String: String] = [:]
+
+    static func map(_ library: Library = library, days letters: Bool, status: String = "current", names takesNames: Bool = true) -> [String: Any] {
+        var seen: [Int: [Int]] = [:]
+        for (day, here) in library.days { for spot in here.keys where spot >= 0 { seen[spot, default: []].append(day) } }
+        let spans = seen.mapValues { days in
+            days.sorted().reduce(into: [(first: Int, last: Int, days: Int)]()) { runs, day in
+                if let run = runs.last, day - run.last <= 31 { runs[runs.count - 1] = (run.first, day, run.days + 1) } else { runs.append((day, day, 1)) }
+            }
+        }
+        var all: Set<Int> = []
+        for day in library.days.keys { all.insert(CareerDay.year(day)) }
+        let years = all.sorted().map { year -> [String: Any] in
+            let jan1 = CareerDay.jan1(year), days = (0..<CareerDay.length(year)).map { library.days[jan1 + $0] ?? [:] }
+            var totals: [Int: (days: Int, photos: Int)] = [:]
+            for here in days { for (spot, photos) in here where spot >= 0 {
+                totals[spot] = ((totals[spot]?.days ?? 0) + 1, (totals[spot]?.photos ?? 0) + photos)
+            } }
+            let ranked = Array(totals.sorted { ($0.value.days, $0.value.photos, $1.key) > ($1.value.days, $1.value.photos, $0.key) }.prefix(5))
+            let rank = Dictionary(uniqueKeysWithValues: ranked.enumerated().map { ($0.element.key, $0.offset + 1) })
+            var out: [String: Any] = [
+                "year": year, "dated_rows": days.reduce(0) { $0 + $1.values.reduce(0, +) },
+                "located_days": days.count { $0.keys.contains { $0 >= 0 } }, "places_seen": totals.count,
+                "top_places": ranked.map { spot, total -> [String: Any] in
+                    let id = place(spot), mine = lock.withLock { given[id] }
+                    var row: [String: Any] = [
+                        "place_id": id, "rank": rank[spot] ?? 0, "name": orNull(mine ?? spots[spot].name), "area": orNull(spots[spot].area),
+                        "name_ambiguous": mine == nil && spots[spot].unsure, "days_present": total.days, "photos": total.photos,
+                        "spans": (spans[spot] ?? []).filter { $0.last >= jan1 && $0.first < jan1 + days.count }.map {
+                            ["first_day": CareerDay.key($0.first), "last_day": CareerDay.key($0.last), "days_present": $0.days] as [String: Any]
+                        },
+                    ]
+                    if takesNames { row["named_by"] = orNull(mine != nil ? "person" : spots[spot].name != nil ? "records" : nil) }
+                    return row
+                },
+            ]
+            if letters {
+                out["days"] = days.map { here in
+                    guard let best = here.filter({ rank[$0.key] != nil }).max(by: { ($0.value, rank[$1.key]!) < ($1.value, rank[$0.key]!) }) else {
+                        return here.isEmpty ? "." : here.keys.contains { $0 >= 0 } ? "o" : "u"
+                    }
+                    return String(rank[best.key]!)
+                }.joined()
+            }
+            return out
+        }
+        return ["user_id": FixtureBackend.clientId, "status": status, "years": years,
+                "definitions": ["day": "Fixture wording: the local solar day a photo was taken.",
+                                "days_present": "Fixture wording: distinct days with at least one located photo at the place.",
+                                "span": "Fixture wording: present days with no gap longer than thirty days.",
+                                "by_time": "Fixture wording: photos without a location, placed by the nearest one that has it."],
+                "inherits": ["library_career_map_builds": ["built_at": "\(CareerDay.key(today - 3))T04:10:22.481093+00:00"]]]
+    }
+
+    static var sessionRows: [[String: Any]] {
+        library.sessions.map { s in
+            ["id": s.id, "user_id": s.user, "vehicle_id": car(s.car), "session_date": CareerDay.key(s.day),
+             "place_id": orNull(s.place.map(place)), "image_count": s.photos, "owner_confirmed_at": NSNull()]
+        }
+    }
+
+    static var carRows: [[String: Any]] {
+        names.indices.filter { $0 != unread }.map { n in
+            ["id": car(n), "year": names[n].0, "make": names[n].1, "model": names[n].2,
+             "primary_image_url": orNull(n % 6 == 5 ? nil : "https://fixture.nuke.invalid/career-car-\(n).png"),
+             "deleted_at": orNull(n == merged || n == removed ? "2020-01-01T00:00:00Z" : nil),
+             "merged_into_vehicle_id": orNull(n == merged ? car(2) : nil)]
+        }
+    }
+
+    /// This phone's own photo days: the library again, plus a week the server hasn't seen.
+    static var phone: PhotoDays? {
+        guard enabled else { return nil }
+        let days = Array(library.days.filter { $0.key > today - 1400 }.map { ($0.key, $0.value.values.reduce(0, +)) }) + (0..<4).map { (today - $0, 6) }
+        let noon = TimeInterval(43_200 - TimeZone.current.secondsFromGMT())
+        return PhotoDays.fold(days.flatMap { day, photos in
+            (0..<photos).map { PhotoFact(id: "career-\(day)-\($0)", date: PhotoDaysWords.dayDate(day).addingTimeInterval(noon + Double($0) * 60), lat: nil, lon: nil) }
+        }, sites: [])
+    }
+
+    // MARK: The host
+
+    static func respond(_ request: URLRequest) -> (Int, Data)? {
+        let path = request.url?.path ?? ""
+        func send(_ value: Any) -> (Int, Data) {
+            (200, (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)) ?? Data())
+        }
+        if path == "/rest/v1/rpc/library_career_map" {
+            switch scenario {
+            case "career-fails": return (500, Data(#"{"message":"fixture: the map can't be read"}"#.utf8))
+            case "career": return send(map(days: false))
+            case "career-days": return send(map(days: true))
+            case "career-stale": return send(map(days: false, status: "stale"))
+            default: return send(["user_id": FixtureBackend.clientId, "status": "not_built"])
+            }
+        }
+        guard enabled else { return nil }
+        let worked = scenario != "career-not-built"
+        switch path {
+        case "/rest/v1/work_sessions": return send(worked ? sessionRows : [])
+        case "/rest/v1/v_library_career_work":
+            return send(spots.indices.map { ["user_id": FixtureBackend.clientId, "place_id": place($0), "place": orNull(spots[$0].name),
+                                             "area": orNull(spots[$0].area)] as [String: Any] })
+        case "/rest/v1/vehicles": return send(carRows)
+        case "/rest/v1/rpc/confirm_work_sessions_bulk":
+            let args = body(request)
+            FixtureBackend.log.record(rpc: "confirm_work_sessions_bulk", args: args)
+            return send((args["p_session_ids"] as? [String])?.count ?? 0)
+        case "/rest/v1/rpc/record_library_place_name":
+            let args = body(request), id = (args["p_place_id"] as? String ?? "").lowercased()
+            FixtureBackend.log.record(rpc: "record_library_place_name", args: args)
+            guard let n = spots.indices.first(where: { place($0) == id }) else {
+                return (400, Data(#"{"code":"P0002","message":"not on your map"}"#.utf8))
+            }
+            let name = CareerWords.clean(args["p_name"] as? String)
+            lock.withLock { given[id] = name }
+            return send(["place_id": id, "name": orNull(name ?? spots[n].name), "named_by": orNull(name != nil ? "person" : nil),
+                         "name_ambiguous": name == nil && spots[n].unsure] as [String: Any])
+        default: return nil
+        }
+    }
+
+    private static func body(_ request: URLRequest) -> [String: Any] {
+        FixtureURLProtocol.body(of: request).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    }
+
+    /// A drawn stand-in for a car's photo.
+    static func png(_ url: URL?) -> Data? {
+        guard enabled, let name = url?.lastPathComponent, name.hasPrefix("career-car-"),
+              let n = Int(name.dropFirst("career-car-".count).prefix { $0.isNumber }) else { return nil }
+        let size = CGSize(width: 480, height: 360)
+        return UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor(hue: CGFloat((n * 41) % 100) / 100, saturation: 0.3, brightness: 0.6, alpha: 1).setFill()  // native-first-allow: pixels of a drawn fixture photo, never app UI
+            context.fill(CGRect(origin: .zero, size: size))
+            let mark = UIImage(systemName: ["car.side.fill", "engine.combustion.fill", "wrench.adjustable.fill"][n % 3],
+                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 130))?.withTintColor(.white, renderingMode: .alwaysOriginal)
+            mark?.draw(at: CGPoint(x: (size.width - (mark?.size.width ?? 0)) / 2, y: (size.height - (mark?.size.height ?? 0)) / 2))
+        }
+    }
+}
+#endif
