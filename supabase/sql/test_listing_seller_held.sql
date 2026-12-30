@@ -28,8 +28,8 @@ CREATE FUNCTION public.canonical_listing_url(u text) RETURNS text LANGUAGE sql I
   select case when u is null or btrim(u) = '' then null
     else regexp_replace(regexp_replace(lower(split_part(split_part(btrim(u), '#', 1), '?', 1)), '^https?://(www\.)?', 'https://'), '/+$', '') end $$;
 ALTER TABLE public.auction_events ADD COLUMN duplicate_of uuid, ADD COLUMN canonical_listing_url text GENERATED ALWAYS AS (public.canonical_listing_url(source_url)) STORED;
-CREATE TABLE public.vehicle_listing_description (vehicle_id uuid, run_id text, description text, source_url text, retired_at timestamptz, PRIMARY KEY (vehicle_id, run_id));
-CREATE TABLE public.vehicle_description_restorations (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, vehicle_id uuid, full_text text, source_url text, retired_at timestamptz);
+CREATE TABLE public.vehicle_listing_description (vehicle_id uuid REFERENCES public.vehicles(id), run_id text, description text, source_url text, retired_at timestamptz, PRIMARY KEY (vehicle_id, run_id));
+CREATE TABLE public.vehicle_description_restorations (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), full_text text, source_url text, retired_at timestamptz);
 CREATE TABLE public.done_checks (key text PRIMARY KEY, expectation text NOT NULL, said_done_in text NOT NULL, stall_days integer NOT NULL, count_sql text NOT NULL, closed_at timestamptz, closed_reason text);
 ALTER TABLE public.job_registry ADD COLUMN purpose_source text;
 INSERT INTO public.job_registry (jobname, purpose, purpose_source) VALUES ('listing-obs-backfill', 'Runs SELECT public.listing_obs_backfill_next(800)', 'derived_from_command');
