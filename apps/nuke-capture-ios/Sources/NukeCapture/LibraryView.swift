@@ -136,8 +136,7 @@ struct LibraryContents: View {
     }
 
     private var empty: some View {
-        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        let available = access == .authorized || access == .limited
+        let available = store.readingAccess != .none
         return ContentUnavailableView {
             Label(available ? "No photos available" : "Photos access is off", systemImage: "photo.on.rectangle.angled")
         } description: {

@@ -59,10 +59,11 @@ struct PhotoHomeView: View {
 /// The camera roll, pushed from the years. With a limited grant it shows the photos the person picked.
 struct PhotoLibraryView: View {
     let access: ProfileLibraryCount.Access
+    @ObservedObject private var store = LibraryStore.shared
     private var fullAccess: Bool { access == .full }
     /// A limited grant always uses the system's selection. Do not substitute a full fetch
     /// during a permission transition or when DEBUG has simulated a different permission.
-    private var selectionAvailable: Bool { access == .limited && ProfileLibraryCount.now == .limited }
+    private var selectionAvailable: Bool { access == .limited && store.readingAccess == .limited }
     @State private var editingSelection = false
     @State private var days = false
     @State private var albums = false
@@ -76,6 +77,7 @@ struct PhotoLibraryView: View {
                 ContentUnavailableView("Checking selected photos", systemImage: "photo.on.rectangle")
             }
         }
+        .onAppear { store.readIfAllowed() }
         .background {
             if selectionAvailable {
                 PhotoSelectionPicker(presented: $editingSelection).frame(width: 0, height: 0)

@@ -42,7 +42,9 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// 3-up grid → ~130pt cells; 2x for retina crispness.
     private lazy var thumbSize = CGSize(width: 130 * scale, height: 130 * scale)
 
-    private var readingAccess: ProfileLibraryCount.Access = .none
+    /// What the phone allowed when the library was last looked at. Screens read it here: iOS answers from another process,
+    /// so asking while a view is drawn holds the screen up, each time it is drawn. `readIfAllowed` keeps it current.
+    @Published private(set) var readingAccess: ProfileLibraryCount.Access = .none
     private var readGeneration = 0
 
     private override init() {
@@ -160,8 +162,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// Reuse the exact album fetch that produced this catalog. Never look up
     /// a cached member from a prior permission scope or scan the camera roll.
     func coverAsset(for album: LocalPhotoAlbum) -> PHAsset? {
-        guard readingAccess == .full, ProfileLibraryCount.now == .full,
-              albumCatalog?.accessScope == "full", !catalogStale,
+        guard readingAccess == .full, albumCatalog?.accessScope == "full", !catalogStale,
               let expected = album.photos.last,
               let asset = catalogSources?.albums[album.id]?.lastObject,
               asset.localIdentifier == expected.localIdentifier,
