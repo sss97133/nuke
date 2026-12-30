@@ -184,3 +184,32 @@ BEGIN
   EXECUTE (SELECT count_sql FROM public.done_checks WHERE key = 'sbh-villas-show-a-photo') INTO l, o;
   ASSERT NOT EXISTS (SELECT 1 FROM island.villa_photo WHERE villa_id = md5('zen')::uuid) AND l = 1 AND o = 2, format('what is left, one left out: %s of %s', l, o);
 END $$;
+
+-- 20261230213700: Bucket List's own 1,300 px copy replaces its originals, and the photos left out for the weight of those come back
+SELECT pg_temp.listing('gate', 'bucketlistvilla');
+INSERT INTO public.property_images (property_id, url, sort_order, is_primary, width, height)
+  SELECT md5('gatebucketlistvilla')::uuid, 'https://www.booking.bucketlistvilla.com/vacation/fotos/2/cd/2' || n || '.jpg', n, n = 1, 1920, 1280 FROM generate_series(1, 10) n;
+INSERT INTO island.photo_address (address_md5, left_out_at, basis)
+  SELECT md5('https://www.booking.bucketlistvilla.com/vacation/fotos/2/cd/2' || n || '.jpg'), now(),
+         CASE WHEN n = 4 THEN 'it no longer loads' ELSE 'its copies weigh more than a phone should load (600 kB large, 120 kB small), 2026-12-30' END FROM generate_series(1, 7) n;
+SELECT public.island_fold_villa_photos('{"accept_fewer": true}');
+DO $$ BEGIN
+  ASSERT (SELECT photos = ARRAY(SELECT 'https://www.booking.bucketlistvilla.com/vacation/fotos/2/cd/2' || n || '.jpg' FROM generate_series(8, 10) n)
+            FROM island.villa_photo WHERE villa_id = md5('gate')::uuid), 'before: the last three, as originals';
+END $$;
+\ir ../migrations/20261230213700_island_bucket_list_photo_copy.sql
+SET ROLE anon;
+DO $$
+DECLARE r record;
+BEGIN
+  SELECT * INTO r FROM public.v_unit_listing WHERE unit_id = 'gate';
+  ASSERT r.photos = ARRAY(SELECT 'https://www.booking.bucketlistvilla.com/vacation/fotos/2/cd/huge2' || n || '.jpg' FROM unnest('{1,2,3,5,6,7,8,9,10}'::int[]) n),
+    'its cover opens the gallery, all in the 1,300 px copy, without the one that no longer loads: ' || r.photos::text;
+  ASSERT r.lead_image = r.photos[1] AND r.photo_thumb = 'https://www.booking.bucketlistvilla.com/vacation/fotos/2/cd/big21.jpg', 'its small copy stays the 650 px one: ' || r.photo_thumb;
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+  ASSERT (SELECT count(*) = 6 AND bool_and(width = 1920 AND height = 1280 AND basis LIKE 'shown again%') FROM island.photo_address
+           WHERE left_out_at IS NULL AND address_md5 IN (SELECT md5(url) FROM public.property_images WHERE property_id = md5('gatebucketlistvilla')::uuid)), 'their rows stay and say what happened';
+  ASSERT NOT EXISTS (SELECT 1 FROM island.villa_photo WHERE villa_id = md5('zen')::uuid), 'another agency''s photo that is too heavy came back';
+END $$;
