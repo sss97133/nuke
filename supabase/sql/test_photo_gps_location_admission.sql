@@ -167,3 +167,40 @@ INSERT INTO vehicle_location_observations(vehicle_id, source_type, source_platfo
 VALUES ('a0000000-0000-0000-0000-00000000000a','listing','bat','Las Vegas','NV','city',0.8);
 SELECT t_assert((SELECT city = 'Las Vegas' AND state = 'NV' FROM vehicles WHERE id = 'a0000000-0000-0000-0000-00000000000a'),
   'listing rows still fold into the vehicle row');
+
+-- 20261230024700: a 'sighting' is a photo's point too. d states a town, e states none, f holds its listing's own point.
+CREATE TABLE public.superseded_rows(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_table text NOT NULL, row_id uuid NOT NULL,
+  row_data jsonb NOT NULL, superseded_at timestamptz NOT NULL DEFAULT now(), asserted_by text NOT NULL, source jsonb NOT NULL, reason text NOT NULL);
+INSERT INTO city_geocode_lookup(city, state, latitude, longitude) VALUES ('Reno', 'NV', 39.5296, -119.8138);
+INSERT INTO vehicles(id, is_public, city, state) VALUES ('d0000000-0000-0000-0000-00000000000d', true, 'reno', 'nv'),
+  ('e0000000-0000-0000-0000-00000000000e', true, NULL, NULL), ('f0000000-0000-0000-0000-00000000000f', true, NULL, NULL);
+INSERT INTO vehicle_location_observations(vehicle_id, source_type, latitude, longitude, "precision", confidence) VALUES
+  ('f0000000-0000-0000-0000-00000000000f', 'listing', 34.1, -118.2, 'city', 0.8),
+  ('d0000000-0000-0000-0000-00000000000d', 'sighting', 39.6123456, -119.7123456, 'gps', 0.95),
+  ('e0000000-0000-0000-0000-00000000000e', 'sighting', 35.9712345, -114.8512345, 'gps', 0.95),
+  ('f0000000-0000-0000-0000-00000000000f', 'sighting', 35.9712345, -114.8512345, 'gps', 0.95);
+SELECT t_assert((SELECT count(*) = 2 FROM vehicles WHERE (gps_latitude, gps_longitude) IN ((39.6123456, -119.7123456), (35.9712345, -114.8512345))),
+  'the defect: a sighting stamps its exact point on the row');
+\ir ../migrations/20261230024700_location_fold_skips_sightings.sql
+\ir ../migrations/20261230024700_location_fold_skips_sightings.sql
+SELECT t_assert((SELECT (gps_latitude, gps_longitude) = (39.5296, -119.8138) FROM vehicles WHERE id = 'd0000000-0000-0000-0000-00000000000d')
+  AND (SELECT gps_latitude IS NULL AND gps_longitude IS NULL FROM vehicles WHERE id = 'e0000000-0000-0000-0000-00000000000e')
+  AND (SELECT (gps_latitude, gps_longitude) = (34.1, -118.2) FROM vehicles WHERE id = 'f0000000-0000-0000-0000-00000000000f'),
+  'the row gets the centre of the town it states, or none; a listing''s own point stays');
+SELECT t_assert((SELECT count(*) = 2 AND count(DISTINCT row_id) = 2 FROM superseded_rows WHERE row_data #>> '{value,gps_latitude}' IN ('39.6123456', '35.9712345'))
+  AND (SELECT count(*) = 3 FROM vehicle_location_observations WHERE source_type = 'sighting'), 'the points are kept once, and the sightings stay');
+-- The trigger as production has it since: one run a statement.
+DROP TRIGGER trg_fold_vehicle_location ON public.vehicle_location_observations;
+CREATE TRIGGER trg_fold_vehicle_location AFTER INSERT ON public.vehicle_location_observations REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION public.fold_vehicle_location_from_observation_stmt();
+INSERT INTO vehicles(id, is_public) VALUES ('90000000-0000-0000-0000-000000000009', true);
+INSERT INTO vehicle_location_observations(vehicle_id, source_type, city, latitude, longitude, "precision", confidence) VALUES
+  ('e0000000-0000-0000-0000-00000000000e', 'sighting', NULL, 35.9712345, -114.8512345, 'gps', 0.95),
+  ('e0000000-0000-0000-0000-00000000000e', 'exif', 'Boulder City', NULL, NULL, 'city', 0.95),
+  ('90000000-0000-0000-0000-000000000009', 'listing', 'Reno', 39.5, -119.8, 'city', 0.8);
+SELECT t_assert((SELECT gps_latitude IS NULL AND city IS NULL FROM vehicles WHERE id = 'e0000000-0000-0000-0000-00000000000e')
+  AND (SELECT city = 'Reno' AND gps_latitude = 39.5 FROM vehicles WHERE id = '90000000-0000-0000-0000-000000000009'),
+  'one statement: photo rows leave the car row alone, the listing row fills it');
+SELECT t_assert((SELECT updated = 0 FROM fold_vehicle_locations_from_observations(NULL, 1000))
+  AND (SELECT gps_latitude IS NULL FROM vehicles WHERE id = 'e0000000-0000-0000-0000-00000000000e'), 'the back-fill does not bring a sighting back');
+SELECT t_assert(NOT has_function_privilege('anon', 'public.fold_vehicle_location_from_observation_stmt()', 'EXECUTE'), 'the statement fold is not callable');

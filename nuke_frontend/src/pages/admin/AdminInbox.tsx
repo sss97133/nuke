@@ -1,22 +1,7 @@
+import { type InboxEmail, useInboxReply } from '../../hooks/useInboxReply';
 import React, { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
-
-type InboxEmail = {
-  id: string;
-  email_id: string;
-  from_address: string;
-  from_name: string | null;
-  to_address: string;
-  subject: string;
-  body_text: string | null;
-  body_html: string | null;
-  attachments: any[];
-  status: 'unread' | 'read' | 'replied' | 'archived' | 'spam';
-  received_at: string;
-  replied_at: string | null;
-  replied_by: string | null;
-};
-
+import '../InboxReplies.css';
 type Filter = 'all' | 'unread' | 'read' | 'replied' | 'archived';
 
 const MAILBOX_COLORS: Record<string, string> = {
@@ -34,8 +19,6 @@ export default function AdminInbox() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>('all');
   const [mailboxFilter, setMailboxFilter] = useState<string>('all');
-  const [replyText, setReplyText] = useState('');
-  const [sending, setSending] = useState(false);
   const [counts, setCounts] = useState<Record<string, { total: number; unread: number }>>({});
 
   const fetchEmails = useCallback(async () => {
@@ -99,13 +82,13 @@ export default function AdminInbox() {
 
   const openEmail = async (email: InboxEmail) => {
     setSelected(email);
-    setReplyText('');
     if (email.status === 'unread') {
       await supabase
         .from('contact_inbox')
         .update({ status: 'read', read_at: new Date().toISOString() })
-        .eq('id', email.id);
-      setEmails(prev => prev.map(e => e.id === email.id ? { ...e, status: 'read' } : e));
+        .eq('id', email.id)
+        .eq('status', 'unread');
+      setEmails(prev => prev.map(e => e.id === email.id && e.status === 'unread' ? { ...e, status: 'read' } : e));
       fetchCounts();
     }
   };
@@ -124,29 +107,12 @@ export default function AdminInbox() {
     fetchCounts();
   };
 
-  const sendReply = async () => {
-    if (!selected || !replyText.trim()) return;
-    setSending(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await supabase.functions.invoke('reply-email', {
-        body: {
-          inbox_id: selected.id,
-          reply_text: replyText,
-        },
-      });
-      if (res.error) throw res.error;
-      setSelected(prev => prev ? { ...prev, status: 'replied' } : null);
-      setEmails(prev => prev.map(e => e.id === selected.id ? { ...e, status: 'replied' as const } : e));
-      setReplyText('');
-      fetchCounts();
-    } catch (err) {
-      console.error('Reply failed:', err);
-      alert('Failed to send reply');
-    } finally {
-      setSending(false);
-    }
-  };
+  const { replyText, setReplyText, sending, canSend, sendReply, notice, checkRecord } =
+    useInboxReply(selected?.id, id => {
+      setSelected(prev => prev?.id === id ? { ...prev, status: 'replied' } : prev);
+      setEmails(prev => prev.map(e => e.id === id ? { ...e, status: 'replied' as const } : e));
+      void fetchCounts();
+    });
 
   const totalUnread = Object.values(counts).reduce((sum, c) => sum + c.unread, 0);
 
@@ -163,7 +129,7 @@ export default function AdminInbox() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 60px)', fontFamily: "'Courier New', monospace" }}>
       {/* Header */}
-      <div style={{
+      <div className="inbox-admin-filters" style={{
         padding: '12px 16px',
         borderBottom: '1px solid var(--border)',
         display: 'flex',
@@ -228,9 +194,9 @@ export default function AdminInbox() {
       </div>
 
       {/* Main content */}
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+      <div className="inbox-mail-view" data-open={!!selected} style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         {/* Email list */}
-        <div style={{
+        <div className="inbox-middle-pane" style={{
           width: selected ? '35%' : '100%',
           borderRight: selected ? '1px solid var(--border)' : 'none',
           overflowY: 'auto',
@@ -309,10 +275,10 @@ export default function AdminInbox() {
 
         {/* Email detail */}
         {selected && (
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div className="inbox-detail-pane" style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             {/* Detail header */}
             <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <div className="inbox-sender" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <div>
                   <div style={{ fontSize: '15px', color: 'var(--text)', fontWeight: 600 }}>{selected.subject}</div>
                   <div style={{ fontSize: '12px', color: 'var(--text-disabled)', marginTop: 4 }}>
@@ -325,7 +291,7 @@ export default function AdminInbox() {
                     {new Date(selected.received_at).toLocaleString()}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div className="inbox-actions" style={{ display: 'flex', gap: 6 }}>
                   {selected.status === 'replied' && (
                     <span style={{ fontSize: '11px', padding: '2px 6px', background: 'var(--success)', color: 'var(--bg)'}}>replied</span>
                   )}
@@ -352,7 +318,7 @@ export default function AdminInbox() {
             </div>
 
             {/* Email body */}
-            <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
+            <div className="inbox-message-body" style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
               {selected.body_html ? (
                 <div
                   dangerouslySetInnerHTML={{ __html: selected.body_html }}
@@ -382,7 +348,7 @@ export default function AdminInbox() {
               {selected.attachments && selected.attachments.length > 0 && (
                 <div style={{ marginTop: 16, padding: '8px 12px', background: 'var(--surface)'}}>
                   <div style={{ fontSize: '11px', color: 'var(--text-disabled)', marginBottom: 4 }}>ATTACHMENTS ({selected.attachments.length})</div>
-                  {selected.attachments.map((att: any, i: number) => (
+                  {selected.attachments.map((att, i) => (
                     <div key={i} style={{ fontSize: '12px', color: 'var(--text)' }}>
                       {att.filename} ({att.content_type})
                     </div>
@@ -409,19 +375,29 @@ export default function AdminInbox() {
                   boxSizing: 'border-box',
                 }}
               />
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
+              {notice && (
+                <div role="status" className="k-body">
+                  {notice}
+                  {checkRecord && (
+                    <button type="button" disabled={sending} onClick={checkRecord} className="btn-base">
+                      Check record
+                    </button>
+                  )}
+                </div>
+              )}
+              <div className="inbox-reply-actions" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
                 <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
                   Replying from {selected.to_address}
                 </span>
                 <button
                   onClick={sendReply}
-                  disabled={sending || !replyText.trim()}
+                  disabled={!canSend}
                   style={{
                     padding: '5px 16px',
                     fontSize: '12px',
-                    background: replyText.trim() ? 'var(--accent)' : 'var(--surface)',
-                    color: replyText.trim() ? 'var(--bg)' : 'var(--text-secondary)',
-                    border: 'none', cursor: replyText.trim() ? 'pointer' : 'default',
+                    background: canSend ? 'var(--accent)' : 'var(--surface)',
+                    color: canSend ? 'var(--bg)' : 'var(--text-secondary)',
+                    border: 'none', cursor: canSend ? 'pointer' : 'default',
                   }}
                 >
                   {sending ? 'sending...' : 'send reply'}

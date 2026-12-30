@@ -40,11 +40,13 @@ struct JobPerson: Decodable, Equatable {
                   role: str("role"), attribution: str("attribution"))
     }
 
-    /// "@handle", the organization's name, or "Unnamed party".
+    /// "@handle", the organization's name, "Guest", or "Unnamed party". A guest who wrote to a house you answer for
+    /// comes as that house with the guest's label: "Guest · Fixture House".
     var text: String {
         if kind == "you" { return "You" }
         if let handle { return "@" + handle }
-        if kind == "organization", let name { return name }
+        if kind == "guest" { return label ?? "Guest" }
+        if kind == "organization", let name { return label.map { "\($0) · \(name)" } ?? name }
         return "Unnamed party"
     }
 

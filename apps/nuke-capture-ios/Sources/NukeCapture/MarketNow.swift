@@ -32,18 +32,19 @@ final class MarketReads {
     let series = MarketRead<MarketSeries>()
     let bat = MarketRead<LiveBoard>()
     let houses = MarketRead<LiveHouses>()
+    let makes = MarketRead<[LedgerNode]>()
     private(set) var window: MarketWindow?
     private(set) var dates: [MarketDay.Slot] = []
     private(set) var paused = false
     private(set) var newReports = Set<String>()
 
     var failure: String? {
-        [series.failure, tape.failure, day.failure, bat.failure, houses.failure].compactMap { $0 }.first
+        [series.failure, tape.failure, day.failure, bat.failure, houses.failure, makes.failure].compactMap { $0 }.first
     }
 
     var issues: [String] {
         [series.failed ? "Market history" : nil, tape.failed ? "Bids" : nil, day.failed ? "Results" : nil, bat.failed ? "Bring a Trailer" : nil,
-         houses.failed ? "Other houses" : nil].compactMap { $0 }
+         houses.failed ? "Other houses" : nil, makes.failed ? "Sold by make" : nil].compactMap { $0 }
     }
 
     func hasLiveList(for house: String) -> Bool {
@@ -86,6 +87,12 @@ final class MarketReads {
         dates = day.value?.calendar ?? []
     }
 
+    /// Sales of all years move slowly: the map is read once, and again after half an hour.
+    private func sold(_ force: Bool) async {
+        if !force, let read = makes.checked, ServerClock.now().timeIntervalSince(read) < 1_800 { return }
+        await makes.read { try await LedgerMap.brands() }
+    }
+
     func firstBoard(_ force: Bool, fetch: (TimeInterval) async throws -> LiveBoard = { try await LiveBoard.fetch(maxAge: $0) }) async {
         let prior = window
         await bat.read { try await fetch(force ? 0 : 30) }
@@ -110,18 +117,20 @@ final class MarketReads {
         async let reserve: Void = results()
         async let first: Void = firstBoard(true)
         async let rest: Void = otherBoards(true)
-        _ = await (recent, reserve, first, rest, readings)
+        async let map: Void = sold(true)
+        _ = await (recent, reserve, first, rest, readings, map)
     }
 
     // One slow or refused board must not hold up the other board or the tape. Each loop belongs
-    // to the visible app task, so navigating away or backgrounding cancels all five together.
+    // to the visible app task, so navigating away or backgrounding cancels them all together.
     func follow() async {
         async let recent: Void = repeatRead(15) { await self.bids() }
         async let readings: Void = repeatRead(60) { await self.history() }
         async let reserve: Void = repeatRead(60) { await self.results() }
         async let first: Void = repeatRead(60) { await self.firstBoard(false) }
         async let rest: Void = repeatRead(60) { await self.otherBoards(false) }
-        _ = await (recent, reserve, first, rest, readings)
+        async let map: Void = repeatRead(300) { await self.sold(false) }
+        _ = await (recent, reserve, first, rest, readings, map)
     }
 
     private func repeatRead(_ seconds: Int, read: () async -> Void) async {
@@ -151,6 +160,8 @@ struct MarketNowView: View {
     let visible: Bool
     let reads: MarketReads
     let openAuctions: () -> Void
+    /// A make on the sold map, or the whole map.
+    let openSales: (String?) -> Void
     let fullList: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
@@ -162,10 +173,12 @@ struct MarketNowView: View {
     @State private var receipt: MarketWindow.Entry?
     private typealias Lane = MarketWindow.Lane
 
-    init(visible: Bool, reads: MarketReads, activity: MarketActivityRoute? = nil, openAuctions: @escaping () -> Void) {
+    init(visible: Bool, reads: MarketReads, activity: MarketActivityRoute? = nil, openAuctions: @escaping () -> Void,
+         openSales: @escaping (String?) -> Void = { _ in }) {
         self.visible = visible
         self.reads = reads
         self.openAuctions = openAuctions
+        self.openSales = openSales
         fullList = activity != nil
         _venue = State(initialValue: activity?.venue)
         _selected = State(initialValue: activity?.lane)
@@ -174,7 +187,8 @@ struct MarketNowView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            column {
+                if !fullList { front }
                 if reads.window == nil && reads.bat.failed && reads.houses.failed {
                     ContentUnavailableView {
                         Label("Auctions unavailable", systemImage: "wifi.exclamationmark")
@@ -213,14 +227,6 @@ struct MarketNowView: View {
                         .padding(.vertical, NukeSpace.sm)
                     Divider()
                 }
-                if !fullList, reads.window != nil || (reads.bat.failed && reads.houses.failed),
-                   let day = reads.day.value, !reads.dates.isEmpty {
-                    Divider().padding(.vertical, 12)
-                    if venue != nil {
-                        Text("All houses · Pacific days").font(.caption).foregroundStyle(.secondary)
-                    }
-                    ReserveHistory(day: day, dates: reads.dates, dateID: $dateID, explain: { showDetails = true })
-                }
             }
             .padding(.horizontal)
             .frame(maxWidth: 800)
@@ -236,6 +242,27 @@ struct MarketNowView: View {
         .sheet(item: $receipt) { MarketReceipt(entry: $0) }
         .sheet(isPresented: $showDetails) { MarketCoverage(reads: reads, venue: venue) }
         .accessibilityIdentifier(fullList ? "market.activity" : "market.now")
+    }
+
+    /// The Market page is short, so all of it exists at once; the full activity list is built as it scrolls.
+    @ViewBuilder private func column(@ViewBuilder _ content: () -> some View) -> some View {
+        if fullList { LazyVStack(alignment: .leading, spacing: 0, content: content) }
+        else { VStack(alignment: .leading, spacing: 0, content: content) }
+    }
+
+    /// The day, then every make. Each keeps its place while it is first read, so nothing moves under a tap.
+    @ViewBuilder private var front: some View {
+        if let day = reads.day.value, !reads.dates.isEmpty {
+            MarketFront(day: day, dates: reads.dates, dateID: $dateID, explain: { showDetails = true })
+        } else if !reads.day.failed {
+            ProgressView().frame(maxWidth: .infinity, minHeight: 260)
+        }
+        if let makes = reads.makes.value, !makes.isEmpty {
+            MarketMakes(makes: makes, openMake: { openSales($0) }, openAll: { openSales(nil) })
+            Divider()
+        } else if reads.makes.value == nil, !reads.makes.failed {
+            Color.clear.aspectRatio(1, contentMode: .fit)
+        }
     }
 
     private var auctions: some View {
@@ -753,102 +780,6 @@ private struct MarketEntry: View {
     }
 }
 
-private struct ReserveHistory: View {
-    let day: MarketDay
-    let dates: [MarketDay.Slot]
-    @Binding var dateID: String?
-    let explain: () -> Void
-    @Environment(\.dynamicTypeSize) private var type
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
-
-    private func ink(_ state: String?) -> Color {
-        switch state {
-        case "up", "up_slight": .init(uiColor: .systemGreen)
-        case "down", "down_slight": .init(uiColor: .systemRed)
-        default: .secondary
-        }
-    }
-
-    var body: some View {
-        let latest = dates.last { $0.result != nil } ?? dates.last
-        let current = dates.first { $0.id == dateID } ?? latest
-        let result = current?.result
-        let color = ink(result?.state)
-        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .center))
-        VStack(alignment: .leading, spacing: 6) {
-            layout {
-                Text(result?.share?.formatted(.percent.precision(.fractionLength(0))) ?? "—")
-                    .font(.system(.largeTitle, design: .rounded, weight: .bold)).monospacedDigit()
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Met reserve").font(.headline)
-                    if let result {
-                        Text("\(result.met) of \(result.count) · \(current?.label ?? "")").font(.subheadline).foregroundStyle(.secondary)
-                    } else {
-                        Text("No results · \(current?.label ?? "")").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
-                if dateID != nil {
-                    Button("Latest") { dateID = nil }.font(.subheadline.weight(.semibold))
-                        .frame(minHeight: 44).accessibilityIdentifier("market.latest")
-                } else if let comparison = result?.comparison {
-                    Button(action: explain) {
-                        HStack(spacing: 4) {
-                            Circle().fill(color).frame(width: 8, height: 8)
-                            Text(comparison)
-                        }
-                        .font(.caption.weight(.medium)).frame(minHeight: 44)
-                    }.buttonStyle(.plain)
-                }
-            }
-            GeometryReader { geo in
-                let step = geo.size.width / CGFloat(dates.count)
-                Canvas { ctx, size in
-                    for (i, slot) in dates.enumerated() {
-                        let share = slot.result?.share
-                        let h = max(2, size.height * (share ?? 0))
-                        let box = CGRect(x: CGFloat(i) * step, y: size.height - h, width: max(1, step - 2), height: h)
-                        let bar = Path(roundedRect: box, cornerRadius: 1.5)
-                        let marked = current?.id == slot.id
-                        let tint = share == nil ? Color.secondary.opacity(0.25) : ink(slot.result?.state)
-                        ctx.fill(bar, with: .color(tint.opacity(!marked && dateID != nil ? 0.45 : 1)))
-                        if marked { ctx.stroke(bar, with: .color(.primary), lineWidth: 1.5) }
-                        if differentiate && slot.result?.state.hasPrefix("down") == true {
-                            ctx.fill(Path(CGRect(x: box.minX, y: box.midY, width: box.width, height: 2)), with: .color(.white))
-                        }
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { location in
-                    let i = min(max(Int(location.x / max(1, step)), 0), dates.count - 1)
-                    dateID = dates[i].id
-                }
-            }
-            .frame(height: 52)
-            .accessibilityElement(children: .ignore)
-            .accessibilityIdentifier("market.history")
-            .accessibilityLabel("Share meeting reserve by Pacific day")
-            .accessibilityValue((current?.label ?? "") + ", " + (result?.share?.formatted(.percent) ?? "No results"))
-            .accessibilityAdjustableAction { direction in
-                let i = dates.firstIndex { $0.id == current?.id } ?? 0
-                let next = i + (direction == .increment ? 1 : -1)
-                if dates.indices.contains(next) { dateID = dates[next].id }
-            }
-            HStack {
-                Text(dates.first?.label ?? "")
-                Spacer()
-                if let share = day.usual_share, day.day == current?.id {
-                    Text("Usual \(share.formatted(.percent.precision(.fractionLength(0))))")
-                } else if let comparison = result?.comparison, dateID != nil {
-                    Text(comparison)
-                }
-                Spacer()
-                Text(dates.last?.label ?? "")
-            }.font(.caption2).foregroundStyle(.secondary)
-        }.padding(.bottom, 12)
-    }
-}
-
 private struct MarketCoverage: View {
     let reads: MarketReads
     let venue: String?
@@ -938,8 +869,8 @@ private struct MarketCoverage: View {
                 }
                 if let day = reads.day.value {
                     Section("Reserve results · Pacific days") {
-                        Text("Each bar shows the share of comparable lots meeting reserve. Green is above usual for that weekday and mix of houses, red below. Missing days stay blank.")
-                        Text("No-reserve sales and houses without a baseline are counted separately.")
+                        Text("The word compares the share of reserves met with what is usual for that weekday and mix of houses. Green is above, red below. An outline is a day with no results.")
+                        Text("On the day itself each square is one lot at its closing time. The line is the share met so far, the dashes are the usual share. No-reserve sales and houses without a baseline are left out of the share.")
                         stamp("Results", ProfileClock.date(day.as_of))
                         LabeledContent("Results day", value: day.day)
                         LabeledContent("Met reserve", value: day.met.formatted())

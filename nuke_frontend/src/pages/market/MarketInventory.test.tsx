@@ -285,12 +285,15 @@ it('says where an ask lands: the word, the price line, then the counts it rests 
   expect(placed.querySelector('summary')?.textContent).toBe('Compare prices');
   await act(async () => placed.querySelector('summary')!.click());
   expect(placed.hasAttribute('open')).toBe(true);
-  expect(placed.querySelector(':scope > .k-label')?.textContent).toBe('top of the market · 1983–85 Blazer');
+  expect([...placed.querySelectorAll('.market-ask__comparison-title')].map(n =>
+    [...n.children].map(c => c.textContent))).toEqual([
+    ['Asking prices · 1983–85 Blazer', 'Top'], ['Recorded sales · 1983–85 Blazer', 'Top']]);
   // Placed by the other asks (ten or more exist), so they come first; the sales follow.
   expect([...placed.querySelectorAll('.k-caption')].map(n => n.textContent)).toEqual([
     'at or above 40 of 43 asks, median $11K', 'at or above 15 of 16 sales, median $12.5K', 'BaT $13K (12) · Mecum (4)',
     'fewer miles than 8 of 12 recorded sales, median 96,000 mi']);
-  expect(placed.querySelector('svg[role="img"]')?.getAttribute('aria-label')).toBe('ask $18,800; middle half $8,000 to $15,000, median $11,000');
+  expect(placed.querySelector('svg[role="img"]')?.getAttribute('aria-label'))
+    .toBe('Asking prices · 1983–85 Blazer, ask $18,800, middle half $8,000 to $15,000, median $11,000');
   expect(second.querySelector('.market-ask__position')).toBeNull();
 });
 
@@ -478,36 +481,51 @@ describe('how a feed says time', () => {
 
 describe('where an ask lands', () => {
   it('says how the miles sit and which venues the prices come from', async () => {
-    const { milesLine, venuesLine } = await import('./askPosition');
+    const { milesLine, venuePrices } = await import('./askPosition');
     const pop = { n: 62, year_from: 1995, year_to: 1997, thin: false, p25: 6000, p50: 8900, p75: 12500, at_or_below: 4 };
     expect(milesLine({ ...pop, miles: { n: 40, p50: 168000, at_or_below: 39 } }, 'sales')).toBe('more miles than 39 of 40 recorded sales, median 168,000 mi');
     expect(milesLine({ ...pop, miles: { n: 8, p50: null, at_or_below: null } }, 'sales')).toBeNull();
     expect(milesLine(pop, 'sales')).toBeNull();
-    expect(venuesLine({ ...pop, venues: { facebook_marketplace: { n: 30, p50: 5500 }, bat: { n: 34, p50: 14500 }, ksl: { n: 2, p50: null }, mecum: { n: 1, p50: null } } }))
-      .toBe('BaT $14.5K (34) · Facebook $5.5K (30) · KSL (2)');
-    expect(venuesLine(pop)).toBeNull();
+    expect(venuePrices({ ...pop, venues: { facebook_marketplace: { n: 30, p50: 5500 }, bat: { n: 34, p50: 14500 }, ksl: { n: 2, p50: null }, mecum: { n: 1, p50: null } } }))
+      .toEqual(['BaT $14.5K (34)', 'Facebook $5.5K (30)', 'KSL (2)', 'Mecum (1)']);
+    expect(venuePrices(pop)).toEqual([]);
   });
 
   it('places by the reader\'s share, else by asks when they are enough, else by sales, and counts a thin population without placing it', async () => {
     const { headline, placement, spreadLine } = await import('./askPosition');
-    expect(placement(0.95)).toBe('top of the market');
-    expect(placement(0.75)).toBe('upper end');
-    expect(placement(0.5)).toBe('middle of the market');
-    expect(placement(0.2)).toBe('lower end');
-    expect(placement(0.05)).toBe('bottom of the market');
+    expect(placement(0.95)).toBe('Top');
+    expect(placement(0.75)).toBe('Upper end');
+    expect(placement(0.5)).toBe('Middle');
+    expect(placement(0.2)).toBe('Lower end');
+    expect(placement(0.05)).toBe('Bottom');
     // The reader's share and basis lead when present.
     expect(headline({ family: 'Wrangler', share: 0.52, basis: 'sold',
       sold: { n: 214, year_from: 1997, year_to: 2001, thin: false, p25: 9000, p50: 13500, p75: 19000, at_or_below: 111 } }))
-      .toEqual({ word: 'middle of the market', basis: 'sales', span: '1997–01 Wrangler' });
+      .toEqual({ word: 'Middle', basis: 'sales', span: '1997–01 Wrangler' });
     const thinSold = { n: 6, year_from: 1965, year_to: 1965, thin: true, p25: null, p50: null, p75: null, at_or_below: null };
     const asked = { n: 40, year_from: 1964, year_to: 1966, thin: false, p25: 12000, p50: 18000, p75: 24000, at_or_below: 3 };
-    expect(headline({ family: 'Barracuda', sold: thinSold, asked })).toEqual({ word: 'bottom of the market', basis: 'asks', span: '1964–66 Barracuda' });
+    expect(headline({ family: 'Barracuda', sold: thinSold, asked })).toEqual({ word: 'Bottom', basis: 'asks', span: '1964–66 Barracuda' });
     expect(spreadLine(thinSold, 'sales')).toBe('only 6 recorded sales');
     expect(spreadLine({ ...thinSold, n: 1 }, 'sales')).toBe('only 1 recorded sale');
     expect(spreadLine(asked, 'asks')).toBe('under 37 of 40 asks, median $18K');
     expect(spreadLine(null, 'asks')).toBeNull();
     expect(headline({ family: 'Barracuda', sold: thinSold, asked: null })).toBeNull();
     expect(headline(null)).toBeNull();
+  });
+
+  it('uses the published primary share at a rounding boundary and validates the counts behind each rank', async () => {
+    const { headline, priceShare, spreadLine } = await import('./askPosition');
+    const asked = { n: 503, year_from: 1974, year_to: 1974, thin: false, p25: 1500, p50: 2300, p75: 3200, at_or_below: 377 };
+    expect(priceShare(asked)).toBe(377 / 503);
+    expect(headline({ family: 'Beetle', asked })?.word).toBe('Middle');
+    expect(headline({ family: 'Beetle', share: 0.75, basis: 'asked', asked })?.word).toBe('Upper end');
+    for (const invalid of [{ ...asked, n: 9, at_or_below: 8 }, { ...asked, thin: true },
+      { ...asked, at_or_below: 504 }, { ...asked, at_or_below: -1 }, { ...asked, at_or_below: 1.5 }]) {
+      expect(priceShare(invalid)).toBeNull();
+      expect(headline({ family: 'Beetle', share: 1, basis: 'asked', asked: invalid })).toBeNull();
+      expect(spreadLine(invalid, 'asks')).not.toMatch(/under|above|median/);
+    }
+    expect(spreadLine({ ...asked, at_or_below: null }, 'asks')).toBe('503 recorded asks');
   });
 });
 
@@ -534,6 +552,55 @@ it('shows all matching arrivals against the full window, separately from the pag
   expect(container.textContent).toContain('81 matching · 374 total arrivals');
   expect(container.textContent).toContain('Load more (1 of 81)');
   expect(container.textContent).toContain('Across all arrivals');
+});
+
+it('names both price groups when the same ask ranks at opposite ends in different years', async () => {
+  const row = fixture.boardQuery.data.pages[0].rows[0];
+  row.asking_price = 26000;
+  row.position = {
+    family: 'Trans Am', share: 1, basis: 'asked',
+    asked: { n: 14, year_from: 1988, year_to: 1990, thin: false, p25: 4200, p50: 5300, p75: 11500, at_or_below: 14 },
+    sold: { n: 59, offered: 99, year_from: 1989, year_to: 1989, thin: false, p25: 34227, p50: 43500, p75: 59750,
+      at_or_below: 4, as_of: '2026-12-27T08:00:00Z', recency: { dated: 59, days_730: 24 },
+      venues: { bat: { n: 34, p50: 45150 }, mecum: { n: 23, p50: 38500 },
+        'Broad Arrow': { n: 1, p50: null }, barrett_jackson: { n: 1, p50: null } } },
+  };
+  await render('collection=listings');
+  const compare = container.querySelector<HTMLDetailsElement>('.market-ask__position')!;
+  await act(async () => compare.querySelector('summary')!.click());
+  const groups = compare.querySelectorAll('.market-ask__comparison');
+  expect(groups).toHaveLength(2);
+  expect(groups[0].textContent).toContain('Asking prices · 1988–90 Trans Am');
+  expect(groups[0].textContent).toContain('Top');
+  expect(groups[0].textContent).toContain('at or above 14 of 14 asks');
+  expect(groups[0].querySelector('svg')?.getAttribute('aria-label')).toContain('Asking prices');
+  expect(groups[1].textContent).toContain('Recorded sales · 1989 Trans Am');
+  expect(groups[1].textContent).toContain('Bottom');
+  expect(groups[1].textContent).toContain('under 55 of 59 sales');
+  expect(groups[1].textContent).toContain('1 more venue');
+  const extra = groups[1].querySelector<HTMLDetailsElement>('.market-ask__venues')!;
+  expect(extra.open).toBe(false);
+  await act(async () => extra.querySelector('summary')!.click());
+  expect(extra.open).toBe(true);
+  expect(extra.textContent).toContain('Barrett-Jackson (1)');
+  expect(compare.querySelectorAll('svg')).toHaveLength(1);
+  expect(compare.textContent).not.toContain('of the market');
+  expect(compare.textContent).toContain('24 of 59 priced in the 730 days through 2026-12-27');
+});
+
+it('keeps the selected sales comparison first and withholds a band from a thin asking group', async () => {
+  fixture.boardQuery.data.pages[0].rows[0].position = {
+    family: 'Blazer', share: 0.6, basis: 'sold',
+    sold: { n: 10, year_from: 1984, year_to: 1984, thin: false, p50: 15000, at_or_below: 6 },
+    asked: { n: 4, year_from: 1979, year_to: 1989, thin: true, at_or_below: null },
+  };
+  await render('collection=listings');
+  const groups = container.querySelectorAll('.market-ask__comparison');
+  expect(groups[0].textContent).toContain('Recorded sales · 1984 Blazer');
+  expect(groups[0].textContent).toContain('Middle');
+  expect(groups[1].textContent).toContain('Asking prices · 1979–89 Blazer');
+  expect(groups[1].textContent).toContain('only 4 recorded asks');
+  expect(groups[1].textContent).not.toMatch(/Top|Upper|Middle|Lower|Bottom|median/);
 });
 
 it('separates priced sales, other outcomes and conflicts, using the sale years even when asks lead', async () => {

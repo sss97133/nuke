@@ -1,5 +1,6 @@
 import { ACCOUNTING_TOOLS, ACCOUNTING_TOOL_NAME, callAccounting } from "./accountingTools.ts";
 import { callOwnerStatement, type CallerContext, OWNER_STATEMENT_TOOLS, READ_OWNER_STATEMENTS, RECORD_OWNER_STATEMENT } from "./ownerStatements.ts";
+import { workDayRequest, refuseWorkDay, whoAnswers, yesFields } from "./workDayAnswer.ts";
 import { OWN_PHOTO_TOOLS, VIEW_MY_PHOTOS, viewMyPhotos } from "./ownPhotos.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -781,14 +782,16 @@ const TOOLS: ToolDef[] = [
     name: "confirm_work_session",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false, title: "Confirm, Amend or Reject Work Session" },
     description:
-      "Owner-confirmation gate for the labor ledger. Turns an inferred work_session (status auto_inferred/completed — produced by the photo→labor pipeline or the dT cluster.work_transition operator, base_trust ~0.30) into an owner-confirmed FACT. Per the value-accrual rule, labor value reaches the ledger ONLY on confirm/amend, never from inference alone. " +
-      "decision='confirm' accepts the existing inferred numbers; 'amend' applies owner-supplied labor_hours/labor_rate/parts (recomputes total_job_cost); 'reject' records that no billable labor happened (no value; the row is NOT deleted). Sets work_sessions.status + finalized_at + metadata.owner_confirmation, and logs the decision as a high-trust projection_event atom (attribute cluster.work_transition_confirmed) for the audit trail.",
+      "Record an explicit work day answer for your own account. Requires an active admin login with write:canonical. " +
+      "Use confirm for the existing values, amend with corrected numbers, or reject with an explicit reason. " +
+      "A connector records the answer on behalf of the account. This neither closes the job nor authorizes payment.",
     inputSchema: {
       type: "object",
       properties: {
-        work_session_id: { type: "string", description: "UUID of the work_sessions row to confirm" },
-        decision: { type: "string", enum: ["confirm", "amend", "reject"], description: "confirm = accept inferred values; amend = override with owner numbers; reject = no billable labor (default: confirm)" },
-        confirmed_by: { type: "string", description: "Who confirmed (default 'skylar')" },
+        work_session_id: { type: "string", description: "UUID of the work day" },
+        decision: { type: "string", enum: ["confirm", "amend", "reject"] },
+        said_at: { type: "string", format: "date-time", description: "For reject only. Original decision time, including zone. Reuse on retry." },
+        reason: { type: "string", enum: ["work", "car", "date"], description: "Required for reject only. No work, wrong car or wrong date." },
         labor_hours: { type: "number", description: "Owner-supplied labor hours (amend)" },
         labor_rate: { type: "number", description: "Owner-supplied $/hr (amend)" },
         total_labor_cost: { type: "number", description: "Override labor cost directly (else hours*rate or existing)" },
@@ -797,7 +800,7 @@ const TOOLS: ToolDef[] = [
         source_projection_event_id: { type: "string", description: "The dT cluster.work_transition atom this confirms, if any (lineage)" },
         note: { type: "string", description: "Optional owner note" },
       },
-      required: ["work_session_id"],
+      required: ["work_session_id", "decision"],
     },
   },
   {
@@ -2841,30 +2844,27 @@ async function handleSubmitAttributeValue(args: Record<string, unknown>): Promis
   });
 }
 
-// Owner-confirmation gate: turn an inferred work_session (status auto_inferred/completed,
-// base_trust ~0.30) into an owner-confirmed FACT. Per the $410-for-a-text-to-dad rule,
-// value accrues to the ledger ONLY on owner confirm/amend — never from inference alone.
-// confirm = owner accepts the existing inferred numbers; amend = owner supplies corrected
-// hours/rate/parts (recomputes cost); reject = owner says no labor happened (no value, not
-// deleted). The decision is logged as a high-trust projection_event atom for the audit trail.
-async function handleConfirmWorkSession(args: Record<string, unknown>): Promise<ToolResult> {
-  const work_session_id = String(args.work_session_id ?? "");
-  const decision = String(args.decision ?? "confirm");
-  const confirmed_by = typeof args.confirmed_by === "string" ? args.confirmed_by : "skylar";
+// An explicit answer through the connector. Keep the account, recording agent and
+// resulting work session separate. The audit event is secondary to the actual receipt.
+async function handleConfirmWorkSession(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  const request = workDayRequest(args, caller);
+  if ("error" in request) return toolErr(request.error);
+  const { person: confirmed_by, decision, reason, saidAt, operator } = request;
+  const work_session_id = typeof args.work_session_id === "string" ? args.work_session_id.toLowerCase() : "";
   if (!work_session_id) return toolErr("work_session_id is required");
-  if (!["confirm", "amend", "reject"].includes(decision)) {
-    return toolErr(`decision must be confirm | amend | reject, got '${decision}'`);
-  }
 
   const supabase = sb();
 
   const { data: ws, error: wsErr } = await supabase
     .from("work_sessions")
-    .select("id, vehicle_id, status, total_labor_cost, total_parts_cost, total_job_cost, labor_rate_per_hour, metadata, session_date")
+    .select("id, vehicle_id, user_id, refusal_id, status, updated_at, finalized_at, total_tool_depreciation, total_labor_cost, total_parts_cost, total_job_cost, labor_rate_per_hour, metadata, session_date")
     .eq("id", work_session_id)
     .maybeSingle();
   if (wsErr) return toolErr(`work_sessions lookup failed: ${wsErr.message}`);
   if (!ws) return toolErr(`work_session not found: ${work_session_id}`);
+  if (ws.finalized_at != null) return toolErr("This work day has already been closed.");
+  const who = whoAnswers(ws, decision, confirmed_by);
+  if ("error" in who) return toolErr(who.error);
 
   const now = new Date().toISOString();
   const num = (v: unknown, fallback: number | null): number | null =>
@@ -2874,44 +2874,82 @@ async function handleConfirmWorkSession(args: Record<string, unknown>): Promise<
   const labor_hours = num(args.labor_hours, null);
   const labor_rate = num(args.labor_rate, (ws.labor_rate_per_hour as number | null) ?? null);
   let total_labor_cost = num(args.total_labor_cost, (ws.total_labor_cost as number | null) ?? null);
+  if (amend && labor_hours != null && labor_rate == null) return toolErr("Corrected hours need a rate.");
   if (amend && labor_hours != null && labor_rate != null) total_labor_cost = labor_hours * labor_rate;
   const total_parts_cost = num(args.total_parts_cost, (ws.total_parts_cost as number | null) ?? null);
-  const total_job_cost = amend
-    ? (total_labor_cost ?? 0) + (total_parts_cost ?? 0)
-    : num(args.total_job_cost, (ws.total_job_cost as number | null) ?? null);
+  // A correction must reconcile to the existing breakdown, including tool
+  // depreciation. Do not silently drop an unexplained amount or round a
+  // fractional cent into an answer the person did not give.
+  let total_job_cost = ws.total_job_cost ?? null;
+  if (amend) {
+    const cents = (n: unknown) => {
+      if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n >= 100_000_000) return null;
+      const scaled = n * 100;
+      return Math.abs(scaled - Math.round(scaled)) <= Number.EPSILON * Math.max(1, scaled) * 2 ? Math.round(scaled) : null;
+    };
+    const tools = cents(ws.total_tool_depreciation);
+    const oldLabor = cents(ws.total_labor_cost);
+    const oldParts = cents(ws.total_parts_cost);
+    if (tools == null || oldLabor == null || oldParts == null || cents(ws.total_job_cost) !== tools + oldLabor + oldParts) {
+      return toolErr("Reconcile the existing labor, parts and tool amounts before amending.");
+    }
+    const labor = cents(total_labor_cost);
+    const parts = cents(total_parts_cost);
+    if (labor == null || parts == null || (labor_rate != null && cents(labor_rate) == null) ||
+        labor + parts + tools >= 10_000_000_000) {
+      return toolErr("Use whole cents within the work record limit. For fractional cents enter a labor total.");
+    }
+    total_labor_cost = labor / 100;
+    total_job_cost = (labor + parts + tools) / 100;
+  }
 
   const zones_confirmed = Array.isArray(args.zones_confirmed) ? args.zones_confirmed : null;
   const source_projection_event_id = typeof args.source_projection_event_id === "string" ? args.source_projection_event_id : null;
   const note = typeof args.note === "string" ? args.note : null;
 
-  const newStatus = decision === "reject" ? "rejected" : "confirmed";
   const prior = (ws.metadata && typeof ws.metadata === "object") ? ws.metadata as Record<string, unknown> : {};
   const metadata = {
     ...prior,
     owner_confirmation: {
-      decision, confirmed_by, confirmed_at: now,
+      decision, confirmed_by, operator, confirmed_at: now,
       prior_status: ws.status, source_projection_event_id,
       labor_hours, labor_rate, zones_confirmed, note,
     },
   };
 
-  const update: Record<string, unknown> = { status: newStatus, metadata };
-  if (decision !== "reject") {
-    update.finalized_at = now;
+  // A no goes to its one writer; a yes is written where readers look for it (workDayAnswer.ts).
+  let refusal: string | null = null;
+  if (decision === "reject") {
+    if (!reason || !saidAt) return toolErr("A refusal needs its reason and time.");
+    const answer = await refuseWorkDay((fn, a) => supabase.rpc(fn, a), work_session_id, reason, who.person, saidAt);
+    if ("error" in answer) return toolErr(answer.error);
+    refusal = answer.status;
+  } else {
+    const update: Record<string, unknown> = { status: "confirmed", metadata, ...yesFields(who.person, now) };
     if (amend) {
       update.total_labor_cost = total_labor_cost;
       update.total_parts_cost = total_parts_cost;
       update.total_job_cost = total_job_cost;
       if (labor_rate != null) update.labor_rate_per_hour = labor_rate;
     }
+    if (!ws.updated_at) return toolErr("This day has no revision. Refresh before answering.");
+    // One conditional UPDATE. The database rechecks these predicates after a
+    // concurrent refusal, reassignment, finalization or change of terms.
+    const { data: receipt, error: updErr } = await supabase.from("work_sessions").update(update)
+      .eq("id", work_session_id).eq("user_id", who.person).is("refusal_id", null).is("finalized_at", null)
+      .eq("status", ws.status).eq("updated_at", ws.updated_at)
+      .select("id, owner_confirmed_by, owner_confirmed_at").maybeSingle();
+    if (updErr) return toolErr(`work_sessions update failed: ${updErr.message}`);
+    if (receipt?.id !== work_session_id || receipt.owner_confirmed_by !== who.person || !receipt.owner_confirmed_at) {
+      return toolErr("No matching confirmation receipt. Refresh the work day before answering again.");
+    }
   }
-  const { error: updErr } = await supabase.from("work_sessions").update(update).eq("id", work_session_id);
-  if (updErr) return toolErr(`work_sessions update failed: ${updErr.message}`);
 
-  // Owner decision is authoritative testimony — log it as a high-trust projection_event atom.
+  // Keep the recording client visible in both the audit and the response.
   let confirmation_event_id: string | null = null;
-  let atomNote = "confirmation written to work_sessions";
-  try {
+  const written = decision === "reject" ? "refusal recorded in work_day_refusals" : "confirmation written to work_sessions";
+  let atomNote = written;
+  if (refusal !== "already_refused") try {
     const ownerSlug = "owner-confirmation";
     let model_id: string;
     const { data: existing } = await supabase.from("model_registry").select("id").eq("slug", ownerSlug).maybeSingle();
@@ -2940,35 +2978,42 @@ async function handleConfirmWorkSession(args: Record<string, unknown>): Promise<
     const { data: ev, error: evErr } = await supabase.from("projection_event").insert({
       request_envelope: { audience: "owner", subject_id: work_session_id, subject_kind: "cluster", attribute: "cluster.work_transition_confirmed", as_of: now },
       result_envelope: {
-        label: { decision, total_labor_cost, total_parts_cost, total_job_cost, labor_hours, labor_rate, zones_confirmed, source_projection_event_id, vehicle_id: ws.vehicle_id, session_date: ws.session_date, confirmed_by },
+        label: { decision, confirmed_by, operator, reason, said_at: saidAt,
+          ...(decision === "reject" ? {} : { total_labor_cost, total_parts_cost, total_job_cost, labor_hours, labor_rate, zones_confirmed }),
+          source_projection_event_id, vehicle_id: ws.vehicle_id, session_date: ws.session_date },
         confidence: decision === "reject" ? 0 : 1,
-        basis: { signals: ["owner_confirmation"], agent_version: `owner:${confirmed_by}`, applied_priors: ["owner_authoritative"] },
+        basis: { signals: ["connector_work_day_answer"], agent_version: operator.agent ?? operator.via, applied_priors: [] },
         envelope: { model_id, model_caller: { kind: "platform", token }, observed_at: now, submitted_at: now },
       },
       result_kind: "substrate",
       model_id,
-      model_caller: `owner:${confirmed_by}`,
+      model_caller: operator.via,
       prompt_sha256,
       observation_ids: source_projection_event_id ? [source_projection_event_id] : [],
       observed_at: now,
     }).select("id").single();
     if (evErr || !ev) throw new Error(evErr?.message ?? "no row");
     confirmation_event_id = ev.id;
-    atomNote = "confirmation written to work_sessions + logged as projection_event atom";
+    atomNote = `${written} + logged as projection_event atom`;
   } catch (e) {
-    atomNote = `work_sessions updated; confirmation atom skipped (${e instanceof Error ? e.message : String(e)})`;
+    atomNote = `${written}; its projection_event atom skipped (${e instanceof Error ? e.message : String(e)})`;
   }
 
   return toolOk({
     work_session_id,
     vehicle_id: ws.vehicle_id,
     decision,
-    new_status: newStatus,
+    new_status: decision === "reject" ? ws.status : "confirmed",
     prior_status: ws.status,
-    finalized_at: decision !== "reject" ? now : null,
+    refusal,
+    refusal_reason: decision === "reject" ? reason : null,
+    said_at: saidAt,
+    confirmed_at: decision !== "reject" ? now : null,
+    finalized_at: null,
     total_job_cost: decision !== "reject" ? total_job_cost : null,
     confirmation_event_id,
     confirmed_by,
+    operator,
     note: atomNote,
   });
 }

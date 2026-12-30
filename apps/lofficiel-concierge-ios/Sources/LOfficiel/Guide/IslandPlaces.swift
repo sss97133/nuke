@@ -1,0 +1,520 @@
+import SwiftUI
+import CoreLocation
+
+/// One row of `v_island_place`, `v_island_beach` or `v_island_service`: a restaurant,
+/// shop, hotel, food shop, activity, beach or practical place. The kinds come from the
+/// database's rule table. A list can lack a column, so all but the id and name are optional.
+struct IslandPlace: Codable, Hashable, Identifiable {
+    let place_id: String
+    let org_id, kind, label: String?
+    private let district: String?
+    let name: String
+    let lat, lon: Double?
+    let website, instagram, image: String?
+    let phone, address, about, contact_read_on: String?
+    var id: String { place_id }
+    private enum CodingKeys: String, CodingKey {
+        case place_id, org_id, kind, label, name, lat, lon, website, instagram, image
+        case phone, address, about, contact_read_on
+        case district = "area"
+    }
+    var area: String? { Self.area(district) }
+    /// The guide's spelling of an area, so one filter covers places, villas and events.
+    static func area(_ district:String?) -> String? {
+        switch district {
+        case "Saint Jean": "Saint-Jean"
+        case "Grand Cul de Sac","Grand Cul De Sac": "Grand Cul-de-Sac"
+        case "Petit Cul De Sac": "Petit Cul-de-Sac"
+        case "Anse Des Cayes": "Anse des Cayes"
+        case "Anse Des Lezards": "Anse des Lézards"
+        case "Saline": "Salines"
+        case "Public": nil
+        default: district
+        }
+    }
+
+    /// In one of the island's lists. A guide venue they don't hold has an id made here.
+    var listed: Bool { !place_id.hasPrefix("guide:") }
+    /// The guide venues the lists lack have no kind, and those that take a table or show a menu are restaurants.
+    var servesFood: Bool { kind == IslandKind.restaurant.rawValue || !listed }
+    /// A beach or a practical place takes no request.
+    var takesRequests: Bool { kind != IslandKind.beach.rawValue && kind != IslandKind.service.rawValue }
+
+    /// +590 590 27 61 40, as the island writes it. A short number stays as it is dialled.
+    var number: String? {
+        guard let phone, !phone.isEmpty else { return nil }
+        guard phone.hasPrefix("+590"), phone.count == 13 else { return phone }
+        let n = Array(phone)
+        return [n[0..<4],n[4..<7],n[7..<9],n[9..<11],n[11...]].map { String($0) }.joined(separator:" ")
+    }
+    var call: URL? {
+        number.flatMap { URL(string:"tel:" + $0.filter { $0.isNumber || $0 == "+" }) }
+    }
+    /// Without a number the date belongs to the address, and nothing is said.
+    var numberRead: String? {
+        guard number != nil, let day = contact_read_on, IslandDay.date(day) != nil else { return nil }
+        return "Number read in " + IslandDay.label(day,"MMMM yyyy")
+    }
+
+    var title: String { Self.title(name) }
+    /// The register writes most names in capitals. Mixed-case names are kept.
+    static func title(_ name:String) -> String {
+        guard name == name.uppercased() else { return name }
+        return name.split(separator:" ").enumerated().map { i,word in
+            let raw = String(word), low = raw.lowercased()
+            if i > 0 && ["de","du","des","et","la","le","les","of","by","the","and","sur"].contains(low) { return low }
+            if raw.count < 5 && !raw.contains(where:{ "AEIOUYÉÈÊÀÂÔÎÏÛ".contains($0) }) && low != "st" && low != "st." { return raw }
+            return raw.capitalized
+        }.joined(separator:" ")
+    }
+    var site: URL? {
+        guard let website, !website.isEmpty else { return nil }
+        let link = website.contains("://") ? website : "https://" + website
+        guard let url = URL(string:link), ["http","https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+        return url
+    }
+    var handle: String? {
+        guard var h = instagram?.trimmingCharacters(in:.whitespaces), !h.isEmpty else { return nil }
+        if let r = h.range(of:"instagram.com/") { h = String(h[r.upperBound...]) }
+        h = String(h.drop { $0 == "@" }.prefix { $0 != "/" && $0 != "?" })
+        return h.isEmpty ? nil : h
+    }
+    var photo: URL? {
+        guard let image, let url = URL(string:image), url.scheme == "https" else { return nil }
+        return url
+    }
+    func matches(_ term:String) -> Bool {
+        let text = [title,label,area,handle].compactMap { $0 }.joined(separator:" ")
+        return term.split(separator:" ").allSatisfy { text.localizedStandardContains(String($0)) }
+    }
+    static func plain(_ text:String) -> String {
+        text.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:nil).filter { $0.isLetter || $0.isNumber }
+    }
+    /// The same room in the guide. A hotel and its restaurant can share an
+    /// organisation, so a shared ID alone is never proof of identity.
+    func isSame(as place:IslandEdition.Place) -> Bool {
+        let mine = Self.plain(name), theirs = Self.plain(place.name)
+        guard let org_id, let org = place.orgId else { return mine == theirs }
+        guard org.caseInsensitiveCompare(org_id) == .orderedSame else { return false }
+        if mine.contains(theirs) || theirs.contains(mine) { return true }
+        // A gallery can publish under a different name from its shop. Verify
+        // both public identifiers before opening the register's page.
+        guard kind == "shop", let handle, let profile = place.instagram,
+              let domain = site?.host?.lowercased(), let source = place.mapSource?.host?.lowercased()
+        else { return false }
+        return domain == source && handle.caseInsensitiveCompare(profile) == .orderedSame
+    }
+    /// A guide venue the register doesn't list still has a page.
+    init(_ place:IslandEdition.Place) {
+        place_id = "guide:" + place.id
+        org_id = place.orgId; kind = nil; label = nil
+        name = place.name; district = place.area
+        lat = place.latitude; lon = place.longitude
+        website = nil; instagram = place.instagram; image = nil
+        phone = nil; address = place.address; about = nil; contact_read_on = nil
+    }
+    /// The map draws guide venues and register places with the same marks.
+    var mark: IslandEdition.Place {
+        IslandEdition.Place(id:place_id,name:title,area:area ?? "St Barth",orgId:org_id,address:nil,
+                            latitude:lat,longitude:lon,photo:nil,mapSource:nil,instagram:handle)
+    }
+}
+
+/// The ways into the island. Special dates are the programme's one-off
+/// events and villas have their calendars; the rest are places.
+enum IslandKind: String, CaseIterable, Identifiable {
+    case special, villa, restaurant, beach, activity, shop, hotel, grocery, service
+    var id: String { rawValue }
+    /// The kinds the island's lists hold a place for.
+    @MainActor static var places: [IslandKind] {
+        let held = Set(IslandLive.shared.places.compactMap(\.kind))
+        return allCases.filter { held.contains($0.rawValue) }
+    }
+    var title: String {
+        switch self {
+        case .special: "Special events"
+        case .villa: "Villas"
+        case .restaurant: "Eat & drink"
+        case .shop: "Shopping"
+        case .hotel: "Hotels"
+        case .activity: "Things to do"
+        case .grocery: "Food shops"
+        case .beach: "Beaches"
+        case .service: "Practical"
+        }
+    }
+    var glyph: String {
+        switch self {
+        case .special: "sparkles"
+        case .villa: "house"
+        case .restaurant: "fork.knife"
+        case .shop: "bag"
+        case .hotel: "bed.double"
+        case .activity: "figure.sailing"
+        case .grocery: "basket"
+        case .beach: "mappin.and.ellipse"
+        case .service: "phone"
+        }
+    }
+}
+
+extension GuideStore {
+    var directory: [IslandPlace] { IslandLive.shared.places }
+    func places(_ kind:IslandKind) -> [IslandPlace] {
+        directory.filter { $0.kind == kind.rawValue }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+    /// Dates that happen once. Each is listed on its own day.
+    var specialEvents: [GuideEvent] {
+        events.filter { $0.programme.days.count == 1 && $0.programme.basis != "hours" && !$0.finished(now) }
+    }
+    func place(for venue:IslandEdition.Place) -> IslandPlace {
+        directory.first { $0.isSame(as:venue) } ?? IslandPlace(venue)
+    }
+    /// Restaurants a hotel holds have the hotel's own point, by a database rule.
+    func inside(_ place:IslandPlace) -> [IslandPlace] {
+        guard place.kind == "hotel", let lat = place.lat, let lon = place.lon else { return [] }
+        return directory.filter { $0.id != place.id && $0.kind == "restaurant" && $0.lat == lat && $0.lon == lon }
+    }
+    func upcoming(at place:IslandPlace) -> [GuideEvent] {
+        let family = [place] + inside(place)
+        let venues = Set((edition?.places ?? []).filter { venue in
+            if place.id == "guide:" + venue.id { return true }
+            return family.contains { member in
+                member.listed && (member.isSame(as:venue) ||
+                    (place.kind == "hotel" && venue.orgId != nil && venue.orgId?.lowercased() == member.org_id?.lowercased()))
+            }
+        }.map(\.id))
+        return events.filter { venues.contains($0.place.id) && !$0.finished(now) }
+    }
+    /// Register places first, then guide venues the register doesn't list.
+    func search(_ term:String) -> [IslandPlace] {
+        let hits = directory.filter { $0.matches(term) }
+        let rest = (edition?.places ?? []).filter { venue in
+            venue.name.localizedStandardContains(term) && !directory.contains { $0.isSame(as:venue) }
+        }.map { IslandPlace($0) }
+        let named = { (p:IslandPlace) in p.title.localizedStandardContains(term) ? 0:1 }
+        return (hits + rest).sorted { (named($0),$0.title) < (named($1),$1.title) }
+    }
+    func showMap(_ kind:IslandKind) {
+        directoryPin = nil
+        mapFocus = nil
+        mapKind = kind == .special ? nil : kind
+        returnTo(.map)
+    }
+    func showMap(_ yacht:IslandVessel) {
+        guard !yacht.pastVisit else { return }
+        mapFocus = nil; mapKind = nil; directoryPin = nil
+        yachtFocus = yacht
+        returnTo(.map)
+    }
+    func showMap(_ place:IslandPlace) {
+        guard let lat = place.lat, let lon = place.lon else { return }
+        mapFocus = nil
+        directoryPin = IslandPin(id:place.id,kind:.restaurant,name:place.title,area:place.area,lat:lat,lon:lon,
+                                 bedrooms:nil,state:.unknown,metric:nil,asOf:nil,orgId:place.org_id)
+        directoryPlace = place
+        returnTo(.map)
+    }
+}
+
+struct PlaceRow: View {
+    let place: IslandPlace
+    var next: GuideEvent?
+    var showsArea = true
+    /// A row for a table says these in place of what and where the place is.
+    var title: String?
+    var detail: String?
+    var body: some View {
+        HStack(spacing:14) {
+            VStack(alignment:.leading,spacing:3) {
+                Text(title ?? place.title).font(.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
+                let detail = self.detail ?? [place.label,showsArea ? place.area:nil].compactMap { $0 }.joined(separator:" · ")
+                if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
+                // One beach's line says that swimming is advised against, so it shows wherever a beach does.
+                if place.kind == IslandKind.beach.rawValue, let about = place.about {
+                    Text(about).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                }
+                if let next {
+                    Text(IslandDay.label(next.day) + " · " + next.title)
+                        .font(.footnote.weight(.medium)).foregroundStyle(Color.roomRed).lineLimit(2)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+        }.multilineTextAlignment(.leading).padding(.vertical,11).frame(minHeight:52).contentShape(Rectangle())
+    }
+}
+
+/// Entry rows for the guide and for an empty search.
+struct IslandKinds: View {
+    @Environment(GuideStore.self) private var store
+    @State private var live = IslandLive.shared
+    var body: some View {
+        VStack(alignment:.leading,spacing:0) {
+            Eyebrow("Explore the island").padding(.vertical,13).accessibilityIdentifier("kinds.title")
+            Divider()
+            row("Tables tonight","calendar.badge.checkmark",store.tables.count,.tables,id:"tables")
+            let free = live.villasFree(on:IslandDay.key(store.now)), heard = live.vessels.count(where:\.heardLately)
+            row("Villas","house",live.villaNights.count,.villas,id:"villas",says:free == 0 ? nil : "\(free) free tonight")
+            row("Yachts","ferry",live.vessels.count,.yachts,id:"yachts",says:heard == 0 ? nil : "\(heard) heard today")
+            ForEach(IslandKind.allCases) { kind in
+                let count = kind == .special ? store.specialEvents.count : live.places.filter { $0.kind == kind.rawValue }.count
+                row(kind.title,kind.glyph,count,.browse(kind),id:kind.rawValue)
+            }
+        }.task { await live.refreshCounts() }
+    }
+
+    @ViewBuilder private func row(_ title:String,_ glyph:String,_ count:Int,_ page:GuidePage,id:String,says:String? = nil) -> some View {
+        if count > 0 {
+            Button { store.follow(page) } label: {
+                HStack(spacing:14) {
+                    Image(systemName:glyph).font(.body).frame(width:26)
+                    Text(title).font(.body.weight(.medium))
+                    Spacer()
+                    Text(says ?? "\(count)").monospacedDigit().foregroundStyle(.secondary)
+                    Image(systemName:"chevron.right").font(.caption).foregroundStyle(.secondary)
+                }.frame(minHeight:52).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("kind." + id)
+            Divider()
+        }
+    }
+}
+
+struct IslandBrowse: View {
+    let kind: IslandKind
+    @Environment(GuideStore.self) private var store
+    @State private var live = IslandLive.shared
+    @State private var area = ""
+    @State private var search = ""
+    @State private var next: [String:GuideEvent] = [:]
+
+    private struct Shelf: Identifiable { let id: String; let places: [IslandPlace] }
+
+    var body: some View {
+        let all = store.places(kind)
+        let areas = Array(Set(kind == .special ? store.specialEvents.map(\.place.area) : all.compactMap(\.area))).sorted()
+        let term = search.trimmingCharacters(in:.whitespaces)
+        ScrollView {
+            LazyVStack(alignment:.leading,spacing:0) {
+                if kind == .special {
+                    let events = store.specialEvents.filter { (area.isEmpty || $0.place.area == area) && (term.isEmpty || $0.matches(term)) }
+                    let days = Array(Set(events.map(\.day))).sorted()
+                    ForEach(days,id:\.self) { day in
+                        Eyebrow(IslandDay.label(day)).padding(.top,22).padding(.bottom,8)
+                        Divider()
+                        ForEach(events.filter { $0.day == day }) { event in
+                            GuideRow(event:event,scope:"special.") { store.follow(.event(event.id,.search)) }
+                            Divider()
+                        }
+                    }
+                    if events.isEmpty { ContentUnavailableView.search(text:term) }
+                } else {
+                    let places = all.filter { (area.isEmpty || $0.area == area) && (term.isEmpty || $0.matches(term)) }
+                    if kind == .restaurant && area.isEmpty && term.isEmpty { TablesOpen() }
+                    if kind == .shop && term.isEmpty { ShopWindows(shops:places) }
+                    ForEach(shelves(places)) { shelf in
+                        if !shelf.id.isEmpty { Eyebrow(shelf.id + " · \(shelf.places.count)").padding(.top,22).padding(.bottom,8); Divider() }
+                        ForEach(shelf.places) { place in
+                            Button { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id]) }
+                                .buttonStyle(.plain).accessibilityIdentifier("place." + place.id)
+                            Divider()
+                        }
+                    }
+                    if places.isEmpty { ContentUnavailableView.search(text:term) }
+                }
+            }.padding(.horizontal,Edition.margin).padding(.bottom,24)
+        }
+        .background(Color.roomBackground)
+        .searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search " + kind.title.lowercased())
+        .navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.visible,for:.navigationBar)
+        .toolbar {
+            ToolbarItemGroup(placement:.topBarTrailing) {
+                Menu {
+                    Picker("Area",selection:$area) {
+                        Text("All areas").tag("")
+                        ForEach(areas,id:\.self) { Text($0).tag($0) }
+                    }
+                } label: { Image(systemName:area.isEmpty ? "line.3.horizontal.decrease":"line.3.horizontal.decrease.circle.fill") }
+                    .accessibilityLabel("Area").accessibilityValue(area.isEmpty ? "All areas":area)
+                if kind != .special {
+                    Button { store.showMap(kind) } label: { Image(systemName:"map") }
+                        .accessibilityLabel("Show on the map").accessibilityIdentifier("browse.map")
+                }
+            }
+        }
+        .task(id:"\(store.edition?.revision ?? 0)/\(live.places.count)") {
+            guard kind != .special else { return }
+            next = Dictionary(store.places(kind).compactMap { p in store.upcoming(at:p).first.map { (p.id,$0) } },uniquingKeysWith:{ a,_ in a })
+        }
+    }
+
+    /// Shops divide by trade and hotels and restaurants by neighbourhood.
+    private func shelves(_ places:[IslandPlace]) -> [Shelf] {
+        let grouped = Dictionary(grouping:places) { (kind == .shop || kind == .activity ? $0.label : $0.area) ?? "Elsewhere" }
+        return grouped.map { Shelf(id:$0.key,places:$0.value) }.sorted { $0.id < $1.id }
+    }
+}
+
+/// Everything known about one place: one request, how to reach it, what's coming up,
+/// tonight's table state and the rooms it holds.
+struct PlacePage: View {
+    let place: IslandPlace
+    @Environment(GuideStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    @State private var live = IslandLive.shared
+    @State private var everything = false
+    @State private var showsShelf = false
+    /// The picture can't be had, so the page closes the space kept for it.
+    @State private var photoIsGone = false
+    @State private var named = false
+
+    var body: some View {
+        let events = store.upcoming(at:place)
+        let inside = store.inside(place)
+        let tables = store.tables(at:place)
+        ScrollView {
+            VStack(alignment:.leading,spacing:0) {
+                if let photo = place.photo, !photoIsGone {
+                    Color.clear.aspectRatio(16/10,contentMode:.fit).overlay {
+                        CachedAsyncImage(url:photo,onFailure:{ photoIsGone = true }) { $0.resizable().scaledToFill() }
+                            placeholder: { Rectangle().fill(.secondary.opacity(0.12)) }
+                    }.clipped().accessibilityHidden(true)
+                    Text("Photo: " + (photo.host ?? "")).font(.caption2).foregroundStyle(.secondary)
+                        .padding(.horizontal,Edition.margin).padding(.top,6)
+                }
+                VStack(alignment:.leading,spacing:0) {
+                    PageHead(title:place.title,line:[place.label,place.area].compactMap { $0 }.joined(separator:" · "),
+                             id:"place.title",passed:$named)
+                    if let about = place.about {
+                        Text(about).fixedSize(horizontal:false,vertical:true).padding(.top,14).accessibilityIdentifier("place.about")
+                    }
+                    if place.takesRequests {
+                        RequestControl(kind:place.kind ?? "place",subject:subject,unitKey:place.id,
+                                       context:["unit_kind":place.kind ?? "place","name":place.title,"area":place.area ?? ""])
+                            .padding(.top,18)
+                    }
+                    links.padding(.vertical,18)
+                    if let address = place.address {
+                        Text(address).font(.subheadline).foregroundStyle(.secondary).textSelection(.enabled)
+                            .fixedSize(horizontal:false,vertical:true).padding(.bottom,22).accessibilityIdentifier("place.address")
+                    }
+
+                    if !events.isEmpty {
+                        Eyebrow("Coming up").padding(.bottom,10).accessibilityIdentifier("place.coming")
+                        Divider()
+                    }
+                    ForEach(everything ? events:Array(events.prefix(8))) { event in
+                        GuideRow(event:event,scope:"place.event.",dated:true) { store.follow(.event(event.id,.search)) }
+                        Divider()
+                    }
+                    if events.count > 8 && !everything {
+                        Button("All \(events.count) dates") { everything = true }
+                            .font(.subheadline.weight(.medium)).frame(minHeight:48).accessibilityIdentifier("place.all")
+                    }
+                    if !tables.isEmpty {
+                        Eyebrow("Tables tonight").padding(.top,26).padding(.bottom,10).accessibilityIdentifier("place.tables")
+                        Divider()
+                        ForEach(tables) { table in
+                            let row = VenueRow(name:table.name,area:nil,night:table.night).padding(.vertical,8).frame(minHeight:52)
+                            if table.page.id == place.id { row }
+                            else { Button { store.follow(.place(table.page)) } label: { row }.buttonStyle(.plain) }
+                            Divider()
+                        }
+                    }
+                    if !inside.isEmpty {
+                        Eyebrow("Restaurants and bars here").padding(.top,26).padding(.bottom,10)
+                        Divider()
+                        ForEach(inside) { room in
+                            Button { store.follow(.place(room)) } label: { PlaceRow(place:room,showsArea:false) }.buttonStyle(.plain)
+                            Divider()
+                        }
+                    }
+                }.padding(.horizontal,Edition.margin).padding(.vertical,18)
+            }
+        }
+        .background(Color.roomBackground)
+        .pageBar(place.title,named:named)
+        .toolbarVisibility(.visible,for:.navigationBar)
+        .accessibilityIdentifier("place.page")
+        .sheet(isPresented:$showsShelf) {
+            if let shelf { BoutiqueSheet(orgId:shelf.id,fallbackName:place.title) { showsShelf = false }.presentationDetents([.large]) }
+        }
+    }
+
+    /// A guide venue inside a hotel carries the hotel's organisation, and the hotel's catalogue isn't its own.
+    private var shelf: Shelves.Catalogue? {
+        let hotels = !place.listed && store.directory.contains { $0.org_id != nil && $0.org_id == place.org_id }
+        return hotels ? nil : Shelves.shared.shelf(place.org_id)
+    }
+
+    private var subject: String {
+        switch place.kind {
+        case "restaurant": "A table at " + place.title
+        case "hotel": "A stay at " + place.title
+        case "shop","grocery": "An item or appointment at " + place.title
+        default: place.title
+        }
+    }
+
+    private var links: some View {
+        VStack(spacing:0) {
+            if let number = place.number, let call = place.call {
+                link("Call","phone",detail:number,note:place.numberRead,id:"place.call") { openURL(call) }
+            }
+            if let lat = place.lat, let lon = place.lon {
+                if let route = Directions.link(lat,lon) {
+                    link("Directions","arrow.triangle.turn.up.right.circle",id:"place.directions") { openURL(route) }
+                }
+                link("Show on the map","mappin.and.ellipse",id:"place.map") { store.showMap(place) }
+            }
+            if let shelf {
+                link(shelf.isMenu ? "Menu":"Shop",shelf.isMenu ? "fork.knife":"bag",
+                     detail:shelf.isMenu ? nil:shelf.pieces.map { $0 == 1 ? "1 piece":"\($0.formatted()) pieces" },
+                     note:shelf.asOf.map { "As of " + $0 },id:"place.shelf") { showsShelf = true }
+            }
+            if let handle = place.handle, let url = IslandEdition.instagram(handle) {
+                link("Instagram","camera",detail:"@" + handle,id:"place.instagram") { openURL(url) }
+            }
+            if let site = place.site {
+                link("Website","safari",detail:(site.host ?? "").replacingOccurrences(of:"www.",with:""),id:"place.site") { openURL(site) }
+            }
+        }
+    }
+    private func link(_ title:String,_ icon:String,detail:String? = nil,note:String? = nil,id:String,action:@escaping () -> Void) -> some View {
+        Button(action:action) {
+            HStack(spacing:12) {
+                Image(systemName:icon).frame(width:24).foregroundStyle(Color.roomRed)
+                Text(title)
+                Spacer(minLength:8)
+                VStack(alignment:.trailing,spacing:2) {
+                    if let detail { Text(detail) }
+                    if let note { Text(note).font(.caption) }
+                }.foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+            }.font(.subheadline.weight(.medium)).padding(.vertical,6).frame(minHeight:48).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier(id)
+    }
+}
+
+struct VenueRow: View {
+    let name: String
+    let area: String?
+    let night: VenueNight
+    private var tint: Color { night.table == .request ? Color.orange : .secondary }
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "fork.knife").foregroundStyle(tint).frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(.subheadline.weight(.semibold))
+                let detail = [area, night.meal].compactMap { $0 }.joined(separator: " · ")
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment:.trailing,spacing:4) {
+                Text(night.reading).font(.footnote.weight(.semibold))
+                Text(night.readTime(.now)).font(.caption2).foregroundStyle(.secondary)
+            }.multilineTextAlignment(.trailing)
+        }
+        .contentShape(Rectangle())
+    }
+}

@@ -7,12 +7,29 @@ other tools read it directly. It holds what is true everywhere and points to the
 Owner rule, 2026-12-01 (call): every agent works from the same product context.
 1. Read [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md) first. It says what Nuke is, what the vehicle card should
    feel like, what the ledger model means for the app, and what "done" looks like on each surface.
-2. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
+2. Run `python3 scripts/discovery/purpose-book.py --review` to read the current question and the first ten
+   repairs from `v_stack_needs_open` together. If the ranking is withheld, inspect the clock and registry
+   mismatches. Follow the current question and reuse evidence while the ranking is unavailable.
+   Use `--lookup S03` for one question. In `registry_only` mode, follow the live question and retry for rankings and checks.
+   `stacks` holds the registered questions and `stack_needs` what each one sits on; a job checks every need nightly.
+   `building` names the question being built now (`stacks.status`): its needs come first. `note` carries what is
+   already known about a need, dead ends included. `completes` names the questions that one repair would finish.
+   `nearest_table` is the closest table that exists and `nearest_lacks` what keeps it from closing the need: extend
+   that table, do not build a second one. `worked_out_in` is the document that already designs it: read it first.
+   If you find something closer, update the row in your migration. A new block is refused until its row says what you
+   found when you looked (`nearest_lacks`, `nearest_checked_on`).
+   If your job can close a row, close it and name it in the PR. If a table you build is what a substrate was waiting
+   for, declare it (`stack_substrates.declared_table`) in the same migration. `v_stack_need_changes` shows what was
+   gained and lost, and when.
+3. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
    `Serves the brief:` line of the PR body.
-3. After finishing, write one sentence on what you learned that belongs back in the brief, as the
+4. After finishing, write one sentence on what you learned that belongs back in the brief, as the
    `Learned for the brief:` line of the PR body (or "none"). On merge, `.github/workflows/brief-learnings.yml`
    copies it to `docs/brief/learnings.md` on one rolling PR. The coordinating agent promotes those lines into
    the brief in a curation pass and merges that PR.
+
+Closing a question's last measured dependency still leaves the user action and its counterexample
+to verify through the permitted reader.
 
 ## What this is
 Nuke (nuke.ag) is a data machine for physical assets: every observation about an asset is kept with its
@@ -27,7 +44,8 @@ Nuke is pre-launch, and production is the test environment.
 **Start at the atlas.** It is computed from the live database, so it is always current:
 - `v_schema_atlas` has one row per table: live activity (written / read-only / idle), rows, size,
   description, columns described, owners, writers, triggers and links.
-- `v_job_health` does the same for scheduled jobs.
+- `v_job_health` does the same for scheduled jobs. `passed` means a fresh check of the job's output passed; `unchecked`
+  means it ran without an error and nothing has checked what it produced, so do not report it as working.
 
 For example: `scripts/data/q.sh "select * from v_schema_atlas where table_name = 'vehicles'"`.
 `docs/ledger/` is an older snapshot. Before you decide any function or table is alive or dead, check
@@ -377,7 +395,7 @@ left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `a
 15 minutes, log `~/nuke-logs/merge-train/train.log`; a file at `~/nuke-logs/merge-train/HALT` stops it). An
 idea not ready to merge is an issue, not a PR.
 
-The train runs every 5 minutes and merges, oldest first, every ready PR whose checks are all green (no idle wait). It re-runs CI on a PR whose
+The train runs every 5 minutes and merges, oldest first, every ready PR from a branch of this repository (never a fork) whose checks are all green (no idle wait). It re-runs CI on a PR whose
 checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs its first migration file's `DO` guard
 blocks that precede its first DDL against live in a READ ONLY transaction and skips the PR while one refuses (rebuild
 it on the current definition, or let its prerequisite merge first). It merges up to 4 PRs that start
@@ -467,6 +485,10 @@ function deploy, and never change compute, plan or disk.
 - `.claude/LANES.md` is retired (2026-12-02): the `list` command above is the lane list, and there is
   no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
+  What your work leaves undone, when one query can count it, goes into `done_checks` in the same PR (key, what will be
+  true, the query): it is counted every day and rings when it stops going down. `v_done_checks` shows what is left. Not
+  when it is about a person or shows where private data can still be read, because the migration, the pull request and the
+  ticket are public: that goes in `DONE.md`.
 - Merge policy is above: open the PR ready to merge, merge it on green, and do not open a draft or wait
   for a yes, except for the two Skylar checkpoints in Merge policy (user-data deletion and
   payment-touching production deploys). If it cannot land, write

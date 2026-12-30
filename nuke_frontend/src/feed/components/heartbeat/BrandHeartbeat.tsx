@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Button } from '../../../components/common/Button';
 import { MakeIdentity } from '../../../components/common/MakeIdentity';
 import { Text } from '../../../kit/Text';
-import { soldShare } from '../../../hooks/marketSummary';
+import { MODEL_GROUP_NOTE, soldShare } from '../../../hooks/marketSummary';
 import { useMakeMarketStats, useModelMarketStats } from '../../../hooks/useMarketStats';
 import { HeartbeatStatCell } from './HeartbeatStatCell';
 import { HeartbeatModelBar } from './HeartbeatModelBar';
@@ -31,6 +31,8 @@ function MarketGroups({ make, model }: BrandHeartbeatProps) {
   const brand = makeStats.state !== 'empty' && !makeStats.error ? makeStats.data : null;
   const selected = model && modelStats.state !== 'empty' && !modelStats.error ? modelStats.data : null;
 
+  const groupName = model && `${model} · Model group`;
+
   if (!brand && !selected) {
     return makeStats.isLoading || modelStats.isLoading
       ? <div style={{ height: 48, background: 'var(--surface)' }} />
@@ -45,7 +47,7 @@ function MarketGroups({ make, model }: BrandHeartbeatProps) {
         <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <MakeIdentity make={make} compact />
-            <Text role="body">{brand ? 'All models' : model}</Text>
+            <Text role="body">{brand ? 'All models' : groupName}</Text>
           </div>
           {brand?.measured && <Text as="div" role="caption">{brand.measured}</Text>}
           {collapsed && (
@@ -80,7 +82,8 @@ function MarketGroups({ make, model }: BrandHeartbeatProps) {
       )}
       {!collapsed && selected && (
         <div style={{ marginTop: 10 }}>
-          {brand && <Text as="div" role="body">{model}</Text>}
+          {brand && <Text as="div" role="body">{groupName}</Text>}
+          <Text as="div" role="caption">{MODEL_GROUP_NOTE}</Text>
           <HeartbeatTrend stats={selected} />
         </div>
       )}

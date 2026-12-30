@@ -326,6 +326,7 @@ pending_review → [sonnet-supervisor] → complete (approved or corrected)
 | Get org due diligence | `generate-org-due-diligence` | AI analysis report |
 | Merge duplicate orgs | `auto-merge-duplicate-orgs` | Deduplication |
 | Adjudicate an organization's stored coordinate against Apple and Google | `geo-cross-check` (service key only) | POST `{mode: "conflicts" \| "nomatch", limit?, dry?}`. Each run spends Google lookups and, unless `dry` is true, writes `organizations` coordinates and `metadata.geocode` (the prior value is kept under `superseded`). Nothing schedules it. |
+| Keep a partner shop's own catalogue (Shopify) in `concierge_products` | `concierge-partner` (service key only), called by cron `concierge-partner-sync`, one shop a tick | POST `{action: "sync", connection_id}` reads one shop and lands it through `concierge_partner_land` (one transaction; a currency the shop's own page does not confirm lands nothing). `{action: "register", org_id, channel, endpoint, crawler_signature: {signature_input, signature}}` adds a shop, or the crawler signature its owner made (Shopify admin, Online Store > Preferences > Crawler access; one domain, 90 days at most) for a feed that answers 429 and asks for one. `{action: "status", org_id}` gives the last runs. Which feeds are late, and what the shop answered: `job_assay_readings`, job `concierge-partner-sync`. |
 | Serve an org's products as a Meta Commerce Manager catalog | `catalog-feed` (public GET, read-only) | `GET ?org=<uuid>` returns catalog CSV (id,title,description,availability,condition,price,link,image_link,brand,additional_image_link,custom_label_0-4) from `v_feed_products`; `&format=rejects` returns JSON of every excluded row with its reason (`v_feed_product_candidates.reject_reason` plus format checks: availability_unknown, link_not_product_page, bad_price, no_title). Images are the stored merchant URLs (not mirrored yet). Spec: lofficiel-concierge `docs/FB_MARKETPLACE_PLACEMENT.md`. |
 
 ---
@@ -548,6 +549,16 @@ Lets a Nuke user run analysis on **their own Claude plan**: subscription token a
 
 ---
 
+## Notices on a Phone
+
+| Intent | Use This | Notes |
+|--------|----------|-------|
+| Tell a person's phone that something happened (Nuke and L'Officiel St Barth apps) | Write the row that says so: a `user_notifications` row through `create_notification(...)`, or a `concierge_messages` row for a guest. Triggers queue `device_notices`, one per event and phone | Never call the sender or write the queue yourself. The lock screen gets the title and the subject, not the message. Quiet hours and `push_enabled` in `notification_preferences` are obeyed, and one phone gets at most 30 an hour. |
+| Send what is queued through Apple's push service | `device-notices` (service key only), called by the database and by cron `device-notices` every five minutes | POST `{}` sends what is due; `{"check": true}` also shows whether the road and the key work. Without the secrets `APNS_KEY_P8` and `APNS_KEY_ID` it sends nothing and says so, and each phone collects its own notices in background refresh through `device_notice_fetch`. State: `v_job_health`, job `device-notices`. |
+| Register, withdraw or read for one phone | RPCs `device_notice_register`, `device_notice_withdraw`, `device_notice_fetch` | Signed out or in, rate limited. The phone's own id is its key; no reader returns a push token. |
+
+---
+
 ## DO NOT BUILD THESE — They Already Exist
 
 These are the most common "agent reimplementation" antipatterns. If you find yourself writing any of these, stop and use the existing tool.
@@ -567,6 +578,7 @@ These are the most common "agent reimplementation" antipatterns. If you find you
 | A Craigslist scraper | `extract-craigslist` or `discover-cl-squarebodies` |
 | A Facebook scraper | `extract-facebook-marketplace` |
 | A market trend calculator | `calculate-market-trends` |
+| A push notification sender, or a table of device tokens | `device-notices` and `device_notice_phones` |
 
 ---
 

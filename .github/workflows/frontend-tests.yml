@@ -191,8 +191,9 @@ jobs:
           python -m unittest scripts/market/test_live_finish_33_input_timeouts.py
 
   db-contracts:
-    # Every supabase/sql/test_*.sql runs here, each in its own fresh database on this one service, unless a job in a
-    # workflow names it or scripts/ci/db-contracts-skip.txt lists it. A new contract needs only its file, not a job.
+    # Every supabase/sql/test_*.sql runs here, each in its own fresh database, unless a job in a workflow names it or
+    # scripts/ci/db-contracts-skip.txt lists it. A new contract needs only its file, not a job. Four run at a time, on
+    # this service and three more servers the script starts from the same image (one at a time took 28-47 minutes).
     runs-on: ubuntu-latest
     timeout-minutes: 50  # 2026-11-27 run 46063005896 hit 25 minutes; 2026-12-18 run 50401374468 was cancelled at 35 while still replaying migrations
     services:
@@ -240,7 +241,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/sql/test_component_supersession_currentness.sql
           PSQL_BIN="$(command -v psql)" deno test --node-modules-dir=none --allow-env --allow-run=psql supabase/functions/ingest-observation/componentEvidencePostgres.test.ts
       - name: Run each database contract in its own fresh database
-        run: scripts/ci/run-db-contracts.sh --ci-service
+        run: scripts/ci/run-db-contracts.sh --ci-service --jobs 4
 
   metric-fold-health-contract:
     runs-on: ubuntu-latest
@@ -774,6 +775,14 @@ jobs:
           deno test --no-check --allow-env supabase/functions/poll-listing-feeds/craigslistExtractor.test.ts
           deno test --no-check --node-modules-dir=none --allow-env supabase/functions/poll-listing-feeds/purplewave.test.ts supabase/functions/poll-listing-feeds/purplewaveDescription.test.ts
           deno test --no-check --allow-env supabase/functions/poll-listing-feeds/cards.test.ts supabase/functions/ingest/craigslistCard.test.ts
+      - name: Verify a partner shop's feed is read in a currency its own page confirms, to its own count, and a refusal stops the run
+        run: |
+          deno check --node-modules-dir=none supabase/functions/concierge-partner/index.ts
+          deno test --node-modules-dir=none supabase/functions/concierge-partner/feed.test.ts
+      - name: Verify the notice sender is silent without an Apple key, signs as Apple asks and writes down every answer
+        run: |
+          deno check --node-modules-dir=none supabase/functions/device-notices/index.ts
+          deno test --node-modules-dir=none supabase/functions/device-notices/run.test.ts
       - name: Verify a sold lot seeds a recorded sale (one hammer milestone, recorded_unconfirmed), a relisted lot seeds nothing, and a party engaging gets the pipeline
         run: deno test --no-check --allow-read supabase/functions/_shared/transferSeed.test.ts
       - name: Verify the contributor link answers unknown, expired and revoked tokens with one 404, hashes the ip, and validates before storage
@@ -1073,6 +1082,7 @@ jobs:
           deno test --allow-read supabase/functions/mcp-connector/surface_test.ts
           deno test --allow-read supabase/functions/mcp-connector/hintedVehicle_test.ts
           deno test --allow-read supabase/functions/mcp-connector/ownPhotos_test.ts
+          deno test --allow-read supabase/functions/mcp-connector/workDayAnswer_test.ts
           deno test --allow-read supabase/functions/mcp-connector/query_library_test.ts
           deno test --allow-read supabase/functions/mcp-connector/advisor_evidence_test.ts
           deno test --allow-read supabase/functions/mcp-connector/advisor_surface_test.ts

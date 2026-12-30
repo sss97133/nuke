@@ -81,12 +81,12 @@ describe.each(owners)('$name current RPC presentation', owner => {
     await draw(owner); await draw(owner, 'unmatched'); expect(text()).toBe(pendingFor(owner)); expect(reads).toHaveLength(1); rpc(owner);
   });
   it('preserves successful zero counts and the existing tab', async () => {
-    await draw(owner); await settle(emptyFor(owner)); expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES0TAB' : 'TOTAL0TAB');
+    await draw(owner); await settle(emptyFor(owner)); expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES0TAB' : 'Same make & model on file0TAB');
     expect(reads).toHaveLength(1); rpc(owner);
   });
   it('preserves successful retained counts and applicable recorded year range', async () => {
     await draw(owner); await settle({ ...emptyFor(owner), total: 12, for_sale: 3, ...(owner.name === 'Model' ? { year_range: { min: 1990, max: 2000 } } : {}) });
-    expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES12FOR SALE3TAB' : 'TOTAL12FOR SALE NOW3YEARS1990–2000TAB');
+    expect(text()).toBe(owner.name === 'Make' ? 'TOTAL VEHICLES12FOR SALE3TAB' : 'Same make & model on file12FOR SALE NOW3YEARS1990–2000TAB');
     expect(reads).toHaveLength(1); rpc(owner);
   });
   it('preserves close-before-rejected-transport cancellation', async () => {
@@ -125,9 +125,98 @@ it('preserves the make price-topology threshold and existing canvas element', as
   const owner = owners[0]; await draw(owner); await settle({ ...emptyMake, price_scatter: Array.from({ length: 5 }, (_, i) => ({ y: 1990 + i, p: 10000 + i * 1000 })) });
   expect(text()).toBe('TOTAL VEHICLES0Sale price sample · 5 pointsTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
 });
+const market = { name: make, priced: 37723, sold: 51473, outcomes: 60716, as_of: '2026-01-10T07:10:00.507579+00:00' };
+const makePoints = Array.from({ length: 200 }, (_, i) => ({ y: 1985, p: i ? 30000 : 20000 }));
+
+it('separates the full named market, its clock and link from the independent plot and vehicle counts', async () => {
+  const owner = owners[0];
+  await draw(owner);
+  await settle({ ...emptyMake, total: 13055, for_sale: 404, counted_at: '2026-01-17T07:08:00Z',
+    market_outcomes: market, price_sampled_at: '2026-01-16T21:40:00-04:00', price_scatter: makePoints });
+  const panel = host.querySelector('section[aria-label="Market sales"]')!;
+  expect(text()).toContain('Counts as of 2026-01-17 07:08 UTC');
+  expect(panel.textContent).toContain('37,723 priced sales');
+  expect(panel.textContent).toContain('51,473 marked sold');
+  expect(panel.textContent).toContain('60,716 recorded outcomes');
+  expect(panel.textContent).toContain('13,750 without a price');
+  expect(panel.textContent).toContain('2026-01-10 07:10 UTC');
+  expect(panel.textContent).not.toContain('200 points');
+  const link = panel.querySelector('a')!;
+  expect(link.getAttribute('href')).toBe('/?tab=market&make=Synthetic+%26+Make');
+  expect(link.target).toBe('_blank');
+  expect(link.rel).toContain('noopener');
+  expect(link.getAttribute('aria-label')).toContain(make);
+  expect(text()).toContain('Sale price sample · 200 points');
+  expect(text()).toContain('The market can group different spellings.');
+  expect(text()).toContain('The sample uses the exact make name.');
+  expect(text()).toContain('The eligible count is unknown.');
+  expect(host.querySelector('canvas')?.getAttribute('aria-label')).toContain('200');
+  expect(text()).toContain('2 distinct year and price pairs');
+  expect(text()).toContain('Sampled 2026-01-17 01:40 UTC');
+  expect(text()).not.toContain('200 of');
+  expect(reads).toHaveLength(1); rpc(owner);
+});
+
+it('allows a market group without a chart or dated popup count', async () => {
+  await draw(owners[0]);
+  await settle({ ...emptyMake, market_outcomes: { ...market, priced: 5, sold: 5, outcomes: 5 } });
+  expect(text()).toContain('5 priced sales'); expect(text()).toContain('0 without a price');
+  expect(text()).not.toContain('Counts as of'); expect(host.querySelector('canvas')).toBeNull();
+  expect(reads).toHaveLength(1);
+});
+
+it.each([
+  null, { ...market, name: make.toLowerCase() }, { ...market, priced: 4 }, { ...market, sold: 37000 },
+  { ...market, outcomes: 50001 }, { ...market, as_of: null }, { ...market, as_of: 'yesterday' },
+  { ...market, as_of: '2026-01-10' }, { ...market, sold: 51473.7 }, { ...market, priced: '37723' },
+  { ...market, outcomes: 2 ** 56 },
+])('keeps an independent plot if the dated market is missing or invalid (%#)', async measurement => {
+  await draw(owners[0]);
+  await settle({ ...emptyMake, market_outcomes: measurement, price_scatter: makePoints });
+  expect(text()).toContain('Sale price sample · 200 points');
+  expect(text()).toContain('No matching market total available.');
+  expect(host.querySelector('a[href*="tab=market"]')).toBeNull();
+  expect(host.querySelectorAll('canvas')).toHaveLength(1);
+  expect(reads).toHaveLength(1);
+});
+
+it('retains the original response contract while the market reader is rolling out', async () => {
+  await draw(owners[0]); await settle({ ...emptyMake, price_scatter: makePoints });
+  expect(text()).toContain('Sale price sample · 200 points');
+  expect(text()).not.toContain('No matching market total');
+  expect(host.querySelector('a[href*="tab=market"]')).toBeNull();
+});
+
+it('drops the previous make and its link if another make is still loading or fails', async () => {
+  await draw(owners[0]); await settle({ ...emptyMake, market_outcomes: market });
+  expect(text()).toContain('37,723 priced sales');
+  await act(async () => root.render(<MakePopup make="Separate" />));
+  expect(text()).toBe('LOADING...');
+  await settle({}, 500, 1);
+  expect(text()).toBe('Make details unavailable.');
+  expect(host.querySelector('a')).toBeNull();
+  expect(reads).toHaveLength(2);
+});
+it('shows one model year once and avoids inferring the currency of untyped prices', async () => {
+  const ctx = {
+    scale: vi.fn(), fillRect: vi.fn(), fillText: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(),
+    lineTo: vi.fn(), stroke: vi.fn(), arc: vi.fn(), fill: vi.fn(),
+  };
+  const context2d: (type: '2d') => CanvasRenderingContext2D | null = HTMLCanvasElement.prototype.getContext;
+  vi.mocked(context2d).mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  await draw(owners[0]); await settle({ ...emptyMake, market_outcomes: market, price_scatter: makePoints });
+  const labels = ctx.fillText.mock.calls;
+  const years = labels.filter(([label]) => label === '1985');
+  expect(years).toHaveLength(1);
+  expect(ctx.arc).toHaveBeenCalledTimes(200);
+  expect(ctx.arc.mock.calls.every(([x]) => x === years[0][1])).toBe(true);
+  expect(labels.some(([label]) => label.includes('$'))).toBe(false);
+  expect(text()).toContain('Currency can vary');
+});
+
 it('preserves model local filtering, persistent source facets and captured tab URL', async () => {
   const owner = owners[1]; await draw(owner); await settle({ ...emptyModel, total: 2, recent_sales: [], live_now: [], sources: [{ label: 'bat', cnt: 2 }] });
-  await draw(owner, 'unmatched'); expect(text()).toBe('TOTAL2SOURCESbat2TAB');
+  await draw(owner, 'unmatched'); expect(text()).toBe('Same make & model on file2SOURCESbat2TAB');
   await click(host.querySelector('button')!); expect(window.open).toHaveBeenCalledWith(`/?tab=feed&make=${encodeURIComponent(make)}&model=${encodeURIComponent(model)}`, '_blank');
   expect(reads).toHaveLength(1); rpc(owner);
 });
@@ -135,13 +224,13 @@ it('preserves model live/recent rows, prices, clocks, mileage, estimate and vehi
   const owner = owners[1], date = '2026-09-13T12:00:00Z'; await draw(owner); await settle({ ...emptyModel, total: 2,
     live_now: [{ id: 'model-live', year: 2000, make, model, sale_price: 12500, primary_image_url: 'https://images.test/model.jpg', sale_date: null, mileage: 12345.9, nuke_estimate: 14000 }],
     recent_sales: [{ id: 'model-sold', year: 1990, make, model: 'Sedan', sale_price: 24000, primary_image_url: null, sale_date: date, mileage: null, nuke_estimate: null }] });
-  expect(text()).toBe(`TOTAL2FOR SALE NOW2000 ${model}$13K12,345 miest. $14KRECENT SALES1990 Sedan$24K${new Date(date).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}TAB`);
+  expect(text()).toBe(`Same make & model on file2FOR SALE NOW2000 ${model}$13K12,345 miest. $14KRECENT SALES1990 Sedan$24K${new Date(date).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })}TAB`);
   expect([...host.querySelectorAll('img')].map(node => node.getAttribute('src'))).toEqual(['https://images.test/model.jpg']);
   await vehicleFollowup(owner, `2000 ${model}`, 'model-live');
 });
 it('preserves model price-topology threshold, year range and existing canvas element', async () => {
   const owner = owners[1]; await draw(owner); await settle({ ...emptyModel, year_range: { min: 1990, max: 1994 }, price_scatter: Array.from({ length: 5 }, (_, i) => ({ y: 1990 + i, p: 10000 + i * 1000 })) });
-  expect(text()).toBe('TOTAL0YEARS1990–1994Sale price sample · 5 pointsTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
+  expect(text()).toBe('Same make & model on file0YEARS1990–1994Sale price sample · 5 pointsTAB'); expect(host.querySelectorAll('canvas')).toHaveLength(1); expect(reads).toHaveLength(1); rpc(owner);
 });
 
 it('counts all eligible vehicles even when several share a year and amount', async () => {
@@ -149,6 +238,8 @@ it('counts all eligible vehicles even when several share a year and amount', asy
   await draw(owner);
   const points = Array.from({ length: 252 }, (_, i) => ({ y: 1985 + (i % 20), p: 8000 + i * 5, n: i < 29 ? 2 : 1 }));
   await settle({ ...emptyModel, total: 1948, price_scatter: points });
+  expect(text()).toContain('Same make & model on file1,948');
+  expect(text()).not.toContain('Model group');
   expect(text()).toContain('Recorded sale prices · 281 of 1,948 vehicles');
   expect(host.querySelector('canvas')?.getAttribute('aria-label')).toBe('Recorded sale prices · 281 of 1,948 vehicles');
   expect(reads).toHaveLength(1);
@@ -223,7 +314,7 @@ it('keeps the filtered feed reachable while loading, on timeout and through one 
   expect(host.querySelector('button')).toBeNull();
   expect(host.querySelector('a')?.getAttribute('href')).toBe(target);
   await settle({ ...emptyModel, total: 14 }, 200, 1);
-  expect(text()).toBe('TOTAL14TAB');
+  expect(text()).toBe('Same make & model on file14TAB');
   expect(reads).toHaveLength(2);
 });
 
@@ -237,7 +328,7 @@ it('clears prior totals and ignores a late timeout when the model changes', asyn
   expect(host.querySelector('button')).toBeNull();
   expect(host.querySelector('a')?.getAttribute('href')).toContain('model=Roadster');
   await settle({ ...emptyModel, total: 21 }, 200, 2);
-  expect(text()).toBe('TOTAL21TAB');
+  expect(text()).toBe('Same make & model on file21TAB');
 });
 
 it('stays closed if the user retries a model and then leaves', async () => {

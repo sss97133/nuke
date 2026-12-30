@@ -5,6 +5,8 @@
 -- Scope: every migration from 20261019005027 on whose name matches scripts/ci/job-loop-replay-check.sh; append new ones
 -- below in filename order (the check fails the contract when one is missing, absent or out of order).
 -- Out of scope (other lanes in the same range; their own contracts cover them):
+--   migrations/20261228202314_classified_ebay_prior_offer.sql (vehicle profile asking prices only.
+--   test_classified_ebay_prior_offer.sql replays the listing fixtures, reader change and rollback.)
 --   migrations/20261228142812_classified_ebay_search_quote.sql (public eBay asking prices on vehicle profiles,
 --   no work-order objects. Replayed in test_classified_ebay_search_quote.sql with its classified listing fixtures.)
 --   migrations/20261218041000_listing_paper_job_edges.sql (receipt classification on listing papers, no work-order
@@ -27,6 +29,9 @@
 --   no job-loop function; test_harness_component_requirements.sql)
 --   migrations/20261203021500_job_io_cadence.sql and migrations/20261203021600_refresh_job_health_registered_assays.sql
 --   (ops lane: pg_cron schedules and refresh_job_health's assay loop, no job-loop function; "job" is a cron job)
+--   migrations/20261230005300_job_run_alarm_default.sql and migrations/20261230011500_job_health_unchecked.sql (ops lane:
+--   scheduled-job run alarms and the v_job_health status word, no job-loop function; test_job_run_alarm_default.sql,
+--   test_job_health_unchecked.sql)
 --   migrations/20261209153000_cron_job_snapshot.sql (ops lane: ops_cron_job_snapshot, a copy of cron.job before the
 --   2026-12-09 untangle, no job-loop function; "job" is a cron job)
 --   migrations/20261203141900_listing_work_plan_policy_copy_reread.sql (security lane: one guarded UPDATE of the

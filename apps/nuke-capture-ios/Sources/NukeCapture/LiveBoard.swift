@@ -19,6 +19,12 @@ struct LiveAuction: Decodable, Identifiable, Hashable {
     let make: String?
     let model: String?
     private(set) var currentBid: Double?
+    /// Bids so far, as the house's reader recorded them. Nil when it didn't, and on a Bring a Trailer lot.
+    private(set) var bidCount: Int? = nil
+    /// What the lot opens at while nobody has bid. Never a bid.
+    private(set) var openingPrice: Double? = nil
+    /// Only when the board says so: a count of zero, or the 0 Bring a Trailer's board carries before the first bid.
+    var hasNoBids: Bool { (currentBid ?? 0) <= 0 && (bidCount == 0 || (house == nil && currentBid == 0)) }
     private(set) var endsAt: String?
     let updatedAt: String?
     let listedAt: String?
@@ -93,6 +99,9 @@ struct LiveAuction: Decodable, Identifiable, Hashable {
         if houseRow {
             house = str()
             currency = LiveMoney.code(str())
+            // Sent after the first 14 slots since 20261230051500. An older board ends before them.
+            if !c.isAtEnd { bidCount = int() }
+            if !c.isAtEnd { openingPrice = num() }
             band = nil
             endsAtDate = ProfileClock.date(endsAt)
             listedAtDate = ProfileClock.date(listedAt)
@@ -1986,7 +1995,7 @@ struct LiveBoardView: View {
     /// An auction on the board: the bid beside its label, the countdown, comparable sales and the finish estimate.
     @ViewBuilder private func row(_ lot: LiveAuction) -> some View {
         let est = finishBoard?.currentEstimate(for: lot, now: ServerClock.now(now))
-        let bid: Double? = lot.currentBid.flatMap { $0.isFinite ? $0 : nil }
+        let bid: Double? = lot.hasNoBids ? nil : lot.currentBid.flatMap { $0.isFinite ? $0 : nil }
         NukeVehicleCard(size: .board, photoURL: Self.heroURL(lot.imageUrl), maxPixel: Self.heroMaxPixel,
                         name: lot.headline, year: lot.year, make: lot.make, model: lot.model,
                         price: bid.map { NukeCardPrice(label: lot.noReserve ? "Bid · no reserve" : "Bid",
@@ -1995,7 +2004,8 @@ struct LiveBoardView: View {
                         live: CardFoilLive.strength(endsAt: lot.endsAtDate, now: ServerClock.now(now))) {
             HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
                 if bid == nil {
-                    Text(lot.noReserve ? "No bids yet · no reserve" : "No bids yet")
+                    Text(["No bids yet", lot.openingPrice.map { "opens at " + LiveMoney.text($0, currency: lot.currency) },
+                          lot.noReserve ? "no reserve" : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 if selection?.houseCounts.count ?? 0 > 1 || lot.house != nil {

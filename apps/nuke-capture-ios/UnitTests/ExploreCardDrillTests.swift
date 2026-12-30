@@ -154,7 +154,33 @@ final class ExploreCardDrillTests: XCTestCase {
         let data = Data(#"["id",2002,"Jeep","Grand Cherokee",0,null,null,null,null,false,null,"Grand Cherokee 4&#215;4"]"#.utf8)
         let item = ExploreFeedItem.from(try JSONDecoder().decode(LiveAuction.self, from: data))
         XCTAssertEqual(item.title, "Grand Cherokee 4×4")
-        XCTAssertEqual(item.displayedAmount, "Amount unavailable")
-        XCTAssertEqual(TradingCardPrint(item: item, face: nil, foil: nil, rail: nil).amount, "Amount unavailable")
+        // Bring a Trailer's board carries 0 before the first bid.
+        XCTAssertEqual(item.displayedAmount, "No bids yet")
+        XCTAssertEqual(TradingCardPrint(item: item, face: nil, foil: nil, rail: nil).amount, "No bids yet")
+        let unknown = Data(#"["id",2002,"Jeep","Grand Cherokee",null,null,null,null,null,false,null,"Grand Cherokee"]"#.utf8)
+        XCTAssertEqual(ExploreFeedItem.from(try JSONDecoder().decode(LiveAuction.self, from: unknown)).displayedAmount, "Amount unavailable")
+    }
+
+    /// The house board's last two slots (20261230051500): bids so far, and the opening price while there are none.
+    func testALotNobodyHasBidOnSaysWhatItOpensAt() throws {
+        func lot(_ bid: String, _ tail: String) throws -> ExploreFeedItem {
+            let row = #"["id",2002,"Jeep","Wagoneer",\#(bid),"2030-01-01T00:00:00+00:00","2029-12-31T23:30:00+00:00",null,null,false,"https://www.ebay.com/itm/1","Wagoneer","ebay-motors","USD"\#(tail)]"#
+            let decoder = JSONDecoder()
+            decoder.userInfo[.houseRows] = true
+            return ExploreFeedItem.from(try decoder.decode(LiveAuction.self, from: Data(row.utf8)))
+        }
+        let opens = try lot("null", ",0,5000")
+        XCTAssertEqual([opens.amountLabel, opens.displayedAmount], ["Opens at", "$5,000"])
+        XCTAssertNil(opens.amount, "an opening price is not a bid")
+        XCTAssertEqual(TradingCardPrint(item: opens, face: nil, foil: nil, rail: nil).amount, "Opens at $5,000")
+        XCTAssertEqual(ExploreCardOverlay.priceLabel(item: opens, now: Date(timeIntervalSince1970: 1_893_455_000)), "Opens at", "never \"bid on record\" in the last hour")
+
+        XCTAssertEqual(try lot("null", ",0,null").displayedAmount, "No bids yet")
+        let bid = try lot("700", ",4,null")
+        XCTAssertEqual([bid.amountLabel, bid.displayedAmount], ["Current bid", "$700"])
+        XCTAssertTrue(ExploreCardOverlay.priceLabel(item: bid, now: Date(timeIntervalSince1970: 1_893_455_000)).hasPrefix("Bid on record"))
+        XCTAssertEqual(bid.bidCount, 4)
+        XCTAssertEqual(try lot("null", ",null,null").displayedAmount, "Amount unavailable", "the reader didn't say")
+        XCTAssertEqual(try lot("null", "").displayedAmount, "Amount unavailable", "an older board doesn't say")
     }
 }

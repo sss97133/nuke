@@ -161,8 +161,9 @@ Deno.serve(reportUsage(async (req) => {
         .order("position", { ascending: true })
         .limit(5),
 
-      // Comment discoveries — community intelligence
-      reader.db
+      // Comment discoveries — community intelligence. This and the next are read with the service key and masked below:
+      // the row policy withholds a reading that holds a contact, and a stranger keeps the rest of it.
+      supabase
         .from("comment_discoveries")
         .select("overall_sentiment, sentiment_score, comment_count, total_fields, raw_extraction, data_quality_score")
         .eq("vehicle_id", vehicle.id)
@@ -171,7 +172,7 @@ Deno.serve(reportUsage(async (req) => {
         .maybeSingle(),
 
       // Description discoveries — extracted specs
-      reader.db
+      supabase
         .from("description_discoveries")
         .select("raw_extraction, keys_found, total_fields")
         .eq("vehicle_id", vehicle.id)

@@ -349,8 +349,9 @@ struct GlassTreemapView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // A remainder (a fold, "Other makes") is muted: it is where the rest went, not a thing of its own.
-        .glassEffect(.regular.tint(hue.opacity(node.kind == .item ? 0.16 : 0.05)).interactive(),
+        // A tint that says something (a rise, a fall) shows at its own strength, as in the flat cells. A name's hue is a
+        // wash, and a remainder (a fold, "Other makes") is fainter still: it is where the rest went, not a thing of its own.
+        .glassEffect(.regular.tint(node.tint ?? hue.opacity(node.kind == .item ? 0.16 : 0.05)).interactive(),
                      in: Self.shape(minimum: min(12, min(r.width, r.height) / 3)))
         .glassEffectID(node.id, in: ns)
         .contextMenu { openButton(node, parent: nil) } preview: { inspector(node, parent: parent) }

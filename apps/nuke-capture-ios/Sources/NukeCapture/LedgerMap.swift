@@ -515,6 +515,26 @@ enum LedgerMapScale {
         return .move(rel: rel, raw: raw, sold: sold, prior: prior)
     }
 
+    /// A tile's colour and note: its 12-month move. Every map that draws sales uses this one rule.
+    static func style(_ d: inout TreemapDatum, _ n: LedgerNode, base: Baseline?, allVenues: Bool) {
+        guard n.familyKey != "other", n.familyKey != "more" else { return }
+        let move = relativeMove(n, base: base, allVenues: allVenues)
+        d.tint = tileColor(move)
+        let text = moveTextShort(move)
+        if !text.isEmpty { d.note = text }
+    }
+
+    /// Every make as one tile, sized by its confirmed-sale dollars.
+    static func makes(_ nodes: [LedgerNode]) -> [TreemapDatum] {
+        let base = batBaseline(nodes)
+        return nodes.compactMap { n in
+            guard let v = n.usd ?? n.value, v > 0 else { return nil }
+            var d = TreemapDatum(id: "b:\(n.name)", label: n.name, value: v, count: n.count, wordmark: n.name)
+            style(&d, n, base: base, allVenues: true)
+            return d
+        }
+    }
+
     static func pct(_ v: Double) -> String {
         let r = Int((v * 100.0).rounded())
         if r == 0 { return "0%" }
@@ -2191,6 +2211,16 @@ enum LedgerBrowsePresentation: String, CaseIterable {
 struct LedgerMapView: View {
     @GestureState private var backSwipeTranslation: CGFloat = 0
     var onSelectVehicle: ((UUID) -> Void)? = nil
+    /// The make this page opened at. Back from it is the system's, to the page it was tapped on.
+    private let startMake: String?
+
+    init(make: String? = nil, makes: [LedgerNode] = [], onSelectVehicle: ((UUID) -> Void)? = nil) {
+        self.onSelectVehicle = onSelectVehicle
+        startMake = make
+        _selectedMake = State(initialValue: make)
+        // The rows the make was tapped on: its own total and the market's 12-month move, without a second read.
+        _brandNodesCache = State(initialValue: makes)
+    }
 
     typealias Level = LedgerBrowsePath.Level
 
@@ -2542,7 +2572,8 @@ struct LedgerMapView: View {
     // MARK: - Header & Controls
 
     private var hasParent: Bool {
-        selectedMake != nil || presentation == .chart || (usesZoomCanvas && !zoomPath.isEmpty)
+        if let startMake, presentation != .chart, browsePath == LedgerBrowsePath(make: startMake) { return false }
+        return selectedMake != nil || presentation == .chart || (usesZoomCanvas && !zoomPath.isEmpty)
     }
 
     private var backTitle: String {
@@ -3322,11 +3353,8 @@ struct LedgerMapView: View {
     }
 
     private func comparisonStyle(_ d: inout TreemapDatum, _ n: LedgerNode) {
-        guard mapComparisonEnabled, n.familyKey != "other", n.familyKey != "more" else { return }
-        let move = LedgerMapScale.relativeMove(n, base: baseline, allVenues: mapBasis == .ledger)
-        d.tint = LedgerMapScale.tileColor(move)
-        let text = LedgerMapScale.moveTextShort(move)
-        if !text.isEmpty { d.note = text }
+        guard mapComparisonEnabled else { return }
+        LedgerMapScale.style(&d, n, base: baseline, allVenues: mapBasis == .ledger)
     }
 
     /// The cells of the current cohort, with the part of the parent they do not reach.

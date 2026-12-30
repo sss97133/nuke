@@ -48,6 +48,7 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
       case "/rest/v1/comment_discoveries": case "/rest/v1/description_discoveries": return rows({ raw_extraction: { note: RAW } });
       case "/rest/v1/vehicles":
         return rows({ id: CAR, vin: VIN, year: 2003, make: "Honda", model: "Accord", description: SECRET, is_public: isPublic, deleted_at: null, merged_into_vehicle_id: null, owner_id: OTHER, user_id: null, uploaded_by: null, created_by_user_id: null });
+      case "/rest/v1/auction_comments": return i?.method === "HEAD" ? json(null) : rows({ id: SIGNAL, comment_text: { note: RAW } });
       case "/rest/v1/analysis_signals": return rows({ id: SIGNAL, vehicle_id: CAR, headline: SECRET });
       case "/rest/v1/observation_sources": return rows({ id: SIGNAL, slug: "shop" });
       case "/rest/v1/vehicle_observations_read": return rows({ id: SIGNAL, kind: "comment", content_text: "masked", structured_data: { note: RAW } });
@@ -117,7 +118,7 @@ Deno.test("a public car's description is masked in a VIN lookup", WIRE, async ()
   if (JSON.parse(r.text).data.description !== "masked") throw new Error(r.text.slice(0, 300));
 });
 Deno.test("captured data is masked for a stranger in every endpoint that returns it", WIRE, async () => {
-  for (const [name, path, times] of [["vehicle-history", `/${VIN}`, 1], ["observations", `?vehicle_id=${CAR}`, 1], ["events", `?vin=${VIN}`, 1], ["vin-lookup", `/${VIN}`, 3]] as const) {
+  for (const [name, path, times] of [["vehicle-history", `/${VIN}`, 1], ["observations", `?vehicle_id=${CAR}`, 1], ["events", `?vin=${VIN}`, 1], ["vin-lookup", `/${VIN}`, 3], ["vehicle-auction", `/${VIN}`, 2]] as const) {
     const r = await call(name, path, true);
     if (r.status !== 200 || r.text.includes(RAW) || r.text.split("masked data").length - 1 !== times) throw new Error(`${name}: ${r.status} ${r.text.slice(0, 600)}`);
     if (r.seen.filter((s) => s.path.endsWith("jsonb_redact_contact")).length !== 1) throw new Error(`${name} did not mask in one call`);
