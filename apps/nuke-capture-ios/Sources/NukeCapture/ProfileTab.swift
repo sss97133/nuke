@@ -380,8 +380,18 @@ struct ProfileView: View {
     /// Visitor only: vehicle ids the relationship reader classes as owner (title-backed). Nil until read.
     @State private var visitorTitleOwnedIds: Set<String>?
     @State private var openLiveVehicleId: String?
+    /// Own profile: which ways into the account are on, and the one question to ask next (Account/AccountPaths.swift).
+    @ObservedObject private var setup = AccountSetup.shared
+    @State private var photosFor: StartCarView.Car?
+    private var question: AccountWay? {
+        guard isOwn, let asked = setup.paths(for: userId)?.asked else { return nil }
+        // The assistants to offer come with the profile's own read of them.
+        return asked.kind == .assistant && asked.offered(loadedAgents).isEmpty ? nil : asked
+    }
 
-    var body: some View {
+    var body: some View { ScrollViewReader { document($0) } }
+
+    private func document(_ scroll: ScrollViewProxy) -> some View {
         List {
             // THE PHOTO RECORD — the headline (owner, 2026-11-12: "Good to see the 82k images. Bad
             // everything else"). The count on the record, how long it has been kept, photos per month
@@ -404,6 +414,12 @@ struct ProfileView: View {
             }
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+
+            if let question {
+                AccountQuestionSection(way: question, cars: setup.paths(for: userId)?.cars ?? [], agents: loadedAgents,
+                                       steps: AccountSteps(addPhotos: { photosFor = $0 }, openCar: { openLiveVehicleId = $0 },
+                                                           typing: { showQuestion(scroll) }))
+            }
 
             if isOwn {
                 // No visible arrow: the rows stay tappable (NavigationLink), the disclosure chevron is hidden.
@@ -463,7 +479,9 @@ struct ProfileView: View {
             // AGENTS — connect one, see what each used and made.
             if isOwn {
                 switch agents {
-                case .loaded(let read): AgentsSection(read: read, reading: photoReading, garage: garage, reload: loadAgents)
+                case .loaded(let read):
+                    // The question above already offers the assistants.
+                    AgentsSection(read: read, reading: photoReading, garage: garage, offersConnect: question?.kind != .assistant, reload: loadAgents)
                 case .refused(let refusal):
                     Section("Agents") { AgentReadFailed(refusal: refusal, retry: loadAgents) }
                 case .loading, nil: EmptyView()
@@ -543,6 +561,11 @@ struct ProfileView: View {
             }
         }
         .navigationDestination(isPresented: $showGarage) { GarageView(userId: userId) }
+        // An answer changes the list above and below it. The next question stays where the last one was read.
+        .onChange(of: question?.path) { before, now in if before != nil, now != nil { showQuestion(scroll) } }
+        .sheet(item: $photosFor, onDismiss: { Task { await setup.load(); await loadGarage() } }) { car in
+            NavigationStack { StartCarView(userId: userId, car: car) { _ in photosFor = nil } }
+        }
         // (openVehicle sheet moved onto garageSection — avoids two .sheet on one view)
         .onReceive(NotificationCenter.default.publisher(for: SubjectResolutionEngine.didChange)) { _ in
             Task { await loadGarage() }
@@ -563,12 +586,21 @@ struct ProfileView: View {
         // Back from an assistant's own page: an agent connected there shows as connected here.
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, agents != nil { Task { await loadAgents() } }
+            if phase == .active, isOwn { Task { await setup.load() } }
         }
         .onChange(of: engine.isSyncing) { _, syncing in
             if !syncing && isOwn && scenePhase == .active { Task { await loadSync() } }
         }
         .onChange(of: libraryIngest.running) { _, running in
             if !running && isOwn { Task { await loadPhotoEvidence() } }
+        }
+    }
+
+    /// After the pass that changed the rows, so the list knows where the question is now.
+    private func showQuestion(_ scroll: ScrollViewProxy) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation { scroll.scrollTo(AccountQuestionSection.rowID, anchor: .top) }
         }
     }
 
@@ -580,10 +612,11 @@ struct ProfileView: View {
         async let producerRead: Void = loadProducer()
         async let affiliationsRead: Void = loadAffiliations()
         async let agentsRead: Void = loadAgents()
+        async let setupRead: Void = loadSetup()
         async let photoRead: Void = loadPhotoCatalog()
         async let recentRead: Void = loadRecentPhotos()
         async let liveRead: Void = loadLiveListings()
-        _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, agentsRead, photoRead, recentRead, liveRead)
+        _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, agentsRead, setupRead, photoRead, recentRead, liveRead)
     }
 
     /// Own profile: the vehicle row opens the Garage tab (or pushes the Garage screen off-tab). Nil for a visitor.
@@ -624,6 +657,13 @@ struct ProfileView: View {
         case .signInNeeded, .notPermitted, .signInRefused: agents = nil; signInNeeded = true
         case .failed, .unavailable: agents = answer
         }
+    }
+
+    private var loadedAgents: MyAgents? { if case .loaded(let read) = agents { return read } else { return nil } }
+
+    private func loadSetup() async {
+        guard isOwn, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { return }
+        await setup.load()
     }
 
     /// Opening a profile or its settings only consults the on-device catalog.
