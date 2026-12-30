@@ -1,6 +1,7 @@
 // CardCabinetsTests.swift — the feed's walk through the cabinets, and the location door's county read.
 
 import XCTest
+import os
 @testable import NukeCapture
 
 private let cuda = UUID(uuidString: "af0223cf-d524-4adc-93db-ec81aabf256f")!
@@ -40,11 +41,14 @@ final class CardCabinetsTests: XCTestCase {
         let shelf = shelf(), old = cabinets, late = Array(cabinets.dropLast())
         defer { try? FileManager.default.removeItem(at: shelf.file) }
         shelf.keep(old)
+        // The server answers only once the phone has shown something, or after five seconds.
+        let answered = OSAllocatedUnfairLock(initialState: false)
         let shown = try await CardCabinets.read(budget: .milliseconds(50), shelf: shelf) {
-            try await Task.sleep(for: .milliseconds(400))
+            for _ in 0..<500 where !answered.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
             return late
         }
         XCTAssertEqual(shown, old)
+        answered.withLock { $0 = true }
         for _ in 0..<40 where shelf.kept() == old { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(shelf.kept(), late)
     }
