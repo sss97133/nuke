@@ -1150,11 +1150,16 @@ Deno.serve(async (req: Request) => {
       const lotKey = (u: string | null) => (u ?? '').toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
       const { data: episodes, error: episodesError } = await supabase
         .from('vehicle_events')
-        .select('id, source_url')
+        .select('id, source_url, source_listing_id')
         .eq('vehicle_id', episodeVehicleId)
         .eq('source_platform', 'pcarmarket');
       if (episodesError) throw new Error(`episode lookup failed: ${episodesError.message}`);
       const existingListing = (episodes ?? []).find((e: { source_url: string | null }) => lotKey(e.source_url) === lotKey(listing.url));
+      // The id is often just the address's last word ("class"), and it is unique per car: when another lot of this car
+      // already has it, the whole slug is the id.
+      if ((episodes ?? []).some((e: { id: string; source_listing_id: string | null }) => e.id !== existingListing?.id && e.source_listing_id === vehicleEventData.source_listing_id)) {
+        vehicleEventData.source_listing_id = listing.slug || null;
+      }
 
       let sellerEventId: string | null = existingListing?.id ?? null;
       if (existingListing) {
