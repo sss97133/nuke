@@ -9,6 +9,12 @@ BEGIN
 END;
 $guard$;
 -- Only the catalog fields needed by these comments are present.
+-- Empty fixture parents keep these identifiers keyed during the contract.
+-- This tests comment behavior only. Read pg_constraint for deployed relationships.
+CREATE TABLE public.receipts (id uuid PRIMARY KEY);
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY);
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY);
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY);
 CREATE TABLE public.equipment (
   "id" uuid,
   "name" text,
@@ -35,8 +41,8 @@ COMMENT ON TABLE public.equipment IS 'Shop equipment ledger. current_value_compu
 CREATE TABLE public.equipment_usage_evidence (
   "id" uuid,
   "equipment_id" uuid,
-  "derived_from_image_id" uuid,
-  "vehicle_id" uuid,
+  "derived_from_image_id" uuid REFERENCES public.vehicle_images(id),
+  "vehicle_id" uuid REFERENCES public.vehicles(id),
   "technician_id" uuid,
   "observed_at" timestamp with time zone,
   "use_context" text,
@@ -57,8 +63,8 @@ CREATE TABLE public.receipt_relation_rules (
 );
 CREATE TABLE public.receipt_relations (
   "id" bigint,
-  "receipt_id" uuid,
-  "related_receipt_id" uuid,
+  "receipt_id" uuid REFERENCES public.receipts(id),
+  "related_receipt_id" uuid REFERENCES public.receipts(id),
   "rule_key" text,
   "basis_ref" jsonb,
   "run_id" text,
@@ -89,9 +95,9 @@ CREATE TABLE public.receipt_vendor_specialties (
 CREATE TABLE public.technician_work_evidence (
   "id" uuid,
   "technician_id" uuid,
-  "derived_from_image_id" uuid,
-  "derived_from_observation_id" uuid,
-  "vehicle_id" uuid,
+  "derived_from_image_id" uuid REFERENCES public.vehicle_images(id),
+  "derived_from_observation_id" uuid REFERENCES public.vehicle_observations(id),
+  "vehicle_id" uuid REFERENCES public.vehicles(id),
   "observed_at" timestamp with time zone,
   "specialty" text,
   "operation" text,
