@@ -28,7 +28,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { rowsForReader, vehicleReader } from "../_shared/vehicleReader.ts";
+import { ownClosedRows, rowsForReader, vehicleReader } from "../_shared/vehicleReader.ts";
 import { accountId } from "../_shared/submitter.ts";
 
 const RESPONSE_HEADERS = {
@@ -217,19 +217,24 @@ async function handleGet(req: Request, supabase: any, auth: any): Promise<Respon
     return jsonResponse({ vehicle_id: vehicle.id, vin, events: [], count: 0 }, 200, auth.headers || {});
   }
 
-  let q = reader.db
-    .from(reader.tied ? "vehicle_observations" : "vehicle_observations_read")
-    .select(`id, kind, observed_at, ingested_at, content_text, structured_data, confidence_score, is_superseded, superseded_by, superseded_at`)
-    .eq("vehicle_id", vehicle.id)
-    .in("source_id", sourceIds)
-    .order("observed_at", { ascending: false })
-    .limit(limit);
-  if (!includeSuperseded) q = q.eq("is_superseded", false);
+  const eventsIn = (db: any, relation: string) => {
+    const q = db
+      .from(relation)
+      .select(`id, kind, observed_at, ingested_at, content_text, structured_data, confidence_score, is_superseded, superseded_by, superseded_at`)
+      .eq("vehicle_id", vehicle.id)
+      .in("source_id", sourceIds)
+      .order("observed_at", { ascending: false })
+      .limit(limit);
+    return includeSuperseded ? q : q.eq("is_superseded", false);
+  };
 
-  const { data: rows, error: rowsErr } = await q;
+  const { data: rows, error: rowsErr } = await eventsIn(reader.db, reader.tied ? "vehicle_observations" : "vehicle_observations_read");
   if (rowsErr) return jsonResponse({ error: "Read failed", details: rowsErr.message }, 500);
+  const own = await ownClosedRows<any>(supabase, reader, auth, (db) => eventsIn(db, "vehicle_observations"));
+  const newest = [...own, ...await rowsForReader<any>(supabase, reader, rows)]
+    .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at)).slice(0, limit);
 
-  const events = (await rowsForReader<any>(supabase, reader, rows)).map((r) => ({
+  const events = newest.map((r) => ({
     event_id: r.id,
     observation_id: r.id,
     kind: r.kind,

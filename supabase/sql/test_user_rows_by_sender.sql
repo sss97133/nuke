@@ -1,9 +1,11 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_user_rows -f this-file.sql
--- Proves 20261230235800: a row that carries a person's key is read by that person, by the car's people and by the service role, and by everyone only when its
--- source is labelled as shown, directly and through every reader that runs as its owner; a row without a key reads as before; a label is one UPDATE; a photo
--- note lands with its writer's key; the file runs twice; the undo file puts the text back.
--- Every name and id here is invented. The policies are the live ones of 2026-12-30; the readers are stand-ins with the live bodies' lines around the patch,
--- which is all the patch relies on; add_photo_comment is the live body.
+-- Proves 20261230235800: a row that carries a person's key is read by that person, by the car's people or the company's, and by the service role, and by everyone
+-- only when its source is labelled as shown, directly and through every reader that runs as its owner; a row without a key reads as before; a person's row never
+-- takes a car's public value away; the two pictures an owner picks are read by everyone; a label is one UPDATE; a photo note lands with its writer's key; the
+-- watch has a line for such rows and one for what is drawn from them; the file runs twice; the undo file puts the text back.
+-- Every name and id here is invented. The policies are the live ones of 2026-12-30; seven readers are stand-ins with the live bodies' lines around the patch,
+-- which is all the patch relies on; vehicle_build_log_public, detect_field_conflicts, the two writers of a build's pictures and add_photo_comment are the live
+-- bodies.
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -30,13 +32,26 @@ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT (auth.j
 CREATE TYPE public.observation_kind AS ENUM ('listing', 'sale_result', 'comment', 'bid', 'specification', 'condition', 'media', 'splice', 'work_record');
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean DEFAULT true, deleted_at timestamptz, user_id uuid, owner_id uuid, uploaded_by uuid, created_by_user_id uuid);
 CREATE TABLE public.vehicle_contributors (vehicle_id uuid REFERENCES public.vehicles (id), user_id uuid);
-CREATE TABLE public.observation_sources (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), slug text UNIQUE NOT NULL, display_name text);
+CREATE TABLE public.vehicle_ownerships (vehicle_id uuid, owner_profile_id uuid, is_current boolean);
+CREATE TABLE public.observation_sources (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), slug text UNIQUE NOT NULL, display_name text, category text,
+  base_trust_score numeric(3,2), supported_observations public.observation_kind[], notes text);
 CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles (id), user_id uuid);
 CREATE TABLE public.vehicle_observations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), kind public.observation_kind NOT NULL,
   source_id uuid REFERENCES public.observation_sources (id), submitted_by_user_id uuid, structured_data jsonb NOT NULL DEFAULT '{}', extraction_method text,
   source_observation_id uuid REFERENCES public.vehicle_observations (id), subject_type text NOT NULL DEFAULT 'vehicle', subject_id uuid,
-  observed_at timestamptz DEFAULT now(), content_text text, content_hash text UNIQUE, confidence text, confidence_score numeric, observer_raw jsonb);
+  observed_at timestamptz DEFAULT now(), content_text text, content_hash text UNIQUE, confidence text, confidence_score numeric, observer_raw jsonb,
+  ingested_at timestamptz DEFAULT now(), source_url text, is_superseded boolean DEFAULT false, superseded_at timestamptz);
+CREATE TABLE public.vehicle_field_consensus (
+  vehicle_id uuid NOT NULL, field_name text NOT NULL, consensus_value text, consensus_confidence numeric(4,3), resolution_method text NOT NULL DEFAULT 'unresolved',
+  supporting_count integer, conflicting_count integer, supporting_observation_ids uuid[] DEFAULT '{}', conflicting_observation_ids uuid[] DEFAULT '{}',
+  all_values jsonb DEFAULT '[]', updated_at timestamptz DEFAULT now(), source_observation_id uuid, as_of_at timestamptz, PRIMARY KEY (vehicle_id, field_name));
+CREATE TABLE public.business_ownership (business_id uuid, owner_id uuid, status text);
+CREATE TABLE public.organization_contributors (organization_id uuid, user_id uuid, status text, role text);
+CREATE TABLE public.organization_ownership_verifications (organization_id uuid, user_id uuid, status text);
+CREATE TABLE public.private_row_probes (
+  rank integer, relation text NOT NULL, row_key text, subject_kind text NOT NULL, subject_column text NOT NULL, reader text NOT NULL DEFAULT '', owner_lane text,
+  note text CHECK (length(btrim(note)) >= 12), sample_filter text, sample_size integer, PRIMARY KEY (relation, subject_kind, subject_column, reader));
 CREATE INDEX idx_observations_vehicle ON public.vehicle_observations (vehicle_id) WHERE vehicle_id IS NOT NULL;
 CREATE TABLE public.vehicle_observation_private_shapes (shape_key text PRIMARY KEY, structured_match jsonb NOT NULL, active boolean NOT NULL DEFAULT true);
 CREATE TABLE public.contact_withheld_rows (relation text NOT NULL, row_id uuid NOT NULL, PRIMARY KEY (relation, row_id));
@@ -84,6 +99,13 @@ CREATE POLICY vo_private_shape_read ON public.vehicle_observations AS RESTRICTIV
          OR coalesce(public.vehicle_viewer_tied(vehicle_id), false));
 CREATE POLICY vo_public_broadcast_read ON public.vehicle_observations FOR SELECT TO anon, authenticated USING (source_id = 'e980c7bd-404f-41f6-8a17-1c7cabd1d8a4');
 CREATE POLICY vo_service_role_all ON public.vehicle_observations USING (auth.jwt() ->> 'role' = 'service_role');
+CREATE POLICY vo_subject_owner_read ON public.vehicle_observations FOR SELECT TO authenticated USING (vehicle_id IS NULL
+  AND ((subject_type = 'user' AND subject_id = (SELECT auth.uid())) OR (subject_type = 'organization' AND (
+    EXISTS (SELECT 1 FROM public.business_ownership bo WHERE bo.business_id = vehicle_observations.subject_id AND bo.owner_id = (SELECT auth.uid()) AND bo.status = 'active')
+    OR EXISTS (SELECT 1 FROM public.organization_contributors oc WHERE oc.organization_id = vehicle_observations.subject_id AND oc.user_id = (SELECT auth.uid())
+                  AND oc.status = 'active' AND oc.role = ANY (ARRAY['owner', 'co_founder', 'board_member', 'manager']))
+    OR EXISTS (SELECT 1 FROM public.organization_ownership_verifications ov WHERE ov.organization_id = vehicle_observations.subject_id AND ov.user_id = (SELECT auth.uid())
+                  AND ov.status = 'approved')))));
 
 -- The register of readers that restate these policies, with its hash and its guard as live.
 CREATE TABLE public.private_row_policy_copies (
@@ -265,11 +287,260 @@ BEGIN
   RETURN jsonb_build_object('ok', true, 'observation_id', v_obs_id, 'image_id', p_image_id);
 END;
 $function$;
-REVOKE ALL ON FUNCTION public.add_photo_comment(uuid, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.add_photo_comment(uuid, text) TO authenticated, service_role;
+CREATE FUNCTION public.public_text(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT left(btrim(p), 300) $$;
+CREATE OR REPLACE FUNCTION public.vehicle_build_log_public(p_vehicle_id uuid)
+ RETURNS TABLE(observation_id uuid, done_on date, item text, category text, supplier text, labor_minutes numeric, build_stage text)
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+ SET plan_cache_mode TO 'force_generic_plan'
+AS $function$
+#variable_conflict use_column
+BEGIN
+  RETURN QUERY
+SELECT o.id,
+         COALESCE(CASE WHEN o.structured_data->>'transaction_date' ~ '^\d{4}-\d{2}-\d{2}'
+                       THEN left(o.structured_data->>'transaction_date', 10)::date END,
+                  o.observed_at::date),
+         public.public_text(COALESCE(o.structured_data->>'item', o.structured_data->>'task',
+                                     o.structured_data->>'title', o.structured_data->>'work_performed')),
+         public.public_text(o.structured_data->>'category'),
+         public.public_text(o.structured_data->>'supplier'),
+         CASE WHEN o.structured_data->>'labor_minutes' ~ '^\d+(\.\d+)?$'
+              THEN (o.structured_data->>'labor_minutes')::numeric END,
+         public.public_text(COALESCE(o.structured_data->>'build_stage', o.structured_data->>'phase'))
+  FROM public.vehicle_observations o
+  JOIN public.vehicles v ON v.id = o.vehicle_id
+  WHERE o.vehicle_id = p_vehicle_id
+    AND o.kind = 'work_record'
+    AND o.is_superseded IS NOT TRUE
+    AND COALESCE(o.structured_data->>'contract','') <> 'visual_work_v1'
+    AND jsonb_typeof(o.structured_data) = 'object'
+    AND NOT (o.structured_data ?| ARRAY['receipt_id', 'invoice_number', 'file_url'])
+    AND COALESCE(o.structured_data->>'subject', '') <> 'client_invoice'
+    AND COALESCE(o.structured_data->>'item', o.structured_data->>'task', o.structured_data->>'title',
+                 o.structured_data->>'work_performed', o.structured_data->>'category') IS NOT NULL
+    AND v.deleted_at IS NULL
+    AND (v.is_public = true
+         OR v.user_id = (SELECT auth.uid())
+         OR v.owner_id = (SELECT auth.uid())
+         OR v.uploaded_by = (SELECT auth.uid()))
+  ORDER BY 2 DESC NULLS LAST, 1;
+END;
+$function$;
+CREATE OR REPLACE FUNCTION public.detect_field_conflicts(p_vehicle_id uuid)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+DECLARE
+  v_as_of timestamptz := statement_timestamp();
+  -- Mechanical grammar is a disclosure guard, never an architecture decoder.
+  v_engine_grammar text := $engine$^((replacement|rebuilt|refurbished|modified|supercharged|turbocharged|turbo|fuel[ -]injected|carbureted|numbers[ -]matching|matching[ -]numbers|dohc|sohc|ohv|ohc|flathead|big[ -]block|small[ -]block|hi[ -]po|high[ -]performance|a[ -]code)[ -]+)*([0-9]{1,4}([.][0-9]{1,3})?[ -]?(ci|cc|l|liters?|litres?|cubic[ -](inch|inches))([ -]+(hi[ -]po|high[ -]performance|coyote))?([ -]+(v[ -]?(2|4|6|8|10|12|16)|inline[ -]?(3|4|5|6|three|four|five|six)|flat[ -]?(2|4|6|two|four|six)|straight[ -]?(4|6|8|four|six|eight)|single[ -]cylinder|twin[ -]cylinder|v[ -]twin))?|(v[ -]?(2|4|6|8|10|12|16)|inline[ -]?(3|4|5|6|three|four|five|six)|flat[ -]?(2|4|6|two|four|six)|straight[ -]?(4|6|8|four|six|eight)|single[ -]cylinder|twin[ -]cylinder|v[ -]twin))([ -]+engine)?$$engine$;
+  v_conflicts integer := 0;
+  v_changing_fields text[] := ARRAY['mileage','reported_mileage','color','exterior_color',
+    'interior_color','engine','engine_type','engine_size','fuel_type','transmission','drivetrain',
+    'title_status','title_text','condition_rating','condition_class','body_style',
+    'asking_price','currency','location_token','listing_status'];
+  v_fields text[] := ARRAY['year','make','model','vin','mileage','reported_mileage',
+    'color','exterior_color','interior_color','engine','engine_type','engine_size','fuel_type',
+    'transmission','drivetrain','title_status','title_text','condition_rating',
+    'condition_class','body_style','asking_price','currency','location_token','listing_status'];
+BEGIN
+  IF p_vehicle_id IS NULL THEN
+    RAISE EXCEPTION 'detect_field_conflicts requires one vehicle' USING ERRCODE = '22023';
+  END IF;
+  -- Serialize a direct replay with this vehicle's scheduled replay. The metric
+  -- drain already holds this parent lock; repeat acquisition is harmless.
+  PERFORM 1 FROM public.vehicles WHERE id = p_vehicle_id FOR NO KEY UPDATE;
+  IF NOT FOUND THEN RETURN 0; END IF;
+
+  WITH obs AS MATERIALIZED (
+    SELECT o.id, o.source_id, o.kind, o.confidence_score, o.observed_at, o.ingested_at,
+           o.source_url, o.structured_data, s.id AS src_id, s.slug
+    FROM public.vehicle_observations o
+    LEFT JOIN public.observation_sources s ON s.id = o.source_id
+    WHERE o.vehicle_id = p_vehicle_id
+      AND o.kind IN ('listing','sale_result','specification')
+      AND (o.kind = 'listing' OR (o.structured_data -> 'engine_size') IS NOT NULL)
+      AND o.subject_type = 'vehicle' AND o.is_superseded IS NOT TRUE
+      AND public.observation_is_public(o.kind, o.structured_data)
+      AND jsonb_typeof(o.structured_data) = 'object'
+      AND (o.observed_at + interval '0') <= v_as_of AND o.ingested_at <= v_as_of
+  ), ranked AS (
+    SELECT
+      r.field_name, r.id, r.field_value, r.confidence_score, r.observed_at, r.ingested_at, r.slug,
+      row_number() OVER w AS position,
+      first_value(r.id) OVER w AS best_id,
+      first_value(r.field_value) OVER w AS best_value,
+      first_value(r.confidence_score) OVER w AS best_confidence,
+      first_value(r.observed_at) OVER w AS best_observed_at
+    FROM (
+      SELECT o.id, o.confidence_score, o.observed_at, o.ingested_at,
+             o.slug, kv.key AS field_name, kv.value #>> '{}' AS field_value
+      FROM obs o
+      CROSS JOIN LATERAL (
+        SELECT key, value FROM jsonb_each(o.structured_data) WHERE o.kind = 'listing'
+        UNION ALL
+        SELECT 'engine_size', o.structured_data -> 'engine_size' WHERE o.kind <> 'listing'
+      ) kv
+      WHERE kv.key = ANY(v_fields)
+        AND jsonb_typeof(kv.value) IN ('string','number','boolean')
+        AND nullif(btrim(kv.value #>> '{}'), '') IS NOT NULL
+        AND (kv.key <> 'engine_size' OR (jsonb_typeof(kv.value) = 'string'
+          AND length(btrim(kv.value #>> '{}')) BETWEEN 1 AND 120
+          AND btrim(kv.value #>> '{}') ~* v_engine_grammar
+          AND o.src_id IS NOT NULL AND o.source_url ~ '^https?://[^[:space:]]+$'))
+    ) r
+    WINDOW w AS (PARTITION BY r.field_name
+      ORDER BY CASE WHEN r.field_name = ANY(v_changing_fields) THEN r.observed_at END DESC NULLS LAST,
+               r.confidence_score DESC NULLS LAST, r.observed_at DESC,
+               r.ingested_at DESC, r.id)
+  ), computed AS MATERIALIZED (
+    SELECT r.field_name, r.best_id AS id, r.best_value AS field_value, r.best_confidence AS confidence_score,
+      CASE WHEN r.field_name = ANY(v_changing_fields)
+            AND count(*) FILTER (WHERE r.field_value <> r.best_value AND r.observed_at = r.best_observed_at) = 0
+           THEN 'most_recent'
+           WHEN count(*) FILTER (WHERE r.field_value <> r.best_value) = 0 THEN 'unanimous'
+           ELSE 'unresolved' END AS resolution_method,
+      count(*) FILTER (WHERE r.field_value = r.best_value)::integer AS supporting,
+      count(*) FILTER (WHERE r.field_value <> r.best_value)::integer AS conflicting,
+      array_agg(r.id order by r.id) filter (where r.field_value = r.best_value) as agreeing_ids,
+      coalesce(array_agg(r.id order by r.id) filter (where r.field_value <> r.best_value),'{}'::uuid[]) as dissenting_ids,
+      count(*) FILTER (WHERE r.field_value <> r.best_value
+        AND r.observed_at = r.best_observed_at)::integer AS latest_conflicting,
+      jsonb_agg(jsonb_build_object('value',r.field_value,
+        'confidence',r.confidence_score,'source',r.slug,
+        'observed_at',r.observed_at,'ingested_at',r.ingested_at)
+        ORDER BY r.position) AS all_values
+    FROM ranked r
+    GROUP BY r.field_name, r.best_id, r.best_value, r.best_confidence, r.best_observed_at
+  ), upserted AS (
+    INSERT INTO public.vehicle_field_consensus
+      (vehicle_id,field_name,consensus_value,consensus_confidence,resolution_method,
+       supporting_count,conflicting_count,all_values,source_observation_id,as_of_at,supporting_observation_ids,conflicting_observation_ids)
+    SELECT p_vehicle_id, field_name, field_value, confidence_score, resolution_method,
+           supporting, conflicting, all_values, id, v_as_of, agreeing_ids, dissenting_ids
+    FROM computed
+    ON CONFLICT (vehicle_id, field_name) DO UPDATE SET
+      consensus_value = EXCLUDED.consensus_value,
+      consensus_confidence = EXCLUDED.consensus_confidence,
+      resolution_method = EXCLUDED.resolution_method,
+      supporting_count = EXCLUDED.supporting_count,
+      conflicting_count = EXCLUDED.conflicting_count,
+      supporting_observation_ids = EXCLUDED.supporting_observation_ids,
+      conflicting_observation_ids = EXCLUDED.conflicting_observation_ids,
+      all_values = EXCLUDED.all_values,
+      source_observation_id = EXCLUDED.source_observation_id,
+      as_of_at = EXCLUDED.as_of_at,
+      updated_at = v_as_of
+    WHERE vehicle_field_consensus.resolution_method <> 'manual'
+      AND (
+        vehicle_field_consensus.consensus_value IS DISTINCT FROM EXCLUDED.consensus_value
+        OR vehicle_field_consensus.consensus_confidence IS DISTINCT FROM EXCLUDED.consensus_confidence
+        OR vehicle_field_consensus.resolution_method IS DISTINCT FROM EXCLUDED.resolution_method
+        OR vehicle_field_consensus.supporting_count IS DISTINCT FROM EXCLUDED.supporting_count
+        OR vehicle_field_consensus.conflicting_count IS DISTINCT FROM EXCLUDED.conflicting_count
+        OR vehicle_field_consensus.all_values IS DISTINCT FROM EXCLUDED.all_values
+        OR (cardinality(vehicle_field_consensus.supporting_observation_ids) > 0 AND
+          (vehicle_field_consensus.supporting_observation_ids,vehicle_field_consensus.conflicting_observation_ids)
+          IS DISTINCT FROM (EXCLUDED.supporting_observation_ids,EXCLUDED.conflicting_observation_ids))
+        OR vehicle_field_consensus.source_observation_id IS DISTINCT FROM EXCLUDED.source_observation_id
+      )
+  ), retired AS (
+    -- Retire derived state whose last eligible testimony was superseded/relinked.
+    -- Original testimony and manual decisions remain untouched.
+    DELETE FROM public.vehicle_field_consensus c
+    WHERE c.vehicle_id = p_vehicle_id AND c.resolution_method <> 'manual'
+      AND c.field_name = ANY(v_fields)
+      AND NOT EXISTS (SELECT 1 FROM computed k WHERE k.field_name = c.field_name)
+  )
+  SELECT coalesce(count(*) FILTER (WHERE
+    (field_name = ANY(v_changing_fields) AND latest_conflicting > 0)
+    OR (NOT (field_name = ANY(v_changing_fields)) AND conflicting > 0)
+  ), 0)::integer INTO v_conflicts
+  FROM computed;
+
+  RETURN coalesce(v_conflicts, 0);
+END;
+$function$;
+CREATE OR REPLACE FUNCTION public.set_vehicle_before_image(p_vehicle_id uuid, p_image_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+DECLARE v_uid uuid := auth.uid(); v_owns boolean; v_source uuid; v_obs uuid;
+BEGIN
+  IF v_uid IS NULL THEN RETURN jsonb_build_object('ok', false, 'error', 'auth_required'); END IF;
+  SELECT (
+    EXISTS(SELECT 1 FROM vehicle_ownerships WHERE vehicle_id=p_vehicle_id AND owner_profile_id=v_uid AND is_current=true)
+    OR EXISTS(SELECT 1 FROM vehicles WHERE id=p_vehicle_id AND (user_id=v_uid OR owner_id=v_uid))
+  ) INTO v_owns;
+  IF NOT coalesce(v_owns,false) THEN RETURN jsonb_build_object('ok', false, 'error', 'not_owner'); END IF;
+  IF NOT EXISTS(SELECT 1 FROM vehicle_images WHERE id=p_image_id AND vehicle_id=p_vehicle_id) THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'image_mismatch');
+  END IF;
+  -- Supersede any prior owner-designated "before" (testimony is never deleted).
+  UPDATE vehicle_observations SET is_superseded=true, superseded_at=now()
+   WHERE vehicle_id=p_vehicle_id AND kind='media'
+     AND structured_data->>'role'='before_image' AND is_superseded IS NOT TRUE;
+  SELECT id INTO v_source FROM observation_sources WHERE slug='owner-input';
+  INSERT INTO vehicle_observations (
+    vehicle_id, observed_at, source_id, kind, content_hash, structured_data,
+    confidence, confidence_score, submitted_by_user_id, observer_raw
+  ) VALUES (
+    p_vehicle_id, now(), v_source, 'media',
+    md5('before_image|'||p_vehicle_id::text||'|'||p_image_id::text||'|'||clock_timestamp()::text),
+    jsonb_build_object('role','before_image','image_id',p_image_id::text,'authored','user_interaction'),
+    'high', 0.95, v_uid, jsonb_build_object('user_id', v_uid)
+  ) RETURNING id INTO v_obs;
+  RETURN jsonb_build_object('ok', true, 'observation_id', v_obs, 'image_id', p_image_id);
+END;
+$function$;
+CREATE OR REPLACE FUNCTION public.set_vehicle_build_image(p_vehicle_id uuid, p_image_id uuid, p_role text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+declare v_uid uuid := auth.uid(); v_owns boolean; v_source uuid; v_obs uuid;
+begin
+  if v_uid is null then return jsonb_build_object('ok', false, 'error', 'auth_required'); end if;
+  if p_role not in ('before_image','after_image') then
+    return jsonb_build_object('ok', false, 'error', 'bad_role');
+  end if;
+  select (
+    exists(select 1 from vehicle_ownerships where vehicle_id=p_vehicle_id and owner_profile_id=v_uid and is_current=true)
+    or exists(select 1 from vehicles where id=p_vehicle_id and (user_id=v_uid or owner_id=v_uid))
+  ) into v_owns;
+  if not coalesce(v_owns,false) then return jsonb_build_object('ok', false, 'error', 'not_owner'); end if;
+  if not exists(select 1 from vehicle_images where id=p_image_id and vehicle_id=p_vehicle_id) then
+    return jsonb_build_object('ok', false, 'error', 'image_mismatch');
+  end if;
+  update vehicle_observations set is_superseded=true, superseded_at=now()
+   where vehicle_id=p_vehicle_id and kind='media'
+     and structured_data->>'role'=p_role and is_superseded is not true;
+  select id into v_source from observation_sources where slug='owner-input';
+  insert into vehicle_observations (
+    vehicle_id, observed_at, source_id, kind, content_hash, structured_data,
+    confidence, confidence_score, submitted_by_user_id, observer_raw
+  ) values (
+    p_vehicle_id, now(), v_source, 'media',
+    md5(p_role||'|'||p_vehicle_id::text||'|'||p_image_id::text||'|'||clock_timestamp()::text),
+    jsonb_build_object('role',p_role,'image_id',p_image_id::text,'authored','user_interaction'),
+    'high', 0.95, v_uid, jsonb_build_object('user_id', v_uid)
+  ) returning id into v_obs;
+  return jsonb_build_object('ok', true, 'observation_id', v_obs, 'image_id', p_image_id, 'role', p_role);
+end;
+$function$;
+REVOKE ALL ON FUNCTION public.add_photo_comment(uuid, text), public.detect_field_conflicts(uuid), public.set_vehicle_before_image(uuid, uuid),
+  public.set_vehicle_build_image(uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.add_photo_comment(uuid, text), public.set_vehicle_before_image(uuid, uuid), public.set_vehicle_build_image(uuid, uuid, text) TO authenticated, service_role;
 CREATE TABLE public.t_before AS SELECT p.oid::regprocedure::text AS reader, pg_get_functiondef(p.oid) AS def, p.proacl::text AS acl FROM pg_proc p
  WHERE p.pronamespace = 'public'::regnamespace
-   AND p.proname IN ('get_field_provenance', 'retained_projection_verdicts_for', 'get_vehicle_specs', 'listing_work_plan_read', 'treemap_family_models', 'add_photo_comment');
+   AND p.proname IN ('get_field_provenance', 'retained_projection_verdicts_for', 'get_vehicle_specs', 'listing_work_plan_read', 'treemap_family_models', 'add_photo_comment',
+                     'vehicle_build_log_public', 'detect_field_conflicts', 'set_vehicle_before_image', 'set_vehicle_build_image');
 
 CREATE FUNCTION public.t_assert(p_ok boolean, p_what text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF NOT coalesce(p_ok, false) THEN RAISE EXCEPTION 'FAIL: %', p_what; END IF; END $$;
@@ -332,22 +603,90 @@ CREATE TABLE public.t_was AS SELECT w AS who, public.t_seen(w) AS seen FROM unne
 SELECT public.t_assert((SELECT seen FROM public.t_was WHERE who = 'anon') = '101 102 111 112 113 141 201 202 203 204 241 301', 'before: a visitor reads every public kind on a public car');
 
 \ir ../migrations/20261230235800_user_rows_by_sender.sql
+CREATE TABLE public.t_once AS SELECT p.oid::regprocedure::text AS f, pg_get_functiondef(p.oid) AS def FROM pg_proc p
+ WHERE p.pronamespace IN ('public'::regnamespace, 'viewer_text'::regnamespace) AND p.prokind = 'f' AND p.proname !~ '^t_';
 \ir ../migrations/20261230235800_user_rows_by_sender.sql
 SET statement_timeout = '30s';
+SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM public.t_once b WHERE pg_get_functiondef(b.f::regprocedure) <> b.def), 'applied again, the file changes no function');
 
 SELECT public.t_assert((SELECT h FROM public.t_rows) = (SELECT md5(string_agg(o::text, '|' ORDER BY id)) FROM public.vehicle_observations o), 'the migration changes no row');
 SELECT public.t_assert((SELECT string_agg(slug, ' ' ORDER BY slug) FROM public.observation_sources WHERE user_row_visibility = 'shown')
-  = 'k5_cut_list_v2 k5_landmark_estimate_2026_05_22 k5_milspec_termination_inference k5_owner_email_provenance k5_splice_design k5_wire_closure_receipts k5_wire_labels_md k5_wire_paths_yaml nuke-vision'
-  AND (SELECT count(*) FROM public.observation_sources WHERE user_row_visibility IS NULL) = 4, 'nine sources are labelled, the others are not');
+  = 'k5_cut_list_v2 k5_landmark_estimate_2026_05_22 k5_milspec_termination_inference k5_splice_design k5_wire_closure_receipts k5_wire_labels_md k5_wire_paths_yaml nuke-vision owner-shown'
+  AND (SELECT count(*) FROM public.observation_sources WHERE user_row_visibility IS NULL) = 5, 'nine sources are labelled, the others are not');
 
 -- Who reads what, from the table. 113 has no key: the table shows it as before.
 SELECT public.t_assert(public.t_seen(w) = '101 102 111 112 113 141 202', w || ' reads the rows nobody signed and the ones of a shown source') FROM unnest(ARRAY['anon']) w;
 SELECT public.t_assert(public.t_seen('stranger') = '101 102 111 112 113 141 202', 'a signed-in stranger reads what a visitor reads');
-SELECT public.t_assert(public.t_seen('sender') = '101 102 111 112 113 141 201 202 203 204 205 241', 'the sender reads their own rows, not somebody else''s on another car');
+SELECT public.t_assert(public.t_seen('sender') = '101 102 111 112 113 141 201 202 203 204 205 241 302 303', 'the sender reads their own rows, whichever car they are about, not somebody else''s on another car');
 SELECT public.t_assert(public.t_seen('owner') = '101 102 111 112 113 141 201 202 203 204 241 301', 'the car''s owner reads every row on the car but the statement, and their own on another');
 SELECT public.t_assert(public.t_seen('contributor') = '101 102 111 112 113 141 201 202 203 204 241', 'so does a contributor');
 SELECT public.t_assert(public.t_seen('service_role') = (SELECT seen FROM public.t_was WHERE who = 'service_role'), 'the service role reads every row');
-SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM public.t_was w, regexp_split_to_table(public.t_seen(w.who), ' ') i WHERE position(i IN w.seen) = 0), 'nobody reads a row they did not read before');
+SELECT public.t_assert((SELECT string_agg(w.who || ' ' || i, ', ' ORDER BY i) FROM public.t_was w, regexp_split_to_table(public.t_seen(w.who), ' ') i WHERE position(i IN w.seen) = 0) = 'sender 302, sender 303',
+  'nobody reads a row they did not read before, but a sender their own');
+
+-- A person reads back what they sent about somebody else's car, of a kind visitors never read. A row about a company is read by those who run it, whoever of them
+-- sent it, and by nobody else: also not under the source everyone reads, nor when it is about a car. What one person says of another is the first one's.
+INSERT INTO public.organization_contributors VALUES ('60000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000002', 'active', 'manager');
+INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, submitted_by_user_id, subject_type, subject_id) VALUES
+ ('20000000-0000-0000-0000-000000000401', '10000000-0000-0000-0000-000000000002', 'work_record', '30000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000004', 'vehicle', NULL),
+ ('20000000-0000-0000-0000-000000000402', NULL, 'condition', '30000000-0000-0000-0000-000000000003', '90000000-0000-0000-0000-000000000004', 'organization', '60000000-0000-0000-0000-000000000001'),
+ ('20000000-0000-0000-0000-000000000403', NULL, 'condition', 'e980c7bd-404f-41f6-8a17-1c7cabd1d8a4', '90000000-0000-0000-0000-000000000004', 'organization', '60000000-0000-0000-0000-000000000002'),
+ ('20000000-0000-0000-0000-000000000404', NULL, 'condition', 'e980c7bd-404f-41f6-8a17-1c7cabd1d8a4', NULL, 'organization', '60000000-0000-0000-0000-000000000002'),
+ ('20000000-0000-0000-0000-000000000405', '10000000-0000-0000-0000-000000000001', 'condition', '30000000-0000-0000-0000-000000000003', '90000000-0000-0000-0000-000000000004', 'organization', '60000000-0000-0000-0000-000000000001'),
+ ('20000000-0000-0000-0000-000000000406', NULL, 'condition', '30000000-0000-0000-0000-000000000003', '90000000-0000-0000-0000-000000000004', 'user', '90000000-0000-0000-0000-000000000003');
+SELECT public.t_assert(public.t_as(w, 'SELECT coalesce(string_agg(right(id::text, 3), '' '' ORDER BY id), ''-'') FROM public.vehicle_observations WHERE right(id::text, 3) BETWEEN ''400'' AND ''499''') = seen, 'rows about another car and about a company, for ' || w)
+  FROM (VALUES ('anon', '404'), ('stranger', '404'), ('sender', '401 402 403 404 405 406'), ('contributor', '402 404 405'), ('owner', '404 405')) x(w, seen);
+SELECT public.t_assert(public.t_as('anon', 'SELECT viewer_text.user_row_open(NULL, NULL, NULL)') = 'true'
+  AND public.t_as('anon', 'SELECT viewer_text.user_row_open(gen_random_uuid(), NULL, NULL)') = 'false', 'asked by itself, the test opens nobody''s row and no other');
+DELETE FROM public.vehicle_observations WHERE right(id::text, 3) BETWEEN '400' AND '499';
+
+-- The public build log of car 1: what nobody signed and what a shown source holds, and to the sender and the car's people the rest.
+INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, submitted_by_user_id, structured_data) VALUES
+ ('20000000-0000-0000-0000-000000000151', '10000000-0000-0000-0000-000000000001', 'work_record', '30000000-0000-0000-0000-000000000001', NULL, '{"item": "Oil change"}'),
+ ('20000000-0000-0000-0000-000000000251', '10000000-0000-0000-0000-000000000001', 'work_record', '30000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000004', '{"item": "Welded the floor", "labor_minutes": "90"}'),
+ ('20000000-0000-0000-0000-000000000252', '10000000-0000-0000-0000-000000000001', 'work_record', '30000000-0000-0000-0000-000000000004', '90000000-0000-0000-0000-000000000004', '{"item": "New carpet"}');
+SELECT public.t_assert(public.t_as(w, 'SELECT string_agg(right(observation_id::text, 3), '' '' ORDER BY observation_id) FROM public.vehicle_build_log_public(''10000000-0000-0000-0000-000000000001'')') = seen, 'the public build log, for ' || w)
+  FROM (VALUES ('anon', '151 252'), ('stranger', '151 252'), ('sender', '151 251 252'), ('owner', '151 251 252'), ('contributor', '151 251 252'), ('service_role', '151 251 252')) x(w, seen);
+DELETE FROM public.vehicle_observations WHERE kind = 'work_record';
+
+-- A stranger's newer listing does not become the value everyone reads, nor stand beside it; one filed under a shown source does. Before, it won and carried off
+-- the advert's colour.
+INSERT INTO public.vehicles (id, is_public, user_id) VALUES ('10000000-0000-0000-0000-000000000004', true, '90000000-0000-0000-0000-000000000009');
+INSERT INTO public.vehicle_observations (id, vehicle_id, kind, source_id, submitted_by_user_id, observed_at, structured_data) VALUES
+ ('20000000-0000-0000-0000-000000000161', '10000000-0000-0000-0000-000000000004', 'listing', '30000000-0000-0000-0000-000000000001', NULL, now() - interval '9 days', '{"color": "Red", "mileage": "41000"}'),
+ ('20000000-0000-0000-0000-000000000261', '10000000-0000-0000-0000-000000000004', 'listing', '30000000-0000-0000-0000-000000000002', '90000000-0000-0000-0000-000000000004', now() - interval '1 day', '{"color": "Blue", "transmission": "Automatic"}'),
+ ('20000000-0000-0000-0000-000000000262', '10000000-0000-0000-0000-000000000004', 'listing', '30000000-0000-0000-0000-000000000004', '90000000-0000-0000-0000-000000000004', now() - interval '2 days', '{"mileage": "41200"}'),
+ ('20000000-0000-0000-0000-000000000162', '10000000-0000-0000-0000-000000000004', 'listing', NULL, NULL, now() - interval '3 days', '{"fuel_type": "Gas"}');
+CREATE FUNCTION public.t_fold() RETURNS text LANGUAGE sql AS $$ SELECT string_agg(concat_ws(' ', c.field_name, c.consensus_value, right(c.source_observation_id::text, 3), jsonb_array_length(c.all_values)), ', ' ORDER BY c.field_name)
+  FROM public.vehicle_field_consensus c WHERE c.vehicle_id = '10000000-0000-0000-0000-000000000004' $$;
+SELECT public.t_assert(public.detect_field_conflicts('10000000-0000-0000-0000-000000000004') = 0, 'no conflict comes from a row that is closed');
+SELECT public.t_assert(public.t_fold() = 'color Red 161 1, fuel_type Gas 162 1, mileage 41200 262 2', 'the fold takes the rows everyone may read: ' || public.t_fold());
+DO $$ BEGIN EXECUTE (SELECT def FROM public.t_before WHERE reader ~ 'detect_field_conflicts'); PERFORM public.detect_field_conflicts('10000000-0000-0000-0000-000000000004'); END $$;
+SELECT public.t_assert(public.t_fold() = 'color Blue 261 2, fuel_type Gas 162 1, mileage 41200 262 2, transmission Automatic 261 1', 'as it was, the stranger''s row won: ' || public.t_fold());
+\ir ../migrations/20261230235800_user_rows_by_sender.sql
+SELECT public.t_assert(public.detect_field_conflicts('10000000-0000-0000-0000-000000000004') = 0 AND public.t_fold() = 'color Red 161 1, fuel_type Gas 162 1, mileage 41200 262 2', 'folded again, the advert has its colour back');
+DELETE FROM public.vehicle_observations WHERE vehicle_id = '10000000-0000-0000-0000-000000000004';
+DELETE FROM public.vehicle_field_consensus;
+DELETE FROM public.vehicles WHERE id = '10000000-0000-0000-0000-000000000004';
+
+-- The two pictures of a build: picked by the car's owner alone, theirs by key, read by everyone, the last pick standing.
+INSERT INTO public.vehicle_images VALUES ('50000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000004');
+SELECT public.t_assert(public.t_as('owner', $q$SELECT public.set_vehicle_before_image('10000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000002') ->> 'ok'$q$) = 'true'
+  AND public.t_as('owner', $q$SELECT public.set_vehicle_build_image('10000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000001', 'before_image') ->> 'ok'$q$) = 'true'
+  AND public.t_as('owner', $q$SELECT public.set_vehicle_build_image('10000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000002', 'after_image') ->> 'ok'$q$) = 'true'
+  AND public.t_as('stranger', $q$SELECT public.set_vehicle_build_image('10000000-0000-0000-0000-000000000001', '50000000-0000-0000-0000-000000000002', 'after_image') ->> 'error'$q$) = 'not_owner', 'the owner picks, nobody else');
+SELECT public.t_assert(public.t_as(w, $q$SELECT string_agg((structured_data ->> 'role') || ' ' || right(structured_data ->> 'image_id', 1), ', ' ORDER BY structured_data ->> 'role')
+  FROM public.vehicle_observations WHERE kind = 'media' AND NOT is_superseded$q$) = 'after_image 2, before_image 1', w || ' sees the pair') FROM unnest(ARRAY['anon', 'stranger', 'owner']) w;
+SELECT public.t_assert((SELECT count(*) = 3 AND bool_and(o.submitted_by_user_id = '90000000-0000-0000-0000-000000000001' AND s.slug = 'owner-shown') FROM public.vehicle_observations o
+  JOIN public.observation_sources s ON s.id = o.source_id WHERE o.kind = 'media'), 'filed with the owner''s key, as shown on purpose');
+DELETE FROM public.vehicle_observations WHERE kind = 'media';
+
+-- The watch's two lines find a closed row and a value drawn from one, and nothing of a shown source.
+CREATE FUNCTION public.t_sample(p_column text) RETURNS text LANGUAGE plpgsql AS $$ DECLARE v text; BEGIN
+  EXECUTE (SELECT format('SELECT string_agg(right(x.id::text, 3), '' '' ORDER BY x.id) FROM public.vehicle_observations x WHERE x.%I IS NOT NULL AND (%s)', p.subject_column, p.sample_filter)
+             FROM public.private_row_probes p WHERE p.relation = 'vehicle_observations' AND p.subject_kind = 'user' AND p.subject_column = p_column) INTO v; RETURN v; END $$;
+SELECT public.t_assert(public.t_sample('submitted_by_user_id') = '201 203 204 241 301' AND public.t_sample('source_observation_id') = '113'
+  AND (SELECT count(*) FROM public.private_row_probes) = 2, 'the watch samples the rows that are closed: ' || public.t_sample('submitted_by_user_id'));
 
 -- The same through the readers that run as their owner. A value drawn from a person's row (113) goes with that row.
 SELECT public.t_assert(public.t_read(w, 'public.get_field_provenance(''10000000-0000-0000-0000-000000000001'', ''color'')') = x.seen, 'get_field_provenance for ' || w)
@@ -416,7 +755,7 @@ DELETE FROM public.vehicle_observations WHERE kind = 'sale_result';
 -- The test answers yes or no, in the schema the API does not expose; the register names the policies that are live.
 SELECT public.t_assert((SELECT count(*) = 1 AND bool_and(p.prorettype = 'boolean'::regtype AND NOT p.proretset AND p.prosecdef AND p.pronamespace = 'viewer_text'::regnamespace AND p.proconfig @> ARRAY['search_path=""'])
   FROM pg_proc p WHERE p.proname = 'user_row_open') AND NOT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a WHERE p.proname = 'user_row_open' AND a.grantee = 0), 'the one test');
-SELECT public.t_assert((SELECT count(*) = 2 AND bool_and(c.recorded_hash = h.policy_hash AND c.note ~ 'as recorded before . 20261230235800 adds vo_user_row_private_read$')
+SELECT public.t_assert((SELECT count(*) = 2 AND bool_and(c.recorded_hash = h.policy_hash AND c.note ~ 'as recorded before . 20261230235800 adds vo_user_row_private_read and vo_own_row_read$')
   FROM public.private_row_policy_copies c, LATERAL public.private_row_policy_hash(c.relation, c.policy_filter) h), 'the register records the policies that are live, once');
 SELECT public.t_assert((SELECT bool_and(p.proacl::text IS NOT DISTINCT FROM b.acl) FROM public.t_before b JOIN pg_proc p ON p.oid = b.reader::regprocedure), 'no reader changed who may call it');
 
@@ -426,13 +765,14 @@ SELECT public.t_assert((SELECT bool_and(p.proacl::text IS NOT DISTINCT FROM b.ac
 SET statement_timeout = '30s';
 SELECT public.t_assert(public.t_seen(who) = seen, 'undone, ' || who || ' reads as before') FROM public.t_was;
 SELECT public.t_assert((SELECT bool_and(pg_get_functiondef(reader::regprocedure) = def) FROM public.t_before), 'the text is what it was');
-SELECT public.t_assert(to_regprocedure('viewer_text.user_row_open(uuid,uuid,uuid)') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname ~ 'user_row')
-  AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE column_name = 'user_row_visibility'), 'nothing of it is left');
+SELECT public.t_assert(to_regprocedure('viewer_text.user_row_open(uuid,uuid,uuid)') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname ~ 'user_row|own_row')
+  AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE column_name = 'user_row_visibility') AND NOT EXISTS (SELECT 1 FROM public.private_row_probes)
+  AND (SELECT count(*) FROM public.observation_sources WHERE slug = 'owner-shown') = 1, 'nothing of it is left but the source its rows may name');
 SELECT public.t_assert((SELECT bool_and(c.recorded_hash = h.policy_hash) FROM public.private_row_policy_copies c, LATERAL public.private_row_policy_hash(c.relation, c.policy_filter) h), 'the register names what is live');
 
 -- What the file does not know, it refuses, and changes nothing (each try is one transaction, as an error ends the file): a reader that holds the line once too few,
 -- a source that is gone, a policy nobody recorded.
-CREATE FUNCTION public.t_nothing(p_what text) RETURNS void LANGUAGE sql AS $$ SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname = 'vo_user_row_private_read')
+CREATE FUNCTION public.t_nothing(p_what text) RETURNS void LANGUAGE sql AS $$ SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM pg_policies WHERE policyname IN ('vo_user_row_private_read', 'vo_own_row_read'))
   AND to_regprocedure('viewer_text.user_row_open(uuid,uuid,uuid)') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE prosrc ~ 'user_rows_v1' AND proname !~ '^t_')
   AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE column_name = 'user_row_visibility'), p_what) $$;
 \set VERBOSITY terse

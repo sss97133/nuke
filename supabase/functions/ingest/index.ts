@@ -423,9 +423,10 @@ const PLATFORM_OBSERVATION_SOURCE_SLUG: Record<string, string> = {
  * Falls back to the always-present 'user-input' source so this never
  * silently no-ops. Mirrors the existing facebook-saved observation write
  * below (same upsert/content-hash pattern), generalized across platforms.
- * A known platform's condition is what its public page says, whoever sent the
- * link. Under 'user-input' the words are the sender's: the row lands with
- * their account, and the same words from two people are two rows.
+ * A feed quotes a known platform's public page, so its row carries nobody's
+ * account. Under 'user-input' the words are the sender's: the row lands with
+ * their account, and the same words from two people are two rows. A signed-in
+ * person's call names no platform here (ingestOne), whatever link it brought.
  */
 async function recordConditionObservation(
   vehicleId: string,
@@ -1335,7 +1336,8 @@ async function keepPersonsNote(vehicleId: string | null | undefined, userId: str
   return !kept.error;
 }
 
-async function ingestOne(input: IngestInput, userId: string | null): Promise<IngestResult> {
+/** `signedIn`: the person themself is calling. Otherwise `userId`, if any, is whom a feed or our own server names. */
+async function ingestOne(input: IngestInput, userId: string | null, signedIn: boolean): Promise<IngestResult> {
   // The listing's own words. A person's notes are never among them: the car's description is public.
   const listingText = () => input.description || (userId ? undefined : input.notes);
   // Keep the accepted extractor response available if a subsequent write fails.
@@ -1864,7 +1866,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Not for Craigslist: its one-word condition travels inside the listing observation (./craigslistCapture.ts),
     // because a condition-kind observation marks a vehicle "description already read" for discover-description-data.
     if (input.condition && match.vehicleId && platform !== "craigslist") {
-      await recordConditionObservation(match.vehicleId, platform, input.condition, listingUrl, userId);
+      // No reader here takes a condition from a page: a signed-in person sent these words themselves.
+      await recordConditionObservation(match.vehicleId, signedIn ? null : platform, input.condition, listingUrl, userId);
     }
 
     // Craigslist: land the attribute block now that the vehicle exists. Bounded, never throws, outcome reported.
@@ -2258,7 +2261,7 @@ Deno.serve(async (req: Request) => {
   const land = async (item: IngestInput & { user_id?: string }): Promise<IngestResult> => {
     const userId = caller.kind === "user" ? caller.userId : item.user_id || body.user_id || null;
     const note = userId && item.preview !== true && typeof item.notes === "string" ? item.notes.trim() : "";
-    const result = await ingestOne(item, userId);
+    const result = await ingestOne(item, userId, caller.kind === "user");
     return note ? { ...result, note_kept: await keepPersonsNote(result.vehicle_id, userId, note) } : result;
   };
 

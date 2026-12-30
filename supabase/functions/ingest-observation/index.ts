@@ -1013,26 +1013,21 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
-    // Writes are never anonymous — except the share-page verdict argued above.
-    let anonymousVerdict = false;
-    const denied = await requireWriteAuth(req, {
-      allowAnonymous: async () => (anonymousVerdict = await allowShareVerdict(supabase, req, input)),
-    });
-    if (denied) return denied;
-    const sender = anonymousVerdict ? null : await authenticateWriter(req);
-    // A row lands with its sender or not at all: filed as nobody's, it would be open to everyone.
-    if (sender && !sender.ok) return writeAuthResponse(sender, corsHeaders);
+    // Writes are never anonymous — except the share-page verdict argued above. One verdict says whether the call may write and whose the
+    // row is: it lands with its sender or not at all, because filed as nobody's it would be open to everyone.
+    const sender = await authenticateWriter(req, { allowAnonymous: () => allowShareVerdict(supabase, req, input) });
+    if (!sender.ok) return writeAuthResponse(sender, corsHeaders);
 
     // Whose row it is, and with which agent they filed it, is read from submitted_by_user_id and from observer_raw via,
     // user_id and agent (agent_usage_tick). The connector and the events API state them and call with the service key;
     // anyone signed in may call here, and from them it would be a claim about somebody else's account.
     const observer = input.observer_raw;
-    if (sender?.caller.kind !== "service_role" && observer && typeof observer === "object" &&
+    if (sender.caller.kind !== "service_role" && observer && typeof observer === "object" &&
         ["via", "agent", "user_id", "submitted_by_user_id"].some((claim) => claim in observer)) {
       const { via: _via, agent: _agent, user_id: _user, submitted_by_user_id: _sender, ...own } = observer;
       input.observer_raw = own;
     }
-    const submitter = sender ? submitterOf(sender.caller, input) : null;
+    const submitter = submitterOf(sender.caller, input);
 
     if (input.source_comment_id !== undefined &&
         (typeof input.source_comment_id !== "string" ||

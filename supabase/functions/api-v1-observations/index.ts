@@ -10,7 +10,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { rowsForReader, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
+import { ownClosedRows, rowsForReader, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 import { accountId } from "../_shared/submitter.ts";
 
 const corsHeaders = {
@@ -100,37 +100,39 @@ Deno.serve(reportUsage(async (req) => {
         );
       }
 
-      let query = reader.db
-        .from("vehicle_observations")
-        .select(`
+      const observationsIn = (db: any) => {
+        const query = db
+          .from("vehicle_observations")
+          .select(`
           id, vehicle_id, source_id, kind,
           observed_at, structured_data, confidence_score,
           created_at:ingested_at
-        `, { count: "estimated" });
+        `, { count: "estimated" })
+          .eq("vehicle_id", resolvedVehicleId)
+          .order("observed_at", { ascending: false });
+        return kind ? query.eq("kind", kind) : query;
+      };
 
-      if (resolvedVehicleId) {
-        query = query.eq("vehicle_id", resolvedVehicleId);
-      }
-      if (kind) {
-        query = query.eq("kind", kind);
-      }
-
-      const { data, error, count } = await query
-        .order("observed_at", { ascending: false })
-        .range(offset, offset + limit - 1);
+      const { data, error, count } = await observationsIn(reader.db).range(offset, offset + limit - 1);
 
       if (error) {
         throw error;
       }
 
+      // What the caller sent about a car that is not theirs: on the first page, beside its rows, and in every total.
+      const own = await ownClosedRows<any>(supabase, reader, auth, (db) => observationsIn(db).limit(limit));
+      const total = (count ?? 0) + own.length;
+      const rows = [...(page === 1 ? own : []), ...await rowsForReader<any>(supabase, reader, data)]
+        .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at));
+
       return new Response(
         JSON.stringify({
-          data: await rowsForReader(supabase, reader, data),
+          data: rows,
           pagination: {
             page,
             limit,
-            total: count,
-            pages: Math.ceil((count || 0) / limit),
+            total,
+            pages: Math.ceil(total / limit),
           },
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }

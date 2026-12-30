@@ -21,9 +21,11 @@ const CAR = "49bf7c61-5885-49ed-8190-fe679a75605f", VIN = "1HGCM82633A004352", S
 const ME = "00000000-0000-0000-0000-0000000000aa", OTHER = "00000000-0000-0000-0000-0000000000bb";
 const SECRET = "private words about this car", RAW = "raw captured words";
 const WIRE = { sanitizeOps: false, sanitizeResources: false };
-interface Seen { method: string; path: string; key: string | null; select: string }
+interface Seen { method: string; path: string; key: string | null; select: string; sender: string | null }
+/** What the caller sent about the car; `open` when everyone reads it too. */
+interface Own { id: string; observed_at: string; kind: string; content_text: string; structured_data: unknown; open: boolean }
 
-async function call(name: string, path: string, isPublic: boolean, init: RequestInit = {}) {
+async function call(name: string, path: string, isPublic: boolean, init: RequestInit = {}, own: Own[] = []) {
   const seen: Seen[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (input: string | URL | Request, i?: RequestInit) => {
@@ -31,7 +33,7 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
     const headers = new Headers(i?.headers ?? (input instanceof Request ? input.headers : undefined));
     const json = (d: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(d), { status, headers: { "Content-Type": "application/json", "Content-Range": "0-0/1" } }));
     if (u.host !== "db.test") return json({}, 503);
-    seen.push({ method: i?.method ?? "GET", path: u.pathname, key: headers.get("apikey"), select: u.searchParams.get("select") ?? "" });
+    seen.push({ method: i?.method ?? "GET", path: u.pathname, key: headers.get("apikey"), select: u.searchParams.get("select") ?? "", sender: u.searchParams.get("submitted_by_user_id") });
     const one = headers.get("accept")?.includes("vnd.pgrst.object");
     const rows = (row: unknown) => json(one ? row : [row]);
     switch (u.pathname) {
@@ -52,7 +54,10 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
       case "/rest/v1/analysis_signals": return rows({ id: SIGNAL, vehicle_id: CAR, headline: SECRET });
       case "/rest/v1/observation_sources": return rows({ id: SIGNAL, slug: "shop" });
       case "/rest/v1/vehicle_observations_read": return rows({ id: SIGNAL, kind: "comment", content_text: "masked", structured_data: { note: RAW } });
-      case "/rest/v1/vehicle_observations": return rows({ id: SIGNAL, kind: "comment", content_text: SECRET, structured_data: { note: RAW } });
+      case "/rest/v1/vehicle_observations":
+        if (u.searchParams.has("submitted_by_user_id")) return json(u.searchParams.get("submitted_by_user_id") === `eq.${ME}` ? own.map(({ open: _open, ...row }) => row) : []);
+        if (u.searchParams.has("id")) return json(own.filter((row) => row.open).map(({ id }) => ({ id })));
+        return rows({ id: SIGNAL, kind: "comment", content_text: SECRET, structured_data: { note: RAW } });
       default: return json(one ? null : []);
     }
   };
@@ -108,10 +113,28 @@ Deno.test("a public car's observations are read with the publishable key and the
     const reads = r.seen.filter((s) => /^\/rest\/v1\/vehicle_observations(_read)?$/.test(s.path));
     if (r.status !== 200 || !reads.length) throw new Error(`${name}: ${r.status} ${r.text.slice(0, 200)}`);
     for (const s of reads) {
+      if (s.sender === `eq.${ME}`) continue; // their own rows, the one thing asked for with the service key
       if (s.key !== PUBLIC) throw new Error(`${name} read observations with the service key`);
       if (/content_text/.test(s.select) && s.path !== "/rest/v1/vehicle_observations_read") throw new Error(`${name} asked for raw text`);
     }
   }
+});
+Deno.test("a person reads back what they sent about a car that is not theirs: unmasked, once, in its place, and nobody else's", WIRE, async () => {
+  const mine = (id: string, day: string, open: boolean): Own =>
+    ({ id, observed_at: `2026-12-${day}T00:00:00Z`, kind: "comment", content_text: `mine ${id}`, structured_data: { note: `mine ${id}` }, open });
+  const own = [mine("m3", "20", false), mine("m2", "15", true), mine("m1", "10", false)];
+  for (const [name, path] of [["events", `?vin=${VIN}`], ["observations", `?vehicle_id=${CAR}`]]) {
+    const r = await call(name, path, true, {}, own), body = JSON.parse(r.text);
+    const rows = (body.events ?? body.data) as { id?: string; event_id?: string; payload?: unknown; structured_data?: unknown }[];
+    const got = rows.map((row) => [row.event_id ?? row.id, JSON.stringify(row.payload ?? row.structured_data)]);
+    const want = [["m3", '{"note":"mine m3"}'], ["m1", '{"note":"mine m1"}'], [SIGNAL, '{"note":"masked data"}']];
+    if (r.status !== 200 || JSON.stringify(got.toSorted()) !== JSON.stringify(want.toSorted())) throw new Error(`${name}: ${r.status} ${r.text.slice(0, 600)}`);
+    if (got.findIndex(([id]) => id === "m3") > got.findIndex(([id]) => id === "m1")) throw new Error(`${name}: not newest first`);
+    if ((body.count ?? body.pagination.total) !== 3) throw new Error(`${name} counts ${body.count ?? body.pagination.total}`);
+    if (r.seen.some((s) => s.sender !== null && s.sender !== `eq.${ME}`)) throw new Error(`${name} asked for somebody else's rows`);
+  }
+  const later = JSON.parse((await call("observations", `?vehicle_id=${CAR}&page=2`, true, {}, own)).text);
+  if (later.data.length !== 1 || later.pagination.total !== 3) throw new Error(`page 2: ${JSON.stringify(later).slice(0, 300)}`);
 });
 Deno.test("a public car's description is masked in a VIN lookup", WIRE, async () => {
   const r = await call("vin-lookup", `/${VIN}`, true);

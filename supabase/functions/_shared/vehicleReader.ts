@@ -7,6 +7,7 @@
  * see is null, and the endpoint answers exactly as it does for a car that does not exist.
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
+import { accountId } from "./submitter.ts";
 import { projectPublishableKey } from "./supabaseKeys.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -65,6 +66,23 @@ export async function jsonForReader(service: Db, reader: VehicleReader, items: u
   if (reader.tied || !items.some((i) => i !== null && i !== undefined)) return items;
   const { data, error } = await service.rpc("jsonb_redact_contact", { p_j: items.map((i) => i ?? null) });
   return !error && Array.isArray(data) && data.length === items.length ? data : items.map(() => null);
+}
+
+/**
+ * What the caller sent about this car themselves and a visitor does not get. Row security gives a sender their own rows
+ * (vo_own_row_read), but the publishable key a caller not tied to the car is read with says nothing of who asks. `rows` is the
+ * endpoint's own query on vehicle_observations. Nothing for a caller tied to the car: their read holds the rows already.
+ */
+export async function ownClosedRows<T extends { id: string }>(service: Db, reader: VehicleReader, caller: Caller, rows: (db: Db) => Db): Promise<T[]> {
+  const sender = reader.tied ? null : accountId(caller.userId);
+  if (!sender) return [];
+  const mine = await rows(service).eq("submitted_by_user_id", sender);
+  if (mine.error) throw new Error(`reading the caller's own rows failed: ${mine.error.message}`);
+  if (!mine.data?.length) return [];
+  const open = await reader.db.from("vehicle_observations").select("id").in("id", mine.data.map((r: T) => r.id));
+  if (open.error) throw new Error(`reading the caller's own rows failed: ${open.error.message}`);
+  const everyones = new Set((open.data ?? []).map((r: T) => r.id));
+  return mine.data.filter((r: T) => !everyones.has(r.id));
 }
 
 /** Observation rows with their structured_data masked for a reader not tied to the car. */

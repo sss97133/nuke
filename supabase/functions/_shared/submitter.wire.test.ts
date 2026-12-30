@@ -44,14 +44,21 @@ Deno.serve = serve;
 type Row = Record<string, unknown>;
 const KEY = { "X-API-Key": "nk_live_disposable" }, SIGNED_IN = { Authorization: `Bearer ${SESSION}` }, SERVICE = { Authorization: `Bearer ${SECRET}` };
 const ofPerson = { user_id: ME }, ofAgent = { user_id: null, agent_registration_id: "a1" };
+const SOMEBODY = "0b9f107a-0000-4000-8000-0000000000b2"; // never the caller
 
-/** One request. Returns the observation rows inserted, whole, and the columns any later write of one names. */
+/** One request that lands. Returns the observation rows inserted, whole, and the columns any later write of one names. */
 async function landed(name: string, headers: Record<string, string>, body: unknown, key: Row = ofPerson) {
+  const { status, text, rows, later } = await sent(name, headers, body, key);
+  assert(status < 300, `${name} answered ${status} ${text.slice(0, 300)}`);
+  assert(rows.length > 0, `${name} wrote no observation: ${text.slice(0, 300)}`);
+  return { rows, later };
+}
+async function sent(name: string, headers: Record<string, string>, body: unknown, key: Row = ofPerson) {
   const rows: Row[] = [], later: string[] = [];
   let turns = 0;
   network = (async (input: string | URL | Request, init?: RequestInit) => {
     const req = new Request(input, init), url = new URL(req.url);
-    const sent = async () => JSON.parse(await req.text() || "null");
+    const written = async () => JSON.parse(await req.text() || "null");
     const one = req.headers.get("accept")?.includes("vnd.pgrst.object");
     const answer = (data: unknown, status = 200) => Response.json(data, { status, headers: { "Content-Range": "0-0/1" } });
     const list = (row: Row) => answer(one ? row : [row]);
@@ -80,10 +87,10 @@ async function landed(name: string, headers: Record<string, string>, body: unkno
       }
       case "vehicle_observations": {
         if (req.method === "GET") return answer(one ? null : []);
-        const written = await sent();
-        if (req.method === "PATCH") later.push(...Object.keys(written));
-        else rows.push(...[written].flat());
-        return list({ id: DRAFT, ...[written].flat()[0] });
+        const row = await written();
+        if (req.method === "PATCH") later.push(...Object.keys(row));
+        else rows.push(...[row].flat());
+        return list({ id: DRAFT, ...[row].flat()[0] });
       }
       default: return answer(url.pathname.includes("/rpc/") || one ? null : []);
     }
@@ -91,10 +98,7 @@ async function landed(name: string, headers: Record<string, string>, body: unkno
   const res = await handlers[name](new Request(`https://db.test/functions/v1/${name}`, {
     method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body),
   }));
-  const text = await res.text();
-  assert(res.ok, `${name} answered ${res.status} ${text.slice(0, 300)}`);
-  assert(rows.length > 0, `${name} wrote no observation: ${text.slice(0, 300)}`);
-  return { rows, later };
+  return { status: res.status, text: await res.text(), rows, later };
 }
 const whose = ({ rows }: { rows: Row[] }) => rows.map((row) => row.submitted_by_user_id ?? null);
 
@@ -115,8 +119,8 @@ Deno.test("the caller's own login or key is the person; only the service key may
 });
 
 Deno.test("the events API: the key is in the row from the first write, and no later write sets it", WIRE, async () => {
-  const sent = await landed("api-v1-events", KEY, event);
-  assertEquals([whose(sent), sent.later], [[ME], ["confidence_score"]]);
+  const event1 = await landed("api-v1-events", KEY, event);
+  assertEquals([whose(event1), event1.later], [[ME], ["confidence_score"]]);
   assertEquals(whose(await landed("api-v1-events", KEY, event, ofAgent)), [null], "an agent's own key");
   assertEquals(whose(await landed("api-v1-events", SERVICE, event)), [null], "the service key");
 });
@@ -143,7 +147,7 @@ Deno.test("a receipt or a title filed for someone: the row is theirs", WIRE, asy
   assertEquals(whose(await landed("derive-title-ownership", { ...SERVICE, "x-nuke-internal": SECRET }, { user_id: ME })), [ME], "a title");
 });
 
-Deno.test("a pasted listing: words with no platform behind them are the sender's, a platform's page is nobody's", WIRE, async () => {
+Deno.test("a pasted listing: a signed-in person's words are theirs, a feed's quote of a platform's page is nobody's", WIRE, async () => {
   const typed = { vin: VIN, year: 1984, make: "Chevrolet", model: "K10", condition: "Runs well", enrich: false };
   const condition = async (headers: Record<string, string>, body: Row) => {
     const { rows } = await landed("ingest", headers, body);
@@ -154,5 +158,24 @@ Deno.test("a pasted listing: words with no platform behind them are the sender's
   const [[nobody, otherHash]] = await condition(SERVICE, typed);
   assertEquals(nobody, null, "the service key");
   assert(hash !== otherHash, "one person's words became another's row");
-  assertEquals((await condition(SIGNED_IN, { ...typed, url: HAGERTY })).map(([who]) => who), [null], "a platform's page");
+  const link = { ...typed, url: HAGERTY }, who = async (headers: Record<string, string>, body: Row) => (await condition(headers, body)).map(([id]) => id);
+  assertEquals(await who(SIGNED_IN, link), [ME], "typed beside a link");
+  assertEquals(await who(SERVICE, link), [null], "a feed's quote of the page");
+  assertEquals(await who(SERVICE, { ...link, user_id: ME }), [null], "a feed's quote for somebody");
+  assertEquals(await who(SERVICE, { ...typed, user_id: ME }), [ME], "words our own server passes on for somebody");
+});
+
+Deno.test("a pasted listing: whoever the body names, the row is the caller's, and a login that has ended files nothing", WIRE, async () => {
+  const typed = { vin: VIN, year: 1984, make: "Chevrolet", model: "K10", condition: "Runs well", enrich: false, user_id: SOMEBODY };
+  const mine = { Authorization: `Bearer ${SESSION}` };
+  for (const headers of [mine, { Authorization: `bearer ${SESSION}` }, { apikey: SESSION }] as Record<string, string>[]) {
+    for (const body of [typed, { batch: [typed], user_id: SOMEBODY }]) {
+      const { rows } = await landed("ingest", headers, body);
+      assertEquals(whose({ rows: rows.filter((row) => row.kind === "condition") }), [ME], `${Object.keys(headers)} ${headers.Authorization?.slice(0, 6)}`);
+    }
+  }
+  const [head, , signature] = SESSION.split(".");
+  const ended = `${head}.${enc({ role: "authenticated", sub: ME, exp: Math.floor(Date.now() / 1000) - 60 })}.${signature}`;
+  const { status, rows } = await sent("ingest", { Authorization: `Bearer ${ended}` }, typed);
+  assertEquals([status, rows.length], [401, 0], "a login that has ended");
 });

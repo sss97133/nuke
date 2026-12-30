@@ -143,13 +143,15 @@ Deno.test("a verdict from the public share page has no person, whatever it says"
   same((await send(null)).status, 401, "anything else without a login");
 });
 
-Deno.test("a row whose sender cannot be established does not land", WIRE, async () => {
-  // Without signing keys the platform judges the login: here it vouches for it once, then stops answering.
+Deno.test("one judgement lets the row in and says whose it is; a sender that cannot be established lands nothing", WIRE, async () => {
+  // Without signing keys the platform judges the login: here it vouches for it once and then stops answering, or never answers.
   Deno.env.delete("SUPABASE_JWKS");
-  let asked = 0;
   try {
-    const sent = await send(SIGNED_IN, {}, { platform: () => asked++ === 0 ? Response.json({ id: ME }) : new Response("{}", { status: 500 }) });
-    same([sent.status, sent.written.length, asked], [401, 0, 2], "answer, rows written, times asked");
+    for (const [what, vouches, status, whose, times] of [["vouched for once", 1, 200, [ME], 1], ["never", 0, 401, [], 1]] as const) {
+      let asked = 0;
+      const sent = await send(SIGNED_IN, {}, { platform: () => asked++ < vouches ? Response.json({ id: ME }) : new Response("{}", { status: 500 }) });
+      same([sent.status, sent.written.map((row: Row) => row.submitted_by_user_id ?? null), asked], [status, whose, times], what);
+    }
   } finally {
     Deno.env.set("SUPABASE_JWKS", env.SUPABASE_JWKS!);
   }
