@@ -27,9 +27,9 @@ CREATE TABLE public.vehicles (
   sale_price_fx_source text, sale_price_fx_provider text, provenance_metadata jsonb, year integer, make text, model text,
   bat_auction_url text, discovery_url text, auction_source text, normalized_model text, normalized_series text
 );
-CREATE TABLE public.sale_correction_context (txid bigint, vehicle_id uuid, run_id text, source_ref text);
-CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid, is_superseded boolean);
-CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY, vehicle_id uuid, sold_at timestamptz, ended_at timestamptz, final_price numeric,
+CREATE TABLE public.sale_correction_context (txid bigint, vehicle_id uuid REFERENCES public.vehicles(id), run_id text, source_ref text);
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), is_superseded boolean);
+CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), sold_at timestamptz, ended_at timestamptz, final_price numeric,
   hammer_price numeric, currency_code text, price_verification text, event_status text, sale_truth_role text);
 CREATE FUNCTION public.vehicle_sale_price_fx_usd_preferred(numeric, text, date, text)
 RETURNS TABLE (amount_usd numeric, fx_rate numeric, fx_date date, fx_source text, fx_provider text) LANGUAGE sql AS
@@ -377,7 +377,7 @@ CREATE FUNCTION pg_temp.marks() RETURNS text LANGUAGE sql AS $$
 
 SELECT pg_temp.settle();
 SELECT pg_temp.ok('before: a settled lot keeps its open mark', pg_temp.marks() = 'active/sold active/sold active/sold active/auction_live -/sold');
-TRUNCATE public.vehicles;
+TRUNCATE public.vehicles CASCADE;
 INSERT INTO public.vehicles SELECT * FROM public.start_rows;
 
 \ir ../migrations/20261230235400_settled_lot_not_active.sql
