@@ -18,6 +18,14 @@ test('the blind task carries the whitelisted line words and frames only', () => 
   for (const leak of ['A Vendor', '140', '2026-01-02', 'photographed_after_window', 'printed_claims', 'context', 'a1', 'chosen_because', 'earlier reading', 'round']) assert.ok(!text.includes(leak), leak);
 });
 
+// 2026-12-30: a fan clutch on an engine on a shop stand was answered installed = yes, and the vehicle's page said it was seen on the car.
+test('installed is defined for a part on an engine that is out of the vehicle: no', () => {
+  const rule = buildTask(params, frames).rules.filter((r) => r.startsWith('installed:'));
+  assert.equal(rule.length, 1);
+  const no = rule[0].split(';').find((x) => x.trim().startsWith('"no" when'));
+  for (const said of ['loose', 'boxed', 'bench', 'another vehicle', 'engine, gearbox or axle that is itself out of the vehicle', 'stand']) assert.ok(no.includes(said), said);
+});
+
 test('the model gets each frame under its own name, then the question, and nothing it is not to know', () => {
   const parts = questionParts(params, frames.map((f, i) => ({ ...f, data: `picture-${i + 1}` })));
   assert.deepEqual(parts.slice(0, 4), [{ text: 'frame-1.jpg' }, { jpeg: 'picture-1' }, { text: 'frame-2.jpg' }, { jpeg: 'picture-2' }]);

@@ -181,6 +181,8 @@ cancelled_reason, cancelled_by_run_id, retire_kind, superseded_by, answer_histor
   answers and is not an answer about the current area pick.
 - `answer`: `visible, installed (yes | no | cannot_tell), confidence (0..1), image_id (one of candidate_image_ids;
   required when visible = yes), bbox ([x1,y1,x2,y2], 0..999), quote`. A malformed answer is refused with its problems.
+  `installed` is `no` for a part on an engine, gearbox or axle that is itself out of the vehicle: on photos picked by their readings
+  this word alone decides whether a page says the part is on the vehicle.
 - Undo a producer run: `rollback_evidence_judgment_run(run_id, reason, dry_run)`. Questions it raised are retired;
   questions it retired or revived return to their prior state when that is still their latest transition; others are
   reported `skipped_later_activity`.
