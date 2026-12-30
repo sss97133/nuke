@@ -111,21 +111,18 @@ struct CarList: View {
     @State private var chosen: String?
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment:.leading,spacing:0) {
-                if let board = store.carBoard {
-                    page(board,chosen.flatMap { board.weeks.contains($0) ? $0 : nil } ?? board.opens(for:store.firstNight))
-                } else if live.failures["cars"] != nil {
-                    Text("The rental cars didn’t load. Check your connection.").padding(.top,18)
-                    wayOn("Try again",id:"cars.retry") { Task { await live.refreshCars() } }
-                } else if live.fetchedAt["cars"] == nil {
-                    ProgressView("Reading the agencies’ weeks…").frame(maxWidth:.infinity).padding(.top,60)
-                } else {
-                    Text("No agency’s weeks have been read in the last three days.").padding(.top,18).accessibilityIdentifier("cars.none")
-                }
-            }.padding(.horizontal,Edition.margin).padding(.bottom,24)
+        PaperList {
+            if let board = store.carBoard {
+                page(board,chosen.flatMap { board.weeks.contains($0) ? $0 : nil } ?? board.opens(for:store.firstNight))
+            } else if live.failures["cars"] != nil {
+                Text("The rental cars didn’t load. Check your connection.").padding(.top,18)
+                wayOn("Try again",id:"cars.retry") { Task { await live.refreshCars() } }
+            } else if live.fetchedAt["cars"] == nil {
+                ProgressView("Reading the agencies’ weeks…").frame(maxWidth:.infinity).padding(.top,60)
+            } else {
+                Text("No agency’s weeks have been read in the last three days.").padding(.top,18).accessibilityIdentifier("cars.none")
+            }
         }
-        .background(Color.roomBackground)
         .navigationTitle("Rental cars").navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible,for:.navigationBar)
         .task { live.loadSavedCars(); await live.refreshCars() }
@@ -142,6 +139,7 @@ struct CarList: View {
                     arrival:Binding(get:{ board.weeks.firstIndex(of:week) ?? 0 },set:{ chosen = board.weeks[$0] }),
                     height:84,dated:{ _ in true },said:"First day",noun:"cars",id:"cars.weeks")
             .padding(.vertical,14)
+        if !free.isEmpty { Divider() }
         rows(free,week) { $0.price(week) }
         if !shut.isEmpty {
             Text(shut.formatted(.list(type:.and)) + (shut.count == 1 ? " has" : " have") + " stopped selling this week online. The house can still ask.")
@@ -161,16 +159,13 @@ struct CarList: View {
 
     @ViewBuilder private func part(_ title:String,_ cars:[IslandCar],_ week:String,says:@escaping (IslandCar) -> String?) -> some View {
         if !cars.isEmpty {
-            Eyebrow(title + " · \(cars.count)").padding(.top,26).padding(.bottom,8).accessibilityAddTraits(.isHeader)
+            PartHead(title + " · \(cars.count)",top:26)
             rows(cars,week,says:says)
         }
     }
-    @ViewBuilder private func rows(_ cars:[IslandCar],_ week:String,says:@escaping (IslandCar) -> String?) -> some View {
-        if !cars.isEmpty { Divider() }
+    private func rows(_ cars:[IslandCar],_ week:String,says:@escaping (IslandCar) -> String?) -> some View {
         ForEach(cars) { car in
-            Button { store.follow(.car(car,week)) } label: { CarRow(car:car,says:says(car)) }
-                .buttonStyle(.plain).accessibilityIdentifier("cars.row." + car.id)
-            Divider()
+            PaperRow(id:"cars.row." + car.id) { store.follow(.car(car,week)) } label: { CarRow(car:car,says:says(car)) }
         }
     }
 }

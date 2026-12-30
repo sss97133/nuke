@@ -451,20 +451,17 @@ struct VillaList: View {
     private struct Shelf: Identifiable { let id: String; let villas: [VillaCalendar.Villa] }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment:.leading,spacing:0) {
-                if let answer = stay.answer {
-                    page(stay,answer)
-                } else if live.failures["villa_nights"] != nil {
-                    Text("The villas’ calendars didn’t load. Check your connection.").padding(.top,18)
-                    Button("Try again") { Task { await live.refreshVillaNights() } }
-                        .font(.subheadline.weight(.medium)).frame(minHeight:48).accessibilityIdentifier("villas.retry")
-                } else {
-                    ProgressView("Reading the calendars…").frame(maxWidth:.infinity).padding(.top,60)
-                }
-            }.padding(.horizontal,Edition.margin).padding(.bottom,24)
+        PaperList {
+            if let answer = stay.answer {
+                page(stay,answer)
+            } else if live.failures["villa_nights"] != nil {
+                Text("The villas’ calendars didn’t load. Check your connection.").padding(.top,18)
+                Button("Try again") { Task { await live.refreshVillaNights() } }.buttonStyle(.plain)
+                    .font(.subheadline.weight(.medium)).frame(minHeight:48).accessibilityIdentifier("villas.retry")
+            } else {
+                ProgressView("Reading the calendars…").frame(maxWidth:.infinity).padding(.top,60)
+            }
         }
-        .background(Color.roomBackground)
         .navigationTitle("Villas").navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible,for:.navigationBar)
         .toolbar {
@@ -489,15 +486,12 @@ struct VillaList: View {
         Text(stay.words(answer.from)).font(.subheadline).foregroundStyle(.secondary).accessibilityIdentifier("villas.stay")
         VStack(spacing:14) { StayPicker(stay:stay,answer:answer) }.padding(.vertical,14)
         ForEach(shelves(stay,answer)) { shelf in
-            Eyebrow(shelf.id + " · \(shelf.villas.count)").padding(.top,22).padding(.bottom,8).accessibilityAddTraits(.isHeader)
-            Divider()
+            PartHead(shelf.id + " · \(shelf.villas.count)")
             ForEach(shelf.villas) { villa in
-                Button { opened = villa.pin } label: {
+                PaperRow(id:"villas.row." + villa.id) { opened = villa.pin } label: {
                     VillaRow(pin:villa.pin,line:[stay.cheapestFirst ? villa.pin.area : nil,stay.until(villa,answer.from)].compactMap { $0 }.joined(separator:" · "),
                              price:stay.price(villa,answer.from))
                 }
-                    .buttonStyle(.plain).accessibilityIdentifier("villas.row." + villa.id)
-                Divider()
             }
         }
         if answer.free.isEmpty {
@@ -680,22 +674,18 @@ struct VillaMapPanel<Handle:Gesture>: View {
 
     private func rows(_ stay:VillaStay,_ answer:VillaStay.Answer) -> some View {
         let seen = inView(answer.free)
-        return ScrollView {
-            LazyVStack(alignment:.leading,spacing:0) {
-                if seen.count < answer.free.count {
-                    Text(seen.isEmpty ? "None of them in this view" : "\(seen.count) in this view").font(.caption).monospacedDigit()
-                        .foregroundStyle(Color.roomInkSoft).padding(.top,12).accessibilityIdentifier("villas.seen")
+        return PaperList(foot:12) {
+            if seen.count < answer.free.count {
+                Text(seen.isEmpty ? "None of them in this view" : "\(seen.count) in this view").font(.caption).monospacedDigit()
+                    .foregroundStyle(Color.roomInkSoft).padding(.top,12).accessibilityIdentifier("villas.seen")
+            }
+            ForEach(stay.ordered(seen,answer.from,live)) { villa in
+                PaperRow(id:"villas.row." + villa.id) { open(villa.pin) } label: {
+                    VillaRow(pin:villa.pin,line:[villa.pin.area,stay.until(villa,answer.from)].compactMap { $0 }.joined(separator:" · "),
+                             price:stay.price(villa,answer.from))
                 }
-                ForEach(stay.ordered(seen,answer.from,live)) { villa in
-                    Button { open(villa.pin) } label: {
-                        VillaRow(pin:villa.pin,line:[villa.pin.area,stay.until(villa,answer.from)].compactMap { $0 }.joined(separator:" · "),
-                                 price:stay.price(villa,answer.from))
-                    }
-                        .buttonStyle(.plain).accessibilityIdentifier("villas.row." + villa.id)
-                    Divider()
-                }
-                Text(stay.note(answer)).font(.footnote).foregroundStyle(.secondary).padding(.top,14).accessibilityIdentifier("villas.note")
-            }.padding(.horizontal,Edition.margin).padding(.bottom,12)
+            }
+            Text(stay.note(answer)).font(.footnote).foregroundStyle(.secondary).padding(.top,14).accessibilityIdentifier("villas.note")
         }.accessibilityIdentifier("map.list")
     }
 
