@@ -1,5 +1,5 @@
 -- psql -X -v ON_ERROR_STOP=1 -d dm_refinement_ford_truck_aliases -f supabase/sql/test_ford_truck_aliases.sql
--- Proves 20261231002000_ford_truck_aliases.sql on production's own Ford rows for the models it touches and their neighbours
+-- Proves 20261231002600_ford_truck_aliases.sql on production's own Ford rows for the models it touches and their neighbours
 -- (read 2026-12-30) and production's normalizer and guards: a stated F number wins over the trim or body word beside it,
 -- text without one keeps its model, a retired name cannot return, a second run changes nothing, the revert restores every list.
 -- theirs, a retired name cannot return, a second run changes nothing, and the revert restores every alias list.
@@ -261,10 +261,10 @@ DECLARE r record; got text; want text; BEGIN
   END LOOP; END $$;
 
 SELECT check_cases(false);
-\ir ../migrations/20261231002000_ford_truck_aliases.sql
+\ir ../migrations/20261231002600_ford_truck_aliases.sql
 SELECT check_cases(true);
 CREATE TABLE once AS SELECT id, aliases FROM public.canonical_models;
-\ir ../migrations/20261231002000_ford_truck_aliases.sql
+\ir ../migrations/20261231002600_ford_truck_aliases.sql
 SELECT check_cases(true);
 DO $$ BEGIN
   IF EXISTS (SELECT FROM public.canonical_models c FULL JOIN once o USING (id) WHERE c.aliases IS DISTINCT FROM o.aliases) THEN
@@ -274,7 +274,7 @@ DO $$ BEGIN
     RAISE EXCEPTION 'a retired alias came back';
   EXCEPTION WHEN raise_exception THEN IF SQLERRM = 'a retired alias came back' THEN RAISE; END IF; END;
 END $$;
-\ir revert_20261231002000_ford_truck_aliases.sql
+\ir revert_20261231002600_ford_truck_aliases.sql
 SELECT check_cases(false);
 DO $$ BEGIN
   IF EXISTS (SELECT FROM public.canonical_models c FULL JOIN prior p USING (id) WHERE c.aliases IS DISTINCT FROM p.aliases) THEN

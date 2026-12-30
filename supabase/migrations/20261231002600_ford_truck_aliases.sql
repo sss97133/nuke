@@ -7,7 +7,7 @@
 -- own spellings plus the words written beside it, which are longer than the word alone. The normalizer is unchanged, and
 -- Ranger, Custom, Pickup, Roadster, Explorer and Mustang keep their names for text that states no F number.
 -- No vehicle is rewritten here.
--- Revert: supabase/sql/revert_20261231002000_ford_truck_aliases.sql
+-- Revert: supabase/sql/revert_20261231002600_ford_truck_aliases.sql
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
