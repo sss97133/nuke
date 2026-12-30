@@ -701,7 +701,7 @@ python3 scripts/discovery/purpose-book.py --out "$out" --lookup public.work_orde
 Run `python3 scripts/discovery/purpose-book.py --review` to check the latest nightly ranking
 without creating a book. Add `--lookup S03 --out "$out"` to check a particular question against
 a private book. This read leaves the saved evidence intact. A partial reading, changed
-question version, different set of needs or reading older than 24 hours withholds the
+question version, changed dependency or implementing table, or reading older than 24 hours withholds the
 whole ranking because indirect dependencies affect other questions. A matching private
 proposal remains a proposal. Inspect the question's own reasons. A rank can combine
 evidence from several questions and the last time the object passed can predate this

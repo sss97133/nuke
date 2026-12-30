@@ -154,6 +154,19 @@ class ReviewTests(unittest.TestCase):
         self.assertIsNone(q['needs'][0]['change'])
         self.assertEqual(book.review([d],'S1')['focus']['stack_id'],'S1')
 
+    def test_changed_implementing_table_even_with_same_question_version(self):
+        d=reading()
+        for row in (d['questions'][0],d['reading'][0]):
+            row['needs'][0].update(kind='abstract',object='shared key',declared_table=None)
+        d['ranked'][0].update(kind='abstract',object='shared key')
+        self.book['questions']['S4']['needs'][0].update(kind='abstract',name='shared key',relation=None)
+        d['questions'][0]['needs'][0]['declared_table']='car'
+        result=book.review([d],book=self.book)
+        self.assertEqual(result['ranking'],'withheld')
+        self.assertFalse(result['focus']['book_matches'])
+        d['reading'][0]['needs'][0]['declared_table']='car'
+        self.assertEqual(book.review([d])['ranking'],'comparable')
+
     def test_current_product_survives_missing_nightly_reading(self):
         d=reading()
         d['questions'].append(dict(d['questions'][0],stack_id='S5',status='building'))

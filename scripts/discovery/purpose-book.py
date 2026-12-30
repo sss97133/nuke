@@ -279,6 +279,9 @@ def review(rows, focus=None, book=None):
             elif r['n_needs']!=len(r['needs']) or not q['needs'] or (
                     sorted(map(need_key,q['needs']))!=sorted(map(need_key,r['needs']))):
                 issues[key]='need list differs or is empty'
+            elif {need_key(n):n['declared_table'] for n in q['needs'] if n['kind']=='abstract'}!={
+                    need_key(n):n['declared_table'] for n in r['needs'] if n['kind']=='abstract'}:
+                issues[key]='implementing table changed'
             elif any(n['verdict'] not in ('present','partial','missing') for n in r['needs']):
                 issues[key]='unknown verdict'
     # Rank and indirect waits use the whole latest cohort. A partial batch can
@@ -329,6 +332,10 @@ def review(rows, focus=None, book=None):
             match=old and all(old[k]==q[k] for k in ('question','version','status','who_cares','pass_rule','vein_id','vein_version'))
             if match:
                 match=sorted((n['layer'],n['kind'],n['name']) for n in old['needs'])==sorted(map(need_key,q['needs']))
+            if match:
+                tables={n['name']:n['relation'] for n in old['needs'] if n['kind']=='abstract'}
+                match=all(tables[n['object']]==('public.'+n['declared_table'] if n['declared_table'] else None)
+                          for n in q['needs'] if n['kind']=='abstract')
             detail['book_at']=book['at']
             detail['book_matches']=bool(match)
             if match and old.get('proposal'): detail['proposal_under_review']=old['proposal']

@@ -10,8 +10,9 @@ WITH latest AS (
   SELECT s.stack_id, s.version, s.status, s.question, s.who_cares, s.scoring, v.pass_rule,
          s.thesis_vein_id AS vein_id, s.thesis_vein_version AS vein_version,
          ARRAY(SELECT json_build_object('layer',n.layer,'kind',n.kind,'object',n.object,
-                          'denominator',n.denominator,'fresh_within',n.fresh_within,'note',n.note)
-                 FROM public.stack_needs n WHERE (n.stack_id,n.version)=(s.stack_id,s.version)
+                          'declared_table',sub.declared_table,'denominator',n.denominator,'fresh_within',n.fresh_within,'note',n.note)
+                 FROM public.stack_needs n LEFT JOIN public.stack_substrates sub USING (substrate)
+                WHERE (n.stack_id,n.version)=(s.stack_id,s.version)
                 ORDER BY n.layer,n.kind,n.object) AS needs
     FROM registry s LEFT JOIN public.vein_ledger v
       ON (v.vein_id,v.version)=(s.thesis_vein_id,s.thesis_vein_version)
@@ -19,6 +20,7 @@ WITH latest AS (
 ), reading AS (
   SELECT s.stack_id,s.version,s.n_needs,
          ARRAY(SELECT json_build_object('layer',n->>'layer','kind',n->>'kind','object',n->>'object',
+                          'declared_table',n->'evidence'->>'declared_table',
                           'verdict',n->>'verdict','reason',n->'evidence'->>'reason')
                  FROM jsonb_array_elements(s.needs) n) AS needs
     FROM public.stack_coverage_snapshots s JOIN latest USING (measured_at)
@@ -28,6 +30,7 @@ WITH latest AS (
     FROM public.v_stack_need_changes c JOIN latest USING (measured_at)
     JOIN public.stack_coverage_snapshots prior
       ON (prior.stack_id,prior.version,prior.measured_at)=(c.stack_id,c.version,c.prior_measured_at)
+   WHERE (c.evidence->>'declared_table') IS NOT DISTINCT FROM (c.evidence_was->>'declared_table')
 ), ranked AS (
   SELECT rank,kind,object,waiting,completes,measured_at,
          reason AS example_reason,last_met_at AS last_met_any_version,
