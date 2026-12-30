@@ -382,13 +382,13 @@ SELECT public.t_assert((SELECT count(*) FROM public.mv_bidder_profiles WHERE hou
   AND replace(pg_get_functiondef('public.prior_actor_profile_read(text,uuid)'::regprocedure), 'prior_actor', 'actor') = pg_get_functiondef('public.actor_profile_read(text,uuid)'::regprocedure), 'the undo restores what was there');
 \ir ../migrations/20261225071000_actor_profile_read_by_house.sql
 
--- 15. 20261231001500: a name is counted from the rows still being written. New comments carry only external_identity_id.
+-- 15. 20261231041307: a name is counted from the rows still being written. New comments carry only external_identity_id.
 ALTER TABLE public.auction_comments ADD COLUMN external_identity_id uuid;
 UPDATE public.auction_comments SET external_identity_id = author_external_identity_id;
 CREATE TABLE public.t_selling AS
 SELECT public.t_section(public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000000e1'), 'performance') AS d;
-\ir ../migrations/20261231001500_actor_profile_read_live_counts.sql
-\ir ../migrations/20261231001500_actor_profile_read_live_counts.sql
+\ir ../migrations/20261231041307_actor_profile_read_live_counts.sql
+\ir ../migrations/20261231041307_actor_profile_read_live_counts.sql
 INSERT INTO public.external_identities VALUES
  ('00000000-0000-0000-0000-0000000005e1', 'cars_and_bids', 'newcomer', NULL),
  ('00000000-0000-0000-0000-0000000005e2', 'pcarmarket', 'winsonly', NULL),

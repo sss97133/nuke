@@ -1,6 +1,6 @@
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 -- Run: scripts/ci/run-db-contracts.sh test_account_auction_names.sql
--- Contract for 20261231001600_account_auction_names.sql.
+-- Contract for 20261231041907_account_auction_names.sql.
 -- A person finds their name at an auction house, says it is theirs, sees it among their connections as unproven and can take
 -- it back. Saying it twice, or in another spelling, is one claim on the name that is there. A claim links nothing, writes
 -- nothing on the name and is seen by nobody else.
@@ -61,8 +61,8 @@ INSERT INTO public.auction_comments SELECT pg_temp.u(604) FROM generate_series(1
 
 SELECT pg_temp.ok('the fixture builds the view production runs: ' || md5(pg_get_viewdef('public.v_user_connections'::regclass)),
   md5(pg_get_viewdef('public.v_user_connections'::regclass)) = '3912021c81ac0636bfff4e73d5826889');
-\ir ../migrations/20261231001600_account_auction_names.sql
-\ir ../migrations/20261231001600_account_auction_names.sql
+\ir ../migrations/20261231041907_account_auction_names.sql
+\ir ../migrations/20261231041907_account_auction_names.sql
 
 CREATE FUNCTION pg_temp.found(p text) RETURNS text LANGUAGE sql AS $$
   SELECT coalesce(string_agg((n ->> 'house') || ' ' || (n ->> 'handle') || CASE WHEN (n ->> 'taken')::boolean THEN ' taken' ELSE '' END || coalesce(' ' || (n ->> 'yours'), ''), ', ' ORDER BY o), 'nothing')
