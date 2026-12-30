@@ -36,7 +36,7 @@ BEGIN
     WHERE h.model_version = 31 AND h.lot_outcome IN ('reserve_not_met', 'no_sale') AND h.actual_hammer IS NULL
       AND h.predicted_at > now() - p_since
       AND e.outcome = 'sold' AND e.winning_bid > 0
-    ORDER BY h.predicted_at DESC
+    ORDER BY random()   -- a row the grader refuses stays eligible: in a fixed order 25 of them would hold every later run
     LIMIT greatest(1, least(coalesce(p_limit, 100), 1000))
   ) r;
   IF v_old IS NULL THEN RETURN jsonb_build_object('released', 0, 'regraded', 0, 'kept', 0); END IF;

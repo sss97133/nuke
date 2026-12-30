@@ -1,6 +1,6 @@
 -- Disposable PG17: regrade_resold_hammer_predictions (20261230235600) and its rollback. Synthetic fixtures only.
 -- Covers: a model 31 row graded reserve_not_met whose lot is now sold is graded sold; one the grader will not key again
--- keeps its old verdict; a lot still unsold, model 33, an already priced row and a row past the window are untouched;
+-- keeps its old verdict and does not block the rest; a lot still unsold, model 33, an already priced row and a row past the window are untouched;
 -- cron 727 gets one statement more, once; the rollback restores the command and drops the function.
 -- Run from the repo root in an empty database named dm_refinement_<name>.
 \set ON_ERROR_STOP on
@@ -64,6 +64,20 @@ SELECT public.assert_true((SELECT count(*) = 2 FROM public.hammer_predictions WH
 SELECT public.assert_true((SELECT count(*) = 5 FROM public.hammer_predictions h JOIN public.before b USING (id)
   WHERE to_jsonb(h) = to_jsonb(b)), 'every other row, the refused one included, is as it was');
 SELECT public.assert_true(public.regrade_resold_hammer_predictions(100, interval '120 days') @> '{"released":2,"regraded":1,"kept":1}', 'a wider window reaches the old row');
+
+-- Refused rows stay eligible. Newer ones filling the batch must not keep an older, gradable row waiting for good.
+INSERT INTO public.hammer_predictions (tag, lot, auction_event_id, model_version, predicted_at, lot_outcome, lot_close_at, lot_close_basis)
+SELECT t, l::uuid, l::uuid, 31, now() - a::interval, 'reserve_not_met', now() - a::interval, 'scheduled' FROM (VALUES
+  ('refused', '00000000-0000-0000-0000-00000000000c', '1 day'), ('refused', '00000000-0000-0000-0000-00000000000c', '2 days'),
+  ('behind',  '00000000-0000-0000-0000-00000000000a', '20 days')) v(t, l, a);
+DO $$ BEGIN
+  FOR i IN 1..100 LOOP
+    PERFORM public.regrade_resold_hammer_predictions(1);
+    EXIT WHEN EXISTS (SELECT 1 FROM public.hammer_predictions WHERE tag = 'behind' AND actual_hammer = 15000);
+  END LOOP;
+END $$;
+SELECT public.assert_true((SELECT actual_hammer = 15000 FROM public.hammer_predictions WHERE tag = 'behind'), 'refused rows do not block an older row');
+SELECT public.assert_true((SELECT count(*) = 3 FROM public.hammer_predictions WHERE tag = 'refused' AND lot_outcome = 'reserve_not_met'), 'the refused rows keep their verdict');
 
 \ir ../rollbacks/20261230235600_regrade_resold_predictions_down.sql
 SELECT public.assert_true((SELECT command = 'SET statement_timeout = ''55s''; SELECT public.grade_closed_hammer_predictions(20000); SELECT 1;' FROM cron.job), 'rollback restores the command');
