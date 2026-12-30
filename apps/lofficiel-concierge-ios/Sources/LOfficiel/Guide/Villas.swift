@@ -15,6 +15,18 @@ struct VillaNights: Decodable, Equatable {
     let nights: String
     let nights_from: String
     let read_at: String?
+
+    /// What it says about one night; nil for a night it does not reach.
+    func state(on night: String) -> PinState? {
+        guard let from = IslandDay.date(nights_from), let day = IslandDay.date(night),
+              let n = IslandDay.calendar.dateComponents([.day], from: from, to: day).day, n >= 0, n < nights.utf8.count else { return nil }
+        switch Array(nights.utf8)[n] {
+        case UInt8(ascii: "f"): return .free
+        case UInt8(ascii: "t"): return .taken
+        case UInt8(ascii: "c"): return .closed
+        default: return .unknown
+        }
+    }
 }
 
 /// The prices a night the agencies publish for the whole villa, by season: one list for each agency that can be the

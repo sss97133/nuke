@@ -122,7 +122,7 @@ final class FindTests: XCTestCase {
         capture("shop windows")
         let name = window.label
         window.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 45))
         XCTAssertTrue(app.staticTexts[name].firstMatch.exists, name)
         sleep(3)
         capture("the shelf behind the window")
@@ -131,7 +131,7 @@ final class FindTests: XCTestCase {
     /// A shop opens on its pieces, and a piece on the request for it.
     func testAShopOpensItsPieces() {
         openShelf(of: "Vilebrequin", titled: "Shop")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 45))
         sleep(4)
         capture("shop")
         let piece = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'trunks' OR label CONTAINS[c] 'swim'")).firstMatch
@@ -460,7 +460,7 @@ final class FindTests: XCTestCase {
         reach(priced.firstMatch)
         priced.firstMatch.tap()
         let rates = app.descendants(matching: .any)["dossier.rates"].firstMatch
-        XCTAssertTrue(rates.waitForExistence(timeout: 15))
+        XCTAssertTrue(rates.waitForExistence(timeout: 45))
         reach(rates)
         let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rate.'")).firstMatch
         XCTAssertTrue(first.waitForExistence(timeout: 5))

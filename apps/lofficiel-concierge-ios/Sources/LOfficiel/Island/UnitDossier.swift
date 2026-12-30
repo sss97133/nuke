@@ -102,12 +102,16 @@ struct UnitDossier: View {
     /// The night the page is about: the one chosen in the calendar, or tonight.
     private var nightKey: String { selectedNight ?? IslandDay.key(.now) }
     private var nightWords: String { nightKey == IslandDay.key(.now) ? "tonight" : IslandDay.label(nightKey, "EEE d MMM") }
-    /// The pin with that night's state from its calendar. Until the calendar loads, a pin off the map keeps its own.
+    /// The pin with that night's state: from its own calendar, and until that has loaded from the nights the list and the
+    /// map are drawn from. A villa that was green a tap ago does not turn unknown on a slow line.
     private var shown: IslandPin {
-        guard pin.kind == .villa, let n = nights.first(where: { $0.night == nightKey }) else {
-            return nightWords == "tonight" ? pin : with(.unknown, pin.asOf)
+        if pin.kind == .villa {
+            if let n = nights.first(where: { $0.night == nightKey }) { return with(PinState(loose: n.state), LooseDate.parse(n.as_of)) }
+            if let row = live.villaNights.first(where: { $0.unit_id == pin.id }), let state = row.state(on: nightKey) {
+                return with(state, LooseDate.parse(row.read_at))
+            }
         }
-        return with(PinState(loose: n.state), LooseDate.parse(n.as_of))
+        return nightWords == "tonight" ? pin : with(.unknown, pin.asOf)
     }
     private func with(_ state: PinState, _ asOf: Date?) -> IslandPin {
         IslandPin(id: pin.id, kind: pin.kind, name: pin.name, area: pin.area, lat: pin.lat, lon: pin.lon,
