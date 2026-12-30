@@ -9,7 +9,7 @@
 --   vehicle_listing_mileage_claim(id, mileage)  that observation as a claim (its page, method and clock), read as the
 --                                               caller; NULL when no readable listing states the number, so an
 --                                               unsourced reading is still not shown.
--- Contract: supabase/sql/test_profile_mileage_from_listing.sql. Undo: supabase/rollbacks/20261230231500_profile_mileage_from_listing_down.sql
+-- Contract: supabase/sql/test_profile_mileage_from_listing.sql. Undo: supabase/rollbacks/20261230231937_profile_mileage_from_listing_down.sql
 BEGIN;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '30s';

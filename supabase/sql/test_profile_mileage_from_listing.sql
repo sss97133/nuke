@@ -10,8 +10,8 @@ CREATE OR REPLACE FUNCTION public.observation_source_label(p_source_id uuid) RET
 CREATE TEMP TABLE was AS SELECT prosrc FROM pg_proc WHERE oid = 'public.vehicle_profile_read(uuid)'::regprocedure;
 
 -- The fixture's reader is an older definition than production's; both hold the same odometer branch the migration replaces.
-\ir ../migrations/20261230231500_profile_mileage_from_listing.sql
-\ir ../migrations/20261230231500_profile_mileage_from_listing.sql
+\ir ../migrations/20261230231937_profile_mileage_from_listing.sql
+\ir ../migrations/20261230231937_profile_mileage_from_listing.sql
 
 CREATE FUNCTION pg_temp.odo(p uuid) RETURNS jsonb LANGUAGE sql AS $f$ SELECT nullif(public.vehicle_profile_read(p)->'sections'->1->'odometer', 'null') $f$;
 DO $t$
@@ -47,8 +47,8 @@ BEGIN
 END
 $t$;
 
-\ir ../rollbacks/20261230231500_profile_mileage_from_listing_down.sql
-\ir ../rollbacks/20261230231500_profile_mileage_from_listing_down.sql
+\ir ../rollbacks/20261230231937_profile_mileage_from_listing_down.sql
+\ir ../rollbacks/20261230231937_profile_mileage_from_listing_down.sql
 DO $t$ BEGIN
   PERFORM public.t_assert((SELECT prosrc FROM was) = (SELECT prosrc FROM pg_proc WHERE oid = 'public.vehicle_profile_read(uuid)'::regprocedure)
     AND to_regprocedure('public.vehicle_listing_mileage_claim(uuid,integer)') IS NULL, 'the undo restores the reader and drops the helper');
