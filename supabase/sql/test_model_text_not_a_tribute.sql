@@ -1,5 +1,5 @@
--- Contract for 20261231005100_model_text_parts_wording in a fresh dm_refinement_* database: the vocabulary contracts' stubs and
--- rows, then this row, then what the decoder says a text is (presentation) and which badge the car claims (sub-model).
+-- Contract for 20261231005100_model_text_not_a_tribute in a fresh dm_refinement_* database: the vocabulary contracts' stubs and
+-- rows, then these rows, then what the decoder says a text is (presentation) and which badge the car claims (sub-model).
 \set ON_ERROR_STOP on
 \ir test_model_text_vocab_batch2.sql
 \ir ../migrations/20261213030300_model_text_vocab_batch1.sql
@@ -21,6 +21,30 @@ INSERT INTO parts_case VALUES
   ('Chevrolet','Camaro','Camaro Yenko replica wheels', true, false),
   ('Chevrolet','Corvette','Corvette Grand Sport-style wheels', true, false),
   ('Triumph','TR6','TR6 replica wheels', true, false),
+  -- factory names: not marked after
+  ('Ducati','900SS','900SS Mike Hailwood Replica', true, false),
+  ('Ducati','1000','1000 - Mike Hailwood Replica - One Owner', true, false),
+  ('Ducati','916','916 SPS - Carl Fogarty Replica', true, false),
+  ('Ducati','996','996 S - Neil Hodgson Replica', true, false),
+  ('Ducati','998','998S Ben Bostrom Replica', true, false),
+  ('Ducati','Panigale','Panigale V4 World Champion Replica - Bautista - 1 km', true, false),
+  ('Ducati','Panigale','Panigale V4 Martín 2023 Racing Replica', true, false),
+  ('BMW','R1100S','R1100 S BoxerCup Replica (BCR)', true, false),
+  ('Honda','CBR600','CBR600 F3 Smokin’ Joe’s Replica', true, false),
+  ('Indian','FTR1200','FTR1200 S Race Replica', true, false),
+  ('Indian','Challenger','Challenger RR King of the Baggers Replica', true, false),
+  ('Porsche','718','718 Boxster - Style Edition', true, false),
+  ('Porsche','718','718 Cayman ''Style Edition'' - 25 Miles', true, false),
+  -- other motorcycles and Porsches stay copies
+  ('Ducati','860','860 GTS/900 SS Replica', true, true),
+  ('Ducati','750','750 Sport - Spaggiari Replica', true, true),
+  ('Ducati','750','750 GT Mike Hailwood Replica', true, true),
+  ('Ducati','900SS','900SS Mike Hailwood Replica tribute', true, true),
+  ('Ducati','900SS','900SS Mike Hailwood Replica re-creation', true, true),
+  ('Honda','CR125M','CR125M RC125 Marty Smith Replica', true, true),
+  ('BMW','M3','M3 GTR Replica', true, true),
+  ('Porsche','911','911 Mike Hailwood Replica', true, true),
+  ('Porsche','Boxster','Boxster S Concept Tribute 6-Speed', true, true),
   -- tributes that also name parts, in both orders
   ('Chevrolet','Corvette','Corvette L88 tribute with replica wheels', true, true),
   ('Chevrolet','Corvette','Corvette with replica wheels, L88 tribute', true, true),
@@ -37,12 +61,15 @@ INSERT INTO parts_case VALUES
   -- never marked
   ('Chevrolet','Corvette','Corvette L88 rally wheels', false, false);
 
+-- the vehicle ticks decode model and title as one text, so every case also runs doubled
+INSERT INTO parts_case SELECT brand, family, model || ' 1970 ' || brand || ' ' || model, was_marked, is_tribute FROM parts_case;
+
 CREATE TEMP TABLE parts_before AS
 SELECT c.*, (x.slots -> 'presentation' ->> 'code') IS NOT DISTINCT FROM 'TRIBUTE' AS marked, x.sub_model AS got
   FROM parts_case c CROSS JOIN LATERAL public.model_text_decode_v1(ARRAY[c.brand], ARRAY[c.family], ARRAY[c.model]) x;
 
-\ir ../migrations/20261231005100_model_text_parts_wording.sql
-\ir ../migrations/20261231005100_model_text_parts_wording.sql
+\ir ../migrations/20261231005100_model_text_not_a_tribute.sql
+\ir ../migrations/20261231005100_model_text_not_a_tribute.sql
 
 DO $parts$
 DECLARE r record;
@@ -54,7 +81,8 @@ BEGIN
     IF ((r.slots -> 'presentation' ->> 'code') IS NOT DISTINCT FROM 'TRIBUTE') <> r.is_tribute THEN
       RAISE EXCEPTION '"%" marked a tribute = %, expected %', r.model, NOT r.is_tribute, r.is_tribute;
     END IF;
-    IF r.was_marked AND NOT r.is_tribute AND r.slots ? 'trim' THEN
+    IF r.was_marked AND NOT r.is_tribute AND r.slots ? 'trim'
+       AND (r.slots -> 'trim' ->> 'code') !~ 'REPLICA$|^STYLE_EDITION$|^CHALLENGER_RR$' THEN
       RAISE EXCEPTION '"%" claims the badge % from parts wording', r.model, r.slots -> 'trim' ->> 'code';
     END IF;
   END LOOP;
@@ -63,9 +91,14 @@ BEGIN
         ARRAY['Camaro Yenko Coupe with rally-style wheels']) x) <> 'Camaro Yenko' THEN
     RAISE EXCEPTION 'a genuine badge beside parts wording is not claimed';
   END IF;
+  -- the factory name stays in the sub-model: a Mike Hailwood Replica is not a 900SS
+  IF (SELECT x.sub_model FROM public.model_text_decode_v1(ARRAY['Ducati'], ARRAY['900SS'], ARRAY['900SS Mike Hailwood Replica']) x)
+     <> '900SS Mike Hailwood Replica' THEN
+    RAISE EXCEPTION 'the factory name left the sub-model';
+  END IF;
 END $parts$;
 
-\ir revert_20261231005100_model_text_parts_wording.sql
+\ir revert_20261231005100_model_text_not_a_tribute.sql
 DO $revert$
 BEGIN
   IF EXISTS (SELECT 1 FROM parts_before b CROSS JOIN LATERAL public.model_text_decode_v1(ARRAY[b.brand], ARRAY[b.family], ARRAY[b.model]) x
