@@ -1,6 +1,7 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import {
   type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind, parseBonhamsBidStates, parsePcarBids, parsePcarBoard,
+  confirmedCloses, releaseUnread, vouchingBoards,
 } from "./boards.ts";
 import { type AmLotDoc, type AmSale, amIsVehicleLot, amOpenTimedSales, amSales, amTimedLot } from "./boards.ts";
 import {
@@ -422,4 +423,47 @@ Deno.test("CC v2 identity changes with end/currency, not read clock or equivalen
     assertEquals(ccBidObservation({ ...lot, ...change }, "v", "now")!.source_identifier === first.source_identifier, false);
   assertEquals(first.extraction_method, "cc_typesense_board_snapshot_v2");
   assertEquals(first.structured_data.capture_kind, "auction_bid_snapshot");
+});
+
+Deno.test("a lot past its stored close ends only when its house's complete board, read after that close, no longer lists it", () => {
+  const lot = (id: string, platform_source: string | null, auction_end_date: string | null, listing_url: string | null = `https://www.house.com/lot/${id}/`) =>
+    ({ id, platform_source, auction_end_date, listing_url });
+  const past = "2026-12-30T16:00:00.000Z";
+  const read = { platform: "collecting-cars", began: "2026-12-30T16:05:00.000Z", complete: true, urls: ["https://house.com/lot/still-open?x=1"] };
+  const lots = [
+    lot("gone", "collecting-cars", past),
+    lot("still-open", "collecting-cars", past),                               // the house extended it
+    lot("closed-mid-read", "collecting-cars", "2026-12-30T16:05:01.000Z"),
+    lot("no-url", "collecting-cars", past, null),
+    lot("no-close", "collecting-cars", null),
+    lot("pw", "purplewave", past), lot("cab", "cars-and-bids", past), lot("none", null, past),   // no board read covers them
+  ];
+  assertEquals(confirmedCloses(lots, [read]).map((l) => l.id), ["gone"]);
+  assertEquals(confirmedCloses(lots, [{ ...read, complete: false }]), []);      // failed, or cut short by a page cap
+  assertEquals(confirmedCloses(lots, [{ ...read, urls: [] }]), []);             // an empty board vouches for nothing
+  assertEquals(vouchingBoards([read, { ...read, urls: [] }, { ...read, complete: false }]), [read]);
+  assertEquals(confirmedCloses(lots, []), []);
+});
+
+Deno.test("an unread lot past its close goes back to unknown, an old asking price never becomes a current offer", async () => {
+  const now = "2026-12-30T17:00:00.000Z", past = "2026-12-30T16:00:00.000Z", ahead = "2026-12-31T16:00:00.000Z";
+  const row = (id: string, over: Record<string, unknown> = {}) => ({ id, platform_source: "purplewave", auction_status: "active", sale_status: "auction_live",
+    auction_end_date: past, asking_price: null, ...over });
+  const rows: any[] = [row("unread"), row("open", { auction_end_date: ahead }), row("asked", { asking_price: 9000 }),
+    row("sold", { sale_status: "sold" }), row("board", { platform_source: "collecting-cars" }), row("ebay", { platform_source: "ebay-motors" })];
+  const db = { from: () => ({ update: (patch: any) => {
+    const tests: ((r: any) => boolean)[] = [];
+    const q: any = {
+      eq: (c: string, v: unknown) => (tests.push((r) => r[c] === v), q), is: (c: string, v: unknown) => (tests.push((r) => r[c] === v), q),
+      lt: (c: string, v: string) => (tests.push((r) => r[c] < v), q),
+      not: (c: string, _op: string, v: string) => (tests.push((r) => !v.slice(1, -1).split(",").includes(r[c])), q),
+      then: (ok: any) => { const hit = rows.filter((r) => tests.every((t) => t(r))); hit.forEach((r) => Object.assign(r, patch)); return Promise.resolve({ count: hit.length, error: null }).then(ok); },
+    };
+    return q;
+  } }) };
+  assertEquals(await releaseUnread(db, now, ["ebay-motors", "collecting-cars"]), { count: 3, error: null });
+  assertEquals(Object.fromEntries(rows.map((r) => [r.id, [r.auction_status, r.sale_status]])), {
+    unread: [null, null], open: ["active", "auction_live"], asked: [null, "auction_live"], sold: [null, "sold"],
+    board: ["active", "auction_live"], ebay: ["active", "auction_live"],
+  });
 });

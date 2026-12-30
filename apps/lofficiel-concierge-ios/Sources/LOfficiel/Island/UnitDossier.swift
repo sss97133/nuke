@@ -41,7 +41,6 @@ struct UnitDossier: View {
                 }
             }
             .background(Color.roomBackground)
-            .pageBar(displayName, named: named)
             .toolbar {
                 if pin.lat != 0, let onShowOnMap {
                     ToolbarItem(placement: .topBarLeading) {
@@ -53,7 +52,11 @@ struct UnitDossier: View {
                     Button { dismiss() } label: { Image(systemName: "xmark") }.tint(.primary)
                         .accessibilityLabel("Close").accessibilityIdentifier("dossier.close")
                 }
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
             }
+            // After the bar above, so the close button keeps the corner.
+            .pageBar(displayName, named: named, shares: SharedPage(villa: pin.id, night: selectedNight, [
+                displayName, shape, shown.state == .free ? "free " + IslandDay.label(nightKey, "EEE d MMM") : nil]))
             .sheet(item: $openDatum) { DefinitionSheet(datum: $0) }
         }
         .task { await load() }
@@ -81,7 +84,7 @@ struct UnitDossier: View {
     /// Its 3D exterior when there is one, then its photographs. A photo from Airbnb is never shown.
     @ViewBuilder private var picture: some View {
         if let villa = live.villaModels.first(where: { $0.id == pin.id }) {
-            ExteriorModelView(villa: villa).id(villa.model_sha256)
+            ExteriorModelView(villa: villa).id(villa.model_sha256).padding(.bottom, 16)
         }
         if let photos = listing?.photos?.compactMap(URL.init(string:)), photos.count > 1 {
             PhotoPages(urls: photos, title: displayName, credit: listing?.lead_image_source, id: "dossier.photos")
@@ -92,19 +95,23 @@ struct UnitDossier: View {
     }
 
     private var shape: String {
-        [(listing?.bedrooms ?? pin.bedrooms).map { "\($0) bedrooms" }, listing?.guests.map { "sleeps \($0)" }, pin.area ?? listing?.area]
+        [(listing?.bedrooms ?? pin.bedrooms)?.asBedrooms, listing?.guests?.asGuests(in: listing?.bedrooms ?? pin.bedrooms), pin.area ?? listing?.area]
             .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// The night the page is about: the one chosen in the calendar, or tonight.
     private var nightKey: String { selectedNight ?? IslandDay.key(.now) }
     private var nightWords: String { nightKey == IslandDay.key(.now) ? "tonight" : IslandDay.label(nightKey, "EEE d MMM") }
-    /// The pin with that night's state from its calendar. Until the calendar loads, a pin off the map keeps its own.
+    /// The pin with that night's state: from its own calendar, and until that has loaded from the nights the list and the
+    /// map are drawn from. A villa that was green a tap ago does not turn unknown on a slow line.
     private var shown: IslandPin {
-        guard pin.kind == .villa, let n = nights.first(where: { $0.night == nightKey }) else {
-            return nightWords == "tonight" ? pin : with(.unknown, pin.asOf)
+        if pin.kind == .villa {
+            if let n = nights.first(where: { $0.night == nightKey }) { return with(PinState(loose: n.state), LooseDate.parse(n.as_of)) }
+            if let row = live.villaNights.first(where: { $0.unit_id == pin.id }), let state = row.state(on: nightKey) {
+                return with(state, LooseDate.parse(row.read_at))
+            }
         }
-        return with(PinState(loose: n.state), LooseDate.parse(n.as_of))
+        return nightWords == "tonight" ? pin : with(.unknown, pin.asOf)
     }
     private func with(_ state: PinState, _ asOf: Date?) -> IslandPin {
         IslandPin(id: pin.id, kind: pin.kind, name: pin.name, area: pin.area, lat: pin.lat, lon: pin.lon,
@@ -163,30 +170,13 @@ struct UnitDossier: View {
     /// The restaurants and beaches a walk or a short drive away, each opening its own page.
     @ViewBuilder private var nearby: some View {
         if pin.lat != 0 {
-            let here = CLLocation(latitude: pin.lat, longitude: pin.lon)
-            let near = live.places.compactMap { place -> (IslandPlace, Double)? in
-                guard [IslandKind.restaurant.rawValue, IslandKind.beach.rawValue].contains(place.kind), let lat = place.lat, let lon = place.lon
-                else { return nil }
-                return (place, CLLocation(latitude: lat, longitude: lon).distance(from: here))
-            }.sorted { $0.1 < $1.1 }.prefix(6)
+            let near = live.near(pin.lat, pin.lon, [.restaurant, .beach])
             if !near.isEmpty {
-                PagePart(label: "Nearest restaurants and beaches", gap: 10) {
+                PagePart(label: "Nearest restaurants and beaches", gap: 4) {
                     VStack(spacing: 0) {
-                        ForEach(Array(near), id: \.0.id) { place, metres in
-                            NavigationLink { PlacePage(place: place) } label: {
-                                HStack {
-                                    Image(systemName: place.kind == IslandKind.beach.rawValue ? "beach.umbrella" : "fork.knife")
-                                        .foregroundStyle(.secondary).frame(width: 22)
-                                    Text(place.title).font(.subheadline).lineLimit(1)
-                                    Spacer()
-                                    Text(metres < 1000 ? "\(Int(metres / 10) * 10) m" : String(format: "%.1f km", metres / 1000))
-                                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                                }
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain).accessibilityIdentifier("dossier.near.\(place.id)")
+                        ForEach(near, id: \.place.id) { one in
+                            NavigationLink { PlacePage(place: one.place) } label: { NearRow(place: one.place, metres: one.metres) }
+                                .buttonStyle(.plain).accessibilityIdentifier("dossier.near.\(one.place.id)")
                         }
                     }
                 }

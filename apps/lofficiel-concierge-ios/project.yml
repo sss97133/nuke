@@ -55,9 +55,6 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        # Bundled editorial display face (Didot HTF). Avenir Next ships with iOS.
-        UIAppFonts:
-          - DidotHTF-Medium.ttf
         ITSAppUsesNonExemptEncryption: false
 
   LOfficiel-UITests:

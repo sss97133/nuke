@@ -879,4 +879,46 @@ DROP TABLE public.work_sessions;
 \ir ../migrations/20261230095347_stack_s62_hours_and_days.sql
 SELECT pg_temp.ok('re-applying version 5 adds nothing', (SELECT count(*) = :needs_before + 15 FROM public.stack_needs) AND (SELECT count(*) = 5 FROM public.stacks WHERE stack_id = 'S62'));
 
+-- S62 version 6: for whom is asked of the day, not of the place (20261230224317).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230224317_stack_s62_for_whom.sql
+SELECT pg_temp.ok('version 6 asks the day in place of the place, and nothing else moves', (SELECT count(*) = 15 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6)
+  AND (SELECT array_agg(object) = '{work place to organization key}' FROM (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6) lost)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object) = '{key abstract work day to client key}' FROM (SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6
+    EXCEPT SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5) added));
+SELECT pg_temp.ok('and asks the question in the same words', (SELECT b.supersedes_version = 5 AND b.status = a.status AND b.question = a.question AND b.path = a.path AND b.scoring = a.scoring AND b.who_cares = a.who_cares
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id = 'S62' AND a.version = 5 AND b.version = 6));
+SELECT pg_temp.ok('the new block is missing and says how far what exists reaches, the old one says why distance is no answer',
+  (SELECT n ->> 'verdict' = 'missing' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work day to client key')
+  AND (SELECT declared_table IS NULL AND nearest_table = 'vehicle_ownerships' AND nearest_lacks ~ 'user_vehicle_possession_at' AND nearest_checked_on = '2026-12-30' FROM public.stack_substrates WHERE substrate = 'work day to client key')
+  AND (SELECT nearest_table = 'library_places' AND nearest_lacks ~ 'distance cannot' AND nearest_lacks ~ 'work day to client key' FROM public.stack_substrates WHERE substrate = 'work place to organization key'));
+SELECT pg_temp.ok('the list of open needs asks for the day and no longer for the place',
+  (SELECT array_agg(object) = '{work day to client key}' FROM (SELECT n ->> 'object' AS object FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' ~ '^work (day to|place to)') x));
+\ir ../migrations/20261230224317_stack_s62_for_whom.sql
+SELECT pg_temp.ok('re-applying version 6 adds nothing', (SELECT count(*) = :needs_before + 15 FROM public.stack_needs) AND (SELECT count(*) = 6 FROM public.stacks WHERE stack_id = 'S62')
+  AND (SELECT count(*) = 1 FROM public.stack_substrates WHERE substrate = 'work day to client key'));
+
+-- S62 version 7: whose car it was is a column with a gauge of its own (20261231031700).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261231031700_stack_s62_own_car.sql
+SELECT pg_temp.ok('version 7 adds one need and carries the other fifteen word for word', (SELECT count(*) = 16 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 7)
+  AND NOT EXISTS (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 7)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object) = '{feature column work_sessions.own_car}' FROM (SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 7
+    EXCEPT SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6) added));
+SELECT pg_temp.ok('and asks the question in the same words', (SELECT b.supersedes_version = 6 AND b.status = a.status AND b.question = a.question AND b.path = a.path AND b.scoring = a.scoring AND b.who_cares = a.who_cares
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id = 'S62' AND a.version = 6 AND b.version = 7));
+CREATE TABLE public.work_sessions (id integer, own_car boolean);
+INSERT INTO public.work_sessions SELECT i, CASE WHEN i <= 14 THEN true WHEN i <= 18 THEN false END FROM generate_series(1, 100) i;
+ANALYZE public.work_sessions;
+SELECT pg_temp.ok('18 sessions in 100 with an answer read as a gap with its size, whichever answer it is',
+  (SELECT n ->> 'verdict' = 'partial' AND (n #>> '{evidence,fill}')::numeric = 0.18 FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.own_car'));
+DROP TABLE public.work_sessions;
+SELECT pg_temp.ok('the client key is still missing, and its row says what stands and what to look for',
+  (SELECT n ->> 'verdict' = 'missing' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work day to client key')
+  AND (SELECT declared_table IS NULL AND nearest_table = 'vehicle_ownerships' AND nearest_lacks ~ 'own_car' AND nearest_lacks ~ 'work_days_open_owner' FROM public.stack_substrates WHERE substrate = 'work day to client key'));
+\ir ../migrations/20261231031700_stack_s62_own_car.sql
+SELECT pg_temp.ok('re-applying version 7 adds nothing', (SELECT count(*) = :needs_before + 16 FROM public.stack_needs) AND (SELECT count(*) = 7 FROM public.stacks WHERE stack_id = 'S62'));
+
 SELECT pg_temp.ok('done: stack registry contract', true);

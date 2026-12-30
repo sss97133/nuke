@@ -1,6 +1,6 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_bat_baseline_index_retry -f this-file.sql
--- Contract for 20261230235100_bat_baseline_index_retry.sql: an INVALID index is replaced by a valid one, a repeat is safe, bat_market_baseline (its body as
--- live on 2026-12-30) uses it, and its answer does not change.
+-- Contract for 20261230235100_bat_baseline_index_retry.sql: the INVALID index two failed builds left is gone, a repeat is safe, and
+-- bat_market_baseline (its body as live on 2026-12-30) answers the same without it.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR to_regclass('public.auction_events') IS NOT NULL THEN
@@ -45,19 +45,8 @@ UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'public.idx_auction_ev
 
 \ir ../migrations/20261230235100_bat_baseline_index_retry.sql
 \ir ../migrations/20261230235100_bat_baseline_index_retry.sql
-VACUUM ANALYZE public.auction_events;
-
 DO $$ BEGIN
-  IF NOT (SELECT indisvalid AND indisready FROM pg_index WHERE indexrelid = 'public.idx_auction_events_bat_baseline_cov'::regclass) THEN RAISE EXCEPTION 'the index is still unusable'; END IF;
+  IF to_regclass('public.idx_auction_events_bat_baseline_cov') IS NOT NULL THEN RAISE EXCEPTION 'the unusable index is still there'; END IF;
   IF (SELECT j FROM before_baseline) IS DISTINCT FROM public.bat_market_baseline(12) THEN RAISE EXCEPTION 'the baseline changed'; END IF;
 END $$;
-SELECT pg_stat_force_next_flush();
-DO $$ BEGIN
-  PERFORM pg_stat_clear_snapshot();
-  IF (SELECT idx_scan FROM pg_stat_user_indexes WHERE indexrelname = 'idx_auction_events_bat_baseline_cov') = 0 THEN
-    RAISE EXCEPTION 'bat_market_baseline does not use its index'; END IF;
-END $$;
 \ir ../rollbacks/20261230235100_bat_baseline_index_retry_down.sql
-DO $$ BEGIN
-  IF to_regclass('public.idx_auction_events_bat_baseline_cov') IS NOT NULL THEN RAISE EXCEPTION 'the undo left the index'; END IF;
-END $$;

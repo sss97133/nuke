@@ -140,6 +140,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 ## F
 
+**Facility reservation** — A customer or accepted provider asks a shop to hold an asset for a specific time. Confirmation assigns one slot. Check the current state and unreleased interval before counting it as booked. The calendar records reserved time. A work history needs separate evidence of attendance.
+
 **Function Word Fingerprint** — The unconscious writing signature derived from function word usage rates (the, of, and, to, etc.). The top 100 English function words are produced unconsciously and are the single most diagnostic feature for authorship attribution (Mosteller & Wallace 1964). Topic-independent: they reveal HOW someone thinks, not WHAT they think about. Stored per user in `bat_user_profiles.metadata.stylometric_profile.function_word_fingerprint`. Computed by `scripts/user-stylometric-analyzer.mjs`.
 
 **Five Dimensional Shadows** — See Dimensional Shadow. Spec, current state, condition, provenance, evidence. Every entity exists across all five.
@@ -361,6 +363,8 @@ name can contradict an answer and never gives one.
 **Strangler Fig** — The migration pattern. The new system grows around the old one, gradually replacing it. Art launches on the new platform, vehicles migrate after the pattern is proven. Neither system stops during the transition.
 
 ## T
+
+**Technician work evidence** — A record that attributes an operation or time to a person. One writer copies session minutes onto a representative image. Check the attribution method, the image’s current vehicle and the date used for the calculation. Provider productivity excludes these estimates.
 
 **Trust Assessment Card** — One of five signal cards on the Vehicle Briefing. Shows documentation depth: total observation count, source diversity, VIN confirmation status, and three sub-dimensions (Identity: STRONG/MODERATE/THIN, Provenance: same, Condition: same). The trust card always renders if the vehicle exists — even a sparse vehicle shows "limited data." Expandable to source list with observation counts and trust scores. The trust card is how the system communicates its own uncertainty — honest about what it knows and doesn't know. See Design Book Ch. 11.
 

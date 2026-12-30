@@ -41,7 +41,7 @@ async function exercise(bid,missingReceipt=false){
     if(spec.startsWith('jsr:'))return {};
     if(spec.startsWith('https://esm.sh/@supabase/supabase-js'))return {createClient};
     if(spec==='../_shared/archiveFetch.ts')return {archiveFetch:async()=>{sourceCalls++;return {html,snapshotId:snapshot,error:null};}};
-    if(entry&&!['./batEpisodeState.ts','../_shared/batParser.ts'].includes(spec))return unused;
+    if(entry&&!['./batEpisodeState.ts','./batTitle.ts','../_shared/batParser.ts'].includes(spec))return unused;
     if(spec.startsWith('.'))return load(resolve(dirname(path),spec));
     throw Error('Unexpected import '+spec);
    }});

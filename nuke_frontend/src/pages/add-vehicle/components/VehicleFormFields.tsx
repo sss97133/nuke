@@ -327,12 +327,12 @@ const VehicleFormFields: React.FC<VehicleFormFieldsProps> = memo(({
               name="discoverer_opinion"
               value={formData.discoverer_opinion || ''}
               onChange={(e) => onFieldChange('discoverer_opinion', e.target.value)}
-              placeholder="Drop your analysis, negotiation posture, or context you want the team to see first. This posts as your top comment once the vehicle is created."
+              placeholder="Your analysis, negotiation posture, or why you are looking at it."
               rows={5}
               className="form-input"
             />
             <div className="text-small text-muted" style={{ marginTop: 'var(--space-1)' }}>
-              We’ll send this as the first comment on the vehicle so everyone sees your take immediately.
+              Kept with this car on your account. Only you see it.
             </div>
           </div>
         </div>
@@ -382,7 +382,7 @@ const VehicleFormFields: React.FC<VehicleFormFieldsProps> = memo(({
         )}
 
         <div className="form-group">
-          <label htmlFor="notes" className="form-label">Notes</label>
+          <label htmlFor="notes" className="form-label">Private Notes</label>
           <textarea
             id="notes"
             name="notes"
@@ -390,7 +390,7 @@ const VehicleFormFields: React.FC<VehicleFormFieldsProps> = memo(({
             onChange={(e) => onFieldChange('notes', e.target.value)}
             rows={3}
             className="form-textarea"
-            placeholder="Any additional notes about this vehicle..."
+            placeholder="Private notes only visible to you..."
           />
         </div>
 
