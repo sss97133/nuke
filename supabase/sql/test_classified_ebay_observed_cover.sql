@@ -67,11 +67,13 @@ RESET fixture.hidden;
 RESET ROLE;
 
 BEGIN;
+-- Acquire the policy locks before GRANT updates pg_class. A concurrent analyze
+-- can otherwise hold the table lock while waiting for the grant transaction.
+ALTER POLICY ask_read ON public.classified_asks_live TO anon,authenticated;
+ALTER POLICY visible_only ON public.fixture_observations TO anon,authenticated;
 GRANT SELECT ON public.classified_ask_board_population, public.classified_asks_live, public.platform_config,
   public.vehicle_card_claims, public.fixture_observations, public.mv_family_year_prices,
   public.listing_exit_models, public.classified_ask_sources TO authenticated;
-ALTER POLICY ask_read ON public.classified_asks_live TO anon,authenticated;
-ALTER POLICY visible_only ON public.fixture_observations TO anon,authenticated;
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.ok('signed in, same dated seller evidence',pg_temp.first_ask()->>'image'=:'first');
 SET LOCAL fixture.withheld=:'pic';
