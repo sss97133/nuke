@@ -1,4 +1,5 @@
--- Contract: the practical places of St Barth in v_island_service (20261230181500, corrected by 20261230203000). Run in a fresh database.
+-- Contract: the practical places of St Barth in v_island_service (20261230181500, corrected by 20261230203000 and
+-- 20261230213000). Run in a fresh database.
 -- Every number, person and address here is invented; the ids of the first rows are some that the migration names.
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
@@ -82,6 +83,7 @@ DO $$ BEGIN
          'the migration is not one transaction';
 END $$;
 \ir ../migrations/20261230203000_island_practical_places_sources.sql
+\ir ../migrations/20261230213000_island_taxi_line_unsettled.sql
 
 BEGIN;
 CREATE FUNCTION pg_temp.id(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('00000000-0000-4000-9000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -182,7 +184,7 @@ END $$;
 
 -- numbers no organization holds: dialled as they are, and one line for both taxi stands
 DO $$
-DECLARE r public.v_island_service; v text;
+DECLARE r public.v_island_service; v text; n bigint; of_n bigint;
 BEGIN
   ASSERT (SELECT string_agg(phone, ' ' ORDER BY phone) FROM public.v_island_service WHERE place_id LIKE 'service:%' AND label = 'Emergency') = '112 15 17 18 196', 'emergency numbers';
   ASSERT (SELECT bool_and(org_id IS NULL AND contact_read_on = '2026-12-30') FROM public.v_island_service WHERE label = 'Emergency'), 'nothing to do with an organization';
@@ -193,10 +195,20 @@ BEGIN
     EXCEPTION WHEN check_violation THEN NULL;
     END;
   END LOOP;
+  -- the tourist office prints another line than the directory: the stands keep their place, the number waits, and a count rings
+  SELECT count_sql INTO STRICT v FROM public.done_checks WHERE key = 'sbh-practical-taxi-line';
+  EXECUTE v INTO n, of_n;
+  ASSERT (n, of_n) = (2, 2), 'nobody hears that the taxi line is open';
   r := pg_temp.shown('service:taxi-airport');
-  ASSERT r.phone = '+590590000310' AND r.address = 'Aéroport du Test, St Jean' AND r.area = 'Saint Jean' AND r.lat = 17.9, 'the stand at the airport';
-  ASSERT (pg_temp.shown('service:taxi-gustavia')).phone = r.phone, 'the stand in Gustavia';
-  ASSERT (SELECT count(*) = 2 AND bool_and(about !~* 'one line') FROM public.v_island_service WHERE label = 'Taxis'), 'two stands and nothing else, and no claim that the tourist office contradicts';
+  ASSERT r.phone IS NULL AND r.address = 'Aéroport du Test, St Jean' AND r.area = 'Saint Jean' AND r.lat = 17.9 AND r.contact_read_on = '2026-12-30', 'the stand at the airport';
+  r := pg_temp.shown('service:taxi-gustavia');
+  ASSERT r.phone IS NULL AND r.area = 'Gustavia' AND r.lat = 17.8997, 'the stand at the ferry dock';
+  ASSERT (SELECT count(*) = 2 AND bool_and(about ~ '^No confirmed number yet') FROM public.v_island_service WHERE label = 'Taxis'), 'two stands and nothing else, and they say why there is no number';
+  -- once it is settled both show it, for as long as the directory holds that landline
+  UPDATE island.place_phone_check SET own_no = 1 WHERE org_id = '449c53fa-3978-4bc4-81c2-2d468bb776ff';
+  ASSERT (SELECT count(*) = 2 AND bool_and(phone = '+590590000310') FROM public.v_island_service WHERE label = 'Taxis'), 'one line for both stands';
+  EXECUTE v INTO n, of_n;
+  ASSERT (n, of_n) = (0, 2), 'a settled line still counts as open';
   UPDATE public.organizations SET phone = '05 90 00 03 99' WHERE business_name = 'STATION';
   ASSERT (SELECT count(*) = 2 AND count(phone) = 0 FROM public.v_island_service WHERE label = 'Taxis'), 'the stands kept a line that changed';
   UPDATE public.organizations SET phone = '06 90 00 02 98' WHERE business_name = 'STATION';
