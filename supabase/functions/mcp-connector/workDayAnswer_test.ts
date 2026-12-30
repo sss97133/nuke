@@ -77,7 +77,7 @@ Deno.test("only what was written, or already stood, counts as recorded", async (
 Deno.test("no confirmation or audit event when the day changes during the call", async () => {
   const source = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
   const handler = source.slice(source.indexOf("async function handleConfirmWorkSession("), source.indexOf("async function handleProjectInvoice("));
-  const row = { ...mine, id: DAY, updated_at: "2026-01-03T00:00:00Z", total_job_cost: 21, total_parts_cost: 1, total_labor_cost: 20 };
+  const row = { ...mine, id: DAY, updated_at: "2026-01-03T00:00:00Z", finalized_at: null as string | null, total_tool_depreciation: 3, total_job_cost: 24, total_parts_cost: 1, total_labor_cost: 20 };
   const where: Record<string, unknown> = {};
   let reads = 0, audits = 0;
   let changed: Record<string, unknown> = {};
@@ -111,10 +111,21 @@ Deno.test("no confirmation or audit event when the day changes during the call",
     eq("error" in await call(confirm, login), true, "missing or mismatched returned row");
     eq(audits, 0, "no side effects after a failed update");
   }
-  eq(where, { id: DAY, user_id: ME, refusal_id: null, status: row.status, updated_at: row.updated_at }, "mutation predicates");
+  eq(where, { id: DAY, user_id: ME, refusal_id: null, finalized_at: null, status: row.status, updated_at: row.updated_at }, "mutation predicates");
   receipt = { id: DAY, owner_confirmed_by: ME, owner_confirmed_at: row.updated_at };
-  const result = await call({ ...confirm, decision: "amend", labor_hours: 2, labor_rate: 14 }, login);
-  eq([changed.owner_confirmed_by, result.total_job_cost, audits], [ME, 29, 1], "the matching receipt permits an audit attempt");
+  row.finalized_at = row.updated_at;
+  eq("error" in await call(confirm, login), true, "closed by clock");
+  row.finalized_at = null;
+  const amend = { ...confirm, decision: "amend", labor_hours: 2, labor_rate: 14 };
+  row.total_job_cost = 25;
+  eq("error" in await call(amend, login), true, "unexplained dollar");
+  row.total_job_cost = 24;
+  eq("error" in await call({ ...amend, labor_hours: 1.125, labor_rate: 1 }, login), true, "fractional cent");
+  eq("error" in await call({ ...amend, total_parts_cost: 99999999 }, login), true, "overflow");
+  const result = await call(amend, login);
+  eq([Object.hasOwn(changed, "finalized_at"), result.finalized_at, result.confirmed_at],
+    [false, null, changed.owner_confirmed_at], "confirmation leaves finalization to its own writer");
+  eq([changed.owner_confirmed_by, result.total_job_cost, audits], [ME, 32, 1], "the matching receipt preserves tool costs and permits an audit attempt");
   eq(result.operator, { via: "mcp-connector", agent: "demo" }, "recording operator");
   eq(result.confirmation_event_id, null, "an audit outage cannot produce an event id");
   eq(JSON.stringify(changed).includes(login.oauthToken), false, "no raw credential");

@@ -784,7 +784,7 @@ const TOOLS: ToolDef[] = [
     description:
       "Record an explicit work day answer for your own account. Requires an active admin login with write:canonical. " +
       "Use confirm for the existing values, amend with corrected numbers, or reject with an explicit reason. " +
-      "A connector records the answer on behalf of the account. This does not authorize payment.",
+      "A connector records the answer on behalf of the account. This neither closes the job nor authorizes payment.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2857,11 +2857,12 @@ async function handleConfirmWorkSession(args: Record<string, unknown>, caller?: 
 
   const { data: ws, error: wsErr } = await supabase
     .from("work_sessions")
-    .select("id, vehicle_id, user_id, refusal_id, status, updated_at, total_labor_cost, total_parts_cost, total_job_cost, labor_rate_per_hour, metadata, session_date")
+    .select("id, vehicle_id, user_id, refusal_id, status, updated_at, finalized_at, total_tool_depreciation, total_labor_cost, total_parts_cost, total_job_cost, labor_rate_per_hour, metadata, session_date")
     .eq("id", work_session_id)
     .maybeSingle();
   if (wsErr) return toolErr(`work_sessions lookup failed: ${wsErr.message}`);
   if (!ws) return toolErr(`work_session not found: ${work_session_id}`);
+  if (ws.finalized_at != null) return toolErr("This work day has already been closed.");
   const who = whoAnswers(ws, decision, confirmed_by);
   if ("error" in who) return toolErr(who.error);
 
@@ -2876,12 +2877,31 @@ async function handleConfirmWorkSession(args: Record<string, unknown>, caller?: 
   if (amend && labor_hours != null && labor_rate == null) return toolErr("Corrected hours need a rate.");
   if (amend && labor_hours != null && labor_rate != null) total_labor_cost = labor_hours * labor_rate;
   const total_parts_cost = num(args.total_parts_cost, (ws.total_parts_cost as number | null) ?? null);
-  if (amend && (total_labor_cost == null || total_parts_cost == null || !Number.isFinite(total_labor_cost + total_parts_cost))) {
-    return toolErr("Both labor and parts amounts must be known to amend a total.");
+  // A correction must reconcile to the existing breakdown, including tool
+  // depreciation. Do not silently drop an unexplained amount or round a
+  // fractional cent into an answer the person did not give.
+  let total_job_cost = ws.total_job_cost ?? null;
+  if (amend) {
+    const cents = (n: unknown) => {
+      if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n >= 100_000_000) return null;
+      const scaled = n * 100;
+      return Math.abs(scaled - Math.round(scaled)) <= Number.EPSILON * Math.max(1, scaled) * 2 ? Math.round(scaled) : null;
+    };
+    const tools = cents(ws.total_tool_depreciation);
+    const oldLabor = cents(ws.total_labor_cost);
+    const oldParts = cents(ws.total_parts_cost);
+    if (tools == null || oldLabor == null || oldParts == null || cents(ws.total_job_cost) !== tools + oldLabor + oldParts) {
+      return toolErr("Reconcile the existing labor, parts and tool amounts before amending.");
+    }
+    const labor = cents(total_labor_cost);
+    const parts = cents(total_parts_cost);
+    if (labor == null || parts == null || (labor_rate != null && cents(labor_rate) == null) ||
+        labor + parts + tools >= 10_000_000_000) {
+      return toolErr("Use whole cents within the work record limit. For fractional cents enter a labor total.");
+    }
+    total_labor_cost = labor / 100;
+    total_job_cost = (labor + parts + tools) / 100;
   }
-  const total_job_cost = amend
-    ? (total_labor_cost ?? 0) + (total_parts_cost ?? 0)
-    : ws.total_job_cost ?? null;
 
   const zones_confirmed = Array.isArray(args.zones_confirmed) ? args.zones_confirmed : null;
   const source_projection_event_id = typeof args.source_projection_event_id === "string" ? args.source_projection_event_id : null;
@@ -2905,7 +2925,7 @@ async function handleConfirmWorkSession(args: Record<string, unknown>, caller?: 
     if ("error" in answer) return toolErr(answer.error);
     refusal = answer.status;
   } else {
-    const update: Record<string, unknown> = { status: "confirmed", metadata, finalized_at: now, ...yesFields(who.person, now) };
+    const update: Record<string, unknown> = { status: "confirmed", metadata, ...yesFields(who.person, now) };
     if (amend) {
       update.total_labor_cost = total_labor_cost;
       update.total_parts_cost = total_parts_cost;
@@ -2916,7 +2936,7 @@ async function handleConfirmWorkSession(args: Record<string, unknown>, caller?: 
     // One conditional UPDATE. The database rechecks these predicates after a
     // concurrent refusal, reassignment, finalization or change of terms.
     const { data: receipt, error: updErr } = await supabase.from("work_sessions").update(update)
-      .eq("id", work_session_id).eq("user_id", who.person).is("refusal_id", null)
+      .eq("id", work_session_id).eq("user_id", who.person).is("refusal_id", null).is("finalized_at", null)
       .eq("status", ws.status).eq("updated_at", ws.updated_at)
       .select("id, owner_confirmed_by, owner_confirmed_at").maybeSingle();
     if (updErr) return toolErr(`work_sessions update failed: ${updErr.message}`);
@@ -2988,7 +3008,8 @@ async function handleConfirmWorkSession(args: Record<string, unknown>, caller?: 
     refusal,
     refusal_reason: decision === "reject" ? reason : null,
     said_at: saidAt,
-    finalized_at: decision !== "reject" ? now : null,
+    confirmed_at: decision !== "reject" ? now : null,
+    finalized_at: null,
     total_job_cost: decision !== "reject" ? total_job_cost : null,
     confirmation_event_id,
     confirmed_by,
