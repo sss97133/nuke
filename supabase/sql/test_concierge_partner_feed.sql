@@ -1,0 +1,251 @@
+-- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_concierge_partner_feed.sql
+-- Proves 20261230083000_concierge_partner_feed_land.sql and 20261230084500_concierge_partner_feed_currency.sql: a shop's reading never
+-- leaves a piece live twice, closes nothing unless the whole shop was read, and lands no price in a currency the shop's own page did not
+-- confirm; an unchanged piece keeps its row and stays current; a refusal is written down and asked again later, one shop a tick; the saved
+-- prices of three shops stop claiming euros. What a guest gets is read signed out, through the live readers.
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int / 10000 <> 17
+     OR to_regclass('public.concierge_products') IS NOT NULL THEN RAISE EXCEPTION 'Requires an empty disposable PG17 database'; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
+END $$;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+-- Production's own defaults: a new table, view or function is open to everyone until its migration closes it.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+
+CREATE FUNCTION public.ok(what text, passed boolean) RETURNS text LANGUAGE plpgsql AS
+$$ BEGIN IF passed IS NOT TRUE THEN RAISE EXCEPTION 'FAILED: %', what; END IF; RETURN 'ok: ' || what; END $$;
+CREATE FUNCTION public.refused(what text, stmt text, state text) RETURNS text LANGUAGE plpgsql AS
+$$ BEGIN
+  BEGIN EXECUTE stmt; EXCEPTION WHEN OTHERS THEN
+    IF SQLSTATE <> state THEN RAISE EXCEPTION 'FAILED: % (% %)', what, SQLSTATE, SQLERRM; END IF; RETURN 'ok: ' || what; END;
+  RAISE EXCEPTION 'FAILED: % (it was accepted)', what; END $$;
+
+-- The tables as they are live.
+CREATE TABLE public.organizations (id uuid PRIMARY KEY, business_name text NOT NULL, city text, logo_url text, website text);
+CREATE TABLE public.concierge_products (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid NOT NULL REFERENCES public.organizations, name text NOT NULL, description text,
+  kind text NOT NULL DEFAULT 'other' CHECK (kind IN ('dish', 'drink', 'retail_item', 'artwork', 'treatment', 'experience', 'other')),
+  price numeric CHECK (price IS NULL OR price >= 0), currency text NOT NULL DEFAULT 'EUR', price_unit text NOT NULL DEFAULT 'each',
+  source text NOT NULL, method text NOT NULL, observed_at timestamptz NOT NULL, trust text NOT NULL DEFAULT 'T3' CHECK (trust IN ('T1', 'T2', 'T3')),
+  confidence_score numeric, provenance jsonb NOT NULL DEFAULT '{}', media jsonb NOT NULL DEFAULT '[]', structured_data jsonb NOT NULL DEFAULT '{}',
+  access_tier text NOT NULL DEFAULT 'public' CHECK (access_tier IN ('public', 'member', 'gated')),
+  status text NOT NULL DEFAULT 'live' CHECK (status IN ('live', 'review', 'quarantined', 'sold', 'retired')),
+  is_superseded boolean NOT NULL DEFAULT false, superseded_by uuid REFERENCES public.concierge_products, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX concierge_products_org_idx ON public.concierge_products (org_id, kind) WHERE status = 'live';
+CREATE TABLE public.concierge_partner_connections (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), org_id uuid NOT NULL REFERENCES public.organizations, channel text NOT NULL, endpoint text,
+  credential_secret_id uuid, mandate text NOT NULL DEFAULT 'display', access_tier_default text NOT NULL DEFAULT 'public',
+  consent jsonb NOT NULL DEFAULT '{}', status text NOT NULL DEFAULT 'invited', sync_interval_minutes integer NOT NULL DEFAULT 1440,
+  last_sync_at timestamptz, next_sync_at timestamptz, last_sync_count integer, last_error text,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), UNIQUE (org_id, channel));
+CREATE TABLE public.concierge_partner_sync_runs (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), connection_id uuid NOT NULL REFERENCES public.concierge_partner_connections,
+  started_at timestamptz NOT NULL DEFAULT now(), finished_at timestamptz, ok boolean, items_seen integer NOT NULL DEFAULT 0,
+  items_landed integer NOT NULL DEFAULT 0, items_superseded integer NOT NULL DEFAULT 0, error text);
+CREATE TABLE public.job_assay_readings (
+  jobname text PRIMARY KEY, reading jsonb, assayed_at timestamptz, elapsed_ms integer, attempted_at timestamptz, attempt_error text,
+  refresh_every interval NOT NULL, fresh_for interval NOT NULL, CHECK (refresh_every > '0' AND fresh_for > refresh_every),
+  CHECK ((assayed_at IS NULL) = (elapsed_ms IS NULL) AND elapsed_ms >= 0));
+ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.concierge_products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.concierge_partner_connections ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.concierge_partner_sync_runs ENABLE ROW LEVEL SECURITY;
+
+-- Stand-ins for pg_cron, pg_net and the job registry: they keep what they are told.
+CREATE SCHEMA cron;
+CREATE TABLE cron.job (jobid bigint PRIMARY KEY, jobname text, schedule text, command text, active boolean DEFAULT true);
+INSERT INTO cron.job VALUES (496, 'concierge-partner-sync', '23 * * * *', 'every due shop at once');
+CREATE FUNCTION cron.alter_job(job_id bigint, schedule text DEFAULT NULL, command text DEFAULT NULL, database text DEFAULT NULL, username text DEFAULT NULL,
+  active boolean DEFAULT NULL) RETURNS void LANGUAGE sql AS
+$$ UPDATE cron.job j SET schedule = coalesce($2, j.schedule), command = coalesce($3, j.command), active = coalesce($6, j.active) WHERE j.jobid = $1 $$;
+CREATE SCHEMA net;
+CREATE TABLE net.sent (n bigserial, url text, body jsonb);
+CREATE FUNCTION net.http_post(url text, body jsonb DEFAULT '{}', params jsonb DEFAULT '{}', headers jsonb DEFAULT '{}', timeout_milliseconds integer DEFAULT 5000)
+  RETURNS bigint LANGUAGE sql AS $$ INSERT INTO net.sent (url, body) VALUES ($1, $2) RETURNING n $$;
+CREATE FUNCTION public.get_service_url() RETURNS text LANGUAGE sql AS $$ SELECT 'https://project' $$;
+CREATE FUNCTION public.get_service_role_key_for_cron() RETURNS text LANGUAGE sql AS $$ SELECT 'key' $$;
+CREATE TABLE public.budget (jobname text, runs integer);
+CREATE FUNCTION public.job_registry_set_budget(p_jobname text, p_max_runtime_ms integer, p_max_runs_per_hour integer, p_max_failure_rate numeric,
+  p_failure_window interval, p_max_daily_db_share numeric, p_budget_basis text, p_actor text, p_failure_is_signal boolean DEFAULT NULL,
+  p_min_runs_for_rate integer DEFAULT NULL) RETURNS void LANGUAGE sql AS $$ INSERT INTO public.budget VALUES ($1, $3) $$;
+
+-- The guard over new views, and the readers guests use, from the migrations that last wrote them.
+\ir ../migrations/20261014214500_view_write_guard.sql
+CREATE VIEW public.v_island_place WITH (security_invoker = true) AS
+  SELECT id AS org_id, business_name AS name, 'shop'::text AS kind, website FROM public.organizations;
+CREATE FUNCTION public.mag_canon_brand_base(raw text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT lower(btrim(raw)) $$;
+\set products `sed -n '/^CREATE OR REPLACE FUNCTION public.mag_shop_products(/,/^\$function\$;/p' supabase/migrations/20261225104100_concierge_shop_one_piece.sql`
+:products
+\set types `sed -n '/^CREATE OR REPLACE FUNCTION public.mag_shop_types(/,/^\$function\$;/p' supabase/migrations/20261225104100_concierge_shop_one_piece.sql`
+:types
+\set directory `sed -n '/^CREATE OR REPLACE FUNCTION public.mag_shop_directory(/,/^\$function\$;/p' supabase/migrations/20261225081200_concierge_shop_public_reader.sql`
+:directory
+\ir ../migrations/20261230053000_island_shelf.sql
+\ir ../migrations/20261230063000_concierge_one_reading_per_menu.sql
+RESET lock_timeout; RESET statement_timeout;
+
+-- Five shops as they stood on 2026-12-30, under their live connection ids, a sixth that was invited and never answered, and a restaurant.
+CREATE FUNCTION public.org(shop text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT md5(shop)::uuid $$;
+INSERT INTO public.organizations (id, business_name) SELECT org(s), s FROM unnest('{calypso,poupette,zolty,lolita,mc2,invited,restaurant}'::text[]) s;
+INSERT INTO public.concierge_partner_connections (id, org_id, channel, endpoint, status, last_error, next_sync_at) VALUES
+  ('d337c727-c371-48f1-9a03-c0c438d5f236', org('calypso'), 'shopify', 'calypso.example', 'error', 'shopify public feed 429', '2026-10-14 02:00Z'),
+  ('01d91452-e38e-4387-83af-b312f84872ad', org('poupette'), 'shopify', 'poupette.example', 'error', 'shopify public feed 429', '2026-10-14 01:00Z'),
+  ('be5551e4-630c-4dc4-aaf8-86e19994e67d', org('zolty'), 'shopify', 'zolty.example', 'error', 'shopify public feed 429', '2026-10-14 03:00Z'),
+  ('494bebcd-88bd-4f73-b437-b277c0a94c33', org('lolita'), 'shopify', 'lolita.example', 'error', 'shopify public feed 429', '2026-10-14 04:00Z'),
+  ('8bb63d1c-1d1d-469a-9516-152c551595fd', org('mc2'), 'shopify', 'mc2.example', 'error', 'shopify public feed 429', '2026-10-14 05:00Z'),
+  (md5('invited-connection')::uuid, org('invited'), 'shopify', NULL, 'invited', NULL, NULL);
+CREATE FUNCTION public.conn(shop text) RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS
+$$ SELECT id FROM public.concierge_partner_connections WHERE org_id = public.org(shop) $$;
+INSERT INTO public.concierge_products (org_id, name, kind, price, source, method, observed_at, trust, status, provenance, media, structured_data)
+SELECT org(v.shop), 'Piece ' || v.id, 'retail_item', v.price, 'partner_feed', 'shopify_public_feed', v.seen::timestamptz, 'T1', v.status,
+       jsonb_build_object('connection_id', conn(v.shop), 'external_id', v.id, 'url', 'https://' || v.shop || '.example/products/' || v.id),
+       '{"images": ["https://cdn.example/1.jpg"]}', jsonb_build_object('product_type', 'Dress', 'compare_at_price', v.price + 50)
+  FROM (VALUES
+    ('calypso', '11', 295, '2026-09-27', 'live'), ('calypso', '12', 225, '2026-07-02', 'live'), ('calypso', '13', 90, '2026-07-02', 'retired'),
+    ('poupette', '21', 950, '2026-09-24', 'live'), ('zolty', '31', 1119, '2026-10-02', 'live'), ('zolty', '32', 64, '2026-09-24', 'live'),
+    ('lolita', '41', 180, '2026-07-19', 'live'), ('mc2', '51', 789, '2026-07-02', 'live'), ('mc2', '51', 789, '2026-09-24', 'live'),
+    ('mc2', '52', 79, '2026-09-24', 'live')
+  ) v(shop, id, price, seen, status);
+INSERT INTO public.concierge_products (org_id, name, kind, price, source, method, observed_at, structured_data) VALUES
+  (org('restaurant'), 'Lobster', 'dish', 62, 'menu', 'menu_sweep', '2026-07-01', '{"section": "Mains"}'),
+  (org('restaurant'), 'Old lobster', 'dish', 40, 'guestbook', 'publication_ocr', '2024-01-01', '{"section": "Mains"}');
+CREATE TABLE public.before AS SELECT * FROM public.concierge_products;
+CREATE TABLE public.shelf_before AS SELECT id, name, price, currency, observed_at, section FROM public.concierge_shelf_piece;
+
+\ir ../migrations/20261230083000_concierge_partner_feed_land.sql
+RESET lock_timeout; RESET statement_timeout;
+SELECT ok('the shelf holds what it held, but for the older reading of a doubled piece',
+  (SELECT count(*) = 1 AND bool_and(b.name = 'Piece 51' AND b.observed_at = '2026-07-02') FROM (SELECT * FROM shelf_before EXCEPT
+    SELECT id, name, price, currency, observed_at, section FROM concierge_shelf_piece) b)
+  AND NOT EXISTS (SELECT id FROM concierge_shelf_piece EXCEPT SELECT id FROM shelf_before));
+SELECT ok('the older reading of a doubled piece points at the newer one', (SELECT o.is_superseded AND n.observed_at = '2026-09-24' AND NOT n.is_superseded
+  FROM concierge_products o JOIN concierge_products n ON n.id = o.superseded_by WHERE o.name = 'Piece 51'));
+
+\ir ../migrations/20261230084500_concierge_partner_feed_currency.sql
+RESET lock_timeout; RESET statement_timeout;
+CREATE FUNCTION public.live(shop text) RETURNS SETOF public.concierge_products LANGUAGE sql STABLE SECURITY DEFINER AS
+$$ SELECT * FROM public.concierge_products WHERE org_id = public.org(shop) AND status = 'live' AND NOT is_superseded $$;
+SELECT ok('the dollar shops'' saved prices are the same numbers, in dollars, with the date they were read',
+  (SELECT string_agg(name || ' ' || price || ' ' || currency || ' ' || observed_at::date, ', ' ORDER BY name) FROM (SELECT * FROM live('calypso') UNION ALL SELECT * FROM live('poupette')) x)
+  = 'Piece 11 295 USD 2026-09-27, Piece 12 225 USD 2026-07-02, Piece 21 950 USD 2026-09-24');
+SELECT ok('the converted prices are withdrawn, with the struck-out ones', (SELECT count(*) = 2 AND bool_and(price IS NULL AND NOT structured_data ? 'compare_at_price') FROM live('zolty')));
+SELECT ok('what was saved stays, superseded by its correction', (SELECT count(*) = 5 AND bool_and(o.is_superseded AND o.currency = 'EUR' AND o.price = b.price AND n.name = b.name)
+  FROM before b JOIN concierge_products o USING (id) JOIN concierge_products n ON n.id = o.superseded_by WHERE b.status = 'live' AND b.org_id IN (org('calypso'), org('poupette'), org('zolty'))));
+SELECT ok('the euro shops, the retired piece and the restaurant are as they were', NOT EXISTS (SELECT * FROM before b WHERE (b.org_id IN (org('lolita'), org('restaurant')) OR b.name IN ('Piece 13', 'Piece 52'))
+  EXCEPT SELECT * FROM concierge_products));
+
+-- One reading of a shop as the function sends it: pieces as 'id:price', the shop's own count, and the page that vouches for the currency.
+CREATE FUNCTION public.pieces(seen timestamptz, VARIADIC p text[]) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_agg(jsonb_build_object('name', 'Piece ' || split_part(x, ':', 1), 'description', NULL, 'kind', 'retail_item', 'price', split_part(x, ':', 2)::numeric,
+    'media', '{"images": ["https://cdn.example/1.jpg"]}'::jsonb, 'observed_at', seen,
+    'structured_data', '{"product_type": "Dress", "variants": 2, "availability": {"in_stock": true}}'::jsonb,
+    'provenance', jsonb_build_object('external_id', split_part(x, ':', 1), 'url', 'https://shop.example/products/' || split_part(x, ':', 1)))) FROM unnest(p) x $$;
+CREATE FUNCTION public.reading(published integer, ended boolean, currency text, witness text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('method', 'shopify_public_feed', 'published', published, 'ended', ended, 'currency', currency, 'witness', CASE WHEN witness <> '' THEN
+    jsonb_build_object('external_id', split_part(witness, ':', 1), 'price', split_part(witness, ':', 2)::numeric, 'price_currency', split_part(witness, ':', 3)) END) $$;
+CREATE FUNCTION public.run(shop text) RETURNS uuid LANGUAGE sql AS
+$$ INSERT INTO public.concierge_partner_sync_runs (connection_id, started_at) VALUES (public.conn(shop), clock_timestamp()) RETURNING id $$;
+CREATE FUNCTION public.guest(shop text) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(concat_ws(' ', p->>'name', p->>'price', p->>'currency', left(p->>'observed_at', 10)), ', ' ORDER BY p->>'name')
+    FROM json_array_elements(public.mag_shop_products(public.org(shop))->'products') p $$;
+CREATE FUNCTION public.today() RETURNS text LANGUAGE sql AS $$ SELECT left(to_json(now())#>>'{}', 10) $$;
+
+-- As the edge function calls it.
+SET ROLE service_role;
+SELECT ok('a first whole reading replaces, adds and closes in one step',
+  concierge_partner_land(run('calypso'), pieces(now(), '11:295', '14:310'), reading(2, true, 'USD', '11:295:USD'))
+  @> '{"ok": true, "read": 2, "landed": 2, "superseded": 1, "closed": 1, "currency": "USD"}');
+RESET ROLE;
+SELECT ok('no piece is live twice, and none was lost', (SELECT string_agg(name || ' ' || price, ', ' ORDER BY name) FROM live('calypso')) = 'Piece 11 295, Piece 14 310');
+SELECT ok('the replaced row points at its new one', (SELECT n.observed_at > now() - interval '1 minute' AND n.provenance->>'currency_read' = 'USD' FROM concierge_products o JOIN concierge_products n ON n.id = o.superseded_by
+  WHERE o.org_id = org('calypso') AND o.name = 'Piece 11' AND o.provenance ? 'currency_evidence'));
+SELECT ok('a piece the shop no longer publishes is closed, not deleted, and names the run', (SELECT status = 'retired' AND NOT is_superseded AND provenance->>'closed_by_run' = (SELECT id::text FROM concierge_partner_sync_runs WHERE ok)
+  FROM concierge_products WHERE org_id = org('calypso') AND name = 'Piece 12' AND currency = 'USD'));
+SELECT ok('the connection says when its shop was read whole and comes back in a day', (SELECT status = 'connected' AND last_error IS NULL AND read_whole_at > now() - interval '1 minute'
+  AND next_sync_at - now() BETWEEN interval '23 hours' AND interval '24 hours' FROM concierge_partner_connections WHERE id = conn('calypso')));
+SET ROLE anon;
+SELECT ok('a guest gets the shop''s own currency and today''s date', guest('calypso') = 'Piece 11 295 USD ' || today() || ', Piece 14 310 USD ' || today());
+SELECT ok('and no price where none is proven, or where the reading is old', guest('zolty') = 'Piece 31 EUR 2026-10-02, Piece 32 EUR 2026-09-24' AND guest('poupette') = 'Piece 21 USD 2026-09-24');
+RESET ROLE;
+
+-- The same shop, unchanged, read again after its rows have grown old.
+UPDATE concierge_products SET observed_at = now() - interval '20 days' WHERE org_id = org('calypso') AND status = 'live' AND NOT is_superseded;
+UPDATE concierge_partner_connections SET read_whole_at = now() - interval '20 days' WHERE id = conn('calypso');
+SELECT ok('after a week unread its prices leave the shelf', guest('calypso') !~ '295' AND guest('calypso') ~ '^Piece 11 USD ');
+CREATE TABLE public.kept AS SELECT * FROM live('calypso');
+-- (\gset first, then the check: a query does not see what a function it calls has just written.)
+SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:295', '14:310'), reading(2, true, 'USD', '14:310:USD')) AS got \gset
+SELECT ok('a reading that says the same writes no row', :'got'::jsonb @> '{"ok": true, "read": 2, "landed": 0, "superseded": 0, "closed": 0}'
+  AND NOT EXISTS (SELECT * FROM kept EXCEPT SELECT * FROM live('calypso')) AND (SELECT count(*) = 2 FROM live('calypso')));
+SELECT ok('and its pieces are current again', guest('calypso') = 'Piece 11 295 USD ' || today() || ', Piece 14 310 USD ' || today());
+
+-- A reading that stopped partway: page 2 refused.
+CREATE TABLE public.whole_at AS SELECT read_whole_at FROM concierge_partner_connections WHERE id = conn('calypso');
+SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:280', '15:60'),
+  reading(400, false, 'USD', '11:280:USD') || '{"stopped": "/products.json?page=2 answered 429, ask again in 60 s"}') AS got \gset
+SELECT ok('a partial reading lands what it read and closes nothing', :'got'::jsonb @> '{"ok": false, "read": 2, "landed": 2, "superseded": 1}'
+  AND (SELECT string_agg(name || ' ' || price, ', ' ORDER BY name) FROM live('calypso')) = 'Piece 11 280, Piece 14 310, Piece 15 60');
+SELECT ok('it says so, with the time, and is asked again in three hours', (SELECT c.status = 'error' AND c.last_error ~ '^/products.json\?page=2 answered 429, ask again in 60 s; read 2 of 400 published pieces, closed none \[\d{4}-\d\d-\d\d \d\d:\d\d UTC\]$'
+  AND c.next_sync_at - now() BETWEEN interval '179 minutes' AND interval '3 hours' AND c.read_whole_at = w.read_whole_at FROM concierge_partner_connections c, whole_at w WHERE c.id = conn('calypso')));
+SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:280'), reading(3, true, 'USD', '11:280:USD')) AS short \gset
+SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:280'), reading(NULL, true, 'USD', '11:280:USD')) AS uncounted \gset
+SELECT ok('a feed that ends short of the shop''s own count closes nothing either', :'short'::jsonb @> '{"ok": false, "landed": 0}'
+  AND :'uncounted'::jsonb @> '{"ok": false, "landed": 0}' AND (SELECT count(*) = 3 FROM live('calypso')));
+
+-- A currency nobody confirmed. Nothing may change, whatever the reason.
+CREATE TABLE public.untouched AS SELECT * FROM concierge_products;
+SELECT ok('the page names another currency: nothing lands', concierge_partner_land(run('mc2'), pieces(now(), '51:900', '53:10'), reading(2, true, 'EUR', '51:900:USD')) ->> 'error' ~ 'the shop sells in EUR, and the page of piece 51 says 900 USD');
+SELECT ok('the page gives another price: nothing lands', concierge_partner_land(run('mc2'), pieces(now(), '51:900', '53:10'), reading(2, true, 'EUR', '51:789:EUR')) ->> 'error' ~ 'currency not settled');
+SELECT ok('the page was not read: nothing lands', concierge_partner_land(run('mc2'), pieces(now(), '51:900', '53:10'), reading(2, true, 'EUR', '')) ->> 'error' ~ '\(none read\) says nothing');
+SELECT ok('the shop names no currency: nothing lands', concierge_partner_land(run('mc2'), pieces(now(), '51:900', '53:10'), reading(2, true, NULL, '51:900:EUR')) ->> 'error' ~ 'no currency it names');
+SELECT ok('no row was added, replaced or closed', NOT EXISTS (SELECT * FROM untouched EXCEPT SELECT * FROM concierge_products) AND (SELECT count(*) FROM untouched) = (SELECT count(*) FROM concierge_products));
+SELECT refused('no writer can put a live feed price under a currency nobody read', format($q$INSERT INTO concierge_products (org_id, name, price, currency, source, method, observed_at, provenance)
+  VALUES (%L, 'Guess', 10, 'EUR', 'partner_feed', 'shopify_public_feed', now(), '{"connection_id": "x", "external_id": "1"}')$q$, org('mc2')), '23514');
+SELECT refused('or a second live row for a piece', format($q$INSERT INTO concierge_products (org_id, name, price, currency, source, method, observed_at, provenance)
+  SELECT org_id, name, price, currency, source, method, now(), provenance || '{"currency_read": "EUR"}' FROM live('mc2') WHERE name = 'Piece 52'$q$), '23505');
+
+-- A reading that would leave a piece twice, and a piece a person took off the shelf.
+SELECT refused('a piece twice in one reading lands nothing', $q$SELECT concierge_partner_land(run('mc2'), pieces(now(), '51:900', '51:901'), reading(2, true, 'EUR', '51:900:EUR'))$q$, 'P0001');
+SELECT ok('and leaves the shop as it was', NOT EXISTS (SELECT * FROM untouched EXCEPT SELECT * FROM concierge_products));
+UPDATE concierge_products SET status = 'quarantined' WHERE org_id = org('mc2') AND name = 'Piece 52';
+SELECT concierge_partner_land(run('mc2'), pieces(now(), '51:789', '52:79'), reading(2, true, 'EUR', '51:789:EUR')) AS got \gset
+SELECT ok('a quarantined piece is not put back by the shop''s feed', :'got'::jsonb @> '{"ok": true, "landed": 1}'
+  AND (SELECT string_agg(name, ',') FROM live('mc2')) = 'Piece 51');
+SELECT refused('a run lands once', $q$SELECT concierge_partner_land((SELECT id FROM concierge_partner_sync_runs WHERE ok LIMIT 1), pieces(now(), '51:789'), reading(1, true, 'EUR', '51:789:EUR'))$q$, 'P0001');
+
+-- When a shop refuses.
+SELECT ok('each miss in a row waits longer, to a day at most', (SELECT array_agg(round(extract(epoch FROM (concierge_partner_miss(run('lolita'), 'no') ->> 'next_sync_at')::timestamptz - now()) / 3600)) FROM generate_series(1, 5)) = '{3,6,12,24,24}');
+SELECT ok('or as long as the shop asks', (concierge_partner_miss(run('zolty'), 'no', '{"refused": {"retry_after_s": 172800}}') ->> 'next_sync_at')::timestamptz - now() > interval '47 hours');
+SELECT ok('a refusal touches no piece', (SELECT count(*) = 1 FROM live('lolita')) AND (SELECT count(*) = 2 FROM live('zolty')));
+
+-- The job: one shop a tick, the longest overdue first, never one that has no address or was revoked.
+UPDATE concierge_partner_connections SET next_sync_at = CASE id WHEN conn('zolty') THEN now() - interval '2 days' WHEN conn('lolita') THEN now() - interval '1 day' ELSE now() + interval '1 day' END WHERE endpoint IS NOT NULL;
+UPDATE concierge_partner_connections SET status = 'revoked', next_sync_at = NULL WHERE id = conn('poupette');
+SELECT command AS tick FROM cron.job WHERE jobname = 'concierge-partner-sync' \gset
+:tick
+SELECT ok('one tick asks one shop', (SELECT count(*) = 1 FROM net.sent));
+:tick
+:tick
+SELECT ok('three ticks ask the two shops that are due, once each', (SELECT array_agg((body->>'connection_id')::uuid ORDER BY n) = ARRAY[conn('zolty'), conn('lolita')] AND bool_and(body->>'action' = 'sync' AND url = 'https://project/functions/v1/concierge-partner') FROM net.sent));
+SELECT ok('a shop being read is put off, so a run that dies holds up no other', (SELECT next_sync_at - now() BETWEEN interval '119 minutes' AND interval '2 hours' FROM concierge_partner_connections WHERE id = conn('zolty')));
+SELECT ok('twice an hour, inside its budget', (SELECT schedule = '23,53 * * * *' AND active FROM cron.job) AND (SELECT runs = 3 FROM budget));
+
+SELECT ok('a feed not read for two days fails the job and says which', concierge_partner_feeds_check() ->> 'status' = 'failed' AND concierge_partner_feeds_check() -> 'late' @> '[{"shop": "lolita.example"}, {"shop": "zolty.example"}]');
+SELECT concierge_partner_miss(run(s), 'unsigned', '{"refused": {"status": 429, "wants": "signature"}}') IS NOT NULL AS told FROM unnest('{zolty,lolita}'::text[]) s;
+SELECT ok('a shop whose owner has not signed us in is listed, and fails nothing', concierge_partner_feeds_check() @> '{"status": "passed", "late": [], "waiting_for_the_owner_to_sign": ["lolita.example", "zolty.example"]}');
+UPDATE concierge_partner_connections SET credential_secret_id = gen_random_uuid() WHERE id = conn('zolty');
+SELECT ok('a signature the shop stops taking does', concierge_partner_feeds_check() @> '{"status": "failed", "late": [{"shop": "zolty.example"}]}');
+SELECT ok('and the job''s kept reading says so', (SELECT reading ->> 'status' = 'failed' FROM job_assay_readings WHERE jobname = 'concierge-partner-sync'));
+
+SELECT ok('nobody but the service key can land, and nobody signed out reaches the tables behind the shelf',
+  NOT has_function_privilege('anon', 'concierge_partner_land(uuid,jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'concierge_partner_miss(uuid,text,jsonb,integer,integer,integer)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'concierge_partner_claim_due()', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'concierge_partner_feeds_check()', 'EXECUTE')
+  AND has_function_privilege('service_role', 'concierge_partner_land(uuid,jsonb,jsonb)', 'EXECUTE') AND NOT has_table_privilege('anon', 'concierge_shelf_piece', 'SELECT')
+  AND NOT has_table_privilege('authenticated', 'concierge_shelf_piece', 'SELECT') AND has_table_privilege('service_role', 'concierge_shelf_piece', 'SELECT'));
+SET ROLE anon;
+SELECT ok('the island shelf still opens signed out, each shop once', (SELECT count(*) = count(DISTINCT shelf_org_id) AND bool_or(shelf_org_id = org('calypso') AND pieces = 3) FROM v_island_shelf));
+RESET ROLE;

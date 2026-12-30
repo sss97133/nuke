@@ -115,6 +115,8 @@ Noted drift:
   `scripts/photos/upload-listing-photos.mjs`, which sends the project secret key.
 - 2026-12-03: `instagram-connect` is back, recovered from its deployed bundle (identical but for two
   `guardrail-allow` comments), allowlisted in the write guard with its own auth per route, so 106 remain.
+- 2026-12-30: `concierge-partner` is on main for the first time, from the concierge branch's copy rather than the deployed
+  bundle (version 33, which wrote EUR for every shop), answering the service key only, so 105 remain.
 
 ## Fleet Rules (workflows / crons / daemons)
 
