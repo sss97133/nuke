@@ -106,7 +106,8 @@ $( [ -n "$alarm" ] && printf 'Failing production job (take this one only):\n' &&
 
 Find why it fails and repair the cause, shipped the normal way: PR, merge on green, deploy.
 1. You cannot close this alarm and your report does not count as proof. A 'runs' alarm closes when a run succeeds
-   (cron.job_run_details), an 'assay' alarm when a reading is no longer failed (job_assay_readings). An 'item:' alarm is something
+   (cron.job_run_details), an 'assay' alarm when a reading is no longer failed (job_assay_readings), or, with reason 'on_and_off', once
+   the check has stopped failing for 12 hours. An 'item:' alarm is something
    Skylar asked for that stopped getting closer to done; it closes when it passes or fewer are left than on the days before, so
    repair what should be doing the work every day, not one batch by hand. Reason 'paused_by_governor' means the job cost more than its budget
    (job_governor_ledger has the breach): make it cheaper, or show from v_job_cost_daily that the budget is wrong and set it with

@@ -9,6 +9,7 @@
 --   last run succeeded, a fresh job_assay_readings row says passed        -> passed
 --   last run succeeded, a fresh row says anything else (partial, idle)    -> unknown   ('failed' already reads failed, 20261126114500)
 --   last run succeeded, no fresh row, or a row with no status             -> unchecked
+--   last run succeeded, and the newest attempt to check it raised an error -> unchecked, whatever the reading kept from before says
 -- The seven jobs with their own arms, paused jobs and failed runs keep their rules. Every other column is unchanged.
 -- Readers: db-stats and the admin intake page show the word and test only for 'failed'; v_residual reads assay_status.
 -- Patched from the live definition by anchor, as 20261126114500 did; it stops if the anchor drifted and re-applying changes nothing.
@@ -31,7 +32,8 @@ BEGIN
   d := regexp_replace(d, anchor,
     'WHEN (lr.last_status = ''succeeded''::text) THEN COALESCE((SELECT CASE WHEN own_check.reading ->> ''status'' = ''passed'' THEN ''passed''::text '
     || 'WHEN own_check.reading ->> ''status'' IS NOT NULL THEN ''unknown''::text END FROM job_assay_readings own_check '
-    || 'WHERE own_check.jobname = j.jobname AND own_check.assayed_at > statement_timestamp() - own_check.fresh_for), ''unchecked''::text) '
+    || 'WHERE own_check.jobname = j.jobname AND own_check.attempt_error IS NULL '
+    || 'AND own_check.assayed_at > statement_timestamp() - own_check.fresh_for), ''unchecked''::text) '
     || 'ELSE ''unknown''::text END AS health_status');
   EXECUTE 'CREATE OR REPLACE VIEW public.v_job_health AS ' || d;
   EXECUTE format('COMMENT ON VIEW public.v_job_health IS %L',

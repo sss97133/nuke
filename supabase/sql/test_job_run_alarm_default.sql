@@ -4,8 +4,11 @@
 -- its own rule keeps that rule; '*' is never read as a missing job; a failing job switched off by a person closes with that reason,
 -- one the governor paused stays due until it is resumed, whether or not it was failing; when the digest stops, failures and
 -- recoveries are read from the run log, refresh-job-health's own included; runs that never started do not break the fold; an output
--- check that raises is a failed check, and one whose job was switched off closes; the sweep waits 29 minutes and is itself reported
--- when silent for 2 hours; without the '*' row nothing changes; the migration runs twice; anon and authenticated cannot execute.
+-- check that raises is a failed check, and one whose job was switched off or removed closes, a flow's does not; a job the governor
+-- stopped is due whatever the registry calls it; a run left open in a digest that stopped is read from the run log; a named job that
+-- was scheduled again is not repaired by having no runs; the sweep waits 29 minutes and is itself reported when silent for 2 hours,
+-- and one that raises or runs out of time keeps what the named rules found; without the '*' row nothing changes; the migration runs
+-- twice; anon and authenticated cannot execute.
 -- Synthetic fixtures only. Run from the repo root in an empty database named dm_refinement_<name>.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -41,6 +44,14 @@ $$ INSERT INTO cron.job (jobname, schedule, command) VALUES (n, sch, cmd)
 CREATE TABLE public.cron_run_digest (runid bigint PRIMARY KEY, jobid bigint, status text, start_time timestamptz, error_head text,
   first_seen_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE public.job_registry (jobname text PRIMARY KEY, status text NOT NULL DEFAULT 'active', paused_at timestamptz);
+-- The governor writes its ledger with every change of the registry.
+CREATE TABLE public.job_governor_ledger (id bigserial PRIMARY KEY, jobname text, action text, at timestamptz NOT NULL DEFAULT now());
+CREATE FUNCTION public.fixture_ledger() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  INSERT INTO public.job_governor_ledger (jobname, action, at)
+  VALUES (NEW.jobname, CASE WHEN NEW.status = 'paused_by_governor' THEN 'paused' WHEN NEW.status = 'paused_by_human' THEN 'paused_by_human'
+                            WHEN TG_OP = 'INSERT' THEN 'registered' ELSE 'resumed' END, coalesce(NEW.paused_at, now()));
+  RETURN NULL; END $$;
+CREATE TRIGGER fixture_ledger AFTER INSERT OR UPDATE ON public.job_registry FOR EACH ROW EXECUTE FUNCTION public.fixture_ledger();
 \set live_from `sed -n '/^CREATE FUNCTION public.job_health_live_from()/,/^\$function\$;/p' supabase/migrations/20261014090000_job_health_run_digest_and_assay_readings.sql`
 :live_from
 
@@ -192,18 +203,102 @@ END $$;
 -- Output checks: one that raises is failing since its last good reading; one whose job a person switched off closes with that reason.
 INSERT INTO public.job_assay_readings (jobname, reading, assayed_at, attempted_at, attempt_error) VALUES
   ('healthy', '{"status": "passed"}', now() - interval '3 days', now(), '42883'),
+  ('said-why-itself', '{"status": "failed", "left": 7}', now(), now(), 'its own words'),
   ('failed-once', '{"status": "passed"}', now() - interval '30 days', now() - interval '27 days', '42883'),
   ('paused-long-ago', '{"status": "failed", "left": 4}', now() - interval '3 days', now() - interval '3 days', NULL);
 UPDATE public.job_health_fold_clock SET checked_at = now() - interval '30 minutes' WHERE fold = 'runs';
 DO $$ BEGIN
   PERFORM public.job_health_runs_fold();
   PERFORM public.assert_true((SELECT count(*) = 1 AND bool_and(jobname = 'healthy' AND last_reading->>'reason' = 'check_error' AND first_failed_at < now() - interval '2 days')
-    FROM public.job_health_failures WHERE check_key = 'assay' AND cleared_at IS NULL), 'open output checks');
+    FROM public.job_health_failures WHERE check_key = 'assay' AND cleared_at IS NULL AND jobname <> 'said-why-itself'), 'open output checks');
+  PERFORM public.assert_true((SELECT last_reading->>'left' = '7' AND last_reading->>'reason' IS DISTINCT FROM 'check_error'
+    FROM public.job_health_failures WHERE jobname = 'said-why-itself' AND cleared_at IS NULL), 'a check that stored its own failure is heard as one that raised');
   PERFORM public.assert_true((SELECT last_reading->>'reason' = 'job_inactive' AND last_reading->>'left' = '4'
     FROM public.job_health_failures WHERE check_key = 'assay' AND jobname = 'paused-long-ago'), 'the check of a switched-off job');
-  UPDATE public.job_assay_readings SET reading = '{"status": "passed"}', assayed_at = now(), attempt_error = NULL WHERE jobname = 'healthy';
+  UPDATE public.job_assay_readings SET reading = '{"status": "passed"}', assayed_at = now(), attempt_error = NULL WHERE jobname IN ('healthy', 'said-why-itself');
   PERFORM public.assert_true(NOT EXISTS (SELECT FROM public.job_health_failures WHERE check_key = 'assay' AND cleared_at IS NULL), 'a check that works again closes');
 END $$;
+
+-- The governor also stops a job without a registry row, and one the registry already called paused: only its ledger says so.
+INSERT INTO cron.job (jobid, jobname, active) VALUES (21, 'stopped-unregistered', false), (22, 'stopped-again', false), (23, 'stopped-then-by-a-person', false);
+INSERT INTO public.job_registry (jobname, status) VALUES ('stopped-again', 'paused_by_human');
+INSERT INTO public.job_governor_ledger (jobname, action, at) VALUES
+  ('stopped-unregistered', 'paused', now() - interval '3 hours'), ('stopped-again', 'paused', now() - interval '3 hours'),
+  ('stopped-then-by-a-person', 'paused', now() - interval '3 hours'), ('stopped-then-by-a-person', 'paused_by_human', now() - interval '1 hour');
+UPDATE public.job_health_fold_clock SET checked_at = now() - interval '30 minutes' WHERE fold = 'runs';
+DO $$ DECLARE v text; BEGIN
+  PERFORM public.job_health_runs_fold();
+  SELECT string_agg(jobname || ':' || (numbers->>'reason'), ' ' ORDER BY jobname) INTO v FROM public.job_health_alarms_due() WHERE jobname LIKE 'stopped%';
+  PERFORM public.assert_true(v = 'stopped-again:paused_by_governor stopped-unregistered:paused_by_governor', 'stopped by the governor, due: ' || coalesce(v, 'none'));
+END $$;
+
+-- Checks of jobs that are off. A flow is measured without its job; a job the governor stopped keeps its check until it is removed;
+-- a name the governor never had is not a pg_cron job.
+INSERT INTO public.job_registry (jobname, status) VALUES ('stopped-then-removed', 'paused_by_governor');
+INSERT INTO public.job_health_failures (jobname, check_key, first_failed_at, last_seen_at, last_reading)
+SELECT x.job, x.key, now() - interval '2 days', now() - interval '1 hour', '{"status": "failed"}'
+  FROM (VALUES ('paused-long-ago', 'flow:bat:sold'), ('stopped-again', 'assay'), ('stopped-then-removed', 'assay'), ('reader-on-a-mac', 'assay')) x(job, key);
+UPDATE public.job_health_fold_clock SET checked_at = now() - interval '30 minutes' WHERE fold = 'runs';
+DO $$ BEGIN
+  PERFORM public.job_health_runs_fold();
+  PERFORM public.assert_true((SELECT cleared_at IS NULL FROM public.job_health_failures WHERE check_key = 'flow:bat:sold'), 'a flow closed because its job is off');
+  PERFORM public.assert_true((SELECT cleared_at IS NOT NULL AND last_reading->>'reason' = 'job_missing'
+    FROM public.job_health_failures WHERE jobname = 'stopped-then-removed'), 'the check of a removed job stays open');
+  PERFORM public.assert_true((SELECT count(*) = 2 FROM public.job_health_failures
+    WHERE jobname IN ('stopped-again', 'reader-on-a-mac') AND check_key = 'assay' AND cleared_at IS NULL), 'checks that nobody switched off were closed');
+END $$;
+
+-- The digest stopped while three runs were open. How they ended is in the run log only: two failed, one worked.
+INSERT INTO cron.job (jobid, jobname) VALUES (24, 'left-open-failed'), (25, 'left-open-worked'), (26, 'left-open-named');
+INSERT INTO public.job_run_streak_rules (jobname, failed_in_row, alarm_after, basis) VALUES ('left-open-named', 2, '0', 'fixture: a rule of its own');
+INSERT INTO public.cron_run_digest (runid, jobid, status, start_time, first_seen_at)
+SELECT r.runid, r.jobid, r.status, now() - interval '3 days', now() - interval '3 days'
+  FROM (VALUES (91, 24, 'succeeded'), (92, 24, 'failed'), (93, 24, 'running'), (94, 25, 'running'), (95, 26, 'succeeded'), (96, 26, 'failed'), (97, 26, 'running')) r(runid, jobid, status);
+INSERT INTO cron.job_run_details (runid, jobid, status, start_time)
+SELECT r.runid, r.jobid, r.status, now() - interval '3 days' FROM (VALUES (93, 24, 'failed'), (94, 25, 'succeeded'), (97, 26, 'failed')) r(runid, jobid, status);
+INSERT INTO public.job_health_failures (jobname, check_key, first_failed_at, last_seen_at, last_reading)
+VALUES ('left-open-worked', 'runs', now() - interval '4 days', now() - interval '3 days', '{"status": "failed"}');
+UPDATE public.job_health_fold_clock SET checked_at = now() - interval '30 minutes' WHERE fold = 'runs';
+DO $$ DECLARE v text; BEGIN
+  PERFORM public.assert_true(public.job_health_live_from() = 98, 'the open runs are not below the mark');
+  PERFORM public.job_health_runs_fold();
+  SELECT string_agg(jobname, ' ' ORDER BY jobname) INTO v FROM public.job_health_failures WHERE jobname LIKE 'left-open%' AND cleared_at IS NULL;
+  PERFORM public.assert_true(v = 'left-open-failed left-open-named', 'runs that were open when the digest stopped, failing: ' || coalesce(v, 'none'));
+END $$;
+
+-- A named job that is scheduled again has a new jobid. No runs is not a repair, one failed run is not either, a success is.
+UPDATE cron.job SET jobid = 27 WHERE jobname = 'refresh-job-health';
+DO $$ DECLARE j jsonb; BEGIN
+  j := public.job_health_runs_fold();
+  PERFORM public.assert_true((SELECT x->>'status' = 'unknown' FROM jsonb_array_elements(j->'rules') x WHERE x->>'jobname' = 'refresh-job-health')
+    AND EXISTS (SELECT FROM public.job_health_alarms_due() WHERE jobname = 'refresh-job-health'), 'a named job without runs reads as repaired');
+  INSERT INTO cron.job_run_details (runid, jobid, status, start_time) VALUES (130, 27, 'failed', now());
+  PERFORM public.job_health_runs_fold();
+  PERFORM public.assert_true(EXISTS (SELECT FROM public.job_health_alarms_due() WHERE jobname = 'refresh-job-health'), 'one failed run closed the alarm');
+  INSERT INTO cron.job_run_details (runid, jobid, status, start_time) VALUES (131, 27, 'succeeded', now());
+  PERFORM public.job_health_runs_fold();
+  PERFORM public.assert_true(NOT EXISTS (SELECT FROM public.job_health_alarms_due() WHERE jobname = 'refresh-job-health'), 'a success did not close the alarm');
+END $$;
+
+-- A sweep that raises (23514) or runs out of time (57014) keeps what the named rules found, and its clock stays behind.
+CREATE FUNCTION public.fixture_poison() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  RAISE EXCEPTION 'poison' USING ERRCODE = current_setting('fixture.errcode'); END $$;
+CREATE TRIGGER fixture_poison BEFORE INSERT ON public.job_health_failures FOR EACH ROW WHEN (NEW.jobname = 'poison') EXECUTE FUNCTION public.fixture_poison();
+INSERT INTO cron.job (jobid, jobname) VALUES (28, 'poison');
+INSERT INTO cron.job_run_details (jobid, status, start_time) SELECT 28, 'failed', now() FROM generate_series(1, 2);
+UPDATE public.job_health_fold_clock SET checked_at = now() - interval '30 minutes' WHERE fold = 'runs';
+DO $$ DECLARE j jsonb; v_code text; BEGIN
+  FOREACH v_code IN ARRAY ARRAY['23514', '57014'] LOOP
+    PERFORM set_config('fixture.errcode', v_code, true);
+    DELETE FROM public.job_health_failures WHERE jobname = 'left-open-named';
+    j := public.job_health_runs_fold();
+    PERFORM public.assert_true(j->>'sweep_error' = v_code AND EXISTS (SELECT FROM public.job_health_failures WHERE jobname = 'left-open-named' AND cleared_at IS NULL)
+      AND (SELECT checked_at < now() - interval '29 minutes' FROM public.job_health_fold_clock WHERE fold = 'runs'), 'a sweep that ended with ' || v_code || ': ' || j::text);
+  END LOOP;
+END $$;
+DELETE FROM cron.job WHERE jobname IN ('poison', 'left-open-named');
+DELETE FROM public.job_run_streak_rules WHERE jobname = 'left-open-named';
+UPDATE public.job_health_fold_clock SET checked_at = now() WHERE fold = 'runs';
 
 -- The sweep itself: silent for 2 hours is reported from its clock alone.
 DO $$ BEGIN

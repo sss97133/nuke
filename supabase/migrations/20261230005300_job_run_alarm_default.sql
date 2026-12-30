@@ -11,19 +11,25 @@
 --   job_run_streak_rules   the row '*' is the rule for every active job without a row of its own: 2 failed runs in a row, or one
 --                          when no success is on record, reported once the job has been failing for 2 hours. A job's own row still
 --                          wins. refresh-job-health, which every check here reads, gets its own.
---   job_health_runs_fold   reads runs as v_job_health does: cron_run_digest below job_health_live_from(), the run log from there.
---                          After the named rules, every 29 minutes or more (job_health_fold_clock 'runs'):
+--   job_health_runs_fold   reads runs as v_job_health does: cron_run_digest below job_health_live_from(), the run log from there,
+--                          and the run log again for runs the digest still has as open. A named rule closes only on a success too.
+--                          After the named rules, every 29 minutes or more (job_health_fold_clock 'runs'), in a block of its own so
+--                          that an error or a timeout there does not undo the named rules:
 --                          * every other job: opens, extends or closes its 'runs' episode. It starts at the first failed run of the
 --                            streak and closes on a run that succeeded. No finished run on record leaves it open.
---                          * a job the governor paused is failing (reason 'paused_by_governor') until it is resumed. One that a
+--                          * a job the governor paused is failing (reason 'paused_by_governor') until it is resumed. The governor's
+--                            ledger decides: the registry has no row for some of them and says paused_by_human for others. One that a
 --                            person or a migration paused or removed closes with reason 'job_inactive' or 'job_missing', so a job
---                            that was switched off never reads as repaired. The same closes its output-check episodes.
+--                            that was switched off never reads as repaired. The same closes its output-check episodes, not a flow's.
 --                          * an output check that raises an error is a failed check (reason 'check_error').
 --   job_health_alarms_due  a 'runs' episode uses its job's rule, else '*'; any other episode its row in job_health_alarm_rules, else
---                          '*' there (no such row yet, so nothing changes until one is added). It also reports the sweep itself when
---                          it has been silent for 2 hours: this reader runs from outside the database's scheduler.
+--                          '*' there (no such row yet, so nothing changes until one is added). Under '*' a check is also due when
+--                          it failed for alarm_after within twice that time, however often it passed in between (reason
+--                          'on_and_off'): qualify-retained-vin-references failed 335 of the 665 hours to 2026-12-30, never 24 in a
+--                          row. It also reports the sweep itself when it has been silent for 2 hours: this reader runs from outside
+--                          the database's scheduler.
 --
--- COST. Read-only on production, 2026-12-30: a named rule 1 to 26 ms every 5 minutes, the sweep's query 1.0 s every 30 (394,000
+-- COST. Read-only on production, 2026-12-30: a named rule 1 to 34 ms every 5 minutes, the sweep's query 1.2 s every 30 (394,000
 -- digest rows). The job it replaces averaged 1.2 s every 5 minutes, walking the run log for an hourly job.
 --
 -- REVERT. DELETE FROM public.job_run_streak_rules WHERE jobname = '*'. Without that row nothing is swept and nothing new is due.
@@ -75,17 +81,27 @@ BEGIN
                     UNION ALL
                     (SELECT d.runid, d.status FROM cron.job_run_details d
                       WHERE d.runid >= v_mark AND d.jobid = v_jobid AND d.status IN ('succeeded', 'failed')
-                      ORDER BY d.runid DESC LIMIT r.failed_in_row)) u
+                      ORDER BY d.runid DESC LIMIT r.failed_in_row)
+                    UNION ALL
+                    SELECT d.runid, d.status FROM public.cron_run_digest g JOIN cron.job_run_details d ON d.runid = g.runid
+                     WHERE g.runid < v_mark AND g.status IS DISTINCT FROM 'succeeded' AND g.status IS DISTINCT FROM 'failed'
+                       AND d.jobid = v_jobid AND d.status IN ('succeeded', 'failed')) u
              ORDER BY u.runid DESC LIMIT r.failed_in_row) x;
     v_in_row := coalesce((SELECT min(i) - 1 FROM unnest(v_last) WITH ORDINALITY u(st, i) WHERE st <> 'failed'),
                          cardinality(coalesce(v_last, '{}')));
-    v_reading := jsonb_build_object('status', CASE WHEN v_in_row >= r.failed_in_row THEN 'failed' ELSE 'passed' END,
+    v_reading := jsonb_build_object('status', CASE WHEN v_in_row >= r.failed_in_row THEN 'failed'
+                                                   WHEN 'succeeded' = ANY (v_last) THEN 'passed' ELSE 'unknown' END,
                                     'failed_in_row', v_in_row, 'threshold', r.failed_in_row, 'checked_at', v_at);
-    PERFORM public.job_health_failure_step(r.jobname, 'runs', v_in_row >= r.failed_in_row, v_at, v_reading);
+    -- Only a success closes: a job that was scheduled again has a new jobid and no runs yet.
+    IF v_in_row >= r.failed_in_row OR 'succeeded' = ANY (v_last) THEN
+      PERFORM public.job_health_failure_step(r.jobname, 'runs', v_in_row >= r.failed_in_row, v_at, v_reading);
+    END IF;
     v_out := v_out || (v_reading || jsonb_build_object('jobname', r.jobname));
   END LOOP;
 
-  -- Every other job, by the '*' rule.
+  -- Every other job, by the '*' rule. If this block fails or runs out of time, what the named rules found stays, and the clock is not
+  -- set, so the sweep is reported as silent after 2 hours.
+  BEGIN
   SELECT * INTO v_any FROM public.job_run_streak_rules WHERE jobname = '*';
   IF NOT FOUND OR EXISTS (SELECT 1 FROM public.job_health_fold_clock
                            WHERE fold = 'runs' AND checked_at > v_at - interval '29 minutes') THEN
@@ -98,6 +114,12 @@ BEGIN
       UNION ALL
       SELECT d.jobid, d.runid, d.status, coalesce(d.start_time, d.end_time, v_at)
         FROM cron.job_run_details d WHERE d.runid >= v_mark AND d.status IN ('succeeded', 'failed')
+      UNION ALL
+      -- Still open in the digest, finished since: a digest that stopped does not hide how they ended.
+      SELECT d.jobid, d.runid, d.status, coalesce(d.start_time, g.first_seen_at)
+        FROM public.cron_run_digest g JOIN cron.job_run_details d ON d.runid = g.runid
+       WHERE g.runid < v_mark AND g.status IS DISTINCT FROM 'succeeded' AND g.status IS DISTINCT FROM 'failed'
+         AND d.status IN ('succeeded', 'failed')
     ), ends AS (
       SELECT u.jobid, max(u.runid) FILTER (WHERE u.status = 'succeeded') AS ok,
              max(u.runid) FILTER (WHERE u.status = 'failed') AS bad
@@ -110,9 +132,12 @@ BEGIN
        WHERE u.status = 'failed' AND e.bad > coalesce(e.ok, 0) AND u.runid > coalesce(e.ok, 0)
        GROUP BY u.jobid
     ), job AS (
-      SELECT j.jobname, j.active, q.paused_at AS stopped_at, coalesce(s.n, 0) AS n, s.since, e.ok
+      SELECT j.jobname, j.active, q.at AS stopped_at, coalesce(s.n, 0) AS n, s.since, e.ok
         FROM cron.job j
-        LEFT JOIN public.job_registry q ON q.jobname = j.jobname AND q.status = 'paused_by_governor' AND NOT j.active
+        LEFT JOIN LATERAL (SELECT l.action, l.at FROM public.job_governor_ledger l
+                            WHERE NOT j.active AND l.jobname = j.jobname
+                              AND l.action IN ('paused', 'resumed', 'paused_by_human', 'synced_external_pause')
+                            ORDER BY l.id DESC LIMIT 1) q ON q.action = 'paused'
         LEFT JOIN ends e ON e.jobid = j.jobid
         LEFT JOIN streak s ON s.jobid = j.jobid
        WHERE j.jobname IS NOT NULL
@@ -158,21 +183,28 @@ BEGIN
     v_swept := v_swept || (v_reading || jsonb_build_object('jobname', r.jobname));
   END LOOP;
 
-  -- An output check that raises keeps its last good reading, so the trigger on job_assay_readings never sees it fail.
+  -- An output check that raises keeps its last good reading, so the trigger on job_assay_readings never sees it fail. One that
+  -- stored a reading at that attempt has said why itself.
   FOR r IN SELECT a.jobname, a.attempt_error, a.attempted_at, a.assayed_at FROM public.job_assay_readings a
-            WHERE a.attempt_error IS NOT NULL AND a.attempted_at > v_at - interval '2 days' ORDER BY a.jobname
+            WHERE a.attempt_error IS NOT NULL AND a.attempted_at > v_at - interval '2 days'
+              AND a.attempted_at > coalesce(a.assayed_at, '-infinity') ORDER BY a.jobname
   LOOP
     v_reading := jsonb_build_object('status', 'failed', 'reason', 'check_error', 'sqlstate', r.attempt_error, 'checked_at', r.attempted_at);
     PERFORM public.job_health_failure_step(r.jobname, 'assay', true, coalesce(r.assayed_at, r.attempted_at), v_reading);
     PERFORM public.job_health_failure_step(r.jobname, 'assay', true, r.attempted_at, v_reading);
   END LOOP;
 
-  -- Nothing measures the output of a job that was switched off or removed, so nothing else would close these.
+  -- Nothing measures the output of a job that was switched off or removed, so nothing else would close these. A flow is measured
+  -- without its job. A name the governor never had is not a pg_cron job (the readers on a Mac): its checks stay as they are.
   FOR r IN SELECT f.jobname, f.check_key, f.last_reading, j.jobid
              FROM public.job_health_failures f
-             JOIN public.job_registry q ON q.jobname = f.jobname AND q.status <> 'paused_by_governor'
              LEFT JOIN cron.job j ON j.jobname = f.jobname
-            WHERE f.cleared_at IS NULL AND f.check_key <> 'runs' AND j.active IS NOT TRUE
+             LEFT JOIN LATERAL (SELECT l.action FROM public.job_governor_ledger l WHERE l.jobname = f.jobname
+                                   AND l.action IN ('paused', 'resumed', 'paused_by_human', 'synced_external_pause')
+                                 ORDER BY l.id DESC LIMIT 1) q ON true
+            WHERE f.cleared_at IS NULL AND f.check_key <> 'runs' AND f.check_key NOT LIKE 'flow:%'
+              AND CASE WHEN j.jobid IS NULL THEN EXISTS (SELECT 1 FROM public.job_governor_ledger l WHERE l.jobname = f.jobname)
+                       ELSE NOT j.active AND q.action IS DISTINCT FROM 'paused' END
             ORDER BY f.jobname, f.check_key
   LOOP
     v_reading := coalesce(r.last_reading, '{}'::jsonb)
@@ -183,6 +215,9 @@ BEGIN
 
   INSERT INTO public.job_health_fold_clock (fold, checked_at) VALUES ('runs', v_at)
   ON CONFLICT (fold) DO UPDATE SET checked_at = EXCLUDED.checked_at;
+  EXCEPTION WHEN query_canceled OR OTHERS THEN
+    RETURN jsonb_build_object('checked_at', v_at, 'rules', v_out, 'sweep_error', SQLSTATE);
+  END;
   RETURN jsonb_build_object('checked_at', v_at, 'rules', v_out, 'default', v_swept);
 END
 $function$;
@@ -215,6 +250,25 @@ AS $function$
    WHERE f.cleared_at IS NULL
      AND w.alarm_after IS NOT NULL
      AND f.first_failed_at <= now() - w.alarm_after
+  UNION ALL
+  -- A check under the '*' rule that fails on and off: alarm_after of failing within twice that time, in more than one episode, the last
+  -- of them ended less than half of alarm_after ago. Dated from the last time it went alarm_after without failing.
+  SELECT o.jobname, 'assay', o.since, o.seen, now() - o.since, b.alarm_after,
+         jsonb_build_object('status', 'failed', 'reason', 'on_and_off', 'times', o.times, 'checked_at', o.seen,
+                            'failed_hours', round(extract(epoch FROM o.failed) / 3600, 1))
+    FROM public.job_health_alarm_rules b
+   CROSS JOIN LATERAL (
+     SELECT e.jobname, max(e.last_seen_at) AS seen, max(e.ended) AS ended, count(*) FILTER (WHERE e.ended > now() - 2 * b.alarm_after) AS times,
+            max(e.first_failed_at) FILTER (WHERE e.quiet IS NULL OR e.quiet >= b.alarm_after) AS since,
+            sum(greatest(e.ended - greatest(e.first_failed_at, now() - 2 * b.alarm_after), interval '0')) AS failed,
+            bool_or(e.cleared_at IS NULL AND e.first_failed_at <= now() - b.alarm_after) AS due_above
+       FROM (SELECT f.*, coalesce(f.cleared_at, now()) AS ended,
+                    f.first_failed_at - lag(f.cleared_at) OVER (PARTITION BY f.jobname ORDER BY f.first_failed_at) AS quiet
+               FROM public.job_health_failures f WHERE f.check_key = 'assay') e
+      GROUP BY e.jobname) o
+   WHERE b.jobname = '*' AND o.times > 1 AND o.failed >= b.alarm_after AND o.ended > now() - b.alarm_after / 2 AND NOT o.due_above
+     AND NOT EXISTS (SELECT 1 FROM public.job_health_alarm_rules a WHERE a.jobname = o.jobname)
+     AND NOT EXISTS (SELECT 1 FROM cron.job j WHERE j.jobname = o.jobname AND NOT j.active)
   UNION ALL
   -- Nobody inside reports a sweep that has stopped: not the sweep, and not a scheduler that is down.
   SELECT 'job-health-runs-fold', 'runs', c.checked_at, c.checked_at, now() - c.checked_at, d.alarm_after,
