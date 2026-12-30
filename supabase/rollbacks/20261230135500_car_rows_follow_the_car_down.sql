@@ -1,7 +1,7 @@
 -- Undo of 20261230135500_car_rows_follow_the_car.sql: every rule it narrowed reads again as it did, to the letter, and the watch, the event trigger and the
 -- functions are as before. The event trigger goes first, or it would narrow each rule again as it is put back.
--- A narrowed rule is told by its text: the clause the migration writes, `vehicle_id IS NULL OR EXISTS (a car the reader may open)`. No rule had that clause
--- before (0 on 2026-12-30). Rules created since then under the trigger are opened too, because that is how their own migrations wrote them.
+-- What each rule said comes from car_rows_narrowed, the last row whose rule is still the one in force: a rule that somebody has changed since is left as it is.
+-- Rules made since then are opened too, because that is how their own migrations wrote them.
 -- The rows in private_row_policy_copies move back with the rules where they were up to date.
 DROP EVENT TRIGGER IF EXISTS car_rows_follow_the_car;
 
@@ -30,24 +30,25 @@ DELETE FROM public.private_row_probes WHERE owner_lane = 'car-rows' AND relation
 COMMIT;
 
 SET lock_timeout = '2s';
+SET search_path TO pg_catalog, public;  -- the record was written under this one, and a rule's text depends on it
 DO $undo$
-DECLARE r record; v_ids oid[]; v_was text; v_known text[]; v_left integer;
+DECLARE r record; v_ids oid[]; v_known text[]; v_left text;
 BEGIN
   FOR i IN 1..10 LOOP
     v_ids := ARRAY(SELECT p.oid FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
-                    WHERE c.relnamespace = 'public'::regnamespace AND p.polpermissive
-                      AND pg_get_expr(p.polqual, p.polrelid) ~ '\(\((\w+) IS NULL\) OR \(EXISTS \( SELECT 1\s+FROM vehicles v\s+WHERE \(v\.id = \w+\.\1\)\)\)\)' ORDER BY c.relname);
+                    WHERE c.relnamespace = 'public'::regnamespace
+                      AND EXISTS (SELECT 1 FROM public.car_rows_narrowed n WHERE n.table_name = c.relname AND n.policy_name = p.polname AND n.became = pg_get_expr(p.polqual, p.polrelid))
+                    ORDER BY c.relname);
     EXIT WHEN v_ids = '{}';
     IF i > 1 THEN PERFORM pg_sleep(4); END IF;
     FOR j IN 1..cardinality(v_ids) LOOP
-      SELECT c.relname::text AS t, p.polname::text AS p, pg_get_expr(p.polqual, p.polrelid) AS q INTO r FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE p.oid = v_ids[j];
-      -- the clause, once for each column that names a car: with AND before it, or all there is
-      v_was := regexp_replace(r.q, '( AND )?\(\((\w+) IS NULL\) OR \(EXISTS \( SELECT 1\s+FROM vehicles v\s+WHERE \(v\.id = \w+\.\2\)\)\)\)', '', 'g');
-      IF v_was ~ '^\(?\s*\)?$' THEN v_was := 'true'; END IF;
+      SELECT n.table_name AS t, n.policy_name AS p, n.was INTO r
+        FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN public.car_rows_narrowed n ON n.table_name = c.relname AND n.policy_name = p.polname AND n.became = pg_get_expr(p.polqual, p.polrelid)
+       WHERE p.oid = v_ids[j] ORDER BY n.id DESC LIMIT 1;
       BEGIN
         v_known := ARRAY(SELECT c.reader FROM public.private_row_policy_copies c
                           WHERE c.relation = r.t AND c.recorded_hash = (SELECT h.policy_hash FROM public.private_row_policy_hash(c.relation, c.policy_filter) h));
-        EXECUTE format('ALTER POLICY %I ON public.%I USING (%s)', r.p, r.t, v_was);
+        EXECUTE format('ALTER POLICY %I ON public.%I USING (%s)', r.p, r.t, r.was);
         UPDATE public.private_row_policy_copies c SET recorded_at = now(), recorded_hash = (SELECT h.policy_hash FROM public.private_row_policy_hash(c.relation, c.policy_filter) h)
          WHERE c.relation = r.t AND c.reader = ANY (v_known);
       EXCEPTION WHEN lock_not_available OR deadlock_detected THEN NULL;
@@ -56,9 +57,14 @@ BEGIN
     END LOOP;
   END LOOP;
   IF v_ids <> '{}' THEN RAISE EXCEPTION 'busy, not undone yet: % rules', cardinality(v_ids); END IF;
+  SELECT string_agg(DISTINCT n.table_name || '/' || n.policy_name, ', ') INTO v_left FROM public.car_rows_narrowed n
+   WHERE NOT EXISTS (SELECT 1 FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN public.car_rows_narrowed x ON x.table_name = c.relname AND x.policy_name = p.polname AND x.was = pg_get_expr(p.polqual, p.polrelid)
+                      WHERE c.relnamespace = 'public'::regnamespace AND x.table_name = n.table_name AND x.policy_name = n.policy_name);
+  IF v_left IS NOT NULL THEN RAISE NOTICE 'changed or gone since, left as they are: %', v_left; END IF;
 END $undo$;
+RESET search_path;
 
 BEGIN;
 DROP FUNCTION IF EXISTS public.car_rows_follow_the_car_on_ddl(), public.car_rows_follow_the_car(oid[]), public.car_rows_open(oid[]);
-DROP TABLE IF EXISTS public.car_rows_open_on_purpose;
+DROP TABLE IF EXISTS public.car_rows_open_on_purpose, public.car_rows_narrowed;
 COMMIT;

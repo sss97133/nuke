@@ -8,8 +8,9 @@
 -- WHAT
 --   car_rows_open()                lists those rules. By structure, from what each rule refers to (pg_depend), not by its text or name. It has to be empty.
 --   car_rows_follow_the_car()      narrows them: the rule stays what it was AND the car is one the reader may open, looked up under the reader's own policies on
---                                  vehicles. A row that names no car stays as it was. Only the open rule changes. What another rule gives (their own rows to the
---                                  person who wrote them, a dealer's stock to the dealer) it still gives.
+--                                  vehicles. A row that names no car stays as it was, and so does one that names its reader (a column that points at a person): what
+--                                  somebody wrote stays theirs, whatever becomes of the car. Only the open rule changes. What another rule gives, it still gives.
+--   car_rows_narrowed              what each rule said before and what it says since, one row each time. The undo reads it.
 --   event trigger car_rows_follow_the_car   calls it when a policy is created or altered or a table is altered. Nobody has to know about it. It stops no command
 --                                  but one: a read rule of vehicles that reads a table whose rule reads vehicles, which would stop every read of vehicles.
 --   car_rows_open_on_purpose       the exceptions, one row per policy with its reason, written before the policy is. Five to start with.
@@ -61,6 +62,20 @@ INSERT INTO public.car_rows_open_on_purpose (table_name, policy_name, reason) VA
   ('vehicle_observations', 'vo_public_broadcast_read', 'What a public broadcast said is public, whatever car it names. On 2026-12-30 none of the 149 rows that name a car named one that belongs to a person.')
 ON CONFLICT (table_name, policy_name) DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS public.car_rows_narrowed (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  table_name text NOT NULL,
+  policy_name text NOT NULL,
+  was text NOT NULL,
+  became text NOT NULL,
+  narrowed_at timestamptz NOT NULL DEFAULT now()
+);
+COMMENT ON TABLE public.car_rows_narrowed IS
+  'Read rules that car_rows_follow_the_car() narrowed to the cars their reader may open: the rule before and after, one row each time. Append-only. Read by the undo of migration 20261230135500, and by whoever finds their rule changed.';
+ALTER TABLE public.car_rows_narrowed ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.car_rows_narrowed FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.car_rows_narrowed TO service_role;
+
 CREATE OR REPLACE FUNCTION public.car_rows_open(p_tables oid[] DEFAULT NULL)
  RETURNS TABLE(table_name text, policy_name text, rule text, car_columns text[])
  LANGUAGE sql STABLE SET search_path TO 'pg_catalog', 'public'
@@ -106,9 +121,11 @@ COMMENT ON FUNCTION public.car_rows_open(oid[]) IS
 CREATE OR REPLACE FUNCTION public.car_rows_follow_the_car(p_tables oid[] DEFAULT NULL)
  RETURNS integer LANGUAGE plpgsql SET search_path TO 'pg_catalog', 'public'
 AS $fn$
-DECLARE r record; v_car text; n integer := 0;
+DECLARE r record; v_car text; v_reader text; n integer := 0;
 BEGIN
   FOR r IN SELECT o.* FROM public.car_rows_open(p_tables) o WHERE o.policy_name IS NOT NULL LOOP
+    -- done since: of two open rules on one table, the first one's ALTER POLICY sets off the event trigger, which does the second
+    CONTINUE WHEN (SELECT pg_get_expr(p.polqual, p.polrelid) FROM pg_policy p WHERE p.polrelid = format('public.%I', r.table_name)::regclass AND p.polname = r.policy_name) IS DISTINCT FROM r.rule;
     -- Tables that the policies of vehicles read, at any remove and through views: a rule there that reads vehicles would close a loop and stop every read of vehicles.
     IF EXISTS (
       WITH RECURSIVE reached(oid) AS (
@@ -123,13 +140,21 @@ BEGIN
     END IF;
     SELECT string_agg(format('(%1$I IS NULL OR EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = %2$I.%1$I))', c, r.table_name), ' AND ')
       INTO v_car FROM unnest(r.car_columns) c;
+    SELECT string_agg(format(' OR %I = (SELECT auth.uid())', a.attname), '' ORDER BY a.attnum) INTO v_reader
+      FROM pg_constraint f JOIN pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = f.conkey[1]
+     WHERE f.conrelid = format('public.%I', r.table_name)::regclass AND f.contype = 'f' AND cardinality(f.conkey) = 1
+       AND f.confrelid IN (to_regclass('auth.users'), to_regclass('public.profiles'));
+    IF v_reader IS NOT NULL THEN v_car := '((' || v_car || ')' || v_reader || ')'; END IF;
     EXECUTE format('ALTER POLICY %I ON public.%I USING (%s)', r.policy_name, r.table_name, CASE r.rule WHEN 'true' THEN '' ELSE '(' || r.rule || ') AND ' END || v_car);
+    INSERT INTO public.car_rows_narrowed (table_name, policy_name, was, became)
+    SELECT r.table_name, r.policy_name, r.rule, pg_get_expr(p.polqual, p.polrelid) FROM pg_policy p
+     WHERE p.polrelid = format('public.%I', r.table_name)::regclass AND p.polname = r.policy_name;
     n := n + 1;
   END LOOP;
   RETURN n;
 END $fn$;
 COMMENT ON FUNCTION public.car_rows_follow_the_car(oid[]) IS
-  'Narrows every rule car_rows_open() lists (all tables, or the ones given): it stays what it was, for cars the reader may open. Returns how many it changed.';
+  'Narrows every rule car_rows_open() lists (all tables, or the ones given): it stays what it was, for cars the reader may open and for rows that name the reader. Records each in car_rows_narrowed and returns how many it changed.';
 
 CREATE OR REPLACE FUNCTION public.car_rows_follow_the_car_on_ddl()
  RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'public'
@@ -142,7 +167,7 @@ BEGIN
   BEGIN
     n := public.car_rows_follow_the_car(v_tables);
     IF n > 0 THEN
-      RAISE NOTICE 'car_rows_follow_the_car: % read rule(s) on % now give the rows of cars the reader may open. A rule that has to stay open takes its row in car_rows_open_on_purpose first.',
+      RAISE NOTICE 'car_rows_follow_the_car: % read rule(s) on % now give the rows of cars the reader may open (car_rows_narrowed has the rule before). One that has to stay open takes its row in car_rows_open_on_purpose first.',
         n, (SELECT string_agg(t::regclass::text, ', ') FROM unnest(v_tables) t);
     END IF;
   EXCEPTION WHEN OTHERS THEN
@@ -211,6 +236,7 @@ INSERT INTO public.private_row_probes (relation, subject_kind, subject_column, r
    'a public collection lists the cars its reader may open')
 ON CONFLICT DO NOTHING;
 SET lock_timeout = '2s';
+SET search_path TO pg_catalog, public;  -- as in car_rows_follow_the_car(): the text of a rule on record depends on it
 DO $named$
 DECLARE
   c_tied constant text := ' OR ((( SELECT auth.role() AS role) = ''authenticated''::text) AND vehicle_listing_viewer_tied(vehicle_id))';
@@ -240,6 +266,9 @@ BEGIN
             EXECUTE format('ALTER POLICY %I ON public.business_vehicle_fleet USING ((%s) AND %s)', 'Public can view collection fleet', v_rule, format(c_car, t));
           END IF;
         END IF;
+        INSERT INTO public.car_rows_narrowed (table_name, policy_name, was, became)
+        SELECT t, p.polname, v_rule, pg_get_expr(p.polqual, p.polrelid) FROM pg_policy p
+         WHERE p.polrelid = format('public.%I', t)::regclass AND p.polname IN ('Anyone can view evidence', 'Public can view collection fleet') AND pg_get_expr(p.polqual, p.polrelid) <> v_rule;
         UPDATE public.private_row_policy_copies c SET recorded_at = now(), recorded_hash = (SELECT h.policy_hash FROM public.private_row_policy_hash(c.relation, c.policy_filter) h)
          WHERE c.relation = t AND c.reader = ANY (v_known);
       EXCEPTION WHEN lock_not_available OR deadlock_detected THEN v_busy := v_busy || t;
@@ -252,6 +281,7 @@ BEGIN
   END LOOP;
   IF v_todo <> '{}' THEN RAISE EXCEPTION 'busy, not done yet: %', array_to_string(v_todo, ', '); END IF;
 END $named$;
+RESET search_path;
 
 -- Every other table there is, one short transaction each. What is still busy after ten rounds fails the file, which can be run again.
 DO $apply$
