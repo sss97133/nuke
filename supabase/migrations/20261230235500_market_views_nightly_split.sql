@@ -13,12 +13,14 @@
 --   1. The nightly job keeps metro_pulse, velocity and mv_market_position, with a COMMIT after each (the
 --      refresh-family-market form), so a cancel loses only the view it hits and the ones after it.
 --   2. mv_market_pulse (read by market_pulse: the iPhone car browser and the market map) moves to
---      refresh-market-pulse-nightly at 03:18, after the other three on a normal night. 300 s for that one statement:
---      five times its normal run, still under the 10 to 20 min other refresh jobs are given.
---   3. The new job is registered with the job governor.
+--      refresh-market-pulse-nightly, in its own transaction, at the same 120 s. It runs at 03:18 and again at 04:18; the
+--      second run refreshes only when no run of the job has succeeded since midnight UTC, else it ends at once. On 12-30
+--      the slow spell lasted from 03:14 to 03:16, an hour before the second attempt.
+--   3. The new job is registered with the job governor: at most 132 s a run, and paused when more than half of its runs in
+--      48 hours fail. With two runs a night that takes a night with both failed and another failure beside it; a first
+--      attempt that its second one makes good never pauses it.
 -- NOT CHANGED: the four view definitions, their indexes, the 03:13 slot, dashboard_refresh_catchup.
--- REVERT: SELECT cron.unschedule('refresh-market-pulse-nightly'); then cron.alter_job the nightly job back to the
---   command in 20260927010300_market_views_nightly.sql.
+-- REVERT: supabase/rollbacks/20261230235500_market_views_nightly_split_down.sql.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -27,7 +29,7 @@ SET LOCAL statement_timeout = '30s';
 DO $jobs$
 DECLARE j record;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_cron') THEN RETURN; END IF;
+  IF to_regclass('cron.job') IS NULL THEN RETURN; END IF;
   SELECT jobid, schedule, command INTO j FROM cron.job WHERE jobname = 'refresh-market-views-nightly';
   IF j.jobid IS NULL THEN RAISE EXCEPTION 'refresh-market-views-nightly is not scheduled'; END IF;
 
@@ -43,17 +45,24 @@ REFRESH MATERIALIZED VIEW CONCURRENTLY public.marketplace_velocity;$cmd$);
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'refresh-market-pulse-nightly') THEN
-    PERFORM cron.schedule('refresh-market-pulse-nightly', '18 3 * * *',
-      $cmd$SET statement_timeout = '300s'; SET lock_timeout = '5s'; REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_market_pulse$cmd$);
+    PERFORM cron.schedule('refresh-market-pulse-nightly', '18 3,4 * * *',
+      $cmd$SET statement_timeout = '120s'; SET lock_timeout = '5s';
+DO $once$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cron.job_run_details d JOIN cron.job j USING (jobid)
+      WHERE j.jobname = 'refresh-market-pulse-nightly' AND d.status = 'succeeded'
+        AND d.start_time >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') THEN
+    REFRESH MATERIALIZED VIEW CONCURRENTLY public.mv_market_pulse;
+  END IF;
+END $once$;$cmd$);
   END IF;
 
   IF NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'refresh-market-pulse-nightly') THEN
     PERFORM public.job_registry_register(
       p_jobname => 'refresh-market-pulse-nightly', p_owner => 'skylar',
       p_purpose => 'Rebuilds mv_market_pulse, the per-make, model, year, metro and price counts market_pulse() reads.',
-      p_max_runtime_ms => 330000, p_max_runs_per_hour => 2, p_max_failure_rate => 0.34, p_failure_window => interval '48 hours',
+      p_max_runtime_ms => 132000, p_max_runs_per_hour => 2, p_max_failure_rate => 0.5, p_failure_window => interval '48 hours',
       p_max_daily_db_share => 0.010,
-      p_budget_basis => 'Query 57.1 s on 2026-12-29 (postgres log), over 120 s on the slow night 12-30. Runtime is its 300 s statement limit plus 10%.',
+      p_budget_basis => 'Query 57.1 s on 2026-12-29, cancelled at 120 s on the slow night 2026-12-30 (postgres log). Runtime is its 120 s statement limit plus 10%. Two runs a night, the second a retry that ends at once after a success, so half the runs may fail before a night is lost.',
       p_actor => 'migration 20261230235500_market_views_nightly_split',
       p_defined_in => 'supabase/migrations/20261230235500_market_views_nightly_split.sql');
   END IF;
