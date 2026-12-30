@@ -45,12 +45,12 @@ struct MarketSoldView: View {
             }
             .padding(.horizontal)
             .padding(.bottom, NukeSpace.xl)
-            .frame(maxWidth: 800)
-            .frame(maxWidth: .infinity)
+            // From the top: the list below guesses its height, and a centred frame splits a wrong guess above the total.
+            .frame(maxWidth: 800, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .top)
         }
         // Another period or another box is another page: it is read from its total down.
         .scrollPosition($place)
-        .defaultScrollAnchor(.top, for: .sizeChanges)
         .onChange(of: sales.choice) { place.scrollTo(edge: .top) }
         .safeAreaBar(edge: .top) { periods }
         .refreshable { await sales.refresh() }
