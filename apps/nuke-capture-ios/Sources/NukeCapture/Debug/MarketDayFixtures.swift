@@ -5,9 +5,12 @@ import Foundation
 
 enum MarketDayFixtures {
     /// `NUKE_FIXTURE_DAY`: before, open or closed.
-    static func respond(_ name: String, phase: String, now: Date = Date()) -> (Int, Data)? {
+    static func respond(_ name: String, phase: String, args: [String: Any] = [:], now: Date = Date()) -> (Int, Data)? {
         switch name {
-        case "market_day_read": return (200, day(phase, now: now))
+        case "market_day_read": return (200, day(phase, now: now, start: launched))
+        case "market_day_cars": return ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARS"] == "missing"
+            ? (404, json(["code": "PGRST202", "message": "Could not find the function"]))
+            : (200, cars(phase, day: args["p_day"] as? String, now: now, start: launched))
         case "treemap_by_brand": return (200, json(makes.map { ["name": $0[0], "count": Int($0[1])!, "value": Int($0[2])!] }))
         case "treemap_brand_market":
             return (200, json(makes.map { ["brand": $0[0], "name": $0[0], "sold": Int($0[1])!, "usd": Int($0[2])!, "sold_12m": Int($0[3])!,
@@ -17,22 +20,50 @@ enum MarketDayFixtures {
         }
     }
 
-    static func day(_ phase: String, now: Date) -> Data {
+    /// The day's lots at the moment the phase names: closing time and letter. Both readers start from the same second.
+    private static let launched = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded())
+    private static func lots(_ phase: String, now: Date, start: Date) -> [(ends: Date, code: String)] {
         let codes: [(TimeInterval, String)] = lots.split(separator: " ").map { (TimeInterval($0.dropLast())!, String($0.last!)) }
         let span = codes.last!.0
-        let first = phase == "before" ? now.addingTimeInterval(13_872) : phase == "open" ? now.addingTimeInterval(-span / 2)
-            : now.addingTimeInterval(-span - 3_600)
+        let first = phase == "before" ? start.addingTimeInterval(13_872) : phase == "open" ? start.addingTimeInterval(-span / 2)
+            : start.addingTimeInterval(-span - 3_600)
+        return codes.map { after, result in
+            let ends = first.addingTimeInterval(after)
+            return (ends, ends <= now ? result : result == "n" ? "q" : "o")
+        }
+    }
+
+    private static func date(_ back: Int, _ now: Date) -> String {
+        now.addingTimeInterval(-86_400 * Double(back)).formatted(Date.ISO8601FormatStyle(timeZone: MarketDay.zone).year().month().day())
+    }
+
+    /// The same lots with made-up cars. Every ninth is one the public may not open, so it has a square and no card.
+    static func cars(_ phase: String, day: String?, now: Date, start: Date) -> Data {
+        let clock = ISO8601DateFormatter()
+        let today = day == nil || day == date(0, now)
+        let rows: [[String: Any]] = lots(today ? phase : "closed", now: now, start: start).enumerated().compactMap { i, lot in
+            guard i % 9 != 4 else { return nil }
+            let name = names[(today ? i : i * 7 + 3) % names.count]
+            var row: [String: Any] = ["lot": String(format: "00000000-0000-4000-a000-%012d", i), "id": String(format: "00000000-0000-4000-b000-%012d", i),
+                                      "ends": clock.string(from: lot.ends), "code": lot.code, "source": "bat", "year": 1958 + (i * 13) % 66,
+                                      "make": name.0, "model": name.1, "image": "https://fixture.nuke.invalid/photo.png"]
+            if i % 11 != 5 { row["price"] = 6_500 + (i * 7_919) % 90_000; row["currency"] = "USD" }
+            return row
+        }
+        return json(["v": 1, "as_of": clock.string(from: now), "day": day ?? date(0, now), "cars": rows])
+    }
+    private static let names = [("Porsche", "911 Carrera Coupe"), ("Chevrolet", "Corvette Convertible 4-Speed"), ("Ford", "Bronco"), ("Toyota", "Land Cruiser FJ40"),
+                                ("Mercedes-Benz", "280SL"), ("BMW", "M3 Coupe 6-Speed"), ("Jaguar", "E-Type Series 1 4.2 Roadster"), ("GMC", "K1500 Sierra Classic"),
+                                ("Alfa Romeo", "Giulia Sprint GT Veloce"), ("Land Rover", "Defender 90"), ("Honda", "S2000")]
+
+    static func day(_ phase: String, now: Date, start: Date? = nil) -> Data {
         let clock = ISO8601DateFormatter()
         var counts = [String: Int]()
-        let rows: [[Any]] = codes.map { after, result in
-            let ends = first.addingTimeInterval(after)
-            let code = ends <= now ? result : result == "n" ? "q" : "o"
+        let rows: [[Any]] = lots(phase, now: now, start: start ?? now).map { ends, code in
             counts[code, default: 0] += 1
             return [clock.string(from: ends), code]
         }
-        func date(_ back: Int) -> String {
-            now.addingTimeInterval(-86_400 * Double(back)).formatted(Date.ISO8601FormatStyle(timeZone: MarketDay.zone).year().month().day())
-        }
+        func date(_ back: Int) -> String { Self.date(back, now) }
         let states = ["U": "up", "u": "up_slight", "n": "normal", "d": "down_slight", "D": "down", "e": "early", "x": "unknown"]
         let past: [[Any]] = days.split(separator: " ").map {
             let part = $0.split(separator: ":").map(String.init)

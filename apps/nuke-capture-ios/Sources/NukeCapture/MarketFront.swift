@@ -5,10 +5,14 @@ import SwiftUI
 struct MarketFront: View {
     let day: MarketDay
     let dates: [MarketDay.Slot]
+    let reads: MarketReads
     @Binding var dateID: String?
     let explain: () -> Void
     @State private var width: CGFloat = 361
     @State private var column: Int?
+    /// The car at the front of the row, and whether a hand put it there.
+    @State private var card: UUID?
+    @State private var held = false
 
     static func ink(_ state: String?) -> Color {
         switch state {
@@ -34,13 +38,70 @@ struct MarketFront: View {
                 // The reader keeps a past day's totals, not its lots: the same squares, without a clock.
                 MarketTally(result: result)
                 MarketKey(counts: [.met: result.met, .unmet: result.unmet])
+                if let id = shown?.id { pastCars(id) }
             }
             MarketDayRow(dates: dates, selected: shown?.id, dateID: $dateID)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onChange(of: dateID) { _, _ in column = nil }
-        .onChange(of: day.day) { _, _ in column = nil }
+        .onChange(of: dateID) { _, _ in letGo() }
+        .onChange(of: day.day) { _, _ in letGo() }
+        .sensoryFeedback(.selection, trigger: column) { _, next in next != nil }
         .padding(.bottom, NukeSpace.sm)
+    }
+
+    private func letGo() {
+        column = nil
+        held = false
+        card = nil
+    }
+
+    /// A finger on the squares: the row goes to the first car that closes there.
+    private func touch(_ next: Int?, _ track: MarketDayTrack) {
+        guard next != column else { return }
+        column = next
+        held = next != nil
+        guard let cars = reads.cars.value else { return }
+        let target = next.map { cars.car(from: track.range($0).lowerBound) } ?? cars.rest(ServerClock.now())
+        go(to: target, in: cars.cars)
+    }
+
+    /// Near cards slide by. A far one is simply there: a hundred pictures rushing past show nothing.
+    private func go(to car: MarketCars.Car?, in cars: [MarketCars.Car]) {
+        guard let car, car.id != card else { return }
+        let from = cars.firstIndex { $0.id == card }, to = cars.firstIndex { $0.id == car.id }
+        let near = from.flatMap { a in to.map { abs($0 - a) <= 6 } } ?? false
+        withAnimation(near ? .snappy(duration: 0.25) : nil) { card = car.id }
+    }
+
+    /// Today's cars in closing order. Until someone moves the row it stands at the next car to close.
+    @ViewBuilder private func todaysCars(_ track: MarketDayTrack) -> some View {
+        if let cars = reads.cars.value, cars.day == day.day, !cars.cars.isEmpty {
+            MarketCarRow(cars: cars.cars, finish: reads.finish, card: $card) { car in
+                held = true
+                column = track.column(car.ends)
+            }
+            .task(id: cars.cars) {
+                // As cars close the row moves on by itself.
+                while !Task.isCancelled {
+                    if !held { go(to: cars.rest(ServerClock.now()), in: cars.cars) }
+                    try? await Task.sleep(for: .seconds(5))
+                }
+            }
+        } else if reads.cars.value == nil, !reads.cars.failed {
+            MarketCarRow.space
+        }
+    }
+
+    /// A past day has no clock, so its highest sales come first.
+    @ViewBuilder private func pastCars(_ id: String) -> some View {
+        Group {
+            if let read = reads.pastCars[id] {
+                if let cars = read?.byPrice, !cars.isEmpty { MarketCarRow(cars: cars, finish: nil, card: $card) }
+            } else {
+                MarketCarRow.space
+            }
+        }
+        .task(id: id) { await reads.openDay(id) }
     }
 
     private var headline: some View {
@@ -100,7 +161,7 @@ struct MarketFront: View {
                 }
                 .accessibilityIdentifier("market.firstClose")
             }
-            MarketDayStrip(track: track, usual: day.usual_share, ink: Self.ink(day.state), column: $column)
+            MarketDayStrip(track: track, usual: day.usual_share, ink: Self.ink(day.state), column: column) { touch($0, track) }
             HStack {
                 Text(track.first, style: .time)
                 Spacer(minLength: NukeSpace.sm)
@@ -113,6 +174,7 @@ struct MarketFront: View {
             }
             .font(.caption).monospacedDigit().foregroundStyle(.secondary)
             MarketKey(counts: Dictionary(grouping: lots, by: { $0.result == .openNoReserve ? .open : $0.result }).mapValues(\.count))
+            todaysCars(track)
         } else if day.lots != nil, let today {
             Text("No auctions close on \(today.name(asOf: today)).").font(.subheadline).foregroundStyle(.secondary)
         }
@@ -157,7 +219,8 @@ private struct MarketDayStrip: View {
     let track: MarketDayTrack
     let usual: Double?
     let ink: Color
-    @Binding var column: Int?
+    let column: Int?
+    let touch: (Int?) -> Void
     @Environment(\.accessibilityDifferentiateWithoutColor) private var marks
 
     /// The band the running share is drawn in, above the squares.
@@ -173,8 +236,9 @@ private struct MarketDayStrip: View {
                     .contentShape(Rectangle())
                     .onTapGesture { spot in
                         let next = min(max(Int(spot.x / step), 0), track.columns.count - 1)
-                        column = column == next ? nil : next
+                        touch(column == next ? nil : next)
                     }
+                    .gesture(MarketScrub { x in touch(min(max(Int(x / step), 0), track.columns.count - 1)) })
             }
         }
         .frame(height: Self.band + 6 + tall * MarketSquares.step)
@@ -184,7 +248,7 @@ private struct MarketDayStrip: View {
         .accessibilityValue(column.map { MarketFront.reading(track, $0) } ?? "")
         .accessibilityAdjustableAction { direction in
             let next = (column ?? -1) + (direction == .increment ? 1 : -1)
-            if track.columns.indices.contains(next) { column = next }
+            if track.columns.indices.contains(next) { touch(next) }
         }
     }
 

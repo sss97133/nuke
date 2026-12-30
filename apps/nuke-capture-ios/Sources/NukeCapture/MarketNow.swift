@@ -33,6 +33,11 @@ final class MarketReads {
     let bat = MarketRead<LiveBoard>()
     let houses = MarketRead<LiveHouses>()
     let makes = MarketRead<[LedgerNode]>()
+    /// Today's cars. A phone that can't read them shows the day without them.
+    let cars = MarketRead<MarketCars>()
+    private(set) var finish: FinishBoard?
+    /// The cars of past days, read when their day is opened. Nil: that day could not be read.
+    private(set) var pastCars: [String: MarketCars?] = [:]
     private(set) var window: MarketWindow?
     private(set) var dates: [MarketDay.Slot] = []
     private(set) var paused = false
@@ -85,6 +90,17 @@ final class MarketReads {
     private func results() async {
         await day.read { try await MarketDay.fetch() }
         dates = day.value?.calendar ?? []
+        guard !Task.isCancelled, day.value?.lots?.elements.isEmpty == false else { return }
+        await cars.read { try await MarketCars.fetch(nil) }
+    }
+
+    /// The writer makes new estimates every few minutes. One that is older than its bid is never shown.
+    private func estimates() async { if let read = await FinishBoard.fetch(), !Task.isCancelled { finish = read } }
+
+    func openDay(_ id: String) async {
+        guard id != day.value?.day, pastCars[id] == nil else { return }
+        let read = try? await MarketCars.fetch(id)
+        if !Task.isCancelled { pastCars[id] = .some(read) }
     }
 
     /// Sales of all years move slowly: the map is read once, and again after half an hour.
@@ -118,7 +134,9 @@ final class MarketReads {
         async let first: Void = firstBoard(true)
         async let rest: Void = otherBoards(true)
         async let map: Void = sold(true)
-        _ = await (recent, reserve, first, rest, readings, map)
+        async let expected: Void = estimates()
+        pastCars = [:]
+        _ = await (recent, reserve, first, rest, readings, map, expected)
     }
 
     // One slow or refused board must not hold up the other board or the tape. Each loop belongs
@@ -130,7 +148,8 @@ final class MarketReads {
         async let first: Void = repeatRead(60) { await self.firstBoard(false) }
         async let rest: Void = repeatRead(60) { await self.otherBoards(false) }
         async let map: Void = repeatRead(300) { await self.sold(false) }
-        _ = await (recent, reserve, first, rest, readings, map)
+        async let expected: Void = repeatRead(120) { await self.estimates() }
+        _ = await (recent, reserve, first, rest, readings, map, expected)
     }
 
     private func repeatRead(_ seconds: Int, read: () async -> Void) async {
@@ -253,7 +272,7 @@ struct MarketNowView: View {
     /// The day, then every make. Each keeps its place while it is first read, so nothing moves under a tap.
     @ViewBuilder private var front: some View {
         if let day = reads.day.value, !reads.dates.isEmpty {
-            MarketFront(day: day, dates: reads.dates, dateID: $dateID, explain: { showDetails = true })
+            MarketFront(day: day, dates: reads.dates, reads: reads, dateID: $dateID, explain: { showDetails = true })
         } else if !reads.day.failed {
             ProgressView().frame(maxWidth: .infinity, minHeight: 260)
         }

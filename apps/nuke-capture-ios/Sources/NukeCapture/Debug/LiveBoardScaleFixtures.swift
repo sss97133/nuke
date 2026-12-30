@@ -73,7 +73,7 @@ enum LiveBoardScaleFixtures {
             return asking(args)
         }
         if let phase = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DAY"],
-           let answer = MarketDayFixtures.respond(name, phase: phase) { return answer }
+           let answer = MarketDayFixtures.respond(name, phase: phase, args: args) { return answer }
         if ProcessInfo.processInfo.environment["NUKE_FIXTURE_WEEK"] == "1" {
             let now = Date()
             let clock = ISO8601DateFormatter()

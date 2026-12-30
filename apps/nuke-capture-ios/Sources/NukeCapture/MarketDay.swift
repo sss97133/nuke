@@ -176,6 +176,9 @@ struct MarketDayTrack: Equatable {
         }
     }
 
+    /// The column a closing time falls in.
+    func column(_ time: Date) -> Int { min(columns.count - 1, max(0, Int(time.timeIntervalSince(first) / 60) / minutes)) }
+
     /// Where a moment sits between the first column and the end of the last, 0 to 1.
     func position(_ time: Date) -> Double {
         min(1, max(0, time.timeIntervalSince(first) / 60 / Double(minutes * columns.count)))
