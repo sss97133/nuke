@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS public.work_day_refusals (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS work_day_refusals_one_standing ON public.work_day_refusals (session_id) WHERE superseded_at IS NULL;
 CREATE INDEX IF NOT EXISTS work_day_refusals_standing_day ON public.work_day_refusals (user_id, session_date) WHERE superseded_at IS NULL;
+CREATE INDEX IF NOT EXISTS work_day_refusals_session ON public.work_day_refusals (session_id, superseded_at);
 COMMENT ON TABLE public.work_day_refusals IS
   'A person''s own word that a work session is wrong. Grain: one answer about one session. Kept and superseded, never deleted: superseded_at is null while it stands. While it stands the session holds no car and no person (work_sessions.refusal_id). Written only by refuse_work_sessions().';
 COMMENT ON COLUMN public.work_day_refusals.reason IS 'car: the photos show another car. work: no work was done that day. date: it happened on another day.';
@@ -62,6 +63,7 @@ ALTER TABLE public.work_sessions
   ADD CONSTRAINT work_sessions_whole_or_refused CHECK (
     CASE WHEN refusal_id IS NULL THEN vehicle_id IS NOT NULL AND user_id IS NOT NULL
          ELSE vehicle_id IS NULL AND user_id IS NULL AND status IS DISTINCT FROM 'finalized' END);
+CREATE INDEX IF NOT EXISTS work_sessions_refusal ON public.work_sessions (refusal_id) WHERE refusal_id IS NOT NULL;
 COMMENT ON COLUMN public.work_sessions.refusal_id IS
   'The standing refusal (work_day_refusals.id) that took the car and the person off this session. Null on every session that counts. Set and cleared only by refuse_work_sessions().';
 DO $comments$

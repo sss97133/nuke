@@ -46,8 +46,8 @@ CREATE POLICY own_update ON public.work_sessions FOR UPDATE TO authenticated USI
 CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), user_id uuid,
   source text, taken_at timestamptz, created_at timestamptz DEFAULT now(), is_superseded boolean DEFAULT false, image_vehicle_match_status text,
   work_session_id uuid REFERENCES public.work_sessions (id));
-CREATE TABLE public.vehicle_activity (vehicle_id uuid PRIMARY KEY, last_work_session_at timestamptz, last_activity_at timestamptz, computed_at timestamptz DEFAULT now());
-CREATE TABLE public.vehicle_class_price_recompute_queue (vehicle_id uuid PRIMARY KEY, queued_at timestamptz, attempts integer DEFAULT 0, reason text);
+CREATE TABLE public.vehicle_activity (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id), last_work_session_at timestamptz, last_activity_at timestamptz, computed_at timestamptz DEFAULT now());
+CREATE TABLE public.vehicle_class_price_recompute_queue (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id), queued_at timestamptz, attempts integer DEFAULT 0, reason text);
 CREATE TABLE public.stack_substrates (substrate text PRIMARY KEY, declared_table text, declared_at timestamptz, declared_by text);
 INSERT INTO public.stack_substrates (substrate) VALUES ('work day refused by the person'), ('image fold');
 
@@ -108,6 +108,8 @@ CREATE FUNCTION pg_temp.say(ids integer[], why text, at timestamptz DEFAULT NULL
 CREATE FUNCTION pg_temp.refusal(statement text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN
   EXECUTE statement; RETURN 'allowed';
 EXCEPTION WHEN OTHERS THEN RETURN SQLSTATE; END $$;
+CREATE FUNCTION pg_temp.plan(q text) RETURNS text LANGUAGE plpgsql AS $$ DECLARE l text; o text := ''; BEGIN
+  FOR l IN EXECUTE 'EXPLAIN ' || q LOOP o := o || l; END LOOP; RETURN o; END $$;
 CREATE FUNCTION pg_temp.whole(s integer) RETURNS jsonb LANGUAGE sql AS $$ SELECT to_jsonb(w) - 'updated_at' - 'refusal_id' FROM public.work_sessions w WHERE w.id = pg_temp.k(s) $$;
 CREATE FUNCTION pg_temp.days_of(p integer, car integer) RETURNS text LANGUAGE sql AS $$
   SELECT coalesce(string_agg(to_char(w.session_date, 'MM-DD'), ' ' ORDER BY w.session_date), 'none') FROM public.work_sessions w WHERE w.user_id = pg_temp.k(p) AND w.vehicle_id = pg_temp.k(car) $$;
@@ -151,6 +153,12 @@ SELECT pg_temp.ok('the block S62 waits for names its table, and only that block'
   (SELECT string_agg(substrate, ',') = 'work day refused by the person' FROM public.stack_substrates WHERE declared_table = 'work_day_refusals'));
 SELECT pg_temp.ok('the two columns say when they may be empty, once, after what they said before',
   col_description('public.work_sessions'::regclass, 3) LIKE 'Vehicle worked on. Since 20261230070000 %refusal_id%');
+
+SET enable_seqscan = off;
+SELECT pg_temp.ok('neither link back to a session needs a read of the whole table',
+  pg_temp.plan(format('SELECT 1 FROM public.work_day_refusals WHERE session_id = %L', pg_temp.k(1))) LIKE '%Index Cond: (session_id = %'
+  AND pg_temp.plan(format('SELECT 1 FROM public.work_sessions WHERE refusal_id = %L', pg_temp.k(1))) LIKE '%Index Cond: (refusal_id = %');
+RESET enable_seqscan;
 
 -- Refusing --------------------------------------------------------------------------------------------------------------
 SELECT pg_temp.sign_in(1);

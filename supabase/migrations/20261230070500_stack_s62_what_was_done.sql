@@ -5,7 +5,8 @@
 -- scripts/daily-receipt/synthesize-day.mjs, last run 2026-08-02. The list showed a block nobody has built and hid 832 days
 -- anybody could read.
 -- Fix: version 3 measures that column (met at 90% filled) in place of the image fold, which S33 still waits for. Two notes carry
--- what was learned: a refusal has a writer now (20261230070000), and 75 of those readings already say some or all of the photos show something else.
+-- what was learned: a refusal has a writer now (20261230070000), and 75 of those 949 readings question whether the photos show
+-- this car at all.
 -- Contract: supabase/sql/test_stack_registry.sql applies this file last. Append-only: a mistake is corrected by version 4. Idempotent.
 BEGIN;
 SET LOCAL statement_timeout = '30s';
@@ -27,7 +28,7 @@ SELECT n.stack_id, 3, n.layer, n.kind, n.object, n.denominator, n.fresh_within,
          WHEN 'work day refused by the person' THEN
            'the person says a work day is wrong: refuse_work_sessions(), from the Photos tab. Met at the first one'
          WHEN 'library photo to vehicle key' THEN
-           n.note || '. Ask first about the days whose own reading (work_sessions.metadata.synthesis) says so: 75 of 949 say some or all of the photos show something else, about 50 of them all'
+           n.note || '. Ask first about the days whose own reading questions the car (work_sessions.metadata.synthesis, title or day_verdict): 75 of 949'
          ELSE n.note END
   FROM public.stack_needs n WHERE n.stack_id = 'S62' AND n.version = 2 AND n.object <> 'image fold'
 UNION ALL
