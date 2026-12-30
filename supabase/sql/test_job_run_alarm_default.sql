@@ -1,4 +1,4 @@
--- Disposable PG17: job_run_alarm_default_v1 (migration 20261230004500) on top of job_health_alarms_v1 (20261125090700).
+-- Disposable PG17: job_run_alarm_default_v1 (migration 20261230005300) on top of job_health_alarms_v1 (20261125090700).
 -- Covers: a job nobody registered alarms after 2 failed runs in a row and 2 hours; one failed run does not; the episode starts
 -- at the first failed run; a success closes it; a job with its own rule keeps that rule; '*' is never read as a missing job;
 -- switching a failing job off closes the episode with that reason; no finished run left leaves it open; the sweep waits 29
@@ -61,8 +61,8 @@ INSERT INTO public.cron_run_digest (runid, jobid, status, start_time) VALUES
   (90, 2, 'running', now());
 
 \i supabase/migrations/20261125090700_job_health_alarms.sql
-\i supabase/migrations/20261230004500_job_run_alarm_default.sql
-\i supabase/migrations/20261230004500_job_run_alarm_default.sql
+\i supabase/migrations/20261230005300_job_run_alarm_default.sql
+\i supabase/migrations/20261230005300_job_run_alarm_default.sql
 RESET statement_timeout; RESET lock_timeout;
 
 DO $$ DECLARE j jsonb; BEGIN

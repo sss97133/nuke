@@ -121,7 +121,7 @@ BEGIN
 END
 $function$;
 COMMENT ON FUNCTION public.job_health_runs_fold() IS
-  'Opens, extends and closes the ''runs'' episodes in job_health_failures: the jobs named in job_run_streak_rules on every call, every other job by the ''*'' rule from cron_run_digest at most every 29 minutes. Run by cron job-health-runs-fold every 5 minutes. Only a run that succeeded closes an episode as passed. Migration 20261230004500.';
+  'Opens, extends and closes the ''runs'' episodes in job_health_failures: the jobs named in job_run_streak_rules on every call, every other job by the ''*'' rule from cron_run_digest at most every 29 minutes. Run by cron job-health-runs-fold every 5 minutes. Only a run that succeeded closes an episode as passed. Migration 20261230005300.';
 REVOKE ALL ON FUNCTION public.job_health_runs_fold() FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.job_health_alarms_due()

@@ -1,7 +1,7 @@
 name: Job health alarm
 
 # Is any scheduled job failing past its alarm_after? Reads public.job_health_alarms_due() (migrations 20261125090700 and
-# 20261230004500: open episodes in job_health_failures, every active job included) once an hour, opens or comments one issue
+# 20261230005300: open episodes in job_health_failures, every active job included) once an hour, opens or comments one issue
 # per (job, check) that is due, and closes the issues whose episode has cleared.
 # Issue bodies carry the reader's numbers and keys only: the repository is public.
 # The schedule was off from 2026-12-07 (#4555, during a database outage) to 2026-12-30. A run that fails because the database
