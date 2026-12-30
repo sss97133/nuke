@@ -10,13 +10,14 @@ private; the app reads `public.v_island_service`, which has the column names of 
 | `island.service_point` | place | What no organization stands for: emergency numbers, the taxi stands, a gas station, a vet, the launderettes. |
 | `island.place_phone_check` | organization | Which number in `organizations.phone` is the business line (1 or 2, 0 for neither), the page that shows it and the day it was read. Shared with `v_island_place`. |
 | `by_person` | member | The directory lists a practitioner by name. Shown as "Dr Firstname Surname", with a landline or no number. People who share a landline are one row, one practice. |
-| `own_mobile` | member | The business prints this mobile as its own line, under a trade name that is not a person's. Without it a mobile never shows. |
-| `place` | member | How much of the directory's place to show: `point`, `address` (no point, it is wrong or missing) or `none` (they come to the guest, or it is a home). |
+| `own_mobile` | member | The business prints this mobile as its own line, under a trade name that is neither a person's nor made from one. Without it a mobile never shows. |
+| `place` | member | How much of the directory's place to show: `point`, `address` (no point, it is wrong or missing) or `none` (they come to the guest, or it is a home or an address the business borrows). |
 | `at_org_id` | member or point | It stands in another organization's place: an airport desk in the terminal, a spa in its hotel. |
+| `short_number` | point | An emergency number as it is dialled. A CHECK wants its page to be the French state's, its health service's, the hospital's or the Collectivité's. |
 | `contact_read_on` | row | The day a second page printed the number, or showed that the business is there. |
 
 Reasons in `service_left_out`: `duplicate` (`same_as` stands for both), `closed`, `person` (a private driver, or only a person's own
-mobile), `unconfirmed` (no second page shows that it exists, or none agrees with its number), `covered` (a `service_point` stands for
+mobile), `unconfirmed` (no second page shows that it exists, and a website that still answers is not one, or none agrees with its number), `covered` (a `service_point` stands for
 it), `not_for_guests`.
 
 No check, no row. Editing `organizations.phone` hides the number until a new check judges it. To read the numbers again, compare each
