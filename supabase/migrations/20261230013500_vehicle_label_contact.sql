@@ -1,6 +1,4 @@
--- Sellers type a phone number, an email or a name into a listing's title, "Trim" or "Model" box, and the car row showed the
--- text to signed-out visitors. Scanned 2026-12-29: 236 public cars (title 116, trim 93, model 33, nine other columns 16),
--- the newest from the day before.
+-- Sellers type a phone number, an email or a name into a listing's title, "Trim" or "Model" box, and the car row showed it.
 --
 --   label_contact_at(text)             where a phone number or email starts in a short label, NULL when there is none. VINs,
 --                                      part numbers, engine codes, year ranges, prices and mileages are not contacts.
@@ -14,15 +12,8 @@
 --   vehicle_label_contact_repair(ids)  the repair of a list of cars through that writer, and of the copies of a label that do
 --                                      not refresh by themselves within a day.
 --
--- Not here: the listing rows the words came from (vehicle_observations, field_evidence, extraction_metadata, vehicle_events)
--- are testimony and stay as landed; who may read them is a policy's business, in its own migration. The search feed and the model
--- name lists refresh from vehicles by their own jobs (every 6 hours, and daily).
---
--- This file changes no row. The cars found are repaired after the deploy by vehicle_label_contact_repair; the list is not in
--- this repository, because it is public. The function writes vehicles and superseded_rows (through the writer),
--- vehicle_card_numbers, card_number_families, vehicle_card_face_fold, vehicle_field_provenance, vehicle_model_text_decodes
--- and classified_asks_live, for the listed cars only.
--- Undo: supabase/rollbacks/20261230013500_vehicle_label_contact_down.sql.
+-- The listing rows stay as landed. This file changes no row: the repair runs after the deploy, with a list kept out of here.
+-- Undo: supabase/rollbacks/20261230013500_vehicle_label_contact_down.sql. Contract: supabase/sql/test_vehicle_label_contact.sql.
 SET statement_timeout = '60s';
 SET lock_timeout = '5s';
 
@@ -41,6 +32,7 @@ DECLARE
     || '|(?<![0-9]\.? ?)' || c_doc || c_area || ' [2-9][0-9]{2} (?!19[0-9]{2}|20[0-4][0-9])[0-9]{4}(?![0-9])'
     || '|(?<![0-9.])' || c_doc || c_area || '\.[2-9][0-9]{2}\.[0-9]{4}(?![0-9.])'
     || '|^[^0-9a-z]*(?:1[- ]?)?' || c_area || '[2-9][0-9]{6}(?![0-9a-z])'
+    || '|(?<= [-|/,] ?)' || c_area || '[2-9][0-9]{6}(?= *(?:[-|/,]|$))'
     || '|\+[0-9]{1,3}(?:[-. ()]{0,2}[0-9]){9,12}(?![0-9])'
     || '|(?<![0-9])(?=' || c_num || '[^0-9a-z]{0,6}' || c_word || ')[0-9]';
   c_beside CONSTANT text := '(?:(?<![a-z])' || c_word || '[^0-9$]{0,40}(?:1[-. ]{1,2})?(?=\(?(?:' || c_num
@@ -58,6 +50,7 @@ BEGIN
   IF v_at IS NULL THEN RETURN p_text; END IF;
   v_before := left(p_text, v_at - 1);
   v_cut := least(nullif(pg_catalog.regexp_instr(v_before, '[([{][^)\]}]*$'), 0),
+                 nullif(pg_catalog.regexp_instr(v_before, ' *\|[^|]*$'), 0),
                  nullif(pg_catalog.regexp_instr(v_before, '(?<![a-z])(?<!last )(?:e-?mail|calls?|texts?|txts?|sms|phone|ph|cell|mobile|tel|telephone|contact|whats ?app|dial|toll[- ]?free)(?![a-z])[^0-9]*$', 1, 1, 0, 'i'), 0));
   IF v_cut IS NULL THEN RETURN NULL; END IF;
   v_head := left(v_before, v_cut - 1);
@@ -196,7 +189,8 @@ BEGIN
   END LOOP;
 
   -- A card number belongs to a make and model. A car numbered under the ad's text moves to its own model, or has none.
-  IF EXISTS (SELECT 1 FROM vehicle_card_numbers n WHERE n.vehicle_id = ANY (p_ids) AND vehicle_label_rule('model', n.model_key) IS DISTINCT FROM n.model_key) THEN
+  IF EXISTS (SELECT 1 FROM vehicle_card_numbers n WHERE n.vehicle_id = ANY (p_ids)
+              AND (vehicle_label_rule('model', n.model_key) IS DISTINCT FROM n.model_key OR vehicle_label_rule('make', n.make_key) IS DISTINCT FROM n.make_key)) THEN
     PERFORM pg_advisory_xact_lock(hashtext('card_numbers_run'));
   END IF;
   FOR r IN

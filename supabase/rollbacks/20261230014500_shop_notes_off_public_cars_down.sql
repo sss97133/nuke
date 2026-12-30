@@ -1,7 +1,8 @@
 -- Reverse 20261230014500_shop_notes_off_public_cars: the trigger and the rule go, and correct_vehicle_text_field no longer takes the
 -- two other note columns. The notes it moved stay in vehicle_notes (created_by = 'trg_00_shop_note', source names the column).
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 DROP TRIGGER IF EXISTS trg_00_shop_note ON public.vehicles;
 DO $patch$
 DECLARE
@@ -13,5 +14,4 @@ BEGIN
 END $patch$;
 DROP FUNCTION IF EXISTS public.trg_shop_note();
 DROP FUNCTION IF EXISTS public.visitor_note(text, text);
-RESET lock_timeout;
-RESET statement_timeout;
+COMMIT;

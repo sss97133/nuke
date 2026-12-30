@@ -1,8 +1,9 @@
 -- Reverse 20261230013500_vehicle_label_contact: the trigger, the rule and the repair go, and correct_vehicle_text_field takes
 -- its earlier field list again. The cleaned labels stay clean; the words as landed are in superseded_rows
 -- (source ->> 'ref' = 'public.vehicle_label_rule(text,text)').
-SET lock_timeout = '5s';
-SET statement_timeout = '60s';
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
 DROP TRIGGER IF EXISTS trg_00_label_contact ON public.vehicles;
 DO $patch$
 DECLARE
@@ -18,5 +19,4 @@ DROP FUNCTION IF EXISTS public.vehicle_labels_of(public.vehicles);
 DROP FUNCTION IF EXISTS public.vehicle_label_rule(text, text);
 DROP FUNCTION IF EXISTS public.label_without_contact(text);
 DROP FUNCTION IF EXISTS public.label_contact_at(text);
-RESET lock_timeout;
-RESET statement_timeout;
+COMMIT;

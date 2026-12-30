@@ -12,7 +12,8 @@ import { VEHICLE_POPUP_COLUMNS } from '../components/popups/vehiclePopupColumns'
 // such reads so a new one fails CI instead of the page.
 const PRIVATE: Record<string, readonly string[]> = {
   // description: the listing text as captured. Pages read it through vehicle_descriptions_read (lib/vehicleDescriptions).
-  vehicles: [...VEHICLE_PRIVATE_COLUMNS, ...VEHICLE_OWNER_PII_COLUMNS, ...VEHICLE_PLATE_COLUMNS, 'description'],
+  // search_vector: every word of the description and the notes, for the searches that run as their owner.
+  vehicles: [...VEHICLE_PRIVATE_COLUMNS, ...VEHICLE_OWNER_PII_COLUMNS, ...VEHICLE_PLATE_COLUMNS, 'description', 'search_vector'],
   organization_vehicles: ORGANIZATION_VEHICLE_PRIVATE_COLUMNS,
   ownership_transfers: OWNERSHIP_TRANSFER_PRIVATE_COLUMNS,
 };

@@ -120,16 +120,17 @@ DO $$
 DECLARE v text;
 BEGIN
   FOREACH v IN ARRAY ARRAY['CALL 702-555-0134', 'Call or Text Ann @ (702) 555-0134', 'LX 702.555.0134', 'ann@example.com', '7025550134',
-    '702 555 0134', '+1 702 555 0134', 'text 555-0134', '1-702-555-0134', 'SLT (702)555-0134 cell', 'Ann 702-555-0134 call'] LOOP
+    '702 555 0134', '+1 702 555 0134', 'text 555-0134', '1972 Ford F100 - 7025550134 - Runs', '1-702-555-0134', 'SLT (702)555-0134 cell', 'Ann 702-555-0134 call'] LOOP
     PERFORM public.t_assert(public.label_contact_at(v) IS NOT NULL, 'a contact: ' || v);
   END LOOP;
   FOREACH v IN ARRAY ARRAY['1HGCM82633A004352', 'VIN 242670123456', 'part no 388-462-3970', '1967-1972', '350/350 TH350', '426 Hemi 425 hp 4 speed',
     '1975 K10 350 454 - $29,950', '123,456 miles', 'F-250 6.7', '300 SEL 6.3', '1969 350 4 bbl', 'Last Call 2023', '911 993 2001', '2.0L 122 cu in 210 hp',
-    'L88 427 430 1969', 'Z/28 302 1969', 'engine no 113 043 1012'] LOOP
+    'L88 427 430 1969', 'Z/28 302 1969', 'engine no 113 043 1012', '1969 Camaro | 350 | 4 speed'] LOOP
     PERFORM public.t_assert(public.label_contact_at(v) IS NULL, 'not a contact: ' || v);
     PERFORM public.t_assert(public.vehicle_label_rule('trim', v) = v AND public.vehicle_label_rule('title', v) = v, 'kept whole: ' || v);
   END LOOP;
   PERFORM public.t_assert(public.vehicle_label_rule('title', '2019 Mini Cooper S (Call Ann 702-555-0134) - $12,500') = '2019 Mini Cooper S', 'a title keeps the words before the contact');
+  PERFORM public.t_assert(public.vehicle_label_rule('location', 'Boulder City | 702-555-0134') = 'Boulder City', 'a place keeps the words before the bar');
   PERFORM public.t_assert(public.vehicle_label_rule('model', 'Ann Example 702-555-0134') IS NULL, 'a name before a bare number goes with it');
   PERFORM public.t_assert(public.vehicle_label_rule('trim', 'SLT call 702-555-0134') IS NULL, 'a one-value field is emptied');
   PERFORM public.t_assert(public.vehicle_label_rule('model', repeat('very nice truck ', 5) || 'call 702-555-0134') IS NULL, 'prose is not a model');
