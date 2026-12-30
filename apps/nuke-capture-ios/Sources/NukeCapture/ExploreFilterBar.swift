@@ -9,7 +9,7 @@ extension View {
     @ViewBuilder
     func nukeGlassCapsule(interactive: Bool = true) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule)
+            self.glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule) // glass-control: filter bar buttons
         } else {
             self.background(.ultraThinMaterial, in: Capsule())
         }
@@ -235,7 +235,7 @@ struct ExploreTuningSheet: View {
 
                 if !draft.ebayPrivate {
                     Section("Source") {
-                        chipRow(glass: true) {
+                        chipRow {
                             ForEach(ExploreTuning.sourceChoices, id: \.self) { name in
                                 toggleChip(title: name, selected: draft.hasSource(name), logo: name) {
                                     draft.toggleSource(name)
@@ -321,17 +321,9 @@ struct ExploreTuningSheet: View {
         }
     }
 
-    private func chipRow<Content: View>(glass: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+    private func chipRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            if glass {
-                // The source row's chips live in one Liquid Glass container, so their glass
-                // blends as a family instead of stacking as separate framed cards.
-                GlassEffectContainer(spacing: NukeSpace.sm) {
-                    HStack(spacing: NukeSpace.sm) { content() }
-                }
-            } else {
-                HStack(spacing: NukeSpace.sm) { content() }
-            }
+            HStack(spacing: NukeSpace.sm) { content() }
         }
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
@@ -341,20 +333,14 @@ struct ExploreTuningSheet: View {
         return Button(action: action) {
             HStack(spacing: 6) {
                 if let logoURL {
-                    // A source chip is the mark itself: its own glass carries the selected
-                    // tint, so no pill frames it. The capsule below is only the tap target.
-                    NukeSourceLogo(url: logoURL, name: title, prominent: selected, interactive: true)
+                    NukeSourceLogo(url: logoURL, name: title, height: 24, maxWidth: 96).font(.subheadline)
                 } else {
                     Text(title).font(.subheadline)
                 }
             }
-            .padding(.horizontal, logoURL == nil ? 12 : 0)
+            .padding(.horizontal, logo == nil ? 12 : 14)
             .frame(minHeight: NukeSize.minTap)
-            .background {
-                if logoURL == nil {
-                    Capsule().fill(selected ? Color.accentColor.opacity(0.15) : Color(.tertiarySystemFill))
-                }
-            }
+            .background(selected ? Color.accentColor.opacity(0.15) : Color(.tertiarySystemFill), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

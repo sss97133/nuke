@@ -519,7 +519,7 @@ struct ExplorePagerCard: View {
     private var actionCapsule: some View {
         actionButtons(compact: true, vertical: true, offPhoto: true)
             .padding(3)
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.regular, in: .capsule) // glass-control: card action bar
             .accessibilityIdentifier("explore-card-perimeter")
     }
 
@@ -938,7 +938,7 @@ struct ExplorePagerCard: View {
                     Text(chip)
                         .font(.caption2.weight(.semibold))
                         .padding(.horizontal, 8).padding(.vertical, 3)
-                        .glassEffect(.regular, in: .capsule)
+                        .background(.fill.tertiary, in: .capsule)
                 }
             }
             .padding(.top, 2)
@@ -1306,7 +1306,7 @@ private struct ExploreActionLabel: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffect(.regular.interactive(), in: .circle) // glass-control: card action button
                 .frame(minWidth: NukeSize.minTap, minHeight: NukeSize.minTap)
                 .contentShape(Rectangle())
                 .accessibilityLabel(title)

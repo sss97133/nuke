@@ -9,6 +9,7 @@ import { supabase } from '../lib/supabase';
 import { readGarageActivity, type CustodyOrg, type GarageActivityContext } from './garageCustody';
 import { applyGarageOwnerCorrections, unresolvedGarageSources, type GarageOwnerCorrection, type UnresolvedGarageSource } from './garageOwnerCorrections';
 import type { ClassPrice } from '../components/garage/GarageCardAnalysis';
+import { vehicleModelName } from '../utils/vehicleIdentity';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -534,7 +535,7 @@ function rowToGarageVehicle(
     id: row.id,
     year: row.year,
     make: row.make,
-    model: row.normalized_model?.trim() || row.model,
+    model: vehicleModelName(row.model, row.normalized_model) || row.model,
     trim: row.trim,
     vin: row.vin,
     primary_image_url: row.primary_image_url,

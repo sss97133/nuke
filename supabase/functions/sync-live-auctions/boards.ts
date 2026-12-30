@@ -17,6 +17,7 @@ export interface PcarBoardItem {
   ends: string | null;
   schema: string | null;
   image_count: number | null;
+  image: string | null; // the lead photo at full size, the one the board's own card shows
 }
 
 const str = (chunk: string, key: string): string | null => {
@@ -51,6 +52,7 @@ export function parsePcarBoard(html: string): { items: PcarBoardItem[]; totalPag
       ends: str(chunk, "closingEnd"),
       schema: str(chunk, "schemaName"),
       image_count: int(chunk, "imageCount"),
+      image: chunk.match(/[,{]images:\$R\[\d+\]=\[(?:\$R\[\d+\]=)?\{url:"(https:\/\/[^"\\]+)"/)?.[1] ?? null,
     });
   }
   const tp = html.match(/totalPages:(\d+)/);

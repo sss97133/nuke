@@ -230,8 +230,9 @@ enum ContactCopy {
         }
     }
 
-    static func whoCanRead(_ recipientKind: String?) -> String {
-        recipientKind == "organization" ? "Only you and the shop's team can read this." : "Only the two of you can read this."
+    static func whoCanRead(_ recipientKind: String?, context: String? = nil) -> String {
+        if context == "guest_request" { return "Only the guest and the people who answer for the house can read this." }
+        return recipientKind == "organization" ? "Only you and the shop's team can read this." : "Only the two of you can read this."
     }
 
     /// The writers' refusals in plain words.

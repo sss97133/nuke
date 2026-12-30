@@ -79,8 +79,9 @@ export function countArgs(list) {
 const unq = (n) => n.replace(/"/g, '').toLowerCase();
 const CREATE_RE = /^[ \t]*create[ \t]+(?:or[ \t]+replace[ \t]+)?(?:function|procedure)[ \t]+(?:public\.)?("?[A-Za-z_][\w]*"?)[ \t]*\(/gim;
 const DROP_RE = /^[ \t]*drop[ \t]+(?:function|procedure)[ \t]+(?:if[ \t]+exists[ \t]+)?(?:public\.)?("?[A-Za-z_][\w]*"?)[ \t]*\(/gim;
+const ALTER_RE = /^[ \t]*alter[ \t]+(?:function|procedure)[ \t]+(?:if[ \t]+exists[ \t]+)?(?:public\.)?("?[A-Za-z_][\w]*"?)[ \t]*\(/gim;
 
-// Definitions in one migration's text, in order: {name, nargs, body} or {drop: name}. Lines that start with `--` never match.
+// Definitions in one migration's text, in order: {name, nargs, body}, {drop: name} or {rename: name, nargs, to}. Lines that start with `--` never match.
 export function parseMigration(sql) {
   const events = [];
   for (const m of sql.matchAll(CREATE_RE)) {
@@ -95,6 +96,11 @@ export function parseMigration(sql) {
     events.push({ at: m.index, name: unq(m[1]), nargs: countArgs(sql.slice(open + 1, close)), body: tail.slice(q.index + q[0].length, end) });
   }
   for (const m of sql.matchAll(DROP_RE)) events.push({ at: m.index, drop: unq(m[1]) });
+  for (const m of sql.matchAll(ALTER_RE)) {
+    const open = m.index + m[0].length - 1, close = matchParen(sql, open);
+    const to = close < 0 ? null : /^\s*rename\s+to\s+("?[A-Za-z_]\w*"?)/i.exec(sql.slice(close + 1));
+    if (to) events.push({ at: m.index, rename: unq(m[1]), nargs: countArgs(sql.slice(open + 1, close)), to: unq(to[1]) });
+  }
   return events.sort((a, b) => a.at - b.at);
 }
 
@@ -104,6 +110,11 @@ export function latestDefinitions(files) {
   for (const { file, sql } of files) {
     for (const e of parseMigration(sql)) {
       if (e.drop) { for (const k of [...defs.keys()]) if (defs.get(k).name === e.drop) defs.delete(k); continue; }
+      if (e.rename) { // the body goes on under the new name
+        const k = `${e.rename}/${e.nargs}`, d = defs.get(k);
+        if (d) { defs.delete(k); defs.set(`${e.to}/${e.nargs}`, { ...d, name: e.to }); }
+        continue;
+      }
       defs.set(`${e.name}/${e.nargs}`, { name: e.name, nargs: e.nargs, body: e.body, file });
     }
   }
@@ -211,13 +222,15 @@ const PATCHES = /pg_get_functiondef/i; // a migration that edits the live body h
 // added: Set of the files deployed since `accepted` was written. Returns {fail: [{key, why, ...}], patched, known, next}.
 export function judge({ rows, files, accepted, added }) {
   const defs = latestDefinitions(files);
+  const renames = files.filter((f) => added.has(f.file)).flatMap((f) => parseMigration(f.sql)).filter((e) => e.rename);
   const fail = [], patched = [], next = new Map();
   let known = 0;
   for (const r of rows) {
     const key = `${r.name}(${r.args})`, live = short(r.md5);
     const def = defs.get(`${r.name}/${r.nargs}`);
     const repo = def ? short(md5(def.body)) : '-';
-    const was = accepted.get(key);
+    const from = renames.findLast((e) => e.to === r.name && e.nargs === r.nargs)?.rename;
+    const was = accepted.get(key) ?? (from && accepted.get(`${from}(${r.args})`)); // a listed function stays listed under its new name
     const patchers = files.filter((f) => added.has(f.file) && PATCHES.test(f.sql) && namesFn(f.sql, r.name));
     const no = (why) => { fail.push({ key, why, live, was: was?.live, file: def?.file }); if (was) next.set(key, was); };
     if (r.bat_regex) fail.push({ key, why: 'BaT listing pattern used as a regular expression without the backslash', live, file: def?.file });

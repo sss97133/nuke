@@ -21,7 +21,9 @@ vi.mock('../hooks/useResearchProfileOpen', () => ({
   publicResearchVehicleId: () => null, useResearchPhotoIntent: () => () => undefined,
 }));
 vi.mock('../lib/supabase', () => ({
-  supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) },
+  supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }) }),
+    // get_vehicle_days: both photos are of the 10th where the car was
+    rpc: async () => ({ data: [{ day: '2026-09-10', kind: 'photo', n: 2, first_at: '2026-09-10T12:00:00Z', last_at: '2026-09-10T12:00:00Z' }], error: null }) },
 }));
 vi.mock('../lib/fetchVehicleImages', () => ({ fetchVehicleImages: fixture.photos }));
 vi.mock('./stacks/orderBookReader', () => ({ useOrderBook: () => ({}) }));

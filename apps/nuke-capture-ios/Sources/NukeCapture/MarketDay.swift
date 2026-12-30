@@ -13,6 +13,29 @@ struct MarketDay: Decodable {
     let usual_share: Double?
     let days: [ResultDay]
     let houses: [House]
+    // The day as it goes by. Optional: a reading without them still draws the calendar.
+    let weekday: String?
+    let upcoming, upcoming_no_reserve: Int?
+    let lots: LossyArray<Lot>?
+
+    /// One auction of the day at its closing time. The reader sends [time, code].
+    struct Lot: Decodable, Equatable {
+        enum Result: String { case met = "s", unmet = "u", noReserve = "n", open = "o", openNoReserve = "q" }
+        let ends: Date
+        let result: Result
+
+        init(_ ends: Date, _ result: Result) {
+            self.ends = ends
+            self.result = result
+        }
+
+        init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            guard let ends = ProfileClock.date(try c.decode(String.self)),
+                  let result = Result(rawValue: try c.decode(String.self)) else { throw URLError(.cannotParseResponse) }
+            self.init(ends, result)
+        }
+    }
 
     struct House: Decodable {
         let source, label: String
@@ -40,6 +63,17 @@ struct MarketDay: Decodable {
         var count: Int { met + unmet }
         var share: Double? { count > 0 ? Double(met) / Double(count) : nil }
 
+        /// The one-word answer, in the website's words. The reader's state decides it; a screen never does.
+        var word: String? {
+            switch state {
+            case "up", "up_slight": return "Green."
+            case "down", "down_slight": return "Red."
+            case "normal": return "Flat."
+            case "early": return "Too early."
+            default: return nil
+            }
+        }
+
         // The reader compares the day's mix to the weekday history of each house with enough evidence.
         var comparison: String? {
             switch state {
@@ -64,6 +98,13 @@ struct MarketDay: Decodable {
 
         var label: String {
             date.formatted(Date.FormatStyle(timeZone: MarketDay.zone).month(.abbreviated).day())
+        }
+
+        /// The day's own name. Results days are Pacific, so "today" and "yesterday" would be wrong elsewhere.
+        func name(asOf last: Slot?) -> String {
+            let days = last.map { Int(($0.date.timeIntervalSince(date) / 86_400).rounded()) } ?? 0
+            let style = Date.FormatStyle(timeZone: MarketDay.zone)
+            return date.formatted(days < 7 ? style.weekday(.wide) : style.weekday(.abbreviated).month(.abbreviated).day())
         }
     }
 
@@ -98,6 +139,51 @@ struct MarketDay: Decodable {
     static func fetch() async throws -> Self {
         let res = try await SupabaseService.client.rpc("market_day_read").execute()
         return try decode(res.data)
+    }
+}
+
+/// The day in columns of equal time, one square per lot, and the share of reserves met after each close.
+struct MarketDayTrack: Equatable {
+    let first, last: Date
+    let minutes: Int
+    let columns: [[MarketDay.Lot]]
+    /// From the fifth close with a reserve: before that one lot moves the share by 25 points.
+    let running: [Point]
+
+    struct Point: Equatable {
+        let time: Date
+        let share: Double
+    }
+
+    init?(_ lots: [MarketDay.Lot], limit: Int) {
+        let lots = lots.sorted { $0.ends < $1.ends }
+        guard let first = lots.first?.ends, let last = lots.last?.ends, limit > 1 else { return nil }
+        self.first = first
+        self.last = last
+        let span = last.timeIntervalSince(first) / 60
+        // The narrowest whole-minute column that fits the screen.
+        let minutes = max(1, Int(span) / limit + 1)
+        self.minutes = minutes
+        var columns = Array(repeating: [MarketDay.Lot](), count: Int(span) / minutes + 1)
+        for lot in lots { columns[Int(lot.ends.timeIntervalSince(first) / 60) / minutes].append(lot) }
+        self.columns = columns
+        var met = 0, closed = 0
+        running = lots.compactMap { lot in
+            guard lot.result == .met || lot.result == .unmet else { return nil }
+            closed += 1
+            if lot.result == .met { met += 1 }
+            return closed > 4 ? Point(time: lot.ends, share: Double(met) / Double(closed)) : nil
+        }
+    }
+
+    /// Where a moment sits between the first column and the end of the last, 0 to 1.
+    func position(_ time: Date) -> Double {
+        min(1, max(0, time.timeIntervalSince(first) / 60 / Double(minutes * columns.count)))
+    }
+
+    func range(_ column: Int) -> ClosedRange<Date> {
+        let start = first.addingTimeInterval(Double(column * minutes) * 60)
+        return start...start.addingTimeInterval(Double(minutes) * 60)
     }
 }
 

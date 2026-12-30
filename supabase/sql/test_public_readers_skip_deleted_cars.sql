@@ -2,6 +2,7 @@
 -- PG17, empty disposable dm_refinement_* database only. Proves 20261225090400_public_readers_skip_deleted_cars.sql: a
 -- signed-out visitor gets no deleted car, and no photo of one, from the six readers. A live car answers as before, a
 -- merged car keeps its work receipt, a private car stays closed, and the people tied to a car lose nothing.
+-- Also 20261230151220_day_receipt_photo_policy.sql: the photos of a day follow the read policy on the photo table.
 -- Run: scripts/ci/run-db-contracts.sh test_public_readers_skip_deleted_cars.sql
 \set ON_ERROR_STOP on
 SET client_min_messages = notice;
@@ -208,6 +209,53 @@ SELECT public.t_assert(count(*) = 10 AND bool_and(after ->> 'money_masked' = 'fa
  WHERE car <> 'unknown' AND who IN ('its uploader', 'a contributor');
 SELECT public.t_assert(count(*) = 6 AND bool_and(a.shape = b.shape) AND bool_and(a.body <> b.body),
   'names, arguments, columns, settings, owner and grants are what they were') FROM public.t_facts a JOIN public.t_facts_before b USING (fn);
+
+-- 20261230151220: the photos of a day follow the read policy on the photo table. One photo in every state on the live car's day, the policy as it is
+-- live, and the two lists side by side for each caller.
+INSERT INTO public.vehicle_images (vehicle_id, image_url, taken_at, vision_gate_status, is_sensitive, is_superseded, is_duplicate)
+SELECT v.id, 'https://example.invalid/' || p.name || '.jpg', '2026-06-01 13:00+00', p.gate::public.vision_gate_status, p.sensitive, p.superseded, p.dup
+  FROM public.vehicles v CROSS JOIN (VALUES ('approved', 'approved', false, false, false), ('pending', 'pending', NULL, NULL, NULL),
+         ('unchecked', 'review_needed', false, false, false), ('uncheckedpaper', 'review_needed', true, false, false), ('paper', 'approved', true, false, false),
+         ('personal', 'rejected_personal', false, false, false), ('othercar', 'rejected_misattributed', false, false, false),
+         ('moved', 'approved', false, true, false), ('copy', 'approved', false, false, true)) p(name, gate, sensitive, superseded, dup)
+ WHERE v.vin = 'ALD70LIVE1';
+ALTER TABLE public.vehicle_images ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Users can view images for public vehicles" ON public.vehicle_images FOR SELECT USING (
+  COALESCE(is_sensitive, false) = false AND COALESCE(is_superseded, false) = false
+  AND (vision_gate_status IS NULL OR vision_gate_status <> ALL (ARRAY['rejected_personal'::vision_gate_status, 'rejected_misattributed'::vision_gate_status, 'review_needed'::vision_gate_status]))
+  AND EXISTS (SELECT FROM public.vehicles v WHERE v.id = vehicle_images.vehicle_id AND vehicle_publicly_readable(v.is_public, v.deleted_at, v.merged_into_vehicle_id)));
+GRANT SELECT ON public.vehicle_images TO anon, authenticated;
+GRANT SELECT (id, vin, is_public, deleted_at, merged_into_vehicle_id) ON public.vehicles TO anon, authenticated;
+CREATE FUNCTION public.t_names(urls jsonb) RETURNS text LANGUAGE sql AS
+  $$ SELECT string_agg(substring(u FROM '([a-z]+)\.jpg'), ' ' ORDER BY substring(u FROM '([a-z]+)\.jpg')) FROM jsonb_array_elements_text(urls) u $$;
+CREATE FUNCTION public.t_day(p_who text) RETURNS text LANGUAGE sql AS
+  $$ SELECT public.t_names(jsonb_path_query_array(public.t_receipt_of('live', p_who), '$.photos[*].image_url')) $$;
+-- What the photo table itself gives a visitor and a signed-in stranger that day. A copy is hidden by every reader, not by the policy.
+CREATE FUNCTION public.t_table(p_role text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE r text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  EXECUTE format('SET LOCAL ROLE %I', p_role);
+  SELECT public.t_names(jsonb_agg(i.image_url)) INTO r FROM public.vehicle_images i JOIN public.vehicles v ON v.id = i.vehicle_id
+   WHERE v.vin = 'ALD70LIVE1' AND i.taken_at::date = '2026-06-01' AND i.is_duplicate IS NOT TRUE;
+  RESET ROLE;
+  RETURN r;
+END $$;
+SELECT public.t_assert(public.t_day('a visitor') <> public.t_table('anon'), 'before, the two lists differ');
+CREATE TABLE public.t_day_before AS SELECT who, public.t_day(who) AS photos, md5(pg_get_functiondef('public.get_daily_work_receipt(uuid,date)'::regprocedure)) AS body
+  FROM unnest(ARRAY['its uploader', 'a contributor']) who;
+\ir ../migrations/20261230151220_day_receipt_photo_policy.sql
+SELECT public.t_assert(public.t_table('anon') = 'approved live pending' AND public.t_day('a visitor') = public.t_table('anon'),
+  'a visitor gets on the day page the photos the photo table gives them');
+SELECT public.t_assert(public.t_day('a stranger') = public.t_table('authenticated'), 'so does a signed-in stranger');
+SELECT public.t_assert(public.t_receipt_of('live', 'a visitor') ->> 'photo_count' = '3', 'and the count is the count of that list');
+SELECT public.t_assert(count(*) = 2 AND bool_and(photos = 'approved live paper pending unchecked uncheckedpaper' AND public.t_day(who) = photos),
+  'its uploader and a contributor still see what waits for a check, and never a photo of something else') FROM public.t_day_before;
+SELECT public.t_assert(count(*) = 5 AND bool_and(public.t_receipt_of(r.car, r.who) IS NOT DISTINCT FROM r.after), 'no other car''s receipt changes for a visitor')
+  FROM public.t_receipt r WHERE r.who = 'a visitor' AND r.car <> 'live';
+\ir ../rollbacks/20261230151220_day_receipt_photo_policy_down.sql
+SELECT public.t_assert(count(*) = 2 AND bool_and(md5(pg_get_functiondef('public.get_daily_work_receipt(uuid,date)'::regprocedure)) = body),
+  'its rollback puts the function back word for word') FROM public.t_day_before;
 
 -- It refuses to replace a version it was not written from.
 CREATE OR REPLACE FUNCTION public.vehicles_by_filters(p_filters jsonb DEFAULT '{}'::jsonb, p_limit integer DEFAULT 60)

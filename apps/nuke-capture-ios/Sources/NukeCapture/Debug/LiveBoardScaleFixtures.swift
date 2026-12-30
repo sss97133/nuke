@@ -72,6 +72,8 @@ enum LiveBoardScaleFixtures {
         if name == "classified_ask_board", ProcessInfo.processInfo.environment["NUKE_FIXTURE_ASKS"] == "1" {
             return asking(args)
         }
+        if let phase = ProcessInfo.processInfo.environment["NUKE_FIXTURE_DAY"],
+           let answer = MarketDayFixtures.respond(name, phase: phase) { return answer }
         if ProcessInfo.processInfo.environment["NUKE_FIXTURE_WEEK"] == "1" {
             let now = Date()
             let clock = ISO8601DateFormatter()
@@ -111,6 +113,7 @@ enum LiveBoardScaleFixtures {
                 return (200, json(["v": 1, "day": date, "timezone": MarketDay.zone.identifier, "as_of": clock.string(from: now),
                                    "met": 0, "unmet": 0, "unscored": 0, "no_reserve_sold": 0, "awaiting": 0,
                                    "state": "unknown", "houses": [], "days": []]))
+            case "treemap_by_brand", "treemap_brand_market": return MarketDayFixtures.respond(name, phase: "closed")
             default: break
             }
         }

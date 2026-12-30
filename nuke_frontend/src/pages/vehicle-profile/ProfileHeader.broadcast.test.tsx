@@ -111,7 +111,7 @@ async function openRecording(expectedLot: string | null = 'S138', label = 'Mecum
   expect(requests.find(r => r.path.endsWith('/rpc/vehicle_profile_read'))?.body).toEqual({ p_vehicle_id: vehicleId });
   expect(requests.find(r => r.path.endsWith('/rpc/vehicle_identity_artwork'))?.body).toEqual({ p_vehicle_id: vehicleId });
   // The activity clock's own read of the contribution days (photos, work, paper), once per mount.
-  expect(requests.find(r => r.path.endsWith('/rpc/get_vehicle_contribution_days'))?.body).toEqual({ p_vehicle_id: vehicleId });
+  expect(requests.find(r => r.path.endsWith('/rpc/get_vehicle_days'))?.body).toEqual({ p_vehicle_id: vehicleId });
   expect(requests).toHaveLength(6);
   return document.querySelector('iframe')?.getAttribute('src') ?? null;
 }

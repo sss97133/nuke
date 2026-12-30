@@ -20,6 +20,8 @@ import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { withTimeout } from '../../lib/withTimeout';
 import { publicObservationData, publicObservationArtifact, publicCowlTagExtract, OBSERVATION_PRIVACY_NOTICE } from './observationPrivacy';
 import CowlTagExtract from './CowlTagExtract';
+import { useContributionDays } from './useContributionDays';
+import { photoDayAt } from './vehicleDays';
 import { readNativeListingHistory, nativeListingObservationData } from './auctionEvidenceDisplay';
 
 interface ObservationRow {
@@ -320,7 +322,8 @@ const ObservationPageContent: React.FC<{ publicViewer: boolean }> = ({ publicVie
     ? `${vehicle.year ?? ''} ${vehicle.make ?? ''} ${vehicle.model ?? ''} ${vehicle.trim ?? ''}`.replace(/\s+/g, ' ').trim()
     : 'Vehicle';
 
-  const observedDate = obs?.observed_at?.slice(0, 10) || '';
+  const days = useContributionDays(obs ? vehicleId : undefined);
+  const observedDate = photoDayAt(days, obs?.observed_at)?.day ?? obs?.observed_at?.slice(0, 10) ?? '';
   const obsTitle = useMemo(() => {
     if (!obs) return '';
     return `${labelCase(obs.kind)} observation`;

@@ -7,7 +7,7 @@ import { ListingSummary, listingTerms } from './ListingSummary';
 import './ClassifiedArrivals.css';
 import { ASK_SORTS, ASK_TIERS, ASK_WINDOWS, type AskRow, type AskSort, type AskTier, TIER_NAMES, readAskBoard, useAskBoard } from './useAskBoard';
 import { type PhotoFrame, photoList, useListingPhotos } from './useListingPhotos';
-import { type PositionRead, headline, milesLine, placement, priceShare, spreadLine, venuePrices, years } from './askPosition';
+import { type PositionRead, headline, mileageComparison, placement, priceShare, spreadLine, venuePrices, years } from './askPosition';
 import { type ListingRead, readLines, requestListingRead } from './analyzeListing';
 import { arrivalsAfter, captureFreshness, freshness, listingAgeLabel, newestOf, tidyName } from './listingLabels';
 export { ageOf, arrivalsAfter, captureFreshness, freshness, listedAt, listingAgeLabel, listingFacts, newestOf, tidyName } from './listingLabels';
@@ -130,7 +130,8 @@ function SaleSample({ position }: { position: PositionRead }) {
 function AskPlacement({ ask, position }: { ask: number | null; position?: PositionRead | null }) {
   if (!position) return null;
   const head = headline(position);
-  const miles = milesLine(position.sold, 'sales') ?? milesLine(position.asked, 'asks');
+  const miles = mileageComparison(position.sold, 'sales', position.family)
+    ?? mileageComparison(position.asked, 'asks', position.family);
   // Keep the board's chosen comparison first. The other group has its own
   // denominator and can cover different years or land at the opposite end.
   const order: ('asks' | 'sales')[] = head?.basis === 'asks' ? ['asks', 'sales'] : ['sales', 'asks'];
@@ -164,7 +165,14 @@ function AskPlacement({ ask, position }: { ask: number | null; position?: Positi
   return <details className="market-ask__position">
     <summary><Text role="label">Compare prices</Text></summary>
     {groups}
-    {miles && <Text role="caption" as="div">{miles}</Text>}
+    {miles && <div className="market-ask__mileage" role="group" aria-label={miles.group}>
+      <Text role="label" as="div" className="market-ask__mileage-title">{miles.group}</Text>
+      <Text role="caption" as="div" className="market-ask__reading">{miles.reading}</Text>
+      {miles.dates && <Text role="caption" as="div" className="market-ask__dates">
+        <span>Mileage calculated <time dateTime={miles.dates.mileage}>{miles.dates.mileage}</time></span>
+        <span>{miles.dates.priceLabel} prices calculated <time dateTime={miles.dates.prices}>{miles.dates.prices}</time></span>
+      </Text>}
+    </div>}
     <SaleSample position={position} />
   </details>;
 }

@@ -19,6 +19,36 @@ optional relationship `inventory_status` → account observation →
 title qualifications remain on each card. Without an explicit inventory statement,
 current/past personal ownership provides a fallback; other roles remain unclassified.
 
+### Checking what a record establishes
+
+| Question | Follow the evidence | Check before using the result |
+|---|---|---|
+| What did the provider start under? | `work_order_start_terms` → `start_work` → `work_order_work_starts` → `read_work_order_job_path` → `work_order_job_path_read` | Check the assignment, basis and hash. An offer-based start can coexist with a pending quote. Confirm the current quote separately before relying on its acceptance. |
+| Who signed off on the result? | `work_order_completion_attestations` → `work_order_completion_acceptances` | Match the provider statement to the customer's acceptance by ID and hash. Attached images and a completed status cannot substitute for either signature. Payment is separate. |
+| What does the contractor stand behind? | `contractor_work_contributions` → `provider_record_snapshot` → `confirm_provider_record` → `my_suggested_provider_links` | Changing reported hours invalidates the old match. Changing only the image leaves it intact. An image and a vehicle label do not identify a receipt line. |
+| Who supplied the image? | `organization_images` → `contractor_work_contributions.source_image_id` | Check for both records. A filename can trigger work-order handling. An uploader and a technician can be different people. |
+| Why are the lines missing? | `receipt_line_sources` → `receipt_itemise_retained` → `receipt_itemisation_outcomes` | A duplicate can be held while a sibling carries the items. A changed rule alone leaves the saved reading unchanged. Check `receipt_document_kind_rules` separately. A quote can have lines yet supply no work. |
+| Which paper supports a work day? | `receipt_vehicle_links` + `receipt_items` → `receipt_work_lines` → proposed correlations in `garage_derivation_evidence` → `get_vehicle_receipt_work_context` | Check the active link and document kind. A quote can have a vehicle link and still contribute no work. The day reader filters images and limits amounts by viewer. |
+| Whose work appears on this day? | `library_inventory` → `library_place_cells` → `library_career_map`. Vehicle sessions separately use `work_session_capture_sources`. | A private place name cannot establish employment. A received photo can depict work someone else performed. |
+| Which car does a phone album stand for? | `image_sets` list → `library_inventory` → `vehicle_images` filings → `evidence_links` → `v_photo_album_cars` | Only `verdict = 'settled'` on the leading row answers it. `read_at` is when the phone last sent the album. `album_sync_map.vehicle_id` can name a deleted car. |
+| How much did the parts cost? | Receipt extraction → `work_session_parts.total_cost` → `finalize_work_session` | A missing line total can fall back to a single unit price even for multiple units. Verify the receipt. |
+| Who has evidence of a skill? | `capability_evidence_map` → `actor_capability_basis` → `actor_capabilities` → provider profile | Check attribution and conflicts. A pending technician affiliation in `organization_contributors` grants no active membership. |
+| Did the worker act? | `agent_registry` → `agent_tasks` → claimed result → check the affected record | The SQL claimant checks known prerequisites. The direct launcher can skip them. A read message or a claim alone cannot prove completion. |
+| What did the assistant contribute? | `vehicle_observations` → `agent_usage_tick` → `agent_vehicle_facts` → `my_agent_outputs` | Look for a dated `agent_vehicle_fact_folds` record before interpreting zero. The signed-in reader can show a subset. |
+| Does the production number apply here? | `vehicle_production_data` → `private.card_production_scope_reviews` → `vehicle_card_production_evidence` → `card_production_rarity_scale` | A reference can appear without a mark. The valuation function reads the underlying table separately. |
+
+[Source locations and counterexamples](../../../../scripts/discovery/purpose-traces.json) accompany the PostgreSQL table and column descriptions. [Check the catalog](../../../../supabase/sql/test_evidence_field_descriptions.sql) after changing these tables.
+
+The existing daily `application-descriptions` check in `v_done_checks` counts missing PostgreSQL descriptions across public, private, civic, island, lofficiel and ui_registry. Each table and each live column counts once. Partition children are excluded and retained backups are included. A smaller gap can also reflect dropped fields. Verify the changed descriptions against the cited source.
+
+### Checking a market comparison or a wiring plan
+
+| Question | Follow the evidence | Check before using the result |
+|---|---|---|
+| Did someone pay this amount? | `listing_snapshots` → match the listing and vehicle → `vehicle_events` and `auction_events` → comparable sale reader | A listing ask, a high bid without a sale and seller proceeds represent different amounts. A later listing can belong to the same car. |
+| Has the market moved? | Qualifying sales → `record_family_price_index` → `family_price_index_read` | Check the mix of cars, fitted range, period and age of the series before comparing with the raw median. |
+| Does the proposed wiring exist on this vehicle? | `factory_harness_circuits` and `device_pin_maps` → compare with design endpoints, wire ends and routing → check `harness_evidence` and `harness_build_events` | A catalog part, designed route or recorded build step cannot establish installed condition. Unknown stock can appear unavailable in the browser. |
+
 ---
 
 ## Table of Contents

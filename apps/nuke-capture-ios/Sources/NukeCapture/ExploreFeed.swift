@@ -82,8 +82,18 @@ struct ExploreFeedItem: Identifiable, Equatable {
     /// The auction house on a lot of the second live read; nil on a Bring a Trailer lot and on every ask.
     var house: String? = nil
 
+    /// Bids on this lot so far, from its own reader. Nil when it didn't record them.
+    var bidCount: Int? = nil
+    /// The board says nobody has bid yet (LiveAuction.hasNoBids). An empty amount alone doesn't.
+    var noBidsYet = false
+    /// What a lot nobody has bid on opens at. `amount` stays empty: it isn't a bid.
+    var openingPrice: Double? = nil
+
     var displayedAmount: String {
-        if kind == .live, (amount ?? 0) <= 0 { return "Amount unavailable" }
+        if kind == .live, (amount ?? 0) <= 0 {
+            guard noBidsYet else { return "Amount unavailable" }
+            return openingPrice.map { LiveMoney.text($0, currency: currency) } ?? "No bids yet"
+        }
         return LiveMoney.text(amount, currency: currency)
     }
 
@@ -174,7 +184,7 @@ struct ExploreFeedItem: Identifiable, Equatable {
         }
         if let name = lot.houseName { source = name }
         var item = ExploreFeedItem(id: "live:" + lot.id, kind: .live, title: lot.headline, image: lot.imageUrl,
-                        amount: lot.currentBid, amountLabel: "Current bid", endsAt: lot.endsAtDate,
+                        amount: lot.currentBid, amountLabel: lot.hasNoBids && lot.openingPrice != nil ? "Opens at" : "Current bid", endsAt: lot.endsAtDate,
                         source: source, location: nil, facts: lot.noReserve ? "No reserve" : nil,
                         seen: nil, vehicleId: lot.vehicleUUID, year: lot.year, make: lot.make, model: lot.model,
                         // No listedAt: the board's listed_at is vehicles.created_at (when Nuke first wrote the row), not
@@ -187,6 +197,9 @@ struct ExploreFeedItem: Identifiable, Equatable {
                         band: lot.band)
         item.house = lot.house
         item.currency = lot.currency
+        item.bidCount = lot.bidCount
+        item.noBidsYet = lot.hasNoBids
+        if lot.hasNoBids { item.openingPrice = lot.openingPrice }
         return item
     }
 
@@ -1471,8 +1484,8 @@ struct ExploreCardOverlay: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        // Liquid Glass on the control layer only: the price chip is a control (it opens the evidence).
-        .glassEffect(tappable ? .regular.interactive() : .regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // Liquid Glass only while the chip is a button (it opens the evidence); with nothing to open it is a reading.
+        .modifier(PriceChipGround(tappable: tappable))
         .frame(minHeight: NukeSize.minTap)
         .contentShape(Rectangle())
     }
@@ -1483,7 +1496,7 @@ struct ExploreCardOverlay: View {
 
     /// Shared with the Liquid Glass card (ExploreGlassCard.swift) so both cards say the same thing.
     static func priceLabel(item: ExploreFeedItem, now: Date) -> String {
-        guard item.kind == .live else { return item.amountLabel }
+        guard item.kind == .live, !item.noBidsYet else { return item.amountLabel }
         if item.liveStatusUnavailable {
             return item.recordUpdatedAt.map { "Bid on record · " + ExploreAnalytics.ago($0, now: now) } ?? "Bid on record"
         }
@@ -1500,7 +1513,20 @@ struct ExploreCardOverlay: View {
         .font(.nukePill.monospacedDigit())
         .foregroundStyle(Color.red)
         .padding(.horizontal, 10).padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .nukePlate(in: Capsule(), onPhoto: true)
+    }
+}
+
+private struct PriceChipGround: ViewModifier {
+    let tappable: Bool
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        if tappable {
+            content.glassEffect(.regular.interactive(), in: shape) // glass-control: price button
+        } else {
+            content.nukePlate(in: shape, onPhoto: true)
+        }
     }
 }
 

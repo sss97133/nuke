@@ -67,7 +67,8 @@ function listingFrom(read: ProfileRead, listing?: ListingDisplayContext): Listin
 function withPriceDay({ price, priceLabel }: Pick<MastheadRead, 'price' | 'priceLabel'>): Masthead['price'] {
   if (!price?.observed_at) return price ?? null;
   const kind = price.source.method;
-  if (!((kind === 'bid' && priceLabel === 'High bid') || (kind === 'sold' && priceLabel === 'Last recorded sale'))) return price;
+  const sale = kind === 'sold' && (priceLabel === 'Last recorded sale' || priceLabel === 'Last recorded sale · currency unrecorded');
+  if (!sale && !(kind === 'bid' && priceLabel === 'High bid')) return price;
   const on = /^(\d{4}-\d{2}-\d{2})(?:T00:00:00(?:\.0+)?(?:Z|\+00:00))?$/.exec(price.observed_at)?.[1];
   return on ? { ...price, priceEvent: { kind, on } } : price;
 }

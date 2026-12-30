@@ -123,31 +123,32 @@ export default function TechInbox({ technicianId }: TechInboxProps) {
 
       setImages(formattedImages);
 
-      // Load notes from telegram
+      // Load notes from telegram: row security gives the caller's own. vehicle_notes has no foreign key to
+      // vehicles, so the cars are read apart (an embed fails and takes the whole inbox with it).
       const { data: noteData, error: noteError } = await supabase
         .from('vehicle_notes')
-        .select(`
-          id,
-          note,
-          created_at,
-          vehicle_id,
-          vehicles!inner(year, make, model, vin)
-        `)
+        .select('id, note, created_at, vehicle_id')
         .eq('source', 'telegram')
         .order('created_at', { ascending: false })
         .limit(100);
 
       if (noteError) throw noteError;
 
+      const { data: noteCars } = await supabase
+        .from('vehicles')
+        .select('id, year, make, model, vin')
+        .in('id', [...new Set((noteData || []).map((n: any) => n.vehicle_id).filter(Boolean))]);
+      const carOf = new Map((noteCars || []).map((v: any) => [v.id, v]));
+
       const formattedNotes: TelegramNote[] = (noteData || []).map((n: any) => ({
         id: n.id,
         note: n.note,
         created_at: n.created_at,
         vehicle_id: n.vehicle_id,
-        vehicle_year: n.vehicles?.year,
-        vehicle_make: n.vehicles?.make,
-        vehicle_model: n.vehicles?.model,
-        vehicle_vin: n.vehicles?.vin
+        vehicle_year: carOf.get(n.vehicle_id)?.year ?? null,
+        vehicle_make: carOf.get(n.vehicle_id)?.make ?? null,
+        vehicle_model: carOf.get(n.vehicle_id)?.model ?? null,
+        vehicle_vin: carOf.get(n.vehicle_id)?.vin ?? null
       }));
 
       setNotes(formattedNotes);

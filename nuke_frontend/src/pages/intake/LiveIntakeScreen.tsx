@@ -51,6 +51,8 @@ interface SessionRow {
   id: string;
   vehicle_id: string;
   vehicle_name: string | null;
+  /** the last day the session touches, where the car was */
+  day?: string;
   session_date: string;
   title: string | null;
   image_count: number | null;
@@ -68,7 +70,7 @@ interface IntakeState {
 
 function dayOf(ts: string | null): string {
   if (!ts) return 'UNDATED';
-  return ts.slice(0, 10);
+  return new Date(ts).toLocaleDateString('en-CA');
 }
 
 function clockOf(ts: string | null): string {
@@ -417,7 +419,7 @@ const LiveIntakeScreen: React.FC = () => {
                 </div>
                 <div style={S.cardBody}>
                   <div style={S.cardMeta}>
-                    <Link to={`/vehicle/${fr.vehicle_id}/day/${dayOf(fr.taken_at)}`} style={S.link}>
+                    <Link to={`/vehicle/${fr.vehicle_id}${fr.taken_at ? `?at=${encodeURIComponent(fr.taken_at)}` : ''}`} style={S.link}>
                       DAY {dayOf(fr.taken_at)}
                     </Link>
                     <Link to={`/vehicle/${fr.vehicle_id}`} style={S.link}>
@@ -453,8 +455,8 @@ const LiveIntakeScreen: React.FC = () => {
           {sessions.map((s) => (
             <div key={s.id} style={S.sessionRow}>
               <div style={S.cardMeta}>
-                <Link to={`/vehicle/${s.vehicle_id}/day/${s.session_date}`} style={S.link}>
-                  {s.session_date}
+                <Link to={`/vehicle/${s.vehicle_id}/day/${s.day ?? s.session_date}`} style={S.link}>
+                  {s.day ?? s.session_date}
                 </Link>
                 <Link to={`/vehicle/${s.vehicle_id}`} style={S.link}>
                   {s.vehicle_name ?? s.vehicle_id.slice(0, 8)}

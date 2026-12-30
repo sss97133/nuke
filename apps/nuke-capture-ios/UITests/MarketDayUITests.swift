@@ -260,6 +260,13 @@ final class MarketDayUITests: XCTestCase {
         let app = open(week: true)
         let chart = app.descendants(matching: .any)["market.series.plot"].firstMatch
         XCTAssertTrue(chart.waitForExistence(timeout: 12))
+        // The day and the makes come first, so the chart can start below the screen.
+        let clear = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 100)
+        for _ in 0..<8 where chart.frame.maxY > clear.maxY {
+            app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.62))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.38)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(chart.isHittable && chart.frame.minY >= clear.minY)
         let opening = chart.value as? String
         XCTAssertTrue(opening?.contains("Previous week") == true)
         let start = chart.coordinate(withNormalizedOffset: .init(dx: 0.12, dy: 0.5))
@@ -283,9 +290,15 @@ final class MarketDayUITests: XCTestCase {
         XCTAssertTrue(app.buttons["market.series.info"].waitForExistence(timeout: 8))
 
         let y = chart.frame.minY
-        let up = chart.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.65))
-        up.press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.05)))
-        XCTAssertTrue(!chart.exists || !chart.isHittable || chart.frame.minY < y - 70)
+        func moved() -> Bool { !chart.exists || !chart.isHittable || abs(chart.frame.minY - y) > 70 }
+        func drag(from: Double, to: Double) {
+            chart.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: from))
+                .press(forDuration: 0.15, thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: to)))
+        }
+        // A drag up or down that starts on the chart moves the page, towards whichever side has more of it.
+        drag(from: 0.35, to: 0.92)
+        if !moved() { drag(from: 0.65, to: 0.05) }
+        XCTAssertTrue(moved())
         XCTAssertFalse(latest.exists)
         XCTAssertTrue(app.descendants(matching: .any)["market.history"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertFalse(app.buttons["market.retry"].exists)

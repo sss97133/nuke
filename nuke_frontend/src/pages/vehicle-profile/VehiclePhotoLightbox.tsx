@@ -21,6 +21,8 @@ import { fetchVehicleImages } from '../../lib/fetchVehicleImages';
 import { ViewerReadInvalidatedError } from '../../lib/viewerScopedInflight';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { isBatHosted } from './auctionSequence';
+import { useContributionDays } from './useContributionDays';
+import { photoDayAt } from './vehicleDays';
 import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 import './VehiclePhotoLightbox.css';
 
@@ -154,6 +156,7 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
   const cacheKey = JSON.stringify([user?.id ?? null, vehicleId]);
   const beginPhoto = useResearchPhotoIntent(publicResearchVehicleId(vehicleId, vehicle));
   const [target, setTarget] = useState<PhotoTarget | null>(null);
+  const days = useContributionDays(target ? vehicleId : undefined);
   const activeTarget = useRef<PhotoTarget | null>(null);
   const [photoIndex, setPhotoIndex] = useState<{
     key: string;
@@ -396,11 +399,9 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
     );
   }
 
-  // Day membership (for the "PART OF" link) from the cached index.
-  const dayStr = current?.taken_at ? String(current.taken_at).slice(0, 10) : null;
   const single = complete && !!current && rows?.length === 0;
-  const dayCount = single ? 1 : dayStr && complete && index >= 0 && rows
-    ? rows.filter(r => String(r.taken_at || '').slice(0, 10) === dayStr).length : 0;
+  // The day this photo is part of, where the car was: only a photo of the complete gallery is part of one.
+  const photoDay = single || (complete && index >= 0) ? photoDayAt(days, current?.taken_at) : null;
   const takenLabel = current?.taken_at
     ? new Date(current.taken_at).toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
     : null;
@@ -485,13 +486,13 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
             {copies > 1 && <div className="vp-photo-copies">{copies} records share this URL</div>}
           </div>
         )}
-        {dayStr && dayCount > 0 && (
+        {photoDay && (
           <div className="vp-photo-day">
             <div className="vp-photo-key">PART OF</div>
             <button
-              onClick={() => { close(); openVehicleDay(dayStr); }}
+              onClick={() => { close(); openVehicleDay(photoDay.day); }}
             >
-              {dayStr} — {dayCount} PHOTO{dayCount === 1 ? '' : 'S'}
+              {photoDay.day} — {photoDay.n} PHOTO{photoDay.n === 1 ? '' : 'S'}
             </button>
           </div>
         )}

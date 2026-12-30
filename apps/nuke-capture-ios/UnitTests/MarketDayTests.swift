@@ -37,6 +37,62 @@ final class MarketDayTests: XCTestCase {
         XCTAssertThrowsError(try MarketDay.decode(Data(wire.replacingOccurrences(of: "America/Los_Angeles", with: "UTC").utf8)))
     }
 
+    private func lots(_ codes: String, every seconds: TimeInterval) -> [MarketDay.Lot] {
+        codes.enumerated().map { MarketDay.Lot(now.addingTimeInterval(Double($0.offset) * seconds), .init(rawValue: String($0.element))!) }
+    }
+
+    func testEveryLotKeepsItsPlaceInTimeAndTheColumnsFitTheScreen() throws {
+        for (count, seconds) in [(1, 60.0), (150, 66), (331, 113), (900, 95)] {
+            let day = lots(String(repeating: "s", count: count), every: seconds)
+            let track = try XCTUnwrap(MarketDayTrack(day.reversed(), limit: 45))
+            XCTAssertLessThanOrEqual(track.columns.count, 45)
+            XCTAssertEqual(track.columns.flatMap { $0 }, day, "\(count)")
+            for (i, column) in track.columns.enumerated() {
+                for lot in column {
+                    XCTAssertTrue(track.range(i).contains(lot.ends))
+                    XCTAssertEqual(Int(track.position(lot.ends) * Double(track.columns.count) + 1e-9), i)
+                }
+            }
+        }
+        XCTAssertNil(MarketDayTrack([], limit: 45))
+    }
+
+    func testTheRunningShareLeavesOutNoReserveAndOpenLotsAndStartsAtTheFifthClose() throws {
+        let track = try XCTUnwrap(MarketDayTrack(lots("snsuqsuosn", every: 60), limit: 45))
+        // s, s, u, s, u, s close with a reserve: the fifth is the second u, the sixth the last s.
+        XCTAssertEqual(track.running.map(\.share), [3.0 / 5, 4.0 / 6])
+        XCTAssertEqual(track.running.first?.time, now.addingTimeInterval(360))
+    }
+
+    func testTheHeadlineSaysWhichDayItIsAboutAndOnlyTodayClaimsAUsualShare() throws {
+        func read(_ phase: String) throws -> MarketDay {
+            try MarketDay.decode(MarketDayFixtures.day(phase, now: ProfileClock.date("2026-12-30T21:00:00Z")!))
+        }
+        func line(_ day: MarketDay, _ slot: MarketDay.Slot?) -> String { MarketFront.sentence(slot, today: day.calendar.last, day: day) }
+        let closed = try read("closed")
+        XCTAssertEqual(closed.lots?.elements.count, 150)
+        XCTAssertEqual(line(closed, closed.calendar.last), "Wednesday: 50% of reserves met, usually 61%.")
+        XCTAssertEqual(closed.calendar.last?.result?.word, "Red.")
+        XCTAssertTrue(line(try read("open"), try read("open").calendar.last).hasPrefix("Wednesday so far: "))
+        let before = try read("before")
+        XCTAssertNil(before.calendar.last?.result)
+        let finished = before.calendar.last { $0.result != nil }
+        XCTAssertEqual(line(before, finished), "Tuesday: 53% of reserves met, below usual.")
+        XCTAssertEqual(line(before, before.calendar[0]), "Mon, Nov 30: 71% of reserves met, above usual.")
+        XCTAssertEqual(line(before, before.calendar.last), "Wednesday: no reserve auctions closed.")
+    }
+
+    func testAReadingWithAnUnknownLotCodeKeepsTheOthers() throws {
+        let wire = #"""
+        {"v":1,"day":"2026-12-27","timezone":"America/Los_Angeles","as_of":"2026-12-27T20:37:56Z","met":1,"unmet":0,"unscored":0,
+         "no_reserve_sold":0,"awaiting":0,"state":"early","houses":[],"days":[],
+         "lots":[["2026-12-27T20:00:00+00:00","s"],["2026-12-27T20:01:00+00:00","z"],["2026-12-27T20:02:00+00:00","o"]]}
+        """#
+        let day = try MarketDay.decode(Data(wire.utf8))
+        XCTAssertEqual(day.lots?.elements.map(\.result), [.met, .open])
+        XCTAssertEqual(day.today.word, "Too early.")
+    }
+
     private func receipt(_ changes: [String: Any] = [:]) -> [String: Any] {
         let defaults: [String: Any] = [
             "id": "test-1", "vehicle_id": "00000000-0000-4000-9000-000000000002",

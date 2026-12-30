@@ -1,5 +1,6 @@
 /**
- * concierge-partner: a partner shop's own catalogue, kept in concierge_products.
+ * concierge-partner: a shop's own catalogue, kept in concierge_products. A partner's Shopify feed, or the store API that a WooCommerce shop
+ * publishes for anyone (channel woocommerce): that shop did not sign up, so its pieces are T2 and never for sale here.
  *
  *   register {org_id, channel, endpoint?, mandate?, access_tier?, consent?, crawler_signature? | token?}
  *            a shop's grant becomes a connection. Sent again, it changes only what it names: that is how a shop's crawler signature
@@ -7,17 +8,18 @@
  *   sync     {connection_id}           reads that one shop and lands it
  *   status   {connection_id | org_id}  the connection, its last runs, its live pieces
  *
- * feed.ts reads the shop. concierge_partner_land lands the reading in one transaction: a changed piece is superseded by its new
- * row, never overwritten, and a piece is closed only when the shop's whole catalogue was read. concierge_partner_miss records a shop
- * that refused, with when to ask again. A shop's refusal answers 200 with ok false: it is on the connection and in the job's own
- * check (concierge_partner_feeds_check). A 5xx is our own failure.
+ * feed.ts reads a Shopify shop, store.ts a WooCommerce one. concierge_partner_land lands the reading in one transaction: a changed piece
+ * is superseded by its new row, never overwritten, and a piece is closed only when the shop's whole catalogue was read.
+ * concierge_partner_miss records a shop that refused, with when to ask again. A shop's refusal answers 200 with ok false: it is on the
+ * connection and in the job's own check (concierge_partner_feeds_check). A 5xx is our own failure.
  * Caller: cron concierge-partner-sync, one shop a call (service key). Migration 20261230093700_concierge_partner_feed_land.sql.
  */
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { isServiceCaller, requireWriteAuth, writeAuthResponse } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { keyOf, readShop, text } from "./feed.ts";
+import { type Io, keyOf, readShop, text } from "./feed.ts";
+import { readStore } from "./store.ts";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -70,7 +72,7 @@ Deno.serve(async (req) => {
     if (!conn) return json({ error: "connection not found" }, 404);
     if (conn.status === "revoked") return json({ error: "connection revoked" }, 409);
     const shop = (conn.endpoint ?? "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-    if (conn.channel !== "shopify" || !shop) return json({ error: `no feed to read: channel ${conn.channel}, endpoint ${shop || "none"}` }, 422);
+    if (!["shopify", "woocommerce"].includes(conn.channel) || !shop) return json({ error: `no feed to read: channel ${conn.channel}, endpoint ${shop || "none"}` }, 422);
 
     const { data: run, error: unopened } = await db.from("concierge_partner_sync_runs").insert({ connection_id: conn.id }).select("id").single();
     if (unopened) return json({ error: `the run could not be opened: ${unopened.message}` }, 500);
@@ -82,11 +84,12 @@ Deno.serve(async (req) => {
     };
     try {
       const secret = conn.credential_secret_id ? await call("concierge_read_partner_secret", { p_connection_id: conn.id }) : null;
-      const { pieces, reading } = await readShop(shop, keyOf(secret), {
+      const io: Io = {
         // Not archiveFetch: it goes out under a browser's name, and hides the headers a refusal comes with.
         get: (u, init) => fetch(u, init), // guardrail-allow: raw-fetch (a shop is asked under our own name or not at all)
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)), now: () => Date.now(),
-      });
+      };
+      const { pieces, reading } = conn.channel === "woocommerce" ? await readStore(shop, io) : await readShop(shop, keyOf(secret), io);
       return json(pieces.length
         ? await call("concierge_partner_land", { p_run: run.id, p_rows: pieces, p_reading: reading })
         : await call("concierge_partner_miss", { p_run: run.id, p_error: reading.stopped ?? "the shop publishes no pieces", p_reading: reading }));

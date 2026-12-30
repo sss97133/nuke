@@ -33,7 +33,7 @@ describe('buildAuctionSequence — one listing', () => {
   ];
 
   it('reads open from first activity and keeps an end day separate from the last observed bid', () => {
-    const { sequences, importStampedDays } = buildAuctionSequences({
+    const { sequences, importStamps } = buildAuctionSequences({
       comments, auctionEvents,
       vehicleEvents: [{ id: 've', source_platform: 'bat', source_url: LOT, started_at: null, ended_at: '2024-02-22T00:00:00+00:00', sold_at: '2024-02-22T00:00:00+00:00', final_price: 10420, event_status: 'sold' }],
       timelineEvents: [{ event_type: 'auction_sold', event_date: '2024-02-22' }],
@@ -51,7 +51,7 @@ describe('buildAuctionSequence — one listing', () => {
     expect(seq.items.map(i => i.postClose)).toEqual([null, null, null, null, null]);
     expect(seq.items[0].url).toBe('https://bringatrailer.com/listing/1985-pontiac-fiero-gt-3/#comment-13676223');
     expect(seq.photos).toEqual({ publishedWithListing: 2, attributionUncertain: false });
-    expect(importStampedDays).toEqual([new Date('2026-01-31T18:52:37.111Z').toLocaleDateString('en-CA')]);
+    expect(importStamps).toEqual(['2026-01-31T18:52:37.111Z']);
     expect(seq.days.reduce((n, d) => n + d.bids, 0)).toBe(2);
     expect(seq.days[seq.days.length - 1].high).toBe(10420);
     expect(buildAuctionSequence({ comments, auctionEvents, vehicleEvents: [], timelineEvents: [], images: [], lotUrlHint: LOT })?.key).toBe('1985-pontiac-fiero-gt-3');
@@ -113,7 +113,7 @@ describe('buildAuctionSequences — a car that ran three times (1951 Ford F-1)',
   ];
 
   it('builds one sequence per listing, newest first, each with its own open, close, result and photos', () => {
-    const { sequences, importStampedDays } = buildAuctionSequences({ comments, auctionEvents, vehicleEvents, timelineEvents, images, lotUrlHint: U26 });
+    const { sequences, importStamps } = buildAuctionSequences({ comments, auctionEvents, vehicleEvents, timelineEvents, images, lotUrlHint: U26 });
     expect(sequences.map(s => s.key)).toEqual(['1951-ford-f-1-pickup-92', '1951-ford-f-1-pickup-5', '1951-ford-f-100-pick-up-truck']);
     expect(sequences.map(s => s.ordinal)).toEqual([3, 2, 1]);
     expect(sequences.every(s => s.listingCount === 3)).toBe(true);
@@ -135,7 +135,7 @@ describe('buildAuctionSequences — a car that ran three times (1951 Ford F-1)',
     // photos: by upload month; the one with no path sits on the car's own listing, flagged
     expect(s18.photos).toEqual({ publishedWithListing: 1, attributionUncertain: false });
     expect(s26.photos).toEqual({ publishedWithListing: 2, attributionUncertain: true });
-    expect(importStampedDays).toEqual([new Date('2026-01-23T20:00:00Z').toLocaleDateString('en-CA')]);
+    expect(importStamps).toEqual(['2026-01-23T20:00:00.000Z']);
   });
 });
 
@@ -277,7 +277,7 @@ describe('unpositioned activity follows canonical native assignment', () => {
     expect(result.sequences.flatMap(s => s.items.map(i => i.id))).toEqual(control.items);
     expect(result.sequences.flatMap(s => s.items.map(i => i.at))).toEqual(control.items.map(() => '2026-09-17T18:00:00.000Z'));
     expect(result.sequences.flatMap(s => s.items.map(i => i.url))).toEqual(control.items.map(() => `${LOT}#comment-1`));
-    expect(result.importStampedDays).toEqual([]);
+    expect(result.importStamps).toEqual([]);
     expect((result as any).hasUnpositionedActivity).toBe(control.expected);
   });
 });
@@ -333,7 +333,7 @@ describe('native photo timestamp authority', () => {
     const before = structuredClone(image);
     const result = buildAuctionSequences({ comments: [], auctionEvents: [], vehicleEvents: [], timelineEvents: [], images: [image], lotUrlHint: LOT });
     expect(isBatHosted(image)).toBe(imported);
-    expect(result.importStampedDays).toEqual(imported ? [new Date(image.taken_at).toLocaleDateString('en-CA')] : []);
+    expect(result.importStamps).toEqual(imported ? [new Date(image.taken_at).toISOString()] : []);
     expect(result.sequences[0].photos.publishedWithListing).toBe(imported ? 1 : 0);
     expect(image).toEqual(before);
   });

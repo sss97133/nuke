@@ -324,7 +324,7 @@ export const SANCTIONED_WRITERS = [
   "unmerge_vehicle", "reattribute_observation", "merge_into_primary",
   "evidence_open_run", "evidence_close_run", "evidence_record_answers", "propose_image_candidates",
   "propose_capture_time_claims", "confirm_capture_times_by_rule", "propose_evidence_links", "propose_account_entities",
-  "propose_change_claim", "propose_claim_support", "record_day_context",
+  "propose_change_claim", "propose_claim_support", "record_day_context", "fold_photo_evidence",
   "record_owner_statement", "record_owner_statement_link", "record_vehicle_statement",
 ];
 const SUPERSEDE_COLUMNS = new Set(["is_superseded", "superseded_by", "superseded_at", "superseded_reason", "superseded_by_id", "updated_at"]);

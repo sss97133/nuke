@@ -229,8 +229,8 @@ export interface SequenceInput {
 export interface SequencesResult {
   /** newest listing first */
   sequences: AuctionSequence[];
-  /** local days whose photo stamps are import times, not capture times */
-  importStampedDays: string[];
+  /** The times an import put on photos in place of a capture time: the day each falls on is not a photo day. */
+  importStamps: string[];
   /** Eligible native comments, after dedupe/assignment, with no usable posting clock. */
   hasUnpositionedActivity: boolean;
 }
@@ -278,7 +278,7 @@ export function buildAuctionSequences(rawInput: SequenceInput): SequencesResult 
   for (const c of input.comments) { const k = lotKey(c.source_url); if (k) keys.add(k); }
   for (const e of input.auctionEvents) { const k = lotKey(e.source_url); if (k) keys.add(k); }
   for (const v of input.vehicleEvents) { const k = lotKey(v.source_url); if (k) keys.add(k); }
-  if (keys.size === 0) return { sequences: [], importStampedDays: [], hasUnpositionedActivity: false };
+  if (keys.size === 0) return { sequences: [], importStamps: [], hasUnpositionedActivity: false };
 
   // items per listing; rows with no listing URL of their own go to the car's own listing
   const itemsByKey = new Map<string, AuctionItem[]>();
@@ -326,14 +326,14 @@ export function buildAuctionSequences(rawInput: SequenceInput): SequencesResult 
   for (const im of input.images) {
     if (!isBatHosted(im)) continue;
     const t = isoOrNull(im.taken_at);
-    if (t) stamped.add(localDate(t));
+    if (t) stamped.add(t);
     const target = listingForPhoto(im, drafts);
     if (!target) continue;
     if (!uploadMonth(im.source_url) && drafts.length > 1) target.photos.attributionUncertain = true;
     target.photos.publishedWithListing += 1;
   }
 
-  return { sequences: drafts, importStampedDays: Array.from(stamped).sort(), hasUnpositionedActivity };
+  return { sequences: drafts, importStamps: Array.from(stamped).sort(), hasUnpositionedActivity };
 }
 
 /** Heuristic upload-month window: the listing's opening month, or the one before. */
