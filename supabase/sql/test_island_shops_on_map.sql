@@ -33,7 +33,10 @@ CREATE TABLE public.concierge_partner_connections (id uuid PRIMARY KEY, read_who
 CREATE TABLE public.job_assay_readings (
   jobname text PRIMARY KEY, reading jsonb, assayed_at timestamptz, elapsed_ms integer, attempted_at timestamptz, attempt_error text,
   refresh_every interval NOT NULL, fresh_for interval NOT NULL);
-CREATE TABLE public.done_checks (key text PRIMARY KEY, expectation text, count_sql text, said_done_in text, stall_days integer);
+CREATE TABLE public.done_checks (
+  key text PRIMARY KEY CHECK (key ~ '^[a-z0-9]+(-[a-z0-9]+){1,8}$'), expectation text NOT NULL CHECK (length(btrim(expectation)) BETWEEN 12 AND 200),
+  count_sql text NOT NULL CHECK (count_sql ~* '^\s*(select|with)\s' AND position(';' in count_sql) = 0),
+  said_done_in text NOT NULL, stall_days integer NOT NULL DEFAULT 3 CHECK (stall_days BETWEEN 0 AND 30));
 ALTER TABLE public.organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.concierge_products ENABLE ROW LEVEL SECURITY;
 CREATE SCHEMA cron;
@@ -134,15 +137,20 @@ SELECT ok('every shop asked about has a place or a finding, each with its page, 
           AND (SELECT count(*) = 11 AND bool_and(k.source_url ~ '^https://' AND k.read_on = '2026-12-30' AND length(k.basis) > 30) FROM island.shelf_place k)
           AND NOT EXISTS (SELECT 1 FROM public.v_island_shelf s WHERE s.offers = 'shop' AND s.org_id IS NULL AND s.shelf_org_id <> '8e57c2ec-28d8-479a-b770-1e71a9ffe99b'
                              AND NOT EXISTS (SELECT 1 FROM island.shelf_place k WHERE k.shelf_org_id = s.shelf_org_id)));
+SELECT count_sql AS counts FROM public.done_checks WHERE key = 'island-shops-on-the-map-or-explained' \gset
+SELECT ok('the shops left are counted: one without a point, one where the pages disagree', left_n = 2 AND of_n = 16) FROM (:counts) q;
 SELECT ok('the job''s check passes on the new list', reading ->> 'status' = 'passed') FROM public.job_assay_readings WHERE jobname = 'island-shelf-board';
 
 -- A place that has a shelf of its own shows that one; when its own menu goes, the other reading of it stands in. Goods that are only sold
 -- inside a house are never its shelf, even when it has none.
 INSERT INTO public.concierge_products (org_id, name) VALUES ('6e3a09fb-7a79-4cb8-a253-72af439ae2d4', 'Read in the shop');
+UPDATE public.concierge_products p SET media = (SELECT jsonb_agg(jsonb_build_object('url', s.on_piece)) FROM island.shelf_photo s WHERE s.org_id = p.org_id) WHERE p.org_id = '385e4f63-a729-40cd-b7f2-8823186d64ce';
 UPDATE public.concierge_products SET status = 'retired' WHERE org_id IN ('ffe8a308-e573-4d08-b710-497d1643d833', 'eaade889-c81f-4113-a83d-df79c867ed71');
 SELECT public.island_shelf_board_keep() ->> 'status' AS status \gset
 SELECT ok('a shelf of the place''s own comes first, and the other one stands in when it goes', :'status' = 'passed' AND shelf_at('CREED') = 'CREED' AND shelf_at('The House of Creed') = '-'
           AND shelf_at('L''ISOLA') IS NULL AND shelf_at('LISOLA') = 'L''ISOLA');
+SELECT ok('the hotel shop''s window keeps to pieces made for the hotel or the island', cardinality(photos) = 4 AND photos[1] LIKE '%/DSC_7469.jpg?%' AND photos::text !~ 'CYPRIUM')
+  FROM public.v_island_shelf WHERE shelf_org_id = '385e4f63-a729-40cd-b7f2-8823186d64ce';
 SELECT ok('goods sold inside a house are not its shelf', shelf_at('EDEN ROCK - ST BARTHS') IS NULL AND shelf_at('Dr. Barbara Sturm') = '-');
 
 -- What the tables refuse.

@@ -15,6 +15,8 @@
 --                         Creed's pieces go to CREED, rue de la République. That place keeps its one pin. The rest of the rule is as it was in
 --                         20261230063000.
 --   organizations         the Cour Vendôme gets the address its listed tenants have, so its new tenants show one.
+--   done_checks           the shops that have neither a place nor a finding are counted: the gallery, Agua Bendita and the small ones nobody has
+--                         looked up yet.
 -- Not on the map: Eric Bompard, Agnona, Fleur du Mal, Assouline and Pierre Cardin name no shop on the island; Fisch, Monday Swimwear and
 -- Dr. Barbara Sturm are found inside Eden Rock; for Agua Bendita the pages disagree.
 -- Contract: supabase/sql/test_island_shops_on_map.sql
@@ -38,13 +40,13 @@ INSERT INTO island.place_member (org_id, subcategory, display_name, at_org_id, l
    'Its page for the shop: Cour Vendôme, Gustavia, Monday to Saturday.'),
   ('3e5f3e3d-08b8-4e0d-9f56-ab026886a085', 'vetements-et-accessoires', 'Jacques Zolty', '76a39484-4fec-4640-90be-ace6719a6f8b', NULL, NULL,
    'https://jacqueszoltystbarth.com/blogs/barefoot-heritage/boutiques', '2026-12-30',
-   'Its page: flagship, Rue de la République, Gustavia. That it is in the Cour Vendôme is owner testimony of 2026-07-25, kept on its record.'),
+   'Its page: flagship, Rue de la République, Gustavia. The island guide puts it between Louis Vuitton, which is in the court, and Chopard. That it is in the Cour Vendôme is owner testimony of 2026-07-25, kept on its record.'),
   ('385e4f63-a729-40cd-b7f2-8823186d64ce', 'vetements-et-accessoires', 'Eden Rock Boutique', 'eaade889-c81f-4113-a83d-df79c867ed71', NULL, NULL,
-   'https://www.oetkerhotels.com/hotels/eden-rock-st-barths/shop/', '2026-12-30',
-   'The hotel''s page for its concept boutique, read in a search result: the page itself refuses plain readers. Haute Living, December 2026, read the same way, calls the new Palm Beach shop its second. The island guide access.sb lists it at the hotel, open every day.'),
+   'https://www.access.sb/en/st-barts/shopping/ready-to-wear/eden-being/', '2026-12-30',
+   'The island guide, on a page last changed 25 January 2024: in the hotel at St Jean Bay, open every day. Fisch''s stockist page, read the same day, names Eden Rock, St Jean. The hotel''s own page for the shop refuses plain readers and was seen in a search result only. Its pieces come from the web shop of the hotel''s group.'),
   ('8e57c2ec-28d8-479a-b770-1e71a9ffe99b', 'galeries-d-art', 'Fergus McCaffrey', NULL, NULL, NULL,
    'https://fergusmccaffrey.com/contact/locations/', '2026-12-30',
-   'Its page: Route de Grand Fond, weekday mornings or by appointment. No number and no point, so the map waits for one.');
+   'Its page: Route de Grand Fond, weekday mornings or by appointment, without a number or a point. OpenStreetMap and the company register still have it on Rue du Général de Gaulle, Gustavia. The map waits for its point.');
 
 CREATE TABLE island.shelf_place (
   shelf_org_id uuid PRIMARY KEY REFERENCES public.organizations (id),
@@ -80,8 +82,8 @@ INSERT INTO island.shelf_place (shelf_org_id, found, place_org_id, source_url, r
    'https://www.particl.com/monday-swimwear/our-mondayvilla-trip-to-st-barths-felt-like-a-dream.-back-at-our-co-founders-favorite-place-in-t...-1086142-923e701f', '2026-12-30',
    'Its own post of 30 January 2026, as this page keeps it, celebrates being stocked at Eden Rock. Its store and partner pages name no shop on the island.'),
   ('20ca80f7-6d18-493d-895f-838fd1b2cb2f', 'inside', 'eaade889-c81f-4113-a83d-df79c867ed71',
-   'https://www.oetkerhotels.com/hotels/eden-rock-st-barths/wellness/eden-spa/', '2026-12-30',
-   'The hotel''s spa page, read in a search result: the spa gives its facials. No shop or counter was found, and its own site refuses plain readers.'),
+   'https://edenspawebshop.edenrockhotel.com/reservations/template/480/', '2026-12-30',
+   'The booking page of the hotel''s spa: a facial by Dr. Barbara Sturm. No shop or counter was found, and its own site refuses plain readers.'),
   ('5a35c630-7583-40a7-ac04-b87cf5e03905', 'none', NULL, 'https://www.eric-bompard.com/pages/store-locator', '2026-12-30',
    'Its store list has none within 60 km of Gustavia.'),
   ('1bdde72a-d67a-4078-8ae9-c90fafcff546', 'none', NULL, 'https://agnona.com/pages/store-locator', '2026-12-30',
@@ -103,6 +105,11 @@ UPDATE public.organizations o
          'method', 'the address the island directory gives its listed tenants', 'evidence', 'https://www.openstreetmap.org/way/364801235', 'observed_at', '2026-12-30'))
   FROM (VALUES ('Cour Vendôme, rue de la République, Gustavia')) v(address)
  WHERE o.id = '76a39484-4fec-4640-90be-ace6719a6f8b' AND o.address IS NULL;
+
+-- The web shop behind the hotel's shop also sells for the group's other hotels. The window keeps to pieces made for Eden Rock or the island: a
+-- candle that names neither moves behind them.
+UPDATE island.shelf_photo SET place = 7
+ WHERE org_id = '385e4f63-a729-40cd-b7f2-8823186d64ce' AND place = 2 AND on_piece LIKE '%/CYPRIUM_MAX16.jpg';
 
 CREATE OR REPLACE VIEW public.island_shelf_count WITH (security_invoker = true) AS
 WITH shelf AS MATERIALIZED (
@@ -152,4 +159,8 @@ SELECT s.org_id AS shelf_org_id, m.org_id, s.offers, s.pieces, s.as_of,
             AND length(p.called) >= 4 AND starts_with(lower(regexp_replace(o.business_name, '[^[:alnum:]]', '', 'g')), p.called)))
      ORDER BY (p.org_id = s.org_id) DESC, (p.org_id = k.place_org_id) DESC NULLS LAST LIMIT 1) m ON true;
 SELECT public.island_shelf_board_keep();
+
+INSERT INTO public.done_checks (key, expectation, said_done_in, stall_days, count_sql) VALUES
+  ('island-shops-on-the-map-or-explained', 'Every shop whose pieces the St Barth app lists stands on its map, or island.shelf_place says where its goods are sold or that it has no shop there.', 'migration 20261230172500', 7,
+   $q$SELECT count(*) FILTER (WHERE s.org_id IS NULL AND NOT EXISTS (SELECT 1 FROM island.shelf_place k WHERE k.shelf_org_id = s.shelf_org_id AND k.found <> 'unclear')) AS left_n, count(*) AS of_n FROM public.v_island_shelf s WHERE s.offers = 'shop'$q$);
 COMMIT;
