@@ -86,6 +86,9 @@ CREATE TABLE public.t_shelf AS SELECT shelf_org_id, org_id, offers, pieces, as_o
 GRANT SELECT ON public.t_before, public.t_shelf TO anon;
 SELECT ok('before: the menu holds both readings', shelf(1) LIKE '%Old lobster%' AND shelf(1) LIKE '%Tartare%');
 
+-- As on production: a new table or view starts open to phones, and the guard refuses a view they could write through.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO anon, authenticated;
+\ir ../migrations/20261014214500_view_write_guard.sql
 \ir ../migrations/20261230063000_concierge_one_reading_per_menu.sql
 RESET lock_timeout; RESET statement_timeout;
 
