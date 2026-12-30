@@ -88,6 +88,34 @@ SELECT pg_temp.ok('the rollback restores the old list, its order and its access'
   AND has_table_privilege('service_role', 'public.v_stack_needs_open', 'SELECT') AND NOT has_table_privilege('anon', 'public.v_stack_needs_open', 'SELECT')
   AND obj_description('public.v_stack_needs_open'::regclass) IS NOT NULL);
 
+-- A missing building block shows the closest table and what it lacks (20261230050500). The columns are 20261230050000's.
+CREATE TABLE public.stack_substrates (substrate text PRIMARY KEY, nearest_table text, nearest_lacks text, worked_out_in text);
+GRANT SELECT ON public.stack_substrates TO service_role;
+CREATE TABLE public.claims_so_far (id int);
+INSERT INTO public.stack_substrates VALUES ('text fold', 'claims_so_far', 'one house only', 'docs/fold.md'), ('bids.bidder', 'claims_so_far', 'not a building block', 'docs/no.md');
+\ir ../migrations/20261230023500_stack_needs_open_building_first.sql
+SELECT jsonb_agg(to_jsonb(v) ORDER BY rank) AS list_before FROM public.v_stack_needs_open v \gset
+\ir ../migrations/20261230050500_stack_needs_open_nearest.sql
+SELECT pg_temp.ok('the list is the same list with three more columns', (SELECT jsonb_agg(to_jsonb(v) - 'nearest_table' - 'nearest_lacks' - 'worked_out_in' ORDER BY rank) FROM public.v_stack_needs_open v) = :'list_before'::jsonb);
+UPDATE public.stacks SET status = 'measured' WHERE stack_id = 'B';
+SELECT pg_temp.ok('with nothing being built its order is the old one too', (SELECT array_agg(object ORDER BY rank) FROM public.v_stack_needs_open) = :'order_before'::text[]);
+UPDATE public.stacks SET status = 'building' WHERE stack_id = 'B' AND version = 2;
+SELECT pg_temp.ok('a building block shows its closest table; a column that shares the name does not', (SELECT nearest_table = 'claims_so_far' AND nearest_lacks = 'one house only' AND worked_out_in = 'docs/fold.md' FROM public.v_stack_needs_open WHERE object = 'text fold')
+  AND (SELECT bool_and(nearest_table IS NULL AND nearest_lacks IS NULL AND worked_out_in IS NULL) FROM public.v_stack_needs_open WHERE object <> 'text fold'));
+DROP TABLE public.claims_so_far;
+SELECT pg_temp.ok('a table that is gone is not recommended, and what was found stays', (SELECT nearest_table IS NULL AND nearest_lacks = 'one house only' FROM public.v_stack_needs_open WHERE object = 'text fold'));
+SET ROLE service_role;
+SELECT pg_temp.ok('service_role reads the new columns', (SELECT count(nearest_lacks) = 1 FROM public.v_stack_needs_open));
+RESET ROLE;
+SELECT pg_temp.ok('visitors still cannot, and it runs as its reader', NOT has_table_privilege('anon', 'public.v_stack_needs_open', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.v_stack_needs_open', 'SELECT')
+  AND (SELECT 'security_invoker=true' = ANY (reloptions) FROM pg_class WHERE oid = 'public.v_stack_needs_open'::regclass));
+\ir ../migrations/20261230050500_stack_needs_open_nearest.sql
+\ir ../rollbacks/20261230050500_stack_needs_open_nearest_down.sql
+SELECT pg_temp.ok('the rollback gives the earlier list back, access and comment included', (SELECT jsonb_agg(to_jsonb(v) ORDER BY rank) FROM public.v_stack_needs_open v) = :'list_before'::jsonb
+  AND has_table_privilege('service_role', 'public.v_stack_needs_open', 'SELECT') AND NOT has_table_privilege('anon', 'public.v_stack_needs_open', 'SELECT')
+  AND obj_description('public.v_stack_needs_open'::regclass) IS NOT NULL);
+\ir ../rollbacks/20261230023500_stack_needs_open_building_first_down.sql
+
 SELECT pg_temp.ok('the change log holds the two changes and no first readings', (SELECT count(*) = 2 FROM public.v_stack_need_changes));
 SELECT pg_temp.ok('a lost need', (SELECT change = 'lost' AND verdict_was = 'present' AND verdict = 'partial' AND prior_measured_at = '2026-12-01'
   AND evidence ->> 'reason' = 'filled below 0.9' FROM public.v_stack_need_changes WHERE stack_id = 'A'));

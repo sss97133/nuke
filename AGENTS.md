@@ -8,10 +8,14 @@ Owner rule, 2026-12-01 (call): every agent works from the same product context.
 1. Read [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md) first. It says what Nuke is, what the vehicle card should
    feel like, what the ledger model means for the app, and what "done" looks like on each surface.
 2. Read what the data model is waiting on, best repair first:
-   `scripts/data/q.sh "select rank, object, building, completes, waiting, reason, note, last_met_at from v_stack_needs_open order by rank limit 10"`.
+   `scripts/data/q.sh "select rank, object, building, completes, waiting, reason, nearest_table, nearest_lacks, worked_out_in, note, last_met_at from v_stack_needs_open order by rank limit 10"`.
    `stacks` holds the registered questions and `stack_needs` what each one sits on; a job checks every need nightly.
    `building` names the question being built now (`stacks.status`): its needs come first. `note` carries what is
    already known about a need, dead ends included. `completes` names the questions that one repair would finish.
+   `nearest_table` is the closest table that exists and `nearest_lacks` what keeps it from closing the need: extend
+   that table, do not build a second one. `worked_out_in` is the document that already designs it: read it first.
+   If you find something closer, update the row in your migration. A new block is refused until its row says what you
+   found when you looked (`nearest_lacks`, `nearest_checked_on`).
    If your job can close a row, close it and name it in the PR. If a table you build is what a substrate was waiting
    for, declare it (`stack_substrates.declared_table`) in the same migration. `v_stack_need_changes` shows what was
    gained and lost, and when.

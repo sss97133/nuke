@@ -751,4 +751,61 @@ SELECT count(*) AS needs_before FROM public.stack_needs \gset
 \ir ../migrations/20261230040500_stack_s62_refused_work_day.sql
 SELECT pg_temp.ok('re-applying version 2 adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs) AND (SELECT count(*) = 2 FROM public.stacks WHERE stack_id = 'S62'));
 
+-- The closest table to every building block nobody has built (20261230050000) ---------------------------------------------
+-- 20261014113000 registers the two harness blocks in production, and the place and platform entities are declared there; none of that is applied here.
+UPDATE public.stack_substrates SET declared_table = 'us_county_boundaries', declared_at = now(), declared_by = 'test' WHERE substrate = 'place entity' AND declared_table IS NULL;
+UPDATE public.stack_substrates SET declared_table = 'observation_sources', declared_at = now(), declared_by = 'test' WHERE substrate = 'platform entity' AND declared_table IS NULL;
+INSERT INTO public.stack_substrates (substrate, note, source, registered_by) VALUES
+  ('factory harness baseline', 'n', 's', 'test'), ('harness residual against factory', 'n', 's', 'test') ON CONFLICT DO NOTHING;
+CREATE TEMP TABLE before_nearest AS SELECT substrate, declared_table FROM public.stack_substrates;
+CREATE TEMP TABLE verdicts AS SELECT stack_id, n_present, n_partial, n_missing FROM public.stack_coverage();
+\ir ../migrations/20261230050000_stack_nearest_tables.sql
+SELECT pg_temp.ok('every undeclared block has been looked for, and says what the closest table lacks', (SELECT count(*) = 64 AND bool_and(nearest_lacks IS NOT NULL AND nearest_checked_on = '2026-12-30')
+  AND count(nearest_table) = 53 AND count(worked_out_in) = 18 FROM public.stack_substrates WHERE declared_table IS NULL));
+SELECT pg_temp.ok('nothing was declared and no verdict moved', NOT EXISTS (SELECT 1 FROM before_nearest b JOIN public.stack_substrates g USING (substrate) WHERE g.declared_table IS DISTINCT FROM b.declared_table)
+  AND NOT EXISTS (SELECT stack_id, n_present, n_partial, n_missing FROM public.stack_coverage() EXCEPT SELECT * FROM verdicts));
+SELECT pg_temp.fails('a closest table without what it lacks', $$UPDATE public.stack_substrates SET nearest_table = 'us_states' WHERE substrate = 'place entity'$$, '23514');
+SELECT pg_temp.fails('a finding without its date', $$UPDATE public.stack_substrates SET nearest_checked_on = NULL WHERE substrate = 'climate dimension'$$, '23514');
+SELECT pg_temp.fails('a closest table that is not a name', $$UPDATE public.stack_substrates SET nearest_table = 'evidence_claims, probably' WHERE substrate = 'text fold'$$, '23514');
+SELECT pg_temp.fails('a design that is not a document of this repo', $$UPDATE public.stack_substrates SET worked_out_in = 'see the ledger' WHERE substrate = 'text fold'$$, '23514');
+SELECT string_agg(DISTINCT worked_out_in, ' ') AS documents FROM public.stack_substrates \gset
+\set gone `for f in :documents; do test -f "$f" || echo "$f"; done`
+SELECT pg_temp.ok('every document it points to is in the repo (gone: ' || :'gone' || ')', :'gone' = '' AND :'documents' LIKE '%docs/proposals/%');
+SELECT pg_temp.fails('a missing block registered without looking for it', $$INSERT INTO public.stack_substrates (substrate, note, source, registered_by) VALUES ('tire age dimension', 'n', 's', 'test')$$, '23514');
+INSERT INTO public.stack_substrates (substrate, note, source, registered_by, nearest_lacks, nearest_checked_on) VALUES ('looked for, nothing found', 'n', 's', 'test', 'Nothing close.', '2026-12-31');
+INSERT INTO public.stack_substrates (substrate, note, source, registered_by, declared_table, declared_at, declared_by) VALUES ('built and declared together', 'n', 's', 'test', 'fx_log', now(), 'test');
+SELECT pg_temp.ok('one that was looked for, or is declared, registers', (SELECT count(*) = 2 FROM public.stack_substrates WHERE registered_by = 'test' AND source = 's' AND substrate ~ '^(looked|built)'));
+DELETE FROM public.stack_substrates WHERE substrate IN ('looked for, nothing found', 'built and declared together');
+UPDATE public.stack_substrates SET nearest_lacks = 'read again later', nearest_checked_on = '2027-02-01' WHERE substrate = 'text fold';
+\ir ../migrations/20261230050000_stack_nearest_tables.sql
+SELECT pg_temp.ok('a second apply keeps a later reading', (SELECT nearest_lacks = 'read again later' AND nearest_checked_on = '2027-02-01' FROM public.stack_substrates WHERE substrate = 'text fold')
+  AND (SELECT count(*) = 64 FROM public.stack_substrates WHERE nearest_checked_on IS NOT NULL));
+
+-- Three questions read what already exists, and two register what they still lack (20261230051000).
+SELECT sum(n_needs) AS needs_total FROM public.v_stacks \gset
+\ir ../migrations/20261230051000_stacks_measure_what_exists.sql
+SELECT pg_temp.ok('four new versions and two more needs', (SELECT array_agg(stack_id ORDER BY stack_id) = '{S13,S18,S23,S38}' FROM public.stacks WHERE source LIKE 'Migration 20261230051000%')
+  AND (SELECT sum(n_needs) = :needs_total + 2 FROM public.v_stacks));
+SELECT pg_temp.ok('three needs are now a clock, and the two new ones are building blocks', (SELECT array_agg(stack_id || ' ' || layer || ' ' || kind || ' ' || object || coalesce(' within ' || fresh_within, '') ORDER BY stack_id, object) = ARRAY[
+    'S13 log intake listing_snapshots.captured_at within 2 days', 'S18 log intake family_price_index.fitted_at within 4 days', 'S18 dimension abstract macro series',
+    'S23 outcome intake monitored_lot_resolutions.first_resolved_at within 2 days', 'S38 dimension abstract dated outside events']
+  FROM public.stack_needs n WHERE version = 2 AND stack_id IN ('S13', 'S18', 'S23', 'S38')
+   AND NOT EXISTS (SELECT 1 FROM public.stack_needs o WHERE o.stack_id = n.stack_id AND o.version = 1 AND o.object = n.object)));
+SELECT pg_temp.ok('the question and its other needs are carried word for word', (SELECT bool_and(a.question = b.question AND a.status = b.status AND a.path IS NOT DISTINCT FROM b.path
+      AND a.external_dimensions IS NOT DISTINCT FROM b.external_dimensions AND b.supersedes_version = 1)
+    FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE a.version = 1 AND b.version = 2 AND a.stack_id IN ('S13', 'S18', 'S23', 'S38'))
+  AND NOT EXISTS (SELECT stack_id, layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE version = 1 AND stack_id IN ('S13', 'S18', 'S38')
+      AND object NOT IN ('market index series beyond BaT live bids', 'non-BaT intake') EXCEPT SELECT stack_id, layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE version = 2));
+SELECT pg_temp.ok('its source says what moved and what was added', (SELECT source LIKE '%: reads family_price_index.fitted_at in place of market index series beyond BaT live bids; registers what the question names: macro series. Version 1 source: %'
+  FROM public.stacks WHERE stack_id = 'S18' AND version = 2) AND (SELECT source LIKE '%51000: registers what the question names: dated outside events. Version 1 source: %' FROM public.stacks WHERE stack_id = 'S38' AND version = 2));
+SELECT pg_temp.ok('the sale rule alone completes neither question that names outside data', (SELECT array_agg(c.stack_id || ' ' || (n ->> 'object') ORDER BY c.stack_id, n ->> 'object')
+    = '{"S18 dense dated sales","S18 macro series","S38 dated outside events","S38 dense dated sales"}'
+  FROM public.stack_coverage() c, jsonb_array_elements(c.needs) n WHERE c.stack_id IN ('S18', 'S38') AND n ->> 'kind' = 'abstract' AND n ->> 'verdict' = 'missing'));
+SELECT pg_temp.ok('the new block was looked for, and nothing is close', (SELECT nearest_table IS NULL AND nearest_lacks IS NOT NULL AND nearest_checked_on = '2026-12-30' AND declared_table IS NULL
+  FROM public.stack_substrates WHERE substrate = 'dated outside events'));
+SELECT count(*) AS needs_after_one FROM public.stack_needs \gset
+\ir ../migrations/20261230051000_stacks_measure_what_exists.sql
+SELECT pg_temp.ok('a second apply adds nothing', (SELECT count(*) = :needs_after_one FROM public.stack_needs)
+  AND (SELECT count(*) = 4 FROM public.stacks WHERE source LIKE 'Migration 20261230051000%') AND (SELECT count(*) = 1 FROM public.stack_substrates WHERE substrate = 'dated outside events'));
+
 SELECT pg_temp.ok('done: stack registry contract', true);
