@@ -1,4 +1,4 @@
--- Undo of supabase/migrations/20261231002100_ended_episode_is_no_result.sql: the same terms, put back.
+-- Undo of supabase/migrations/20261231003800_ended_episode_is_no_result.sql: the same terms, put back.
 SET lock_timeout = '5s';
 DO $mig$
 DECLARE

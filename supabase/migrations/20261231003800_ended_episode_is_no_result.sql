@@ -9,7 +9,7 @@
 --   a closed-lot feed row that is 'ended' and whose own text says "Bid to" keeps 'bid_to': there the source states the result.
 -- 'sold' is unchanged, and every other status is still skipped. No cron calls this function. No row is changed here; the written rows get their own cited repair.
 -- The live body (read 2026-12-30 17:49Z) is edited in place: each term must be there the stated number of times, or this stops.
--- Contract: supabase/sql/test_ended_episode_is_no_result.sql   Undo: supabase/rollbacks/20261231002100_ended_episode_is_no_result_down.sql
+-- Contract: supabase/sql/test_ended_episode_is_no_result.sql   Undo: supabase/rollbacks/20261231003800_ended_episode_is_no_result_down.sql
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 DO $mig$

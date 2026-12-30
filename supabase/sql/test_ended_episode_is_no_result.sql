@@ -1,4 +1,4 @@
--- Isolated PostgreSQL 17 contract for 20261231002100_ended_episode_is_no_result.sql. Synthetic rows only; never production.
+-- Isolated PostgreSQL 17 contract for 20261231003800_ended_episode_is_no_result.sql. Synthetic rows only; never production.
 --   createdb dm_refinement_ended_episode_ci
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_ended_episode_ci -f supabase/sql/test_ended_episode_is_no_result.sql
 -- An episode that only says it ended never becomes a lot row, whatever bid or buyer it carries; one that sold becomes 'sold';
@@ -173,8 +173,8 @@ INSERT INTO public.auction_comments (vehicle_id, platform, source_url, content_h
   (pg_temp.vid(11), 'bat', pg_temp.u('text-bid-to'), 'a'), (pg_temp.vid(12), 'bat', pg_temp.u('text-none'), 'b'),
   (pg_temp.vid(12), 'bat', pg_temp.u('text-sold-for'), 'c');
 
-\ir ../migrations/20261231002100_ended_episode_is_no_result.sql
-\ir ../migrations/20261231002100_ended_episode_is_no_result.sql
+\ir ../migrations/20261231003800_ended_episode_is_no_result.sql
+\ir ../migrations/20261231003800_ended_episode_is_no_result.sql
 SET statement_timeout = '30s';
 
 CREATE TEMP TABLE r AS SELECT s AS source, pg_temp.run(s) AS result FROM unnest(ARRAY['vehicle_events', 'bat_listings', 'bat_listings_comment_vehicle']) s;
@@ -197,5 +197,5 @@ SELECT pg_temp.ok('the function says so', obj_description('public.create_missing
 SELECT pg_temp.ok('still service role only', NOT has_function_privilege('anon', 'public.create_missing_bat_auction_events(integer,bigint,text,integer,boolean)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.create_missing_bat_auction_events(integer,bigint,text,integer,boolean)', 'EXECUTE'));
 
-\ir ../rollbacks/20261231002100_ended_episode_is_no_result_down.sql
+\ir ../rollbacks/20261231003800_ended_episode_is_no_result_down.sql
 SELECT pg_temp.ok('the undo restores the body as it was', md5(prosrc) = '13a482bfaaff18a4e67ac7e399fba956') FROM pg_proc WHERE proname = 'create_missing_bat_auction_events';
