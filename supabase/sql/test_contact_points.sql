@@ -288,6 +288,16 @@ SELECT pg_temp.row_id(n + 100), pg_temp.car(c), 'listing', pg_temp.src(s), u, '2
   (42, 18, 'classiccars-com', 'https://classiccars.com/listings/view/41'), (43, 19, 'craigslist', 'https://reno.craigslist.org/cto/42.html')) x (n, c, s, u);
 SELECT pg_temp.is('a car with pages on two sites: nothing says whose words they are, so neither page is cited', concat(pg_temp.points(140), pg_temp.points(141)), '');
 SELECT pg_temp.is('two addresses on one site are one page''s words', pg_temp.points(142), 'phone +17025550142 description car 18');
+CREATE FUNCTION pg_temp.car_says(p_set text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN
+  EXECUTE format('UPDATE public.vehicles SET %s WHERE id = pg_temp.car(18)', p_set);
+  RETURN coalesce(pg_temp.points(142), 'nothing');
+END $$;
+SELECT pg_temp.is(c || ' puts an account on the car and takes it off again', concat_ws(', then ', pg_temp.car_says(c || ' = ''eeeeeeee-0000-4000-8000-000000000001'''), pg_temp.car_says(c || ' = NULL')),
+  'nothing, then phone +17025550142 description car 18') FROM unnest(ARRAY['user_id', 'owner_id', 'uploaded_by', 'created_by_user_id']) c;
+SELECT pg_temp.is('the car leaves its page and gets it back in ' || c, concat_ws(', then ', pg_temp.car_says('listing_url = NULL, discovery_url = NULL, platform_url = NULL, bat_auction_url = NULL'),
+  pg_temp.car_says(c || ' = ''https://classiccars.com/listings/view/41''')), 'nothing, then phone +17025550142 description car 18') FROM unnest(ARRAY['listing_url', 'discovery_url', 'platform_url', 'bat_auction_url']) c;
+SELECT pg_temp.is('the words turn out to be a person''s, then the page''s', concat_ws(', then ', pg_temp.car_says('description_source = ''user_input'''), pg_temp.car_says('description_source = ''source_imported''')),
+  'nothing, then phone +17025550142 description car 18');
 SELECT pg_temp.is('until someone files the car, its words are the ad''s', pg_temp.points(143), 'phone +17025550143 description car 19');
 INSERT INTO public.user_vehicle_discoveries (user_id, vehicle_id, notes) VALUES ('eeeeeeee-0000-4000-8000-000000000001', pg_temp.car(19), 'my friend has one, 702-555-0143');
 SELECT pg_temp.is('a signed-in person filed it: the words can be theirs, and are taken out', pg_temp.points(143), NULL);

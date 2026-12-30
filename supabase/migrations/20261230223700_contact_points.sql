@@ -17,8 +17,9 @@
 --                            that was corrected, erased (redact_ebay_deleted_member) or superseded takes its contact points with it, and a merged car's
 --                            rows follow it. ClassicCars.com's ads are kept on the car's own row and their listing row has the page but no text: such words
 --                            are read as the text of that page, on one of its landings, never from a car someone's account stands on or filed, nor one with pages on two sites.
---   triggers                 on listing observations, auction comments and a car's description: a new one lands with its contact points. They never raise. And on
---                            user_vehicle_discoveries: when a signed-in person files a car, the words kept on it can be theirs, and they are taken out.
+--   triggers                 on listing observations and auction comments: a new one lands with its contact points. On a car: its words are read again when they, its
+--                            pages or its accounts change. On user_vehicle_discoveries: when a signed-in person files a car, the words kept on it can be theirs,
+--                            and they are taken out. They never raise.
 --   vehicle_contact_points   the public reader of one car: type, value or ****, source, page, first and last seen, how many pages and cars, and the other cars.
 --   contact-points-fill      reads what is already there, newest first, listings and comments side by side, about seven seconds a minute for a day and a half.
 --                            Then it goes to one run every ten minutes over what landed since, which repairs what a trigger could not read.
@@ -456,8 +457,12 @@ BEGIN
 END $f$;
 SELECT pg_temp.contact_points_attach('vehicles', ARRAY[
   $t$ALTER TABLE public.contact_points ADD CONSTRAINT contact_points_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles (id)$t$,
-  $t$CREATE OR REPLACE TRIGGER trg_zz_contact_points_description AFTER UPDATE OF description, merged_into_vehicle_id ON public.vehicles FOR EACH ROW
-       WHEN ((OLD.description, OLD.merged_into_vehicle_id) IS DISTINCT FROM (NEW.description, NEW.merged_into_vehicle_id)) EXECUTE FUNCTION public.trg_contact_points()$t$]);
+  $t$CREATE OR REPLACE TRIGGER trg_zz_contact_points_description
+       AFTER UPDATE OF description, description_source, merged_into_vehicle_id, listing_url, discovery_url, platform_url, bat_auction_url, user_id, owner_id, uploaded_by, created_by_user_id
+       ON public.vehicles FOR EACH ROW
+       WHEN ((OLD.description, OLD.description_source, OLD.merged_into_vehicle_id, OLD.listing_url, OLD.discovery_url, OLD.platform_url, OLD.bat_auction_url, OLD.user_id, OLD.owner_id, OLD.uploaded_by, OLD.created_by_user_id)
+         IS DISTINCT FROM (NEW.description, NEW.description_source, NEW.merged_into_vehicle_id, NEW.listing_url, NEW.discovery_url, NEW.platform_url, NEW.bat_auction_url, NEW.user_id, NEW.owner_id, NEW.uploaded_by, NEW.created_by_user_id))
+       EXECUTE FUNCTION public.trg_contact_points()$t$]);
 -- After trg_listing_contact_withheld by name: a label is read from the row that trigger has just listed.
 SELECT pg_temp.contact_points_attach('vehicle_observations', ARRAY[
   $t$ALTER TABLE public.contact_points ADD CONSTRAINT contact_points_observation_id_fkey FOREIGN KEY (observation_id) REFERENCES public.vehicle_observations (id) ON DELETE CASCADE$t$,
