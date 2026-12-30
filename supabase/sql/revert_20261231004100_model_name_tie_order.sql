@@ -1,4 +1,4 @@
--- Reverts 20261231004100_model_name_tie_order.sql: production's body as read on 2026-12-30, the label years off, and "36/220" back on 540K.
+-- Reverts 20261231004100_model_name_tie_order.sql: production's body as read on 2026-12-30, the label years off, "36/220" back on 540K and "xke" on XK.
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
@@ -114,9 +114,10 @@ $function$;
 ALTER TABLE public.canonical_models DROP CONSTRAINT IF EXISTS canonical_models_generation_years,
   DROP COLUMN IF EXISTS generation_from, DROP COLUMN IF EXISTS generation_to, DROP COLUMN IF EXISTS generation_wording,
   DROP COLUMN IF EXISTS generation_wording_to, DROP COLUMN IF EXISTS generation_source;
+UPDATE public.canonical_models cm SET aliases = cm.aliases || p.alias
+  FROM public.canonical_model_alias_retirements p
+ WHERE p.model_id = cm.id AND p.retired_by = 'agent:model-name-tie-order' AND p.restored_at IS NULL AND NOT p.alias = ANY(cm.aliases);
 UPDATE public.canonical_model_alias_retirements
    SET restored_at = now(), restored_by = 'agent:model-name-tie-order', restore_basis = 'revert of 20261231004100_model_name_tie_order'
  WHERE retired_by = 'agent:model-name-tie-order' AND restored_at IS NULL;
-UPDATE public.canonical_models SET aliases = aliases || '{36/220}'
- WHERE lower(make) = 'mercedes-benz' AND canonical_model = '540K' AND NOT '36/220' = ANY(aliases);
 COMMIT;

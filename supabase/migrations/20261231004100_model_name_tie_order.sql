@@ -4,12 +4,14 @@
 -- equal matches returned whichever row was stored first: a K1500 came out C1500, a 300SL E-Class, an R100 R90S. Rewriting one
 -- catalogue row with the same content could rename cars. On 105,287 cars of five makes (2026-12-30), two stored orders of one
 -- catalogue gave 1,543 of them different names; with this order, none.
--- The order: the row whose own name is in the text, the longest alias, the alias written first. Then, between rows of one name,
--- one whose generation has known years, one that claims no generation, one that states a series, id.
+-- The order: the row whose own name is in the text; on a whole-text match, a row with a stated start year (a 1995 "2500" is a Ram,
+-- not a D-Series); the longest alias; the alias written first. Then, between rows of one name, one whose generation the text says
+-- ("fzj80" is a J80), one whose generation has known years, one that claims no generation, one that states a series, id.
 -- A GENERATION IS SAID ONLY IN ITS YEARS. "Squarebody" sat on a C10 row open from 1947 and "OBS" on a K1500 row open from 1960
 -- (widened 2026-10-18 so the names match), so a 1968 C10 could read Squarebody. The label now has years of its own, read from the
 -- cited rules in vehicle_decode_rules; the row's matching years stay as they are. No year on the car, no label.
--- One alias leaves with it: 540K held "36/220", the 6.8-litre S-type of 1926-1928, which has a row of its own (680S).
+-- Two aliases leave with it: 540K held "36/220", the 6.8-litre S-type of 1926-1928, which has a row of its own (680S), and XK held
+-- "xke", the E-Type (model_body_engine_ref cites https://en.wikipedia.org/wiki/Jaguar_E-Type for it).
 -- Chevrolet and GMC keep the older matching rule. No vehicle is rewritten here; a name changes when its row is next saved.
 -- Revert: supabase/sql/revert_20261231004100_model_name_tie_order.sql
 BEGIN;
@@ -20,7 +22,7 @@ SET LOCAL lock_timeout = '5s';
 DO $guard$
 DECLARE live text := (SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.normalize_vehicle_model(text,text,integer)'));
 BEGIN
-  IF live IS NOT NULL AND live NOT IN ('ab9e3c2d0ed7a72a4ec80207a19475d1', '03689fc1cb9d61e0cc6acacd55388952') THEN
+  IF live IS NOT NULL AND live NOT IN ('ab9e3c2d0ed7a72a4ec80207a19475d1', 'ccb9ca197de583b47eb74b908dc44bf0') THEN
     RAISE EXCEPTION 'normalize_vehicle_model is not the body this migration was made from: %', live;
   END IF;
 END $guard$;
@@ -136,7 +138,7 @@ BEGIN
       AND cleaned_model = ANY(cm.aliases)
       AND (p_year IS NULL OR ((cm.year_start <= p_year OR (v_repaired_rules AND cm.year_start IS NULL)) AND (cm.year_end IS NULL OR cm.year_end >= p_year)))
     ORDER BY (cm.canonical_model !~* '^custom$' AND position(regexp_replace(lower(cm.canonical_model), '[^a-z0-9]', '', 'g') IN bare_model) > 0) DESC,
-             length(cm.canonical_model) DESC, CASE WHEN cm.generation_from IS NOT NULL THEN 0 WHEN cm.generation IS NULL THEN 1 ELSE 2 END,
+             cm.year_start IS NULL, length(cm.canonical_model) DESC, coalesce(position(lower(cm.generation) IN bare_model) > 0, false) DESC, CASE WHEN cm.generation_from IS NOT NULL THEN 0 WHEN cm.generation IS NULL THEN 1 ELSE 2 END,
              cm.canonical_series IS NULL, cm.id
     LIMIT 1;
   ELSE
@@ -148,7 +150,7 @@ BEGIN
       AND cleaned_model = ANY(cm.aliases)
       AND (p_year IS NULL OR ((cm.year_start <= p_year OR (v_repaired_rules AND cm.year_start IS NULL)) AND (cm.year_end IS NULL OR cm.year_end >= p_year)))
     ORDER BY (cm.canonical_model !~* '^custom$' AND position(regexp_replace(lower(cm.canonical_model), '[^a-z0-9]', '', 'g') IN bare_model) > 0) DESC,
-             length(cm.canonical_model) DESC, CASE WHEN cm.generation_from IS NOT NULL THEN 0 WHEN cm.generation IS NULL THEN 1 ELSE 2 END,
+             cm.year_start IS NULL, length(cm.canonical_model) DESC, coalesce(position(lower(cm.generation) IN bare_model) > 0, false) DESC, CASE WHEN cm.generation_from IS NOT NULL THEN 0 WHEN cm.generation IS NULL THEN 1 ELSE 2 END,
              cm.canonical_series IS NULL, cm.id
     LIMIT 1;
   END IF;
@@ -183,7 +185,7 @@ BEGIN
              length(cm.canonical_model) DESC,
              (cm.canonical_model !~* '^custom$' AND position(regexp_replace(lower(cm.canonical_model), '[^a-z0-9]', '', 'g') IN bare_model) > 0) DESC,
              max(matched.alias_length) OVER (PARTITION BY cm.canonical_model) DESC,
-             min(matched.alias_at) OVER (PARTITION BY cm.canonical_model), CASE WHEN cm.generation_from IS NOT NULL THEN 0 WHEN cm.generation IS NULL THEN 1 ELSE 2 END,
+             min(matched.alias_at) OVER (PARTITION BY cm.canonical_model), coalesce(position(lower(cm.generation) IN bare_model) > 0, false) DESC, CASE WHEN cm.generation_from IS NOT NULL THEN 0 WHEN cm.generation IS NULL THEN 1 ELSE 2 END,
              cm.canonical_series IS NULL, cm.id
     LIMIT 1;
   ELSE
@@ -209,7 +211,7 @@ BEGIN
              length(cm.canonical_model) DESC,
              (cm.canonical_model !~* '^custom$' AND position(regexp_replace(lower(cm.canonical_model), '[^a-z0-9]', '', 'g') IN bare_model) > 0) DESC,
              max(matched.alias_length) OVER (PARTITION BY cm.canonical_model) DESC,
-             min(matched.alias_at) OVER (PARTITION BY cm.canonical_model), CASE WHEN cm.generation_from IS NOT NULL THEN 0 WHEN cm.generation IS NULL THEN 1 ELSE 2 END,
+             min(matched.alias_at) OVER (PARTITION BY cm.canonical_model), coalesce(position(lower(cm.generation) IN bare_model) > 0, false) DESC, CASE WHEN cm.generation_from IS NOT NULL THEN 0 WHEN cm.generation IS NULL THEN 1 ELSE 2 END,
              cm.canonical_series IS NULL, cm.id
     LIMIT 1;
   END IF;
@@ -225,11 +227,16 @@ END;
 $function$;
 
 INSERT INTO public.canonical_model_alias_retirements (model_id, alias, word, basis, retired_by)
-SELECT cm.id, x, lower(btrim(x)), 'the 6.8-litre S-type of 1926-1928, which has its own row (680S)', 'agent:model-name-tie-order'
-  FROM public.canonical_models cm CROSS JOIN LATERAL unnest(cm.aliases) x
- WHERE lower(cm.make) = 'mercedes-benz' AND cm.canonical_model = '540K' AND lower(btrim(x)) = '36/220'
+SELECT cm.id, x, w.word, w.basis, 'agent:model-name-tie-order'
+  FROM (VALUES ('mercedes-benz', '540K', '36/220', 'the 6.8-litre S-type of 1926-1928, which has its own row (680S)'),
+               ('jaguar', 'XK', 'xke', 'the E-Type, which has its own rows with this alias: https://en.wikipedia.org/wiki/Jaguar_E-Type')) w(make, model, word, basis)
+  JOIN public.canonical_models cm ON lower(cm.make) = w.make AND cm.canonical_model = w.model
+ CROSS JOIN LATERAL unnest(cm.aliases) x
+ WHERE lower(btrim(x)) = w.word
    AND NOT EXISTS (SELECT 1 FROM public.canonical_model_alias_retirements p
-                    WHERE p.model_id = cm.id AND lower(btrim(p.alias)) = '36/220' AND p.restored_at IS NULL);
+                    WHERE p.model_id = cm.id AND lower(btrim(p.alias)) = w.word AND p.restored_at IS NULL);
 UPDATE public.canonical_models SET aliases = array_remove(aliases, '36/220')
  WHERE lower(make) = 'mercedes-benz' AND canonical_model = '540K' AND '36/220' = ANY(aliases);
+UPDATE public.canonical_models SET aliases = array_remove(aliases, 'xke')
+ WHERE lower(make) = 'jaguar' AND canonical_model = 'XK' AND 'xke' = ANY(aliases);
 COMMIT;
