@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS public.account_paths (
   path text PRIMARY KEY CHECK (path ~ '^[a-z_]{3,30}$'),
   name text NOT NULL,
   asks text NOT NULL,
+  asks_again text,
   gives text NOT NULL,
   counts text,
   needs text REFERENCES public.account_paths (path),
@@ -27,23 +28,24 @@ CREATE TABLE IF NOT EXISTS public.account_paths (
   CHECK (is_open OR closed_because IS NOT NULL)
 );
 COMMENT ON TABLE public.account_paths IS
-  'One row per way an account gets filled. name: what a page calls it. asks: the question while nothing is there. gives: what it fills. counts: the unit of its number, null when it has none. needs: the way that has to be on before this one is asked. A closed way is never shown; closed_because says what it waits for. sort: the order of asking. Read through my_account_paths().';
+  'One row per way an account gets filled. name: what a page calls it. asks: the question while nothing is there. asks_again: the question when what was there ran out. gives: what it fills. counts: the unit of its number, null when it has none. needs: the way that has to be on before this one is asked. A closed way is never asked, and shown only to an account that has something there; closed_because says what it waits for. sort: the order of asking. Read through my_account_paths().';
 ALTER TABLE public.account_paths ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.account_paths FROM PUBLIC, anon, authenticated;
 
-INSERT INTO public.account_paths (path, name, asks, gives, counts, needs, is_open, closed_because, sort) VALUES
-  ('car', 'Cars', 'Which car is yours?', 'Its own page: record, photos and what cars like it sell for', 'cars', NULL, true, NULL, 10),
-  ('auction_name', 'Auction name', 'Which auction name is yours?', 'The lots you listed and won, your bids and your comments', 'lots', NULL, true, NULL, 20),
-  ('photos', 'Photos', 'Which photos show your cars?', 'Each photo on its car, on the day it was taken', 'photos', 'car', true, NULL, 30),
-  ('assistant', 'Assistant', 'Do you use Claude or ChatGPT?', 'It reads your cars and files what you tell it', NULL, NULL, true, NULL, 40),
-  ('shop', 'Shop', 'Which shop do you work for?', 'Its jobs, and your part in them', NULL, NULL, true, NULL, 50),
-  ('ai_plan', 'AI plan', 'Which AI plan should read your photos?', 'Your photos read on a plan you already pay for', NULL, 'photos', false,
+INSERT INTO public.account_paths (path, name, asks, asks_again, gives, counts, needs, is_open, closed_because, sort) VALUES
+  ('car', 'Cars', 'Which car is yours?', NULL, 'Its own page: record, photos and what cars like it sell for', 'cars', NULL, true, NULL, 10),
+  ('auction_name', 'Auction name', 'Which auction name is yours?', NULL, 'The lots you listed and won, your bids and your comments', 'lots', NULL, true, NULL, 20),
+  ('photos', 'Photos', 'Which photos show your cars?', NULL, 'Each photo on its car, on the day it was taken', 'photos', 'car', true, NULL, 30),
+  ('assistant', 'Assistant', 'Do you use Claude or ChatGPT?', 'Your assistant''s access ran out. Connect it again?', 'It reads your cars and files what you tell it', NULL, NULL, true, NULL, 40),
+  ('shop', 'Shop', 'Which shop do you work for?', NULL, 'Its jobs, and your part in them', NULL, NULL, false,
+   'A request to join is answered by the shop''s owner, and 2 of 5,774 organizations had one on Nuke on 2026-12-30.', 50),
+  ('ai_plan', 'AI plan', 'Which AI plan should read your photos?', NULL, 'Your photos read on a plan you already pay for', NULL, 'photos', false,
    'Nuke has not applied to OpenAI to let people sign in with their ChatGPT plan, and Anthropic lets no other app use a Claude plan (both read 2026-12-30).', 60),
-  ('mail', 'Mail', 'Where do your receipts arrive?', 'Each receipt on the car it was for', NULL, NULL, false,
+  ('mail', 'Mail', 'Where do your receipts arrive?', NULL, 'Each receipt on the car it was for', NULL, NULL, false,
    'gmail-books-poller reads one mailbox, not one per account, and Google reviews an app before it may read other people''s mail.', 70),
-  ('books', 'Books', 'Do you keep your books in QuickBooks?', 'What each job cost and earned', NULL, NULL, false,
+  ('books', 'Books', 'Do you keep your books in QuickBooks?', NULL, 'What each job cost and earned', NULL, NULL, false,
    'quickbooks-connect holds one company, on parent_company, not one per account.', 80)
-ON CONFLICT (path) DO UPDATE SET name = EXCLUDED.name, asks = EXCLUDED.asks, gives = EXCLUDED.gives, counts = EXCLUDED.counts,
+ON CONFLICT (path) DO UPDATE SET name = EXCLUDED.name, asks = EXCLUDED.asks, asks_again = EXCLUDED.asks_again, gives = EXCLUDED.gives, counts = EXCLUDED.counts,
   needs = EXCLUDED.needs, is_open = EXCLUDED.is_open, closed_because = EXCLUDED.closed_because, sort = EXCLUDED.sort;
 
 CREATE TABLE IF NOT EXISTS public.account_path_passes (
@@ -137,7 +139,7 @@ BEGIN
                      ORDER BY array_position(ARRAY['on', 'waiting', 'ended', 'refused', 'left'], k.state), k.since, k.id)
       FROM link k GROUP BY k.path)
   SELECT jsonb_agg(jsonb_build_object(
-           'path', p.path, 'name', p.name, 'asks', p.asks, 'gives', p.gives,
+           'path', p.path, 'name', p.name, 'asks', CASE WHEN s.state = 'stopped' THEN coalesce(p.asks_again, p.asks) ELSE p.asks END, 'gives', p.gives, 'open', p.is_open,
            -- "not me" gives way to whatever is there; to an access that ended only when it was said before the end
            'state', CASE WHEN no.is_passed AND (s.state IS NULL OR s.state = 'stopped' AND no.changed_at > coalesce(s.ended, '-infinity')) THEN 'passed'
                          ELSE coalesce(s.state, 'off') END,
@@ -147,18 +149,18 @@ BEGIN
     FROM public.account_paths p
     LEFT JOIN stand s ON s.path = p.path
     LEFT JOIN public.account_path_passes no ON no.path = p.path AND no.user_id = v_me
-   WHERE p.is_open;
+   WHERE p.is_open OR s.state IS NOT NULL;
 
   RETURN jsonb_build_object('as_of', now(), 'paths', coalesce(v_paths, '[]'::jsonb),
     -- what stopped comes back first, then the first way that has nothing and has what it needs
     'next', (SELECT w.p ->> 'path' FROM jsonb_array_elements(v_paths) WITH ORDINALITY w(p, o)
-              WHERE w.p ->> 'state' IN ('stopped', 'off')
+              WHERE w.p ->> 'state' IN ('stopped', 'off') AND (w.p ->> 'open')::boolean
                 AND (w.p ->> 'needs' IS NULL OR v_paths @> jsonb_build_array(jsonb_build_object('path', w.p -> 'needs', 'state', 'on')))
               ORDER BY (w.p ->> 'state' = 'stopped') DESC, w.o LIMIT 1));
 END
 $function$;
 COMMENT ON FUNCTION public.my_account_paths() IS
-  'The signed-in account''s setup: one entry per open way in account_paths, in the order of asking. state: on (it works), waiting (said, not proven or approved yet), stopped (an assistant whose access ran out), passed ("not me"), off. count is in the unit "counts": its own cars as the Garage counts them, lots under its auction names, photos in the account. "has" names each connection with its own state. "next" is the way to ask about now, null when none is left. Own rows only.';
+  'The signed-in account''s setup: one entry per open way in account_paths, and per closed one that has something, in the order of asking. state: on (it works), waiting (said, not proven or approved yet), stopped (an assistant whose access ran out), passed ("not me"), off. count is in the unit "counts": its own cars as the Garage counts them, lots under its auction names, photos in the account. "has" names each connection with its own state. "next" is the way to ask about now, null when none is left. Own rows only.';
 REVOKE ALL ON FUNCTION public.my_account_paths() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.my_account_paths() TO authenticated, service_role;
 

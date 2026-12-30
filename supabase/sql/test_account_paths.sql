@@ -2,7 +2,8 @@
 -- Run: scripts/ci/run-db-contracts.sh test_account_paths.sql
 -- Contract for 20261231042707_account_paths.sql.
 -- A new account is asked one question at a time. What it then has, never what it says about itself, turns a way on; "not me"
--- only stops the question; an answer brings the next one. Another account sees none of it, a closed way is never asked.
+-- only stops the question; an answer brings the next one. Another account sees none of it, a closed way is never asked and is
+-- shown only where there is something.
 -- The car is typed in through start_my_vehicle, the photos are counted by their own triggers, the name is claimed through its
 -- writer, and the number of cars is held equal to the Garage's (get_user_garage), each as production runs it.
 \set ON_ERROR_STOP on
@@ -85,27 +86,27 @@ SELECT pg_temp.ok('no account reads or writes the tables directly', pg_temp.fail
   AND pg_temp.fails($q$INSERT INTO public.account_path_passes VALUES (pg_temp.u(2), 'photos', true)$q$, '42501'));
 
 -- 2. A new account answers one question after the other. Each answer brings the next; the photo question waits for a car.
-SELECT pg_temp.ok('a new account is asked for its car: ' || pg_temp.list(), pg_temp.list() = 'car off, auction_name off, photos off, assistant off, shop off > car');
+SELECT pg_temp.ok('a new account is asked for its car: ' || pg_temp.list(), pg_temp.list() = 'car off, auction_name off, photos off, assistant off > car');
 SELECT pg_temp.ok('the words come with it', pg_temp.way('auction_name') @> '{"name": "Auction name", "asks": "Which auction name is yours?", "counts": "lots", "has": [], "since": null}'
   AND pg_temp.way('car') ->> 'asks' = 'Which car is yours?');
-SELECT pg_temp.ok('a closed way is not shown and cannot be answered', pg_temp.way('mail') IS NULL AND pg_temp.fails($q$SELECT public.pass_account_path('mail')$q$, '22023')
+SELECT pg_temp.ok('a closed way is not shown and cannot be answered', pg_temp.way('mail') IS NULL AND pg_temp.way('shop') IS NULL AND pg_temp.fails($q$SELECT public.pass_account_path('shop')$q$, '22023')
   AND pg_temp.fails($q$SELECT public.pass_account_path('nothing_like_it')$q$, '22023') AND pg_temp.fails($q$SELECT public.pass_account_path('photos', NULL)$q$, '22023'));
 SELECT pg_temp.ok('no car: the next question comes with the answer', public.pass_account_path('car') ->> 'next' = 'auction_name');
 SELECT pg_temp.ok('no auction name either: photos have no car to go on, so they are not asked', public.pass_account_path('auction_name') ->> 'next' = 'assistant');
-SELECT pg_temp.ok('and it is on the list as said: ' || pg_temp.list(), pg_temp.list() = 'car passed, auction_name passed, photos off, assistant off, shop off > assistant');
+SELECT pg_temp.ok('and it is on the list as said: ' || pg_temp.list(), pg_temp.list() = 'car passed, auction_name passed, photos off, assistant off > assistant');
 SELECT pg_temp.ok('taken back, the question is back', public.pass_account_path('auction_name', false) ->> 'next' = 'auction_name');
 SELECT pg_temp.ok('the car, typed in as the app does it', public.start_my_vehicle('1972 BMW 2002') ->> 'status' = 'started');
-SELECT pg_temp.ok('it beats "not me", and the Garage has the same one: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name off, photos off, assistant off, shop off > auction_name' AND pg_temp.agrees());
+SELECT pg_temp.ok('it beats "not me", and the Garage has the same one: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name off, photos off, assistant off > auction_name' AND pg_temp.agrees());
 
 -- 3. A name it claims waits, with the lots under it in every spelling; now there is a car, the photos are asked for.
 SELECT public.request_external_identity_claim('bat', 'RoadsterRon');
-SELECT pg_temp.ok('the name waits with its three lots: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name waiting 3, photos off, assistant off, shop off > photos');
+SELECT pg_temp.ok('the name waits with its three lots: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name waiting 3, photos off, assistant off > photos');
 SELECT pg_temp.ok('and says where it is: ' || (pg_temp.way('auction_name') -> 'has')::text, (pg_temp.way('auction_name') -> 'has' -> 0) - 'since'
   = jsonb_build_object('id', pg_temp.u(601), 'name', 'RoadsterRon', 'detail', 'Bring a Trailer', 'state', 'waiting'));
 SELECT pg_temp.ok('taken back, it is a question again', public.withdraw_external_identity_claim(pg_temp.u(601)) AND pg_temp.way('auction_name') @> '{"state": "off", "count": null, "has": []}');
 SELECT public.request_external_identity_claim('bat', 'RoadsterRon');
-SELECT public.pass_account_path('photos'), public.pass_account_path('assistant'), public.pass_account_path('shop');
-SELECT pg_temp.ok('nothing left to ask: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name waiting 3, photos passed, assistant passed, shop passed > nothing');
+SELECT public.pass_account_path('photos'), public.pass_account_path('assistant');
+SELECT pg_temp.ok('nothing left to ask: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name waiting 3, photos passed, assistant passed > nothing');
 
 -- 4. What arrives beats "not me": photos through their own counter, an assistant, a shop.
 RESET ROLE; SET ROLE dm_contract_deployer;
@@ -118,7 +119,7 @@ INSERT INTO public.api_keys (id, user_id, name, key_prefix, is_active, last_used
 INSERT INTO public.oauth_login_sessions (session_id, client_id, redirect_uri, completed_at, user_id, access_key_id, refresh_expires_at)
   VALUES ('s1', 'c1', 'https://claude.ai/api/mcp/auth_callback', '2026-12-01', pg_temp.u(3), pg_temp.u(911), now() + interval '30 days');
 RESET ROLE; SET ROLE authenticated;
-SELECT pg_temp.ok('two photos, an assistant, a shop that has not answered: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name waiting 3, photos on 2, assistant on, shop waiting > nothing');
+SELECT pg_temp.ok('two photos, an assistant, a shop that has not answered (shown, though the way is closed): ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name waiting 3, photos on 2, assistant on, shop waiting > nothing');
 SELECT pg_temp.ok('the clocks are those of the rows', (pg_temp.way('photos') ->> 'since')::timestamptz = '2026-12-01 10:00+00'
   AND (pg_temp.way('photos') ->> 'last_at')::timestamptz = '2026-12-01 21:30+00' AND (pg_temp.way('assistant') ->> 'last_at')::timestamptz = '2026-12-29 08:00+00');
 SELECT pg_temp.ok('the shop it works for first, with its part, then the one it left', (SELECT string_agg((h ->> 'name') || ' ' || (h ->> 'detail') || ' ' || (h ->> 'state'), ', ' ORDER BY o)
@@ -127,7 +128,8 @@ SELECT pg_temp.ok('the shop it works for first, with its part, then the one it l
 -- 5. Access that ran out is asked about first, also after an old "not me"; a new "not me" ends it, and ends it again the next
 -- time. An assistant the person disconnects is simply gone.
 RESET ROLE; UPDATE public.oauth_login_sessions SET refresh_expires_at = clock_timestamp(); SET ROLE authenticated;
-SELECT pg_temp.ok('it ran out: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name waiting 3, photos on 2, assistant stopped, shop waiting > assistant');
+SELECT pg_temp.ok('it ran out: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name waiting 3, photos on 2, assistant stopped, shop waiting > assistant'
+  AND pg_temp.way('assistant') ->> 'asks' = 'Your assistant''s access ran out. Connect it again?');
 SELECT pg_temp.ok('"not me" now moves on', public.pass_account_path('assistant') ->> 'next' IS NULL AND pg_temp.way('assistant') ->> 'state' = 'passed');
 RESET ROLE; UPDATE public.oauth_login_sessions SET refresh_expires_at = clock_timestamp(); SET ROLE authenticated;
 SELECT pg_temp.ok('connected again and run out again: asked again, once', pg_temp.way('assistant') ->> 'state' = 'stopped' AND public.pass_account_path('assistant') ->> 'next' IS NULL);
@@ -151,7 +153,7 @@ INSERT INTO public.vehicle_user_permissions (vehicle_id, user_id, role, is_activ
   (pg_temp.u(702), pg_temp.u(2), 'contributor', true, '2026-05-01', NULL, NULL), (pg_temp.u(703), pg_temp.u(2), 'owner', true, '2026-05-01', NULL, NULL),
   (pg_temp.u(704), pg_temp.u(2), 'owner', true, '2026-05-01', NULL, now());
 RESET ROLE; SET ROLE authenticated;
-SELECT pg_temp.ok('one by permission, on the record it was merged into: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name off, photos off, assistant off, shop off > auction_name' AND pg_temp.agrees());
+SELECT pg_temp.ok('one by permission, on the record it was merged into: ' || pg_temp.list(), pg_temp.list() = 'car on 1, auction_name off, photos off, assistant off > auction_name' AND pg_temp.agrees());
 RESET ROLE; SET ROLE dm_contract_deployer;
 INSERT INTO public.ownership_verifications (user_id, vehicle_id, status, created_at, approved_at) VALUES (pg_temp.u(2), pg_temp.u(701), 'approved', '2026-06-01', '2026-06-02');
 INSERT INTO public.vehicle_ownerships (vehicle_id, owner_profile_id, is_current) VALUES (pg_temp.u(706), pg_temp.u(2), true), (pg_temp.u(702), pg_temp.u(2), false);
