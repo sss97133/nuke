@@ -87,7 +87,8 @@ no_photo_names_it`. For `ask`, `image_ids` are photos no earlier question about 
 purchase, whose own standing reading (`vehicle_observations.structured_data.components_seen`) names the part: one thing seen
 holds at least `p_least_words` of the part's words and `p_least_share` of their weight, a word weighing more the fewer photos
 of the vehicle mention it. `chosen_because` holds, per photo, `image_id, observation_id, seen, share, day`. A one-word part
-("bearing") is not looked for this way: it fits too many things.
+("bearing") is not looked for this way: it fits too many things. A photo here is a shot, a second of `taken_at`: the same picture is
+often stored several times, so one copy is offered, and a copy of a shot already tried is not a new photo.
 
 ## Written
 

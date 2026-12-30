@@ -79,14 +79,17 @@ BEGIN
   PERFORM pg_temp.photo(5, '2021-03-09 12:00Z', 'steering drag link'); PERFORM pg_temp.photo(6, '2020-03-06 12:00Z', 'steering wheel', 'chain link fence');
   PERFORM pg_temp.photo(7, '2020-03-06 13:00Z', 'steering drag link'); PERFORM pg_temp.photo(8, '2020-03-06 14:00Z', 'steering drag link');
   PERFORM pg_temp.photo(9, '2020-03-07 12:00Z', 'glow lamp bracket', 'gasket', 'roof lining clip');
+  -- 11 and 12: the shots of 4 and 2 stored a second time, by another route
+  PERFORM pg_temp.photo(11, '2020-03-09 12:00:00.4Z', 'steering drag link and tie rod'); PERFORM pg_temp.photo(12, '2020-03-05 12:00:00.7Z', 'steering drag link');
   UPDATE vehicle_images SET ai_scan_metadata = '{"fixture_withheld":true}' WHERE id = pg_temp.fx('f', 7);
   UPDATE vehicle_observations SET is_superseded = true WHERE id = pg_temp.fx('b', 8);
   UPDATE vehicle_images SET vehicle_zone = 'mech_suspension' WHERE id IN (pg_temp.fx('f', 2), pg_temp.fx('f', 6));
   INSERT INTO fixture_seen VALUES (pg_temp.fx('d', 5));
 
-  -- photos whose standing reading names the part, after the purchase, soon after it first, one of each day before a second of any
+  -- photos whose standing reading names the part, after the purchase, soon after it first, one of each day before a second of any,
+  -- and one copy of each shot
   SELECT * INTO r FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1);
-  ASSERT r.state = 'ask' AND r.round = 1 AND r.image_ids = ARRAY[pg_temp.fx('f', 2), pg_temp.fx('f', 4), pg_temp.fx('f', 3), pg_temp.fx('f', 5)],
+  ASSERT r.state = 'ask' AND r.round = 1 AND r.image_ids = ARRAY[pg_temp.fx('f', 2), pg_temp.fx('f', 4), pg_temp.fx('f', 3), pg_temp.fx('f', 5)] AND r.photos_untried = 4,
     'wrong photos or order: ' || r::text;
   ASSERT r.chosen_because #>> '{0,observation_id}' = pg_temp.fx('b', 2)::text AND r.chosen_because #>> '{0,seen}' = 'steering drag link, new'
      AND (r.chosen_because #>> '{0,share}')::numeric = 1, 'the reading that named the part is not cited: ' || r.chosen_because::text;
@@ -105,7 +108,7 @@ BEGIN
   PERFORM pg_temp.answer(q1, '{"visible":"cannot_tell","installed":"cannot_tell","confidence":0.4}');
   SELECT * INTO r FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1);
   ASSERT r.state = 'ask' AND r.round = 2 AND r.image_ids = ARRAY[pg_temp.fx('f', 3), pg_temp.fx('f', 4), pg_temp.fx('f', 5)],
-    'a tried photo came back, or the round is wrong: ' || r::text;
+    'a tried photo came back, itself or a copy, or the round is wrong: ' || r::text;
 
   -- the next question passes the check, is handed out and answered; an ordinary question on those photos would not pass
   why := r.chosen_because;

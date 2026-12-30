@@ -14,6 +14,8 @@
 --   no_photo_names_it  no untried photo's reading names it
 -- "Names it": one thing a reading saw carries at least p_least_words of the part's words and p_least_share of their weight, a word
 -- weighing more the fewer photos of this car mention it. No word list is typed here.
+-- A shot is a second of taken_at, not a row: the same picture is often stored several times, each by another route. One copy of a
+-- shot is offered, and a copy of a shot already tried is not a new photo.
 -- The producer (scripts/receipt-work/reconcile-receipt-work.mjs --next-photos) puts such a question with params.round and
 -- params.chosen_because. The person or model answering is never shown either: a reader told what an earlier reading said is no second witness.
 --
@@ -63,9 +65,11 @@ AS $fn$
            bool_or(q.status = 'answered' AND q.answer ->> 'visible' = 'yes') AS found
       FROM question q GROUP BY q.item_id
   ), tried AS MATERIALIZED (
-    SELECT DISTINCT q.item_id, f.image_id
+    SELECT DISTINCT q.item_id, i.id AS image_id, date_trunc('second', i.taken_at) AS shot
       FROM question q
       CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(q.frames) = 'array' THEN q.frames ELSE '[]'::jsonb END) f(image_id)
+      JOIN public.vehicle_images i
+        ON i.id = CASE WHEN f.image_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN f.image_id::uuid END
      WHERE q.answer IS NOT NULL
   ), component AS MATERIALIZED (
     -- one row per thing a standing reading saw in a photo of this vehicle
@@ -99,18 +103,18 @@ AS $fn$
      GROUP BY lw.item_id, lw.anchor_date, cw.observation_id, cw.ord, cw.image_id
     HAVING count(*) >= p_least_words AND sum(lw.weight) >= p_least_share * max(t.weight)
   ), photo AS MATERIALIZED (
-    SELECT i.id, (i.taken_at AT TIME ZONE 'UTC')::date AS day
+    SELECT i.id, date_trunc('second', i.taken_at) AS shot, (i.taken_at AT TIME ZONE 'UTC')::date AS day
       FROM public.vehicle_images i
      WHERE i.vehicle_id = p_vehicle_id AND i.id IN (SELECT n.image_id FROM named n)
        AND public.receipt_work_frame_eligible(i) AND public.vehicle_image_gallery_eligible(i)
   ), best AS MATERIALIZED (
-    -- per part and photo, the one thing seen that names it best; a photo taken before the purchase cannot show it
-    SELECT DISTINCT ON (n.item_id, n.image_id) n.item_id, n.image_id, n.observation_id, n.ord, n.share, photo.day,
+    -- per part and shot, the one thing seen that names it best; a photo taken before the purchase cannot show it
+    SELECT DISTINCT ON (n.item_id, photo.shot) n.item_id, n.image_id, n.observation_id, n.ord, n.share, photo.day,
            photo.day <= n.anchor_date + p_window_days AS in_window
       FROM named n JOIN photo ON photo.id = n.image_id
      WHERE photo.day >= n.anchor_date
-       AND NOT EXISTS (SELECT 1 FROM tried t WHERE t.item_id = n.item_id AND t.image_id = n.image_id::text)
-     ORDER BY n.item_id, n.image_id, n.share DESC, n.observation_id, n.ord
+       AND NOT EXISTS (SELECT 1 FROM tried t WHERE t.item_id = n.item_id AND (t.image_id = n.image_id OR t.shot = photo.shot))
+     ORDER BY n.item_id, photo.shot, n.share DESC, n.image_id, n.observation_id, n.ord
   ), spread AS (
     SELECT b.*, row_number() OVER (PARTITION BY b.item_id, b.day ORDER BY b.share DESC, b.image_id) AS nth_of_day FROM best b
   ), ranked AS MATERIALIZED (
