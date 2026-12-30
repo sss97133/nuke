@@ -80,7 +80,7 @@
 {"capability":"Create/enrich org from URL","canonical":"create-org-from-url","avoid":["update-org-from-website","ingest-org-complete","scrape-organization-site","classify-organization-type","extract-organization-from-seller (prod orphan)"]},
 {"capability":"Org read model","canonical":"organizations table","avoid":["org_profiles view","organizations_compat view","organization_profiles (DROPPED)"]},
 {"capability":"Identity graph","canonical":"external_identities table","avoid":["identity_nodes/edges (DROPPED)","build-identity-graph","discover-entity-graph"]},
-{"capability":"Identity search & claim","canonical":"search-identities + /claim-identity","avoid":[]},
+{"capability":"Identity search & claim","canonical":"find_auction_name + request_external_identity_claim (web: search-identities + /claim-identity)","avoid":["verify_identity_by_code (reads tables that never reached production)"]},
 {"capability":"Seller statistics","canonical":"compute-org-seller-stats (reactivate cron)","avoid":["organization_seller_stats (0 rows)","api-v1-seller-stats (orphan)","enrich-seller (orphan)"]},
 {"capability":"Org inventory extraction","canonical":"import_queue extraction lane","avoid":["organization_inventory_sync_queue (drainless)","index-classic-com-dealer (orphan)","process-classic-seller-queue","extract-all-orgs-inventory"]},
 {"capability":"Org dedup/merge","canonical":"auto-merge-duplicate-orgs (DEPLOY FIRST; currently 404s)","avoid":["fresh reimplementation"]},

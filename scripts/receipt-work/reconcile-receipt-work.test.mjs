@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { judgmentFor, staleJudgments, retireKind, discoverVehicles, equivalentQuestionParams, main, DEPARTMENT, QUESTION } from './reconcile-receipt-work.mjs';
+import { judgmentFor, nextPhotosJudgment, nextPhotosVehicle, justAnswered, staleJudgments, retireKind, discoverVehicles, equivalentQuestionParams, main, DEPARTMENT, QUESTION } from './reconcile-receipt-work.mjs';
 import { fromReceiptWorkLine, fromReceiptWorkWithdrawal } from '../garage/derivation-evidence.mjs';
 
 const row = { vehicle_id: '20d21fb0-4651-4469-a0ba-e751309a1e54', user_id: '0b9f107a-d124-49de-9ded-94698f63c1c4', receipt_id: '11111111-1111-1111-1111-111111111111',
@@ -126,6 +126,11 @@ function fakeDb(state) {
         return line ? [{ judgment_id: j.id, receipt_item_id: j.subject_id, link_id: line.link_id, qualification: photoOnly ? 'historical_photo_context' : 'current' }] : [];
       }));
     }
+    if (path === 'rpc/evidence_judgment_cap_left') {
+      if (state.capFailure) return { ok: false, status: 404, text: async () => 'no such function' };
+      return ok(state.capLeft === undefined ? 20 : state.capLeft);
+    }
+    if (path === 'rpc/receipt_part_next_frames') return ok(state.next?.[body.p_vehicle_id] ?? []);
     if (path === 'rpc/raise_evidence_judgment') { state.raised.push(body.p_row); return ok([{ id: `new-${state.raised.length}`, action: 'inserted', status: 'pending' }]); }
     if (path === 'rpc/evidence_judgment_ineligibility') return ok(state.problems[body.p_id] ?? []);
     if (path === 'rpc/retire_evidence_judgment') { state.retired.push(body); return ok(state.judgments.find((j) => j.id === body.p_id)?.status === 'answered' ? 'withdrawn' : 'cancelled'); }
@@ -136,6 +141,11 @@ function fakeDb(state) {
     if (path === 'garage_derivation_evidence' && method === 'POST') { const row = { ...body[0], id: `ev-${state.evidence.length + 1}` }; state.evidence.push(row); return ok([{ id: row.id }]); }
     if (path === 'garage_derivation_evidence' && method === 'PATCH') {
       const id = q('id').slice(3); const e = state.evidence.find((x) => x.id === id); Object.assign(e, body); return ok();
+    }
+    if (path === 'evidence_judgment_requests' && q('answered_at')) {
+      if (state.recentFailure) return { ok: false, status: 400, text: async () => 'no such filter' };
+      const since = q('answered_at').slice(4);
+      return ok((state.judgments ?? []).filter((j) => q('status') === `eq.${j.status}` && j.answered_at >= since).map((j) => ({ vehicle_id: j.vehicle_id })));
     }
     if (path === 'evidence_judgment_requests') return ok(q('vehicle_id') ? state.judgments.filter((j) => q('vehicle_id') === `eq.${j.vehicle_id}`) : state.judgments);
     throw new Error(`unexpected ${method} ${path}`);
@@ -304,4 +314,116 @@ test('the stored question context is the reader context; any context change is a
     assert.notEqual(q({ ...row, question_context: { ...row.question_context, ...c } }).question_hash, base.question_hash, JSON.stringify(c));
   }
   assert.throws(() => q({ ...row, question_context: undefined }), /question_context/);
+});
+
+// ---- next photos: a line without a yes moves on to the photos whose own reading names the part --------------------------------
+const PHOTO = '66666666-6666-6666-6666-666666666666';
+const WHY = [{ image_id: PHOTO, observation_id: '12121212-1212-1212-1212-121212121212', seen: 'red widget, bolted on', share: 1, day: '2024-09-13' }];
+const nextFor = (r, over = {}) => ({ item_id: r.item_id, link_id: r.link_id, state: 'ask', round: 2, image_ids: [PHOTO], chosen_because: WHY, photos_untried: 1, ...over });
+const evidenceOf = (r) => fromReceiptWorkLine(r, { runId: RUN }, { version: 'v' });
+const nextQuestion = (r, over) => nextPhotosJudgment(r, nextFor(r, over), evidenceOf(r), { runId: RUN, version: 'v' });
+
+test('a next-photos question is the same question on other photos: only the photos of its context differ, and why they were picked sits beside it', () => {
+  const base = judgmentFor(row, evidenceOf(row), { runId: RUN, version: 'v' }); const jr = nextQuestion(row);
+  assert.deepEqual(jr.params.candidate_image_ids, [PHOTO]);
+  assert.deepEqual(jr.params.context, { ...row.question_context, candidate_image_ids: [PHOTO] });
+  assert.equal(jr.params.round, 2); assert.deepEqual(jr.params.chosen_because, WHY);
+  assert.notEqual(jr.dedupe_key, base.dedupe_key); assert.equal(jr.subject_id, base.subject_id); assert.equal(jr.priority, base.priority);
+  assert.deepEqual(nextQuestion(row), jr, 'the same photos for the same reasons are the same question');
+  assert.deepEqual(row.question_context.candidate_image_ids, ['44444444-4444-4444-4444-444444444444'], 'the reader row is left as it was');
+});
+
+test('a line with no photo area can be asked this way; a line that waits for something else is not', () => {
+  const noArea = { ...row, zone: null, judgment_needed: false, image_ids: [null], question_context: { ...row.question_context, candidate_image_ids: [null] } };
+  assert.equal(judgmentFor(noArea, evidenceOf(noArea), { runId: RUN, version: 'v' }), null);
+  assert.deepEqual(nextQuestion(noArea, { round: 1 }).params.candidate_image_ids, [PHOTO]);
+  for (const state of ['waiting', 'answered_yes', 'rounds_used', 'name_too_short', 'no_photo_names_it']) assert.equal(nextQuestion(row, { state, image_ids: [] }), null, state);
+});
+
+test('next photos are off unless asked for', async () => {
+  const state = { links: [{ vehicle_id: V1 }], lines: { [V1]: [row] }, withdrawals: {}, raised: [], retired: [], problems: {}, evidence: [], judgments: [], next: { [V1]: [nextFor(row)] } };
+  const { summary, calls } = await runWith(state, ['--keep-answered']);
+  assert.deepEqual(summary.errors, []);
+  assert.equal(calls.filter((c) => c.path === 'rpc/receipt_part_next_frames').length, 0);
+  assert.equal(state.raised.length, 1); assert.equal(state.raised[0].params.round, undefined);
+  await assert.rejects(runWith(state, ['--next-photos', 'many']), /next-photos/);
+});
+
+test('--next-photos asks at most that many, highest amount first, and keeps both answers of a line', async () => {
+  const cheap = { ...row, item_id: '23232323-2323-2323-2323-232323232323', total_price: 5, question_context: { ...row.question_context, item_id: '23232323-2323-2323-2323-232323232323', total_price: 5 } };
+  const first = judgmentFor(row, evidenceOf(row), { runId: RUN, version: 'v' }); const second = nextQuestion(row);
+  const state = { links: [{ vehicle_id: V1 }], lines: { [V1]: [row, cheap] }, withdrawals: {}, raised: [], retired: [], evidence: [],
+    problems: { j1: [], j2: ['context_changed:candidate_image_ids'] },
+    judgments: [{ id: 'j1', vehicle_id: V1, subject_id: row.item_id, dedupe_key: first.dedupe_key, params: first.params, status: 'answered' },
+      { id: 'j2', vehicle_id: V1, subject_id: row.item_id, dedupe_key: second.dedupe_key, params: second.params, round: 2, status: 'answered' }],
+    next: { [V1]: [nextFor(cheap, { round: 1 }), nextFor(row, { round: 3 }), { item_id: cheap.item_id, link_id: 'another-link', state: 'ask', round: 1, image_ids: [PHOTO], chosen_because: WHY }] } };
+  const { summary } = await runWith(state, ['--keep-answered', '--next-photos', '1']);
+  assert.deepEqual(summary.errors, []);
+  assert.deepEqual(state.retired, [], 'neither answer is withdrawn');
+  assert.equal(summary.judgments_kept_answered, 2); assert.equal(summary.judgments_kept_historical, 1);
+  assert.deepEqual(state.raised.map((r) => [r.subject_id, r.params.round]), [[cheap.item_id, undefined], [row.item_id, 3]], 'the cheap line gets its ordinary first question, the dear one its third');
+  assert.deepEqual(summary.vehicles[V1].next_photos, { ask: 3 }); assert.deepEqual(summary.vehicles[V1].next_photos_asked, ['new-2']);
+});
+
+test('an open next-photos question stands until the check finds something against it', async () => {
+  const jr = nextQuestion(row);
+  const make = (problems) => ({ links: [{ vehicle_id: V1 }], lines: { [V1]: [] }, withdrawals: {}, raised: [], retired: [], problems: { jn: problems }, evidence: [],
+    judgments: [{ id: 'jn', vehicle_id: V1, subject_id: row.item_id, dedupe_key: jr.dedupe_key, params: jr.params, round: 2, status: 'pending' }] });
+  const stands = make([]); const a = await runWith(stands, ['--keep-answered']);
+  assert.deepEqual(stands.retired, []); assert.equal(a.summary.next_photos_open, 1);
+  const falls = make([`frame_ineligible:${PHOTO}`]); await runWith(falls, ['--keep-answered']);
+  assert.equal(falls.retired.length, 1); assert.equal(falls.retired[0].p_kind, 'frame_withdrawn');
+});
+
+test('each vehicle has its turn, whatever order they are listed in', () => {
+  const at = (n) => nextPhotosVehicle(['c', 'a', 'b'], n * 600000);
+  assert.deepEqual([at(0), at(1), at(2), at(3)], ['a', 'b', 'c', 'a']);
+  assert.equal(nextPhotosVehicle([]), null);
+});
+
+test('an answer opens its vehicle\'s next questions on the next run, the vehicle\'s turn or not', async () => {
+  // twelve vehicles, one looked up in turn: whichever that is, the one just answered about is looked up beside it, and no third
+  const others = Array.from({ length: 11 }, (_, i) => `${String(i).padStart(8, '0')}-aaaa-aaaa-aaaa-aaaaaaaaaaaa`); const all = [V1, ...others];
+  const first = judgmentFor(row, evidenceOf(row), { runId: RUN, version: 'v' });
+  const answeredAgo = (minutes) => ({ links: all.map((vehicle_id) => ({ vehicle_id })), lines: { [V1]: [row] }, withdrawals: {}, raised: [], retired: [], problems: { j1: [] }, evidence: [],
+    judgments: [{ id: 'j1', vehicle_id: V1, subject_id: row.item_id, dedupe_key: first.dedupe_key, params: first.params, status: 'answered', answered_at: new Date(Date.now() - minutes * 60000).toISOString() }],
+    next: { [V1]: [nextFor(row)] } });
+  const looked = (calls) => new Set(calls.filter((c) => c.path === 'rpc/receipt_part_next_frames').map((c) => c.body.p_vehicle_id));
+  const fresh = answeredAgo(9); const a = await runWith(fresh, ['--keep-answered', '--next-photos', '4']);
+  assert.deepEqual(a.summary.errors, []);
+  assert.ok(looked(a.calls).has(V1)); assert.ok(looked(a.calls).size <= 2, 'only the vehicle in turn and the one just answered about');
+  assert.deepEqual(fresh.raised.map((r) => [r.subject_id, r.params.round]), [[row.item_id, 2]], 'the answer opened round two');
+  const { fetchFn } = fakeDb(answeredAgo(60)); const db = { req: async (p) => JSON.parse(await (await fetchFn(`https://x.supabase.co/rest/v1/${p}`)).text()) };
+  assert.deepEqual(await justAnswered(db, row.user_id), [], 'an old answer waits for its vehicle\'s turn');
+  const broken = { ...answeredAgo(9), recentFailure: true, links: [{ vehicle_id: V1 }] }; const c = await runWith(broken, ['--keep-answered', '--next-photos', '4']);
+  assert.deepEqual(c.summary.errors, []); assert.match(c.summary.just_answered_failed, /no such filter/);
+  assert.deepEqual(broken.raised.map((r) => r.params.round), [2], 'without the list the vehicle in turn is still asked about');
+  const off = answeredAgo(9); assert.equal(looked((await runWith(off, ['--keep-answered'])).calls).size, 0, 'off stays off');
+});
+
+test('the day\'s cap holds over all vehicles, counts the ordinary questions too, and no cap means no question', async () => {
+  const cars = ['1', '2', '3'].map((n) => `${n.repeat(8)}-aaaa-aaaa-aaaa-aaaaaaaaaaaa`);
+  const lineOf = (c, n) => { const item_id = `${String(c).repeat(8)}-0000-0000-0000-${String(n).padStart(12, '0')}`; return { ...row, vehicle_id: cars[c], item_id, judgment_needed: false, question_context: { ...row.question_context, item_id } }; };
+  const make = (more) => {
+    const lines = Object.fromEntries(cars.map((v, c) => [v, [0, 1, 2, 3, 4].map((n) => lineOf(c, n))]));
+    return { links: cars.map((vehicle_id) => ({ vehicle_id })), lines, withdrawals: {}, raised: [], retired: [], evidence: [], problems: Object.fromEntries(cars.map((_, c) => [`j${c}`, []])),
+      // one answer on each vehicle a moment ago, so all three are looked up; line 0 is the one answered
+      judgments: cars.map((v, c) => ({ id: `j${c}`, vehicle_id: v, subject_id: lineOf(c, 0).item_id, dedupe_key: `k${c}`, params: { chosen_because: WHY, context: { link_id: row.link_id } }, status: 'answered', answered_at: new Date().toISOString() })),
+      next: Object.fromEntries(cars.map((v) => [v, lines[v].slice(1).map((l) => nextFor(l))])), ...more };
+  };
+  const run = async (more, args = ['--next-photos', '4']) => { const state = make(more); const r = await runWith(state, ['--keep-answered', ...args]); assert.deepEqual(r.summary.errors, []);
+    return { ...r, state, asked: state.raised.length, looked: r.calls.filter((c) => c.path === 'rpc/receipt_part_next_frames').length }; };
+  const free = await run({ capLeft: 20 }); assert.deepEqual([free.asked, free.looked, free.summary.next_photos_room], [12, 3, 20], 'fixture: four a vehicle when the cap allows it');
+  const five = await run({ capLeft: 5 }); assert.deepEqual([five.asked, five.looked], [5, 2], 'five in all, and no lookup once they are used up');
+  const one = await run({ capLeft: 5 }, ['--next-photos', '1']); assert.equal(one.asked, 3, 'the number for a vehicle still holds');
+  const ask = free.calls.find((c) => c.path === 'rpc/evidence_judgment_cap_left'); assert.deepEqual(ask.body, { p_question_kind: QUESTION, p_less_open: true }, 'questions already waiting are taken off');
+  for (const none of [{ capLeft: 0 }, { capLeft: null }, { capFailure: true }]) {
+    const r = await run(none); assert.deepEqual([r.asked, r.looked, r.summary.next_photos_room], [0, 0, 0], JSON.stringify(none));
+    assert.equal(Boolean(r.summary.next_photos_cap_failed), Boolean(none.capFailure));
+  }
+  // an ordinary question raised in the same run is read under the same cap
+  const mixed = make({ capLeft: 2 }); mixed.lines[cars[0]][4] = { ...mixed.lines[cars[0]][4], judgment_needed: true };
+  const m = await runWith(mixed, ['--keep-answered', '--next-photos', '4']); assert.deepEqual(m.summary.errors, []);
+  assert.deepEqual(mixed.raised.map((r) => Boolean(r.params.chosen_because)), [false, true], 'one ordinary, one on next photos');
+  const off = await run({ capLeft: 20 }, []); assert.equal(off.calls.some((c) => c.path === 'rpc/evidence_judgment_cap_left'), false, 'off asks nothing');
 });

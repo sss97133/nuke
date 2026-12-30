@@ -35,6 +35,9 @@ final class DecodeTests: XCTestCase {
         XCTAssertNotNil(read.masthead)
         XCTAssertEqual(read.strip?.facets.count, 2)
         XCTAssertEqual(read.strip?.coverage.sentence, "1 of 5 facts attributed · as of Jun 23, 2026")
+        func says(_ json: String) throws -> String? { try JSONDecoder().decode(Coverage.self, from: Data(json.utf8)).sentence }
+        XCTAssertNil(try says(#"{"n":0,"of":0,"grain":"facts attributed","as_of":null}"#), "nothing to count says nothing")
+        XCTAssertEqual(try says(#"{"n":0,"of":5,"grain":"facts attributed","as_of":null}"#), "0 of 5 facts attributed", "no clock, no word about it")
         XCTAssertEqual(read.timeline?.days.first?.kinds["service"], 10)
         if case .unknown(let kind) = read.sections[3] { XCTAssertEqual(kind, "hologram") } else { XCTFail("unknown section must decode as .unknown") }
         let legacy = try XCTUnwrap(read.strip?.facets[1].member)

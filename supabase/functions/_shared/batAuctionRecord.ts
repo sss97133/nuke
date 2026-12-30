@@ -34,6 +34,8 @@ export interface BatAuctionRecord {
   reserveNotMet: boolean;
   /** amount in the reserve-not-met record, i.e. the closing high bid */
   reserveNotMetAmount: number | null;
+  /** ISO time of the reserve-not-met record; a sale agreed later has its own time in recordAt */
+  reserveNotMetAt: string | null;
   /** highest live bid (type bat-bid); canceled bids excluded */
   highBid: number | null;
   /** BaT username of the current high bid; null when there is no live bid or the author is Anonymous */
@@ -52,7 +54,7 @@ export interface BatAuctionRecord {
 
 const EMPTY: BatAuctionRecord = {
   sold: false, soldAfterReserveNotMet: false, saleAmount: null, buyer: null, recordAt: null,
-  reserveNotMet: false, reserveNotMetAmount: null, highBid: null, highBidder: null, bidCount: 0, uniqueBidders: 0,
+  reserveNotMet: false, reserveNotMetAmount: null, reserveNotMetAt: null, highBid: null, highBidder: null, bidCount: 0, uniqueBidders: 0,
   commentCount: 0, hadCanceledBids: false, parsed: false,
 };
 
@@ -142,6 +144,7 @@ export function summarizeAuction(input: string | any[] | null): BatAuctionRecord
     if (type === "bat-bid-reserve" && /reserve not met/i.test(text)) {
       out.reserveNotMet = true;
       out.reserveNotMetAmount = moneyIn(text);
+      out.reserveNotMetAt = isoOf(c?.timestamp);
       if (!out.sold) out.recordAt = isoOf(c?.timestamp) ?? out.recordAt;
       continue;
     }

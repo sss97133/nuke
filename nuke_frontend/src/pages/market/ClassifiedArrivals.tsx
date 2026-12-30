@@ -23,6 +23,23 @@ const WINDOW_NAMES: Record<number, string> = { 24: 'last 24 hours', 72: 'last 3 
 const SORT_NAMES: Record<AskSort, string> = { newest: 'Newest first', nearest: 'Nearest first', band: 'Band first', price: 'Cheapest first', position: 'Lowest for its family' };
 type Locating = 'off' | 'asking' | 'on' | 'refused' | 'unavailable';
 
+// These paths are for admitted board ads. The generic capture reader also uses
+// sourceLink to decide which unresolved captures to show. Keep that gate separate.
+function boardSourceLink({ source, url, event_id, vehicle_id }: AskRow) {
+  if (!event_id || !vehicle_id || typeof url !== 'string' || !url) return null;
+  switch (source) {
+    case 'classiccars':
+      return /^https:\/\/(?:www\.)?classiccars\.com\/listings\/view\/\d+(?:\/[a-zA-Z0-9-]+)?\/?$/.test(url) ? url : null;
+    case 'GR Auto Gallery':
+      return /^https:\/\/www\.grautogallery\.com\/vehicles\/[a-z]{1,3}\d{3,5}(?:-[a-z0-9]+)?\/[a-z0-9-]+\/?$/.test(url) ? url : null;
+    case 'www.gatewayclassiccars.com':
+    case 'gatewayclassiccars':
+      return /^https:\/\/www\.gatewayclassiccars\.com\/vehicles\/[a-z]{2,4}\/\d+\/[a-z0-9-]+\/?$/.test(url) ? url : null;
+    default:
+      return sourceLink(source, url);
+  }
+}
+
 // The source as a small mark, not a word: the platform's own icon, kept in the repo, with its name for screen readers.
 const SOURCE_MARKS: Record<string, string> = {
   craigslist: '/vendor/craigslist/favicon.ico', facebook_marketplace: '/vendor/facebook/favicon.ico', ksl: '/vendor/ksl/favicon.ico',
@@ -380,7 +397,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
     {first && !rows.length && <p role="status" className="k-body">{located && population?.with_point === 0
       ? 'No ask in this window has a recorded place yet.' : 'No ask in this window matches these lenses.'}</p>}
     {rows.length > 0 && <div className="market-asks" role="list" aria-label="Classifieds">{rows.map(row => {
-      const href = sourceLink(row.source, row.url);
+      const href = boardSourceLink(row);
       const identity = [row.year, tidyName(row.make), tidyName(row.model)].filter(Boolean).join(' ');
       const frames = photoList(row.image, photos.get(row.vehicle_id), row.url, row.vehicle_photo);
       const terms = listingTerms(row);
@@ -403,7 +420,11 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
           <Text role="body" as="div">{place}{row.distance_mi != null ? `${place ? ' · ' : ''}${row.distance_mi.toLocaleString('en-US')} mi away` : ''}</Text>
           <Text role="body" as="div" className="market-ask__seen">
             {mark && <img className="market-ask__mark" src={mark} width={22} height={22} alt="" />}
-            {href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${sourceName(row.source)} listing, ${seen}`}>{sourceName(row.source)} · {seen}</a> : `${sourceName(row.source)} · ${seen}`}
+            {href ? (
+              <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${sourceName(row.source)} listing, ${seen}`}>
+                <span>{sourceName(row.source)}</span> · {seen}
+              </a>
+            ) : `${sourceName(row.source)} · ${seen}`}
             {(row.seller_type === 'private seller' || row.seller_type === 'dealer') && <span> · {row.seller_type === 'private seller' ? 'Private seller' : 'Dealer'}</span>}
           </Text>
           <AskPlacement ask={row.asking_price == null ? null : Number(row.asking_price)} position={(row as PlacedRow).position} />

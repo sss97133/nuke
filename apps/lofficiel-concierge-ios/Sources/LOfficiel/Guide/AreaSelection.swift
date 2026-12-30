@@ -87,7 +87,7 @@ struct AreaSelection: View {
             }.frame(minHeight:44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("areas.show")
             .sheet(isPresented:$choosing) {
-                AreaSheet(area:$area,events:events,caption:caption).presentationDragIndicator(.visible)
+                AreaSheet(area:$area,events:events,caption:caption).presentationDragIndicator(.visible).closesOnMove()
             }
     }
 }

@@ -92,6 +92,20 @@ class Tests(unittest.TestCase):
         for stale in (['S4','1','Ready?'],['S4','2','Revised']):
             with self.assertRaises(ValueError): compile_book(fixture(),proposals=[stale+row[3:]])
 
+    def test_receipt_work_citations_point_to_the_operations_they_explain(self):
+        # A line can still exist after the operation has moved.
+        import json
+        traces=json.loads(Path(__file__).with_name('purpose-traces.json').read_text())
+        trace,=[t for t in traces if (t['schema'],t['table'])==('public','receipt_items')]
+        path='scripts/receipt-work/reconcile-receipt-work.mjs'
+        lines=(book.REPO/path).read_text().splitlines()
+        cited={int(ref.rsplit(':',1)[1]) for ref in trace['sources'] if ref.startswith(path+':')}
+        for operation in ("await rpc('receipt_work_lines',", 'const ev = fromReceiptWorkLine(row,',
+                          'await insertEvidence(ev)'):
+            with self.subTest(operation=operation):
+                self.assertTrue(any(0<n<=len(lines) and operation in lines[n-1] for n in cited),
+                                f'Recheck receipt_items citations in {path} for {operation}')
+
     def test_stale_reference_or_field(self):
         with self.assertRaises(ValueError): book.compare_versions({'f':'old'},{'f':'new'})
         trace=dict(schema='public',table='car',columns={'deleted':'test'},sources=['AGENTS.md:1'],
@@ -141,6 +155,24 @@ class ReviewTests(unittest.TestCase):
         self.assertNotIn('private',str(w))
         d['history_work']['gaps']=[]
         self.assertEqual(book.review([d])['documentation_work']['state'],'descriptions_present')
+
+    def test_review_changed_question_before_reusing_evidence_links(self):
+        d=reading()
+        q=d['questions'][0]
+        q['status']='building'
+        ref={k:q[k] for k in ('stack_id','version','question')}
+        trace=dict(schema='public',table='shop',related_to=ref)
+        revised=dict(trace,related_to=dict(ref,version=3))
+        # A revision can leave the question text intact and change the needs.
+        stale=book.review([d],traces=[revised])['documentation_work']
+        self.assertEqual((stale['state'],stale['next_tables']),('review_question',[]))
+        d['history_work']=dict(stack_id='S4',version=2,role_active=True,tracked=True,gaps=[])
+        for other in (revised,dict(trace,related_to=dict(ref,question='Different?'))):
+            self.assertEqual(book.review([d],traces=[trace,other])['documentation_work']['state'],'review_question')
+        fresh=book.review([d],traces=[trace])['documentation_work']
+        self.assertEqual(fresh['state'],'descriptions_present')
+        q['status']='measured'
+        self.assertIsNone(book.review([d],traces=[revised])['documentation_work'])
 
     def test_no_documentation_assignment_when_scope_or_ownership_changes(self):
         d=reading()
