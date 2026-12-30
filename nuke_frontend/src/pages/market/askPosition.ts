@@ -4,13 +4,17 @@
 // Owner, 2026-10-15: "why is that not expressed in the visualizer, cause that's our goal is to teach people the market".
 // His read of three asks is the acceptance case: a $29,500 1965 Barracuda is top dollar, a $14,000 1999 Wrangler with
 // 178,000 miles lands in the middle, a $3,500 1995 K1500 with 300,000 miles is at the bottom.
+type Readings = { n: number; p50: number | null; at_or_below: number | null };
+// The stored median belongs to the price sample. A more recent reading comparison
+// has its own date and denominator, within the same family and model years.
+export type MileageSample = Readings & { updated?: Readings & { as_of: string } };
+
 export type PricePopulation = {
+  as_of?: string;
   n: number; year_from: number | null; year_to: number | null; thin: boolean;
   p25: number | null; p50: number | null; p75: number | null; at_or_below: number | null;
   by_source?: Record<string, number> | null;
-  // The odometer (20261015160000): n readings among the same rows, their median, and how many read at or below this
-  // listing's miles (null under 10 readings, or when the seller disclosed a broken or rolled-over odometer).
-  miles?: { n: number; p50: number | null; at_or_below: number | null } | null;
+  miles?: MileageSample | null;
   // Each venue's count and median in the window (20261015215000; a median from 5 prices).
   venues?: Record<string, { n: number; p50: number | null }> | null;
 };
@@ -18,7 +22,7 @@ export type PositionRead = {
   family: string | null;
   share?: number | null; basis?: 'asked' | 'sold' | null;
   sold?: (PricePopulation & {
-    as_of?: string; recency?: { dated: number; days_730: number } | null;
+    recency?: { dated: number; days_730: number } | null;
     offered?: number | null; conflicts?: number | null; first_on?: string | null; last_on?: string | null;
   }) | null;
   asked?: PricePopulation | null;
@@ -77,14 +81,39 @@ export function headline(p: PositionRead | null | undefined): { word: string; ba
   return null;
 }
 
-// How the listing's miles sit among the readings of the same population: "more miles than 55 of 62 recorded sales".
-export function milesLine(s: PricePopulation | null | undefined, noun: 'sales' | 'asks'): string | null {
-  const m = s?.miles;
-  if (!m || m.at_or_below == null || m.n <= 0) return null;
+// The rank includes ties. A disclosed broken or rolled-over odometer has no rank.
+type MileageComparison = {
+  group: string;
+  reading: string;
+  dates?: { mileage: string; prices: string; priceLabel: 'Sale' | 'Asking' };
+};
+
+export function mileageComparison(s: PricePopulation | null | undefined, noun: 'sales' | 'asks', family?: string | null): MileageComparison | null {
+  const stored = s?.miles;
+  if (!stored) return null;
+  const newer = stored.updated;
+  const m = newer ?? stored;
   const k = m.at_or_below;
-  const where = k / m.n >= 0.5 ? `more miles than ${k.toLocaleString('en-US')} of ${m.n.toLocaleString('en-US')} recorded ${noun}`
-    : `fewer miles than ${(m.n - k).toLocaleString('en-US')} of ${m.n.toLocaleString('en-US')} recorded ${noun}`;
-  return `${where}${m.p50 != null ? `, median ${Math.round(m.p50).toLocaleString('en-US')} mi` : ''}`;
+  if (k == null || !Number.isSafeInteger(k) || !Number.isSafeInteger(m.n) || m.n < 10 || k < 0 || k > m.n) return null;
+  const count = m.n.toLocaleString('en-US');
+  const where = k / m.n >= 0.5
+    ? `${k.toLocaleString('en-US')} of ${count} recorded ${noun} had this mileage or less`
+    : `fewer miles than ${(m.n - k).toLocaleString('en-US')} of ${count} recorded ${noun}`;
+  const median = m.p50 != null && Number.isFinite(m.p50) && m.p50 > 0 && m.p50 < 2000000
+    ? `, median ${Math.round(m.p50).toLocaleString('en-US')} mi` : '';
+  const range = years(s);
+  const span = [range, family].filter(Boolean).join(' ');
+  const group = span ? `Mileage · ${span}` : 'Mileage';
+  const reading = where + median;
+  if (!newer) return { group, reading };
+
+  const mileageAt = Date.parse(newer.as_of);
+  const pricesAt = Date.parse(s?.as_of ?? '');
+  if (!median || !range || stored.at_or_below != null || !(mileageAt > pricesAt)) return null;
+  const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+  return { group, reading, dates: {
+    mileage: day(mileageAt), prices: day(pricesAt), priceLabel: noun === 'sales' ? 'Sale' : 'Asking',
+  } };
 }
 
 // The venues a population's prices come from, largest first, each with its median where five prices give one:
