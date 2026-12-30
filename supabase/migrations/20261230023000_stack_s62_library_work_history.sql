@@ -10,14 +10,16 @@
 --   log        library_inventory.first_seen_at   83,538 photos, newest 2026-12-29; present
 --              work_sessions.created_at          2,087 sessions, newest 2026-12-05; stale, sessions wait on photos filed to a car
 --   key        work_sessions.vehicle_id          filled on every row; present
---              work_sessions.place_id            never written; 20261230021000 fills about 78%
+--              work_sessions.place_id            20261230021000 fills it on 96.2% of the sessions with a located photo
+--                                                (1,613 of 1,676; the other 400 have none), so located_photos is its denominator
 --              library photo to vehicle key      missing: of 438 photos landed within three days of being taken since 2026-11-16, none names a car
 --              work place to organization key    missing: 4 of 584 places carry a name, none a key
 --              person subject                    missing, shared with S61
 --   dimension  library_places, person_organization_roles  present
 --   fold       library_career_map                present
 --   feature    image fold                        missing, shared with S33: what was done, read from the photos of a session
---   outcome    work_sessions.owner_confirmed_at  4 of 2,087: the person says the entry is right
+--   outcome    work_sessions.owner_confirmed_at  a clock, not a fill: answers have to keep arriving (4 ever, on 2,087
+--                                                sessions); a person is not asked to confirm every row
 -- Rows only, in the registry's own tables, by its writer (a migration). Append-only, so no rollback file: a mistake is
 -- corrected by version 2. Contract: supabase/sql/test_stack_registry.sql applies this file last. Idempotent.
 BEGIN;
@@ -64,14 +66,14 @@ VALUES
   ('S62', 1, 'log', 'intake', 'library_inventory.first_seen_at', NULL, interval '2 days', 'photos reaching the ledger as they are taken'),
   ('S62', 1, 'log', 'intake', 'work_sessions.created_at', NULL, interval '14 days', 'sessions made from photos filed to a car'),
   ('S62', 1, 'key', 'column', 'work_sessions.vehicle_id', NULL, NULL, 'what was worked on'),
-  ('S62', 1, 'key', 'column', 'work_sessions.place_id', NULL, NULL, 'where; a session with no located photo stays empty'),
-  ('S62', 1, 'key', 'abstract', 'library photo to vehicle key', NULL, NULL, 'which car a photo shows, with who or what says so'),
+  ('S62', 1, 'key', 'column', 'work_sessions.place_id', 'work_sessions.located_photos', NULL, 'where; a session with no located photo stays empty'),
+  ('S62', 1, 'key', 'abstract', 'library photo to vehicle key', NULL, NULL, 'which car a photo shows, and who or what says so. Propose a break in a run of photos and let the person confirm it; filing photos alone was measured 2026-12-17 and does not hold'),
   ('S62', 1, 'key', 'abstract', 'work place to organization key', NULL, NULL, 'for whom'),
   ('S62', 1, 'key', 'abstract', 'person subject', NULL, NULL, 'the person, apart from their login'),
   ('S62', 1, 'dimension', 'table', 'library_places', NULL, NULL, 'the places in a library'),
   ('S62', 1, 'dimension', 'table', 'person_organization_roles', NULL, NULL, 'roles held, with dates'),
   ('S62', 1, 'fold', 'function', 'library_career_map', NULL, NULL, 'places and spans by year'),
   ('S62', 1, 'feature', 'abstract', 'image fold', NULL, NULL, 'what was done in a session'),
-  ('S62', 1, 'outcome', 'column', 'work_sessions.owner_confirmed_at', NULL, NULL, 'the person says the entry is right')
+  ('S62', 1, 'outcome', 'intake', 'work_sessions.owner_confirmed_at', NULL, interval '30 days', 'the person answered in the last month: this entry is right, or here is the correction')
 ON CONFLICT (stack_id, version, layer, object) DO NOTHING;
 COMMIT;

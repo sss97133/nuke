@@ -3,7 +3,8 @@
 -- Defect: the list ranked an open need by how many questions it would finish, so the needs of the owner's first product
 -- (S62, status building) would sit under single repairs to market questions. Each of them finishes nothing alone.
 -- Fix: a need that a question with status building waits on ranks first; within that, and below it, the order is unchanged.
--- The new last column, building, names those questions. Reads the latest version of each question, so changing what is
+-- The new columns: building names those questions; note is what the question says about the need (the question being
+-- built speaks first), so a known dead end is read with the need. Reads the latest version of each question, so changing what is
 -- built next is a new version of a question, not a change here.
 -- Contract: supabase/sql/test_stack_need_readers.sql. Undo: supabase/rollbacks/20261230023500_stack_needs_open_building_first_down.sql
 BEGIN;
@@ -13,7 +14,8 @@ SET LOCAL statement_timeout = '30s';
 CREATE OR REPLACE VIEW public.v_stack_needs_open WITH (security_invoker = true) AS
 WITH reading AS (
   SELECT s.stack_id, s.measured_at, n.value ->> 'layer' AS layer, n.value ->> 'kind' AS kind,
-         n.value ->> 'object' AS object, n.value ->> 'verdict' AS verdict, n.value -> 'evidence' AS evidence
+         n.value ->> 'object' AS object, n.value ->> 'verdict' AS verdict, n.value -> 'evidence' AS evidence,
+         n.value ->> 'note' AS note
     FROM public.stack_coverage_snapshots s
    CROSS JOIN LATERAL jsonb_array_elements(s.needs) n(value)
 ), latest AS (
@@ -45,7 +47,9 @@ WITH reading AS (
     FROM waiting w GROUP BY w.kind, w.object
 ), state AS (
   SELECT o.kind, o.object, min(o.verdict) AS verdict, array_agg(DISTINCT o.layer) AS layers,
-         (array_agg(o.evidence ORDER BY o.stack_id COLLATE "C"))[1] AS evidence, max(o.measured_at) AS measured_at
+         (array_agg(o.evidence ORDER BY o.stack_id COLLATE "C"))[1] AS evidence, max(o.measured_at) AS measured_at,
+         (array_agg(o.note ORDER BY (o.stack_id IN (SELECT t.stack_id FROM being_built t)) DESC, o.stack_id COLLATE "C")
+            FILTER (WHERE o.note IS NOT NULL))[1] AS note
     FROM open o GROUP BY o.kind, o.object
 ), met AS (
   SELECT r.kind, r.object, max(r.measured_at) AS last_met_at FROM reading r WHERE r.verdict = 'present' GROUP BY r.kind, r.object
@@ -55,11 +59,13 @@ SELECT row_number() OVER (ORDER BY (cardinality(b.building) > 0) DESC, cardinali
        s.object, s.kind, s.layers, s.verdict,
        cardinality(b.completes) AS n_completes, b.completes,
        cardinality(b.waiting) AS n_waiting, b.waiting,
-       s.evidence ->> 'reason' AS reason, s.evidence, m.last_met_at, s.measured_at, b.building
+       s.evidence ->> 'reason' AS reason, s.evidence, m.last_met_at, s.measured_at, b.building, s.note
   FROM blocked b
   JOIN state s USING (kind, object)
   LEFT JOIN met m USING (kind, object);
 
 COMMENT ON COLUMN public.v_stack_needs_open.building IS
   'The waiting questions whose latest version has status building: the work in hand. Rows with any come first.';
+COMMENT ON COLUMN public.v_stack_needs_open.note IS
+  'What the registry says about this need: the note of the question being built, else of the first question that has one.';
 COMMIT;
