@@ -11,21 +11,82 @@ final class WorkDaySkips {
     static let shared = WorkDaySkips()
     private var revision: UInt = 0
 
+    /// Why a person says a day is wrong. refuse_work_sessions spells these the same.
+    enum Reason: String, Codable, CaseIterable {
+        case car, work, date
+        var words: String {
+            switch self {
+            case .car: "Another car"
+            case .work: "Not a work day"
+            case .date: "Another date"
+            }
+        }
+    }
+    /// What was said about a day, and when. Without a reason it takes an earlier answer back. A plain skip says nothing
+    /// about the day, so it has no note and is never sent.
+    struct Note: Codable, Hashable { let reason: Reason?; let at: Date }
+
     private func key(_ owner: String) -> String {
         "workDays.skipped.v1." + owner.lowercased()
+    }
+    private func notesKey(_ owner: String) -> String {
+        "workDays.notRight.v1." + owner.lowercased()
+    }
+
+    /// What the server hasn't answered yet, by session id.
+    func notes(for owner: String?, in defaults: UserDefaults = .standard) -> [String: Note] {
+        _ = revision
+        guard let owner, !owner.isEmpty, let data = defaults.data(forKey: notesKey(owner)) else { return [:] }
+        return (try? JSONDecoder().decode([String: Note].self, from: data)) ?? [:]
     }
 
     func ids(for owner: String?, in defaults: UserDefaults = .standard) -> Set<String> {
         _ = revision
         guard let owner, !owner.isEmpty else { return [] }
-        return Set((defaults.stringArray(forKey: key(owner)) ?? []).map { $0.lowercased() })
+        return Set(defaults.stringArray(forKey: key(owner)) ?? [])
     }
 
     func set(_ skipped: Bool, id: String, for owner: String, in defaults: UserDefaults = .standard) {
-        guard !owner.isEmpty, !id.isEmpty else { return }
-        var values = ids(for: owner, in: defaults)
-        if skipped { values.insert(id.lowercased()) } else { values.remove(id.lowercased()) }
-        defaults.set(values.sorted(), forKey: key(owner))
+        change([id], for: owner, in: defaults) { id, ids, notes in
+            if skipped { ids.insert(id) } else {
+                ids.remove(id)
+                if notes[id]?.reason != nil { notes[id] = Note(reason: nil, at: Date()) }
+            }
+        }
+    }
+
+    /// A day said to be wrong leaves the lists that ask about it. No reason takes that back.
+    func say(_ reason: Reason?, _ said: [String], for owner: String, in defaults: UserDefaults = .standard, now: Date = Date()) {
+        change(said, for: owner, in: defaults) { id, ids, notes in
+            if reason == nil { ids.remove(id) } else { ids.insert(id) }
+            notes[id] = Note(reason: reason, at: now)
+        }
+    }
+
+    /// The server has answered for these days, so the phone stops keeping them.
+    func settle(_ answered: [String], for owner: String, in defaults: UserDefaults = .standard) {
+        change(answered, for: owner, in: defaults) { id, ids, notes in
+            if notes.removeValue(forKey: id)?.reason != nil { ids.remove(id) }
+        }
+    }
+
+    /// What is still to be sent, oldest first: a call takes one reason, one time and at most 1,000 days.
+    func unsent(for owner: String?, in defaults: UserDefaults = .standard) -> [(note: Note, ids: [String])] {
+        Dictionary(grouping: notes(for: owner, in: defaults), by: \.value).sorted { $0.key.at < $1.key.at }.flatMap { note, rows in
+            let ids = rows.map(\.key).sorted()
+            return stride(from: 0, to: ids.count, by: 1000).map { (note, Array(ids[$0..<min($0 + 1000, ids.count)])) }
+        }
+    }
+
+    private func change(_ changed: [String], for owner: String, in defaults: UserDefaults,
+                        _ edit: (String, inout Set<String>, inout [String: Note]) -> Void) {
+        let changed = Set(changed.map { $0.lowercased() }).subtracting([""])
+        guard !owner.isEmpty, !changed.isEmpty else { return }
+        let before = notes(for: owner, in: defaults)
+        var skipped = ids(for: owner, in: defaults), after = before
+        for id in changed { edit(id, &skipped, &after) }
+        defaults.set(skipped.sorted(), forKey: key(owner))
+        if after != before { defaults.set(try? JSONEncoder().encode(after), forKey: notesKey(owner)) }
         revision &+= 1
     }
 }
@@ -136,6 +197,15 @@ final class WorkDaySignEngine: ObservableObject {
         }
     }
 
+    /// Take the days another screen already shows. Signing still rechecks them against the record first.
+    func show(_ rows: [WorkDay]) {
+        owner = account()
+        days = rows
+        loaded = owner != nil
+        loadError = nil
+        note = nil
+    }
+
     func batch(vehicleId: String? = nil) -> Batch? {
         guard let owner, owner == account(), loaded, loadError == nil, !isLoading, !isSigning else { return nil }
         let rows = pending.filter { vehicleId == nil || $0.vehicleId == vehicleId }
@@ -181,30 +251,32 @@ final class WorkDaySignEngine: ObservableObject {
 
     /// The writer returns only a count. A partial reply cannot identify any
     /// individual success, so refresh the pending list before allowing a retry.
-    func signBatch(_ batch: Batch, selected: Set<String>) async {
-        guard !isSigning, !isLoading, loadError == nil, stillCurrent(batch.owner), !selected.isEmpty else { return }
+    /// True only when every selected day was confirmed.
+    @discardableResult func signBatch(_ batch: Batch, selected: Set<String>) async -> Bool {
+        guard !isSigning, !isLoading, loadError == nil, stillCurrent(batch.owner), !selected.isEmpty else { return false }
         let ids = batch.rows.map(\.id).filter { selected.contains($0) }
         guard ids.count == selected.count, Set(ids) == selected else {
             note = "Selection changed. Choose the days again."
-            return
+            return false
         }
         isSigning = true
         note = nil
         defer { isSigning = false }
         do {
-            guard try await recheck(batch.rows, vehicleId: batch.vehicleId, single: false, account: batch.owner) else { return }
+            guard try await recheck(batch.rows, vehicleId: batch.vehicleId, single: false, account: batch.owner) else { return false }
             let count = try await confirmBatch(ids)
-            guard stillCurrent(batch.owner) else { return }
+            guard stillCurrent(batch.owner) else { return false }
             if count == ids.count {
                 days.removeAll { selected.contains($0.id) }
                 note = count == 1 ? "Day confirmed." : "\(count) days confirmed."
+                return true
             } else {
                 note = (0..<ids.count).contains(count)
                     ? "\(count) of \(ids.count) confirmed. Check the remaining days."
                     : "Unexpected reply. Check the remaining days."
                 do {
                     let fresh = try await read(batch.owner)
-                    guard stillCurrent(batch.owner) else { return }
+                    guard stillCurrent(batch.owner) else { return false }
                     days = fresh
                 } catch {
                     if stillCurrent(batch.owner) { loadError = "Couldn’t verify remaining days. Retry." }
@@ -213,6 +285,7 @@ final class WorkDaySignEngine: ObservableObject {
         } catch {
             if stillCurrent(batch.owner) { note = "Couldn’t verify confirmation. Pull down to refresh." }
         }
+        return false
     }
 
     // ─── DB shapes ───────────────────────────────────────────────────────────

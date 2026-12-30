@@ -120,6 +120,11 @@ final class PhotoDaysTests: XCTestCase {
         // The same instant with no location is the phone's day: the 11th in Atlantic time.
         let unlocated = PhotoDays.fold([PhotoFact(id: "u", date: evening, lat: nil, lon: nil)], sites: [], calendar: atlantic, now: now)
         XCTAssertEqual(unlocated.years[0].days.map(\.day), [day(2024, 1, 11)])
+        // Unless the caller knows where they were taken.
+        let known = PhotoDays.fold([PhotoFact(id: "u", date: evening, lat: nil, lon: nil)], sites: [], unplaced: pacific.timeZone,
+                                   calendar: atlantic, now: now)
+        XCTAssertEqual(known.years[0].days.map(\.day), [day(2024, 1, 10)])
+        XCTAssertTrue(PhotoDaysWords.stretch(known.stretches[0], calendar: atlantic).contains("9:30"))
     }
 
     func testStretchAcrossMidnightShowsOnBothDays() {

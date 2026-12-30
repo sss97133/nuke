@@ -3154,6 +3154,8 @@ struct DayDrillSheet: View {
     let day: DayRecord
     let analyze: (VehicleGalleryImage) -> AnalyzedPhoto
     var documents = 0
+    /// For a caller whose day is not a UTC day: its own reading of the day's photos.
+    var read: (() async throws -> [VehicleGalleryImage])? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var photos: [VehicleGalleryImage] = []
     @State private var loaded = false
@@ -3265,7 +3267,7 @@ struct DayDrillSheet: View {
             return
         }
         do {
-            photos = try await VehicleImageLoader.day(vehicleId: vehicleId, from: day.day, to: end)
+            photos = if let read { try await read() } else { try await VehicleImageLoader.day(vehicleId: vehicleId, from: day.day, to: end) }
         } catch {
             guard !Task.isCancelled else { return }
             photoReadFailed = true

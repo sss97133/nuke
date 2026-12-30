@@ -1,107 +1,116 @@
-// Photos has a stable place even without full access. PhotoKit is used only inside
-// the permitted surface. Reviewing uploaded sessions does not require the camera roll.
+// Photos opens on the years of a person's library (Career/CareerView), and the camera roll is one tap away. Both read
+// the phone's library only inside what the person permitted; the years also stand without it.
 import Photos
 import PhotosUI
 import SwiftUI
 
 struct PhotoHomeView: View {
     let access: ProfileLibraryCount.Access
-    private var fullAccess: Bool { access == .full }
-    private var hasAccess: Bool { access != .none }
-    /// A limited grant always uses the system's selection. Do not substitute a full fetch
-    /// during a permission transition or when DEBUG has simulated a different permission.
-    private var selectionAvailable: Bool { access == .limited && ProfileLibraryCount.now == .limited }
-    @State private var editingSelection = false
+    @State private var career = CareerModel()
+    @State private var library = false
     @State private var paperwork = false
-    @State private var days = false
-    @State private var albums = false
-    @State private var selecting = false
     @State private var filing = false
     @State private var capture = false
-    @State private var years = false
+    @State private var terms = false
 
     var body: some View {
         NavigationStack {
-            Group {
-                if fullAccess || selectionAvailable {
-                    LibraryContents(selectedOnly: !fullAccess, selectMode: $selecting)
-                } else if hasAccess {
-                    ContentUnavailableView("Checking selected photos", systemImage: "photo.on.rectangle")
-                } else {
-                    List {
-                        Section {
-                            NavigationLink { PhotoDaysScreen() } label: {
-                                Label("Choose photos to view", systemImage: "photo.on.rectangle")
-                            }
-                            .accessibilityIdentifier("photos.access")
-                        } header: {
-                            Text("On this phone")
-                        } footer: {
-                            Text("Check photo access or keep working with photos already in Nuke.")
-                        }
-                        Section { filingButton; paperworkButton }
-                    }
-                    .navigationTitle("Photos")
-                    .navigationBarTitleDisplayMode(.inline)
-                }
-            }
-            .background {
-                if selectionAvailable {
-                    PhotoSelectionPicker(presented: $editingSelection).frame(width: 0, height: 0)
-                }
-            }
-            .toolbar {
-                if hasAccess && !selecting {
-                    ToolbarItem(placement: .topBarLeading) {
-                        if fullAccess {
-                            Button("Albums") { albums = true }.accessibilityIdentifier("photos.albums")
-                        } else {
-                            Button("Edit selection") { editingSelection = true }
-                                .accessibilityIdentifier("photos.editSelection")
-                                .disabled(!selectionAvailable)
+            CareerView(model: career, access: access)
+                .navigationTitle("Photos")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if access != .none {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { library = true } label: { Label("Camera roll", systemImage: "photo.on.rectangle.angled") }
+                                .accessibilityIdentifier("photos.library")
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
                         Menu {
-                            PhotoVisibilityChoices()
-                            Divider()
-                            Button { years = true } label: { Label("Years", systemImage: "calendar") }
-                                .accessibilityIdentifier("photos.years")
-                            if fullAccess {
-                                Button { days = true } label: { Label("Recorded days", systemImage: "calendar.badge.checkmark") }
-                                    .accessibilityIdentifier("photos.records")
-                            }
-                            filingButton
-                            paperworkButton
+                            Button { filing = true } label: { Label("Organize photos", systemImage: "tray.and.arrow.down") }
+                                .accessibilityIdentifier("photos.organize")
+                            Button { paperwork = true } label: { Label("Scan paperwork", systemImage: "doc.viewfinder") }
+                                .accessibilityIdentifier("photos.paperwork")
                             Button { capture = true } label: { Label("Capture and sync", systemImage: "arrow.triangle.2.circlepath") }
+                            if career.record?.definitions.isEmpty == false {
+                                Divider()
+                                Button { terms = true } label: { Label("How it’s counted", systemImage: "number") }
+                                    .accessibilityIdentifier("photos.terms")
+                            }
                         } label: {
                             Label("Photo options", systemImage: "ellipsis")
                         }
                         .accessibilityIdentifier("photos.options")
                     }
                 }
-            }
-            .navigationDestination(isPresented: $years) { PhotoDaysScreen() }
-            .navigationDestination(isPresented: $capture) {
-                List { CaptureSections() }
-                    .navigationTitle("Capture").navigationBarTitleDisplayMode(.inline)
-                    .refreshable { await CaptureSections.syncNow() }
-            }
-            .navigationDestination(isPresented: $filing) { PhotoFilingView() }
-            .fullScreenCover(isPresented: $paperwork) { PaperworkScanView().onAppear { PaperworkQueue.shared.kick() } }
-            .sheet(isPresented: $days) { LibraryDaysView() }
-            .sheet(isPresented: $albums) { LibraryAlbumsView(userId: SupabaseService.currentUserId) }
+                .navigationDestination(isPresented: $library) { PhotoLibraryView(access: access) }
+                .navigationDestination(isPresented: $capture) {
+                    List { CaptureSections() }
+                        .navigationTitle("Capture").navigationBarTitleDisplayMode(.inline)
+                        .refreshable { await CaptureSections.syncNow() }
+                }
+                .navigationDestination(isPresented: $filing) { PhotoFilingView() }
+                .navigationDestination(isPresented: $terms) { CareerTerms(definitions: career.record?.definitions ?? [:]) }
+                .fullScreenCover(isPresented: $paperwork) { PaperworkScanView().onAppear { PaperworkQueue.shared.kick() } }
         }
     }
+}
 
-    private var filingButton: some View {
-        Button { filing = true } label: { Label("Organize photos", systemImage: "tray.and.arrow.down") }
-            .accessibilityIdentifier("photos.organize")
-    }
+/// The camera roll, pushed from the years. With a limited grant it shows the photos the person picked.
+struct PhotoLibraryView: View {
+    let access: ProfileLibraryCount.Access
+    private var fullAccess: Bool { access == .full }
+    /// A limited grant always uses the system's selection. Do not substitute a full fetch
+    /// during a permission transition or when DEBUG has simulated a different permission.
+    private var selectionAvailable: Bool { access == .limited && ProfileLibraryCount.now == .limited }
+    @State private var editingSelection = false
+    @State private var days = false
+    @State private var albums = false
+    @State private var selecting = false
 
-    private var paperworkButton: some View {
-        Button { paperwork = true } label: { Label("Scan paperwork", systemImage: "doc.viewfinder") }
-            .accessibilityIdentifier("photos.paperwork")
+    var body: some View {
+        Group {
+            if fullAccess || selectionAvailable {
+                LibraryContents(selectedOnly: !fullAccess, selectMode: $selecting)
+            } else {
+                ContentUnavailableView("Checking selected photos", systemImage: "photo.on.rectangle")
+            }
+        }
+        .background {
+            if selectionAvailable {
+                PhotoSelectionPicker(presented: $editingSelection).frame(width: 0, height: 0)
+            }
+        }
+        .navigationBarBackButtonHidden(selecting)
+        .toolbar {
+            if !selecting {
+                ToolbarItem(placement: .topBarTrailing) {
+                    if fullAccess {
+                        Button { albums = true } label: { Label("Albums", systemImage: "rectangle.stack") }
+                            .accessibilityIdentifier("photos.albums")
+                    } else {
+                        Button { editingSelection = true } label: { Label("Edit selection", systemImage: "photo.badge.checkmark") }
+                            .accessibilityIdentifier("photos.editSelection")
+                            .disabled(!selectionAvailable)
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        PhotoVisibilityChoices()
+                        if fullAccess {
+                            Divider()
+                            Button { days = true } label: { Label("Recorded days", systemImage: "calendar.badge.checkmark") }
+                                .accessibilityIdentifier("photos.records")
+                        }
+                    } label: {
+                        Label("Library options", systemImage: "ellipsis")
+                    }
+                    .accessibilityIdentifier("library.options")
+                }
+            }
+        }
+        .sheet(isPresented: $days) { LibraryDaysView() }
+        .sheet(isPresented: $albums) { LibraryAlbumsView(userId: SupabaseService.currentUserId) }
     }
 }
 

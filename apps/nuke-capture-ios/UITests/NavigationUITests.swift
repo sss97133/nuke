@@ -115,10 +115,16 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["Inbox"].exists)
         photos.tap()
-        XCTAssertTrue(app.buttons[status == "full" ? "photos.albums" : status == "limited" ? "photos.editSelection" : "photos.access"].firstMatch.waitForExistence(timeout: 8))
-        XCTAssertEqual(app.buttons["photos.albums"].exists, status == "full")
-        XCTAssertEqual(app.buttons["photos.options"].exists, status != "off")
+        // The tab opens on the years; the camera roll is one tap away once the phone allows it.
+        XCTAssertTrue(app.buttons[status == "off" ? "photos.access" : "photos.library"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["photos.options"].exists)
         XCTAssertEqual(app.buttons["photos.access"].exists, status == "off")
+        XCTAssertEqual(app.buttons["photos.library"].exists, status != "off")
+        if status != "off" {
+            app.buttons["photos.library"].firstMatch.tap()
+            XCTAssertTrue(app.buttons[status == "full" ? "photos.albums" : "photos.editSelection"].firstMatch.waitForExistence(timeout: 8))
+        }
+        XCTAssertEqual(app.buttons["photos.albums"].exists, status == "full")
         XCTAssertEqual(app.buttons["photos.editSelection"].exists, status == "limited")
         if status == "full" {
             app.buttons["photos.albums"].firstMatch.tap()
@@ -197,8 +203,11 @@ final class NavigationUITests: XCTestCase {
         let tab = app.tabBars.buttons["Photos"].firstMatch
         XCTAssertTrue(tab.waitForExistence(timeout: 12))
         tab.tap()
+        let options = app.buttons["photos.options"].firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 10))
+        options.tap()
         let organize = app.buttons["photos.organize"].firstMatch
-        XCTAssertTrue(reveal(organize, in: app))
+        XCTAssertTrue(organize.waitForExistence(timeout: 5))
         organize.tap()
         let sessions = app.buttons["photos.sessions"].firstMatch
         XCTAssertTrue(sessions.waitForExistence(timeout: 10))

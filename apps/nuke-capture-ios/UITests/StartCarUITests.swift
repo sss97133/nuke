@@ -10,6 +10,14 @@ final class StartCarUITests: XCTestCase {
         add(shot)
     }
 
+    /// The tab opens on the years; the camera roll is one tap further.
+    private func openCameraRoll(_ app: XCUIApplication) {
+        let roll = app.navigationBars.buttons["photos.library"].firstMatch
+        XCTAssertTrue(roll.waitForExistence(timeout: 10), app.debugDescription)
+        roll.tap()
+        XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
     func testAGuestStartsTheirCarFromOneLine() {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "client"]
@@ -83,7 +91,7 @@ final class StartCarUITests: XCTestCase {
         let library = app.tabBars.buttons["Photos"]
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
-        XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        openCameraRoll(app)
         let photo = app.buttons["Photo"].firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 10), "no visible photo to open: \(app.debugDescription)")
         photo.tap()
@@ -98,7 +106,7 @@ final class StartCarUITests: XCTestCase {
         keep("7-info", app)
         app.swipeDown(velocity: .fast)
         app.buttons["Close"].tap()
-        let options = app.buttons["photos.options"].firstMatch
+        let options = app.buttons["library.options"].firstMatch
         XCTAssertTrue(options.waitForExistence(timeout: 8))
         options.tap()
         let recorded = app.buttons["photos.records"].firstMatch
@@ -126,7 +134,7 @@ final class StartCarUITests: XCTestCase {
         app.buttons["startCar.skip"].tap()
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
-        XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        openCameraRoll(app)
         XCTAssertTrue(app.buttons["Photo"].firstMatch.waitForExistence(timeout: 10), "the library is empty after a cold start with access")
         XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "full")
     }
