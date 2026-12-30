@@ -11,6 +11,16 @@ export interface EpisodeClose {
 }
 
 /**
+ * The row is marked as something other than a car. Sale readers (comp_eligible_vehicle_events, mv_source_episodes) leave out
+ * only 'non_vehicle_item', so a sold kids' car whose row still says 'vehicle' would count as a car sale: it waits for its marking.
+ */
+export async function saysNotACar(db: any, vehicleId: string): Promise<boolean> {
+  const { data, error } = await db.from("vehicles").select("listing_kind").eq("id", vehicleId).maybeSingle();
+  if (error) throw new Error(`listing_kind read failed: ${error.message}`);
+  return data?.listing_kind === "non_vehicle_item";
+}
+
+/**
  * Close one still-active episode by its id. Only its status, price and clocks change; no vehicle and no auction_events row is
  * written. A clock already on file that the page contradicts is replaced, and the old value stays in metadata.clock_corrections.
  * A clock the supersession writer locked is left alone. An episode another writer changed since it was read is not written.

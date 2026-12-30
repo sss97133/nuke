@@ -53,6 +53,7 @@ function client(tables: Record<string, any[]>, beforeWrite?: () => void) {
 }
 async function settle(tables: Record<string, any[]>, beforeWrite?: () => void) {
   posted = [];
+  tables.vehicles ??= [{ id: 'v1', listing_kind: 'non_vehicle_item' }];
   const c = client(tables, beforeWrite);
   const out = await settleEnded(c.db, base, 6, 0, Date.now() + 30_000);
   return { out, writes: c.writes, ep: tables.vehicle_events[0], log: tables.extraction_runs?.[0] };
@@ -79,6 +80,14 @@ test('a page that names another lot writes nothing', async () => {
   web = { [`/results/${slug}`]: page({ slug: `${slug}-2` }) };
   const { ep, out, log } = await settle({ vehicle_events: [episode()] });
   assertEquals([ep, out.settled, log.metadata.unsettled], [episode(), 0, [{ url: SITE + slug, reason: 'address_mismatch' }]]);
+});
+
+test('a sold kids car whose row says it is a vehicle, or says nothing, stays open and is named', async () => {
+  web = { [`/results/${slug}`]: page({ label: 'Sold', amount: '$1,000' }) };
+  for (const listing_kind of ['vehicle', null]) {
+    const { ep, out, writes, log } = await settle({ vehicle_events: [episode()], vehicles: [{ id: 'v1', listing_kind }] });
+    assertEquals([ep, writes, out.settled, log.metadata.unsettled], [episode(), ['extraction_runs: added'], 0, [{ url: SITE + slug, reason: 'kind_says_vehicle' }]]);
+  }
 });
 
 test('an episode another writer closed in between is left as that writer left it', async () => {

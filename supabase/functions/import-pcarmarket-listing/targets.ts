@@ -7,7 +7,7 @@
 
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
 import { parseLotResult, parseSsrPage } from "./ssrPage.ts";
-import { closeEpisode, SETTLE_WRITER } from "./closeEpisode.ts";
+import { closeEpisode, saysNotACar, SETTLE_WRITER } from "./closeEpisode.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
@@ -85,14 +85,14 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
   const note = (reason: string, url?: string) => { out.reasons[reason] = (out.reasons[reason] ?? 0) + 1; if (url) unsettled.push({ url, reason }); };
   const closedBefore = new Date(Date.now() - 30 * 60_000).toISOString();
   const landedBefore = new Date(Date.now() - 3 * 86_400_000).toISOString();
-  const { data: rows, error } = await supabase.from("vehicle_events").select("id, source_url")
+  const { data: rows, error } = await supabase.from("vehicle_events").select("id, vehicle_id, source_url")
     .eq("source_platform", "pcarmarket").eq("event_status", "active")
     .or(`ended_at.lt.${closedBefore},and(ended_at.is.null,created_at.lt.${landedBefore})`)
     .order("ended_at", { ascending: true, nullsFirst: false }).order("id", { ascending: true }).limit(500);
   if (error) { out.errors.push(`settle candidates: ${error.message}`.slice(0, 200)); return out; }
   out.candidates = rows?.length ?? 0;
   const key = projectSecretKey()!;
-  for (const ev of settleSlice((rows ?? []) as { id: string; source_url: string }[], max)) {
+  for (const ev of settleSlice((rows ?? []) as { id: string; vehicle_id: string; source_url: string }[], max)) {
     if (Date.now() > deadline) { out.stopped = "time_budget"; break; }
     const slug = slugOf(ev.source_url);
     try {
@@ -109,6 +109,7 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
         const result = parseLotResult(page.html);
         if (result === "open") { out.still_open++; note("still_open", ev.source_url); }
         else if (!result) note("no_result_on_page", ev.source_url);
+        else if (!(await saysNotACar(supabase, ev.vehicle_id))) note("kind_says_vehicle", ev.source_url);
         else {
           const done = await closeEpisode(supabase, ev.id, (u) => bareSlug(slugOf(u)) === bareSlug(result.slug),
             { status: result.status, amount: result.amount, endedAt: result.endedAt, basis: "results_page", source: page.url });
