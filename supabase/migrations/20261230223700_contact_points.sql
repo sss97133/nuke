@@ -422,10 +422,10 @@ SELECT pg_temp.contact_points_attach('auction_comments', ARRAY[
 
 DO $job$
 BEGIN
-  -- Applied again after the first pass has ended, the run every ten minutes stays.
+  -- Applied again after the first pass has ended, the run every ten minutes stays. The COMMIT keeps what one table's call did when the other's fails.
   IF EXISTS (SELECT 1 FROM public.contact_points_fill WHERE done_at IS NULL) THEN
     PERFORM cron.schedule('contact-points-fill', '* * * * *',
-      $cmd$SET client_min_messages = error; SET lock_timeout = '2s'; SELECT public.contact_points_fill_tick('vehicle_observations') WHERE NOT public.auction_close_yield('contact-points-fill'); SELECT public.contact_points_fill_tick('auction_comments') WHERE NOT public.auction_close_yield('contact-points-fill');$cmd$);
+      $cmd$SET client_min_messages = error; SET lock_timeout = '2s'; SELECT public.contact_points_fill_tick('vehicle_observations') WHERE NOT public.auction_close_yield('contact-points-fill'); COMMIT; SELECT public.contact_points_fill_tick('auction_comments') WHERE NOT public.auction_close_yield('contact-points-fill');$cmd$);
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'contact-points-fill') THEN
     PERFORM public.job_registry_register('contact-points-fill', 'skylar',

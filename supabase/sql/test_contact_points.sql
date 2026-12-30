@@ -306,12 +306,14 @@ SELECT pg_temp.is('without contact points', concat(pg_temp.points(50), pg_temp.p
 -- 6. The fill reads what was there before, ads first, and ends.
 CREATE FUNCTION pg_temp.left_to_read() RETURNS text LANGUAGE plpgsql AS $$ DECLARE a bigint; b bigint; BEGIN
   EXECUTE (SELECT count_sql FROM public.done_checks WHERE key = 'ads-and-comments-read-for-contacts') INTO a, b; RETURN a || ' of ' || b; END $$;
-CREATE FUNCTION pg_temp.run_job() RETURNS void LANGUAGE plpgsql AS $$ BEGIN EXECUTE (SELECT command FROM cron.job WHERE jobname = 'contact-points-fill'); RESET client_min_messages; RESET lock_timeout; END $$;
+-- The job's command, sent as one string the way pg_cron sends it.
+\set run_job 'SELECT command FROM cron.job WHERE jobname = ''contact-points-fill'''
 ANALYZE public.vehicles;
 SELECT pg_temp.is('nothing of the earlier rows is read by the migration itself', concat(pg_temp.points(1), pg_temp.points(2), pg_temp.points(4), pg_temp.points(6), pg_temp.points(11)), '');
 SELECT pg_temp.is('both tables are still to read', pg_temp.left_to_read(), '2 of 2');
 INSERT INTO public.closing_now VALUES (true);
-SELECT pg_temp.run_job();
+:run_job \gexec
+RESET client_min_messages; RESET lock_timeout;
 SELECT pg_temp.ok('while auctions close the job stands still', (SELECT sum(read_n) = 0 FROM public.contact_points_fill));
 DELETE FROM public.closing_now;
 -- Many ads landed in one statement, so at one moment: a batch of nine ends among them.
@@ -323,7 +325,8 @@ SELECT pg_temp.is('one that a trigger could not read is among them, the old ones
 SELECT pg_temp.is('the comments are another count', public.contact_points_fill_tick('auction_comments', 0, 2) ->> 'read', '2');
 SELECT pg_temp.ok('every minute until both are read', (SELECT schedule = '* * * * *' FROM cron.job WHERE jobname = 'contact-points-fill'));
 CREATE TEMP TABLE walk AS SELECT clock_timestamp() AS began;
-SELECT pg_temp.run_job();
+:run_job \gexec
+RESET client_min_messages; RESET lock_timeout;
 SELECT pg_temp.is('the first ad', pg_temp.points(1), 'phone +17025550101 content_text car 1, email pat@example.com content_text car 1');
 SELECT pg_temp.is('the second: the same number, another car', pg_temp.points(2), 'phone +17025550101 content_text car 2');
 SELECT pg_temp.is('a post id, a listed label, words kept on the car', concat_ws(' | ', pg_temp.points(3), pg_temp.points(4), pg_temp.points(6)), 'phone +17025550104 label car 4 | phone +17025550106 description car 6');
@@ -345,11 +348,20 @@ INSERT INTO public.auction_comments (id, vehicle_id, platform, source_url, comme
 RESET client_min_messages;
 ALTER FUNCTION public.contact_points_in_away(text) RENAME TO contact_points_in;
 SELECT pg_temp.is('a trigger that failed left nothing', concat(pg_temp.points(52), pg_temp.points(53), pg_temp.points(54)), '');
-SELECT pg_temp.run_job();
+:run_job \gexec
+RESET client_min_messages; RESET lock_timeout;
 SELECT pg_temp.is('the next run reads them', concat_ws(' | ', pg_temp.points(52), pg_temp.points(53), pg_temp.points(54)), 'phone +17025550152 content_text car 5 | phone +17025550153 comment_text car 5 | phone +17025550154 description car 3');
 SELECT pg_temp.is('and only what landed since', (SELECT string_agg(f.relation || ' ' || f.read_n - b.read_n, ', ' ORDER BY f.relation) FROM public.contact_points_fill f JOIN read_before b USING (relation)), 'auction_comments 1, vehicle_observations 2');
 SELECT pg_temp.ok('the first pass keeps its date, and the next begins at the top', (SELECT bool_and(f.done_at = b.done_at AND f.landed_before = 'infinity' AND f.after_id IS NULL AND f.down_to > (SELECT began FROM walk) - interval '11 minutes' AND f.down_to < now() - interval '9 minutes')
   FROM public.contact_points_fill f JOIN read_before b USING (relation)));
+CREATE TEMP TABLE touched AS SELECT relation, touched_at FROM public.contact_points_fill;
+ALTER TABLE public.contact_points_fill ADD CONSTRAINT comments_fail CHECK (relation <> 'auction_comments') NOT VALID;
+\set ON_ERROR_STOP off
+:run_job \gexec
+\set ON_ERROR_STOP on
+RESET client_min_messages; RESET lock_timeout;
+ALTER TABLE public.contact_points_fill DROP CONSTRAINT comments_fail;
+SELECT pg_temp.is('when the call for one table fails, the other keeps its work', (SELECT string_agg(f.relation || ' ' || (f.touched_at > t.touched_at), ', ' ORDER BY f.relation) FROM public.contact_points_fill f JOIN touched t USING (relation)), 'auction_comments false, vehicle_observations true');
 SELECT pg_temp.ok('the job is registered with a budget and yields to closes', (SELECT max_runs_per_hour = 60 AND max_daily_db_share = 0.16 AND budget_basis ~ '1,000 listings' FROM public.job_registry WHERE jobname = 'contact-points-fill')
   AND (SELECT config_value -> 'jobs' = '["vehicle-parse-repair", "contact-points-fill"]' FROM public.platform_config));
 
@@ -429,7 +441,8 @@ INSERT INTO public.vehicle_observations (vehicle_id, kind, source_id, source_url
 \ir ../migrations/20261230223700_contact_points.sql
 SELECT pg_temp.is('the types, the check and the job are back', concat_ws(' ', (SELECT string_agg(concat_ws(' ', namespace, visibility, deprecated_at), ' ') FROM public.observation_properties WHERE property_key LIKE 'contact%'),
   pg_temp.left_to_read(), (SELECT (closed_at IS NULL)::text FROM public.done_checks), (SELECT schedule FROM cron.job), (SELECT count(*) FROM public.schema_proposals)), 'core masked core masked 2 of 2 true * * * * * 2');
-SELECT pg_temp.run_job();
+:run_job \gexec
+RESET client_min_messages; RESET lock_timeout;
 SELECT pg_temp.is('read to the end', pg_temp.left_to_read(), '0 of 2');
 SELECT pg_temp.ok('the same contact points', NOT EXISTS ((SELECT property_id, value, as_written, source_id, source_url, observation_id, comment_id, found_field, vehicle_id, seen_at FROM first_points
     EXCEPT SELECT property_id, value, as_written, source_id, source_url, observation_id, comment_id, found_field, vehicle_id, seen_at FROM public.contact_points)
