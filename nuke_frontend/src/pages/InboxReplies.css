@@ -1,0 +1,27 @@
+/* The team inbox also has a 220px sidebar. Leave enough room to read the
+   message and reach its controls before switching to two panes. */
+@media (max-width: 980px) {
+  .inbox-mail-view[data-open="true"] .inbox-middle-pane,
+  .inbox-mail-view[data-open="false"] .inbox-detail-pane { display: none !important; }
+  .inbox-mail-view .inbox-middle-pane {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    border-right: none !important;
+  }
+  .inbox-mail-view .inbox-detail-pane {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    overflow-y: auto !important;
+  }
+  .inbox-mail-view .inbox-detail-pane > div { flex-shrink: 0 !important; }
+  .inbox-mail-view .inbox-message-body { min-height: 120px; }
+  .inbox-mail-view .inbox-sender { flex-wrap: wrap; }
+  .inbox-mail-view .inbox-actions { flex-basis: 100%; flex-wrap: wrap; }
+  .inbox-mail-view .inbox-detail-pane button { min-height: 44px; }
+  .inbox-mail-view .inbox-reply-actions { flex-wrap: wrap; gap: 8px; }
+  .inbox-admin-filters { overflow-x: auto; flex-shrink: 0; }
+}
+@media (max-width: 768px) {
+  .inbox-mail-view.inbox-team { padding-bottom: 60px; }
+}

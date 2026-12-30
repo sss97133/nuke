@@ -104,20 +104,35 @@ export async function handleReplyEmail(req: Request, deps: ReplyDeps = {}): Prom
       console.error("Reply send error:", sent.error);
       return json({ error: sent.error || "Failed to send reply" }, 500);
     }
-    const resendData = { id: sent.id };
+    // A provider can accept mail even if we cannot persist its receipt. This
+    // case requires reconciliation, never an automatic second delivery.
+    const unconfirmed = () => json({
+      success: false, recorded: false,
+      error: "Mail accepted but the inbox record is unconfirmed. Do not resend.",
+    }, 409);
+    const receipt = sent.id;
+    if (typeof receipt !== "string" || !receipt.trim()) return unconfirmed();
 
-    // Update inbox record
-    await supabase
-      .from("contact_inbox")
-      .update({
+    try {
+      // Do not overwrite another reply or an archive while the provider was
+      // processing this one. PostgREST can return no rows without a write error.
+      const patch = supabase.from("contact_inbox").update({
         status: "replied",
         replied_at: new Date().toISOString(),
         replied_by: repliedBy,
-        reply_resend_id: resendData.id,
-      })
-      .eq("id", inbox_id);
-
-    return json({ success: true, resend_id: resendData.id }, 200);
+        reply_resend_id: receipt,
+      }).eq("id", original.id).eq("status", original.status);
+      const guarded = original.reply_resend_id == null
+        ? patch.is("reply_resend_id", null)
+        : patch.eq("reply_resend_id", original.reply_resend_id);
+      const { data: row, error } = await guarded.select("id, status, reply_resend_id").single();
+      if (error || row?.id !== original.id || row.status !== "replied" || row.reply_resend_id !== receipt) {
+        return unconfirmed();
+      }
+      return json({ success: true, resend_id: receipt }, 200);
+    } catch {
+      return unconfirmed();
+    }
   } catch (err) {
     console.error("Reply error:", err);
     return json({ error: String(err) }, 500);
