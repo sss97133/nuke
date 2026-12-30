@@ -131,6 +131,26 @@ class ReviewTests(unittest.TestCase):
         job.update(jobname='snapshot-stack-coverage',health_status='passed')
         self.assertEqual(book.review([d])['ranking'],'comparable')
 
+    def test_handoff_during_pause_keeps_reader_and_counterexample_separate_from_verdict(self):
+        d=reading()
+        d['writers'][0]['active']=False
+        d['questions'][0]['status']='building'
+        trace=dict(schema='public',table='car',reader='Only the worker',negative_case='Other account',
+                   sources=['AGENTS.md:1','AGENTS.md:2','AGENTS.md:3'])
+        r=book.review([d],traces=[trace,dict(trace,schema='other',reader='Wrong scope')])
+        self.assertEqual(r['ranking'],'withheld')
+        self.assertEqual(r['focus']['source_leads']['by_table'],{
+            'car':dict(reader='Only the worker',counterexample='Other account',start_here=trace['sources'][:2])})
+        self.assertNotIn('verdict',r['focus']['needs'][0])
+        needs=[dict(kind='abstract',object='shared',declared_table=None,nearest_table='car'),
+               dict(kind='function',object='car'),dict(kind='intake',object='other.clock')]
+        self.assertEqual(book.source_leads(needs,[trace])['by_table'],{})
+        self.assertEqual(book.source_leads(needs,[trace])['without_trace'],['other'])
+        needs[0]['declared_table']='car'
+        self.assertIn('car',book.source_leads(needs,[trace])['by_table'])
+        for bad in ([trace,trace],[dict(trace,sources=[])],[dict(trace,sources=['AGENTS.md:999999'])]):
+            with self.assertRaises(ValueError): book.source_leads(needs,bad)
+
     def test_partial_reading_does_not_use_catalog_presence(self):
         r=book.review([reading()],book=self.book)
         self.assertEqual(r['ranking'],'comparable')
