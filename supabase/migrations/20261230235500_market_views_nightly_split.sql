@@ -54,8 +54,8 @@ REFRESH MATERIALIZED VIEW CONCURRENTLY public.marketplace_velocity;$cmd$);
       p_max_runtime_ms => 330000, p_max_runs_per_hour => 2, p_max_failure_rate => 0.34, p_failure_window => interval '48 hours',
       p_max_daily_db_share => 0.010,
       p_budget_basis => 'Query 57.1 s on 2026-12-29 (postgres log), over 120 s on the slow night 12-30. Runtime is its 300 s statement limit plus 10%.',
-      p_actor => 'migration 20261230231700_market_views_nightly_split',
-      p_defined_in => 'supabase/migrations/20261230231700_market_views_nightly_split.sql');
+      p_actor => 'migration 20261230235500_market_views_nightly_split',
+      p_defined_in => 'supabase/migrations/20261230235500_market_views_nightly_split.sql');
   END IF;
 END
 $jobs$;
