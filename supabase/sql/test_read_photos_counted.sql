@@ -18,8 +18,9 @@ END $$;
 SET TimeZone = 'UTC';
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.uid', true), '')::uuid $$;
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY);
 CREATE TABLE public.vehicle_images (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid, source text, ai_processing_status text,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, vehicle_id uuid REFERENCES public.vehicles, source text, ai_processing_status text,
   created_at timestamptz DEFAULT now(), taken_at timestamptz, updated_at timestamptz DEFAULT now(), is_superseded boolean,
   is_duplicate boolean, ai_scan_metadata jsonb DEFAULT '{}', labels text[], image_url text, thumbnail_url text, file_name text,
   vision_analyzed_at timestamptz, ai_processing_completed_at timestamptz);
@@ -28,7 +29,7 @@ CREATE TABLE public.user_image_counts (
   n_all integer NOT NULL DEFAULT 0, n_owned integer NOT NULL DEFAULT 0, n_capture integer NOT NULL DEFAULT 0,
   n_capture_analyzed integer NOT NULL DEFAULT 0, n_capture_pending integer NOT NULL DEFAULT 0,
   n_capture_filed integer NOT NULL DEFAULT 0, n_capture_taken integer NOT NULL DEFAULT 0, recorded_at timestamptz DEFAULT now());
-CREATE TABLE public.user_image_deep_reads (image_id uuid PRIMARY KEY, user_id uuid NOT NULL, updated_at timestamptz);
+CREATE TABLE public.user_image_deep_reads (image_id uuid PRIMARY KEY REFERENCES public.vehicle_images ON DELETE CASCADE, user_id uuid NOT NULL, updated_at timestamptz);
 \ir revert_20261231001800_read_photos_counted.sql
 CREATE TRIGGER trg_user_image_counts_ins AFTER INSERT ON public.vehicle_images REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.track_user_image_counts();
 CREATE TRIGGER trg_user_image_counts_upd AFTER UPDATE ON public.vehicle_images REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.track_user_image_counts();
@@ -93,7 +94,8 @@ DO $$ BEGIN
   ASSERT public.t_count() = 12 AND public.t_count() = (SELECT count(*) FROM public.vehicle_images WHERE ai_processing_status IN ('analyzed', 'completed')), 'recount: every read photo, silent ones and the copy too';
   ASSERT (SELECT sum(n_all) FROM public.user_image_counts) = 13, 'the other counts are kept';
 END $$;
-UPDATE public.vehicle_images SET vehicle_id = gen_random_uuid() WHERE file_name = 'engine';
+INSERT INTO public.vehicles VALUES ('dddddddd-dddd-4ddd-8ddd-dddddddddddd');
+UPDATE public.vehicle_images SET vehicle_id = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' WHERE file_name = 'engine';
 DO $$ BEGIN ASSERT public.t_count() = 12, 'a change that is not about reading moves nothing'; END $$;
 DELETE FROM public.vehicle_images WHERE file_name IN ('copy', 'labelled');
 INSERT INTO public.vehicle_images (user_id, source, ai_processing_status, taken_at) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'capture_relay_ios', 'completed', '2024-06-01'), ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'user_upload', 'completed', '2024-06-01');
