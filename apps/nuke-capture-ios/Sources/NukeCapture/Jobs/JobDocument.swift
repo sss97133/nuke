@@ -906,6 +906,19 @@ enum JobClock {
 
     static func date(_ s: String) -> Date? { iso.date(from: s) ?? isoPlain.date(from: s) }
 
+    /// "Dec 30, 10:05 AM" on this phone's clock, for something a person wrote. The year shows when it isn't this one.
+    static func local(_ s: String?, zone: TimeZone = .current, now: Date = .now) -> String? {
+        guard let s, !s.isEmpty else { return nil }
+        guard let d = date(s) else { return s }
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = zone
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = c.isDate(d, equalTo: now, toGranularity: .year) ? "MMM d, h:mm a" : "MMM d, yyyy, h:mm a"
+        return f.string(from: d)
+    }
+
     /// "Oct 19, 2026 05:57 UTC" for a server clock; the raw string when it does not parse.
     static func text(_ s: String?) -> String? {
         guard let s, !s.isEmpty else { return nil }
