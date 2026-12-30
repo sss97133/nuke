@@ -3,7 +3,8 @@
 -- 20261230105341_concierge_partner_refusals_heard.sql: a shop's reading never leaves a piece live twice, closes nothing unless the whole
 -- shop was read, and lands no price in a currency the shop's own page did not confirm; an unchanged piece keeps its row and stays current;
 -- a refusal is written down, asked again later, one shop a tick, and fails the job when it lasts; the saved prices of three shops stop
--- claiming euros. What a guest gets is read signed out, through the live readers.
+-- claiming euros; a link to a piece opens the row that has replaced it (20261230142300_mag_shop_piece_links.sql). What a guest gets is read
+-- signed out, through the live readers.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int / 10000 <> 17
@@ -130,6 +131,8 @@ SELECT ok('the older reading of a doubled piece points at the newer one', (SELEC
 RESET lock_timeout; RESET statement_timeout;
 \ir ../migrations/20261230105341_concierge_partner_refusals_heard.sql
 RESET lock_timeout; RESET statement_timeout;
+\ir ../migrations/20261230142300_mag_shop_piece_links.sql
+RESET lock_timeout; RESET statement_timeout;
 CREATE FUNCTION public.live(shop text) RETURNS SETOF public.concierge_products LANGUAGE sql STABLE SECURITY DEFINER AS
 $$ SELECT * FROM public.concierge_products WHERE org_id = public.org(shop) AND status = 'live' AND NOT is_superseded $$;
 SELECT ok('the dollar shops'' saved prices are the same numbers, in dollars, with the date they were read',
@@ -198,6 +201,27 @@ SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:280'), reading(3
 SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:280'), reading(NULL, true, 'USD', '11:280:USD')) AS uncounted \gset
 SELECT ok('a feed that ends short of the shop''s own count closes nothing either', :'short'::jsonb @> '{"ok": false, "landed": 0}'
   AND :'uncounted'::jsonb @> '{"ok": false, "landed": 0}' AND (SELECT count(*) = 3 FROM live('calypso')));
+
+-- A link to a piece, by an id it had before. Piece 11 was 295, then 280, and is now 270; Piece 12 was withdrawn.
+SELECT concierge_partner_land(run('calypso'), pieces(now(), '11:270', '14:310', '15:60'), reading(3, true, 'USD', '11:270:USD')) ->> 'superseded' AS changed \gset
+SELECT (SELECT id FROM before WHERE name = 'Piece 11') AS first11, (SELECT id FROM before WHERE name = 'Piece 12') AS first12, (SELECT id FROM live('calypso') WHERE name = 'Piece 11') AS now11 \gset
+-- Rows no writer should leave: two that replace each other, one replaced by a piece of another shop, and one whose chain leaves its shop and
+-- comes back. (The shop needs a current piece, or nothing asks where a link leads.)
+INSERT INTO concierge_products (id, org_id, name, source, method, observed_at)
+  SELECT md5(n)::uuid, org(shop), n, 'menu', 'menu_sweep', now() FROM (VALUES ('invited', 'stays'), ('invited', 'round'), ('invited', 'about'), ('invited', 'astray'), ('calypso', 'leaves')) v(shop, n);
+UPDATE concierge_products SET is_superseded = true, superseded_by = CASE name WHEN 'round' THEN md5('about') WHEN 'about' THEN md5('round') WHEN 'leaves' THEN md5('astray') ELSE :'now11' END::uuid
+ WHERE name IN ('round', 'about', 'astray', 'leaves');
+CREATE FUNCTION public.opened(shop text, link uuid) RETURNS text LANGUAGE sql AS $$
+  SELECT concat_ws(' ', j->>'total', j->>'boutique', p->>'name', p->>'price', p->>'id') FROM public.mag_shop_products(public.org(shop), p_id => link) j LEFT JOIN json_array_elements(j->'products') p ON true $$;
+SET ROLE anon; SET statement_timeout = '5s';
+SELECT ok('a piece whose price changed twice opens by its first id, as the row it is now', :'changed' = '1' AND :'first11' <> :'now11'
+  AND opened('calypso', :'first11') = '1 calypso Piece 11 270 ' || :'now11' AND opened('calypso', :'now11') = opened('calypso', :'first11'));
+SELECT ok('a withdrawn piece opens nothing', opened('calypso', :'first12') = '0');
+SELECT ok('a piece of another shop opens nothing under this one', opened('mc2', :'first11') = '0' AND opened('mc2', :'now11') = '0');
+SELECT ok('nor does a chain that leaves its shop', opened('invited', md5('astray')::uuid) = '0' AND opened('calypso', md5('astray')::uuid) = '0' AND opened('calypso', md5('leaves')::uuid) = '0');
+SELECT ok('nor one that never ends, and it does not run on', opened('invited', md5('round')::uuid) = '0' AND opened('invited', md5('stays')::uuid) ~ '^1 invited stays');
+SELECT ok('and without a link the shelf is whole', (mag_shop_products(org('calypso')) ->> 'total') = '3');
+RESET ROLE; RESET statement_timeout;
 
 -- A currency nobody confirmed. Nothing may change, whatever the reason.
 CREATE TABLE public.untouched AS SELECT * FROM concierge_products;
