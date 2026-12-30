@@ -25,6 +25,7 @@ import { isVerifiedOwnerOf } from './ownerStatus';
 import { withTimeout } from '../../lib/withTimeout';
 import { resolveCurrencyCode } from '../../utils/currency';
 import { useVehicleIntel } from './hooks/useVehicleIntel';
+import { workSessionEvents, type OpenDay } from './vehicleDays';
 import type { VehicleIntel } from './hooks/useVehicleIntel';
 import type { Vehicle, VehiclePermissions, LiveSession, AuctionPulse } from './types';
 import type { HeroImageMeta } from './loadVehicleData';
@@ -42,7 +43,7 @@ export interface GalleryFilter {
   zone?: string;
   category?: string;
   tag?: string;
-  dateRange?: [string, string];
+  day?: OpenDay;
 }
 
 const pendingTimelineRead: TimelineReadState = { timeline: 'pending', work: 'pending' };
@@ -370,7 +371,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
           .limit(200),
         supabase
           .from('work_sessions')
-          .select('id, session_date, title, work_type, image_count, duration_minutes, total_parts_cost, work_description, status, total_labor_cost, total_job_cost, session_type')
+          .select('id, session_date, days, title, work_type, image_count, duration_minutes, total_parts_cost, work_description, status, total_labor_cost, total_job_cost, session_type')
           // Communication-derived sessions (imessage threads, optimistic backfill) are
           // context, not build labor — exclude them so the timeline shows real work only
           // and build-hours stop inflating (e.g. K2500 5,009h was 4,860h of texting).
@@ -386,29 +387,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
 
       // Convert work_sessions to timeline event shape and merge
       if (workReady) {
-        for (const ws of wsResult.data) {
-          // Add as a work_session event type so BarcodeTimeline can render it
-          events.push({
-            id: ws.id,
-            vehicle_id: vehicleId,
-            event_date: ws.session_date,
-            event_type: 'work_session',
-            title: ws.title,
-            category: ws.work_type,
-            cost_amount: ws.total_job_cost ?? null,
-            metadata: {
-              work_type: ws.work_type,
-              image_count: ws.image_count,
-              duration_minutes: ws.duration_minutes,
-              total_parts_cost: ws.total_parts_cost,
-              total_labor_cost: ws.total_labor_cost,
-              total_job_cost: ws.total_job_cost,
-              work_description: ws.work_description,
-              status: ws.status,
-              source: 'work_sessions',
-            },
-          });
-        }
+        for (const ws of wsResult.data) events.push(...workSessionEvents(vehicleId, ws));
       }
 
       // Sort by event_date descending

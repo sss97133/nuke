@@ -689,7 +689,7 @@ struct VehicleVenueMark: View {
 
     var body: some View {
         if let url = VehicleFirstScreen.sourceMarkURL(label: name) {
-            NukeSourceLogo(url: url, name: name, height: 22, plainFallback: true)
+            NukeSourceLogo(url: url, name: name, height: 22)
                 .font(.caption.weight(.semibold))
                 .accessibilityIdentifier("vehicle.market.venue")
         } else {
@@ -817,7 +817,7 @@ struct VehicleAuctionFormStrip: View {
                 if let name = line.auctioneer {
                     Group {
                         if let logo = line.logo {
-                            NukeSourceLogo(url: logo, name: name, height: 22, plainFallback: true)
+                            NukeSourceLogo(url: logo, name: name, height: 22)
                         } else {
                             Text(name).lineLimit(1).minimumScaleFactor(0.8)
                         }
@@ -915,8 +915,7 @@ struct VehicleAuctionFormRows: View {
     }
 }
 
-/// The seller's bubble: Liquid Glass, the same surface as the action bar. Their picture when a profile has one,
-/// set inside the glass so its rim shows; else their initials on the glass.
+/// The seller's bubble: their picture when a profile has one, set inside a solid rim; else their initials on it.
 struct VehicleSellerBubble: View {
     let handle: String
     var avatar: URL?
@@ -935,7 +934,7 @@ struct VehicleSellerBubble: View {
             }
         }
         .frame(width: size, height: size)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .background(.fill.tertiary, in: .circle)
         .accessibilityHidden(true)
     }
 
@@ -968,12 +967,12 @@ struct VehicleBuyerNextStep: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 4)
+            .padding(.horizontal, NukeSpace.lg).padding(.vertical, NukeSpace.md)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .nukeSurface(radius: 16)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 16))
+        .buttonStyle(.plain)
         .padding(.horizontal, NukeSpace.lg)
         .padding(.vertical, NukeSpace.sm)
         .accessibilityIdentifier("vehicle.buyer.inspect")

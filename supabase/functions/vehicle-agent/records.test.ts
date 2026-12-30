@@ -62,7 +62,7 @@ function allReads(buildData: unknown = build()): RecordReads {
     vehicle_build_reconstruction: ok(buildData),
     vehicle_testimony_summary: ok({ total: 500, by_kind: { condition: 400, work_record: 100 }, first_observed: "2028-01-01T00:00:00Z", last_observed: "2030-01-01T00:00:00Z" }),
     work_sessions: ok([
-      { session_date: "2029-05-01", duration_minutes: 90, owner_confirmed_at: "2029-05-02T00:00:00Z" },
+      { session_date: "2029-05-01", days: ["2029-04-30", "2029-05-01"], duration_minutes: 90, owner_confirmed_at: "2029-05-02T00:00:00Z" },
       { session_date: "2029-05-03", duration_minutes: 240, owner_confirmed_at: null },
       { session_date: "2029-05-04", duration_minutes: 0, owner_confirmed_at: null },
     ]),
@@ -138,6 +138,7 @@ Deno.test("hour lenses stay on separate lines and no sum of them appears anywher
   has(text, "- Reference hours: 20.25 h");
   has(text, "- Photographed stage hours: typical 7 h (range 3 to 12 h)");
   has(text, "Never add them together");
+  has(text, "Work sessions visible to this viewer: 3 (2029-04-30 to 2029-05-04).");
   has(text, "Confirmed by the owner: 1 session, 1.5 h timed");
   has(text, "Not confirmed: 2 sessions, 4 h timed (1 with a duration)");
   has(text, "never add it to the hour lenses above");

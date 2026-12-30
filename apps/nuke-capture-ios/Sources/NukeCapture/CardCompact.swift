@@ -100,6 +100,12 @@ struct CardCompactStyle {
     var panelDesign: Font.Design = .default
     var band: Color
     var clock: Color
+    /// Dark stock under light type, light stock under dark type.
+    var fieldGround: ColorScheme {
+        var white: CGFloat = 0
+        UIColor(fieldInk).getWhite(&white, alpha: nil)
+        return white > 0.5 ? .dark : .light
+    }
 }
 
 /// The millimetre-box frames below their full size.
@@ -432,7 +438,7 @@ struct CardCompactBody: View {
 
     private func footBlock(_ s: CardCompactStyle) -> some View {
         HStack(spacing: k.mm(0.8)) {
-            if k.prints("source") { k.sourceMark(height: max(2.6, 10 / k.u)) }
+            if k.prints("source") { k.sourceMark(height: max(2.6, 10 / k.u), on: s.fieldGround) }
             Spacer(minLength: k.mm(1))
             k.built(HStack(spacing: k.mm(0.6)) {
                 if k.prints("set"), let line = NukeDisplay.joined([p.face?.cardNumber, p.builtLine]) {

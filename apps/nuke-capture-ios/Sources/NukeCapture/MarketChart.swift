@@ -141,8 +141,8 @@ struct MarketChart: View {
             VStack(spacing: 3) {
                 Group {
                     if let url = VehicleFirstScreen.sourceMarkURL(label: name) {
-                        let ratio = NukeSourceLogo.bundledMark(url: url, name: name).map { $0.size.width / max($0.size.height, 1) } ?? 2
-                        NukeSourceLogo(url: url, name: name, height: min(24, (width - 4) / (ratio + 0.3)), plainFallback: true)
+                        NukeSourceLogo(url: url, name: name, height: 24, maxWidth: width - 8)
+                            .font(.caption2.weight(.semibold)).minimumScaleFactor(0.65)
                     } else { Text(name).font(.caption2.weight(.semibold)).lineLimit(2).minimumScaleFactor(0.65) }
                 }
                 .frame(width: width, height: type.isAccessibilitySize ? 42 : 30)
@@ -342,6 +342,13 @@ struct MarketScrub: UIGestureRecognizerRepresentable {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
             let velocity = pan.velocity(in: nil)
             return abs(velocity.x) > abs(velocity.y)
+        }
+
+        /// A slide to the right along the days is a reading, not the way back: the stack's own swipe waits for this one.
+        func gestureRecognizer(_ pan: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            var next: UIResponder? = pan.view
+            while let responder = next, !(responder is UINavigationController) { next = responder.next }
+            return other === (next as? UINavigationController)?.interactiveContentPopGestureRecognizer
         }
     }
 

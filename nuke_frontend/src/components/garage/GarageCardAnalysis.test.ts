@@ -66,11 +66,11 @@ describe('garage card analysis lines', () => {
   it('splits owner-confirmed from inferred work and cites the sessions', () => {
     const lines = analysisLines({ sessions: [
       { session_date: '2026-04-24', duration_minutes: 30, owner_confirmed_at: '2026-04-25T00:00:00Z' },
-      { session_date: '2025-10-06', duration_minutes: 120, owner_confirmed_at: null },
+      { session_date: '2025-10-06', days: ['2025-10-05', '2025-10-06'], duration_minutes: 120, owner_confirmed_at: null }, // an evening where the car was
       { session_date: '2025-10-08', duration_minutes: null, owner_confirmed_at: null },
     ] });
     expect(lines.map(line => [line.key, line.value])).toEqual([['work-confirmed', '0.5 h'], ['work-inferred', '2 h']]);
-    expect(lines[1].cite).toBe('1 of 2 sessions timed · Oct 6, 2025 – Oct 8, 2025');
+    expect(lines[1].cite).toBe('1 of 2 sessions timed · Oct 5, 2025 – Oct 8, 2025');
   });
 
   it('leaves out a reader with nothing to say, and a car with no lines has none', () => {

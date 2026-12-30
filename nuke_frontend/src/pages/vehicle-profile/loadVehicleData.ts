@@ -11,6 +11,7 @@ import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, buildAuctionPuls
 import { isMismatchedVehicleImage, isPromoGraphic, normalizeUrl, scoreMoneyShot } from './imageFilterUtils';
 import { vehicleImageColumnsForViewer, vehicleImageGallerySource } from '../../lib/vehicleImageColumns';
 import { isUsableImageSrc } from '../../lib/feedImageUtils';
+import { workSessionEvents } from './vehicleDays';
 import { createViewerScopedInflight, ViewerReadInvalidatedError } from '../../lib/viewerScopedInflight';
 
 // ----- Hero Image Auto-Selection -----
@@ -576,28 +577,7 @@ export async function loadVehicleImpl({
         // so the RPC returns them separately via SECURITY DEFINER)
         const events = [...rpcData.timeline_events];
         if (Array.isArray(rpcData.work_sessions)) {
-          for (const ws of rpcData.work_sessions) {
-            events.push({
-              id: ws.id,
-              vehicle_id: vehicleId,
-              event_date: ws.session_date,
-              event_type: 'work_session',
-              title: ws.title,
-              category: ws.work_type,
-              cost_amount: ws.total_job_cost ?? null,
-              metadata: {
-                work_type: ws.work_type,
-                image_count: ws.image_count,
-                duration_minutes: ws.duration_minutes,
-                total_parts_cost: ws.total_parts_cost,
-                total_labor_cost: ws.total_labor_cost,
-                total_job_cost: ws.total_job_cost,
-                work_description: ws.work_description,
-                status: ws.status,
-                source: 'work_sessions',
-              },
-            });
-          }
+          for (const ws of rpcData.work_sessions) events.push(...workSessionEvents(vehicleId, ws));
         }
         const sortByDateDesc = (arr: any[]) => arr.sort((a: any, b: any) => {
           const da = a.event_date || '';

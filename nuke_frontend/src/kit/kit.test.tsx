@@ -96,6 +96,20 @@ describe('ClaimView', () => {
     expect(document.querySelector('.k-claim__logo')).not.toBeNull();
   });
 
+  it('keeps the lot date on its recording when the vehicle has a different date', async () => {
+    render(<ClaimView claim={{ value: 70000, unit: 'USD', observed_at: '2015-01-15T00:00:00Z', trust: 0.9,
+      priceEvent: { kind: 'sold', on: '2015-01-15' },
+      source: { kind: 'listing', method: 'sold', eventDate: { on: '2015-08-14', precision: 'day' }, lotNumber: '45',
+        url: 'https://www.bonhams.com/auction/22792/lot/45/example',
+        video: { url: 'https://video.example/lot/45' } } }} />);
+    act(() => (host.querySelector('button.k-claim__value') as HTMLButtonElement).click());
+    await act(async () => (document.querySelector('.k-claim__play-btn') as HTMLButtonElement).click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const overlay = document.querySelector('.k-video-modal__overlay');
+    expect(overlay?.textContent).toContain('Lot 45 · Aug 14, 2015');
+    expect(overlay?.textContent).not.toContain('Jan 15');
+  });
+
   it('links an untimed broadcast without promising a timestamp', async () => {
     render(<ClaimView claim={{ value: 30000, unit: 'USD', observed_at: null, trust: 0.9,
       source: { kind: 'listing', method: 'sold', video: { url: 'https://youtu.be/CurrentVid1' } } }} />);

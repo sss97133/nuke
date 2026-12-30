@@ -45,10 +45,11 @@
    bar), and the counts it rests on. */
 .market-ask__position { width: 100%; max-width: 520px; }
 .market-ask__position[open] { display: grid; gap: 6px; }
-.market-ask__comparison { width: 100%; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.market-ask__comparison + .market-ask__comparison { border-top: 1px solid var(--border); padding-top: 6px; }
-.market-ask__comparison-title { display: flex; justify-content: space-between; gap: 4px 12px; color: var(--text); }
-.market-ask__comparison-title span + span, .market-ask__sample time { white-space: nowrap; }
+.market-ask__comparison, .market-ask__mileage { width: 100%; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.market-ask__comparison + .market-ask__comparison, .market-ask__comparison + .market-ask__mileage { border-top: 1px solid var(--border); padding-top: 6px; }
+.market-ask__comparison-title, .market-ask__mileage-title { display: flex; justify-content: space-between; gap: 4px 12px; color: var(--text); }
+.market-ask__dates { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.market-ask__dates time, .market-ask__comparison-title span + span, .market-ask__sample time { white-space: nowrap; }
 .market-ask__venues summary:hover, .market-ask__venues summary:focus-visible { text-decoration: underline; }
 .market-ask__sample { width: 100%; }
 .market-ask__sample summary { cursor: pointer; padding: 11px 0; }

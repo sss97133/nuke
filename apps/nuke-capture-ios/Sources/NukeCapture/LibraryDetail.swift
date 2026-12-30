@@ -60,7 +60,7 @@ struct LibraryDetailView: View {
                     Image(systemName: "xmark")
                         .font(.headline).foregroundStyle(.white)
                         .frame(width: 44, height: 44)
-                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
+                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle) // glass-control: photo viewer button
                 }
                 .accessibilityLabel("Close")
                 Spacer()
@@ -96,7 +96,7 @@ struct LibraryDetailView: View {
                         Image(systemName: "info.circle")
                             .font(.title3).foregroundStyle(.white)
                             .frame(width: 44, height: 44)
-                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle)
+                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: .circle) // glass-control: photo viewer button
                     }
                     .accessibilityLabel("Photo info")
                 }

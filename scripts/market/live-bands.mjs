@@ -60,13 +60,18 @@ const [header, ...lines] = readFileSync(bandsCsv, 'utf8').trim().split('\n');
 const cols = header.split(',');
 const bands = lines.filter(Boolean).map((line) => Object.fromEntries(line.split(',').map((v, i) => [cols[i], v])));
 
-// 3. only lots without a band of this version yet (the band is priced once, at first sight, from sales before it)
+// 3. only lots without a band of this version yet (the band is priced once, at first sight, from sales before it).
+// A car sold here before has a band from that auction. market_pulse_live shows a band only when it was set within 16 days
+// of the close, so an older one does not count here either, or the relisted car would never be valued.
+const BAND_DAYS = 16;
 const byId = new Map(lots.map((l) => [l.id, l]));
 const existing = new Set();
 for (let i = 0; i < bands.length; i += 200) {
   const ids = bands.slice(i, i + 200).map((b) => b.vehicle_id).join(',');
-  const rows = await rest(`hammer_predictions?select=vehicle_id&model_version=eq.${MODEL_VERSION}&vehicle_id=in.(${ids})`);
-  for (const r of rows ?? []) existing.add(r.vehicle_id);
+  const rows = await rest(`hammer_predictions?select=vehicle_id,predicted_at&model_version=eq.${MODEL_VERSION}&vehicle_id=in.(${ids})`);
+  for (const r of rows ?? []) {
+    if (Date.parse(r.predicted_at) > (byId.get(r.vehicle_id)?.endsAt ?? now.getTime()) - BAND_DAYS * 86400000) existing.add(r.vehicle_id);
+  }
 }
 const tier = (p) => (p < 25000 ? 'a' : p < 50000 ? 'b' : p < 100000 ? 'c' : 'd');
 const rows = bands.filter((b) => !existing.has(b.vehicle_id)).map((b) => {

@@ -336,36 +336,3 @@ private struct MarketDayRow: View {
             .compactMap { $0 }.joined(separator: ", ")
     }
 }
-
-/// Every make's confirmed sales in one picture. A make opens the sold map at that make.
-struct MarketMakes: View {
-    let makes: [LedgerNode]
-    let openMake: (String) -> Void
-    let openAll: () -> Void
-
-    var body: some View {
-        let tiles = LedgerMapScale.makes(makes)
-        VStack(alignment: .leading, spacing: NukeSpace.sm) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Sold by make").font(.title3.bold())
-                Spacer(minLength: NukeSpace.sm)
-                Button("All \(makes.count.formatted())", action: openAll)
-                    .font(.subheadline).frame(minHeight: 44)
-                    .accessibilityLabel("All \(makes.count.formatted()) makes")
-                    .accessibilityIdentifier("market.makes.all")
-            }
-            GlassTreemapView(nodes: tiles, scope: TreemapDatum(id: "root", label: "Sold", value: tiles.reduce(0) { $0 + $1.value }),
-                             root: true, onOpen: { tile, _ in
-                if tile.id.hasPrefix("b:") { openMake(String(tile.id.dropFirst(2))) }
-            })
-            .aspectRatio(1.15, contentMode: .fit)
-            .frame(maxHeight: 560)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("market.makes")
-            Text("Size is dollars sold, all years. Color is cars sold in the last 12 months against the 12 before.")
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.bottom, NukeSpace.md)
-    }
-}

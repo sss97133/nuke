@@ -21,6 +21,10 @@ Owner rule, 2026-12-01 (call): every agent works from the same product context.
    If your job can close a row, close it and name it in the PR. If a table you build is what a substrate was waiting
    for, declare it (`stack_substrates.declared_table`) in the same migration. `v_stack_need_changes` shows what was
    gained and lost, and when.
+   For an assigned work history documentation run, use `documentation_work` from the full review.
+   Only `open` supplies a next batch. Check open PRs for overlap. A role is not a running session.
+   After deployment read the live fields and rerun the review. Missing comments, evidence quality and
+   whether a person can confirm their work are separate checks. Leave unrelated tasks alone.
 3. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
    `Serves the brief:` line of the PR body.
 4. After finishing, write one sentence on what you learned that belongs back in the brief, as the
@@ -258,6 +262,16 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    table built for the reply. A status such as proven or contradicted exists only with a proof reference.
    An agent's own judgment is labelled as judgment and never seeded into a table. (Skylar, 2026-10-29:
    "you can only cite from the db".)
+6. **Where a value came from decides who sees it, not what it looks like.** (Skylar, 2026-12-30: "if you find a phone
+   number, rather than calling it private information it first has to be categorized as a phone number, source cited and
+   connected to the data. then its as simple as labeling that".)
+   - From a public page: file it as a typed value with its source, page, row and car. A phone number or email address in an
+     ad or an auction comment is a row of `contact_points`, and the label on its type (`observation_properties.visibility`:
+     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`. The older mask on
+     running text (`text_redact_contact`) and the rows on `contact_withheld_rows` do not follow the label yet. Do not call
+     such a value private or a leak, and do not write another mask or hide another row for it.
+   - From a user: land the row with the user's key, so row-level security closes it there. Do not sort it later by what it
+     looks like.
 
 ## Writes and deploys
 Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
@@ -296,6 +310,9 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     `decide_evidence` is called only from the owner's own aal2 session. No job can call it (it is not granted to the
     service role and its body refuses a job caller), and a delegated Sign (`owner_delegated_sign_register`) never
     stands in for it.
+    One writer of this store is live (from `20261230193000`): `fold_photo_evidence(person)`, called the same way. It works
+    its rows out from what is stored and takes none from its caller. First step: which car each phone album stands for
+    (`v_photo_album_cars`).
   - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
     whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
     `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its

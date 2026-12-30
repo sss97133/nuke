@@ -55,6 +55,15 @@ test('function bodies, DO blocks, comments and literals are not read', () => {
   assert.deepEqual(kinds(`CREATE TEMP TABLE t AS SELECT 'on commit drop' a;`), []);
 });
 
+test("psql's own lines are read past, and \\gset ends a statement", () => {
+  const set = "SET LOCAL a.b = 'c';\n";
+  assert.deepEqual(kinds(`SELECT true AS go \\gset\n\\if :go\nSELECT 1;\n\\endif\n\nBEGIN;\n${set}COMMIT;\n`), []);
+  assert.deepEqual(kinds(`SELECT true AS go \\gset\nBEGIN;\n${set}COMMIT;\n`), []);
+  assert.deepEqual(kinds(`\\if :go\n${set}\\endif\n`), ['set']);
+  assert.deepEqual(kinds(`SELECT true AS go \\gset\n${set}`), ['set']);
+  assert.equal(violations(`SELECT 1 AS a \\gset\n\\if :a\n${set}\\endif\n`)[0].line, 3);
+});
+
 test('an END inside BEGIN ATOMIC closes the function, not a transaction', () => {
   const fn = 'CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END;\n';
   assert.deepEqual(kinds(`BEGIN;\n${fn}${TEMP}COMMIT;`), []);

@@ -6,6 +6,10 @@ Canonical definitions. Every term means exactly one thing. When in doubt, this i
 
 ## A
 
+**Agent task** — A request for work in `agent_tasks`. The requested role, the claiming session and the account entitled to act are distinct. A completion report needs an independently observable result.
+
+**Actor capability** — A skill recorded against an actor. Check `derivation` before using its evidence count. A derived count includes supporting records across tiers. One job can supply several records, and conflicts are counted separately.
+
 **Agentic Header** — A header design philosophy where the primary interaction is intent expression (typing, pasting, dropping) rather than navigation (clicking links). The system interprets intent and routes to the correct response. The user doesn't need to know the application's taxonomy — they express what they want and the system resolves it. This is simultaneously more accessible (new users type naturally) and more powerful (experts type VINs, URLs, complex queries). Historical lineage: command line (1964) → GUI navigation (1984) → command palette (2015) → agentic header (2026). See Paper: The Agentic Header.
 
 **Actor** — Any user or organization that touches an asset. Actors create, restore, sell, curate, transport, insure, authenticate, and exhibit assets. Actors are never assets. Actors leave traces in the graph through their actions.
@@ -58,6 +62,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 ## C
 
+**Contractor contribution** — Work attributed to an account at a shop. An image upload can supply the attribution before the person has made a statement. Check the source and confirmation separately. Self-confirmation refers to the selected fields in a version of that report. A rate can be part of the version even when absent from the displayed summary. Verify shop approval, time worked and payment separately.
+
 **Catalogue Raisonné** — The definitive published catalog of an artist's complete works. The ground truth reference for art, like a factory build sheet is for vehicles. Highest trust source for artwork identification and attribution.
 
 **Click Anxiety** — The fear of clicking because the system might navigate away, lose context, break, or dead-end. The fear correlates with the irreversibility of the action — hovering creates zero anxiety, expanding in place creates low anxiety, navigating to a new page creates high anxiety. Nuke eliminates click anxiety through reversible-in-place interactions. Every click opens, every click closes. Trust accumulates through repetition: ~7 successful interactions establish a model, ~20 build habit, ~50 build love. One broken interaction destroys the trust built by four good ones — the asymmetry of trust destruction mandates zero exceptions in the interaction model. See Contemplation: Click Anxiety and Digital Trust.
@@ -81,6 +87,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 **Condition** — One of the five dimensional shadows. The conservation/restoration assessment of an asset over time. Spectral, not binary — a 0-100 score derived from observations, not a label.
 
 **Confidence Score** — A 0-1 numeric value attached to every observation indicating how reliable the data is. Derived from: source trust weight, match quality, content substance, and corroboration.
+
+**Contact Point** — A phone number or email address printed on a public page: in an ad, or in an auction comment. Stored in `contact_points`, one row for each value in each landed row, with its type (`observation_properties`: `contact_phone`, `contact_email`), source, page, the observation or comment it was read from, and the car. The same number on several cars points to one advertiser: evidence for `external_identities`, not an identity itself. What a user gives us is not a contact point. Read with `vehicle_contact_points(vehicle_id)`, which follows the type's Visibility; the older masks on running text do not yet. Written only by `contact_points_land`.
 
 **Content Hash** — SHA256 hash of an observation's content. Used for deduplication. If two observations produce the same hash, the second is a duplicate.
 
@@ -200,6 +208,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 **Library** — Two meanings: (1) This documentation system, organized like a traditional library. (2) The reference data corpus (RPO codes, paint codes, catalogue raisonnés, service manuals) that the extraction pipeline validates against.
 
+**Library census** — A source's report of the assets it could enumerate in one run. A limited grant leaves part of the library unseen. A phone and a Mac can count the same image.
+
 ## M
 
 **Machine** — One of 11 Deleuzian assemblages that constitute Nuke's body: eye (vision), mouth (ingestion), gut (processing), skeleton (infrastructure), brain (intelligence), wallet (valuation), nose (discovery), memory (provenance), skin (UI), voice (API), hands (curation). See RHIZOME.md.
@@ -257,15 +267,26 @@ can supersede it without editing the original or guessing from model/year.
 
 ## P
 
+**Provider start** — A provider's signed report that work began on an accepted assignment. Check `work_order_work_starts.terms_basis` and `terms_hash`. Only `accepted_quote` names a customer-accepted quote version. `accepted_offer` can apply while a quote awaits approval. Handoff, completion and payment require separate evidence.
+
 **Partition (market)** — Mutually exclusive groups of one declared population under one attribute. Every member belongs to one group, including an unknown/conflicting group where needed; group counts and dollars reconcile to that population. Changing grouping rearranges membership without changing filters or units. A configuration partition of current records does not establish the configuration of those assets at a historical sale.
 
 **Palimpsest** — A manuscript that has been written on, scraped off, and rewritten, with earlier layers still partially visible. In Nuke, the palimpsest model describes how a user's expertise evolves over time: each era (e.g., 5 years of Porsche, then a switch to trucks) is a layer that remains visible in their writing style even after the topical shift. Style is permanent; topic is temporal. The palimpsest is one of 7 novel ontological contributions identified in the applied ontology research.
 
 **Permanent Interface** — An interface element that solves a problem which hasn't changed and won't change. The scroll bar (content exceeds container), the menu bar (applications have actions), the address bar (users need location awareness), the search box (information exceeds browsability). The test: remove the element; if the user is stuck within seconds, it's permanent. If they adjust within minutes, it was trend. The header is permanent because its function (identity + command + session) hasn't changed. See Contemplation: The Permanent Interface.
 
+**Phone album verdict** — What the photos already filed say about the car a phone album stands for: `settled`,
+`several_cars`, `name_contradicts`, `too_few` or `no_car_named`. Counted in filings (one picture on one car), judged by
+the `album_*` rows of `photo_adjacency_rules`, stored in `evidence_links`, read from `v_photo_album_cars`. The album's
+name can contradict an answer and never gives one.
+
 **Pipeline Registry** — The `pipeline_registry` table mapping every table.column to its owning edge function. Prevents duplicate tools and data forks. Check before writing to any field.
 
 **Portal** — What a badge becomes when clicked. Every badge in the UI is a portal into the cluster it represents. Year portals, make portals, artist portals, medium portals. Clicking opens, clicking closes.
+
+**Production count on a vehicle card** — A cited figure selected for this car after checking the exact source revision, measure, model year, variant, body and region. When equally specific qualifying sources disagree on the count, the card withholds the mark.
+
+**Price basis** — Which amount a quoted price represents. A hammer price excludes the buyer premium. A gross buyer price includes it. Seller proceeds depend on separate deductions. The sale outcome determines whether the amount can support a sale comparison at all.
 
 **Progressive Density** — The principle that a vehicle profile renders at whatever resolution the data supports. Sparse vehicles show minimal facts (year/make/model, maybe a photo). Dense vehicles show full computational analysis (timeline, classified photos, seven-level benchmarks). Bedrock vehicles add scientific measurements. Empty sections never render. No placeholders, no skeleton UI, no "No data available" messages. The profile is honest about what it knows. See `docs/library/technical/design-book/vehicle-profile-computation-surface.md`.
 
@@ -290,6 +311,8 @@ can supersede it without editing the original or guessing from model/year.
 **Question Data Gap** — A taxonomy category where `answerable_from_db = false` — buyers ask about it but no structured DB field can answer it. Examples: video requests, seller responsiveness, provenance value, bidding strategy. Gaps inform what data to collect next or what features to build.
 
 ## R
+
+**Receipt line source** — A rule identifying where to find lines in a saved reading and which keys describe each item. Check the latest decision for that receipt. The source of a price and the evidence that work occurred are separate questions.
 
 **Resource image sighting** — One retained tool/component array member in a canonical image observation, identified by source observation and JSON pointer. Several sightings may describe the same physical object; an equipment association is separately qualified. Presence, use, ownership, purchase cost, market value and contribution to labor are different claims. See [Work Order Intelligence](../../technical/work-order-intelligence.md).
 
@@ -362,6 +385,8 @@ can supersede it without editing the original or guessing from model/year.
 ## V
 
 **Value Badge** — A subtle badge on vehicle cards in browse results indicating deal quality relative to the system's estimate. Levels: GOOD DEAL (10-20% below estimate), GREAT DEAL (20%+ below), ABOVE MARKET (10%+ above), no badge (within ±10% or no estimate). Green for good/great deals, amber for above market. Source: `nuke_estimate` vs. current listing price. See Design Book Ch. 11: ValueBadge.
+
+**Visibility (of a type)** — The label on a type whose values come from public pages, in `observation_properties.visibility`. For contacts it is followed by `vehicle_contact_points`, not yet by the masks on running text. `shown`: a visitor sees the value. `masked`: a visitor sees that there is one, its page and its cars, and `****` for the value. `hidden`: nothing. Empty: not labelled. It is about public pages only: what a user gives us is closed by row-level security on the user's key.
 
 **Vehicle Briefing** — The master intelligence component on the vehicle profile page. Positioned below the hero image, above the sub-header. Contains the BriefingHeadline (L0) and up to 5 SignalCards (L1), each expandable to an evidence layer (L2). Self-guards: renders nothing if no intelligence data is available (progressive density). Implements the Briefing Model — the system presents rather than waiting to be queried. The single highest-leverage feature for making data depth serve vanilla users. See Design Book Ch. 11, Engineering Manual: Intelligence Surface Build Guide, Discourse: The Knowing System.
 

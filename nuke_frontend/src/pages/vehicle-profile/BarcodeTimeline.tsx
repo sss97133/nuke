@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useCallback, useRef, useEffect, useContext } from 'react';
-import { useContributionDays } from './useContributionDays';
+import { useVehicleDays } from './useContributionDays';
+import { photoDayAt, photoSpan, placePhotoRows } from './vehicleDays';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { supabase } from '../../lib/supabase';
 import { VEHICLE_DAY_OPEN_EVENT, VEHICLE_DAYS_HIGHLIGHT_EVENT } from './VehiclePhotoLightbox';
@@ -122,7 +123,6 @@ const EVENT_LABELS: Record<string, string> = {
   insurance: 'Insurance',
   photo_session: 'Photo Session',
   work_session: 'Work Session',
-  pending_analysis: 'Pending Analysis',
   service: 'Service',
   other: 'Activity',
 };
@@ -184,13 +184,6 @@ function formatEventLabel(ev: any): string {
     const count = ev.metadata?.image_count || (Array.isArray(ev.image_urls) ? ev.image_urls.length : 0);
     if (count > 0) return `Photo Session (${count} photos)`;
     return 'Photo Session';
-  }
-
-  // Pending analysis that's actually been analyzed — render as completed photo session
-  if (eventType === 'pending_analysis' && ev.metadata?.analysis_complete === true) {
-    const count = ev.metadata?.image_count || 0;
-    if (count > 0) return `Analyzed (${count} photos)`;
-    return 'Analyzed';
   }
 
   if (eventType === 'vehicle_added') {
@@ -272,18 +265,16 @@ function setDayParam(date: string | null): void {
   const url = new URL(window.location.href);
   if (date) url.searchParams.set('day', date);
   else url.searchParams.delete('day');
+  url.searchParams.delete('at');
   window.history.replaceState(window.history.state, '', url.toString());
 }
 
-/**
- * A stored 'pending_analysis' event is written when photos land and is never rewritten. The day's real state
- * is the photo reader's own count (get_vehicle_day_depth: photos on the day, photos analysed), so that decides the label.
- */
+/** A day's photos and how many of them the image reader has analysed (get_vehicle_day_depth), in one label. */
 export function photoDayLabel(label: string, read: { photos: number; seen: number } | undefined): string {
-  if (label !== EVENT_LABELS.pending_analysis || !read || read.photos <= 0) return label;
-  if (read.seen >= read.photos) return `Photo Session (${read.photos.toLocaleString('en-US')} photos, analysed)`;
-  if (read.seen > 0) return `Photo Session (${read.seen.toLocaleString('en-US')} of ${read.photos.toLocaleString('en-US')} photos analysed)`;
-  return label;
+  const photos = Number(/^Photo Session \((\d+) photos\)$/.exec(label)?.[1] ?? 0);
+  if (!photos || !read || read.seen <= 0) return label;
+  return read.seen >= Math.min(photos, read.photos) ? `Photo Session (${photos.toLocaleString('en-US')} photos, analysed)`
+    : `Photo Session (${read.seen.toLocaleString('en-US')} of ${photos.toLocaleString('en-US')} photos analysed)`;
 }
 
 const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, onSelectAuction, selectionPending = false }) => {
@@ -294,7 +285,7 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
   // close — from auction_comments / auction_events / vehicle_events, one per listing
   // when the car ran more than once. Empty for any vehicle that was never a BaT lot
   // (no query is made).
-  const { auctions, importStampedDays, activityUnavailable, hasUnpositionedActivity } = useAuctionSequence(vehicleId, vehicle as Record<string, unknown> | null, timelineEvents);
+  const { auctions, importStamps, activityUnavailable, hasUnpositionedActivity } = useAuctionSequence(vehicleId, vehicle as Record<string, unknown> | null, timelineEvents);
 
   // Per-day image-analysis depth (Tier 0-4) → illuminates the timeline as deep analysis
   // fills in. A day with raw photos and no verdicts stays dim; as T1/T2 land it warms,
@@ -380,17 +371,18 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
   // Per-day photo/work densities from the substrate. timelineEvents alone
   // starved the heatmap: an owner-import truck with 861 photos rendered
   // "ALL (3) / PHOTOS (1)" (C10 quality check, 2026-06-10). The photos ARE
-  // the activity record — get_vehicle_contribution_days returns
-  // (day, kind photo|work|event, n); 'event' kind is skipped here because
+  // the activity record — get_vehicle_days returns (day, kind photo|work|event, n)
+  // on the day where the car was; 'event' kind is skipped here because
   // timelineEvents already carries the real events.
-  const dayRows = useContributionDays(vehicleId);
+  const { days: dayRows, state: dayState } = useVehicleDays(vehicleId);
 
   // Synthesize photo/work day events for days the event feed doesn't cover.
   const enrichedEvents = useMemo(() => {
     // Photo days whose stamps are import times, not capture times (a BaT-imported
     // photo carries the importer's run time, never a capture time): those days never render.
-    const importDays = new Set(importStampedDays);
+    const importDays = new Set(importStamps.map(at => photoDayAt(dayRows, at)?.day));
     const rows = importDays.size ? dayRows.filter(r => !(r.kind === 'photo' && importDays.has(r.day))) : dayRows;
+    const recorded = placePhotoRows(timelineEvents, rows);
 
     // Each listing's own days, timestamped to the moment — nothing here uses created_at.
     const auctionDays: Array<Record<string, unknown>> = [];
@@ -413,14 +405,14 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
       }
     }
 
-    if (rows.length === 0 && auctionDays.length === 0) return timelineEvents;
+    if (rows.length === 0 && auctionDays.length === 0) return recorded;
     const coveredPhotoDays = new Set(
-      timelineEvents
+      recorded
         .filter((ev: any) => (ev.metadata?.image_count > 0) || String(ev.event_type || '').toLowerCase() === 'photo_session')
         .map((ev: any) => String(ev.event_date || '').slice(0, 10)),
     );
     const coveredWorkDays = new Set(
-      timelineEvents
+      recorded
         .filter((ev: any) => ['work_session', 'repair', 'modification', 'maintenance', 'service'].includes(String(ev.event_type || '').toLowerCase()))
         .map((ev: any) => String(ev.event_date || '').slice(0, 10)),
     );
@@ -435,8 +427,8 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
         synthetic.push({ event_date: r.day, event_type: 'document', title: `${r.n} receipt${r.n === 1 ? '' : 's'}`, metadata: { synthetic_day: true, document_count: r.n } });
       }
     }
-    return synthetic.length ? [...timelineEvents, ...synthetic] : timelineEvents;
-  }, [timelineEvents, dayRows, auctions, importStampedDays]);
+    return synthetic.length ? [...recorded, ...synthetic] : recorded;
+  }, [timelineEvents, dayRows, auctions, importStamps]);
 
   // Helper: build an EventDay map from a list of events
   const buildEventMap = useCallback((events: any[]) => {
@@ -615,13 +607,23 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
       else if (ev?.group) setHighlightGroup(ev.group);
       else setHighlightGroup(null);
       // Emit gallery filter for this day's photos
-      setGalleryFilter({ dateRange: [ds, ds] });
+      setGalleryFilter({ day: { date: ds, photos: photoSpan(dayRows, ds) } });
       setCalendarExpanded(true);
       setReceiptDate(ds);
       setDayParam(ds);
     },
-    [eventMap, setGalleryFilter, setCalendarExpanded]
+    [eventMap, dayRows, setGalleryFilter, setCalendarExpanded]
   );
+  const openDayRef = useRef(openDay);
+  openDayRef.current = openDay;
+  // ?at=<a photo's time> opens the day that holds it, once the days are read.
+  const [openAt, setOpenAt] = useState(() => new URLSearchParams(window.location.search).get('at'));
+  useEffect(() => {
+    if (!openAt || dayState !== 'ready') return;
+    setOpenAt(null);
+    const day = photoDayAt(dayRows, openAt)?.day;
+    if (day) openDayRef.current(day);
+  }, [openAt, dayState, dayRows]);
 
   const closeDay = useCallback(() => {
     setReceiptDate(null);
@@ -649,7 +651,7 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
     }
     const onOpenDay = (e: Event) => {
       const date = (e as CustomEvent).detail?.date;
-      if (date) openDay(String(date));
+      if (date) openDayRef.current(String(date));
     };
     window.addEventListener(VEHICLE_DAY_OPEN_EVENT, onOpenDay);
     // A set of days to illuminate (a receipt's install proofs): "days:a,b" beside the area and group highlights.
@@ -805,16 +807,17 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
         const nextEv = eventMap[nextDate];
         if (nextEv?.group) setHighlightGroup(nextEv.group);
         else setHighlightGroup(null);
-        setGalleryFilter({ dateRange: [nextDate, nextDate] });
+        setGalleryFilter({ day: { date: nextDate, photos: photoSpan(dayRows, nextDate) } });
       }
     },
-    [receiptDate, sortedDates, eventMap, setGalleryFilter]
+    [receiptDate, sortedDates, eventMap, dayRows, setGalleryFilter]
   );
 
   const availableAuctions = auctions.filter(a => a.activityExtracted || a.open || a.close);
   const auctionStatus = <>
     {timelineReadState?.timeline === 'unavailable' && <p role="status">Timeline events could not be fully read.</p>}
     {timelineReadState?.work === 'unavailable' && <p role="status">Work-session details could not be fully read.</p>}
+    {dayState === 'unavailable' && <p role="status">The days with photos could not be read.</p>}
     {activityUnavailable && <p role="status">Auction activity could not be fully read. Timeline activity counts are unavailable.</p>}
     {hasUnpositionedActivity && <p role="status">Some retained auction interactions lack usable posting times and cannot be placed on this timeline.</p>}
   </>;
@@ -944,6 +947,7 @@ const BarcodeTimeline: React.FC<BarcodeTimelineProps> = ({ selectedAuctionUrl, o
         <React.Suspense fallback={null}>
           <VehicleDayDrawer
             date={receiptDate}
+            photoDay={dayState === 'ready' ? photoSpan(dayRows, receiptDate) : dayState}
             auctions={auctions}
             hasWorkSummary={dayRows.some(row => row.day === receiptDate && row.kind === 'work' && Number.isFinite(row.n) && row.n > 0)}
             documentCount={dayRows.filter(row => row.day === receiptDate && row.kind === 'document' && Number.isFinite(row.n)).reduce((sum, row) => sum + row.n, 0)}

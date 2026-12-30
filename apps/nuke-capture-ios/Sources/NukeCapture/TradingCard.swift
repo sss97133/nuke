@@ -1197,7 +1197,7 @@ private struct CreatureFrame: View {
 
                 // Footer: the venue's mark (the source), the set words (cohort, number, rarity) and the set mark.
                 HStack(spacing: k.mm(0.8)) {
-                    k.sourceMark(height: 2.6)
+                    k.sourceMark(height: 2.6, on: .light)
                     Spacer(minLength: k.mm(1))
                     k.built(HStack(spacing: k.mm(0.7)) {
                         if k.prints("set") {
@@ -1390,7 +1390,7 @@ private struct BattleFrame: View {
                         }
                     })
                     Spacer(minLength: k.mm(1))
-                    k.sourceMark(height: 2.6, uppercased: true)
+                    k.sourceMark(height: 2.6, on: .dark, uppercased: true)
                 }
                 .font(k.font(1.45, .bold, width: .expanded))
                 .foregroundStyle(metal.hi.opacity(0.85))
@@ -1630,7 +1630,7 @@ private struct StagesFrame: View {
                 panel(p, ink: ink, banded: banded, shown: ladderSpecs, engaged: e != nil)
                 // The bottom corners: the venue's mark, and the set words with the set mark.
                 HStack(spacing: k.mm(0.8)) {
-                    k.sourceMark(height: 3.1)
+                    k.sourceMark(height: 3.1, on: .dark)
                     Spacer(minLength: k.mm(1))
                     k.built(HStack(spacing: k.mm(0.8)) {
                         if k.prints("set") {
@@ -1931,7 +1931,7 @@ private struct TechFrame: View {
                         }
                     })
                     Spacer(minLength: k.mm(1))
-                    k.sourceMark(height: 3.1)
+                    k.sourceMark(height: 3.1, on: .dark)
                 }
                 .font(k.font(1.4, .bold, width: .condensed))
                 .foregroundStyle(.white.opacity(0.78))
@@ -2284,7 +2284,7 @@ private struct HouseFrame: View {
             // The venue's mark (no "Photo" before it: the mark is the source) and the rarity: tier and cited
             // production, never the era's name; below the set's rank only its mark.
             HStack(spacing: k.mm(0.8)) {
-                k.sourceMark(height: 4.2)
+                k.sourceMark(height: 4.2, on: .light)
                 if p.item.kind == .classified {
                     let now = ServerClock.now()
                     if p.item.postedWord == "posted", let date = p.item.postedAt, date <= now {
@@ -2399,7 +2399,7 @@ private struct ArcaneFrame: View {
                 // The set line, on the border: the set words (cohort, number, rarity) and the venue's mark.
                 // The words take the room the P/T box leaves (it prints only with horsepower and torque).
                 HStack(spacing: k.mm(0.8)) {
-                    k.sourceMark(height: 2.6)
+                    k.sourceMark(height: 2.6, on: .dark)
                     if k.prints("set") {
                         k.built(k.setText(.leading)).layoutPriority(1)
                     }
@@ -2525,7 +2525,7 @@ private struct GradedFrame: View {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: k.mm(1)) {
                         k.stateMark(uppercased: true).foregroundStyle(GradedSlab.liveRed).fixedSize()
-                        if k.prints("source") { k.sourceMark(height: 3.2, uppercased: true).fixedSize() }
+                        if k.prints("source") { k.sourceMark(height: 3.2, on: .light, uppercased: true).fixedSize() }
                     }
                     k.stateMark(uppercased: true).foregroundStyle(GradedSlab.liveRed).fixedSize()
                 }
@@ -2574,8 +2574,8 @@ private struct GradedFrame: View {
                         .font(k.font(1.4, .heavy, width: .condensed)).tracking(k.mm(0.12))
                         .foregroundStyle(GradedSlab.labelMuted).lineLimit(1).minimumScaleFactor(0.65)
                     Spacer(minLength: 0)
-                    k.sourceMark(height: 2.4, uppercased: true).font(k.font(1.4, .bold))
-                        .frame(maxWidth: k.mm(8), alignment: .trailing).lineLimit(1).minimumScaleFactor(0.5)
+                    k.sourceMark(height: 2.4, on: .light, uppercased: true).font(k.font(1.4, .bold))
+                        .lineLimit(1).minimumScaleFactor(0.5)
                 }
                 Spacer(minLength: 0)
                 lotLine
@@ -3368,7 +3368,7 @@ struct CardZonePanel: View {
         .padding(.horizontal, 18)
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .nukeSurface(radius: 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-zone-panel")
         .task(id: readKey) { await load() }

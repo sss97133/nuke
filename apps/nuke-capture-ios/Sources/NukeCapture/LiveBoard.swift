@@ -2429,7 +2429,7 @@ private struct MarketSourceIdentity: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let url = WebLink.url(source.logoUrl) {
-                NukeSourceLogo(url: url, name: source.shortName, height: 36, plainFallback: true)
+                NukeSourceLogo(url: url, name: source.shortName, height: 36)
                     .font(.title3.weight(.semibold))
             } else {
                 Text(source.shortName).font(.title3.weight(.semibold))

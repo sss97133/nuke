@@ -14,13 +14,12 @@ const vehicle = '11111111-1111-4111-8111-111111111111';
 const session = '22222222-2222-4222-8222-222222222222';
 const image = '33333333-3333-4333-8333-333333333333';
 const missing = '44444444-4444-4444-8444-444444444444';
-const day = '2021-05-08';
 let host: HTMLDivElement, root: Root, client: QueryClient;
 let requests: URL[], row: any, photos: any[], deny: boolean, denyPhotos: boolean;
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   fixture.user = { id: 'viewer' }; fixture.open.mockClear(); requests = []; deny = false; denyPhotos = false;
-  row = { id: session, vehicle_id: vehicle, session_date: day, synthesis_model: 'retained-model',
+  row = { id: session, vehicle_id: vehicle, synthesis_model: 'retained-model',
     synthesized_at: '2026-06-18T00:48:27Z', work_items: [{ task: 'Brake service', component: 'front brakes',
       completeness: { before: 'Scored rotor', after: 'Clean rotor; caliper identity uncertain' }, labor_signal: 'physical_work',
       evidence_frame_ids: [image, image, missing, 'invalid'] }] };
@@ -39,7 +38,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 afterEach(async () => { await act(async () => root.unmount()); client.clear(); host.remove(); });
-async function render() { await act(async () => { root.render(<QueryClientProvider client={client}><WorkSessionContext vehicleId={vehicle} sessionId={session} date={day} /></QueryClientProvider>); }); }
+async function render() { await act(async () => { root.render(<QueryClientProvider client={client}><WorkSessionContext vehicleId={vehicle} sessionId={session} /></QueryClientProvider>); }); }
 async function expand() { await act(async () => { const detail = host.querySelector('details')!; detail.open = true; detail.dispatchEvent(new Event('toggle')); await new Promise(r => setTimeout(r, 30)); }); }
 it('reads lazily and opens the cited photo without converting analysis to installed value', async () => {
   await render(); expect(requests).toHaveLength(0); await expand();
@@ -48,22 +47,22 @@ it('reads lazily and opens the cited photo without converting analysis to instal
   expect(host.textContent).toContain('1 cited photo is unavailable');
   await act(async () => host.querySelector<HTMLButtonElement>('button')!.click()); expect(fixture.open).toHaveBeenCalledWith(image);
   expect(requests[0].searchParams.get('id')).toBe(`eq.${session}`);
-  expect(requests[0].searchParams.get('session_date')).toBe(`eq.${day}`);
+  expect(requests[0].searchParams.has('session_date')).toBe(false); // the key is a UTC date, the open day is not
   expect(requests[0].searchParams.get('select')).not.toContain('synthesis:metadata');
   expect(requests[1].searchParams.get('vehicle_image_gallery_eligible')).toBe('eq.true');
   expect(requests[1].searchParams.get('work_session_id')).toBe(`eq.${session}`);
 });
 it('does not read signed-out evidence', async () => { fixture.user = null; await render(); await expand(); expect(requests).toHaveLength(0); expect(host.textContent).toContain('Sign in'); });
-it.each(['id', 'vehicle_id', 'session_date'])('refuses a mismatched %s before fetching images', async key => {
-  row[key] = 'wrong'; await expect(readWorkSessionContext(vehicle, session, day)).rejects.toThrow('unavailable'); expect(requests).toHaveLength(1);
+it.each(['id', 'vehicle_id'])('refuses a mismatched %s before fetching images', async key => {
+  row[key] = 'wrong'; await expect(readWorkSessionContext(vehicle, session)).rejects.toThrow('unavailable'); expect(requests).toHaveLength(1);
 });
 it('rejects cross-session and cross-vehicle photos even if returned by transport', async () => {
   photos = [{ ...photos[0], vehicle_id: 'other' }, { ...photos[0], work_session_id: 'other' }];
-  expect((await readWorkSessionContext(vehicle, session, day)).photos).toEqual([]);
+  expect((await readWorkSessionContext(vehicle, session)).photos).toEqual([]);
 });
 it('distinguishes absent structured work from an unavailable session', async () => {
-  row.work_items = null; expect((await readWorkSessionContext(vehicle, session, day)).operations).toEqual([]); expect(requests).toHaveLength(1);
-  deny = true; await expect(readWorkSessionContext(vehicle, session, day)).rejects.toThrow('unavailable');
+  row.work_items = null; expect((await readWorkSessionContext(vehicle, session)).operations).toEqual([]); expect(requests).toHaveLength(1);
+  deny = true; await expect(readWorkSessionContext(vehicle, session)).rejects.toThrow('unavailable');
 });
 it('removes evidence when the viewer signs out', async () => {
   await render(); await expand(); await act(async () => { await new Promise(r => setTimeout(r, 30)); });
@@ -71,7 +70,7 @@ it('removes evidence when the viewer signs out', async () => {
 });
 
 it('keeps retained analysis distinguishable from an unavailable photo read', async () => {
-  denyPhotos = true; const result = await readWorkSessionContext(vehicle, session, day);
+  denyPhotos = true; const result = await readWorkSessionContext(vehicle, session);
   expect(result.operations).toHaveLength(1); expect(result.photos).toEqual([]); expect(result.photosUnavailable).toBe(true);
 });
 it('hides previous evidence when a refreshed permission check fails', async () => {

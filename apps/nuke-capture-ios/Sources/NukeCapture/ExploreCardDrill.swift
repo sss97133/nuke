@@ -205,7 +205,7 @@ struct ExploreSourceSheet: View {
                     let venue = EvidenceWords.source(label: item.source, url: listingURL)
                     HStack(spacing: 12) {
                         if let url = item.sourceLogoURL {
-                            NukeSourceLogo(url: url, name: item.source, height: 32, plainFallback: true, bare: true)
+                            NukeSourceLogo(url: url, name: item.source, height: 32)
                                 .frame(maxWidth: 75)
                         }
                         VStack(alignment: .leading) {

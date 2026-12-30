@@ -18949,6 +18949,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `source` | text | YES | 'manual' |  |
 | `created_by` | text | YES |  |  |
 | `created_at` | timestamp with time zone | YES | now() |  |
+| `user_id` | uuid | YES |  | The account that wrote the note, the only one that may read or change it; empty when no signed-in person wrote it |
 
 ### `vehicle_observation_summary`
 

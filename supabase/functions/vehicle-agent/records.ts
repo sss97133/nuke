@@ -406,7 +406,8 @@ function sessionsSection(data: unknown, fetchedAt: string): string[] {
   const unconfirmed = rows.filter((r) => !r.owner_confirmed_at);
   const sum = (rs: Obj[]) => num(rs.reduce((n, r) => n + minutes(r), 0) / 60) ?? "0";
   const timed = (rs: Obj[]) => rs.filter((r) => minutes(r) > 0).length;
-  const days = rows.map((r) => day(r.session_date)).filter((d): d is string => !!d).sort();
+  // The days each session touches where the car was, like the photo days above; its key is a UTC date.
+  const days = rows.flatMap((r) => arr(r.days).length ? arr(r.days) : [r.session_date]).map(day).filter((d): d is string => !!d).sort();
   return [
     header("work_sessions", null, fetchedAt),
     rows.length

@@ -124,6 +124,29 @@ export function sanitizeIdentityToken(raw: unknown, ctx?: { year?: number | null
   return s;
 }
 
+/**
+ * The model a car is called by: its own recorded name. The family it is filed under (`normalized_model`) groups cars
+ * and can be another car's name: a 1967 Mustang GT500 is filed under Cobra, a 1959 pickup under Corvette. The family
+ * speaks only when nothing (or a bare noun) is recorded, or when it says the recorded name in full ("Blazer" is filed
+ * as "K5 Blazer"); where the recorded name starts with it, its spelling is used ("corvette" reads "Corvette").
+ * The iPhone app's rule is the same: VehicleIdentity.modelName.
+ */
+export function vehicleModelName(
+  recorded: unknown,
+  family: unknown,
+  ctx?: { year?: number | null; make?: string | null },
+): string {
+  const own = sanitizeIdentityToken(recorded, ctx);
+  const group = sanitizeIdentityToken(family, ctx);
+  if (!group) return own;
+  if (!own || ['truck', 'car', 'vehicle'].includes(own.toLowerCase())) return group;
+  const ownKey = own.toLowerCase();
+  const groupKey = group.toLowerCase();
+  if (ownKey === groupKey) return group;
+  if (ownKey.startsWith(`${groupKey} `)) return group + own.slice(group.length);
+  return ` ${groupKey} `.includes(` ${ownKey} `) ? group : own;
+}
+
 function isManualTransmission(transmissionRaw: string): boolean {
   const t = String(transmissionRaw || '').trim().toLowerCase();
   if (!t) return false;
@@ -152,7 +175,7 @@ export function getTransmissionDisplay(v: VehicleIdentitySource): string {
 
 function shouldIncludeTransmissionByNiche(v: VehicleIdentitySource): boolean {
   const make = String(v.make || '').trim().toLowerCase();
-  const model = String(v.normalized_model || v.model || '').trim().toLowerCase();
+  const model = vehicleModelName(v.model, v.normalized_model).toLowerCase();
 
   // Start tight: only include transmission as a differentiator for niches where it’s consistently high-signal.
   if (make === 'porsche') return true;
@@ -195,8 +218,7 @@ export function getVehicleIdentityTokens(
   const make = String(v.make || '').trim();
   const ctx = { year: yearNum && Number.isFinite(yearNum) ? yearNum : null, make: make || null };
 
-  const modelRaw = v.normalized_model || v.model || '';
-  const model = sanitizeIdentityToken(modelRaw, ctx);
+  const model = vehicleModelName(v.model, v.normalized_model, ctx);
   const series = sanitizeIdentityToken(v.series, ctx);
   const trimRecorded = sanitizeIdentityToken(v.trim, ctx);
   const trim = trimRecorded && v.is_replica ? tributeTrimLabel(trimRecorded) : trimRecorded;
