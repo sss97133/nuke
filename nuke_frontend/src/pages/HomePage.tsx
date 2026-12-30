@@ -355,6 +355,22 @@ export function mapCaption(level: MapLevel, levelCount: number, refresh: MapRefr
   return `${count}${receipt ? ` · ${fmt(p!.public_records!)} public records` : ''}, all time${clause}${ledgerViewsClock(refresh.refreshedAt, now)}`;
 }
 
+/** treemap_brand_families counts only positive sale amounts in sold. Read
+ * sold_any before grouping pickups, which can fall back to their priced count. */
+export function makeSalesCaption(
+  families: ReadonlyArray<Pick<TreemapNode, 'count' | 'sold_any'>>,
+  priced: number, narrow: boolean, refresh: MapRefresh, clause = '', now = Date.now(),
+): string {
+  const count = priced.toLocaleString('en-US') + ' priced sales';
+  if (narrow) return count;
+  const reported = families.length > 0 && families.every(({ count, sold_any }) =>
+    Number.isSafeInteger(count) && count >= 0 && sold_any != null && Number.isSafeInteger(sold_any) && count <= sold_any);
+  const sold = reported ? families.reduce((sum, f) => sum + f.sold_any!, 0) : null;
+  const complete = sold != null && Number.isSafeInteger(sold) && families.reduce((sum, f) => sum + f.count, 0) === priced;
+  const total = complete ? ' of ' + sold.toLocaleString('en-US') + ' marked sold' : '';
+  return count + total + ', all time' + clause + ledgerViewsClock(refresh.refreshedAt, now);
+}
+
 /** The caption on a phone, where the full sentence does not fit: the count alone, the population still on the title. */
 export function mapCaptionShort(level: MapLevel, levelCount: number, refresh: MapRefresh): string {
   const p = refresh.populations;
@@ -2239,6 +2255,13 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     [activeData]
   );
 
+  // The make drill reads priced totals from families. Raw models, trucks,
+  // other levels and the fallback map have their own population.
+  const pricedFamilies = levelType === 'families' && activeData === familiesData && rawFamiliesData;
+  const makeCaption = pricedFamilies && !isLoading
+    ? makeSalesCaption(pricedFamilies, totalCount, isNarrow, refresh, captionBridge + familyCoverage(activeData))
+    : null;
+
   // Tooltip
   const [tooltip, setTooltip] = useState<TooltipData | null>(null);
   const tooltipId = useId();
@@ -2637,7 +2660,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
               {levelType === 'brands' && horizon === '1y' && !isCustomBase
                 ? <HouseCaptureStrip compact fallback={isNarrow ? mapCaptionShort(levelType, totalCount, refresh) : mapCaption(levelType, totalCount, refresh)} />
-                : isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh))
+                : makeCaption ?? (isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh))
                 : mapCaption(levelType, totalCount, refresh, Date.now(), levelType === 'families' ? captionBridge + familyCoverage(activeData)
                   : levelType === 'models' ? captionBridge + familyNamesShown(
                     facetAxis === 'series' && isGmTruckBrand(currentLevel.make) && activeFamilyLabel === 'Truck'
@@ -2645,7 +2668,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
                     selectedEra
                       ? (eraFilteredFamilyModels?.length ?? activeData?.length)
                       : Math.max(currentLevel.names ?? 0, familyModelsData?.length ?? 0) || undefined,
-                  ) : '')}
+                  ) : ''))}
             </Text>
           )}
           {currentLevel.year && currentLevel.make && currentLevel.model && (
