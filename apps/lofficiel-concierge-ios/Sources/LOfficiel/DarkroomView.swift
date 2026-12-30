@@ -270,7 +270,7 @@ private struct ClaimEvidenceSheet: View {
                 if let source = claim.source, let url = URL(string: source), source.hasPrefix("http") {
                     Section {
                         Link(destination: url) {
-                            Label("Open original listing", systemImage: "arrow.up.right.square")
+                            Text("Open original listing")
                         }
                     }
                 }

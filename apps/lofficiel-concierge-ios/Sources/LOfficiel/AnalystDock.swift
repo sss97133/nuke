@@ -909,7 +909,7 @@ struct AnalystDock: View {
                     Text(reference(book) + " · p. \(page)").font(.footnote).foregroundStyle(Color.roomInkSoft)
                 }.multilineTextAlignment(.leading)
                 Spacer(minLength:0)
-                Image(systemName:"arrow.up.right").font(.footnote)
+                Image(systemName:"chevron.right").font(.footnote)
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1055,7 +1055,7 @@ struct AnalystDock: View {
                         .font(.footnote).foregroundStyle(Color.roomInkSoft)
                 }.multilineTextAlignment(.leading)
                 Spacer(minLength:0)
-                Image(systemName:"arrow.up.right").font(.footnote)
+                Image(systemName:"chevron.right").font(.footnote)
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1347,7 +1347,7 @@ struct AnalystDock: View {
                             }
                             HStack(spacing:7) {
                                 Text("p. \(item.page)").font(.subheadline).monospacedDigit()
-                                Image(systemName:"arrow.up.right").font(.caption)
+                                Image(systemName:"chevron.right").font(.caption)
                             }.foregroundStyle(Color.roomRed).fixedSize()
                         }
                         .frame(minWidth:48,minHeight:48).contentShape(Rectangle())
@@ -1644,7 +1644,7 @@ private struct PieceDetail: View {
                     HStack {
                         Text(credit.imageOnly ? "View photograph · p. \(page)" : "View printed credit · p. \(page)").font(.subheadline)
                         Spacer()
-                        Image(systemName:"arrow.up.right")
+                        Image(systemName:"chevron.right")
                     }.frame(minHeight:44)
                 }.foregroundStyle(Color.roomInk).contentShape(Rectangle())
             }

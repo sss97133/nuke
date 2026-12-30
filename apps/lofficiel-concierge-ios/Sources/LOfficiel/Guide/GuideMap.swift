@@ -235,7 +235,7 @@ struct GuideMap: View {
                                     if missing > 0 {
                                         Text("\(missing) without a pin").foregroundStyle(.secondary)
                                     }
-                                    Image(systemName:"arrow.right")
+                                    Image(systemName:"chevron.right").accessibilityHidden(true)
                                 }.font(.subheadline.weight(.medium)).frame(minHeight:52).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityIdentifier("map.programme")
                         }
@@ -319,7 +319,7 @@ struct GuideMap: View {
         .accessibilityAddTraits(focused ? .isSelected:[])
         .contextMenu {
             Button("Centre on map",systemImage:"scope") { choose(event) }
-            Button("Open listing",systemImage:"arrow.up.right") { openListing(event) }
+            Button("Open event") { openListing(event) }
         }
         .accessibilityAction(named:"Centre on map") { choose(event) }
         .id(event.id)
@@ -913,7 +913,7 @@ struct VenueBubble: View {
                     .clipShape(Circle())
                     .blendMode(paper ? .multiply:.normal)
             } else {
-                Image(systemName:"arrow.up.right").font(.body.weight(.medium))
+                Image(systemName:"chevron.right").font(.body.weight(.medium))
             }
         }
         .frame(width:diameter,height:diameter)

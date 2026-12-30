@@ -181,7 +181,7 @@ struct GuideDetail: View {
                         .fixedSize(horizontal:false,vertical:true)
                 }
                 Spacer(minLength:0)
-                Image(systemName:"arrow.up.right").font(.footnote.weight(.medium)).accessibilityHidden(true)
+                Image(systemName:"chevron.right").font(.footnote.weight(.medium)).accessibilityHidden(true)
             }.frame(maxWidth:.infinity,minHeight:52,alignment:.leading).padding(.vertical,4)
         }.buttonStyle(.glass).buttonBorderShape(.roundedRectangle(radius:24))
             .tint(Color.roomInk).accessibilityIdentifier("event.musicLink")
@@ -196,7 +196,7 @@ struct GuideDetail: View {
                     VStack(alignment:.leading,spacing:3) {
                         HStack(alignment:.firstTextBaseline,spacing:8) {
                             Text(place.name).font(.body.weight(.semibold))
-                            Image(systemName:"arrow.up.right").font(.caption.weight(.bold)).foregroundStyle(Color.roomRed)
+                            Image(systemName:"chevron.right").font(.caption.weight(.bold)).foregroundStyle(Color.roomRed).accessibilityHidden(true)
                         }
                         Text(place.address ?? place.area).font(.subheadline).foregroundStyle(Color.roomInkSoft)
                     }.frame(maxWidth:.infinity,minHeight:50,alignment:.leading)
@@ -208,7 +208,7 @@ struct GuideDetail: View {
                 VStack(alignment:.leading,spacing:4) {
                     Text(place.name).font(.body.weight(.semibold))
                     if let address = place.address, let link = Self.addressLink(address) {
-                        Link(address + " ↗",destination:link).font(.subheadline)
+                        Link(address,destination:link).font(.subheadline)
                     } else { Text(place.area).font(.subheadline).foregroundStyle(.secondary) }
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
@@ -306,10 +306,8 @@ struct GuideDetail: View {
             Divider().padding(.top,18)
             Button { showSource = true } label: {
                 scheduleHeader {
-                    Label {
-                        Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See ticket details" : "See the programme")
-                            .font(.subheadline.weight(.medium)).fixedSize(horizontal:false,vertical:true)
-                    } icon: { Image(systemName:"arrow.up.right").font(.caption) }
+                    Text(p.basis == "hours" ? "See published hours" : p.tickets == true ? "See ticket details" : "See the programme")
+                        .font(.subheadline.weight(.medium)).fixedSize(horizontal:false,vertical:true)
                     if size < .xxxLarge { Spacer() }
                     if let checked = p.checked ?? store.edition?.checked {
                         Text("Checked " + IslandDay.label(checked,"d MMM")).font(.caption).foregroundStyle(.secondary)
@@ -332,7 +330,7 @@ struct GuideDetail: View {
                 Link(destination:article) {
                     VStack(alignment:.leading,spacing:7) {
                         Eyebrow("From L’Officiel")
-                        Text(title + " ↗").font(.didot(22,relativeTo:.title3)).foregroundStyle(Color.roomInk)
+                        Text(title).font(.didot(22,relativeTo:.title3)).foregroundStyle(Color.roomInk)
                     }.padding(.vertical,17)
                 }
             }
@@ -355,7 +353,7 @@ struct GuideDetail: View {
                     }.buttonStyle(.glass).padding(.vertical,14)
                 }
             } else if let destination = Self.organizerLink(event.id) {
-                Link("For organizers and photographers ↗",destination:destination)
+                Link("For organizers and photographers",destination:destination)
                     .font(.footnote.weight(.medium)).frame(minHeight:44)
                     .foregroundStyle(.secondary).padding(.top,14)
             }
@@ -421,7 +419,7 @@ struct GuideDetail: View {
         }
     }
     private func handle(_ person: GuideProfile) -> some View {
-        Text("@" + person.handle + " ↗").foregroundStyle(.secondary)
+        Text("@" + person.handle).foregroundStyle(.secondary)
     }
 
     private func publicHost(_ host: IslandEdition.PublicHost, reported: Bool) -> some View {
@@ -430,12 +428,12 @@ struct GuideDetail: View {
             Text(host.name).font(.headline)
             if let detail = host.detail { Text(detail).font(.subheadline).lineSpacing(2) }
             if let url = host.profile, let username = host.instagram {
-                Link("Instagram · @" + username + " ↗",destination:url)
+                Link("Instagram · @" + username,destination:url)
                     .font(.subheadline.weight(.medium)).frame(minHeight:44)
                     .accessibilityIdentifier("event.instagram")
             }
             if let url = host.source {
-                Link("Source for this date ↗",destination:url).font(.footnote.weight(.semibold)).frame(minHeight:44)
+                Link("Source for this date",destination:url).font(.footnote.weight(.semibold)).frame(minHeight:44)
             }
         }.padding(.top,16)
     }
@@ -447,7 +445,7 @@ struct GuideDetail: View {
                 HStack {
                     Text(menu.label).font(.didot(25,relativeTo:.title2))
                     Spacer()
-                    Image(systemName:"arrow.up.right").font(.subheadline)
+                    Image(systemName:"chevron.right").font(.subheadline).accessibilityHidden(true)
                 }.frame(minHeight:44).contentShape(Rectangle())
             }.tint(.primary).accessibilityIdentifier("event.menu")
             if place == "barry-roof" {
@@ -584,14 +582,14 @@ struct EvidenceView: View {
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                     Spacer()
-                                    Image(systemName:"arrow.up.right")
+                                    Image(systemName:"chevron.right").accessibilityHidden(true)
                                 }.frame(minHeight:44)
                             }.tint(.primary).accessibilityIdentifier("source.reference.\(i)")
                         }
                         if let location = event.locationReference {
                             Divider()
                             Link((event.place.usesOpenStreetMap ? "View map · " : "Address source · ") +
-                                 (location.host ?? "Source") + " ↗",destination:location)
+                                 (location.host ?? "Source"),destination:location)
                                 .font(.subheadline).tint(.primary).accessibilityIdentifier("source.location")
                             if event.place.usesOpenStreetMap {
                                 Link("© OpenStreetMap contributors",destination:URL(string:"https://www.openstreetmap.org/copyright")!)

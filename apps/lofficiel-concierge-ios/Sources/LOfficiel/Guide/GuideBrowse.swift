@@ -234,7 +234,7 @@ struct GuideLibrary: View {
                                 HStack {
                                     CoverCaption(issue:issue,lead:true)
                                     Spacer()
-                                    Image(systemName:"arrow.up.right")
+                                    Image(systemName:"chevron.right").accessibilityHidden(true)
                                 }
                             }.containerRelativeFrame(.horizontal) { w,_ in min(420,w * (short ? 0.88:0.91)) }
                         }.buttonStyle(.plain).accessibilityIdentifier("issue."+issue.slug)
@@ -333,7 +333,7 @@ struct GuidePlans: View {
                             Text(store.currentStay?.caption ?? "Find ideas for your dates").foregroundStyle(.secondary).font(.subheadline)
                         }
                         Spacer()
-                        Image(systemName:"arrow.up.right")
+                        Image(systemName:"chevron.right")
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain).padding(21).accessibilityIdentifier("plans.consult")
                 Divider().padding(.horizontal,Edition.margin)
@@ -368,7 +368,7 @@ struct GuidePlans: View {
                         BarryPortrait(image:portrait).frame(width:106)
                         VStack(alignment:.leading,spacing:5) {
                             Text(event.title).font(.didot(34,relativeTo:.title)).tracking(-1)
-                            Text(event.place.name + " · " + event.place.area + " ↗").font(.subheadline.weight(.medium))
+                            Text(event.place.name + " · " + event.place.area).font(.subheadline.weight(.medium))
                             Text("Doors from midnight").font(.subheadline)
                             Text("Set time unconfirmed").font(.subheadline)
                             Text(BarryPortrait.credit).font(.caption2).foregroundStyle(.secondary).padding(.top,3)
@@ -418,7 +418,7 @@ struct GuidePlans: View {
                 } else if event.finished(store.now) { Text("Past event").font(.subheadline) }
                 else if poster == nil {
                     Button { store.follow(.event(event.id,.plans)) } label: {
-                        Label("View details",systemImage:"arrow.up.right").font(.subheadline.weight(.medium))
+                        Text("View details").font(.subheadline.weight(.medium))
                             .frame(minHeight:33)
                     }.buttonStyle(.glass).tint(.primary).padding(.top,5)
                 }

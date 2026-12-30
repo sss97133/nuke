@@ -616,7 +616,7 @@ struct GuideDayView: View {
                 if let story = issue {
                     Button(action:openPhotograph) {
                         VStack(alignment:.leading,spacing:4) {
-                            Text("\(story.photo.story.title) · p. \(story.photo.page) ↗").font(.footnote.weight(.medium))
+                            Text("\(story.photo.story.title) · p. \(story.photo.page)").font(.footnote.weight(.medium))
                             Text("Photography by " + story.photo.story.photographer).font(.caption).foregroundStyle(.secondary)
                         }.frame(minHeight:44)
                     }.buttonStyle(.plain).accessibilityIdentifier("guide.coverStory")
@@ -630,7 +630,7 @@ struct GuideDayView: View {
                         Text(store.currentStay?.caption ?? "Compare plans for your stay").font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Image(systemName:"arrow.up.right").font(.title3)
+                    Image(systemName:"chevron.right").font(.title3)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).padding(.vertical,24).accessibilityIdentifier("guide.stay")
         }.padding(.horizontal,Edition.margin).padding(.bottom,24)

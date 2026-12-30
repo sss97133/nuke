@@ -386,7 +386,7 @@ struct IgFeedPager: View {
                     if let d = post.dateText { Text(d).font(.avenir(10, .regular)) }
                     if let link = post.permalink, let u = URL(string: link) {
                         Link(destination: u) {
-                            Text("View on Instagram ↗").font(.avenir(10, .semibold))
+                            Text("View on Instagram").font(.avenir(10, .semibold))
                         }
                     }
                     Spacer()

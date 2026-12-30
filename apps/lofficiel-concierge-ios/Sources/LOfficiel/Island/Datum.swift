@@ -100,7 +100,7 @@ struct DefinitionSheet: View {
                     Text(datum.cite).font(.callout).fixedSize(horizontal: false, vertical: true)
                     if let url = datum.sourceURL {
                         Link(destination: url) {
-                            Label(url.host() ?? url.absoluteString, systemImage: "arrow.up.right.square")
+                            Text(url.host() ?? url.absoluteString)
                         }
                     }
                 }

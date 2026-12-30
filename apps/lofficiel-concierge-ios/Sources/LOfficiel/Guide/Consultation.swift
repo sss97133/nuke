@@ -150,7 +150,7 @@ struct Consultation: View {
                 } else { store.apply(draft) }
                 showChoices = true
             } label: {
-                Label("See my matches",systemImage:"arrow.right")
+                Text("See my matches")
                     .font(.headline).frame(maxWidth:.infinity,minHeight:34)
             }.buttonStyle(.glassProminent).tint(.roomInk).foregroundStyle(Color.roomBackground)
                 .controlSize(.large).padding(.horizontal,21).padding(.bottom,10)

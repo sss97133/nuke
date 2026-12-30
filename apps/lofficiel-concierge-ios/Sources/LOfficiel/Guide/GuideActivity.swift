@@ -204,7 +204,7 @@ struct GuideChoices: View {
                     Text(status).font(.footnote).foregroundStyle(Color.roomInkSoft).accessibilityIdentifier("choices.delivery")
                 }
                 if let url = URL(string:MagazineService.webBase+"/privacy") {
-                    Link("Privacy policy ↗",destination:url).font(.subheadline.weight(.medium)).frame(minHeight:44)
+                    Link("Privacy policy",destination:url).font(.subheadline.weight(.medium)).frame(minHeight:44)
                 }
             }.frame(maxWidth:510,alignment:.leading).padding(.horizontal,22).padding(.vertical,14)
         }.background(Color.roomBackground).tint(.roomRed)
