@@ -2,10 +2,9 @@
 // parsing, usage-limit detection) are here and unit-tested; the calls are made by answer-fact-doubts.mjs.
 //   api           Anthropic Messages API with a working key (counted tokens, priced).
 //   subscription  `claude -p` under the owner's Claude Code login on this Mac (no API key; cost 0). Reads the task and frames from
-//                 a temp directory with the Read tool only. runClaudeDirect is the same login with the pictures inside the question.
-//   gemini       Gemini generateContent over REST with inline images; the key travels in the x-goog-api-key header only.
+//                 a temp directory with the Read tool only.
+//   gemini        Gemini generateContent over REST with inline images; the key travels in the x-goog-api-key header only.
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
 import { USAGE_LIMIT } from '../photo-pipeline/stage-queue.mjs';
 import { ANSWER_SCHEMA } from './fact-doubts.mjs';
 
@@ -76,46 +75,6 @@ export function runClaudeCli(dir, env, { timeoutMs = CLI_TIMEOUT_MS, bin = 'clau
     // a run that ends in an error can exit non-zero with its JSON on stdout: hand it on so is_error is read
     child.on('close', (code) => { clearTimeout(timer); let ok = false; try { ok = !!parseCliStdout(out); } catch { /* none */ } code === 0 || ok ? resolve(out) : reject(new Error(`claude exited ${code}: ${(err || out).slice(0, 200)}`)); });
     child.stdin.end(CLI_PROMPT);
-  });
-}
-
-// The same login in one turn: the pictures travel inside the question, so nothing is written to disk, the model gets no tool, and none of
-// the owner's settings, notes, skills or servers are loaded into the call. Measured 2026-12-30 on one stored question with eight photos,
-// tokens in: 110,500 with CLI_ARGS above, 28,100 with files and the Read tool but a bare start, 21,300 this way; same answer, same photo.
-export const DIRECT_MODEL = 'claude-sonnet-5-5';
-export const directArgs = (system) => ['-p', '--safe-mode', '--model', DIRECT_MODEL, '--input-format', 'stream-json', '--output-format', 'stream-json',
-  '--verbose', '--system-prompt', system, '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence'];
-
-// parts, in the order the model gets them: { text } or { jpeg } (base64)
-export function directInput(parts) {
-  const content = parts.map((p) => (p.jpeg ? { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: p.jpeg } } : { type: 'text', text: p.text }));
-  return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
-}
-
-// The run's closing line, in the shape readCliResult takes.
-export function directResult(stdout) {
-  let last = null;
-  for (const line of String(stdout ?? '').split('\n')) {
-    if (!line.startsWith('{')) continue;
-    try { if (JSON.parse(line)?.type === 'result') last = line; } catch { /* a warning line */ }
-  }
-  if (!last) throw new Error('no result line in the CLI output');
-  return last;
-}
-
-export function runClaudeDirect({ system, parts }, env, { timeoutMs = CLI_TIMEOUT_MS, bin = 'claude' } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(bin, directArgs(system), { cwd: tmpdir(), env: scrubbedEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
-    let out = ''; let err = '';
-    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`reader timed out after ${timeoutMs / 1000} s`)); }, timeoutMs);
-    child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.stdin.on('error', () => { /* it ended before taking the whole question: the close below says why */ });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      try { resolve(directResult(out)); } catch (e) { reject(new Error(`claude exited ${code}: ${(err || e.message).slice(0, 200)}`)); }
-    });
-    child.stdin.end(directInput(parts));
   });
 }
 
