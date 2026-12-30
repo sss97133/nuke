@@ -382,7 +382,7 @@ const VehicleFormFields: React.FC<VehicleFormFieldsProps> = memo(({
         )}
 
         <div className="form-group">
-          <label htmlFor="notes" className="form-label">Private Notes</label>
+          <label htmlFor="notes" className="form-label">Notes</label>
           <textarea
             id="notes"
             name="notes"
@@ -390,7 +390,7 @@ const VehicleFormFields: React.FC<VehicleFormFieldsProps> = memo(({
             onChange={(e) => onFieldChange('notes', e.target.value)}
             rows={3}
             className="form-textarea"
-            placeholder="Private notes only visible to you..."
+            placeholder="Any additional notes about this vehicle..."
           />
         </div>
 

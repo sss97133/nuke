@@ -32,7 +32,6 @@ vi.mock('../../utils/imageMetadata', () => ({
   getEventLocationFromImages: () => null,
 }));
 import AddVehicle from './AddVehicle';
-import { AD_NOTES_MARK, ownWords } from './utils/ownWords';
 
 let root: Root, host: HTMLDivElement;
 const draft = JSON.stringify({ make: 'Fixture', model: 'Coupe' });
@@ -190,24 +189,5 @@ describe('saved vehicle with unconfirmed photos', () => {
     await submit([]);
     expect(fixture.queue).not.toHaveBeenCalled();
     expect(fixture.navigate).toHaveBeenCalledExactlyOnceWith('/vehicle/saved-id');
-  });
-});
-
-describe('what a person types in the notes box', () => {
-  it('goes to ingest as their note, never as the description of the car', async () => {
-    localStorage.setItem('addVehicleFormData', JSON.stringify({ make: 'Fixture', model: 'Coupe', notes: ' ask 8, my friend knows the seller ' }));
-    await render('A', 'page');
-    await submit([]);
-    const [sent] = fixture.ingest.mock.calls[0];
-    expect([sent.notes, sent.description]).toEqual(['ask 8, my friend knows the seller', undefined]);
-  });
-
-  it('is told apart from the lines a pasted link put there', () => {
-    const ad = 'Source: Craigslist\nImported from: https://example.com/1\n\nSELLER DESCRIPTION:\nRuns well.';
-    expect(ownWords(ad, ad)).toBe('');
-    expect(ownWords(`mine\n\n${AD_NOTES_MARK}\n${ad}`, ad)).toBe('mine');
-    expect(ownWords(`mine\n\n${AD_NOTES_MARK}\n${ad}\nadded later`, ad)).toBe('mine\n\n\n\nadded later');
-    expect(ownWords(`${ad.replace('Runs well.', 'Runs well, he says.')}`, ad)).toContain('he says');
-    expect([ownWords('mine', ''), ownWords(undefined, ad), ownWords(null, '')]).toEqual(['mine', '', '']);
   });
 });

@@ -13,7 +13,6 @@ import { UniversalImageUpload } from '../../components/UniversalImageUpload';
 import { useVehicleForm } from './hooks/useVehicleForm';
 import VehicleFormFields from './components/VehicleFormFields';
 import VerificationProgress from './components/VerificationProgress';
-import { AD_NOTES_MARK, ownWords } from './utils/ownWords';
 import type { VehicleFormData, DetailLevel, ImageUploadProgress, ImageUploadStatus } from './types/index';
 import { extractImageMetadata, reverseGeocode, getEventDateFromImages, getEventLocationFromImages, type ImageMetadata } from '../../utils/imageMetadata';
 import { generateCraigslistEmail } from '../../utils/generateCraigslistEmail';
@@ -148,8 +147,6 @@ const AccountAddVehicle: React.FC<AddVehicleProps> = ({
   }, [pending]);
   const [autoFilledFields, setAutoFilledFields] = useState<string[]>([]);
   const [lastScrapedData, setLastScrapedData] = useState<any | null>(null);
-  // What a pasted link put in the notes box. The rest of the box is the person's own.
-  const adNotes = useRef('');
   const [emailDraft, setEmailDraft] = useState<{ subject: string; body: string } | null>(null);
   const [showEmailDraft, setShowEmailDraft] = useState(false);
   const [copiedField, setCopiedField] = useState<'subject' | 'body' | null>(null);
@@ -737,10 +734,9 @@ Redirecting to vehicle profile...`);
         }
         
         // Append to existing notes or create new
-        adNotes.current = notesLines.join('\n');
-        updates.notes = formData.notes
-          ? `${formData.notes}\n\n${AD_NOTES_MARK}\n${adNotes.current}`
-          : adNotes.current;
+        updates.notes = formData.notes 
+          ? `${formData.notes}\n\n--- Scraped Data ---\n${notesLines.join('\n')}`
+          : notesLines.join('\n');
 
         // Build a structured discovery opinion so it can appear as the first comment
         const discoverySummary: string[] = [];
@@ -1175,9 +1171,7 @@ Redirecting to vehicle profile...`);
         transmission: vehicleData.transmission || undefined,
         color: vehicleData.color || undefined,
         location: vehicleData.purchase_location || undefined,
-        // The ad's words describe the car. The person's words are theirs: ingest keeps them on their own note.
-        description: lastScrapedData?.description || undefined,
-        notes: ownWords(vehicleData.notes, adNotes.current) || undefined,
+        description: vehicleData.notes || undefined,
         image_urls: (formData.import_url && Array.isArray(lastScrapedData?.images) && lastScrapedData.images.length > 0)
           ? lastScrapedData.images.slice(0, 20)
           : undefined,

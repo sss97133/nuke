@@ -16,7 +16,7 @@ const AD = 'Clean car, new tires.', NOTE = 'my friend knows the seller, ask 8';
 const b64 = (v: unknown) => btoa(JSON.stringify(v)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
 const login = (sub: string) => `${b64({ alg: 'ES256', kid: 'fixture' })}.${b64({ role: 'authenticated', sub, exp: 4102444800 })}.c2ln`;
 
-let db = fakeVehicleDb([]), looks = 0, refused = 0;
+let db = fakeVehicleDb([]), looks = 0, refused = 0, noteFails = false;
 globalThis.fetch = vehicleRest(() => db, (req) => {
   const path = new URL(req.url).pathname;
   if (path === '/auth/v1/user') {
@@ -25,7 +25,13 @@ globalThis.fetch = vehicleRest(() => db, (req) => {
     return who ? Response.json({ id: who, aud: 'authenticated', role: 'authenticated' }) : Response.json({ message: 'no user' }, { status: 401 });
   }
   if (path.startsWith('/auth/')) return Response.json({ keys: [] });
+  if (path.startsWith('/functions/v1/')) return Response.json({ success: false, skipped: true, reason: 'not a vehicle listing' });
   throw new Error(`unexpected request ${req.method} ${req.url}`);
+}) as typeof fetch;
+const rest = globalThis.fetch;
+globalThis.fetch = (async (input: any, init?: any) => {
+  const req = new Request(input, init);
+  return noteFails && req.method === 'POST' && req.url.includes('/rest/v1/vehicle_notes') ? Response.json({ message: 'refused' }, { status: 500 }) : await rest(req);
 }) as typeof fetch;
 let handler!: (req: Request) => Response | Promise<Response>;
 const serve = Deno.serve;
@@ -97,17 +103,50 @@ test('a feed with no person behind it still gives the listing\'s text in notes',
   assertEquals([said(vehicle_id), notes(), saves()], [AD, [], []]);
 });
 
-test('the key is the caller\'s own login; only the service key names somebody', async () => {
-  for (const [who, over, want] of [[login(ANN), { user_id: BEN }, ANN], [key, { user_id: BEN }, BEN]] as const) {
+test('the key is the caller\'s own login; only the service key names somebody, on the call or on one item', async () => {
+  const item = { url: URL1, year: 2002, make: 'Ford', model: 'Mustang', enrich: false, notes: NOTE };
+  const calls: [string, Record<string, unknown>, string][] = [[login(ANN), { user_id: BEN }, ANN], [key, { user_id: BEN }, BEN],
+    [login(ANN), { user_id: BEN, batch: [{ ...item, user_id: BEN }] }, ANN], [key, { batch: [{ ...item, user_id: BEN }] }, BEN], [key, { user_id: ANN, batch: [{ ...item, user_id: BEN }] }, BEN],
+    [key, { user_id: ANN, batch: [item] }, ANN]];
+  for (const [who, over, want] of calls) {
     db = fakeVehicleDb([]);
     await ingest(who, { notes: NOTE, ...over });
-    assertEquals([notes().map((n) => n[1]), saves().map((d) => d[0])], [[want], [want]]);
+    assertEquals([notes().map((n) => n[1]), saves().map((d) => d[0]), elsewhere().includes(NOTE)], [[want], [want], false], JSON.stringify(over));
   }
-  // The guard lets the login in, and the handler's own look at it (the second) fails.
+});
+
+test('when the login cannot be read again, nothing is written: not in another name, and not as the words of an ad', async () => {
+  for (const over of [{}, { user_id: BEN }, { url: FB }]) {
+    db = fakeVehicleDb([]);
+    looks = 0;
+    refused = 2; // The guard lets the login in, and the handler's own look at it fails.
+    const r = await ingest(login(ANN), { notes: NOTE, ...over });
+    refused = 0;
+    assertEquals([looks, r.status, db.writes], [2, 'error', []], JSON.stringify(over));
+  }
+});
+
+test('a page that is no listing does not refuse a car the person named in full; a feed and a bare link stay refused', async () => {
+  const named = { url: FB, enrich: true, notes: NOTE }, bare = { ...named, text: '2002 Ford Mustang', year: undefined, make: undefined, model: undefined };
   db = fakeVehicleDb([]);
-  looks = 0;
-  refused = 2;
-  await ingest(login(ANN), { notes: NOTE, user_id: BEN });
-  refused = 0;
-  assertEquals([notes().map((n) => n[1]), saves().map((d) => d[0])], [[ANN], [ANN]], 'never the name in the body');
+  const theirs = await ingest(login(ANN), named);
+  assertEquals([theirs.status, theirs.note_kept, said(theirs.vehicle_id), elsewhere().includes(NOTE)], ['created', true, null, false]);
+  for (const [who, over] of [[key, named], [login(ANN), bare]] as const) {
+    db = fakeVehicleDb([]);
+    assertEquals([(await ingest(who, over)).status, db.writes], ['rejected', []]);
+  }
+});
+
+test('the answer says whether the note was stored', async () => {
+  db = fakeVehicleDb([]);
+  assertEquals((await ingest(login(ANN), { notes: NOTE })).note_kept, true);
+  noteFails = true;
+  db = fakeVehicleDb([]);
+  assertEquals((await ingest(login(ANN), { notes: NOTE })).note_kept, false, 'the insert failed');
+  noteFails = false;
+  assertEquals((await ingest(login(ANN), { url: undefined, year: undefined, notes: NOTE })).note_kept, false, 'no car came of it');
+  for (const [who, over] of [[login(ANN), {}], [login(ANN), { notes: '  ' }], [login(ANN), { notes: NOTE, preview: true }], [key, { notes: AD }]] as const) {
+    db = fakeVehicleDb([]);
+    assertEquals('note_kept' in await ingest(who, over), false, JSON.stringify(over));
+  }
 });

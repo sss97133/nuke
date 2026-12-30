@@ -1274,6 +1274,8 @@ interface IngestResult {
   issues?: string[];
   suggestions?: Record<string, string>;
   needs_review?: boolean;
+  /** Only when a person sent notes: whether their keyed note holds them now. */
+  note_kept?: boolean;
   // preview mode only: what was parsed without writing
   parsed?: { year: number | null; make: string | null; model: string | null };
   price?: number | null;
@@ -1313,17 +1315,17 @@ function normalizeLocation(loc: unknown): string | null {
 
 /**
  * What a person writes about a car is theirs from the first row: a vehicle_notes row with their key, which row security shows to them alone.
- * It is the note the car's edit page opens. A failure costs no car: the text is also on their user_vehicle_discoveries row.
+ * It is the note the car's edit page opens. False when no row holds it: the call led to no car, or the insert failed.
  */
-async function keepPersonsNote(vehicleId: string | null | undefined, userId: string | null, typed: string | undefined) {
-  const note = typeof typed === "string" ? typed.trim() : "";
-  if (!vehicleId || !userId || !note) return;
+async function keepPersonsNote(vehicleId: string | null | undefined, userId: string, note: string): Promise<boolean> {
+  if (!vehicleId) return false;
   const box = "vehicles.notes";
   const last = await supabaseAdmin.from("vehicle_notes").select("note").eq("vehicle_id", vehicleId).eq("user_id", userId).eq("source", box)
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (last.data?.note === note) return;
+  if (last.data?.note === note) return true;
   const kept = await supabaseAdmin.from("vehicle_notes").insert({ vehicle_id: vehicleId, user_id: userId, source: box, note, created_by: "ingest" });
   if (kept.error) console.error("vehicle_notes insert failed:", kept.error.message);
+  return !kept.error;
 }
 
 async function ingestOne(input: IngestInput, userId: string | null): Promise<IngestResult> {
@@ -1445,7 +1447,6 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
         .single();
 
       if (existingDiscovery) {
-        if (!isPreview) await keepPersonsNote(existingDiscovery.vehicle_id, userId, input.notes);
         return {
           status: "duplicate",
           vehicle_id: existingDiscovery.vehicle_id,
@@ -1601,8 +1602,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Never mint a stub from a URL slug guess. Creating a vehicle requires
     // full identity (year+make+model) AND a trusted origin (recognized
     // platform or a successful extraction). No silent green.
-    if (enrichmentSkipped) {
-      // The extractor's editorial gate said this page is not a vehicle listing
+    if (enrichmentSkipped && !(userId && input.year && input.make && input.model)) {
+      // The extractor's editorial gate said this page is not a vehicle listing. A person who names the car vouches for it.
       return {
         status: "rejected",
         reason: `extractor skipped page: ${enrichmentError}`,
@@ -2065,7 +2066,6 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Link discovery to user profile
     let discoveryId: string | null = null;
     if (userId) {
-      await keepPersonsNote(match.vehicleId, userId, input.notes);
       const discoveryTitle = parsed.year && parsed.make
         ? `${parsed.year} ${parsed.make} ${parsed.model || ""}`.trim()
         : input.text || listingUrl || "Unknown vehicle";
@@ -2178,12 +2178,12 @@ Deno.serve(async (req: Request) => {
         image_url:    { type: "string",   required: false, description: "Primary image URL" },
         image_urls:   { type: "string[]", required: false, description: "Array of image URLs" },
         seller_name:  { type: "string",   required: false, description: "Seller display name" },
-        notes:        { type: "string",   required: false, description: "The person's own notes about the vehicle. With a user they stay on that account and are never shown on the car" },
+        notes:        { type: "string",   required: false, description: "The person's own notes about the vehicle. With a user they stay on that account and are never shown on the car; note_kept in the response says whether they were stored" },
         tags:         { type: "string[]", required: false, example: ["project", "barn find"], description: "User-defined tags" },
         enrich:       { type: "boolean",  required: false, default: true, description: "Auto-enrich from source URL extractors" },
         preview:      { type: "boolean",  required: false, default: false, description: "Parse-only: detect platform + parse identity, write NOTHING, return status 'preview' with {parsed, price, location}. For form prefill — creation stays at the caller's explicit submit." },
         batch:        { type: "array",    required: false, description: "Array of up to 50 items (each an object with fields above)" },
-        user_id:      { type: "string",   required: false, description: "Explicit user ID (service role only)" },
+        user_id:      { type: "string",   required: false, description: "The person the call is for, on the call or on a batch item (service role only; a signed-in caller is always themselves)" },
       },
       validation: {
         description: "All submissions pass through a quality gate before DB write",
@@ -2221,14 +2221,16 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // Auth — determine the acting user
-  let userId: string | null = null;
-  const authHeader = req.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) {
-    const token = authHeader.slice(7);
-    const { data: { user } } = await supabaseAdmin.auth.getUser(token);
-    if (user) userId = user.id;
+  // Who is calling is settled once, the way the guard settles it. A call whose login cannot be read is turned away: taken for a feed's, it
+  // would put a person's notes in the car's public description.
+  const auth = await authenticateWriter(req);
+  if (!auth.ok) {
+    return new Response(JSON.stringify({ status: "error", error: "Your sign-in could not be checked. Nothing was saved, try again." }), {
+      status: 503,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
+  const { caller } = auth;
 
   let body: any;
   try {
@@ -2240,18 +2242,18 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // Allow service role to specify user_id explicitly
   if (body.cc_snapshot !== undefined || (Array.isArray(body.batch) && body.batch.some((item: any) => item?.cc_snapshot !== undefined))) {
-    const auth = await authenticateWriter(req);
-    if (!auth.ok || auth.caller.kind !== 'service_role') return new Response(JSON.stringify({ error: 'Historical replay requires a service writer' }),
+    if (caller.kind !== 'service_role') return new Response(JSON.stringify({ error: 'Historical replay requires a service writer' }),
       { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   }
-  if (body.user_id && !userId) {
-    // Only the service key names somebody else; anyone signed in is who their login says.
-    const auth = await authenticateWriter(req);
-    if (auth.ok && auth.caller.kind === "service_role") userId = body.user_id;
-    else if (auth.ok && auth.caller.kind === "user") userId = auth.caller.userId;
-  }
+
+  /** One item under the key of the person behind it: whoever is signed in, or whom the service key names. Their notes go on their own row. */
+  const land = async (item: IngestInput & { user_id?: string }): Promise<IngestResult> => {
+    const userId = caller.kind === "user" ? caller.userId : item.user_id || body.user_id || null;
+    const note = userId && item.preview !== true && typeof item.notes === "string" ? item.notes.trim() : "";
+    const result = await ingestOne(item, userId);
+    return note ? { ...result, note_kept: await keepPersonsNote(result.vehicle_id, userId, note) } : result;
+  };
 
   // Batch mode
   if (body.batch && Array.isArray(body.batch)) {
@@ -2267,7 +2269,7 @@ Deno.serve(async (req: Request) => {
       // item-level preview wins) — without this, {"preview":true,"batch":[...]}
       // silently ran the FULL write path (refuter finding, 2026-07-12).
       body.batch.map((item: IngestInput) =>
-        ingestOne({ preview: body.preview === true, ...item }, userId)
+        land({ preview: body.preview === true, ...item })
       )
     );
 
@@ -2290,7 +2292,7 @@ Deno.serve(async (req: Request) => {
   }
 
   // Single mode
-  const result = await ingestOne(body as IngestInput, userId);
+  const result = await land(body);
 
   const httpStatus = result.status === "error" ? 500 : 200;
 
