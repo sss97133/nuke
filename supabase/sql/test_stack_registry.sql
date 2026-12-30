@@ -808,4 +808,31 @@ SELECT count(*) AS needs_after_one FROM public.stack_needs \gset
 SELECT pg_temp.ok('a second apply adds nothing', (SELECT count(*) = :needs_after_one FROM public.stack_needs)
   AND (SELECT count(*) = 4 FROM public.stacks WHERE source LIKE 'Migration 20261230051000%') AND (SELECT count(*) = 1 FROM public.stack_substrates WHERE substrate = 'dated outside events'));
 
+-- S62 version 3: what was done on a work day is measured where it is written (20261230074000).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230074000_stack_s62_what_was_done.sql
+SELECT pg_temp.ok('version 3 reads the written account in place of the image fold, and nothing else moves', (SELECT count(*) = 13 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3)
+  AND (SELECT array_agg(object) = '{image fold}' FROM (SELECT layer, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2
+    EXCEPT SELECT layer, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3) lost)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object) = '{feature column work_sessions.work_description}' FROM (SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3
+    EXCEPT SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2) added));
+SELECT pg_temp.ok('two notes say what was learned; every other need is carried word for word', (SELECT array_agg(b.object ORDER BY b.object) = '{library photo to vehicle key,work day refused by the person}'
+    AND bool_and((a.kind, a.denominator, a.fresh_within) IS NOT DISTINCT FROM (b.kind, b.denominator, b.fresh_within))
+  FROM public.stack_needs a JOIN public.stack_needs b USING (stack_id, layer, object) WHERE a.stack_id = 'S62' AND a.version = 2 AND b.version = 3
+   AND (a.kind, a.denominator, a.fresh_within, a.note) IS DISTINCT FROM (b.kind, b.denominator, b.fresh_within, b.note)));
+SELECT pg_temp.ok('it is still the question being built, asked in the same words', (SELECT s3.supersedes_version = 2 AND s3.status = 'building' AND s3.question = s2.question AND s3.path = s2.path AND s3.scoring = s2.scoring
+  FROM public.stacks s2 JOIN public.stacks s3 USING (stack_id) WHERE stack_id = 'S62' AND s2.version = 2 AND s3.version = 3));
+SELECT pg_temp.ok('S33 still waits for the image fold', (SELECT array_agg(DISTINCT c.stack_id) = '{S33}' FROM public.stack_coverage() c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'image fold'));
+CREATE TABLE public.work_sessions (id integer, work_description text);
+INSERT INTO public.work_sessions SELECT i, CASE WHEN i <= 60 THEN 'rebuilt the front brakes' END FROM generate_series(1, 100) i;
+ANALYZE public.work_sessions;
+SELECT pg_temp.ok('60 described days in 100 read as a gap to fill, with its size', (SELECT n ->> 'verdict' = 'partial' AND n #>> '{evidence,reason}' = 'filled below 0.9' AND (n #>> '{evidence,fill}')::numeric = 0.6
+  FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.work_description'));
+UPDATE public.work_sessions SET work_description = 'fitted the hood' WHERE id <= 95;
+ANALYZE public.work_sessions;
+SELECT pg_temp.ok('95 in 100 read as met', (SELECT n ->> 'verdict' = 'present' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.work_description'));
+DROP TABLE public.work_sessions;
+\ir ../migrations/20261230074000_stack_s62_what_was_done.sql
+SELECT pg_temp.ok('re-applying version 3 adds nothing', (SELECT count(*) = :needs_before + 13 FROM public.stack_needs) AND (SELECT count(*) = 3 FROM public.stacks WHERE stack_id = 'S62'));
+
 SELECT pg_temp.ok('done: stack registry contract', true);
