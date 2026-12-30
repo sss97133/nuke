@@ -49,8 +49,8 @@ SELECT p.oid AS fn, p.proowner, p.proacl, obj_description(p.oid,'pg_proc') AS pr
        (SELECT jsonb_agg(j ORDER BY j.jobid) FROM cron.job j) AS jobs,
        (SELECT count(*) FROM public.job_governor_ledger) AS entries
   FROM pg_proc p WHERE p.oid = 'public.job_governor_tick()'::regprocedure;
-\ir ../migrations/20261230121536_record_job_governor_share.sql
-\ir ../migrations/20261230121536_record_job_governor_share.sql
+\ir ../migrations/20261230121536_record_cron_governor_share.sql
+\ir ../migrations/20261230121536_record_cron_governor_share.sql
 SELECT pg_temp.ok('exact deployed body and same grants, jobs and ledger', (
   SELECT md5(p.prosrc) = '3520e84af79ea4b64caa63cfe2f7c692' -- gitleaks:allow
      AND p.proacl = b.proacl AND p.proowner = b.proowner AND p.prosecdef
@@ -62,24 +62,24 @@ SELECT pg_temp.ok('each field in the five budget and cost tables is described', 
     FROM pg_attribute a WHERE a.attnum > 0 AND NOT a.attisdropped
      AND a.attrelid IN ('public.job_registry'::regclass,'public.job_run_hourly'::regclass,
          'public.job_cost_daily'::regclass,'public.job_governor_state'::regclass,'public.job_governor_settings'::regclass)));
-\ir ../rollbacks/20261230121536_record_job_governor_share_down.sql
-\ir ../rollbacks/20261230121536_record_job_governor_share_down.sql
+\ir ../rollbacks/20261230121536_record_cron_governor_share_down.sql
+\ir ../rollbacks/20261230121536_record_cron_governor_share_down.sql
 SELECT pg_temp.ok('undo restores the earlier function only for a fresh rebuild', (
   SELECT md5(p.prosrc) = 'da472c58350b517aad3959480d9ad788' -- gitleaks:allow
      AND obj_description(p.oid,'pg_proc') = b.prior FROM before_share b JOIN pg_proc p ON p.oid = b.fn));
-\ir ../migrations/20261230121536_record_job_governor_share.sql
+\ir ../migrations/20261230121536_record_cron_governor_share.sql
 -- Start as on production, with the live body already installed independently.
 SELECT format('COMMENT ON FUNCTION public.job_governor_tick() IS %L',prior) FROM before_share \gexec
 CREATE TEMP TABLE deployed AS SELECT p.xmin AS revision FROM pg_proc p JOIN before_share b ON p.oid=b.fn;
 COMMENT ON COLUMN public.job_cost_daily.db_share IS 'Separate writer';
-\ir ../migrations/20261230121536_record_job_governor_share.sql
-\ir ../rollbacks/20261230121536_record_job_governor_share_down.sql
+\ir ../migrations/20261230121536_record_cron_governor_share.sql
+\ir ../rollbacks/20261230121536_record_cron_governor_share_down.sql
 SELECT pg_temp.ok('existing deployed function and independent column comment are untouched', (
   SELECT p.xmin = d.revision AND obj_description(p.oid,'pg_proc') = b.prior
      AND (SELECT col_description(attrelid,attnum) = 'Separate writer' FROM pg_attribute
           WHERE attrelid='public.job_cost_daily'::regclass AND attname='db_share')
     FROM before_share b JOIN pg_proc p ON p.oid=b.fn CROSS JOIN deployed d));
-\ir ../migrations/20261230121536_record_job_governor_share.sql
+\ir ../migrations/20261230121536_record_cron_governor_share.sql
 -- What the governor did that night.
 SELECT public.job_registry_set_budget('snapshot-stack-dominoes', 900000, 2, 0.34, interval '48 hours', 0.011, 'seed', 'test');
 SELECT public.job_governor_pause('snapshot-stack-dominoes', 'test', 'stands for the governor''s own pause');
