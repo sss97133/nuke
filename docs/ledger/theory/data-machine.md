@@ -702,8 +702,13 @@ Run `python3 scripts/discovery/purpose-book.py --review` to check the latest nig
 without creating a book. Add `--lookup S03 --out "$out"` to check a particular question against
 a private book. This read leaves the saved evidence intact. A partial reading, changed
 question version, changed dependency or implementing table, or reading older than 24 hours withholds the
-whole ranking because indirect dependencies affect other questions. A matching private
-proposal remains a proposal. Inspect the question's own reasons. A rank can combine
+whole ranking because indirect dependencies affect other questions. Review also withholds the
+rank unless a single recognized scheduler calls the coverage writer and its latest run
+succeeded in the last day with health passed or unchecked. Unchecked means no fresh
+independent validation. Check the job and governor before considering a schedule change.
+Even while withheld, the current question lists the nearest candidate, the gap, the date
+someone looked and the design document where known. Only a declaration binds a table.
+A matching private proposal remains a proposal. Inspect the question's own reasons. A rank can combine
 evidence from several questions and the last time the object passed can predate this
 version. Changes refer to the latest reading and exclude transitions between versions.
 
