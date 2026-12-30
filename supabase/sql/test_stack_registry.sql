@@ -835,4 +835,23 @@ DROP TABLE public.work_sessions;
 \ir ../migrations/20261230074000_stack_s62_what_was_done.sql
 SELECT pg_temp.ok('re-applying version 3 adds nothing', (SELECT count(*) = :needs_before + 13 FROM public.stack_needs) AND (SELECT count(*) = 3 FROM public.stacks WHERE stack_id = 'S62'));
 
+-- S62 version 4: the roles a person held are read where the person's roles are (20261230084000).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230084000_stack_s62_roles_held.sql
+SELECT pg_temp.ok('version 4 swaps one need and carries the other twelve word for word', (SELECT count(*) = 13 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4)
+  AND (SELECT array_agg(object) = '{person_organization_roles}' FROM (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4) lost)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object) = '{dimension column organization_contributors.start_date}' FROM (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3) added));
+SELECT pg_temp.ok('the question is asked in the same words', (SELECT b.supersedes_version = 3 AND b.status = a.status AND b.question = a.question AND b.path = a.path AND b.scoring = a.scoring
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id = 'S62' AND a.version = 3 AND b.version = 4));
+CREATE TABLE public.organization_contributors (id integer, start_date date);
+INSERT INTO public.organization_contributors SELECT i, CASE WHEN i <= 2 THEN date '2024-01-01' + i END FROM generate_series(1, 10) i;
+ANALYZE public.organization_contributors;
+SELECT pg_temp.ok('2 roles in 10 with a date read as a gap to fill, with its size', (SELECT n ->> 'verdict' = 'partial' AND (n #>> '{evidence,fill}')::numeric = 0.2
+  FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'organization_contributors.start_date'));
+DROP TABLE public.organization_contributors;
+\ir ../migrations/20261230084000_stack_s62_roles_held.sql
+SELECT pg_temp.ok('re-applying version 4 adds nothing', (SELECT count(*) = :needs_before + 13 FROM public.stack_needs) AND (SELECT count(*) = 4 FROM public.stacks WHERE stack_id = 'S62'));
+
 SELECT pg_temp.ok('done: stack registry contract', true);

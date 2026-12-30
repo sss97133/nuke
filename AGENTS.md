@@ -485,6 +485,8 @@ function deploy, and never change compute, plan or disk.
 - `.claude/LANES.md` is retired (2026-12-02): the `list` command above is the lane list, and there is
   no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
+  What your work leaves undone, when one query can count it, goes into `done_checks` in the same PR (key, what will be
+  true, the query): it is counted every day and rings when it stops going down. `v_done_checks` shows what is left.
 - Merge policy is above: open the PR ready to merge, merge it on green, and do not open a draft or wait
   for a yes, except for the two Skylar checkpoints in Merge policy (user-data deletion and
   payment-touching production deploys). If it cannot land, write
