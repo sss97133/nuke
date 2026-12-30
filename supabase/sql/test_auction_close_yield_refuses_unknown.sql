@@ -1,7 +1,7 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_close_yield_unknown -f this-file.sql
 -- Contract for 20261231054500_auction_close_yield_refuses_unknown.sql, on top of 20261126033500. Synthetic rows only.
 --   * a job in jobs waits while a lot closes, one in runs_on does not, one in neither is refused with its name and the two ways out;
---   * no job that asks today changes what it does: the names the cron commands and three functions ask with go to runs_on unless they are in jobs;
+--   * no job that asks today changes what it does: the names asked in cron commands and inside functions go to runs_on unless they are in jobs;
 --   * a name in both lists waits; a tuned rule row and names added later survive a second apply; rights stay; the undo gives back the function word for word.
 \set ON_ERROR_STOP on
 SET client_min_messages = warning;
@@ -26,16 +26,19 @@ INSERT INTO cron.job (jobname, schedule, command, active) VALUES
   ('asks-twice', '* * * * *', $c$SELECT 1 WHERE NOT public.auction_close_yield('asks-twice'); SELECT 2 WHERE NOT public.auction_close_yield('asks-as-another');$c$, true),
   ('switched-off', '* * * * *', $c$SELECT 1 WHERE NOT public.auction_close_yield('switched-off');$c$, false),
   ('never-asks', '* * * * *', 'SELECT 1', true);
+CREATE FUNCTION public.a_drain() RETURNS text LANGUAGE plpgsql AS $$ BEGIN IF public.auction_close_yield('asks-inside') THEN RETURN 'yielded'; END IF; RETURN 'ran'; END $$;
+CREATE FUNCTION public.a_listed_drain() RETURNS text LANGUAGE plpgsql AS $$ BEGIN IF public.auction_close_yield('data-set-public-counts') THEN RETURN 'yielded'; END IF; RETURN 'ran'; END $$;
 INSERT INTO public.monitored_auctions (auction_end_time, is_live, is_in_soft_close) VALUES (now() + interval '10 min', true, false);
-CREATE TEMP TABLE _before AS SELECT j.name, pg_temp.says(j.name) AS said FROM unnest(ARRAY['data-set-public-counts', 'pricing-score', 'asks-twice', 'asks-as-another', 'switched-off', 'spec-project-drain', 'nobody']) j(name);
+CREATE TEMP TABLE _before AS SELECT j.name, pg_temp.says(j.name) AS said FROM unnest(ARRAY['data-set-public-counts', 'pricing-score', 'asks-twice', 'asks-as-another', 'switched-off', 'asks-inside', 'backfill-metric-drain', 'nobody']) j(name);
 CREATE TEMP TABLE _was AS SELECT pg_get_functiondef(p.oid) AS def, p.proacl::text AS acl, obj_description(p.oid) AS said, c.description, c.config_value
   FROM pg_proc p, public.platform_config c WHERE p.proname = 'auction_close_yield' AND c.config_key = 'auction_close_yield';
-SELECT pg_temp.ok('before: a listed job waits, and every other name is told to run on, one that does not exist too', (SELECT array_agg(said ORDER BY said) = ARRAY['false', 'false', 'false', 'false', 'false', 'false', 'true'] FROM _before));
+SELECT pg_temp.ok('before: a listed job waits, and every other name is told to run on, one that does not exist too', (SELECT array_agg(said ORDER BY said) = ARRAY['false', 'false', 'false', 'false', 'false', 'false', 'false', 'true'] FROM _before));
 
 \ir ../migrations/20261231054500_auction_close_yield_refuses_unknown.sql
 SELECT pg_temp.ok('no name that asks today is answered otherwise', (SELECT bool_and(pg_temp.says(b.name) = b.said) FROM _before b WHERE b.name <> 'nobody'));
+SELECT pg_temp.ok('the drains that ask from inside a function run, and wait, as before', public.a_drain() = 'ran' AND public.a_listed_drain() = 'yielded');
 SELECT pg_temp.ok('a name nobody listed is refused, with its name and both ways out', pg_temp.says('nobody') ~ 'job nobody is on neither list.*jobs \(it waits.*runs_on \(it does not');
-SELECT pg_temp.ok('each on one list only, once, and a job that never asks on none', (SELECT config_value -> 'runs_on' = '["asks-as-another", "asks-twice", "code-reading-retire-drain", "no-sale-price-clear-drain", "pricing-score", "spec-project-drain", "switched-off"]'
+SELECT pg_temp.ok('each on one list only, once, and a job that never asks on none', (SELECT config_value -> 'runs_on' = '["asks-as-another", "asks-inside", "asks-twice", "backfill-metric-drain", "pricing-score", "switched-off"]'
   AND config_value -> 'jobs' = (SELECT config_value -> 'jobs' FROM _was) FROM public.platform_config));
 UPDATE public.platform_config SET config_value = jsonb_set(jsonb_set(config_value, '{jobs}', (config_value -> 'jobs') || '["pricing-score"]'), '{minutes_before_end}', '31') || jsonb_build_object('runs_on', (config_value -> 'runs_on') || '["added-later"]');
 SELECT pg_temp.ok('a name on both lists waits', pg_temp.says('pricing-score') = 'true' AND pg_temp.says('added-later') = 'false');
