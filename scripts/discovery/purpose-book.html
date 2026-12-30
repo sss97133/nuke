@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Nuke · The system book</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f8f5;color:#182322;font:16px/1.53 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+header{background:#102e2a;color:#fff;display:flex;align-items:center;padding:15px 3.8vw;gap:18px;flex-wrap:wrap}
+b{font-weight:620}header strong{letter-spacing:.13em}header small{margin-left:auto;color:#bed3ca}
+main{max-width:1230px;padding:24px 4vw 70px;margin:auto}nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:22px;align-items:center}
+button,input,select{font:inherit;border:1px solid #d5dad6;padding:8px 13px;border-radius:6px;background:white;color:#1b3630;max-width:100%}
+button{cursor:pointer}button:hover,button:focus,a:hover,input:focus{border-color:#008266;color:#00725c;outline-color:#008266}
+button.on{color:white;background:#136651;border-color:#136651}input{flex:1;min-width:220px}
+h1,h2,h3,p{margin:0 0 .55em}h1{font:normal clamp(30px,4vw,48px)/1.13 Georgia,serif;letter-spacing:-.03em;max-width:940px}
+h2{font-size:21px;margin-top:24px}h3{font-size:17px}p{max-width:76ch}a{color:#006850;text-decoration-thickness:1px;text-underline-offset:3px}
+.kicker,th,small,code,.mono{font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
+.kicker,th{font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:650}
+.kicker{color:#427266;margin-bottom:8px}small,.muted{color:#586965}.muted{font-size:14px}
+.lead{font-size:19px;color:#415953;max-width:66ch}section{padding:20px 0;border-top:1px solid #d7dcd8;margin-top:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:13px;margin:17px 0}
+.card,details,.note{background:#fff;border:1px solid #dce1dc;padding:19px;border-radius:9px;min-width:0}
+.card strong{font:34px/1.15 Georgia,serif;display:block;margin:7px 0}.note{border-left:4px solid #bc632e;background:#fff9f0;margin:18px 0}
+.map{background:#e8f2ed;border-left:4px solid #287b63;padding:18px;margin:17px 0}
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.55;text-align:left;background:white}
+td,th{padding:10px 12px;vertical-align:top;border-bottom:1px solid #dde2df}th{background:#e8eeea;color:#354b45}
+td:first-child{min-width:145px}td{max-width:510px}tr:hover td{background:#f2f7f4}summary{cursor:pointer;font-weight:600}details{margin:9px 0;padding:13px 15px}
+details[open] summary{margin-bottom:14px}code{color:#224c44}.cols code{font-size:14px}
+.scroll{overflow:auto;max-width:100%}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:15px 0}
+.bad{color:#914518}main,td,details,.card{overflow-wrap:anywhere}nav button{font-size:14px}li{margin:4px 0}
+footer{padding-top:30px;font-size:13px;color:#65736e}footer a{color:inherit}
+@media(max-width:680px){header{gap:7px}header small{margin:0;width:100%}main{padding:14px 14px 50px}nav input{flex-basis:100%}td,th{padding:9px}td:first-child{min-width:115px}nav button{padding:8px 10px}.cols,.cols tbody,.cols tr,.cols td{display:block}.cols th{display:none}.cols td{max-width:100%;border:none;padding:6px 12px}.cols tr{padding:8px 0;border-bottom:1px solid #dde2df}}
+</style></head>
+<body><header><strong>NUKE</strong> <span>System book</span><small id="meta"></small></header>
+<main><nav id="nav"></nav><article id="view"></article>
+<footer id="foot"></footer></main>
+<script>
+'use strict';
+const book=/*BOOK*/null;
+const C=book.coverage,O=book.objects,Q=book.questions, ids=Object.keys(O);
+const E=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const n=x=>x.toLocaleString('en-US'),pct=(a,b)=>b?(100*a/b).toFixed(1)+'%':'—';
+const a=(id,txt)=>'<a href="#'+E(encodeURIComponent(id))+'">'+E(txt??id)+'</a>';
+const small=x=>'<small>'+E(x)+'</small>', p=x=>'<p>'+E(x)+'</p>', h=x=>'<h2>'+E(x)+'</h2>';
+const code=x=>'<code>'+E(x)+'</code>', warn=x=>'<div class="note">'+E(x)+'</div>';
+const fold=(label,inside)=>'<details><summary>'+E(label)+'</summary>'+inside+'</details>';
+const list=arr=>'<ul>'+arr.map(x=>'<li>'+x+'</li>').join('')+'</ul>';
+const table=(heads,rows,cls='')=>'<div class="scroll"><table class="'+cls+'"><thead><tr>'+heads.map(x=>'<th>'+E(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+const block=(title,body)=>'<div class="card"><div class="kicker">'+E(title)+'</div>'+body+'</div>';
+const label=x=>'<div class="kicker">'+E(x)+'</div>';
+const main=document.querySelector('#view'),nav=document.querySelector('#nav');
+const items=[['home','Overview'],['questions','Decisions'],['objects','Tables & views'],['mechanisms','Routines & types'],['gaps','Gaps']];
+document.querySelector('#meta').textContent='PRIVATE   /   '+book.at.slice(0,10)+'   ·   PostgreSQL '+book.postgres;
+document.querySelector('#foot').innerHTML='Read-only catalog · '+E(book.at)+' · Source checkout '+code(book.commit.slice(0,12))+
+  '. Local copy. An entry can change between readings. Historical descriptions and code references require verification.';
+function home(){
+ const t=C.public,b=C.backup_names,missing=t.columns-t.native_columns;
+ return label('01   /   How the system serves people')+'<h1>What can someone actually do?</h1>'+
+ '<p class="lead">Start with a decision. Follow it to the records, rules and code that support it. Check where the evidence ends.</p>'+
+ '<div class="grid">'+
+ block('Repair work', '<h3>'+a('public.vehicle_observations','Will a shop see my request?')+'</h3>'+p('A customer can post a need. A listing can be discoverable without any provider having received it.')+a('public.work_orders','Follow the request →'))+
+ block('Agent continuity','<h3>'+a('public.agent_tasks','Who knows when work is done?')+'</h3>'+p('A reported result can release a dependency. The customer’s outcome needs a separate check.')+a('public.agent_tasks','Inspect the queue →'))+
+ block('Production history','<h3>'+a('S29','How rare is this configuration?')+'</h3>'+p('Compare the population built with the vehicles that can be identified. Repeated sightings can overstate survival.')+a('S29','Inspect the question →'))+
+ '</div>'+h('What the database already knows')+
+ '<div class="grid">'+block('Current registered questions','<strong>'+C.questions+'</strong>'+p(C.beneficiaries+' with a named beneficiary · '+C.tests+' linked to a test rule. Proposed checks are labeled separately.')+a('questions','All decisions'))+
+ block('Tables across '+Object.keys(C.by_schema).length+' schemas','<strong>'+n(C.all.tables)+'</strong>'+p(n(C.all.columns)+' fields. '+n(C.all.traces)+' tables have a sourced explanation here. Coverage of business purpose remains incomplete.')+a('objects','Browse the catalog'))+
+ block('Public column comments','<strong>'+pct(t.native_columns,t.columns)+'</strong>'+p(n(b.columns-b.native_columns)+' of '+n(missing)+' gaps are in tables named with a backup or bak token. Names alone cannot establish function.')+a('gaps','Inspect the gaps'))+'</div>'+
+ '<section>'+label('How to use this book')+p('Native descriptions come from PostgreSQL. Sourced explanations connect code to a person’s decision. A proposed check is a way to challenge that explanation. Only an observed result can establish success.')+
+ p('The catalog can identify a relationship, a role or a constraint. It cannot certify who acted, whether the action helped or whether anyone paid for it.')+'</section>';
+}
+function gauge(){
+ return label('Coverage by namespace')+'<h1>Where the explanation ends</h1>'+p('Counts cover ordinary and partitioned tables. Child partitions, views, sequences, foreign tables and system catalogs are outside the denominators. A native comment can be stale or incomplete.')+
+ table(['Schema','Tables','Described','Columns','Described','Sourced traces'],Object.entries(C.by_schema).sort((a,b)=>b[1].tables-a[1].tables).map(([k,t])=>[a('objects/'+k,k),n(t.tables),n(t.native_tables)+' · '+pct(t.native_tables,t.tables),n(t.columns),n(t.native_columns)+' · '+pct(t.native_columns,t.columns),n(t.traces)]))+
+ h('Separate gaps to investigate')+list([a('objects/?native','Missing table comments'),a('objects/?trace','Tables without a sourced explanation'),a('objects/?backup','Names containing backup or bak'),a('objects/?linked','Tables linked to a registered question'),a('objects/?reviewed','Tables with sourced explanations')])+
+ p('Across public tables, '+n(C.shape_only.tables)+' backup names have one comparison table with the same names and types for at least five fields after excluding audit fields. A comparison does not certify ancestry or safety to delete.')+
+ fold('Unmatched registry declarations · '+book.unmatched_owners.length,p('These declarations did not match a public relation and named column in this reading. Check for aliases or retired objects.')+
+ table(['Declared relation','Field','Owner'],book.unmatched_owners.map(x=>[E(x.table_name),E(x.column_name),E(x.owned_by)])));
+}
+function question(k){
+ let q=Q[k],t=q.proposal;
+ return label(k+'   /   version '+q.version+'   /   '+q.status)+'<h1>'+E(q.name)+'</h1><p class="lead">'+E(q.question)+'</p>'+
+ p('Recorded beneficiary · '+(q.who_cares||'Unknown'))+p('Registered pass rule · '+(q.pass_rule||'No linked rule'))+
+ small('Registry source · '+q.source)+
+ (t?'<div class="map">'+label('Proposed interpretation · unverified')+'<h3>'+E(t.role)+'</h3>'+p(t.decision)+'<b>Counterexample to check</b>'+p(t.negative_case)+'</div>':'')+
+ h('What this question needs')+p('These are declared needs. A reference does not prove that the input is complete, current or shown to a user.')+
+ table(['Layer','Kind','Declared need','Catalog link'],q.needs.map(x=>[E(x.layer),E(x.kind),E(x.name),x.present?a(x.relation):x.present===false?'Unresolved':Q[x.name]?a(x.name):'No table link']));
+}
+function fields(key,t){
+ let controls='<div class="row"><input type="search" id="column" placeholder="Find a column or meaning" aria-label="Filter columns"><span id="found"></span></div>';
+ let rows=t.fields.map(f=>{
+   const note=t.trace?.columns[f.name],native=f.doc;
+   const facts=t.constraints.filter(k=>k.cols.includes(f.name)).map(k=>{
+     let i=k.cols.indexOf(f.name);
+     return k.kind==='f'?a(k.target)+' · '+code(k.refs[i])+(k.valid?'':' · validation pending')+(k.cols.length>1?' · composite key':''):
+        E(({p:'Primary key',c:'Check',u:'Unique constraint',x:'Exclusion'}[k.kind]||k.kind)+' · '+k.name)});
+   const v=t.views.filter(v=>v.cols.includes(f.name)).map(v=>a(v.key));
+   const ow=t.owners.filter(o=>o.column_name===f.name);
+   const answer=(native?p(native):small('No native comment'))+(note?label('Sourced note')+p(note):'')+
+     ow.map(o=>p('Declared owner · '+o.owned_by+' · '+(o.description||''))).join('')+
+     (facts.length?'<div>'+facts.join('<br>')+'</div>':'')+
+     (v.length?fold(v.length+' dependent views',list(v)):'');
+   return [code(f.name)+'<br>'+small(f.type)+'<br>'+small((f.required?'NOT NULL':'nullable in catalog')+(f.generated?' · generated':f.identity?' · identity':f.has_default?' · default':'')),answer];
+ });
+ return h('Fields · '+t.fields.length)+controls+table(['Field and storage','Meaning, rules and evidence'],rows,'cols');
+}
+function objectPage(k){
+ const t=O[k],x=t.trace;
+ const links=Object.entries(t.pointers||{}).map(([tag,l])=>'<b>'+E(tag)+'</b>'+list(l.map(code))).join('');
+ return label(t.label+(t.child?' · partition child':'')+'   /   '+t.fields.length+' fields')+'<h1>'+E(k)+'</h1>'+
+ (x?'<p class="lead">'+E(x.purpose)+'</p><div class="map">'+label('Decision · sourced interpretation')+p(x.decision)+'</div>'+
+ '<div class="grid">'+block('How it gets here',p(x.writer))+block('Who can use it',p(x.reader))+'</div>'+
+ '<div class="note"><b>What this cannot establish</b>'+p(x.limits)+'<b>Counterexample to check</b>'+p(x.negative_case)+'</div>'+
+ fold('Source references · '+x.sources.length,list(x.sources.map(code))):warn('The source-to-user explanation is unresolved. Inspect who writes this record and verify an allowed and an excluded case at its reader.'))+
+ (t.doc?fold('Native description',p(t.doc)):small('Table comment missing'))+
+ (t.questions.length?h('Registered questions')+list(t.questions.map(id=>a(id,id+' · '+Q[id].question))):'')+
+ (t.analogue?'<div class="note">Compare the matching field types in '+a(t.analogue)+'. The origin of the rows is unverified.</div>':'')+
+ fold('Ownership, access and activity',p('Row security · '+(t.rls?'enabled':'not enabled')+(t.forced?' · forced':'')+'. Access also depends on role, grants and actual policy logic.')+
+ (t.atlas?p('Atlas activity · '+t.atlas.activity+' · Last recorded write · '+(t.atlas.last_write||'unknown')):'')+
+ (t.owners.length?table(['Field','Declared writer','Route'],t.owners.map(o=>[E(o.column_name||'whole table'),E(o.owned_by),E(o.write_via||'unspecified')+(o.do_not_write_directly?' · direct write restricted':'')])):p('No matched registry declaration.'))+
+ list(t.policies.map(y=>code(y.name)+' · '+E(y.command))))+
+ fold('Connected records and views',list(t.incoming.map(c=>a(c.source)+' · '+E(c.cols.join(', '))+' → '+E(c.refs.join(', '))))+
+ list(t.uses.map(v=>'Reads '+a(v.key)))+list(t.views.map(v=>'Used by '+a(v.key))))+
+ fold('Constraints, triggers and indexes',list(t.constraints.map(y=>code(y.name)+' · '+E(y.cols.join(', '))+(y.valid?'':' · not validated')))+
+ list(t.triggers.map(y=>code(y.name)+' → '+E(y.routine||y.fn)+' · '+E(y.enabled)))+
+ list(t.indexes.map(y=>code(y.name)+' · '+E(y.cols.map(c=>c||'expression').join(', '))+(y.valid?'':' · invalid'))))+
+ (links?fold('Possible code references',p('Up to three text matches per category in this checkout. A match can be historical, illustrative or unrelated. Follow the actual code before acting.')+links):'')+
+ (t.fields.length?fields(k,t):'');
+}
+function draw(){
+ const route=decodeURIComponent(location.hash.slice(1))||'home';
+ let tab=O[route]?'objects':Q[route]?'questions':route.split('/')[0];
+ nav.innerHTML=items.map(([id,name])=>'<button class="'+(id===tab?'on':'')+'" data-key="'+id+'">'+name+'</button>').join('');
+ nav.querySelectorAll('button').forEach(b=>b.onclick=()=>{location.hash=b.dataset.key});
+ if(O[route]){
+    main.innerHTML=objectPage(route);
+    const field=document.querySelector('#column');
+    if(field)field.oninput=()=>{
+      let kept=0;
+      for(const row of main.querySelectorAll('.cols tbody tr')){
+        row.hidden=!row.textContent.toLowerCase().includes(field.value.toLowerCase());
+        row.style.display=row.hidden?'none':'';
+        if(!row.hidden)kept++;
+      }
+      document.querySelector('#found').textContent=kept+' matches';
+    };
+ }else if(Q[route])main.innerHTML=question(route);
+ else if(tab==='home')main.innerHTML=home();
+ else if(tab==='gaps')main.innerHTML=gauge();
+ else{
+    const mode=route.split('/')[1]||'',isQ=tab==='questions',isR=tab==='mechanisms';
+    const filter={'?backup':'Backup name','?trace':'No sourced trace','?linked':'Linked to registry','?reviewed':'Sourced explanations','?native':'Missing comments'};
+    const tags=Object.keys(filter).concat([...new Set(ids.map(k=>O[k].ns))].sort());
+    main.innerHTML='<h1>'+(isQ?'Decisions':isR?'Routines & types':'Tables & views')+'</h1>'+
+      p(isQ?'Each question retains its registered version. Proposed decisions and exclusion cases are review material.':isR?'Signatures and declared types only. Routine bodies and policy expressions stay outside the book.':'Search names, fields and explanations. Select a record to see its sources and limits.')+
+      '<div class="row"><input type="search" id="search" placeholder="Search the book" aria-label="Search">'+
+      (isQ||isR?'':'<select aria-label="Filter objects" id="filter"><option value="">All objects</option>'+tags.map(t=>'<option value="'+E(t)+'" '+(t===mode?'selected':'')+'>'+E(filter[t]||t)+'</option>').join('')+'</select>')+
+      '<span id="number"></span></div><div id="results"></div><div id="pages" class="row"></div>';
+    const input=main.querySelector('input'),select=main.querySelector('select');
+    let page=0;
+    const items=isQ?Object.keys(Q):isR?book.routines.concat(book.types):ids;
+    const search=items.map(i=>isQ?JSON.stringify(Q[i]).toLowerCase():isR?JSON.stringify(i).toLowerCase():
+       [i,O[i].doc,O[i].trace?.purpose,O[i].trace?.decision,...O[i].fields.map(f=>f.name)].join(' ').toLowerCase());
+    function update(){
+       const filter=select?.value,term=input.value.toLowerCase().trim();
+       const hits=items.filter((k,i)=>{
+          if(term&&!search[i].includes(term)&&!(isQ&&k.toLowerCase().includes(term)))return false;
+          if(!filter)return true;
+          const o=O[k];
+          if(!filter.startsWith('?'))return o.ns===filter;
+          return o.base&&({'?native':!o.doc,'?trace':!o.trace,'?backup':o.backup,'?linked':o.questions.length,'?reviewed':!!o.trace})[filter];
+       });
+       const count=50, start=page*count;
+       document.querySelector('#number').textContent=n(hits.length)+' results';
+       document.querySelector('#results').innerHTML=table(isQ?['Question','Who would act','Evidence']:isR?['Name','Signature or values','Comment']:['Object','What it records','Described fields'],
+        hits.slice(start,start+count).map(k=>{
+         if(isQ){const q=Q[k];return [a(k,k+'  '+q.name)+'<br>'+E(q.question),E(q.who_cares||q.proposal?.role||'Unknown')+'<br>'+small(q.who_cares?'Registered':'Proposed'),q.pass_rule?'Linked pass rule':'No linked rule']}
+         if(isR)return [code(k.ns+'.'+k.name),E(k.args??k.labels.join(', ')),E(k.doc||'Unknown')];
+         const o=O[k],txt=o.trace?.purpose||o.doc;
+         return [a(k)+'<br>'+small(o.label),txt?E(txt.slice(0,200)+(txt.length>200?'…':'')):small('Purpose unresolved'),n(o.fields.filter(f=>f.doc).length)+' / '+n(o.fields.length)]
+        }));
+       const bar=document.querySelector('#pages');
+       bar.innerHTML=(page?'<button id="prev">Previous</button>':'')+(start+count<hits.length?'<button id="next">Next 50</button>':'');
+       bar.querySelectorAll('button').forEach(b=>b.onclick=()=>{page+=b.id==='next'?1:-1;update();scrollTo(0,0)});
+    }
+    input.oninput=()=>{page=0;update()};if(select)select.onchange=()=>{location.hash='objects/'+select.value};
+    update();
+ }
+ scrollTo(0,0);
+}
+addEventListener('hashchange',draw);draw();
+</script></body></html>

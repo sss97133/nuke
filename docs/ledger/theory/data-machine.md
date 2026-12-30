@@ -687,6 +687,26 @@ fed by the cron `bat-live-pull` (live lots) and the `import_queue` backfill; `ve
 (`BAT-LIVE-BIDS`, hourly); `scripts/discovery/repair-backlog.sql` (the ranked model backlog from the atlas,
 read-only; case ledger §12).
 
+**From a field to a decision.** Read the current question, the actor who needs its answer,
+the writer, the permission-aware reader and a case that must stay separate. A native comment
+can explain the field while the user still cannot complete the action. An independent check
+of that action and its counterexample is the evidence for closing the work.
+
+```sh
+out="$HOME/nuke-logs/pg-purpose/$(date +%F)"
+python3 scripts/discovery/purpose-book.py --out "$out" --refresh
+python3 scripts/discovery/purpose-book.py --out "$out" --lookup public.work_orders.request_observation_id
+```
+
+Open `Nuke.html` in that private folder or query a table, field or stack ID with `--lookup`.
+The read-only query joins the catalog to the atlas, pipeline owners, current stack needs and
+registered pass rules. A code search hit is a lead. Keep reusable explanations with their
+repository source locators in `scripts/discovery/purpose-traces.json`. A private
+`*-trace.json` in the output directory can supply more detail in the same format.
+Changed source files require review before using a new set of source hashes.
+The generator distinguishes missing comments, unknown purpose and untested outcomes.
+Keep all exports private. Check the counts separately with `scripts/discovery/purpose-coverage.sql`.
+
 **Owner buying question, 2026-10-08 (§13.10).** Separate the mileage number's reassurance to a later buyer
 from confidence in a vehicle bought for personal use. Maintenance, usage, storage, exposure and condition
 testimony must become reachable from retained descriptions, comments and images before assigning economic
