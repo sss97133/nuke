@@ -13,8 +13,9 @@ struct ProfileButton: View {
 struct MarketHomeView: View {
     let visible: Bool
     let profile: () -> Void
-    private enum Page: Hashable { case auctions, asking, sales, make(String) }
+    private enum Page: Hashable { case auctions, asking, sales }
     @State private var reads = MarketReads()
+    @State private var sales = MarketSales()
     @State private var path: NavigationPath
     @State private var readingSales: Bool
 
@@ -39,8 +40,7 @@ struct MarketHomeView: View {
         // Every push uses the same value-based stack, including the first one.
         // Mixing an item presentation with a lot link loses the board underneath.
         NavigationStack(path: $path) {
-            MarketNowView(visible: visible && path.isEmpty, reads: reads, openAuctions: { path.append(Page.auctions) },
-                          openSales: { make in readingSales = true; path.append(make.map(Page.make) ?? .sales) })
+            MarketNowView(visible: visible && path.isEmpty, reads: reads, openAuctions: { path.append(Page.auctions) })
                 .navigationTitle("Market")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -51,7 +51,7 @@ struct MarketHomeView: View {
                             .accessibilityIdentifier("market.asks")
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Sold") { readingSales = true; path.append(Page.sales) }
+                        Button("Sold") { readingSales = true; sales.start(); path.append(Page.sales) }
                             .accessibilityLabel("Confirmed sales")
                             .accessibilityIdentifier("market.sales")
                     }
@@ -60,8 +60,7 @@ struct MarketHomeView: View {
                     switch page {
                     case .auctions: LiveBoardView().navigationTitle("Auctions").navigationBarTitleDisplayMode(.inline)
                     case .asking: CapturedListingsView().navigationTitle("Asking prices").navigationBarTitleDisplayMode(.inline)
-                    case .sales: LedgerMapView()
-                    case .make(let make): LedgerMapView(make: make, makes: reads.makes.value ?? [])
+                    case .sales: MarketSoldView(sales: sales)
                     }
                 }
                 .navigationDestination(for: MarketActivityRoute.self) { activity in

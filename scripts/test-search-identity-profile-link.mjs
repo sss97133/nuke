@@ -31,13 +31,14 @@ const profiles = [
   { username: 'wrong-handle', external_identity_id: 'id-unseen', total_comments: 77 },
 ];
 
-function handlerFixture({ failProfile = false, profileRows = profiles } = {}) {
+function handlerFixture({ failProfile = false, profileRows = profiles, names = [] } = {}) {
   const requests = [];
   let handler;
   async function fixtureFetch(input) {
     const url = new URL(typeof input === 'string' ? input : input.url ?? input.href);
     requests.push(url);
     const table = url.pathname.split('/').at(-1);
+    if (url.pathname.endsWith('/rpc/find_auction_name')) return Response.json({ names });
     assert.ok(['external_identities', 'bat_user_profiles'].includes(table), 'Unexpected table request');
     if (table === 'bat_user_profiles' && failProfile) {
       return Response.json({ code: 'XX000', message: 'Synthetic profile query failure' }, { status: 400 });
@@ -45,6 +46,7 @@ function handlerFixture({ failProfile = false, profileRows = profiles } = {}) {
     let rows = table === 'external_identities' ? identities : profileRows;
     for (const [key, value] of url.searchParams) {
       if (value.startsWith('eq.')) rows = rows.filter((row) => row[key] === value.slice(3));
+      if (value.startsWith('in.(')) rows = rows.filter((row) => value.slice(4, -1).split(',').includes(row[key]));
       if (value === 'is.null') rows = rows.filter((row) => row[key] == null);
       if (value.startsWith('ilike.')) {
         const needle = value.slice(6).replaceAll('%', '').toLowerCase();
@@ -142,4 +144,35 @@ test('unknown and legacy metrics remain unknown; published coverage qualifies me
   assert.equal(measured.source_like_points, 0);
   assert.equal(measured.trust_score, null, 'Source likes never become calibrated trust');
   assert.equal(measured.basis.coverage.eligible_closed_presentations, 1);
+});
+
+test('names come in the order of the database lookup, for the house asked for, without the ones already taken', async () => {
+  const names = [
+    { id: 'id-unseen', house: 'bat', exact: true, taken: false },
+    { id: 'id-cb', house: 'carsandbids', exact: true, taken: false },
+    { id: 'id-legacy', house: 'bat', exact: false, taken: true },
+    { id: 'id-bat', house: 'bat', exact: false, taken: false },
+  ];
+  const { handler, requests } = handlerFixture({ names });
+  const ask = async (body) => (await handler(new Request('https://fixture.invalid/search', {
+    method: 'POST', body: JSON.stringify(body),
+  }))).json();
+  const result = await ask({ query: 'shared', platform: 'bat' });
+  assert.deepEqual(result.results.map((row) => row.id), ['id-unseen', 'id-bat']);
+  assert.equal(result.exact_match_claimed, false);
+  assert.ok(!requests.some((url) => url.searchParams.get('handle')?.startsWith('ilike')), 'A found name is not searched twice');
+  assert.deepEqual((await ask({ query: 'shared', platform: 'bat', limit: 1 })).results.map((row) => row.id), ['id-unseen']);
+});
+
+test('the exact name in other hands is said, and a name the lookup does not know is looked for by spelling', async () => {
+  const taken = handlerFixture({ names: [{ id: 'id-bat', house: 'bat', exact: true, taken: true }] });
+  const ask = async ({ handler }, body) => (await handler(new Request('https://fixture.invalid/search', {
+    method: 'POST', body: JSON.stringify(body),
+  }))).json();
+  assert.equal((await ask(taken, { query: 'shared', platform: 'bat' })).exact_match_claimed, true);
+  assert.equal((await ask(taken, { query: 'shared', platform: 'carsandbids' })).exact_match_claimed, false);
+  const unknown = handlerFixture();
+  const result = await ask(unknown, { query: 'legacy', platform: 'bat' });
+  assert.deepEqual(result.results.map((row) => row.id), ['id-legacy']);
+  assert.ok(unknown.requests.some((url) => url.searchParams.get('handle') === 'ilike.%legacy%'));
 });

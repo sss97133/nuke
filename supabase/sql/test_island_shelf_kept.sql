@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: scripts/ci/run-db-contracts.sh test_island_shelf_kept.sql
--- Proves 20261230151800_island_shelf_kept.sql, with the job as 20261230223000_island_shelf_open_stores.sql writes it: the list a phone reads is the counted one, kept; it changes when the job runs and not before;
+-- Proves 20261230151800_island_shelf_kept.sql, with the job as 20261230214210_island_shelf_sold.sql writes it, the last of its three versions: the list a phone reads is the counted one, kept; it changes when the job runs and not before;
 -- a photograph shows only while a piece on that very shop's shelf carries it, the chosen ones first, and a daily feed fills the places left;
 -- kinds are the shop's own words for its goods; read_on is the island's day; a shelf that is gone leaves; a list that misses a shelf fails
 -- the job's check; a phone can read the list and change nothing.
@@ -100,10 +100,12 @@ INSERT INTO public.organizations (id, business_name) SELECT s::uuid, 'chosen' FR
 SELECT string_agg(s::text, E'\n' ORDER BY s.shelf_org_id) AS counted FROM public.v_island_shelf s \gset
 \ir ../migrations/20261230151800_island_shelf_kept.sql
 \ir ../migrations/20261230223000_island_shelf_open_stores.sql
+CREATE TABLE island.shelf_place (shelf_org_id uuid, found text, place_org_id uuid); -- the findings, tested in test_island_shops_on_map.sql
+\ir ../migrations/20261230214210_island_shelf_sold.sql
 RESET lock_timeout; RESET statement_timeout;
 
 SELECT ok('the list says what the count said before it was moved', :'counted' = string_agg((SELECT x FROM (SELECT s.shelf_org_id, s.org_id, s.offers, s.pieces, s.as_of, s.sections) x)::text, E'\n' ORDER BY s.shelf_org_id)
-   AND :'counted' = (SELECT string_agg(c::text, E'\n' ORDER BY c.shelf_org_id) FROM public.island_shelf_count c)) FROM public.v_island_shelf s;
+   AND :'counted' = (SELECT string_agg((SELECT x FROM (SELECT c.shelf_org_id, c.org_id, c.offers, c.pieces, c.as_of, c.sections) x)::text, E'\n' ORDER BY c.shelf_org_id) FROM public.island_shelf_count c)) FROM public.v_island_shelf s;
 SELECT ok('every chosen photograph is one address on one server, each shop''s from 1 up, the first at least 600 px wide',
           count(*) > 150 AND count(*) FILTER (WHERE split_part(p.shown, '/', 3) <> split_part(p.on_piece, '/', 3)) = 0 AND count(*) FILTER (WHERE p.place = 1 AND p.width < 600) = 0
           AND bool_and(p.place = p.nth)) FROM (SELECT *, row_number() OVER (PARTITION BY org_id ORDER BY place) AS nth FROM island.shelf_photo) p;
@@ -151,8 +153,8 @@ SELECT ok('a shelf with nothing on it leaves the list', window_of('gone') IS NUL
 SELECT ok('a shop put on the map, or taken off it, is found there', (SELECT org_id = o('other') FROM public.v_island_shelf WHERE shelf_org_id = o('other')) AND (SELECT org_id IS NULL FROM public.v_island_shelf WHERE shelf_org_id = o('hand')));
 RESET ROLE;
 SELECT ok('and the list still says what the count says', :'status' = 'passed' AND NOT EXISTS (
-  (SELECT shelf_org_id, org_id, offers, pieces, as_of, sections FROM public.v_island_shelf) EXCEPT (SELECT * FROM public.island_shelf_count)) AND NOT EXISTS (
-  (SELECT * FROM public.island_shelf_count) EXCEPT (SELECT shelf_org_id, org_id, offers, pieces, as_of, sections FROM public.v_island_shelf)));
+  (SELECT shelf_org_id, org_id, offers, pieces, as_of, sections, sold FROM public.v_island_shelf) EXCEPT (SELECT * FROM public.island_shelf_count)) AND NOT EXISTS (
+  (SELECT * FROM public.island_shelf_count) EXCEPT (SELECT shelf_org_id, org_id, offers, pieces, as_of, sections, sold FROM public.v_island_shelf)));
 
 -- A phone reads the list, and nothing behind it, and changes nothing.
 CREATE FUNCTION public.refused(stmt text) RETURNS boolean LANGUAGE plpgsql AS
@@ -194,5 +196,5 @@ RESET ROLE;
 
 -- A count that misses a shelf is heard.
 CREATE OR REPLACE VIEW public.island_shelf_count WITH (security_invoker = true) AS
-  SELECT s.shelf_org_id, s.org_id, s.offers, s.pieces, s.as_of, s.sections FROM public.island_shelf_board s WHERE s.shelf_org_id <> o('fed');
+  SELECT s.shelf_org_id, s.org_id, s.offers, s.pieces, s.as_of, s.sections, s.sold FROM public.island_shelf_board s WHERE s.shelf_org_id <> o('fed');
 SELECT ok('a list that misses a shelf fails the job''s check', public.island_shelf_board_keep() ->> 'status' = 'failed');

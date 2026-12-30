@@ -15,3 +15,9 @@ export function purplewaveDescription(rawDescription: unknown, rawVin: unknown) 
   return { description, vin, vin_evidence: { status: vinStatus, candidates,
     native_field: native ? "vin" : null, description_label: labels.length ? "VIN" : null } };
 }
+
+/** The lot's name as the house writes it ("2022 RAM 2500 Crew Cab pickup truck"), or null when the first line is not one. */
+export function purplewaveName(rawDescription: unknown, year: number | null): string | null {
+  const line = typeof rawDescription === "string" ? htmlToText(rawDescription).trim().split("\n")[0].trim() : "";
+  return year && line.startsWith(`${year} `) && line.length <= 120 ? line : null;
+}

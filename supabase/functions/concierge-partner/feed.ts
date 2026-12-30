@@ -11,7 +11,11 @@
  *             It goes by who asks and from where: on 2026-12-30 five shops refused this reader run on a Mac, and the deployed
  *             function then read the first two it asked to their end, unsigned. Any other "too many" is waited out for the time the
  *             shop asks, up to a minute and twice at most. Requests go out under the runtime's own name, from the function's address.
+ *   Open      A shop that did not sign up (concierge_partner_connections.open_store) is asked only for what its robots.txt allows, read
+ *             first each time, at the pace it names. Its no is the end of it: 401, 403, 451, a request to sign, or a robots.txt that
+ *             closes the feed. concierge_partner_miss leaves the shop alone from then on.
  */
+import { robots } from "./robots.ts";
 
 export type Io = {
   get: (url: string, init: RequestInit) => Promise<Response>;
@@ -20,7 +24,7 @@ export type Io = {
 };
 
 type Variant = {
-  id: number; price: string; sku?: string | null; compare_at_price?: string | null;
+  id: number; price: string; title?: string; sku?: string | null; compare_at_price?: string | null;
   /** The public feed says it; the Admin API gives the stock behind it instead. */
   available?: boolean; inventory_management?: string | null; inventory_policy?: string; inventory_quantity?: number;
 };
@@ -41,9 +45,10 @@ export type Piece = {
 
 /** Stored on the run (concierge_partner_sync_runs.reading). */
 export type Reading = {
-  method: "shopify_public_feed" | "shopify_admin_api" | "woocommerce_store_api";
+  method: "shopify_public_feed" | "shopify_admin_api" | "shopify_products_json" | "woocommerce_store_api"; // the last two: an open store
   published: number | null; country: string | null; currency: string | null;
   other_language?: number; // listings of a translated store left out, and not counted in published
+  unlisted?: number; // pieces an open shop counts and its feed does not have, not counted in published either
   pages: number; ended: boolean; waited_s: number;
   witness?: { external_id: string; price: number | null; price_currency: string | null; url: string };
   stopped?: string;
@@ -116,20 +121,52 @@ export const amount = (raw: string | null | undefined): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-export function pieceOf(p: Product, shop: string, readAt: string): Piece {
+const tagsOf = (p: Product) => (typeof p.tags === "string" ? p.tags.split(",") : p.tags ?? []).map(text).filter((t) => t !== null);
+
+/** The time an option is for, when its name says one: "Half Day / St Barth", "1h30", "2 hours". Not "Day", "90H" (a cup size) or "30 ml". */
+export function timeOf(title: string | undefined): string | null {
+  const t = (title ?? "").toLowerCase();
+  const [, part] = t.match(/\b(half|full|demi)[- ]?(?:day|journ[ée]e)/) ?? [];
+  if (part) return part === "full" ? "day" : "half day";
+  const [, n, unit, more] = t.match(/\b(\d+(?:[.,]5)?) ?(h|hours?|hrs?|heures?) ?([0-5]\d)?\b/) ?? [];
+  if (n && (unit !== "h" || parseInt(n) <= 12)) return more ? `${n} h ${more}` : n === "1" ? "hour" : `${n} hours`;
+  const [, minutes] = t.match(/\b(\d+) ?(?:minutes?|mins?)\b/) ?? [];
+  return minutes ? `${minutes} minutes` : null;
+}
+
+/**
+ * The option a piece's price is taken from, and what that price buys: the first option, one piece. An open shop may hire things out, by the
+ * half day and by the day. Then it is the first option that names its time, and none where only the tags say that it is for hire.
+ */
+function offerOf(p: Product, open: boolean): { option?: Variant; per: string } {
   const variants = p.variants ?? [];
-  const tags = (typeof p.tags === "string" ? p.tags.split(",") : p.tags ?? []).map(text).filter((t) => t !== null);
+  if (open) {
+    for (const option of variants) {
+      const per = timeOf(option.title);
+      if (per) return { option, per };
+    }
+    if (tagsOf(p).some((t) => /^(half|full)[- ]?day$/i.test(t))) return { per: "each" };
+  }
+  return { option: variants[0], per: "each" };
+}
+
+export function pieceOf(p: Product, shop: string, readAt: string, open = false): Piece {
+  const variants = p.variants ?? [], tags = tagsOf(p), { option, per } = offerOf(p, open);
   const images = (p.images ?? []).slice(0, 4).map((i) => i.src);
+  const prices = variants.map((v) => amount(v.price) ?? 0).filter(Boolean), low = Math.min(...prices), high = Math.max(...prices);
   return {
     name: text(p.title) ?? p.handle ?? String(p.id),
     description: plain(p.body_html),
     kind: kindOf(p.product_type),
-    price: amount(variants[0]?.price),
+    price: amount(option?.price) || null, // "0.00" is how a shop says that it gives none
+    ...(per !== "each" && { price_unit: per }),
     media: images.length ? { images } : {},
     structured_data: {
       product_type: text(p.product_type), vendor: text(p.vendor), tags, sku: text(variants[0]?.sku),
-      compare_at_price: amount(variants[0]?.compare_at_price) || null, // "0.00" is Shopify's "not set"
+      compare_at_price: amount(option?.compare_at_price) || null, // "0.00" is Shopify's "not set"
       variants: variants.length, availability: availability(variants, tags), published_at: text(p.published_at),
+      ...(per !== "each" && { option: text(option?.title) }),
+      ...(open && option === variants[0] && per === "each" && low < high && { price_min: low, price_max: high }),
     },
     observed_at: readAt,
     provenance: { external_id: String(p.id), url: p.handle ? `https://${shop}/products/${p.handle}` : `https://${shop}` },
@@ -149,15 +186,23 @@ const cartCurrency = (h: Headers) => h.getSetCookie().map((c) => c.match(/^cart_
 
 /**
  * One shop, asked for one page at a time. A refusal stops the run and is written on the reading; "too many" is waited out for the time the shop
- * asks, twice at most.
+ * asks, twice at most. An open store's robots.txt is asked for before anything else; one that nobody can read allows nothing.
  */
-export function asker(shop: string, key: Key, io: Io, reading: Reading) {
+export function asker(shop: string, key: Key, io: Io, reading: Reading, open = false) {
   const start = io.now();
-  let asked = 0, waits = 0;
+  let asked = 0, waits = 0, rules = open ? null : robots("");
   // deno-lint-ignore no-explicit-any
-  return async function ask(path: string, { missingIsFine = false, words = false, pause = PAUSE_MS } = {}): Promise<{ body: any; headers: Headers } | null> {
+  return async function ask(path: string, { missingIsFine = false, words = false } = {}): Promise<{ body: any; headers: Headers } | null> {
+    if (!rules) {
+      rules = robots(""); // for the file itself
+      rules = robots((await ask("/robots.txt", { missingIsFine: true, words: true }))?.body ?? "");
+    }
+    if (!rules.allows(path)) {
+      reading.refused = { status: 200, path: "/robots.txt", at: new Date(io.now()).toISOString(), retry_after_s: null, wants: "left_alone" };
+      throw new Stop(`its robots.txt closes ${path}`);
+    }
     for (;;) {
-      if (asked++) await io.sleep(pause);
+      if (asked++) await io.sleep(Math.max(PAUSE_MS, rules.delay_s * 1000));
       if (io.now() - start > READ_MS) throw new Stop(`out of time before ${path}`);
       let res: Response, raw: string;
       try {
@@ -186,9 +231,8 @@ export function asker(shop: string, key: Key, io: Io, reading: Reading) {
         await io.sleep(wait * 1000);
         continue;
       }
-      reading.refused = {
-        status: res.status, path, at: new Date(io.now()).toISOString(), retry_after_s: said, ...(unsigned && { wants: "signature" as const }),
-      };
+      const wants = open && (unsigned || [401, 403, 451].includes(res.status)) ? "left_alone" as const : unsigned ? "signature" as const : undefined;
+      reading.refused = { status: res.status, path, at: new Date(io.now()).toISOString(), retry_after_s: said, ...(wants && { wants }) };
       throw new Stop(`${path} answered ${res.status}` + (
         unsigned && key ? ": the shop does not take our crawler signature (another domain, or past its date)"
         : unsigned ? ": it asked for a crawler signature, which the shop's owner can make (Shopify admin, Online Store > Preferences > Crawler access)"
@@ -197,26 +241,28 @@ export function asker(shop: string, key: Key, io: Io, reading: Reading) {
   };
 }
 
-export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces: Piece[]; reading: Reading }> {
+export async function readShop(shop: string, key: Key, io: Io, open = false): Promise<{ pieces: Piece[]; reading: Reading }> {
   const reading: Reading = {
-    method: key?.admin ? "shopify_admin_api" : "shopify_public_feed",
+    method: open ? "shopify_products_json" : key?.admin ? "shopify_admin_api" : "shopify_public_feed",
     published: null, country: null, currency: null, pages: 0, ended: false, waited_s: 0,
   };
   const pieces = new Map<string, Piece>(); // by id: a page that shifts while it is read repeats a piece
-  const ask = asker(shop, key, io, reading);
+  const ask = asker(shop, key, io, reading, open);
+  const hasPrice = (p: Product) => Number(offerOf(p, open).option?.price) > 0;
 
   // One piece's own page, up to three in case one is changing price as we read.
   async function witness(products: Product[]): Promise<boolean> {
-    for (const p of products.filter((p) => p.handle && Number(p.variants?.[0]?.price) > 0).slice(0, 3)) {
+    for (const p of products.filter((p) => p.handle && hasPrice(p)).slice(0, 3)) {
+      const { option } = offerOf(p, open);
       const path = `/products/${p.handle}.json?country=${reading.country}`;
       const page = await ask(path, { missingIsFine: true });
       // deno-lint-ignore no-explicit-any
-      const v = page?.body?.product?.variants?.find((v: any) => v.id === p.variants![0].id);
+      const v = page?.body?.product?.variants?.find((v: any) => v.id === option!.id);
       if (!v) continue;
       reading.witness = {
         external_id: String(p.id), price: amount(v.price), price_currency: text(v.price_currency), url: `https://${shop}${path}`,
       };
-      if (reading.witness.price === amount(p.variants![0].price) && reading.witness.price_currency === reading.currency) return true;
+      if (reading.witness.price === amount(option!.price) && reading.witness.price_currency === reading.currency) return true;
     }
     return false;
   }
@@ -240,7 +286,7 @@ export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces
     let next: string | null = key?.admin
       ? `${ADMIN}/products.json?limit=${PAGE}&status=active&published_status=published`
       : `/products.json?limit=${PAGE}&country=${reading.country}&page=1`;
-    let vouched = false;
+    let vouched = false, askedTwice = false;
     while (next) {
       const path: string = next;
       const { body, headers } = (await ask(path))!;
@@ -248,8 +294,12 @@ export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces
       if (currency && currency !== reading.currency) throw new Stop(`${path} answered in ${currency}, and the shop sells in ${reading.currency}`);
       const products: Product[] = body.products;
       if (!Array.isArray(products)) throw new Stop(`${path} answered without products`);
+      if (open && !products.length && pieces.size < (reading.published ?? 0) && !askedTwice) {
+        askedTwice = true;
+        continue; // an end before the shop's own count: the same page once more
+      }
       const readAt = new Date(io.now()).toISOString();
-      for (const p of products) pieces.set(String(p.id), pieceOf(p, shop, readAt));
+      for (const p of products) pieces.set(String(p.id), pieceOf(p, shop, readAt, open));
       reading.pages++;
 
       if (key?.admin) {
@@ -263,14 +313,23 @@ export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces
         reading.ended = next === null;
       } else {
         // Reading on is pointless when no page vouches for the currency: nothing would land.
-        if (!vouched && products.some((p) => Number(p.variants?.[0]?.price) > 0) && !(vouched = await witness(products))) break;
+        if (!vouched && products.some(hasPrice) && !(vouched = await witness(products))) break;
         reading.ended = !products.length || (products.length < PAGE && pieces.size >= (reading.published ?? 0));
         next = reading.ended ? null : `/products.json?limit=${PAGE}&country=${reading.country}&page=${reading.pages + 1}`;
       }
+    }
+    // A shop can count pieces that its feed leaves out. An end seen twice, with nine in ten of them read, is the end.
+    const missing = (reading.published ?? 0) - pieces.size;
+    if (open && reading.ended && missing > 0 && missing * 10 <= reading.published!) {
+      reading.unlisted = missing;
+      reading.published = pieces.size;
     }
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
     reading.stopped = e.message;
   }
-  return { pieces: [...pieces.values()], reading };
+  const all = [...pieces.values()], [vendor, ...others] = new Set(all.map((p) => p.structured_data.vendor));
+  // Every piece is by one maker: the shop sells its own brand, and a brand's page finds the pieces by this key.
+  if (open && reading.ended && vendor && !others.length) for (const p of all) p.structured_data.brand = vendor;
+  return { pieces: all, reading };
 }
