@@ -39,12 +39,14 @@ SELECT pg_temp.say('late-twin', 3, pg_temp.at('12:00:30'), pg_temp.at('12:02:30'
 SELECT pg_temp.ok('a lot filed under two vehicles is one lot', (SELECT (count(DISTINCT lot), sum(bids), round(sum(minutes)::numeric, 1)) = (1, 3, 72.5)
   FROM public.auction_room_lot_pace(pg_temp.at('11:00:00'), pg_temp.at('13:00:00'), '1 hour', '1 day')));
 
--- A bid read off the page an hour later counts, and its final clock is not believed.
+-- A bid read off the page an hour later is not counted, and its final clock is not believed.
 SELECT pg_temp.lot('reread', pg_temp.at('12:03:00'));
 SELECT pg_temp.say('reread', 1, pg_temp.at('11:40:00'), pg_temp.at('12:00:00'));
 SELECT pg_temp.say('reread', 2, pg_temp.at('11:59:30'), pg_temp.at('12:03:00'), 'bid', '1 hour');
 SELECT pg_temp.say('reread', 3, pg_temp.at('12:01:00'), pg_temp.at('12:03:00'));
-SELECT pg_temp.ok('a late row is counted on the clock that stood', (SELECT sum(bids) FILTER (WHERE bin = 1) FROM public.auction_room_lot_pace(pg_temp.at('11:00:00'), pg_temp.at('13:00:00'), '1 hour', '1 day') WHERE lot = 'house.test/listing/reread') = 1);
+SELECT pg_temp.say('reread', 4, pg_temp.at('11:58:30'), pg_temp.at('12:00:30'), 'bid', '100 seconds');
+SELECT pg_temp.ok('a row that landed late neither counts nor sets the clock; one that landed in time does both', (SELECT (sum(bids) FILTER (WHERE bin = 0), sum(bids) FILTER (WHERE bin = 1), sum(bids)) = (1, 1, 3)
+  FROM public.auction_room_lot_pace(pg_temp.at('11:00:00'), pg_temp.at('13:00:00'), '1 hour', '2 minutes') WHERE lot = 'house.test/listing/reread'));
 
 -- Who is not counted: private, deleted, cancelled, a duplicate episode. A parts lot is.
 SELECT pg_temp.lot(k, pg_temp.at('12:00:00')) FROM unnest(ARRAY['private', 'deleted', 'cancelled', 'dup', 'parts']) k;
@@ -59,13 +61,15 @@ SELECT pg_temp.ok('only public, open, single lots, parts among them', (SELECT ar
 
 -- A house whose bids never land as rows gets no row, not a zero.
 SELECT pg_temp.lot('quiet-house', pg_temp.at('12:00:00'), 'other');
-SELECT pg_temp.lot('yesterday', now() - interval '1 day');
-SELECT pg_temp.say('yesterday', 1, now() - interval '1 day 5 minutes', now() - interval '1 day');
+SELECT pg_temp.lot('yesterday', pg_temp.at('12:00:00') + interval '2 days');
+SELECT pg_temp.say('yesterday', 1, pg_temp.at('11:55:00') + interval '2 days', pg_temp.at('12:00:00') + interval '2 days');
+SELECT pg_temp.lot('today', now());
+SELECT pg_temp.say('today', 1, date_trunc('day', now(), 'America/Los_Angeles'), now());
 SELECT pg_temp.ok('the fold writes', public.auction_room_pace_fold(5, 60) > 0);
 SELECT pg_temp.ok('a house without bid rows has no pace', NOT EXISTS (SELECT 1 FROM public.auction_room_pace_days WHERE source = 'other'));
-SELECT pg_temp.ok('the day is the lots'' day', (SELECT array_agg(DISTINCT day) FROM public.auction_room_pace_days WHERE bids > 0) = ARRAY[current_setting('t.d')::date]);
-SELECT pg_temp.ok('bids by day are the bids that were made', (SELECT sum(bids) FROM public.auction_room_pace_days) = 3 + 3 + 1);
-SELECT pg_temp.ok('yesterday waits for its late rows', (SELECT max(day) FROM public.auction_room_pace_days) <= (now() AT TIME ZONE 'America/Los_Angeles')::date - 2);
+SELECT pg_temp.ok('days are Pacific, yesterday among them', (SELECT array_agg(DISTINCT day ORDER BY day) FROM public.auction_room_pace_days WHERE bids > 0) = ARRAY[current_setting('t.d')::date, (now() AT TIME ZONE 'America/Los_Angeles')::date - 1]);
+SELECT pg_temp.ok('bids by day are the bids that were made', (SELECT sum(bids) FROM public.auction_room_pace_days) = 3 + 3 + 1 + 1);
+SELECT pg_temp.ok('today is not counted before it is over', (SELECT max(day) FROM public.auction_room_pace_days) < (now() AT TIME ZONE 'America/Los_Angeles')::date);
 CREATE TEMP TABLE kept AS SELECT * FROM public.auction_room_pace_days;
 SELECT public.auction_room_pace_fold(5, 60);
 SELECT pg_temp.ok('a counted day is not counted again', NOT EXISTS (TABLE public.auction_room_pace_days EXCEPT TABLE kept));

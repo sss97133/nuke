@@ -20,7 +20,10 @@
 --   were counted. An hour with under 600 lot-minutes in a bin takes the bin's rate over all hours, and says so.
 -- Writer
 --   auction_room_pace_fold(p_days, p_seconds): counts the closed days of the last p_days that have no rows, newest first,
---   and stops starting days after p_seconds. A day is counted once, the second day after it closed, when its late rows are in.
+--   and stops starting days after p_seconds. A day is counted once.
+-- What counts: an event that landed within two minutes of being posted. On 2026-12-30 one bid in ten and half of the
+-- questions landed later than that, after a reconnect or a page read. A live reading cannot see those yet, so a usual that
+-- held them would call every room quiet. Their time left is not believed either: it is measured to a later clock.
 --   Job auction-room-pace, once a day: one new day each night, and the first nights fill the window.
 -- Undo: supabase/sql/revert_20261231005400_auction_room_pace.sql. Contract: supabase/sql/test_auction_room_pace.sql.
 BEGIN;
@@ -47,8 +50,8 @@ COMMENT ON COLUMN public.auction_room_pace_days.source IS 'auction_events.source
 COMMENT ON COLUMN public.auction_room_pace_days.bin IS 'Time left, by auction_room_bins().';
 COMMENT ON COLUMN public.auction_room_pace_days.lots IS 'Distinct listing addresses that spent time in this bin in this hour.';
 COMMENT ON COLUMN public.auction_room_pace_days.lot_minutes IS 'Minutes those lots spent in this bin in this hour, added up, on the clock as it stood at each moment.';
-COMMENT ON COLUMN public.auction_room_pace_days.bids IS 'Bids posted while the lot was in this bin, by the clock before the bid.';
-COMMENT ON COLUMN public.auction_room_pace_days.comments IS 'Comments, questions and seller answers posted while the lot was in this bin. The sale line is neither.';
+COMMENT ON COLUMN public.auction_room_pace_days.bids IS 'Bids that landed within two minutes, posted while the lot was in this bin, by the clock before the bid.';
+COMMENT ON COLUMN public.auction_room_pace_days.comments IS 'Comments, questions and seller answers that landed within two minutes, posted while the lot was in this bin. The sale line is neither.';
 COMMENT ON COLUMN public.auction_room_pace_days.recorded_at IS 'When the day was counted.';
 ALTER TABLE public.auction_room_pace_days ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.auction_room_pace_days FROM PUBLIC, anon, authenticated;
@@ -87,8 +90,7 @@ BEGIN
       AND e.outcome IS DISTINCT FROM 'cancelled' AND e.outcome IS DISTINCT FROM 'relisted'
     ORDER BY k.lot, e.auction_end_date DESC, e.vehicle_id
   ), said AS MATERIALIZED (
-    -- One row per event. A row that landed long after it was posted was read off the finished page: its time left is
-    -- measured to the final close, so it counts as an event but says nothing about the clock.
+    -- One row per event, and only events that landed within two minutes, as a live reading sees them.
     SELECT DISTINCT ON (x.lot, x.native) x.lot, x.native, x.at, x.is_bid, x.is_talk, x.clock
     FROM (
       SELECT public.normalize_listing_url_key(c.source_url) AS lot,
@@ -96,11 +98,10 @@ BEGIN
              c.posted_at AS at,
              c.comment_type = 'bid' AND c.bid_amount > 0 AS is_bid,
              c.comment_type IS DISTINCT FROM 'bid' AND c.comment_type IS DISTINCT FROM 'sold' AS is_talk,
-             CASE WHEN c.hours_until_close > 0 AND c.created_at < c.posted_at + interval '15 minutes'
-                  THEN c.posted_at + round(c.hours_until_close * 3600)::float8 * interval '1 second' END AS clock
+             CASE WHEN c.hours_until_close > 0 THEN c.posted_at + round(c.hours_until_close * 3600)::float8 * interval '1 second' END AS clock
       FROM public.auction_comments c
       WHERE c.created_at >= p_from - p_back AND c.created_at < p_to + p_late
-        AND c.posted_at >= p_from - p_back AND c.posted_at < p_to
+        AND c.posted_at >= p_from - p_back AND c.posted_at < p_to AND c.created_at < c.posted_at + interval '2 minutes'
     ) x
     ORDER BY x.lot, x.native, x.clock NULLS LAST
   ), step AS (
@@ -146,7 +147,7 @@ BEGIN
 END
 $fn$;
 COMMENT ON FUNCTION public.auction_room_lot_pace(timestamptz, timestamptz, interval, interval) IS
-  'Internal to the auction room: per listing address, Pacific hour and time-left bin, the minutes a public lot spent there between p_from and p_to and the bids and comments posted. The clock is the one that stood before each event. p_back: how far before p_from to look for the event that set the clock. p_late: how long after p_to an event may still have landed. Readers: auction_room_pace_fold, auction_room_read.';
+  'Internal to the auction room: per listing address, Pacific hour and time-left bin, the minutes a public lot spent there between p_from and p_to and the bids and comments posted. The clock is the one that stood before each event. An event counts when it landed within two minutes of being posted. p_back: how far before p_from to look for the event that set the clock. p_late: how long after p_to an event may still have landed. Readers: auction_room_pace_fold, auction_room_read.';
 REVOKE ALL ON FUNCTION public.auction_room_lot_pace(timestamptz, timestamptz, interval, interval) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.auction_room_lot_pace(timestamptz, timestamptz, interval, interval) TO service_role;
 
@@ -163,7 +164,7 @@ DECLARE
   v_total integer := 0;
 BEGIN
   FOR v_day IN
-    SELECT d::date FROM generate_series(v_today - 2, v_today - 1 - least(greatest(coalesce(p_days, 28), 1), 90), interval '-1 day') d
+    SELECT d::date FROM generate_series(v_today - 1, v_today - least(greatest(coalesce(p_days, 28), 1), 90), interval '-1 day') d
     WHERE NOT EXISTS (SELECT 1 FROM public.auction_room_pace_days t WHERE t.day = d::date)
     ORDER BY d DESC
   LOOP
@@ -176,7 +177,7 @@ BEGIN
              sum(p.bids)::integer AS bids, sum(p.comments)::integer AS comments,
              sum(sum(p.bids)) OVER (PARTITION BY p.source) AS house_bids
       FROM public.auction_room_lot_pace(v_day::timestamp AT TIME ZONE 'America/Los_Angeles',
-                                        (v_day + 1)::timestamp AT TIME ZONE 'America/Los_Angeles', interval '1 day', interval '1 day') p
+                                        (v_day + 1)::timestamp AT TIME ZONE 'America/Los_Angeles', interval '1 day', interval '2 minutes') p
       GROUP BY p.source, p.hour, p.bin
     ) s
     WHERE s.house_bids > 0
@@ -188,7 +189,7 @@ BEGIN
 END
 $fn$;
 COMMENT ON FUNCTION public.auction_room_pace_fold(integer, integer) IS
-  'Counts the Pacific days of the last p_days that auction_room_pace_days does not hold yet, newest first, from the second day after a day closed. Starts no day after p_seconds. Returns rows written.';
+  'Counts the Pacific days of the last p_days that auction_room_pace_days does not hold yet, newest first. Starts no day after p_seconds. Returns rows written.';
 REVOKE ALL ON FUNCTION public.auction_room_pace_fold(integer, integer) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.auction_room_pace_fold(integer, integer) TO service_role;
 
@@ -217,7 +218,7 @@ JOIN span s ON s.source = w.source
 JOIN public.auction_room_bins() b ON b.bin = w.bin
 LEFT JOIN cell c ON c.source = w.source AND c.bin = w.bin AND c.hour = h.hour;
 COMMENT ON VIEW public.auction_room_usual IS
-  'The usual bids and comments of one open lot in one minute, by house, Pacific hour and time left on the clock, over the 28 newest counted days (from_day to to_day, counted at recorded_at). by_hour = false: that hour had under 600 lot-minutes there, so the rate is the bin''s over all hours. A house without rows has no usual: show its events, never a comparison.';
+  'The usual bids and comments of one open lot in one minute, as they land live (within two minutes of being posted), by house, Pacific hour and time left on the clock, over the 28 newest counted days (from_day to to_day, counted at recorded_at). by_hour = false: that hour had under 600 lot-minutes there, so the rate is the bin''s over all hours. A house without rows has no usual: show its events, never a comparison.';
 REVOKE ALL ON public.auction_room_usual FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.auction_room_usual TO anon, authenticated, service_role;
 
