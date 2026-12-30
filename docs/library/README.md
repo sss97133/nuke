@@ -97,7 +97,7 @@ The code is an implementation of the library. The library is the source of truth
 ## CURRENT STATE
 
 <!-- library-stats:start -->
-Measured 2026-12-29 06:36 UTC from the files in this directory by [`scripts/data/readme-stats.mjs`](../../scripts/data/readme-stats.mjs), run daily by `update-stats.yml`. Markdown files and their line counts, per shelf. Nothing here is typed by hand.
+Measured 2026-12-30 06:45 UTC from the files in this directory by [`scripts/data/readme-stats.mjs`](../../scripts/data/readme-stats.mjs), run daily by `update-stats.yml`. Markdown files and their line counts, per shelf. Nothing here is typed by hand.
 
 | Shelf | Files | Lines |
 |---|---:|---:|
@@ -118,10 +118,10 @@ Measured 2026-12-29 06:36 UTC from the files in this directory by [`scripts/data
 | `reference/thesaurus` | 1 | 90 |
 | `technical` | 3 | 4,916 |
 | `technical/design-book` | 25 | 8,326 |
-| `technical/engineering-manual` | 25 | 9,357 |
+| `technical/engineering-manual` | 26 | 9,393 |
 | `technical/schematics` | 6 | 5,133 |
 | `working` | 2 | 53 |
-| **Total** | **185** | **78,505** |
+| **Total** | **186** | **78,541** |
 <!-- library-stats:end -->
 
 The target is 100,000+ lines. The table above is the measurement; the judgments below are from 2026-03-20 and have not been re-graded since.
