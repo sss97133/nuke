@@ -19,6 +19,19 @@ optional relationship `inventory_status` → account observation →
 title qualifications remain on each card. Without an explicit inventory statement,
 current/past personal ownership provides a fallback; other roles remain unclassified.
 
+### Checking what a record establishes
+
+| Question | Follow the evidence | Check before using the result |
+|---|---|---|
+| Whose work appears on this day? | `library_inventory` → `library_place_cells` → `library_career_map`. Vehicle sessions separately use `work_session_capture_sources`. | A private place name cannot establish employment. A received photo can depict work someone else performed. |
+| How much did the parts cost? | Receipt extraction → `work_session_parts.total_cost` → `finalize_work_session` | A missing line total can fall back to a single unit price even for multiple units. Verify the receipt. |
+| Who has evidence of a skill? | `capability_evidence_map` → `actor_capability_basis` → `actor_capabilities` → provider profile | Check attribution and conflicts. A pending technician affiliation in `organization_contributors` grants no active membership. |
+| Did the worker act? | `agent_registry` → `agent_tasks` → claimed result → check the affected record | The SQL claimant checks known prerequisites. The direct launcher can skip them. A read message or a claim alone cannot prove completion. |
+| What did the assistant contribute? | `vehicle_observations` → `agent_usage_tick` → `agent_vehicle_facts` → `my_agent_outputs` | Look for a dated `agent_vehicle_fact_folds` record before interpreting zero. The signed-in reader can show a subset. |
+| Does the production number apply here? | `vehicle_production_data` → `private.card_production_scope_reviews` → `vehicle_card_production_evidence` → `card_production_rarity_scale` | A reference can appear without a mark. The valuation function reads the underlying table separately. |
+
+[Source locations and counterexamples](../../../../scripts/discovery/purpose-traces.json) accompany the PostgreSQL table and column descriptions. [Check the catalog](../../../../supabase/sql/test_evidence_field_descriptions.sql) after changing these tables.
+
 ---
 
 ## Table of Contents
