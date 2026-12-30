@@ -62,6 +62,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 ## C
 
+**Contractor contribution** — Work attributed to an account at a shop. An image upload can supply the attribution before the person has made a statement. Check the source and confirmation separately. Self-confirmation refers to the selected fields in a version of that report. A rate can be part of the version even when absent from the displayed summary. Verify shop approval, time worked and payment separately.
+
 **Catalogue Raisonné** — The definitive published catalog of an artist's complete works. The ground truth reference for art, like a factory build sheet is for vehicles. Highest trust source for artwork identification and attribution.
 
 **Click Anxiety** — The fear of clicking because the system might navigate away, lose context, break, or dead-end. The fear correlates with the irreversibility of the action — hovering creates zero anxiety, expanding in place creates low anxiety, navigating to a new page creates high anxiety. Nuke eliminates click anxiety through reversible-in-place interactions. Every click opens, every click closes. Trust accumulates through repetition: ~7 successful interactions establish a model, ~20 build habit, ~50 build love. One broken interaction destroys the trust built by four good ones — the asymmetry of trust destruction mandates zero exceptions in the interaction model. See Contemplation: Click Anxiety and Digital Trust.
@@ -307,6 +309,8 @@ name can contradict an answer and never gives one.
 **Question Data Gap** — A taxonomy category where `answerable_from_db = false` — buyers ask about it but no structured DB field can answer it. Examples: video requests, seller responsiveness, provenance value, bidding strategy. Gaps inform what data to collect next or what features to build.
 
 ## R
+
+**Receipt line source** — A rule identifying where to find lines in a saved reading and which keys describe each item. Check the latest decision for that receipt. The source of a price and the evidence that work occurred are separate questions.
 
 **Resource image sighting** — One retained tool/component array member in a canonical image observation, identified by source observation and JSON pointer. Several sightings may describe the same physical object; an equipment association is separately qualified. Presence, use, ownership, purchase cost, market value and contribution to labor are different claims. See [Work Order Intelligence](../../technical/work-order-intelligence.md).
 

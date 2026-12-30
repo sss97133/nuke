@@ -1,5 +1,6 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
+import type { MileageSample } from './askPosition';
 
 // classified_ask_board (migration 20261013233000): classified asks first seen in a window, one row per vehicle, with
 // place, distance from an optional point, the owner's taste score and a price tier. The population travels with it.
@@ -43,9 +44,7 @@ export type AskPricePopulation = {
   n: number; year_from: number; year_to: number; thin: boolean;
   p25: number | null; p50: number | null; p75: number | null; at_or_below: number | null;
   by_source: Record<string, number>; as_of: string;
-  // The odometer (20261015160000): n readings among the same rows, their median, and how many read at or below this
-  // listing's miles (null under 10 readings, or when the seller disclosed a broken or rolled-over odometer).
-  miles?: { n: number; p50: number | null; at_or_below: number | null };
+  miles?: MileageSample;
   // Each source's count and median in the window (20261015215000; median from 5 prices): the venue being compared.
   venues?: Record<string, { n: number; p50: number | null }>;
 };

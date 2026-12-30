@@ -480,12 +480,34 @@ describe('how a feed says time', () => {
 });
 
 describe('where an ask lands', () => {
+  it('keeps mileage readings together across daily price calculations and counts ties inclusively', async () => {
+    const { mileageComparison } = await import('./askPosition');
+    const sale = { n: 9, year_from: 1971, year_to: 1981, thin: true, p25: null, p50: null, p75: null,
+      at_or_below: null, as_of: '2026-12-28T08:00:00.123456+00:00' };
+    const prior = { n: 9, p50: null, at_or_below: null };
+    const updated = { n: 10, p50: 60000, at_or_below: 10, as_of: '2026-12-30T08:00:00.123456+00:00' };
+    expect(mileageComparison({ ...sale, miles: { ...prior, updated } }, 'sales', 'Polara')).toEqual({
+      group: 'Mileage · 1971–81 Polara',
+      reading: '10 of 10 recorded sales had this mileage or less, median 60,000 mi',
+      dates: { mileage: '2026-12-30', prices: '2026-12-28', priceLabel: 'Sale' },
+    });
+    for (const [n, k] of [[9, 10], [4, 3], [10, -1], [10, 11], [10.5, 5], [12, 4.1], [12, NaN]]) {
+      expect(mileageComparison({ ...sale, miles: { n, p50: 60000, at_or_below: k } }, 'sales')).toBeNull();
+    }
+    for (const change of [{ n: 9 }, { at_or_below: 11 }, { p50: null }, { as_of: 'unknown' },
+      { as_of: '2026-12-27T23:59:59Z' }, { as_of: sale.as_of }]) {
+      expect(mileageComparison({ ...sale, miles: { ...prior, updated: { ...updated, ...change } } }, 'asks')).toBeNull();
+    }
+    expect(mileageComparison({ ...sale, miles: { ...prior, updated: { ...updated, at_or_below: 0 } } }, 'asks')?.reading).toContain(
+      'fewer miles than 10 of 10 recorded asks');
+  });
+
   it('says how the miles sit and which venues the prices come from', async () => {
-    const { milesLine, venuePrices } = await import('./askPosition');
+    const { mileageComparison, venuePrices } = await import('./askPosition');
     const pop = { n: 62, year_from: 1995, year_to: 1997, thin: false, p25: 6000, p50: 8900, p75: 12500, at_or_below: 4 };
-    expect(milesLine({ ...pop, miles: { n: 40, p50: 168000, at_or_below: 39 } }, 'sales')).toBe('more miles than 39 of 40 recorded sales, median 168,000 mi');
-    expect(milesLine({ ...pop, miles: { n: 8, p50: null, at_or_below: null } }, 'sales')).toBeNull();
-    expect(milesLine(pop, 'sales')).toBeNull();
+    expect(mileageComparison({ ...pop, miles: { n: 40, p50: 168000, at_or_below: 39 } }, 'sales')?.reading).toBe('39 of 40 recorded sales had this mileage or less, median 168,000 mi');
+    expect(mileageComparison({ ...pop, miles: { n: 8, p50: null, at_or_below: null } }, 'sales')).toBeNull();
+    expect(mileageComparison(pop, 'sales')).toBeNull();
     expect(venuePrices({ ...pop, venues: { facebook_marketplace: { n: 30, p50: 5500 }, bat: { n: 34, p50: 14500 }, ksl: { n: 2, p50: null }, mecum: { n: 1, p50: null } } }))
       .toEqual(['BaT $14.5K (34)', 'Facebook $5.5K (30)', 'KSL (2)', 'Mecum (1)']);
     expect(venuePrices(pop)).toEqual([]);
@@ -601,6 +623,26 @@ it('keeps the selected sales comparison first and withholds a band from a thin a
   expect(groups[1].textContent).toContain('Asking prices · 1979–89 Blazer');
   expect(groups[1].textContent).toContain('only 4 recorded asks');
   expect(groups[1].textContent).not.toMatch(/Top|Upper|Middle|Lower|Bottom|median/);
+});
+
+it('names the mileage group separately and keeps each calculation date with its label', async () => {
+  fixture.boardQuery.data.pages[0].rows[0].position = {
+    family: 'Polara', share: 0.1, basis: 'asked',
+    asked: { n: 12, year_from: 1973, year_to: 1979, thin: false, p50: 6800, at_or_below: 1 },
+    sold: { n: 9, year_from: 1971, year_to: 1981, thin: true, as_of: '2026-12-27T08:00:00Z',
+      miles: { n: 9, p50: null, at_or_below: null,
+        updated: { n: 10, p50: 39711, at_or_below: 10, as_of: '2026-12-30T08:00:00Z' } } },
+  };
+  await render('collection=listings');
+  const box = container.querySelector('.market-ask__position')!;
+  expect(box.querySelectorAll('.market-ask__comparison')).toHaveLength(2);
+  const reading = box.querySelector('[role="group"][aria-label="Mileage · 1971–81 Polara"]')!;
+  expect(reading?.textContent).toContain('10 of 10 recorded sales had this mileage or less, median 39,711 mi');
+  expect(Array.from(reading.querySelectorAll('time'), t => [t.dateTime, t.parentElement?.textContent])).toEqual([
+    ['2026-12-30', 'Mileage calculated 2026-12-30'],
+    ['2026-12-27', 'Sale prices calculated 2026-12-27'],
+  ]);
+  expect(box.querySelectorAll('.market-ask__comparison')[1].textContent).toContain('only 9 recorded sales');
 });
 
 it('separates priced sales, other outcomes and conflicts, using the sale years even when asks lead', async () => {

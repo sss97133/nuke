@@ -21,6 +21,10 @@ Owner rule, 2026-12-01 (call): every agent works from the same product context.
    If your job can close a row, close it and name it in the PR. If a table you build is what a substrate was waiting
    for, declare it (`stack_substrates.declared_table`) in the same migration. `v_stack_need_changes` shows what was
    gained and lost, and when.
+   For an assigned work history documentation run, use `documentation_work` from the full review.
+   Only `open` supplies a next batch. Check open PRs for overlap. A role is not a running session.
+   After deployment read the live fields and rerun the review. Missing comments, evidence quality and
+   whether a person can confirm their work are separate checks. Leave unrelated tasks alone.
 3. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
    `Serves the brief:` line of the PR body.
 4. After finishing, write one sentence on what you learned that belongs back in the brief, as the
