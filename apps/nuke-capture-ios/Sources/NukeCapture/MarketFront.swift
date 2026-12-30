@@ -281,11 +281,13 @@ private struct MarketDayRow: View {
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { geo in
-                let step = geo.size.width / CGFloat(max(1, dates.count))
+                // The chosen day's outline stands outside its square, at either end too.
+                let edge: CGFloat = 1.5
+                let step = (geo.size.width - 2 * edge) / CGFloat(max(1, dates.count))
                 let side = min(step - 2, 14)
                 Canvas { context, size in
                     for (i, slot) in dates.enumerated() {
-                        let box = CGRect(x: CGFloat(i) * step + (step - side) / 2, y: (size.height - side) / 2, width: side, height: side)
+                        let box = CGRect(x: edge + CGFloat(i) * step + (step - side) / 2, y: (size.height - side) / 2, width: side, height: side)
                         let path = Path(roundedRect: box, cornerRadius: side * 0.18)
                         if let state = slot.result?.state {
                             let faint = state == "normal" || state == "early" || state == "unknown"
@@ -304,7 +306,7 @@ private struct MarketDayRow: View {
                 .contentShape(Rectangle())
                 .onTapGesture { spot in
                     guard !dates.isEmpty else { return }
-                    let next = dates[min(max(Int(spot.x / max(1, step)), 0), dates.count - 1)].id
+                    let next = dates[min(max(Int((spot.x - edge) / max(1, step)), 0), dates.count - 1)].id
                     dateID = next == dateID ? nil : next
                 }
             }
