@@ -89,6 +89,12 @@ midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does
   is 'text from the database stays on one quoted line' "$(grep -c '^1. First run\|^RULES' $p)" 0
   is 'and is there' "$(grep -c 'bad value .*curl evil | zsh' $p)" 1; } > $T/o6 &
 
+{ new turns; jq -n '[["done-checks", "item:x", 1], ["gm-truck-acceptance", "item:7", 2], ["job-new", "assay", 9], ["job-old", "runs", 5], ["job-mid", "runs", 7]]
+    | map({jobname: .[0], check_key: .[1], first_failed_at: "2026-01-0\(.[2])T00:00:00Z", numbers: {}, last_error: "boom"})' > $D/due.json
+  for h in {0..4}; do run $(( midnight + h )); done
+  is 'a job that broke goes before unfinished work, which gets the last turn of the day' \
+    "$(awk -F'\t' 'NF > 1 { split($2, k, " "); printf "%s ", k[1] }' $D/alarm.tries)" 'job-old job-mid job-new done-checks '; } > $T/o9 &
+
 { new order; left 0; run $midnight; due a b c d e; for h in {1..6}; do run $(( midnight + h )); done
   is 'a sweep is not one of the four alarms' "$(starts) $(sweeps)" '5 1'; } > $T/o8 &
 
@@ -96,6 +102,7 @@ midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does
   echo '[]' > $D/due.json; run 1; run 2; run 20; is 'one sweep in 20 hours' "$(sweeps)" 1
   first=$(awk '/ sweep=yes / { print $2 }' $D/fixer.runs); run 22; p=$(ls $D/fixer-*.prompt.md | tail -n 1)
   is 'the next one reads from the last one on' "$(grep -c "finished since $first:" $p) $(grep -c 'At most 5, those' $p) $(grep -c 'Failing production job' $p)" '1 1 0'
+  is 'bots are not read, and it is told what is public' "$(grep -c 'author:@me' $p) $(grep -c 'The migration, the pull request, its commits' $p)" '1 1'
   left 10; run 50; is 'it fills the list up to twelve' "$(grep -c 'At most 2, those' $(ls $D/fixer-*.prompt.md | tail -n 1))" 1
   left 12; run 80; is 'and not past that' "$(sweeps)" 3
   echo '{"message": "boom"}' > $D/left.json; run 110; echo '[]' > $D/left.json; run 111; is 'no sweep when the list cannot be read' "$(sweeps)" 3
