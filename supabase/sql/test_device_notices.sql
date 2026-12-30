@@ -71,6 +71,12 @@ SELECT t_assert(hr_try('SELECT apple_token FROM device_notice_phones') = '42501'
   AND hr_try('SELECT * FROM device_notice_claim(1)') = '42501' AND hr_try('SELECT device_notice_ran()') = '42501'
   AND hr_try('SELECT device_notice_call(true)') = '42501' AND hr_try('SELECT device_notice_sweep()') = '42501', 'a signed-out caller cannot read a token or run the sender');
 RESET ROLE;
+SET ROLE authenticated;
+SELECT hr_as(a(1));
+SELECT t_assert(my_contact_requests() ->> 'delivery' = 'in_app, and a notice on each phone that asked for one; no e-mail or SMS', 'the Inbox says how an answer travels');
+RESET ROLE;
+SELECT hr_as(NULL);
+SELECT t_assert(NOT has_function_privilege('anon', 'my_contact_requests()', 'EXECUTE'), 'and still answers only an account');
 SELECT t_assert((SELECT schedule = '3-59/5 * * * *' AND command = 'SELECT public.device_notice_sweep();' FROM cron.job WHERE jobname = 'device-notices')
   AND (SELECT count(*) = 1 AND bool_and(runs >= 12) FROM registered WHERE jobname = 'device-notices'), 'one job, every five minutes, registered with a budget it can keep');
 

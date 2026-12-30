@@ -22,7 +22,7 @@
 --   * nothing older than 24 hours leaves either way, so a key switched on later replays no old news;
 --   * a lock screen shows who and about what, never what was written.
 --
--- Touches concierge_messages, concierge_inquiries and user_notifications with one trigger each and one foreign key; changes no row.
+-- Touches concierge_messages, concierge_inquiries and user_notifications: triggers on all three, a foreign key to the last two, no row.
 -- Undo: SELECT cron.unschedule('device-notices'); drop triggers device_notice_* on those three tables, both tables, then the functions.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -483,6 +483,13 @@ GRANT EXECUTE ON FUNCTION public.device_notice_register(uuid, text, uuid, text, 
   public.device_notice_fetch(uuid) TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.device_notice_claim(integer), public.device_notice_answer(uuid, integer, text),
   public.device_notice_ran(text, boolean, text) TO service_role;
+
+-- my_contact_requests() tells its caller how an answer travels. Its body stays as it is live; only that sentence was made untrue here.
+DO $$
+DECLARE v_old text := 'in_app only; no e-mail, SMS or push'; v_def text := pg_get_functiondef('public.my_contact_requests()'::regprocedure);
+BEGIN
+  IF strpos(v_def, v_old) > 0 THEN EXECUTE replace(v_def, v_old, 'in_app, and a notice on each phone that asked for one; no e-mail or SMS'); END IF;
+END $$;
 
 SELECT cron.schedule('device-notices', '3-59/5 * * * *', 'SELECT public.device_notice_sweep();');
 SELECT public.job_registry_register('device-notices', 'ops',

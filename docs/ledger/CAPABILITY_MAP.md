@@ -144,6 +144,7 @@ Generated 2026-07-12 from the Canonical Ledger (`CANONICAL_LEDGER.md`, `ledger.j
 | Photos items with no Nuke row | `evidence_links` source_kind `photos_item`, citing `image_appearances` when the spine holds the item | Uploading Photos.app pixels; writing `image_identities` / `image_appearances` from the loop |
 | **COMMS & NOTIFICATIONS** | | |
 | User notifications | insert into `user_notifications` (the only table the FE reads) through `create_notification(uuid,text,text,text,uuid,uuid,jsonb,integer)` (service role and SECURITY DEFINER writers; repaired in 20261029090000, it had targeted dropped columns) | notifications, notification_events/preferences/templates, duplicate_notifications (0-row quintet), create-notification (zombie) |
+| Notices on a phone (Apple push, or the app's own background refresh) | write `user_notifications` or `concierge_messages`; triggers queue `device_notices` for the phones in `device_notice_phones`, edge function `device-notices` sends, and a phone without push reads `device_notice_fetch` (20261230121500) | writing the queue or calling Apple from anywhere else; `tracked_devices` (location of tracked objects, no push token) |
 | Admin notifications | `admin_notifications` | — |
 | Email reply / agent email / invoices | `reply-email`, `agent-email`, `send-invoice-email` | inbound-email, send-inquiry-notification (zombies) |
 | Outbound webhooks | `webhooks-manage` — REGISTRATION ONLY; delivery is dead and tables webhook_endpoints/deliveries DO NOT EXIST (half-capability) † | webhooks-deliver (zombie) |

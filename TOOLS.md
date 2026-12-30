@@ -549,6 +549,16 @@ Lets a Nuke user run analysis on **their own Claude plan**: subscription token a
 
 ---
 
+## Notices on a Phone
+
+| Intent | Use This | Notes |
+|--------|----------|-------|
+| Tell a person's phone that something happened (Nuke and L'Officiel St Barth apps) | Write the row that says so: a `user_notifications` row through `create_notification(...)`, or a `concierge_messages` row for a guest. Triggers queue `device_notices`, one per event and phone | Never call the sender or write the queue yourself. The lock screen gets the title and the subject, not the message. Quiet hours and `push_enabled` in `notification_preferences` are obeyed, and one phone gets at most 30 an hour. |
+| Send what is queued through Apple's push service | `device-notices` (service key only), called by the database and by cron `device-notices` every five minutes | POST `{}` sends what is due; `{"check": true}` also shows whether the road and the key work. Without the secrets `APNS_KEY_P8` and `APNS_KEY_ID` it sends nothing and says so, and each phone collects its own notices in background refresh through `device_notice_fetch`. State: `v_job_health`, job `device-notices`. |
+| Register, withdraw or read for one phone | RPCs `device_notice_register`, `device_notice_withdraw`, `device_notice_fetch` | Signed out or in, rate limited. The phone's own id is its key; no reader returns a push token. |
+
+---
+
 ## DO NOT BUILD THESE — They Already Exist
 
 These are the most common "agent reimplementation" antipatterns. If you find yourself writing any of these, stop and use the existing tool.
@@ -568,6 +578,7 @@ These are the most common "agent reimplementation" antipatterns. If you find you
 | A Craigslist scraper | `extract-craigslist` or `discover-cl-squarebodies` |
 | A Facebook scraper | `extract-facebook-marketplace` |
 | A market trend calculator | `calculate-market-trends` |
+| A push notification sender, or a table of device tokens | `device-notices` and `device_notice_phones` |
 
 ---
 
