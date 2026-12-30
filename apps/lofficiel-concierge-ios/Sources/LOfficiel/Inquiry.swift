@@ -1,6 +1,6 @@
 // Inquiry.swift — intent capture routed to a human. Used from the dock (piece /
 // brand / ad) and the boutique (a product). ONE ask, zero forms: identity is the
-// device (`MagazineService.clientId`), so there is NO contact field — asking for
+// device (`DeviceID`), so there is NO contact field — asking for
 // email/phone was the lead-gen cruft the owner wanted gone. Uses RequestStore.
 // No price/availability invented — a quiet request to a person, never a checkout.
 

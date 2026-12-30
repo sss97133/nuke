@@ -15,14 +15,6 @@ enum PinKind: String, Codable, CaseIterable, Identifiable {
         case .harbour: return "sailboat.fill"
         }
     }
-    var plural: String {
-        switch self {
-        case .villa: return "Villas"
-        case .restaurant: return "Tables"
-        case .event: return "Tonight"
-        case .harbour: return "Harbour"
-        }
-    }
     init(loose: String) {
         switch loose.lowercased() {
         case "restaurant", "table", "table_shift", "dining", "bar", "beach_club": self = .restaurant
@@ -166,33 +158,3 @@ extension VenueNight {
     }
 }
 
-/// Formatting helpers used across the island.
-enum Fmt {
-    static func usd(_ v: Double?) -> String {
-        guard let v else { return "—" }
-        switch abs(v) {
-        case 1_000_000...: return String(format: "$%.1fM", v / 1_000_000)
-        case 10_000...: return String(format: "$%.0fk", v / 1_000)
-        case 1_000...: return String(format: "$%.1fk", v / 1_000)
-        default: return String(format: "$%.0f", v)
-        }
-    }
-    static func pct(_ v: Double?) -> String {
-        guard let v else { return "—" }
-        return "\(Int((v * 100).rounded()))%"
-    }
-    static func count(_ v: Double?) -> String {
-        guard let v else { return "—" }
-        if v >= 10_000 { return String(format: "%.1fk", v / 1000) }
-        return NumberFormatter.localizedString(from: NSNumber(value: Int(v.rounded())), number: .decimal)
-    }
-    private static let day: DateFormatter = {
-        let f = DateFormatter(); f.dateFormat = "d MMM"; f.timeZone = TimeZone(identifier: "UTC"); return f
-    }()
-    static func span(_ a: Date?, _ b: Date?) -> String {
-        guard let a else { return "dates unknown" }
-        guard let b else { return day.string(from: a) }
-        return "\(day.string(from: a)) → \(day.string(from: b))"
-    }
-    static func day(_ d: Date?) -> String { d.map { day.string(from: $0) } ?? "—" }
-}

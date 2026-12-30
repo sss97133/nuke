@@ -6,7 +6,6 @@ enum Edition {
     static let column: CGFloat = 680
     static var headline:Font { .didot(44,relativeTo:.largeTitle) }
     static var title:Font { .didot(24,relativeTo:.title3) }
-    static var control:Font { .subheadline.weight(.semibold) }
 }
 
 struct GuideRoot: View {

@@ -62,7 +62,6 @@ extension MagazineService {
         var pages: [Appearance] = []
         var incomplete = false
         var savedOn:String?
-        var issueCount: Int { Set(pages.map(\.issue.storyCanon)).count }
     }
 
     /// PostgREST imatch accepts a regular expression. Build it only from

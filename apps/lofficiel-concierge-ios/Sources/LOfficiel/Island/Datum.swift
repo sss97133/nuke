@@ -123,58 +123,6 @@ struct DefinitionSheet: View {
     }
 }
 
-/// A tappable number: value over label, opens its definition.
-struct DatumTile: View {
-    let datum: Datum
-    var compact = false
-    @State private var open = false
-
-    var body: some View {
-        Button { Haptics.touch(); open = true } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(datum.face)
-                    .font(.system(size: compact ? 17 : 20, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .contentTransition(.numericText())
-                Text(datum.label)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: false)
-                    .multilineTextAlignment(.leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("datum.\(datum.key)")
-        .sheet(isPresented: $open) { DefinitionSheet(datum: datum) }
-    }
-}
-
-/// An inline row: label left, value right, opens its definition.
-struct DatumRow: View {
-    let datum: Datum
-    @State private var open = false
-
-    var body: some View {
-        Button { Haptics.touch(); open = true } label: {
-            LabeledContent {
-                HStack(spacing: 4) {
-                    Text(datum.face).monospacedDigit().foregroundStyle(.primary)
-                    Image(systemName: "info.circle").font(.caption2).foregroundStyle(.tertiary)
-                }
-            } label: {
-                Text(datum.label.capitalizedFirst)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("datum.\(datum.key)")
-        .sheet(isPresented: $open) { DefinitionSheet(datum: datum) }
-    }
-}
-
 extension String {
     var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
