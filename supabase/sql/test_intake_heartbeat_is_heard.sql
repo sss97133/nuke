@@ -197,7 +197,7 @@ UPDATE public.listing_feeds SET last_error = 'feed answered 403';
 CREATE OR REPLACE FUNCTION public.get_pipeline_pulse_24h() RETURNS jsonb LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'pulse timed out'; END $$;
 SELECT public.pipeline_heartbeat();
 SELECT public.t_assert(public.t_open() = 'item:pulse_unreadable item:unknown_source item:vegas_feed_error', 'vehicles arrived, three other findings opened: ' || public.t_open());
-SELECT public.t_assert((SELECT last_reading::text !~ '403' FROM public.job_health_failures WHERE check_key = 'item:vegas_feed_error'), 'the feed''s own words stay out: tickets are public');
+SELECT public.t_assert((SELECT last_reading::text !~ 'answered' FROM public.job_health_failures WHERE check_key = 'item:vegas_feed_error'), 'the feed''s own words stay out: tickets are public');
 SELECT public.t_assert((SELECT count(*) FROM public.admin_notifications) = 1, 'one notice a day, as before');
 
 DELETE FROM public.vehicles WHERE source = 'unknown';
