@@ -1,4 +1,4 @@
--- Reverts 20261230235900_map_listing_stored_photo.sql: map_listing_cohort's body returns to production's of 2026-12-30.
+-- Reverts 20261231001400_map_listing_stored_photo.sql: map_listing_cohort's body returns to production's of 2026-12-30.
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL statement_timeout = '20s';

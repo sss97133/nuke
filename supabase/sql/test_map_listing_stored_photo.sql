@@ -1,6 +1,6 @@
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 -- psql -X -v ON_ERROR_STOP=1 -d dm_refinement_map_stored_photo -f supabase/sql/test_map_listing_stored_photo.sql
--- Proves 20261230235900_map_listing_stored_photo.sql on production's map_listing_cohort body, as anon: a stored photo proven on
+-- Proves 20261231001400_map_listing_stored_photo.sql on production's map_listing_cohort body, as anon: a stored photo proven on
 -- the car's own listing reaches its card; an upload, a sensitive or gate-refused photo, an unproven one, and a pin on
 -- another listing stay without; an external photo keeps working. The proof and the gate are stand-ins here (each has its
 -- own contract in test_gallery_stored_listing_photo.sql); the geography readers are stand-ins too.
@@ -124,16 +124,16 @@ DECLARE r record; got jsonb; BEGIN
 SELECT check_cases(false);
 -- without the proof function the migration stops (the error printed here is expected)
 \set ON_ERROR_STOP off
-\ir ../migrations/20261230235900_map_listing_stored_photo.sql
+\ir ../migrations/20261231001400_map_listing_stored_photo.sql
 ROLLBACK;
 \set ON_ERROR_STOP on
 SELECT check_cases(false);
 CREATE FUNCTION public.stored_photo_on_vehicle_listing(uuid) RETURNS boolean LANGUAGE sql STABLE
   AS $$ SELECT proven FROM public.vehicle_images_public WHERE id = $1 $$;
-\ir ../migrations/20261230235900_map_listing_stored_photo.sql
+\ir ../migrations/20261231001400_map_listing_stored_photo.sql
 SELECT check_cases(true);
-\ir ../migrations/20261230235900_map_listing_stored_photo.sql
+\ir ../migrations/20261231001400_map_listing_stored_photo.sql
 SELECT check_cases(true);
-\ir revert_20261230235900_map_listing_stored_photo.sql
+\ir revert_20261231001400_map_listing_stored_photo.sql
 SELECT check_cases(false);
 \echo PASS map_listing_stored_photo

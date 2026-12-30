@@ -4,7 +4,7 @@
 -- The added branch reuses stored_photo_on_vehicle_listing(uuid) (20261230234700) as the proof, and only where the pin is
 -- the car's current listing. vehicle_image_gallery_eligible still decides every photo.
 -- Needs 20261230234700 first, and stops if it is missing.
--- Rollback: supabase/sql/revert_20261230235900_map_listing_stored_photo.sql
+-- Rollback: supabase/sql/revert_20261231001400_map_listing_stored_photo.sql
 BEGIN;
 SET LOCAL search_path = pg_catalog, public;
 SET LOCAL statement_timeout = '20s';
