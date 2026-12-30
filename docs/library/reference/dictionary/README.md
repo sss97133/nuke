@@ -310,6 +310,8 @@ name can contradict an answer and never gives one.
 
 ## R
 
+**Receipt line source** — A rule identifying where to find lines in a saved reading and which keys describe each item. Check the latest decision for that receipt. The source of a price and the evidence that work occurred are separate questions.
+
 **Resource image sighting** — One retained tool/component array member in a canonical image observation, identified by source observation and JSON pointer. Several sightings may describe the same physical object; an equipment association is separately qualified. Presence, use, ownership, purchase cost, market value and contribution to labor are different claims. See [Work Order Intelligence](../../technical/work-order-intelligence.md).
 
 **Resource performer candidate** — A canonical `actors` reference proposed for a skill or inspection requirement. The contracting supplier can be unknown; an actor label does not establish account identity, qualification, consent or completion. A retained-operation basis includes an exact row snapshot and is withheld from current reads after that operation changes. See [Work Order Intelligence](../../technical/work-order-intelligence.md).
