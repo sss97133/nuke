@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_car_grid_index_retry -f this-file.sql
--- Contract for 20261230235200_car_grid_index_retry.sql: an INVALID index is replaced by a valid one, a repeat is safe, vehicles_by_filters (its body as
+-- Contract for 20261230235200_car_grid_index_retry.sql: an INVALID index is refused and left alone, the build makes a valid one, a repeat is safe, vehicles_by_filters (its body as
 -- live on 2026-12-30) uses it, and its answer does not change.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -57,6 +57,13 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_vehicles_public_make_house_price
   WHERE is_public AND deleted_at IS NULL AND primary_image_url IS NOT NULL AND primary_image_url <> '';
 UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'public.idx_vehicles_public_make_house_price'::regclass; -- what the failed build left
 
+\set ON_ERROR_STOP off
+\ir ../migrations/20261230235200_car_grid_index_retry.sql
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF (SELECT indisvalid FROM pg_index WHERE indexrelid = 'public.idx_vehicles_public_make_house_price'::regclass) THEN RAISE EXCEPTION 'the unusable index was not refused'; END IF;
+END $$;
+DROP INDEX public.idx_vehicles_public_make_house_price;
 \ir ../migrations/20261230235200_car_grid_index_retry.sql
 \ir ../migrations/20261230235200_car_grid_index_retry.sql
 VACUUM ANALYZE public.vehicles;
