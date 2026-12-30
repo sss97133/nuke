@@ -14,7 +14,7 @@ CREATE FUNCTION public.evidence_judgment_ineligibility(p_id uuid) RETURNS text[]
   $$ SELECT public.receipt_part_visible_ineligibility(p_id) $$;
 CREATE FUNCTION public.receipt_line_strip_list_price(p_text text) RETURNS text LANGUAGE sql IMMUTABLE AS
   $$ SELECT regexp_replace(p_text, ';? *\ylist *\$?[0-9][0-9,]*(\.[0-9]+)?', '', 'gi') $$;
-CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid, structured_data jsonb, is_superseded boolean);
+CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), structured_data jsonb, is_superseded boolean);
 CREATE TABLE public.fixture_seen(item_id uuid PRIMARY KEY);
 CREATE FUNCTION public.vehicle_part_installation_evidence(p_vehicle_id uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object('lines', coalesce(jsonb_agg(jsonb_build_object('item_id', w.item_id,
