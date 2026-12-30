@@ -105,6 +105,21 @@ class ReviewTests(unittest.TestCase):
     def setUp(self):
         self.book=compile_book(fixture(),proposals=[['S4','2','Ready?','Buyer','Read','Exclude guesses']])
 
+    def test_completion_checks_are_separate_from_ranking_without_private_text(self):
+        d=reading()
+        d['writers'][0]['active']=False
+        d['questions'][0]['status']='building'
+        row=dict(key='after-zero',state='unverified',latest_failed=True,source_pr='#123',
+                 counted_at=None,left_n=None,of_n=None,error='private details',count_sql='private query')
+        d.update(monitored=3,unfinished=1,follow_up=[row])
+        r=book.review([d])
+        c=r['completion_checks']
+        self.assertEqual((r['ranking'],r['focus']['stack_id'],c['monitored'],c['unfinished']),('withheld','S4',3,1))
+        self.assertEqual(c['first'][0]['state'],'unverified')
+        self.assertNotIn('private',str(c))
+        d.update(monitored=0,unfinished=0,follow_up=[])
+        self.assertEqual(book.review([d])['completion_checks']['first'],[])
+
     def test_paused_clock_keeps_the_current_question_and_reuse_evidence(self):
         d=reading()
         d['writers'][0].update(active=False,health_status='paused',budget_limit='db_share')

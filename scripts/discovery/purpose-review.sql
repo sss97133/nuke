@@ -48,6 +48,18 @@ WITH latest AS (
     JOIN public.stack_coverage_snapshots prior
       ON (prior.stack_id,prior.version,prior.measured_at)=(c.stack_id,c.version,c.prior_measured_at)
    WHERE (c.evidence->>'declared_table') IS NOT DISTINCT FROM (c.evidence_was->>'declared_table')
+), checks AS (
+  -- A separate follow-up queue. A zero from a failed recount is historical,
+  -- even between deployment of the reader and the view correction.
+  SELECT key, CASE WHEN state='done' AND error IS NOT NULL THEN 'unverified' ELSE state END AS state,
+         substring(said_done_in from '^(#[0-9]+)([[:space:];,]|$)') AS source_pr,
+         error IS NOT NULL AS latest_failed,
+         CASE WHEN error IS NULL THEN counted_at END AS counted_at,
+         CASE WHEN error IS NULL THEN left_n END AS left_n,
+         CASE WHEN error IS NULL THEN of_n END AS of_n
+    FROM public.v_done_checks WHERE state <> 'closed'
+), follow_up AS (
+  SELECT * FROM checks WHERE state <> 'done'
 ), ranked AS (
   SELECT rank,kind,object,waiting,completes,measured_at,
          reason AS example_reason,last_met_at AS last_met_any_version,
@@ -56,6 +68,10 @@ WITH latest AS (
 )
 SELECT statement_timestamp() AS checked_at, latest.measured_at,
        latest.measured_at BETWEEN statement_timestamp()-interval '24 hours' AND statement_timestamp() AS within_day,
+       (SELECT count(*) FROM checks) AS monitored,
+       (SELECT count(*) FROM follow_up) AS unfinished,
+       to_json(ARRAY(SELECT f FROM follow_up f
+                     ORDER BY CASE state WHEN 'not_counted' THEN 0 WHEN 'stuck' THEN 1 WHEN 'unverified' THEN 2 ELSE 3 END, key LIMIT 10)) AS follow_up,
        to_json(ARRAY(SELECT w FROM writers w ORDER BY jobname)) AS writers,
        to_json(ARRAY(SELECT q FROM questions q ORDER BY stack_id)) AS questions,
        to_json(ARRAY(SELECT r FROM reading r ORDER BY stack_id)) AS reading,
