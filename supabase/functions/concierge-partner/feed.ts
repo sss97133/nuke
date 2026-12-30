@@ -1,5 +1,5 @@
 /**
- * Reads a Shopify shop's published catalogue, slowly, and says how the shop answered. It decides nothing about rows:
+ * Reads a Shopify shop's published catalogue, slowly, and says how the shop answered (store.ts reads WooCommerce). It decides nothing about rows:
  * concierge_partner_land (migration 20261230093700) lands the pieces, and only when the reading proves its currency.
  *
  *   Currency  products.json gives prices without one, and Shopify converts them to the money of whoever asks. So every request
@@ -34,18 +34,20 @@ export type Key = { headers: Record<string, string>; admin: boolean } | null;
 
 /** The columns of concierge_products a feed fills. */
 export type Piece = {
-  name: string; description: string | null; kind: string; price: number | null; media: { images?: string[] };
+  name: string; description: string | null; kind: string; price: number | null; price_unit?: string;
+  media: { images?: string[] } | { url: string; type: "image"; source: string }[];
   structured_data: Record<string, unknown>; observed_at: string; provenance: { external_id: string; url: string };
 };
 
 /** Stored on the run (concierge_partner_sync_runs.reading). */
 export type Reading = {
-  method: "shopify_public_feed" | "shopify_admin_api";
+  method: "shopify_public_feed" | "shopify_admin_api" | "woocommerce_store_api";
   published: number | null; country: string | null; currency: string | null;
+  other_language?: number; // listings of a translated store left out, and not counted in published
   pages: number; ended: boolean; waited_s: number;
   witness?: { external_id: string; price: number | null; price_currency: string | null; url: string };
   stopped?: string;
-  refused?: { status: number; path: string; at: string; retry_after_s: number | null; wants?: "signature" };
+  refused?: { status: number; path: string; at: string; retry_after_s: number | null; wants?: "signature" | "left_alone" };
 };
 
 const PAGE = 250; // the most products one page holds
@@ -58,7 +60,7 @@ const READ_MS = 110_000; // the gateway drops a request at 150 s, and landing ne
 const ADMIN = "/admin/api/2024-10"; // Shopify answers an older version with the oldest it still supports
 
 /** The shop did not let us read on, or answered something that is not its catalogue. Never our own fault. */
-class Stop extends Error {}
+export class Stop extends Error {}
 
 /**
  * The connection's stored secret. A crawler signature is the three header values Shopify shows the shop's owner (Online Store >
@@ -89,8 +91,9 @@ export function kindOf(productType: string | null | undefined): string {
   return "retail_item";
 }
 
-export function plain(html: string | null | undefined): string | null {
-  const words = text((html ?? "").replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+/** The words of a page's text, 600 characters at most. `read` turns the page's escapes into letters before the cut. */
+export function plain(html: string | null | undefined, read = (s: string) => s): string | null {
+  const words = text(read((html ?? "").replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, " ").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " "));
   // Never half an emoji: PostgreSQL refuses it, and the whole landing with it.
   return words && words.slice(0, 600).replace(/[\uD800-\uDBFF]$/, "");
 }
@@ -108,7 +111,7 @@ export function availability(variants: Variant[], tags: string[]) {
   };
 }
 
-const amount = (raw: string | null | undefined): number | null => {
+export const amount = (raw: string | null | undefined): number | null => {
   const n = Number(text(raw) ?? NaN);
   return Number.isFinite(n) ? n : null;
 };
@@ -144,19 +147,17 @@ export function retryAfter(header: string | null, now: number): number | null {
 
 const cartCurrency = (h: Headers) => h.getSetCookie().map((c) => c.match(/^cart_currency=([A-Z]{3})\b/)?.[1]).find(Boolean);
 
-export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces: Piece[]; reading: Reading }> {
+/**
+ * One shop, asked for one page at a time. A refusal stops the run and is written on the reading; "too many" is waited out for the time the shop
+ * asks, twice at most.
+ */
+export function asker(shop: string, key: Key, io: Io, reading: Reading) {
   const start = io.now();
-  const reading: Reading = {
-    method: key?.admin ? "shopify_admin_api" : "shopify_public_feed",
-    published: null, country: null, currency: null, pages: 0, ended: false, waited_s: 0,
-  };
-  const pieces = new Map<string, Piece>(); // by id: a page that shifts while it is read repeats a piece
   let asked = 0, waits = 0;
-
   // deno-lint-ignore no-explicit-any
-  async function ask(path: string, missingIsFine = false): Promise<{ body: any; headers: Headers } | null> {
+  return async function ask(path: string, { missingIsFine = false, words = false, pause = PAUSE_MS } = {}): Promise<{ body: any; headers: Headers } | null> {
     for (;;) {
-      if (asked++) await io.sleep(PAUSE_MS);
+      if (asked++) await io.sleep(pause);
       if (io.now() - start > READ_MS) throw new Stop(`out of time before ${path}`);
       let res: Response, raw: string;
       try {
@@ -170,7 +171,7 @@ export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces
       }
       if (res.ok) {
         try {
-          return { body: JSON.parse(raw), headers: res.headers };
+          return { body: words ? raw : JSON.parse(raw), headers: res.headers };
         } catch {
           throw new Stop(`${path} answered a page, not the feed`);
         }
@@ -193,13 +194,22 @@ export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces
         : unsigned ? ": it asked for a crawler signature, which the shop's owner can make (Shopify admin, Online Store > Preferences > Crawler access)"
         : said === null ? "" : `, ask again in ${said} s`));
     }
-  }
+  };
+}
+
+export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces: Piece[]; reading: Reading }> {
+  const reading: Reading = {
+    method: key?.admin ? "shopify_admin_api" : "shopify_public_feed",
+    published: null, country: null, currency: null, pages: 0, ended: false, waited_s: 0,
+  };
+  const pieces = new Map<string, Piece>(); // by id: a page that shifts while it is read repeats a piece
+  const ask = asker(shop, key, io, reading);
 
   // One piece's own page, up to three in case one is changing price as we read.
   async function witness(products: Product[]): Promise<boolean> {
     for (const p of products.filter((p) => p.handle && Number(p.variants?.[0]?.price) > 0).slice(0, 3)) {
       const path = `/products/${p.handle}.json?country=${reading.country}`;
-      const page = await ask(path, true);
+      const page = await ask(path, { missingIsFine: true });
       // deno-lint-ignore no-explicit-any
       const v = page?.body?.product?.variants?.find((v: any) => v.id === p.variants![0].id);
       if (!v) continue;

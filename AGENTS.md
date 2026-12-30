@@ -296,6 +296,9 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     `decide_evidence` is called only from the owner's own aal2 session. No job can call it (it is not granted to the
     service role and its body refuses a job caller), and a delegated Sign (`owner_delegated_sign_register`) never
     stands in for it.
+    One writer of this store is live (from `20261230193000`): `fold_photo_evidence(person)`, called the same way. It works
+    its rows out from what is stored and takes none from its caller. First step: which car each phone album stands for
+    (`v_photo_album_cars`).
   - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
     whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
     `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its
