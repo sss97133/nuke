@@ -97,7 +97,7 @@ SELECT pg_temp.ok('no account reads or writes the tables directly', pg_temp.fail
 -- 2. A new account answers one question after the other. Each answer brings the next; the photo question waits for a car.
 SELECT pg_temp.ok('a new account is asked for its car: ' || pg_temp.list(), pg_temp.list() = 'car off, auction_name off, photos off, assistant off > car');
 SELECT pg_temp.ok('the words come with it', pg_temp.way('auction_name') @> '{"name": "Auction name", "asks": "Which auction name is yours?", "counts": "lots", "has": [], "since": null}'
-  AND pg_temp.way('car') ->> 'asks' = 'Which car is yours?');
+  AND pg_temp.way('car') ->> 'asks' = 'Which car is yours?' AND pg_temp.way('auction_name') ->> 'gives' = 'The lots you listed and won, your bids and your comments at Bring a Trailer, cars_and_bids and pcarmarket');
 SELECT pg_temp.ok('a closed way is not shown and cannot be answered', pg_temp.way('mail') IS NULL AND pg_temp.way('shop') IS NULL AND pg_temp.fails($q$SELECT public.pass_account_path('shop')$q$, '22023')
   AND pg_temp.fails($q$SELECT public.pass_account_path('nothing_like_it')$q$, '22023') AND pg_temp.fails($q$SELECT public.pass_account_path('photos', NULL)$q$, '22023'));
 SELECT pg_temp.ok('no car: the next question comes with the answer', public.pass_account_path('car') ->> 'next' = 'auction_name');

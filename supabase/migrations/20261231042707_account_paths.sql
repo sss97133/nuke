@@ -39,13 +39,13 @@ CREATE TABLE IF NOT EXISTS public.account_paths (
   CHECK (is_open OR closed_because IS NOT NULL)
 );
 COMMENT ON TABLE public.account_paths IS
-  'One row per way an account gets filled. name: what a page calls it. asks: the question while nothing is there. asks_again: the question when what was there ran out. gives: what it fills. counts: the unit of its number, null when it has none. needs: the way that has to be on before this one is asked. A closed way is never asked, and shown only to an account that has something there; closed_because says what it waits for. sort: the order of asking. Read through my_account_paths().';
+  'One row per way an account gets filled. name: what a page calls it. asks: the question while nothing is there. asks_again: the question when what was there ran out. gives: what it fills; {houses} in it becomes the houses whose names are stored. counts: the unit of its number, null when it has none. needs: the way that has to be on before this one is asked. A closed way is never asked, and shown only to an account that has something there; closed_because says what it waits for. sort: the order of asking. Read through my_account_paths().';
 ALTER TABLE public.account_paths ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.account_paths FROM PUBLIC, anon, authenticated;
 
 INSERT INTO public.account_paths (path, name, asks, asks_again, gives, counts, needs, is_open, closed_because, sort) VALUES
   ('car', 'Cars', 'Which car is yours?', NULL, 'Its own page: record, photos and what cars like it sell for', 'cars', NULL, true, NULL, 10),
-  ('auction_name', 'Auction name', 'Which auction name is yours?', NULL, 'The lots you listed and won, your bids and your comments', 'lots', NULL, true, NULL, 20),
+  ('auction_name', 'Auction name', 'Which auction name is yours?', NULL, 'The lots you listed and won, your bids and your comments at {houses}', 'lots', NULL, true, NULL, 20),
   ('photos', 'Photos', 'Which photos show your cars?', NULL, 'Each photo on its car, on the day it was taken', 'photos', 'car', true, NULL, 30),
   ('assistant', 'Assistant', 'Do you use Claude or ChatGPT?', 'Your assistant''s access ran out. Connect it again?', 'It reads your cars and files what you tell it', NULL, NULL, true, NULL, 40),
   ('shop', 'Shop', 'Which shop do you work for?', NULL, 'Its jobs, and your part in them', NULL, NULL, false,
@@ -111,10 +111,16 @@ AS $function$
 DECLARE
   v_me uuid := auth.uid();
   v_paths jsonb;
+  v_houses text;
 BEGIN
   IF v_me IS NULL THEN
     RAISE EXCEPTION 'Sign in to see your account' USING ERRCODE = '42501';
   END IF;
+
+  -- "One, Two and Three"
+  SELECT regexp_replace(string_agg(h.name, ', ' ORDER BY h.name COLLATE "C"), ', ([^,]+)$', ' and \1') INTO v_houses
+    FROM (SELECT DISTINCT coalesce(os.display_name, sp.platform) AS name FROM public.auction_source_identity_platforms sp
+            LEFT JOIN public.observation_sources os ON os.slug = sp.platform) h;
 
   WITH link AS MATERIALIZED (
     -- its own connections under their way; an outside name counts here when it is one at an auction house
@@ -164,7 +170,7 @@ BEGIN
                      ORDER BY array_position(ARRAY['on', 'waiting', 'ended', 'refused', 'left'], k.state), k.since, k.id)
       FROM link k GROUP BY k.path)
   SELECT jsonb_agg(jsonb_build_object(
-           'path', p.path, 'name', p.name, 'asks', CASE WHEN s.state = 'stopped' THEN coalesce(p.asks_again, p.asks) ELSE p.asks END, 'gives', p.gives, 'open', p.is_open,
+           'path', p.path, 'name', p.name, 'asks', CASE WHEN s.state = 'stopped' THEN coalesce(p.asks_again, p.asks) ELSE p.asks END, 'gives', replace(p.gives, '{houses}', coalesce(v_houses, 'auction')), 'open', p.is_open,
            -- "not me" gives way to whatever is there; to an access that ended only when it was said before the end
            'state', CASE WHEN no.is_passed AND (s.state IS NULL OR s.state = 'stopped' AND no.changed_at > coalesce(s.ended, '-infinity')) THEN 'passed'
                          ELSE coalesce(s.state, 'off') END,
