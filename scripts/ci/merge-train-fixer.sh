@@ -95,7 +95,6 @@ sweep=""
 if [ -z "$halt$stuck$alarm" ] && [[ "$wait_why" != *allowance* ]]; then
   at() { date -j -u -f %Y-%m-%dT%H:%M:%SZ "$1" +%s 2>/dev/null || echo $(( now - 259200 )); }
   tried=$(at "$(awk '/ run:.* sweep=(yes|cut) / { t = $2 } END { print t }' $D/fixer.runs 2>/dev/null)")
-  since=$(at "$(awk '/ run:.* sweep=yes / { t = $2 } END { print t }' $D/fixer.runs 2>/dev/null)")   # what a cut-off one had to read is read again
   if [ $(( now - tried )) -ge 72000 ]; then
     # What waits for a repair already counts too: a leftover found while the list is full would only become a ticket that nobody works on.
     # What waits for something outside to happen (stall_days 30) is no work yet.
@@ -107,7 +106,18 @@ fi
 if [ -z "$halt$stuck$alarm$sweep" ]; then echo "$(stamp) idle: no HALT, no stuck PR, no job alarm to take, no sweep due" >> $LOG; exit 0; fi
 [ "${FIXER_DRY:-}" = 1 ] && { printf "HALT: %s\nSTUCK:\n%s\nALARM: %s\nSWEEP: %s\n" "$halt" "$stuck" "$alarm" "$sweep"; exit 0; }
 
-echo "$today $(stamp) run: halt=$([ -n "$halt" ] && echo yes || echo no) stuck=$(echo -n "$stuck" | grep -c .) sweep=$([ -n "$sweep" ] && echo yes || echo no) alarm=${alarm_key:-none}" >> $D/fixer.runs || exit 1
+started=$(stamp)
+if [ -n "$sweep" ]; then
+  last_ok=$(awk '/ run:.* sweep=yes / { t = $2 } END { print t }' $D/fixer.runs 2>/dev/null)
+  if [ -n "$last_ok" ]; then
+    since=$(at "$last_ok")
+  else
+    # Keep the original three days through every retry. Use the same start time we log below.
+    first=$(awk '/ run:.* sweep=cut / { print $2; exit }' $D/fixer.runs 2>/dev/null)
+    since=$(( $(at "${first:-$started}") - 259200 ))
+  fi
+fi
+echo "$today $started run: halt=$([ -n "$halt" ] && echo yes || echo no) stuck=$(echo -n "$stuck" | grep -c .) sweep=$([ -n "$sweep" ] && echo cut || echo no) alarm=${alarm_key:-none}" >> $D/fixer.runs || exit 1
 [ -z "$alarm_key" ] || printf '\n%s\t%s\n' "$now" "$alarm_key" >> $D/alarm.tries || exit 1
 ts=$(date -u +%Y%m%dT%H%M%SZ)
 cat > $D/fixer-$ts.prompt.md <<EOF
@@ -188,7 +198,8 @@ if [ -z "$end" ] && ! grep -q '"type":"assistant"' $D/fixer-$ts.jsonl 2>/dev/nul
   end="did not run: no answer (exit $code) $(tr '\n' ' ' < $D/fixer-$ts.err 2>/dev/null | cut -c1-120)"
 elif [ "$end" = done ] && [ $code -ne 0 ]; then end=""; fi   # answered once, then was cut off
 echo "$(stamp) run $ts ${end:-stopped before it finished (exit $code)}" >> $LOG
-[ "$end" = done ] || sed -i '' '$ s/ sweep=yes / sweep=cut /' $D/fixer.runs   # cut off: nobody knows how far it read
+# A killed wrapper never reaches this line. Leave its attempt counted and its window open.
+if [ -n "$sweep" ] && [ "$end" = done ]; then sed -i '' '$ s/ sweep=cut / sweep=yes /' $D/fixer.runs; fi
 [[ "$end" == "did not run: "* ]] || exit 0
 sed -i '' '$ s/ run:/ never started:/' $D/fixer.runs   # the count above looks for " run:"
 [ -n "$alarm_key" ] && sed -i '' '$ d' $D/alarm.tries

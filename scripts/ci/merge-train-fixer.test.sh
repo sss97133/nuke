@@ -100,6 +100,24 @@ midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does
   is 'and the next one reads from the last finished one' \
     "$(grep -c "reported as finished since $(awk '/ sweep=yes / { print $2; exit }' $D/fixer.runs)" $(ls -t $D/fixer-*.prompt.md | head -1))" 1; } > $T/o10 &
 
+{ new first; left 0; run 0 cut_off; run 1
+  is 'a first cut counts toward the wait' "$(starts) $(sweeps)" '1 0'
+  start=$(/bin/date -j -u -v-3d -f %FT%TZ "$(awk '/ run:/ { print $2; exit }' $D/fixer.runs)" +%FT%TZ)
+  run 22 cut_off; run 44
+  is 'the first three days stay in every retry until a sweep finishes' \
+    "$(starts) $(sweeps) $(grep -h "finished since $start:" $D/fixer-*.prompt.md | grep -c .)" '3 1 3'; } > $T/o11 &
+
+{ new interrupted; left 0; run 0; first=$(awk '/ sweep=yes / { print $2 }' $D/fixer.runs)
+  # Stop this copy of the wrapper after recording its attempt, before it can record a result.
+  sed '/^unset CLAUDECODE/i\
+exit 124
+' $here/merge-train-fixer.sh > $D/repo/scripts/ci/merge-train-fixer.sh
+  run 22; is 'the wrapper stopped before starting the agent' "$? $(starts)" '124 1'
+  cp $here/merge-train-fixer.sh $D/repo/scripts/ci/
+  run 23; is 'the interrupted attempt counts toward the wait' "$(starts)" 1
+  run 44; is 'an interrupted wrapper cannot advance the window' \
+    "$(starts) $(sweeps) $(grep -c "finished since $first:" $(ls $D/fixer-*.prompt.md | tail -n 1))" '2 2 1'; } > $T/o12 &
+
 { new order; left 0; run $midnight; due a b c d e; for h in {1..6}; do run $(( midnight + h )); done
   is 'a sweep is not one of the four alarms' "$(starts) $(sweeps)" '5 1'; } > $T/o8 &
 
