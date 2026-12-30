@@ -299,6 +299,31 @@ def source_leads(needs, traces, repo=REPO):
                 boundary='Repository leads for direct public tables. Check live permissions and the counterexample before relying on a result.')
 
 
+def documentation_work(data, building, questions):
+    """Live catalog of a bounded path. A role is distinct from a worker receipt."""
+    if not data or building!=[data['stack_id']] or questions[building[0]]['version']!=data['version']:
+        return None
+    work=dict(stack_id=building[0],version=data['version'],role='scribe',next_tables=[],
+              boundary='Only for an assigned documentation run. A role and gaps establish no worker claim or permission. '
+                       'Verify the writer, viewer, source and counterexample. Reread the catalog after deployment.')
+    gaps=data['gaps']
+    if data['role_active'] is not True:
+        work['state']='role_unavailable'
+    elif data['tracked'] is not True:
+        work['state']='tracking_unavailable'
+    elif any(g['missing_relation'] for g in gaps):
+        work['state']='review_schema'
+        work['missing_tables']=[g['relation'] for g in gaps if g['missing_relation']]
+    elif not gaps:
+        work['state']='descriptions_present'
+    else:
+        step=min(g['step'] for g in gaps)
+        work.update(state='open',step=step,
+                    next_tables=[dict(table='public.'+g['relation'],table_description_needed=g['missing_description'],
+                                      fields=g['missing_fields']) for g in gaps if g['step']==step])
+    return work
+
+
 def review(rows, focus=None, book=None, traces=None):
     """Compare one complete nightly cohort to the questions in force now."""
     if not isinstance(rows,list) or len(rows)!=1 or not isinstance(rows[0],dict):
@@ -348,6 +373,7 @@ def review(rows, focus=None, book=None, traces=None):
                 ranking='comparable' if aligned else 'withheld',
                 open_needs=ranks if aligned else [],
                 boundary='A rank describes dependencies at measurement time. It grants no permissions and proves no user outcome.')
+    result['documentation_work']=documentation_work(d.get('history_work'),building,questions)
     # These are observed obligations, never substitutes for the owner's
     # current question. Do not copy the query text, errors or private notes.
     if 'follow_up' in d:
