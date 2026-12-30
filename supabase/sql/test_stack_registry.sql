@@ -716,4 +716,24 @@ SELECT count(*) AS needs_before FROM public.stack_needs \gset
 SELECT pg_temp.ok('re-applying the file adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs)
   AND (SELECT count(*) = 4 FROM public.stacks WHERE stack_id = 'SA'));
 
+-- S62, a photo library as a work history: the question being built (20261230023000) --------------------------------------
+\ir ../migrations/20261230023000_stack_s62_library_work_history.sql
+SELECT pg_temp.ok('S62 is the one question being built, with who cares and how it is scored',
+  (SELECT array_agg(stack_id) FROM public.v_stacks WHERE status = 'building' AND stack_id NOT LIKE 'SX%') = '{S62}'
+  AND (SELECT who_cares IS NOT NULL AND scoring IS NOT NULL AND cardinality(path) = 9 AND supersedes_version IS NULL FROM public.stacks WHERE stack_id = 'S62'));
+SELECT pg_temp.ok('S62 has 12 needs over six layers: 3 clocks, 2 columns, 4 building blocks, 2 tables, 1 function',
+  (SELECT count(*) = 12 AND count(DISTINCT layer) = 6 AND count(*) FILTER (WHERE kind = 'intake') = 3 AND count(*) FILTER (WHERE kind = 'column') = 2
+     AND count(*) FILTER (WHERE kind = 'abstract') = 4 AND count(*) FILTER (WHERE kind = 'table') = 2 AND count(*) FILTER (WHERE kind = 'function') = 1
+     FROM public.stack_needs WHERE stack_id = 'S62'));
+SELECT pg_temp.ok('its two new building blocks are undeclared; the person and the photo read are the ones other questions wait on',
+  (SELECT count(*) = 2 FROM public.stack_substrates WHERE substrate IN ('library photo to vehicle key', 'work place to organization key') AND declared_table IS NULL)
+  AND (SELECT array_agg(DISTINCT stack_id ORDER BY stack_id) FROM public.stack_needs WHERE object = 'person subject') = '{S61,S62}'
+  AND (SELECT array_agg(DISTINCT stack_id ORDER BY stack_id) FROM public.stack_needs WHERE object = 'image fold') = '{S33,S62}');
+SELECT pg_temp.ok('the reader and the gauge take all 12', (SELECT n_needs = 12 AND version = 1 FROM public.v_stacks WHERE stack_id = 'S62')
+  AND (SELECT n_present + n_partial + n_missing = 12 FROM public.stack_coverage('S62')));
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230023000_stack_s62_library_work_history.sql
+SELECT pg_temp.ok('re-applying the S62 file adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs)
+  AND (SELECT count(*) = 1 FROM public.stacks WHERE stack_id = 'S62'));
+
 SELECT pg_temp.ok('done: stack registry contract', true);

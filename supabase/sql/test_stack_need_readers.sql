@@ -24,9 +24,9 @@ END $$;
 CREATE TABLE public.stack_coverage_snapshots (
   stack_id text, version integer, measured_at timestamptz, coverage numeric, n_needs integer, n_present integer,
   n_partial integer, n_missing integer, needs jsonb, source text, registered_by text);
-CREATE FUNCTION pg_temp.need(p_layer text, p_kind text, p_object text, p_verdict text, p_reason text DEFAULT NULL) RETURNS jsonb
+CREATE FUNCTION pg_temp.need(p_layer text, p_kind text, p_object text, p_verdict text, p_reason text DEFAULT NULL, p_note text DEFAULT NULL) RETURNS jsonb
 LANGUAGE sql AS $$ SELECT jsonb_build_object('layer', p_layer, 'kind', p_kind, 'object', p_object, 'verdict', p_verdict,
-  'evidence', jsonb_strip_nulls(jsonb_build_object('reason', p_reason)), 'note', NULL) $$;
+  'evidence', jsonb_strip_nulls(jsonb_build_object('reason', p_reason)), 'note', p_note) $$;
 CREATE FUNCTION pg_temp.read(p_stack text, p_at timestamptz, VARIADIC p_needs jsonb[]) RETURNS void LANGUAGE sql AS
 $$ INSERT INTO public.stack_coverage_snapshots (stack_id, version, measured_at, needs) VALUES (p_stack, 1, p_at, to_jsonb(p_needs)) $$;
 
@@ -34,8 +34,8 @@ $$ INSERT INTO public.stack_coverage_snapshots (stack_id, version, measured_at, 
 -- E: question C, which has no needs of its own but questions. F: complete.
 SELECT pg_temp.read('A', '2026-12-01', pg_temp.need('key', 'column', 'bids.bidder', 'present'), pg_temp.need('log', 'intake', 'bids.at', 'present'));
 SELECT pg_temp.read('D', '2026-12-01', pg_temp.need('fold', 'abstract', 'text fold', 'missing', 'none'), pg_temp.need('log', 'intake', 'paper.at', 'missing', 'no rows'));
-SELECT pg_temp.read('A', '2026-12-02', pg_temp.need('key', 'column', 'bids.bidder', 'partial', 'filled below 0.9'), pg_temp.need('log', 'intake', 'bids.at', 'present'));
-SELECT pg_temp.read('B', '2026-12-02', pg_temp.need('key', 'column', 'bids.bidder', 'partial', 'filled below 0.9'), pg_temp.need('fold', 'abstract', 'text fold', 'missing', 'none'));
+SELECT pg_temp.read('A', '2026-12-02', pg_temp.need('key', 'column', 'bids.bidder', 'partial', 'filled below 0.9', 'who bid, says A'), pg_temp.need('log', 'intake', 'bids.at', 'present'));
+SELECT pg_temp.read('B', '2026-12-02', pg_temp.need('key', 'column', 'bids.bidder', 'partial', 'filled below 0.9', 'who bid, says B'), pg_temp.need('fold', 'abstract', 'text fold', 'missing', 'none'));
 SELECT pg_temp.read('C', '2026-12-02', pg_temp.need('feature', 'stack', 'A', 'partial'));
 SELECT pg_temp.read('D', '2026-12-02', pg_temp.need('fold', 'abstract', 'text fold', 'missing', 'none'), pg_temp.need('log', 'intake', 'paper.at', 'partial', 'old'));
 SELECT pg_temp.read('E', '2026-12-02', pg_temp.need('feature', 'stack', 'C', 'missing', 'the stack has no needs other than stacks'));
@@ -56,6 +56,37 @@ SELECT pg_temp.ok('an object lost since names the reading that last met it; one 
   AND (SELECT last_met_at IS NULL FROM public.v_stack_needs_open WHERE object = 'text fold'));
 SELECT pg_temp.ok('ranks are 1..n without a tie', (SELECT array_agg(rank ORDER BY rank) = array_agg(n ORDER BY n)
   FROM (SELECT rank, row_number() OVER ()::int AS n FROM public.v_stack_needs_open) x));
+
+-- The question being built comes first (20261230023500). B is being built: its text fold completes nothing and would rank
+-- below the repair that completes C. The latest version decides: D was being built once and is not now.
+CREATE TABLE public.stacks (stack_id text, version integer, status text, PRIMARY KEY (stack_id, version));
+INSERT INTO public.stacks VALUES ('A', 1, 'measured'), ('B', 1, 'measured'), ('B', 2, 'building'), ('C', 1, 'showable'), ('D', 1, 'building'), ('D', 2, 'measured'), ('E', 1, 'measured');
+GRANT SELECT ON public.stacks TO service_role;
+SELECT array_agg(object ORDER BY rank) AS order_before FROM public.v_stack_needs_open \gset
+\ir ../migrations/20261230023500_stack_needs_open_building_first.sql
+SELECT pg_temp.ok('what the question being built waits on ranks first, the rest keep their order',
+  (SELECT array_agg(object ORDER BY rank) FROM public.v_stack_needs_open) = '{bids.bidder,"text fold",C,paper.at}'
+  AND (SELECT building = '{B}' FROM public.v_stack_needs_open WHERE object = 'text fold')
+  AND (SELECT building = '{}' FROM public.v_stack_needs_open WHERE object = 'paper.at'));
+SELECT pg_temp.ok('nothing else about a row changes', (SELECT completes = '{}' AND waiting = '{B,D}' FROM public.v_stack_needs_open WHERE object = 'text fold')
+  AND (SELECT count(*) = cardinality(:'order_before'::text[]) FROM public.v_stack_needs_open));
+SELECT pg_temp.ok('the note comes from the question being built', (SELECT note = 'who bid, says B' FROM public.v_stack_needs_open WHERE object = 'bids.bidder')
+  AND (SELECT note IS NULL FROM public.v_stack_needs_open WHERE object = 'text fold'));
+UPDATE public.stacks SET status = 'measured' WHERE stack_id = 'B';
+SELECT pg_temp.ok('else from the first question that has one', (SELECT note = 'who bid, says A' FROM public.v_stack_needs_open WHERE object = 'bids.bidder'));
+SELECT pg_temp.ok('with nothing being built the order is the old one', (SELECT array_agg(object ORDER BY rank) FROM public.v_stack_needs_open) = :'order_before'::text[]);
+UPDATE public.stacks SET status = 'building' WHERE stack_id = 'B' AND version = 2;
+SET ROLE service_role;
+SELECT pg_temp.ok('service_role still reads it', (SELECT count(*) > 0 FROM public.v_stack_needs_open));
+RESET ROLE;
+SELECT pg_temp.ok('visitors still cannot', NOT has_table_privilege('anon', 'public.v_stack_needs_open', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.v_stack_needs_open', 'SELECT'));
+SELECT pg_temp.ok('it runs with the reader''s own permissions', (SELECT 'security_invoker=true' = ANY (reloptions) FROM pg_class WHERE oid = 'public.v_stack_needs_open'::regclass));
+\ir ../migrations/20261230023500_stack_needs_open_building_first.sql
+\ir ../rollbacks/20261230023500_stack_needs_open_building_first_down.sql
+SELECT pg_temp.ok('the rollback restores the old list, its order and its access', (SELECT array_agg(object ORDER BY rank) FROM public.v_stack_needs_open) = :'order_before'::text[]
+  AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'v_stack_needs_open' AND column_name IN ('building', 'note'))
+  AND has_table_privilege('service_role', 'public.v_stack_needs_open', 'SELECT') AND NOT has_table_privilege('anon', 'public.v_stack_needs_open', 'SELECT')
+  AND obj_description('public.v_stack_needs_open'::regclass) IS NOT NULL);
 
 SELECT pg_temp.ok('the change log holds the two changes and no first readings', (SELECT count(*) = 2 FROM public.v_stack_need_changes));
 SELECT pg_temp.ok('a lost need', (SELECT change = 'lost' AND verdict_was = 'present' AND verdict = 'partial' AND prior_measured_at = '2026-12-01'
