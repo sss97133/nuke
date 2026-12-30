@@ -17,11 +17,11 @@ BEGIN
   IF ok IS NOT TRUE THEN RAISE EXCEPTION 'Failed %', label; END IF;
   RAISE NOTICE 'PASS %', label;
 END $$;
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, owner_id uuid, user_id uuid);
 CREATE TABLE public.work_sessions (
-  id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid, owner_confirmed_by uuid,
+  id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid REFERENCES public.vehicles(id), owner_confirmed_by uuid,
   owner_confirmed_at timestamptz, updated_at timestamptz
 );
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY, owner_id uuid, user_id uuid);
 CREATE VIEW public.user_vehicle_roles AS
   SELECT md5('22')::uuid AS vehicle_id, md5('1')::uuid AS user_id, 'co_owner'::text AS role;
 -- Only the definitions being replaced, from their original migrations.
@@ -32,7 +32,9 @@ CREATE VIEW public.user_vehicle_roles AS
 REVOKE ALL ON FUNCTION public.confirm_work_session(uuid,boolean) FROM PUBLIC;
 CREATE TEMP TABLE original AS SELECT oid, pg_get_functiondef(oid) AS def, proacl
  FROM pg_proc WHERE proname IN ('confirm_work_session','confirm_work_sessions_bulk');
-INSERT INTO public.vehicles VALUES (pg_temp.k(21),pg_temp.k(1),NULL);
+INSERT INTO public.vehicles VALUES
+ (pg_temp.k(20),NULL,NULL), (pg_temp.k(21),pg_temp.k(1),NULL),
+ (pg_temp.k(22),NULL,NULL), (pg_temp.k(23),NULL,NULL);
 INSERT INTO public.work_sessions (id,user_id,vehicle_id) VALUES
  (pg_temp.k(11),pg_temp.k(1),pg_temp.k(20)),
  (pg_temp.k(12),pg_temp.k(2),pg_temp.k(21)),
