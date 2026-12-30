@@ -1,28 +1,16 @@
--- auction_events: build the seller baseline's index again. Its first build left it unusable.
+-- auction_events: drop the unusable seller baseline index two failed builds left.
 --
--- 20261230230200 stopped at its first index (deploy run 52793008180, 2026-12-30 16:50:54 to 16:52:04 UTC): the build waited
--- 60 s, its whole lock_timeout, for one open transaction (postgres log: ShareLock on virtual transaction 165/32001). It left
--- an INVALID 13 MB index, which IF NOT EXISTS would keep, and never reached its second index.
--- What: drop that one and build it again. The wait may now use 100 of the statement's 110 s; the deploy's ceiling is 120 s.
--- The vehicles index follows in its own migration, so one failed wait cannot take the other with it.
+-- This file was written to build it again, and failed the same way (deploy run 52808126383, 2026-12-30 18:24:59 to 18:26:49 UTC).
+-- It was never recorded as applied, so it is changed in place.
+-- Cause (postgres log): CREATE INDEX CONCURRENTLY read the table in 15 s, then waited 88 s on virtual transaction 165/32282, pid
+--   1209, the pg_net worker. That worker holds one transaction until the slowest request of its batch ends, and about 30 scheduled
+--   jobs allow 120 to 150 s. The first build waited on the same pid. A concurrent build here passes only by luck, at any hour.
+-- What: drop the 13 MB INVALID index. Every write keeps it up and no read can use it. bat_market_baseline answers as it does now.
+-- The index comes back in its own migration as a plain CREATE INDEX, which waits for writers of this table only, not for pg_net.
 -- Contract: supabase/sql/test_bat_baseline_index_retry.sql
--- Undo: supabase/rollbacks/20261230235100_bat_baseline_index_retry_down.sql
-SET statement_timeout = '110s';
-SET lock_timeout = '100s';
-
+-- Undo: none needed; an INVALID index served no read.
+SET statement_timeout = '30s';
+SET lock_timeout = '20s';
 DROP INDEX CONCURRENTLY IF EXISTS public.idx_auction_events_bat_baseline_cov;
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_auction_events_bat_baseline_cov
-  ON public.auction_events (auction_end_date)
-  INCLUDE (outcome, winning_bid, high_bid)
-  WHERE source = 'bat' AND duplicate_of IS NULL;
-
-DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = 'public.idx_auction_events_bat_baseline_cov'::regclass AND NOT (indisvalid AND indisready)) THEN
-    RAISE EXCEPTION 'INVALID index idx_auction_events_bat_baseline_cov; DROP INDEX CONCURRENTLY it and re-run';
-  END IF;
-END $$;
-
-COMMENT ON INDEX public.idx_auction_events_bat_baseline_cov IS
-  'Bring a Trailer results by close date with outcome and price. Serves bat_market_baseline without reading the table.';
 RESET lock_timeout;
 RESET statement_timeout;
