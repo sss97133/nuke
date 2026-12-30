@@ -399,37 +399,33 @@ struct IslandBrowse: View {
         let all = store.places(kind)
         let areas = Array(Set(kind == .special ? store.specialEvents.map(\.place.area) : all.compactMap(\.area))).sorted()
         let term = search.trimmingCharacters(in:.whitespaces)
-        ScrollView {
-            LazyVStack(alignment:.leading,spacing:0) {
-                if kind == .special {
-                    let events = store.specialEvents.filter { (area.isEmpty || $0.place.area == area) && (term.isEmpty || $0.matches(term)) }
-                    let days = Array(Set(events.map(\.day))).sorted()
-                    ForEach(days,id:\.self) { day in
-                        Eyebrow(IslandDay.label(day)).padding(.top,22).padding(.bottom,8)
-                        Divider()
-                        ForEach(events.filter { $0.day == day }) { event in
+        PaperList {
+            if kind == .special {
+                let events = store.specialEvents.filter { (area.isEmpty || $0.place.area == area) && (term.isEmpty || $0.matches(term)) }
+                let days = Array(Set(events.map(\.day))).sorted()
+                ForEach(days,id:\.self) { day in
+                    PartHead(IslandDay.label(day))
+                    ForEach(events.filter { $0.day == day }) { event in
+                        VStack(spacing:0) {
                             GuideRow(event:event,scope:"special.") { store.follow(.event(event.id,.search)) }
                             Divider()
                         }
                     }
-                    if events.isEmpty { ContentUnavailableView.search(text:term) }
-                } else {
-                    let places = all.filter { (area.isEmpty || $0.area == area) && (term.isEmpty || $0.matches(term)) }
-                    if kind == .restaurant && area.isEmpty && term.isEmpty { TablesOpen() }
-                    if kind == .shop && term.isEmpty { ShopWindows(shops:places) }
-                    ForEach(shelves(places)) { shelf in
-                        if !shelf.id.isEmpty { Eyebrow(shelf.id + " · \(shelf.places.count)").padding(.top,22).padding(.bottom,8); Divider() }
-                        ForEach(shelf.places) { place in
-                            Button { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id],under:shelf.id) }
-                                .buttonStyle(.plain).accessibilityIdentifier("place." + place.id)
-                            Divider()
-                        }
-                    }
-                    if places.isEmpty { ContentUnavailableView.search(text:term) }
                 }
-            }.padding(.horizontal,Edition.margin).padding(.bottom,24)
+                if events.isEmpty { ContentUnavailableView.search(text:term) }
+            } else {
+                let places = all.filter { (area.isEmpty || $0.area == area) && (term.isEmpty || $0.matches(term)) }
+                if kind == .restaurant && area.isEmpty && term.isEmpty { TablesOpen() }
+                if kind == .shop && term.isEmpty { ShopWindows(shops:places) }
+                ForEach(shelves(places)) { shelf in
+                    if !shelf.id.isEmpty { PartHead(shelf.id + " · \(shelf.places.count)") }
+                    ForEach(shelf.places) { place in
+                        PaperRow(id:"place." + place.id) { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id],under:shelf.id) }
+                    }
+                }
+                if places.isEmpty { ContentUnavailableView.search(text:term) }
+            }
         }
-        .background(Color.roomBackground)
         .searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search " + kind.title.lowercased())
         .navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible,for:.navigationBar)
@@ -461,8 +457,13 @@ struct IslandBrowse: View {
         func pictured(_ places:[IslandPlace]) -> [IslandPlace] { places.filter { !$0.shown.isEmpty } + places.filter { $0.shown.isEmpty } }
         guard kind != .beach else { return [Shelf(id:"",places:pictured(places))] }
         let grouped = Dictionary(grouping:places) { ([.shop,.activity,.service].contains(kind) ? $0.label : $0.area) ?? "Elsewhere" }
-        return grouped.map { Shelf(id:$0.key,places:pictured($0.value)) }.sorted { $0.id < $1.id }
+        // Practical places stand by how soon a guest needs them, the rest by name.
+        func rank(_ label:String) -> Int { kind == .service ? Self.need.firstIndex(of:label) ?? Self.need.count : 0 }
+        return grouped.map { Shelf(id:$0.key,places:pictured($0.value)) }.sorted { (rank($0.id),$0.id) < (rank($1.id),$1.id) }
     }
+    private static let need = ["Emergency","Doctors","Pharmacies","Dentists","Lab & scans",
+                               "Taxis","Private drivers","Car rental","Scooter rental","Fuel","Flights","Ferries & port",
+                               "Private chefs","Babysitters","Massage","Laundry","Banks & cash","Post & parcels","Vets","Police","Tourist office"]
 }
 
 /// Everything known about one place: one request, how to reach it, what's coming up,

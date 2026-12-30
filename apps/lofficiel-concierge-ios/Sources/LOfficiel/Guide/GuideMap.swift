@@ -695,17 +695,13 @@ struct GuideMap: View {
                 }
                 .highPriorityGesture(handle).accessibilityIdentifier("map.scope")
             Divider()
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:0) {
-                    ForEach(rows) { place in
-                        Button { store.follow(.place(place)) } label: { PlaceRow(place:place) }
-                            .buttonStyle(.plain).accessibilityIdentifier("place." + place.id)
-                        Divider()
-                    }
-                    if rows.isEmpty && hasFrame {
-                        Button("Show all pins",action:fit).padding(.vertical,18)
-                    }
-                }.padding(.horizontal,Edition.margin).padding(.bottom,12)
+            PaperList(foot:12) {
+                ForEach(rows) { place in
+                    PaperRow(id:"place." + place.id) { store.follow(.place(place)) } label: { PlaceRow(place:place) }
+                }
+                if rows.isEmpty && hasFrame {
+                    Button("Show all pins",action:fit).padding(.vertical,18)
+                }
             }.accessibilityIdentifier("map.list")
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
