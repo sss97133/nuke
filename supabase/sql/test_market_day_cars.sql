@@ -12,7 +12,7 @@ $$;
 CREATE TABLE public.canonical_makes (id uuid PRIMARY KEY, canonical_name text);
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, year int, make text, model text, title text, canonical_make_id uuid, primary_image_url text, reserve_status text,
   is_public boolean, deleted_at timestamptz, listing_kind text, origin_metadata jsonb);
-CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, source text, auction_end_date timestamptz, outcome text,
+CREATE TABLE public.auction_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id), source text, auction_end_date timestamptz, outcome text,
   high_bid numeric, winning_bid numeric, currency_code text, duplicate_of uuid);
 CREATE VIEW public.auction_events_canonical AS SELECT * FROM public.auction_events WHERE duplicate_of IS NULL;
 \ir ../migrations/20261230171500_market_day_cars.sql
