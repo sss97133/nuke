@@ -182,10 +182,11 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Tables tonight"].waitForExistence(timeout: 5))
     }
 
-    func testABeachTakesNoRequest() throws {
-        launch()
+    func testABeachTakesNoRequest() {
+        // The beaches are read from the database, so without the network a new phone has none and the test would never run.
+        launch(live: true)
         let beaches = app.buttons["kind.beach"].firstMatch
-        try XCTSkipUnless(beaches.waitForExistence(timeout: 6), "No beach in the app's lists")
+        XCTAssertTrue(beaches.waitForExistence(timeout: 30), "No beach was read")
         reach(beaches)
         beaches.tap()
         XCTAssertTrue(app.navigationBars["Beaches"].waitForExistence(timeout: 5))
@@ -199,9 +200,10 @@ final class FindTests: XCTestCase {
 
     /// A beach is seen from above, with what is near it and the villas free behind it. The count in that row is the list's count.
     func testABeachLeadsOn() throws {
-        launch()
+        // The beaches are read from the database, so without the network a new phone has none and the test would never run.
+        launch(live: true)
         let beaches = app.buttons["kind.beach"].firstMatch
-        try XCTSkipUnless(beaches.waitForExistence(timeout: 6), "No beach in the app's lists")
+        XCTAssertTrue(beaches.waitForExistence(timeout: 30), "No beach was read")
         reach(beaches)
         beaches.tap()
         let flamands = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'place.beach:' AND label CONTAINS 'Flamands'")).firstMatch
