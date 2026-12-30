@@ -65,7 +65,7 @@ enum CareerReader {
     }
 
     private static func sessions(_ user: String) async throws -> (rows: [CareerSessionWire], total: Int) {
-        try await pages(newest: "session_date", "id") {
+        try await pages(newest: "start_time", "id") {
             SupabaseService.client.from("work_sessions").select(sessionColumns, count: $0).eq("user_id", value: user)
         }
     }

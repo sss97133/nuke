@@ -1223,7 +1223,7 @@ struct DayReceiptView: View {
                             ForEach(receipt.work_sessions) { ws in
                                 LabeledContent(ws.title ?? "work session") {
                                     HStack(spacing: 8) {
-                                        if let minutes = ws.duration_minutes {
+                                        if let minutes = ws.duration_minutes, minutes > 0 {
                                             Text(formatMinutes(minutes)).monospacedDigit()
                                         }
                                         if moneyVisible, let cost = ws.total_job_cost, cost > 0 {

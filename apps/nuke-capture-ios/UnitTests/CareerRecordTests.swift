@@ -89,13 +89,15 @@ final class CareerRecordTests: XCTestCase {
     func testAWorkDayAsTheServerWritesIt() throws {
         let rows = try JSONDecoder().decode([CareerWorkWire].self, from: Data("""
             [{"user_id":"\(me)","vehicle_id":"car","day":"2030-05-02","day_from":"last place","place_id":null,"session_ids":["1","2"],"also_days":null,"minutes":95,"confirmed":true},
-             {"user_id":"\(me)","vehicle_id":"car","day":"2030-05-04","day_from":"place","place_id":"a","session_ids":["3"],"also_days":["2030-05-03","2030-05-05"],"minutes":null,"confirmed":false}]
+             {"user_id":"\(me)","vehicle_id":"car","day":"2030-05-04","day_from":"place","place_id":"a","session_ids":["3"],"also_days":["2030-05-03","2030-05-05"],"minutes":0,"confirmed":false}]
             """.utf8))
         var record = CareerRecord()
         record.take(rows, total: 5, user: me)
         XCTAssertEqual(record.work, [.init(car: "car", day: day("2030-05-02"), place: nil, sessions: ["1", "2"], confirmed: true),
                                      .init(car: "car", day: day("2030-05-04"), place: "a", sessions: ["3"], beside: [day("2030-05-03"), day("2030-05-05")])])
         XCTAssertEqual(record.workUnread, 3)
+        // Work over midnight has its minutes on its last day. The days before it were worked all the same.
+        XCTAssertEqual(CareerFold.years(record, device: nil, today: day("2030-12-31")).first?.workDays, 2)
         // Nothing was read of the records behind them. The days stand, and an answer still names every record.
         XCTAssertEqual(days(record).map(\.photos), [nil, nil])
         XCTAssertEqual(CareerFold.records(days(record)).map(\.id), ["3", "1", "2"])
