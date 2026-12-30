@@ -1,10 +1,10 @@
--- Reverts 20261231002600_ford_truck_aliases.sql: stamps its retirements restored and puts each touched Ford row's alias list
+-- Reverts 20261231003700_ford_truck_aliases.sql: stamps its retirements restored and puts each touched Ford row's alias list
 -- back as read on 2026-12-30. Vehicles refolded since keep their prior value in superseded_rows.
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
 UPDATE public.canonical_model_alias_retirements
-   SET restored_at = now(), restored_by = 'agent:ford-truck-aliases', restore_basis = 'revert of 20261231002600_ford_truck_aliases'
+   SET restored_at = now(), restored_by = 'agent:ford-truck-aliases', restore_basis = 'revert of 20261231003700_ford_truck_aliases'
  WHERE retired_by = 'agent:ford-truck-aliases' AND restored_at IS NULL;
 UPDATE public.canonical_models cm SET aliases = v.aliases::text[]
   FROM (VALUES
