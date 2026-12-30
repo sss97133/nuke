@@ -9,11 +9,12 @@
 -- entries. The second carries the four columns the baseline reads, so the table is not read. The expressions must stay
 -- the same as in the functions or the indexes stop applying; the contract checks both. No function changes.
 --
--- Build: CONCURRENTLY; reads and writes continue. An interrupted build leaves an INVALID index, named by the check below.
+-- Build: CONCURRENTLY; reads and writes continue. Each build has 110 s, inside the deploy's 120 s: the last two indexes on
+-- vehicles took 52 s and 87 s (deploy runs 51743100067 and 51749079549, 2026-12-25). An interrupted build leaves an INVALID index, named by the check below.
 -- Contract: supabase/sql/test_grid_and_baseline_indexes.sql
 -- Undo: supabase/rollbacks/20261230230200_grid_and_baseline_indexes_down.sql
-SET statement_timeout = '15min';
-SET lock_timeout = '3min';
+SET statement_timeout = '110s';
+SET lock_timeout = '60s';
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_auction_events_bat_baseline_cov
   ON public.auction_events (auction_end_date)
