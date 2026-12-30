@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS public.concierge_quotes (id uuid PRIMARY KEY DEFAULT 
 CREATE TABLE IF NOT EXISTS public.user_notifications (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, type text NOT NULL, title text NOT NULL, message text NOT NULL,
   metadata jsonb DEFAULT '{}', is_read boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now(),
-  organization_id uuid, notification_type text, vehicle_id uuid, image_id uuid, from_user_id uuid, action_url text, read_at timestamptz);
+  organization_id uuid, notification_type text, from_user_id uuid, action_url text, read_at timestamptz);
 ALTER TABLE public.concierge_inquiries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.concierge_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.concierge_quotes ENABLE ROW LEVEL SECURITY;
