@@ -311,6 +311,54 @@ final class FindTests: XCTestCase {
         capture("back on the map")
     }
 
+    /// A car is found by its week: the list counts those free, its own page prints the same price for the same week, and a week
+    /// that isn't on sale says so. The request carries the car's first day and is not sent.
+    func testCarsForAWeek() throws {
+        launch()
+        let row = app.buttons["kind.cars"].firstMatch
+        try XCTSkipUnless(row.waitForExistence(timeout: 20), "No agency's weeks could be read")
+        reach(row)
+        row.tap()
+        let free = app.staticTexts["cars.free"].firstMatch, week = app.staticTexts["cars.week"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cars.row.' AND label CONTAINS '€'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue((Int(free.label.prefix { $0.isNumber }) ?? 0) > 0, free.label)
+        capture("cars free for a week")
+        func euros(_ text: String) -> Double? {
+            text.range(of: #"€[0-9,.]+"#, options: .regularExpression).flatMap { Double(text[$0].filter { $0.isNumber || $0 == "." }) }
+        }
+        let prices = rows.allElementsBoundByIndex.prefix(5).compactMap { euros($0.label) }
+        XCTAssertGreaterThan(prices.count, 1)
+        XCTAssertEqual(prices, prices.sorted(), "the lowest price comes first")
+
+        let span = week.label
+        rows.firstMatch.tap()
+        let price = app.staticTexts["car.price"].firstMatch
+        XCTAssertTrue(price.waitForExistence(timeout: 8))
+        XCTAssertEqual(euros(price.label), prices.first, price.label)
+        XCTAssertEqual(app.staticTexts["car.week"].firstMatch.label, span)
+        capture("one car and its weeks")
+        app.buttons["request.commit"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["request.days"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.descendants(matching: .any)["request.guests"].firstMatch.exists)
+        capture("asking for a car, not sent")
+        app.buttons["request.close"].firstMatch.tap()
+
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(free.waitForExistence(timeout: 8))
+        let bars = app.descendants(matching: .any)["cars.weeks"].firstMatch
+        bars.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
+        XCTAssertNotEqual(week.label, span)
+        capture("the first week the agencies publish")
+        if app.staticTexts["cars.shut"].firstMatch.exists {
+            let next = app.buttons["cars.next"].firstMatch
+            XCTAssertTrue(next.exists)
+            next.tap()
+            XCTAssertEqual(week.label, span)
+        }
+    }
+
     /// The lowest price comes first when asked, it is the first price on that villa's page for the night, and a budget leaves
     /// out what costs more.
     func testWhatANightCosts() throws {

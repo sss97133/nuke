@@ -25,6 +25,8 @@ enum IslandEndpoint {
     static let villaNights = "v_island_villa_nights"
     /// The lowest published price a night of each villa, by season.
     static let villaPrices = "v_island_villa_price"
+    /// Rental cars, each with its weeks and their price.
+    static let cars = "v_island_car"
     /// Restaurants, shops, hotels, food shops and things to do, one row per place.
     static let places = "v_island_place"
     static let beaches = "v_island_beach"
@@ -242,6 +244,7 @@ final class IslandLive {
     private(set) var villaModels: [VillaExterior] = []
     private(set) var villaNights: [VillaNights] = []
     private(set) var villaPrices: [VillaPrice] = []
+    private(set) var cars: [IslandCar] = []
     /// Picture and guests by villa, for lists.
     private(set) var villaFaces: [String: VillaFace] = [:]
     private(set) var places: [IslandPlace] = []
@@ -312,11 +315,27 @@ final class IslandLive {
         if pins.isEmpty { loadCached() }
         loadSavedVessels()
         loadSavedVillaNights()
+        loadSavedCars()
         func due(_ name: String) -> Bool { fetchedAt[name].map { Date.now.timeIntervalSince($0) > 1800 } ?? true }
         if due("venues") { await refreshVenues() }
         if due("pins") { await refreshPins() }
         if due("vessels") { await refreshVessels() }
         if due("villa_nights") { await refreshVillaNights() }
+        if due("cars") { await refreshCars() }
+    }
+
+    /// The saved weeks first. A list drops the ones that are over.
+    func loadSavedCars() {
+        guard cars.isEmpty, let (d, _) = IslandCache.read("cars"), let rows = try? JSONDecoder().decode([IslandCar].self, from: d) else { return }
+        cars = rows
+    }
+
+    /// An empty answer counts: a car nobody has read for three days is no longer offered.
+    func refreshCars() async {
+        if let rows = await fetch("cars", IslandEndpoint.cars, [
+            .init(name: "select", value: "*"),
+            .init(name: "order", value: "unit_id.asc"),
+            .init(name: "limit", value: "500")], as: IslandCar.self), rows != cars { cars = rows }
     }
 
     private func fetch<Row: Decodable>(_ name: String, _ path: String, _ q: [URLQueryItem], as: Row.Type) async -> [Row]? {

@@ -58,6 +58,19 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
+                if let board = store.carBoard, let week = board.firstFree, !term.isEmpty {
+                    let cars = board.cars("free",week).filter { $0.matches(term) }
+                    if !cars.isEmpty {
+                        Eyebrow("Rental cars, " + CarBoard.span(week)).padding(.vertical,14)
+                        Divider()
+                        ForEach(cars.prefix(4)) { car in
+                            Button { store.follow(.car(car,week)) } label: { CarRow(car:car,says:car.price(week)) }
+                                .buttonStyle(.plain).accessibilityIdentifier("search.car." + car.id)
+                            Divider()
+                        }
+                        wayOn("All rental cars",id:"search.cars") { store.follow(.cars) }
+                    }
+                }
                 if !matches.isEmpty {
                     Eyebrow(term.isEmpty ? "Coming up on the island" : "Programme").padding(.vertical,14)
                     ForEach(matches) { event in

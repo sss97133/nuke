@@ -22,6 +22,9 @@ St Barth tonight, and for the stay you are planning.
 WHERE TO STAY
 Slide to a night and the map shows which villas are free. Each villa has a page: its next 60 nights, the price a night each agency publishes, photographs and, for some, the house itself in 3D.
 
+GETTING AROUND
+Rental cars by the week: which are free, what the week costs, and where to book.
+
 WHAT IS ON
 Dinners, DJs, openings and beach days, by day and by neighbourhood, with the time, the place and how to get there.
 
@@ -36,6 +39,9 @@ L'Officiel St Barth and L'Officiel Riviera, page by page, with the people, house
 
 ASK THE HOUSE
 One button sends your request to a person at L'Officiel St Barth. The answer comes back to your phone. No account and no phone number.
+
+SEND IT TO A FRIEND
+A villa, a restaurant or a yacht goes out as a link with its picture. It opens for anybody, with or without the app.
 
 Free nights, times and prices are read from public calendars and pages, and can change. The house or the agency confirms every booking.
 

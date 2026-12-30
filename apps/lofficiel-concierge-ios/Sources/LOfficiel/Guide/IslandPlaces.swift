@@ -297,6 +297,9 @@ extension GuideStore {
             ways.append(WayIn(id:"yachts",title:"Yachts",glyph:"ferry",says:heard.isEmpty ? "\(live.vessels.count)" : "\(heard.count) heard today",
                               page:.yachts,photo:pick(Array(seen.prefix(9)))?.photoURLs.first))
         }
+        if let board = carBoard, let first = board.firstFree {
+            ways.append(WayIn(id:"cars",title:"Rental cars",glyph:"car",says:"\(board.free(first)) free " + IslandDay.label(first,"d MMM"),page:.cars))
+        }
         for kind in IslandKind.allCases {
             if kind == .special {
                 if !specialEvents.isEmpty {

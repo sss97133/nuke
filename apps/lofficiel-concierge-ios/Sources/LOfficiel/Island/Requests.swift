@@ -56,16 +56,17 @@ enum RequestLadder {
         }
     }
 
-    /// "Sun 27 Dec 2026, 5 nights, 2 guests", when the guest gave a date and a party.
+    /// "Sun 27 Dec 2026, 5 nights, 2 guests", when the guest gave a date and a party, or a car's days.
     static func when(_ context: [String: String]) -> String? {
-        guard let from = context["from"], IslandDay.date(from) != nil,
-              let guests = (context["guests"] ?? context["party"]).flatMap({ Int($0) }) else { return nil }
+        let guests = (context["guests"] ?? context["party"]).flatMap { Int($0) }, days = context["days"].flatMap { Int($0) }
+        guard let from = context["from"], IslandDay.date(from) != nil, guests != nil || days != nil else { return nil }
         var day = IslandDay.label(from, "EEE d MMM yyyy")
         if let through = context["through"], through != from { day += " to " + IslandDay.label(through, "EEE d MMM yyyy") }
         if let time = context["time"] { day += " at " + time }
         var words = [day]
         if let nights = context["nights"].flatMap({ Int($0) }) { words.append("\(nights) " + (nights == 1 ? "night" : "nights")) }
-        words.append("\(guests) " + (guests == 1 ? "guest" : "guests"))
+        if let days { words.append("\(days) " + (days == 1 ? "day" : "days")) }
+        if let guests { words.append("\(guests) " + (guests == 1 ? "guest" : "guests")) }
         return words.joined(separator: ", ")
     }
 }
@@ -310,10 +311,11 @@ extension JSONEncoder {
 
 /// What the house has to know first, by what is asked for.
 private enum RequestFacts {
-    case stay, table, day, line
+    case stay, table, day, car, line
     init(_ kind: String) {
         switch kind {
         case "villa", "hotel": self = .stay
+        case "car": self = .car
         case "restaurant": self = .table
         case "activity", "event": self = .day
         default: self = .line
@@ -401,6 +403,7 @@ private struct RequestForm: View {
         self.subject = subject
         self.unitKey = unitKey
         self.context = context
+        _nights = State(initialValue: context["days"].flatMap { Int($0) } ?? 7)
         let day = context["from"] ?? IslandDay.shift(IslandDay.key(.now), RequestFacts(kind) == .stay ? 7 : 1)
         _from = State(initialValue: IslandDay.clock(day, "20:00") ?? .now)
     }
@@ -441,14 +444,16 @@ private struct RequestForm: View {
             DatePicker("Time", selection: $from, in: Date.now..., displayedComponents: .hourAndMinute)
                 .accessibilityIdentifier("request.time")
         } else if facts != .line {
-            DatePicker(facts == .stay ? "Arrival" : "Day", selection: $from,
+            DatePicker(facts == .stay ? "Arrival" : facts == .car ? "From" : "Day", selection: $from,
                        in: IslandDay.calendar.startOfDay(for: .now)..., displayedComponents: .date)
                 .accessibilityIdentifier("request.from")
         }
         if facts == .stay {
             Stepper("Nights   \(nights)", value: $nights, in: 1...60).accessibilityIdentifier("request.nights")
         }
-        if facts != .line {
+        if facts == .car {
+            Stepper("Days   \(nights)", value: $nights, in: 1...60).accessibilityIdentifier("request.days")
+        } else if facts != .line {
             Stepper("Guests   \(guests)", value: $guests, in: 1...40).accessibilityIdentifier("request.guests")
         }
         TextField(facts == .line ? "What are you after, and for when?" : "Anything we should know?", text: $note, axis: .vertical)
@@ -463,7 +468,7 @@ private struct RequestForm: View {
         var asked = ["unit": unitKey]
         if facts != .line {
             asked["from"] = IslandDay.key(from)
-            asked["guests"] = String(guests)
+            asked[facts == .car ? "days" : "guests"] = String(facts == .car ? nights : guests)
         }
         if facts == .stay { asked["nights"] = String(nights) }
         if facts == .table {

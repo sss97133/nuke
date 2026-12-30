@@ -35,6 +35,8 @@ struct GuideRoot: View {
                 case .tables: TablesTonight()
                 case .villas: VillaList()
                 case .yachts: YachtIndex()
+                case .cars: CarList()
+                case .car(let car,let week): CarPage(car:car,week:week)
                 case .yacht(let vessel): VesselSheet(vessel:vessel) { store.showMap($0) }.toolbarVisibility(.visible,for:.navigationBar)
                 }
             }

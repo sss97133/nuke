@@ -225,7 +225,7 @@ Owner, 2026-12-24: "theres not enough things on the island store wise theres not
 the map or even the data thats in the db ... we need to define maybe sub views of like shopping, special events,
 privatized events ... i have no clue how to investigate whats happening at eden rock or nikki beach".
 
-- **Kinds**: tables tonight, villas, yachts, eat & drink, beaches, things to do, shopping, hotels, food shops, practical.
+- **Kinds**: tables tonight, villas, yachts, rental cars, eat & drink, beaches, things to do, shopping, hotels, food shops, practical.
   On the Guide they are a strip of pictures under the cover (`KindStrip`), each a photograph of something in the list it
   opens, another one each day. A phone on its side shows the day first and the strip after it. On an empty Search, and in very large type, they are rows (`IslandKinds`). Special events
   stand in the programme, with a link to all of them after the week's biggest names. `IslandBrowse(kind:)` is one kind's
@@ -256,6 +256,11 @@ An empty Search lists what a guest can look for, each row with its live count, e
   shortest stay sold at that price (`v_island_villa_price`, by season). It is the first price on the villa's own page. The
   filter takes a budget in dollars and can put the lowest price first; free villas that publish none are counted under the
   list. On the map the prices stand beside the green dots once there are 24 or fewer in view.
+- **Rental cars** (`Guide/Cars.swift`, `v_island_car`): the cars free for a week, Saturday to Saturday, with one bar per week
+  the agencies publish. It opens on the week of the guest's own dates, else on the first week with a car, because the agencies
+  stop online sales over New Year; such a week says which agencies have closed it and leads to the first free one. The lowest
+  price comes first. A car's page has its price for the week, the request (first day and days, no guests), the agency's own
+  booking page, its other weeks, and the same model at the other agency. A car nobody has read for three days isn't listed.
 - **Villas on the map** (`VillaDots`, `VillaMapPanel`): the map's **Villas** chip, or the map button on the list. Every villa
   has a dot: green when it is free for the stay, small and pale when it isn't. Sliding along the bars fills and empties
   the island; no dot moves. Up to eight villas share a published position (a grid of about 100 metres), so those stand in

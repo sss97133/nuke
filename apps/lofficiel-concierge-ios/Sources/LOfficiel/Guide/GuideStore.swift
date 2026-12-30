@@ -21,8 +21,10 @@ enum GuidePage: Hashable {
     case event(String, GuideSurface = .guide)
     case browse(IslandKind)
     case place(IslandPlace)
-    case tables, villas, yachts
+    case tables, villas, yachts, cars
     case yacht(IslandVessel)
+    /// A rental car and the first day of the week it is wanted.
+    case car(IslandCar,String)
 }
 enum GuideSheet: Identifiable {
     case calendar, consult, evening, inbox, shelf, today, preferences
@@ -238,6 +240,7 @@ final class GuideStore {
         case "tables": follow(.tables)
         case "villas": follow(.villas)
         case "yachts": follow(.yachts)
+        case "cars": follow(.cars)
         case "detail": if let focus { follow(.event(focus.id)) }
         default: break
         }

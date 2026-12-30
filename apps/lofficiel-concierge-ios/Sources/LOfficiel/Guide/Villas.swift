@@ -287,13 +287,16 @@ struct StayFilter: View {
     }
 }
 
-/// How many villas are free for the whole stay from each arrival day. Slide along it or tap to choose the day.
+/// How many villas are free for the whole stay from each arrival day, or how many cars each week. Slide along it or tap to choose.
 struct ArrivalBars: View {
     let counts: [Int]
     let nights: Int
     let day: (Int) -> String
     @Binding var arrival: Int
     var height: CGFloat = 104
+    /// The days that carry their date under the bars, as far as there is room.
+    var dated: (String) -> Bool = { $0.hasSuffix("-01") || $0.hasSuffix("-15") }
+    var said = "Arrival day", noun = "villas", id = "villas.arrival"
     /// The line of dates grows with the type, under bars that keep their height.
     @ScaledMetric(relativeTo:.caption2) private var dates: CGFloat = 24
 
@@ -317,7 +320,7 @@ struct ArrivalBars: View {
             var clear: CGFloat = 0
             for i in 0..<slots {
                 let key = day(i), x = CGFloat(i) * unit
-                guard key.hasSuffix("-01") || key.hasSuffix("-15"), x >= clear else { continue }
+                guard dated(key), x >= clear else { continue }
                 let label = context.resolve(Text(IslandDay.label(key,"d MMM")).font(.caption2).foregroundStyle(.secondary))
                 let width = label.measure(in:size).width
                 context.draw(label,at:CGPoint(x:min(x,size.width - width),y:floor + 8),anchor:.topLeading)
@@ -333,13 +336,13 @@ struct ArrivalBars: View {
             }
         }
         .accessibilityElement(children:.ignore)
-        .accessibilityLabel("Arrival day")
-        .accessibilityValue(counts.indices.contains(arrival) ? IslandDay.label(day(arrival),"EEEE d MMMM") + ", \(counts[arrival]) villas free" : "")
+        .accessibilityLabel(said)
+        .accessibilityValue(counts.indices.contains(arrival) ? IslandDay.label(day(arrival),"EEEE d MMMM") + ", \(counts[arrival]) \(noun) free" : "")
         .accessibilityAdjustableAction { move in
             let next = arrival + (move == .increment ? 1 : -1)
             if counts.indices.contains(next) { arrival = next }
         }
-        .accessibilityIdentifier("villas.arrival")
+        .accessibilityIdentifier(id)
     }
 }
 
