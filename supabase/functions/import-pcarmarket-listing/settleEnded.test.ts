@@ -104,6 +104,35 @@ test('each reason a lot stays open is counted and names the lot', async () => {
   assertEquals([log.source, log.metadata.unsettled.length, posted.length], ['pcarmarket-settle', 4, 1]);
 });
 
+const reads = (path: string, days: number, over: Record<string, unknown> = {}) => Array.from({ length: days }, (_, i) =>
+  ({ listing_url: `https://www.pcarmarket.com/${path}/${slug}`, http_status: 404, fetched_at: `2026-12-${30 - i}T10:00:00+00:00`, ...over }));
+const reading = (sale_status: string) => ({ id: 'obs1', vehicle_id: 'v1', source_url: SITE + slug, kind: 'listing', is_superseded: false,
+  observed_at: '2026-02-11T15:37:53+00:00', structured_data: { sale_status, sale_price: 119000 } });
+
+test('a page gone on both addresses for three days: ended, result unknown, reason page gone; the date and price are not touched', async () => {
+  web = {};
+  const { ep, out } = await settle({ vehicle_events: [episode()], listing_page_snapshots: [...reads('results', 3), ...reads('auction', 3)], vehicle_observations: [reading('available')] });
+  assertEquals([ep.event_status, ep.ended_at, ep.current_price, ep.final_price, ep.metadata.clock_corrections], ['ended', '2023-10-10T00:00:00+00:00', null, null, undefined]);
+  assertEquals([ep.metadata.settled.result, ep.metadata.settled.reason, ep.metadata.settled.page_gone.since, out.reasons], ['unknown', 'page_gone', '2026-12-28T10:00:00+00:00', { closed_page_gone: 1 }]);
+});
+
+test('a page gone, with a sale stored while it loaded: the stored sale, by the id of the reading', async () => {
+  web = {};
+  const { ep, out } = await settle({ vehicle_events: [episode({ sold_at: '2026-02-11T15:37:53.511+00:00' })], listing_page_snapshots: [...reads('results', 3), ...reads('auction', 3)], vehicle_observations: [reading('sold')] });
+  assertEquals([ep.event_status, ep.final_price, ep.sold_at, ep.metadata.settled.source, out.reasons], ['sold', 119000, '2023-10-10T00:00:00+00:00', 'vehicle_observations/obs1', { closed_from_stored_sale: 1 }]);
+  assertEquals(ep.metadata.clock_corrections.map((c: any) => [c.field, c.was]), [['sold_at', '2026-02-11T15:37:53.511+00:00']]);
+});
+
+test('two days, one address only, three reads on one day, or a load in between: the lot stays open', async () => {
+  web = {};
+  const auction = reads('auction', 3), oneDay = [1, 2, 3].map((h) => reads('results', 1, { fetched_at: `2026-12-30T0${h}:00:00+00:00` })[0]);
+  const loaded = [...reads('results', 2), reads('results', 1, { http_status: 200, fetched_at: '2026-12-28T12:00:00+00:00' })[0], reads('results', 1, { fetched_at: '2026-12-27T10:00:00+00:00' })[0]];
+  for (const results of [reads('results', 2), [], oneDay, loaded]) {
+    const { ep, out } = await settle({ vehicle_events: [episode()], listing_page_snapshots: [...results, ...auction] });
+    assertEquals([ep, out.reasons], [episode(), { page_not_found: 1 }]);
+  }
+});
+
 Deno.test('parseLotResult reads no result from a page without a close, a price for Sold, or its own address', () => {
   assertEquals(parseLotResult(page({ amount: '—' })), { status: 'ended', amount: undefined, endedAt: '2026-07-13T20:27:00.000Z', slug });
   assertEquals([parseLotResult(page({ label: 'Sold', amount: '—' })), parseLotResult(page({ ended: 'Jul 13, 2099, 8:27 PM' })), parseLotResult(page().replace('og:url', 'og:x'))], [null, null, null]);

@@ -7,7 +7,7 @@
 
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
 import { parseLotResult, parseSsrPage } from "./ssrPage.ts";
-import { closeEpisode, SETTLE_WRITER } from "./closeEpisode.ts";
+import { closeEpisode, pageGone, SETTLE_WRITER, storedSale } from "./closeEpisode.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
@@ -68,6 +68,8 @@ export async function discoverTargets(supabase: any) {
  * page (direct fetch, free, archived) and hands it to the single-lot path, which writes the outcome the page states.
  * A lot that is not a car has no page the single-lot path can read; its stated result closes its own episode (2026-12-30: 193 of
  * 227 candidates were watches, tools and signs, read every six hours and never closed).
+ * A lot whose page is gone (404 on both addresses on three separate days) closes with the sale we stored when the page still
+ * loaded, or as "ended" with metadata.settled.result "unknown" and reason "page_gone" (2026-12-30: 16 of 227).
  * Every run leaves one extraction_runs row with a count per reason, so a group that never closes shows itself.
  * Candidates are bounded (500) and rotated by a 10-minute slot so an unreadable lot (a watch, a sign) never holds the lane.
  */
@@ -85,14 +87,14 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
   const note = (reason: string, url?: string) => { out.reasons[reason] = (out.reasons[reason] ?? 0) + 1; if (url) unsettled.push({ url, reason }); };
   const closedBefore = new Date(Date.now() - 30 * 60_000).toISOString();
   const landedBefore = new Date(Date.now() - 3 * 86_400_000).toISOString();
-  const { data: rows, error } = await supabase.from("vehicle_events").select("id, source_url")
+  const { data: rows, error } = await supabase.from("vehicle_events").select("id, vehicle_id, source_url, ended_at")
     .eq("source_platform", "pcarmarket").eq("event_status", "active")
     .or(`ended_at.lt.${closedBefore},and(ended_at.is.null,created_at.lt.${landedBefore})`)
     .order("ended_at", { ascending: true, nullsFirst: false }).order("id", { ascending: true }).limit(500);
   if (error) { out.errors.push(`settle candidates: ${error.message}`.slice(0, 200)); return out; }
   out.candidates = rows?.length ?? 0;
   const key = projectSecretKey()!;
-  for (const ev of settleSlice((rows ?? []) as { id: string; source_url: string }[], max)) {
+  for (const ev of settleSlice((rows ?? []) as { id: string; vehicle_id: string; source_url: string; ended_at: string | null }[], max)) {
     if (Date.now() > deadline) { out.stopped = "time_budget"; break; }
     const slug = slugOf(ev.source_url);
     try {
@@ -103,7 +105,22 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
       if (status === 403 || status === 429) { out.stopped = "blocked_by_source"; break; }
       out.read++;
       const missing = status === 404 || status === 410;
-      if (missing || !page.html) { out.not_vehicle++; note(missing ? "page_not_found" : "no_html", ev.source_url); await sleep(delayMs); continue; }
+      if (missing) {
+        out.not_vehicle++;
+        const addresses = [`${SITE}/results/${bareSlug(slug)}`, `${SITE}/auction/${bareSlug(slug)}`];
+        const gone = await pageGone(supabase, addresses);
+        if (!gone) note("page_not_found", ev.source_url);
+        else {
+          const sale = await storedSale(supabase, ev.vehicle_id, ev.source_url);
+          const done = await closeEpisode(supabase, ev.id, (u) => u === ev.source_url, sale
+            ? { status: "sold", amount: sale.amount, endedAt: ev.ended_at ?? undefined, basis: "stored_reading", source: `vehicle_observations/${sale.id}`, detail: { observed_at: sale.observedAt, page_gone: gone } }
+            : { status: "ended", basis: "page_gone", source: addresses[0], detail: { result: "unknown", reason: "page_gone", page_gone: gone } });
+          if (done === "closed") { out.settled++; note(sale ? "closed_from_stored_sale" : "closed_page_gone"); } else note(done, ev.source_url);
+        }
+        await sleep(delayMs);
+        continue;
+      }
+      if (!page.html) { out.not_vehicle++; note("no_html", ev.source_url); await sleep(delayMs); continue; }
       if (!page.html.includes("Car Details")) {
         out.not_vehicle++;
         const result = parseLotResult(page.html);
