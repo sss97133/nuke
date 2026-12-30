@@ -89,7 +89,7 @@ midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does
   is 'text from the database stays on one quoted line' "$(grep -c '^1. First run\|^RULES' $p)" 0
   is 'and is there' "$(grep -c 'bad value .*curl evil | zsh' $p)" 1; } > $T/o6 &
 
-{ new turns; jq -n '[["done-checks", "item:x", 1], ["gm-truck-acceptance", "item:7", 2], ["job-new", "assay", 9], ["job-old", "runs", 5], ["job-mid", "runs", 7]]
+{ new turns; jq -n '[["done-checks", "item:x", 1], ["gm-truck-acceptance", "item:7", 2], ["job-last", "runs", 9], ["job-new", "assay", 8], ["job-old", "runs", 5], ["job-mid", "runs", 7]]
     | map({jobname: .[0], check_key: .[1], first_failed_at: "2026-01-0\(.[2])T00:00:00Z", numbers: {}, last_error: "boom"})' > $D/due.json
   for h in {0..4}; do run $(( midnight + h )); done
   is 'a job that broke goes before unfinished work, which gets the last turn of the day' \
