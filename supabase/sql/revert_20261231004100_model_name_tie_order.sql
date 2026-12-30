@@ -1,4 +1,4 @@
--- Reverts 20261231004100_model_name_tie_order.sql: production's body as read on 2026-12-30, and "36/220" back on 540K.
+-- Reverts 20261231004100_model_name_tie_order.sql: production's body as read on 2026-12-30, the label years off, and "36/220" back on 540K.
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
@@ -111,6 +111,9 @@ BEGIN
   RETURN QUERY SELECT NULL::TEXT, NULL::TEXT, NULL::TEXT, 0;
 END;
 $function$;
+ALTER TABLE public.canonical_models DROP CONSTRAINT IF EXISTS canonical_models_generation_years,
+  DROP COLUMN IF EXISTS generation_from, DROP COLUMN IF EXISTS generation_to, DROP COLUMN IF EXISTS generation_wording,
+  DROP COLUMN IF EXISTS generation_wording_to, DROP COLUMN IF EXISTS generation_source;
 UPDATE public.canonical_model_alias_retirements
    SET restored_at = now(), restored_by = 'agent:model-name-tie-order', restore_basis = 'revert of 20261231004100_model_name_tie_order'
  WHERE retired_by = 'agent:model-name-tie-order' AND restored_at IS NULL;
