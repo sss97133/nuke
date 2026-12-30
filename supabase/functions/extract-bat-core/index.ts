@@ -1526,9 +1526,9 @@ Deno.serve(async (req) => {
           || (state?.last_frame_received_at && Date.parse(state.last_frame_received_at) > Date.parse(sourceFetchedAt || ""));
       });
     }
-    if (identityResolution.redirectedFrom) {
-      await fileBoardRecord(supabase, { boardId: identityResolution.redirectedFrom, vin: String(essentials.vin), url: listingUrlCanonical });
-    }
+    const boardRecordFiled = identityResolution.redirectedFrom
+      ? await fileBoardRecord(supabase, { boardId: identityResolution.redirectedFrom, vin: String(essentials.vin), url: listingUrlCanonical })
+      : false;
     const createdIds: string[] = [];
     const updatedIds: string[] = [];
 
@@ -3120,6 +3120,7 @@ Deno.serve(async (req) => {
         vehicle_resolution: identityResolution.redirectedFrom ? {
           basis: 'exact_source_vin_over_native_inventory_locator',
           inventory_locator_id: identityResolution.redirectedFrom,
+          inventory_locator_filed: boardRecordFiled,
           canonical_vehicle_id: vehicleId,
         } : null,
         issues: terminalCapture.status === "failed" || terminalCapture.status === "unavailable" ? ["terminal_evidence_" + terminalCapture.reason] : [],

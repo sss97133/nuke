@@ -67,11 +67,20 @@ export async function resolveBatVehicleIdentity(db: any, input: {
 /**
  * Say on the board's record of a relisted lot which VIN its page states. The lot itself is written to the car that has the VIN,
  * so this row is the only thing that ties the two records: its insert files the pair (field_evidence_files_held_vin_pair).
+ * Files only while the database says a filed pair is safe (board_record_pair_ready): the fold waits for running lots, and the
+ * close header reads a merged record. Until both are live it files nothing and returns false; the two records stay as they were.
  * It has one chance. This read puts the lot's URL in the car's bat_auction_url, and every later read goes straight to the car.
- * So a failed write fails the read, before anything is written for the car, and the next read files it.
+ * So a failed answer or write fails the read, before anything is written for the car, and the next read files it.
  */
-export async function fileBoardRecord(db: any, lot: { boardId: string; vin: string; url: string }): Promise<void> {
+export async function fileBoardRecord(db: any, lot: { boardId: string; vin: string; url: string }): Promise<boolean> {
+  const { data: ready, error } = await db.rpc('board_record_pair_ready', {}, { get: true });
+  if (error && error.code !== 'PGRST202') throw Error(`board_record_pair_ready failed: ${error.message}`);
+  if (ready !== true) {
+    console.warn(`[extract-bat-core] board record ${lot.boardId} not filed: board_record_pair_ready is not true`);
+    return false;
+  }
   await writeFieldEvidence(db, lot.boardId, { platform: 'bat', trustScore: 0.85, url: lot.url }, { vin: lot.vin.trim().toUpperCase() }, 'html_match');
+  return true;
 }
 
 /**
