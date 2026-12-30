@@ -66,7 +66,7 @@ SELECT pg_temp.ok('the fixture builds the view production runs: ' || md5(pg_get_
 
 CREATE FUNCTION pg_temp.found(p text) RETURNS text LANGUAGE sql AS $$
   SELECT coalesce(string_agg((n ->> 'house') || ' ' || (n ->> 'handle') || CASE WHEN (n ->> 'taken')::boolean THEN ' taken' ELSE '' END || coalesce(' ' || (n ->> 'yours'), ''), ', ' ORDER BY o), 'nothing')
-    FROM jsonb_array_elements(public.auction_names_matching(p) -> 'names') WITH ORDINALITY t(n, o) $$;
+    FROM jsonb_array_elements(public.find_auction_name(p) -> 'names') WITH ORDINALITY t(n, o) $$;
 CREATE FUNCTION pg_temp.accounts() RETURNS text LANGUAGE sql AS $$
   SELECT coalesce(string_agg(counterparty_name || ' ' || status || ' ' || health, ', ' ORDER BY counterparty_name COLLATE "C"), 'none') FROM public.v_user_connections WHERE kind = 'external_account' $$;
 
@@ -76,16 +76,16 @@ SELECT set_config('test.auth_uid', '', false);
 SELECT pg_temp.ok('the exact name at both houses, then the one that begins the same, and no social network: ' || pg_temp.found('RoadsterRon'),
   pg_temp.found('RoadsterRon') = 'bat RoadsterRon, cars_and_bids RoadsterRon, bat roadsterron_66');
 SELECT pg_temp.ok('a member page''s address, an @name and any case are the same name',
-  (SELECT count(DISTINCT public.auction_names_matching(t) -> 'names') FROM unnest(ARRAY['RoadsterRon', '@roadsterron ', 'https://bringatrailer.com/member/RoadsterRon/', 'https://carsandbids.com/user/ROADSTERRON?tab=1']) t) = 1);
-SELECT pg_temp.ok('one row for both spellings, lots by their page, duplicates out: ' || (public.auction_names_matching('roadsterron') -> 'names' -> 0)::text,
-  (public.auction_names_matching('roadsterron') -> 'names' -> 0) = jsonb_build_object('id', pg_temp.u(601), 'house', 'bat', 'house_name', 'Bring a Trailer', 'handle', 'RoadsterRon',
+  (SELECT count(DISTINCT public.find_auction_name(t) -> 'names') FROM unnest(ARRAY['RoadsterRon', '@roadsterron ', 'https://bringatrailer.com/member/RoadsterRon/', 'https://carsandbids.com/user/ROADSTERRON?tab=1']) t) = 1);
+SELECT pg_temp.ok('one row for both spellings, lots by their page, duplicates out: ' || (public.find_auction_name('roadsterron') -> 'names' -> 0)::text,
+  (public.find_auction_name('roadsterron') -> 'names' -> 0) = jsonb_build_object('id', pg_temp.u(601), 'house', 'bat', 'house_name', 'Bring a Trailer', 'handle', 'RoadsterRon',
     'exact', true, 'listed', 2, 'sold', 1, 'won', 1, 'posts', 4, 'more', false, 'yours', NULL, 'taken', false));
-SELECT pg_temp.ok('a count that stopped says so', (public.auction_names_matching('roadsterron_66') -> 'names' -> 0) @> '{"posts": 5000, "more": true, "exact": true}');
+SELECT pg_temp.ok('a count that stopped says so', (public.find_auction_name('roadsterron_66') -> 'names' -> 0) @> '{"posts": 5000, "more": true, "exact": true}');
 SELECT pg_temp.ok('signs in a name are letters, not wildcards', pg_temp.found('roadster_on') = 'nothing' AND pg_temp.found('roadster%') = 'pcarmarket roadster%');
 SELECT pg_temp.ok('two letters find only a name of two letters; less or an essay finds nothing',
   pg_temp.found('ro') = 'nothing' AND pg_temp.found('r') = 'nothing' AND pg_temp.found('') = 'nothing' AND pg_temp.found(NULL) = 'nothing' AND pg_temp.found(repeat('ro', 60)) = 'nothing');
 SELECT pg_temp.ok('a proven name is taken, and the answer does not say by whom',
-  pg_temp.found('takenname') = 'bat TakenName taken' AND position(pg_temp.u(2)::text IN public.auction_names_matching('takenname')::text) = 0);
+  pg_temp.found('takenname') = 'bat TakenName taken' AND position(pg_temp.u(2)::text IN public.find_auction_name('takenname')::text) = 0);
 SELECT pg_temp.ok('signed out nobody claims, takes back or lists', pg_temp.fails($q$SELECT public.request_external_identity_claim('bat', 'RoadsterRon')$q$, '42501')
   AND pg_temp.fails('SELECT public.withdraw_external_identity_claim(pg_temp.u(601))', '42501') AND pg_temp.fails('SELECT * FROM public.v_user_connections', '42501'));
 

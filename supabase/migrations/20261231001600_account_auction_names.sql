@@ -1,6 +1,6 @@
 -- An account's auction names: find one, say it is yours, see it among your connections, take it back.
 --
---   auction_names_matching(text)               new reader. The names stored at every house auction_source_identity_platforms
+--   find_auction_name(text)                    new reader. The names stored at every house auction_source_identity_platforms
 --                                              lists, the exact name first, each with what stands under it. Takes a name, an
 --                                              @name or a member page's address; one row a name whatever its case.
 --   request_external_identity_claim(...)       the existing writer. It made a second identity out of another spelling of a
@@ -8,9 +8,10 @@
 --                                              that had none. It now finds the identity that is there and writes nothing on it.
 --   withdraw_external_identity_claim(uuid)     new. The account closes its own open claim; the row stays, marked expired.
 --   v_user_connections                         its outside accounts came from user_external_profiles: 2 rows, the newest of
---                                              2026-06-11, no writer in the database. They now come from account_link_claims,
---                                              where claims are filed, and from the names already linked to the account. Both
---                                              old rows are among them.
+--                                              2026-06-11. Only the assistant connector's link_account writes there, and it
+--                                              files the same claim in account_link_claims; the website files only there. They
+--                                              now come from account_link_claims and from the names already linked to the
+--                                              account. Both old rows are among them.
 --
 -- A claim proves nothing and is shown to the person who made it, nobody else. claimed_by_user_id is not set here: that
 -- column hands over ownership rows, representation and lot alerts, and nothing undoes them yet.
@@ -28,7 +29,7 @@ BEGIN
   END IF;
 END $guard$;
 
-CREATE OR REPLACE FUNCTION public.auction_names_matching(p_text text, p_limit integer DEFAULT 8)
+CREATE OR REPLACE FUNCTION public.find_auction_name(p_text text, p_limit integer DEFAULT 8)
  RETURNS jsonb
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -95,10 +96,10 @@ BEGIN
   RETURN jsonb_build_object('as_of', now(), 'name', v_name, 'names', coalesce(v_names, '[]'::jsonb));
 END
 $function$;
-COMMENT ON FUNCTION public.auction_names_matching(text, integer) IS
+COMMENT ON FUNCTION public.find_auction_name(text, integer) IS
   'The names stored at the auction houses that match a text (a name, an @name or a member page''s address), the exact one first: listed and sold (one per listing page), won, and posts, its bids and comments together (counted to 5,000; "more" says it goes on). "yours" is the caller''s own standing with the name: proven, claimed, refused or null; "taken" says another account has proven it. Names on public pages only.';
-REVOKE ALL ON FUNCTION public.auction_names_matching(text, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.auction_names_matching(text, integer) TO anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.find_auction_name(text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.find_auction_name(text, integer) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.request_external_identity_claim(p_platform text, p_handle text, p_profile_url text DEFAULT NULL::text, p_proof_type text DEFAULT 'profile_link'::text, p_proof_url text DEFAULT NULL::text, p_notes text DEFAULT NULL::text)
  RETURNS uuid
