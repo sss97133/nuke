@@ -156,7 +156,11 @@
       "supabase/migrations/20261007233000_declare_platform_entity_observation_sources.sql:59",
       "scripts/stacks/lib/atlas.mjs:54",
       "scripts/discovery/purpose-atlas.sql:30",
-      "supabase/migrations/20261007234000_stack_coverage_snapshots.sql:103"
+      "supabase/migrations/20261007234000_stack_coverage_snapshots.sql:103",
+      "supabase/migrations/20261230050000_stack_nearest_tables.sql:19",
+      "supabase/migrations/20261230050000_stack_nearest_tables.sql:26",
+      "supabase/migrations/20261230050000_stack_nearest_tables.sql:28",
+      "scripts/discovery/purpose-review.sql:27"
     ],
     "columns": {
       "substrate": "Stable name for a shared requirement referenced by one or more questions.",
@@ -166,7 +170,11 @@
       "note": "Explanation of the requirement, its origin and any candidates still under consideration.",
       "source": "Reference to the record naming the requirement, distinct from evidence for the selected table.",
       "registered_at": "Time the requirement itself entered the registry, which can precede a table declaration.",
-      "registered_by": "Recorded author of the requirement entry."
+      "registered_by": "Recorded author of the requirement entry.",
+      "nearest_table": "Candidate to check before creating a table. An empty value means no candidate was found only if the search is dated.",
+      "nearest_lacks": "What the candidate cannot yet do, or where the search came up empty.",
+      "nearest_checked_on": "Date of the last search. No date means the search is unverified.",
+      "worked_out_in": "Repository document explaining the proposed solution. Only a declaration binds the requirement."
     }
   },
   {
