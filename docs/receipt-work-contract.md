@@ -82,16 +82,19 @@ claims and answers recompute it and compare.
 `receipt_part_next_frames(p_vehicle_id, p_max_images = 8, p_max_rounds = 3, p_least_words = 2, p_least_share = 0.6,
 p_window_days = 90)`: one row per bought part no photo has shown on the vehicle yet (the lines of
 `vehicle_part_installation_evidence` that are not `seen`). Returns `item_id, link_id, state, round, image_ids, chosen_because,
-photos_untried`. `state` is what the line waits for: `ask | waiting | answered_yes | rounds_used | yes_unbacked | name_too_short
-| no_photo_names_it`. A yes counts here only on photos picked this way (`params.chosen_because`) and only when it says the part
+photos_untried`. `state` is what the line waits for: `ask | waiting | answered_yes | rounds_used | yes_unbacked | one_of_several |
+seen_later | name_too_short | no_photo_names_it`. A yes counts here only on photos picked this way (`params.chosen_because`) and only when it says the part
 is on the vehicle, and only while that photo may be shown and its reading stands. An earlier yes, on photos no reading had
 picked, is a claim to check: the line stays open and its photos can be asked about again (`yes_unbacked` when no photo's reading
-names the part). For `ask`, `image_ids` are photos no earlier question about these same words tried, taken on or after the
-purchase, whose own standing reading (`vehicle_observations.structured_data.components_seen`) names the part: one thing seen
+names the part). For `ask`, `image_ids` are photos no earlier question about these same words tried, taken within `p_window_days` after
+the purchase, whose own standing reading (`vehicle_observations.structured_data.components_seen`) names the part: one thing seen
 holds at least `p_least_words` of the part's words and `p_least_share` of their weight, a word weighing more the fewer photos of
 the vehicle mention it. `chosen_because` holds, per photo, `image_id, observation_id, seen, share, day`. A one-word part
 ("bearing") is not looked for this way: it fits too many things. A photo here is a shot, a second of `taken_at`: the same
 picture is often stored several times, so one copy is offered, and a copy of a shot already tried is not a new photo.
+A yes says that such a part is on the vehicle, not which purchase it is, so two kinds of photo are not asked about: one from later than
+the window (`seen_later`: the vehicle may have another by then), and one where a line bought by that day has all the words that matched
+(`one_of_several`). Lines with the same words and the same day, such as a left and a right, do not count against each other.
 
 ## Written
 

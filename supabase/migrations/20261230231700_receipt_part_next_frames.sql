@@ -11,10 +11,15 @@
 --   answered_yes       a photo picked this way was said to show it on the car
 --   rounds_used        asked p_max_rounds times without that
 --   yes_unbacked       an earlier yes, on a photo whose own reading does not name the part, and no other photo to ask
+--   one_of_several     a photo shows such a part, and another purchase fits it as well
+--   seen_later         a photo names it, but from more than p_window_days after the purchase
 --   name_too_short     fewer than p_least_words words to find it by ("bearing" fits too many things)
 --   no_photo_names_it  no untried photo's reading names it
 -- "Names it": one thing a reading saw carries at least p_least_words of the part's words and p_least_share of their weight, a word
 -- weighing more the fewer photos of this car mention it. No word list is typed here.
+-- Which purchase a photo shows is not in the photo. So only photos from the p_window_days after the purchase are asked about, and none
+-- where another line bought by that day carries the same matching words: a yes would be true of the part and say nothing of the purchase.
+-- Lines of the same words and the same day (a left and a right, one order on two papers) do not stand in each other's way.
 -- A shot is a second of taken_at, not a row: the same picture is often stored several times, each by another route. One copy of a
 -- shot is offered, and a copy of a shot already tried is not a new photo.
 -- The producer (scripts/receipt-work/reconcile-receipt-work.mjs --next-photos) puts such a question with params.round and
@@ -44,16 +49,18 @@ CREATE OR REPLACE FUNCTION public.receipt_part_next_frames(
 RETURNS TABLE(item_id uuid, link_id uuid, state text, round integer, image_ids uuid[], chosen_because jsonb, photos_untried integer)
 LANGUAGE sql STABLE SECURITY INVOKER SET search_path = pg_catalog, public
 AS $fn$
-  WITH open_part AS MATERIALIZED (
-    -- the page's own list of bought parts, less those a photo already shows on the car
-    SELECT (l ->> 'item_id')::uuid AS item_id
+  WITH part AS MATERIALIZED (
+    -- the page's own list of bought parts
+    SELECT (l ->> 'item_id')::uuid AS item_id, l ->> 'status' = 'seen' AS seen
       FROM jsonb_array_elements(public.vehicle_part_installation_evidence(p_vehicle_id) -> 'lines') l
-     WHERE l ->> 'status' <> 'seen'
-  ), line AS MATERIALIZED (
-    SELECT DISTINCT ON (w.item_id) w.item_id, w.link_id, w.description, w.anchor_date
-      FROM public.receipt_work_lines(p_vehicle_id, p_window_days, 0) w JOIN open_part o ON o.item_id = w.item_id
+  ), bought AS MATERIALIZED (
+    SELECT DISTINCT ON (w.item_id) w.item_id, w.link_id, w.description, w.anchor_date, part.seen
+      FROM public.receipt_work_lines(p_vehicle_id, p_window_days, 0) w JOIN part ON part.item_id = w.item_id
      WHERE w.anchor_date IS NOT NULL
      ORDER BY w.item_id, w.link_confidence DESC NULLS LAST, w.link_id
+  ), line AS MATERIALIZED (
+    -- less those a photo already shows on the car
+    SELECT item_id, link_id, description, anchor_date FROM bought WHERE NOT seen
   ), question AS MATERIALIZED (
     -- everything asked about these same words; a withdrawn answer still says which photos were tried
     -- unbacked: a yes to a question whose photos no reading had picked. It is a claim to check, so it neither ends the asking nor uses up its photos
@@ -92,17 +99,20 @@ AS $fn$
     SELECT lexeme, count(DISTINCT image_id)::numeric AS n FROM component_word GROUP BY lexeme
   ), line_word AS MATERIALIZED (
     -- the part's own words, without list price, notes in brackets, sizes and part numbers
-    SELECT line.item_id, line.anchor_date, w.lexeme, ln((photos.n + 1) / (coalesce(mentions.n, 0) + 1)) AS weight
-      FROM line CROSS JOIN photos
+    SELECT bought.item_id, bought.anchor_date, bought.seen, w.lexeme, ln((photos.n + 1) / (coalesce(mentions.n, 0) + 1)) AS weight
+      FROM bought CROSS JOIN photos
       CROSS JOIN LATERAL unnest(tsvector_to_array(to_tsvector('english',
-        regexp_replace(public.receipt_line_strip_list_price(line.description), '[(;].*$', '')))) w(lexeme)
+        regexp_replace(public.receipt_line_strip_list_price(bought.description), '[(;].*$', '')))) w(lexeme)
       LEFT JOIN mentions ON mentions.lexeme = w.lexeme
      WHERE w.lexeme !~ '[0-9/.-]' AND length(w.lexeme) > 2
   ), line_total AS MATERIALIZED (
-    SELECT item_id, count(*)::int AS words, sum(weight) AS weight FROM line_word GROUP BY item_id
+    SELECT item_id, anchor_date, count(*)::int AS words, sum(weight) AS weight, array_agg(lexeme ORDER BY lexeme) AS lexemes
+      FROM line_word GROUP BY item_id, anchor_date
   ), named AS MATERIALIZED (
-    SELECT lw.item_id, lw.anchor_date, cw.observation_id, cw.ord, cw.image_id::uuid AS image_id, sum(lw.weight) / nullif(max(t.weight), 0) AS share
+    SELECT lw.item_id, lw.anchor_date, cw.observation_id, cw.ord, cw.image_id::uuid AS image_id, sum(lw.weight) / nullif(max(t.weight), 0) AS share,
+           array_agg(lw.lexeme) AS matched
       FROM line_word lw JOIN component_word cw ON cw.lexeme = lw.lexeme JOIN line_total t ON t.item_id = lw.item_id
+     WHERE NOT lw.seen
      GROUP BY lw.item_id, lw.anchor_date, cw.observation_id, cw.ord, cw.image_id
     HAVING count(*) >= p_least_words AND sum(lw.weight) >= p_least_share * max(t.weight)
   ), photo AS MATERIALIZED (
@@ -115,19 +125,27 @@ AS $fn$
     SELECT DISTINCT q.item_id
       FROM question q JOIN named n ON n.item_id = q.item_id AND n.image_id::text = q.answer ->> 'image_id' JOIN photo ON photo.id = n.image_id
      WHERE q.status = 'answered' AND q.answer ->> 'installed' = 'yes' AND NOT q.unbacked
-  ), best AS MATERIALIZED (
-    -- per part and shot, the one thing seen that names it best; a photo taken before the purchase cannot show it
-    SELECT DISTINCT ON (n.item_id, photo.shot) n.item_id, n.image_id, n.observation_id, n.ord, n.share, photo.day,
-           photo.day <= n.anchor_date + p_window_days AS in_window
+  ), fit AS MATERIALIZED (
+    -- a photo taken before the purchase cannot show the part; one from long after, or one another purchase fits, does not say it is this one
+    SELECT n.item_id, n.image_id, n.observation_id, n.ord, n.share, photo.shot, photo.day, photo.day > n.anchor_date + p_window_days AS later,
+           EXISTS (SELECT 1 FROM line_total other JOIN line_total own ON own.item_id = n.item_id
+                    WHERE other.item_id <> n.item_id AND other.anchor_date <= photo.day AND other.lexemes @> n.matched
+                      AND (other.anchor_date, other.lexemes) IS DISTINCT FROM (own.anchor_date, own.lexemes)) AS shared
       FROM named n JOIN photo ON photo.id = n.image_id
      WHERE photo.day >= n.anchor_date
        AND NOT EXISTS (SELECT 1 FROM tried t WHERE t.item_id = n.item_id AND (t.image_id = n.image_id OR t.shot = photo.shot))
-     ORDER BY n.item_id, photo.shot, n.share DESC, n.image_id, n.observation_id, n.ord
+  ), unsure AS (
+    SELECT item_id, bool_or(shared AND NOT later) AS shared, bool_or(later) AS later FROM fit GROUP BY item_id
+  ), best AS MATERIALIZED (
+    -- per part and shot, the one thing seen that names it best
+    SELECT DISTINCT ON (item_id, shot) item_id, image_id, observation_id, ord, share, day
+      FROM fit WHERE NOT later AND NOT shared
+     ORDER BY item_id, shot, share DESC, image_id, observation_id, ord
   ), spread AS (
     SELECT b.*, row_number() OVER (PARTITION BY b.item_id, b.day ORDER BY b.share DESC, b.image_id) AS nth_of_day FROM best b
   ), ranked AS MATERIALIZED (
-    -- soon after the purchase first, then the reading that names it most fully, then one photo of each day before a second of any
-    SELECT s.*, row_number() OVER (PARTITION BY s.item_id ORDER BY s.in_window DESC, s.share DESC, s.nth_of_day, s.day, s.image_id) AS place
+    -- the reading that names it most fully first, then one photo of each day before a second of any
+    SELECT s.*, row_number() OVER (PARTITION BY s.item_id ORDER BY s.share DESC, s.nth_of_day, s.day, s.image_id) AS place
       FROM spread s
   ), picked AS (
     SELECT r.item_id, count(*)::int AS untried,
@@ -143,9 +161,12 @@ AS $fn$
                 WHEN coalesce(asked.answers, 0) >= p_max_rounds THEN 'rounds_used'
                 WHEN coalesce(picked.untried, 0) > 0 THEN 'ask'
                 WHEN asked.claimed THEN 'yes_unbacked'
+                WHEN unsure.shared THEN 'one_of_several'
+                WHEN unsure.later THEN 'seen_later'
                 WHEN coalesce(line_total.words, 0) < p_least_words THEN 'name_too_short'
                 ELSE 'no_photo_names_it' END AS state
-      FROM line LEFT JOIN asked USING (item_id) LEFT JOIN found USING (item_id) LEFT JOIN picked USING (item_id) LEFT JOIN line_total USING (item_id)
+      FROM line LEFT JOIN asked USING (item_id) LEFT JOIN found USING (item_id) LEFT JOIN picked USING (item_id) LEFT JOIN unsure USING (item_id)
+           LEFT JOIN line_total ON line_total.item_id = line.item_id
   )
   SELECT j.item_id, j.link_id, j.state, j.answers + 1,
          CASE WHEN j.state = 'ask' THEN j.image_ids ELSE '{}'::uuid[] END,

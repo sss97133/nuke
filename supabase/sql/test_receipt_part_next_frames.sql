@@ -1,7 +1,8 @@
 -- Contract for 20261230231700_receipt_part_next_frames (disposable PG17). The receipt reader, the question store and the qualification of
 -- answers are the real ones; the page's list of parts and the readings of photos are stubbed here, with invented parts and dates.
 -- Asserts: a line answered without a yes moves on to the photos it did not try whose own reading names the part, and to no other; a line
--- with no photo area can be asked the same way; a yes on photos no reading had picked is checked again; what each line waits for is said in one word; the check at claim and answer lets such a
+-- with no photo area can be asked the same way; a photo from long after the purchase, or one another purchase fits, is not asked about;
+-- a yes on photos no reading had picked is checked again; what each line waits for is said in one word; the check at claim and answer lets such a
 -- question through while its reasons stand and refuses it when one falls; every other question is checked as before; both answers of one
 -- line are kept by the unchanged qualification; clients cannot run the reader; the rollback puts the earlier check back.
 -- Stub rows in a disposable database: -- ALLOW_RAW_TESTIMONY_WRITE
@@ -86,10 +87,10 @@ BEGIN
   UPDATE vehicle_images SET vehicle_zone = 'mech_suspension' WHERE id IN (pg_temp.fx('f', 2), pg_temp.fx('f', 6));
   INSERT INTO fixture_seen VALUES (pg_temp.fx('d', 5));
 
-  -- photos whose standing reading names the part, after the purchase, soon after it first, one of each day before a second of any,
-  -- and one copy of each shot
+  -- photos whose standing reading names the part, from the weeks after the purchase (photo 5 is a year late), one of each day before a
+  -- second of any, and one copy of each shot
   SELECT * INTO r FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1);
-  ASSERT r.state = 'ask' AND r.round = 1 AND r.image_ids = ARRAY[pg_temp.fx('f', 2), pg_temp.fx('f', 4), pg_temp.fx('f', 3), pg_temp.fx('f', 5)] AND r.photos_untried = 4,
+  ASSERT r.state = 'ask' AND r.round = 1 AND r.image_ids = ARRAY[pg_temp.fx('f', 2), pg_temp.fx('f', 4), pg_temp.fx('f', 3)] AND r.photos_untried = 3,
     'wrong photos or order: ' || r::text;
   ASSERT r.chosen_because #>> '{0,observation_id}' = pg_temp.fx('b', 2)::text AND r.chosen_because #>> '{0,seen}' = 'steering drag link, new'
      AND (r.chosen_because #>> '{0,share}')::numeric = 1, 'the reading that named the part is not cited: ' || r.chosen_because::text;
@@ -104,7 +105,7 @@ BEGIN
   q1 := pg_temp.ask(1, NULL, NULL, NULL);
   PERFORM pg_temp.answer(q1, jsonb_build_object('visible', 'yes', 'installed', 'yes', 'confidence', 0.9, 'image_id', pg_temp.fx('f', 2)));
   SELECT * INTO r FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1);
-  ASSERT r.state = 'ask' AND r.round = 2 AND r.image_ids = ARRAY[pg_temp.fx('f', 2), pg_temp.fx('f', 4), pg_temp.fx('f', 3), pg_temp.fx('f', 5)],
+  ASSERT r.state = 'ask' AND r.round = 2 AND r.image_ids = ARRAY[pg_temp.fx('f', 2), pg_temp.fx('f', 4), pg_temp.fx('f', 3)],
     'a yes no reading backs ended the asking, or used up its photos: ' || r::text;
   ASSERT (SELECT x.state FROM receipt_part_next_frames(v, 8, 3, 9) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'yes_unbacked', 'with no photo left to ask, the claim must show';
   DELETE FROM evidence_judgment_requests WHERE id = q1;
@@ -116,7 +117,7 @@ BEGIN
   ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'waiting', 'an open question was asked again';
   PERFORM pg_temp.answer(q1, '{"visible":"cannot_tell","installed":"cannot_tell","confidence":0.4}');
   SELECT * INTO r FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1);
-  ASSERT r.state = 'ask' AND r.round = 2 AND r.image_ids = ARRAY[pg_temp.fx('f', 3), pg_temp.fx('f', 4), pg_temp.fx('f', 5)],
+  ASSERT r.state = 'ask' AND r.round = 2 AND r.image_ids = ARRAY[pg_temp.fx('f', 3), pg_temp.fx('f', 4)],
     'a tried photo came back, itself or a copy, or the round is wrong: ' || r::text;
 
   -- the next question passes the check, is handed out and answered; an ordinary question on those photos would not pass
@@ -144,13 +145,13 @@ BEGIN
   PERFORM pg_temp.answer(q2, jsonb_build_object('visible', 'yes', 'installed', 'yes', 'confidence', 0.9, 'image_id', pg_temp.fx('f', 3)));
   ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'answered_yes', 'a yes did not end the asking';
   UPDATE evidence_judgment_requests SET answer = answer || '{"installed":"no"}' WHERE id = q2;
-  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'no_photo_names_it', 'a part seen off the car is not on it, and its photo was tried';
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'seen_later', 'a part seen off the car is not on it, its photos were tried, and the one left is a year late';
   UPDATE evidence_judgment_requests SET answer = answer || '{"installed":"yes"}' WHERE id = q2;
   UPDATE vehicle_images SET ai_scan_metadata = '{"fixture_withheld":true}' WHERE id = pg_temp.fx('f', 3);
-  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'no_photo_names_it', 'the photo behind the yes was hidden';
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'seen_later', 'the photo behind the yes was hidden';
   UPDATE vehicle_images SET ai_scan_metadata = NULL WHERE id = pg_temp.fx('f', 3);
   UPDATE vehicle_observations SET is_superseded = true WHERE id = pg_temp.fx('b', 3);
-  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'no_photo_names_it', 'the reading behind the yes was replaced';
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'seen_later', 'the reading behind the yes was replaced';
   UPDATE vehicle_observations SET is_superseded = false WHERE id = pg_temp.fx('b', 3);
   ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 1)) = 'answered_yes', 'both stand again';
 
@@ -174,6 +175,33 @@ BEGIN
      AND NOT has_function_privilege('authenticated', 'public.receipt_part_next_frames(uuid,integer,integer,integer,numeric,integer)', 'EXECUTE')
      AND has_function_privilege('service_role', 'public.receipt_part_next_frames(uuid,integer,integer,integer,numeric,integer)', 'EXECUTE')
      AND NOT has_function_privilege('authenticated', 'public.receipt_part_visible_ineligibility(uuid)', 'EXECUTE'), 'clients can run it';
+END $$;
+
+-- which purchase a photo shows: another line that fits the same thing, bought by that day, makes a yes say nothing about this one
+DO $$
+DECLARE v uuid := pg_temp.fx('a', 1); r record;
+BEGIN
+  PERFORM set_config('test.role', 'service_role', true);
+  PERFORM pg_temp.line(6, 'Tin Tooter (Acme)'); PERFORM pg_temp.line(7, 'Brass Bell Holder LH'); PERFORM pg_temp.line(8, 'Brass Bell Holder RH');
+  PERFORM pg_temp.photo(13, '2020-03-10 12:00Z', 'tin tooter'); PERFORM pg_temp.photo(14, '2020-03-20 12:00Z', 'tin tooter'); PERFORM pg_temp.photo(15, '2020-03-10 13:00Z', 'brass bell holder');
+  ASSERT (SELECT string_agg(x.state, ',' ORDER BY x.item_id) FROM receipt_part_next_frames(v) x WHERE x.item_id IN (pg_temp.fx('d', 6), pg_temp.fx('d', 7), pg_temp.fx('d', 8))) = 'ask,ask,ask',
+    'a left and a right bought together stand in each other''s way';
+  -- two different things of one name bought the same day (a rattle, and the kit to fit it)
+  PERFORM pg_temp.line(10, 'Zinc Rattle'); PERFORM pg_temp.line(11, 'Zinc Rattle Tool Kit'); PERFORM pg_temp.photo(16, '2020-03-11 12:00Z', 'zinc rattle');
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 10)) = 'one_of_several', 'bought the same day is not the same purchase';
+  -- a second tooter, on a receipt between the two photos: the first photo can only show the first, the second photo either
+  INSERT INTO receipts(id, user_id, vendor_name, document_kind, receipt_date, is_superseded)
+    VALUES (pg_temp.fx('c', 3), pg_temp.fx('e', 1), 'Fixture supplier', 'parts_service', '2020-03-15', false);
+  INSERT INTO receipt_vehicle_links(id, receipt_id, vehicle_id, user_id, status, basis, confidence, page_date)
+    VALUES (pg_temp.fx('c', 4), pg_temp.fx('c', 3), v, pg_temp.fx('e', 1), 'linked', 'cited_document', 0.9, '2020-03-15');
+  INSERT INTO receipt_items(id, receipt_id, line_number, description, part_number, total_price) VALUES (pg_temp.fx('d', 9), pg_temp.fx('c', 3), 1, 'Tin Tooter, loud', 'P9', 40);
+  SELECT * INTO r FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 6);
+  ASSERT r.state = 'ask' AND r.image_ids = ARRAY[pg_temp.fx('f', 13)], 'a photo either purchase fits was asked about: ' || r::text;
+  UPDATE receipts SET receipt_date = '2020-03-08' WHERE id = pg_temp.fx('c', 3); UPDATE receipt_vehicle_links SET page_date = '2020-03-08' WHERE id = pg_temp.fx('c', 4);
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 6)) = 'one_of_several', 'both photos fit both purchases';
+  -- a purchase already seen on the car is still one the photo may show
+  INSERT INTO fixture_seen VALUES (pg_temp.fx('d', 9));
+  ASSERT (SELECT x.state FROM receipt_part_next_frames(v) x WHERE x.item_id = pg_temp.fx('d', 6)) = 'one_of_several', 'a purchase already seen was forgotten';
 END $$;
 
 \ir ../rollbacks/20261230231700_receipt_part_next_frames_down.sql
