@@ -404,7 +404,8 @@ private struct RequestForm: View {
         self.unitKey = unitKey
         self.context = context
         _nights = State(initialValue: context["days"].flatMap { Int($0) } ?? 7)
-        let day = context["from"] ?? IslandDay.shift(IslandDay.key(.now), RequestFacts(kind) == .stay ? 7 : 1)
+        let today = IslandDay.key(.now)
+        let day = max(today, context["from"] ?? IslandDay.shift(today, RequestFacts(kind) == .stay ? 7 : 1))
         _from = State(initialValue: IslandDay.clock(day, "20:00") ?? .now)
     }
 

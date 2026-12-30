@@ -549,18 +549,19 @@ struct GuideMap: View {
                 .onChange(of:places) { project(footprint) }
                 .onChange(of:yachts) { project(footprint) }
                 .sheet(item:$vessel) { yacht in
-                    NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large])
+                    NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large]).closesOnMove()
                 }
                 .sheet(item:$villa) { pin in
-                    UnitDossier(pin:pin,onShowOnMap:{ chosen in villa = nil; store.directoryPin = chosen },night:store.villaStay.night)
+                    UnitDossier(pin:pin,onShowOnMap:{ chosen in villa = nil; store.directoryPin = chosen },night:store.villaStay.night).closesOnMove()
                 }
-                .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts) { listsYachts = false; approach($0) }.presentationDetents([.medium,.large]) }
+                .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts) { listsYachts = false; approach($0) }.presentationDetents([.medium,.large]).closesOnMove() }
                 .sheet(isPresented: $listsVillas) {
                     ModelledVillas(live: live) { pin in
                         listsVillas = false
                         store.directoryPin = pin
                     }
                     .presentationDetents([.medium, .large])
+                    .closesOnMove()
                 }
                 .sheet(item:$cluster) { group in
                     NavigationStack {
@@ -591,7 +592,7 @@ struct GuideMap: View {
                                     Button("Done") { cluster = nil }
                                 }
                             }
-                    }.presentationDetents([.medium,.large])
+                    }.presentationDetents([.medium,.large]).closesOnMove()
                 }
         }
     }
@@ -740,6 +741,8 @@ struct GuideMap: View {
     private func touch(_ at:CGPoint) {
         let stay = store.villaStay
         guard let calendar = stay.calendar, let answer = stay.answer, let frame = ground.rested else { return }
+        // A price opens the villa it belongs to, also where the dot of another one is nearer to the finger.
+        if let price = ground.prices.first(where:{ $0.plate.insetBy(dx:-2,dy:-2).contains(at) }) { villa = price.villa; return }
         let free = Set(answer.free.map(\.id)), (width,points) = VillaDots.place(calendar,frame,in:mapSize)
         let near = zip(calendar.villas,points).compactMap { villa,point in
             point.map { (villa:villa,away:hypot($0.x - at.x,$0.y - at.y),free:free.contains(villa.id)) }

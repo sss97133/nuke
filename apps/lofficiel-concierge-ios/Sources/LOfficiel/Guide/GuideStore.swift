@@ -38,7 +38,7 @@ enum GuideSheet: Identifiable {
         case .inbox: "inbox"
         case .shelf: "shelf"
         case .preferences: "preferences"
-        case let .place(pin,_): "place/" + pin.id
+        case let .place(pin,night): "place/" + pin.id + "/" + (night ?? "")
         }
     }
 }
@@ -63,13 +63,17 @@ final class GuideStore {
     var readingPhoto = false
     var showsTab: Bool { path.isEmpty && sheet == nil && !readingPhoto }
 
+    /// Counts each time the guide goes to a page or a tab. A sheet or a reader lying over it closes then.
+    private(set) var moves = 0
+
     func follow(_ page: GuidePage) {
+        sheet = nil; moves += 1
         guard path.last != page else { return }
         path.append(page)
     }
 
     func returnTo(_ target:GuideTab) {
-        sheet = nil
+        sheet = nil; moves += 1
         path.removeAll()
         tab = target
     }
@@ -87,13 +91,13 @@ final class GuideStore {
             returnTo(.guide)
             sheet = .place(pin,night:night)
         case .place(let id):
+            // The first launch has no list of its own yet.
+            if !live.places.contains(where:{ $0.place_id == id }) { await live.refreshPlaces() }
             guard let place = live.places.first(where:{ $0.place_id == id }) else { return }
             returnTo(.guide)
             follow(.place(place))
         case .yacht(let id):
-            live.loadSavedVessels()
-            if !live.vessels.contains(where:{ $0.id == id }) { await live.refreshVessels() }
-            guard let vessel = live.vessels.first(where:{ $0.id == id }) else { return }
+            guard let vessel = await live.vessel(id) else { return }
             returnTo(.guide)
             follow(.yacht(vessel))
         case .event(let id):
@@ -251,6 +255,11 @@ final class GuideStore {
                 if IslandLive.shared.pins.isEmpty { await IslandLive.shared.refreshPins() }
                 if let pin = IslandLive.shared.pins.first(where:{ $0.id == unit }) { sheet = .place(pin) }
             }
+        }
+        // A friend's link that comes while the app is open: "<seconds> <address>".
+        if let link = environment["LOFFICIEL_DEBUG_LINK"]?.split(separator:" "), link.count == 2,
+           let wait = Double(link[0]), let url = URL(string:String(link[1])) {
+            Task { try? await Task.sleep(for:.seconds(wait)); await arrive(url) }
         }
         #endif
     }

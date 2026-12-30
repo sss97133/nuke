@@ -428,7 +428,7 @@ final class IslandLive {
             .init(name: "select", value: "unit_id,guests,photo_thumb"),
             .init(name: "limit", value: "1000")], as: VillaFace.self)
         async let prices = fetch("villa_prices", IslandEndpoint.villaPrices, [
-            .init(name: "select", value: "unit_id,currency,seasons,read_on"),
+            .init(name: "select", value: "unit_id,currency,agencies,read_on"),
             .init(name: "order", value: "unit_id.asc"),
             .init(name: "limit", value: "1000")], as: VillaPrice.self)
         if let rows = await nights, !rows.isEmpty, rows != villaNights { villaNights = rows }
@@ -448,6 +448,17 @@ final class IslandLive {
             .init(name: "limit", value: "500")], as: IslandVessel.self), rows != vessels {
             vessels = rows.filter { !$0.pastVisit }
         }
+    }
+
+    /// One yacht, also after she has left: a friend's link can be older than her visit.
+    func vessel(_ id: IslandVessel.ID) async -> IslandVessel? {
+        loadSavedVessels()
+        if !vessels.contains(where: { $0.id == id }) { await refreshVessels() }
+        if let here = vessels.first(where: { $0.id == id }) { return here }
+        return await fetch("vessel", IslandEndpoint.vessels, [
+            .init(name: "select", value: IslandVessel.columns),
+            .init(name: "vessel_id", value: "eq." + id),
+            .init(name: "limit", value: "1")], as: IslandVessel.self)?.first
     }
 
     func refreshVenues() async {

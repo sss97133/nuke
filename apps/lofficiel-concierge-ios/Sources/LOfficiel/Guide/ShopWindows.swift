@@ -52,7 +52,7 @@ struct ShopWindows: View {
             .padding(.top, 22)
             .sheet(item: $open) { window in
                 BoutiqueSheet(orgId: window.shelf.id, fallbackName: window.shop.title) { open = nil }
-                    .presentationDetents([.large])
+                    .presentationDetents([.large]).closesOnMove()
             }
         }
     }

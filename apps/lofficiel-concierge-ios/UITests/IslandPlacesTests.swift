@@ -111,6 +111,60 @@ final class IslandPlacesTests: XCTestCase {
         XCTAssertTrue(app.buttons["kind.villas"].firstMatch.waitForExistence(timeout: 12))
         XCTAssertFalse(title.exists)
     }
+    /// A link that comes while something lies over the guide closes it and shows its own page.
+    func testALinkIsNeverHiddenBehindWhatIsOpen() throws {
+        app.launchEnvironment["LOFFICIEL_DEBUG_LINK"] = "24 https://lofficiel-concierge.vercel.app/island/place/beach:colombier"
+        launch("magazine")
+        let issue = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'issue.'")).firstMatch
+        try XCTSkipUnless(issue.waitForExistence(timeout: 12), "The magazine could not be read")
+        issue.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["reader.close"].firstMatch.waitForExistence(timeout: 10))
+        let place = app.staticTexts["place.title"].firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 30))
+        XCTAssertEqual(place.label, "Colombier Beach")
+        XCTAssertTrue(place.isHittable)
+        capture("a link over the reader")
+
+        // One villa's page over the map, then a link to another villa.
+        app.launchEnvironment["LOFFICIEL_DEBUG_LINK"] = "40 https://lofficiel-concierge.vercel.app/island/villa/sbh-lurin-nirvana"
+        launch("map")
+        let villas = app.buttons["map.kind.villa"].firstMatch
+        XCTAssertTrue(villas.waitForExistence(timeout: 20))
+        villas.tap()
+        app.buttons["map.scope"].firstMatch.tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'villas.row.' AND NOT identifier CONTAINS 'nirvana'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        row.tap()
+        let villa = app.staticTexts["dossier.title"].firstMatch
+        XCTAssertTrue(villa.waitForExistence(timeout: 10))
+        let first = villa.label
+        let other = app.staticTexts.matching(NSPredicate(format: "identifier == 'dossier.title' AND label CONTAINS 'Nirvana'")).firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 45), first)
+        capture("a link over a villa on the map")
+    }
+    /// From a villa to a restaurant near it, and on to the next one: the villa's page makes way.
+    func testAPlaceNearAVillaLeadsOn() throws {
+        launch("villas")
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'villas.row.'")).firstMatch
+        try XCTSkipUnless(row.waitForExistence(timeout: 20), "No villa calendar could be read")
+        row.tap()
+        let near = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'dossier.near.'")).firstMatch
+        XCTAssertTrue(app.staticTexts["dossier.title"].firstMatch.waitForExistence(timeout: 10))
+        for _ in 0..<14 where !(near.exists && near.isHittable) { app.swipeUp() }
+        near.tap()
+        let place = app.staticTexts["place.title"].firstMatch
+        XCTAssertTrue(place.waitForExistence(timeout: 8))
+        let next = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'place.near.'")).firstMatch
+        for _ in 0..<10 where !(next.exists && next.isHittable) { app.swipeUp() }
+        let name = next.label
+        next.tap()
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["dossier.close"].firstMatch)
+        wait(for: [gone], timeout: 10)
+        XCTAssertTrue(place.waitForExistence(timeout: 8))
+        XCTAssertTrue(name.contains(place.label), name + " / " + place.label)
+        XCTAssertTrue(place.isHittable)
+        capture("the next place, without the villa over it")
+    }
     func testTheGuideLeadsToShopping() {
         launch()
         let shop = app.buttons["kind.shop"].firstMatch

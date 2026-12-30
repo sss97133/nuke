@@ -284,11 +284,14 @@ extension GuideStore {
         }
         if !live.villaNights.isEmpty {
             let calendar = VillaCalendar(pins:live.pins,rows:live.villaNights,today:today)
-            let free = calendar.villas.filter { VillaCalendar.free($0,from:0,for:1) }
+            // The stay and the filters the guest has chosen, because the list opens on them. Else tonight.
+            let chosen = villaStay.chosen ? villaStay.answer : nil
+            let free = chosen?.free ?? calendar.villas.filter { VillaCalendar.free($0,from:0,for:1) }
+            let when = chosen.flatMap { _ in villaStay.night }.map { $0 == today ? "tonight" : IslandDay.label($0,"d MMM") } ?? "tonight"
             func pictured(_ villas:[VillaCalendar.Villa]) -> [URL] {
                 villas.compactMap { live.villaFaces[$0.id]?.photo_thumb.flatMap(URL.init(string:)) }
             }
-            ways.append(WayIn(id:"villas",title:"Villas",glyph:"house",says:free.isEmpty ? "\(live.villaNights.count)" : "\(free.count) free tonight",
+            ways.append(WayIn(id:"villas",title:"Villas",glyph:"house",says:(free.isEmpty ? "None" : "\(free.count)") + " free " + when,
                               page:.villas,photo:pick(pictured(free)) ?? pick(pictured(calendar.villas))))
         }
         if !live.vessels.isEmpty {
@@ -297,8 +300,9 @@ extension GuideStore {
             ways.append(WayIn(id:"yachts",title:"Yachts",glyph:"ferry",says:heard.isEmpty ? "\(live.vessels.count)" : "\(heard.count) heard today",
                               page:.yachts,photo:pick(Array(seen.prefix(9)))?.photoURLs.first))
         }
-        if let board = carBoard, let first = board.firstFree {
-            ways.append(WayIn(id:"cars",title:"Rental cars",glyph:"car",says:"\(board.free(first)) free " + IslandDay.label(first,"d MMM"),page:.cars))
+        if let board = carBoard {
+            let week = board.opens(for:firstNight), free = board.free(week)
+            ways.append(WayIn(id:"cars",title:"Rental cars",glyph:"car",says:(free == 0 ? "None" : "\(free)") + " free " + IslandDay.label(week,"d MMM"),page:.cars))
         }
         for kind in IslandKind.allCases {
             if kind == .special {
@@ -560,7 +564,7 @@ struct PlacePage: View {
         .accessibilityIdentifier("place.page")
         .task(id:live.villaNights.count) { store.villaStay.line(live,plan:store.currentStay) }
         .sheet(isPresented:$showsShelf) {
-            if let shelf { BoutiqueSheet(orgId:shelf.id,fallbackName:place.title) { showsShelf = false }.presentationDetents([.large]) }
+            if let shelf { BoutiqueSheet(orgId:shelf.id,fallbackName:place.title) { showsShelf = false }.presentationDetents([.large]).closesOnMove() }
         }
     }
 

@@ -36,7 +36,8 @@ struct SharedPage: Equatable {
             let parts = link.path.split(separator: "/").map(String.init)
             switch (parts.first, parts.count) {
             case ("island", 3) where parts[1] == "villa":
-                self = .villa(parts[2], night: asked("night").flatMap { IslandDay.date($0) == nil ? nil : $0 })
+                // A link can be opened after its night. The page is then about tonight.
+                self = .villa(parts[2], night: asked("night").flatMap { IslandDay.date($0) != nil && $0 >= IslandDay.key(.now) ? $0 : nil })
             case ("island", 3) where parts[1] == "place": self = .place(parts[2])
             case ("island", 3) where parts[1] == "yachts" && parts[2] != "map": self = .yacht(parts[2])
             case ("island", 2) where parts[1] == "guide":

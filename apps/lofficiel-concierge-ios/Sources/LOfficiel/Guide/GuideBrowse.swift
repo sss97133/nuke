@@ -46,6 +46,7 @@ struct GuideSearch: View {
         let issues = term.isEmpty ? [] : store.issues.filter {
             $0.searchCredit.localizedStandardContains(term)
         }
+        let cars = term.isEmpty ? [] : store.carBoard?.find(term,for:store.firstNight) ?? []
         ScrollView {
             LazyVStack(alignment:.leading,spacing:0) {
                 if term.isEmpty { IslandKinds() }
@@ -58,18 +59,16 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
-                if let board = store.carBoard, let week = board.firstFree, !term.isEmpty {
-                    let cars = board.cars("free",week).filter { $0.matches(term) }
-                    if !cars.isEmpty {
-                        Eyebrow("Rental cars, " + CarBoard.span(week)).padding(.vertical,14)
+                if !cars.isEmpty {
+                    Eyebrow("Rental cars").padding(.vertical,14)
+                    Divider()
+                    ForEach(cars.prefix(4),id:\.car.id) { found in
+                        Button { store.follow(.car(found.car,found.week.from)) } label: {
+                            CarRow(car:found.car,says:CarPage.says(found.week,found.car),detail:found.car.line + "\n" + CarBoard.span(found.week.from))
+                        }.buttonStyle(.plain).accessibilityIdentifier("search.car." + found.car.id)
                         Divider()
-                        ForEach(cars.prefix(4)) { car in
-                            Button { store.follow(.car(car,week)) } label: { CarRow(car:car,says:car.price(week)) }
-                                .buttonStyle(.plain).accessibilityIdentifier("search.car." + car.id)
-                            Divider()
-                        }
-                        wayOn("All rental cars",id:"search.cars") { store.follow(.cars) }
                     }
+                    wayOn("All rental cars",id:"search.cars") { store.follow(.cars) }
                 }
                 if !matches.isEmpty {
                     Eyebrow(term.isEmpty ? "Coming up on the island" : "Programme").padding(.vertical,14)
@@ -145,7 +144,7 @@ struct GuideSearch: View {
                         ProgressView("Searching the magazine…").padding(.vertical,18)
                     }
                 }
-                if matches.isEmpty && issues.isEmpty && places.isEmpty && directory.isEmpty &&
+                if matches.isEmpty && issues.isEmpty && places.isEmpty && directory.isEmpty && cars.isEmpty &&
                     (!searchPrint || (result?.pages.isEmpty == true && result?.incomplete == false && !store.shelfError)) {
                     if term.isEmpty { Text("Search the programme, places, brands and magazine pages.").foregroundStyle(.secondary) }
                     else { ContentUnavailableView.search(text:term) }
@@ -177,12 +176,12 @@ struct GuideSearch: View {
                 }
             }
             .fullScreenCover(item:$printPage) { hit in
-                ReaderView(issue:hit.issue,initialPage:hit.page,shelf:store.issues,exactPage:true)
+                ReaderView(issue:hit.issue,initialPage:hit.page,shelf:store.issues,exactPage:true).closesOnMove()
             }
-            .fullScreenCover(item:$reading) { ReaderView(issue:$0,shelf:store.issues) }
+            .fullScreenCover(item:$reading) { ReaderView(issue:$0,shelf:store.issues).closesOnMove() }
             .sheet(item:$pin) { value in UnitDossier(pin:value,onShowOnMap:{ chosen in
                 pin = nil; store.directoryPin = chosen; store.returnTo(.map)
-            }) }
+            }).closesOnMove() }
             .task { if live.pins.isEmpty { live.loadCached(); await live.refreshPins() } }
     }
 }
@@ -228,7 +227,7 @@ struct GuideLibrary: View {
             }
         }
         .refreshable { await store.fetchShelf() }
-        .fullScreenCover(item:$reading) { ReaderView(issue:$0,shelf:store.issues) }
+        .fullScreenCover(item:$reading) { ReaderView(issue:$0,shelf:store.issues).closesOnMove() }
     }
 
     private func opening(_ lead:MagazineService.Issue,short:Bool) -> some View {

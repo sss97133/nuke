@@ -52,7 +52,8 @@ struct GuideRoot: View {
             case .inbox: NavigationStack { RequestsTray() }
             case .shelf: NavigationStack { MagazineShelfView() }
             case .place(let pin,let night):
-                UnitDossier(pin:pin, onShowOnMap: { _ in
+                UnitDossier(pin:pin, onShowOnMap: { chosen in
+                    store.directoryPin = chosen
                     store.returnTo(.map)
                 }, night:night)
             }
@@ -80,6 +81,14 @@ struct GuideRoot: View {
         }
     }
 }
+
+/// A sheet or a reader closes when the guide goes somewhere beneath it: a row in it, "Show on the map" or a friend's link.
+private struct ClosesOnMove: ViewModifier {
+    @Environment(GuideStore.self) private var store: GuideStore?
+    @Environment(\.dismiss) private var dismiss
+    func body(content:Content) -> some View { content.onChange(of:store?.moves) { dismiss() } }
+}
+extension View { func closesOnMove() -> some View { modifier(ClosesOnMove()) } }
 
 struct GuideClose: View {
     @Environment(\.dismiss) private var dismiss
@@ -329,7 +338,7 @@ struct GuideDayView: View {
                 singleDay(geo)
             }
         }.fullScreenCover(item:$coverStory,onDismiss:{ store.readingPhoto = false }) { story in
-            let reader = ReaderView(issue:story.issue,initialPage:story.photo.page,origin:story.photo,shelf:store.issues)
+            let reader = ReaderView(issue:story.issue,initialPage:story.photo.page,origin:story.photo,shelf:store.issues).closesOnMove()
             if reduceMotion || offsetHigh || size.isAccessibilitySize {
                 reader
             } else {

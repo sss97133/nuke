@@ -203,6 +203,8 @@ struct VesselStory: Codable, Hashable {
     /// Where the camera is now, step by step, and where it last came to rest.
     var frame: MapFrame?
     var rested: MapFrame?
+    /// The prices drawn beside the villas, and whose each one is.
+    @ObservationIgnored var prices: [(plate:CGRect,villa:IslandPin)] = []
 }
 
 /// At a flat pitch, MapKit's Mercator coordinates map linearly to screen

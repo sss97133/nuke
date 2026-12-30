@@ -253,15 +253,18 @@ An empty Search lists what a guest can look for, each row with its live count, e
   `v_island_villa_nights` (a letter a night: free, taken, closed, unknown). Tap or slide to choose the day, then the
   number of nights. A night is free only when a calendar that is read daily and kept up says so. Villas whose calendars
   don't say are counted under the list. A row opens H5 on the chosen night. Pictures and guest counts: `v_unit_listing`.
-- **What a night costs**: each row says the lowest price an agency publishes for the whole villa over the stay, and the
-  shortest stay sold at that price (`v_island_villa_price`, by season). It is the first price on the villa's own page. The
-  filter takes a budget in dollars and can put the lowest price first; free villas that publish none are counted under the
-  list. On the map the prices stand beside the green dots once there are 24 or fewer in view.
+- **What a night costs**: each row says what the cheapest agency asks a night for the whole villa, and the shortest stay it
+  sells at that price (`v_island_villa_price`, by agency and season). A stay is booked with one agency, so the nights of two
+  are never added up. For one night it is the first price on the villa's own page. The filter takes a budget in dollars and
+  can put the lowest price first; free villas without a price for every night are counted under the list. On the map the
+  prices stand beside the green dots once there are 24 or fewer in view, and a tap on a price opens its own villa.
 - **Rental cars** (`Guide/Cars.swift`, `v_island_car`): the cars free for a week, Saturday to Saturday, with one bar per week
   the agencies publish. It opens on the week of the guest's own dates, else on the first week with a car, because the agencies
-  stop online sales over New Year; such a week says which agencies have closed it and leads to the first free one. The lowest
-  price comes first. A car's page has its price for the week, the request (first day and days, no guests), the agency's own
-  booking page, its other weeks, and the same model at the other agency. A car nobody has read for three days isn't listed.
+  stop online sales over New Year; such a week says which agencies have closed it, leads to the first free one and lists its
+  cars, because the house can still ask. A week that has begun is gone: the car is picked up on the first day. The lowest
+  price comes first. A car's page has its price for the week, the request (first day and days, no guests; each week is a
+  request of its own), the agency's own booking page, its other weeks, and the same model at the other agency. A car nobody
+  has read for three days isn't listed. A search finds a car by name, agency or "rental cars", with its first free week.
 - **Villas on the map** (`VillaDots`, `VillaMapPanel`): the map's **Villas** chip, or the map button on the list. Every villa
   has a dot: green when it is free for the stay, small and pale when it isn't. Sliding along the bars fills and empties
   the island; no dot moves. Up to eight villas share a published position (a grid of about 100 metres), so those stand in
@@ -304,8 +307,11 @@ how to ask. They share one page.
 - `PlacePage`, `UnitDossier` (H5) and `VesselSheet` are built from these. A new kind of page uses them too.
 - **Sending a page** (`SharedPage`, the share mark in `pageBar`): its page on the web and one line about it. A villa's line says
   the night it is free, and the link opens the calendar on that night. The web page carries the name, the line and the picture
-  for the message. The same address opens the same page in the app (`GuideStore.arrive`), from Safari's banner or a link. The
-  guide's own venues and the practical places have no web page, so they have no share mark.
+  for the message. The same address opens the same page in the app (`GuideStore.arrive`), from Safari's banner or a link. A
+  night that is over is dropped, and a yacht that has left still opens. The guide's own venues and the practical places have
+  no web page, so they have no share mark.
+- **A sheet closes when the guide goes somewhere** (`closesOnMove()`): a link, "Show on the map" or a row that opens a page of
+  the guide never leaves it hidden behind a sheet or a reader. A new sheet over a tab needs the modifier too.
 - **`HouseButton`**: the one red action on a page, and the one that ends a form. A page has a single one.
 - **`houseForm()`**: a form is a sheet of paper over the page, with white rows, never see-through. The table and villa
   request, the charter request and the Requests list all use it.

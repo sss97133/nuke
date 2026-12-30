@@ -33,7 +33,7 @@ struct IslandCar: Codable, Hashable, Identifiable {
         [renter,or_similar ? "or similar" : nil,electric ? "electric" : nil,manual ? "manual gearbox" : nil].compactMap { $0 }.joined(separator:" · ")
     }
     func matches(_ term:String) -> Bool {
-        let text = [name,renter,"car rental hire",electric ? "electric" : ""].joined(separator:" ")
+        let text = [name,renter,"rental cars hire",electric ? "electric" : ""].joined(separator:" ")
         return term.split(separator:" ").allSatisfy { text.localizedStandardContains(String($0)) }
     }
 }
@@ -44,8 +44,8 @@ struct CarBoard {
     /// The first day of each week, in order.
     let weeks: [String]
     init?(_ cars:[IslandCar],today:String) {
-        // A saved copy can hold a week that is over.
-        let weeks = Set(cars.flatMap { $0.weeks.filter { $0.to > today }.map(\.from) }).sorted()
+        // The car is picked up on the first day, so a week that has begun is no longer for hire.
+        let weeks = Set(cars.flatMap { $0.weeks.filter { $0.from >= today }.map(\.from) }).sorted()
         guard !weeks.isEmpty else { return nil }
         self.cars = cars; self.weeks = weeks
     }
@@ -61,12 +61,22 @@ struct CarBoard {
             ?? firstFree ?? weeks[0]
     }
     var firstFree: String? { weeks.first { free($0) > 0 } }
-    static func span(_ from:String) -> String { IslandDay.label(from,"EEE d MMM") + " – " + IslandDay.label(IslandDay.shift(from,7),"EEE d MMM") }
-    var readOn: String {
-        guard let read = cars.compactMap({ LooseDate.parse($0.read_at) }).max() else { return "" }
-        return ", read " + IslandVessel.signalTime(read)
+    /// The cars a search finds, each with its first free week from the one the list opens on. One that is never free comes last.
+    func find(_ term:String,for night:String?) -> [(car:IslandCar,week:IslandCar.Week)] {
+        let start = opens(for:night)
+        func rank(_ week:IslandCar.Week) -> (Int,String,Double) { (week.state == "free" ? 0 : 1,week.from,week.price ?? .infinity) }
+        return cars.filter { $0.matches(term) }.compactMap { car in
+            let ahead = car.weeks.filter { $0.from >= start }
+            return (ahead.first { $0.state == "free" } ?? ahead.first).map { (car,$0) }
+        }.sorted { rank($0.week) == rank($1.week) ? $0.car.id < $1.car.id : rank($0.week) < rank($1.week) }
     }
-    var note: String { "From the agencies’ own booking pages" + readOn + ". A price is for the whole week. The agency confirms both." }
+    static func span(_ from:String) -> String { IslandDay.label(from,"EEE d MMM") + " – " + IslandDay.label(IslandDay.shift(from,7),"EEE d MMM") }
+    /// Several cars are as fresh as the one read longest ago.
+    static func note(_ cars:[IslandCar]) -> String {
+        let read = cars.compactMap { LooseDate.parse($0.read_at) }.min().map { ", read " + IslandVessel.signalTime($0) } ?? ""
+        return "From " + (Set(cars.map(\.renter)).count == 1 ? "the agency’s own booking page" : "the agencies’ own booking pages") + read
+            + ". A price is for the whole week. The agency confirms both."
+    }
 }
 
 extension GuideStore {
@@ -121,7 +131,7 @@ struct CarList: View {
 
     @ViewBuilder private func page(_ board:CarBoard,_ week:String) -> some View {
         let free = board.cars("free",week), ask = board.cars("ask",week), taken = board.cars("taken",week)
-        let shut = Array(Set(board.cars("closed",week).map(\.renter))).sorted()
+        let closed = board.cars("closed",week), shut = Array(Set(closed.map(\.renter))).sorted()
         Text(free.isEmpty ? "No cars free" : free.count == 1 ? "1 car free" : "\(free.count) cars free")
             .font(.didot(34,relativeTo:.largeTitle)).contentTransition(.numericText())
             .padding(.top,18).padding(.bottom,4).accessibilityAddTraits(.isHeader).accessibilityIdentifier("cars.free")
@@ -142,7 +152,9 @@ struct CarList: View {
         part("Taken that week",taken,week) { car in
             car.weeks.first { $0.from > week && $0.state == "free" }.map { "Free from " + IslandDay.label($0.from,"d MMM") }
         }
-        Text(board.note).font(.footnote).foregroundStyle(.secondary).padding(.top,18).accessibilityIdentifier("cars.note")
+        // Each opens its own page, where the house can be asked for that week.
+        part("Closed online",closed,week) { _ in nil }
+        Text(CarBoard.note(board.cars)).font(.footnote).foregroundStyle(.secondary).padding(.top,18).accessibilityIdentifier("cars.note")
     }
 
     @ViewBuilder private func part(_ title:String,_ cars:[IslandCar],_ week:String,says:@escaping (IslandCar) -> String?) -> some View {
@@ -171,7 +183,7 @@ struct CarPage: View {
 
     init(car:IslandCar,week:String) { self.car = car; _week = State(initialValue:week) }
 
-    private static func says(_ week:IslandCar.Week,_ car:IslandCar) -> String {
+    static func says(_ week:IslandCar.Week,_ car:IslandCar) -> String {
         switch week.state {
         case "free": Money.text(week.price,car.currency) ?? "Free"
         case "ask": "On request"
@@ -181,7 +193,7 @@ struct CarPage: View {
     }
 
     var body: some View {
-        let weeks = car.weeks.filter { $0.to > store.today }
+        let weeks = car.weeks.filter { $0.from >= store.today }
         let now = car.week(week)
         ScrollView {
             VStack(alignment:.leading,spacing:0) {
@@ -192,7 +204,8 @@ struct CarPage: View {
                     Text(CarBoard.span(week)).font(.subheadline).foregroundStyle(.secondary).padding(.top,2).accessibilityIdentifier("car.week")
                 }
                 RequestControl(kind:"car",subject:car.name + ", " + car.renter,unitKey:car.id,
-                               context:["unit_kind":"car","name":car.name,"renter":car.renter,"from":week,"days":"7"])
+                               context:["unit_kind":"car","name":car.name,"renter":car.renter,"from":week,"days":"7",
+                                        "guide_key":car.id + "/" + week])   // each week is a request of its own
                     .id(week).padding(.top,18)
                 if let link = car.booking_url.flatMap(URL.init(string:)) {
                     wayOn("Book on " + car.renter + "’s own page",id:"car.book") { openURL(link) }.padding(.top,6)
@@ -222,9 +235,7 @@ struct CarPage: View {
                         Divider()
                     }
                 }
-                if let board = store.carBoard {
-                    Text(board.note).font(.footnote).foregroundStyle(.secondary).padding(.top,18)
-                }
+                Text(CarBoard.note([car])).font(.footnote).foregroundStyle(.secondary).padding(.top,18)
             }.padding(.horizontal,Edition.margin).padding(.bottom,24)
         }
         .background(Color.roomBackground)

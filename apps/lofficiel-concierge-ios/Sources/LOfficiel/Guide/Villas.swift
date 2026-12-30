@@ -17,7 +17,8 @@ struct VillaNights: Decodable, Equatable {
     let read_at: String?
 }
 
-/// The lowest price a night the agencies publish for the whole villa, by season. Nights without one have a gap.
+/// The prices a night the agencies publish for the whole villa, by season: one list for each agency that can be the
+/// cheapest for some stay. Nights without a price have a gap.
 struct VillaPrice: Decodable, Equatable {
     struct Season: Decodable, Equatable {
         let from, to: String
@@ -25,8 +26,11 @@ struct VillaPrice: Decodable, Equatable {
         /// The shortest stay sold at that price.
         let min: Int?
     }
+    struct Agency: Decodable, Equatable {
+        let seasons: [Season]
+    }
     let unit_id, currency: String
-    let seasons: [Season]
+    let agencies: [Agency]
     let read_on: String?
 }
 
@@ -44,10 +48,14 @@ struct VillaCalendar: Equatable {
         let letters: [UInt8]
         /// How many nights in a row it is free, counted from each night.
         let runs: [Int]
-        /// What the nights before each one cost together, and how many of them have no price.
-        fileprivate(set) var spent = [Int](), unpriced = [Int]()
-        /// The shortest stay sold at each night's price, 0 when it says none.
-        fileprivate(set) var least = [Int]()
+        /// One agency's prices.
+        struct Offer: Equatable {
+            /// What the nights before each one cost together, and how many of them have no price.
+            fileprivate let spent, unpriced: [Int]
+            /// The shortest stay sold at each night's price, 0 when it says none.
+            fileprivate let least: [Int]
+        }
+        fileprivate(set) var offers = [Offer]()
         fileprivate(set) var currency: String?
         /// Its place on the ring around a position it shares with other villas, in dot widths. Positions are on a
         /// grid of about a hundred metres, so up to eight villas have the same one.
@@ -87,16 +95,17 @@ struct VillaCalendar: Equatable {
         let priced = Dictionary(prices.map { ($0.unit_id,$0) },uniquingKeysWith:{ a,_ in a })
         for i in found.indices {
             guard let price = priced[found[i].id] else { continue }
-            var night = days.map { _ in 0 }, least = night
-            for season in price.seasons where season.night > 0 {
-                for d in days.indices where season.from <= days[d] && days[d] <= season.to {
-                    night[d] = season.night
-                    least[d] = season.min ?? 0
+            found[i].offers = price.agencies.map { agency in
+                var night = days.map { _ in 0 }, least = night
+                for season in agency.seasons where season.night > 0 {
+                    for d in days.indices where season.from <= days[d] && days[d] <= season.to {
+                        night[d] = season.night
+                        least[d] = season.min ?? 0
+                    }
                 }
+                return Villa.Offer(spent:night.reduce(into:[0]) { $0.append($0[$0.count - 1] + $1) },
+                                   unpriced:night.reduce(into:[0]) { $0.append($0[$0.count - 1] + ($1 == 0 ? 1 : 0)) },least:least)
             }
-            found[i].spent = night.reduce(into:[0]) { $0.append($0[$0.count - 1] + $1) }
-            found[i].unpriced = night.reduce(into:[0]) { $0.append($0[$0.count - 1] + ($1 == 0 ? 1 : 0)) }
-            found[i].least = least
             found[i].currency = price.currency
         }
         villas = found
@@ -109,11 +118,24 @@ struct VillaCalendar: Equatable {
     static func free(_ villa:Villa,from night:Int,for nights:Int) -> Bool {
         villa.runs.indices.contains(night) && villa.runs[night] >= nights
     }
-    /// The average price a night over a stay. Nil when one of its nights has no published price.
-    static func price(_ villa:Villa,from night:Int,for nights:Int) -> Int? {
+    /// What the cheapest agency asks for a whole stay.
+    struct Quote: Equatable {
+        /// The average a night.
+        let night: Int
+        /// Every night costs the same.
+        let even: Bool
+        /// The shortest stay sold at the first night's price, 0 when it says none.
+        let least: Int
+    }
+    /// Nil when no agency has a price for every night. A stay is booked with one agency, so the nights of two are never added up.
+    static func quote(_ villa:Villa,from night:Int,for nights:Int) -> Quote? {
         let end = night + nights
-        guard nights > 0, villa.spent.indices.contains(end), villa.unpriced[end] == villa.unpriced[night] else { return nil }
-        return Int((Double(villa.spent[end] - villa.spent[night]) / Double(nights)).rounded())
+        guard nights > 0 else { return nil }
+        let whole = villa.offers.filter { $0.spent.indices.contains(end) && $0.unpriced[end] == $0.unpriced[night] }
+        guard let best = whole.min(by:{ ($0.spent[end] - $0.spent[night],$0.least[night]) < ($1.spent[end] - $1.spent[night],$1.least[night]) }) else { return nil }
+        let first = best.spent[night + 1] - best.spent[night]
+        return Quote(night:Int((Double(best.spent[end] - best.spent[night]) / Double(nights)).rounded()),
+                     even:(night..<end).allSatisfy { best.spent[$0 + 1] - best.spent[$0] == first },least:best.least[night])
     }
 }
 
@@ -158,20 +180,19 @@ struct VillaCalendar: Equatable {
                       unpriced:budget == 0 ? 0 : fitting.count { VillaCalendar.free($0,from:from,for:nights) && dollars($0,from) == nil })
     }
     private func dollars(_ villa:VillaCalendar.Villa,_ from:Int) -> Int? {
-        villa.currency == "USD" ? VillaCalendar.price(villa,from:from,for:nights) : nil
+        villa.currency == "USD" ? VillaCalendar.quote(villa,from:from,for:nights)?.night : nil
     }
     private func affords(_ villa:VillaCalendar.Villa,_ from:Int) -> Bool {
         budget == 0 || dollars(villa,from).map { $0 <= budget } ?? false
     }
+    /// The guest has picked a day, a length or a filter.
+    var chosen: Bool { arrival > 0 || nights > 1 || rooms > 0 || !area.isEmpty || budget > 0 }
     var hasPrices: Bool { calendar?.villas.contains { $0.currency != nil } ?? false }
 
     /// "$4,286 a night", and the shortest stay sold at that price when this one is shorter.
     func price(_ villa:VillaCalendar.Villa,_ from:Int) -> String? {
-        guard let night = VillaCalendar.price(villa,from:from,for:nights), let text = Money.text(Double(night),villa.currency) else { return nil }
-        let least = villa.least[from]
-        // The arrival night costs something else when the season changes during the stay.
-        return text + " a night" + (VillaCalendar.price(villa,from:from,for:1) == night ? "" : " on average")
-            + (least > nights ? ", \(least) nights or more" : "")
+        guard let quote = VillaCalendar.quote(villa,from:from,for:nights), let text = Money.text(Double(quote.night),villa.currency) else { return nil }
+        return text + " a night" + (quote.even ? "" : " on average") + (quote.least > nights ? ", \(quote.least) nights or more" : "")
     }
 
     /// The order of a list: the lowest price first when asked, else those with a picture first, then by name.
@@ -237,7 +258,7 @@ struct VillaCalendar: Equatable {
     static func dollars(_ amount:Int) -> String { Money.text(Double(amount),"USD") ?? "" }
     func note(_ answer:Answer) -> String {
         let read = calendar?.readAt.map { "From the agencies’ calendars, read " + IslandVessel.signalTime($0) + ". " } ?? ""
-        let prices = !hasPrices ? "" : "A price is the lowest an agency publishes for the whole villa"
+        let prices = !hasPrices ? "" : (nights == 1 ? "A price is the lowest an agency publishes for the whole villa" : "A price is what the cheapest agency asks for the whole villa and stay")
             + (calendar?.pricedOn.map { ", read " + IslandDay.label($0,"d MMMM") } ?? "") + ". "
         let unknown = answer.unknown == 0 ? "" : answer.unknown == 1 ? " One more villa’s calendar doesn’t say."
             : " The calendars of \(answer.unknown) more villas don’t say."
@@ -402,7 +423,7 @@ struct VillaList: View {
         .sheet(item:$opened) { pin in
             UnitDossier(pin:pin,onShowOnMap:{ chosen in
                 opened = nil; store.directoryPin = chosen; store.returnTo(.map)
-            },night:stay.night)
+            },night:stay.night).closesOnMove()
         }
         .readsVillas()
     }
@@ -503,6 +524,7 @@ struct VillaDots: View {
             let free = Set(answer.free.map(\.id))
             Canvas { context,size in
                 let (width,points) = Self.place(calendar,frame,in:size)
+                ground.prices = []
                 let bounds = CGRect(origin:.zero,size:size).insetBy(dx:-width,dy:-width)
                 var pale = Path(), green = [CGPoint](), priced = [(CGPoint,VillaCalendar.Villa)]()
                 for (villa,point) in zip(calendar.villas,points) {
@@ -521,13 +543,14 @@ struct VillaDots: View {
                 guard priced.count <= Self.fewest else { return }
                 var taken = green.map { Self.dot($0,width) }
                 for (point,villa) in priced.sorted(by:{ $0.0.y < $1.0.y }) {
-                    guard let night = VillaCalendar.price(villa,from:answer.from,for:stay.nights), let currency = villa.currency else { continue }
+                    guard let night = VillaCalendar.quote(villa,from:answer.from,for:stay.nights)?.night, let currency = villa.currency else { continue }
                     let words = Text(night.formatted(.currency(code:currency).notation(.compactName).precision(.significantDigits(1...3))))
                         .font(.caption2.weight(.semibold)).foregroundStyle(Color.black)
                     let text = context.resolve(words), measured = text.measure(in:size)
                     let plate = CGRect(x:point.x - measured.width / 2 - 5,y:point.y + width / 2 + 4,width:measured.width + 10,height:measured.height + 4)
                     guard !taken.contains(where:{ $0.intersects(plate) }) else { continue }
                     taken.append(plate)
+                    ground.prices.append((plate,villa.pin))
                     context.fill(Path(roundedRect:plate,cornerRadius:plate.height / 2),with:.color(.white))
                     context.draw(text,at:CGPoint(x:plate.midX,y:plate.midY),anchor:.center)
                 }

@@ -7,11 +7,11 @@ final class FindTests: XCTestCase {
     private let app = XCUIApplication()
 
     /// `live` runs the app as a guest has it: the lists are read from the server, not from what the phone kept.
-    private func launch(_ screen: String = "search", live: Bool = false) {
+    private func launch(_ screen: String = "search", live: Bool = false, today: String = "2026-12-24") {
         continueAfterFailure = false
         if !live { app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1" }
-        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
-        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = today
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = today
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = screen
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -354,10 +354,54 @@ final class FindTests: XCTestCase {
         if week.label != span {
             XCTAssertTrue(free.label.hasPrefix("No cars"), free.label)
             if app.staticTexts["cars.shut"].firstMatch.exists {
-                app.buttons["cars.next"].firstMatch.tap()
+                // The house can still ask for a car in a week the agencies don't sell online.
+                let shut = buttons("cars.row.").firstMatch
+                reach(shut)
+                shut.tap()
+                XCTAssertTrue(price.waitForExistence(timeout: 8))
+                XCTAssertEqual(price.label, "Closed online")
+                XCTAssertTrue(app.buttons["request.commit"].firstMatch.exists)
+                capture("a car in a week that is closed online")
+                app.navigationBars.buttons.firstMatch.tap()
+                let next = app.buttons["cars.next"].firstMatch
+                for _ in 0..<6 where !(next.exists && next.isHittable) { app.swipeDown() }
+                next.tap()
                 XCTAssertEqual(week.label, span)
             }
         }
+    }
+
+    /// A search finds every car by the list's own name, each with its first free week, and a found car is a result.
+    func testASearchFindsRentalCars() throws {
+        launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText("rental cars")
+        let found = buttons("search.car.")
+        try XCTSkipUnless(found.firstMatch.waitForExistence(timeout: 20), "No agency's weeks could be read")
+        XCTAssertGreaterThan(found.count, 1)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No Results'")).firstMatch.exists)
+        capture("a search for rental cars")
+    }
+
+    /// A car is picked up on the first day, so on a Sunday the week that began on Saturday is over for the list.
+    func testAWeekThatHasBegunIsNotForHire() throws {
+        let island = TimeZone(identifier: "America/St_Barthelemy")!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = island
+        // The Sunday of the week after next: its Saturday is among the weeks the agencies publish.
+        let saturday = calendar.nextDate(after: Date().addingTimeInterval(7 * 86_400), matching: DateComponents(weekday: 7), matchingPolicy: .nextTime)!
+        let sunday = calendar.date(byAdding: .day, value: 1, to: saturday)!
+        let key = DateFormatter()
+        key.calendar = calendar; key.timeZone = island; key.locale = Locale(identifier: "en_US_POSIX"); key.dateFormat = "yyyy-MM-dd"
+        launch("cars", today: key.string(from: sunday))
+        let week = app.staticTexts["cars.week"].firstMatch
+        try XCTSkipUnless(week.waitForExistence(timeout: 25), "No agency's weeks could be read")
+        key.dateFormat = "d MMM"
+        XCTAssertFalse(week.label.contains(key.string(from: saturday) + " –"), week.label)
+        XCTAssertTrue(week.label.hasPrefix("Sat " + key.string(from: calendar.date(byAdding: .day, value: 7, to: saturday)!)), week.label)
+        capture("rental cars on a Sunday")
     }
 
     /// The lowest price comes first when asked, it is the first price on that villa's page for the night, and a budget leaves
