@@ -170,6 +170,8 @@ END
 $check$;
 ROLLBACK;
 
+\ir profile_result_time_contract.sql
+
 \ir ../../rollbacks/20261230085917_profile_lot_day_down.sql
 \ir ../../rollbacks/20261230085917_profile_lot_day_down.sql
 SELECT pg_temp.ok('event day rollback restores the original body and attributes',
