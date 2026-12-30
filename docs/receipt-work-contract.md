@@ -99,6 +99,16 @@ The scheduled run (`scripts/photo-pipeline/subscription-reader-batch.sh`, step 5
 the vehicle in turn and for each one with a part question answered in the last 25 minutes (`justAnswered`): an answer opens the next
 question on the next run, about ten minutes later.
 
+A day has a cap, for all vehicles together (migration `20261231002200_receipt_question_daily_cap.sql`): the number under
+`receipt_part_visible` in `platform_config.evidence_judgment_daily_caps`, 20 to start with. `claim_evidence_judgments` counts it where a
+question is handed to a reader, over the Pacific day, from the `claimed` steps in `lifecycle`: a question handed out twice is read twice
+and counts twice, and questions on the area pick count too. The run raises no more than `evidence_judgment_cap_left(kind, true)`, what is
+left less what waits, and nothing when it finds no cap. A kind without a number is handed out as before; a value that is not a number
+hands out nothing. `select * from receipt_question_yield order by day desc` says what a day was worth: `asked`, `answered`,
+`changed_page` (answers by which a part now counts as seen on its vehicle page, by the page's own rule, `receipt_part_answer_photo`) and
+`tokens`, over the `tokens_known` readings that reported them. The reader files what each question used in `api_usage_logs`
+(`file_evidence_judgment_usage`). The cap is changed by a migration, on what that view says.
+
 ## Written
 
 ### `garage_derivation_evidence` (append-only; existing table), kind `receipt_work_correlation`

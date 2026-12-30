@@ -33,6 +33,29 @@ BEGIN
   END IF;
 END $guard$;
 
+-- The photo by which an answer shows a bought part on its vehicle, when its photos were picked by their own readings; no row when it does not.
+-- One rule for the two that ask: what the vehicle page shows (below), and what the questions of a day were worth (receipt_question_yield).
+CREATE OR REPLACE FUNCTION public.receipt_part_answer_photo(p_vehicle_id uuid, p_chosen_because jsonb, p_answer jsonb, p_bought_on date)
+ RETURNS TABLE(image_id uuid, image_url text, day date, build_phase text, observation_id uuid)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$
+  SELECT i.id, i.image_url, i.taken_at::date, o.structured_data ->> 'build_phase_guess', o.id
+    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_chosen_because) = 'array' THEN p_chosen_because ELSE '[]'::jsonb END) b
+    JOIN public.vehicle_observations o ON o.id = (b ->> 'observation_id')::uuid AND o.vehicle_id = p_vehicle_id
+    JOIN public.vehicle_images i ON i.id = (b ->> 'image_id')::uuid AND i.vehicle_id = p_vehicle_id
+   WHERE p_answer ->> 'visible' = 'yes' AND p_answer ->> 'installed' = 'yes' AND p_answer ->> 'image_id' = b ->> 'image_id'
+     AND o.is_superseded IS NOT TRUE AND o.structured_data ->> 'image_id' = b ->> 'image_id' AND NOT public.photo_reading_is_print(o.structured_data)
+     AND public.vehicle_image_gallery_eligible(i) AND coalesce(i.is_sensitive, false) = false
+     AND coalesce(i.is_duplicate, false) = false AND coalesce(i.is_superseded, false) = false
+     AND i.taken_at::date >= p_bought_on
+$function$;
+REVOKE ALL ON FUNCTION public.receipt_part_answer_photo(uuid, jsonb, jsonb, date) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.receipt_part_answer_photo(uuid, jsonb, jsonb, date) TO service_role;
+COMMENT ON FUNCTION public.receipt_part_answer_photo(uuid, jsonb, jsonb, date) IS
+  'The photo by which an answered receipt_part_visible question shows the bought part installed on its vehicle, for a question asked on photos picked by their own readings (params.chosen_because). No row: the answer shows nothing. The answer must say visible and installed, the reading that named the part in the cited photo must stand and not be of a print, and the photo must be one a visitor may see, taken on or after the purchase.';
+
 CREATE OR REPLACE FUNCTION public.vehicle_part_installation_evidence(p_vehicle_id uuid)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -167,18 +190,10 @@ WITH v AS (
     UNION ALL
     -- on a photograph picked because its own reading names the part, the answer says itself that the part is on the car, so no reading has to
     -- call the car assembled. Both must hold: the yes, and the reading that named the part in that photograph. Same gates as rd, never a print
-    SELECT lr.item_id, i.id, i.image_url, i.taken_at::date, false, o.structured_data ->> 'build_phase_guess',
-           o.id, NULL, nullif(left(btrim(aq0.ans ->> 'quote'), 300), ''), false,
+    SELECT lr.item_id, p.image_id, p.image_url, p.day, false, p.build_phase, p.observation_id, NULL, nullif(left(btrim(aq0.ans ->> 'quote'), 300), ''), false,
            aq0.request_id, CASE WHEN aq0.ans ->> 'confidence' ~ '^[0-9.]+$' THEN (aq0.ans ->> 'confidence')::numeric END, true
       FROM aq0 JOIN lr ON lr.item_id = aq0.item_id
-      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(aq0.because) = 'array' THEN aq0.because ELSE '[]'::jsonb END) b
-      JOIN public.vehicle_observations o ON o.id = (b ->> 'observation_id')::uuid AND o.vehicle_id = p_vehicle_id
-      JOIN public.vehicle_images i ON i.id = (b ->> 'image_id')::uuid AND i.vehicle_id = p_vehicle_id
-     WHERE aq0.ans ->> 'visible' = 'yes' AND aq0.ans ->> 'installed' = 'yes' AND aq0.ans ->> 'image_id' = b ->> 'image_id'
-       AND o.is_superseded IS NOT TRUE AND o.structured_data ->> 'image_id' = b ->> 'image_id' AND NOT public.photo_reading_is_print(o.structured_data)
-       AND public.vehicle_image_gallery_eligible(i) AND coalesce(i.is_sensitive, false) = false
-       AND coalesce(i.is_duplicate, false) = false AND coalesce(i.is_superseded, false) = false
-       AND i.taken_at::date >= lr.anchor_date),
+      CROSS JOIN LATERAL public.receipt_part_answer_photo(p_vehicle_id, aq0.because, aq0.ans, lr.anchor_date) p),
   asked AS (
     -- a "no" or "cannot tell" is not evidence of absence; it is only counted, so a page can say "asked, not visible in the frames checked"
     SELECT item_id, count(*) AS n, count(*) FILTER (WHERE ans ->> 'visible' = 'no') AS n_no FROM aq0 GROUP BY item_id),

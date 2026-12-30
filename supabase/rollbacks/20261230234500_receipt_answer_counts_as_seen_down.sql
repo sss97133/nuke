@@ -203,4 +203,5 @@ WITH v AS (
   RETURN _res;
 END;
 $function$;
+DROP FUNCTION IF EXISTS public.receipt_part_answer_photo(uuid, jsonb, jsonb, date);
 COMMIT;

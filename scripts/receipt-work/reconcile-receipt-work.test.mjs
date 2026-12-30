@@ -126,6 +126,10 @@ function fakeDb(state) {
         return line ? [{ judgment_id: j.id, receipt_item_id: j.subject_id, link_id: line.link_id, qualification: photoOnly ? 'historical_photo_context' : 'current' }] : [];
       }));
     }
+    if (path === 'rpc/evidence_judgment_cap_left') {
+      if (state.capFailure) return { ok: false, status: 404, text: async () => 'no such function' };
+      return ok(state.capLeft === undefined ? 20 : state.capLeft);
+    }
     if (path === 'rpc/receipt_part_next_frames') return ok(state.next?.[body.p_vehicle_id] ?? []);
     if (path === 'rpc/raise_evidence_judgment') { state.raised.push(body.p_row); return ok([{ id: `new-${state.raised.length}`, action: 'inserted', status: 'pending' }]); }
     if (path === 'rpc/evidence_judgment_ineligibility') return ok(state.problems[body.p_id] ?? []);
@@ -395,4 +399,31 @@ test('an answer opens its vehicle\'s next questions on the next run, the vehicle
   assert.deepEqual(c.summary.errors, []); assert.match(c.summary.just_answered_failed, /no such filter/);
   assert.deepEqual(broken.raised.map((r) => r.params.round), [2], 'without the list the vehicle in turn is still asked about');
   const off = answeredAgo(9); assert.equal(looked((await runWith(off, ['--keep-answered'])).calls).size, 0, 'off stays off');
+});
+
+test('the day\'s cap holds over all vehicles, counts the ordinary questions too, and no cap means no question', async () => {
+  const cars = ['1', '2', '3'].map((n) => `${n.repeat(8)}-aaaa-aaaa-aaaa-aaaaaaaaaaaa`);
+  const lineOf = (c, n) => { const item_id = `${String(c).repeat(8)}-0000-0000-0000-${String(n).padStart(12, '0')}`; return { ...row, vehicle_id: cars[c], item_id, judgment_needed: false, question_context: { ...row.question_context, item_id } }; };
+  const make = (more) => {
+    const lines = Object.fromEntries(cars.map((v, c) => [v, [0, 1, 2, 3, 4].map((n) => lineOf(c, n))]));
+    return { links: cars.map((vehicle_id) => ({ vehicle_id })), lines, withdrawals: {}, raised: [], retired: [], evidence: [], problems: Object.fromEntries(cars.map((_, c) => [`j${c}`, []])),
+      // one answer on each vehicle a moment ago, so all three are looked up; line 0 is the one answered
+      judgments: cars.map((v, c) => ({ id: `j${c}`, vehicle_id: v, subject_id: lineOf(c, 0).item_id, dedupe_key: `k${c}`, params: { chosen_because: WHY, context: { link_id: row.link_id } }, status: 'answered', answered_at: new Date().toISOString() })),
+      next: Object.fromEntries(cars.map((v) => [v, lines[v].slice(1).map((l) => nextFor(l))])), ...more };
+  };
+  const run = async (more, args = ['--next-photos', '4']) => { const state = make(more); const r = await runWith(state, ['--keep-answered', ...args]); assert.deepEqual(r.summary.errors, []);
+    return { ...r, state, asked: state.raised.length, looked: r.calls.filter((c) => c.path === 'rpc/receipt_part_next_frames').length }; };
+  const free = await run({ capLeft: 20 }); assert.deepEqual([free.asked, free.looked, free.summary.next_photos_room], [12, 3, 20], 'fixture: four a vehicle when the cap allows it');
+  const five = await run({ capLeft: 5 }); assert.deepEqual([five.asked, five.looked], [5, 2], 'five in all, and no lookup once they are used up');
+  const one = await run({ capLeft: 5 }, ['--next-photos', '1']); assert.equal(one.asked, 3, 'the number for a vehicle still holds');
+  const ask = free.calls.find((c) => c.path === 'rpc/evidence_judgment_cap_left'); assert.deepEqual(ask.body, { p_question_kind: QUESTION, p_less_open: true }, 'questions already waiting are taken off');
+  for (const none of [{ capLeft: 0 }, { capLeft: null }, { capFailure: true }]) {
+    const r = await run(none); assert.deepEqual([r.asked, r.looked, r.summary.next_photos_room], [0, 0, 0], JSON.stringify(none));
+    assert.equal(Boolean(r.summary.next_photos_cap_failed), Boolean(none.capFailure));
+  }
+  // an ordinary question raised in the same run is read under the same cap
+  const mixed = make({ capLeft: 2 }); mixed.lines[cars[0]][4] = { ...mixed.lines[cars[0]][4], judgment_needed: true };
+  const m = await runWith(mixed, ['--keep-answered', '--next-photos', '4']); assert.deepEqual(m.summary.errors, []);
+  assert.deepEqual(mixed.raised.map((r) => Boolean(r.params.chosen_because)), [false, true], 'one ordinary, one on next photos');
+  const off = await run({ capLeft: 20 }, []); assert.equal(off.calls.some((c) => c.path === 'rpc/evidence_judgment_cap_left'), false, 'off asks nothing');
 });
