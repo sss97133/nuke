@@ -142,6 +142,24 @@ class ReviewTests(unittest.TestCase):
         d['history_work']['gaps']=[]
         self.assertEqual(book.review([d])['documentation_work']['state'],'descriptions_present')
 
+    def test_review_changed_question_before_reusing_evidence_links(self):
+        d=reading()
+        q=d['questions'][0]
+        q['status']='building'
+        ref={k:q[k] for k in ('stack_id','version','question')}
+        trace=dict(schema='public',table='shop',related_to=ref)
+        revised=dict(trace,related_to=dict(ref,version=3))
+        # A revision can leave the question text intact and change the needs.
+        stale=book.review([d],traces=[revised])['documentation_work']
+        self.assertEqual((stale['state'],stale['next_tables']),('review_question',[]))
+        d['history_work']=dict(stack_id='S4',version=2,role_active=True,tracked=True,gaps=[])
+        for other in (revised,dict(trace,related_to=dict(ref,question='Different?'))):
+            self.assertEqual(book.review([d],traces=[trace,other])['documentation_work']['state'],'review_question')
+        fresh=book.review([d],traces=[trace])['documentation_work']
+        self.assertEqual(fresh['state'],'descriptions_present')
+        q['status']='measured'
+        self.assertIsNone(book.review([d],traces=[revised])['documentation_work'])
+
     def test_no_documentation_assignment_when_scope_or_ownership_changes(self):
         d=reading()
         q=d['questions'][0]
