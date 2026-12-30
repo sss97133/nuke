@@ -326,7 +326,7 @@ Deno.serve(async (req) => {
     const results: SearchResult[] = [];
 
     // Shared rich vehicle SELECT — includes all fields needed for tier calculation and UI display
-    const VEHICLE_SELECT = 'id, year, make, model, vin, color, status, sale_price, current_value, asking_price, primary_image_url, seller_name, bat_seller, data_quality_score, view_count, bat_view_count, profile_origin, discovery_source, sale_status, auction_status, ownership_verified, comment_count, mileage, transmission, engine_size, canonical_vehicle_type, canonical_body_style, body_style, trim, image_count, observation_count, city, state, listing_location, updated_at';
+    const VEHICLE_SELECT = 'id, year, make, model, vin, color, status, sale_price, current_value, asking_price, primary_image_url, seller_name, bat_seller, data_quality_score, view_count, bat_view_count, profile_origin, discovery_source, sale_status, auction_status, auction_end_date, ownership_verified, comment_count, mileage, transmission, engine_size, canonical_vehicle_type, canonical_body_style, body_style, trim, image_count, observation_count, city, state, listing_location, updated_at';
 
     // Keep eligibility and optional match groups in one logical expression.
     // Repeated PostgREST .or() calls must not replace or weaken the public gate.
@@ -393,10 +393,13 @@ Deno.serve(async (req) => {
     const AUCTION_SOURCES = new Set(['bat', 'cars_and_bids', 'mecum', 'barrett_jackson', 'barrett-jackson', 'rm_sothebys',
       'rm-sothebys', 'gooding', 'bonhams', 'pcarmarket', 'collecting_cars', 'collecting-cars', 'broad_arrow', 'ebay_motors']);
     const CLOSED_RECORD = new Set(['merged', 'duplicate', 'rejected', 'archived', 'inactive']);
+    // An open mark past the lot's own stored close is a close nobody has confirmed: neither live nor ended.
+    const auctionStatus = (v: any) => ['active', 'live'].includes(v.auction_status) && Date.parse(v.auction_end_date ?? '') < Date.now()
+      ? undefined : v.auction_status || undefined;
     const inVehicleScope = (v: any) => {
       if (!vehicleScope) return true;
       if (vehicleScope === 'for_sale') {
-        return (v.sale_status === 'available' || v.auction_status === 'active' || v.auction_status === 'live')
+        return (v.sale_status === 'available' || auctionStatus(v) === 'active' || auctionStatus(v) === 'live')
           && !CLOSED_RECORD.has(v.status);
       }
       if (vehicleScope === 'sold') return v.sale_status === 'sold';
@@ -428,7 +431,7 @@ Deno.serve(async (req) => {
       trim: v.trim || undefined,
       source: listingSource(v),
       sale_status: v.sale_status || undefined,
-      auction_status: v.auction_status || undefined,
+      auction_status: auctionStatus(v),
       city: v.city,
       state: v.state,
       location: v.city && v.state ? `${v.city}, ${v.state}` : v.listing_location || undefined,

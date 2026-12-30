@@ -438,6 +438,10 @@ jobs:
         run: createdb dm_refinement_grade_hammer_predictions_ci
       - name: Verify hammer predictions are keyed to their lot and graded by it (hammer from auction_events only, scheduled/final/predicted close named, held rows counted by reason), idempotent, receipted under the declared writer, service_role only, lots as the unit in the views, a changed prediction_accuracy refused
         run: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_grade_hammer_predictions_ci -f supabase/sql/test_grade_hammer_predictions_by_lot.sql
+      - name: Create disposable resold-lot regrade database
+        run: createdb dm_refinement_regrade_resold_ci
+      - name: Verify a model 31 prediction graded unsold is graded again when its lot sells, a row the grader will not key keeps its verdict, models 32 and 33 are untouched, and the rollback restores the cron command
+        run: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_regrade_resold_ci -f supabase/sql/test_regrade_resold_predictions.sql
       - name: Create disposable vehicle grade key database
         run: createdb dm_refinement_vehicle_grades_fk_ci
       - name: Verify vehicle grades are keyed to an existing vehicle (NOT VALID keeps old orphans, the writer refuses a missing vehicle, the regrade triggers never block their insert, deletion cascades), applied as a non-superuser owner
@@ -748,7 +752,7 @@ jobs:
       - name: Verify maximum stock image within a bounded heap
         run: deno test --node-modules-dir=none --allow-env --v8-flags=--max-old-space-size=128 --filter 'maximum allowed remote image' supabase/functions/index-reference-document/catalogStockImage.test.ts
       - name: Verify the live board readers for PCarMarket and Bonhams
-        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
+        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
 
   discovery-contract:
     runs-on: ubuntu-latest
@@ -812,6 +816,8 @@ jobs:
           deno test --no-check --allow-env supabase/functions/ingest/ingest.slugstub.test.ts
           deno test --no-check --allow-env supabase/functions/ingest/vicari.test.ts
           deno test --no-check --allow-env supabase/functions/ingest/collectingCarsHandler.test.ts
+      - name: Verify a signed-in person's notes land on their own keyed row through ingest, never as the car's public description
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/ingest/personsNoteHandler.test.ts
       - name: Verify the capture document route lands pages and receipts only through the existing writers
         run: deno test --no-check supabase/functions/receipt-photo-ocr/core.test.ts
       - name: Verify ECR replay qualifies retained source claims without inventing ownership or physical vehicles
@@ -834,7 +840,7 @@ jobs:
       - name: Verify an eBay listing's place is its own claim, a masked ZIP is never a ZIP, a point eBay contradicts is dropped
         run: deno test --no-check --allow-env supabase/functions/extract-ebay-motors/browsePlace.test.ts
       - name: Verify a deleted eBay member's handle leaves every page and item before landing, and the honour worker redacts and finishes by hash with counts only
-        run: deno test --no-check supabase/functions/extract-ebay-motors/browse.test.ts supabase/functions/_shared/paddedSerial.test.ts supabase/functions/extract-ebay-motors/deletedMembers.test.ts supabase/functions/extract-ebay-motors/vinYear.test.ts
+        run: deno test supabase/functions/extract-ebay-motors/browse.test.ts supabase/functions/_shared/paddedSerial.test.ts supabase/functions/extract-ebay-motors/deletedMembers.test.ts supabase/functions/extract-ebay-motors/vinYear.test.ts
       - name: Verify the eBay parts finder maps fitment from eBay's own value lists, ranks by fit never by commission, and stops at its quota cap
         run: deno test --no-check --allow-env supabase/functions/extract-ebay-motors/parts.test.ts
       - name: Verify eBay open auctions reach the live board through the live-auction writer, end only after a complete pass with no outcome, and stop at the call budget
