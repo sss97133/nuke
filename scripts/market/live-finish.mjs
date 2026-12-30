@@ -17,7 +17,8 @@
 // Write rule: a lot gets a row at first sight, when its bid changed since its latest model 32 row, or when it crossed
 // a calibration horizon (120, 72, 48, 24, 12, 6, 3, 1 h, 10 min); about 3,000-3,500 rows a day instead of one per lot
 // per hour. When nothing qualifies, the lot closing soonest is written, so the reader's two-hour freshness check
-// (no rows at all from a stopped writer) holds.
+// (no rows at all from a stopped writer) holds. Every other lot computed in the run keeps its latest row, and
+// live_finish_checks records when that row was confirmed: the readers drop a lot nobody computed for two hours.
 //
 // Run: npm run market:live-finish            (writes to prod via the service key)
 //      npm run market:live-finish -- --dry-run  (reads only; prints what it would write)
@@ -46,6 +47,15 @@ export function shouldWriteEstimate(row, prior) {
   return !prior || Number(prior.current_bid) !== Number(row.current_bid)
     || (prior.hours_remaining != null && row.hours_remaining != null && crossed(Number(prior.hours_remaining), Number(row.hours_remaining)))
     || (episodeKey(row.notes) !== null && episodeKey(row.notes) !== episodeKey(prior.notes));
+}
+
+// The lots computed again whose latest row stands: which prediction, and the source read it was confirmed at.
+export function standingChecks(rows, due, latest) {
+  const written = new Set(due.map((r) => r.vehicle_id));
+  return rows.flatMap((r) => {
+    const prior = latest.get(r.vehicle_id);
+    return prior?.id && r.predicted_at && !written.has(r.vehicle_id) ? [{ prediction_id: prior.id, checked_at: r.predicted_at }] : [];
+  });
 }
 
 async function main() {
@@ -143,7 +153,7 @@ const key = DRY ? ANON : SERVICE;
 if (!DRY) {
   for (let i = 0; i < rows.length; i += 200) {
     const ids = rows.slice(i, i + 200).map((r) => r.vehicle_id).join(',');
-    const prior = await rest(`hammer_predictions?select=vehicle_id,current_bid,hours_remaining,predicted_at,notes&model_version=eq.${MODEL_VERSION}&vehicle_id=in.(${ids})&order=predicted_at.desc`, { key });
+    const prior = await rest(`hammer_predictions?select=id,vehicle_id,current_bid,hours_remaining,predicted_at,notes&model_version=eq.${MODEL_VERSION}&vehicle_id=in.(${ids})&order=predicted_at.desc`, { key });
     for (const p of prior ?? []) if (!latest.has(p.vehicle_id)) latest.set(p.vehicle_id, p);
   }
 }
@@ -164,7 +174,21 @@ if (DRY) {
   for (let i = 0; i < out.length; i += 500) {
     await rest('hammer_predictions', { method: 'POST', body: out.slice(i, i + 500), prefer: 'return=minimal' });
   }
-  console.log(JSON.stringify({ live, houses: byHouse, estimated: rows.length, skipped: skipped.length, already_current: rows.length - due.length, written: out.length }));
+  // 5. the rows left standing: their age counts from this run. The estimates above are already written, so a refusal
+  // here is reported and fails the job; it does not undo them.
+  const checks = standingChecks(rows, due, latest);
+  let confirmed = 0;
+  try {
+    for (let i = 0; i < checks.length; i += 500) {
+      const part = checks.slice(i, i + 500);
+      await rest('live_finish_checks?on_conflict=prediction_id', { method: 'POST', body: part, prefer: 'resolution=merge-duplicates,return=minimal' });
+      confirmed += part.length;
+    }
+  } catch (error) {
+    console.error(`live_finish_checks: ${error.message}`);
+    process.exitCode = 1;
+  }
+  console.log(JSON.stringify({ live, houses: byHouse, estimated: rows.length, skipped: skipped.length, already_current: rows.length - due.length, confirmed, written: out.length }));
 }
 }
 
