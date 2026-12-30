@@ -136,7 +136,8 @@ CREATE TEMP TABLE built_marks ON COMMIT DROP AS
   ) AS v(mark_key, ground, file_path, is_vector, aspect, dark_share, light_share, edge_share, own_ground);
 
 -- A mark belongs to the organization its market source is linked to; with no source, to the only organization that
--- records the file. More than one candidate is left out rather than guessed.
+-- records the file. More than one candidate is left out rather than guessed: two linked organizations never fall
+-- through to an unlinked one.
 INSERT INTO public.organization_marks
   (organization_id, mark_key, ground, file_path, is_vector, aspect, dark_share, light_share, edge_share, own_ground, published_at_url)
 SELECT o.id, b.mark_key, b.ground, b.file_path, b.is_vector, b.aspect, b.dark_share, b.light_share, b.edge_share, b.own_ground,
@@ -144,15 +145,15 @@ SELECT o.id, b.mark_key, b.ground, b.file_path, b.is_vector, b.aspect, b.dark_sh
             ELSE o.metadata #>> '{logo,source_url}' END
 FROM built_marks b
 CROSS JOIN LATERAL (
-  SELECT (array_agg(c.id))[1] AS id FROM (
+  SELECT (array_agg(c.id))[1] AS id, count(*) AS candidates FROM (
     SELECT x.id, EXISTS (SELECT 1 FROM public.observation_sources s WHERE s.business_id = x.id) AS sourced
     FROM public.organizations x
     WHERE x.logo_url IN ('https://nuke.ag/source-logos/' || b.mark_key || '.png',
                          'https://nuke.ag/source-logos/' || replace(b.mark_key, '-', '_') || '.png')
   ) c
-  GROUP BY c.sourced HAVING count(*) = 1 ORDER BY c.sourced DESC LIMIT 1
+  GROUP BY c.sourced ORDER BY c.sourced DESC LIMIT 1
 ) pick
-JOIN public.organizations o ON o.id = pick.id
+JOIN public.organizations o ON o.id = pick.id AND pick.candidates = 1
 ON CONFLICT (organization_id, ground) DO NOTHING;
 
 CREATE OR REPLACE VIEW public.organization_mark_choice WITH (security_invoker = true) AS
