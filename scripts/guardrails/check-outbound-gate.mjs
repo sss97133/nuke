@@ -9,6 +9,10 @@
  *   api.resend.com, api.twilio.com, graph.facebook.com (messages), RESEND_API_KEY, TWILIO_AUTH_TOKEN,
  *   an SMTP client or host, the Gmail send endpoint, SendGrid / Postmark / Mailgun / nodemailer.
  *
+ * Apple's push service has one file of its own, device-notices/apns.ts, and no other may name it. A notice in an app is not a message
+ * to an address: it goes only to a phone whose owner said yes on that phone, and it carries a fixed line and a subject. The gate's
+ * allowlist is a list of addresses, so it has nothing to match there. OUTBOUND_MODE=off stops notices as well (device-notices/run.ts).
+ *
  * Test files (*.test.ts, *_test.ts) and fixtures are exempt: they mock the provider, they never call it.
  * Comments are not exempt, so a doc comment cannot hide a reference; say "the mail provider" instead.
  *
@@ -23,6 +27,7 @@ import { fileURLToPath } from "node:url";
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const FN_DIR = path.join(REPO, "supabase/functions");
 export const GATE = "_shared/outbound.ts";
+export const PUSH = "device-notices/apns.ts";
 
 export const PATTERNS = [
   { name: "Resend API", re: /api\.resend\.com/i },
@@ -35,6 +40,8 @@ export const PATTERNS = [
   { name: "other mail API", re: /api\.sendgrid\.com|api\.postmarkapp\.com|api\.mailgun\.net|api\.mailchimp\.com|mandrillapp\.com/i },
   { name: "RESEND_API_KEY", re: /RESEND_API_KEY/ },
   { name: "TWILIO_AUTH_TOKEN", re: /TWILIO_AUTH_TOKEN/ },
+  { name: "Apple push", re: /\bpush\.apple\.com\b/i, only: PUSH },
+  { name: "Apple push key", re: /\bAPNS_KEY_/, only: PUSH },
 ];
 
 const EXEMPT_FILE = /(\.test\.[cm]?[jt]sx?|_test\.[cm]?[jt]sx?)$/;
@@ -55,8 +62,8 @@ export function scanText(rel, text) {
   const out = [];
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i++) {
-    for (const { name, re } of PATTERNS) {
-      if (re.test(lines[i])) out.push({ file: rel, line: i + 1, what: name, text: lines[i].trim().slice(0, 120) });
+    for (const { name, re, only } of PATTERNS) {
+      if (rel !== only && re.test(lines[i])) out.push({ file: rel, line: i + 1, what: name, text: lines[i].trim().slice(0, 120) });
     }
   }
   return out;
@@ -74,9 +81,9 @@ export function scanTree(fnDir = FN_DIR) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const v = scanTree();
   if (v.length) {
-    console.error(`check-outbound-gate: ${v.length} reference(s) outside ${GATE}. Send through sendOutbound() instead.`);
+    console.error(`check-outbound-gate: ${v.length} reference(s) outside ${GATE}. Send through sendOutbound() instead; a notice on a phone is a row in device_notices.`);
     for (const x of v) console.error(`  supabase/functions/${x.file}:${x.line}  [${x.what}]  ${x.text}`);
     process.exit(1);
   }
-  console.log(`check-outbound-gate: ok (only supabase/functions/${GATE} reaches a message provider)`);
+  console.log(`check-outbound-gate: ok (only supabase/functions/${GATE} reaches a message provider, only ${PUSH} Apple's push)`);
 }

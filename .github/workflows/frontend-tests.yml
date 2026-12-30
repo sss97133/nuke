@@ -779,6 +779,10 @@ jobs:
         run: |
           deno check --node-modules-dir=none supabase/functions/concierge-partner/index.ts
           deno test --node-modules-dir=none supabase/functions/concierge-partner/feed.test.ts
+      - name: Verify the notice sender is silent without an Apple key, signs as Apple asks and writes down every answer
+        run: |
+          deno check --node-modules-dir=none supabase/functions/device-notices/index.ts
+          deno test --node-modules-dir=none supabase/functions/device-notices/run.test.ts
       - name: Verify a sold lot seeds a recorded sale (one hammer milestone, recorded_unconfirmed), a relisted lot seeds nothing, and a party engaging gets the pipeline
         run: deno test --no-check --allow-read supabase/functions/_shared/transferSeed.test.ts
       - name: Verify the contributor link answers unknown, expired and revoked tokens with one 404, hashes the ip, and validates before storage

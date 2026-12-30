@@ -254,6 +254,10 @@
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
+    "device-notices": {
+      "class": "service",
+      "reason": "no end-user caller: the database posts with the service key when a notice is queued and from cron device-notices; phones use the RPCs device_notice_register, _withdraw and _fetch"
+    },
     "device-ping": {
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
