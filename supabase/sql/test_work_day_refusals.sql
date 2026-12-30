@@ -189,6 +189,7 @@ SELECT pg_temp.ok('one that is not yours does not hold up the rest', pg_temp.say
 SELECT pg_temp.sign_in(NULL);
 SELECT pg_temp.ok('a refused day is not due', (public.derive_work_sessions_due(40) ->> 'vehicles_due')::int = 0);
 SELECT pg_temp.ok('asked directly, the deriver does not make it again', (public.derive_work_sessions(pg_temp.k(101)) ->> 'sessions_created')::int = 0 AND pg_temp.days_of(1, 101) = '03-04');
+SELECT pg_temp.ok('and the refused session''s photos still point at it', (SELECT count(*) = 4 FROM public.vehicle_images WHERE work_session_id = pg_temp.k(2)));
 INSERT INTO public.vehicle_images (vehicle_id, user_id, source, taken_at) VALUES (pg_temp.k(101), pg_temp.k(1), 'iphoto', '2026-03-09 15:00Z');
 SELECT pg_temp.ok('a new day on the same car is due and made, the refused ones still are not',
   (public.derive_work_sessions_due(40) ->> 'vehicles_due')::int = 1 AND pg_temp.days_of(1, 101) = '03-04 03-09');
@@ -230,6 +231,15 @@ SELECT pg_temp.ok('taken back, each is whole again: car, person, confirmation, p
 SELECT pg_temp.ok('there is nothing to take back twice', pg_temp.say(ARRAY[1], NULL) = 'not_refused');
 SELECT pg_temp.ok('a list from before it was taken back does not refuse it again', pg_temp.say(ARRAY[1], 'car', now() - interval '1 hour') = 'older');
 SELECT pg_temp.ok('a new refusal does', pg_temp.say(ARRAY[1], 'work') = 'refused' AND pg_temp.say(ARRAY[1], NULL) = 'taken_back');
+-- A phone that was offline sends no, undo and no again an hour late. They arrive together, so arrival order says nothing about which
+-- is the later word: each is judged by when it was said. Session 7 has no yes; its earlier no and undo are put back in time first.
+UPDATE public.work_day_refusals SET said_at = said_at - interval '1 year', taken_back_at = taken_back_at - interval '1 year' WHERE session_id = pg_temp.k(7);
+SELECT pg_temp.ok('no, undo, no, said offline: the last word stands', pg_temp.say(ARRAY[7], 'work', now() - interval '3 hours') = 'refused'
+  AND pg_temp.say(ARRAY[7], NULL, now() - interval '2 hours') = 'taken_back' AND pg_temp.say(ARRAY[7], 'car', now() - interval '1 hour') = 'refused');
+SELECT pg_temp.ok('and an undo keeps the time it was said, and the time it arrived', (SELECT count(*) = 1 AND bool_and(superseded_at - taken_back_at BETWEEN interval '119 minutes' AND interval '121 minutes')
+  FROM public.work_day_refusals WHERE session_id = pg_temp.k(7) AND taken_back_at > now() - interval '1 day'));
+SELECT pg_temp.ok('an undo said before the no it would cancel changes nothing', pg_temp.say(ARRAY[7], NULL, now() - interval '2 hours') = 'older' AND pg_temp.standing(7) = 'car person emptied');
+SELECT pg_temp.ok('one said after it does', pg_temp.say(ARRAY[7], NULL, now() - interval '30 minutes') = 'taken_back');
 
 BEGIN;
 UPDATE public.work_sessions SET vehicle_id = pg_temp.k(102) WHERE id = pg_temp.k(2);
@@ -275,7 +285,7 @@ SELECT pg_temp.ok('an empty list is an empty answer', public.refuse_work_session
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pg_temp TO PUBLIC;
 SET ROLE authenticated;
 SELECT pg_temp.ok('a signed-in person refuses their own day', pg_temp.say(ARRAY[5], 'date') = 'refused');
-SELECT pg_temp.ok('and reads their own refusals', (SELECT count(*) = 11 AND count(*) FILTER (WHERE superseded_at IS NULL) = 3 FROM public.work_day_refusals));
+SELECT pg_temp.ok('and reads their own refusals', (SELECT count(*) = 13 AND count(*) FILTER (WHERE superseded_at IS NULL) = 3 FROM public.work_day_refusals));
 SELECT pg_temp.ok('but writes none by hand', pg_temp.refusal('INSERT INTO public.work_day_refusals DEFAULT VALUES') = '42501'
   AND pg_temp.refusal('UPDATE public.work_day_refusals SET superseded_at = now()') = '42501' AND pg_temp.refusal('DELETE FROM public.work_day_refusals') = '42501');
 SELECT pg_temp.ok('nor empties a session by hand', pg_temp.refusal(format('UPDATE public.work_sessions SET vehicle_id = NULL, user_id = NULL, refusal_id = %L WHERE id = %L',

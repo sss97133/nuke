@@ -32,20 +32,23 @@ CREATE TABLE IF NOT EXISTS public.work_day_refusals (
   said_via      text NOT NULL,
   recorded_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
   superseded_at timestamptz,
+  taken_back_at timestamptz,
   CONSTRAINT work_day_refusals_reason CHECK (reason IN ('car', 'work', 'date')),
   CONSTRAINT work_day_refusals_said_via CHECK (said_via IN ('person', 'service')),
-  CONSTRAINT work_day_refusals_said_before_recorded CHECK (said_at <= recorded_at)
+  CONSTRAINT work_day_refusals_said_before_recorded CHECK (said_at <= recorded_at),
+  CONSTRAINT work_day_refusals_taken_back CHECK (taken_back_at IS NULL OR taken_back_at <= superseded_at)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS work_day_refusals_one_standing ON public.work_day_refusals (session_id) WHERE superseded_at IS NULL;
 CREATE INDEX IF NOT EXISTS work_day_refusals_standing_day ON public.work_day_refusals (user_id, session_date) WHERE superseded_at IS NULL;
-CREATE INDEX IF NOT EXISTS work_day_refusals_session ON public.work_day_refusals (session_id, superseded_at);
+CREATE INDEX IF NOT EXISTS work_day_refusals_session ON public.work_day_refusals (session_id, taken_back_at);
 COMMENT ON TABLE public.work_day_refusals IS
-  'A person''s own word that a work session is wrong. Grain: one answer about one session. Kept and superseded, never deleted: superseded_at is null while it stands. While it stands the session holds no car and no person (work_sessions.refusal_id). Written only by refuse_work_sessions().';
+  'A person''s own word that a work session is wrong. Grain: one answer about one session. Kept and superseded, never deleted: superseded_at is null while it stands, and is when another answer reached us. While it stands the session holds no car and no person (work_sessions.refusal_id). Written only by refuse_work_sessions().';
 COMMENT ON COLUMN public.work_day_refusals.reason IS 'car: the photos show another car. work: no work was done that day. date: it happened on another day.';
 COMMENT ON COLUMN public.work_day_refusals.vehicle_id IS 'The car the session named when it was refused. A merged car is read through vehicle_merge_terminal().';
 COMMENT ON COLUMN public.work_day_refusals.session_date IS 'The session''s day: the UTC date of its first photo, as in work_sessions.session_date.';
 COMMENT ON COLUMN public.work_day_refusals.place_id IS 'Where the session was placed when it was refused, so a map can still show it as refused.';
 COMMENT ON COLUMN public.work_day_refusals.said_at IS 'When the person said it. A phone that was offline sends its own time.';
+COMMENT ON COLUMN public.work_day_refusals.taken_back_at IS 'When the person took it back, by the same clock as said_at. Null while it stands, and when another reason replaced it.';
 COMMENT ON COLUMN public.work_day_refusals.said_via IS 'person: signed in and said it themselves. service: a tool recorded it for them.';
 ALTER TABLE public.work_day_refusals ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS work_day_refusals_own ON public.work_day_refusals;
@@ -114,7 +117,7 @@ BEGIN
   FOR r IN
     SELECT i.id, coalesce(w.user_id, s.user_id) AS person, w.vehicle_id, w.session_date, w.start_time, w.end_time, w.place_id, w.status,
            w.owner_confirmed_at, s.id AS refusal, s.vehicle_id AS refused_car, s.reason, s.said_at,
-           (SELECT max(o.superseded_at) FROM public.work_day_refusals o WHERE o.session_id = i.id) AS taken_back_at
+           (SELECT max(o.taken_back_at) FROM public.work_day_refusals o WHERE o.session_id = i.id) AS taken_back_at
       FROM unnest(v_ids) AS i (id)
       LEFT JOIN public.work_sessions w ON w.id = i.id
       LEFT JOIN public.work_day_refusals s ON s.id = w.refusal_id
@@ -126,7 +129,8 @@ BEGIN
       WHEN p_reason IS NULL AND r.refusal IS NULL THEN 'not_refused'
       WHEN p_reason = r.reason THEN 'already_refused'
       WHEN r.refusal IS NULL AND r.status = 'finalized' THEN 'finalized'
-      -- The later word stands: a list a phone kept for days does not undo what was said since.
+      -- The later word stands, by when it was said: a list a phone kept for days does not undo what was said since. A yes has only
+      -- the time it arrived.
       WHEN v_said + c_clocks < coalesce(r.said_at, greatest(r.owner_confirmed_at, r.taken_back_at)) THEN 'older'
       WHEN p_reason IS NULL AND EXISTS (SELECT 1 FROM public.work_sessions o WHERE o.vehicle_id = v_car AND o.start_time = r.start_time) THEN 'replaced'
       WHEN p_reason IS NULL THEN 'taken_back'
@@ -134,7 +138,8 @@ BEGIN
       ELSE 'refused' END;
 
     IF v_status IN ('changed', 'taken_back') THEN
-      UPDATE public.work_day_refusals o SET superseded_at = clock_timestamp() WHERE o.id = r.refusal;
+      UPDATE public.work_day_refusals o SET superseded_at = clock_timestamp(), taken_back_at = CASE WHEN v_status = 'taken_back' THEN v_said END
+       WHERE o.id = r.refusal;
     END IF;
     IF v_status IN ('refused', 'changed') THEN
       INSERT INTO public.work_day_refusals (session_id, user_id, vehicle_id, session_date, place_id, reason, said_at, said_via)
@@ -158,7 +163,7 @@ BEGIN
   RETURN jsonb_build_object('sessions', v_out);
 END $$;
 COMMENT ON FUNCTION public.refuse_work_sessions(uuid[], text, timestamptz, uuid) IS
-  'A person says their own work sessions are wrong (p_reason car, work or date), or takes that back (p_reason null). Up to 1000 ids; safe to send again. p_said_at: when they said it, never later than now. The service role names the person in p_person. Returns {"sessions":[{session_id, status}]}. Written: refused, changed (a new reason), taken_back. Nothing written: already_refused, not_refused, older (something said later stands), replaced (another session holds that car and start time), finalized (a closed job), not_yours.';
+  'A person says their own work sessions are wrong (p_reason car, work or date), or takes that back (p_reason null). Up to 1000 ids; safe to send again. p_said_at: when they said it, never later than now; null for now. A yes is stamped when it arrives, so a list kept offline holds the person''s latest word on each session, not every tap. The service role names the person in p_person. Returns {"sessions":[{session_id, status}]}. Written: refused, changed (a new reason), taken_back. Nothing written: already_refused, not_refused, older (something said later stands), replaced (another session holds that car and start time), finalized (a closed job), not_yours.';
 REVOKE ALL ON FUNCTION public.refuse_work_sessions(uuid[], text, timestamptz, uuid) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.refuse_work_sessions(uuid[], text, timestamptz, uuid) TO authenticated, service_role;
 
