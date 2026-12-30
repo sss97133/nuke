@@ -1,0 +1,122 @@
+# project.yml — XcodeGen spec for L'Officiel Concierge (iOS).
+#
+# FORKED from apps/nuke-capture-ios (the blur move): same shell organs
+# (SessionStore, SignIn constellation, RootedValue grounding gate, GRDB local
+# store pattern, RemoteImage, NetworkMonitor), capture pipeline DROPPED —
+# no camera, no photo library, no background modes. The organ here is the
+# brief → darkroom grounding loop against the Nuke mainframe.
+#
+#   brew install xcodegen
+#   cd apps/lofficiel-concierge-ios
+#   xcodegen generate
+#
+# DEVELOPMENT_TEAM intentionally not pinned (same policy as the capture app);
+# pass it on the xcodebuild command line or set in Xcode for device builds.
+
+name: LOfficiel-iOS
+
+options:
+  bundleIdPrefix: ag.nuke
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+packages:
+  Supabase:
+    url: https://github.com/supabase/supabase-swift
+    from: 2.0.0
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    from: 6.0.0
+
+targets:
+  LOfficiel-iOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: Sources
+      - path: Resources
+        excludes:
+          - GuideFolio
+      - path: Resources/GuideFolio
+        type: folder
+        buildPhase: resources
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: Supabase
+        product: Supabase
+      - package: GRDB
+        product: GRDB
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.lofficiel
+        PRODUCT_NAME: LOfficiel
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: 1798602126
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"          # iPhone only
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    # Sign in with Apple — requires the ag.nuke.lofficiel App ID registered
+    # with the capability in the developer portal before a signed device
+    # build will provision (Skylar's-hands gate, FABLE_HANDOFF §6.2).
+    entitlements:
+      path: Generated/LOfficiel-iOS.entitlements
+      properties:
+        com.apple.developer.applesignin:
+          - Default
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: St Barth
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: ag.nuke.lofficiel.oauth
+            CFBundleURLSchemes:
+              - ag.nuke.lofficiel
+        NSLocationWhenInUseUsageDescription: Sort areas by approximate distance to you on St Barth. Your location stays on this device.
+        UILaunchScreen: {}
+        # Reader supports landscape (double-page spread); the rest of the app is
+        # portrait-first but the system honors whatever a view requests.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # Bundled editorial display face (Didot HTF). Avenir Next ships with iOS.
+        UIAppFonts:
+          - DidotHTF-Medium.ttf
+        ITSAppUsesNonExemptEncryption: false
+
+  LOfficiel-UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: LOfficiel-iOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.lofficiel.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: LOfficiel-iOS
+        CODE_SIGN_STYLE: Automatic
+
+schemes:
+  LOfficiel-iOS:
+    build:
+      targets:
+        LOfficiel-iOS: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - LOfficiel-UITests
+    archive:
+      config: Release
