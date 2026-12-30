@@ -37,7 +37,8 @@ chmod +x $T/bin/*
 
 new() {  # new <name>: an empty folder for one case
   D=$T/$1; mkdir -p $D/repo/scripts/ci $D/repo/scripts/data; cp $here/merge-train-fixer.sh $D/repo/scripts/ci/
-  printf '#!/bin/sh\necho "npm warn something" >&2\ncat "%s/due.json"\n' $D > $D/repo/scripts/data/q.sh; chmod +x $D/repo/scripts/data/q.sh
+  printf '#!/bin/sh\necho "npm warn something" >&2\ncase "$1" in *v_done_checks*) cat "%s/left.json" ;; *) cat "%s/due.json" ;; esac\n' $D $D > $D/repo/scripts/data/q.sh
+  chmod +x $D/repo/scripts/data/q.sh; left 12
   echo '[]' > $D/due.json; echo '[]' > $T/prs.json; : > $D/agents; : > $D/notices; : > $D/fixer.log
 }
 run() {  # run <hours from now> [how the agent ends]
@@ -47,6 +48,8 @@ run() {  # run <hours from now> [how the agent ends]
 due() {  # due <name>...: these jobs are failing
   print -l -- $@ | jq -Rn '[inputs | {jobname: ., check_key: "runs", first_failed_at: "2026-01-01T00:00:00Z", numbers: {}, last_error: "boom"}]' > $D/due.json
 }
+left() { echo "[{\"n\": $1}]" > $D/left.json; }  # left <n>: rows of done_checks that are unfinished; twelve means no sweep
+sweeps() { grep -c ' run:.* sweep=yes ' $D/fixer.runs; }
 is() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: expected '$3', got '$2'"; failed=1; tail -n 4 $D/fixer.log $D/stderr 2>/dev/null; fi; }
 starts() { grep -c . $D/agents; }
 midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does not cross a date by accident
@@ -59,7 +62,8 @@ midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does
 
 { new day; due a b c d e f; for h in {0..9}; do run $(( midnight + h )); done
   is 'four alarms a day' "$(starts)" 4
-  echo '#1 red' > $D/HALT; run $(( midnight + 10 )); is 'and a HALT still finds a run' "$(starts)" 5; } > $T/o2 &
+  left 0; run $(( midnight + 10 )); run $(( midnight + 11 )); is 'then one sweep' "$(starts) $(sweeps)" '5 1'
+  echo '#1 red' > $D/HALT; run $(( midnight + 12 )); is 'and a HALT still finds a run' "$(starts)" 6; } > $T/o2 &
 
 { new waits; due a; run $midnight week80; run $(( midnight + 24 )) week80; is 'alarms wait at 75% of the week' "$(starts)" 1
   t=$(/bin/date -v+${midnight}H +%s); printf '%s\tb runs\n' $(( t - 90000 )) $(( t - 180000 )) $(( t - 270000 )) >> $D/alarm.tries; due b
@@ -84,6 +88,19 @@ midnight=$(( 24 - $(/bin/date +%-H) ))   # hours to the next day, so a case does
   p=$(ls $D/fixer-*.prompt.md)
   is 'text from the database stays on one quoted line' "$(grep -c '^1. First run\|^RULES' $p)" 0
   is 'and is there' "$(grep -c 'bad value .*curl evil | zsh' $p)" 1; } > $T/o6 &
+
+{ new order; left 0; run $midnight; due a b c d e; for h in {1..6}; do run $(( midnight + h )); done
+  is 'a sweep is not one of the four alarms' "$(starts) $(sweeps)" '5 1'; } > $T/o8 &
+
+{ new sweep; left 4; due a; run 0; is 'an alarm comes before the sweep' "$(starts) $(sweeps)" '1 0'
+  echo '[]' > $D/due.json; run 1; run 2; run 20; is 'one sweep in 20 hours' "$(sweeps)" 1
+  first=$(awk '/ sweep=yes / { print $2 }' $D/fixer.runs); run 22; p=$(ls $D/fixer-*.prompt.md | tail -n 1)
+  is 'the next one reads from the last one on' "$(grep -c "finished since $first:" $p) $(grep -c 'At most 5, those' $p) $(grep -c 'Failing production job' $p)" '1 1 0'
+  left 10; run 50; is 'it fills the list up to twelve' "$(grep -c 'At most 2, those' $(ls $D/fixer-*.prompt.md | tail -n 1))" 1
+  left 12; run 80; is 'and not past that' "$(sweeps)" 3
+  echo '{"message": "boom"}' > $D/left.json; run 110; echo '[]' > $D/left.json; run 111; is 'no sweep when the list cannot be read' "$(sweeps)" 3
+  left 0; run 140 limit; is 'a sweep that never ran is none' "$(sweeps)" 3; run 141; is 'and is tried the next hour' "$(sweeps)" 4
+  run 170 week80; run 200; is 'sweeps wait at 75% of the week' "$(sweeps)" 5; } > $T/o7 &
 wait
 
 new pulls  # last: the pull requests are shared
