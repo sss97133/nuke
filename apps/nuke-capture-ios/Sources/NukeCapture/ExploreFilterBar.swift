@@ -117,12 +117,12 @@ struct ExploreTuningSheet: View {
     @State private var shareSignals = ExploreSignalLog.uploadEnabled(.standard)
     @AppStorage(ExploreGlassCardFlag.key) private var glassCard = false
 
-    init(current: ExploreTuning, sample: [ExploreFeedItem] = [], includeShown: Bool,
+    init(current: ExploreTuning, sample: [ExploreFeedItem] = [], forSale: [String: Int] = [:], includeShown: Bool,
          onApply: @escaping (ExploreTuning, Bool) -> Void) {
         _includeShown = State(initialValue: includeShown)
         _draft = State(initialValue: current)
         self.sample = sample
-        sourceChoices = ExploreTuning.sourceChoices(in: sample, picked: current.sources)
+        sourceChoices = ExploreTuning.sourceChoices(in: sample, forSale: forSale, picked: current.sources)
         privateSample = current.ebayPrivate
         self.onApply = onApply
     }

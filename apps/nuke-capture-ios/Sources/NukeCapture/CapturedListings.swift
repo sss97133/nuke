@@ -66,6 +66,10 @@ enum CapturedListings {
         "gateway-classic-cars": "Gateway Classic Cars",
     ]
     static func sourceName(_ platform: String) -> String { names[platform] ?? platform }
+    /// Every platform key a printed name stands for.
+    static func platforms(named name: String) -> [String] {
+        names.filter { ExploreTuning.sameSource($0.value, name) }.map(\.key).sorted()
+    }
 
     private static let hosts: [String: String] = [
         "craigslist": "craigslist.org", "facebook_marketplace": "facebook.com", "ksl": "ksl.com",
@@ -630,7 +634,7 @@ struct AskBoard: Decodable, Equatable {
     /// `regions` keeps asks listed in those region codes; `newSince` asks the board to count asks first seen after it.
     static func fetch(hours: Int = 72, tier: AskTier? = nil, band: Bool = false, sort: AskSort = .newest, limit: Int = 60, offset: Int = 0,
                       lat: Double? = nil, lng: Double? = nil, radiusMiles: Int? = nil,
-                      regions: [String]? = nil, source: String? = nil, before: AskCursor? = nil, newSince: Date? = nil,
+                      regions: [String]? = nil, source: String? = nil, sources: [String]? = nil, before: AskCursor? = nil, newSince: Date? = nil,
                       cabinet: Int? = nil, selection: Selection = .ordinary) async throws -> AskBoard {
         let params = Params(
             p_hours: hours,
@@ -643,7 +647,7 @@ struct AskBoard: Decodable, Equatable {
             p_limit: limit,
             p_offset: before == nil ? offset : 0,
             p_regions: regions.flatMap { $0.isEmpty ? nil : $0 },
-            p_sources: source.map { [$0] },
+            p_sources: sources ?? source.map { [$0] },
             p_before_listed_at: before?.listed_at,
             p_before_id: before?.id,
             p_new_since: newSince.map { ISO8601DateFormatter().string(from: $0) },

@@ -353,6 +353,8 @@ private struct BrowseFeed: View {
     @State private var showTune = false
     /// Listings from the current load, before local filters, for the filter sheet's live count.
     @State private var rawLoaded: [ExploreFeedItem] = []
+    /// Cars for sale per platform, as the ask board counts them.
+    @State private var forSale: [String: Int] = [:]
     /// The projected-hammer board, read once per feed load; each lot's reading is looked up in it.
     @State private var finish: FinishBoard?
     @State private var estimateClock = ServerClock.now()
@@ -486,7 +488,7 @@ private struct BrowseFeed: View {
         }
         .onChange(of: tuneRequests) { _, _ in showTune = true }
         .sheet(isPresented: $showTune) {
-            ExploreTuningSheet(current: tuning, sample: rawLoaded, includeShown: includeShown) { filters, earlier in
+            ExploreTuningSheet(current: tuning, sample: rawLoaded, forSale: forSale, includeShown: includeShown) { filters, earlier in
                 applyTuning(filters, includeEarlier: earlier)
             }
         }
@@ -1157,6 +1159,7 @@ private struct BrowseFeed: View {
         switch ar {
         case .success(let filled):
             askAll = filled.items
+            if !filled.forSale.isEmpty { forSale = filled.forSale }
             askKey = filled.next
             askExhausted = filled.exhausted
             askLimited = filled.limited
@@ -1357,13 +1360,14 @@ private struct BrowseFeed: View {
     private static func readUnseenClassified(_ tune: ExploreTuning, shown: Set<String>, cursor: Date?,
                                              target: Int, start: ExploreFeedPaging.AskKey, fillPages: Int,
                                              newSince since: Date? = nil, cabinet: Int? = nil) async
-        -> Result<(items: [ExploreFeedItem], next: ExploreFeedPaging.AskKey, exhausted: Bool, limited: Bool, newSince: Int?), Error> {
-        if tune.targetedAuctions { return .success(([], start, true, false, nil)) }
+        -> Result<(items: [ExploreFeedItem], next: ExploreFeedPaging.AskKey, exhausted: Bool, limited: Bool, newSince: Int?, forSale: [String: Int]), Error> {
+        if tune.targetedAuctions { return .success(([], start, true, false, nil, [:])) }
         var collected: [ExploreFeedItem] = []
         var key = start
         var exhausted = false
         var limited = false
         var newCount: Int?
+        var forSale: [String: Int] = [:]
         var lastError: Error?
         // Always page the board 40 at a time (or the tuned size inside readClassified). The
         // larger refresh batch is built by walking more pages, not by asking the board for 80.
@@ -1374,7 +1378,7 @@ private struct BrowseFeed: View {
                 lastError = error
                 break pageLoop
             case .success(let page):
-                if i == 0 { newCount = page.newSince }
+                if i == 0 { newCount = page.newSince; forSale = page.forSale }
                 let progress = ExploreFeedPaging.advance(key, read: page.read, asked: page.asked, next: page.next)
                 key = progress.key
                 exhausted = progress.exhausted
@@ -1385,7 +1389,7 @@ private struct BrowseFeed: View {
             }
         }
         if collected.isEmpty, let lastError { return .failure(lastError) }
-        return .success((ExploreFeedFreshness.ordered(collected, shown: shown, cursor: cursor), key, exhausted, limited, newCount))
+        return .success((ExploreFeedFreshness.ordered(collected, shown: shown, cursor: cursor), key, exhausted, limited, newCount, forSale))
     }
 
     /// One page of asks from `key`: the cards, how many rows the board returned and how many were asked for
@@ -1393,7 +1397,7 @@ private struct BrowseFeed: View {
     /// first seen after `newSince` when it was sent.
     private static func readClassified(_ tune: ExploreTuning, key: ExploreFeedPaging.AskKey, pageSize: Int,
                                        newSince: Date? = nil, cabinet: Int? = nil) async
-        -> Result<(items: [ExploreFeedItem], read: Int, asked: Int, next: AskCursor?, newSince: Int?), Error> {
+        -> Result<(items: [ExploreFeedItem], read: Int, asked: Int, next: AskCursor?, newSince: Int?, forSale: [String: Int]), Error> {
         let place = tune.place
         // A filter applied here to rows already read needs more rows to land on.
         let limit = tune.hasLocalFilters ? ExploreFeedPaging.tunedAskPage : pageSize
@@ -1401,10 +1405,10 @@ private struct BrowseFeed: View {
             let board = try await AskBoard.fetch(hours: ExploreFeedPaging.askHours, sort: .newest, limit: limit,
                                                  offset: key.offset,
                                                  lat: place?.lat, lng: place?.lng, radiusMiles: place?.radius,
-                                                 before: key.before, newSince: newSince, cabinet: cabinet,
+                                                 sources: tune.askPlatforms, before: key.before, newSince: newSince, cabinet: cabinet,
                                                  selection: tune.ebayPrivate ? .ebayPrivate : .ordinary)
             let items = board.browseCards
-            return .success((items, board.rows.count, limit, board.next, board.new_since))
+            return .success((items, board.rows.count, limit, board.next, board.new_since, board.population.by_source))
         } catch { return .failure(error) }
     }
 }

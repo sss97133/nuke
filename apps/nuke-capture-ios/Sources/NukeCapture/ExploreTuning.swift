@@ -48,16 +48,29 @@ struct ExploreTuning: Equatable {
     static let radiusRange = 25...500
     static let eraRange = 1900...2026
 
-    /// The sources the filter offers: every one with a car in the loaded feed, most cars first. A source the
-    /// person already picked stays on the list when none of its cars are loaded, so it can be turned off.
-    static func sourceChoices(in feed: [ExploreFeedItem], picked: [String]) -> [String] {
+    /// Every source with a car to show, most cars first. `forSale` is the ask board's own count per platform; without
+    /// it the loaded asks are counted. Open lots are all loaded, so they are counted here. A picked source with no
+    /// cars stays, so it can be turned off.
+    static func sourceChoices(in feed: [ExploreFeedItem], forSale: [String: Int] = [:], picked: [String]) -> [String] {
         var counts: [String: (name: String, cars: Int)] = [:]
-        for item in feed {
-            let key = sourceKey(item.source)
-            if !key.isEmpty { counts[key, default: (item.source, 0)].cars += 1 }
+        func add(_ name: String, _ cars: Int) {
+            let key = sourceKey(name)
+            if !key.isEmpty, cars > 0 { counts[key, default: (name, 0)].cars += cars }
         }
-        let loaded = counts.values.sorted { $0.cars != $1.cars ? $0.cars > $1.cars : $0.name < $1.name }.map(\.name)
-        return loaded + picked.filter { name in !loaded.contains { sameSource($0, name) } }
+        for item in feed where item.kind == .live || forSale.isEmpty { add(item.source, 1) }
+        for (platform, cars) in forSale { add(CapturedListings.sourceName(platform), cars) }
+        let known = counts.values.sorted { $0.cars != $1.cars ? $0.cars > $1.cars : $0.name < $1.name }.map(\.name)
+        return known + picked.filter { name in !known.contains { sameSource($0, name) } }
+    }
+
+    /// The platforms the ask board is asked for; nil reads them all. A picked auction house has no asks, and its name
+    /// goes through as it is so the board returns none.
+    var askPlatforms: [String]? {
+        guard hasSources, !ebayPrivate else { return nil }
+        return sources.flatMap { name in
+            let slugs = CapturedListings.platforms(named: name)
+            return slugs.isEmpty ? [name] : slugs
+        }
     }
 
     static let priceBands: [(label: String, min: Double?, max: Double?)] = [

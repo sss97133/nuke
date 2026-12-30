@@ -22,4 +22,19 @@ final class ExploreSourceChoicesTests: XCTestCase {
     func testAPickedSourceStaysSoItCanBeTurnedOff() {
         XCTAssertEqual(ExploreTuning.sourceChoices(in: [car(1, "KSL")], picked: ["Mecum", "ksl"]), ["KSL", "Mecum"])
     }
+
+    func testTheBoardsCountsAddSourcesNoLoadedCarHas() {
+        XCTAssertEqual(ExploreTuning.sourceChoices(in: [car(1, "Purple Wave"), car(2, "Purple Wave")],
+                                                   forSale: ["ebay": 39172, "gr-auto-gallery": 26, "ksl": 0], picked: []),
+                       ["eBay Motors", "GR Auto Gallery", "Purple Wave"])
+    }
+
+    func testAPickedSourceIsAskedForByPlatform() {
+        var tune = ExploreTuning()
+        XCTAssertNil(tune.askPlatforms)
+        tune.sources = ["GR Auto Gallery", "Purple Wave"]
+        XCTAssertEqual(tune.askPlatforms, ["GR Auto Gallery", "gr-auto-gallery", "Purple Wave"])
+        tune.ebayPrivate = true
+        XCTAssertNil(tune.askPlatforms)
+    }
 }
