@@ -223,3 +223,12 @@ Deno.test("a transient intake failure still holds the cursor for retry", async (
   try { await landPurplewaveLot(f.db, purplewaveLot(raw, clock)); } catch { failed = true; }
   equal(failed, true); equal(f.calls.map(c => c.name), ["ingest"]);
 });
+
+Deno.test("an untitled PurpleWave row takes the lot's own name; a held title or a first line that is no name is left alone", () => {
+  const named = (d: string) => purplewaveLot({ ...raw, new_description: d }, clock), y = purplewaveLot(raw, clock).year;
+  const row = { platform_source: "purplewave", listing_url: purplewaveLot(raw, clock).url };
+  const name = `${y} RAM 2500 Crew Cab pickup truck`;
+  equal(purplewaveProjection(named(`${name}<br>Miles: 107,535 on odometer`), row, "obs")?.title, name);
+  equal(purplewaveProjection(named(`${name}<br>Miles`), { ...row, title: "Held" }, "obs")?.title, undefined);
+  equal(purplewaveProjection(named("Runs and drives"), row, "obs")?.title, undefined);
+});

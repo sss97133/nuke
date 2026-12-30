@@ -47,21 +47,6 @@ const parseCurrencyValue = (value: unknown): number | null => {
   return null;
 };
 
-const formatCurrency = (value: number | null | undefined): string | null => {
-  if (value === null || value === undefined || Number.isNaN(value)) return null;
-  try {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      maximumFractionDigits: 0,
-      minimumFractionDigits: 0
-    }).format(value);
-  } catch (error) {
-    console.warn('Failed to format currency value:', value, error);
-    return `$${value}`;
-  }
-};
-
 const mapDiscoverySourceToCategory = (source?: string | null): 'search' | 'recommendation' | 'social_share' | 'direct_link' | 'auction_site' | 'dealer_listing' | 'user_submission' => {
   if (!source) return 'direct_link';
   const normalized = source.toLowerCase();
@@ -145,6 +130,9 @@ const AccountAddVehicle: React.FC<AddVehicleProps> = ({
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [pending]);
+  // The form as it stands, for the paste handler, which outlives the render that made it.
+  const formNow = useRef(formData);
+  formNow.current = formData;
   const [autoFilledFields, setAutoFilledFields] = useState<string[]>([]);
   const [lastScrapedData, setLastScrapedData] = useState<any | null>(null);
   const [emailDraft, setEmailDraft] = useState<{ subject: string; body: string } | null>(null);
@@ -423,8 +411,8 @@ const AccountAddVehicle: React.FC<AddVehicleProps> = ({
             await supabase.from('discovered_vehicles').upsert({
               user_id: user.id,
               vehicle_id: existingVehicle.id,
-              discovery_source: mapDiscoverySourceToCategory(formData.listing_source),
-              discovery_context: formData.discoverer_opinion || '',
+              discovery_source: mapDiscoverySourceToCategory(formNow.current.listing_source),
+              discovery_context: formNow.current.discoverer_opinion || '',
               interest_level: 'high',
               is_active: true,
               updated_at: new Date().toISOString()
@@ -691,92 +679,7 @@ Redirecting to vehicle profile...`);
         else if (parsedTitle.series) updates.series = parsedTitle.series;
         if (scrapedData.transmission_subtype) updates.transmission = scrapedData.transmission_subtype;
         
-        // Build comprehensive notes with ALL extracted data
-        const notesLines = [];
-        notesLines.push(`Source: ${scrapedData.source || 'Unknown'}`);
-        notesLines.push(`Imported from: ${url}`);
-        if (scrapedData.posted_date) notesLines.push(`Posted: ${scrapedData.posted_date}`);
-        if (scrapedData.updated_date) notesLines.push(`Updated: ${scrapedData.updated_date}`);
-        
-        if (scrapedData.title) notesLines.push(`\nOriginal Title: ${scrapedData.title}`);
-        if (scrapedData.location) notesLines.push(`Location: ${scrapedData.location}`);
-        
-        if (scrapedData.description) {
-          notesLines.push(`\nSELLER DESCRIPTION:\n${scrapedData.description}`);
-        }
-        
-        // Condition notes
-        notesLines.push(`\nCONDITION NOTES:`);
-        if (scrapedData.condition) notesLines.push(`- Overall: ${scrapedData.condition}`);
-        if (scrapedData.known_issues) notesLines.push(`- Issues: ${scrapedData.known_issues.join(', ')}`);
-        if (scrapedData.paint_history) notesLines.push(`- Paint: ${scrapedData.paint_history}${scrapedData.paint_age_years ? ` (${scrapedData.paint_age_years} years ago)` : ''}`);
-        if (scrapedData.has_ac === false) notesLines.push(`- No A/C`);
-        else if (scrapedData.has_ac === true) notesLines.push(`- Has A/C`);
-        
-        // Seller info
-        if (scrapedData.seller_motivated) notesLines.push(`- Seller is motivated`);
-        if (scrapedData.negotiable) notesLines.push(`- Price negotiable`);
-        if (scrapedData.price_firm) notesLines.push(`- Price is firm`);
-        if (scrapedData.trade_interests) notesLines.push(`- Trades for: ${scrapedData.trade_interests}`);
-        
-        // Technical specs
-        notesLines.push(`\nTECHNICAL:`);
-        if (scrapedData.cylinders) notesLines.push(`- ${scrapedData.cylinders} cylinders`);
-        if (scrapedData.engine_type) notesLines.push(`- ${scrapedData.engine_type}`);
-        if (scrapedData.transmission_subtype) notesLines.push(`- ${scrapedData.transmission_subtype}`);
-        if (scrapedData.drivetrain) notesLines.push(`- ${scrapedData.drivetrain}`);
-
-        const listingDateForNotes = postedIso || updatedIso;
-        if (listingDateForNotes) {
-          notesLines.push(`\nIMAGE CONTEXT:`);
-          notesLines.push(`- Captured from ${scrapedData.source || 'external listing'} on ${listingDateForNotes}`);
-          notesLines.push(`- Original photo EXIF data may differ; treat listing timestamp as capture reference`);
-        }
-        
-        // Append to existing notes or create new
-        updates.notes = formData.notes 
-          ? `${formData.notes}\n\n--- Scraped Data ---\n${notesLines.join('\n')}`
-          : notesLines.join('\n');
-
-        // Build a structured discovery opinion so it can appear as the first comment
-        const discoverySummary: string[] = [];
-        if (scrapedData.source || scrapedData.listing_url) {
-          const sourceLabel = scrapedData.source || 'External listing';
-          const capturedDate = listingDateForNotes ? new Date(listingDateForNotes).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null;
-          discoverySummary.push(`Pulled from ${sourceLabel}${capturedDate ? ` on ${capturedDate}` : ''}`);
-        }
-
-        const primaryPrice = updates.asking_price ?? updates.sale_price;
-        const formattedPrice = formatCurrency(primaryPrice ?? null);
-        if (formattedPrice) {
-          discoverySummary.push(`Listed at ${formattedPrice}`);
-        }
-
-        if (updates.location) {
-          discoverySummary.push(`Location: ${updates.location}`);
-        }
-
-        if (scrapedData.known_issues && scrapedData.known_issues.length > 0) {
-          const issuesPreview = scrapedData.known_issues.slice(0, 3).join(', ');
-          discoverySummary.push(`Seller notes issues: ${issuesPreview}${scrapedData.known_issues.length > 3 ? '…' : ''}`);
-        } else if (scrapedData.condition) {
-          discoverySummary.push(`Condition described as ${scrapedData.condition}`);
-        }
-
-        if (scrapedData.description) {
-          const trimmed = scrapedData.description.trim();
-          if (trimmed.length > 0) {
-            const snippet = trimmed.length > 180 ? `${trimmed.slice(0, 180)}…` : trimmed;
-            discoverySummary.push(`Seller pitch: "${snippet.replace(/\s+/g, ' ')}"`);
-          }
-        }
-
-        if (discoverySummary.length > 0) {
-          const composedOpinion = discoverySummary.join(' • ');
-          updates.discoverer_opinion = formData.discoverer_opinion && formData.discoverer_opinion.trim().length > 0
-            ? `${formData.discoverer_opinion.trim()}\n${composedOpinion}`
-            : composedOpinion;
-        }
+        // The notes and opinion boxes stay as the person left them: ingest reads the ad's own words from its page at submit.
 
         // Source attribution
         updates.discovery_source = 'user_import';
@@ -1171,7 +1074,8 @@ Redirecting to vehicle profile...`);
         transmission: vehicleData.transmission || undefined,
         color: vehicleData.color || undefined,
         location: vehicleData.purchase_location || undefined,
-        description: vehicleData.notes || undefined,
+        // The person's own words: ingest keeps them on their account, never on the car.
+        notes: vehicleData.notes?.trim() || undefined,
         image_urls: (formData.import_url && Array.isArray(lastScrapedData?.images) && lastScrapedData.images.length > 0)
           ? lastScrapedData.images.slice(0, 20)
           : undefined,
@@ -1179,12 +1083,12 @@ Redirecting to vehicle profile...`);
       });
 
       if (ingestResult.status === 'error' || ingestResult.status === 'rejected') {
-        throw new Error(ingestResult.error || 'Failed to create vehicle');
+        throw new Error(ingestResult.error || ingestResult.reason || 'Failed to create vehicle');
       }
 
       const vehicleId = ingestResult.vehicle_id;
       if (!vehicleId) {
-        throw new Error('Failed to create vehicle - no vehicle_id returned');
+        throw new Error(ingestResult.reason || 'Failed to create vehicle - no vehicle_id returned');
       }
       if (extractedImages.length) {
         saved = { ownerId: user.id, vehicleId, vehicleName: 'Vehicle', files: extractedImages, busy: false };
@@ -1275,7 +1179,7 @@ Redirecting to vehicle profile...`);
               vehicle_id: vehicleId,
               relationship_type: relationshipType,
               discovery_source: discoverySource,
-              discovery_context: formData.import_url || formData.discoverer_opinion || '',
+              discovery_context: formData.discoverer_opinion?.trim() || formData.import_url || '',
               interest_level: 'high',
               is_active: true,
               created_at: new Date().toISOString()
@@ -2235,7 +2139,7 @@ Redirecting to vehicle profile...`);
 
                 {formData.notes && (
                   <div style={{ marginTop: 'var(--space-3)' }}>
-                    <div className="text-small text-muted font-bold">Notes</div>
+                    <div className="text-small text-muted font-bold">Private Notes</div>
                     <div style={{ 
                       marginTop: 'var(--space-1)',
                       padding: 'var(--space-2)',

@@ -381,4 +381,92 @@ SELECT public.t_assert((SELECT count(*) FROM public.mv_bidder_profiles WHERE hou
   AND EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'mv_bidder_profiles_pkey')
   AND replace(pg_get_functiondef('public.prior_actor_profile_read(text,uuid)'::regprocedure), 'prior_actor', 'actor') = pg_get_functiondef('public.actor_profile_read(text,uuid)'::regprocedure), 'the undo restores what was there');
 \ir ../migrations/20261225071000_actor_profile_read_by_house.sql
+
+-- 15. 20261231041307: a name is counted from the rows still being written. New comments carry only external_identity_id.
+ALTER TABLE public.auction_comments ADD COLUMN external_identity_id uuid;
+UPDATE public.auction_comments SET external_identity_id = author_external_identity_id;
+CREATE TABLE public.t_selling AS
+SELECT public.t_section(public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000000e1'), 'performance') AS d;
+\ir ../migrations/20261231041307_actor_profile_read_live_counts.sql
+\ir ../migrations/20261231041307_actor_profile_read_live_counts.sql
+INSERT INTO public.external_identities VALUES
+ ('00000000-0000-0000-0000-0000000005e1', 'cars_and_bids', 'newcomer', NULL),
+ ('00000000-0000-0000-0000-0000000005e2', 'pcarmarket', 'winsonly', NULL),
+ ('00000000-0000-0000-0000-0000000005e3', 'bat', 'talksalot', NULL),
+ ('00000000-0000-0000-0000-0000000005e4', 'bat', 'bidsalot', NULL),
+ ('00000000-0000-0000-0000-0000000005e5', 'pcarmarket', 'bidsonly', NULL);
+-- newcomer joined after the profiles were loaded: bids on lots 5 (twice, one of them superseded), 6 and 7, won 7; two
+-- comments on two cars beside its three bids stored as comments, and one comment on a duplicate lot row.
+UPDATE public.auction_events SET winning_bidder_external_identity_id = '00000000-0000-0000-0000-0000000005e1'
+ WHERE id = '00000000-0000-0000-0000-000000000407';
+INSERT INTO public.external_auction_bids (bidder_external_identity_id, auction_event_id, bid_amount, bid_timestamp, superseded_by) VALUES
+ ('00000000-0000-0000-0000-0000000005e1', '00000000-0000-0000-0000-000000000405', 100, '2026-12-20', NULL),
+ ('00000000-0000-0000-0000-0000000005e1', '00000000-0000-0000-0000-000000000408', 100, '2026-12-20', gen_random_uuid()),
+ ('00000000-0000-0000-0000-0000000005e1', '00000000-0000-0000-0000-000000000406', 100, '2026-12-21', NULL),
+ ('00000000-0000-0000-0000-0000000005e1', '00000000-0000-0000-0000-000000000407', 100, '2026-12-22', NULL);
+INSERT INTO public.auction_comments (vehicle_id, external_identity_id, comment_type, auction_event_id) VALUES
+ ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-0000000005e1', 'bid', '00000000-0000-0000-0000-000000000405'),
+ ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-0000000005e1', 'bid', '00000000-0000-0000-0000-000000000406'),
+ ('00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-0000000005e1', 'bid', '00000000-0000-0000-0000-000000000407'),
+ ('00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-0000000005e1', 'observation', '00000000-0000-0000-0000-000000000405'),
+ ('00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-0000000005e1', 'question', NULL),
+ ('00000000-0000-0000-0000-000000000103', '00000000-0000-0000-0000-0000000005e1', 'question', '00000000-0000-0000-0000-000000000499');
+-- winsonly won lots at a house that names its buyers, and no bid of it is stored.
+INSERT INTO public.auction_events (source, source_url, outcome, winning_bidder_external_identity_id) VALUES
+ ('pcarmarket', 'https://www.pcarmarket.com/auction/1', 'sold', '00000000-0000-0000-0000-0000000005e2'),
+ ('pcarmarket', 'https://www.pcarmarket.com/auction/2', 'sold', '00000000-0000-0000-0000-0000000005e2'),
+ ('pcarmarket', 'https://www.pcarmarket.com/auction/3', 'reserve_not_met', '00000000-0000-0000-0000-0000000005e2'),
+ ('pcarmarket', 'https://www.pcarmarket.com/auction/4', 'sold', '00000000-0000-0000-0000-0000000005e5');
+-- bidsonly is at the house that stores bids as comments and nowhere else: two on the lot it won, one on another, one on a
+-- duplicate lot row.
+INSERT INTO public.auction_comments (vehicle_id, external_identity_id, comment_type, auction_event_id)
+SELECT '00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-0000000005e5', 'bid', x.lot
+  FROM (SELECT id AS lot FROM public.auction_events WHERE source_url IN ('https://www.pcarmarket.com/auction/3', 'https://www.pcarmarket.com/auction/4')
+        UNION ALL SELECT id FROM public.auction_events WHERE source_url = 'https://www.pcarmarket.com/auction/4'
+        UNION ALL SELECT '00000000-0000-0000-0000-000000000499') x;
+-- talksalot has 2,001 comments, one of them a bid; bidsalot has 10,001 bids and a dated profile that says 40 auctions.
+INSERT INTO public.auction_comments (vehicle_id, external_identity_id, comment_type)
+SELECT '00000000-0000-0000-0000-000000000101', '00000000-0000-0000-0000-0000000005e3',
+       CASE WHEN g = 1 THEN 'bid' ELSE 'observation' END FROM generate_series(1, 2001) g;
+INSERT INTO public.external_auction_bids (bidder_external_identity_id, auction_event_id, bid_amount, bid_timestamp)
+VALUES ('00000000-0000-0000-0000-0000000005e3', '00000000-0000-0000-0000-000000000405', 5, '2026-12-22');
+INSERT INTO public.external_auction_bids (bidder_external_identity_id, auction_event_id, bid_amount, bid_timestamp)
+SELECT '00000000-0000-0000-0000-0000000005e4', '00000000-0000-0000-0000-000000000405', g, '2026-12-22' FROM generate_series(1, 10001) g;
+INSERT INTO public.mv_bidder_profiles (house, bat_username, total_bids, auctions_entered, wins) VALUES ('bat', 'BidsALot', 900, 40, 7);
+SET ROLE anon;
+DO $$
+DECLARE d jsonb; m jsonb;
+BEGIN
+  d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000005e1');
+  m := public.t_measure(d, 'bidding', 'Auctions entered');
+  PERFORM public.t_assert((m->>'value')::int = 3 AND m->'rank' = 'null'::jsonb AND (m->'coverage'->>'as_of')::timestamptz > now() - interval '1 minute',
+    format('three auctions, as of now, no rank without a dated profile; got %s', m));
+  PERFORM public.t_assert((public.t_measure(d, 'bidding', 'Wins')->>'value')::int = 1
+    AND (public.t_measure(d, 'bidding', 'Win rate')->>'value')::numeric = 33.3, format('one of three won; got %s', d));
+  m := public.t_measure(d, 'talking', 'Comments');
+  PERFORM public.t_assert((m->>'value')::int = 2 AND (m->'coverage'->>'n')::int = 2,
+    format('two comments on two cars: no bids, nothing from a duplicate lot row; got %s', m));
+
+  d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000005e2');
+  PERFORM public.t_assert((public.t_measure(d, 'bidding', 'Wins')->>'value')::int = 2 AND public.t_measure(d, 'bidding', 'Win rate') IS NULL
+    AND public.t_section(d, 'bidding')->'coverage'->>'grain' = 'lots won', format('wins without a stored bid; got %s', d));
+
+  d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000005e5');
+  PERFORM public.t_assert((public.t_measure(d, 'bidding', 'Auctions entered')->>'value')::int = 2 AND (public.t_measure(d, 'bidding', 'Wins')->>'value')::int = 1
+    AND (public.t_measure(d, 'bidding', 'Win rate')->>'value')::numeric = 50 AND public.t_measure(d, 'talking', 'Comments') IS NULL,
+    format('bids stored only as comments are bids, not talk; got %s', d));
+
+  d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000005e3');
+  m := public.t_measure(d, 'talking', 'Comments');
+  PERFORM public.t_assert((m->>'value')::int = 2000 AND m->'coverage'->>'grain' = 'comments'
+    AND m->>'method' LIKE '%duplicate lot row are still in the count', format('a busy handle is counted, its one bid taken off; got %s', m));
+
+  d := public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000005e4');
+  m := public.t_measure(d, 'bidding', 'Auctions entered');
+  PERFORM public.t_assert((m->>'value')::int = 40 AND (m->'coverage'->>'as_of')::timestamptz < now() - interval '1 day'
+    AND m->>'method' LIKE '%more than 10,000 bids%', format('too many bids to open: the dated count under its own date; got %s', m));
+END $$;
+RESET ROLE;
+SELECT public.t_assert(public.t_section(public.actor_profile_read('identity', '00000000-0000-0000-0000-0000000000e1'), 'performance') = t.d, 'selling is unchanged')
+  FROM public.t_selling t;
 SELECT 'actor_profile_read contract: PASS' AS result;
