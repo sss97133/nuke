@@ -462,6 +462,7 @@ struct TradingCardPrint {
     }
 
     var amount: String? {
+        if isLive, item.noBidsYet { return item.openingPrice == nil ? item.displayedAmount : "Opens at " + item.displayedAmount }
         guard let a = item.amount else { return nil }
         return a > 0 || isLive ? item.displayedAmount : nil
     }
