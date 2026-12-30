@@ -1006,7 +1006,7 @@ Deno.serve(async (req: Request) => {
     if (vehicleId) {
       let update: Record<string, unknown> = existingIdentity ? fillOnlyIdentity(vehicleData, existingIdentity) : { ...vehicleData };
       if (existingIdentity?.sale_status === 'auction_live' && !listing.auctionOutcome) update = openLotFields(update, existingIdentity.origin_metadata);
-      else if (!listing.auctionOutcome && (existingIdentity?.sale_status === 'ended' || resultNotStated(listing))) update = openLotFields(update, existingIdentity.origin_metadata, []);
+      else if (!listing.auctionOutcome && (existingIdentity?.sale_status === 'ended' || resultNotStated(listing))) update = openLotFields(update, existingIdentity?.origin_metadata, []);
       // Another live vehicle has this number: one car may be on two rows. The gallery lands on the lot's own row without the
       // number, and the pair is filed. Nothing here says which row is right, and nothing is merged.
       const blocker = update.vin ? await vinBlocker(supabase, vehicleId, String(update.vin), vehicleData.make) : null;
