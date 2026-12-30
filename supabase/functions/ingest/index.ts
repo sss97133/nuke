@@ -1311,7 +1311,24 @@ function normalizeLocation(loc: unknown): string | null {
   return null;
 }
 
+/**
+ * What a person writes about a car is theirs from the first row: a vehicle_notes row with their key, which row security shows to them alone.
+ * It is the note the car's edit page opens. A failure costs no car: the text is also on their user_vehicle_discoveries row.
+ */
+async function keepPersonsNote(vehicleId: string | null | undefined, userId: string | null, typed: string | undefined) {
+  const note = typeof typed === "string" ? typed.trim() : "";
+  if (!vehicleId || !userId || !note) return;
+  const box = "vehicles.notes";
+  const last = await supabaseAdmin.from("vehicle_notes").select("note").eq("vehicle_id", vehicleId).eq("user_id", userId).eq("source", box)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (last.data?.note === note) return;
+  const kept = await supabaseAdmin.from("vehicle_notes").insert({ vehicle_id: vehicleId, user_id: userId, source: box, note, created_by: "ingest" });
+  if (kept.error) console.error("vehicle_notes insert failed:", kept.error.message);
+}
+
 async function ingestOne(input: IngestInput, userId: string | null): Promise<IngestResult> {
+  // The listing's own words. A person's notes are never among them: the car's description is public.
+  const listingText = () => input.description || (userId ? undefined : input.notes);
   // Keep the accepted extractor response available if a subsequent write fails.
   // Never synthesize a landing receipt for an interrupted operation.
   let capture: CraigslistCapture | null = null;
@@ -1428,6 +1445,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
         .single();
 
       if (existingDiscovery) {
+        if (!isPreview) await keepPersonsNote(existingDiscovery.vehicle_id, userId, input.notes);
         return {
           status: "duplicate",
           vehicle_id: existingDiscovery.vehicle_id,
@@ -1595,7 +1613,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Craigslist: a blank model may be stated in the post's own text. Read it with its citation, or keep the post.
     let modelCitation: ModelCitation | null = null;
     if (platform === "craigslist" && capture && parsed.year && parsed.make && !parsed.model) {
-      modelCitation = modelFromText(input.description || input.notes, parsed.year, parsed.make);
+      modelCitation = modelFromText(listingText(), parsed.year, parsed.make);
       if (modelCitation) { parsed.model = modelCitation.value; (parsed as any).modelSource = "listing_text"; }
     }
     if ((!parsed.year || !parsed.make || !parsed.model) && platform === "craigslist" && capture) {
@@ -1603,7 +1621,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       const blip = await landCraigslistBlip(
         { supabase: supabaseAdmin, writeObservation },
         { listingUrl: listingUrl ?? input.url ?? "", capture, year: parsed.year ?? null, make: parsed.make ?? null,
-          description: input.description || input.notes, imageUrls: input.image_urls ?? (input.image_url ? [input.image_url] : null) },
+          description: listingText(), imageUrls: input.image_urls ?? (input.image_url ? [input.image_url] : null) },
       );
       return {
         status: "unresolved",
@@ -1684,7 +1702,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       vin: input.vin ?? null,
       price: input.price ?? null,
       asking_price: input.price ?? null,
-      description: input.description || input.notes || null,
+      description: listingText() || null,
       mileage: input.mileage ?? null,
       engine: input.engine ?? null,
       transmission: input.transmission ?? null,
@@ -1816,7 +1834,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       location: input.location,
       imageUrl: input.image_url,
       imageUrls: input.image_urls,
-      description: input.description || input.notes,
+      description: listingText(),
       mileage: input.mileage,
       engine: input.engine,
       transmission: input.transmission,
@@ -1853,7 +1871,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
           sourceDescription: captureDescription,
           isNewVehicle: match.isNew,
           modelCitation,
-          description: input.description || input.notes,
+          description: listingText(),
           written: {
             mileage: input.mileage,
             title_status: input.title_status,
@@ -2027,7 +2045,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
             parsed_make: parsed.make?.toLowerCase() || null,
             parsed_model: parsed.model?.toLowerCase() || null,
             seller_name: input.seller_name || null,
-            description: input.notes || null,
+            description: userId ? null : input.notes || null,
             image_url: input.image_url || null,
             vehicle_id: match.vehicleId,
             status: "active",
@@ -2047,6 +2065,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Link discovery to user profile
     let discoveryId: string | null = null;
     if (userId) {
+      await keepPersonsNote(match.vehicleId, userId, input.notes);
       const discoveryTitle = parsed.year && parsed.make
         ? `${parsed.year} ${parsed.make} ${parsed.model || ""}`.trim()
         : input.text || listingUrl || "Unknown vehicle";
@@ -2159,7 +2178,7 @@ Deno.serve(async (req: Request) => {
         image_url:    { type: "string",   required: false, description: "Primary image URL" },
         image_urls:   { type: "string[]", required: false, description: "Array of image URLs" },
         seller_name:  { type: "string",   required: false, description: "Seller display name" },
-        notes:        { type: "string",   required: false, description: "User notes about the vehicle" },
+        notes:        { type: "string",   required: false, description: "The person's own notes about the vehicle. With a user they stay on that account and are never shown on the car" },
         tags:         { type: "string[]", required: false, example: ["project", "barn find"], description: "User-defined tags" },
         enrich:       { type: "boolean",  required: false, default: true, description: "Auto-enrich from source URL extractors" },
         preview:      { type: "boolean",  required: false, default: false, description: "Parse-only: detect platform + parse identity, write NOTHING, return status 'preview' with {parsed, price, location}. For form prefill — creation stays at the caller's explicit submit." },
@@ -2228,7 +2247,10 @@ Deno.serve(async (req: Request) => {
       { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   }
   if (body.user_id && !userId) {
-    userId = body.user_id;
+    // Only the service key names somebody else; anyone signed in is who their login says.
+    const auth = await authenticateWriter(req);
+    if (auth.ok && auth.caller.kind === "service_role") userId = body.user_id;
+    else if (auth.ok && auth.caller.kind === "user") userId = auth.caller.userId;
   }
 
   // Batch mode
