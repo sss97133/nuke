@@ -418,6 +418,22 @@ Deno.test("a count-only or sub-dollar change requires a retained admission befor
   }
 });
 
+Deno.test("a complete pass confirms the unchanged lot, never one whose new bid was deferred or refused", async () => {
+  const stored = (id: string) => {
+    const row = liveRow(held(id), lot(id, { bids: 2, bid: "4100.00" }), at(-6))!;
+    return held(id, { sale_status: "auction_live", auction_status: "active", high_bid: 4100, auction_end_date: at(3),
+      origin_metadata: { ...(row.origin_metadata as any), auction_observation_id: "old" } });
+  };
+  const same = "100000000001", moved = "100000000002";
+  for (const o of [{ maxSnapshots: 0 }, { snapshotWriter: async () => { throw new Error("admission unavailable"); } }]) {
+    const w = world({ vehicles: [stored(same), stored(moved)] });
+    const rep = await auctions(fakeSb(w), fakeClient([[lot(same, { bids: 2, bid: "4100.00" }), lot(moved, { bids: 3, bid: "4600.00" })]]),
+      { replayStore: noReplay, maxItems: 0, now: () => NOW, ledger: open, snapshotWriter: admitted, ...o });
+    assertEquals([rep.auctions.complete, rep.auctions.unchanged, rep.auctions.written_live], [true, 1, 0]);
+    assertEquals(w.updates.filter((u) => u.table === "live_board_houses").map((u) => u.patch.last_full_read_lots), [[`veh-${same}`]]);
+  }
+});
+
 Deno.test("snapshot admission cap counts deferred changes and only projects admitted provenance", async () => {
   const ids = ["100000000001", "100000000002"];
   const w = world({ vehicles: ids.map(id => held(id)) });
