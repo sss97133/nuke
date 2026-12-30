@@ -267,6 +267,7 @@ An empty Search lists what a guest can look for, each row with its live count, e
   the island; no dot moves. Up to eight villas share a published position (a grid of about 100 metres), so those stand in
   a ring. Tap a dot for its page on that night; dots that touch come closer first. Under the map: the count, the stay, the
   bars, the lengths, then the free villas in view. The list and the map hold one stay (`VillaStay` in `GuideStore`).
+  The map reads the villas by itself, so the chip is there on a new phone whose owner goes straight to the map.
 - **Yachts** (`YachtIndex`): the map's `VesselList` as a page.
 - A search for a villa's name draws the same row (`VillaRow`).
 - H5's state line, calendar and rates are about the chosen night. **Request** follows the calendar.

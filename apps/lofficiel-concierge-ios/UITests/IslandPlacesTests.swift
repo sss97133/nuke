@@ -160,6 +160,16 @@ final class IslandPlacesTests: XCTestCase {
         events.tap()
         XCTAssertTrue(events.isSelected)
     }
+    /// The villas on the map don't wait for another screen to read them.
+    func testANewPhoneFindsVillasOnTheMap() {
+        app.launchEnvironment["LOFFICIEL_DEBUG_NEW_PHONE"] = "1"
+        launch("map")
+        let villas = app.buttons["map.kind.villa"].firstMatch
+        XCTAssertTrue(villas.waitForExistence(timeout: 40))
+        villas.tap()
+        XCTAssertTrue(app.staticTexts["villas.free"].firstMatch.waitForExistence(timeout: 20))
+        capture("villas on a new phone's map")
+    }
     /// The kinds sit in a row wider than the phone.
     private func slide(to chip: XCUIElement) {
         let screen = app.windows.firstMatch.frame

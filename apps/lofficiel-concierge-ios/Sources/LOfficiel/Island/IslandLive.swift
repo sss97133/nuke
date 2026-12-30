@@ -143,6 +143,10 @@ enum IslandCache {
     }
     static func url(_ name: String) -> URL { dir.appendingPathComponent(name + ".json") }
     static func read(_ name: String) -> (Data, Date)? {
+        #if DEBUG
+        // A phone that has never had the app: nothing saved is found.
+        if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_NEW_PHONE"] != nil { return nil }
+        #endif
         let u = url(name)
         guard let d = try? Data(contentsOf: u),
               let at = (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date else { return nil }
@@ -309,19 +313,29 @@ final class IslandLive {
         timings["cache_ms"] = Int(Date().timeIntervalSince(t0) * 1000)
     }
 
-    /// The counts on Explore the island: what the phone holds at once, then the server's when
-    /// that is over half an hour old.
+    /// The counts on Explore the island and the kinds on the map: what the phone holds at once, then the
+    /// server's when that is over half an hour old. The reading outlives the screen that asked for it, so a
+    /// guest who goes straight on to the map still finds its villas.
     func refreshCounts() async {
         if pins.isEmpty { loadCached() }
         loadSavedVessels()
         loadSavedVillaNights()
         loadSavedCars()
+        let reading = counting ?? Task { await readCounts(); counting = nil }
+        counting = reading
+        await reading.value
+    }
+    @ObservationIgnored private var counting: Task<Void, Never>?
+
+    private func readCounts() async {
         func due(_ name: String) -> Bool { fetchedAt[name].map { Date.now.timeIntervalSince($0) > 1800 } ?? true }
-        if due("venues") { await refreshVenues() }
-        if due("pins") { await refreshPins() }
-        if due("vessels") { await refreshVessels() }
-        if due("villa_nights") { await refreshVillaNights() }
-        if due("cars") { await refreshCars() }
+        let tables = due("venues"), places = due("pins"), hulls = due("vessels"), nights = due("villa_nights"), rentals = due("cars")
+        async let a: Void = tables ? refreshVenues() : ()
+        async let b: Void = places ? refreshPins() : ()
+        async let c: Void = hulls ? refreshVessels() : ()
+        async let d: Void = nights ? refreshVillaNights() : ()
+        async let e: Void = rentals ? refreshCars() : ()
+        _ = await (a, b, c, d, e)
     }
 
     /// The saved weeks first. A list drops the ones that are over.

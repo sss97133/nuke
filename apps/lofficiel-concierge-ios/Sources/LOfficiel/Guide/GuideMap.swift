@@ -404,7 +404,12 @@ struct GuideMap: View {
             guard origin == nil, scenePhase == .active else { return }
             await live.refreshVessels()
         }
-        .task { if origin == nil { await live.refreshVillaModels() } }
+        .task {
+            guard origin == nil else { return }
+            async let counts: Void = live.refreshCounts()
+            await live.refreshVillaModels()
+            await counts
+        }
         .onChange(of:yachts.isEmpty) { _, none in
             if !none && footprint != nil && selection == nil && directory == nil && store.mapFocus == nil { frameDay() }
         }
