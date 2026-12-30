@@ -136,6 +136,27 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(r['focus']['needs'],d['questions'][0]['needs'])
         self.assertNotIn('verdict',r['focus']['needs'][0])
 
+    def test_unseen_run_and_pause_point_to_different_evidence(self):
+        import json
+        traces=json.loads(Path(__file__).with_name('purpose-traces.json').read_text())
+        d=reading()
+        d['questions'][0].update(status='building')
+        fresh=book.review([d],traces=traces)
+        self.assertNotIn('clock_sources',fresh)
+        job=d['writers'][0]
+        job.update(last_status=None,last_run_at=None,within_day=None,health_status='unknown')
+        r=book.review([d],traces=traces)
+        self.assertIn('no visible run',r['clock_issue'])
+        self.assertEqual(list(r['clock_sources']['by_table']),['job_registry'])
+        self.assertEqual((r['ranking'],r['open_needs']),('withheld',[]))
+        job.update(active=False,governor_action='paused')
+        paused=book.review([d],traces=traces)
+        self.assertIn('paused',paused['clock_issue'])
+        lead=paused['clock_sources']['by_table']['job_governor_ledger']
+        self.assertIn('job name and ID',lead['reader'])
+        self.assertEqual(r['focus'],paused['focus'])
+        self.assertNotIn('job_registry',r['focus']['source_leads']['by_table'])
+
     def test_clock_must_be_unique_current_and_successful(self):
         d=reading()
         job=d['writers'][0]

@@ -621,5 +621,113 @@
       "left_n": "Cases still failing. Null when the attempt failed.",
       "of_n": "Population of this particular count."
     }
+  },
+  {
+    "schema": "public",
+    "table": "job_governor_ledger",
+    "purpose": "Explain a gap in work without guessing that someone cancelled it.",
+    "writer": "Budget changes, explicit pause and resume, and governor decisions append different actions. Look at mode, evidence and actor together.",
+    "reader": "Match job name and ID in v_job_health to the decision. Verify the actual schedule and subsequent dated output.",
+    "decision": "Was a pause enforced, requested by a person, or only predicted?",
+    "limits": "A resumed job may still lack its first valid result. Registration alone can lack a job ID.",
+    "negative_case": "A previous job with the same name must never supply proof that the new one ran. A warning in observe mode leaves a running job on.",
+    "sources": [
+      "scripts/discovery/purpose-review.sql:14",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:181",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:196",
+      "supabase/migrations/20261216203000_cron_governor_observe.sql:180",
+      "supabase/sql/test_need_count_job.sql:128"
+    ],
+    "columns": {}
+  },
+  {
+    "schema": "public",
+    "table": "job_governor_settings",
+    "purpose": "Separate a warning about resource use from the decision to stop work.",
+    "writer": "A settings change records the action when enforcement changes. The worker reads these settings for the next evaluation.",
+    "reader": "Compare the recorded mode with the ledger entry at decision time. Check the actual outcome against the cron schedule.",
+    "decision": "Could this tick disable a job?",
+    "limits": "The minimum runtime that makes a job eligible and the minimum total time used in the denominator have different meanings.",
+    "negative_case": "A present-day enforcement setting cannot establish what an earlier tick did.",
+    "sources": [
+      "supabase/migrations/20261216203000_cron_governor_observe.sql:223",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:47",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:160",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:181",
+      "supabase/sql/test_job_governor.sql:145"
+    ],
+    "columns": {}
+  },
+  {
+    "schema": "public",
+    "table": "job_governor_state",
+    "purpose": "Resume reading run history without overlooking jobs that had not finished.",
+    "writer": "The worker locks the state row, takes a bounded range of IDs and separately checks runs left open. It preserves the stopping point for the next tick.",
+    "reader": "Read last_result and the open run IDs together. Check the age of the last tick and compare with the evidence the operator expected.",
+    "decision": "Was there sufficient run history to evaluate budgets?",
+    "limits": "A new scan boundary does not settle each outstanding run.",
+    "negative_case": "If the scan was behind, zero flags cannot prove that all jobs were within budget.",
+    "sources": [
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:48",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:60",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:109",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:114",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:205"
+    ],
+    "columns": {}
+  },
+  {
+    "schema": "public",
+    "table": "job_registry",
+    "purpose": "Make responsibility and a budget recoverable for each schedule.",
+    "writer": "The registry guard records new limits. The pause and resume functions govern changes of state and preserve the decision history.",
+    "reader": "Check the current command in v_job_health, the latest matching decision and the timestamp of the output the person needs.",
+    "decision": "Who owns the schedule, what resources can it use and where can someone check its output?",
+    "limits": "A purpose can be derived from a command. The stated owner and the execution identity can differ.",
+    "negative_case": "An active schedule can have no visible run. The old cohort job can succeed without taking a new coverage snapshot.",
+    "sources": [
+      "supabase/migrations/20261230080500_need_count_own_job.sql:32",
+      "scripts/discovery/purpose-review.sql:11",
+      "supabase/migrations/20261216203000_cron_governor_observe.sql:44",
+      "supabase/migrations/20261216203000_cron_governor_observe.sql:480",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:160",
+      "supabase/sql/test_need_count_job.sql:95"
+    ],
+    "columns": {}
+  },
+  {
+    "schema": "public",
+    "table": "job_run_hourly",
+    "purpose": "Explain which run durations and failures were available to a governor decision.",
+    "writer": "The worker aggregates completed run IDs by job and start hour. Overlapping runs each contribute their full duration.",
+    "reader": "Check the eligible hours after a resume and the 24-hour denominator at decision time. Check the original run for a single failure.",
+    "decision": "Did this job exceed its own budget when the decision was made?",
+    "limits": "The worker trims older groups. A fresh query over the remaining rows cannot reconstruct every historical decision.",
+    "negative_case": "An infrastructure failure contributes runtime without counting as a failure attributed to the job.",
+    "sources": [
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:69",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:75",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:106",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:114",
+      "supabase/sql/test_job_governor.sql:120"
+    ],
+    "columns": {}
+  },
+  {
+    "schema": "public",
+    "table": "job_cost_daily",
+    "purpose": "Compare a job’s cost with other work on the same UTC date.",
+    "writer": "job_cost_rollup groups bounded run details by start date and job ID. Later rollups can replace that day.",
+    "reader": "Read v_job_cost_daily for costs. For an actual pause inspect job_governor_ledger and the denominator used at that instant.",
+    "decision": "Which jobs dominated observed database time that day?",
+    "limits": "Daily figures reflect the runs included in that calculation and the view compares them with current limits.",
+    "negative_case": "A high daily percentage during a quiet day can coexist with a rolling share below the governor threshold. An over-budget flag here cannot establish a pause.",
+    "sources": [
+      "supabase/migrations/20261216203000_cron_governor_observe.sql:422",
+      "supabase/migrations/20261216203000_cron_governor_observe.sql:471",
+      "supabase/migrations/20261230121536_record_cron_governor_share.sql:171",
+      "supabase/sql/test_need_count_job.sql:128"
+    ],
+    "columns": {}
   }
 ]
