@@ -700,11 +700,11 @@ SELECT pg_temp.ok('the reader takes the new versions with 2, 4, 2 and 18 needs a
   (SELECT array_agg(stack_id || ' ' || n_needs ORDER BY stack_id) FROM public.v_stacks WHERE stack_id IN ('S03', 'S09', 'S21', 'SA')) = '{S03 2,S09 4,S21 2,SA 18}'
   AND NOT EXISTS (SELECT 1 FROM public.stack_coverage(NULL) c CROSS JOIN LATERAL jsonb_array_elements(c.needs) n WHERE n ->> 'object' LIKE 'bat\_bids.%'));
 SELECT pg_temp.ok('the shared record holds the bidder key for three questions, the lot key for one and the clock for three',
-  (SELECT array_agg(object || ' ' || c ORDER BY object) FROM (
+  (SELECT array_agg(object || ' ' || c ORDER BY object COLLATE "C") FROM (
      SELECT object, count(*) AS c FROM public.stack_needs WHERE object LIKE 'external\_auction\_bids.%' GROUP BY object) x)
   = '{"external_auction_bids.auction_event_id 1","external_auction_bids.bid_timestamp 3","external_auction_bids.bidder_external_identity_id 3"}');
 SELECT pg_temp.ok('SA counts its seller and winner keys over the lots that name one',
-  (SELECT array_agg(denominator ORDER BY denominator) FROM public.stack_needs WHERE stack_id = 'SA' AND version = 4 AND denominator IS NOT NULL)
+  (SELECT array_agg(denominator ORDER BY denominator COLLATE "C") FROM public.stack_needs WHERE stack_id = 'SA' AND version = 4 AND denominator IS NOT NULL)
   = '{auction_events.seller_name,auction_events.winning_bidder}');
 SELECT pg_temp.ok('every other need of the four is carried unchanged', (
   SELECT count(*) = 17 FROM public.stack_needs n JOIN public.stacks s ON s.stack_id = n.stack_id AND s.version = n.version
