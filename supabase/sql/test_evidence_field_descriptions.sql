@@ -35,10 +35,23 @@ CREATE TABLE private.card_production_scope_reviews (
   "scope_kind" text, "disposition" text, "variant_labels" text[],
   "required_body" text, "uncertainty" text, "reviewed_at" timestamp with time zone
 );
+-- The empty fixture uses real keys for the vehicle and image references.
+-- work_session_parts.vehicle_id is also constrained here for fixture integrity.
+-- The live column is unkeyed. This test checks descriptions, not deployed constraints.
+CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY);
+COMMENT ON TABLE public.vehicle_images IS 'Independent photo note';
+COMMENT ON COLUMN public.vehicle_images.id IS 'Independent photo identity note';
+CREATE TABLE public.vehicles (
+  id uuid PRIMARY KEY,
+  "is_replica" boolean, "replica_quote" text, "numbers_state" text,
+  "numbers_documented_by" text[], "numbers_quote" text, "body_style_quote" text
+);
+COMMENT ON TABLE public.vehicles IS 'Independent earlier table note';
+COMMENT ON COLUMN public.vehicles.id IS 'Independent vehicle identity note';
 CREATE TABLE public.actor_capabilities (
   "id" uuid, "actor_id" uuid, "capability_type" text,
   "complexity_tier" text, "evidence_count" integer, "first_demonstrated" date,
-  "last_demonstrated" date, "best_outcome_vehicle_id" uuid, "best_outcome_description" text,
+  "last_demonstrated" date, "best_outcome_vehicle_id" uuid REFERENCES public.vehicles(id) ON DELETE SET NULL, "best_outcome_description" text,
   "avg_spec_compliance" numeric(5,2), "notes" text, "created_at" timestamp with time zone,
   "updated_at" timestamp with time zone, "direct_count" integer, "corroborating_count" integer,
   "against_count" integer, "folded_at" timestamp with time zone
@@ -92,11 +105,11 @@ CREATE TABLE public.agent_tasks (
   "updated_at" timestamp with time zone
 );
 CREATE TABLE public.agent_vehicle_fact_folds (
-  "vehicle_id" uuid
+  "vehicle_id" uuid REFERENCES public.vehicles(id) ON DELETE CASCADE
 );
 COMMENT ON TABLE public.agent_vehicle_fact_folds IS 'Independent earlier table note';
 CREATE TABLE public.agent_vehicle_facts (
-  "vehicle_id" uuid, "agent" text, "facts" integer,
+  "vehicle_id" uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, "agent" text, "facts" integer,
   "first_at" timestamp with time zone, "newest_at" timestamp with time zone
 );
 COMMENT ON TABLE public.agent_vehicle_facts IS 'Independent earlier table note';
@@ -212,7 +225,7 @@ CREATE TABLE public.harness_splice_members (
 );
 COMMENT ON TABLE public.harness_splice_members IS 'Independent earlier table note';
 CREATE TABLE public.harness_splices (
-  "id" uuid, "vehicle_id" uuid, "observed_at" timestamp with time zone,
+  "id" uuid, "vehicle_id" uuid REFERENCES public.vehicles(id), "observed_at" timestamp with time zone,
   "is_superseded" boolean, "superseded_by" uuid, "created_at" timestamp with time zone
 );
 COMMENT ON TABLE public.harness_splices IS 'Independent earlier table note';
@@ -241,7 +254,7 @@ CREATE TABLE public.library_place_names (
 COMMENT ON TABLE public.library_place_names IS 'Independent earlier table note';
 CREATE TABLE public.listing_snapshots (
   "id" bigint, "platform" text, "source_url" text,
-  "marketplace_listing_id" uuid, "vehicle_id" uuid, "page_snapshot_id" uuid,
+  "marketplace_listing_id" uuid, "vehicle_id" uuid REFERENCES public.vehicles(id) ON DELETE SET NULL, "page_snapshot_id" uuid,
   "captured_at" timestamp with time zone, "title" text, "description" text,
   "ask" numeric, "currency" text, "mileage" integer,
   "location" text, "seller_name" text, "seller_profile_url" text,
@@ -295,7 +308,7 @@ CREATE TABLE public.vehicle_events (
 );
 COMMENT ON TABLE public.vehicle_events IS 'Independent earlier table note';
 CREATE TABLE public.vehicle_harness_landmarks (
-  "id" uuid, "vehicle_id" uuid, "landmark_code" text,
+  "id" uuid, "vehicle_id" uuid REFERENCES public.vehicles(id), "landmark_code" text,
   "description" text, "distance_in" numeric, "method" text,
   "derived_on" date, "derived_by" text, "source_file" text,
   "assumptions" text, "superseded_by" uuid, "notes" text,
@@ -313,11 +326,6 @@ CREATE TABLE public.vehicle_production_data (
   "verified_by" text, "verification_date" timestamp with time zone, "created_at" timestamp with time zone,
   "updated_at" timestamp with time zone, "quarantined" boolean, "quarantine_reason" text
 );
-CREATE TABLE public.vehicles (
-  "is_replica" boolean, "replica_quote" text, "numbers_state" text,
-  "numbers_documented_by" text[], "numbers_quote" text, "body_style_quote" text
-);
-COMMENT ON TABLE public.vehicles IS 'Independent earlier table note';
 CREATE TABLE public.work_session_capture_sources (
   "source" text, "note" text, "added_at" timestamp with time zone
 );
@@ -325,9 +333,9 @@ COMMENT ON TABLE public.work_session_capture_sources IS 'Independent earlier tab
 CREATE TABLE public.work_session_parts (
   "id" uuid, "work_session_id" uuid, "part_name" text,
   "part_number" text, "quantity" integer, "unit_cost" numeric(10,2),
-  "total_cost" numeric(10,2), "vendor" text, "receipt_image_id" uuid,
+  "total_cost" numeric(10,2), "vendor" text, "receipt_image_id" uuid REFERENCES public.vehicle_images(id) ON DELETE SET NULL,
   "purchase_date" date, "extracted_from_image" boolean, "extraction_confidence" numeric(3,2),
-  "created_at" timestamp with time zone, "vehicle_id" uuid, "receipt_date" date
+  "created_at" timestamp with time zone, "vehicle_id" uuid REFERENCES public.vehicles(id), "receipt_date" date
 );
 COMMENT ON TABLE private.card_production_scope_reviews IS 'Reviewed meaning of a cited vehicle_production_data revision. A new or changed source must earn its own admission. The selection never parses source prose to determine applicability.';
 COMMENT ON TABLE public.actor_capabilities IS 'Proven capabilities for an actor. NEVER self-reported — derived from component_events evidence chain.';
@@ -438,7 +446,7 @@ BEGIN
   EXECUTE 'SELECT x.left_n, x.of_n FROM (' || definition || ') x'
     INTO STRICT gaps, population;
   -- Only the fixture's undocumented done_checks table and its seven columns remain.
-  IF gaps IS DISTINCT FROM 8 OR population IS DISTINCT FROM 598 THEN
+  IF gaps IS DISTINCT FROM 8 OR population IS DISTINCT FROM 601 THEN
     RAISE EXCEPTION 'Invalid description count % of %', gaps, population;
   END IF;
 END;
