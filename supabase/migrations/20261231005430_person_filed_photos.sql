@@ -32,7 +32,7 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public._profile_vehicle_evidence_v1(uuid,uuid)', 'a91c14b209e8b806e2ba2c838b4659ec', '1961db1e9a63be52ad1aaf586a753858'),
     ('public.profile_vehicle_relationships_read_v1(uuid)', '16574a20eeb325c84a27d518e93dc1e8', '399e285b709e7f765a27a8e0af047eeb'),
-    ('public.track_user_image_counts()', 'dc5fdaa2ff65f79a1ec34c9afbc509ed', 'a1b775578b84fe7762e9c31c50461504')) v(fn, was, is_now)
+    ('public.track_user_image_counts()', 'dc5fdaa2ff65f79a1ec34c9afbc509ed', '5d0f0ec7bb881c1df5982f930d2e9a66')) v(fn, was, is_now)
   LOOP
     IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure(r.fn)) IN (r.was, r.is_now) IS NOT TRUE THEN
       RAISE EXCEPTION '% is not the body this starts from (20261230234600, 20261231002600); deploy those first, or read it again', r.fn USING ERRCODE = '55000';
@@ -121,16 +121,22 @@ BEGIN
     WHERE n.user_id IS NOT NULL AND n.is_superseded IS NOT TRUE AND n.ai_scan_metadata ? 'byok_deep_analysis'
     ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, updated_at = excluded.updated_at;
 
-    IF EXISTS (SELECT 1 FROM new_rows n WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL) THEN
-      PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
-        FROM (SELECT DISTINCT n.user_id FROM new_rows n WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL ORDER BY 1) u;
-      INSERT INTO public.person_filed_photos AS f (image_id, user_id, vehicle_id, observed_at, counts)
-      SELECT n.id, n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE
-      FROM new_rows n
-      WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL
-      ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, vehicle_id = excluded.vehicle_id,
-        observed_at = excluded.observed_at, counts = excluded.counts;
-    END IF;
+    -- An upload never fails for the list: on any error the person's list is set aside, readers go back to the photos, and the job builds it again.
+    BEGIN
+      IF EXISTS (SELECT 1 FROM new_rows n WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL) THEN
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
+          FROM (SELECT DISTINCT n.user_id FROM new_rows n WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL ORDER BY 1) u;
+        INSERT INTO public.person_filed_photos AS f (image_id, user_id, vehicle_id, observed_at, counts)
+        SELECT n.id, n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE
+        FROM new_rows n
+        WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL
+        ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, vehicle_id = excluded.vehicle_id,
+          observed_at = excluded.observed_at, counts = excluded.counts;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'person_filed_photos: % (%); the list is set aside until the next build', SQLERRM, SQLSTATE;
+      DELETE FROM public.person_filed_photos_builds b WHERE b.user_id IN (SELECT n.user_id FROM new_rows n);
+    END;
 
   ELSIF TG_OP = 'UPDATE' THEN
     INSERT INTO public.user_image_counts (user_id, taken_day, created_day, n_all, n_owned, n_capture,
@@ -177,23 +183,29 @@ BEGIN
     WHERE d.image_id = n.id
       AND (n.user_id IS NULL OR n.is_superseded IS TRUE OR NOT coalesce(n.ai_scan_metadata ? 'byok_deep_analysis', false));
 
-    -- Filed, refiled, unfiled, handed to another person, marked or unmarked a copy: only photos where one of those changed.
-    IF EXISTS (SELECT 1 FROM new_rows n JOIN old_rows o ON o.id = n.id
-      WHERE (n.user_id IS NOT NULL OR o.user_id IS NOT NULL)
-        AND (n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE)
-          IS DISTINCT FROM (o.user_id, o.vehicle_id, coalesce(o.taken_at, o.created_at), o.is_superseded IS NOT TRUE AND o.is_duplicate IS NOT TRUE)) THEN
-      PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
-        FROM (SELECT n.user_id FROM new_rows n WHERE n.user_id IS NOT NULL UNION SELECT o.user_id FROM old_rows o WHERE o.user_id IS NOT NULL ORDER BY 1) u;
-      DELETE FROM public.person_filed_photos f USING new_rows n WHERE f.image_id = n.id AND (n.user_id IS NULL OR n.vehicle_id IS NULL);
-      INSERT INTO public.person_filed_photos AS f (image_id, user_id, vehicle_id, observed_at, counts)
-      SELECT n.id, n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE
-      FROM new_rows n JOIN old_rows o ON o.id = n.id
-      WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL
-        AND (n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE)
-          IS DISTINCT FROM (o.user_id, o.vehicle_id, coalesce(o.taken_at, o.created_at), o.is_superseded IS NOT TRUE AND o.is_duplicate IS NOT TRUE)
-      ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, vehicle_id = excluded.vehicle_id,
-        observed_at = excluded.observed_at, counts = excluded.counts;
-    END IF;
+    -- An upload never fails for the list: on any error the person's list is set aside, readers go back to the photos, and the job builds it again.
+    BEGIN
+      -- Filed, refiled, unfiled, handed to another person, marked or unmarked a copy: only photos where one of those changed.
+      IF EXISTS (SELECT 1 FROM new_rows n JOIN old_rows o ON o.id = n.id
+        WHERE (n.user_id IS NOT NULL OR o.user_id IS NOT NULL)
+          AND (n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE)
+            IS DISTINCT FROM (o.user_id, o.vehicle_id, coalesce(o.taken_at, o.created_at), o.is_superseded IS NOT TRUE AND o.is_duplicate IS NOT TRUE)) THEN
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
+          FROM (SELECT n.user_id FROM new_rows n WHERE n.user_id IS NOT NULL UNION SELECT o.user_id FROM old_rows o WHERE o.user_id IS NOT NULL ORDER BY 1) u;
+        DELETE FROM public.person_filed_photos f USING new_rows n WHERE f.image_id = n.id AND (n.user_id IS NULL OR n.vehicle_id IS NULL);
+        INSERT INTO public.person_filed_photos AS f (image_id, user_id, vehicle_id, observed_at, counts)
+        SELECT n.id, n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE
+        FROM new_rows n JOIN old_rows o ON o.id = n.id
+        WHERE n.user_id IS NOT NULL AND n.vehicle_id IS NOT NULL
+          AND (n.user_id, n.vehicle_id, coalesce(n.taken_at, n.created_at), n.is_superseded IS NOT TRUE AND n.is_duplicate IS NOT TRUE)
+            IS DISTINCT FROM (o.user_id, o.vehicle_id, coalesce(o.taken_at, o.created_at), o.is_superseded IS NOT TRUE AND o.is_duplicate IS NOT TRUE)
+        ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, vehicle_id = excluded.vehicle_id,
+          observed_at = excluded.observed_at, counts = excluded.counts;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'person_filed_photos: % (%); the list is set aside until the next build', SQLERRM, SQLSTATE;
+      DELETE FROM public.person_filed_photos_builds b WHERE b.user_id IN (SELECT n.user_id FROM new_rows n UNION SELECT o.user_id FROM old_rows o);
+    END;
 
   ELSIF TG_OP = 'DELETE' THEN
     INSERT INTO public.user_image_counts (user_id, taken_day, created_day, n_all, n_owned, n_capture,
@@ -214,11 +226,17 @@ BEGIN
 
     DELETE FROM public.user_image_deep_reads d USING old_rows o WHERE d.image_id = o.id;
 
-    IF EXISTS (SELECT 1 FROM old_rows o WHERE o.user_id IS NOT NULL AND o.vehicle_id IS NOT NULL) THEN
-      PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
-        FROM (SELECT DISTINCT o.user_id FROM old_rows o WHERE o.user_id IS NOT NULL AND o.vehicle_id IS NOT NULL ORDER BY 1) u;
-      DELETE FROM public.person_filed_photos f USING old_rows o WHERE f.image_id = o.id;
-    END IF;
+    -- An upload never fails for the list: on any error the person's list is set aside, readers go back to the photos, and the job builds it again.
+    BEGIN
+      IF EXISTS (SELECT 1 FROM old_rows o WHERE o.user_id IS NOT NULL AND o.vehicle_id IS NOT NULL) THEN
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended('person_filed_photos:' || u.user_id, 0))
+          FROM (SELECT DISTINCT o.user_id FROM old_rows o WHERE o.user_id IS NOT NULL AND o.vehicle_id IS NOT NULL ORDER BY 1) u;
+        DELETE FROM public.person_filed_photos f USING old_rows o WHERE f.image_id = o.id;
+      END IF;
+    EXCEPTION WHEN OTHERS THEN
+      RAISE WARNING 'person_filed_photos: % (%); the list is set aside until the next build', SQLERRM, SQLSTATE;
+      DELETE FROM public.person_filed_photos_builds b WHERE b.user_id IN (SELECT o.user_id FROM old_rows o);
+    END;
   END IF;
   RETURN NULL;
 END

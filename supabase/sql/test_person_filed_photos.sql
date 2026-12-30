@@ -163,6 +163,55 @@ DO $$ BEGIN
   ASSERT (SELECT repaired = 0 AND checked_at > now() - interval '1 hour' FROM public.person_filed_photos_builds WHERE user_id = (SELECT id FROM public.t_big)), 'compared, nothing to repair';
 END $$;
 
+-- An upload meets a comparison that holds the lock: it waits, and both finish. The comparison's connection keeps the lock 0.7 s longer.
+SELECT dblink_connect('w', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user)), dblink_connect('r', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user));
+UPDATE public.person_filed_photos_builds SET checked_at = now() - interval '21 hours' WHERE user_id = (SELECT id FROM public.t_big);
+SELECT dblink_exec('w', 'BEGIN');
+SELECT * FROM dblink('w', 'SELECT public.person_filed_photos_check()') AS t(repaired int);
+SELECT dblink_send_query('r', format('INSERT INTO public.vehicle_images (user_id, vehicle_id, taken_at) VALUES (%L, ''eeeeeeee-0000-4000-8000-000000000001'', now())', (SELECT id FROM public.t_big)));
+SELECT pg_sleep(0.7);
+DO $$ BEGIN ASSERT dblink_is_busy('r') = 1, 'the upload waits for the comparison'; END $$;
+SELECT clock_timestamp() AS let_go \gset
+SELECT dblink_exec('w', 'COMMIT');
+SELECT * FROM dblink_get_result('r') AS t(done text);
+SELECT round(extract(epoch FROM clock_timestamp() - :'let_go'::timestamptz) * 1000, 1) AS ms \gset
+\echo upload done :ms ms after the comparison
+SELECT dblink_disconnect('w'), dblink_disconnect('r');
+DO $$ BEGIN ASSERT public.t_list_is_exact(), 'both finished and the upload is on the list'; END $$;
+
+-- The list cannot take a row: the upload stands, the list is set aside, the answer is right, and the next run builds the list again.
+ALTER TABLE public.person_filed_photos ADD CONSTRAINT t_refuse CHECK (observed_at <> '1900-01-01') NOT VALID;
+SET client_min_messages = error;
+INSERT INTO public.vehicle_images (id, user_id, vehicle_id, taken_at) SELECT 'eeeeeeee-0000-4000-8000-00000000f001', id, 'eeeeeeee-0000-4000-8000-000000000001', '1900-01-01' FROM public.t_big;
+UPDATE public.vehicle_images SET taken_at = '1900-01-01' WHERE id IN (SELECT i.id FROM public.vehicle_images i WHERE i.user_id = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' AND i.vehicle_id IS NOT NULL LIMIT 1);
+RESET client_min_messages;
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.vehicle_images WHERE id = 'eeeeeeee-0000-4000-8000-00000000f001'), 'the upload stands';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.person_filed_photos_builds WHERE user_id IN ((SELECT id FROM public.t_big), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')), 'both lists are set aside';
+END $$;
+SELECT public.t_same('lists set aside');
+ALTER TABLE public.person_filed_photos DROP CONSTRAINT t_refuse;
+SELECT public.person_filed_photos_check(), public.person_filed_photos_check();
+DO $$ BEGIN ASSERT public.t_list_is_exact() AND (SELECT count(*) FROM public.person_filed_photos_builds WHERE built_at > now() - interval '1 minute' AND user_id IN ((SELECT id FROM public.t_big), 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')) = 2, 'built again'; END $$;
+
+-- 500 filed photos in one statement, and one.
+DO $$
+DECLARE v_big uuid := (SELECT id FROM public.t_big); v_t timestamptz; v_ms numeric[] := '{}'; v_n int;
+BEGIN
+  FOREACH v_n IN ARRAY ARRAY[500, 1] LOOP
+    v_t := clock_timestamp();
+    INSERT INTO public.vehicle_images (user_id, vehicle_id, taken_at) SELECT v_big, 'eeeeeeee-0000-4000-8000-000000000001', now() - g * interval '1 minute' FROM generate_series(1, v_n) g;
+    v_ms := v_ms || round(extract(epoch FROM clock_timestamp() - v_t)::numeric * 1000, 1);
+    v_t := clock_timestamp();
+    UPDATE public.vehicle_images SET vehicle_id = (SELECT min(id::text)::uuid FROM public.vehicles)
+     WHERE id IN (SELECT id FROM public.vehicle_images WHERE user_id = v_big AND vehicle_id = 'eeeeeeee-0000-4000-8000-000000000001' LIMIT v_n);
+    v_ms := v_ms || round(extract(epoch FROM clock_timestamp() - v_t)::numeric * 1000, 1);
+  END LOOP;
+  ASSERT public.t_list_is_exact(), 'all of them are on the list';
+  ASSERT v_ms[1] < 5000 AND v_ms[2] < 5000, 'in good time';
+  RAISE NOTICE 'TIMES 500 filed % ms, 500 refiled % ms, 1 filed % ms, 1 refiled % ms', v_ms[1], v_ms[2], v_ms[3], v_ms[4];
+END $$;
+
 -- Who may read it.
 GRANT USAGE ON SCHEMA public, auth TO anon, authenticated;
 SELECT set_config('test.auth_uid', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', false);
