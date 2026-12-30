@@ -4,7 +4,7 @@
 -- sales. Every other house's sale is in public.vehicle_events alone and never shows. In the 30 days to 2026-12-30 the
 -- timeline held 3,075 of 3,076 Bring a Trailer sales and 0 of 1,274 from every other source.
 --
--- vehicle_timeline_events itself cannot take the union: it is an updatable view that eight web writers and
+-- vehicle_timeline_events itself cannot take the union: it is an updatable view that seven web files and
 -- import-classiccars-listing insert, update and delete through, and a view over a UNION refuses writes. Thirteen
 -- functions also count its rows. So this is a second view, with the columns the screen already selects.
 --
@@ -17,9 +17,19 @@
 -- recorded on the amount (sale_truth_role null or 'hammer').
 -- Two rows are one sale when they share a listing address, or fall within three days at the same price. A price is the
 -- same when any of final, hammer and gross agree: one source keeps the hammer, another the total.
--- final_price is in US dollars, as the screen prints it. A foreign sale keeps its own amount and currency beside it,
--- and has no dollar price when no rate is on file.
--- Who sees a row: security_invoker, so the row policies of both tables (public, not deleted, not merged) decide.
+-- Money. final_price is in US dollars, as the screen prints it, and appears only when the dollars are on record:
+--   currency recorded as USD, or another currency with its rate (native_price and currency carry the house's own amount).
+--   A currency is on record on the event (currency_code, or the writer's metadata), else on the car's own row when that row
+--   is of the same lot: the live boards state it there. The two agree on all 322 Bring a Trailer lots that have both.
+--   Currency not recorded: the amount is price_currency_unrecorded, and no key the screen prints as dollars is present.
+--   A timeline row rarely states one (cost_currency is the column default), so it takes the currency recorded on
+--   an event of the same lot, whatever that event's status; events that disagree leave it unrecorded. On 2026-12-30 this
+--   mends Bring a Trailer's euro and sterling sales, which the timeline shows as the same number of dollars.
+--   event_currency_rules, the register of cited house rules, is not read here: visitors cannot see it. Its one house-wide
+--   rule (PCarMarket, USD) covers 8 of December's sales; filling those is the writer's job.
+-- An unrecorded currency can match any: it is the same sale when the amount and days agree, and the row that states its
+-- currency is the one kept.
+-- Who sees a row: security_invoker, so the row policies of both tables decide, as they do for vehicle_timeline_events.
 -- Reverse with supabase/rollbacks/20261230235623_vehicle_sale_history_down.sql.
 BEGIN;
 SET LOCAL lock_timeout = '2s';
@@ -28,19 +38,40 @@ SET LOCAL statement_timeout = '30s';
 CREATE OR REPLACE VIEW public.vehicle_sale_history WITH (security_invoker = true) AS
 SELECT t.id, t.vehicle_id, t.event_type, t.event_date, t.title,
        CASE WHEN nullif(t.metadata->>'platform', '') IS NULL AND public.feed_source_label(t.source) IS NOT NULL
-            THEN coalesce(t.metadata, '{}'::jsonb) || jsonb_build_object('platform', public.feed_source_label(t.source))
-            ELSE t.metadata END AS metadata,
+            THEN jsonb_build_object('platform', public.feed_source_label(t.source)) ELSE '{}'::jsonb END
+       || CASE WHEN paid.amount IS NULL OR lot.currency = 'USD' THEN coalesce(t.metadata, '{}'::jsonb)
+               ELSE (t.metadata - ARRAY['final_price', 'sale_price', 'high_bid']) || jsonb_strip_nulls(jsonb_build_object(
+                 'final_price', CASE WHEN lot.currency IS NOT NULL AND lot.fx > 0 THEN round(paid.amount * lot.fx) END,
+                 'native_price', CASE WHEN lot.currency IS NOT NULL THEN paid.amount END,
+                 'currency', lot.currency,
+                 'price_currency_unrecorded', CASE WHEN lot.currency IS NULL THEN paid.amount END)) END AS metadata,
        'timeline_events'::text AS held_in
 FROM public.timeline_events t
+CROSS JOIN LATERAL (
+  -- The amount the screen prints, in the order it looks for it.
+  SELECT (SELECT (k.v #>> '{}')::numeric FROM unnest(ARRAY[t.metadata->'final_price', t.metadata->'sale_price', t.metadata->'high_bid'])
+            WITH ORDINALITY k(v, n) WHERE jsonb_typeof(k.v) = 'number' ORDER BY k.n LIMIT 1) AS amount) paid
+CROSS JOIN LATERAL (
+  SELECT coalesce(upper(nullif(t.metadata->>'currency', '')), CASE WHEN count(DISTINCT c.code) = 1 THEN max(c.code) END) AS currency,
+         max(e.fx_to_usd) FILTER (WHERE c.code <> 'USD' AND c.code = coalesce(upper(nullif(t.metadata->>'currency', '')), c.code)) AS fx
+  FROM public.vehicle_events e
+  CROSS JOIN LATERAL (SELECT upper(coalesce(nullif(e.currency_code, ''), nullif(e.metadata->>'currency', ''),
+    (SELECT nullif(v.origin_metadata->>'currency', '') FROM public.vehicles v WHERE v.id = e.vehicle_id
+       AND public.sale_read_url_key(v.listing_url) = public.sale_read_url_key(e.source_url)))) AS code) c
+  WHERE e.vehicle_id = t.vehicle_id AND e.identity_check IS DISTINCT FROM 'mismatch'
+    AND (public.sale_read_url_key(coalesce(t.metadata->>'listing_url', t.metadata->>'source_url'))
+           = public.sale_read_url_key(e.source_url)
+      OR abs(t.event_date - (coalesce(e.sold_at, e.ended_at) AT TIME ZONE 'UTC')::date) <= 3)) lot
 WHERE t.event_type IN ('auction_sold', 'listing_sold', 'sale', 'sold')
 UNION ALL
 SELECT e.id, e.vehicle_id, 'auction_sold'::text, (e.sold_at AT TIME ZONE 'UTC')::date,
        'Sold: ' || label.name,
        jsonb_strip_nulls(jsonb_build_object(
-         'final_price', CASE WHEN coalesce(upper(e.currency_code), 'USD') = 'USD' THEN e.final_price
-                             WHEN e.fx_to_usd > 0 THEN round(e.final_price * e.fx_to_usd) END,
-         'native_price', CASE WHEN upper(e.currency_code) <> 'USD' THEN e.final_price END,
-         'currency', upper(e.currency_code),
+         'final_price', CASE WHEN money.currency = 'USD' THEN e.final_price
+                             WHEN money.currency IS NOT NULL AND e.fx_to_usd > 0 THEN round(e.final_price * e.fx_to_usd) END,
+         'native_price', CASE WHEN money.currency <> 'USD' THEN e.final_price END,
+         'currency', money.currency,
+         'price_currency_unrecorded', CASE WHEN money.currency IS NULL THEN e.final_price END,
          'price_basis', e.price_basis,
          'platform', label.name,
          'listing_url', CASE WHEN e.source_url ~* '^https?://' THEN e.source_url END,
@@ -50,6 +81,9 @@ SELECT e.id, e.vehicle_id, 'auction_sold'::text, (e.sold_at AT TIME ZONE 'UTC'):
 FROM public.vehicle_events e
 CROSS JOIN LATERAL (SELECT coalesce(public.feed_source_label(e.source_platform),
                                     initcap(translate(e.source_platform, '-_', '  '))) AS name) label
+CROSS JOIN LATERAL (SELECT upper(coalesce(nullif(e.currency_code, ''), nullif(e.metadata->>'currency', ''),
+  (SELECT nullif(v.origin_metadata->>'currency', '') FROM public.vehicles v WHERE v.id = e.vehicle_id
+     AND public.sale_read_url_key(v.listing_url) = public.sale_read_url_key(e.source_url)))) AS currency) money
 WHERE e.event_status = 'sold' AND e.final_price > 0 AND e.sold_at <= now() AND isfinite(e.sold_at)
   AND e.duplicate_of_event_id IS NULL AND coalesce(cardinality(e.source_suspect), 0) = 0
   AND e.identity_check IS DISTINCT FROM 'mismatch' AND e.metadata->>'withdrawn_at' IS NULL
@@ -66,8 +100,11 @@ WHERE e.event_status = 'sold' AND e.final_price > 0 AND e.sold_at <= now() AND i
                         WHERE t.cost_amount = p OR to_jsonb(p) IN
                           (t.metadata->'final_price', t.metadata->'sale_price', t.metadata->'high_bid')))))
   AND NOT EXISTS (
-    -- Of two rows for one sale keep the larger price (the total the buyer paid), then the older row.
+    -- Of two rows for one sale keep the one that states its currency, then the larger price (the total paid), then the older.
     SELECT FROM public.vehicle_events o
+    CROSS JOIN LATERAL (SELECT upper(coalesce(nullif(o.currency_code, ''), nullif(o.metadata->>'currency', ''),
+      (SELECT nullif(v.origin_metadata->>'currency', '') FROM public.vehicles v WHERE v.id = o.vehicle_id
+         AND public.sale_read_url_key(v.listing_url) = public.sale_read_url_key(o.source_url)))) AS currency) other
     WHERE o.vehicle_id = e.vehicle_id AND o.id <> e.id
       AND o.event_status = 'sold' AND o.final_price > 0 AND o.sold_at <= now() AND isfinite(o.sold_at)
       AND o.duplicate_of_event_id IS NULL AND coalesce(cardinality(o.source_suspect), 0) = 0
@@ -77,16 +114,18 @@ WHERE e.event_status = 'sold' AND e.final_price > 0 AND e.sold_at <= now() AND i
       AND (o.sale_truth_role IS NULL OR o.sale_truth_role = 'hammer')
       AND (public.sale_read_url_key(o.source_url) = public.sale_read_url_key(e.source_url)
         OR (abs((o.sold_at AT TIME ZONE 'UTC')::date - (e.sold_at AT TIME ZONE 'UTC')::date) <= 3
-            AND coalesce(o.currency_code, 'USD') = coalesce(e.currency_code, 'USD')
+            AND coalesce(other.currency, money.currency, '') = coalesce(money.currency, other.currency, '')
             AND ARRAY[o.final_price, o.hammer_price, o.gross_price] && ARRAY[e.final_price, e.hammer_price, e.gross_price]))
-      AND (o.final_price, coalesce(e.created_at, 'infinity'), e.id) > (e.final_price, coalesce(o.created_at, 'infinity'), o.id));
+      AND (other.currency IS NOT NULL, o.final_price, coalesce(e.created_at, 'infinity'), e.id)
+        > (money.currency IS NOT NULL, e.final_price, coalesce(o.created_at, 'infinity'), o.id));
 
 REVOKE ALL ON public.vehicle_sale_history FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.vehicle_sale_history TO anon, authenticated, service_role;
 
 COMMENT ON VIEW public.vehicle_sale_history IS
   'A car''s recorded sales, one row per sale: timeline sale rows plus sold vehicle_events no timeline row reports. '
-  'final_price in metadata is US dollars; native_price and currency hold a foreign sale''s own amount. Read only. '
+  'final_price in metadata is US dollars on record; native_price and currency hold a foreign sale''s own amount; '
+  'price_currency_unrecorded is an amount whose currency nobody recorded. Read only. '
   'Filter by vehicle_id. Read by the car screen''s SALE HISTORY section.';
 COMMENT ON COLUMN public.vehicle_sale_history.held_in IS 'Table the row comes from: timeline_events or vehicle_events; id is that table''s id.';
 COMMIT;
