@@ -116,6 +116,9 @@ targets:
       properties:
         com.apple.developer.applesignin:
           - Default
+        # Apple's push, for an account that turned notices on. The App ID needs Push Notifications switched on as well, before
+        # the first archive. Signing for TestFlight turns the value into "production".
+        aps-environment: development
     info:
       path: Generated/Info.plist
       properties:

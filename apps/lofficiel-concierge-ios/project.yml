@@ -43,6 +43,12 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    # Apple's push, for a guest who asked to be told. The ag.nuke.lofficiel App ID needs Push Notifications switched on before
+    # the first archive; automatic signing then renews the profile. Signing for TestFlight turns the value into "production".
+    entitlements:
+      path: Generated/LOfficiel-iOS.entitlements
+      properties:
+        aps-environment: development
     info:
       path: Generated/Info.plist
       properties:
