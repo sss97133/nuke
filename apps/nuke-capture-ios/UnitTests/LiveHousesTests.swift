@@ -177,15 +177,15 @@ final class LiveHousesTests: XCTestCase {
 
     /// The house board's last slot is when the lot was read. A bid withheld for an old read says so; a lot nobody
     /// has bid on, and a board that doesn't send the slot, read as before.
-    func testAWithheldBidSaysWhenItWasLastRead() throws {
+    func testAWithheldBidSaysWhenItWasChecked() throws {
         func line(_ tail: String, reserve: Bool = true) throws -> String {
             let row = #"["id",2002,"Jeep","Wagoneer",null,"2026-12-25T00:00:00+00:00",null,null,null,\#(!reserve),null,"Wagoneer","ebay-motors","USD"\#(tail)]"#
             let decoder = JSONDecoder()
             decoder.userInfo[.houseRows] = true
             return try decoder.decode(LiveAuction.self, from: Data(row.utf8)).noBidLine(now: now)
         }
-        XCTAssertEqual(try line(#",null,5000,"2026-12-22T17:00:00.123456+00:00""#), "Last read 2d ago")
-        XCTAssertEqual(try line(#",null,null,"2026-12-22T17:00:00Z""#, reserve: false), "Last read 2d ago · no reserve")
+        XCTAssertEqual(try line(#",null,5000,"2026-12-22T17:00:00.123456+00:00""#), "Bid checked 2d ago")
+        XCTAssertEqual(try line(#",null,null,"2026-12-22T17:00:00Z""#, reserve: false), "Bid checked 2d ago · no reserve")
         XCTAssertEqual(try line(#",0,5000,"2026-12-24T17:00:00Z""#), "No bids yet · opens at $5,000", "read, and nobody has bid")
         XCTAssertEqual(try line(",null,5000,null"), "No bids yet · opens at $5,000", "no read on record")
         XCTAssertEqual(try line(",null,5000"), "No bids yet · opens at $5,000", "a board without the slot")
