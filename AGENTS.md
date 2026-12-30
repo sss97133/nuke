@@ -22,6 +22,11 @@ Owner rule, 2026-12-01 (call): every agent works from the same product context.
    copies it to `docs/brief/learnings.md` on one rolling PR. The coordinating agent promotes those lines into
    the brief in a curation pass and merges that PR.
 
+Before acting on a rank in step 2, check `python3 scripts/discovery/purpose-book.py --review`.
+It compares the nightly reading with today's registry. If the rank is withheld, inspect the current
+question and reconcile the mismatch. Closing its last measured dependency still leaves the user
+action and its counterexample to verify through the permitted reader.
+
 ## What this is
 Nuke (nuke.ag) is a data machine for physical assets: every observation about an asset is kept with its
 source, its clocks and its trust, and state, baselines and predictions are computed from that log, point-in-time,

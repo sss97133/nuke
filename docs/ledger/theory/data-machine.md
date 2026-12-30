@@ -698,6 +698,15 @@ python3 scripts/discovery/purpose-book.py --out "$out" --refresh
 python3 scripts/discovery/purpose-book.py --out "$out" --lookup public.work_orders.request_observation_id
 ```
 
+Run `python3 scripts/discovery/purpose-book.py --review` to check the latest nightly ranking
+without creating a book. Add `--lookup S03 --out "$out"` to check a particular question against
+a private book. This read leaves the saved evidence intact. A partial reading, changed
+question version, changed dependency or implementing table, or reading older than 24 hours withholds the
+whole ranking because indirect dependencies affect other questions. A matching private
+proposal remains a proposal. Inspect the question's own reasons. A rank can combine
+evidence from several questions and the last time the object passed can predate this
+version. Changes refer to the latest reading and exclude transitions between versions.
+
 Open `Nuke.html` in that private folder or query a table, field or stack ID with `--lookup`.
 The read-only query joins the catalog to the atlas, pipeline owners, current stack needs and
 registered pass rules. A code search hit is a lead. Keep reusable explanations with their
