@@ -57,6 +57,34 @@ SELECT pg_temp.ok('an object lost since names the reading that last met it; one 
 SELECT pg_temp.ok('ranks are 1..n without a tie', (SELECT array_agg(rank ORDER BY rank) = array_agg(n ORDER BY n)
   FROM (SELECT rank, row_number() OVER ()::int AS n FROM public.v_stack_needs_open) x));
 
+-- The question being built comes first (20261230023500). B is being built: its text fold completes nothing and would rank
+-- below the repair that completes C. The latest version decides: D was being built once and is not now.
+CREATE TABLE public.stacks (stack_id text, version integer, status text, PRIMARY KEY (stack_id, version));
+INSERT INTO public.stacks VALUES ('A', 1, 'measured'), ('B', 1, 'measured'), ('B', 2, 'building'), ('C', 1, 'showable'), ('D', 1, 'building'), ('D', 2, 'measured'), ('E', 1, 'measured');
+GRANT SELECT ON public.stacks TO service_role;
+SELECT array_agg(object ORDER BY rank) AS order_before FROM public.v_stack_needs_open \gset
+\ir ../migrations/20261230023500_stack_needs_open_building_first.sql
+SELECT pg_temp.ok('what the question being built waits on ranks first, the rest keep their order',
+  (SELECT array_agg(object ORDER BY rank) FROM public.v_stack_needs_open) = '{bids.bidder,"text fold",C,paper.at}'
+  AND (SELECT building = '{B}' FROM public.v_stack_needs_open WHERE object = 'text fold')
+  AND (SELECT building = '{}' FROM public.v_stack_needs_open WHERE object = 'paper.at'));
+SELECT pg_temp.ok('nothing else about a row changes', (SELECT completes = '{}' AND waiting = '{B,D}' FROM public.v_stack_needs_open WHERE object = 'text fold')
+  AND (SELECT count(*) = cardinality(:'order_before'::text[]) FROM public.v_stack_needs_open));
+UPDATE public.stacks SET status = 'measured' WHERE stack_id = 'B';
+SELECT pg_temp.ok('with nothing being built the order is the old one', (SELECT array_agg(object ORDER BY rank) FROM public.v_stack_needs_open) = :'order_before'::text[]);
+UPDATE public.stacks SET status = 'building' WHERE stack_id = 'B' AND version = 2;
+SET ROLE service_role;
+SELECT pg_temp.ok('service_role still reads it', (SELECT count(*) > 0 FROM public.v_stack_needs_open));
+RESET ROLE;
+SELECT pg_temp.ok('visitors still cannot', NOT has_table_privilege('anon', 'public.v_stack_needs_open', 'SELECT') AND NOT has_table_privilege('authenticated', 'public.v_stack_needs_open', 'SELECT'));
+SELECT pg_temp.ok('it runs with the reader''s own permissions', (SELECT 'security_invoker=true' = ANY (reloptions) FROM pg_class WHERE oid = 'public.v_stack_needs_open'::regclass));
+\ir ../migrations/20261230023500_stack_needs_open_building_first.sql
+\ir ../rollbacks/20261230023500_stack_needs_open_building_first_down.sql
+SELECT pg_temp.ok('the rollback restores the old list, its order and its access', (SELECT array_agg(object ORDER BY rank) FROM public.v_stack_needs_open) = :'order_before'::text[]
+  AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'v_stack_needs_open' AND column_name = 'building')
+  AND has_table_privilege('service_role', 'public.v_stack_needs_open', 'SELECT') AND NOT has_table_privilege('anon', 'public.v_stack_needs_open', 'SELECT')
+  AND obj_description('public.v_stack_needs_open'::regclass) IS NOT NULL);
+
 SELECT pg_temp.ok('the change log holds the two changes and no first readings', (SELECT count(*) = 2 FROM public.v_stack_need_changes));
 SELECT pg_temp.ok('a lost need', (SELECT change = 'lost' AND verdict_was = 'present' AND verdict = 'partial' AND prior_measured_at = '2026-12-01'
   AND evidence ->> 'reason' = 'filled below 0.9' FROM public.v_stack_need_changes WHERE stack_id = 'A'));
