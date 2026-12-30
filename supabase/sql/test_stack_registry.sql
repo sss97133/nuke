@@ -684,4 +684,36 @@ SELECT pg_temp.ok('re-applying the v3 file adds nothing',
   (SELECT count(*) FROM public.stacks WHERE stack_id = 'SA') = 3
   AND (SELECT count(*) FROM public.stack_needs WHERE stack_id = 'SA') = 39);
 
+-- The bid questions move to the shared bid record (20261230004500) ----------------------------------------------------
+-- Checks: S03, S09, S21 and SA each gain one version with as many needs as the last; no current need reads bat_bids; the
+-- bidder key, lot key and bid clock name external_auction_bids; SA counts seller and winner keys over the lots that name
+-- one; everything not about bids is carried unchanged; earlier versions stay; the replay adds nothing.
+\ir ../migrations/20261230004500_stacks_read_shared_bid_record.sql
+SELECT pg_temp.ok('S03, S09 and S21 are at version 2 and SA at version 4, each superseding the version before',
+  (SELECT array_agg(stack_id || ' ' || version || ' ' || supersedes_version ORDER BY stack_id) FROM public.stacks
+    WHERE registered_by = 'claude-code (Opus 5.6), for the owner') = '{S03 2 1,S09 2 1,S21 2 1,SA 4 3}');
+SELECT pg_temp.ok('question, scoring, status, path and thesis are carried unchanged', NOT EXISTS (
+  SELECT 1 FROM public.stacks n JOIN public.stacks o ON o.stack_id = n.stack_id AND o.version = n.supersedes_version
+   WHERE n.registered_by = 'claude-code (Opus 5.6), for the owner'
+     AND (n.name, n.question, n.scoring, n.status, n.path, n.thesis_vein_id) IS DISTINCT FROM (o.name, o.question, o.scoring, o.status, o.path, o.thesis_vein_id)));
+SELECT pg_temp.ok('the reader takes the new versions with 2, 4, 2 and 18 needs and names no need on bat_bids',
+  (SELECT array_agg(stack_id || ' ' || n_needs ORDER BY stack_id) FROM public.v_stacks WHERE stack_id IN ('S03', 'S09', 'S21', 'SA')) = '{S03 2,S09 4,S21 2,SA 18}'
+  AND NOT EXISTS (SELECT 1 FROM public.stack_coverage(NULL) c CROSS JOIN LATERAL jsonb_array_elements(c.needs) n WHERE n ->> 'object' LIKE 'bat\_bids.%'));
+SELECT pg_temp.ok('the shared record holds the bidder key for three questions, the lot key for one and the clock for three',
+  (SELECT array_agg(object || ' ' || c ORDER BY object COLLATE "C") FROM (
+     SELECT object, count(*) AS c FROM public.stack_needs WHERE object LIKE 'external\_auction\_bids.%' GROUP BY object) x)
+  = '{"external_auction_bids.auction_event_id 1","external_auction_bids.bid_timestamp 3","external_auction_bids.bidder_external_identity_id 3"}');
+SELECT pg_temp.ok('SA counts its seller and winner keys over the lots that name one',
+  (SELECT array_agg(denominator ORDER BY denominator COLLATE "C") FROM public.stack_needs WHERE stack_id = 'SA' AND version = 4 AND denominator IS NOT NULL)
+  = '{auction_events.seller_name,auction_events.winning_bidder}');
+SELECT pg_temp.ok('every other need of the four is carried unchanged', (
+  SELECT count(*) = 17 FROM public.stack_needs n JOIN public.stacks s ON s.stack_id = n.stack_id AND s.version = n.version
+    JOIN public.stack_needs o ON o.stack_id = n.stack_id AND o.version = s.supersedes_version AND o.layer = n.layer AND o.object = n.object
+     AND (o.kind, o.denominator, o.fresh_within, o.note) IS NOT DISTINCT FROM (n.kind, n.denominator, n.fresh_within, n.note)
+   WHERE s.registered_by = 'claude-code (Opus 5.6), for the owner'));
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230004500_stacks_read_shared_bid_record.sql
+SELECT pg_temp.ok('re-applying the file adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs)
+  AND (SELECT count(*) = 4 FROM public.stacks WHERE stack_id = 'SA'));
+
 SELECT pg_temp.ok('done: stack registry contract', true);
