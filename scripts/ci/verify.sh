@@ -177,6 +177,8 @@ for rule in $DESIGN_RULES; do ratchet "design/$rule" "$(count_design $rule)" "$(
 # iOS visual ratchet lives in its own baseline (scripts/ci/ios-native-first-baseline.json).
 if python3 -I "$GD/ios-native-first.py" >"$CI_TMP_DIR/ci_ios_native.out" 2>&1; then grn "  ✓ iOS native-first lint (scripts/ci/ios-native-first-baseline.json)"
 else red "  ✗ iOS native-first lint REGRESSED (Color(hex), fixed font sizes, custom shadow/blur, hand-rolled tab bars)"; cat "$CI_TMP_DIR/ci_ios_native.out"; fail=1; fi
+if python3 "$ROOT/apps/nuke-capture-ios/scripts/generate_org_marks.py" --check >"$CI_TMP_DIR/ci_org_marks.out" 2>&1; then grn "  ✓ iOS logos match the organizations' logo set"
+else red "  ✗ iOS logos differ from nuke_frontend/public/org-marks"; cat "$CI_TMP_DIR/ci_org_marks.out"; fail=1; fi
 if secrets_ok; then grn "  ✓ secrets clean"; else red "  ✗ SECRET DETECTED"; cat "$CI_TMP_DIR/ci_sec.out"; fail=1; fi
 if bash "$ROOT/scripts/ci/migration-versions-unique.sh" >"$CI_TMP_DIR/ci_migration_versions.out" 2>&1; then grn "  ✓ migration versions unique"
 else red "  ✗ two migration files share a version"; cat "$CI_TMP_DIR/ci_migration_versions.out"; fail=1; fi

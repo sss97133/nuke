@@ -49,6 +49,22 @@ class Tests(unittest.TestCase):
         self.assertFalse(f['constraints'][0]['valid'])
         self.assertEqual(b['objects']['island.car']['incoming'][0]['source'],'public.car')
 
+    def test_related_evidence_is_separate_from_declared_needs(self):
+        ref=dict(stack_id='S4',version=2,question='Ready?')
+        trace=dict(schema='island',table='car',columns={},sources=['AGENTS.md:1'],
+                   related_to=ref,**{k:'test' for k in book.TRACE})
+        b=compile_book(fixture(),[trace])
+        q=book.packet(b,'S4')['question']
+        self.assertEqual(q['related_evidence'],['island.car'])
+        self.assertEqual(book.packet(b,'island.car')['related_question'],'S4')
+        self.assertEqual(b['objects']['island.car']['questions'],[])
+        self.assertEqual(q['needs'],compile_book(fixture())['questions']['S4']['needs'])
+        self.assertEqual(b['coverage']['all']['linked'],1)
+        for drift in (dict(version=3),dict(question='Different?'),dict(stack_id='S9')):
+            b=compile_book(fixture(),[dict(trace,related_to={**ref,**drift})])
+            self.assertNotIn('related_evidence',b['questions']['S4'])
+            self.assertIsNone(book.packet(b,'island.car')['related_question'])
+
     def test_partial_capture(self):
         d=fixture()
         d['fields'].pop()

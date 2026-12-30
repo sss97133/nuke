@@ -153,6 +153,16 @@ def link_paths(paths, objects, proposals):
         if ok and key not in objects[rel]['questions']: objects[rel]['questions'].append(key)
         path['needs'].append(dict(layer=p['layer'],kind=p['kind'],name=p['object'],
                                   relation=rel,present=ok if rel else None))
+    # A trace can help answer a question without becoming a declared need.
+    # Hide the link in both directions until a changed question is reviewed.
+    for relation, obj in objects.items():
+        ref=obj.get('trace',{}).get('related_to')
+        if not ref: continue
+        key=ref['stack_id']
+        path=result.get(key)
+        if path and (path['version'],path['question'])==(ref['version'],ref['question']):
+            path.setdefault('related_evidence',[]).append(relation)
+            obj['related_question']=key
     for row in proposals:
         key,version,question,role,decision,negative=row
         if key not in result or (str(result[key]['version']),result[key]['question'])!=(version,question):
@@ -244,7 +254,8 @@ def packet(book,key):
     obj=book['objects'][key]
     trace=obj.get('trace')
     return dict(at=book['at'],object=key,kind=obj['label'],native=obj['doc'],
-        proposed_trace=trace,questions={k:book['questions'][k]['question'] for k in obj['questions']},
+        proposed_trace=trace,related_question=obj.get('related_question'),
+        questions={k:book['questions'][k]['question'] for k in obj['questions']},
         keys=[x for x in obj['constraints'] if x['kind'] in ('p','f')],owners=obj['owners'],
         candidate_sources=obj.get('pointers'),observed_activity=obj.get('atlas'),
         next_check=trace['negative_case'] if trace else 'Verify a concrete reader and counterexample before assigning business purpose.',

@@ -253,7 +253,7 @@ struct GlassEmblemSheet: View {
                         }
                         Text(s.name).font(.nukeDetail.weight(.semibold)).foregroundStyle(.white)
                             .padding(.horizontal, NukeSpace.sm).padding(.vertical, 2)
-                            .glassEffect(.regular, in: .capsule)
+                            .nukePlate(in: Capsule(), onPhoto: true)
                     }
                 }
             }

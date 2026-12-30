@@ -300,7 +300,7 @@ struct VehicleDiscussionSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 14) {
                 if let url = VehicleFirstScreen.sourceMarkURL(label: listingSource) {
-                    NukeSourceLogo(url: url, name: listingSource, height: 32, plainFallback: true)
+                    NukeSourceLogo(url: url, name: listingSource, height: 32)
                 }
                 EvidenceSheetHeader(eyebrow: "Listing discussion",
                                     title: EvidenceWords.source(label: listingSource, url: scope.listingURL))
@@ -431,7 +431,7 @@ struct VehicleDiscussionSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .glassEffect(.regular, in: .rect(cornerRadius: 24)) // glass-control: comment bar
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }

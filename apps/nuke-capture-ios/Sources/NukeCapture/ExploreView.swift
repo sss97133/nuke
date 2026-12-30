@@ -407,7 +407,7 @@ private struct CarBrowser: View {
                     }
                     .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
                     .frame(width: 50, height: min(geometry.size.height, 140))
-                    .glassEffect(.regular, in: .capsule)
+                    .glassEffect(.regular, in: .capsule) // glass-control: Explore side bar
                     .padding(.horizontal, 4)
                 }
             }

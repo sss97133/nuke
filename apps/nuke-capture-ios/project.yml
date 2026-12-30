@@ -55,20 +55,6 @@ targets:
       # Use the same attributed period reference catalogue as the web profile.
       - path: ../../nuke_frontend/public/stacks/makes/vehicle-identities.json
         buildPhase: resources
-      # The ten venue marks shared with the web. BaT and Cars & Bids use native-size artwork in Resources.
-      - path: ../../nuke_frontend/public/source-logos
-        includes:
-          - barrett-jackson.png
-          - classiccars-com.png
-          - craigslist.png
-          - ebay-motors.png
-          - facebook_marketplace.png
-          - gateway-classic-cars.png
-          - gr-auto-gallery.png
-          - ksl.png
-          - mecum.png
-          - streetside-classics.png
-        buildPhase: resources
     dependencies:
       - package: Supabase
         product: Supabase
