@@ -78,6 +78,10 @@ Deno.test("sold after reserve not met: the record's price beats the high bid (ca
   assertEquals(r.highBid, 23000);
   assertEquals(r.highBidder, "nocera76");
   assertEquals(r.reserveNotMet, true);
+  // both facts keep their own amount and clock: the close, then the sale agreed six hours later
+  assertEquals(r.reserveNotMetAmount, 23000);
+  assertEquals(r.reserveNotMetAt, new Date(1744399079 * 1000).toISOString());
+  assertEquals(r.recordAt, new Date(1744420963 * 1000).toISOString());
 });
 
 Deno.test("canceled bids never count as bids or as the high bid", () => {
