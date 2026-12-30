@@ -348,6 +348,55 @@ def cover_checks(run, sql, definitions):
         check("ineligible cross-listing does not shrink the pool", sql(pool + excluded + ranks) == "10|5|10")
     check("included source still excludes itself", sql(pool + fixture("vehicle_events",
           source_platform="'craigslist'::text") + ranks) == "9||10")
+    # A priced dealer listing is outside the asking pool even when it predates
+    # the price calculation. Ten genuine comparables must still give a rank.
+    contributors = "supabase/migrations/20261230041534_classified_ask_contributors.sql"
+    reverse = "supabase/rollbacks/20261230041534_classified_ask_contributors_down.sql"
+    signature = """select oid,md5(prosrc),proacl,prosecdef,provolatile,proconfig
+        from pg_proc where oid='classified_asks_live_compute(uuid[])'::regprocedure"""
+    before_peers = sql(signature)
+    dealer = fixture("vehicle_events", source_platform="'classiccars'::text")
+    compare = f"""select card#>>'{{position,basis}}',card#>>'{{position,share}}',
+        card#>>'{{position,asked,thin}}',card#>>'{{position,asked,p50}}'
+        from classified_asks_live_compute(array[{vid}]);rollback"""
+    original = f"""select md5((card-'position'-'merit')::text),card#>'{{position,sold}}',
+        sold_positioned,source_platform,current_price,observation_id
+        from classified_asks_live_compute(array[{vid}]);rollback"""
+    kept = sql(pool + dealer + original)
+    check("old dealer count loses a real comparable", sql(pool + dealer + ranks) == "9||10")
+    run("-f", contributors, "-f", contributors)
+    check("dealer retains the tenth comparable", sql(pool + dealer + ranks) == "10|5|10")
+    check("dealer rank has the full denominator", sql(pool + dealer + compare).startswith("asked|0.500|false|"))
+    check("other card and sale facts survive", sql(pool + dealer + original) == kept)
+    check("dealer potential self through Marketplace", sql(pool + dealer + peer + ranks) == "||")
+    for excluded in [peer.replace("2 days", "380 days"), peer.replace("'active'", "'blocked'"),
+                     peer.replace("'active'", "'duplicate'"), peer.replace("7500::numeric", "0::numeric")]:
+        check("ineligible peer keeps dealer comparison", sql(pool + dealer + excluded + ranks) == "10|5|10")
+    for source in ("ebay_motors", "GR Auto Gallery", "Streetside Classics", "gatewayclassiccars",
+                   "www.gatewayclassiccars.com"):
+        outside = fixture("vehicle_events", source_platform=f"'{source}'::text")
+        check("outside pool " + source, sql(pool + outside + ranks) == "10|5|10")
+    for source in ("facebook_marketplace", "craigslist", "ksl"):
+        inside = fixture("vehicle_events", source_platform=f"'{source}'::text")
+        check("contributor excludes itself " + source, sql(pool + inside + ranks) == "9||10")
+    # The expired auction at fixture 3 can represent a prior eligible ask on
+    # the same vehicle. It contributes to the array but cannot win the live ad.
+    earlier = "'00000000-0000-4000-8000-000000000003'::uuid"
+    def paired(source, clock):
+        return fixture("vehicle_events",
+                       vehicle_id=f"case when vehicle_id={earlier} then {vid} else vehicle_id end",
+                       source_platform=f"case when vehicle_id={earlier} then '{source}' else 'classiccars' end",
+                       created_at=f"case when vehicle_id={earlier} then {clock} else created_at end")
+    check("dealer could match its own prior KSL ask",
+          sql(pool + paired("ksl", "current_date - 365") + ranks) == "||")
+    for source, clock in [("ksl", "current_date - 366"), ("craigslist", "current_date"),
+                          ("ebay_motors", "current_date - 3")]:
+        check("outside the asking window or source " + source,
+              sql(pool + paired(source, clock) + ranks) == "10|5|10")
+    run("-f", reverse, "-f", reverse)
+    check("dealer rollback restores exact function and access", sql(signature) == before_peers)
+    check("dealer rollback restores prior comparison", sql(pool + dealer + ranks) == "9||10")
+
     pages = "supabase/migrations/20261214022200_classified_first_pages.sql"
     clocks = """select vehicle_id,event_id,folded_at,witnessed_at,listed_at,live_until,current_price,
         card-'image'-'position'-'merit' from classified_asks_live order by vehicle_id"""
