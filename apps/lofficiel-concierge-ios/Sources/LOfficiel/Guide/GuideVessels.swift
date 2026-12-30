@@ -171,8 +171,21 @@ struct IslandVessel: Codable, Identifiable, Hashable {
         guard let raw, let d = LooseDate.parse(raw) else { return nil }
         let f = DateFormatter()
         f.timeZone = TimeZone(identifier: "UTC")
-        f.setLocalizedDateFormatFromTemplate("d MMM yyyy")
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "d MMM yyyy"
         return f.string(from: d)
+    }
+    /// "Open Waters AIS (https://…). AISHub (https://…)" with each name as the link to its own page.
+    static func linked(_ credit: String) -> AttributedString {
+        var out = AttributedString()
+        for match in credit.matches(of: /([^.()]+?)\s*\((https?:\/\/[^)\s]+)\)/) {
+            var name = AttributedString(match.1.trimmingCharacters(in: .whitespaces))
+            name.link = URL(string: String(match.2))
+            name.underlineStyle = .single
+            if !out.characters.isEmpty { out += AttributedString(", ") }
+            out += name
+        }
+        return out.characters.isEmpty ? AttributedString(credit) : out
     }
 }
 
@@ -344,7 +357,7 @@ struct VesselSheet: View {
                 }
             }
         }
-        .sheet(isPresented: $asks) { NavigationStack { VesselRequest(vessel: vessel) }.presentationDetents([.medium, .large]) }
+        .sheet(isPresented: $asks) { NavigationStack { VesselRequest(vessel: vessel) } }
     }
 
     @ViewBuilder private var photos: some View {
@@ -391,16 +404,13 @@ struct VesselSheet: View {
         PagePart(label: "Charter", gap: 12) {
             if let rate = vessel.weeklyRate {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(rate).font(Edition.title).monospacedDigit()
+                    Text(rate).font(.avenir(20, .semibold)).monospacedDigit()
                     Text(vessel.rateNote).font(.caption).foregroundStyle(.secondary)
                 }.accessibilityElement(children: .combine).accessibilityIdentifier("vessel.rate")
             } else if vessel.charter_status == "offered" {
                 Text("Offered for charter, rate on request").font(.subheadline)
             }
-            Button { Haptics.press(); asks = true } label: {
-                Text("Ask about a charter").font(.avenir(16, .semibold)).frame(maxWidth: .infinity).padding(.vertical, 12)
-            }
-            .buttonStyle(.glassProminent).tint(Color.lofficielRed).accessibilityIdentifier("vessel.ask")
+            HouseButton(title: "Ask about a charter") { Haptics.press(); asks = true }.accessibilityIdentifier("vessel.ask")
             if let company = vessel.charter_company {
                 LabeledContent("Broker") { page(company, vessel.charter_source_url) }
             }
@@ -452,21 +462,18 @@ struct VesselSheet: View {
     }
 
     private var heard: some View {
-        PagePart(label: "Heard here", note: [vessel.coordinate == nil ? "Heard by the yacht’s own radio signal." :
-                                                "Position from the yacht’s own radio signal. It may have moved since.", vessel.position_credit]
-                    .compactMap { $0 }.joined(separator: " ")) {
-            LabeledContent("Last heard here") {
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(AsOf.relative(vessel.lastHeard))
-                    Text(AsOf.absolute(vessel.lastHeard)).font(.caption).foregroundStyle(.secondary)
-                }
-            }
+        PagePart(label: "Heard here") {
             if let first = vessel.firstHeard {
-                LabeledContent(vessel.pastVisit ? "First heard on that visit" : "First heard this visit", value: first.formatted(.dateTime.day().month(.wide)))
+                LabeledContent(vessel.pastVisit ? "First heard on that visit" : "First heard this visit",
+                               value: IslandDay.label(IslandDay.key(first), "d MMM yyyy"))
             }
             if let before = LooseDate.parse(vessel.previous_visit) {
-                LabeledContent("Visit before that", value: before.formatted(.dateTime.day().month(.wide).year()))
+                LabeledContent("Visit before that", value: IslandDay.label(IslandDay.key(before), "d MMM yyyy"))
             }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(vessel.coordinate == nil ? "Heard by the yacht’s own radio signal." : "Position from the yacht’s own radio signal.")
+                if let credit = vessel.position_credit { Text(IslandVessel.linked(credit)).tint(Color.roomInkSoft) }
+            }.font(.caption).foregroundStyle(.secondary).padding(.top, 10)
         }
     }
 

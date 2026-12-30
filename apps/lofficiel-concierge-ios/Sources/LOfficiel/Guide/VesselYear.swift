@@ -149,12 +149,12 @@ struct VesselRequest: View {
                         .accessibilityIdentifier("yacht.request.promise")
                 }
                 Section {
-                    Button { send() } label: {
-                        HStack { Text(requests.sendLabel); if sending { Spacer(); ProgressView() } }
-                    }.disabled(sending).accessibilityIdentifier("yacht.request.send")
-                }
+                    HouseButton(title: requests.sendLabel, busy: sending) { send() }
+                        .disabled(sending).accessibilityIdentifier("yacht.request.send")
+                }.houseRow()
             }
         }
+        .houseForm().font(.avenir(16)).tint(.roomRed)
         .navigationTitle(vessel.title).navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         .environment(\.timeZone, IslandDay.zone)

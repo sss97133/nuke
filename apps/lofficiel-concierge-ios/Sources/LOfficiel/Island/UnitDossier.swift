@@ -58,7 +58,7 @@ struct UnitDossier: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                    Button { dismiss() } label: { Image(systemName: "xmark") }.tint(.primary)
                         .accessibilityLabel("Close").accessibilityIdentifier("dossier.close")
                 }
             }
@@ -168,8 +168,12 @@ struct UnitDossier: View {
 
     @ViewBuilder private var villaSections: some View {
         if reading && nights.isEmpty && rates.isEmpty { ProgressView("Reading calendars and rates…").padding(.top, 26) }
-        if !nights.isEmpty {
+        if nights.contains(where: { PinState(loose: $0.state) != .unknown }) || (!rates.isEmpty && !nights.isEmpty) {
             NightStrip(nights: nights, selection: $selectedNight) { openDatum = $0 }
+        } else if !nights.isEmpty {
+            // Sixty grey squares would say the same thing sixty times.
+            Text("No agency publishes this villa’s calendar. The house can ask for your dates.")
+                .font(.subheadline).padding(.top, 18).accessibilityIdentifier("dossier.noCalendar")
         }
         request.padding(.top, 18)
         if !rates.isEmpty {
@@ -418,11 +422,18 @@ struct NightStrip: View {
 /// Only an explicit date range and matching bedroom count support the lead price list.
 /// Preserve overlapping seasons and currencies without inferring which one applies.
 struct VillaRates: View {
+    /// One agency's price for one season. The same season in a second currency is the same line.
     private struct Offer: Identifiable {
         let id: Int
-        let rate: IslandLive.RateRow
+        var rates: [IslandLive.RateRow]
         let rooms: Int?
+        var rate: IslandLive.RateRow { rates[0] }
         var agency: String { rate.agency ?? rate.host ?? "Agency" }
+        func takes(_ r: IslandLive.RateRow, rooms: Int?) -> Bool {
+            r.currency != nil && !rates.contains { $0.currency == r.currency } && self.rooms == rooms
+                && r.agency == rate.agency && r.host == rate.host && r.season_label == rate.season_label
+                && r.season_start == rate.season_start && r.season_end == rate.season_end && r.min_nights == rate.min_nights
+        }
     }
     let rates: [IslandLive.RateRow]
     let bedrooms: Int?
@@ -431,24 +442,36 @@ struct VillaRates: View {
 
     private var groups: (matched: [Offer], unknown: [Offer], other: [Offer]) {
         var matched: [Offer] = [], unknown: [Offer] = [], other: [Offer] = []
-        for (index, r) in rates.enumerated() {
-            let item = Offer(id: index, rate: r, rooms: r.roomCount)
-            if !r.covers(date) { other.append(item) }
-            else if bedrooms == nil || item.rooms == nil { unknown.append(item) }
-            else if item.rooms == bedrooms { matched.append(item) }
-            else { other.append(item) }
+        func add(_ r: IslandLive.RateRow, _ index: Int, to list: inout [Offer]) {
+            let rooms = r.roomCount
+            if let at = list.firstIndex(where: { $0.takes(r, rooms: rooms) }) { list[at].rates.append(r) }
+            else { list.append(Offer(id: index, rates: [r], rooms: rooms)) }
         }
-        return (matched, unknown, other)
+        for (index, r) in rates.enumerated() {
+            if !r.covers(date) { add(r, index, to: &other) }
+            else if bedrooms == nil || r.roomCount == nil { add(r, index, to: &unknown) }
+            else if r.roomCount == bedrooms { add(r, index, to: &matched) }
+            else { add(r, index, to: &other) }
+        }
+        return (cheapestFirst(matched), unknown, other)
+    }
+
+    /// In the currency most of them quote. An agency that quotes only another one comes after.
+    private func cheapestFirst(_ list: [Offer]) -> [Offer] {
+        let quoted = Dictionary(grouping: list.flatMap(\.rates).compactMap(\.currency)) { $0 }.mapValues(\.count)
+        let common = quoted.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+        func amount(_ item: Offer) -> Double { item.rates.first { $0.currency == common }?.rate_per_night?.value ?? .infinity }
+        return list.sorted { (amount($0), $0.id) < (amount($1), $1.id) }
     }
 
     var body: some View {
         let result = groups
-        PagePart(label: "Rates by agency · " + IslandDay.label(date, "EEE d MMM"), gap: 10) {
+        PagePart(label: "Price a night · " + IslandDay.label(date, "EEE d MMM"), gap: 10) {
             if rates.count >= 1000 { Text("Showing the first 1,000 published rates.").font(.caption) }
             if result.matched.isEmpty {
                 Text("No rate confirms both this date and bedroom count.").font(.subheadline)
             } else {
-                offers(result.matched)
+                offers(result.matched, sameRooms: true)
             }
             if !result.unknown.isEmpty {
                 DisclosureGroup("For this date, bedrooms unconfirmed (\(result.unknown.count))") {
@@ -467,24 +490,28 @@ struct VillaRates: View {
         .accessibilityIdentifier("dossier.rates")
     }
 
-    private func offers(_ list: [Offer]) -> some View {
-        LazyVStack(alignment: .leading, spacing: 12) {
+    private func offers(_ list: [Offer], sameRooms: Bool = false) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(list) { item in
-                offer(item)
+                offer(item, sameRooms: sameRooms)
+                Divider()
             }
         }
     }
 
-    private func offer(_ item: Offer) -> some View {
+    private func offer(_ item: Offer, sameRooms: Bool) -> some View {
         let r = item.rate
         let rooms = item.rooms.map { "\($0) " + ($0 == 1 ? "bedroom" : "bedrooms") } ?? "Bedrooms unspecified"
         let dates = r.season_start.flatMap { start in r.season_end.map { end in
             IslandDay.label(start, start.prefix(4) == end.prefix(4) ? "d MMM" : "d MMM yyyy") + " – " + IslandDay.label(end, "d MMM yyyy")
         } } ?? "Dates unconfirmed"
-        let minimum = r.min_nights.map { "Minimum \($0) " + ($0 == 1 ? "night" : "nights") }
+        let minimum = r.min_nights.flatMap { $0 > 1 ? "Minimum \($0) nights" : nil }
         let terms = [rooms, r.season_label, minimum].compactMap { $0 }.joined(separator: " · ")
-        let value = price(r.rate_per_night?.value, r.currency) + " / night"
-        let total = price(r.rate?.value, r.currency) + (r.rate_unit.map { " / " + $0 } ?? "")
+        // Every price here is for the page's own bedroom count, so a line doesn't repeat it.
+        let line = [sameRooms ? nil : rooms, r.season_label, minimum, dates].compactMap { $0 }.joined(separator: " · ")
+        let night = item.rates.map { price($0.rate_per_night?.value, $0.currency) }.joined(separator: " · ")
+        let value = night + " / night"
+        let total = item.rates.map { price($0.rate?.value, $0.currency) + ($0.rate_unit.map { " / " + $0 } ?? "") }.joined(separator: "\n")
         return Button {
             onTap(Datum(key: "rate.\(item.id)", label: item.agency + " rate", value: value,
                         definition: [terms, dates, total].joined(separator: "\n"),
@@ -492,12 +519,18 @@ struct VillaRates: View {
                         sourceURL: r.source_url.flatMap(URL.init(string:))))
         } label: {
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.agency).font(.subheadline.weight(.semibold))
-                Text(value).monospacedDigit().font(.subheadline)
-                Text(terms).font(.caption).foregroundStyle(.secondary)
-                Text(dates).font(.caption).foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(item.agency).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(night).fontWeight(.semibold).lineLimit(1)
+                    }
+                    VStack(alignment: .leading, spacing: 2) { Text(item.agency); Text(night).fontWeight(.semibold) }
+                }.font(.subheadline).monospacedDigit()
+                Text(line).font(.caption).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

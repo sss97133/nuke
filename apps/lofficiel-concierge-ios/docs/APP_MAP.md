@@ -216,9 +216,12 @@ publication). The header's status dot is green while that poll answers.
   available. Tap one of the next 60 nights (`v_unit_nights`) to see how many
   listing calendars cover it, what the mark means and when the data was read.
   A blocked date can reflect a hold, a private stay or a reservation. Tapping a date
-  also selects it for rates and the request form. Agency rates (`v_unit_rates`)
-  match the date and bedroom count, with other seasons and configurations
-  expandable. Listings come from `v_unit_listing`.
+  also selects it for rates and the request form. **Price a night** lists what each
+  agency publishes for that date and bedroom count (`v_unit_rates`), cheapest first in
+  the currency most of them quote. One season quoted in two currencies is one line.
+  Other seasons and configurations expand. A villa whose calendar nobody publishes
+  says so in one line, without squares (58 of 528 on 30 December). Listings come from
+  `v_unit_listing`.
   Restaurants show tonight's fill, the usual pace and the organization record.
   Events show time and place. The harbour explains berths. Nearby dining and
   events open their own dossiers.
@@ -323,6 +326,11 @@ how to ask. They share one page.
 - **`PageFacts`**: a fact and its value on one line.
 - Order: picture or model, name, what is true now, the request, the year or the calendar, the facts, the record behind them.
 - `PlacePage`, `UnitDossier` (H5) and `VesselSheet` are built from these. A new kind of page uses them too.
+- **`HouseButton`**: the one red action on a page, and the one that ends a form. A page has a single one.
+- **`houseForm()`**: a form is a sheet of paper over the page, with white rows, never see-through. The table and villa
+  request, the charter request and the Requests list all use it.
+- A credit is the name of who said it, and the name is the link.
+- A time under a minute old reads "just now".
 
 ## G3 — 3D exteriors
 
