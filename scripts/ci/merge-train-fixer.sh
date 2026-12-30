@@ -22,8 +22,8 @@ tell_once() {  # tell_once <key> <text>: one notification on this Mac for each k
 [ -f $D/FIXER_OFF ] && exit 0
 if [ -f $LOCK ] && [ $(( $(date +%s) - $(stat -f %m $LOCK) )) -lt 5400 ]; then echo "$(stamp) skip: a fixer run is active" >> $LOG; exit 0; fi
 today=$(date +%Y-%m-%d)
-runs=$(grep -c "^$today.* run:" $D/fixer.runs 2>/dev/null || echo 0)
-[ "$runs" -ge 8 ] && { echo "$(stamp) skip: 8 runs today" >> $LOG; exit 0; }
+runs=$(grep -c "^$today.* run:" $D/fixer.runs 2>/dev/null)
+[ "${runs:-0}" -ge 8 ] && { echo "$(stamp) skip: 8 runs today" >> $LOG; exit 0; }
 
 ROOT=${0:A:h:h:h}
 cd $HOME/nuke || exit 1
