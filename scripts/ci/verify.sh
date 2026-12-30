@@ -126,6 +126,11 @@ if node --test "$ROOT/scripts/ci/pr-title-check.test.mjs" >"$CI_TMP_DIR/ci_pr_ti
 else red "  ✗ PR title check contract FAILED"; cat "$CI_TMP_DIR/ci_pr_title_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/merge-train.test.mjs" "$ROOT/scripts/ci/merge-when-green.test.mjs" >"$CI_TMP_DIR/ci_merge_train_tests.out" 2>&1; then grn "  ✓ merge train contract"
 else red "  ✗ merge train contract FAILED"; cat "$CI_TMP_DIR/ci_merge_train_tests.out"; fail=1; fi
+# The repair agent's starter runs on the owner's Mac only (zsh, BSD date and stat).
+if [[ "$(uname)" == Darwin ]]; then
+  if "$ROOT/scripts/ci/merge-train-fixer.test.sh" >"$CI_TMP_DIR/ci_merge_train_fixer_tests.out" 2>&1; then grn "  ✓ merge train fixer contract"
+  else red "  ✗ merge train fixer contract FAILED"; cat "$CI_TMP_DIR/ci_merge_train_fixer_tests.out"; fail=1; fi
+fi
 # Hint only, never fails: the branch's open PR title against the pre-deploy-check.yml gate. Skipped in Actions, which runs the gate.
 if [[ -z "${GITHUB_ACTIONS:-}" ]] && command -v gh >/dev/null 2>&1; then
   title_hint="$(cd "$ROOT" && node scripts/ci/pr-title-check.mjs --warn 2>/dev/null || true)"
