@@ -1,21 +1,6 @@
+import { type InboxEmail, useInboxReply } from '../../hooks/useInboxReply';
 import React, { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
-
-type InboxEmail = {
-  id: string;
-  email_id: string;
-  from_address: string;
-  from_name: string | null;
-  to_address: string;
-  subject: string;
-  body_text: string | null;
-  body_html: string | null;
-  attachments: any[];
-  status: 'unread' | 'read' | 'replied' | 'archived' | 'spam';
-  received_at: string;
-  replied_at: string | null;
-  replied_by: string | null;
-};
 
 type Filter = 'all' | 'unread' | 'read' | 'replied' | 'archived';
 
@@ -34,8 +19,6 @@ export default function AdminInbox() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>('all');
   const [mailboxFilter, setMailboxFilter] = useState<string>('all');
-  const [replyText, setReplyText] = useState('');
-  const [sending, setSending] = useState(false);
   const [counts, setCounts] = useState<Record<string, { total: number; unread: number }>>({});
 
   const fetchEmails = useCallback(async () => {
@@ -99,13 +82,13 @@ export default function AdminInbox() {
 
   const openEmail = async (email: InboxEmail) => {
     setSelected(email);
-    setReplyText('');
     if (email.status === 'unread') {
       await supabase
         .from('contact_inbox')
         .update({ status: 'read', read_at: new Date().toISOString() })
-        .eq('id', email.id);
-      setEmails(prev => prev.map(e => e.id === email.id ? { ...e, status: 'read' } : e));
+        .eq('id', email.id)
+        .eq('status', 'unread');
+      setEmails(prev => prev.map(e => e.id === email.id && e.status === 'unread' ? { ...e, status: 'read' } : e));
       fetchCounts();
     }
   };
@@ -124,29 +107,12 @@ export default function AdminInbox() {
     fetchCounts();
   };
 
-  const sendReply = async () => {
-    if (!selected || !replyText.trim()) return;
-    setSending(true);
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const res = await supabase.functions.invoke('reply-email', {
-        body: {
-          inbox_id: selected.id,
-          reply_text: replyText,
-        },
-      });
-      if (res.error) throw res.error;
-      setSelected(prev => prev ? { ...prev, status: 'replied' } : null);
-      setEmails(prev => prev.map(e => e.id === selected.id ? { ...e, status: 'replied' as const } : e));
-      setReplyText('');
-      fetchCounts();
-    } catch (err) {
-      console.error('Reply failed:', err);
-      alert('Failed to send reply');
-    } finally {
-      setSending(false);
-    }
-  };
+  const { replyText, setReplyText, sending, canSend, sendReply, notice, checkRecord } =
+    useInboxReply(selected?.id, id => {
+      setSelected(prev => prev?.id === id ? { ...prev, status: 'replied' } : prev);
+      setEmails(prev => prev.map(e => e.id === id ? { ...e, status: 'replied' as const } : e));
+      void fetchCounts();
+    });
 
   const totalUnread = Object.values(counts).reduce((sum, c) => sum + c.unread, 0);
 
@@ -382,7 +348,7 @@ export default function AdminInbox() {
               {selected.attachments && selected.attachments.length > 0 && (
                 <div style={{ marginTop: 16, padding: '8px 12px', background: 'var(--surface)'}}>
                   <div style={{ fontSize: '11px', color: 'var(--text-disabled)', marginBottom: 4 }}>ATTACHMENTS ({selected.attachments.length})</div>
-                  {selected.attachments.map((att: any, i: number) => (
+                  {selected.attachments.map((att, i) => (
                     <div key={i} style={{ fontSize: '12px', color: 'var(--text)' }}>
                       {att.filename} ({att.content_type})
                     </div>
@@ -409,19 +375,29 @@ export default function AdminInbox() {
                   boxSizing: 'border-box',
                 }}
               />
+              {notice && (
+                <div role="status" className="k-body">
+                  {notice}
+                  {checkRecord && (
+                    <button type="button" disabled={sending} onClick={checkRecord} className="btn-base">
+                      Check record
+                    </button>
+                  )}
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8 }}>
                 <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>
                   Replying from {selected.to_address}
                 </span>
                 <button
                   onClick={sendReply}
-                  disabled={sending || !replyText.trim()}
+                  disabled={!canSend}
                   style={{
                     padding: '5px 16px',
                     fontSize: '12px',
-                    background: replyText.trim() ? 'var(--accent)' : 'var(--surface)',
-                    color: replyText.trim() ? 'var(--bg)' : 'var(--text-secondary)',
-                    border: 'none', cursor: replyText.trim() ? 'pointer' : 'default',
+                    background: canSend ? 'var(--accent)' : 'var(--surface)',
+                    color: canSend ? 'var(--bg)' : 'var(--text-secondary)',
+                    border: 'none', cursor: canSend ? 'pointer' : 'default',
                   }}
                 >
                   {sending ? 'sending...' : 'send reply'}

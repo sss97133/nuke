@@ -91,5 +91,60 @@
       "request_observation_id": "Links a posted request to the original signed vehicle observation. Earlier work orders may lack this link.",
       "request_visibility": "Controls inclusion in open discovery. Invitation-only listing exclusion alone does not provide blanket record privacy."
     }
+  },
+  {
+    "schema": "public",
+    "table": "contact_inbox",
+    "purpose": "One inbound enquiry. Staff need to know whether a reply was recorded for this particular message before they discard a draft.",
+    "writer": "reply-email sends through the existing outbound gate. For a provider acceptance with a receipt, it checks the previous receipt and status before updating this message. The initial inbound writer is outside this check.",
+    "reader": "Team Inbox and Admin Inbox use the signed-in contact_inbox reader to compare the original inbox ID, provider receipt and replied status. Check record only reads the row.",
+    "decision": "May the client mark this message replied and clear the submitted text?",
+    "limits": "The row holds the latest reply. It proves neither delivery to the recipient nor a complete history. A competing send can reach the provider before a conditional update fails. Drafts are local to the mounted inbox.",
+    "negative_case": "A hold, missing receipt, failed update or different receipt leaves the draft in place. A late confirmation must leave another message and any newer edit intact.",
+    "sources": [
+      "supabase/migrations/20260224_contact_inbox.sql:32",
+      "supabase/migrations/20261014213000_close_signed_in_open_updates.sql:134",
+      "supabase/functions/reply-email/handler.ts:100",
+      "supabase/functions/reply-email/handler.ts:128",
+      "supabase/functions/reply-email/handler.test.ts:204",
+      "nuke_frontend/src/hooks/useInboxReply.ts:38",
+      "nuke_frontend/src/hooks/useInboxReply.ts:87",
+      "nuke_frontend/src/pages/TeamInbox.tsx:331",
+      "nuke_frontend/src/pages/admin/AdminInbox.tsx:111",
+      "nuke_frontend/src/pages/InboxReplies.test.tsx:119",
+      "nuke_frontend/src/pages/InboxReplies.test.tsx:148"
+    ],
+    "columns": {
+      "id": "Inbound record key used by both the provider handoff and signed-in verification.",
+      "status": "Current workflow state. A held reply does not advance it.",
+      "reply_resend_id": "Reference returned by the mail provider for the most recently recorded reply.",
+      "replied_at": "Timestamp written with a recorded reply. It is not a delivery timestamp.",
+      "replied_by": "Acting admin account when known. A service invocation can leave this null."
+    }
+  },
+  {
+    "schema": "public",
+    "table": "outbound_messages",
+    "purpose": "Retain a held or suppressed message and its decision separately from the enquiry it concerns.",
+    "writer": "sendOutbound records a hold for a recipient outside the configured audience in internal-only mode. Live email can go directly to the provider.",
+    "reader": "The approval path reads the exact held row for release. The inbox clients read the reply handler response and the original enquiry, not the contents of the outbox.",
+    "decision": "Was this message held, suppressed or released, and what can that establish for the requester?",
+    "limits": "A later release does not itself reconcile the inbox. This table is not a complete log of direct provider calls. No join on recipient or subject can establish the originating enquiry.",
+    "negative_case": "A hold with no stored outbox ID cannot be reported as a confirmed queue entry. An approved message has not necessarily been sent.",
+    "sources": [
+      "supabase/migrations/20261113160000_outbound_messages_gate.sql:13",
+      "supabase/functions/_shared/outbound.ts:276",
+      "supabase/functions/_shared/outbound.ts:314",
+      "supabase/functions/_shared/outbound.ts:337",
+      "supabase/functions/reply-email/handler.ts:100",
+      "nuke_frontend/src/pages/InboxReplies.test.tsx:136"
+    ],
+    "columns": {
+      "status": "Current outbox decision or send result. Approval and send are separate.",
+      "calling_function": "Function that requested the action.",
+      "provider_id": "Recorded provider receipt for a released message when available.",
+      "approved_at": "Time of the decision on the held message.",
+      "sent_at": "Time recorded for release, independent of recipient delivery."
+    }
   }
 ]
