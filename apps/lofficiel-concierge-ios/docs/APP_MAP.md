@@ -235,7 +235,10 @@ privatized events ... i have no clue how to investigate whats happening at eden 
   inside a hotel, map, Instagram and website. Reached from Search, a kind's list, a map pin or an event's page.
 - **What is around it**: the six nearest restaurants and beaches (`NearRow`, the same rows as on a villa's page), and
   **Villas in Flamands**: how many are free in that part of the island on the first night any is, opening the list on that
-  night with the same count.
+  night with the same count. That page has a stay of its own (`VillaStay` at a place), so looking there leaves the guest's
+  dates as they were.
+- **Practical** (`v_island_service`): emergency numbers, doctors, taxis, banks and the rest, each checked in a second source.
+  The groups stand by how soon a guest needs them, not by name; a group the app doesn't know yet comes last.
 - **A beach from above** (`Guide/FromAbove.swift`): no list has a photograph of a beach, so its page, row and tile show
   Apple's map imagery of it, on the page from over the sea towards the island. A published photograph replaces it.
 - **Data**: `public.v_island_place` (one row per place, address-grade points only). `Resources/IslandPlaces.json` is the
@@ -247,6 +250,8 @@ privatized events ... i have no clue how to investigate whats happening at eden 
 ## G2 — Find (`Guide/Find.swift`, `Guide/Villas.swift`, `Guide/YachtIndex.swift`), added 2026-12-29
 
 An empty Search lists what a guest can look for, each row with its live count, each opening a page of its own.
+A list whose rows can all change at once (villas, rental cars, tables, places, the map's own lists) stands in `PaperList`,
+Apple's list under the guide's margins. A lazy stack kept a row's old words after the row had moved to another part of the page.
 
 - **Tables tonight** (`TablesTonight`): times seen on booking pages in the last 26 hours, by hour. A row opens the place.
 - **Villas** (`VillaList`): the villas free for a stay. One bar per arrival day over the next 60 nights, from
