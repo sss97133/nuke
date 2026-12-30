@@ -880,7 +880,14 @@ struct GuideMap: View {
         } else if let id = origin == nil ? store.mapFocus : (fitAll ? nil : origin?.id), let event = mapped.first(where:{ $0.id == id }) {
             choose(event)
         } else if kind == nil, let event = mapped.first, places.count == 1 { choose(event) }
-        else {
+        else if kind == .villa {
+            // The villas from coast to coast, raised a little clear of the button at the foot.
+            let spots = live.pins.filter { $0.kind == .villa }, lat = spots.map(\.lat), lon = spots.map(\.lon)
+            let north = lat.max() ?? 17.921, south = lat.min() ?? 17.886, east = lon.max() ?? -62.791, west = lon.min() ?? -62.867
+            selection = nil
+            camera = .region(.init(center:.init(latitude:(north+south)/2-0.003,longitude:(east+west)/2),
+                                  span:.init(latitudeDelta:1.1*(north-south),longitudeDelta:1.1*(east-west))))
+        } else {
             selection = nil
             let lat = places.compactMap(\.latitude)
             // The Gustavia anchorage is west of every venue.

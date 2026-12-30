@@ -368,13 +368,16 @@ struct VillaDots: View {
 
     /// The screen point of each villa, and how wide its dot is.
     static func place(_ calendar:VillaCalendar,_ frame:MapFrame,in size:CGSize) -> (width:CGFloat,points:[CGPoint?]) {
-        let width = min(20,max(9,9 * sqrt(frame.pointsPerMetre(in:size) / 0.04)))
+        let width = min(20,max(5,7 * sqrt(frame.pointsPerMetre(in:size) / 0.043)))
         return (width,calendar.villas.map { villa in
             frame.point(.init(latitude:villa.pin.lat,longitude:villa.pin.lon),in:size).map {
                 CGPoint(x:$0.x + villa.aside.dx * width,y:$0.y + villa.aside.dy * width)
             }
         })
     }
+
+    private static func dot(_ at:CGPoint,_ wide:CGFloat) -> CGRect { CGRect(x:at.x - wide / 2,y:at.y - wide / 2,width:wide,height:wide) }
+    private static func ring(_ at:CGPoint,_ wide:CGFloat) -> Path { Path(ellipseIn:dot(at,wide)) }
 
     var body: some View {
         let stay = store.villaStay, answer = stay.answer
@@ -383,17 +386,18 @@ struct VillaDots: View {
             Canvas { context,size in
                 let (width,points) = Self.place(calendar,frame,in:size)
                 let bounds = CGRect(origin:.zero,size:size).insetBy(dx:-width,dy:-width)
-                var pale = Path(), green = Path()
+                var pale = Path(), green = [CGPoint]()
                 for (villa,point) in zip(calendar.villas,points) {
                     guard let point, bounds.contains(point) else { continue }
-                    let on = free.contains(villa.id), d = on ? width : width * 0.45
-                    let dot = CGRect(x:point.x - d / 2,y:point.y - d / 2,width:d,height:d)
-                    if on { green.addEllipse(in:dot) } else { pale.addEllipse(in:dot) }
+                    if free.contains(villa.id) { green.append(point) } else { pale.addEllipse(in:Self.dot(point,width * 0.45)) }
                 }
                 context.stroke(pale,with:.color(.black.opacity(0.35)),lineWidth:1)
                 context.fill(pale,with:.color(.white.opacity(0.75)))
-                context.stroke(green,with:.color(.white),lineWidth:3)
-                context.fill(green,with:.color(.green))
+                // One outline each, so villas side by side still count as several.
+                for point in green.sorted(by:{ $0.y < $1.y }) {
+                    context.fill(Self.ring(point,width + max(1.6,width * 0.24)),with:.color(.white))
+                    context.fill(Self.ring(point,width),with:.color(.green))
+                }
             }
             .accessibilityElement(children:.ignore)
             .accessibilityLabel("Villas on the map")

@@ -58,9 +58,9 @@ final class IslandProofTests: XCTestCase {
         app.launchEnvironment["LOFFICIEL_DEBUG_UNIT"] = "sbh-lurin-nirvana"
         app.launch()
         func reveal(_ id: String) -> XCUIElement {
-            let item = app.buttons[id].firstMatch
-            for _ in 0..<7 {
-                if item.wait(for: \.isHittable, toEqual: true, timeout: 1) { break }
+            let item = app.buttons[id].firstMatch, page = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 90)
+            for _ in 0..<9 {
+                if item.waitForExistence(timeout: 1), page.contains(CGPoint(x: item.frame.midX, y: item.frame.midY)) { break }
                 app.swipeUp()
             }
             return item
