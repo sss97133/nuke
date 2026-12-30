@@ -91,6 +91,9 @@ struct VehicleGalleryImage: Decodable, Identifiable {
     var source: String? = nil
     var photo_imported_at: String? = nil
     var photo_listing_url: String? = nil
+    /// Only where they were asked for: a day's photos can be filed on another car, and one can be a copy of another.
+    var vehicle_id: String? = nil
+    var duplicate_of: UUID? = nil
 
     /// The web gallery's population, applied to a vehicle_images query: the shared database
     /// predicate `vehicle_image_gallery_eligible` (gate null or approved, pending only with proven
@@ -3154,6 +3157,8 @@ struct DayDrillSheet: View {
     let day: DayRecord
     let analyze: (VehicleGalleryImage) -> AnalyzedPhoto
     var documents = 0
+    /// What the caller has to say about the photos, like another car they are filed under.
+    var note: String? = nil
     /// For a caller whose day is not a UTC day: its own reading of the day's photos.
     var read: (() async throws -> [VehicleGalleryImage])? = nil
     @Environment(\.dismiss) private var dismiss
@@ -3178,6 +3183,7 @@ struct DayDrillSheet: View {
                     if documents > 0, let vehicle = UUID(uuidString: vehicleId) {
                         GarageDocumentRows(vehicle: vehicle, date: day.day, count: documents)
                     }
+                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("day.photos.note") }
                     if !photos.isEmpty {
                         Text("\(photos.count) photo\(photos.count == 1 ? "" : "s") shown")
                             .font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary)

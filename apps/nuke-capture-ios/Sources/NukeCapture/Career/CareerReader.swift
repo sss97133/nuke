@@ -19,6 +19,8 @@ enum CareerReader {
         let read = await (map: map, names: names, days: days, records: records, refused: refused)
         if read.map != nil, read.names != nil { record.places = [:] }   // both are fresh, so nothing old stays
         if let map = read.map { record.take(map) } else { missed.insert(.places) }
+        record.indexed = false
+        if record.status == .notBuilt, await attempt({ try await indexed(user) }) == true { record.indexed = true }
         if let names = read.names { record.take(names.rows, user: user) }
         if let refused = read.refused { record.take(refused, user: user) } else { missed.insert(.work) }
         if let days = read.days { record.take(days.rows, total: days.total, user: user) } else { missed.insert(.work) }
@@ -42,6 +44,18 @@ enum CareerReader {
         return (record, missed)
     }
 
+    /// One call, given fifteen seconds: the session waits a minute for each, and an answer can need two. A late call is
+    /// cancelled and left behind, because waiting for it to notice can take as long as the call.
+    static func soon<T: Sendable>(_ limit: Duration = .seconds(15), _ call: @escaping () async throws -> T) async throws -> T {
+        let first = AsyncThrowingStream<T, Error> { stream in
+            let work = Task { do { stream.yield(try await call()); stream.finish() } catch { stream.finish(throwing: error) } }
+            let clock = Task { try? await Task.sleep(for: limit); stream.finish(throwing: URLError(.timedOut)) }
+            stream.onTermination = { _ in work.cancel(); clock.cancel() }
+        }
+        for try await answer in first { return answer }
+        throw CancellationError()
+    }
+
     private static func attempt<T: Sendable>(_ read: @Sendable () async throws -> T) async -> T? {
         do { return try await read() } catch {
             if !(error is CancellationError) { NSLog("NukeCapture career read failed: %@", String(describing: error)) }
@@ -50,7 +64,16 @@ enum CareerReader {
     }
 
     private static func map() async throws -> CareerMapWire {
-        try await SupabaseService.client.rpc("library_career_map").execute().value
+        try await soon { try await SupabaseService.client.rpc("library_career_map").execute().value }
+    }
+
+    /// Whether the server has an index of this person's library to make the map from.
+    private static func indexed(_ user: String) async throws -> Bool {
+        struct Row: Decodable { let user_id: String }
+        let rows: [Row] = try await soon {
+            try await SupabaseService.client.from("library_inventory").select("user_id").eq("user_id", value: user).limit(1).execute().value
+        }
+        return !rows.isEmpty
     }
 
     private static func places(_ user: String) async throws -> (rows: [CareerPlaceWire], total: Int) {
@@ -75,7 +98,7 @@ enum CareerReader {
         do {
             return try await pages(newest: "session_date", "session_id") {
                 SupabaseService.client.from("work_day_refusals")
-                    .select("session_id,user_id,vehicle_id,place_id,session_date,reason", count: $0)
+                    .select("session_id,user_id,vehicle_id,place_id,session_date,reason,said_at", count: $0)
                     .eq("user_id", value: user).is("superseded_at", value: nil)
             }.rows
         } catch let error as PostgrestError where error.code == "PGRST205" { return nil }
@@ -89,8 +112,8 @@ enum CareerReader {
         repeat {
             var asked: PostgrestTransformBuilder = try query(rows.isEmpty ? .exact : nil)
             if let date { asked = asked.order(date, ascending: false) }
-            let page: PostgrestResponse<[Row]> = try await asked.order(id, ascending: true)
-                .range(from: rows.count, to: rows.count + 999).execute()
+            let next = asked.order(id, ascending: true).range(from: rows.count, to: rows.count + 999)
+            let page: PostgrestResponse<[Row]> = try await soon { try await next.execute() }
             if rows.isEmpty { total = page.count ?? page.value.count }
             if page.value.isEmpty { break }
             rows += page.value
@@ -100,12 +123,14 @@ enum CareerReader {
 
     private static let sessionColumns = "id,user_id,vehicle_id,start_time,end_time,image_count,owner_confirmed_at,title"
 
-    private static func cars(_ ids: [String]) async throws -> [CareerCarWire] {
+    static func cars(_ ids: [String]) async throws -> [CareerCarWire] {
         var rows: [CareerCarWire] = []
         for start in stride(from: 0, to: ids.count, by: 100) {
-            rows += try await SupabaseService.client.from("vehicles")
-                .select("id,year,make,model,primary_image_url,deleted_at,merged_into_vehicle_id")
-                .in("id", values: Array(ids[start..<min(start + 100, ids.count)])).execute().value
+            let some = Array(ids[start..<min(start + 100, ids.count)])
+            rows += try await soon {
+                try await SupabaseService.client.from("vehicles").select("id,year,make,model,primary_image_url,deleted_at,merged_into_vehicle_id")
+                    .in("id", values: some).execute().value
+            }
         }
         return rows
     }
@@ -116,9 +141,11 @@ enum CareerReader {
     static func openDays(_ ids: [String], user: String) async throws -> [WorkDaySignEngine.WorkDay] {
         var rows: [CareerSessionWire] = []
         for start in stride(from: 0, to: ids.count, by: 100) {
-            rows += try await SupabaseService.client.from("work_sessions").select(sessionColumns)
-                .eq("user_id", value: user).is("owner_confirmed_at", value: nil)
-                .in("id", values: Array(ids[start..<min(start + 100, ids.count)])).execute().value
+            let some = Array(ids[start..<min(start + 100, ids.count)])
+            rows += try await soon {
+                try await SupabaseService.client.from("work_sessions").select(sessionColumns)
+                    .eq("user_id", value: user).is("owner_confirmed_at", value: nil).in("id", values: some).execute().value
+            }
         }
         var fresh = CareerRecord()
         fresh.take(rows, user: user)
@@ -133,10 +160,11 @@ enum CareerReader {
         }
     }
 
-    /// Takes a confirmation back. Returns how many days the server changed.
-    static func unconfirm(_ ids: [String]) async throws -> Int {
-        struct P: Encodable { let p_session_ids: [String]; let p_confirm = false }
-        return try await SupabaseService.client.rpc("confirm_work_sessions_bulk", params: P(p_session_ids: ids)).execute().value
+    /// Says days are right, or takes that back. Returns how many records the server changed.
+    static func confirm(_ ids: [String], _ yes: Bool) async throws -> Int {
+        struct P: Encodable { let p_session_ids: [String]; let p_confirm: Bool }
+        let params = P(p_session_ids: ids, p_confirm: yes)
+        return try await soon { try await SupabaseService.client.rpc("confirm_work_sessions_bulk", params: params).execute().value }
     }
 
     struct Answered: Decodable, Sendable {
@@ -146,7 +174,8 @@ enum CareerReader {
 
     /// Says days are wrong and why, or takes that back. The reply has a status for each day.
     static func refuse(_ ids: [String], _ note: WorkDaySkips.Note) async throws -> [Answered.Day] {
-        let answered: Answered = try await SupabaseService.client.rpc("refuse_work_sessions", params: refusal(ids, note)).execute().value
+        let params = refusal(ids, note)
+        let answered: Answered = try await soon { try await SupabaseService.client.rpc("refuse_work_sessions", params: params).execute().value }
         return answered.sessions
     }
 
@@ -154,7 +183,7 @@ enum CareerReader {
     /// given takes the server's time, as a "right" does. One that waited on the phone brings the time of the tap.
     static func refusal(_ ids: [String], _ note: WorkDaySkips.Note, now: Date = Date()) -> [String: AnyJSON] {
         ["p_session_ids": .array(ids.map(AnyJSON.string)), "p_reason": note.reason.map { .string($0.rawValue) } ?? .null,
-         "p_said_at": now.timeIntervalSince(note.at) < 10 ? .null : .string(note.at.ISO8601Format(.init(includingFractionalSeconds: true)))]
+         "p_said_at": now.timeIntervalSince(note.at) < 10 ? .null : .string(CareerDay.stamp(note.at))]
     }
 
     /// Whether a status ends an answer. Anything else, and no reply at all, leaves it on the phone to be sent again.
@@ -172,8 +201,8 @@ enum CareerReader {
     /// An empty name takes the person's own name back.
     static func name(_ place: String, _ name: String) async throws -> Named {
         struct P: Encodable { let p_place_id: String; let p_name: String }
-        return try await SupabaseService.client
-            .rpc("record_library_place_name", params: P(p_place_id: place, p_name: name)).execute().value
+        let params = P(p_place_id: place, p_name: name)
+        return try await soon { try await SupabaseService.client.rpc("record_library_place_name", params: params).execute().value }
     }
 
     static func namingFailure(_ error: Error) -> String {

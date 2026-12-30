@@ -55,6 +55,11 @@ final class WorkDaySkips {
         }
     }
 
+    /// The person has said such a day is right after all, so no list passes over it any more.
+    func unskip(_ said: [String], for owner: String, in defaults: UserDefaults = .standard) {
+        change(said, for: owner, in: defaults) { id, ids, _ in ids.remove(id) }
+    }
+
     /// A day said to be wrong leaves the lists that ask about it. No reason takes that back.
     func say(_ reason: Reason?, _ said: [String], for owner: String, in defaults: UserDefaults = .standard, now: Date = Date()) {
         change(said, for: owner, in: defaults) { id, ids, notes in

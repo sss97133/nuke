@@ -88,7 +88,9 @@ struct CareerRecord: Codable, Equatable, Sendable {
         let end: Int
         /// What a model read from the photos. Nobody has checked it.
         var title: String?
-        var confirmed = false
+        /// When the person said yes.
+        var confirmedAt: String?
+        var confirmed: Bool { confirmedAt != nil }
         /// Set where a day is put together, while the person's word that it is wrong stands. Such a day counts nowhere.
         var refusal: Refusal?
 
@@ -96,10 +98,16 @@ struct CareerRecord: Codable, Equatable, Sendable {
         var doubted: Bool { title?.localizedCaseInsensitiveContains("off-subject") == true }
     }
 
+    /// What one tap says has one time, here and on the server, so an Undo can take back that answer and none before it,
+    /// also after a restart or on another phone. Times are kept as written: in UTC they sort as text.
     struct Refusal: Codable, Equatable, Sendable {
         let reason: WorkDaySkips.Reason?
+        var at: String?
         /// The server hasn't answered, so it is only on this phone.
         var unsent = false
+
+        /// Sorts answers by when they were given. One the server doesn't have yet is the later one, whatever its clock says.
+        var order: String { (unsent ? "~" : "") + (at ?? "") }
     }
 
     struct Car: Codable, Equatable, Sendable {
@@ -118,6 +126,8 @@ struct CareerRecord: Codable, Equatable, Sendable {
     var canName = false
     /// The server keeps the days a person calls wrong.
     var canRefuse = false
+    /// The server has an index of this library. Without one there is no map to wait for.
+    var indexed = false
     /// The server's own words for what it counts, by key.
     var definitions: [String: String] = [:]
     var places: [String: Place] = [:]
@@ -132,32 +142,36 @@ struct CareerRecord: Codable, Equatable, Sendable {
     var refused: [String: Refusal] = [:]
     var cars: [String: Car] = [:]
 
-    /// Where a car's work belongs now. A duplicate's work follows it into the record it was merged into.
+    /// The car a day's work is on. Each has its own row and its own answers, also when it can't be opened.
     enum Owner: Equatable {
         case car(Car)
-        case removed
+        case removed(Car)
         /// Not returned to this account.
-        case unread
+        case unread(String)
 
         var id: String {
             switch self {
-            case .car(let car): car.id
-            case .removed: "removed"
-            case .unread: "unread"
+            case .car(let car), .removed(let car): car.id
+            case .unread(let id): id
             }
         }
         var car: Car? { if case .car(let car) = self { car } else { nil } }
     }
 
-    func owner(_ id: String) -> Owner {
+    /// The cars work_days() named.
+    var named: Set<String> { Set(work.lazy.filter { !$0.dated }.map(\.car)) }
+
+    /// The server has followed every merge it accepts and knows of one that is wrong, so a car it `named` stays itself
+    /// whatever its record says. A refusal names the car it was said about, which can have been merged since.
+    func owner(_ id: String, named: Set<String>) -> Owner {
         var seen: Set<String> = []
         var next = id
         while seen.insert(next).inserted {
-            guard let car = cars[next] else { return .unread }
-            guard let into = car.mergedInto else { return car.removed ? .removed : .car(car) }
+            guard let car = cars[next] else { return .unread(next) }
+            guard !named.contains(next), let into = car.mergedInto else { return car.removed ? .removed(car) : .car(car) }
             next = into
         }
-        return .removed   // records merged into each other
+        return cars[id].map(Owner.removed) ?? .unread(id)   // records merged into each other
     }
 
     /// The clock at a place, or at the usual one when it isn't known: it cuts the photos of a record that runs over midnight.
@@ -245,7 +259,15 @@ struct CareerSessionWire: Decodable {
 /// A standing row of work_day_refusals. It has the record's UTC date, not its times, photos or words.
 struct CareerRefusalWire: Decodable {
     let session_id, user_id, vehicle_id, session_date, reason: String
-    let place_id: String?
+    let place_id, said_at: String?
+}
+
+/// When one of the person's photos was taken, the car it is filed on, and the photo it is a copy of.
+struct CareerShotWire: Decodable {
+    let id: UUID
+    let taken_at: String
+    let vehicle_id: String?
+    var duplicate_of: UUID? = nil
 }
 
 struct CareerCarWire: Decodable {
@@ -296,7 +318,7 @@ extension CareerRecord {
     mutating func take(_ refusals: [CareerRefusalWire]?, user: String) {
         canRefuse = refusals != nil
         let standing = (refusals ?? []).filter { Self.same($0.user_id, user) }
-        refused = Dictionary(standing.map { ($0.session_id, Refusal(reason: .init(rawValue: $0.reason))) }) { a, _ in a }
+        refused = Dictionary(standing.map { ($0.session_id, Refusal(reason: .init(rawValue: $0.reason), at: $0.said_at)) }) { a, _ in a }
         work.removeAll(where: \.dated)
         let listed = Set(work.flatMap(\.sessions))
         work += standing.filter { !listed.contains($0.session_id) }.compactMap { row in
@@ -331,14 +353,14 @@ extension CareerRecord {
         sessions = Dictionary(rows.filter { Self.same($0.user_id, user) }.compactMap { row -> (String, Session)? in
             guard let car = row.vehicle_id, let start = CareerDay.second(row.start_time), let end = CareerDay.second(row.end_time) else { return nil }
             return (row.id, Session(id: row.id, car: car, photos: row.image_count, start: start, end: max(start, end),
-                                    title: CareerWords.clean(row.title), confirmed: row.owner_confirmed_at != nil))
+                                    title: CareerWords.clean(row.title), confirmedAt: row.owner_confirmed_at))
         }) { a, _ in a }.merging(kept) { fresh, _ in fresh }
     }
 
     /// What the server has just confirmed, or taken back.
-    mutating func confirm(_ ids: [String], _ yes: Bool) {
-        let ids = Set(ids)
-        for id in ids { sessions[id]?.confirmed = yes }
+    mutating func confirm(_ ids: [String], _ yes: Bool, now: Date = Date()) {
+        let ids = Set(ids), at = yes ? CareerDay.stamp(now) : nil
+        for id in ids { sessions[id]?.confirmedAt = at }
         for i in work.indices where !ids.isDisjoint(with: work[i].sessions) {
             work[i].confirmed = yes && work[i].sessions.allSatisfy { ids.contains($0) || sessions[$0]?.confirmed == true || refused[$0] != nil }
         }
@@ -346,7 +368,7 @@ extension CareerRecord {
 
     /// Lays what was said on this phone, and not answered yet, over what the server returned.
     mutating func take(_ notes: [String: WorkDaySkips.Note]) {
-        for (id, note) in notes { refused[id] = note.reason.map { Refusal(reason: $0, unsent: true) } }
+        for (id, note) in notes { refused[id] = note.reason.map { Refusal(reason: $0, at: CareerDay.stamp(note.at), unsent: true) } }
     }
 
     mutating func take(_ rows: [CareerCarWire]) {
@@ -390,6 +412,9 @@ enum CareerDay {
     static func instant(_ raw: String) -> Date? {
         ISO8601DateFormatter().date(from: raw.replacing(#/\.\d+/#, with: ""))
     }
+
+    /// A moment on this phone, written as the API writes one.
+    static func stamp(_ moment: Date) -> String { moment.ISO8601Format(.init(includingFractionalSeconds: true)) }
 
     static func key(_ day: Int) -> String {
         PhotoDaysWords.dayDate(day).formatted(Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day())
@@ -457,11 +482,15 @@ struct CareerYear: Identifiable, Equatable {
         let told: Set<String>
         /// The person has said yes to all of it.
         let confirmed: Bool
+        /// Only read as refused, on another phone say. `day` is then the record's UTC date, which can be the day after.
+        let dated: Bool
 
-        var id: Int { day }
+        var id: String { CareerDay.key(day) + (dated ? ".refused" : "") }
         /// The records the person hasn't said are wrong. While there is one, the day is a work day.
         var standing: [CareerRecord.Session] { sessions.filter { $0.refusal == nil } }
         var stands: Bool { !standing.isEmpty }
+        /// It has a square and counts. Not by a UTC date: once its refusal is taken back, the server says which day it is.
+        var worked: Bool { stands && !dated }
         var doubted: Bool { standing.contains(where: \.doubted) }
         /// The records that speak for the day: the standing ones, or every one once none is left.
         private var heard: [CareerRecord.Session] { stands ? standing : sessions }
@@ -471,12 +500,6 @@ struct CareerYear: Identifiable, Equatable {
             heard.reduce(into: []) { runs, s in
                 if let end = runs.last?.map(\.end).max(), s.start <= end { runs[runs.count - 1].append(s) } else { runs.append([s]) }
             }
-        }
-        /// Nil when it isn't known: a record's count can be of two days.
-        var photos: Int? {
-            let runs = runs
-            guard beside.isEmpty, !runs.joined().contains(where: { $0.photos == nil }) else { return nil }
-            return runs.reduce(0) { $0 + ($1.compactMap(\.photos).max() ?? 0) }
         }
         /// What was read from the photos. In a list of days a reading stands once, under the first of its days; a day
         /// shown `alone` has all of its own.
@@ -510,7 +533,7 @@ struct CareerYear: Identifiable, Equatable {
         let days: [WorkDay]
         var id: String { owner.id }
         /// Days with work, without the ones the person said are wrong.
-        var workDays: Int { days.count(where: \.stands) }
+        var workDays: Int { days.count(where: \.worked) }
 
         /// Work without a car to open goes last; then the most days, then the newest. A refused day still counts here,
         /// so a row stays where it was answered.
@@ -538,12 +561,19 @@ struct CareerYear: Identifiable, Equatable {
 
     var isBlank: Bool { marks.isEmpty && cars.isEmpty }
 
+    /// Work on cars that can't be opened, one line for each reason. Which car it was stands on the day.
+    var closed: [(words: String, days: [WorkDay])] {
+        let removed = cars.filter { if case .removed = $0.owner { true } else { false } }
+        let unread = cars.filter { if case .unread = $0.owner { true } else { false } }
+        return [("Removed records", removed), ("Cars you can’t open", unread)].filter { !$0.1.isEmpty }.map { ($0.0, $0.1.flatMap(\.days)) }
+    }
+
     /// Where a car was worked on. A day of work without a place of its own counts where its square is drawn.
     private func spot(_ work: WorkDay) -> Spot { work.place.map(Spot.place) ?? marks[work.day]?.spot ?? .unknown }
 
     /// One car's days, as squares.
     func marks(of car: Car) -> [Int: Mark] {
-        car.days.filter(\.stands).reduce(into: [:]) { $0[$1.day] = Mark(spot: spot($1), worked: true) }
+        car.days.filter(\.worked).reduce(into: [:]) { $0[$1.day] = Mark(spot: spot($1), worked: true) }
     }
 
     /// The same year with only what belongs to one colour: its days, the cars worked on there and their days. The
@@ -555,17 +585,33 @@ struct CareerYear: Identifiable, Equatable {
             let days = car.days.filter { fits(spot($0)) }
             return days.isEmpty ? nil : Car(owner: car.owner, days: days)
         }.sorted(by: Car.before)
-        return CareerYear(year: year, jan1: jan1, length: length, marks: marks.filter { fits($0.value.spot) }, stays: stays, cars: kept,
-                          workDays: CareerFold.count(kept.flatMap(\.days).filter(\.stands)), locatedDays: 0)
+        let work = kept.flatMap(\.days).filter(\.worked)
+        // On a day with work at two places the square has the colour of the other one. Here the day counts, so it is drawn.
+        let drawn = work.reduce(into: marks.filter { fits($0.value.spot) }) { $0[$1.day] = Mark(spot: spot($1), worked: true) }
+        return CareerYear(year: year, jan1: jan1, length: length, marks: drawn, stays: stays, cars: kept, workDays: CareerFold.count(work), locatedDays: 0)
+    }
+}
+
+/// One car on one day: a row, and the photos it opens.
+struct CareerOpenedDay: Identifiable {
+    let owner: CareerRecord.Owner
+    let work: CareerYear.WorkDay
+    var id: String { "\(owner.id).\(work.id)" }
+    /// What its sheet asks for: photos on these records of the car, from one second to another.
+    struct Shots: Hashable, Sendable { let cars: [String]; let from: Int; let to: Int }
+    var shots: Shots {
+        let hours = work.hours
+        return .init(cars: work.cars(owner), from: hours.from, to: hours.to)
     }
 }
 
 enum CareerFold {
     /// Newest year first. `device` is this phone's own photo days, when it may read them.
     static func years(_ record: CareerRecord?, device: PhotoDays?, today: Int) -> [CareerYear] {
-        let worked = record.map { record in
-            Dictionary(grouping: record.work) { record.owner($0.car).id }.values.map { rows in
-                (owner: record.owner(rows[0].car),
+        let worked: [(owner: CareerRecord.Owner, years: [Int: [CareerYear.WorkDay]])] = record.map { record in
+            let named = record.named
+            return Dictionary(grouping: record.work) { record.owner($0.car, named: named).id }.values.map { rows in
+                (owner: record.owner(rows[0].car, named: named),
                  years: Dictionary(grouping: workDays(rows, in: record).filter { $0.day <= today }) { CareerDay.year($0.day) })
             }
         } ?? []
@@ -592,7 +638,7 @@ enum CareerFold {
                 }
             }
             let cars = worked.compactMap { car in car.years[year].map { CareerYear.Car(owner: car.owner, days: $0) } }
-            let work = Dictionary(grouping: cars.flatMap(\.days).filter(\.stands), by: \.day)
+            let work = Dictionary(grouping: cars.flatMap(\.days).filter(\.worked), by: \.day)
             for (day, cars) in work {
                 // Work without a place of its own was where the day's photos were.
                 marks[day] = .init(spot: place(of: cars).map(CareerYear.Spot.place) ?? marks[day]?.spot ?? .unknown, worked: true)
@@ -606,8 +652,7 @@ enum CareerFold {
 
     /// One car's days, newest first, each with what is known of the records behind it.
     static func workDays(_ rows: [CareerRecord.Work], in record: CareerRecord) -> [CareerYear.WorkDay] {
-        // Removed cars share one row on screen, so two of the server's rows can be of one day there.
-        let on = Dictionary(grouping: rows, by: \.day).mapValues { rows -> (rows: [CareerRecord.Work], sessions: [CareerRecord.Session]) in
+        func known(_ rows: [CareerRecord.Work]) -> (rows: [CareerRecord.Work], sessions: [CareerRecord.Session]) {
             var seen: Set<String> = []
             let sessions = rows.flatMap { row in
                 row.sessions.filter { seen.insert($0).inserted }.map { id in
@@ -621,7 +666,14 @@ enum CareerFold {
             let standing = rows.filter { $0.sessions.contains { record.refused[$0] == nil } }
             return (standing.isEmpty ? rows : standing, sessions)
         }
-        return on.map { day, at in
+        // What was refused of a day that was read again is in a row of its own, so a day can have two.
+        let on = Dictionary(grouping: rows.filter { !$0.dated }, by: \.day).mapValues(known)
+        // A UTC date is not one of these days: it keeps its own row, with its own Undo, beside them.
+        let apart = Dictionary(grouping: rows.filter(\.dated), by: \.day).mapValues(known).map { day, at in
+            let place = at.rows.lazy.compactMap(\.place).first
+            return CareerYear.WorkDay(day: day, place: place, clock: record.clock(place), sessions: at.sessions, beside: [:], told: [], confirmed: false, dated: true)
+        }
+        return (apart + on.map { day, at -> CareerYear.WorkDay in
             let ids = Set(at.sessions.map(\.id)), place = at.rows.lazy.compactMap(\.place).first
             let beside = Set(at.rows.flatMap(\.beside)).map { other in
                 (other, Set((on[other]?.sessions ?? []).filter { $0.refusal == nil }.map(\.id)))
@@ -630,8 +682,8 @@ enum CareerFold {
             let before = day == CareerDay.jan1(CareerDay.year(day)) ? [] : on[day - 1]?.sessions ?? []
             return .init(day: day, place: place, clock: record.clock(place), sessions: at.sessions,
                          beside: Dictionary(uniqueKeysWithValues: beside), told: ids.intersection(before.map(\.id)),
-                         confirmed: at.rows.allSatisfy(\.confirmed) || at.sessions.allSatisfy { $0.refusal != nil || $0.confirmed })
-        }.sorted { $0.day > $1.day }
+                         confirmed: at.rows.allSatisfy(\.confirmed) || at.sessions.allSatisfy { $0.refusal != nil || $0.confirmed }, dated: false)
+        }).sorted { ($0.day, $0.dated ? 0 : 1) > ($1.day, $1.dated ? 0 : 1) }
     }
 
     /// Days, however many cars share one.
@@ -641,6 +693,44 @@ enum CareerFold {
     static func records(_ work: [CareerYear.WorkDay]) -> [CareerRecord.Session] {
         var seen: Set<String> = []
         return work.flatMap(\.sessions).filter { seen.insert($0.id).inserted }
+    }
+
+    /// What "not right" is about: the records that still stand. One refused before keeps the answer it has.
+    static func standing(_ work: [CareerYear.WorkDay]) -> [String] { records(work).filter { $0.refusal == nil }.map(\.id) }
+
+    /// The records the last answer about these days was about, for its Undo.
+    static func last(_ work: [CareerYear.WorkDay], _ said: (CareerRecord.Session) -> String?) -> [String] {
+        let records = records(work)
+        guard let last = records.compactMap(said).max() else { return [] }
+        return records.filter { said($0) == last }.map(\.id)
+    }
+
+    /// How many photos each day's sheet shows. A day whose car has none left has no number, whatever its records counted:
+    /// its sheet shows photos filed elsewhere, or nothing. Nor has one with more than a sheet holds.
+    static func photos(_ asked: [CareerOpenedDay.Shots], among shots: [CareerShotWire], most: Int) -> [CareerOpenedDay.Shots: Int] {
+        let filed = Dictionary(grouping: shots.compactMap { shot in CareerDay.second(shot.taken_at).map { (photo: shot, at: $0) } }) { $0.photo.vehicle_id ?? "" }
+        return asked.reduce(into: [:]) { counts, day in
+            let here = day.cars.flatMap { filed[$0] ?? [] }.filter { $0.at >= day.from && $0.at <= day.to }.map(\.photo)
+            if !here.isEmpty, here.count <= most { counts[day] = once(here, \.id, \.duplicate_of).count }
+        }
+    }
+
+    /// Each photo once, the first of its copies. A copy points at another one, which can be a copy too, or point back at it.
+    static func once<Photo>(_ photos: [Photo], _ id: (Photo) -> UUID, _ original: (Photo) -> UUID?) -> [Photo] {
+        let here = Set(photos.map(id))
+        var same: [UUID: UUID] = [:]
+        func first(_ id: UUID) -> UUID {
+            var id = id
+            while let next = same[id] { id = next }
+            return id
+        }
+        for photo in photos {
+            guard let of = original(photo), here.contains(of) else { continue }
+            let a = first(id(photo)), b = first(of)
+            if a != b { same[a] = b }
+        }
+        var shown: Set<UUID> = []
+        return photos.filter { shown.insert(first(id($0))).inserted }
     }
 
     /// The other days that go or stay with an answer about these: nothing stands there but the records it is about.
@@ -684,7 +774,7 @@ enum CareerFold {
             days[stay.place, default: 0] += stay.days
             if let f = stay.first { first[stay.place] = min(first[stay.place] ?? f, f) }
         }
-        for work in record.work where work.sessions.contains(where: { record.refused[$0] == nil }) {
+        for work in record.work where !work.dated && work.sessions.contains(where: { record.refused[$0] == nil }) {
             guard let place = work.place else { continue }
             if record.years.isEmpty { days[place, default: 0] += 1 }
             first[place] = min(first[place] ?? work.day, work.day)
@@ -710,8 +800,11 @@ enum CareerWords {
 
     static func days(_ n: Int) -> String { PhotoDaysWords.count(n, "day") }
     static func workDays(_ n: Int) -> String { PhotoDaysWords.count(n, "work day") }
-    /// A car's days that count as work. When the person has called every one wrong, only how many there are.
-    static func days(_ car: CareerYear.Car) -> String { car.workDays > 0 ? workDays(car.workDays) : days(car.days.count) }
+    /// The days that count as work. When the person has called every one wrong, only how many there are.
+    static func days(_ work: [CareerYear.WorkDay]) -> String {
+        let worked = CareerFold.count(work.filter(\.worked))
+        return worked > 0 ? workDays(worked) : days(CareerFold.count(work))
+    }
     static func cars(_ n: Int) -> String { PhotoDaysWords.count(n, "car") }
     static func photos(_ n: Int) -> String { PhotoDaysWords.count(n, "photo") }
 
@@ -740,10 +833,16 @@ enum CareerWords {
 
     static func name(_ owner: CareerRecord.Owner) -> String {
         switch owner {
-        case .car(let car): NukeDisplay.vehicleName(year: car.year, make: car.make, model: car.model) ?? "Car without a name"
-        case .removed: "Removed records"
-        case .unread: "Cars you can't open"
+        case .car(let car), .removed(let car): NukeDisplay.vehicleName(year: car.year, make: car.make, model: car.model) ?? "Car without a name"
+        case .unread: "A car you can’t open"
         }
+    }
+
+    /// Where a day's photos are, when its own car has none of them.
+    static func filed(under cars: [CareerRecord.Owner], loose: Bool) -> String {
+        if cars.isEmpty { return "Not filed under a car" }
+        let names = Set(cars.map { if case .unread = $0 { "a car you can’t open" } else { name($0) } }).sorted()
+        return "Filed under \(ListFormatter.localizedString(byJoining: names))" + (loose ? ", and some under no car" : "")
     }
 
     /// A legend holds five names at once; the open year prints them whole.

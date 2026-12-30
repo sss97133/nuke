@@ -1506,12 +1506,16 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + 27) { [self] in deliver(status: 200, data: data) }
             return
         }
+        if status == 200, let page = CareerFixtures.page(request, data) {
+            deliver(status: 200, data: page.data, range: page.range)
+            return
+        }
         deliver(status: status, data: data)
     }
 
-    private func deliver(status: Int, data: Data, contentType: String = "application/json") {
+    private func deliver(status: Int, data: Data, contentType: String = "application/json", range: String? = nil) {
         let response = HTTPURLResponse(url: request.url ?? FixtureBackend.baseURL, statusCode: status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": contentType])!
+                                       headerFields: ["Content-Type": contentType].merging(range.map { ["Content-Range": $0] } ?? [:]) { $1 })!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)

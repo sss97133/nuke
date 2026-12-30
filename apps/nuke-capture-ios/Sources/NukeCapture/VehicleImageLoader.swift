@@ -123,18 +123,50 @@ enum VehicleImageLoader {
         return try await rows(key("image", idString)) { gated().eq("id", value: idString).limit(1) }
     }
 
-    /// The signed-in person's own photos by id, in no set order. Not the gallery's gate: that is the visitors' test, and it
-    /// holds back every photo not on a car yet. An id that isn't theirs, is sensitive or was superseded is absent.
-    static func own(ids: [UUID]) async throws -> [VehicleGalleryImage] {
-        guard !ids.isEmpty else { return [] }
+    /// The signed-in person's own photos. Not the gallery's gate: that is the visitors' test, and it holds back every photo
+    /// not on a car yet. One that isn't theirs, is sensitive or was superseded is absent.
+    private static func own<Row: Decodable & Sendable>(_ columns: String, _ ask: (PostgrestFilterBuilder) -> PostgrestTransformBuilder) async throws -> [Row] {
         guard let viewer = SupabaseService.currentUserId else { throw CancellationError() }
-        let photos: [VehicleGalleryImage] = try await SupabaseService.client.from("vehicle_images").select(columns(signedIn: true))
+        let rows: [Row] = try await ask(SupabaseService.client.from("vehicle_images").select(columns)
             .eq("user_id", value: viewer.lowercased())
             .not("is_sensitive", operator: .is, value: "true")
-            .not("is_superseded", operator: .is, value: "true")
-            .in("id", values: ids.map { $0.uuidString.lowercased() }).execute().value
+            .not("is_superseded", operator: .is, value: "true")).execute().value
         guard !Task.isCancelled, SupabaseService.currentUserId == viewer else { throw CancellationError() }
-        return photos
+        return rows
+    }
+
+    /// Those with these ids, in no set order.
+    static func own(ids: [UUID]) async throws -> [VehicleGalleryImage] {
+        guard !ids.isEmpty else { return [] }
+        return try await own(columns(signedIn: true)) { $0.in("id", values: ids.map { $0.uuidString.lowercased() }) }
+    }
+
+    /// The most photos one day's sheet holds: as many as the API returns at a time.
+    static let most = 1000
+
+    /// Those of some hours, oldest first: on these records of a car, or wherever they are filed. Seconds since 1970.
+    static func own(on cars: [String]?, from: Int, to: Int) async throws -> [VehicleGalleryImage] {
+        try await CareerReader.soon { try await own(columns(signedIn: true) + ",vehicle_id,duplicate_of") { hours($0, cars, from, to).range(from: 0, to: most - 1) } }
+    }
+
+    /// When and on which car those were taken, all of them: what a list of days counts by.
+    static func ownTimes(on cars: [String], from: Int, to: Int) async throws -> [CareerShotWire] {
+        var rows: [CareerShotWire] = []
+        while true {
+            let start = rows.count
+            let page: [CareerShotWire] = try await CareerReader.soon {
+                try await own("id,taken_at,vehicle_id,duplicate_of") { hours($0, cars, from, to).range(from: start, to: start + most - 1) }
+            }
+            rows += page
+            if page.count < most { return rows }
+        }
+    }
+
+    private static func hours(_ photos: PostgrestFilterBuilder, _ cars: [String]?, _ from: Int, _ to: Int) -> PostgrestTransformBuilder {
+        let range = [from, to + 1].map { Date(timeIntervalSince1970: TimeInterval($0)).ISO8601Format() }
+        var asked = photos.gte("taken_at", value: range[0]).lt("taken_at", value: range[1])
+        if let cars { asked = asked.in("vehicle_id", values: cars) }
+        return asked.order("taken_at", ascending: true).order("id", ascending: true)
     }
 
     /// A source photo must still belong to this vehicle and pass the current viewer's gallery gate.
@@ -157,16 +189,6 @@ enum VehicleImageLoader {
     static func day(vehicleId: String, from: String, to: String) async throws -> [VehicleGalleryImage] {
         try await rows(key(vehicleId, "day", from)) {
             gated().eq("vehicle_id", value: vehicleId).gte("taken_at", value: from).lt("taken_at", value: to)
-                .order("taken_at", ascending: true).limit(200)
-        }
-    }
-
-    /// A car's frames from one second to another, oldest first (up to 200), over every record it has been kept on.
-    /// Seconds since 1970. The first id is the car's own.
-    static func between(vehicleIds: [String], from: Int, to: Int) async throws -> [VehicleGalleryImage] {
-        let range = [from, to + 1].map { Date(timeIntervalSince1970: TimeInterval($0)).ISO8601Format() }
-        return try await rows(key(vehicleIds[0], "between", range[0], range[1])) {
-            gated().in("vehicle_id", values: vehicleIds).gte("taken_at", value: range[0]).lt("taken_at", value: range[1])
                 .order("taken_at", ascending: true).limit(200)
         }
     }

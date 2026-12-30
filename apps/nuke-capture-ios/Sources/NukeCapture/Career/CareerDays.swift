@@ -2,14 +2,6 @@
 
 import SwiftUI
 
-/// What a tap on a row opens: the car's photos of that day.
-private struct CareerOpenedDay: Identifiable {
-    let owner: CareerRecord.Owner
-    let work: CareerYear.WorkDay
-    /// One car on one day, whatever records it has.
-    var id: String { "\(owner.id).\(CareerDay.key(work.day))" }
-}
-
 /// One car in one year, day by day. The same two marks, for one day at a time.
 struct CareerCarDays: View {
     let model: CareerModel
@@ -18,26 +10,27 @@ struct CareerCarDays: View {
 
     var body: some View {
         let car = model.years.first { $0.year == pick.year }?.cars.first { $0.id == pick.car }
+        let days = car.map { car in car.days.map { CareerOpenedDay(owner: car.owner, work: $0) } } ?? []
         List {
             if let car, let row = car.owner.car {
                 NavigationLink { VehicleDetailView(vehicleId: row.id, embedInNavigationStack: false) } label: {
                     NukeVehicleCard(size: .row, photoURL: NukeImage.thumb(row.photo, width: 300), maxPixel: 300,
                                     name: CareerWords.name(car.owner), year: row.year, make: row.make, model: row.model,
-                                    detail: CareerWords.days(car))
+                                    detail: CareerWords.days(car.days))
                 }
-                let first = car.days.first { !$0.titles(alone: false).isEmpty }?.id
+                let first = days.first { !$0.work.titles(alone: false).isEmpty }?.id
                 Section {
-                    ForEach(car.days) { work in
-                        let day = CareerOpenedDay(owner: car.owner, work: work)
-                        CareerDayRow(model: model, day: day, title: CareerWords.day(work.day), place: model.record?.label(work.place),
-                                     readings: work.titles(alone: false), explains: work.id == first) { opened = day }
+                    ForEach(days) { day in
+                        CareerDayRow(model: model, day: day, title: CareerWords.day(day.work.day), place: model.record?.label(day.work.place),
+                                     readings: day.work.titles(alone: false), explains: day.id == first) { opened = day }
                     }
                 }
             }
         }
+        .task(id: days.map(\.shots)) { await model.count(days.map(\.shots)) }
         .navigationTitle(String(pick.year))
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $opened) { CareerPhotosOfDay(day: $0) }
+        .sheet(item: $opened) { CareerPhotosOfDay(model: model, day: $0) }
     }
 }
 
@@ -86,7 +79,8 @@ struct CareerDaySheet: View {
                 .navigationTitle(PhotoDaysWords.dayTitle(day))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-                .sheet(item: $opened) { CareerPhotosOfDay(day: $0) }
+                .task(id: work.map(\.shots)) { await model.count(work.map(\.shots)) }
+                .sheet(item: $opened) { CareerPhotosOfDay(model: model, day: $0) }
                 .sheet(isPresented: $library) { if let phone = model.phone { PhotoDaySheet(days: phone, day: day) } }
             }
             .presentationDetents([.medium, .large])
@@ -117,8 +111,10 @@ private struct CareerDayRow: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let work = day.work, photos = work.photos ?? 0
-        let detail = [place, photos > 0 ? CareerWords.photos(photos) : nil].compactMap { $0 }.joined(separator: " · ")
+        let work = day.work
+        let removed = if case .removed = day.owner { true } else { false }
+        // Only a number the sheet shows too.
+        let detail = [removed ? "Removed record" : nil, place, model.photos[day.shots].map(CareerWords.photos)].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: NukeSpace.xs) {
             CareerLine(beside: .center) {
                 Button(action: open) {
@@ -159,16 +155,22 @@ private struct CareerDayRow: View {
     }
 }
 
-/// The car's own photos of that day, over every record it was kept on, through the garage's day sheet. That sheet's own
-/// reading is by UTC day, which would open an evening on the next day's photos.
+/// The person's photos of that day on the car, over every record it was kept on, through the garage's day sheet. That
+/// sheet's own reading is by UTC day, which would open an evening on the next day's photos.
 private struct CareerPhotosOfDay: View {
+    let model: CareerModel
     let day: CareerOpenedDay
+    @State private var filed: String?
 
     var body: some View {
-        let cars = day.work.cars(day.owner), hours = day.work.hours
-        DayDrillSheet(vehicleId: cars[0], day: DayRecord(day: CareerDay.key(day.work.day)),
-                      analyze: { VehicleDetailView.analyzedPhoto($0, vehicleId: cars[0]) },
-                      read: { try await VehicleImageLoader.between(vehicleIds: cars, from: hours.from, to: hours.to) })
+        let shots = day.shots
+        DayDrillSheet(vehicleId: shots.cars.first ?? "", day: DayRecord(day: CareerDay.key(day.work.day)),
+                      analyze: { VehicleDetailView.analyzedPhoto($0, vehicleId: $0.vehicle_id ?? "") }, note: filed,
+                      read: {
+                          let read = try await model.photos(of: shots)
+                          filed = read.filed
+                          return read.photos
+                      })
     }
 }
 
