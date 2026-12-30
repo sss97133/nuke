@@ -6,10 +6,11 @@
  *             names the shop's own country, every page whose cart cookie names another currency stops the run, and one piece's
  *             own page must show the feed's price in the shop's currency (the witness).
  *   Whole     the shop's own count of published products says when the feed was read to its end.
- *   Refusal   Shopify answers 429 to an automated reader that does not sign its requests ("accept-signature: ... web-bot-auth",
- *             measured 2026-12-30 at five shops: the first products.json, however long the wait). Only the shop's owner can make
- *             the signature, so the run stops there and says so. Any other "too many" is waited out for the time the shop asks,
- *             up to a minute and twice at most. Requests go out under the runtime's own name, from the function's own address.
+ *   Refusal   A 429 can ask the reader to sign its requests ("accept-signature: ... web-bot-auth"), with a signature only the shop's
+ *             owner can make. Waiting it out did not help, so the run stops there and says so, and the job asks again hours later.
+ *             It goes by who asks and from where: on 2026-12-30 five shops refused this reader run on a Mac, and the deployed
+ *             function then read the first two it asked to their end, unsigned. Any other "too many" is waited out for the time the
+ *             shop asks, up to a minute and twice at most. Requests go out under the runtime's own name, from the function's address.
  */
 
 export type Io = {
@@ -189,7 +190,7 @@ export async function readShop(shop: string, key: Key, io: Io): Promise<{ pieces
       };
       throw new Stop(`${path} answered ${res.status}` + (
         unsigned && key ? ": the shop does not take our crawler signature (another domain, or past its date)"
-        : unsigned ? ": the shop lets in only crawlers its owner has signed (Shopify admin, Online Store > Preferences > Crawler access)"
+        : unsigned ? ": it asked for a crawler signature, which the shop's owner can make (Shopify admin, Online Store > Preferences > Crawler access)"
         : said === null ? "" : `, ask again in ${said} s`));
     }
   }
