@@ -115,7 +115,7 @@ struct VehicleWorkNowBlock: View {
             Text(lot.status == "active" ? "Live" : "Upcoming")
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .glassEffect(.regular.tint(lot.status == "active" ? Color.red.opacity(0.25) : Color.clear), in: .capsule)
+                .background(lot.status == "active" ? AnyShapeStyle(Color.red.opacity(0.25)) : AnyShapeStyle(.fill.tertiary), in: .capsule)
             if let ends = ProfileClock.date(lot.endsAt), lot.status == "active" {
                 Text(Self.remaining(until: ends, now: clock))
                     .font(.footnote.monospacedDigit())
@@ -175,7 +175,7 @@ struct VehicleWorkNowBlock: View {
         .padding(NukeSpace.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .nukeSurface(radius: 14)
     }
 
     // MARK: Work days
@@ -190,10 +190,8 @@ struct VehicleWorkNowBlock: View {
                 }
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: NukeSpace.sm) {
-                    HStack(spacing: NukeSpace.sm) {
-                        ForEach(days) { day in dayTile(day) }
-                    }
+                HStack(spacing: NukeSpace.sm) {
+                    ForEach(days) { day in dayTile(day) }
                 }
             }
             .scrollClipDisabled()
@@ -215,7 +213,7 @@ struct VehicleWorkNowBlock: View {
         }
         .padding(6)
         .frame(width: side, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .nukeSurface(radius: 16)
         .accessibilityElement(children: .combine)
     }
 

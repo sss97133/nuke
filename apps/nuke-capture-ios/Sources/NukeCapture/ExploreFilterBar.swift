@@ -9,7 +9,7 @@ extension View {
     @ViewBuilder
     func nukeGlassCapsule(interactive: Bool = true) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule)
+            self.glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule) // glass-control: filter bar buttons
         } else {
             self.background(.ultraThinMaterial, in: Capsule())
         }

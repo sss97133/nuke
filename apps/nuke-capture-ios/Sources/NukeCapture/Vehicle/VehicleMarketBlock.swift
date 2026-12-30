@@ -915,8 +915,7 @@ struct VehicleAuctionFormRows: View {
     }
 }
 
-/// The seller's bubble: Liquid Glass, the same surface as the action bar. Their picture when a profile has one,
-/// set inside the glass so its rim shows; else their initials on the glass.
+/// The seller's bubble: their picture when a profile has one, set inside a solid rim; else their initials on it.
 struct VehicleSellerBubble: View {
     let handle: String
     var avatar: URL?
@@ -935,7 +934,7 @@ struct VehicleSellerBubble: View {
             }
         }
         .frame(width: size, height: size)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .background(.fill.tertiary, in: .circle)
         .accessibilityHidden(true)
     }
 

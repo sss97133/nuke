@@ -1349,7 +1349,7 @@ struct IdentityMarkSheet: View {
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .padding(10).glassEffect().padding(8)
+                        .padding(10).glassEffect().padding(8) // glass-control: enlarge-photo button
                 }
             }
             .buttonStyle(.plain)

@@ -431,7 +431,7 @@ struct VehicleDiscussionSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .glassEffect(.regular, in: .rect(cornerRadius: 24)) // glass-control: comment bar
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
     }

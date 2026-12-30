@@ -189,41 +189,22 @@ extension View {
     /// Shimmer for a loading placeholder.
     func nukeShimmer() -> some View { modifier(NukeShimmer()) }
 
-    /// The standard card surface: one corner radius, no hard edges. A soft fill by default; Liquid Glass on a
-    /// screen that sets `nukeSurfaceStyle` to `.glass`, so every card on that screen changes through this one
-    /// helper and none is restyled on its own.
+    /// The standard card surface: solid, one corner radius, no hard edges. Content is never Liquid Glass (owner,
+    /// 2026-12-30: "solid rows for content; glass only on buttons and bars"; docs/design/NATIVE_FIRST.md rule 3).
     func nukeSurface(radius: CGFloat = NukeRadius.card) -> some View {
-        modifier(NukeSurface(radius: radius))
+        background(Color(.secondarySystemGroupedBackground),
+                   in: RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
-}
 
-/// How `nukeSurface` (and so `nukeCard`) draws on a screen.
-enum NukeSurfaceStyle: Equatable { case filled, glass }
-
-private struct NukeSurfaceStyleKey: EnvironmentKey {
-    static let defaultValue = NukeSurfaceStyle.filled
-}
-
-extension EnvironmentValues {
-    var nukeSurfaceStyle: NukeSurfaceStyle {
-        get { self[NukeSurfaceStyleKey.self] }
-        set { self[NukeSurfaceStyleKey.self] = newValue }
-    }
-}
-
-private struct NukeSurface: ViewModifier {
-    @Environment(\.nukeSurfaceStyle) private var style
-    let radius: CGFloat
-
-    func body(content: Content) -> some View {
-        switch style {
-        case .filled:
-            content.background(Color(.secondarySystemGroupedBackground),
-                               in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-        case .glass:
-            // The same glass the app's other controls use, in the card's own shape. Depth is the material's:
-            // no shadow is attached.
-            content.glassEffect(.regular, in: .rect(cornerRadius: radius))
+    /// The ground under a reading, a mark or a status word that sits on a photo or a chart: Apple's standard
+    /// content material, not glass. `onPhoto` holds it dark, for text the caller draws in white.
+    func nukePlate<S: Shape>(in shape: S, onPhoto: Bool = false) -> some View {
+        background {
+            if onPhoto {
+                shape.fill(.regularMaterial).environment(\.colorScheme, .dark)
+            } else {
+                shape.fill(.regularMaterial)
+            }
         }
     }
 }
@@ -416,10 +397,10 @@ struct NukePill: View {
     }
 }
 
-/// A source's hosted mark at pill height on Liquid Glass shaped to the mark's own bounds, never a
+/// A source's hosted mark at pill height on a plate shaped to the mark's own bounds, never a
 /// circle: square marks (BaT's) carry their own ground, and cropping them into a white disc cut the
-/// mark. The glass is the mark's only surface — no white card under it and no pill around it; a
-/// selected mark (the filter sheet's source chips) reads through a tint on this same glass.
+/// mark. The plate is the mark's only surface — no white card under it and no pill around it. A mark that
+/// is itself a control (the filter sheet's source chips) is glass, tinted while it is the selected one.
 /// VoiceOver reads the source's name. Known venue artwork ships with the app and prints on the
 /// first frame.
 struct NukeSourceLogo: View {
@@ -463,20 +444,22 @@ struct NukeSourceLogo: View {
 
     /// The mark's glass: plain Liquid Glass, accent-tinted while the mark is the selected one.
     private var glass: Glass {
-        var glass = Glass.regular
-        if prominent { glass = glass.tint(Color.accentColor.opacity(0.45)) }
-        if interactive { glass = glass.interactive() }
-        return glass
+        prominent ? .regular.tint(Color.accentColor.opacity(0.45)).interactive() : .regular.interactive()
     }
 
     @ViewBuilder private func artwork(_ image: Image) -> some View {
         if bare {
             image.resizable().scaledToFit().frame(height: height)
         } else {
-            image.resizable().scaledToFit()
+            let shape = RoundedRectangle(cornerRadius: height * 0.23, style: .continuous)
+            let mark = image.resizable().scaledToFit()
                 .frame(height: height)
                 .padding(.horizontal, height * 0.15)
-                .glassEffect(glass, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
+            if interactive {
+                mark.glassEffect(glass, in: shape) // glass-control: source filter chip
+            } else {
+                mark.nukePlate(in: shape)
+            }
         }
     }
 }
@@ -909,15 +892,16 @@ extension NukeVehicleCard where Footer == EmptyView {
     }
 }
 
-/// A tile's status word on the photo, on Liquid Glass tinted with the caller's system color.
+/// A tile's status word on the photo: a solid capsule in the caller's system color.
 struct NukeCardBadgeView: View {
     let badge: NukeCardBadge
 
     var body: some View {
         Text(badge.text)
             .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
             .padding(.horizontal, NukeSpace.sm - 2).padding(.vertical, 2)
-            .glassEffect(.regular.tint(badge.tint), in: .capsule)
+            .background(badge.tint, in: .capsule)
     }
 }
 

@@ -71,7 +71,7 @@ struct ExploreRelationChart: View {
                             Text(item.amountLabel + " " + ExplorePriceRail.compact(amount))
                                 .font(.caption.monospacedDigit())
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .glassEffect(.regular, in: .capsule)
+                                .nukePlate(in: Capsule())
                         }
                     if let scrub {
                         RuleMark(x: .value("Reading", scrub))

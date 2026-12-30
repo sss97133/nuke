@@ -3368,7 +3368,7 @@ struct CardZonePanel: View {
         .padding(.horizontal, 18)
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .nukeSurface(radius: 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("card-zone-panel")
         .task(id: readKey) { await load() }

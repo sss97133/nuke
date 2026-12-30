@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "apps/nuke-capture-ios/Sources"
 BASE = ROOT / "scripts/ci/ios-native-first-baseline.json"
 ALLOW = re.compile(r"native-first-allow:")
+# A glass effect names the button or bar it draws. Everything unnamed is counted, and the floor is 0.
+GLASS_CONTROL = re.compile(r"//\s*glass-control:\s*\S")
 
 # rule -> compiled regex (applied to a code line with comments stripped for
 # trailing // comments only; block comments left as-is to stay simple).
@@ -44,6 +46,7 @@ RULES = {
     "no-custom-blur": re.compile(
         r"""\.blur\s*\(\s*radius|UIBlurEffect|UIVisualEffectView"""
     ),
+    "glass-only-on-controls": re.compile(r"""\.glassEffect\s*\("""),
     "no-hand-rolled-tab-bar": re.compile(
         r"""UITabBarAppearance|UITabBar\.appearance|struct\s+\w*TabBar\b"""
     ),
@@ -55,6 +58,7 @@ RULE_NOTES = {
     "no-fixed-font-size": "Use Dynamic Type text styles (.headline, .body, .caption, Font.nuke*) not Font.system(size:).",
     "no-custom-shadow": "System materials and .glassEffect provide depth. Do not attach a hand-rolled .shadow().",
     "no-custom-blur": "Use .glassEffect / system materials, not .blur(radius:) or UIVisualEffectView.",
+    "glass-only-on-controls": "Glass is for buttons and bars; content is solid (nukeSurface, nukePlate). Name the control: // glass-control: what it is.",
     "no-hand-rolled-tab-bar": "Use SwiftUI TabView. Do not reimplement a tab bar or skin UITabBarAppearance.",
 }
 
@@ -97,6 +101,8 @@ def collect():
                 continue
             code = strip_trailing_comment(raw)
             for rule, rx in RULES.items():
+                if rule == "glass-only-on-controls" and GLASS_CONTROL.search(raw):
+                    continue
                 if rx.search(code):
                     counts[rule] += 1
                     sites[rule].append(f"{rel}:{lineno}")

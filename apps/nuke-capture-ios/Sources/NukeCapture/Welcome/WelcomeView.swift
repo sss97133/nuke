@@ -98,7 +98,7 @@ struct WelcomeView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 14)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .capsule)
+            .nukePlate(in: Capsule(), onPhoto: true)
             .padding(.top, 8)
             .accessibilityAddTraits(.isHeader)
     }
@@ -128,7 +128,7 @@ struct WelcomeView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect)
+            .nukePlate(in: Rectangle(), onPhoto: true)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("welcome.lot")
@@ -167,7 +167,7 @@ struct WelcomeView: View {
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 54)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffect(.regular.interactive(), in: .capsule) // glass-control: sign-in button
             if let lookupMessage {
                 Text(lookupMessage)
                     .font(.footnote.weight(.semibold))
@@ -206,7 +206,7 @@ struct WelcomeView: View {
                     .multilineTextAlignment(.center)
                     .padding(12)
                     .frame(maxWidth: .infinity)
-                    .glassEffect(.regular.tint(.red), in: .rect)
+                    .background(.red, in: .rect)
                     .accessibilityIdentifier("welcome.error")
             }
 
@@ -240,7 +240,7 @@ struct WelcomeView: View {
                         .padding(.horizontal, 18)
                         .frame(minHeight: 48)
                 }
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular.interactive(), in: .capsule) // glass-control: sign-in button
                 .disabled(isWorking)
                 .accessibilityIdentifier("welcome.lookAround")
                 Spacer()
@@ -253,7 +253,7 @@ struct WelcomeView: View {
                         .padding(.horizontal, 18)
                         .frame(minHeight: 48)
                 }
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular.interactive(), in: .capsule) // glass-control: sign-in button
                 .disabled(isWorking)
                 .accessibilityIdentifier("welcome.email")
             }
