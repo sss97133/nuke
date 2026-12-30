@@ -116,7 +116,7 @@ struct IslandPlace: Codable, Hashable, Identifiable {
         name = place.name; district = place.area
         lat = place.latitude; lon = place.longitude
         website = nil; instagram = place.instagram; image = nil
-        phone = nil; address = place.address; about = nil; contact_read_on = nil
+        phone = nil; address = place.address; about = nil; contact_read_on = nil; photos = nil; photo_thumb = nil
     }
     /// The map draws guide venues and register places with the same marks.
     var mark: IslandEdition.Place {
@@ -226,7 +226,8 @@ extension GuideStore {
 struct PlaceRow: View {
     let place: IslandPlace
     var next: GuideEvent?
-    var showsArea = true
+    /// The heading the row stands under, which it doesn't repeat.
+    var under: String?
     /// A row for a table says these in place of what and where the place is.
     var title: String?
     var detail: String?
@@ -240,11 +241,13 @@ struct PlaceRow: View {
             }
             VStack(alignment:.leading,spacing:3) {
                 Text(title ?? place.title).font(.body.weight(.semibold)).fixedSize(horizontal:false,vertical:true)
-                let detail = self.detail ?? [place.label,showsArea ? place.area:nil].compactMap { $0 }.joined(separator:" · ")
+                let detail = self.detail ?? [place.label,place.area].compactMap { $0 }
+                    .filter { $0 != under && !place.title.localizedStandardContains($0) }.joined(separator:" · ")
                 if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-                // One beach's line says that swimming is advised against, so it shows wherever a beach does.
-                if place.kind == IslandKind.beach.rawValue, let about = place.about {
-                    Text(about).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                if self.detail == nil, let about = place.about {
+                    // One beach's line says that swimming is advised against, so a beach's is never cut short.
+                    Text(about).font(.footnote).foregroundStyle(.secondary).lineLimit(place.kind == IslandKind.beach.rawValue ? nil : 2)
+                        .fixedSize(horizontal:false,vertical:true)
                 }
                 if let next {
                     Text(IslandDay.label(next.day) + " · " + next.title)
@@ -326,7 +329,7 @@ struct IslandBrowse: View {
                     ForEach(shelves(places)) { shelf in
                         if !shelf.id.isEmpty { Eyebrow(shelf.id + " · \(shelf.places.count)").padding(.top,22).padding(.bottom,8); Divider() }
                         ForEach(shelf.places) { place in
-                            Button { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id]) }
+                            Button { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id],under:shelf.id) }
                                 .buttonStyle(.plain).accessibilityIdentifier("place." + place.id)
                             Divider()
                         }
@@ -361,10 +364,13 @@ struct IslandBrowse: View {
     }
 
     /// Shops divide by trade and hotels and restaurants by neighbourhood.
+    /// By what a shop sells or a service does, else by where the place is. A beach is its own area, so beaches are one list.
+    /// Those with a picture come first, each part in the order it came.
     private func shelves(_ places:[IslandPlace]) -> [Shelf] {
-        let grouped = Dictionary(grouping:places) { (kind == .shop || kind == .activity ? $0.label : $0.area) ?? "Elsewhere" }
-        // Those with a picture first, each part in the order it came.
-        return grouped.map { Shelf(id:$0.key,places:$0.value.filter { $0.face != nil } + $0.value.filter { $0.face == nil }) }.sorted { $0.id < $1.id }
+        func pictured(_ places:[IslandPlace]) -> [IslandPlace] { places.filter { $0.face != nil } + places.filter { $0.face == nil } }
+        guard kind != .beach else { return [Shelf(id:"",places:pictured(places))] }
+        let grouped = Dictionary(grouping:places) { ([.shop,.activity,.service].contains(kind) ? $0.label : $0.area) ?? "Elsewhere" }
+        return grouped.map { Shelf(id:$0.key,places:pictured($0.value)) }.sorted { $0.id < $1.id }
     }
 }
 
@@ -429,7 +435,7 @@ struct PlacePage: View {
                         Eyebrow("Restaurants and bars here").padding(.top,26).padding(.bottom,10)
                         Divider()
                         ForEach(inside) { room in
-                            Button { store.follow(.place(room)) } label: { PlaceRow(place:room,showsArea:false) }.buttonStyle(.plain)
+                            Button { store.follow(.place(room)) } label: { PlaceRow(place:room,under:place.area) }.buttonStyle(.plain)
                             Divider()
                         }
                     }
