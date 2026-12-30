@@ -75,6 +75,19 @@ final class AccountPathsTests: XCTestCase {
         XCTAssertEqual(try paths(AccountPathFixtures.new).way("assistant")?.offered(nil).count, 0)
     }
 
+    /// "Skip" is answered while an older read is still on its way: the older list must not bring the question back.
+    @MainActor func testAnOlderReadDoesNotUndoASkip() async throws {
+        let setup = AccountSetup(currentUser: { "a" })
+        let old = try paths(AccountPathFixtures.new), now = try paths(AccountPathFixtures.full)
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let slow = Task { await setup.take { for await _ in gate { break }; return .loaded(old) } }
+        while !setup.isWaiting { await Task.yield() }
+        await setup.take { .loaded(now) }
+        open.yield()
+        await slow.value
+        XCTAssertNil(setup.paths(for: "a")?.next)
+    }
+
     /// One copy for two screens: it never outlives the account it was read for, and a failed read keeps what is there.
     @MainActor func testTheListBelongsToOneAccount() async throws {
         var me: String? = "A"

@@ -184,9 +184,14 @@ enum AccountPathReaders {
     /// Why the last read didn't come. A list already on screen stays.
     @Published private(set) var refusal: JobRefusal?
     private var account: String?
+    /// Requests are numbered: one that comes back after a later one was drawn is old and is dropped.
+    private var sent = 0, drawn = 0
     private let currentUser: () -> String?
 
     init(currentUser: @escaping () -> String? = { SupabaseService.currentUserId }) { self.currentUser = currentUser }
+
+    /// Something was asked and has not been drawn yet.
+    var isWaiting: Bool { sent > drawn }
 
     /// Nil until the server answers and where it has no such reader (nothing is drawn then), and never another account's.
     func paths(for userId: String) -> AccountPaths? { account == userId.lowercased() ? paths : nil }
@@ -198,8 +203,11 @@ enum AccountPathReaders {
         let me = currentUser()?.lowercased()
         if me != account { paths = nil; refusal = nil; account = me }
         guard me != nil else { return }
+        sent += 1
+        let mine = sent
         let answer = await ask()
-        guard currentUser()?.lowercased() == me else { return }
+        guard currentUser()?.lowercased() == me, mine > drawn else { return }
+        drawn = mine
         switch answer {
         case .loaded(let now): paths = now; refusal = nil
         case .refused(let why) where why.kind == .readerPending: paths = nil; refusal = nil
