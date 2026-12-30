@@ -253,7 +253,7 @@ enum MagazineService {
         let productId: String
         let productName: String
         let price: Double?
-        let currency: String
+        let currency: String?
         let image: String?
         let orgId: String
         let url: String
@@ -452,7 +452,7 @@ enum MagazineService {
                     let price = (s["price"] as? Double) ?? (s["price"] as? Int).map(Double.init)
                     return ShopLink(productId: (s["product_id"] as? String) ?? UUID().uuidString,
                                     productName: name, price: price,
-                                    currency: (s["currency"] as? String) ?? "EUR",
+                                    currency: s["currency"] as? String,
                                     image: (s["image"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                                     orgId: orgId, url: (s["url"] as? String) ?? "")
                 }

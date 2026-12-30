@@ -1706,8 +1706,7 @@ private struct PieceDetail: View {
         .contentShape(Rectangle()).padding(.vertical, 6)
     }
     private func priceLine(_ link: MagazineService.ShopLink) -> String {
-        let sym = link.currency == "EUR" ? "€" : (link.currency == "USD" ? "$" : "\(link.currency) ")
-        let price = link.price.map { "\(sym)\(Int($0.rounded()))" } ?? "price on request"
+        let price = Money.text(link.price, link.currency) ?? "price on request"
         return "\(price) · in the boutique"
     }
 }

@@ -311,6 +311,7 @@ struct IslandBrowse: View {
                 } else {
                     let places = all.filter { (area.isEmpty || $0.area == area) && (term.isEmpty || $0.matches(term)) }
                     if kind == .restaurant && area.isEmpty && term.isEmpty { TablesOpen() }
+                    if kind == .shop && term.isEmpty { ShopWindows(shops:places) }
                     ForEach(shelves(places)) { shelf in
                         if !shelf.id.isEmpty { Eyebrow(shelf.id + " · \(shelf.places.count)").padding(.top,22).padding(.bottom,8); Divider() }
                         ForEach(shelf.places) { place in

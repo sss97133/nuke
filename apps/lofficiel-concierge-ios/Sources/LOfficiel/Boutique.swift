@@ -16,11 +16,7 @@ struct BoutiqueProduct: Identifiable, Hashable {
     let type: String?
     let colors: [String]
 
-    var priceText: String? {
-        guard let p = price, p > 0 else { return nil }
-        let sym = (currency == "USD" || currency == nil) ? "$" : "\(currency!) "
-        return "\(sym)\(Int(p))"
-    }
+    var priceText: String? { Money.text(price, currency) }
 }
 
 struct IgFeedPost: Identifiable, Hashable {
