@@ -9,7 +9,8 @@
 //   • with confirmed sites, only photos inside a site's radius count (photos elsewhere are not shown as work);
 //   • with no confirmed site, no located photo, or none at a site, every dated photo counts, labelled photo days.
 // Dates before 2000 (1970 / 1981 camera defaults, scans) or more than a day ahead of now are set aside as undated.
-// A located photo's day and clock are where it was taken (longitude's nearest hour); an unlocated one's are the phone's.
+// A located photo's day and clock are where it was taken (longitude's nearest hour); an unlocated one's are the phone's,
+// or those of the zone the caller names for them.
 
 import Foundation
 import Photos
@@ -145,7 +146,8 @@ struct PhotoDays: Sendable, Equatable {
         calendar.date(from: DateComponents(year: 2000, month: 1, day: 1)) ?? Date(timeIntervalSince1970: 946_684_800)
     }
 
-    static func fold(_ facts: [PhotoFact], sites: [Site], calendar: Calendar = .current, now: Date = Date()) -> PhotoDays {
+    static func fold(_ facts: [PhotoFact], sites: [Site], unplaced: TimeZone? = nil, calendar: Calendar = .current,
+                     now: Date = Date()) -> PhotoDays {
         let earliest = floor(calendar)
         let latest = now.addingTimeInterval(86_400)
         var dated: [(fact: PhotoFact, date: Date)] = []
@@ -194,8 +196,8 @@ struct PhotoDays: Sendable, Equatable {
                    zone: TimeZone?)?
         var zones: [String: TimeZone] = [:]
         for (fact, date) in counted {
-            // A located photo's day is the day where it was taken; an unlocated one's is the phone's.
-            var zone: TimeZone?
+            // A located photo's day is the day where it was taken; an unlocated one's is the phone's, or the caller's.
+            var zone = unplaced
             if let key = fact.placeZoneKey {
                 zone = zones[key] ?? PhotoFact.zone(key)
                 zones[key] = zone
@@ -450,16 +452,17 @@ enum PhotoDaysReader {
     }
 
     /// Read and fold off the main thread.
-    static func load(sites: [Site], screenshots: Bool = true, calendar: Calendar = .current, now: Date = Date()) async -> PhotoDays {
-        await read(sites: sites, screenshots: screenshots, calendar: calendar, now: now).days
+    static func load(sites: [Site], screenshots: Bool = true, unplaced: TimeZone? = nil, calendar: Calendar = .current,
+                     now: Date = Date()) async -> PhotoDays {
+        await read(sites: sites, screenshots: screenshots, unplaced: unplaced, calendar: calendar, now: now).days
     }
 
     /// The facts read and their fold, off the main thread.
-    static func read(sites: [Site], screenshots: Bool = true, calendar: Calendar = .current, now: Date = Date()) async
-        -> (facts: [PhotoFact], days: PhotoDays) {
+    static func read(sites: [Site], screenshots: Bool = true, unplaced: TimeZone? = nil, calendar: Calendar = .current,
+                     now: Date = Date()) async -> (facts: [PhotoFact], days: PhotoDays) {
         await Task.detached(priority: .userInitiated) {
             let facts = readLibrary(screenshots: screenshots)
-            return (facts, PhotoDays.fold(facts, sites: sites, calendar: calendar, now: now))
+            return (facts, PhotoDays.fold(facts, sites: sites, unplaced: unplaced, calendar: calendar, now: now))
         }.value
     }
 }

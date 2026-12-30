@@ -25,11 +25,11 @@ struct CareerCarDays: View {
                                     name: CareerWords.name(car.owner), year: row.year, make: row.make, model: row.model,
                                     detail: CareerWords.days(car))
                 }
-                let first = car.days.first { !$0.titles.isEmpty }?.id
+                let first = car.days.first { !$0.titles(alone: false).isEmpty }?.id
                 Section {
                     ForEach(car.days) { work in
                         let day = CareerOpenedDay(owner: car.owner, work: work)
-                        CareerDayRow(model: model, day: day, title: CareerWords.day(work), place: model.record?.label(work.place),
+                        CareerDayRow(model: model, day: day, title: CareerWords.day(work.day), place: model.record?.label(work.place),
                                      explains: work.id == first) { opened = day }
                     }
                 }
@@ -51,12 +51,12 @@ struct CareerDaySheet: View {
 
     var body: some View {
         let work = model.years.first { $0.year == CareerDay.year(day) }?.cars.flatMap { car in
-            car.days.filter { $0.days.contains(day) }.map { CareerOpenedDay(owner: car.owner, work: $0) }
+            car.days.filter { $0.day == day }.map { CareerOpenedDay(owner: car.owner, work: $0) }
         } ?? []
         // Each place once, over the cars worked on there; work without a place last.
         let places = Dictionary(grouping: work) { model.record?.label($0.work.place) }
         let order = places.keys.sorted(by: Self.before)
-        let first = order.lazy.flatMap { places[$0] ?? [] }.first { !$0.work.titles.isEmpty }?.id
+        let first = order.lazy.flatMap { places[$0] ?? [] }.first { !$0.work.titles(alone: true).isEmpty }?.id
         let photos = model.phone?.day(day)?.photos ?? 0
         if work.isEmpty, photos > 0, let phone = model.phone {
             PhotoDaySheet(days: phone, day: day)
@@ -116,9 +116,8 @@ private struct CareerDayRow: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        let work = day.work, titles = work.titles
-        let detail = [place, car != nil && work.evening != nil ? CareerWords.day(work) : nil,
-                      work.photos > 0 ? CareerWords.photos(work.photos) : nil].compactMap { $0 }.joined(separator: " · ")
+        let work = day.work, titles = work.titles(alone: car != nil), photos = work.photos ?? 0
+        let detail = [place, photos > 0 ? CareerWords.photos(photos) : nil].compactMap { $0 }.joined(separator: " · ")
         VStack(alignment: .leading, spacing: NukeSpace.xs) {
             HStack(spacing: NukeSpace.sm) {
                 Button(action: open) {
@@ -139,7 +138,7 @@ private struct CareerDayRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("career.workday.\(day.id)")
-                CareerMarks(model: model, days: [work], key: day.id, what: car == nil ? title : "\(title), \(CareerWords.day(work))")
+                CareerMarks(model: model, days: [work], key: day.id, what: car == nil ? title : "\(title), \(CareerWords.day(work.day))")
             }
             // What the day is said to have been about, so there is something to answer. A tap shows the rest of it.
             if !titles.isEmpty {
@@ -159,17 +158,16 @@ private struct CareerDayRow: View {
     }
 }
 
-/// The car's own photos between the first and the last one of the day's records, through the garage's day sheet. That
-/// sheet's own reading is by UTC day, which would open an evening on the next day's photos.
+/// The car's own photos of that day, over every record it was kept on, through the garage's day sheet. That sheet's own
+/// reading is by UTC day, which would open an evening on the next day's photos.
 private struct CareerPhotosOfDay: View {
     let day: CareerOpenedDay
 
     var body: some View {
-        let sessions = day.work.sessions, cars = [day.owner.id] + Set(sessions.map(\.car)).subtracting([day.owner.id]).sorted()
-        let from = sessions.map(\.start).min() ?? 0, to = sessions.map(\.end).max() ?? 0
-        DayDrillSheet(vehicleId: day.owner.id, day: DayRecord(day: CareerDay.key(day.work.day), photos: day.work.photos),
+        let cars = [day.owner.id] + Set(day.work.sessions.map(\.car)).subtracting([day.owner.id]).sorted(), hours = day.work.hours
+        DayDrillSheet(vehicleId: day.owner.id, day: DayRecord(day: CareerDay.key(day.work.day)),
                       analyze: { VehicleDetailView.analyzedPhoto($0, vehicleId: day.owner.id) },
-                      read: { try await VehicleImageLoader.between(vehicleIds: cars, from: from, to: to) })
+                      read: { try await VehicleImageLoader.between(vehicleIds: cars, from: hours.from, to: hours.to) })
     }
 }
 

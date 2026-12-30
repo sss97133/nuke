@@ -28,8 +28,8 @@ final class CareerModel {
     @ObservationIgnored private var lastSend: Task<Bool, Never>?
     /// Answers and names the server has taken since the tab opened.
     @ObservationIgnored private var edits = 0
-    /// The grant this phone's days were last read under, and when.
-    @ObservationIgnored private var phoneRead: (access: ProfileLibraryCount.Access, at: Date)?
+    /// The grant and the time zone this phone's days were last read under, and when.
+    @ObservationIgnored private var phoneRead: (access: ProfileLibraryCount.Access, zone: String?, at: Date)?
 
     /// Reads what is older than five minutes, or not read yet. A changed photo grant reads the phone again.
     func load(_ access: ProfileLibraryCount.Access, force: Bool = false) async {
@@ -46,6 +46,8 @@ final class CareerModel {
             group.addTask { if await self.send() || server { await self.refresh() } }
             if library { group.addTask { await self.readPhone(access) } }
         }
+        // The first map says which clock photos without a location go by.
+        if let phoneRead, phoneRead.zone != record?.usual?.zone { await readPhone(access) }
         if !Task.isCancelled { settled = true }
     }
 
@@ -87,9 +89,10 @@ final class CareerModel {
         guard access != .none, ProfileLibraryCount.now != .none else { (phone, phoneRead) = (nil, nil); return fold() }
         // No sites: every dated photo counts here, not only the ones at places the person confirmed. No screenshots:
         // the server doesn't count a day by them either.
-        let days = await PhotoDaysReader.load(sites: [], screenshots: false)
+        let zone = record?.usual?.zone
+        let days = await PhotoDaysReader.load(sites: [], screenshots: false, unplaced: zone.flatMap(PhotoFact.zone))
         guard !Task.isCancelled else { return }
-        (phone, phoneRead) = (days, (access, Date()))
+        (phone, phoneRead) = (days, (access, zone, Date()))
         fold()
     }
 
@@ -125,17 +128,17 @@ final class CareerModel {
             }
             if wrong.isEmpty { return nil }
             if !right.isEmpty { return "\(CareerWords.days(CareerFold.count(wrong))) not right" }
-            let said = Set(wrong.flatMap(\.sessions).compactMap { $0.refusal?.reason })
+            let said = Set(CareerFold.records(wrong).compactMap { $0.refusal?.reason })
             let reasons = WorkDaySkips.Reason.allCases.filter(said.contains).map(\.words)
             return ((reasons.isEmpty ? ["Not right"] : reasons) + (onPhone ? ["stays on this phone"] : [])).joined(separator: " · ")
         }
 
         /// The server hasn't taken all of it.
-        var onPhone: Bool { wrong.flatMap(\.sessions).contains { $0.refusal?.unsent == true } }
+        var onPhone: Bool { CareerFold.records(wrong).contains { $0.refusal?.unsent == true } }
     }
 
     func confirm(_ days: [CareerYear.WorkDay], row: String) async {
-        let sessions = days.flatMap(\.standing).filter { !$0.confirmed }, ids = sessions.map(\.id)
+        let sessions = CareerFold.records(days).filter { $0.refusal == nil && !$0.confirmed }, ids = sessions.map(\.id)
         guard !ids.isEmpty, sending.insert(row).inserted else { return }
         defer { sending.remove(row) }
         said[row] = nil
@@ -183,7 +186,7 @@ final class CareerModel {
     /// this phone at once and goes to the server when that can take it.
     func say(_ reason: WorkDaySkips.Reason?, _ days: [CareerYear.WorkDay], row: String) async {
         guard let user else { return }
-        let ids = days.flatMap(\.sessions).map(\.id)
+        let ids = CareerFold.records(days).map(\.id)
         for key in [row] + ids { said[key] = nil }
         WorkDaySkips.shared.say(reason, ids, for: user)
         fold()

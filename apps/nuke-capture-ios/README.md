@@ -428,6 +428,12 @@ Standing rules the code carries:
   their own colour, chosen by days and ordered by when they began; violet is a known place elsewhere, grey is a day
   whose place isn't known. The five colours pass every pair in light, dark and colour-blind sight; check a change
   against all pairs. Tapping a colour makes the whole screen about it (`CareerYear.only`): days, cars and both totals.
+  A work day is the day its photos were taken, cut as the map cuts it: UTC plus 240 seconds per degree of longitude, by
+  the record's place, else by the place with the most days, never by the phone's clock. `work_sessions` holds one row
+  per car and UTC day, which in America runs from one afternoon to the next, so a row can stand on two days
+  (`Session.days`). A square is every row with photos of that day, a merged car's too: it counts once and is answered
+  in one call, each id once. "Not right" names the day beside it that goes with it. `CareerFold.workDays` is the one
+  place that knows this; a server read of local days replaces it.
   A year opens in place: bigger squares, its places, its cars, each with its own days along the year. Cars are counted
   after following merges, and work on removed or unreadable records is listed apart. Read `work_sessions` with
   `user_id` = the signed-in person: row security also returns other people's sessions on a shared car
@@ -440,7 +446,8 @@ Standing rules the code carries:
   does not move the photos. `work_sessions.title` is a model's reading: it is shown with the day, labelled as read from
   the photos, and a day whose reading says "off-subject" is left out of a one-tap "right". A place is named with
   `record_library_place_name`, offered only when the map's places carry `named_by`; never write `user_sites` for it.
-  The phone's own photo days, without screenshots, add dots when Photos access is on and are sent nowhere. The camera
+  The phone's own photo days, without screenshots, add dots when Photos access is on and are sent nowhere; photos
+  without a location go by the time zone of the place with the most days. The camera
   roll is one tap away (`photos.library`). Fixture scenarios: `career`, `career-old`, `career-stale`,
   `career-not-built`, `career-empty`, `career-fails` (`CareerFixtures.swift`, an
   invented library of 26 years); `career-files` reads local, private files to look at a real one.

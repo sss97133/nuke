@@ -435,6 +435,7 @@ struct CareerMarks: View {
 
     var body: some View {
         let answers = CareerModel.Answers(days), offered = answers.offered(together: together)
+        let also = CareerFold.also(answers.open)
         // A tap that left a doubted day open has still been answered, and can be taken back.
         let isOpen = !answers.open.isEmpty && !(offered.isEmpty && model.undo[key] != nil)
         HStack(spacing: 0) {
@@ -448,6 +449,7 @@ struct CareerMarks: View {
                         .accessibilityIdentifier("career.right.\(key)")
                 }
                 Menu {
+                    if !also.isEmpty { Text("Also clears \(CareerWords.list(also))") }
                     // Saying so stops the day from counting. It doesn't file its photos anywhere else.
                     Section(model.record?.canRefuse == true ? "The photos stay with this car" : "Stays on this phone") {
                         ForEach(WorkDaySkips.Reason.allCases, id: \.self) { reason in
@@ -477,7 +479,9 @@ struct CareerMarks: View {
 
     /// The days a mark is about, for VoiceOver.
     private func spoken(_ days: [CareerYear.WorkDay]) -> String {
-        together ? "\(CareerWords.workDays(CareerFold.count(days))) on \(what), \(CareerWords.dates(days))" : what
+        let also = CareerFold.also(days)
+        return (together ? "\(CareerWords.workDays(CareerFold.count(days))) on \(what), \(CareerWords.dates(days))" : what)
+            + (also.isEmpty ? "" : ", with \(CareerWords.list(also))")
     }
 
     private func mark(_ symbol: String, _ color: Color) -> some View {

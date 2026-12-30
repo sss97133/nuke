@@ -93,7 +93,6 @@ final class PhotosCareerUITests: XCTestCase {
 
         // Right: every open day of that car in that year, in one call, and only this person's own.
         let right = first("career.right.\(year - 1).", app), key = String(right.identifier.dropFirst("career.right.".count))
-        let count = try XCTUnwrap(Int(right.label.dropFirst("Right: ".count).prefix { $0.isNumber }))
         keep("4-cars", app)
         right.tap()
         XCTAssertTrue(any("career.done.\(key)", app).waitForExistence(timeout: 10), app.debugDescription)
@@ -102,7 +101,8 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertEqual(sent.rpc, "confirm_work_sessions_bulk")
         XCTAssertEqual(sent.args["p_confirm"] as? Bool, true)
         let ids = try XCTUnwrap(sent.args["p_session_ids"] as? [String])
-        XCTAssertGreaterThanOrEqual(ids.count, count)
+        XCTAssertFalse(ids.isEmpty)
+        XCTAssertEqual(Set(ids).count, ids.count, "each record once, though it can stand on two of the days")
         XCTAssertFalse(ids.contains("00000000-0000-4000-8000-ffffffffffff"), "another person's day")
 
         app.buttons["career.undo.\(key)"].firstMatch.tap()
@@ -113,7 +113,6 @@ final class PhotosCareerUITests: XCTestCase {
 
         // Not right: the reason goes to the server, the days stop counting where they stood, and Undo puts them back.
         let counted = row.label, wrong = any("career.wrong.\(key)", app)
-        let asked = try XCTUnwrap(Int(wrong.label.dropFirst("Not right: ".count).prefix { $0.isNumber }))
         wrong.tap()
         let reason = app.buttons["Another car"].firstMatch
         XCTAssertTrue(reason.waitForExistence(timeout: 5), app.debugDescription)
@@ -130,7 +129,7 @@ final class PhotosCareerUITests: XCTestCase {
         XCTAssertTrue(refused.args["p_said_at"] is NSNull, "said and sent at once: the server's clock decides")
         let all = refused.args["p_session_ids"] as? [String] ?? []
         XCTAssertTrue(Set(all).isSuperset(of: ids))
-        XCTAssertGreaterThan(all.count, asked, "every record under the squares goes, not one for each day")
+        XCTAssertEqual(Set(all).count, all.count)
         app.buttons["career.undo.\(key)"].firstMatch.tap()
         XCTAssertTrue(app.buttons["career.right.\(key)"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(writes(app).last?.args["p_reason"] is NSNull, "\(writes(app).last as Any)")
@@ -203,16 +202,22 @@ final class PhotosCareerUITests: XCTestCase {
         keep("9-car-days", app)
         one.tap()
         XCTAssertLessThanOrEqual((writes(app).last?.args["p_session_ids"] as? [String])?.count ?? 99, 4, "one day at a time here")
-        // A day opens the photos of its own hours, an evening's too.
+        // A day opens the photos of its own hours. Its row says how many only when its records have no other day.
         let days = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.workday.'"))
+        var counted = 0
         for n in 0..<4 {
             let words = days.element(boundBy: n).label
-            let photos = try XCTUnwrap(words.split(separator: " · ").compactMap { $0.hasSuffix(" photo") || $0.contains(" photos") ? Int($0.prefix { $0.isNumber }) : nil }.first, words)
             days.element(boundBy: n).tap()
-            XCTAssertTrue(app.staticTexts["\(photos) photo\(photos == 1 ? "" : "s") shown"].waitForExistence(timeout: 8), "\(words): \(app.debugDescription)")
+            if let said = words.firstMatch(of: #/(\d+ photos?)/#)?.1 {
+                counted += 1
+                XCTAssertTrue(app.staticTexts["\(said) shown"].waitForExistence(timeout: 8), "\(words): \(app.debugDescription)")
+            } else {
+                XCTAssertTrue(line(" shown", app).waitForExistence(timeout: 8), "\(words): \(app.debugDescription)")
+            }
             if n == 0 { keep("9b-its-photos", app) }
             app.buttons["Done"].firstMatch.tap()
         }
+        XCTAssertGreaterThan(counted, 0, "no row said how many")
         app.navigationBars.buttons.element(boundBy: 0).tap()
 
         // A day square opens that day.
@@ -221,6 +226,40 @@ final class PhotosCareerUITests: XCTestCase {
         half.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["Done"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
         keep("10-a-day", app)
+    }
+
+    /// The server's record runs over midnight at the place, so an answer can be about the next day too. It is said before
+    /// anything is sent, both days go together, and Undo brings both back.
+    func testNotRightNamesTheOtherDayItClears() throws {
+        let app = launch("career")
+        let row = any("career.year.\(year - 1)", app)
+        XCTAssertTrue(row.waitForExistence(timeout: 15), app.debugDescription)
+        row.tap()
+        first("career.car.", app).tap()
+        _ = first("career.workday.", app)
+        let marks = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'career.wrong.' AND label CONTAINS ', with ' AND NOT label CONTAINS ' and '"))
+        for _ in 0..<12 where !(marks.firstMatch.exists && marks.firstMatch.isHittable) { app.swipeUp(velocity: .slow) }
+        let mark = marks.firstMatch
+        XCTAssertTrue(mark.isHittable, app.debugDescription)
+        let key = String(mark.identifier.dropFirst("career.wrong.".count))
+        let other = try XCTUnwrap(mark.label.components(separatedBy: ", with ").last)
+        mark.tap()
+        XCTAssertTrue(line("Also clears \(other)", app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(any("The photos stay with this car", app).exists, app.debugDescription)
+        XCTAssertEqual(any("fixture.writes", app).label, "no writes")
+        keep("12-also-clears", app)
+        app.buttons["Not a work day"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["career.undo.\(key)"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        let undone = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'career.undo.'"))
+        XCTAssertEqual(undone.count, 2, app.debugDescription)
+        keep("12b-both-days", app)
+        let sent = try XCTUnwrap(writes(app).last?.args["p_session_ids"] as? [String])
+        XCTAssertEqual(Set(sent).count, sent.count)
+        app.buttons["career.undo.\(key)"].firstMatch.tap()
+        XCTAssertTrue(any("career.wrong.\(key)", app).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(undone.count, 0, app.debugDescription)
+        XCTAssertEqual(Set(writes(app).last?.args["p_session_ids"] as? [String] ?? []), Set(sent))
+        XCTAssertTrue(writes(app).last?.args["p_reason"] is NSNull)
     }
 
     func testEachStateSaysWhatItIs() {
@@ -264,6 +303,8 @@ final class PhotosCareerUITests: XCTestCase {
         app.tabBars.buttons["Photos"].firstMatch.tap()
         XCTAssertTrue(any("career.year.\(year)", app).waitForExistence(timeout: 30), app.debugDescription)
         keep("real-years", app)
+        let numbers = XCTAttachment(string: ([app.staticTexts["career.total"].label] + (0..<10).map { any("career.year.\(year - $0)", app).label }).joined(separator: "\n"))
+        numbers.name = "real-numbers"; numbers.lifetime = .keepAlways; add(numbers)
         app.buttons["career.place.0"].firstMatch.tap()
         keep("real-one-place", app)
         app.buttons["career.place.0"].firstMatch.tap()
@@ -299,7 +340,7 @@ final class PhotosCareerUITests: XCTestCase {
     }
 
     func testEveryTypeSizeHoldsTheYearsAndAnOpenYear() {
-        for (name, type) in [("usual", nil), ("large", "UICTContentSizeCategoryAccessibilityL"), ("xxxl", "UICTContentSizeCategoryXXXL")] as [(String, String?)] {
+        for (name, type) in [("usual", nil), ("largest", "UICTContentSizeCategoryAccessibilityXXXL"), ("xxxl", "UICTContentSizeCategoryXXXL")] as [(String, String?)] {
             let app = launch("career", type: type)
             let row = any("career.year.\(year - 1)", app)
             XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
