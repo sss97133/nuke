@@ -62,7 +62,7 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 ## C
 
-**Contractor contribution** — A person's account of work for a shop. A shop image can support the account without identifying a vehicle or receipt line. Self-confirmation refers to the selected fields in a version of that report. A rate can be part of the version even when absent from the displayed summary. Verify shop approval, time worked and payment separately.
+**Contractor contribution** — Work attributed to an account at a shop. An image upload can supply the attribution before the person has made a statement. Check the source and confirmation separately. Self-confirmation refers to the selected fields in a version of that report. A rate can be part of the version even when absent from the displayed summary. Verify shop approval, time worked and payment separately.
 
 **Catalogue Raisonné** — The definitive published catalog of an artist's complete works. The ground truth reference for art, like a factory build sheet is for vehicles. Highest trust source for artwork identification and attribution.
 

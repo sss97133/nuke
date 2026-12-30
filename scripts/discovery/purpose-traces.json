@@ -2618,11 +2618,11 @@
   {
     "schema": "public",
     "table": "contractor_work_contributions",
-    "purpose": "Let a contractor revisit the work they reported for a shop, identify the day, hours and vehicle where available, and decide whether the record still represents their account.",
-    "writer": "On the organization page, Log Work opens for the uploader of a financial image. ContractorWorkInput submits a row for the signed-in user. On insert, update_contractor_contribution_count creates a pending technician relationship dated to the reported work day or increments the count on an existing relationship without changing its role or status.",
+    "purpose": "Let an account holder review work attributed to them for a shop, distinguish an automatically generated entry from a personal statement and decide whether to confirm the displayed record.",
+    "writer": "ContractorWorkInput submits a row for the signed-in user. auto_process_org_image_to_contribution also defines an automatic entry from the uploader, image and caption. Check metadata for generated records. The presence of a trigger cannot prove a particular upload succeeded. On insert, update_contractor_contribution_count can create a pending technician relationship or increment an existing relationship.",
     "reader": "my_suggested_provider_links returns up to 500 of the caller's contributions by work date. Web and iOS provider setup use the record ID and snapshot hash for confirm_provider_record. Row policies separately allow reads for the contractor, active organization owners and public entries. contractor_profile_stats aggregates only public entries.",
-    "decision": "Does the named account still stand behind this work description, shop, date, hours, rate and vehicle link? Check the separate confirmation state before relying on an earlier answer.",
-    "limits": "Self-confirmation supplies no independent shop approval, skill evidence or proof of payment. The organization image reference supplies no receipt or receipt-item key. A dated contribution can explain a pending relationship. It cannot establish an active role, continuous employment or time measured from photos.",
+    "decision": "Which facts were attributed to the account, and does the person's own confirmation still match the selected fields? Check whether an entry was generated before treating it as their statement.",
+    "limits": "The image uploader can differ from the worker. Self-confirmation supplies no independent shop approval, skill evidence or proof of payment. The organization image reference supplies no receipt or receipt-item key. A contribution can explain a pending relationship without establishing an active role, continuous employment or time measured from photos.",
     "negative_case": "Changing reported hours makes a prior confirmation stale. Replacing only the source image or materials amount leaves the confirmation hash unchanged. A vehicle label without a vehicle ID cannot establish contact with that specific car.",
     "sources": [
       "supabase/migrations/20251102000005_sensitive_images_contractor_contributions.sql:32",
@@ -2720,7 +2720,9 @@
       "apps/nuke-capture-ios/Sources/NukeCapture/Provider/ProviderSetup.swift:92",
       "apps/nuke-capture-ios/Sources/NukeCapture/Provider/ProviderSetup.swift:94",
       "apps/nuke-capture-ios/Sources/NukeCapture/Provider/ProviderSetup.swift:377",
-      "apps/nuke-capture-ios/Sources/NukeCapture/Provider/ProviderSetupView.swift:162"
+      "apps/nuke-capture-ios/Sources/NukeCapture/Provider/ProviderSetupView.swift:162",
+      "supabase/migrations/20261125093500_organization_images_location_revoke.sql:14",
+      "supabase/sql/test_organization_images_location_revoke.sql:15"
     ],
     "columns": {}
   },

@@ -17,11 +17,11 @@ BEGIN
   FOR item IN
     SELECT * FROM (VALUES
       ('public', 'contractor_work_contributions', 'id', 'uuid', 'c62f714f65b7130cf395a8b1743ab64a4028023fa5253ad1483cd9dd6e64051b', NULL),
-      ('public', 'contractor_work_contributions', 'contractor_user_id', 'uuid', '33cb4ab352c007c1ff5476091d2e5fc209293c466602ff290058c64b45fa75b1', NULL),
+      ('public', 'contractor_work_contributions', 'contractor_user_id', 'uuid', '74c79fdc73dbd96e348cad6f20014e1be69389410247f35a65a5a64e31a39064', NULL),
       ('public', 'contractor_work_contributions', 'organization_id', 'uuid', 'c0ddb907ae6504faff177b69e235668fd390d799c33e5e1eaf1cd4903025fb2b', NULL),
-      ('public', 'contractor_work_contributions', 'work_description', 'text', '34b60fb2b6b033511bfd1226f384c7abf58b1d3558041f84a3ab70d4ffa1ed6d', NULL),
+      ('public', 'contractor_work_contributions', 'work_description', 'text', '53c84a0bd82751dfacf694121ac9121ec3a519a9ee14239c1f1c37d753b28d4d', NULL),
       ('public', 'contractor_work_contributions', 'work_category', 'text', '3e30d8bbec5663d0ffd5b8b4263d51c9c406da8e03c8b9015c03a1401d95a5a3', NULL),
-      ('public', 'contractor_work_contributions', 'work_date', 'date', '3fc9e8410a280f3719ec681d092ace96e3bed432feb20d21e0036b6ac442494d', NULL),
+      ('public', 'contractor_work_contributions', 'work_date', 'date', '6466f5387657fddddd42d6247e72925ade9e733078278c01006709a7dbbeccca', NULL),
       ('public', 'contractor_work_contributions', 'labor_hours', 'numeric', '206d32bba41173d7fe891b52a8431d60b1e3bb91f948a27c5cceaa1da66165af', NULL),
       ('public', 'contractor_work_contributions', 'hourly_rate', 'numeric', '8e7a71e2df54525e2f3e59b3886e20da4a6449e1311c6b88676f8e914ccab5a7', NULL),
       ('public', 'contractor_work_contributions', 'total_labor_value', 'numeric', '837eaf373ad1e3a7bc880e1ecb812eb1a68ad07231072f669e8c692d5fb72cf7', NULL),
@@ -38,7 +38,7 @@ BEGIN
       ('public', 'contractor_work_contributions', 'verified_by_shop', 'boolean', '60606582dd7f2d51cd2d816a93699117a005afddb3175138fd9b13c0038585a8', NULL),
       ('public', 'contractor_work_contributions', 'verified_at', 'timestamp with time zone', '75402cab615d6b19ad5c4ff6c6f0c8405db8f04fc8b54ba27255a9efc020b159', NULL),
       ('public', 'contractor_work_contributions', 'confidence_score', 'integer', 'ea602290abdf7c50699a5d2479915003c741255f17bacb65105ac1c3687e184f', NULL),
-      ('public', 'contractor_work_contributions', 'metadata', 'jsonb', 'fc190275b4eb1651e501b3d1fa12c5e242707d9fac6c6a9a9410a9db8b1ac10c', NULL),
+      ('public', 'contractor_work_contributions', 'metadata', 'jsonb', '6d13237948fe442425f37fb8e714bd0adad66e7889ca1a22f5df79e656416122', NULL),
       ('public', 'contractor_work_contributions', 'created_at', 'timestamp with time zone', '9ecbf9a4d22b5c5eebdf3d09249217b8d2f891221c264aaacd07e5d20078bed8', NULL),
       ('public', 'contractor_work_contributions', 'updated_at', 'timestamp with time zone', 'b911fd5bc9fd296a6cd68174064935b3eca1289cffe141131b9c04a23796c658', NULL),
       ('public', 'contractor_work_contributions', 'contractor_hourly_rate', 'numeric', '2516ff935e19d1899d41db2da2398d264045801795e7001ca615474da19c1db5', 'What the contractor was actually paid per hour (e.g., €30-35)'),
