@@ -176,7 +176,9 @@ extension IslandLive {
     func price(_ villa:VillaCalendar.Villa,_ from:Int) -> String? {
         guard let night = VillaCalendar.price(villa,from:from,for:nights), let text = Money.text(Double(night),villa.currency) else { return nil }
         let least = villa.least[from]
-        return text + " a night" + (least > nights ? ", \(least) nights or more" : "")
+        // The arrival night costs something else when the season changes during the stay.
+        return text + " a night" + (VillaCalendar.price(villa,from:from,for:1) == night ? "" : " on average")
+            + (least > nights ? ", \(least) nights or more" : "")
     }
 
     /// The order of a list: the lowest price first when asked, else those with a picture first, then by name.

@@ -244,6 +244,10 @@ An empty Search lists what a guest can look for, each row with its live count, e
   `v_island_villa_nights` (a letter a night: free, taken, closed, unknown). Tap or slide to choose the day, then the
   number of nights. A night is free only when a calendar that is read daily and kept up says so. Villas whose calendars
   don't say are counted under the list. A row opens H5 on the chosen night. Pictures and guest counts: `v_unit_listing`.
+- **What a night costs**: each row says the lowest price an agency publishes for the whole villa over the stay, and the
+  shortest stay sold at that price (`v_island_villa_price`, by season). It is the first price on the villa's own page. The
+  filter takes a budget in dollars and can put the lowest price first; free villas that publish none are counted under the
+  list. On the map the prices stand beside the green dots once there are 24 or fewer in view.
 - **Villas on the map** (`VillaDots`, `VillaMapPanel`): the map's **Villas** chip, or the map button on the list. Every villa
   has a dot: green when it is free for the stay, small and pale when it isn't. Sliding along the bars fills and empties
   the island; no dot moves. Up to eight villas share a published position (a grid of about 100 metres), so those stand in
@@ -253,6 +257,9 @@ An empty Search lists what a guest can look for, each row with its live count, e
 - A search for a villa's name draws the same row (`VillaRow`).
 - H5's state line, calendar and rates are about the chosen night. **Request** follows the calendar.
 - A web page opens over the app (`OpenURLAction.Result.overTheApp`); addresses open Maps and numbers open Phone.
+- **A place shows its photograph** in every list (`PlaceRow`, `Face`), those with one first; a place without one is a line of
+  text. Its page turns through up to eight (`PhotoPages`), and a picture that is gone closes up. Pictures from other sites are
+  decoded at the size they are drawn (`URL.shown(_:)` in `RemoteImage.swift`).
 - **Shop windows** open the Shopping page (`Guide/ShopWindows.swift`): one upright photograph from each catalogue, the
   fullest shops first, from `v_island_shelf.photos`. A window opens that shop's shelf. No photograph, no window.
 - **A read survives a weak signal** (`Net.swift`): a dropped or silent connection and a busy server are asked again, twice at

@@ -13,10 +13,11 @@ struct IslandPlace: Codable, Hashable, Identifiable {
     let website, instagram, image: String?
     let phone, address, about, contact_read_on: String?
     private let photos: [String]?
+    private let photo_thumb: String?
     var id: String { place_id }
     private enum CodingKeys: String, CodingKey {
         case place_id, org_id, kind, label, name, lat, lon, website, instagram, image
-        case phone, address, about, contact_read_on, photos
+        case phone, address, about, contact_read_on, photos, photo_thumb
         case district = "area"
     }
     var area: String? { Self.area(district) }
@@ -85,7 +86,8 @@ struct IslandPlace: Codable, Hashable, Identifiable {
         var seen = Set<URL>()
         return ([image].compactMap { $0 } + (photos ?? [])).compactMap(URL.init(string:)).filter { $0.scheme == "https" && seen.insert($0).inserted }
     }
-    var photo: URL? { pictures.first }
+    /// The small copy for a list, when its site makes one.
+    var face: URL? { photo_thumb.flatMap(URL.init(string:)) ?? pictures.first }
     func matches(_ term:String) -> Bool {
         let text = [title,label,area,handle].compactMap { $0 }.joined(separator:" ")
         return term.split(separator:" ").allSatisfy { text.localizedStandardContains(String($0)) }
@@ -233,7 +235,7 @@ struct PlaceRow: View {
     var body: some View {
         HStack(spacing:14) {
             // A place without a picture is a line of text, and with very large type the words need the width.
-            if let photo = place.photo, !photoIsGone, !type.isAccessibilitySize {
+            if let photo = place.face, !photoIsGone, !type.isAccessibilitySize {
                 Face(photo:photo,glyph:"photo",onFailure:{ photoIsGone = true })
             }
             VStack(alignment:.leading,spacing:3) {
@@ -362,7 +364,7 @@ struct IslandBrowse: View {
     private func shelves(_ places:[IslandPlace]) -> [Shelf] {
         let grouped = Dictionary(grouping:places) { (kind == .shop || kind == .activity ? $0.label : $0.area) ?? "Elsewhere" }
         // Those with a picture first, each part in the order it came.
-        return grouped.map { Shelf(id:$0.key,places:$0.value.filter { $0.photo != nil } + $0.value.filter { $0.photo == nil }) }.sorted { $0.id < $1.id }
+        return grouped.map { Shelf(id:$0.key,places:$0.value.filter { $0.face != nil } + $0.value.filter { $0.face == nil }) }.sorted { $0.id < $1.id }
     }
 }
 
@@ -383,7 +385,7 @@ struct PlacePage: View {
         let tables = store.tables(at:place)
         ScrollView {
             VStack(alignment:.leading,spacing:0) {
-                PhotoPages(urls:place.pictures,title:place.title,credit:place.photo?.host.map { $0.replacingOccurrences(of:"www.",with:"") },id:"place.photos")
+                PhotoPages(urls:place.pictures,title:place.title,credit:place.pictures.first?.host.map { $0.replacingOccurrences(of:"www.",with:"") },id:"place.photos")
                 VStack(alignment:.leading,spacing:0) {
                     PageHead(title:place.title,line:[place.label,place.area].compactMap { $0 }.joined(separator:" · "),
                              id:"place.title",passed:$named)

@@ -278,6 +278,58 @@ final class FindTests: XCTestCase {
         capture("back on the map")
     }
 
+    /// The lowest price comes first when asked, it is the first price on that villa's page for the night, and a budget leaves
+    /// out what costs more.
+    func testWhatANightCosts() throws {
+        launch()
+        let row = app.buttons["kind.villas"].firstMatch
+        try XCTSkipUnless(row.waitForExistence(timeout: 15), "No villa calendar could be read")
+        reach(row)
+        row.tap()
+        let free = app.staticTexts["villas.free"].firstMatch, stay = app.staticTexts["villas.stay"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        app.descendants(matching: .any)["villas.arrival"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        let priced = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'villas.row.' AND label CONTAINS ' a night'"))
+        try XCTSkipUnless(priced.firstMatch.waitForExistence(timeout: 10), "No villa price could be read")
+        capture("villas with their price")
+        func dollars(_ text: String) -> Int? {
+            text.range(of: #"\$[0-9,]+"#, options: .regularExpression).flatMap { Int(text[$0].filter(\.isNumber)) }
+        }
+        func narrow(_ words: String...) {
+            app.buttons["villas.filter"].firstMatch.tap()
+            for word in words {
+                let choice = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", word)).firstMatch
+                XCTAssertTrue(choice.waitForExistence(timeout: 4), word)
+                choice.tap()
+            }
+        }
+        narrow("Lowest price first")
+        XCTAssertTrue(app.staticTexts["LOWEST PRICE FIRST"].firstMatch.waitForExistence(timeout: 4) || priced.firstMatch.exists)
+        let prices = priced.allElementsBoundByIndex.prefix(5).compactMap { dollars($0.label) }
+        XCTAssertGreaterThan(prices.count, 1)
+        XCTAssertEqual(prices, prices.sorted())
+        capture("lowest price first")
+
+        reach(priced.firstMatch)
+        priced.firstMatch.tap()
+        let rates = app.descendants(matching: .any)["dossier.rates"].firstMatch
+        XCTAssertTrue(rates.waitForExistence(timeout: 15))
+        reach(rates)
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rate.'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertEqual(dollars(first.label), prices.first, first.label)
+        capture("the same price on its page")
+        app.buttons["dossier.close"].firstMatch.tap()
+
+        XCTAssertTrue(free.waitForExistence(timeout: 5))
+        let every = Int(free.label.prefix { $0.isNumber }) ?? 0
+        narrow("Price a night", "Up to $2,000")
+        XCTAssertTrue(stay.label.contains("up to $2,000 a night"), stay.label)
+        XCTAssertLessThan(Int(free.label.prefix { $0.isNumber }) ?? 0, every)
+        for each in priced.allElementsBoundByIndex.prefix(5) { XCTAssertLessThanOrEqual(dollars(each.label) ?? .max, 2000, each.label) }
+        capture("villas up to 2,000 dollars")
+    }
+
     /// The middle of a free villa's dot in part of the screen, found in the picture as a guest finds it.
     private func greenDot(in area: CGRect) -> CGPoint? {
         guard let cg = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
