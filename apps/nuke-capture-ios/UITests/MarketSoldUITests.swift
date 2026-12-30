@@ -94,9 +94,16 @@ final class MarketSoldUITests: XCTestCase {
         keep(app, "sold-one-day")
         any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 6.5 / 7, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 3.5 / 7, dy: 0.5)))
-        settled(app, from: day)
+        let slid = settled(app, from: day)
+        // To the right too: along the bars it reads the days, it does not close the page.
+        any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 1.5 / 7, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 4.5 / 7, dy: 0.5)))
+        settled(app, from: slid)
+        XCTAssertTrue(app.navigationBars["Sold"].exists)
+        XCTAssertTrue(any(app, "sold.total").label.contains("27"), any(app, "sold.total").label)
+        let sunday = total(app)
         app.buttons["sold.whole"].tap()
-        XCTAssertEqual(settled(app, from: day), week)
+        XCTAssertEqual(settled(app, from: sunday), week)
     }
 
     func testAMakeKeepsThePeriodAndBackKeepsWhatWasPickedInside() {
