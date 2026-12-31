@@ -1,64 +1,53 @@
-// BeforeAfterPair.swift — the build narrative in two frames.
+// BeforeAfterPair.swift — one place of the car, or the whole of it, in two frames side by side.
 //
-// The earliest and latest photos of the asset by CAPTURE date, side by side with
-// their real dates — "how far it came." Honest bookends only: real photos, real
-// taken_at dates, fetched via the vehicle_images_taken_date index (fast). Suppressed
-// by the caller when there aren't two distinct dated frames (a before/after with no
-// time gap would be a lie). Tapping either opens that frame's analysis.
+// Each frame says what it shows and the day it was taken. Which two is never guessed here from the dates: that once paired an
+// interior with a VIN plate. They come from the owner's own pick or from vehicle_place_states (VehiclePlaces.swift).
 
 import SwiftUI
 
 struct BeforeAfterPair: View {
-    let before: VehicleGalleryImage
-    let after: VehicleGalleryImage
-    let onTap: (VehicleGalleryImage) -> Void
+    struct Side: Equatable {
+        let url: String?
+        let words: String
+        let day: String?
+    }
+    let title: String
+    let id: String
+    let before: Side
+    let after: Side
+    var note = ""
+    /// 0 the frame before, 1 the one after.
+    let open: (Int) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("THE BUILD")
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-            HStack(spacing: 2) {
-                tile(before, label: "BEFORE")
-                tile(after, label: "AFTER")
+        VStack(alignment: .leading, spacing: NukeSpace.sm) {
+            Text(title).font(.subheadline.weight(.semibold))
+            HStack(alignment: .top, spacing: NukeSpace.sm) {
+                frame(before, 0)
+                frame(after, 1)
             }
+            if !note.isEmpty { Text(note).font(.caption).foregroundStyle(.secondary) }
         }
-        .padding(.bottom, 16)
     }
 
-    @ViewBuilder private func tile(_ img: VehicleGalleryImage, label: String) -> some View {
-        Button { onTap(img) } label: {
-            Color(.secondarySystemFill)
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    CachedAsyncImage(url: NukeImage.thumb(img.image_url, width: 600)) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
-                        Image(systemName: "car.side").foregroundStyle(.secondary)
+    private func frame(_ side: Side, _ index: Int) -> some View {
+        Button { open(index) } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Color(.secondarySystemFill)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        CachedAsyncImage(url: NukeImage.thumb(side.url, width: 600)) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
                     }
-                }
-                .clipped()
-                .overlay(alignment: .topLeading) {
-                    Text(label)
-                        .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(.black.opacity(0.5), in: Capsule())
-                        .padding(8)
-                }
-                .overlay(alignment: .bottomLeading) {
-                    if let at = img.taken_at, !at.isEmpty {
-                        Text(String(at.prefix(10)))
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 3)
-                            .background(.black.opacity(0.4), in: Capsule())
-                            .padding(8)
-                    }
-                }
-                .contentShape(Rectangle())
+                    .clipShape(RoundedRectangle(cornerRadius: NukeRadius.small, style: .continuous))
+                Text(side.words).font(.subheadline).padding(.top, NukeSpace.xs)
+                if let day = side.day { Text(day).font(.caption).foregroundStyle(.secondary) }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([title, index == 0 ? "before" : "after", side.words, side.day].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("vehicle.place.\(id).\(index == 0 ? "before" : "after")")
     }
 }
