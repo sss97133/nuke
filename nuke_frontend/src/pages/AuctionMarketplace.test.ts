@@ -22,6 +22,15 @@ it('maps every established board alias to the event platform and back',()=>{ for
 
 it('preserves a shared Purple Wave episode independently of its canonical board listing',()=>{ const pulse=board([{...lot,house:'purplewave',listingUrl:'https://www.purplewave.com/auction/261111A/item/EX2391'}]); pulse.houses=[{house:'purplewave',onBoard:true,lots:1,readAt:now}]; const shared=event('purplewave','https://www.purplewave.com/auction/261111A/item/EX2392'); expect(mergeMarketplaceAuctions([shared],pulse,[],now)).toHaveLength(2); });
 
+it('shows a Purple Wave lot once: its record says www., its car does not',()=>{
+ const record={...event('purplewave','https://www.purplewave.com/auction/270112/item/EM6518'),bid_count:21};
+ const car={...lot,house:'purplewave',listingUrl:'https://purplewave.com/auction/270112/item/EM6518',currentBid:4400};
+ const pulse={auctions:[car],houses:[{house:'purplewave',onBoard:true}]} as MarketPulse;
+ expect(mergeMarketplaceAuctions([record],pulse,[],now)).toMatchObject([{platform:'purplewave',source_url:car.listingUrl,current_price_cents:440000,bid_count:21}]);
+ const next={...record,source_url:'https://www.purplewave.com/auction/270112/item/EM6519'};
+ expect(mergeMarketplaceAuctions([record,next],pulse,[],now)).toHaveLength(2);
+});
+
 it('retains a fresh PW episode when the canonical board has no equivalent inventory but suppresses a stale witness',()=>{ const pulse=board([]);pulse.houses=[{house:'purplewave',onBoard:false,lots:0,readAt:null}];const lot=event('purplewave','https://www.purplewave.com/auction/261111A/item/EX2392');expect(mergeMarketplaceAuctions([lot],pulse,[],now)).toHaveLength(1);expect(mergeMarketplaceAuctions([{...lot,source_observed_at:new Date(now-7*3600000).toISOString()}],pulse,[],now)).toHaveLength(0); });
 
 
