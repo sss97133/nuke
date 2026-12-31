@@ -36,6 +36,10 @@ BEGIN
   ASSERT public.says(jsonb_build_object('at', n, 'calls', 151, 'ended', 0, 'errors', 0)) = 'passed', 'nothing to close is not a fault';
   m := public.says(jsonb_build_object('at', n, 'calls', 151, 'ended', 0, 'errors', 150, 'first_error', 'item response mismatch'));
   ASSERT m LIKE '%150 of 151 calls failed%item response mismatch', 'every answer refused: ' || m;
+  m := public.says(jsonb_build_object('at', n, 'calls', 1, 'ended', 0, 'errors', 0, 'stopped', 'quota'));
+  ASSERT m LIKE '%asked for no ad%stopped: quota', 'stopped after asking only for the allowance: ' || m;
+  ASSERT public.says(jsonb_build_object('at', n, 'calls', 0, 'errors', 0)) LIKE '%asked for no ad%', 'no call at all';
+  ASSERT public.says(jsonb_build_object('at', n, 'calls', 2, 'ended', 0, 'errors', 0)) = 'passed', 'one ad asked';
   ASSERT public.says(jsonb_build_object('at', n - interval '27 hours', 'calls', 151, 'ended', 9, 'errors', 0)) LIKE '%silent%', 'silent for a day';
 END $$;
 \ir ../rollbacks/20261231005849_ebay_revisit_watch_down.sql
