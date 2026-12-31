@@ -5,12 +5,14 @@
 -- 21 put an older sale over the cited one, 1 brought a later sale with its own day. vehicle_sale_carry_tick() put the newer sale back
 -- and the next pass took it off again. On 15 to 18 October two other importers did the same to 334 cars.
 --
--- RULE. A cited sale_price (the last sale_price entry of provenance_metadata.sale_provenance_corrections equals the amount on the car)
--- is replaced only by
+-- RULE. A cited sale_price (the newest price or currency entry of provenance_metadata.sale_provenance_corrections states the amount on
+-- the car, in its own currency) is replaced only by
 --   (a) a write through correct_vehicle_sale_provenance_batch(), or
 --   (b) a sale more than three days later that brings amount and day in the same write (houses date one sale by the session, the hammer
 --       or the UTC day).
--- Anything else keeps the amount, currency, day and status of the car, and the rest of the write lands. It never raises.
+-- Anything else keeps the amount, currency, day and status of the car, and the rest of the write lands. No importer gets an error.
+--   * A signed-in person who saves another sale on the car's form does get one: it names the source, and nothing is saved.
+--   * A write that replaces provenance_metadata keeps the corrections in it.
 --   * An empty day may still be filled while the amount stays.
 --   * sale_status alone is not held: a car that sold and is offered again is for sale.
 --   * vehicles has no column for the price basis (hammer, or with premium). The basis belongs to the lot's own event.
@@ -18,14 +20,14 @@
 -- WHAT.
 --   standing_sale_citation()           the citation behind the amount on the car, or null.
 --   trg_01_keep_cited_sale             first of the sale triggers on vehicles, so the currency, canonical and score triggers after it
---                                      compute from the sale that stays. Runs only when a write names one of three columns and changes it
---                                      on a car that holds an amount.
+--                                      compute from the sale that stays. Runs only when a write changes one of the three sale
+--                                      columns, or the corrections, on a car that holds an amount.
 --   cited_sale_refusals                one row per car, writer and offered sale, with a count.
 --   project_bat_result_to_vehicle()    writes through (a), so the trigger lets it pass. It stepped aside for a citation of another page only;
 --                                      now also for one of the lot's own page. It never puts an older lot over a later sale, and an amount
 --                                      brings its day with it. Body otherwise as 20261018043000.
 --   done_checks                        one row: job done-checks reads the refusals once a day.
--- UNDO. supabase/rollbacks/20261231113000_keep_cited_sale_down.sql
+-- UNDO. supabase/rollbacks/20261231134500_keep_cited_sale_down.sql
 -- Contract: supabase/sql/test_keep_cited_sale.sql
 BEGIN;
 SET LOCAL lock_timeout = '3s';
@@ -57,7 +59,7 @@ COMMENT ON TABLE public.cited_sale_refusals IS
   'Sales that trg_01_keep_cited_sale did not put on vehicles because the amount there carries a citation and the write brought none. One row per car, writer and offered sale; times counts the tries. Read once a day by done-checks (cited-sales-not-overwritten).';
 COMMENT ON COLUMN public.cited_sale_refusals.writer IS 'app.writer, else the SQL function that made the write, else the extractor_version on the row in that write. The last may be left from an earlier write.';
 COMMENT ON COLUMN public.cited_sale_refusals.kept_by IS 'asserted_by of the citation that stands.';
-COMMENT ON COLUMN public.cited_sale_refusals.signed_in IS 'True when a signed-in person made the write, not an importer.';
+COMMENT ON COLUMN public.cited_sale_refusals.signed_in IS 'True when a signed-in person called the function that made the write. A person who saves a form directly gets an error and no row here.';
 
 CREATE OR REPLACE FUNCTION public.standing_sale_citation(p_meta jsonb, p_price numeric)
 RETURNS jsonb
@@ -65,16 +67,32 @@ LANGUAGE sql
 IMMUTABLE
 SET search_path = pg_catalog, public
 AS $f$
-  SELECT s.c FROM (
-    SELECT t.c FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_meta -> 'sale_provenance_corrections') = 'array'
-                                              THEN p_meta -> 'sale_provenance_corrections' ELSE '[]'::jsonb END) WITH ORDINALITY t(c, n)
-     WHERE t.c ->> 'field' = 'sale_price' ORDER BY t.n DESC LIMIT 1) s
-   WHERE CASE WHEN s.c ->> 'corrected' ~ '^[0-9]+([.][0-9]+)?$' THEN abs((s.c ->> 'corrected')::numeric - p_price) < 1 END
+  WITH h AS (
+    SELECT t.c, t.n, t.c ->> 'field' AS f, t.c ->> 'asserted_at' AS at
+      FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_meta -> 'sale_provenance_corrections') = 'array'
+                                     THEN p_meta -> 'sale_provenance_corrections' ELSE '[]'::jsonb END) WITH ORDINALITY t(c, n)
+  ), newest AS (
+    SELECT * FROM h WHERE f IN ('sale_price', 'sale_price_currency') ORDER BY n DESC LIMIT 1
+  ), amounts AS (
+    -- the amount this correction states
+    SELECT 1 AS rank, h.n, h.c, h.c ->> 'corrected' AS amount FROM h, newest WHERE h.f = 'sale_price' AND h.at IS NOT DISTINCT FROM newest.at
+    UNION ALL
+    -- a correction of the currency alone states no amount; the dollars and the rate the writer stored with it give it back.
+    -- One that takes the currency away (an undo) cites nothing.
+    SELECT 2, h.n, newest.c, ((h.c #>> '{dollars_after,sale_price_usd}')::numeric / nullif((h.c #>> '{dollars_after,sale_price_fx_rate}')::numeric, 0))::text
+      FROM h, newest WHERE h.at = newest.at AND newest.c ->> 'corrected' IS NOT NULL AND h.c #>> '{dollars_after,sale_price_usd}' IS NOT NULL AND h.c #>> '{dollars_after,sale_price_fx_rate}' IS NOT NULL
+    UNION ALL
+    SELECT 3, h.n, h.c, h.c ->> 'corrected' FROM h WHERE h.f = 'sale_price'
+    UNION ALL
+    SELECT 4, newest.n, newest.c, p_price::text FROM newest WHERE newest.c ->> 'corrected' IS NOT NULL
+  )
+  SELECT s.c FROM (SELECT * FROM amounts ORDER BY rank, n DESC LIMIT 1) s
+   WHERE CASE WHEN s.amount ~ '^[0-9]+([.][0-9]+)?$' THEN abs(s.amount::numeric - p_price) < greatest(1, p_price / 1000000) END
 $f$;
 REVOKE ALL ON FUNCTION public.standing_sale_citation(jsonb, numeric) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.standing_sale_citation(jsonb, numeric) TO service_role;
 COMMENT ON FUNCTION public.standing_sale_citation(jsonb, numeric) IS
-  'The citation behind the sale amount a car holds: the last sale_price entry of sale_provenance_corrections, when its corrected amount is that amount. Null when nobody cited it or it was replaced since.';
+  'The citation behind the sale amount a car holds: the newest correction of sale_price or sale_price_currency, when the amount it states is that amount. sale_price holds the amount in its own currency, so a foreign amount is compared as printed; a correction of the currency alone gives its amount back from the dollars and rate stored with it. Null when nobody cited it or it was replaced since.';
 
 CREATE OR REPLACE FUNCTION public.vehicles_keep_cited_sale()
 RETURNS trigger
@@ -85,22 +103,41 @@ AS $f$
 DECLARE
   v_cite jsonb := public.standing_sale_citation(OLD.provenance_metadata, OLD.sale_price);
   v_ctx  text;
+  v_by   text;
+  v_url  text;
 BEGIN
-  IF v_cite IS NULL OR public.sale_correction_context_ok(NEW.id) THEN RETURN NEW; END IF;
+  IF public.sale_correction_context_ok(NEW.id) THEN RETURN NEW; END IF;
+  -- the corrections are testimony: a write that replaces the metadata keeps them, or the next price write would pass
+  IF jsonb_typeof(OLD.provenance_metadata -> 'sale_provenance_corrections') = 'array'
+     AND (CASE WHEN jsonb_typeof(NEW.provenance_metadata -> 'sale_provenance_corrections') = 'array'
+              THEN jsonb_array_length(NEW.provenance_metadata -> 'sale_provenance_corrections') ELSE 0 END)
+         < jsonb_array_length(OLD.provenance_metadata -> 'sale_provenance_corrections') THEN
+    NEW.provenance_metadata := CASE WHEN jsonb_typeof(NEW.provenance_metadata) = 'object' THEN NEW.provenance_metadata ELSE '{}'::jsonb END
+      || jsonb_build_object('sale_provenance_corrections', OLD.provenance_metadata -> 'sale_provenance_corrections');
+  END IF;
+  IF v_cite IS NULL OR (NEW.sale_price, NEW.sale_date, NEW.sale_price_currency)
+     IS NOT DISTINCT FROM (OLD.sale_price, OLD.sale_date, OLD.sale_price_currency) THEN RETURN NEW; END IF;
   IF NEW.sale_price > 0 AND NEW.sale_price <> OLD.sale_price AND NEW.sale_date > OLD.sale_date + 3
      AND (NEW.sale_status = 'sold' OR NEW.auction_outcome = 'sold') THEN RETURN NEW; END IF;
   IF OLD.sale_date IS NULL AND NEW.sale_price = OLD.sale_price
      AND NEW.sale_price_currency IS NOT DISTINCT FROM OLD.sale_price_currency THEN RETURN NEW; END IF;
 
+  GET DIAGNOSTICS v_ctx = PG_CONTEXT;
+  SELECT m[1] INTO v_by FROM regexp_matches(v_ctx, 'function (?:public[.])?([a-z_0-9]+)[(]', 'g') WITH ORDINALITY x(m, n)
+   WHERE m[1] <> 'vehicles_keep_cited_sale' ORDER BY n LIMIT 1;
+  -- a person who saves a form is told; an importer or a function goes on without the sale
+  IF auth.uid() IS NOT NULL AND v_by IS NULL THEN
+    v_url := (SELECT u FROM unnest(ARRAY[v_cite #>> '{source,url}', v_cite #>> '{source,ref}']) u WHERE u ~ '^https?://' LIMIT 1);
+    RAISE EXCEPTION 'Not saved: the sale on this car (% %) has a source%. A new sale needs its own source.',
+      coalesce(OLD.sale_price_currency, 'USD'), to_char(OLD.sale_price, 'FM999,999,999,999') || coalesce(' on ' || OLD.sale_date, ''), coalesce(': ' || v_url, '');
+  END IF;
+
   BEGIN
-    GET DIAGNOSTICS v_ctx = PG_CONTEXT;
     INSERT INTO public.cited_sale_refusals AS r (vehicle_id, writer, kept_price, kept_day, kept_by, offered_price, offered_day,
                                                  offered_currency, offered_status, application_name, signed_in)
     VALUES (NEW.id,
             coalesce(nullif(current_setting('app.writer', true), ''),
-                     (SELECT m[1] FROM regexp_matches(v_ctx, 'function (?:public[.])?([a-z_0-9]+)[(]', 'g') WITH ORDINALITY x(m, n)
-                       WHERE m[1] <> 'vehicles_keep_cited_sale' ORDER BY n LIMIT 1),
-                     NEW.extractor_version, 'unknown'),
+                     v_by, NEW.extractor_version, 'unknown'),
             OLD.sale_price, OLD.sale_date, v_cite ->> 'asserted_by', NEW.sale_price, NEW.sale_date, NEW.sale_price_currency, NEW.sale_status,
             nullif(current_setting('application_name', true), ''), auth.uid() IS NOT NULL)
     ON CONFLICT (vehicle_id, writer, offered_price, offered_day) DO UPDATE
@@ -119,24 +156,19 @@ BEGIN
   NEW.sale_date := OLD.sale_date;
   NEW.sale_status := OLD.sale_status;
   NEW.auction_outcome := OLD.auction_outcome;
-  -- a write that also replaces the metadata must not take the citation with it, or its next try would pass
-  IF NEW.provenance_metadata IS DISTINCT FROM OLD.provenance_metadata
-     AND public.standing_sale_citation(NEW.provenance_metadata, OLD.sale_price) IS NULL THEN
-    NEW.provenance_metadata := CASE WHEN jsonb_typeof(NEW.provenance_metadata) = 'object' THEN NEW.provenance_metadata ELSE '{}'::jsonb END
-      || jsonb_build_object('sale_provenance_corrections', OLD.provenance_metadata -> 'sale_provenance_corrections');
-  END IF;
   RETURN NEW;
 END
 $f$;
 REVOKE ALL ON FUNCTION public.vehicles_keep_cited_sale() FROM PUBLIC, anon, authenticated;
 COMMENT ON FUNCTION public.vehicles_keep_cited_sale() IS
-  'Trigger on vehicles: a cited sale amount is replaced only through correct_vehicle_sale_provenance_batch or by a later sale with its own day. Everything else keeps the sale on the car, is counted in cited_sale_refusals, and the rest of the write lands.';
+  'Trigger on vehicles: a cited sale amount is replaced only through correct_vehicle_sale_provenance_batch or by a later sale with its own day. Everything else keeps the sale on the car, is counted in cited_sale_refusals, and the rest of the write lands. A signed-in person who saves another sale directly gets an error that names the source. The list of corrections never gets shorter.';
 
 CREATE OR REPLACE TRIGGER trg_01_keep_cited_sale
-  BEFORE UPDATE OF sale_price, sale_date, sale_price_currency ON public.vehicles
+  BEFORE UPDATE OF sale_price, sale_date, sale_price_currency, provenance_metadata ON public.vehicles
   FOR EACH ROW
   WHEN (OLD.sale_price IS NOT NULL
-        AND (NEW.sale_price, NEW.sale_date, NEW.sale_price_currency) IS DISTINCT FROM (OLD.sale_price, OLD.sale_date, OLD.sale_price_currency))
+        AND ((NEW.sale_price, NEW.sale_date, NEW.sale_price_currency) IS DISTINCT FROM (OLD.sale_price, OLD.sale_date, OLD.sale_price_currency)
+             OR (NEW.provenance_metadata -> 'sale_provenance_corrections') IS DISTINCT FROM (OLD.provenance_metadata -> 'sale_provenance_corrections')))
   EXECUTE FUNCTION public.vehicles_keep_cited_sale();
 
 CREATE OR REPLACE FUNCTION public.project_bat_result_to_vehicle(p_event_id uuid, p_apply boolean DEFAULT true, p_asserted_by text DEFAULT 'project_bat_result_to_vehicle'::text)
@@ -255,7 +287,7 @@ COMMENT ON FUNCTION public.project_bat_result_to_vehicle(uuid, boolean, text) IS
   'Projects one BaT auction_events result (sold / reserve_not_met, amount > 0) onto the vehicles row that is that listing and whose latest lot it is, through correct_vehicle_sale_provenance_batch (cited auction_events/<id>, expected-value guarded, original kept). Never lowers. A cited amount stands against an equally old lot, also on the lot''s own page (cited_price_stands); a later sale on the car stands (car_has_newer_sale); an amount brings its day.';
 
 INSERT INTO public.done_checks (key, expectation, said_done_in, stall_days, count_sql) VALUES
-  ('cited-sales-not-overwritten', 'No importer still tries to put an uncited or older sale over a cited one.', '20261231113000_keep_cited_sale', 3,
+  ('cited-sales-not-overwritten', 'No importer still tries to put an uncited or older sale over a cited one.', '20261231134500_keep_cited_sale', 3,
    'SELECT count(DISTINCT vehicle_id) FILTER (WHERE last_at > now() - interval ''24 hours'') AS left_n, count(DISTINCT vehicle_id) AS of_n FROM public.cited_sale_refusals WHERE NOT signed_in')
 ON CONFLICT (key) DO UPDATE SET expectation = EXCLUDED.expectation, count_sql = EXCLUDED.count_sql, stall_days = EXCLUDED.stall_days;
 COMMIT;

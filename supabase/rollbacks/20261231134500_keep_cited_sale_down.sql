@@ -1,4 +1,4 @@
--- Takes back 20261231113000_keep_cited_sale.sql: cited amounts are again open to any writer. The refusals already logged are kept.
+-- Takes back 20261231134500_keep_cited_sale.sql: cited amounts are again open to any writer. The refusals already logged are kept.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '30s';
