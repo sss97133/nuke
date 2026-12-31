@@ -1,4 +1,4 @@
--- Isolated PostgreSQL 17 contract for 20261231113700_merge_fill_facts.sql. Synthetic rows only; never production.
+-- Isolated PostgreSQL 17 contract for 20261231113700_merge_fill_facts.sql and 20261231162100_merge_fill_leave_out.sql. Synthetic rows only; never production.
 --   createdb dm_refinement_merge_fill_facts
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_merge_fill_facts -f supabase/sql/test_merge_fill_facts.sql   (from the repo root)
 \set ON_ERROR_STOP on
@@ -16,6 +16,8 @@ CREATE TABLE public.vehicle_merge_proposals (id uuid PRIMARY KEY, primary_vehicl
 CREATE FUNCTION public.tidy() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.color := initcap(NEW.color); RETURN NEW; END $$;
 CREATE TRIGGER tidy BEFORE UPDATE OF color ON public.vehicles FOR EACH ROW EXECUTE FUNCTION public.tidy();
 \ir ../migrations/20261231113700_merge_fill_facts.sql
+CREATE TEMP TABLE f0 AS SELECT p.oid::regprocedure::text f, md5(p.prosrc) h, obj_description(p.oid) d, p.proacl::text a FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname LIKE '%fill_facts%';
+\ir ../migrations/20261231162100_merge_fill_leave_out.sql
 \set k '''00000000-0000-0000-0000-00000000000a'''
 \set g '''00000000-0000-0000-0000-00000000000b'''
 \set p '''00000000-0000-0000-0000-0000000000c1'''
@@ -101,8 +103,27 @@ SELECT pg_temp.ok('undo of the first leaves the second', (SELECT mileage IS NULL
 SELECT public.undo_fill_facts_for_merged_pair(:q, 'test');
 SELECT pg_temp.ok('undo of both: as before', pg_temp.as_before());
 
+-- a field left out: named in the receipt with its reason, and still out when the pair is undone and filled again
+SELECT public.fill_facts_for_merged_pair(:p, 'test', '{"mileage":"page says kilometres"}') AS r \gset
+SELECT pg_temp.ok('a field left out is not filled, the rest is', :'r'::jsonb -> 'filled' = '{"color":"White","body_style":"Coupe"}' AND (SELECT mileage IS NULL FROM public.vehicles WHERE id = :k)
+  AND (SELECT vehicle_id FROM public.field_evidence WHERE proposed_value = '96768') = :g AND NOT (:'r'::jsonb -> 'source') ? 'mileage');
+SELECT pg_temp.ok('the receipt says what and why', (SELECT merge_journal #> '{facts,left_out}' FROM public.vehicle_merge_proposals WHERE id = :p) = '{"mileage":{"merged":96768,"why":"page says kilometres"}}');
+SELECT public.undo_fill_facts_for_merged_pair(:p, 'test');
+SELECT pg_temp.ok('undo of a partial fill: as before', pg_temp.as_before());
+SELECT public.fill_facts_for_merged_pair(:p, 'test') AS r \gset
+SELECT pg_temp.ok('filled again without the word, it stays out', NOT (:'r'::jsonb -> 'filled') ? 'mileage' AND :'r'::jsonb #>> '{left_out,mileage,why}' = 'page says kilometres' AND (:'r'::jsonb -> 'filled') ? 'color');
+SELECT public.undo_fill_facts_for_merged_pair(:p, 'test');
+CREATE FUNCTION pg_temp.refused(j jsonb) RETURNS text LANGUAGE plpgsql AS $$ BEGIN PERFORM public.fill_facts_for_merged_pair('00000000-0000-0000-0000-0000000000c1', 'test', j); RETURN NULL;
+  EXCEPTION WHEN invalid_parameter_value THEN RETURN SQLERRM; END $$;
+SELECT pg_temp.ok('an unknown field is an error', pg_temp.refused('{"milage":"typo"}') LIKE '%unknown field milage' AND pg_temp.refused('{"vin":"x"}') LIKE '%unknown field vin');
+SELECT pg_temp.ok('no reason is an error', pg_temp.refused('{"color":""}') LIKE '%no reason%' AND pg_temp.refused('{"color":null}') LIKE '%no reason%' AND pg_temp.refused('["color"]') LIKE '%must be an object%' AND pg_temp.refused(NULL) LIKE '%must be an object%');
+SELECT pg_temp.ok('a refused call changes nothing', pg_temp.as_before() AND (SELECT NOT merge_journal ? 'facts' FROM public.vehicle_merge_proposals WHERE id = :p));
+
 -- only the service role runs these, and the reverse refuses while a fill stands
-SELECT pg_temp.ok('no public execute', NOT has_function_privilege('anon', 'public.merge_fill_facts(uuid,uuid)', 'execute') AND NOT has_function_privilege('authenticated', 'public.fill_facts_for_merged_pair(uuid,text)', 'execute')
+SELECT pg_temp.ok('no public execute', NOT has_function_privilege('anon', 'public.merge_fill_facts(uuid,uuid,jsonb)', 'execute') AND NOT has_function_privilege('authenticated', 'public.fill_facts_for_merged_pair(uuid,text,jsonb)', 'execute')
   AND has_function_privilege('service_role', 'public.undo_fill_facts_for_merged_pair(uuid,text)', 'execute'));
+\ir ../rollbacks/20261231162100_merge_fill_leave_out_down.sql
+SELECT pg_temp.ok('reverse gives back the functions as they were', NOT EXISTS (SELECT f, h, d, a FROM f0 EXCEPT SELECT p.oid::regprocedure::text, md5(p.prosrc), obj_description(p.oid), p.proacl::text FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace)
+  AND to_regprocedure('public.merge_fill_facts(uuid,uuid,jsonb)') IS NULL AND to_regprocedure('public.fill_facts_for_merged_pair(uuid,text,jsonb)') IS NULL);
 \ir ../rollbacks/20261231113700_merge_fill_facts_down.sql
 SELECT pg_temp.ok('reverse removes the three functions', to_regprocedure('public.merge_fill_facts(uuid,uuid)') IS NULL AND to_regprocedure('public.fill_facts_for_merged_pair(uuid,text)') IS NULL);
