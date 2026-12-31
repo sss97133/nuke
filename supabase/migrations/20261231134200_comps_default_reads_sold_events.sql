@@ -5,6 +5,8 @@
 --     are typed sold while the status still says ended or unsold (2026-12-31).
 --   * Both halves ask event_sale_currency() (20261231095400). A foreign sale without a rate, or an event whose currency nothing states, is left out.
 --   * The amount stays the one the house prints: bases are still mixed here, as before. The version with p_basis is the one that does not mix.
+--   * A price marked suspect is left out, as get_make_model_terminal_by_subject does. vehicle_event_comp_excluded() does not look at that mark:
+--     a Broad Arrow estimate of 200,000 stored as a sale would have come in.
 -- Scoring, filters and the answer's columns are unchanged. No row changes.
 SET lock_timeout = '3s';
 SET statement_timeout = '30s';
@@ -102,6 +104,7 @@ BEGIN
     WHERE coalesce(ve.sale_outcome = 'sold', ve.event_status = 'sold')
       AND ve.price_verification IS DISTINCT FROM 'unverified' AND ve.price_verification IS DISTINCT FROM 'contradicted'
       AND ve.final_price > 0
+      AND NOT ('final_price' = ANY (coalesce(ve.source_suspect, '{}'::text[])))  -- an estimate stored as the price, or a price the page contradicts
       AND (ve.source_suspect is null OR NOT public.vehicle_event_comp_excluded(ve.id, ve.source_suspect))
       AND NOT public.vehicle_event_low_trust(ve.id)  -- writer_source_trust: low unless corroborated
       AND NOT EXISTS (SELECT 1 FROM public.vehicle_lot_class lb WHERE lb.vehicle_id = ve.vehicle_id AND lb.retired_at IS NULL AND lb.class_from > COALESCE(ve.sold_at, ve.ended_at))
