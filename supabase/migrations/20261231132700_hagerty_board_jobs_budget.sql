@@ -7,13 +7,13 @@
 -- The check now also fails when no COMPLETE board has been read for an hour (live_board_houses.last_full_read_at). It looked
 -- at the last read that did not fail, and the first run read 66 of 108 open lots without failing.
 -- Apply after the reader that pages to the end (fix/hagerty-board-all-pages) is deployed.
--- Undo: supabase/rollbacks/20261231112500_hagerty_board_jobs_budget_down.sql
+-- Undo: supabase/rollbacks/20261231132700_hagerty_board_jobs_budget_down.sql
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 
 DO $$
 DECLARE
-  c_actor constant text := 'migration 20261231112500_hagerty_board_jobs_budget';
+  c_actor constant text := 'migration 20261231132700_hagerty_board_jobs_budget';
   c_basis constant text := 'As sync-live-bonhams, -broad-arrow and -gooding, which queue the same call: 95 runs each in 24 hours to 2026-12-31 04:12Z, median 66-154 ms, p95 at most 766 ms, slowest 9.3 s. This job''s one run took 5.9 s, seconds after a deploy. Four runs an hour.';
   v_check bigint;
 BEGIN
@@ -44,7 +44,7 @@ BEGIN
       'Fails while Hagerty refuses our reads, and when no complete board has been read for an hour.',
       5000, 6, 0.5, interval '6 hours', 0.001,
       'Two rows by unique key, four times an hour. A failure is the signal, so only resource failures count against it.',
-      c_actor, true, 3, 'supabase/migrations/20261231112500_hagerty_board_jobs_budget.sql');
+      c_actor, true, 3, 'supabase/migrations/20261231132700_hagerty_board_jobs_budget.sql');
   END IF;
 
   PERFORM public.job_governor_resume(g.jobname, c_actor, 'Budget set; the board is read to its last auction page')
