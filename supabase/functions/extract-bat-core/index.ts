@@ -66,10 +66,11 @@ import { readBatPartyLine, type BatSellerType } from "../_shared/batSellerType.t
 import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChassis.ts";
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
+import { batPageMoney, moneyText, stateSaleCurrency } from "./pageCurrency.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
 import { fileBoardRecord, liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
 import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
-import { auctionClose, planEndRows, writtenBeforeItsEnd, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
+import { auctionClose, planEndRows, writtenBeforeItsEnd, wrongCurrency, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
 import { loadDescriptionInput, descriptionInputFingerprint, descriptionPreview } from "../discover-description-data/descriptionInput.ts";
 import { handoffBatLiveCollection } from "./liveStream.ts";
@@ -968,6 +969,8 @@ async function tryUpsertAuctionTimelineEvent(args: {
   source: string;
   sourceUrl: string;
   costAmount?: number | null;
+  /** as the page states it, never assumed */
+  costCurrency?: string | null;
   metadata?: Record<string, any>;
 }): Promise<void> {
   try {
@@ -994,7 +997,7 @@ async function tryUpsertAuctionTimelineEvent(args: {
       description: args.description || null,
       event_date: ymd,
       cost_amount: typeof args.costAmount === "number" && Number.isFinite(args.costAmount) ? args.costAmount : null,
-      cost_currency: typeof args.costAmount === "number" ? "USD" : null,
+      cost_currency: typeof args.costAmount === "number" ? args.costCurrency ?? null : null,
       metadata: {
         ...(args.metadata || {}),
         source_url: args.sourceUrl,
@@ -1023,6 +1026,8 @@ async function writeAuctionEndEvent(args: {
   description: string | null;
   sourceUrl: string;
   costAmount: number | null;
+  /** as the page states it, never assumed */
+  costCurrency: string | null;
   metadata: Record<string, any>;
   readAt: string | null;
   readBasis: string;
@@ -1031,13 +1036,13 @@ async function writeAuctionEndEvent(args: {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return { id: null, inserted: false, retired: 0, error: `end event date ${ymd || "missing"}` };
   const { data: rows, error: readError } = await args.supabase
     .from("timeline_events")
-    .select("id, event_type, event_date, created_at, metadata, data_source")
+    .select("id, event_type, event_date, created_at, metadata, data_source, cost_amount, cost_currency")
     .eq("vehicle_id", args.vehicleId)
     .in("event_type", END_EVENT_TYPES as unknown as string[])
     .contains("metadata", { source_url: args.sourceUrl })
     .limit(50);
   if (readError) return { id: null, inserted: false, retired: 0, error: `end event lookup failed: ${readError.message}` };
-  const plan = planEndRows((rows ?? []) as EndRow[], { eventType: args.eventType, eventDate: ymd });
+  const plan = planEndRows((rows ?? []) as EndRow[], { eventType: args.eventType, eventDate: ymd, currency: args.costCurrency });
   let id = plan.keepId;
   let inserted = false;
   if (!id) {
@@ -1050,7 +1055,7 @@ async function writeAuctionEndEvent(args: {
       description: args.description,
       event_date: ymd,
       cost_amount: typeof args.costAmount === "number" && Number.isFinite(args.costAmount) ? args.costAmount : null,
-      cost_currency: typeof args.costAmount === "number" ? "USD" : null,
+      cost_currency: typeof args.costAmount === "number" ? args.costCurrency ?? null : null,
       metadata: { ...args.metadata, source_url: args.sourceUrl, read_at: args.readAt, read_basis: args.readBasis },
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -1072,6 +1077,8 @@ async function writeAuctionEndEvent(args: {
       source: { type: "listing_page", ref: args.sourceUrl, read_at: args.readAt, basis: args.readBasis },
       reason: writtenBeforeItsEnd(r)
         ? "BaT end event written while the auction was still running: its date was the scheduled end and its amount the bid at that read, not a result"
+        : wrongCurrency(r, args.costCurrency)
+        ? `BaT end event labelled its amount ${r.cost_currency}; the lot page states ${args.costCurrency}`
         : `BaT end event replaced by this listing's ${args.eventType} on ${ymd}, read after the close`,
     })),
     p_asserted_by: EXTRACTOR_VERSION,
@@ -1372,6 +1379,8 @@ Deno.serve(async (req) => {
     // the comments JSON, parsed once: the first comment or bid is the auction's public start, the sale /
     // reserve-not-met record its close (Skylar: interactions on the timeline at their precise moments)
     const rawComments: any[] = readCommentsJson(html) ?? [];
+    // the lot's currency, only when its page states it, and the record's own amount: a EUR sale is not read off the title
+    const pageMoney = batPageMoney(html, rawComments);
     const firstActivityAt: string | null = (() => {
       let min = Infinity;
       for (const c of rawComments) { const t = Number(c?.timestamp); if (Number.isFinite(t) && t > 0 && t < min) min = t; }
@@ -1379,7 +1388,7 @@ Deno.serve(async (req) => {
     })();
     if (auction.parsed) {
       if (auction.sold) {
-        essentials.sale_price = auction.saleAmount ?? essentials.sale_price;
+        essentials.sale_price = auction.saleAmount ?? pageMoney.saleAmount ?? essentials.sale_price;
         essentials.buyer_username = auction.buyer ?? essentials.buyer_username;
         essentials.high_bid = auction.highBid ?? essentials.high_bid ?? essentials.sale_price;
         essentials.reserve_status = auction.soldAfterReserveNotMet
@@ -1619,6 +1628,7 @@ Deno.serve(async (req) => {
       }
       // Apply cleaned data from quality gate (strips HTML, nulls polluted fields, normalizes make)
       Object.assign(insertPayload, gateResult.cleaned);
+      stateSaleCurrency(insertPayload, pageMoney.currency);
 
       const { result: { data: inserted, error }, heldBy } = await writeWithoutHeldVin(supabase, insertPayload,
         (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
@@ -2098,6 +2108,7 @@ Deno.serve(async (req) => {
         }
       }
 
+      stateSaleCurrency(updatePayload, pageMoney.currency);
       // v4: a sale field that already holds a DIFFERENT value is superseded through the chokepoint
       // (correct_vehicle_sale_provenance_batch keeps the original + this page as the citation and
       // refuses a stale expectation). Gap-fills stay in the direct update with their Tetris receipts.
@@ -2207,6 +2218,7 @@ Deno.serve(async (req) => {
       if (identity.model) obsFields.model = identity.model;
       if (essentials.vin) obsFields.vin = essentials.vin;
       if (essentials.sale_price) obsFields.sale_price = essentials.sale_price;
+      stateSaleCurrency(obsFields, pageMoney.currency);
       if (essentials.high_bid) obsFields.high_bid = essentials.high_bid;
       if (essentials.mileage) obsFields.mileage = essentials.mileage;
       if (essentials.mileage_claim) obsFields.mileage_claim = essentials.mileage_claim;
@@ -2216,13 +2228,19 @@ Deno.serve(async (req) => {
       if (essentials.engine) obsFields.engine_size = essentials.engine;
       if (essentials.drivetrain) obsFields.drivetrain = essentials.drivetrain;
       if (bestBodyStyle) obsFields.body_style = bestBodyStyle;
+      const heldObservation: { testimonyOnly?: string[]; evidenceOnly?: Record<string, unknown> } =
+        heldVinObservation(vinHeldBy || vinWithheld ? essentials.vin : null);
       writeObservation(supabase, { writer: "extract-bat-core",
         vehicleId,
         source: { platform: "bat", url: listingUrlCanonical, trustScore: 0.85 },
         fields: obsFields,
         observationKind: essentials.sale_price ? "sale_result" : "listing",
         extractionMethod: "html_match",
-        ...heldVinObservation(vinHeldBy || vinWithheld ? essentials.vin : null),
+        ...heldObservation,
+        // a non-dollar price reaches the car row only with its currency, through the update above; this writer fills
+        // one column at a time and would land the bare number
+        ...(obsFields.sale_price_currency
+          ? { testimonyOnly: [...(heldObservation.testimonyOnly ?? []), "sale_price", "sale_price_currency"] } : {}),
       }).catch((e: any) => console.warn(`[BAT] observationWriter error for ${vehicleId}: ${e?.message}`));
     }
 
@@ -2308,7 +2326,7 @@ Deno.serve(async (req) => {
         (!withdrawn && essentials.reserve_status === "reserve_not_met" ? "auction_reserve_not_met" : "auction_ended");
 
       const amount = hasSale ? (essentials.sale_price || null) : (hasBid ? (essentials.high_bid || null) : null);
-      const amountText = typeof amount === "number" && amount > 0 ? `$${Math.round(amount).toLocaleString()}` : "";
+      const amountText = typeof amount === "number" && amount > 0 ? moneyText(amount, pageMoney.currency) : "";
       const title =
         eventType === "auction_sold"
           ? `BaT sold${amountText ? ` for ${amountText}` : ""}`
@@ -2333,7 +2351,9 @@ Deno.serve(async (req) => {
         description: desc,
         sourceUrl: listingUrlCanonical,
         costAmount: typeof amount === "number" ? amount : null,
+        costCurrency: pageMoney.currency,
         metadata: {
+          ...(pageMoney.currency ? { currency: pageMoney.currency } : {}),
           reserve_status: essentials.reserve_status,
           high_bid: essentials.high_bid,
           sale_price: essentials.sale_price,
@@ -2664,11 +2684,15 @@ Deno.serve(async (req) => {
         bid_count: essentials.bid_count,
         view_count: essentials.view_count,
         watcher_count: essentials.watcher_count,
+        // Both this and metadata.currency or neither: vehicle_events_currency_guard refuses a mismatch, and a page
+        // that states no currency leaves a stored label alone.
+        ...(pageMoney.currency ? { currency_code: pageMoney.currency, currency_source: pageMoney.source } : {}),
         // the page's Comments count (bids included, as BaT counts them); 0 is the parser's miss, never written
         ...(essentials.comment_count > 0 ? { comment_count: essentials.comment_count } : {}),
         metadata: {
           source: "extract-bat-core",
           source_read: { at: sourceFetchedAt, basis: htmlSource === "direct" ? "direct_fetch" : "snapshot" },
+          ...(pageMoney.currency ? { currency: pageMoney.currency } : {}),
           lot_number: essentials.lot_number,
           seller_username: essentials.seller_username,
           buyer_username: essentials.buyer_username,

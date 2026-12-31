@@ -267,9 +267,13 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    connected to the data. then its as simple as labeling that".)
    - From a public page: file it as a typed value with its source, page, row and car. A phone number or email address in an
      ad or an auction comment is a row of `contact_points`, and the label on its type (`observation_properties.visibility`:
-     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`. The older mask on
-     running text (`text_redact_contact`) and the rows on `contact_withheld_rows` do not follow the label yet. Do not call
-     such a value private or a leak, and do not write another mask or hide another row for it.
+     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`, and in the words a page
+     is quoted with. A database reader that hands a visitor such words calls `viewer_text.public_words(words, relation, row id)`,
+     naming the row they come from: a page's follow the label, and a person's, a paper's and our own notes stay masked.
+     `viewer_text.is_page` is the one place that tells them apart. An API function asks through `wordsForReader`
+     (`_shared/vehicleReader.ts`), and the web server reads a description with `vehicle_descriptions_read` as a visitor. What does
+     not follow the label yet is listed at the top of `supabase/migrations/20261231002500_contact_label_reaches_page_text.sql`.
+     Do not call such a value private or a leak, and do not write another mask or hide another row for it.
    - From a user: land the row with the user's key, so row-level security closes it there. Do not sort it later by what it
      looks like.
 
@@ -313,6 +317,10 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     One writer of this store is live (from `20261230193000`): `fold_photo_evidence(person)`, called the same way. It works
     its rows out from what is stored and takes none from its caller. First step: which car each phone album stands for
     (`v_photo_album_cars`).
+  - What people say in auction comments about having had the car (from `20261231085500`): `land_comment_ownership_claims(comment
+    ids)` is the only writer of `ownership_claim_v1` rows. It takes comments, not claims: it reads each one itself and files,
+    supersedes, withdraws or moves what it says. The job `comment-ownership-walk` calls it. After a change of its rules
+    (`evidence_claim_patterns`), set the walk back with the statement at the top of that migration; do not file such a row yourself.
   - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
     whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
     `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its

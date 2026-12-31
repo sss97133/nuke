@@ -108,6 +108,14 @@ struct MarketFront: View {
                     Text(Self.reading(track, column)).foregroundStyle(.primary).multilineTextAlignment(.center)
                         .accessibilityIdentifier("market.day.reading")
                     Spacer(minLength: NukeSpace.sm)
+                } else if day.usual_share != nil {
+                    // What the dashes across the strip are; the headline has the figure.
+                    HStack(spacing: NukeSpace.xs) {
+                        MarketDayStrip.dashes(from: CGPoint(x: 0, y: 0.5), to: CGPoint(x: 15, y: 0.5)).frame(width: 15, height: 1)
+                        Text("usual")
+                    }
+                    .accessibilityHidden(true)
+                    Spacer(minLength: NukeSpace.sm)
                 }
                 Text(track.last, style: .time)
             }
@@ -188,14 +196,23 @@ private struct MarketDayStrip: View {
         }
     }
 
+    private static let dash = StrokeStyle(lineWidth: 1, dash: [3, 3])
+
+    private static func line(from start: CGPoint, to end: CGPoint) -> Path {
+        Path { $0.move(to: start); $0.addLine(to: end) }
+    }
+
+    /// The usual share's line, as the strip draws it.
+    static func dashes(from start: CGPoint, to end: CGPoint) -> some View {
+        line(from: start, to: end).stroke(.secondary, style: dash)
+    }
+
     private func draw(_ context: GraphicsContext, _ size: CGSize, step: CGFloat, now: Date) {
         // The scale is the share itself, 20% to 100%, as on the website: usual sits where it is, not in a middle.
         func y(_ share: Double) -> CGFloat { 3 + (1 - min(1, max(0, (share - 0.2) / 0.8))) * (Self.band - 6) }
         if let usual {
-            var line = Path()
-            line.move(to: CGPoint(x: 0, y: y(usual)))
-            line.addLine(to: CGPoint(x: size.width, y: y(usual)))
-            context.stroke(line, with: .color(.secondary), style: .init(lineWidth: 1, dash: [3, 3]))
+            context.stroke(Self.line(from: CGPoint(x: 0, y: y(usual)), to: CGPoint(x: size.width, y: y(usual))),
+                           with: .color(.secondary), style: Self.dash)
         }
         let points = track.running.map { CGPoint(x: track.position($0.time) * size.width, y: y($0.share)) }
         if let end = points.last {

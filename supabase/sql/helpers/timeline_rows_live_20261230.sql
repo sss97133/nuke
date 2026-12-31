@@ -862,11 +862,11 @@ GRANT SELECT ON public.sold_vehicle_proof TO anon, authenticated, service_role;
 -- The readers of a shop's page (get_org_page, org_vehicle_contact, user_org_relations and what they ask), of a car's work days (get_vehicle_work_sessions) and of its price
 -- (vehicle_price_signal): the live texts of 2026-12-31. The tables they also read, the two map functions and the tests of a photo and of a price are stand-ins.
 ALTER TABLE public.organizations ADD COLUMN latitude numeric, ADD COLUMN longitude numeric;
-CREATE TABLE public.contractor_work_contributions (organization_id uuid, vehicle_id uuid, work_date date, contractor_user_id uuid);
+CREATE TABLE public.contractor_work_contributions (organization_id uuid, vehicle_id uuid REFERENCES public.vehicles (id), work_date date, contractor_user_id uuid);
 CREATE TABLE public.organization_locations (organization_id uuid, latitude numeric, longitude numeric);
 CREATE TABLE public.businesses (id uuid PRIMARY KEY, business_name text, business_type text, city text, state text);
 CREATE TABLE public.organization_images (organization_id uuid, user_id uuid, taken_at timestamptz, created_at timestamptz);
-CREATE TABLE public.image_tags (image_id uuid, tag_name text, metadata jsonb);
+CREATE TABLE public.image_tags (image_id uuid REFERENCES public.vehicle_images (id), tag_name text, metadata jsonb);
 CREATE VIEW public.vehicle_images_public WITH (security_invoker = true) AS SELECT id, vehicle_id, image_url, taken_at, created_at FROM public.vehicle_images;
 CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images_public) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;
 CREATE FUNCTION public.st_makepoint(double precision, double precision) RETURNS point LANGUAGE sql IMMUTABLE AS $$ SELECT point($1, $2) $$;

@@ -66,6 +66,12 @@ if (!DIR) {
 }
 
 const DRY_RUN = flag('--dry-run');
+// Does not upload any more: it sent a whole library, whatever was in it, to the bucket for public photos.
+// A photo goes there when it is filed to a car: scripts/iphoto-intake.mjs files an album, the iOS app what its owner picks.
+if (!DRY_RUN) {
+  console.error('scan-photo-export no longer uploads a whole library. File an album with scripts/iphoto-intake.mjs, or use the iOS app; --dry-run still counts what is there.');
+  process.exit(1);
+}
 const SINCE = arg('--since');
 const LIMIT = parseInt(arg('--limit') || '0') || 0;
 

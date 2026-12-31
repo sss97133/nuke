@@ -14,14 +14,20 @@ const HOLDER = '11111111-1111-4111-8111-111111111111';
 const url = 'https://www.hagerty.com/marketplace/auction/1932-Ford-Highboy-Roadster/AbCdEfGhIjKlMnOpQrStUv';
 let page: Record<string, unknown> = {};
 let db = fakeVehicleDb([]);
-globalThis.fetch = vehicleRest(() => db, (req) => {
+let lastSyncError: string | null = null, asked: string[] = [];
+const rest = vehicleRest(() => db, (req) => {
   const at = new URL(req.url);
   if (at.hostname === 'www.hagerty.com') {
+    asked.push(req.headers.get('user-agent') ?? '');
     const data = { props: { pageProps: { auction: { id: 'AbCdEfGhIjKlMnOpQrStUv', status: 'ENDED', auctionItems: [page] } } } };
     return new Response(`<html><body>${'<p>Lot page</p>'.repeat(300)}<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(data)}</script></body></html>`, { headers: { 'content-type': 'text/html' } });
   }
   if (at.pathname.startsWith('/auth/')) return Response.json({ message: 'no user' }, { status: 401 });
   return Response.json({});
+}) as typeof fetch;
+globalThis.fetch = ((input: any, init?: any) => {
+  const at = new URL(typeof input === 'string' ? input : input.url ?? input);
+  return at.pathname === '/rest/v1/live_auction_sources' ? Promise.resolve(Response.json({ id: HOLDER, last_sync_error: lastSyncError })) : rest(input, init);
 }) as typeof fetch;
 let handler!: (req: Request) => Response | Promise<Response>;
 const serve = Deno.serve;
@@ -76,4 +82,17 @@ test('a 17-character VIN still resolves to the car that holds it, whatever the p
   const r = await read({ year: '2004', make: 'Chevrolet', model: 'Corvette Z06', vin }, [{ year: 2005, make: 'Chevrolet', model: 'C5', vin }]);
   assertEquals([r.status, r.filed], [200, []], r.text);
   assertMatch(r.text, new RegExp(HOLDER));
+});
+
+test('the lot page is asked for once, under our own name; in a stop it is not asked for, and the lot is deferred', async () => {
+  const lot = { year: '1967', make: 'Chevrolet', model: 'Chevelle Malibu', vin: '136177B176' }, car = { ...lot, year: 1967 };
+  asked = [];
+  assertEquals((await read(lot, [car])).status, 200);
+  assertEquals(asked, ['NukeListingCollector/1.0 (+https://nuke.ag)']);
+  asked = [];
+  lastSyncError = `Hagerty refused ${new Date(Date.now() - 3_600_000).toISOString()} (HTTP 403): no request for 24 hours`;
+  const r = await read(lot, [car]);
+  lastSyncError = null;
+  assertEquals([r.status, asked, r.filed], [500, [], []], r.text);
+  assertMatch(r.text, /allowance_deferred: Hagerty refused /);
 });
