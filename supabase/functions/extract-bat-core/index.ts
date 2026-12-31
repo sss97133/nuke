@@ -2114,7 +2114,8 @@ Deno.serve(async (req) => {
       // refuses a stale expectation). Gap-fills stay in the direct update with their Tetris receipts.
       const SALE_FIELDS = ["sale_price", "sale_status", "auction_outcome", "reserve_status", "high_bid", "sale_date", "auction_end_date", "bat_buyer"];
       const supersede: Corrections = {};
-      const sameAmount = Number(updatePayload.sale_price) > 0 && String(existing?.sale_price) === String(updatePayload.sale_price);
+      // the price is in updatePayload only when it differs from the car's
+      const sameAmount = hasExtractedSale && listingIsLatestOrEqual && existingSalePrice === extractedSalePrice;
       for (const f of SALE_FIELDS) {
         if (!(f in updatePayload)) continue;
         const cur = (existing as any)?.[f];
