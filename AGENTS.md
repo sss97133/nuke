@@ -320,7 +320,9 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
   - What people say in auction comments about having had the car (from `20261231085500`): `land_comment_ownership_claims(comment
     ids)` is the only writer of `ownership_claim_v1` rows. It takes comments, not claims: it reads each one itself and files,
     supersedes, withdraws or moves what it says. The job `comment-ownership-walk` calls it; do not file such a row yourself. A
-    changed rule (`evidence_claim_patterns`) makes the claims it stands under due again by itself.
+    changed rule (`evidence_claim_patterns`) makes the claims it stands under due again by itself. A statement without a time, found
+    by a rule marked `second_reading`, is filed only after an agent has read the whole comment (from `20261231211500`): the writer asks
+    (`evidence_judgment_requests`, kind `ownership_statement`) and `scripts/doubts/answer-ownership-statements.mjs` answers.
     The 25 million comments are read once, by the job `contact-points-fill`, which asks each comment every question there is and
     hands it on (`contact_points_fill_tick`, from `20261231121500`). A new question for all comments goes in there, not into a
     second walk over the table.
