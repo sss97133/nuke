@@ -19,6 +19,15 @@ export function rowSaysSold(v: Row | null | undefined): boolean {
   return word(event?.event_status || event?.listing_status) === 'sold' && Boolean(event.final_price || event.sold_at);
 }
 
+/** The word for a car whose last lot did not sell. Its number is that lot's high bid, never sale_price. universal-search
+ *  sends the word from the car page's own price reader; a plain vehicles row is read by its outcome. */
+export function unsoldLotWord(v: Row | null | undefined): 'RESERVE NOT MET' | 'NOT SOLD' | null {
+  if (v?.lot_result) return v.lot_result;
+  if (!v || rowSaysSold(v)) return null;
+  const outcome = word(v.auction_outcome);
+  return outcome === 'reserve_not_met' ? 'RESERVE NOT MET' : outcome === 'no_sale' ? 'NOT SOLD' : null;
+}
+
 const CLASSIFIEDS = /facebook|craigslist|ebay|autotrader|oldcaronline|classiccars\.?-?com|classic-?driver|jamesedition|\bksl\b/i;
 
 /** Something on the row offers the car: the flag, the status, or a classified as its source. `available` is only the

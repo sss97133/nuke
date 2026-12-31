@@ -6,6 +6,7 @@ import VehicleCardDense from '../vehicles/VehicleCardDense';
 import {
   boostAndFilterVehicleSearchResults,
 } from '../HeaderSearch';
+import { formatCurrencyAmount } from '../../utils/currency';
 import { highlightSearchTerm } from '../../utils/searchHighlight';
 import { useViewHistory } from '../../hooks/useViewHistory';
 import type { SearchResult } from '../../types/search';
@@ -189,13 +190,13 @@ const SearchResults = ({ results, searchSummary, loading = false, activeFilter, 
           if (!a.location && b.location) return 1;
           return 0;
         case 'price_asc': {
-          const pa = (a.metadata as any)?.sale_price ?? Infinity;
-          const pb = (b.metadata as any)?.sale_price ?? Infinity;
+          const pa = (a.metadata as any)?.sale_price ?? (a.metadata as any)?.high_bid ?? Infinity;
+          const pb = (b.metadata as any)?.sale_price ?? (b.metadata as any)?.high_bid ?? Infinity;
           return pa - pb;
         }
         case 'price_desc': {
-          const pa = (a.metadata as any)?.sale_price ?? -1;
-          const pb = (b.metadata as any)?.sale_price ?? -1;
+          const pa = (a.metadata as any)?.sale_price ?? (a.metadata as any)?.high_bid ?? -1;
+          const pb = (b.metadata as any)?.sale_price ?? (b.metadata as any)?.high_bid ?? -1;
           return pb - pa;
         }
         case 'year_desc': {
@@ -549,6 +550,9 @@ const SearchResults = ({ results, searchSummary, loading = false, activeFilter, 
                         sale_status: result.metadata?.sale_status,
                         auction_outcome: result.metadata?.auction_outcome,
                         sale_confirmed: result.metadata?.sale_confirmed,
+                        sold_on: result.metadata?.sold_on,
+                        lot_result: result.metadata?.lot_result,
+                        high_bid: result.metadata?.high_bid,
                         current_bid: result.metadata?.current_bid,
                         auction_end_date: result.metadata?.auction_end_date,
                         origin_metadata: result.metadata?.currency ? { currency: result.metadata.currency } : undefined,
@@ -728,7 +732,11 @@ const SearchResults = ({ results, searchSummary, loading = false, activeFilter, 
                     {/* Key specs row for vehicles */}
                     {result.type === 'vehicle' && (
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
-                        {(result.metadata?.sale_price || result.metadata?.current_value || result.metadata?.asking_price) && (
+                        {result.metadata?.lot_result ? (
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text)' }}>
+                            {[result.metadata.lot_result, formatCurrencyAmount(result.metadata.high_bid, { currency: result.metadata.currency, maximumFractionDigits: 0, fallback: '' })].filter(Boolean).join(' ')}
+                          </span>
+                        ) : (result.metadata?.sale_price || result.metadata?.current_value || result.metadata?.asking_price) && (
                           <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text)' }}>
                             ${((result.metadata?.sale_price || result.metadata?.current_value || result.metadata?.asking_price) || 0).toLocaleString()}
                           </span>
