@@ -8,6 +8,7 @@
 --     An auction row whose currency nothing states stays "as reported", as before.
 --   * An event whose price_basis is the asked basis and whose basis column is empty is read from final_price.
 --   * A price marked suspect is left out unless the lot's own page states that amount (Bonhams hammer and premium twins mark each other); vehicle_event_comp_excluded() does not look at that mark.
+--   * One comp per sale, in both halves: rows filed as duplicates, or with one lot address, are one sale.
 -- Only this overload changes. No row changes. A view that later replaces the vehicle_events half takes over its filters and these
 -- rules with it: then the half here goes, so that the rule is kept in one place.
 SET lock_timeout = '3s';
@@ -73,7 +74,7 @@ BEGIN
   ),
   -- Sales first, then the car: a candidate with no sale never costs a read of its vehicles row.
   auction_sales AS MATERIALIZED (
-    SELECT ae.vehicle_id, (CASE p_basis WHEN 'hammer' THEN ae.hammer_price WHEN 'gross_incl_premium' THEN ae.gross_price WHEN 'net_to_owner' THEN ae.net_to_owner END) AS price,
+    SELECT ae.vehicle_id, ae.id AS rid, (CASE p_basis WHEN 'hammer' THEN ae.hammer_price WHEN 'gross_incl_premium' THEN ae.gross_price WHEN 'net_to_owner' THEN ae.net_to_owner END) AS price,
       ae.source_url, ae.source, ae.auction_end_date,
       public.event_sale_currency(ae.currency_code, NULL, ae.source, ae.source_url) AS currency_code
     FROM comp_ids ci JOIN public.auction_events_canonical ae ON ae.vehicle_id = ci.id
@@ -93,7 +94,7 @@ BEGIN
       'auction_event'::text AS src_type,
       ae.currency_code AS cur, (ae.auction_end_date AT TIME ZONE 'UTC')::date AS fx_on,
       v.engine_type AS v_engine, v.transmission AS v_trans,
-      v.drivetrain AS v_drive, v.body_style AS v_body
+      v.drivetrain AS v_drive, v.body_style AS v_body, ae.rid, NULL::uuid AS dup_of
     FROM auction_sales ae JOIN public.vehicles v ON v.id = ae.vehicle_id
     WHERE lower(v.make) = lower(p_make)
       AND (p_model IS NULL OR lower(v.model) = lower(p_model) OR lower(v.model) LIKE '%' || lower(p_model) || '%' OR lower(p_model) LIKE '%' || lower(v.model) || '%'
@@ -101,7 +102,7 @@ BEGIN
       AND (p_year IS NULL OR v.year BETWEEN p_year - LEAST(GREATEST(COALESCE(p_year_range, 5), 0), 50) AND p_year + LEAST(GREATEST(COALESCE(p_year_range, 5), 0), 50))
   ),
   vehicle_sales AS MATERIALIZED (
-    SELECT ve.vehicle_id, ve.id AS event_id, amt.price,
+    SELECT ve.vehicle_id, ve.id AS event_id, ve.duplicate_of_event_id AS dup_of, amt.price,
       ve.source_url, ve.source_suspect, ve.source_platform, ve.sold_at, ve.ended_at,
       public.event_sale_currency(ve.currency_code, ve.metadata, ve.source_platform, ve.source_url) AS currency_code
     FROM comp_ids ci JOIN public.vehicle_events ve ON ve.vehicle_id = ci.id
@@ -138,7 +139,7 @@ BEGIN
       'vehicle_event'::text AS src_type,
       ve.currency_code AS cur, (COALESCE(ve.sold_at, ve.ended_at) AT TIME ZONE 'UTC')::date AS fx_on,
       v.engine_type AS v_engine, v.transmission AS v_trans,
-      v.drivetrain AS v_drive, v.body_style AS v_body
+      v.drivetrain AS v_drive, v.body_style AS v_body, ve.event_id AS rid, ve.dup_of
     FROM vehicle_sales ve JOIN public.vehicles v ON v.id = ve.vehicle_id
     WHERE lower(v.make) = lower(p_make)
       AND (p_model IS NULL OR lower(v.model) = lower(p_model) OR lower(v.model) LIKE '%' || lower(p_model) || '%' OR lower(p_model) LIKE '%' || lower(v.model) || '%')
@@ -150,12 +151,29 @@ BEGIN
     UNION ALL
     SELECT * FROM vehicle_cands
   ),
+  -- One comp per sale. Two rows of one car are one sale when one is filed as the other's duplicate, or when both carry the same lot address
+  -- and lie at most 30 days apart. The kept row is not a filed duplicate, states its currency, and is the latest.
+  ranked AS MATERIALIZED (
+    SELECT r.*,
+      CASE WHEN count(*) OVER (PARTITION BY r.id) > 1 THEN public.sale_read_sale_key(r.source_url) END AS sale_key,
+      row_number() OVER (PARTITION BY r.id ORDER BY (r.dup_of IS NOT NULL), (r.cur IS NULL), r.auction_end_date DESC NULLS LAST, r.rid) AS rk
+    FROM raw_cands r
+  ),
+  one_sale AS (
+    SELECT k.* FROM ranked k
+    WHERE NOT EXISTS (
+      SELECT 1 FROM ranked b
+      WHERE b.id = k.id AND b.rk < k.rk
+        AND (b.rid = k.dup_of
+             OR (b.sale_key = k.sale_key AND coalesce(abs(extract(epoch FROM b.auction_end_date - k.auction_end_date)) <= 30 * 86400, true)))
+    )
+  ),
   -- native amount x sale-date USD rate (fx_usd_rate). NULL currency: an auction row is read as reported, a vehicle event is left out below.
   conv_cands AS (
     SELECT r.*, r.price AS price_native, fx.rate AS fx_rate, fx.rate_date AS fx_rate_date,
       CASE WHEN r.cur IS NULL THEN 'unconverted: currency_code unknown, amount read as reported' ELSE fx.source END AS fx_source,
       CASE WHEN r.cur IS NULL THEN r.price::numeric ELSE round(r.price * fx.rate, 2) END AS price_usd
-    FROM raw_cands r
+    FROM one_sale r
     LEFT JOIN LATERAL (SELECT f.rate, f.rate_date, f.source FROM public.fx_usd_rate(r.cur, r.fx_on) f) fx ON r.cur IS NOT NULL
   ),
   all_cands AS (
