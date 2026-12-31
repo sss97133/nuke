@@ -140,6 +140,26 @@ Deno.test("run: a price lands and is stamped with the currency its page states",
   assertEquals([by(T4).current_price, "currency_code" in by(T4)], [3000, false]);
 });
 
+Deno.test("run: a card that is still up moves the clock the live board follows, for a new price or once in half a sighting's life", async () => {
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+  const held = (id: string, token: string, current_price: number, updated_at: string | null) => ({ id, vehicle_id: `v-${id}`, source_listing_id: `card:${token}`,
+    source_url: `https://www.craigslist.org/view/d/carson-car/${token}`, current_price, checked: hoursAgo(20), updated_at, source_platform: "craigslist" });
+  const stamped: any[] = [], from = Date.now();
+  await runCraigslistCards({
+    supabase: fakeClient({ system_state: [], import_queue: [],
+      // 20 h, 40 h and never; and 20 h with another price on the page than the card holds
+      vehicle_events: [held("lately", T1, 14000, hoursAgo(20)), held("long-ago", T2, 9500, hoursAgo(40)), held("never", T3, 28000, null), held("repriced", T4, 3500, hoursAgo(20))],
+      listing_page_snapshots: [{ id: "77777777-7777-7777-7777-777777777777", listing_url: "https://x.craigslist.org/search/cta", fetched_at: hoursAgo(0.1),
+        html: page([li(T1, "1965 Chevrolet El Camino", "$14,000", null), li(T2, "1971 Chevrolet C10", "$9,500", null),
+          li(T3, "1972 Ford Bronco", "$28,000", null), li(T4, "1999 Honda Civic", "$3,000", null)], []) }] }, []),
+    gate: async () => ({ open: true }), ingest: async () => ({ status: "created" }),
+    writeEvent: (async (_sb: unknown, row: any) => { stamped.push(row); return { action: "updated", id: "e" }; }) as any,
+  }, { enabled: true, live_hours: 72 });
+  const moved = (token: string) => stamped.find((s) => s.source_listing_id === `card:${token}`).updated_at;
+  assertEquals([T1, T2, T3, T4].map((token) => moved(token) !== undefined), [false, true, true, true]);
+  assertEquals([T2, T3, T4].every((token) => Date.parse(moved(token)) >= from), true);
+});
+
 Deno.test("run: gated above the IO ceiling, disabled when off", async () => {
   const deps = { supabase: fakeClient({}, []), ingest: async () => ({ status: "created" }),
     gate: async () => ({ open: false, io_waiters: 6, lock_waiters: 0, slow_rest_queries: 0 }) };
