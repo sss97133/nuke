@@ -24,7 +24,7 @@ const HEARS = {
   // the owner's accounting page
   'components/finance/useAccountingRevision.ts': ['financial_documents'],
 };
-// Found listening in vain on 2026-12-31 and left: no page opens them, or only a signed-in person's own page does. The list only gets shorter.
+// Found listening in vain on 2026-12-31 and left: nothing imports them, or only a page of a signed-in person or an admin does. The list only gets shorter.
 const LEFT = {
   'components/VehicleMailbox/VehicleMailbox.tsx': ['mailbox_messages'],
   'components/auction/ScheduledAuction.tsx': ['committed_bids', 'scheduled_auctions'],
@@ -34,10 +34,8 @@ const LEFT = {
   'components/bidding/ProxyBidTracker.tsx': ['proxy_bid_requests', 'proxy_bid_requests'],
   'components/bidding/TwoFactorPrompt.tsx': ['pending_2fa_requests'],
   'components/notifications/NotificationCenter.tsx': ['user_notifications'],
-  'components/organization/EnhancedDealerInventory.tsx': ['organization_vehicles'],
   'components/stream/LiveStreamViewer.tsx': ['stream_action_events', 'stream_chat', 'stream_tip_events'],
   'components/upload/UploadProgressNotifications.tsx': ['vehicle_images'],
-  'components/vehicle/VehicleCommentsCard.tsx': ['auction_comments', 'user_comments'],
   // only while a car has a live stream
   'hooks/useVehicleMemeDrops.ts': ['content_action_events'],
   'pages/Dashboard.tsx': ['user_notifications'],
