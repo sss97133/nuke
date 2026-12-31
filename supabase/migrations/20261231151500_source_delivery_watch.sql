@@ -74,6 +74,11 @@ INSERT INTO public.source_delivery_rules (source, field, min_share, reason) VALU
   ('facebook_marketplace', 'photo_set', 0.05,
    'Facebook sellers post sets. 34 of 400 cars that arrived 2026-10-25 12:00-18:00Z hold two photos or more; 0 of the 300 newest did on 2026-12-31, as the importer sends the lead photo only.')
 ON CONFLICT DO NOTHING;
+DO $$ BEGIN
+  IF to_regprocedure('public.register_reference_table(text,text,text,text,text,text)') IS NOT NULL THEN
+    PERFORM public.register_reference_table('source_delivery_rules', 'enforced', 'policy', 'reason');
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION public.source_delivery_fold(p_budget interval DEFAULT '8 seconds')
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'pg_catalog', 'public'

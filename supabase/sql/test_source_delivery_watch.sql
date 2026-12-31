@@ -10,7 +10,7 @@ DO $$ BEGIN
 END $$;
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, discovery_source text, vin text, asking_price numeric, sale_price numeric,
   mileage integer, created_at timestamptz NOT NULL, deleted_at timestamptz);
-CREATE TABLE public.vehicle_images (vehicle_id uuid);
+CREATE TABLE public.vehicle_images (vehicle_id uuid REFERENCES public.vehicles (id));
 CREATE SCHEMA cron;
 CREATE TABLE cron.job (jobid bigserial PRIMARY KEY, jobname text UNIQUE, schedule text, command text);
 CREATE FUNCTION cron.schedule(n text, s text, c text) RETURNS bigint LANGUAGE sql AS $$
