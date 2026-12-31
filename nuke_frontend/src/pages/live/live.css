@@ -23,3 +23,7 @@
 .lf-panel input { flex: 1; min-width: 0; min-height: 46px; font: inherit; font-size: 17px; padding: 0 12px; color: var(--text); background: var(--surface-secondary); border: 0; }
 .lf-panel form button { flex: none; }
 .lf-end { height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; font-size: 17px; }
+.lf-over { position: static; background: none; }
+.lf.lf-over .lf-grip { z-index: 1200; width: 76px; height: 76px; }
+.lf-over .lf-grip canvas { width: auto; height: auto; }
+.lf-over .lf-panel { z-index: 1199; }

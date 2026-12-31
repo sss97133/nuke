@@ -21,6 +21,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { AuthErrorBoundary } from './components/auth/AuthErrorBoundary';
 import { track } from './lib/track';
 import { startLiveFavicon } from './lib/liveFavicon';
+import { Orb } from './pages/live/Orb';
 import { MarbleMark } from './components/common/MarbleMark';
 
 startLiveFavicon();
@@ -124,6 +125,7 @@ function RoutedApp() {
 
       <ErrorBoundary resetKeys={[location.pathname]}>
         <AuthErrorBoundary>
+        <Orb />
         <Routes>
           {/* ── Standalone pages (no AppLayout chrome) ── */}
           <Route path="/" element={<HomeGate />} />
