@@ -74,14 +74,14 @@ CREATE OR REPLACE TEMP TABLE comps_all AS
   SELECT c.slug, c.cohort, c.end_ts, c.price, c.year, c.drive, c.trans, c.miles, c.no_reserve, lower(l.make) AS lmake, true AS car_page
   FROM comp_base c JOIN lots l USING (slug)
   UNION ALL
-  SELECT l.slug, l.cohort, s.end_ts, coalesce(ls.sale_record_amount, s.final_bid)::DOUBLE, l.year,
+  SELECT l.slug, l.cohort, s.end_ts, coalesce(ls.sale_record_amount, s.reported_sale_usd)::DOUBLE, l.year,
          coalesce(title_drive(l.title), CASE WHEN l.drivetrain IN ('4WD', 'AWD') THEN '4wd' WHEN l.drivetrain IN ('RWD', 'FWD') THEN '2wd' END),
          CASE WHEN l.transmission ILIKE '%manual%' THEN 'manual' WHEN l.transmission ILIKE '%automatic%' THEN 'auto' END,
          CASE WHEN l.mileage_unit = 'kilometers' THEN l.mileage * 0.621371 WHEN l.mileage_unit = 'miles' THEN l.mileage END,
          s.no_reserve, lower(l.make), false
-  FROM lots l JOIN sales s USING (slug) LEFT JOIN lot_stats ls USING (slug)
+  FROM lots l JOIN v_catalog_results s USING (slug) LEFT JOIN lot_stats ls USING (slug)
   WHERE s.sold AND l.kind <> 'parts' AND l.make IS NOT NULL AND l.model IS NOT NULL
-    AND coalesce(ls.sale_record_amount, s.final_bid) > 0 AND NOT EXISTS (SELECT 1 FROM comp_base c WHERE c.slug = l.slug);
+    AND coalesce(ls.sale_record_amount, s.reported_sale_usd) > 0 AND NOT EXISTS (SELECT 1 FROM comp_base c WHERE c.slug = l.slug);
 
 -- Model version 31: the page's comps, weighted toward the lot's own variant. lw = leading model words shared with the
 -- title; the variant is the most specific level holding >= 5 effective comps, and the rest of the page together carries

@@ -1,14 +1,12 @@
 /**
- * Reads the catalogue a WooCommerce store publishes for anyone at /wp-json/wc/store. These shops did not sign up, so a store is asked less
- * often than a partner (migration 20261230194700), and its no is the end of it.
+ * Reads the catalogue a WooCommerce store publishes for anyone at /wp-json/wc/store. These shops did not sign up: asker (feed.ts) keeps to
+ * their robots.txt and takes their no as the end of it.
  *
- *   robots.txt  Read first, every time. What it closes to every reader is not asked for, and its crawl-delay is kept.
  *   Visible     Only what the shop shows in its catalogue. Left to itself the API also lists hidden products, and shops use those for one
  *               client's order or deposit.
  *   Once        A translated store lists every piece once per language. The English listing is kept and the others are counted.
  *   Whole       The store counts its own products on every page.
  *   Currency    Every price names its own. Prices in two currencies prove neither, and nothing is handed on.
- *   Refusal     401, 403, 451, or a robots.txt that closes the catalogue: concierge_partner_miss leaves the shop alone from then on.
  */
 import { amount, asker, type Io, kindOf, type Piece, plain, type Reading, Stop, text } from "./feed.ts";
 
@@ -25,36 +23,6 @@ export type StoreProduct = {
 
 const PAGE = 100; // the most one page holds
 const PATHS = ["/wp-json/wc/store/v1/products", "/wp-json/wc/store/products"]; // an old store knows only the second
-
-/** What a robots.txt lets us read (RFC 9309): the rules for our name, or else for everyone; the longest that matches wins, a tie allows. */
-export function robots(file: string, me = "deno"): { allows: (path: string) => boolean; delay_s: number } {
-  const groups: { who: string[]; rules: { allow: boolean; path: string }[]; delay_s: number }[] = [];
-  let naming = false;
-  for (const line of file.split(/\r?\n/)) {
-    const [, key = "", value = ""] = line.replace(/#.*/, "").match(/^\s*([a-z-]+)\s*:\s*(.*?)\s*$/i) ?? [];
-    if (key.toLowerCase() === "user-agent") {
-      if (!naming) groups.push({ who: [], rules: [], delay_s: 0 });
-      groups.at(-1)!.who.push(value.toLowerCase());
-      naming = true;
-    } else if (key && groups.length) {
-      naming = false;
-      if (/^(dis)?allow$/i.test(key) && value) groups.at(-1)!.rules.push({ allow: /^allow$/i.test(key), path: value });
-      if (/^crawl-delay$/i.test(key)) groups.at(-1)!.delay_s = Number(value) || 0;
-    }
-  }
-  const named = groups.filter((g) => g.who.includes(me));
-  const ours = named.length ? named : groups.filter((g) => g.who.includes("*"));
-  const matches = (rule: string, path: string) =>
-    new RegExp("^" + rule.replace(/\*+/g, "*").replace(/[.+?^{}()|[\]\\]|\$(?!$)/g, "\\$&").replaceAll("*", ".*")).test(path);
-  return {
-    delay_s: Math.max(0, ...ours.map((g) => g.delay_s)),
-    allows: (path) => {
-      const hits = ours.flatMap((g) => g.rules).filter((r) => matches(r.path, path));
-      const longest = Math.max(0, ...hits.map((r) => r.path.length));
-      return !hits.length || hits.some((r) => r.allow && r.path.length === longest);
-    },
-  };
-}
 
 const NAMED: Record<string, string> = { amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", nbsp: " " };
 /** WordPress writes for a page: &#8211; is a dash. Half a surrogate pair is no letter, and PostgreSQL refuses it. */
@@ -118,20 +86,12 @@ export async function readStore(shop: string, io: Io): Promise<{ pieces: Piece[]
     method: "woocommerce_store_api", published: null, country: null, currency: null, pages: 0, ended: false, waited_s: 0,
   };
   const listed = new Map<number, Piece>(); // by id: a page that shifts while it is read repeats a piece
-  const ask = asker(shop, null, io, reading);
-  const leftAlone = (status: number, path: string) => {
-    reading.refused = { retry_after_s: null, at: new Date(io.now()).toISOString(), ...reading.refused, status, path, wants: "left_alone" };
-  };
+  const ask = asker(shop, null, io, reading, true);
   let root = PATHS[0];
   try {
-    const rules = robots((await ask("/robots.txt", { missingIsFine: true, words: true }))?.body ?? "");
     while (!reading.ended) {
       const path = `${root}?catalog_visibility=catalog&per_page=${PAGE}&page=${reading.pages + 1}`;
-      if (!rules.allows(path)) {
-        leftAlone(200, "/robots.txt");
-        throw new Stop(`its robots.txt closes ${path}`);
-      }
-      const got = await ask(path, { missingIsFine: root === PATHS[0] && !reading.pages, pause: Math.max(1, rules.delay_s) * 1000 });
+      const got = await ask(path, { missingIsFine: root === PATHS[0] && !reading.pages });
       if (!got) {
         root = PATHS[1];
         continue;
@@ -155,7 +115,6 @@ export async function readStore(shop: string, io: Io): Promise<{ pieces: Piece[]
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
     reading.stopped = e.message;
-    if ([401, 403, 451].includes(reading.refused?.status ?? 0)) leftAlone(reading.refused!.status, reading.refused!.path);
   }
   // Nearly every piece: a store that has translated only a few is kept whole, in its own language.
   const all = [...listed.values()], english = all.filter((p) => /^https?:\/\/[^/]+\/en\//.test(p.provenance.url));

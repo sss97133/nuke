@@ -1,10 +1,12 @@
 /**
- * The two shop readers (feed.ts for Shopify, store.ts for an open WooCommerce store) against made-up shops: no network, no clock. Each shop answers by path and counts what it was asked.
+ * The two shop readers (feed.ts for Shopify, store.ts for WooCommerce) against made-up shops: no network, no clock. Each shop answers by path
+ * and counts what it was asked.
  *   deno test --node-modules-dir=none supabase/functions/concierge-partner/feed.test.ts
  */
 import { assert, assertEquals, assertMatch } from "jsr:@std/assert@1";
-import { availability, type Key, keyOf, kindOf, pieceOf, plain, type Product, readShop, retryAfter } from "./feed.ts";
-import { readStore, robots, storePiece, type StoreProduct } from "./store.ts";
+import { availability, type Key, keyOf, kindOf, pieceOf, plain, type Product, readShop, retryAfter, timeOf } from "./feed.ts";
+import { robots } from "./robots.ts";
+import { readStore, storePiece, type StoreProduct } from "./store.ts";
 
 type Answer = { status?: number; body?: unknown; headers?: Record<string, string>; takes?: number };
 const LOCKED: Answer = {
@@ -148,7 +150,7 @@ Deno.test("a short page before the shop's own count is not the end, and a piece 
     [page(2)]: { body: { products: many(249, 250) } }, [page(3)]: { body: { products: [] } },
   });
   const { pieces, reading } = await read(s);
-  assertEquals([pieces.length, reading.pages, reading.ended], [498, 3, true]); // 498 of 500: the database will not call it whole
+  assertEquals([pieces.length, reading.published, reading.pages, reading.ended], [498, 500, 3, true]); // the database will not call it whole
 });
 
 Deno.test("an answer that is no feed is the shop's, and is written down", async () => {
@@ -184,6 +186,7 @@ Deno.test("with an Admin API token: the shop's own count, its stock, and every p
 Deno.test("fields: what is unset is null, a pre-order says so, a kind is a whole word, a text is never cut inside an emoji", () => {
   const p = pieceOf(product(1, "", { product_type: " ", vendor: "", body_html: "", images: [], handle: "" }), "shop.example", "t");
   assertEquals([p.price, p.description, p.media, p.structured_data.product_type, p.structured_data.vendor, p.provenance.url], [null, null, {}, null, null, "https://shop.example"]);
+  assertEquals([false, true].map((open) => pieceOf(product(1, "0.00"), "shop.example", "t", open).price), [null, null]); // 0 is no price
   const struck = (compare_at_price: string) => pieceOf(product(1, "90", { variants: [{ id: 1, price: "90", compare_at_price }] }), "s", "t").structured_data.compare_at_price;
   assertEquals([struck("0.00"), struck("125.00")], [null, 125]);
   assertEquals(availability([{ id: 1, price: "1", available: true }], ["Pre-Order_November", "Silk"]).preorder_tags, ["Pre-Order_November"]);
@@ -192,6 +195,84 @@ Deno.test("fields: what is unset is null, a pre-order says so, a kind is a whole
   assertEquals(plain("<style>.a{color:red}</style><p>Linen&amp;silk</p>\n<b>dress</b>\u0000"), "Linen&amp;silk dress");
   assertEquals(plain("a".repeat(599) + "\u{1F41A}"), "a".repeat(599));
   assertEquals([retryAfter("7", 0), retryAfter("Wed, 30 Dec 2026 06:01:00 GMT", Date.parse("2026-12-30T06:00:00Z")), retryAfter(null, 0), retryAfter("soon", 0)], [7, 60, null, null]);
+});
+
+// ---- An open Shopify shop: it did not sign up, and publishes its feed for anyone ----
+
+const openly = (s: ReturnType<typeof shop>) => readShop("shop.example", null, s.io, true);
+const witness = (id: number) => `/products/piece-${id}.json?country=IT`;
+
+Deno.test("an open shop: its robots.txt first, then its feed, at the pace it names", async () => {
+  const s = shop({
+    "/robots.txt": { body: "User-agent: *\nAllow: /\nDisallow: /cart\nCrawl-delay: 3" }, "/meta.json": meta(2),
+    [page(1)]: { body: { products: many(1, 2) } }, [witness(1)]: own(1),
+  });
+  const { pieces, reading } = await openly(s);
+  assertEquals([s.paths(), s.slept], [["/robots.txt", "/meta.json", page(1), witness(1)], [3000, 3000, 3000]]);
+  assertEquals([pieces.length, reading.method, reading.ended, reading.currency, reading.refused], [2, "shopify_products_json", true, "EUR", undefined]);
+  assert(s.asked.every((a) => Object.keys(a.init.headers!).length === 0)); // nothing signed, and under the runtime's own name
+  const partner = shop({ "/meta.json": meta(1), [page(1)]: { body: { products: many(1, 1) } }, [witness(1)]: own(1) });
+  assertEquals([(await read(partner)).reading.method, partner.paths()[0]], ["shopify_public_feed", "/meta.json"]); // a partner has asked us in
+});
+
+Deno.test("an open shop's no is the end of it: a closed feed, a refusal, or a request to sign", async () => {
+  const closed = shop({ "/robots.txt": { body: "User-agent: *\nDisallow: /products.json" }, "/meta.json": meta(1), [page(1)]: { body: { products: many(1, 1) } } });
+  const none = await openly(closed);
+  assertEquals([closed.paths(), none.pieces.length, none.reading.refused], [["/robots.txt", "/meta.json"], 0,
+    { status: 200, path: "/robots.txt", at: "2026-12-30T06:00:02.400Z", retry_after_s: null, wants: "left_alone" }]);
+  assertMatch(none.reading.stopped!, /^its robots\.txt closes \/products\.json/);
+  for (const [at, answer] of [["/meta.json", LOCKED], ["/robots.txt", LOCKED], ["/meta.json", { status: 403, body: "" }]] as [string, Answer][]) {
+    const s = shop({ "/meta.json": meta(1), [at]: answer });
+    const { reading } = await openly(s);
+    assertEquals([s.paths().at(-1), s.slept.length, reading.refused?.status, reading.refused?.wants], [at, s.asked.length - 1, answer.status, "left_alone"]);
+    if (answer === LOCKED) assertMatch(reading.stopped!, /answered 429: it asked for a crawler signature/);
+  }
+  const later = await openly(shop({ "/meta.json": { status: 429, body: "", headers: { "retry-after": "3600" } } }));
+  assertEquals([later.reading.refused?.wants, later.reading.refused?.retry_after_s], [undefined, 3600]); // not now is not never
+});
+
+Deno.test("an open shop that counts pieces its feed leaves out: the end is asked for twice, and nine in ten read is all of it", async () => {
+  const feed = (count: number, ...pages: Answer[]) => shop({
+    "/meta.json": meta(count), [page(1)]: { body: { products: many(1, 250) } }, [witness(1)]: own(1), [page(2)]: { body: { products: many(251, 20) } }, [page(3)]: pages,
+  });
+  const end: Answer = { body: { products: [] } };
+  let s = feed(300, end), got = await openly(s);
+  assertEquals([got.pieces.length, got.reading.published, got.reading.unlisted, got.reading.ended, got.reading.pages], [270, 270, 30, true, 3]);
+  assertEquals(s.paths().filter((p) => p === page(3)).length, 2);
+  got = await openly(feed(301, end));
+  assertEquals([got.reading.published, got.reading.unlisted], [301, undefined]); // the database will not call it whole
+  s = feed(300, end, { body: { products: many(271, 30) } }), got = await openly(s);
+  assertEquals([got.pieces.length, got.reading.published, got.reading.unlisted, s.paths().at(-1)], [300, 300, undefined, page(3)]); // the first end was none
+});
+
+Deno.test("an open shop's fields: a range when its options differ, a brand when it sells its own, and never 'available'", async () => {
+  const sizes = (...prices: string[]) => product(1, "", { variants: prices.map((price, i) => ({ id: i, price, title: `Size ${i}` })) });
+  const range = (p: Product, open = true) => { const { price, structured_data: d } = pieceOf(p, "s", "t", open); return [price, d.price_min, d.price_max]; };
+  assertEquals([range(sizes("80", "60", "90")), range(sizes("80", "80")), range(sizes("80", "0.00")), range(sizes("80", "60"), false)],
+    [[80, 60, 90], [80, undefined, undefined], [80, undefined, undefined], [80, undefined, undefined]]);
+  const brands = async (...vendors: string[]) => {
+    const products = vendors.map((vendor, i) => product(i + 1, "270.00", { vendor }));
+    return (await openly(shop({ "/meta.json": meta(products.length), [page(1)]: { body: { products } }, [witness(1)]: own(1) }))).pieces.map((p) => p.structured_data.brand);
+  };
+  assertEquals([await brands("House", "House"), await brands("House", "Other"), await brands("", "")], [["House", "House"], [undefined, undefined], [undefined, undefined]]);
+  assert(!("available" in pieceOf(product(1), "s", "t", true).structured_data)); // that key would put the piece in the advertising catalogue
+});
+
+Deno.test("what an open shop hires out is priced by the first option that names its time, and its own page vouches for that one", async () => {
+  const boat = (id: number, ...options: [string, string][]) => product(id, "", {
+    tags: ["boat", "halfday", "fullday"], variants: options.map(([title, price], i) => ({ id: id * 10 + i, title, price })),
+  });
+  const products = [boat(1, ["Transfer by day", "880.00"], ["Half Day / St Barth", "1520.00"], ["Full Day / St Barth", "2400.00"]), boat(2, ["Transfer", "770.00"])];
+  const vouches = { body: { product: { variants: [{ id: 10, price: "880.00", price_currency: "EUR" }, { id: 11, price: "1520.00", price_currency: "EUR" }] } } };
+  const { pieces, reading } = await openly(shop({ "/meta.json": meta(2), [page(1)]: { body: { products } }, [witness(1)]: vouches }));
+  assertEquals(pieces.map((p) => [p.price, p.price_unit, p.structured_data.option, p.structured_data.price_min]), [
+    [1520, "half day", "Half Day / St Barth", undefined], [null, undefined, undefined, undefined], // the second names no time: no price rather than a wrong one
+  ]);
+  assertEquals([reading.witness?.price, reading.ended], [1520, true]);
+  assertEquals(pieceOf(products[0], "s", "t").price, 880); // a partner's price is its first option's
+  assertEquals(["Full Day Cruise", "HALF-DAY", "Demi-journée", "1h30", "1 H", "2 hours", "1 hour 30", "30 min / 2 pers", "45 minutes"].map(timeOf),
+    ["day", "half day", "half day", "1 h 30", "hour", "2 hours", "1 h 30", "30 minutes", "45 minutes"]);
+  assertEquals(["Day", "Night / Blue", "90H", "30 ml", "10 mini", "Sunday", "Default Title", "", undefined].map(timeOf), Array(9).fill(null));
 });
 
 // ---- An open WooCommerce store ----

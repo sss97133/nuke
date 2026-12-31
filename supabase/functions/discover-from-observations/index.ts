@@ -21,9 +21,10 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk@0.39.0";
-import { requireWriteAuth } from "../_shared/writeGuard.ts";
+import { isServiceCaller, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { mustWrite } from '../_shared/writeResult.ts';
+import { observationReader } from "./reader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -122,15 +123,15 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Build query for observations
-    let query = supabase
-      .from("vehicle_observations")
+    // Build query for observations: what whoever reads the stored result may read (reader.ts)
+    const reader = await observationReader(input.vehicle_id, req.headers.get("Authorization"), await isServiceCaller(req));
+    let query = reader
+      .from("vehicle_observations_read")
       .select(`
         id,
         kind,
         observed_at,
         content_text,
-        structured_data,
         confidence_score,
         source:observation_sources(display_name, category)
       `)

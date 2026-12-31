@@ -18,6 +18,11 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const slugOf = (url: string) => url.replace(/^.*\/(?:auction|results)\//, "").replace(/[/?#].*$/, "");
 // Old targets say /auction/marketplace-<slug>; the results sitemap drops the prefix.
 const bareSlug = (s: string) => s.replace(/^marketplace-/, "");
+/** The lot's /results/ page: it states the last bid and the close even after the lot is moved to /marketplace/ at a price. */
+export async function readResultsPage(url: string): Promise<string | null> {
+  const page = await archiveFetch(`${SITE}/results/${bareSlug(slugOf(url))}`, { platform: "pcarmarket", useFirecrawl: false, skipCache: true, callerName: "import-pcarmarket-listing", directFetchOptions: { publicOnly: true, timeout: 25_000 } });
+  return (page.statusCode ?? 0) < 400 ? page.html ?? null : null;
+}
 export const eventUrlFor = (targetUrl: string) => `https://pcarmarket.com/auction/${slugOf(targetUrl)}`;
 
 export async function discoverTargets(supabase: any) {
