@@ -53,7 +53,7 @@ GRANT EXECUTE ON FUNCTION public.vehicle_graph_edges(uuid) TO PUBLIC, anon, auth
 TRUNCATE public.auction_events, public.vehicle_ownerships, public.ownership_fold_flags, public.listing_observations CASCADE;
 DELETE FROM public.listing_place_writer_cursors WHERE writer = 'fold_vehicle_ownership_periods';
 INSERT INTO public.vehicles (id, is_public, year, make, model) SELECT pg_temp.u(1, n), n <> 313, 1967, 'Ford', CASE WHEN n >= 310 THEN 'Bronco' ELSE 'Mustang' END FROM generate_series(301, 330) n;
-INSERT INTO public.external_identities (id, platform, handle) SELECT pg_temp.u(2, n), 'bat', 'words_' || n FROM generate_series(301, 360) n;
+INSERT INTO public.external_identities (id, platform, handle) SELECT pg_temp.u(2, n), 'bat', 'words_' || n FROM generate_series(301, 370) n;
 
 -- who said what of which car, in a comment on which lot
 CREATE FUNCTION pg_temp.say(n int, veh int, who int, relation text, said text, se date DEFAULT NULL, sl date DEFAULT NULL, ee date DEFAULT NULL, el date DEFAULT NULL, lot int DEFAULT NULL, len int DEFAULT NULL, detail text DEFAULT NULL) RETURNS uuid LANGUAGE sql AS $$
@@ -160,9 +160,24 @@ SELECT pg_temp.say(32, 312, 341, 'owner_past', '2021-08-06', '1999-01-01', '1999
 SELECT pg_temp.say(33, 312, 342, 'family', '2021-08-06', '1967-01-01', '1967-12-31');
 SELECT pg_temp.say(34, 312, 340, 'family', '2021-08-06', '1990-01-01', '1990-12-31');
 SELECT pg_temp.fold(312);
-SELECT pg_temp.is('no second row for the seller, whose start it gives; one for the buyer''s years before; a family that sold it ends with the sale', pg_temp.rows(312),
-  '341 owner auction_sale 2021-08-10..now; 340 owner auction_sale ?..2021-08-10 [2011-01-01~2011-12-31]; 340 family stated ?..? [1990-01-01~1990-12-31 to 2021-08-10~2021-08-10]; 342 family stated ?..? [1967-01-01~1967-12-31]; '
+SELECT pg_temp.is('no second row for the seller, whose start it gives; one for the buyer''s years before; a family''s years end when the speaker got it', pg_temp.rows(312),
+  '341 owner auction_sale 2021-08-10..now; 340 owner auction_sale ?..2021-08-10 [2011-01-01~2011-12-31]; 340 family stated ?..? [1990-01-01~1990-12-31 to 2011-01-01~2011-12-31]; 342 family stated ?..? [1967-01-01~1967-12-31]; '
   || '341 owner stated ?..? [1999-01-01~1999-12-31 to 2004-01-01~2004-12-31]');
+
+-- a family's years: to the sale by the one who speaks when they do not say when they got it; a spouse's with them; a start only the listing gives
+SELECT pg_temp.lot(320, 320, 'w320', 'sold', '2021-08-10 20:00+00', 361, 362);
+SELECT pg_temp.say(35, 320, 361, 'family', '2021-08-06', '1990-01-01', '1990-12-31', detail => 'parent');
+SELECT pg_temp.say(36, 320, 363, 'family', '2021-08-06', '2010-01-01', '2010-12-31', detail => 'spouse');
+SELECT pg_temp.say(37, 320, 363, 'owner_past', '2021-08-07', '2012-01-01', '2012-12-31');
+SELECT pg_temp.say(38, 320, 364, 'family', '2021-08-06', detail => 'parent');
+SELECT pg_temp.say(39, 320, 364, 'owner_past', '2021-08-07', '2005-01-01', '2005-12-31');
+SELECT pg_temp.fold(320);
+SELECT pg_temp.is('a family that sold it ends with the sale; a spouse''s years do not end when the other got it; a parent''s of unknown start do', pg_temp.rows(320),
+  '362 owner auction_sale 2021-08-10..now; 361 owner auction_sale ?..2021-08-10; 361 family stated ?..? [1990-01-01~1990-12-31 to 2021-08-10~2021-08-10]; 363 family stated ?..? [2010-01-01~2010-12-31]; '
+  || '364 family stated ?..? [- to 2005-01-01~2005-12-31]; 363 owner stated ?..? [2012-01-01~2012-12-31 to ~2021-08-07]; 364 owner stated ?..? [2005-01-01~2005-12-31 to ~2021-08-07]');
+SELECT pg_temp.listed(16, 320, '1999-01-01', '1999-12-31');
+SELECT pg_temp.fold(320);
+SELECT pg_temp.ok('... and when the listing says since when the seller has had it, the family ends then', pg_temp.rows(320) LIKE '%361 family stated ?..? [1990-01-01~1990-12-31 to 1999-01-01~1999-12-31]%');
 
 -- two others sold it in the middle of the stated days
 SELECT pg_temp.lot(314, 314, 'w314', 'sold', '2015-08-10 20:00+00', 343, 344);
@@ -270,7 +285,7 @@ SELECT pg_temp.lot(309, 309, 'w309', 'sold', '2016-05-10 20:00+00', 359, 360); S
 SELECT pg_temp.fold(309);
 SELECT pg_temp.is('first the families of their own cars, then the most years nobody else covers; a length without years counts for what must be left of it',
   (SELECT string_agg(replace(a.handle, 'words_', '') || ' ' || a.sure_days || ' ' || a.open_days, ', ' ORDER BY a.ord) FROM (SELECT p.*, row_number() OVER () AS ord FROM public.past_owners_to_ask(pg_temp.u(4, 1), 6) p) a),
-  '358 6205 3795, 356 366 366, 322 12420 12420, 340 11180 6208, 330 3874 3874, 331 3043 3043');
+  '358 6205 3795, 356 366 366, 322 12420 12420, 340 7306 5844, 330 3874 3874, 331 3043 3043');
 SELECT pg_temp.ok('without a person the years alone decide', (SELECT handle = 'words_322' FROM public.past_owners_to_ask(NULL, 1)));
 SELECT pg_temp.ok('no car that is not public, and none two others sold inside its days', NOT EXISTS (SELECT 1 FROM public.past_owners_to_ask(NULL, 1000) WHERE handle IN ('words_357', 'words_345')) AND EXISTS (SELECT 1 FROM public.past_owners_to_ask(NULL, 1000) WHERE handle = 'words_346'));
 

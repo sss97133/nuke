@@ -15,6 +15,7 @@
 --          fit, the listing's, and a flag (stated_starts_differ). When a recorded sale to someone else comes after the stated start, no start,
 --          and a flag (stated_start_before_sale).
 --       2. the people the sales do not have. Someone the sales do have, on days that fit, gets no second row.
+--          A family's years end when the one who speaks got the car, by their own words or their listing's, else with their sale of it.
 --          Two others selling the car between them inside the stated days is marked on the row (sold_within) and flagged (sold_within_stated).
 --   past_owners_to_ask(person, n)        who could tell most: of the people who say they had a public car, those whose stated years nobody
 --       else covers, first on cars of the families that person has cars of. Nobody is written to; it is a list.
@@ -84,7 +85,7 @@ WITH rec AS MATERIALIZED (
 ), claim AS MATERIALIZED (
   -- what people said in public about having had these cars
   SELECT o.vehicle_id, o.id AS claim_id, public.ownership_fold_party(o.observer_id) AS party, o.structured_data ->> 'ownership_relation' AS relation,
-         CASE o.structured_data ->> 'ownership_relation' WHEN 'family' THEN 'family' WHEN 'shop' THEN 'shop' ELSE 'owner' END AS held_as,
+         CASE o.structured_data ->> 'ownership_relation' WHEN 'family' THEN 'family' WHEN 'shop' THEN 'shop' ELSE 'owner' END AS held_as, o.structured_data ->> 'relation_detail' AS detail,
          (o.structured_data ->> 'source_lot_id')::uuid AS lot_id, (o.observed_at AT TIME ZONE 'UTC')::date AS said_on,
          (o.structured_data ->> 'window_start_earliest')::date AS se, (o.structured_data ->> 'window_start_latest')::date AS sl,
          (o.structured_data ->> 'window_end_earliest')::date AS ee, (o.structured_data ->> 'window_end_latest')::date AS el
@@ -97,7 +98,7 @@ WITH rec AS MATERIALIZED (
 
 -- 1. No sale shows how the seller got the car: the words of that listing, and the seller's own comment, on the same start
 ), told AS (
-  SELECT p.vehicle_id, p.fold_key, p.lot_id, p.to_day, p.after_day, p.after_lot, l.id AS listing_id, l.value_from AS l_from, l.value_to AS l_to, c.claim_id, c.se AS c_from, c.sl AS c_to,
+  SELECT p.vehicle_id, p.fold_key, p.owner_identity_id AS party, p.lot_id, p.to_day, p.after_day, p.after_lot, l.id AS listing_id, l.value_from AS l_from, l.value_to AS l_to, c.claim_id, c.se AS c_from, c.sl AS c_to,
          coalesce(l.value_from > c.sl OR c.se > l.value_to, false) AS differ
     FROM (SELECT p.*, coalesce(p.disposed_via_lot_id, p.listed_via_lot_id) AS lot_id, b.day AS after_day, b.lot_id AS after_lot
             FROM period p LEFT JOIN sale b ON b.vehicle_id = p.vehicle_id AND b.lot_id = p.chain_peer_lot_id
@@ -126,10 +127,10 @@ WITH rec AS MATERIALIZED (
     FROM claim c WHERE c.party IS NOT NULL GROUP BY 1, 2, 3
 ), spoken AS (
   -- the claim that gives most days speaks for them; another of theirs fills only the side it leaves open
-  SELECT n.*, b.claim_id, s.se, s.sl, e.ee, e.el
+  SELECT n.*, b.claim_id, b.detail, s.se, s.sl, e.ee, e.el
     FROM person n
    CROSS JOIN LATERAL (
-      SELECT c.claim_id FROM claim c WHERE c.vehicle_id = n.vehicle_id AND c.party = n.party AND c.held_as = n.held_as
+      SELECT c.claim_id, c.detail FROM claim c WHERE c.vehicle_id = n.vehicle_id AND c.party = n.party AND c.held_as = n.held_as
        ORDER BY (c.sl IS NOT NULL)::integer + (c.ee IS NOT NULL)::integer DESC, coalesce(c.sl - c.se, 0) + coalesce(c.el - c.ee, 0), c.said_on, c.claim_id LIMIT 1) b
     LEFT JOIN LATERAL (
       SELECT c.se, c.sl FROM claim c WHERE c.vehicle_id = n.vehicle_id AND c.party = n.party AND c.held_as = n.held_as AND c.sl IS NOT NULL
@@ -140,13 +141,20 @@ WITH rec AS MATERIALIZED (
        ORDER BY c.claim_id = b.claim_id DESC, c.el - c.ee, c.said_on, c.claim_id LIMIT 1) e ON true
 ), ends AS (
   SELECT k.*,
-         CASE k.held_as WHEN 'owner' THEN coalesce(k.ee, k.still_on) WHEN 'family' THEN coalesce(k.ee, own.day) ELSE k.ee END AS e_from,
-         -- whoever speaks of it as past had parted with it by the day they said so; of a family that is known only by its words or its sale
-         CASE k.held_as WHEN 'family' THEN coalesce(k.el, own.day) ELSE least(k.el, past.day) END AS e_to
+         CASE k.held_as WHEN 'owner' THEN coalesce(k.ee, k.still_on) WHEN 'family' THEN coalesce(k.ee, mine.from_day, own.day) ELSE k.ee END AS e_from,
+         -- whoever speaks of it as past had parted with it by the day they said so; of a family that is known only by its words, the speaker's own start or their sale
+         CASE k.held_as WHEN 'family' THEN coalesce(k.el, mine.until_day, own.day) ELSE least(k.el, past.day) END AS e_to
     FROM spoken k
     LEFT JOIN LATERAL (
       SELECT min(c.said_on) AS day FROM claim c WHERE c.vehicle_id = k.vehicle_id AND c.party = k.party AND c.held_as = k.held_as AND c.relation <> 'owner_current'
          AND c.said_on >= greatest(k.se, k.ee, k.still_on, '-infinity'::date)) past ON true
+    LEFT JOIN LATERAL (
+      -- "my father bought it new, until I got it in 2023": theirs ends when the speaker says their own began. Not a spouse's: they have it together
+      SELECT x.from_day, x.until_day
+        FROM (SELECT t.from_day, t.until_day, 1 AS n FROM start t WHERE t.vehicle_id = k.vehicle_id AND t.party = k.party AND NOT t.before_sale AND t.from_day <= t.until_day
+              UNION ALL
+              SELECT o.se, o.sl, 2 FROM spoken o WHERE o.vehicle_id = k.vehicle_id AND o.party = k.party AND o.held_as = 'owner' AND o.sl IS NOT NULL) x
+       WHERE k.held_as = 'family' AND k.detail IS DISTINCT FROM 'spouse' AND x.until_day > coalesce(k.se, '-infinity'::date) ORDER BY x.n, x.until_day LIMIT 1) mine ON true
     LEFT JOIN LATERAL (
       -- a family's car, sold by the one who speaks: the sale in the record ends it
       SELECT min(s.day) AS day FROM sale s WHERE s.vehicle_id = k.vehicle_id AND k.held_as = 'family' AND s.day >= greatest(k.first_said, k.sl)
