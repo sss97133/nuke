@@ -51,7 +51,7 @@ struct BenchRoot: View {
                         }
                         .padding(16)
                     }
-                    .defaultScrollAnchor(Env.s("AT", "top") == "bottom" ? .bottom : .top)
+                    .defaultScrollAnchor(UnitPoint(x: 0.5, y: Env.n("AT")?.first ?? 0))
                 case "screen":
                     NavigationStack { GlassCardScreen() }
                 case "closeup":
