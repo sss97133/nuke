@@ -24,9 +24,14 @@ final class GlassCardTests: XCTestCase {
             XCTAssertEqual(r.run.count, 64, name)
             XCTAssertEqual(r.runAt.count, r.runInk.count, name)
             if r.fill != .picture { XCTAssertGreaterThan(r.runInk.count, 1, name) }
-            XCTAssertTrue((r.rows.flatMap { [$0.x, $0.y, $0.z, $0.w] } + r.run.flatMap { [$0.x, $0.y, $0.z] }).allSatisfy(\.isFinite), name)
+            // A division by zero on the way would leave a number the shader cannot use.
+            for four in r.rows + r.run { XCTAssertTrue(four.x.isFinite && four.y.isFinite && four.z.isFinite && four.w.isFinite, name) }
         }
-        for t in f.letters { XCTAssertFalse(t.outlines.isEmpty || t.outlines.contains(where: \.isEmpty), t.piece); XCTAssertTrue(t.ink != nil || t.run != nil, t.piece) }
+        for t in f.letters {
+            XCTAssertFalse(t.outlines.isEmpty, t.piece)
+            for o in t.outlines { XCTAssertFalse(o.isEmpty, t.piece) }
+            XCTAssertTrue(t.ink != nil || t.run != nil, t.piece)
+        }
     }
 
     func testEveryPieceHasSomethingToShowInItsOwnBox() async throws {
@@ -38,8 +43,9 @@ final class GlassCardTests: XCTestCase {
             XCTAssertTrue((1 ... 34).contains(p.zone), p.id)
             XCTAssertFalse(p.finish.isEmpty, p.id)
             XCTAssertTrue(f.window(of: p).contains(p.frame), p.id)
-            let own = f.regions.filter { $0.piece == p.id && $0.level > 0 }.map(\.outline) + f.letters.filter { $0.piece == p.id }.flatMap(\.outlines)
-            for o in own { XCTAssertTrue(p.frame.insetBy(dx: -0.1, dy: -0.1).contains(o.boundingRect), "\(p.id): \(o.boundingRect) outside \(p.frame)") }
+            let box = p.frame.insetBy(dx: -0.1, dy: -0.1)
+            for r in f.regions where r.piece == p.id && r.level > 0 { XCTAssertTrue(box.contains(r.outline.boundingRect), "\(p.id) \(r.key)") }
+            for t in f.letters where t.piece == p.id { for o in t.outlines { XCTAssertTrue(box.contains(o.boundingRect), p.id) } }
         }
     }
 
@@ -64,7 +70,7 @@ final class GlassCardTests: XCTestCase {
     /// One degree of the phone is one degree of the card: rolled right, the right side goes away; pitched up, the top comes nearer.
     func testTheCardLeansWithThePhone() {
         XCTAssertEqual(GlassCardTilt.lean(for: FoilLight.rest), GlassCardView.rest)
-        let eight = 8 * Double.pi / 180
+        let eight = CGFloat(8 * Double.pi / 180)
         let leaned = GlassCardTilt.lean(for: CGPoint(x: FoilLight.rest.x + eight * 4, y: FoilLight.rest.y + eight * 4)) - GlassCardView.rest
         XCTAssertEqual(leaned.x, 8, accuracy: 0.001)
         XCTAssertEqual(leaned.y, -8, accuracy: 0.001)

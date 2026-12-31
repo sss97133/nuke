@@ -12,14 +12,15 @@ final class GlassCardTouchTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment = ["BENCH": "sheet"]
         app.launch()
-        let card = app.buttons["glass.card"], hint = app.staticTexts["Drag to turn it. Double-tap to look closer."]
+        let card = app.descendants(matching: .any)["glass.card"].firstMatch, hint = app.staticTexts["Drag to turn it. Double-tap to look closer."]
         XCTAssertTrue(card.waitForExistence(timeout: 60))
-        card.tap()
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(hint.waitForExistence(timeout: 20))
 
         at(app, 0.2, 0.45).press(forDuration: 0.05, thenDragTo: at(app, 0.85, 0.45), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertFalse(hint.waitForNonExistence(timeout: 2), "a drag to the right went back instead of turning the card")
-        at(app, 0.5, 0.35).press(forDuration: 0.05, thenDragTo: at(app, 0.5, 0.75), withVelocity: .slow, thenHoldForDuration: 0.3)
+        // Thrown, not carried: a sheet that got this drag would close.
+        at(app, 0.5, 0.35).press(forDuration: 0.05, thenDragTo: at(app, 0.5, 0.8), withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertFalse(hint.waitForNonExistence(timeout: 2), "a drag down closed the sheet instead of turning the card")
 
         let before = app.screenshot().pngRepresentation
