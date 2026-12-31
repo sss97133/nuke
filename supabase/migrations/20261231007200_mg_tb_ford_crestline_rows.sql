@@ -4,9 +4,10 @@
 -- Ford first used in 1959. The MG TB has no row.
 -- WHAT. The three names leave both Galaxie rows through canonical_model_alias_retirements and stand on rows with years:
 --   1952 to 1954  Crestline, with its Sunliner and Skyliner
---   1955 to 1959  Fairlane, for the bare names Sunliner and Skyliner
---   1960 to 1964  Galaxie, for the bare name Sunliner
--- An advert that writes Galaxie keeps Galaxie (yields_to): in 1959 the full name was "Fairlane 500 Galaxie Skyliner".
+--   1955 to 1958  Fairlane, for the bare names Sunliner and Skyliner
+--   1959 to 1964  Galaxie, for the same two bare names
+-- In 1959 the full name was "Fairlane 500 Galaxie Skyliner", so a bare name of that year fits both and keeps the Galaxie it has.
+-- An advert that writes Galaxie keeps Galaxie (yields_to).
 -- No vehicle is rewritten here.
 -- Contract: supabase/sql/test_mg_tb_ford_crestline_rows.sql
 -- Revert: supabase/sql/revert_20261231007200_mg_tb_ford_crestline_rows.sql
@@ -44,10 +45,11 @@ INSERT INTO public.canonical_models (id, make, canonical_model, canonical_series
    'https://en.wikipedia.org/wiki/Ford_Crestline (read 2026-12-31)',
    '{crestline,sunliner,skyliner,"crestline victoria","crestline country squire"}', 'galax',
    'The top line of 1952 to 1954; its convertible was the Sunliner, its glass-roof hardtop of 1954 the Skyliner.'),
-  (md5('canonical_models:ford:fairlane:1955-1959')::uuid, 'Ford', 'Fairlane', 'Full-Size', 1955, 1959, 1955,
+  (md5('canonical_models:ford:fairlane:1955-1958')::uuid, 'Ford', 'Fairlane', 'Full-Size', 1955, 1958, 1955,
    'https://en.wikipedia.org/wiki/Ford_Skyliner and https://en.wikipedia.org/wiki/Ford_Sunliner (read 2026-12-31)',
    '{sunliner,skyliner}', 'galax', 'For the bare names: the Fairlane replaced the Crestline in 1955 and carried its Sunliner and Skyliner.'),
-  (md5('canonical_models:ford:galaxie:1960-1964')::uuid, 'Ford', 'Galaxie', 'Full-Size', 1960, 1964, 1960,
-   'https://en.wikipedia.org/wiki/Ford_Sunliner (read 2026-12-31)', '{sunliner}', NULL, 'For the bare name: the Galaxie Sunliner of 1960 to 1964.')
+  (md5('canonical_models:ford:galaxie:1959-1964')::uuid, 'Ford', 'Galaxie', 'Full-Size', 1959, 1964, 1959,
+   'https://en.wikipedia.org/wiki/Ford_Skyliner and https://en.wikipedia.org/wiki/Ford_Sunliner (read 2026-12-31)', '{sunliner,skyliner}', NULL,
+   'For the bare names: the Skyliner of 1959, called Fairlane 500 Galaxie Skyliner, and the Galaxie Sunliner to 1964.')
 ON CONFLICT (id) DO NOTHING;
 COMMIT;

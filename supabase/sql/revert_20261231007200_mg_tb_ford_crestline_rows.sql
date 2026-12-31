@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '5s';
 DELETE FROM public.canonical_models WHERE id IN (md5('canonical_models:mg:tb')::uuid, md5('canonical_models:ford:crestline')::uuid,
-  md5('canonical_models:ford:fairlane:1955-1959')::uuid, md5('canonical_models:ford:galaxie:1960-1964')::uuid);
+  md5('canonical_models:ford:fairlane:1955-1958')::uuid, md5('canonical_models:ford:galaxie:1959-1964')::uuid);
 UPDATE public.canonical_model_alias_retirements
    SET restored_at = now(), restored_by = 'agent:mg-tb-ford-crestline-rows', restore_basis = 'revert of 20261231007200_mg_tb_ford_crestline_rows'
  WHERE retired_by = 'agent:mg-tb-ford-crestline-rows' AND restored_at IS NULL;
