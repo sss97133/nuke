@@ -150,7 +150,7 @@ struct BoutiqueSheet: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Eyebrow(isMenu ? "The menu · St Barth" : catalogue?.elsewhere == true ? "The brand’s web shop" : "The boutique · St Barth")
+                Eyebrow(isMenu ? "The menu · St Barth" : "The web shop")
                 Text(name).font(.didot(28)).foregroundStyle(Color.roomInk)
                 if total > 0 {
                     Text([isMenu ? "\(total) on the menu" : total == 1 ? "1 piece" : "\(total.formatted()) pieces", catalogue?.asOf.map { "as of " + $0 }]

@@ -78,8 +78,9 @@ final class CollectionTests: XCTestCase {
 
         let total = app.staticTexts["collection.total"].firstMatch
         XCTAssertTrue(total.waitForExistence(timeout: 8))
-        // The first pieces are from three shops, and one of those sells in dollars.
-        let priced = NSPredicate(format: "label BEGINSWITH 'About €'")
+        // Money that is not euros is turned into euros at a day's rate, and the sum says so.
+        let foreign = all("piece.card.").matching(NSPredicate(format: "label CONTAINS '$' OR label CONTAINS '£'")).count > 0
+        let priced = NSPredicate(format: foreign ? "label BEGINSWITH 'About €'" : "label BEGINSWITH '€'")
         expectation(for: priced, evaluatedWith: total)
         waitForExpectations(timeout: 15)
         sleep(2)
@@ -124,6 +125,17 @@ final class CollectionTests: XCTestCase {
         capture("plans, nothing collected")
         row.tap()
         XCTAssertTrue(app.navigationBars["Shopping"].waitForExistence(timeout: 6))
+    }
+
+    /// What is on tonight comes before what is for sale.
+    func testTheProgrammeStandsBeforeThePieces() {
+        launch("search")
+        search("black")
+        app.keyboards.buttons["Search"].firstMatch.tap()
+        let event = all("find.").firstMatch
+        XCTAssertTrue(event.exists)
+        XCTAssertLessThan(event.frame.minY, all("piece.card.").firstMatch.frame.minY)
+        capture("a word with both")
     }
 
     func testWordsNobodySells() {

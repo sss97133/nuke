@@ -86,6 +86,23 @@ SELECT t_assert((SELECT count(*) FROM concierge_inquiries WHERE id = 'ad200000-0
        FROM user_notifications WHERE metadata ->> 'contact_request_id' = 'ad200000-0000-0000-0000-000000000001'),
   'a retried request is one row and one notice, to the person who answers');
 
+-- 2b. A collection arrives like any other request: forty pieces fit, the house is told of it, and it opens as one row per piece.
+BEGIN;
+\set request_piece `sed -n '/^CREATE VIEW public.v_concierge_request_piece/,/^ WHERE i.subject_kind/p' supabase/migrations/20261231221500_concierge_pieces_across_shops.sql`
+:request_piece
+SET ROLE anon;
+SELECT * FROM concierge_request('ad200000-0000-0000-0000-0000000000c0', 'ad300000-0000-0000-0000-0000000000c0', 'collection', '40 pieces · About €34,210',
+  jsonb_build_object('unit', 'collection', 'count', '40', 'pieces', (SELECT jsonb_agg(jsonb_build_object('id', md5(n::text)::uuid, 'price', '57500.0', 'currency', 'EUR', 'read', '2026-12-31'))
+    FROM generate_series(1, 40) n)::text), E'40 pieces · About €34,210\n1. A ring, €57,500');
+RESET ROLE;
+SELECT t_assert((SELECT count(*) = 40 AND count(product_id) = 40 AND sum(price_shown) = 2300000 AND min(status) = 'requested' FROM v_concierge_request_piece
+  WHERE inquiry_id = 'ad200000-0000-0000-0000-0000000000c0'), 'a collection of forty opens as its pieces');
+SELECT t_assert((SELECT house_id = (SELECT house_id FROM concierge_inquiries WHERE id = 'ad200000-0000-0000-0000-000000000001')
+  FROM concierge_inquiries WHERE id = 'ad200000-0000-0000-0000-0000000000c0'), 'and belongs to the house');
+SELECT t_assert((SELECT count(*) >= 1 AND bool_and(message LIKE '40 pieces · About €34,210%') FROM user_notifications
+  WHERE type = 'contact_request' AND metadata ->> 'contact_request_id' = 'ad200000-0000-0000-0000-0000000000c0'), 'and the house''s inbox is told, count and cost first');
+ROLLBACK;
+
 -- 3. It is in that person's Nuke inbox, in the shape the app already draws, with no contact fields.
 SET ROLE authenticated;
 SELECT hr_as('ad000000-0000-0000-0000-0000000000a1');

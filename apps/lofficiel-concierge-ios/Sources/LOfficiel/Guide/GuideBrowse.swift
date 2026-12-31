@@ -60,7 +60,6 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
-                if !term.isEmpty { PieceMatches(term:term,found:$pieces) }
                 if !cars.isEmpty {
                     Eyebrow("Rental cars").padding(.vertical,14)
                     Divider()
@@ -95,6 +94,7 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
+                if !term.isEmpty { PieceMatches(term:term,found:$pieces) }
                 if !issues.isEmpty {
                     Eyebrow("Issues").padding(.vertical,14)
                     ForEach(issues) { issue in

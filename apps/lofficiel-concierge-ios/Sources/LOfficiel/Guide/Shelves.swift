@@ -21,8 +21,6 @@ final class Shelves {
         let sections: [String]
         /// Pictures of its own pieces, the best first.
         let photos: [URL]
-        /// Sold on the brand's own site, and in no shop here that we know of.
-        let elsewhere: Bool
     }
 
     /// One row of `v_island_shelf`: a catalogue, and the listed place it belongs to when there is one.
@@ -37,7 +35,7 @@ final class Shelves {
         let sold: String?
         var catalogue: Catalogue {
             .init(id: shelf_org_id, isMenu: offers == "menu", pieces: pieces, asOf: Shelves.month(as_of), sections: sections ?? [],
-                  photos: (photos ?? []).compactMap(URL.init(string:)), elsewhere: sold == "elsewhere")
+                  photos: (photos ?? []).compactMap(URL.init(string:)))
         }
     }
     private var shelves: [String: Catalogue] = [:]

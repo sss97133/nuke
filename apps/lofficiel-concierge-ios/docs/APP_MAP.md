@@ -60,7 +60,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   Its `context.pieces` opens for the house as `v_concierge_request_piece`. It passes the same gate as every request and says that
   nothing is ordered, held or paid for.
 - **Brands without a shop here** (`Shelves.brands`): Shopping has a second strip, "From the brands’ web shops", for shelves whose
-  `v_island_shelf.sold` is `elsewhere`. Their shelf is headed "The brand’s web shop", never "The boutique · St Barth".
+  `v_island_shelf.sold` is `elsewhere`. Every shop's shelf is headed "The web shop": its pieces are read there, not in the St Barth shop.
 - **Pieces by words** (`PieceMatches`): Search and Shopping find pieces in every shop (`concierge_pieces(p_words)`, three letters or
   more), one from each shop before a second from any.
 
@@ -162,7 +162,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 
 ### R3 — Boutique (`Boutique.swift` · `BoutiqueSheet`) — NATIVE storefront (L1)
 - **Trigger**: stockist "Browse the boutique" (bubbled to ReaderView, presented full-screen
-  ZStack overlay). **Shows**: `THE BOUTIQUE · ST BARTH` + boutique name (Didot) + `N pieces`;
+  ZStack overlay). **Shows**: `THE WEB SHOP` + shop name (Didot) + `N pieces`;
   category chips w/ counts (selectable); paginated product grid (packshot on paper-white,
   name, price). **Data**: `GET /api/mag/shop/<orgId>?page=N&type=<optional>`.
   Each card has its own bookmark (`PieceCard`), so a shelf is collected without opening a piece.

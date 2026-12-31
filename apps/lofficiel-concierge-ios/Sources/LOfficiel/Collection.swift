@@ -285,15 +285,14 @@ struct CollectionPage: View {
     }
     var context: [String: String] {
         var context = ["unit": "collection", "count": String(items.count)]
-        // The database takes 8 KB. A long list gives up names first: a shop's piece is known by its id.
-        for letters in [60, 30, 0] {
-            guard let list = list(letters) else { break }
-            context["pieces"] = list
-            if list.utf8.count + list.utf8.count(where: { $0 == 34 || $0 == 92 }) < 7000 { break }
-        }
         if cost.added > 0 { context["total_eur"] = String(Int(cost.euros.rounded())) }
         if cost.converted > 0, let day = ExchangeRates.shared.day { context["rate_day"] = day }
         if !note.isEmpty { context["note"] = note }
+        // The database takes 8 KB in all. A long list gives up names first: a shop's piece is known by its id.
+        for letters in [60, 30, 0] {
+            context["pieces"] = list(letters)
+            if let size = try? JSONEncoder().encode(context).count, size < 7600 { break }
+        }
         return context
     }
 }
