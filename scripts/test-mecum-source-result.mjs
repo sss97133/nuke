@@ -285,7 +285,7 @@ function previewFixture(options = {}) {
         if (specifier === '../_shared/vinHolder.ts') return { lotTarget: () => assert.fail('No vehicle lookup in the preview') };
         if (specifier === './statedVin.ts') return { realVin: () => assert.fail('No VIN check in the preview') };
         if (specifier === './apiKeyAuth.ts') return { hashApiKey: () => assert.fail('No API-key path') };
-        if (specifier === './batFetcher.ts') return { fetchBatPage: () => assert.fail('No source fetch'), logFetchCost: () => assert.fail('No paid fetch'), isLoginPage: () => false };
+        if (specifier === './batFetcher.ts') return { fetchBatPage: () => assert.fail('No source fetch'), isLoginPage: () => false };
         if (specifier === './hybridFetcher.ts') return { fetchPage: () => assert.fail('No source fetch') };
         if (specifier === './firecrawl.ts') return { firecrawlScrape: () => assert.fail('No paid fetch') };
         if (specifier === './batParser.ts') return { parseQualifiedBaTSale: () => assert.fail('No BaT qualification') };

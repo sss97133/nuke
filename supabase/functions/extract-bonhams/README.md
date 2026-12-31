@@ -174,9 +174,7 @@ function's address (checked 2026-10-18). The lot page is still read directly fir
 Firecrawl as `rawHtml` (the rendered `html` format strips `__NEXT_DATA__`), and `deep_lots` stops asking directly for
 the rest of a run after the first refusal:
 - **Cost per Firecrawl extraction**: ~$0.01 (1 cent)
-- All costs logged to `api_usage_logs` table
-- Provider: `'firecrawl'`
-- Function name: `'extract-bonhams'`
+- Recorded in `firecrawl_spend_log`, `lane` = `extract-bonhams`
 
 ## Image Extraction
 
