@@ -7,7 +7,8 @@
 -- shop's rows in another currency (20261230161200_concierge_partner_other_currency.sql); each shop that refuses is a failure of its own, and
 -- one that keeps asking for a signature is asked once a week (20261230162400_concierge_partner_each_refusal.sql); an open store, whose shop
 -- did not sign up, is read by the same rules, more seldom, never sold from and never asked again after a no
--- (20261230194700_concierge_open_stores.sql), whether it runs on WooCommerce or on Shopify (20261230221930_concierge_open_shopify_stores.sql);
+-- (20261230194700_concierge_open_stores.sql), whether it runs on WooCommerce or on Shopify (20261230221930_concierge_open_shopify_stores.sql,
+-- 20261231231500_concierge_ten_brand_stores.sql);
 -- a day's rent names its currency (20261230214240_mag_shop_rate_currency.sql), and a rate far above the shop's others is not shown
 -- (20261231045500_mag_shop_rate_held_back.sql). What a guest gets is read signed out, through the live readers.
 \set ON_ERROR_STOP on
@@ -112,7 +113,8 @@ RESET lock_timeout; RESET statement_timeout;
 CREATE FUNCTION public.org(shop text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT CASE shop WHEN 'carla' THEN '535fd1da-5dae-4375-9aaa-4486e08f632c'
   WHEN 'kalinas' THEN '7f0ad450-53a3-4df5-853a-eb6f95635bcc' WHEN 'moon' THEN 'd15f4074-0edb-4f71-b1ee-3088119387d8'
   WHEN 'tawa' THEN '9aff9295-029b-4192-9ebb-eb692a052782' WHEN 'pasha' THEN '44ba1d4b-eed6-47f5-a46e-6991a6d22639'
-  WHEN 'terra' THEN 'c658b2e4-4d43-4ac6-bcde-e0e59ae89d19' WHEN 'gaia' THEN '1435a8b6-6cb7-4519-bb75-975016d5c89d' ELSE md5(shop) END::uuid $$;
+  WHEN 'terra' THEN 'c658b2e4-4d43-4ac6-bcde-e0e59ae89d19' WHEN 'gaia' THEN '1435a8b6-6cb7-4519-bb75-975016d5c89d'
+  WHEN 'perse' THEN 'f39d6996-a6b0-4c9d-80b8-e74b641fcc1c' WHEN 'creed' THEN 'afc4e9c1-9627-4cf1-b834-ebf5828072a8' ELSE md5(shop) END::uuid $$;
 INSERT INTO public.organizations (id, business_name) SELECT org(s), s FROM unnest('{calypso,poupette,zolty,lolita,mc2,invited,restaurant}'::text[]) s;
 INSERT INTO public.concierge_partner_connections (id, org_id, channel, endpoint, status, last_error, next_sync_at) VALUES
   ('d337c727-c371-48f1-9a03-c0c438d5f236', org('calypso'), 'shopify', 'calypso.example', 'error', 'shopify public feed 429', '2026-10-14 02:00Z'),
@@ -508,6 +510,24 @@ BEGIN;
 SELECT no('tawa', 429) AS a, no('pasha', 429) AS b \gset
 SELECT ok('once a shop was read, two that say no stop no other, and their pieces stay', asked_still() = 'gaia terra' AND shelf('tawa') = 'Piece 911 30');
 ROLLBACK;
+
+-- Two brand shops whose July rows carry other methods, and one that sells elsewhere by hand.
+INSERT INTO public.organizations (id, business_name) SELECT org(s), s FROM unnest('{perse,creed}'::text[]) s;
+INSERT INTO public.concierge_products (org_id, name, kind, price, currency, source, method, observed_at, trust, provenance)
+SELECT org(v.shop), v.name, 'retail_item', v.price, 'USD', v.shop || '.example', v.method, '2026-07-14', 'T2', v.found::jsonb
+  FROM (VALUES ('perse', 'Tee', 95, 'web_scrape', '{"shopify_product_id": 951}'), ('perse', 'Sold since', 60, 'web_scrape', '{"shopify_product_id": 952}'),
+    ('perse', 'Told by the shop', 40, 'phone', '{}'), ('creed', 'Oud', 590, 'shopify_products_json+pdp_scrape', '{"shopify_product_id": 961}')) v(shop, name, price, method, found);
+\ir ../migrations/20261231231500_concierge_ten_brand_stores.sql
+RESET lock_timeout; RESET statement_timeout;
+SELECT ok('the brand shops are added for show only', (SELECT count(*) = 2 AND bool_and(open_store AND mandate = 'display' AND sync_interval_minutes = 4320)
+  FROM concierge_partner_connections WHERE id IN (conn('perse'), conn('creed'))));
+UPDATE concierge_partner_connections SET next_sync_at = now() + interval '1 day' WHERE id IN (conn('perse'), conn('creed'));
+SELECT concierge_partner_land(run('perse'), pieces(now(), '951:98'), reading(1, true, 'USD', '951:98:USD')) AS got \gset
+SELECT ok('a July row under another method gives way to the same product, one no longer listed is closed, and what a person told us stays',
+  :'got'::jsonb @> '{"ok": true, "landed": 1, "closed_earlier": 2}' AND shelf('perse') = 'Piece 951 98, Told by the shop 40'
+  AND (SELECT n.name = 'Piece 951' FROM concierge_products o JOIN concierge_products n ON n.id = o.superseded_by WHERE o.org_id = org('perse') AND o.name = 'Tee'));
+SELECT concierge_partner_land(run('creed'), pieces(now(), '961:600'), reading(1, true, 'USD', '961:600:USD')) AS got \gset
+SELECT ok('and so for the other method', shelf('creed') = 'Piece 961 600');
 
 -- Three that hire out, read today: one slip among five boats, the same slip among four (a fifth was read nine days ago), and bicycles.
 \ir ../migrations/20261231045500_mag_shop_rate_held_back.sql
