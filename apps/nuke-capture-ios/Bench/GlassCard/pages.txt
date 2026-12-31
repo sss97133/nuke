@@ -5,6 +5,8 @@ zoom-foot|BENCH=card WIN=20,72,43,16|4|0
 screen|BENCH=screen|6|0
 light|BENCH=screen SCHEME=light|6|0
 closeup|BENCH=closeup PIECE=rule_box|4|0
+closeup-tray|BENCH=closeup PIECE=tray|4|0
+closeup-tab|BENCH=closeup PIECE=stage_tab|4|0
 pieces|BENCH=pieces|7|0
 pieces-end|BENCH=pieces AT=bottom|7|0
 spin|BENCH=spin|4|10

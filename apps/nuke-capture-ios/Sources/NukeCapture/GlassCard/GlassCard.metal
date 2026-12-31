@@ -238,9 +238,10 @@ fragment float4 glassCardLight(float4 at [[position]], constant GlassCardFrame& 
 // ------------------------------------------------------------------------------- for every tilt: on to the screen, premultiplied
 fragment float4 glassCardShow(float4 at [[position]], constant GlassCardFrame& F [[buffer(0)]], texture2d<float> lit [[texture(0)]], texture2d<float> shade [[texture(1)]]) {
     float4 c = lit.read(uint2(at.xy)); float2 p = F.win.xy + at.xy / F.px; float3 t = tone(max(c.xyz, float3(0.)), F.headroom);
-    if (F.cut > .5) {    // a piece alone throws its coloured shade on whatever it lies on
-        float2 away = -F.lamp.xy / F.lamp.z; float4 s = SHADE(p - (away + float2(.10, .16)) * F.depth, 2.2 + F.depth * .36), k = SHADE(p - (away + float2(.13, .21)) * F.depth * 1.6, 1.4 + F.depth * .30);
-        return float4(t * c.w + k.xyz * k.w * .22 * (1. - c.w), c.w + s.w * .34 * (1. - c.w));
+    if (F.cut > .5) {    // a piece alone throws its coloured shade on whatever it lies on; the shade is gone before the window ends
+        float2 away = -F.lamp.xy / F.lamp.z, e = min(at.xy, F.win.zw * F.px - at.xy) / F.px; float open = smoothstep(0., .3 + F.depth * .4, min(e.x, e.y)) * (1. - c.w);
+        float4 s = SHADE(p - (away + float2(.10, .16)) * F.depth, 2.2 + F.depth * .36), k = SHADE(p - (away + float2(.13, .21)) * F.depth * 1.6, 1.4 + F.depth * .30);
+        return float4(t * c.w + k.xyz * k.w * .22 * open, c.w + s.w * .34 * open);
     }
     float2 q = abs(p - float2(31.5, 44.)) - float2(31.5, 44.) + 3.2; float d = length(max(q, float2(0.))) + min(max(q.x, q.y), 0.) - 3.2, a = c.w * clamp(.5 - d * F.px, 0., 1.);
     return float4(t * a, a);
