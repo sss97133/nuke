@@ -6,7 +6,8 @@
 // one with its record; the next run finishes it.
 
 import { createHash } from "node:crypto";
-import { headSaysNone, putBack, readPlace, takeOut } from "./place.ts";
+import { type KeptCut, putKeptBack } from "../_shared/photoOriginal.ts";
+import { headSaysNone, readPlace, takeOut } from "./place.ts";
 
 export interface StoredFile {
   bucket_id: string;
@@ -32,7 +33,6 @@ const RUN_MS = 60_000;
 export const sha256 = async (b: Uint8Array) =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", b as BufferSource)), (v) => v.toString(16).padStart(2, "0")).join("");
 const base64 = (b: Uint8Array) => btoa(Array.from(b, (v) => String.fromCharCode(v)).join(""));
-const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 async function settle(deps: PlaceDeps, f: StoredFile, state: string, more: Record<string, unknown> = {}): Promise<string> {
   const done = await deps.rpc("photo_file_place_settle", { p_bucket: f.bucket_id, p_name: f.object_name, p_state: state, ...more });
@@ -61,7 +61,7 @@ export async function examine(deps: PlaceDeps, f: StoredFile): Promise<string> {
   };
   // The way back is tried, from the record as it will be stored, before anything is replaced.
   const back = b.slice();
-  putBack(back, kept.cuts.map((c) => ({ at: c.at, was: fromBase64(c.was) })));
+  putKeptBack(back, kept.cuts);
   if (await sha256(back) !== original) throw new Error("the way back does not give the original");
   await deps.rpc("photo_file_place_keep", { p_bucket: f.bucket_id, p_name: f.object_name, p_read: kept });
   await deps.put(f, b);
@@ -90,11 +90,11 @@ export async function placeRun(deps: PlaceDeps, limit: number): Promise<Record<s
 
 /** One file's way back. Without `write` it only proves that the original comes out bit for bit; nothing is replaced. */
 export async function giveBack(
-  deps: PlaceDeps, f: StoredFile, kept: { original_sha256: string; clean_sha256: string; cuts: { at: number; was: string }[] }, write: boolean,
+  deps: PlaceDeps, f: StoredFile, kept: { original_sha256: string; clean_sha256: string; cuts: KeptCut[] }, write: boolean,
 ): Promise<{ stored_file_is_the_clean_one: boolean; original_again: boolean; written: boolean }> {
   const b = await deps.get(f);
   const isClean = await sha256(b) === kept.clean_sha256;
-  if (isClean) putBack(b, kept.cuts.map((c) => ({ at: c.at, was: fromBase64(c.was) })));
+  if (isClean) putKeptBack(b, kept.cuts);
   const again = isClean && await sha256(b) === kept.original_sha256;
   if (again && write) {
     await deps.put(f, b);

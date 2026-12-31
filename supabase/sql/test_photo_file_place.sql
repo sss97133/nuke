@@ -133,7 +133,8 @@ UPDATE storage.objects SET metadata = metadata || jsonb_build_object('size', CAS
 CREATE FUNCTION public.t_read(n int, was text DEFAULT 'AAEC') RETURNS jsonb LANGUAGE sql AS $$
   SELECT jsonb_build_object('original_sha256', t_sha('o' || n), 'clean_sha256', t_sha('c' || n), 'original_etag', '"' || md5('o' || n) || '"', 'clean_md5', md5('c' || n),
     'byte_size', 1000 * n, 'latitude', 12.5, 'longitude', -45.26, 'cuts', jsonb_build_array(jsonb_build_object('at', 40, 'was', was))) $$;
-INSERT INTO vehicle_images (id, user_id, image_url, file_hash) VALUES (t_id(51), :'u', t_url(5), t_sha('another')), (t_id(52), :'u', t_url(5), NULL), (t_id(53), :'v', t_url(5), NULL);
+INSERT INTO vehicle_images (id, user_id, image_url, file_hash) VALUES (t_id(51), :'u', t_url(5), t_sha('another')), (t_id(52), :'u', t_url(5), NULL), (t_id(53), :'v', t_url(5), NULL), (t_id(55), :'u', t_url(5), NULL);
+CREATE OR REPLACE FUNCTION public.vehicle_image_holds_wrong_bytes(uuid) RETURNS boolean LANGUAGE sql AS 'SELECT $1 = public.t_id(55)';
 SET ROLE service_role;
 SELECT t_assert(t_refused($q$SELECT photo_file_place_keep('vehicle-photos', 'f/5.jpg', t_read(4))$q$, '%no longer the one%'), 'another file than the stored one is refused');
 SELECT t_assert(t_refused($q$SELECT photo_file_place_keep('vehicle-photos', 'f/99.jpg', t_read(5))$q$, '%not in line%'), 'a file nobody lined up is refused');
@@ -144,7 +145,7 @@ SELECT photo_file_place_keep('vehicle-photos', 'f/1.jpg', t_read(1));
 RESET ROLE;
 SELECT t_assert((SELECT count(*) = 2 AND bool_and(user_id = :'u') FROM photo_file_place_cuts), 'one record per file, its owner''s');
 SELECT t_assert((SELECT count(*) = 3 AND bool_and(latitude = 12.5 AND longitude = -45.26) FROM vehicle_images WHERE id IN (t_id(5), t_id(52), t_id(10))), 'the place is on the rows that had none');
-SELECT t_assert((SELECT bool_and(latitude IS NULL) FROM vehicle_images WHERE id IN (t_id(51), t_id(53))), 'not on a row of other bytes, not on another person''s');
+SELECT t_assert((SELECT bool_and(latitude IS NULL) FROM vehicle_images WHERE id IN (t_id(51), t_id(53), t_id(55))), 'not on a row of other bytes, not on another person''s, not on one held as wrong');
 SELECT t_assert((SELECT latitude = 1.001 FROM vehicle_images WHERE id = t_id(1)), 'a place that is there is never changed');
 
 -- settling: clean only when the store holds the new file
@@ -154,7 +155,9 @@ RESET ROLE;
 SELECT t_assert((SELECT state = 'waiting' FROM photo_file_place_work WHERE image_id = t_id(5)), 'and nothing changed');
 UPDATE storage.objects SET metadata = metadata || jsonb_build_object('eTag', '"' || md5('c5') || '"') WHERE name = 'f/5.jpg';
 SELECT t_assert(photo_file_place_settle('vehicle-photos', 'f/5.jpg', 'clean'), 'by its fingerprint');
-SELECT t_assert((SELECT count(*) = 4 AND bool_and(state = 'clean' AND settled_at IS NOT NULL) FROM photo_file_place_work WHERE object_name = 'f/5.jpg'), 'every row of the file');
+SELECT t_assert((SELECT count(*) = 5 AND bool_and(state = 'clean' AND settled_at IS NOT NULL) FROM photo_file_place_work WHERE object_name = 'f/5.jpg'), 'every row of the file');
+SELECT photo_file_place_settle('vehicle-photos', 'f/5.jpg', 'no_place');
+SELECT t_assert((SELECT bool_and(state = 'clean') FROM photo_file_place_work WHERE object_name = 'f/5.jpg'), 'a second reading finds none in a clean file: it stays clean');
 UPDATE storage.objects SET metadata = metadata || '{"eTag": "\"abc-2\""}' WHERE name = 'f/1.jpg';
 SELECT t_assert(NOT photo_file_place_settle('vehicle-photos', 'f/1.jpg', 'clean') AND NOT photo_file_place_settle('vehicle-photos', 'f/1.jpg', 'clean', NULL, NULL, t_sha('o1'))
   AND photo_file_place_settle('vehicle-photos', 'f/1.jpg', 'clean', NULL, NULL, t_sha('c1')), 'stored in parts: by the hash of the file read back');
@@ -199,12 +202,17 @@ SELECT t_assert(photo_first_etag('vehicle-photos', 'f/5.jpg', '"' || md5('d5') |
   AND photo_first_etag('vehicle-photos', 'f/4.jpg', '"' || md5('c5') || '"') = '"' || md5('c5') || '"'
   AND photo_first_etag('vehicle-photos', 'f/5.jpg', NULL) IS NULL, 'the fingerprint a file landed with');
 
--- a taught function this file was not written for stops the migration, and stays as it is
+-- a taught function this file was not written for stops the whole migration
 CREATE OR REPLACE FUNCTION public.receipt_file_content_key(text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RETURN 'something else'; END $$;
+DELETE FROM platform_config;
 \set ON_ERROR_STOP off
 \ir ../migrations/20261231142300_photo_file_place.sql
 \set ON_ERROR_STOP on
-SELECT t_assert(pg_get_functiondef('public.receipt_file_content_key(text)'::regprocedure) LIKE '%something else%', 'a drifted function stops the migration unchanged');
+SELECT t_assert(NOT EXISTS (SELECT FROM platform_config), 'a drifted function stops the migration');
+INSERT INTO platform_config (config_key, config_value) VALUES ('photo_file_place', '{"enabled": true, "daily_bytes": 5000000000}');
+UPDATE photo_file_place_work SET state = 'waiting', attempts = 0, due_at = now() - interval '1 minute' WHERE image_id = t_id(6);
+SELECT t_assert((SELECT count(*) FROM photo_file_place_next(20)) = 1, 'before the undo a file is handed out');
+UPDATE photo_file_place_work SET due_at = now() - interval '1 minute' WHERE image_id = t_id(6);
 
 -- undo: the line stops; the way back and the two questions stay
 \ir ../rollbacks/20261231142300_photo_file_place_down.sql

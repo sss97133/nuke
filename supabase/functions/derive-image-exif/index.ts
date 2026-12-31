@@ -217,7 +217,7 @@ async function place(admin: any, body: Record<string, any>) {
       return data;
     },
     async get(f, head) {
-      const res = await fetch(address(f), { headers: { ...auth, ...(head ? { Range: `bytes=0-${head - 1}` } : {}) } });
+      const res = await fetch(`${address(f)}?fresh=${Date.now()}`, { headers: { ...auth, ...(head ? { Range: `bytes=0-${head - 1}` } : {}) } });
       if (!res.ok) { await res.body?.cancel(); throw new Error(`the store answered ${res.status} to the read`); }
       return new Uint8Array(await res.arrayBuffer());
     },

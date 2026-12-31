@@ -83,12 +83,15 @@ Deno.test("nothing to take out: the head settles a large file, a row with a plac
   ok(JSON.stringify(await placeRun(r.deps, 1)) === '{"clean":1}' && r.steps[0] === "get head" && r.steps[1] === "get", r.steps.join());
 });
 
-Deno.test("a missing file, a short read and a layout that is refused are never written to", async () => {
+Deno.test("a missing file, a short or old read and a layout that is refused are never written to", async () => {
   const gone = pretend(PLACE(), { size: null });
   await placeRun(gone.deps, 1);
   ok(gone.steps.join() === "settle waiting" && gone.settled[0].p_reason === "no stored file", gone.steps.join());
   const short = pretend(PLACE(), { size: 99_999 });
   ok(JSON.stringify(await placeRun(short.deps, 1)) === '{"failed":1}' && !short.steps.includes("keep"), short.steps.join());
+  const stale = pretend(PLACE());   // the same length, other bytes: an old copy from a cache
+  stale.file.etag = `"${"0".repeat(32)}"`;
+  ok(JSON.stringify(await placeRun(stale.deps, 1)) === '{"failed":1}' && !stale.steps.includes("keep"), stale.steps.join());
   const odd = pretend(new Uint8Array([...PLACE(), ...Uint8Array.from("\xa9xyz", (c) => c.charCodeAt(0))]));
   ok(JSON.stringify(await placeRun(odd.deps, 1)) === '{"left_alone":1}' && odd.settled[0].p_reason === "video inside" && !odd.steps.includes("put"), odd.steps.join());
 });

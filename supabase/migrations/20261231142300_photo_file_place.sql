@@ -201,8 +201,7 @@ BEGIN
    WHERE w.bucket_id = p_bucket AND w.object_name = p_name ORDER BY w.added_at, w.image_id LIMIT 1;
   IF v_owner IS NULL THEN RAISE EXCEPTION 'this file is not in line'; END IF;
   PERFORM FROM storage.objects o
-    WHERE o.bucket_id = p_bucket AND o.name = p_name
-      AND o.metadata->>'eTag' = p_read->>'original_etag' AND o.metadata->>'size' = p_read->>'byte_size';
+    WHERE o.bucket_id = p_bucket AND o.name = p_name AND o.metadata->>'eTag' = p_read->>'original_etag';
   IF NOT FOUND THEN RAISE EXCEPTION 'the stored file is no longer the one that was read'; END IF;
   INSERT INTO public.photo_file_place_cuts (bucket_id, object_name, original_sha256, clean_sha256, user_id, original_etag,
          clean_md5, byte_size, cuts, latitude, longitude)
@@ -227,7 +226,7 @@ BEGIN
   IF p_state IN ('clean', 'no_place') AND EXISTS (
     SELECT FROM public.photo_file_place_cuts c
       JOIN storage.objects o ON o.bucket_id = c.bucket_id AND o.name = c.object_name
-     WHERE c.bucket_id = p_bucket AND c.object_name = p_name AND o.metadata->>'size' = c.byte_size::text
+     WHERE c.bucket_id = p_bucket AND c.object_name = p_name
        AND (lower(btrim(o.metadata->>'eTag', '"')) = c.clean_md5 OR c.clean_sha256 = p_sha256)
   ) THEN
     v_state := 'clean';
