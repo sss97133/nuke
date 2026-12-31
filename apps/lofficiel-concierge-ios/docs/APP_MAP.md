@@ -42,14 +42,27 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 - **Data**: `MagazineService.issues()` → `publications` (REST, `publisher_slug in
   (lofficiel_stbarth,lofficiel_riviera)`, self-hosted only). Covers → `pageRenderURL(page:1,width:420)` STORAGE.
 - **Controls / leads**: tap a cover → **R2 Reader** (`.fullScreenCover(item:)`, opens at
-  `readingPage`). Header `Closet · N` chip → **R1.3 Closet**.
+  `readingPage`). Header `Collection · N` chip → **R1.3 Your collection**.
 - **States**: loading (`ProgressView "Opening the reading room…"`), error (roomRed line), loaded.
 
-### R1.3 — Closet (`Closet.swift` · `ClosetSheet`)
-- **Trigger**: shelf `Closet · N` chip. **Shows**: `The closet / Your collection` (Didot) +
-  live count; a grid of saved pieces (source-spread image + brand + product + `issue · p.N`).
-- **Controls**: tap a card → opens the reader at that piece's spread; long-press → Remove.
-- **Data**: `Closet.shared` (local, UserDefaults-persisted). Fed by piece Save/Closet (R2.4.5).
+### R1.3 — Your collection (`Collection.swift` · `CollectionPage`, store `Closet.swift`)
+- **Why it exists** (owner, 2026-12-31): "a way to discover products in full all the way to requesting them, not exactly ordering
+  them; users basically get to collect all the stuff they want and see how expensive it is".
+- **Trigger**: Plans › **Your collection** (`plans.collection`; with nothing saved the row opens Shopping), or the shelf's
+  `Collection · N` chip. **Shows**: the count, the sum in euros, what the sum leaves out, and every piece with its price.
+- **The sum** (`CollectionCost`): pieces sold in EUR, plus USD and GBP at the ECB day rate in `fx_rates`, then headed "About" with
+  the rate's day. Never added in: rates for hire, pieces priced on request, pieces their shop no longer shows, and money without a
+  rate (named beside the sum in its own currency).
+- **Prices** are read again on every opening by `concierge_pieces(p_ids)`, under the shelf's own 7 day rule. A replaced piece
+  follows its new row. A magazine piece has no price and is asked for.
+- **Controls**: a card opens the piece (R3.1) or its printed page; its bookmark takes it out. **Request these pieces** →
+  `CollectionRequest`: choose pieces, one optional line, then one `concierge_request` row of kind `collection` (40 pieces at most).
+  Its `context.pieces` opens for the house as `v_concierge_request_piece`. It passes the same gate as every request and says that
+  nothing is ordered, held or paid for.
+- **Brands without a shop here** (`Shelves.brands`): Shopping has a second strip, "From the brands’ web shops", for shelves whose
+  `v_island_shelf.sold` is `elsewhere`. Every shop's shelf is headed "The web shop": its pieces are read there, not in the St Barth shop.
+- **Pieces by words** (`PieceMatches`): one row, then "Show more pieces", under everything the phone already knows and above the magazine, which waits for them (8 seconds at most) so nothing moves under a finger. Search and Shopping find pieces in every shop (`concierge_pieces(p_words)`, three letters or
+  more), one from each shop before a second from any.
 
 ### R2 — Reader (`ReaderView.swift`, `ReaderModel`)
 - **Trigger**: tap a shelf cover; **exit** = ⌄ button (always visible) → `dismiss()` back to R1
@@ -141,7 +154,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
     `org_id` (`onShop` → `onOpenBoutique`, never leaves the book). Then price/size/availability
     via `RootedValueView` (honest absence, never a guessed price); **Order — brought by your
     concierge** (real `ConciergeService.assemble`); **Ask the house about this piece** →
-    R2.4.9; Save / Closet → `Closet.shared` (R1.3). **Data**: `shop` = web `/pages` JOIN to
+    R2.4.9; Save → `Closet.shared` (R1.3). **Data**: `shop` = web `/pages` JOIN to
     `concierge_products`, decoded to `GarmentCredit.shop`, merged onto REST credits by page+brand+product.
   - **R2.4.6 Shop-it stockist card** — boutique (Didot 18) + level·inventory; "Browse the
     boutique" opens **R3 Boutique (native, in-app)** when shoppable, else "order through the
@@ -149,12 +162,13 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 
 ### R3 — Boutique (`Boutique.swift` · `BoutiqueSheet`) — NATIVE storefront (L1)
 - **Trigger**: stockist "Browse the boutique" (bubbled to ReaderView, presented full-screen
-  ZStack overlay). **Shows**: `THE BOUTIQUE · ST BARTH` + boutique name (Didot) + `N pieces`;
+  ZStack overlay). **Shows**: `THE WEB SHOP` + shop name (Didot) + `N pieces`;
   category chips w/ counts (selectable); paginated product grid (packshot on paper-white,
   name, price). **Data**: `GET /api/mag/shop/<orgId>?page=N&type=<optional>`.
-- **R3.1 Product detail** — big packshot, name (Didot), price, description; **Order via
-  concierge** → R2.4.9 inquiry (subjectKind `product`); **Save to closet** → `Closet.shared`.
-  No checkout, no invented stock — the only path to buy is a human.
+  Each card has its own bookmark (`PieceCard`), so a shelf is collected without opening a piece.
+- **R3.1 Product detail** — every photograph, name (Didot), price or "Price on request", the day the shop was read, "Listed as
+  sold out" when the shop says so, description (`WholePiece`, `mag_shop_products(p_id)`); **Request this piece** → R2.4.9
+  (kind `product`; no words are needed); **Add to your collection** → R1.3. No checkout, no invented stock.
   - **R2.4.7 Spread thumbnails** — a horizontal strip of small page images, one per spread,
     captioned `pp. X–Y` (Didot 12); current spread red-bordered; tap flips the book.
   - **R2.4.8 Cover powerhouse** — on a cover: `THE COVER · <star>` (star = `issue.title`) +

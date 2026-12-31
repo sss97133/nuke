@@ -63,7 +63,7 @@ struct MagazineShelfView: View {
                     Button { Haptics.select(); showCloset = true } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "square.grid.2x2").font(.system(size: 12))
-                            Text("Closet").font(.avenir(11, .semibold))
+                            Text("Collection").font(.avenir(11, .semibold))
                             if closet.count > 0 {
                                 Text("\(closet.count)").font(.avenir(10, .semibold)).monospacedDigit()
                                     .foregroundStyle(Color.roomRed)
@@ -116,13 +116,11 @@ struct MagazineShelfView: View {
             ReaderView(issue:issue,initialPage:readingPage,shelf:issues)
         }
         .sheet(isPresented: $showCloset) {
-            ClosetSheet(
-                onOpen: { slug, page in
-                    showCloset = false
-                    if let match = issues.first(where: { $0.slug == slug }) { readingPage = page; reading = match }
-                },
-                onClose: { showCloset = false })
-            .presentationBackground(.ultraThinMaterial)
+            NavigationStack {
+                CollectionPage().toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Close") { showCloset = false } }
+                }
+            }
         }
         .task {
             do { issues = try await MagazineService.issues() }

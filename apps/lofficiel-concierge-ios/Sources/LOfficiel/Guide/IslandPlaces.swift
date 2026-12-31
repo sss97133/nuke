@@ -397,6 +397,8 @@ struct IslandBrowse: View {
     @State private var live = IslandLive.shared
     @State private var area = ""
     @State private var search = ""
+    /// The pieces the words found in the shops.
+    @State private var pieces = PieceSearch()
     @State private var next: [String:GuideEvent] = [:]
 
     private struct Shelf: Identifiable { let id: String; let places: [IslandPlace] }
@@ -429,10 +431,13 @@ struct IslandBrowse: View {
                         PaperRow(id:"place." + place.id) { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id],under:shelf.id) }
                     }
                 }
-                if places.isEmpty { ContentUnavailableView.search(text:term) }
+                // Under the shops: a piece that lands above one already shown would move it from under a finger.
+                if kind == .shop && !term.isEmpty { PieceMatches(search:pieces) }
+                if places.isEmpty && (kind != .shop || pieces.found == 0) { ContentUnavailableView.search(text:term) }
             }
         }
-        .searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search " + kind.title.lowercased())
+        .searchesPieces(pieces,term:kind == .shop ? term:"")
+        .searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:kind == .shop ? "Shop or piece":"Search " + kind.title.lowercased())
         .navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible,for:.navigationBar)
         .toolbar {

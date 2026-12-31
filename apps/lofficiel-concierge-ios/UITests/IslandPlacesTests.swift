@@ -122,7 +122,8 @@ final class IslandPlacesTests: XCTestCase {
         let place = app.staticTexts["place.title"].firstMatch
         XCTAssertTrue(place.waitForExistence(timeout: 30))
         XCTAssertEqual(place.label, "Colombier Beach")
-        XCTAssertTrue(place.isHittable)
+        // The page is there before the reader has slid away.
+        XCTAssertTrue(place.wait(for: \.isHittable, toEqual: true, timeout: 6))
         capture("a link over the reader")
 
         // One villa's page over the map, then a link to another villa.
