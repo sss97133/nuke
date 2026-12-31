@@ -160,7 +160,7 @@ jobs:
       - name: Verify the reader heartbeat, the readers' stage-queue receipts and the stage ledger's static rules
         run: node --test scripts/photo-pipeline/reader-heartbeat.test.mjs scripts/photo-pipeline/stage-queue.test.mjs scripts/photo-pipeline/deep-stage.test.mjs scripts/photo-pipeline/subscription-frame-classifier.test.mjs scripts/photo-pipeline/subscription-document-reader.test.mjs scripts/photo-pipeline/subscription-reader-batch.test.mjs scripts/ci/image-stage-receipts-migration.test.mjs
       - name: Verify the program that answers a car's chats, its fence, and the chat finder (offline)
-        run: node --test scripts/agent-chats/runner.test.mjs scripts/agent-chats/session.test.mjs scripts/agent-chats/chats-here.test.mjs
+        run: node --test scripts/agent-chats/runner.test.mjs scripts/agent-chats/session.test.mjs scripts/agent-chats/chats-here.test.mjs scripts/agent-chats/changes.test.mjs
       - name: Verify subscription reading admission and conflicting retries
         run: python3 -m unittest discover -s scripts/photo-pipeline -p 'test_codex_image_analysis_ingest.py'
 

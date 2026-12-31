@@ -11,6 +11,7 @@ Sources are what the rows come from: 'k5_registry v5 @ <sha>' (the master list, 
 vehicle_observations 'k5-wiring:*'), or 'April 2026 whole-truck plan' for the 243 unreviewed wires (design_status
 'concept'). trust T3 throughout: these are design records; T1/T2 come from the owner and documents via observations.
 Idempotent: existing live rows (same code / circuit + derivation / slug) are left alone.
+Since a chat's changes are entered on the truck (agent_chat_changes) the rows lead: this loader then only shows a plan (--plan) and writes nothing.
 
 Usage: dotenvx run -- python3 load_map_rows.py [--dry-run]
 """
@@ -512,6 +513,12 @@ def main():
         return
 
     api = API()
+    # The rows lead once a chat's changes are entered on this truck (agent_chat_changes, 2026-12-31): the registry file is the older list from
+    # then on. The database refuses a write that puts such a row aside; this stops the run before its first write, so nothing is left half done.
+    entered = api.get("agent_chat_changes", f"select=chat_id,entered_at&vehicle_id=eq.{K5}&state=eq.entered&order=entered_at.desc&limit=1")
+    if entered and not PLAN:
+        sys.exit(f"The harness rows lead since {entered[0]['entered_at'][:16]} (chat {entered[0]['chat_id']}); this file is the older list. "
+                 "Change them through scripts/agent-chats/changes.mjs, or look with --plan.")
     # locked decisions: a node that a decided wiring_decisions row blocks (wiring_decision_links 'blocks') is dead data.
     # It is never loaded again, and neither is any wire or wire end on it (owner 2026-09-27: "our methods are not
     # being enforced"; receipt 2026-09-27_locked-decisions-enforced.md)
