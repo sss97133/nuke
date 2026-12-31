@@ -1,7 +1,7 @@
 name: PR surfaces
 
 # Which open PR holds which file, and which agent wrote it (scripts/ci/pr-surfaces.mjs).
-# - comment: on a PR event, keeps one comment on the PR listing files that open PRs of another lineage also change.
+# - comment: when a PR opens or gets a commit (not again when a draft is marked ready: same files, and the merge waits for it), keeps one comment on the PR listing files that open PRs of another lineage also change.
 #   Warns only. GitHub token only; no database secret reaches a PR-triggered run.
 # - sync: by hand only (workflow_dispatch), from main's code, reloads public.agent_work_surfaces (migration
 #   20261202093700). #4555 removed its 10-minute schedule on 2026-12-07 to cut database load. The views over that
@@ -10,7 +10,7 @@ name: PR surfaces
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:

@@ -41,7 +41,8 @@ What Skylar has said, with dates:
   same".
 - 2026-11-30: "the vehicle cards need to be a lot more ios liquid glass native." This means Apple's own glass
   sitting on the photo, with no faked depth (no black scrim, no drop shadow). The concept is PR #4151, behind a
-  flag that is off, in `docs/design/LIQUID_GLASS_CARD.md` on that branch.
+  flag that is off, in `docs/design/LIQUID_GLASS_CARD.md`. Superseded for the printed card's face on 2026-12-30
+  (ruling 2 below).
 - 2026-11-30, his notes on design pass 2: too much text, graphs that looked convincing but were not good, not
   enough Liquid Glass, and the origin logo missing. Pass 3 cut the face to year, make wordmark, model, phase
   glyph (live or for sale), price, one phrase of five words or fewer, and a range bar. Everything else moved
@@ -51,28 +52,177 @@ What Skylar has said, with dates:
 - 2026-12-01, the iOS agent in PR #4196: every vehicle surface now uses one `NukeVehicleCard` with four sizes
   (feed, board, tile, row). That cut 20 variants down to 4. A price is always small and sits next to its
   label (`Label  $amount` at subheadline size), never as a large number on the photo. `GarageCard`,
-  `BuildStoryHero` and `ShareCard` were kept as specialized surfaces.
+  `BuildStoryHero` and `ShareCard` were kept as specialized surfaces. Since 2026-12-02 (PR #4291) a second
+  card, the printed card, is in the app beside it (see "The printed card" below).
 - 2026-12-01, iOS UI audit PR #4195 item #1: on a 393×852 screen, the Explore top chrome measures 207 pt. The
   target is one 44 pt bar, with content taking 77% of the screen or more.
+- 2026-12-03: "i envision them as the liquid glass versions of trading card classic design as well as the vector
+  assets being refined in xcode. like a vector file of an emblem in liquid glass." (recorded in
+  `docs/design/LIQUID_GLASS_CARD.md`, which plans to move the printed parts to glass one at a time). Ruling 2
+  below runs against it, and it was not put to him on 2026-12-30.
+- 2026-12-04: "the zones are supposed to be doctrined and established concepts before they are used. their
+  shape, design, purpose, variations in color, gradients, textures, fonts, typo, asset capacity ... must be
+  established before throwing in the data. the data must be respected and coherent it cant be cut up" (recorded
+  in the header of migration `20261204131500`).
+- 2026-12-04, on a make's mark: "it should be liquid metal or chrome metal and should reflect and be
+  accelerometer run" (recorded in `MarkFinish.swift`).
+- 2026-12-04: "we never should name our sets. our sets should actually be the segment or cohort this one is best
+  established into based on its data ... the card can change sets as its data increases", and "a card shop
+  doesnt display ultra rares in the same cabinets as commons" (both recorded in the header of migration
+  `20261204143000`).
+- 2026-12-08: "I hate the designs. I hate the zone layout nothing is compelling" and "I hate the cases. They
+  aren't slabs." (recorded in the message of commit `848be167a`, which put every card in a graded slab the next
+  day).
+- 2026-12-30, his decision as recorded in `docs/design/NATIVE_FIRST.md`, rule 3: "Follow Apple. Solid rows for
+  content; glass only on buttons and bars."
+- 2026-12-30, on what comes next for the printed card: "we need to basically have super detailed anatomy design
+  documentation first, and its backend documentation as to what triggers each state". The order he gave: "first
+  full discection and labeling of cards", then a generative structure built from the source data. His reference
+  is "modern card sets like the 30th" (read as the Pokémon TCG: 30th Celebration set), because it holds "famous
+  card styles that are all quite different yet carry the same zones".
 
 Rules that already bind the card: every pixel must answer "what data called you into existence?". An empty
 field shows the honest absence. A price is a claim that opens its source, always small and next to its label.
 Motion uses one curve everywhere: 180 ms `cubic-bezier(0.16, 1, 0.3, 1)`, with no springs or bounce (Codex,
 2026-06-10). The Codex says zero radius, shadow or gradient on anything Nuke draws. Apple's glass is Apple's
-material, so it does not break that rule. Today's garage card (`GarageCard.swift`) is a 4:3 photo pager with
-title, price claim, relationship lane, a 53-week activity grid and the VIN.
+material, so it does not break that rule. The printed card is the one exception (ruling 5 below). Today's garage
+card (`GarageCard.swift`) is a 4:3 photo pager with title, price claim, relationship lane, a 53-week activity
+grid and the VIN.
+
+### The printed card: where it stands and what is ruled (2026-12-30, AST)
+
+Words used here: a frame is one layout of the card's face, a foil is the reflective finish over it, the slab is
+the hard graded case drawn around a card, a lot is one car at one auction, and to dress a card is to choose its
+frame and foil. The Cars tab is the screen that the code and older lines of this brief call Explore.
+
+Two card systems are in the iOS app on main. The printed card (`TradingCard.swift`: a 63 × 88 mm face in six
+frames and a graded slab, with foil) is drawn only in the Cars tab: as one card across the screen, at real size
+where the screen is wide enough and the largest whole card where it is not, and as a grid whose column count a
+pinch changes. `NukeVehicleCard` is drawn on the other surfaces and, in the Cars tab, in the search results, in
+the long-press preview, and in place of the printed card when "Classic 4:3" is picked in the card's "Card frame"
+menu (31 call sites in 22 files, five of them previews). Since 2026-12-28 the app opens on Market, whose first
+screen draws no card.
+
+Postgres dresses the printed card. `card_dress_points` (26 rows) scores a car on six axes, and
+`card_dress_tiers` (5 rows) turns the total into a case, a group of frames and a foil (`card_foil_parallels`, 8
+rows). The points, the thresholds, the frames and the foils are rows. The tests that place a car on each axis
+(before 1975, 25 model years, the watcher quartiles, five similar sales) are written in the scoring job,
+`card_cohort_fold_run`, which does not read a row's rule text. The job that runs is not the one in this
+repository: the newest full definition here is in migration `20261204203500`, and the live body has changed
+since. It runs hourly and scores Bring a Trailer lots and classified asks only.
+
+The two tables are a copy read on 2026-12-30 at 11:38 PM AST. The live rows and job, not this copy, are the
+rule. The tables count the 2,008 live auction lots in the Cars tab's two live reads (`market_pulse_live()`, 499
+Bring a Trailer lots, and `market_pulse_live_houses()`, 1,516 lots from four other houses, 7 of them in both),
+each by its newest `vehicle_card_cohort` row. 498 of the Bring a Trailer lots had a score, and the last column
+of the first table counts those whose points on the axis were not zero. "Asks" is the count the tab's case
+plates read (`card_cabinet_board`, as of 11:32 PM AST): classified asks seen in the last 720 hours.
+
+| Axis | Points | Reads | Lots it moved, of 498 |
+|---|---|---|---|
+| Price | 0 to +5 | a live lot's similar-sales median when five or more sales stand behind it, else its bid; an ask's asking price; set against every sold car on Nuke, by quantile | 281 |
+| Age | 0 to +2 | 25 model years, then before 1975 | 243 |
+| Engagement | −1 to +1 | a live lot's watchers against open lots at the same price point; an ask always scores 0 | 125 up, 129 down |
+| Rarity | 0 to +5 | a cited production count | 13 (480 have no cited count) |
+| Condition | −2 to +1 | a condition score in the top or bottom quarter for its year, make and model (`vehicle_condition_scores`). The rule row says photo readings only; the job does not check how a score was made | 0 (no lot has a score; 3 of the table's 1,577 rows carry the percentile the job reads) |
+| Identity | −1 to 0 | whether a classified ask is placed in a market family; an auction lot always scores 0 | 0 |
+
+| Case | Points | Frames | Foil | Live lots | Asks |
+|---|---|---|---|---|---|
+| 1 Top case | 8 and up | tech | gold | 0 | 8 |
+| 2 Premium case | 6 to 7 | tech | ink refractor | 5 | 312 |
+| 3 Foil case | 4 to 5 | stages or battle | refractor | 60 | 4,473 |
+| 4 Open shelf | 2 to 3 | house or creature | base, which the phone draws as no foil | 208 | 17,002 |
+| 5 Commons | under 2 | house | none | 225 | 58,680 |
+| No case | | one of five, by a hash of the car's id | by cited production count, else base | 1,510 | 600 |
+
+Where a case has two frames, a hash of the make and the model's first word picks one. The highest live-lot score
+was 6, and the top case held asks only. Of the 1,012 points the 498 lots gained, price gave 536, age 337,
+watchers 125 and rarity 14; watchers also took 129 away. Price points followed the similar-sales median on 469
+lots and the bid on 27, and 2 lots had no price. The 1,510 live lots without a case are one Bring a Trailer lot
+and 1,509 from the other houses (eBay Motors 1,213, Purple Wave 204, Collecting Cars 74, PCarMarket 18), which
+the job does not score. A lot without a case still gets a frame, tech included: the hash gave tech to 321 of
+them (the reader `vehicle_card_face` agreed on 200 of 200 sampled), while a case gave it to 5 scored lots. So a
+frame alone does not show that a lot earned anything.
+
+Ruled on 2026-12-30 at 10:43 PM AST: Skylar approved these five readings in one reply. The wording is the
+agent's. Where his words are quoted, the place they are recorded is given. Readings 4 and 5 read this brief's
+price rule and the Codex, not words of his.
+
+1. **Sets.** A car's set is the cohort its data places it in, and it moves as the data grows
+   (`vehicle_card_cohort` keeps every re-score: the job adds a row whenever the cohort, the dress, the price,
+   the score or an input behind it, such as the watcher count, changes). A named release is a printing, fixed on
+   the day it is minted (`private.card_print_editions`, `card_print_runs` and `card_print_copies`, 0 rows each
+   at the read above). The cohort and the printing are separate tables. The reading rests on his 2026-12-04
+   words above, which an agent recorded in a migration header, and on his asking the same day, in the card
+   session, for named releases, which this repository does not record.
+2. **Glass.** The newer statement wins. The printed card's face is print, and the controls around it are Apple's
+   glass. The "Liquid Glass cards" switch (`ExploreFilterBar.swift`, key `explore.glassCard`) goes.
+3. **Slab.** The slab is earned. It is not the default card. The app has worked that way since 2026-12-13
+   (`586d8bc33`); from 2026-12-09 (`848be167a`) until then every card sat in a slab. The reading rests on his
+   2026-12-04 words above about a card shop's cabinets. The 2026-12-13 change cites no statement of his. A card
+   with no real grade reads UNGRADED and never prints a made-up or placeholder number (his 2026-12-08 decision,
+   recorded in `docs/features/nuke-grade/HANDOFF.md`). On who can be graded, the same file quotes him and
+   concludes "No venue whitelist". The reading applies that to the slab: a lot earns it by evidence at a date,
+   whatever the venue.
+4. **Price.** The rule above stands: a price is small and sits next to its label. The frames change to meet it.
+5. **Depth.** The printed card is a print, not a screen surface. It is the one exception to the Codex's zero
+   radius, shadow and gradient. The exception is written here once.
+
+Where the code stands against the rulings (read 2026-12-30 at commit `3837cfc9d`; line numbers move with the
+files). Each gap is its own later change:
+- Slab: the phone decides which lot earns it (`CardShowcase.swift`: one guard of 38 conditions, then a check of
+  the case and tier), against "the phone reads and displays; it does not decide" in section 3. Only a live
+  auction lot can pass, and today only a Bring a Trailer lot, because the guard needs top-quartile watchers and
+  no other house's lots are scored: a venue gate in practice. At the read above no live lot met the conditions
+  its cohort row holds (case 1, or case 2 with a cited production under 10,000, and top-quartile watchers). The
+  card's long-press menu ("Card frame") puts any car in the slab by hand. The only grade formula is a draft
+  (`nuke_grade_formulas`, `nuke_grade/v1-draft`) and the phone reads no grade (`TradingCardPrint.grade` is never
+  set), so every slab prints UNGRADED.
+- Price: at full size the frames print the amount at 2.0 to 4.0 mm with a label of 1.3 to 2.4 mm: beside it in
+  creature, battle, arcane and the slab, over it in stages and house, and either way in tech
+  (`TradingCard.swift`, lines 1236 to 2619). In a grid cell five frames share one body that prints the amount at
+  4.4 mm beside a 1.5 mm label (`CardCompact.swift`, lines 357 to 359), and the slab's small label prints the
+  amount with no label (`TradingCard.swift`, line 2532). Sizes are in card millimetres and scale with the card:
+  one across on a 393 pt wide screen (a 361 pt card) the house frame's 4.0 mm amount is set at about 22 pt,
+  against the rule's subheadline size (15 pt at the default text size).
+- Depth: the lint learns of the exception one line at a time. 35 `native-first-allow` comments in six card files
+  exempt lines from `scripts/guardrails/ios-native-first.py`: 25 fixed inks, 4 fixed type sizes, the slab's 2
+  shadows, 1 blur, 1 glass emblem drawn only in previews, and 2 that trip no rule. That script has no rule for
+  radius or gradient, and ruling 5 does not say whether fixed ink and fixed type are part of the exception.
+  Other card lines carry no comment and count against the script's floor, such as seven inks in
+  `CardPrintImprint.swift`.
+- Glass: the switch is still in the Cars tab's Filters sheet, and `docs/design/LIQUID_GLASS_CARD.md` still plans
+  to move the printed parts to glass.
+- Sets: the phone decodes the cohort's label and never prints it (`CardDoctrine.swift`, line 418). The word
+  "set" names two other things today: the eight foil era sets the face prints (`card_foil_sets`) and a print
+  edition's `set_code`.
+
+Next, by his 2026-12-30 words above: the anatomy and trigger documentation first, then the generative structure.
+The documentation is in [`docs/design/card-anatomy/`](design/card-anatomy/README.md) since 2026-12-31. The generative
+structure is its last page, as a proposal: he has not ruled on it.
 
 Not yet decided:
-- **Size proportions.** The live card now has four sizes (feed, board, tile, row) rather than one size
-  everywhere. Open question: is the feed face a portrait trading card (the 2026-11-30 design-book prototype
-  used 63:88, the size of a Pokémon card) or the current 4:3 photo card?
+- **Size proportions.** `NukeVehicleCard` now has six sizes (feed, board, tile, row and two for search) rather
+  than one size everywhere. Open question: is the feed face a portrait trading card (the 2026-11-30 design-book
+  prototype used 63:88, the size of a Pokémon card) or the 4:3 photo card? Both are in the Cars tab today: the
+  printed 63 × 88 mm card by default and the 4:3 card as a pick.
 - **Hollows and detail depth.** Open question: what is a "hollow"? Is it a recessed panel that holds a detail
   field, and how many layers of depth does the face have?
 - **Accelerometer-driven motion.** Open question: does tilting the phone move only a light glare or foil, or
   also parallax layers? What is the maximum angle, and what happens under Reduce Motion and Low Power? The
   web prototype tilted 6° and 8° under the pointer with a glare that followed it. A foil ladder by rarity was
   explored (refractor, cracked ice, etched gold, Superfractor, and Starlight while live). Skylar has not
-  confirmed either.
+  confirmed either. Since then, foil that follows the phone's tilt and a foil ladder are in the app
+  (`CardFoil.swift`, at rest under Reduce Motion and Low Power), and his 2026-12-04 words above ask for a make's
+  mark that is "accelerometer run". The angle and the parallax are still open.
+- **One card or two.** The 2026-12-01 target is one canonical card, and two are in the app. Open question: which
+  one is it, and what happens to the other?
+- **The card's shadow.** The one-across printed card sits on a drop shadow (`ExplorePagerCard.swift`, line 556).
+  Whether ruling 5 covers a shadow under the card was not put to him.
+- **Glass on the printed face.** His 2026-12-03 words above ask for the card's parts and emblems in Liquid
+  Glass, and ruling 2 reads the printed face as print. Open question: does anything on the printed face stay
+  glass, such as the set emblem or the make's mark?
 
 ## 3. What the Postgres ledger model means for the app
 

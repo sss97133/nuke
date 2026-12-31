@@ -15,6 +15,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { maskOwnerMoney } from "../_shared/ownerMoney.ts";
+import { vehicleReader, wordsForReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -200,8 +201,9 @@ Deno.serve(reportUsage(async (req) => {
           );
         }
 
-        // Check access (owner, public, or service role)
-        if (!isServiceRole && data.owner_id !== userId && !data.is_public) {
+        // Check access as every endpoint on one car does: its people, anyone when it is public, the service role
+        const reader = await vehicleReader(supabase, { userId, isServiceRole }, data.id);
+        if (!reader) {
           return new Response(
             JSON.stringify({ error: "Access denied" }),
             { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -210,8 +212,10 @@ Deno.serve(reportUsage(async (req) => {
 
         // Owner money is owner-only, as in vehicle_owner_books (#1164): a public vehicle is visible to any
         // caller, but its purchase_price is not. The owner and the service role keep it; everyone else gets null.
+        // The description comes as the caller may read it: whole for the car's people, else by the label on its contacts.
+        const [description] = await wordsForReader(supabase, reader, [{ words: data.description, relation: "vehicles", id: data.id }]);
         return new Response(
-          JSON.stringify({ data: maskOwnerMoney(data, userId, isServiceRole) }),
+          JSON.stringify({ data: { ...maskOwnerMoney(data, userId, isServiceRole), description } }),
           { headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       } else {

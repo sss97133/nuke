@@ -1,0 +1,245 @@
+{
+ "table": "public.card_dress_points",
+ "read_ast": "2026-12-30 23:01:25.197605",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "axis, case_key",
+ "row_count": 26,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/014_rows_b.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "axis": "age",
+   "rule": "25 model years or older.",
+   "method": "as above",
+   "points": 1,
+   "run_id": "card-cohort-20261204",
+   "case_key": "classic_25",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "age",
+   "rule": "Model year before 1975.",
+   "method": "The pre-emissions line: 1975 brought catalytic converters and unleaded fuel to US cars; most collector classes start the vintage era before it.",
+   "points": 2,
+   "run_id": "card-cohort-20261204",
+   "case_key": "pre_1975",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "age",
+   "rule": "Under 25 model years old.",
+   "method": "The 25-year line collector insurers and US import law use for a classic.",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "under_25",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "condition",
+   "rule": "No witnessed condition (a seller's claim does not count).",
+   "method": "Witness-class gate.",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "not_witnessed",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "condition",
+   "rule": "Witnessed condition in the bottom quartile of its year, make and model.",
+   "method": "as above; a poor car falls further than a good car rises, as a #4 or #5 condition car sells far under a #2.",
+   "points": -2,
+   "run_id": "card-cohort-20261204",
+   "case_key": "witnessed_bottom",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "condition",
+   "rule": "Witnessed condition in the top quartile of its year, make and model.",
+   "method": "Concours and auction condition grades judged from inspection; here only vehicle_condition_scores built from photo readings, never a seller's word.",
+   "points": 1,
+   "run_id": "card-cohort-20261204",
+   "case_key": "witnessed_top",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "engagement",
+   "rule": "Watchers in the bottom quartile at the same price point.",
+   "method": "as above",
+   "points": -1,
+   "run_id": "card-cohort-20261204",
+   "case_key": "bottom_quartile",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "engagement",
+   "rule": "Watchers between the quartiles.",
+   "method": "as above",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "middle",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "engagement",
+   "rule": "No engagement reader for this listing (classified asks).",
+   "method": "Absence earns nothing and costs nothing.",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "none",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "engagement",
+   "rule": "Watchers in the top quartile of open lots at the same price point.",
+   "method": "Attention against peers at the same price, not raw counts: a $1M car always draws more watchers than a $10k car.",
+   "points": 1,
+   "run_id": "card-cohort-20261204",
+   "case_key": "top_quartile",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "identity",
+   "rule": "Identity placed in a market family, or an auction house's lot.",
+   "method": "as above",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "resolved",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "identity",
+   "rule": "A classified ask whose make and model did not resolve to a market family.",
+   "method": "A card the market cannot place has no market check behind its other points, so it gives one back; auction lots are identified by the house and are not docked.",
+   "points": -1,
+   "run_id": "card-cohort-20261204",
+   "case_key": "unresolved",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "price",
+   "rule": "Price under the whole market's sold median.",
+   "method": "Price point against every sold car on Nuke (clean_vehicle_prices), the way auction houses split sales into catalogue tiers by estimate.",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "below_p50",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "price",
+   "rule": "No price on any reader.",
+   "method": "Absence earns nothing.",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "no_price",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "price",
+   "rule": "Price from the median to p75 of sold cars.",
+   "method": "as above",
+   "points": 1,
+   "run_id": "card-cohort-20261204",
+   "case_key": "p50_p75",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "price",
+   "rule": "p75 to p90.",
+   "method": "as above",
+   "points": 2,
+   "run_id": "card-cohort-20261204",
+   "case_key": "p75_p90",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "price",
+   "rule": "p90 to p97.",
+   "method": "as above",
+   "points": 3,
+   "run_id": "card-cohort-20261204",
+   "case_key": "p90_p97",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "price",
+   "rule": "p97 to p99.",
+   "method": "as above",
+   "points": 4,
+   "run_id": "card-cohort-20261204",
+   "case_key": "p97_p99",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "price",
+   "rule": "The top 1% of sold prices.",
+   "method": "as above",
+   "points": 5,
+   "run_id": "card-cohort-20261204",
+   "case_key": "p99_plus",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "rarity",
+   "rule": "100,000 or more built.",
+   "method": "as above",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "common",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "rarity",
+   "rule": "Under 100 built.",
+   "method": "as above",
+   "points": 4,
+   "run_id": "card-cohort-20261204",
+   "case_key": "grail",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "rarity",
+   "rule": "One built.",
+   "method": "as above",
+   "points": 5,
+   "run_id": "card-cohort-20261204",
+   "case_key": "one_off",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "rarity",
+   "rule": "1,000 to 9,999 built.",
+   "method": "as above",
+   "points": 2,
+   "run_id": "card-cohort-20261204",
+   "case_key": "rare",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "rarity",
+   "rule": "100 to 999 built.",
+   "method": "as above",
+   "points": 3,
+   "run_id": "card-cohort-20261204",
+   "case_key": "ultra",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "rarity",
+   "rule": "10,000 to 99,999 built.",
+   "method": "as above",
+   "points": 1,
+   "run_id": "card-cohort-20261204",
+   "case_key": "uncommon",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  },
+  {
+   "axis": "rarity",
+   "rule": "No cited production row.",
+   "method": "Print-run tiers as sports cards grade a short print: by units made, cited (vehicle_card_scarcity).",
+   "points": 0,
+   "run_id": "card-cohort-20261204",
+   "case_key": "unrated",
+   "created_at": "2026-12-04T13:42:25.529179+00:00"
+  }
+ ]
+}

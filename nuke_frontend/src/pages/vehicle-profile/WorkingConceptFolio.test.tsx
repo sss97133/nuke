@@ -56,6 +56,10 @@ it('opens the source brief when a revision has no published images or booklet', 
   media = [{role:'exterior',content_type:'text/html'}];
   await render();
   expect(host.querySelector('details')).toBeNull();
-  expect(host.textContent).toContain('The original line.');
+  // the brief's reader is its own lazily loaded chunk
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(host.textContent).toContain('The original line.');
+  }, 4000);
   expect(host.querySelector('img, a[href*="role="]')).toBeNull();
 });

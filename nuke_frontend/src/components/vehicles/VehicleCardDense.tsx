@@ -20,6 +20,7 @@ import VehicleHoverCard from './VehicleHoverCard';
 import BadgeHoverPreview, { useBadgeHover } from './BadgeHoverPreview';
 import { DEAL_SCORE_CONFIG, type DealScoreLabel } from '../../constants/dealScore';
 import { askAmount, rowSaysSold, saleAmount, unsoldLotWord } from '../../lib/market/saleAmount';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 const parseMoneyNumber = (val: any): number | null => {
   if (val === null || val === undefined) return null;
@@ -1287,7 +1288,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
           'id, image_url, variants, thumbnail_url, medium_url, category, caption, is_primary, created_at, ai_detected_angle, ai_detected_angle_confidence';
 
         const { data, error } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select(selectFields)
           .eq('vehicle_id', vehicleId)
           .order('is_primary', { ascending: false })
@@ -1336,7 +1337,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
         if (isMissingColumn(e)) {
           try {
             const { data: data2, error: err2 } = await supabase
-              .from('vehicle_images')
+              .from(VEHICLE_IMAGES_READ)
               .select('id, image_url, variants, category, caption, is_primary, created_at')
               .eq('vehicle_id', vehicleId)
               .order('is_primary', { ascending: false })

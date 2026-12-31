@@ -58,7 +58,7 @@ beforeEach(() => {
       if ((init?.method ?? 'GET') === 'POST' && url.pathname === '/rest/v1/rpc/get_vehicle_days') return json(vehicleDays);
       const request = { url, body: typeof init?.body === 'string' ? JSON.parse(init.body) : null };
       const ofDay = init?.method === 'POST' && url.pathname === '/rest/v1/rpc/get_daily_work_receipt';
-      if (!ofDay && ((init?.method ?? 'GET') !== 'GET' || url.pathname !== '/rest/v1/vehicle_images')) throw new Error('Only local photo read allowed');
+      if (!ofDay && ((init?.method ?? 'GET') !== 'GET' || url.pathname !== '/rest/v1/vehicle_images_public')) throw new Error('Only local photo read allowed');
       requests.push(request);
       const special = reply?.(request); if (special) return (await special).clone();
       if (ofDay) {

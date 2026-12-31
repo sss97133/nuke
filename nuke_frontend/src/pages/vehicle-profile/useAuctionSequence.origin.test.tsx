@@ -70,7 +70,7 @@ beforeEach(() => {
       if (!['GET', 'HEAD'].includes(read.method) || !path.startsWith('/rest/v1/')) throw new Error('Synthetic transport denies non-read requests');
       const table = path.split('/').pop();
       if (table === 'vehicles') { expect(read.url.searchParams.get('id')).toBe(`eq.${vehicleId}`); return json(parentDenied ? [] : [{ id: vehicleId }]); }
-      if (['auction_comments', 'auction_events_canonical', 'vehicle_events', 'vehicle_images'].includes(table!)) {
+      if (['auction_comments', 'auction_events_canonical', 'vehicle_events', 'vehicle_images_public'].includes(table!)) {
         expect(read.url.searchParams.get('vehicle_id')).toBe(`eq.${vehicleId}`);
         if (table === refusedTable) return json({ message: 'Synthetic private error detail' }, 403);
         if (contextBodies.has(table!)) return json(contextBodies.get(table!));
@@ -173,7 +173,7 @@ it.each([
   expect(moments[0].textContent).toContain(label); expect(moments[0].textContent).toContain(basis);
   expect(moments[0].querySelector('a')?.getAttribute('href')).toBe(valid);
   expect(drawer.textContent).not.toContain('NO ACTIVITY'); expect(drawer.textContent).not.toContain('$');
-  expect(reads.filter(r => r.url.pathname === '/rest/v1/vehicle_images' && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url')).toHaveLength(0);
+  expect(reads.filter(r => r.url.pathname === '/rest/v1/vehicle_images_public' && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url')).toHaveLength(0);
 });
 it('keeps a date-only native end on its recorded day without inventing a closing time', async () => {
   timeline = []; comments = []; events = [{ ...event(valid), started_at: null, ended_at: `${day}T00:00:00Z`, sold_at: null }];
@@ -265,7 +265,7 @@ const sequenceKey = () => ['auction-sequence', vehicleId];
 const queryState = () => queryClient.getQueryState<any>(sequenceKey())!;
 const contextReads = (table: string) => reads.filter(r => r.url.pathname === `/rest/v1/${table}` &&
   r.url.searchParams.get('select') === ({ auction_events_canonical: 'id,source,source_url,lot_number,outcome,winning_bid,total_bids,winning_bidder,seller_name,page_views,watchers,comments_count',
-    vehicle_events: 'id,source_platform,source_url,started_at,ended_at,sold_at,final_price,event_status', vehicle_images: 'id,taken_at,source,source_url' } as Record<string, string>)[table]);
+    vehicle_events: 'id,source_platform,source_url,started_at,ended_at,sold_at,final_price,event_status', vehicle_images_public: 'id,taken_at,source,source_url' } as Record<string, string>)[table]);
 async function refetchSequence() {
   await act(async () => { await queryClient.refetchQueries({ queryKey: sequenceKey(), exact: true }); });
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
@@ -277,21 +277,21 @@ function assertRetainedBid(amount = '$100') {
   expect(host.querySelector('.auction-band__svg')?.getAttribute('aria-label')).toBe('auction sequence: 1 bids, 0 comments shown');
   expect([...host.querySelectorAll<HTMLAnchorElement>(`.auction-band a[href="${valid}#comment-123"]`)].some(link => link.textContent?.includes(amount))).toBe(true);
 }
-it.each(['vehicle_images', 'auction_events_canonical', 'vehicle_events'])('retains complete native bids and independently readable context when %s refuses', async table => {
+it.each(['vehicle_images_public', 'auction_events_canonical', 'vehicle_events'])('retains complete native bids and independently readable context when %s refuses', async table => {
   timeline = []; refusedTable = table; await draw(false); assertRetainedBid();
   expect(host.textContent).toContain(incomplete); expect(queryState().status).toBe('error'); expect(queryState().data).toBeUndefined();
-  expect(nativeReads()).toHaveLength(2); for (const name of ['vehicle_images', 'auction_events_canonical', 'vehicle_events']) expect(contextReads(name)).toHaveLength(1);
+  expect(nativeReads()).toHaveLength(2); for (const name of ['vehicle_images_public', 'auction_events_canonical', 'vehicle_events']) expect(contextReads(name)).toHaveLength(1);
   const band = host.querySelector('.auction-band')!;
   if (table !== 'vehicle_events') expect(band.textContent).toContain('auction end recorded by the extractor');
   else expect(band.textContent).toContain('End clock unknown');
   await openReceipt(); expect(host.querySelector('.day-drawer__auction-list a')?.getAttribute('href')).toBe(`${valid}#comment-123`);
   expect(host.querySelector('[data-day-drawer]')?.textContent).toContain('BID $100');
 });
-it.each(['vehicle_images', 'auction_events_canonical', 'vehicle_events'])('does not certify null %s as a successful empty context read', async table => {
+it.each(['vehicle_images_public', 'auction_events_canonical', 'vehicle_events'])('does not certify null %s as a successful empty context read', async table => {
   timeline = []; contextBodies.set(table, null); await draw(false); assertRetainedBid();
   expect(host.textContent).toContain(incomplete); expect(queryState().status).toBe('error'); expect(queryState().data).toBeUndefined();
 });
-it.each(['vehicle_images', 'auction_events_canonical', 'vehicle_events'])('refuses malformed %s context shape while preserving the readable native interaction', async table => {
+it.each(['vehicle_images_public', 'auction_events_canonical', 'vehicle_events'])('refuses malformed %s context shape while preserving the readable native interaction', async table => {
   timeline = []; contextBodies.set(table, { invalid: 'Synthetic shape' }); await draw(false); assertRetainedBid();
   expect(host.textContent).toContain(incomplete); expect(queryState().status).toBe('error');
 });
@@ -301,7 +301,7 @@ it('keeps complete current native activity and its existing fresh-success cache 
   await remount(); assertRetainedBid(); expect(nativeReads()).toHaveLength(2); expect(queryState().dataUpdatedAt).toBe(before);
 });
 it('preserves initial-error remount refetch behavior rather than caching partial success', async () => {
-  timeline = []; refusedTable = 'vehicle_images'; await draw(false); assertRetainedBid();
+  timeline = []; refusedTable = 'vehicle_images_public'; await draw(false); assertRetainedBid();
   expect(queryState().status).toBe('error'); expect(queryState().dataUpdatedAt).toBe(0);
   await remount(); assertRetainedBid(); expect(nativeReads()).toHaveLength(4); expect(queryState().status).toBe('error');
   const query = queryClient.getQueryCache().find({ queryKey: sequenceKey(), exact: true })!;
@@ -309,42 +309,42 @@ it('preserves initial-error remount refetch behavior rather than caching partial
 });
 it('retains the latest qualified error rows without replacing old successful cache data or its timestamp', async () => {
   timeline = []; await draw(); const cached = queryState().data, updated = queryState().dataUpdatedAt;
-  refusedTable = 'vehicle_images'; comments = [{ ...comment(valid), bid_amount: 200 }]; await refetchSequence();
+  refusedTable = 'vehicle_images_public'; comments = [{ ...comment(valid), bid_amount: 200 }]; await refetchSequence();
   expect(queryState().status).toBe('error'); expect(queryState().data).toBe(cached); expect(queryState().dataUpdatedAt).toBe(updated);
   expect(queryState().isInvalidated).toBe(true); const before = nativeReads().length;
   await remount(); expect(nativeReads()).toHaveLength(before + 2); assertRetainedBid('$200');
 });
 it('recovers through the existing explicit refetch without an automatic retry or extra reader', async () => {
-  timeline = []; refusedTable = 'vehicle_images'; await draw(false); const first = nativeReads().length;
+  timeline = []; refusedTable = 'vehicle_images_public'; await draw(false); const first = nativeReads().length;
   expect(queryState().status).toBe('error'); expect(first).toBe(2);
   refusedTable = null; await refetchSequence(); assertRetainedBid();
   expect(queryState().status).toBe('success'); expect(host.textContent).not.toContain(incomplete); expect(nativeReads()).toHaveLength(4);
 });
 it.each(['success', 'partial'] as const)('denies the parent fail-closed after a cached %s without reviving rows or making child reads', async previous => {
-  timeline = []; if (previous === 'partial') refusedTable = 'vehicle_images'; await draw(false);
+  timeline = []; if (previous === 'partial') refusedTable = 'vehicle_images_public'; await draw(false);
   const before = nativeReads().length; parentDenied = true; await refetchSequence();
   expect(queryState().status).toBe('error'); expect(host.querySelector('.auction-band')).toBeNull(); expect(sourceLinks()).toEqual([]);
   expect(host.textContent).toContain(incomplete); expect(nativeReads()).toHaveLength(before);
 });
 it.each(['success', 'partial'] as const)('withholds the entire comment collection after a failed continuation with previous %s', async previous => {
-  timeline = []; if (previous === 'partial') refusedTable = 'vehicle_images'; await draw(false);
+  timeline = []; if (previous === 'partial') refusedTable = 'vehicle_images_public'; await draw(false);
   const before = nativeReads().length; failCommentContinuation = true; await refetchSequence();
   expect(nativeReads()).toHaveLength(before + 2); expect(queryState().status).toBe('error');
   expect(host.querySelector('.auction-band')).toBeNull(); expect(sourceLinks()).toEqual([]); expect(host.textContent).toContain(incomplete);
 });
 it('does not turn a fully read empty comment collection plus failed context into a certified complete empty read', async () => {
-  timeline = []; comments = []; auctions = []; events = []; refusedTable = 'vehicle_images'; await draw(false);
+  timeline = []; comments = []; auctions = []; events = []; refusedTable = 'vehicle_images_public'; await draw(false);
   expect(nativeReads()).toHaveLength(1); expect(queryState().status).toBe('error'); expect(host.textContent).toContain(incomplete);
   expect(host.querySelector('.auction-band')).toBeNull(); expect(host.querySelector('[aria-label="Vehicle timeline"]')).toBeNull();
 });
 it('withholds a previous partial payload when the current vehicle no longer has a native lot hint', async () => {
-  timeline = []; refusedTable = 'vehicle_images'; await draw(false); const before = nativeReads().length;
+  timeline = []; refusedTable = 'vehicle_images_public'; await draw(false); const before = nativeReads().length;
   hint = null; await act(async () => { await current.reloadVehicle(); });
   expect(host.querySelector('.auction-band')).toBeNull(); expect(sourceLinks()).toEqual([]); expect(host.textContent).not.toContain(incomplete);
   expect(nativeReads()).toHaveLength(before);
 });
 it('does not associate a departed vehicle partial payload with the next pending vehicle key', async () => {
-  timeline = []; refusedTable = 'vehicle_images'; await draw(false);
+  timeline = []; refusedTable = 'vehicle_images_public'; await draw(false);
   let release!: (response: Response) => void; holdNativeComments = new Promise<Response>(resolve => { release = resolve; });
   vehicleId = `00000000-0000-4000-8000-${String(++serial).padStart(12, '0')}`; refusedTable = null;
   await act(async () => go(`/vehicle/${vehicleId}`)); await act(async () => { await vi.advanceTimersByTimeAsync(10); });
@@ -416,7 +416,7 @@ it('does not revive an invalid native duplicate discarded by canonical dedupe as
   expect([...host.querySelectorAll('.auction-band svg a')].map(a => a.getAttribute('href'))).toEqual([`${valid}#comment-123`]);
 });
 it('retains qualified untimed metadata alongside existing partial-context availability', async () => {
-  timeline = []; comments.push(untimedRow(valid)); refusedTable = 'vehicle_images'; await draw();
+  timeline = []; comments.push(untimedRow(valid)); refusedTable = 'vehicle_images_public'; await draw();
   expect(queryState().status).toBe('error'); expect(nativeReads()).toHaveLength(2);
   expect(host.textContent).toContain(untimedStatus); expect(host.textContent).toContain(incomplete); expect(sourceLinks()).toContain(`${valid}#comment-123`);
 });

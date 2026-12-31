@@ -9,7 +9,11 @@
 #   scripts/ci/run-db-contracts.sh [test_x.sql ...]  on a fresh local server (PG_BINDIR, default Homebrew PG 17)
 #   scripts/ci/run-db-contracts.sh --ci-service      on the CI postgres service (CI=true, PGHOST=localhost)
 #   scripts/ci/run-db-contracts.sh --jobs N          N servers side by side, one contract at a time on each
+#   scripts/ci/run-db-contracts.sh --changed <ref>   only the contracts that read a file changed since <ref>
 #   scripts/ci/run-db-contracts.sh --list            print the contracts and exit
+#
+# A contract runs in a folder that holds only the files it names, and those they name (scripts/ci/contract-files.mjs). That is what makes
+# --changed safe: a file outside that folder cannot change its result. A pull request uses it; main and the daily run take all.
 #
 # Roles belong to a whole server, so contracts never share one: with --jobs each worker has its own (a second local
 # cluster, or in CI a second container of the service's image) and takes the next contract from one list. A failure is a
@@ -24,12 +28,13 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo_root"
 skip_list=scripts/ci/db-contracts-skip.txt
 
-usage() { echo "usage: $0 [--ci-service] [--jobs 1-8] [--list] [test_x.sql ...]" >&2; exit 2; }
-mode=local; list_only=false; requested=(); jobs=1
+usage() { echo "usage: $0 [--ci-service] [--jobs 1-8] [--changed <ref>] [--list] [test_x.sql ...]" >&2; exit 2; }
+mode=local; list_only=false; requested=(); jobs=1; changed_since=""; known=
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --ci-service) mode=ci ;;
     --jobs) shift; jobs="${1:-}"; [[ "$jobs" =~ ^[1-8]$ ]] || usage ;;
+    --changed) shift; changed_since="${1:-}"; [[ -n "$changed_since" ]] || usage ;;
     --list) list_only=true ;;
     test_*.sql | supabase/sql/test_*.sql) requested+=("${1##*/}") ;;
     *) usage ;;
@@ -63,6 +68,15 @@ fi
 if [[ ${#contracts[@]} -eq 0 ]]; then
   echo '::error::no database contracts found in supabase/sql/test_*.sql' >&2; exit 1
 fi
+work="$(mktemp -d /tmp/db-contracts.XXXXXX)"
+printf '%s\n' "${contracts[@]}" | node scripts/ci/contract-files.mjs "$work/trees" ${changed_since:+--changed "$changed_since"} >"$work/folders"
+if [[ -n "$changed_since" ]]; then
+  known=${#contracts[@]}; contracts=()
+  while IFS=$'\t' read -r f _; do contracts+=("$f"); done <"$work/folders"
+  if [[ ${#contracts[@]} -eq 0 ]]; then
+    echo "db-contracts: none of the $known contracts reads a file changed since $changed_since"; rm -rf "$work"; exit 0
+  fi
+fi
 [[ "$jobs" -le ${#contracts[@]} ]] || jobs=${#contracts[@]}
 
 # The longest contracts start first, so none is left running alone at the end. This only sets the order; a name here
@@ -77,7 +91,6 @@ if [[ "$jobs" -gt 1 ]]; then
   contracts=("${ordered[@]}")
 fi
 
-work="$(mktemp -d /tmp/db-contracts.XXXXXX)"
 containers=()
 stop_servers() {
   local d
@@ -99,6 +112,8 @@ else
 fi
 psql=("$pg_bin/psql" -X -v ON_ERROR_STOP=1)
 export DB_CONTRACT_PSQL="$pg_bin/psql"
+# For a contract that asks whether a file its data names is in the repository: its own folder holds only what it reads.
+export DB_CONTRACT_ROOT="$repo_root"
 in_actions=false
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then in_actions=true; fi
 
@@ -128,8 +143,11 @@ start_server() {  # start_server <k>: worker k's own server; where it answers go
   fi
   # No autovacuum. It locks a table while a contract is changing it (a deadlock stopped an unrelated pull request on 2026-12-30) and
   # changes plans halfway through; a database here lives for seconds and needs none.
+  # No just-in-time compiling, as in production; the image has it on. A contract's tables carry no statistics, so the planner overrates
+  # them and compiles queries over ten rows: 15 contracts took 1,052 s in run 52897595000 and 15 s on a server without it (2026-12-31).
   read -r host port <"$d/address"
-  "${psql[@]}" -qAt -h "$host" -p "$port" -d postgres -c 'ALTER SYSTEM SET autovacuum = off' -c 'SELECT pg_reload_conf()' >/dev/null
+  "${psql[@]}" -qAt -h "$host" -p "$port" -d postgres -c 'ALTER SYSTEM SET autovacuum = off' -c 'ALTER SYSTEM SET jit = off' \
+    -c 'SELECT pg_reload_conf()' >/dev/null
 }
 use_server() {  # use_server <k>: later commands in this shell go to worker k's server
   read -r PGHOST PGPORT <"$work/server.$1/address"
@@ -163,12 +181,12 @@ SQL
 }
 
 run_contract() {  # run_contract <file>: sets result, took and changed, and writes what to print to $report
-  local f="$1" name db log t0 status after
+  local f="$1" name db log t0 status after folder
   name="${f#test_}"; db="dm_refinement_${name%.sql}"; db="${db:0:63}"; log="$work/${f%.sql}.log"
-  report="$log.report"
+  report="$log.report"; folder="$(awk -F'\t' -v f="$f" '$1 == f { print $2 }' "$work/folders")"
   t0="$(now)"
   set +e
-  { "$pg_bin/createdb" "$db" && "${psql[@]}" -d "$db" -f "supabase/sql/$f"; } >"$log" 2>&1 </dev/null
+  { "$pg_bin/createdb" "$db" && (cd "$folder" && "${psql[@]}" -d "$db" -f "supabase/sql/$f"); } >"$log" 2>&1 </dev/null
   status=$?
   set -e
   took="$(seconds "$t0" "$(now)")"
@@ -187,7 +205,8 @@ $(diff <(printf '%s\n' "$baseline") <(printf '%s\n' "$after") | sed -n 's/^< /  
     case "$result" in
       fail)
         echo "::error file=supabase/sql/$f,title=Database contract failed::$f failed (exit $status) after $took s"
-        tail -n 40 "$log" ;;
+        tail -n 40 "$log"
+        if grep -q 'No such file' "$log"; then echo "$f runs in a folder with only the files it names (scripts/ci/contract-files.mjs): write the path out"; fi ;;
       leak)
         echo "::error file=supabase/sql/$f,title=Database contract changed the server::$f passed but changed the server" ;;
     esac
@@ -264,6 +283,7 @@ done
 headline="db-contracts: $((${#contracts[@]} - failed)) passed, $failed failed in $(seconds "$started" "$(now)") s"
 if [[ "$jobs" -gt 1 ]]; then headline="$headline on $jobs servers"; fi
 if [[ "$alone" -gt 0 ]]; then headline="$headline; $alone of the passed ran out of time beside others and passed alone"; fi
+if [[ -n "$known" ]]; then headline="$headline; the other $((known - ${#contracts[@]})) read none of the files changed since $changed_since"; fi
 if [[ ${#requested[@]} -eq 0 ]]; then
   headline="$headline; not run here: $not_named named by a workflow job, $not_listed in $skip_list"
 fi

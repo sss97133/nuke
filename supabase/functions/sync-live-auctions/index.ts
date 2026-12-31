@@ -12,7 +12,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
  *   - Bonhams: its public Typesense sale and lot index; bids of its online (timed) sales from its bidding platform
  *     (live.bonhams.com); lots of in-room catalog sales are written 'upcoming', never live
  *   - Broad Arrow: its bidding site's timed online sales (sale list hourly, lot list with top bids every run)
- *   - Hagerty Marketplace: the open auctions on its search page (page 2 only while page 1 is full), one direct request a page
+ *   - Hagerty Marketplace: the open auctions on its search page (the next page only while a page is full), one direct request a page
  *   - Gooding: its bidding platform's open timed lots (bid.goodingco.com /ajax/lots JSON), identity from its catalog
  *   - Cars & Bids: Uses Firecrawl (Cloudflare protected)
  *   - Mecum, Barrett-Jackson: Firecrawl scrape + extract; RM Sotheby's has no readable live bid (see syncRMSothebys)
@@ -42,14 +42,16 @@ import { projectCcEpisodes } from "./ccEpisodeState.ts";
 import { settleCcNotSold } from "./ccResultState.ts";
 import { planCcTransitions, refreshCcTransition } from "./ccSnapshotTransition.ts";
 import { ingestPcarBids } from "./pcarBidCapture.ts";
+import { projectPcarBids } from "./pcarEpisodeState.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import {
   type BonhamsBidState, type BonhamsLotDoc, type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind,
   type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses, releaseUnread, vouchingBoards,
 } from "./boards.ts";
 import { type AmLotDoc, amOpenTimedSales, amSales, amTimedLot, BROAD_ARROW_BID } from "./boards.ts";
-import { HAGERTY } from "../_shared/hagertyDoor.ts";
+import { HAGERTY, hagertySource } from "../_shared/hagertyDoor.ts";
 import { syncHagerty } from "./hagertyBoard.ts";
+import { readHagertyLot, readHagertyResults } from "./hagertyResults.ts";
 import {
   type CcClosedLot, type CcSoldDoc, ccBidObservation, ccResultObservations, type ObservationPost,
 } from "./boards.ts";
@@ -105,8 +107,7 @@ interface SyncResult {
   platform: string;
   success: boolean;
   live_count: number;
-  new_count: number;
-  updated_count: number;
+  written_count: number; // cars added or changed: upsert_live_auction_vehicles does not tell the two apart
   ended_count: number;
   write_errors?: string[];
   board?: Record<string, unknown> | null;
@@ -1170,8 +1171,8 @@ async function syncToDatabase(
   auctions: LiveAuction[],
   platform: string,
   complete = true,
-): Promise<{ new_count: number; updated_count: number; ended_count: number; write_errors: string[] }> {
-  const stats = { new_count: 0, updated_count: 0, ended_count: 0, write_errors: [] as string[] };
+): Promise<{ written_count: number; ended_count: number; write_errors: string[] }> {
+  const stats = { written_count: 0, ended_count: 0, write_errors: [] as string[] };
 
   if (auctions.length === 0) {
     return stats;
@@ -1241,7 +1242,7 @@ async function syncToDatabase(
         p_rows: chunk,
       });
       if (!error) {
-        stats.new_count += typeof data === "number" ? data : chunk.length;
+        stats.written_count += typeof data === "number" ? data : chunk.length;
       } else {
         console.error(`[sync-live-auctions] upsert_live_auction_vehicles failed: ${error.message}`);
         stats.write_errors.push(`upsert_live_auction_vehicles: ${error.message}`);
@@ -1455,8 +1456,7 @@ Deno.serve(async (req) => {
             platform: platformAliases[platform] || platform,
             success: false,
             live_count: 0,
-            new_count: 0,
-            updated_count: 0,
+            written_count: 0,
             ended_count: 0,
             error: `Skipped: time budget exceeded (${elapsed}ms)`,
             duration_ms: 0,
@@ -1561,7 +1561,7 @@ Deno.serve(async (req) => {
         }
 
         // Sync to database (skip during cron to avoid timeout — 355k+ active vehicles make this slow)
-        let dbStats = { new_count: 0, updated_count: 0, ended_count: 0, write_errors: [] as string[] };
+        let dbStats = { written_count: 0, ended_count: 0, write_errors: [] as string[] };
         if (!skipVehicleSync && !syncResult.error) {
           dbStats = await syncToDatabase(supabase, syncResult.auctions, normalizedPlatform, !syncResult.truncated);
         }
@@ -1575,6 +1575,12 @@ Deno.serve(async (req) => {
         // count moved have their bids read with their own clocks where the house publishes them (PCarMarket).
         let board: Record<string, unknown> | null = null;
         const boardSlug = BOARD_SOURCES[normalizedPlatform];
+        // PCarMarket's standing bids onto the lots' own open episodes, before the board writer, which records what this read
+        // confirmed. Nothing is fetched for it, and a failure is reported beside the board: in write_errors it would call this
+        // complete read incomplete, and no closed lot would be released.
+        const episodeBids = normalizedPlatform === "pcarmarket" && !syncResult.error
+          ? await projectPcarBids(supabase, syncResult.auctions, functionStartTime + 25_000) : null;
+        if (episodeBids?.errors.length) console.warn(`[sync-live-auctions] PCarMarket episode bids: ${episodeBids.errors.slice(0, 3).join("; ")}`);
         if (boardSlug) {
           const { data: bs, error: bsErr } = await supabase.rpc("live_auction_board_sync", syncResult.error
             ? { p_slug: boardSlug, p_lots: [], p_complete: false, p_error: syncResult.error }
@@ -1589,6 +1595,7 @@ Deno.serve(async (req) => {
             });
           if (bsErr) dbStats.write_errors.push(`live_auction_board_sync: ${bsErr.message}`);
           board = (bs as Record<string, unknown>) ?? null;
+          if (episodeBids) board = { ...(board ?? {}), episode_bids: episodeBids };
           const moved = Array.isArray(board?.moved) ? board!.moved as { url: string; vehicle_id: string | null }[] : [];
           if (normalizedPlatform === "pcarmarket" && !syncResult.error && Date.now() - functionStartTime < 30_000) {
             // Board counters advance before bid capture. Retained evidence keeps failed/capped reads retryable.
@@ -1600,6 +1607,15 @@ Deno.serve(async (req) => {
             if (bids.errors.length) console.warn(`[sync-live-auctions] PCarMarket bid reads: ${bids.errors.slice(0, 3).join("; ")}`);
           } else if (board) {
             board = { ...board, moved: moved.length };
+          }
+          if (normalizedPlatform === HAGERTY && !syncResult.error && !bsErr && !skipVehicleSync && board) {
+            try {
+              const results = await readHagertyResults(supabase, (await hagertySource(supabase)).id, readHagertyLot, { deadline: functionStartTime + 25_000 });
+              if (results.errors.length) console.warn(`[sync-live-auctions] Hagerty results: ${results.errors.join("; ")}`);
+              board = { ...board, results };
+            } catch (e) {   // a result not read never costs the board its sync
+              board = { ...board, results: { error: (e instanceof Error ? e.message : String(e)).slice(0, 300) } };
+            }
           }
           if (normalizedPlatform === "collecting-cars" && !syncResult.error && board) {
             const days = Math.min(30, Math.max(1, Number(body.cc_results_days) || 2));
@@ -1628,8 +1644,7 @@ Deno.serve(async (req) => {
           success: !syncResult.error && dbStats.write_errors.length === 0,
           live_count: syncResult.auctions.length,
           write_errors: dbStats.write_errors,
-          new_count: dbStats.new_count,
-          updated_count: dbStats.updated_count,
+          written_count: dbStats.written_count,
           ended_count: dbStats.ended_count,
           bid_snapshots: bidSnapshotCount,
           error: syncResult.error,
@@ -1662,8 +1677,7 @@ Deno.serve(async (req) => {
       closesUnconfirmed = unread.count;
 
       const totalLive = results.reduce((sum, r) => sum + r.live_count, 0);
-      const totalNew = results.reduce((sum, r) => sum + r.new_count, 0);
-      const totalUpdated = results.reduce((sum, r) => sum + r.updated_count, 0);
+      const totalWritten = results.reduce((sum, r) => sum + r.written_count, 0);
       const totalEnded = results.reduce((sum, r) => sum + r.ended_count, 0);
       const allSuccess = results.every(r => r.success);
       const writeFailed = results.some(r => (r.write_errors?.length ?? 0) > 0);
@@ -1672,8 +1686,7 @@ Deno.serve(async (req) => {
         success: allSuccess,
         summary: {
           total_live: totalLive,
-          new_vehicles: totalNew,
-          updated_vehicles: totalUpdated,
+          written_vehicles: totalWritten,
           ended_auctions: totalEnded,
           closes_confirmed: closesConfirmed,
           closes_unconfirmed: closesUnconfirmed,

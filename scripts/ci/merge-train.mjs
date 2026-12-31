@@ -206,7 +206,7 @@ async function waitForDeploy(sha) {
 // one that was started: any event counts. 2026-12-13: the retry the train dispatched (49059839888) was cancelled by the
 // next deploy's run (49060266070), which passed 6 min later; only workflow_dispatch was accepted and the train halted.
 export function pickLoggedOut(runs, afterIso) {
-  const live = runs.filter((x) => x.createdAt >= afterIso && x.conclusion !== 'cancelled')
+  const live = runs.filter((x) => x.createdAt >= afterIso && !['cancelled', 'skipped'].includes(x.conclusion))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return live.find((x) => x.status === 'completed') ?? live[0] ?? null;
 }

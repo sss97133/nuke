@@ -104,6 +104,8 @@ if python3 -I "$ROOT/scripts/client_evidence/test_client_evidence.py" >"$CI_TMP_
 else red "  ✗ client-evidence producer contract FAILED"; cat "$CI_TMP_DIR/ci_client_evidence_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/invalid-indexes.test.mjs" >"$CI_TMP_DIR/ci_invalid_indexes_tests.out" 2>&1; then grn "  ✓ invalid-index detector contract"
 else red "  ✗ invalid-index detector contract FAILED"; cat "$CI_TMP_DIR/ci_invalid_indexes_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/contract-files.test.mjs" >"$CI_TMP_DIR/ci_contract_files_tests.out" 2>&1; then grn "  ✓ which files a database contract reads"
+else red "  ✗ which files a database contract reads FAILED"; cat "$CI_TMP_DIR/ci_contract_files_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/function-drift-check.test.mjs" >"$CI_TMP_DIR/ci_fn_drift_tests.out" 2>&1; then grn "  ✓ function drift detector contract"
 else red "  ✗ function drift detector contract FAILED"; cat "$CI_TMP_DIR/ci_fn_drift_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/rpc-name-check.test.mjs" >"$CI_TMP_DIR/ci_rpc_name_tests.out" 2>&1; then grn "  ✓ database call name detector contract"
@@ -122,6 +124,8 @@ if node --test "$GD/no-house-in-reader.test.mjs" >"$CI_TMP_DIR/ci_house_reader_t
 else red "  ✗ one-house reader detector contract FAILED"; cat "$CI_TMP_DIR/ci_house_reader_tests.out"; fail=1; fi
 if node "$GD/no-house-in-reader.mjs" >"$CI_TMP_DIR/ci_house_reader.out" 2>&1; then grn "  ✓ no new SQL function filters to one auction house"
 else red "  ✗ a new SQL function names one auction house (scripts/guardrails/no-house-in-reader.mjs)"; cat "$CI_TMP_DIR/ci_house_reader.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/site-deploy-paths.test.mjs" >"$CI_TMP_DIR/ci_site_paths_tests.out" 2>&1; then grn "  ✓ every file the site is built from starts a site deploy"
+else red "  ✗ a file the site is built from does not start a site deploy"; cat "$CI_TMP_DIR/ci_site_paths_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/pr-title-check.test.mjs" >"$CI_TMP_DIR/ci_pr_title_tests.out" 2>&1; then grn "  ✓ PR title check contract"
 else red "  ✗ PR title check contract FAILED"; cat "$CI_TMP_DIR/ci_pr_title_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/merge-train.test.mjs" "$ROOT/scripts/ci/merge-when-green.test.mjs" >"$CI_TMP_DIR/ci_merge_train_tests.out" 2>&1; then grn "  ✓ merge train contract"

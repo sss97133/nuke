@@ -31,6 +31,8 @@ jobs:
           deno test --node-modules-dir=none --allow-env --allow-read
           supabase/functions/ingest-observation/financialDelegation.test.ts
           supabase/functions/deal-jacket-pipeline/handler.test.ts
+          supabase/functions/analyze-vehicle-documents/privatePaper.test.ts
+          supabase/functions/forensic-deal-jacket/handler.test.ts
           supabase/functions/ingest-observation/handler.test.ts
           supabase/functions/ingest-observation/reportedLaborHours.test.ts
           supabase/functions/mcp-connector/accountingTools.test.ts
@@ -158,7 +160,7 @@ jobs:
       - name: Verify the reader heartbeat, the readers' stage-queue receipts and the stage ledger's static rules
         run: node --test scripts/photo-pipeline/reader-heartbeat.test.mjs scripts/photo-pipeline/stage-queue.test.mjs scripts/photo-pipeline/deep-stage.test.mjs scripts/photo-pipeline/subscription-frame-classifier.test.mjs scripts/photo-pipeline/subscription-document-reader.test.mjs scripts/photo-pipeline/subscription-reader-batch.test.mjs scripts/ci/image-stage-receipts-migration.test.mjs
       - name: Verify the program that answers a car's chats, its fence, and the chat finder (offline)
-        run: node --test scripts/agent-chats/runner.test.mjs scripts/agent-chats/session.test.mjs scripts/agent-chats/chats-here.test.mjs
+        run: node --test scripts/agent-chats/runner.test.mjs scripts/agent-chats/session.test.mjs scripts/agent-chats/chats-here.test.mjs scripts/agent-chats/changes.test.mjs
       - name: Verify subscription reading admission and conflicting retries
         run: python3 -m unittest discover -s scripts/photo-pipeline -p 'test_codex_image_analysis_ingest.py'
 
@@ -204,6 +206,7 @@ jobs:
     # Every supabase/sql/test_*.sql runs here, each in its own fresh database, unless a job in a workflow names it or
     # scripts/ci/db-contracts-skip.txt lists it. A new contract needs only its file, not a job. Four run at a time, on
     # this service and three more servers the script starts from the same image (one at a time took 28-47 minutes).
+    # A pull request runs those that read a file it changes; a push to main, the daily run and a manual one run all.
     runs-on: ubuntu-latest
     timeout-minutes: 50  # 2026-11-27 run 46063005896 hit 25 minutes; 2026-12-18 run 50401374468 was cancelled at 35 while still replaying migrations
     services:
@@ -223,6 +226,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit and its base, for --changed
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -251,7 +256,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/sql/test_component_supersession_currentness.sql
           PSQL_BIN="$(command -v psql)" deno test --node-modules-dir=none --allow-env --allow-run=psql supabase/functions/ingest-observation/componentEvidencePostgres.test.ts
       - name: Run each database contract in its own fresh database
-        run: scripts/ci/run-db-contracts.sh --ci-service --jobs 4
+        run: scripts/ci/run-db-contracts.sh --ci-service --jobs 4 ${{ github.event_name == 'pull_request' && '--changed HEAD^1' || '' }}
 
   metric-fold-health-contract:
     runs-on: ubuntu-latest
@@ -582,6 +587,10 @@ jobs:
         run: createdb dm_refinement_live_auctions_view_ci
       - name: Verify live_auctions_view runs with the reader's rights (anon read live monitors through it before; anon and authenticated 0 rows after; service_role reads; definition and grants unchanged; re-apply a no-op)
         run: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_live_auctions_view_ci -f supabase/sql/test_live_auctions_view_security_invoker.sql
+      - name: Create disposable one comp per sale database (basis)
+        run: createdb dm_refinement_one_sale_basis_ci
+      - name: Verify get_comps_scored (basis) gives one comp per sale (a lot at two addresses or a filed duplicate counts once; a resale, another car or a row without an address stays)
+        run: MIGRATION=supabase/migrations/20261231095500_comps_event_currency.sql psql -X -v ON_ERROR_STOP=1 -d dm_refinement_one_sale_basis_ci -f supabase/sql/test_comps_one_sale.sql
       - name: Create disposable extraction metadata write policy database
         run: createdb dm_refinement_extraction_metadata_ci
       - name: Verify extraction_metadata's write policy is service_role only (anon wrote and deleted rows before; anon and authenticated refused after while still reading; service_role writes; describe clause rewritten; re-apply a no-op)
@@ -760,13 +769,13 @@ jobs:
       - name: Verify the one map's areas and area reads come from map_facts only, bounded and shaped whole
         run: deno test --node-modules-dir=none supabase/functions/map-vehicles/facts.test.ts
       - name: Verify derive-image-exif reads clocks and camera fields from JPEG and HEIC heads, never a clock or GPS key
-        run: deno test --node-modules-dir=none supabase/functions/derive-image-exif/exif_test.ts supabase/functions/derive-image-exif/camera_test.ts
+        run: deno test --node-modules-dir=none supabase/functions/derive-image-exif/
       - name: Verify archiveFetch cache hits any successful snapshot and does not archive large lot pages as login walls
         run: deno test --no-check --node-modules-dir=none --allow-env --allow-net --allow-read supabase/functions/_shared/archiveFetch.cache.test.ts supabase/functions/_shared/hagertyDoor.test.ts supabase/functions/_shared/archiveFetch.nul.test.ts supabase/functions/_shared/archiveFetch.retention.test.ts supabase/functions/_shared/firecrawlGate.test.ts supabase/functions/_shared/firecrawlMeter.test.ts supabase/functions/index-reference-document/catalogStockImage.test.ts supabase/functions/_shared/batFetcher.test.ts
       - name: Verify maximum stock image within a bounded heap
         run: deno test --node-modules-dir=none --allow-env --v8-flags=--max-old-space-size=128 --filter 'maximum allowed remote image' supabase/functions/index-reference-document/catalogStockImage.test.ts
       - name: Verify the live board readers for PCarMarket and Bonhams
-        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/hagertyBoard.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
+        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/hagertyBoard.test.ts supabase/functions/sync-live-auctions/hagertyResults.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
 
   discovery-contract:
     runs-on: ubuntu-latest
@@ -832,6 +841,8 @@ jobs:
           deno test --no-check --allow-env supabase/functions/ingest/collectingCarsHandler.test.ts
       - name: Verify a signed-in person's notes land on their own keyed row through ingest, never as the car's public description
         run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/ingest/personsNoteHandler.test.ts
+      - name: Verify a read document leaves a pointer on the car, not its price or names
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/link-document-entities/handler.test.ts
       - name: Verify the capture document route lands pages and receipts only through the existing writers
         run: deno test --no-check supabase/functions/receipt-photo-ocr/core.test.ts
       - name: Verify ECR replay qualifies retained source claims without inventing ownership or physical vehicles
@@ -866,7 +877,7 @@ jobs:
       - name: Verify a Barrett-Jackson lot written to a given vehicle never lands on a new vehicle, and its sale date is its own event's
         run: deno test supabase/functions/extract-barrett-jackson/
       - name: Verify a VIN held only by a deleted vehicle never pulls a listing onto it, and the pair is filed for relinking
-        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/vinHolder.test.ts supabase/functions/_shared/identityMatch.test.ts supabase/functions/_shared/heldVinWriters.test.ts supabase/functions/extract-sbx-wayback/ supabase/functions/extract-ebay-motors/heldVin.test.ts supabase/functions/extract-ebay-motors/heldVinPage.test.ts supabase/functions/import-pcarmarket-listing/heldVinHandler.test.ts supabase/functions/photo-pipeline-orchestrator/heldVinHandler_test.ts supabase/functions/ingest/heldVinHandler.test.ts supabase/functions/extract-barn-finds-listing/ supabase/functions/extract-hagerty-listing/
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/vinHolder.test.ts supabase/functions/_shared/identityMatch.test.ts supabase/functions/_shared/heldVinWriters.test.ts scripts/lib/sbx-bid.test.ts supabase/functions/extract-sbx-wayback/ supabase/functions/extract-ebay-motors/heldVin.test.ts supabase/functions/extract-ebay-motors/heldVinPage.test.ts supabase/functions/import-pcarmarket-listing/heldVinHandler.test.ts supabase/functions/photo-pipeline-orchestrator/heldVinHandler_test.ts supabase/functions/ingest/heldVinHandler.test.ts supabase/functions/extract-barn-finds-listing/ supabase/functions/extract-hagerty-listing/
       - name: Verify Bonhams lot pages and titles extract deterministic series, trim, and body_style facets
         run: deno test --no-check --allow-read supabase/functions/extract-bonhams/
       - name: Verify the Bonhams land walk reads and moves its cursor row forward only, and only after a page landed
@@ -879,8 +890,8 @@ jobs:
           deno test --no-check --node-modules-dir=none supabase/functions/extract-broad-arrow/
       - name: Verify Gooding and Mecum lots extract the shared collector series, trim, and body_style facets
         run: |
-          deno test --allow-env --allow-read supabase/functions/extract-mecum/
-          deno test --node-modules-dir=none supabase/functions/extract-gooding/
+          deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/extract-mecum/
+          deno test --node-modules-dir=none --allow-read supabase/functions/extract-gooding/
       - name: Verify Cars and Bids retained result protection, sections, facets and cache targets
         run: |
           deno test --no-check --node-modules-dir=none supabase/functions/extract-cars-and-bids-core/
@@ -963,7 +974,7 @@ jobs:
       - name: Verify McCormick lots and the fields their pages state
         run: deno test --node-modules-dir=none --allow-env supabase/functions/ingest/mccormick.test.ts supabase/functions/_shared/mccormickStated.test.ts supabase/functions/extract-bonhams/statedLot.test.ts supabase/functions/_shared/observationWriter.writer.test.ts
       - name: Verify permitted Facebook capture, revisits, retry and custody acknowledgements
-        run: deno test --no-config --no-remote --no-npm --no-lock --allow-read --allow-env supabase/functions/extract-facebook-marketplace/capture.test.ts supabase/functions/extract-facebook-marketplace/listingFacts.test.ts supabase/functions/extract-facebook-marketplace/integrate.test.ts supabase/functions/feed-query/activity.test.ts supabase/functions/extract-facebook-marketplace/observationEnvelope.test.ts
+        run: deno test --no-config --no-remote --no-npm --no-lock --allow-read --allow-env supabase/functions/extract-facebook-marketplace/capture.test.ts supabase/functions/extract-facebook-marketplace/listingFacts.test.ts supabase/functions/extract-facebook-marketplace/integrate.test.ts supabase/functions/feed-query/activity.test.ts supabase/functions/feed-query/keyset.test.ts supabase/functions/extract-facebook-marketplace/observationEnvelope.test.ts
       - name: Verify the shared BaT Chassis/VIN reader (short chassis, I/O/Q and separators land; the check digit still refuses)
         run: deno test supabase/functions/_shared/batChassis.test.ts
       - name: Verify the shared BaT "Private Party or Dealer" reader (private, dealer, absent and odd wording)
@@ -1109,6 +1120,7 @@ jobs:
           deno test --allow-read supabase/functions/mcp-connector/oauth_test.ts
           deno test --allow-read supabase/functions/mcp-connector/surface_test.ts
           deno test --allow-read supabase/functions/mcp-connector/hintedVehicle_test.ts
+          deno test --allow-read supabase/functions/mcp-connector/newestSearch_test.ts
           deno test --allow-read supabase/functions/mcp-connector/ownPhotos_test.ts
           deno test --allow-read supabase/functions/mcp-connector/workDayAnswer_test.ts
           deno test --allow-read supabase/functions/mcp-connector/query_library_test.ts
@@ -1294,6 +1306,6 @@ jobs:
         with:
           deno-version: v2.x
       - name: Verify the listing photo read folds per-photo reads, stops YONO at its first failure, and caps a day's writes
-        run: deno test --node-modules-dir=none supabase/functions/api-v1-vision/listing.test.ts
+        run: deno test --node-modules-dir=none supabase/functions/api-v1-vision/listing.test.ts supabase/functions/migrate-to-observations/house.test.ts
       - name: Verify /listing refuses anyone but the service key or an active admin before a read, an analyzer call or a write
         run: deno test --no-check --allow-env supabase/functions/api-v1-vision/wire.test.ts

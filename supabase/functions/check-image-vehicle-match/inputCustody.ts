@@ -1,3 +1,4 @@
+import { originalOf } from "../_shared/photoOriginal.ts";
 import { VisionProviderUnavailable, safeProviderDiagnostics, type ProviderDiagnostic, type ProviderAttemptCoverage } from "../_shared/providerDiagnostic.ts";
 
 /** Binary image custody for this owner's comparison and grouping reads. This
@@ -27,6 +28,8 @@ export interface InputCustodyOptions {
   now?: () => Date;
   limits?: Partial<Limits>;
   signal?: AbortSignal;
+  /** The original of a file that is stored without the place it was taken. */
+  original?: (stored: Uint8Array, storedSha256: string, originalSha256: string) => Promise<Uint8Array | null>;
 }
 
 export interface VisionInputReceipt {
@@ -203,6 +206,13 @@ export async function captureVisionInputs(
         }
         const expectedSource = shaKey(source.expected_source_sha256);
         const expectedInput = shaKey(source.expected_input_sha256);
+        if (source.representation === "source" && expectedSource && expectedSource !== snapshot.sha256) {
+          // Stored without its place, a photo is still itself: its own bytes come back here, in memory only.
+          const bytes = await abortable((options.original ?? originalOf)(snapshot.bytes, snapshot.sha256, expectedSource), signal).catch(() => null);
+          if (bytes && await visionInputSHA256(bytes) === expectedSource) {
+            snapshot = { ...snapshot, bytes, sha256: expectedSource, data_uri: dataURI(bytes, snapshot.mime) };
+          }
+        }
         if ((expectedInput && expectedInput !== snapshot.sha256) ||
           (source.representation === "source" && expectedSource && expectedSource !== snapshot.sha256)) {
           throw new InputRefusal("input_sha256_mismatch", snapshot.sha256);

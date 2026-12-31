@@ -9,6 +9,13 @@ import { chromium, Page } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 
+// It writes the first amount it finds in page text (or a current bid) to vehicles.sale_price, also on a car already recorded as sold and
+// whatever that car's sale says. An amount on a page need not be the price of the car the page is about, and a bid is not a sale.
+if (!process.argv.includes('--overwrite-sale-prices')) {
+  console.error('Refused: this script overwrites vehicles.sale_price with the first amount it finds in page text (or a current bid), also on cars already sold. Use the source\'s own extractor (supabase/functions/extract-*), or pass --overwrite-sale-prices if that is what you want.');
+  process.exit(1);
+}
+
 dotenv.config({ path: '.env' });
 
 const supabase = createClient(process.env.VITE_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);

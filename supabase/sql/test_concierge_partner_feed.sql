@@ -8,7 +8,8 @@
 -- one that keeps asking for a signature is asked once a week (20261230162400_concierge_partner_each_refusal.sql); an open store, whose shop
 -- did not sign up, is read by the same rules, more seldom, never sold from and never asked again after a no
 -- (20261230194700_concierge_open_stores.sql), whether it runs on WooCommerce or on Shopify (20261230221930_concierge_open_shopify_stores.sql);
--- a day's rent names its currency (20261230214240_mag_shop_rate_currency.sql). What a guest gets is read signed out, through the live readers.
+-- a day's rent names its currency (20261230214240_mag_shop_rate_currency.sql), and a rate far above the shop's others is not shown
+-- (20261231045500_mag_shop_rate_held_back.sql). What a guest gets is read signed out, through the live readers.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR current_setting('server_version_num')::int / 10000 <> 17
@@ -507,6 +508,39 @@ BEGIN;
 SELECT no('tawa', 429) AS a, no('pasha', 429) AS b \gset
 SELECT ok('once a shop was read, two that say no stop no other, and their pieces stay', asked_still() = 'gaia terra' AND shelf('tawa') = 'Piece 911 30');
 ROLLBACK;
+
+-- Three that hire out, read today: one slip among five boats, the same slip among four (a fifth was read nine days ago), and bicycles.
+\ir ../migrations/20261231045500_mag_shop_rate_held_back.sql
+RESET lock_timeout; RESET statement_timeout;
+INSERT INTO public.organizations (id, business_name) SELECT org(s), s FROM unnest('{yachts,skiffs,bicycles}'::text[]) s;
+INSERT INTO public.concierge_products (org_id, name, description, kind, price, currency, price_unit, source, method, observed_at, trust, media, structured_data)
+SELECT org(shop), name, 'Afloat', 'retail_item', price, currency, per, shop || '.example', 'shopify_products_json', now() - read * interval '1 day', 'T2', '{"images": ["https://cdn.example/1.jpg"]}', jsonb_build_object('product_type', type)
+  FROM (VALUES ('yachts', 'A', 1710, 'EUR', 'half day', 0, 'Boat'), ('yachts', 'B', 1950, 'EUR', 'half day', 0, 'Boat'), ('yachts', 'C', 2630, 'EUR', 'half day', 0, 'Boat'), ('yachts', 'D', 8400, 'EUR', 'half day', 0, 'Boat'),
+    ('yachts', 'E', 380000, 'EUR', 'half day', 0, 'Slip'), ('yachts', 'F', 380000, 'EUR', 'each', 0, 'Boat'),
+    ('skiffs', 'A', 1710, 'EUR', 'half day', 0, 'Boat'), ('skiffs', 'B', 1950, 'EUR', 'half day', 0, 'Boat'), ('skiffs', 'C', 2630, 'EUR', 'half day', 0, 'Boat'), ('skiffs', 'D', 380000, 'EUR', 'half day', 0, 'Boat'), ('skiffs', 'E', 2000, 'EUR', 'half day', 9, 'Boat'), ('skiffs', 'F', 250000, 'JPY', 'half day', 0, 'Boat'), ('skiffs', 'G', 3000, 'EUR', 'day', 0, 'Boat'),
+    ('bicycles', 'A', 10, 'EUR', 'hour', 0, 'Bicycle'), ('bicycles', 'B', 10, 'EUR', 'hour', 0, 'Bicycle'), ('bicycles', 'C', 10, 'EUR', 'hour', 0, 'Bicycle'), ('bicycles', 'D', 12, 'EUR', 'hour', 0, 'Bicycle'), ('bicycles', 'E', 200, 'EUR', 'hour', 0, 'Bicycle'),
+    ('bicycles', 'F', 300, 'EUR', 'week', 0, 'Bicycle'), ('bicycles', 'G', 1500, 'JPY', 'hour', 0, 'Bicycle')) v(shop, name, price, currency, per, read, type);
+CREATE FUNCTION public.asks(products json) RETURNS text LANGUAGE sql AS $$ -- what a guest is asked for each piece
+  SELECT string_agg(concat_ws(' ', p->>'name', p->>'price', p->'rate'->>'price', p->'rate'->>'currency', p->'rate'->>'per'), ', ' ORDER BY p->>'name') FROM json_array_elements(products->'products') p $$;
+SELECT id AS slip FROM concierge_products WHERE org_id = org('yachts') AND name = 'E' \gset
+SET ROLE anon;
+SELECT ok('a rate more than 20 times the middle one of five is not shown, a dear boat is, and so is a piece that is sold for as much',
+  asks(mag_shop_products(org('yachts'))) = 'A 1710 EUR half day, B 1950 EUR half day, C 2630 EUR half day, D 8400 EUR half day, E, F 380000');
+SELECT ok('nor is it when the piece is asked for alone, by its link, its kind or its name', asks(mag_shop_products(org('yachts'), p_id => :'slip')) = 'E'
+  AND asks(mag_shop_products(org('yachts'), 'Slip')) = 'E' AND asks(mag_shop_products(org('yachts'), p_name_starts => 'e')) = 'E');
+SELECT ok('everything else of the piece stays', (SELECT p->'price' IS NOT NULL AND p->>'price' IS NULL AND p->'rate' IS NOT NULL AND p->>'rate' IS NULL AND p->>'description' = 'Afloat' AND p->>'currency' = 'EUR'
+  AND p->'media'->'images'->>0 = 'https://cdn.example/1.jpg' AND p->'structured_data'->>'product_type' = 'Slip' AND p->>'observed_at' IS NOT NULL FROM json_array_elements(mag_shop_products(org('yachts'), p_id => :'slip')->'products') p));
+SELECT ok('four rates are too few to tell by: one no longer shown, one in yen and one for a day do not make them five', asks(mag_shop_products(org('skiffs')))
+  = 'A 1710 EUR half day, B 1950 EUR half day, C 2630 EUR half day, D 380000 EUR half day, E, F 250000 JPY half day, G 3000 EUR day');
+SELECT ok('20 times is still shown, and an hour is never held against a week, nor euros against yen', asks(mag_shop_products(org('bicycles')))
+  = 'A 10 EUR hour, B 10 EUR hour, C 10 EUR hour, D 12 EUR hour, E 200 EUR hour, F 300 EUR week, G 1500 JPY hour');
+RESET ROLE;
+SELECT ok('the row keeps what the shop publishes', (SELECT price = 380000 AND price_unit = 'half day' AND NOT is_superseded FROM concierge_products WHERE id = :'slip'));
+INSERT INTO public.concierge_products (org_id, name, kind, price, price_unit, source, method, observed_at, trust) VALUES (org('yachts'), 'E', 'retail_item', 3800, 'half day', 'yachts.example', 'shopify_products_json', now(), 'T2') RETURNING id AS mended \gset
+UPDATE public.concierge_products SET is_superseded = true, superseded_by = :'mended' WHERE id = :'slip';
+SET ROLE anon;
+SELECT ok('and once the shop has mended it, the old link shows the rate', asks(mag_shop_products(org('yachts'), p_id => :'slip')) = 'E 3800 EUR half day');
+RESET ROLE;
 
 SELECT ok('nobody but the service key can land, and nobody signed out reaches the tables behind the shelf',
   NOT has_function_privilege('anon', 'concierge_partner_land(uuid,jsonb,jsonb)', 'EXECUTE') AND NOT has_function_privilege('authenticated', 'concierge_partner_miss(uuid,text,jsonb,integer,integer,integer)', 'EXECUTE')
