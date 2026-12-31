@@ -53,19 +53,17 @@ export async function vehicleReader(service: Db, caller: Caller, vehicleId: stri
   return car.is_public === true ? { db: publicClient(), tied: false } : null;
 }
 
-/** Seller phone numbers and e-mails are for people tied to the car. Text that cannot be masked is withheld. */
-export async function textForReader(service: Db, reader: VehicleReader, text: string | null): Promise<string | null> {
-  if (!text || reader.tied) return text;
-  const { data, error } = await service.rpc("text_redact_contact", { p_text: text });
-  return error ? null : data;
-}
+/** A row's words, as text or as captured JSON, and the row they stand in. */
+export interface RowWords { words: unknown; relation: string; id?: string | null }
 
 /**
- * The same for captured JSON, a list in one call. An item that cannot be masked is withheld as null, never passed raw.
+ * The words of these rows as the reader may have them, a list in one call. For a caller not tied to the car the database
+ * decides row by row: the contacts in a public page's words follow the label of their type, any other row's are masked.
+ * Words it cannot answer for are withheld as null, never passed raw.
  */
-export async function jsonForReader(service: Db, reader: VehicleReader, items: unknown[]): Promise<unknown[]> {
-  if (reader.tied || !items.some((i) => i !== null && i !== undefined)) return items;
-  const { data, error } = await service.rpc("jsonb_redact_contact", { p_j: items.map((i) => i ?? null) });
+export async function wordsForReader(service: Db, reader: VehicleReader, items: RowWords[]): Promise<unknown[]> {
+  if (reader.tied || !items.some((i) => i.words !== null && i.words !== undefined)) return items.map((i) => i.words ?? null);
+  const { data, error } = await service.rpc("public_words_read", { p_items: items });
   return !error && Array.isArray(data) && data.length === items.length ? data : items.map(() => null);
 }
 
@@ -120,9 +118,9 @@ export async function observationPage<T extends { id: string; observed_at: strin
   return { rows: rows.sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at)), total: (count ?? 0) + mine.length, error: null };
 }
 
-/** Observation rows with their structured_data masked for a reader not tied to the car. */
-export async function rowsForReader<T extends { structured_data?: unknown }>(service: Db, reader: VehicleReader, rows: T[] | null): Promise<T[]> {
+/** Observation rows with their structured_data as the reader may have it. */
+export async function rowsForReader<T extends { id: string; structured_data?: unknown }>(service: Db, reader: VehicleReader, rows: T[] | null): Promise<T[]> {
   const list = rows ?? [];
-  const masked = await jsonForReader(service, reader, list.map((r) => r.structured_data));
-  return list.map((r, i) => ({ ...r, structured_data: masked[i] }));
+  const words = await wordsForReader(service, reader, list.map((r) => ({ words: r.structured_data, relation: "vehicle_observations", id: r.id })));
+  return list.map((r, i) => ({ ...r, structured_data: words[i] }));
 }

@@ -12,12 +12,15 @@ permissions:
   contents: read
   issues: write
 
-concurrency:
-  group: logged-out-live
-  cancel-in-progress: false
-
 jobs:
   live:
+    # A deploy run that a newer push replaced also ends, as cancelled: nothing went live, so there is nothing to check. The group
+    # sits on the job, not the workflow, so such a run is skipped without taking the place of a check that waits for a runner
+    # (2026-12-31: from 04:51Z every push cancelled the waiting check, and the merge train stood still behind it).
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
+    concurrency:
+      group: logged-out-live
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

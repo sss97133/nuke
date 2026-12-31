@@ -1,6 +1,9 @@
 import { chromium, type Page, type Browser } from 'playwright';
 import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
+import { readSbxBox, type SbxBox } from './lib/sbx-bid.ts';
+import { writeVehicleEventByKey } from '../supabase/functions/_shared/vehicleEventWrite.ts';
+import { normalizeListingUrlKey } from '../supabase/functions/_shared/listingUrl.ts';
 dotenv.config({ path: '.env.local' });
 
 const supabase = createClient(
@@ -28,8 +31,9 @@ interface SBXListing {
   vin: string | null;
   mileage: number | null;
   transmission: string | null;
-  currentBid: number | null;
-  finalPrice: number | null;
+  box: SbxBox; // the bid box: native amount with its currency
+  currentBid: number | null; // US dollars only
+  finalPrice: number | null; // US dollars only
   bidCount: number | null;
   highBidder: string | null;
   reserveMet: boolean | null;
@@ -258,8 +262,6 @@ async function scrapeListing(page: Page, url: string): Promise<SBXListing | null
     }
 
     // Get current bid and bidder from bid-counter-container
-    let currentBid: number | null = null;
-    let finalPrice: number | null = null;
     let highBidder: string | null = null;
     let bidCount: number | null = null;
 
@@ -269,11 +271,6 @@ async function scrapeListing(page: Page, url: string): Promise<SBXListing | null
     ).catch(() => null);
 
     if (bidContainerText) {
-      // Parse "US$75,000 Current bid by: REXDEX" or similar
-      const priceMatch = bidContainerText.match(/\$?([\d,]+)/);
-      if (priceMatch) {
-        currentBid = parseInt(priceMatch[1].replace(/,/g, ''));
-      }
       const bidderMatch = bidContainerText.match(/(?:by|bidder)[:\s]*([A-Za-z0-9_]+)/i);
       if (bidderMatch) {
         highBidder = bidderMatch[1];
@@ -292,33 +289,11 @@ async function scrapeListing(page: Page, url: string): Promise<SBXListing | null
       }
     }
 
-    // If no price yet, try page text
-    if (!currentBid) {
-      const bidMatch = pageText.match(/Current\s+Bid[:\s]*\$?([\d,]+)/i) ||
-                       pageText.match(/High\s+Bid[:\s]*\$?([\d,]+)/i) ||
-                       pageText.match(/(?:US)?\$\s*([\d,]+)/);
-      if (bidMatch) {
-        currentBid = parseInt(bidMatch[1].replace(/,/g, ''));
-      }
-    }
-
-    // Check for sold price - require minimum value to avoid model numbers (e.g. 911, 720)
-    const soldMatch = pageText.match(/Sold\s+(?:for\s+)?(?:US)?\$\s*([\d,]+)/i);
-    if (soldMatch) {
-      const potentialPrice = parseInt(soldMatch[1].replace(/,/g, ''));
-      // Only accept if > $1000 (avoids model numbers like 911, 720, 356)
-      if (potentialPrice > 1000) {
-        finalPrice = potentialPrice;
-      }
-    }
-
-    // Check for AED prices and convert to approximate USD
-    const aedMatch = pageText.match(/(?:AED|د\.إ)\s*([\d,]+)/i);
-    if (aedMatch && !finalPrice && !currentBid) {
-      const aedAmount = parseInt(aedMatch[1].replace(/,/g, ''));
-      // AED to USD is roughly 0.27
-      currentBid = Math.round(aedAmount * 0.27);
-    }
+    // Vehicle price columns hold dollars; an amount in another currency goes to the lot's event with its currency.
+    const box = readSbxBox(bidContainerText);
+    const usd = box.money?.currency === 'USD' ? Math.round(box.money.amount) : null;
+    const currentBid = box.money?.kind === 'bid' ? usd : null;
+    const finalPrice = box.money?.kind === 'sold' ? usd : null;
 
     // Get mileage
     let mileage: number | null = null;
@@ -375,6 +350,7 @@ async function scrapeListing(page: Page, url: string): Promise<SBXListing | null
       vin,
       mileage,
       transmission: null,
+      box,
       currentBid,
       finalPrice,
       bidCount,
@@ -469,16 +445,19 @@ async function saveListing(listing: SBXListing): Promise<{ vehicleId: string | n
       .eq('id', vehicleId);
   }
 
-  // Save to vehicle_events for metadata
-  await supabase
-    .from('vehicle_events')
-    .upsert({
+  // Save the lot's event, by its listing key (the same key extract-sbx-wayback writes)
+  const { state, money } = listing.box;
+  if (state && vehicleId) {
+    const event = await writeVehicleEventByKey(supabase, {
       vehicle_id: vehicleId,
-      source_platform: 'sbx_cars',
+      source_platform: 'sbx',
       event_type: 'auction',
       source_url: listing.url,
-      source_listing_id: listing.lotNumber,
+      source_listing_id: normalizeListingUrlKey(listing.url),
+      event_status: state === 'live' ? 'active' : state,
+      ...(money ? { currency_code: money.currency, [money.kind === 'sold' ? 'final_price' : 'current_price']: money.amount } : {}),
       metadata: {
+        ...(money ? { currency: money.currency } : {}),
         title: listing.title,
         lotNumber: listing.lotNumber,
         highlights: listing.highlights,
@@ -491,8 +470,9 @@ async function saveListing(listing: SBXListing): Promise<{ vehicleId: string | n
         mechanical: listing.mechanical,
         condition: listing.condition,
       },
-      updated_at: new Date().toISOString(),
-    }, { onConflict: 'vehicle_id,source' });
+    }, { writer: 'sbx-backfill-loop' });
+    if (event.action === 'error') console.error('   Event not saved:', event.error);
+  }
 
   // Save images
   if (listing.images.length > 0 && vehicleId) {

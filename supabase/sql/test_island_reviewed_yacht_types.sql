@@ -11,7 +11,7 @@ BEGIN
   INSERT INTO island.document (path, sha1, byte_size)
   VALUES ('scripts/island/reviewed_yacht_types.json',repeat('4',40),154) RETURNING id INTO book;
   PERFORM public.island_land_vessel_reads(jsonb_build_array(jsonb_build_object('box','bay','fetched_at',now(),
-     'bbox',jsonb_build_array(17.84,-62.95,17.98,-62.77),'status','ok','vessels',7,'newest_seen',now(),'document_id',d)));
+     'bbox',jsonb_build_array(17.84,-62.95,17.98,-62.77),'status','ok','vessels',7,'newest_seen',now()-interval '10 minutes','document_id',d)));
   PERFORM public.island_land_vessels(jsonb_agg(jsonb_build_object('mmsi', m, 'imo', i, 'name', nm, 'ais_type', code,
      'length_m', size, 'beam_m', 10, 'heard_at', now(), 'document_id', d)))
   FROM (VALUES (1, 1009120, 'TWIN', 90, 90), (2, NULL, 'TWIN', 37, 27), (3, 9800350, 'TYPE MISSING', NULL, 79),

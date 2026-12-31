@@ -1942,11 +1942,17 @@ async function ingestOne(input: IngestInput, userId: string | null, signedIn: bo
         source: "facebook-saved",
         discovery_source: "facebook-saved",
         status: isSold ? "sold" : "discovered",
-        auction_status: isSold ? "ended" : null,
+        ...(isSold ? { auction_status: "ended" } : {}),   // a save says nothing about an auction: null would empty the stored state
         is_for_sale: !isSold,
       };
       if (input.seller_name) {
         fbUpdates.seller_name = input.seller_name;
+      }
+      // On a car we already hold, a save adds its observation and link; where the car came from and its status stay as they are.
+      if (!match.isNew) {
+        const { data: held, error: heldError } = await supabaseAdmin.from("vehicles").select("status,source,discovery_source").eq("id", match.vehicleId).maybeSingle();
+        if (heldError) console.error(`[ingest] facebook save, read of ${match.vehicleId}: ${heldError.message}`);
+        for (const k of ["status", "source", "discovery_source"] as const) if (!held || held[k]) delete fbUpdates[k];
       }
       await supabaseAdmin.from("vehicles")
         .update(fbUpdates)
