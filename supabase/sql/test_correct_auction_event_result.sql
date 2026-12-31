@@ -38,7 +38,7 @@ VALUES ('bat','buyer','hammer'), ('mecum','buyer','hammer');
 CREATE TABLE public.vehicles(
   id uuid PRIMARY KEY,
   sale_price integer, sale_status text, auction_outcome text, reserve_status text,
-  high_bid integer, winning_bid integer, bat_sold_price numeric, sold_price integer,
+  high_bid integer, winning_bid integer, bat_sold_price numeric, sold_price integer, auction_status text,
   sale_date date, bat_sale_date date, auction_end_date text,
   bat_buyer text, bat_seller text, seller_name text,
   canonical_platform text, platform_source text, msrp numeric, msrp_source text, listing_kind text,
@@ -104,6 +104,8 @@ CREATE FUNCTION net.http_post(url text, headers jsonb, body jsonb, timeout_milli
 \ir ../migrations/20261225031500_sale_carry_older_corrections.sql
 \ir ../migrations/20261225073000_sale_carry_vin_forms.sql
 \ir ../migrations/20261225083000_sale_carry_undated_listing.sql
+\ir ../migrations/20261230235400_settled_lot_not_active.sql
+\ir ../migrations/20261231001500_auction_status_correctable.sql
 SET statement_timeout = '30s';
 SET lock_timeout = '3s';
 CREATE TRIGGER preserve_bat_live_projection BEFORE UPDATE ON public.auction_events
@@ -119,7 +121,7 @@ FROM (VALUES ('public.project_bat_result_to_vehicle', '129c0a3cee4a13bd21ed7e428
              ('public.queue_vehicle_sale_carry', '4c8359841edb1859aa80ec02f691f538'),               -- gitleaks:allow
              ('public.vehicle_sale_carry_plan', 'f3be32673a6208c9579ed1b50616c481'),                -- gitleaks:allow
              ('public.price_basis_stamp_row_v1', 'e8b0eba47c5cb0c268f55db9e846ad7f'),               -- gitleaks:allow
-             ('public.correct_vehicle_sale_provenance_batch', 'f5b9f587120a85ec57860cf984a4f73c')) x(f, m);  -- gitleaks:allow
+             ('public.correct_vehicle_sale_provenance_batch', '74feacebac1a09520b07e320b610444c')) x(f, m);  -- gitleaks:allow
 
 CREATE FUNCTION pg_temp.v(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('10000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
 CREATE FUNCTION pg_temp.e(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('20000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -213,6 +215,8 @@ ROLLBACK;
 
 \ir ../migrations/20261231003900_correct_auction_event_result.sql
 \ir ../migrations/20261231003900_correct_auction_event_result.sql
+\ir ../migrations/20261231005330_undo_restores_auction_status.sql
+\ir ../migrations/20261231005330_undo_restores_auction_status.sql
 SET statement_timeout = '30s';
 SET lock_timeout = '3s';
 CREATE FUNCTION pg_temp.fix(p_rows jsonb, p_batch text DEFAULT 'b1') RETURNS jsonb LANGUAGE sql AS $$
@@ -352,12 +356,60 @@ SELECT pg_temp.ok('a price or a status corrected away stays away, held with its 
   AND (SELECT verdict = 'held_sale_was_corrected_away' FROM vehicle_sale_carry_held WHERE vehicle_id = pg_temp.v(n)))) FROM generate_series(25, 26) n;
 SELECT pg_temp.ok('without one, the car is marked sold', pg_temp.car(27) = '53500|2024-06-10|sold');
 
+-- The open auction mark ---------------------------------------------------------------------------------------------
+-- The sale writer ends it without a note when it settles a car (20261230235400). 40: open, settled by the batch. 41: open and without
+-- a close, so it stays open; the close is filled in later, and the undo's own write ends it. 42: ended by the batch, then corrected by
+-- somebody with a source, twice. 43: ended before. 44: listed again since. 45, 46: already sold at another price, so the batch does not end
+-- the mark; somebody else ends that of 46.
+INSERT INTO vehicles (id, year, make, model, sale_price, sale_date, sale_status, auction_outcome, auction_status, auction_end_date, is_for_sale, listing_url)
+SELECT pg_temp.v(n), 1990, 'Ferrari', 'Testarossa', CASE WHEN n >= 45 THEN 41000 END, CASE WHEN n >= 45 THEN date '2022-03-01' END,
+       CASE WHEN n >= 45 THEN 'sold' ELSE 'bid_to' END, CASE WHEN n >= 45 THEN 'sold' ELSE 'bid_to' END,
+       CASE WHEN n IN (43, 44) THEN 'ended' ELSE 'active' END, CASE WHEN n <> 41 THEN '2024-06-10T19:00:00Z' END, false, pg_temp.u(n)
+  FROM generate_series(40, 46) n;
+INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, high_bid, winning_bid, auction_end_date)
+SELECT pg_temp.e(n), pg_temp.v(n), 'bat', pg_temp.u(n), 'bid_to', 53500, NULL, '2024-06-10 19:00Z' FROM generate_series(40, 46) n;
+SELECT public.vehicle_sale_carry_tick(300, 0);
+INSERT INTO snap SELECT 'mark', v.id, to_jsonb(v), v.xmin::text FROM vehicles v;
+SELECT pg_temp.ok('seven lots corrected', pg_temp.fix((SELECT jsonb_agg(pg_temp.r(n, 53500)) FROM generate_series(40, 46) n), 'mark') ->> 'corrected' = '7');
+SELECT public.vehicle_sale_carry_tick(300, 0);
+SELECT pg_temp.ok('all seven cars show the sale', bool_and(pg_temp.car(n) = '53500|2024-06-10|sold')) FROM generate_series(40, 46) n;
+SELECT pg_temp.ok('and the mark ended where it was open, had a close and the car was settled', string_agg(right(id::text, 2) || ':' || auction_status, ' ' ORDER BY id)
+  = '40:ended 41:active 42:ended 43:ended 44:ended 45:active 46:active') FROM vehicles WHERE id IN (SELECT pg_temp.v(n) FROM generate_series(40, 46) n);
+UPDATE vehicles SET auction_end_date = '2024-06-10T19:00:00Z' WHERE id = pg_temp.v(41);
+UPDATE vehicles SET auction_status = 'active', auction_end_date = (now() + interval '5 days')::text WHERE id = pg_temp.v(44);
+UPDATE vehicles SET auction_status = 'ended' WHERE id = pg_temp.v(46);
+SELECT public.correct_vehicle_sale_provenance_batch(jsonb_build_array(jsonb_build_object('vehicle_id', pg_temp.v(42),
+  'source', '{"type":"receipt","ref":"receipt/2"}'::jsonb, 'corrections', jsonb_build_object('auction_status', jsonb_build_object('value', x.value)))), 'owner', 'checked')
+  FROM (VALUES ('cancelled'), ('ended')) x(value);
+INSERT INTO res SELECT 'mark', public.undo_auction_event_result('mark', 'contract');
+SELECT pg_temp.ok('five of seven go back, with their cars', (SELECT r ->> 'lots_restored' = '5' AND r ->> 'cars_restored' = '5' FROM res WHERE k = 'mark'));
+SELECT pg_temp.ok('a car listed again since, or ended by somebody else, is left with its lot, and says why', (SELECT r -> 'lots_left' = jsonb_build_array(
+  jsonb_build_object('event_id', pg_temp.e(44), 'why', 'car_not_as_before: auction_status'),
+  jsonb_build_object('event_id', pg_temp.e(46), 'why', 'car_not_as_before: auction_status')) FROM res WHERE k = 'mark') AND pg_temp.car(44) = '53500|2024-06-10|sold' AND pg_temp.lot(44) LIKE 'sold|53500|%');
+-- every column, not only the sale: the notes and the clock are all that may differ
+CREATE FUNCTION pg_temp.differs(n integer) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT coalesce(string_agg(a.key || '=' || a.value, ' ' ORDER BY a.key), '') FROM vehicles v JOIN snap s ON s.id = v.id AND s.at = 'mark', jsonb_each(to_jsonb(v)) a
+   WHERE v.id = pg_temp.v(n) AND a.value IS DISTINCT FROM s.j -> a.key AND a.key NOT IN ('updated_at', 'provenance_metadata') $$;
+SELECT pg_temp.ok('car ' || n || ' is back in every column', pg_temp.differs(n) = '') FROM unnest(ARRAY[40, 43, 45]) n;
+SELECT pg_temp.ok('the undo''s own write does not leave a mark ended', pg_temp.differs(41) = 'auction_end_date="2024-06-10T19:00:00Z"');
+SELECT pg_temp.ok('a mark somebody corrected since stays theirs', pg_temp.differs(42) = 'auction_status="ended"');
+SELECT pg_temp.ok('the reopened mark is cited to the undo', (SELECT c ->> 'original' = 'ended' AND c ->> 'corrected' = 'active' AND c #>> '{source,type}' = 'auction_event_result_undo'
+  FROM vehicles v, jsonb_array_elements(v.provenance_metadata -> 'sale_provenance_corrections') c WHERE v.id = pg_temp.v(40) AND c ->> 'field' = 'auction_status'));
+SELECT public.vehicle_sale_carry_tick(300, 0);
+SELECT pg_temp.ok('the carry job leaves them alone', pg_temp.differs(40) = '' AND pg_temp.differs(45) = '');
+SELECT pg_temp.ok('and the lot lands again', pg_temp.fix(jsonb_build_array(pg_temp.r(40, 53500)), 'mark2') ->> 'corrected' = '1');
+SELECT public.vehicle_sale_carry_tick(300, 0);
+SELECT pg_temp.ok('with the same result', pg_temp.car(40) = '53500|2024-06-10|sold' AND (SELECT auction_status = 'ended' FROM vehicles WHERE id = pg_temp.v(40)));
+SELECT pg_temp.ok('and comes back out again', public.undo_auction_event_result('mark2', 'contract') ->> 'cars_restored' = '1');
+SELECT pg_temp.ok('in every column', pg_temp.differs(40) = '');
+
 -- Closed to everyone but the service role ---------------------------------------------------------------------------
 SELECT pg_temp.ok('service role only', bool_and(NOT has_function_privilege(r, f, 'EXECUTE')) AND bool_and(NOT has_table_privilege(r, 'public.auction_event_result_corrections', 'SELECT')))
 FROM unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['public.correct_auction_event_result(jsonb,text,text)', 'public.undo_auction_event_result(text,text,integer)']) f;
 SELECT pg_temp.ok('the service role reads the table and never writes it', has_table_privilege('service_role', 'public.auction_event_result_corrections', 'SELECT')
   AND NOT has_table_privilege('service_role', 'public.auction_event_result_corrections', 'INSERT, UPDATE, DELETE'));
 
+\ir ../rollbacks/20261231005330_undo_restores_auction_status_down.sql
 \ir ../rollbacks/20261231003900_correct_auction_event_result_down.sql
 SELECT pg_temp.ok('the undo of the file restores both live bodies', (SELECT md5(prosrc) = 'b08e6e02d9a140d0a5e0896e2cfda5e3' FROM pg_proc WHERE proname = 'trg_project_bat_result_to_vehicle')  -- gitleaks:allow
   AND (SELECT md5(prosrc) = 'f3be32673a6208c9579ed1b50616c481' FROM pg_proc WHERE proname = 'vehicle_sale_carry_plan'));  -- gitleaks:allow

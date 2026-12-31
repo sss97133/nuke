@@ -182,10 +182,11 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Tables tonight"].waitForExistence(timeout: 5))
     }
 
-    func testABeachTakesNoRequest() throws {
-        launch()
+    func testABeachTakesNoRequest() {
+        // The beaches are read from the database, so without the network a new phone has none and the test would never run.
+        launch(live: true)
         let beaches = app.buttons["kind.beach"].firstMatch
-        try XCTSkipUnless(beaches.waitForExistence(timeout: 6), "No beach in the app's lists")
+        XCTAssertTrue(beaches.waitForExistence(timeout: 30), "No beach was read")
         reach(beaches)
         beaches.tap()
         XCTAssertTrue(app.navigationBars["Beaches"].waitForExistence(timeout: 5))
@@ -197,11 +198,13 @@ final class FindTests: XCTestCase {
         capture("beach page")
     }
 
-    /// A beach is seen from above, with what is near it and the villas free behind it. The count in that row is the list's count.
+    /// A beach is seen in a photo that names its author, or from above when nobody has a free one, with what is near it and
+    /// the villas free behind it. The count in that row is the list's count.
     func testABeachLeadsOn() throws {
-        launch()
+        // The beaches are read from the database, so without the network a new phone has none and the test would never run.
+        launch(live: true)
         let beaches = app.buttons["kind.beach"].firstMatch
-        try XCTSkipUnless(beaches.waitForExistence(timeout: 6), "No beach in the app's lists")
+        XCTAssertTrue(beaches.waitForExistence(timeout: 30), "No beach was read")
         reach(beaches)
         beaches.tap()
         let flamands = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'place.beach:' AND label CONTAINS 'Flamands'")).firstMatch
@@ -209,9 +212,12 @@ final class FindTests: XCTestCase {
         reach(flamands)
         flamands.tap()
         XCTAssertTrue(title().waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["place.above"].firstMatch.exists)
+        let photo = app.descendants(matching: .any)["place.photos"].firstMatch
+        XCTAssertTrue(photo.exists || app.descendants(matching: .any)["place.above"].firstMatch.exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'wikimedia'")).count, 0, "The credit is a server, not a person")
+        if photo.exists { XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Photo' AND label CONTAINS 'CC BY'")).firstMatch.exists) }
         sleep(6)
-        capture("a beach from above")
+        capture("a beach")
         let near = buttons("place.near.").firstMatch
         reach(near)
         capture("near the beach")

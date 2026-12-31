@@ -80,6 +80,10 @@
     "island.place_photo_check": {
       "reason": "The last question the weekly check asked about each address of island.place_photo (photo_id -> island.place_photo) and what the server answered: status and size, so a dead picture leaves the app. Looks at no picture. Stores no reading.",
       "approved": "Not asked about this table by name. Owner (Skylar), 2026-11-25, in the lead Claude Code session, when an agent asked him to approve another photo-keyed table that stores no reading (capture_set_members, above): \"why are u asking me about one table id expect you dont have to ask approval. we need so much data expansion\". No schema_proposals row was filed."
+    },
+    "person_filed_photos": {
+      "reason": "Which photos are filed to whom: one row per photo a person filed to a car, image_id -> vehicle_images, vehicle_id -> vehicles, with when it was taken and whether it counts (not a copy, not replaced). Copied from vehicle_images by its own write trigger. Read by _profile_vehicle_evidence_v1, the builder history on a profile, which otherwise looks each photo up in vehicle_images. Holds no reading of any photo; if it ever does, this entry no longer covers it.",
+      "approved": "Not asked about this table by name. Owner (Skylar), 2026-11-25, in the lead Claude Code session, when an agent asked him to approve another photo-keyed table that stores no reading (capture_set_members, above): \"why are u asking me about one table id expect you dont have to ask approval. we need so much data expansion\". No schema_proposals row was filed."
     }
   },
   "functions": {},

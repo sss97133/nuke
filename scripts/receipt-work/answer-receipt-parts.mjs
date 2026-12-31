@@ -31,7 +31,7 @@ export const SYSTEM = 'You look at photographs and answer one closed question ab
 const RULES = [
   'You are a blind reader. Use ONLY the frames above and the receipt line words here.',
   'visible: "yes" when the part the line names can be seen in at least one frame; "no" when the frames show the area where it would be and it is not there or not shown; "cannot_tell" when the frames do not let you decide.',
-  'installed: "yes" only when it is mounted on this vehicle; "no" when it is loose, boxed, on a bench or on another vehicle, and also when it is mounted on an engine, gearbox or axle that is itself out of the vehicle (on a stand, a hoist, a bench or the floor); "cannot_tell" otherwise.',
+  'installed: "yes" only when it is mounted on this vehicle; "no" when it is loose, boxed, on a bench or on another vehicle, and also when it is mounted on an engine, gearbox or axle that is itself out of the vehicle (on a stand, a hoist, a bench or the floor); "cannot_tell" otherwise, and always when visible is not "yes".',
   'frame: the file name of the frame that shows it best, for example "frame-2.jpg" (required when visible is "yes"); bbox: [x1,y1,x2,y2] on that frame, 0-999, or null.',
   'confidence 0..1. quote: one sentence on what in the frame shows it. Never guess: cannot_tell is an answer.',
 ];
@@ -58,6 +58,9 @@ export function closedAnswer(a, frames = []) {
   const named = a?.frame == null ? null : String(a.frame).trim().split('/').pop();
   out.image_id = named ? (frames.find((f) => f.file === named)?.image_id ?? `no such frame: ${named}`.slice(0, 80)) : null;
   if (typeof out.confidence === 'string' && out.confidence.trim() !== '' && Number.isFinite(Number(out.confidence))) out.confidence = Number(out.confidence);
+  // "Not installed" is a word about a part in view. Of a part out of sight a photo can't tell: receipt_work_judgment_qualification drops
+  // the other pair, and the answer with it.
+  if (out.installed === 'no' && out.visible !== 'yes') out.installed = 'cannot_tell';
   return out;
 }
 

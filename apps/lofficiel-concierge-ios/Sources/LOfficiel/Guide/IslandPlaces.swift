@@ -13,11 +13,11 @@ struct IslandPlace: Codable, Hashable, Identifiable {
     let website, instagram, image: String?
     let phone, address, about, contact_read_on: String?
     private let photos: [String]?
-    private let photo_thumb: String?
+    private let photo_thumb, photo_credit: String?
     var id: String { place_id }
     private enum CodingKeys: String, CodingKey {
         case place_id, org_id, kind, label, name, lat, lon, website, instagram, image
-        case phone, address, about, contact_read_on, photos, photo_thumb
+        case phone, address, about, contact_read_on, photos, photo_thumb, photo_credit
         case district = "area"
     }
     var area: String? { Self.area(district) }
@@ -88,6 +88,12 @@ struct IslandPlace: Codable, Hashable, Identifiable {
     }
     /// The small copy for a list, when its site makes one.
     var face: URL? { photo_thumb.flatMap(URL.init(string:)) ?? pictures.first }
+    /// Who took the pictures and under which licence, as the list says it, else whose page they are on. A free photo
+    /// may only be shown with its author's name, and the server it sits on is nobody's name.
+    var credit: String? {
+        if let photo_credit { return photo_credit.hasPrefix("Photo: ") ? String(photo_credit.dropFirst(7)) : photo_credit }
+        return (pictures.first ?? site)?.host.map { $0.replacingOccurrences(of:"www.",with:"") }
+    }
     /// Where to look down on it. Only a beach is worth seeing from the air.
     var above: (lat:Double,lon:Double)? {
         guard kind == IslandKind.beach.rawValue, let lat, let lon else { return nil }
@@ -121,7 +127,7 @@ struct IslandPlace: Codable, Hashable, Identifiable {
         name = place.name; district = place.area
         lat = place.latitude; lon = place.longitude
         website = nil; instagram = place.instagram; image = nil
-        phone = nil; address = place.address; about = nil; contact_read_on = nil; photos = nil; photo_thumb = nil
+        phone = nil; address = place.address; about = nil; contact_read_on = nil; photos = nil; photo_thumb = nil; photo_credit = nil
     }
     /// The map draws guide venues and register places with the same marks.
     var mark: IslandEdition.Place {
@@ -491,8 +497,7 @@ struct PlacePage: View {
                         Text("From above: Apple Maps").font(.caption2).foregroundStyle(.secondary).padding(.horizontal,Edition.margin)
                     }.accessibilityElement(children:.ignore).accessibilityLabel(place.title + " from above").accessibilityIdentifier("place.above")
                 }
-                PhotoPages(urls:pictures,title:place.title,
-                           credit:(place.pictures.first ?? place.site)?.host.map { $0.replacingOccurrences(of:"www.",with:"") },id:"place.photos")
+                PhotoPages(urls:pictures,title:place.title,credit:place.credit,id:"place.photos")
                 VStack(alignment:.leading,spacing:0) {
                     PageHead(title:place.title,line:[place.label,place.area].compactMap { $0 }.joined(separator:" · "),
                              id:"place.title",passed:$named)
