@@ -77,6 +77,10 @@ test('a live check run that replaced the one the train dispatched still answers'
   assert.equal(pickLoggedOut(runs, '2026-12-13T03:04:00Z').conclusion, 'failure');
   assert.equal(pickLoggedOut([{ ...runs[0], status: 'queued', conclusion: '' }], '2026-12-13T03:06:52Z').status, 'queued');
   assert.equal(pickLoggedOut(runs.slice(1, 2), '2026-12-13T03:06:52Z'), null);
+  // the check a replaced deploy starts is skipped: it answers nothing, and the one that waits still counts
+  const skipped = { ...runs[0], databaseId: 1, status: 'completed', conclusion: 'skipped', createdAt: '2026-12-13T03:06:55Z' };
+  assert.equal(pickLoggedOut([skipped], '2026-12-13T03:06:52Z'), null);
+  assert.equal(pickLoggedOut([skipped, ...runs], '2026-12-13T03:06:52Z').databaseId, 49060266070);
 });
 
 test('a pull request from a fork is never merged by the train', () => {

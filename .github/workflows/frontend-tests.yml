@@ -204,6 +204,7 @@ jobs:
     # Every supabase/sql/test_*.sql runs here, each in its own fresh database, unless a job in a workflow names it or
     # scripts/ci/db-contracts-skip.txt lists it. A new contract needs only its file, not a job. Four run at a time, on
     # this service and three more servers the script starts from the same image (one at a time took 28-47 minutes).
+    # A pull request runs those that read a file it changes; a push to main, the daily run and a manual one run all.
     runs-on: ubuntu-latest
     timeout-minutes: 50  # 2026-11-27 run 46063005896 hit 25 minutes; 2026-12-18 run 50401374468 was cancelled at 35 while still replaying migrations
     services:
@@ -223,6 +224,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit and its base, for --changed
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -251,7 +254,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/sql/test_component_supersession_currentness.sql
           PSQL_BIN="$(command -v psql)" deno test --node-modules-dir=none --allow-env --allow-run=psql supabase/functions/ingest-observation/componentEvidencePostgres.test.ts
       - name: Run each database contract in its own fresh database
-        run: scripts/ci/run-db-contracts.sh --ci-service --jobs 4
+        run: scripts/ci/run-db-contracts.sh --ci-service --jobs 4 ${{ github.event_name == 'pull_request' && '--changed HEAD^1' || '' }}
 
   metric-fold-health-contract:
     runs-on: ubuntu-latest
@@ -880,7 +883,7 @@ jobs:
       - name: Verify Gooding and Mecum lots extract the shared collector series, trim, and body_style facets
         run: |
           deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/extract-mecum/
-          deno test --node-modules-dir=none supabase/functions/extract-gooding/
+          deno test --node-modules-dir=none --allow-read supabase/functions/extract-gooding/
       - name: Verify Cars and Bids retained result protection, sections, facets and cache targets
         run: |
           deno test --no-check --node-modules-dir=none supabase/functions/extract-cars-and-bids-core/
@@ -1109,6 +1112,7 @@ jobs:
           deno test --allow-read supabase/functions/mcp-connector/oauth_test.ts
           deno test --allow-read supabase/functions/mcp-connector/surface_test.ts
           deno test --allow-read supabase/functions/mcp-connector/hintedVehicle_test.ts
+          deno test --allow-read supabase/functions/mcp-connector/newestSearch_test.ts
           deno test --allow-read supabase/functions/mcp-connector/ownPhotos_test.ts
           deno test --allow-read supabase/functions/mcp-connector/workDayAnswer_test.ts
           deno test --allow-read supabase/functions/mcp-connector/query_library_test.ts

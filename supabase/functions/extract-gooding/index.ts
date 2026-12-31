@@ -28,6 +28,7 @@ import { writeObservation } from "../_shared/observationWriter.ts";
 import { buildFullDescription, DESCRIPTION_LIMIT, htmlToText, lotProse } from "./goodingText.ts";
 import { goodingUrlVariants } from "./lotUrl.ts";
 import { fillOnlyIdentity, identityConflict } from "../_shared/identityMatch.ts";
+import { type CarSale, lotSaleForCar } from "../_shared/lotSale.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { recordRevision } from "../_shared/revision.ts";
 import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin } from "../_shared/vinHolder.ts";
@@ -655,11 +656,13 @@ export async function saveToDatabase(
   // another lot's vehicle.
   let identityKeep: Record<string, unknown> | null = null;
   // The sale day a sold lot gives its vehicle (vehicles.sale_date, which the market board's dated sales read through
-  // mv_family_sales). Fill-only on an existing vehicle; written on a new one. Null when the page names no day.
+  // mv_family_sales). An existing vehicle takes it only with the price and status (lotSaleForCar); a new one always.
+  // Null when the page names no day.
   const saleDay = extracted.status === 'sold' && extracted.event_dates.sold_at ? extracted.event_dates.sold_at.slice(0, 10) : null;
-  let saleDateFill = false;
+  let carSale: CarSale | null = null;
+  let sameLot = false;
   if (vehicleId) {
-    const { data: idRow } = await supabase.from('vehicles').select('year,make,model,vin,discovery_url,primary_image_url,sale_date').eq('id', vehicleId).maybeSingle();
+    const { data: idRow } = await supabase.from('vehicles').select('year,make,model,vin,discovery_url,primary_image_url,sale_price,sale_date,sale_status,provenance_metadata').eq('id', vehicleId).maybeSingle();
     const slugOf = (u: unknown) => String(u ?? '').split('/lot/')[1]?.split(/[/?#]/)[0] || null;
     const same = idRow && slugOf(idRow.discovery_url) !== null && slugOf(idRow.discovery_url) === slugOf(extracted.url);
     if (idRow && !same) {
@@ -673,8 +676,8 @@ export async function saveToDatabase(
     if (idRow && !idRow.primary_image_url && extracted.image_urls.length > 0) {
       identityKeep = { ...(identityKeep ?? {}), _fill_primary_image_url: extracted.image_urls[0] };
     }
-    // vehicles.sale_date is fill-only: a sold lot whose vehicle has no sale day takes the episode's sold_at day.
-    if (idRow && !idRow.sale_date) saleDateFill = true;
+    carSale = idRow as CarSale | null;
+    sameLot = !!same;
   }
 
   // vehicles.sale_price is a dollar column: a price in another currency (Geneva CHF, Paris EUR, London GBP) stays on the
@@ -689,14 +692,18 @@ export async function saveToDatabase(
       make: extracted.make,
       model: extracted.model,
       vin: extracted.vin || undefined,
-      sale_price: vehicleSalePrice,
+      ...lotSaleForCar(carSale, {
+        sold: extracted.status === 'sold',
+        usd: vehicleSalePrice ?? null,
+        day: saleDay,
+        status: extracted.status === 'active' ? 'available' : extracted.status,
+        sameLot,
+      }),
       description: description || undefined,
-      sale_status: extracted.status === 'sold' ? 'sold' : (extracted.status === 'active' ? 'available' : extracted.status),
       status: 'active',
       updated_at: new Date().toISOString(),
       extractor_version: EXTRACTOR_VERSION,
     };
-    if (saleDay && saleDateFill) vehicleUpdate.sale_date = saleDay;
     if (identityKeep?._fill_primary_image_url) {
       vehicleUpdate.primary_image_url = identityKeep._fill_primary_image_url;
       delete identityKeep._fill_primary_image_url;
