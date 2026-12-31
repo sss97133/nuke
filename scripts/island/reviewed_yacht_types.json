@@ -1,0 +1,98 @@
+[
+  {
+    "source_imo": 1009120,
+    "mmsi": 248393000,
+    "name": "PURE",
+    "source_length_m": 82.0,
+    "source_beam_m": 15.03,
+    "source_name": "VesselFinder",
+    "source_url": "https://www.vesselfinder.com/vessels/details/1009120",
+    "read_date": "2026-12-30",
+    "ship_type": "Yacht",
+    "rig": "motor"
+  },
+  {
+    "source_imo": 1010129,
+    "mmsi": 319008900,
+    "name": "HUNTRESS",
+    "source_length_m": 75.4,
+    "source_beam_m": 14.0,
+    "source_name": "VesselFinder",
+    "source_url": "https://www.vesselfinder.com/vessels/details/1010129",
+    "read_date": "2026-12-30",
+    "ship_type": "Yacht",
+    "rig": "motor"
+  },
+  {
+    "source_imo": 9521069,
+    "mmsi": 339000272,
+    "name": "STAY SALTY",
+    "source_length_m": 41.15,
+    "source_beam_m": 7.98,
+    "source_name": "VesselFinder",
+    "source_url": "https://www.vesselfinder.com/vessels/details/9521069",
+    "read_date": "2026-12-30",
+    "ship_type": "Yacht",
+    "rig": "motor"
+  },
+  {
+    "source_imo": 9799020,
+    "mmsi": 319132600,
+    "name": "MBRACE",
+    "source_length_m": 74.5,
+    "source_beam_m": 12.81,
+    "source_name": "VesselFinder",
+    "source_url": "https://www.vesselfinder.com/vessels/details/9799020",
+    "read_date": "2026-12-30",
+    "ship_type": "Yacht",
+    "rig": "motor"
+  },
+  {
+    "source_imo": 9800350,
+    "mmsi": 319288500,
+    "name": "NYMPHEAS",
+    "source_length_m": 79.0,
+    "source_beam_m": 14.0,
+    "source_name": "VesselFinder",
+    "source_url": "https://www.vesselfinder.com/vessels/details/9800350",
+    "read_date": "2026-12-30",
+    "ship_type": "Yacht",
+    "rig": "motor"
+  },
+  {
+    "source_imo": 9802798,
+    "mmsi": 538071939,
+    "name": "PROVOCATEUR",
+    "source_length_m": 49.1,
+    "source_beam_m": 9.0,
+    "source_name": "VesselFinder",
+    "source_url": "https://www.vesselfinder.com/vessels/details/9802798",
+    "read_date": "2026-12-30",
+    "ship_type": "Yacht",
+    "rig": "motor"
+  },
+  {
+    "source_imo": 9865738,
+    "mmsi": 538072318,
+    "name": "O3",
+    "source_length_m": 107.0,
+    "source_beam_m": 18.0,
+    "source_name": "VesselFinder",
+    "source_url": "https://www.vesselfinder.com/vessels/details/9865738",
+    "read_date": "2026-12-30",
+    "ship_type": "Yacht",
+    "rig": "motor"
+  },
+  {
+    "source_imo": 9880776,
+    "mmsi": 319268600,
+    "name": "RENAISSANCE",
+    "source_length_m": 112.0,
+    "source_beam_m": 18.0,
+    "source_name": "VesselFinder",
+    "source_url": "https://www.vesselfinder.com/vessels/details/9880776",
+    "read_date": "2026-12-30",
+    "ship_type": "Yacht",
+    "rig": "motor"
+  }
+]

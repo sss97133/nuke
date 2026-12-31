@@ -5,7 +5,8 @@
 -- keeps its own rules; a second run changes nothing; made-up sentences give exactly the claims, windows and quotes listed,
 -- and the ones about another car give none; every claim read is admitted by validate_ownership_claim, and one with a bound
 -- moved past the day it was said is not; nobody but service_role runs it; the undo takes it away, closes the gate, and the
--- migration goes on again after it.
+-- migration goes on again after it. 20261231093500 (the same reader with less work) goes on once the sentences are read: the
+-- old bodies and the new ones say the same of them and of 108 more, and every check after that runs on the new ones.
 \set ON_ERROR_STOP on
 \ir test_schema_proposal_key_gate.sql
 
@@ -171,6 +172,39 @@ BEGIN
     PERFORM pg_temp.ok(format('%s its words and its quote stand in the text', p.n), strpos(p.t, r.words) > 0 AND (r.window_quote IS NULL OR strpos(p.t, r.window_quote) > 0));
   END LOOP;
 END $$;
+-- 5b. The same answers with less work (20261231093500). Made-up sentences for each word test its patterns wait behind, read with the bodies of 20261231081500 first.
+CREATE TEMP TABLE mixed AS SELECT row_number() OVER () AS n, a || ' ' || b AS t
+  FROM unnest(ARRAY['I bought it', 'I''ve owned this car', 'I was the second owner,', 'My dad had it', 'Sold it', 'In March 1990 I bought it, but not', 'It has been in our family', 'After buying the car', 'Our shop painted it']) a,
+       unnest(ARRAY['from a friend in the spring of ''98 or ''99.', 'since back in the 80s.', 'since new.', 'from sometime in 1979.', 'from 1979 to 1985.', 'for over 2 1/2 years until last summer.',
+                    'brand new, and sold it in June of last year.', 'on 7/2/21.', 'for about ten years now, two owners later.', 'and traded it about twenty years ago.', 'until 2009.', 'in 2010.']) b;
+CREATE TEMP TABLE before_it AS
+  SELECT m.n, k.rel, (SELECT row(w.*)::text FROM public.stated_tenure(m.t, '2024-06-10', k.rel, 1972) w) AS says FROM mixed m CROSS JOIN unnest(ARRAY['owner_past', 'owner_current', 'family', 'shop']) k(rel);
+CREATE TEMP TABLE bodies_before AS SELECT p.oid::regprocedure::text AS f, md5(p.prosrc) AS body FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
+   AND p.proname IN ('squeeze_blanks', 'exact_source_words', 'stated_length', 'stated_days', 'stated_tenure', 'may_state_ownership', 'stated_ownership_claims');
+\ir ../migrations/20261231093500_comment_ownership_reader_fast.sql
+\ir ../migrations/20261231093500_comment_ownership_reader_fast.sql
+DO $$ BEGIN
+  PERFORM pg_temp.ok('the made-up sentences say something of every relation: ' || (SELECT jsonb_object_agg(rel, k)::text FROM (SELECT rel, count(says) k FROM before_it GROUP BY rel) x),
+    (SELECT count(*) = 4 FROM (SELECT rel FROM before_it WHERE says IS NOT NULL GROUP BY rel) x) AND (SELECT count(says) > 100 FROM before_it));
+  PERFORM pg_temp.ok('five bodies changed, two did not', (SELECT count(*) = 5 FROM bodies_before b JOIN pg_proc p ON p.oid = b.f::regprocedure WHERE md5(p.prosrc) <> b.body));
+  PERFORM pg_temp.ok('stated_tenure says the same of all of them', NOT EXISTS (
+    SELECT 1 FROM before_it b JOIN mixed m USING (n) WHERE b.says IS DISTINCT FROM (SELECT row(w.*)::text FROM public.stated_tenure(m.t, '2024-06-10', b.rel, 1972) w)));
+  PERFORM pg_temp.ok('the reader says the same of the listed sentences', NOT EXISTS (
+    (SELECT * FROM reading) EXCEPT (SELECT p.n, r.* FROM phrase p CROSS JOIN LATERAL public.stated_ownership_claims(p.t, p.said_on, p.seller, p.my) r))
+    AND (SELECT count(*) FROM reading) = (SELECT count(*) FROM phrase p CROSS JOIN LATERAL public.stated_ownership_claims(p.t, p.said_on, p.seller, p.my) r));
+  PERFORM pg_temp.ok('stray blanks: the quote is the comment''s own stretch, the first that fits', public.exact_source_words(E'So I  bought\u00a0it. I bought it.', 'I bought it') = E'I  bought\u00a0it'
+    AND public.exact_source_words('So I bought it. I bought it.', 'I bought it') = 'I bought it' AND public.exact_source_words('So I bought it.', 'I sold it') IS NULL);
+  -- the words on a rule's row are words its pattern cannot match without: no text here fits the pattern and lacks them
+  PERFORM pg_temp.ok('eight rules wait for a word, the ninth is tried on every text', (SELECT count(needs_any) = 8 AND count(*) = 9 FROM public.evidence_claim_patterns WHERE claim_kind = 'ownership_relation'));
+  PERFORM pg_temp.ok('no rule waits for a word its pattern can match without', NOT EXISTS (
+    SELECT 1 FROM (SELECT t FROM phrase UNION ALL SELECT t FROM mixed UNION ALL SELECT a || ' ' || b || ' this car.' FROM unnest(ARRAY['I', 'We', 'My brother-in-law', 'My stepson', 'Our shop']) a,
+        unnest(ARRAY['previously owned', 'used to own', 'sold', 'worked on', 'repainted', 'wrenched on', 'inherited']) b) x
+      JOIN public.evidence_claim_patterns r ON r.claim_kind = 'ownership_relation' AND public.squeeze_blanks(x.t) ~* r.pattern
+     WHERE r.needs_any IS NOT NULL AND NOT lower(public.squeeze_blanks(x.t)) LIKE ANY (r.needs_any)));
+  UPDATE public.evidence_claim_patterns SET needs_any = ARRAY['%a word that is not there%'] WHERE rule_key = 'sold-this';
+  PERFORM pg_temp.ok('a rule whose word is missing is not tried', NOT EXISTS (SELECT 1 FROM public.stated_ownership_claims('I sold this car in 2012.', '2024-06-10', false, 1972)));
+END $$;
+\ir ../migrations/20261231093500_comment_ownership_reader_fast.sql
 DO $$ BEGIN
   PERFORM pg_temp.ok('no text, no claim', NOT EXISTS (SELECT 1 FROM public.stated_ownership_claims(NULL, '2024-06-10', true, 1972)) AND NOT EXISTS (SELECT 1 FROM public.stated_ownership_claims('', '2024-06-10', false, NULL)));
   PERFORM pg_temp.ok('without a model year "since new" says no date', NOT EXISTS (SELECT 1 FROM public.stated_ownership_claims('I''ve owned it since new.', '2024-06-10', true, NULL)));
@@ -221,7 +255,12 @@ BEGIN
   END LOOP;
 END $$;
 
--- 8. The undo, then the migration once more.
+-- 8. The undos, the later one first, then both migrations once more.
+\ir ../rollbacks/20261231093500_comment_ownership_reader_fast_down.sql
+DO $$ BEGIN
+  PERFORM pg_temp.ok('undone: the seven bodies are the ones 20261231081500 wrote, and the column is gone', (SELECT count(*) = 7 AND bool_and(md5(p.prosrc) = b.body) FROM bodies_before b JOIN pg_proc p ON p.oid = b.f::regprocedure)
+    AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.evidence_claim_patterns'::regclass AND attname = 'needs_any' AND NOT attisdropped));
+END $$;
 \ir ../rollbacks/20261231081500_comment_ownership_reader_down.sql
 DO $$ BEGIN
   PERFORM pg_temp.ok('undone: no function, no rule, no column of it', to_regprocedure('public.stated_ownership_claims(text, date, boolean, integer)') IS NULL
@@ -234,6 +273,7 @@ DO $$ BEGIN
 END $$;
 SELECT pg_temp.refused('undone: the gate is shut again', (SELECT pg_temp.claim_stmt(1)), 'ownership_relation');
 \ir ../migrations/20261231081500_comment_ownership_reader.sql
+\ir ../migrations/20261231093500_comment_ownership_reader_fast.sql
 DO $$ BEGIN
   PERFORM pg_temp.ok('applied again after the undo: the key is core, the nine rules are back', (SELECT p.namespace = 'core' AND p.deprecated_at IS NULL FROM public.observation_properties p WHERE p.property_key = 'ownership_relation')
     AND (SELECT count(*) = 9 FROM public.evidence_claim_patterns WHERE claim_kind = 'ownership_relation' AND active));

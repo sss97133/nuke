@@ -4,9 +4,10 @@ const BOARD_OWNED = ['sale_price', 'high_bid', 'bid_count', 'sale_date', 'auctio
 /**
  * After a missed reserve PCarMarket moves the lot to /marketplace/ with a "Buy now price" and drops the result and the close.
  * That page is an offer, never a live auction. An open lot's own address stays /auction/; /results/ states the result.
+ * A page with no Car Details block states none either.
  */
-export const resultNotStated = (l: { pageUrl?: string; auctionLive?: boolean; auctionOutcome?: unknown; auctionEndDate?: string }) =>
-  /\/marketplace\//.test(l.pageUrl ?? '') && !l.auctionLive && !l.auctionOutcome && !l.auctionEndDate;
+export const resultNotStated = (l: { carDetails?: boolean; pageUrl?: string; auctionLive?: boolean; auctionOutcome?: unknown; auctionEndDate?: string }) =>
+  (!l.carDetails || /\/marketplace\//.test(l.pageUrl ?? '')) && !l.auctionLive && !l.auctionOutcome && !l.auctionEndDate;
 
 /**
  * The page's fields for a lot the board shows as open: what the page states, and nothing it left out. The board's own fields
