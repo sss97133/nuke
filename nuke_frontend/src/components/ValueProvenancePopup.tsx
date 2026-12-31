@@ -12,6 +12,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { FaviconIcon } from './common/FaviconIcon';
 import { getPlatformDisplayName, normalizePlatform } from '../services/platformNomenclature';
+import { lotBids } from '../lib/lotBids';
 
 interface ValueProvenancePopupProps {
   vehicleId: string;
@@ -336,8 +337,7 @@ export const ValueProvenancePopup: React.FC<ValueProvenancePopupProps> = ({
               lot_number: ev?.lot_number ? String(ev.lot_number) : (listing?.metadata?.lot_number ? String(listing.metadata.lot_number) : null),
               auction_end_date: ev?.auction_end_date ? String(ev.auction_end_date) : null,
               outcome: ev?.outcome ? String(ev.outcome) : null,
-              winning_bid: typeof ev?.winning_bid === 'number' ? ev.winning_bid : (typeof ev?.winning_bid === 'string' ? Number(ev.winning_bid) : null),
-              high_bid: typeof ev?.high_bid === 'number' ? ev.high_bid : (typeof ev?.high_bid === 'string' ? Number(ev.high_bid) : null),
+              ...lotBids(ev),
               bid_count: (typeof listing?.bid_count === 'number' ? listing.bid_count : (typeof ev?.total_bids === 'number' ? ev.total_bids : null)),
               total_bids: typeof ev?.total_bids === 'number' ? ev.total_bids : null,
               comments_count: typeof ev?.comments_count === 'number' ? ev.comments_count : null,
