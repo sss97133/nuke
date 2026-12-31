@@ -94,6 +94,23 @@ final class CardZoneTests: XCTestCase {
 
 /// The listing's claims the card prints by name: seller, title, cylinders (card_frame_zones seller, title, cylinders).
 final class CardClaimsLineTests: XCTestCase {
+    /// A headline that is the cylinder count says it once, whichever source the count came from.
+    func testCylinderHeadlineIsNotRepeatedAsAFact() throws {
+        let ask = Data(#"{"event_id":"a","source":"craigslist","year":1992,"make":"Honda","model":"Accord","asking_price":2250}"#.utf8)
+        let item = ExploreFeedItem.from(try JSONDecoder().decode(AskRow.self, from: ask))
+        func facts(_ value: String, _ label: String, _ basis: String) throws -> [String] {
+            let face = try JSONDecoder().decode(CardFace.self, from: Data("""
+            {"vehicle_id":"01ae5121-99fb-4e47-8504-5c36c9416c35","headline_value":"\(value)","headline_label":"\(label)",
+             "headline_basis":"\(basis)","stats":[],"photos":1,"seen":1,"vin_present":false,"cylinders":4}
+            """.utf8))
+            return TradingCardPrint(item: item, face: face, foil: nil, rail: nil).facts(besides: []).map(\.label)
+        }
+        for basis in ["listing.cylinders", "vehicles.engine_type", "listing.description (stated)"] {
+            XCTAssertEqual(try facts("4", "CYL", basis), [], basis)
+        }
+        XCTAssertEqual(try facts("1992", "YR", "vehicles.year"), ["Cyl"])
+    }
+
     func testListingBasedFactsKeepTheirReportQualification() {
         XCTAssertEqual(CardFace.Stat(label: "Seller", value: "Dealer", field: "seller_type", basis: "listing").presentationLabel, "Seller report")
         XCTAssertEqual(CardFace.Stat(label: "Title", value: "Clean", field: "title_status", basis: "record").presentationLabel, "Title")

@@ -1,7 +1,7 @@
 // ReactorIcon.swift — the Home Screen icon is the user's activity.
 //
-// The icon is a glass ball with a reaction inside (Icons/Reactor*.icon, Icon Composer, Liquid Glass),
-// in four states. The state comes from the database, never from the phone:
+// The icon is a glass marble with one bent line of light (Icons/Reactor*.icon, Icon Composer),
+// in four states: molten, lit, dim, unlit. The state comes from the database, never from the phone:
 //
 //   get_my_reaction_state()  → { state, active_days_7, last_active_day, days_since_active, as_of }
 //   reaction_state_rule      → the thresholds (goated / active / dormant / chopped), as rule rows
