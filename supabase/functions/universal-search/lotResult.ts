@@ -43,9 +43,10 @@ export function lotResult(row: CarRow, fact: PriceFact | undefined, events: Past
   }
   const unsold = { sale_price: undefined, sale_confirmed: undefined, sale_status: row.sale_status === 'sold' ? 'not_sold' : row.sale_status ?? undefined,
     auction_outcome: row.auction_outcome === 'sold' ? undefined : row.auction_outcome ?? undefined };
-  // The car is offered again: the header prints the ask.
-  if (fact?.price_kind === 'ask' && money(fact.price_amount)) return { ...unsold, auction_outcome: undefined, asking_price: money(fact.price_amount), for_sale: true };
-  const bid = fact?.price_live ? undefined : money(fact?.bid_amount);
+  // The car is offered again: the header prints the ask. An ask whose ad is no longer up (price_live false) is not an offer, and the lot's
+  // own result stands.
+  if (fact?.price_kind === 'ask' && fact.price_live !== false && money(fact.price_amount)) return { ...unsold, auction_outcome: undefined, asking_price: money(fact.price_amount), for_sale: true };
+  const bid = fact?.price_kind === 'bid' && fact.price_live ? undefined : money(fact?.bid_amount);
   return { ...unsold, lot_result: row.auction_outcome === 'reserve_not_met' ? 'RESERVE NOT MET' : 'NOT SOLD',
     ...(bid && { high_bid: bid, currency: currency(lots.find((e) => money(e.current_price) === bid)) }) };
 }

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useProfileRead, type ProfileRead } from '../profileDocument';
-import { adAsk, classifiedAsk } from '../relistedResult';
+import { classifiedAsk } from '../relistedResult';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../../lib/supabase';
 
@@ -25,7 +25,7 @@ export interface PriceFacts {
   outcome: string | null;
   platform: string | null;
   source_url: string | null;
-  /** The profile reader found that the ad behind this ask has ended or is no longer seen: it was asked, it is not the price now. */
+  /** The header says "Last ask" for this amount: it was asked, it is not the price now. */
   ask_past?: boolean;
 }
 
@@ -38,14 +38,16 @@ const money = (x: unknown): number | null => {
 // projection. An old scalar cannot establish a second, current offer.
 export function priceForProfile(fact: PriceFacts | null, read: ProfileRead | null | undefined): PriceFacts | null {
   if (!fact || fact.price_kind !== 'ask' || !fact.vehicle_id) return fact;
-  const last = adAsk(read, { id: fact.vehicle_id });
-  if (last) return last.state !== 'seen' && last.amount === fact.price_amount ? { ...fact, ask_past: true } : fact;
-  if (fact.platform !== 'craigslist') return fact;
-  const ad = classifiedAsk(read, { id: fact.vehicle_id, listing_url: fact.source_url });
-  if (!ad) return fact;
-  if (ad.removed || ad.reports[0].amount !== fact.price_amount) return null;
-  const at = ad.reports[0].at;
-  return { ...fact, price_as_of: at, ask_as_of: at };
+  const ad = fact.platform === 'craigslist' ? classifiedAsk(read, { id: fact.vehicle_id, listing_url: fact.source_url }) : null;
+  if (ad) {
+    if (ad.removed || ad.reports[0].amount !== fact.price_amount) return null;
+    const at = ad.reports[0].at;
+    return { ...fact, price_as_of: at, ask_as_of: at };
+  }
+  // One word for one amount: what the header calls the last ask is not "Asking" further down the page.
+  const head = read?.vehicle_id === fact.vehicle_id ? read.sections.find(section => section.kind === 'masthead') : null;
+  return head?.kind === 'masthead' && head.priceLabel?.startsWith('Last ask') && head.price?.value === fact.price_amount
+    ? { ...fact, ask_past: true } : fact;
 }
 
 export function useVehiclePriceFacts(vehicleId: string | undefined) {

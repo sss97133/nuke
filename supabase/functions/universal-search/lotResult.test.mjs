@@ -43,9 +43,13 @@ test('no answer, or one without an amount, leaves the lot at its own word', () =
   assert.equal(show(row, fact, [lot], undefined)[0], 'RESERVE NOT MET');
   assert.equal(show(row, fact, [lot], { ...later, amount: null })[0], 'RESERVE NOT MET');
 });
-test('a car offered again shows its ask', () => {
-  const m = lotResult(row, { ...fact, price_kind: 'ask', price_amount: 31000 }, [lot]);
-  assert.deepEqual([m.lot_result, m.asking_price, m.for_sale, m.sale_price], [undefined, 31000, true, undefined]);
+test('a car offered again shows its ask while the offer is up', () => {
+  for (const price_live of [true, null, undefined]) {
+    const m = lotResult(row, { ...fact, price_kind: 'ask', price_amount: 31000, price_live }, [lot]);
+    assert.deepEqual([m.lot_result, m.asking_price, m.for_sale, m.sale_price], [undefined, 31000, true, undefined]);
+  }
+  const past = lotResult(row, { ...fact, price_kind: 'ask', price_amount: 31000, price_live: false }, [lot]);
+  assert.deepEqual([past.lot_result, past.high_bid, past.asking_price, past.for_sale, past.sale_price], ['RESERVE NOT MET', 26000, undefined, undefined, undefined]);
 });
 test('a sold car and an open lot are left alone', () => {
   assert.equal(saysUnsold({ sale_status: 'sold', auction_outcome: 'sold' }), false);
