@@ -674,6 +674,7 @@ The observation system coexists with several legacy tables that predate it. The 
 Legacy Table          Observation Kind    Migration Status
 -----------           ----------------    ----------------
 auction_comments      "comment"           Parallel (both populated)
+  (a claim in one)    "comment"           Read from it: ownership_claim_v1 rows point back at their comment
 vehicle_events        "listing"           Parallel
 auction_events        "listing"           Parallel
 vehicle_images        "image"             Separate pipeline

@@ -868,7 +868,7 @@ Deno.serve(async (req) => {
             drivetrain: extracted.drivetrain || undefined,
             engine_type: extracted.engine || undefined,
             body_style: extracted.body_style || undefined,
-            sale_price: extracted.price,
+            sale_price: extracted.price || undefined,   // no price on the page is not an answer: null would empty the stored one
             updated_at: new Date().toISOString(),
           })
           .eq('id', existingVehicle.id);

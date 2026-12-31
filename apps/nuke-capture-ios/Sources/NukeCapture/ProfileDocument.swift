@@ -364,9 +364,12 @@ struct Coverage: Decodable {
     let grain: String
     let as_of: String?
 
-    /// The web CoverageView's sentence: "1 of 5 facts attributed · as of Jun 23, 2026".
-    var sentence: String {
-        "\(n.formatted()) of \(of.formatted()) \(grain) · as of \(ProfileClock.day(as_of) ?? "unknown date")"
+    /// The web CoverageView's sentence: "1 of 5 facts attributed · as of Jun 23, 2026". Nil when there was nothing to
+    /// count; a clock the server didn't send is left out.
+    var sentence: String? {
+        guard of > 0 else { return nil }
+        let counted = "\(n.formatted()) of \(of.formatted()) \(grain)"
+        return ProfileClock.day(as_of).map { "\(counted) · as of \($0)" } ?? counted
     }
 }
 
