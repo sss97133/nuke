@@ -8,8 +8,8 @@ import { cut } from './secrets.mjs';
 
 // The same words of the same event always get the same id, so a report that is sent again lands once.
 export function turnId(...parts) {
-  const h = createHash('sha1').update(parts.join('\n')).digest('hex');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((Number.parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${h.slice(18, 20)}-${h.slice(20, 32)}`;
+  const h = createHash('sha256').update(parts.join('\n')).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-${((Number.parseInt(h.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${h.slice(18, 20)}-${h.slice(20, 32)}`;
 }
 
 const place = (u) => { try { const x = new URL(u); return x.hostname.replace(/^www\./, ''); } catch { return 'a page'; } };
@@ -39,14 +39,15 @@ export function planOf(info = {}) {
   return { used: full.used ?? null, resetsAt: full.at ? new Date(full.at * 1000).toISOString() : null, kind: full.kind, allowed: (info.status ?? 'allowed') !== 'rejected' };
 }
 
-// Events of the process in, turns out. Words the agent says before more work are a step when they are short; its last words are the message.
+// Events of the process in, turns out. Words the agent says before more work are a step when they are short; its last words are the message, and
+// marked final: an agent that goes on by itself ends many rounds before the person speaks again, and each of those answers has to be found.
 export function reading(session) {
   let held = null; let last = null; let words = 0;
   const step = (e, i, body) => { if (!body || body === last) return []; last = body; return [{ id: turnId(session, e.uuid, i), kind: 'step', body: cut(body).slice(0, 400) }]; };
   const release = (more) => {
     if (!held) return []; const { e, i, body } = held; held = null;
     if (more && body.length <= 240) return step(e, i, body);
-    words += 1; last = null; return [{ id: turnId(session, e.uuid, i), kind: 'text', body: cut(body) }];
+    words += 1; last = null; return [{ id: turnId(session, e.uuid, i), kind: 'text', body: cut(body), ...(more ? {} : { detail: { final: true } }) }];
   };
   return (e) => {
     if (e.type === 'rate_limit_event') return { turns: [], plan: planOf(e.rate_limit_info) };

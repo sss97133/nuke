@@ -29,14 +29,14 @@ const mine = nuke(process.env, person, home); const chats = chatsHere({ store: h
 const runner = createRunner({ person, name: readFileSync(nameFile, 'utf8'), home, repo: join(here, '..', '..'), nuke: mine, earlier: chats.text, log });
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { stop = true; });
 
-// The whole text of one chat, in parts, beside the rounds so that nobody waits for it. The database counts it as here from the first part on, so a text that broke off is remembered and
-// sent again; parts that are there already land once.
+// The text of one chat, in parts, beside the rounds so that nobody waits for it. A chat only grows, so what is there already is not sent again.
+// The database counts a text as here from its first part on, so one that broke off is remembered and goes on at the next start.
 const half = join(home, 'half-brought.json');
 async function bring(t) {
-  writeFileSync(half, JSON.stringify(t)); const turns = await chats.text(t); const parts = [[]]; let size = 0;
+  writeFileSync(half, JSON.stringify(t)); const have = await mine.have(t.id); const turns = (await chats.text(t)).slice(have); const parts = [[]]; let size = 0;
   for (const x of turns) { if (parts.at(-1).length === 200 || size > 1_000_000) { parts.push([]); size = 0; } parts.at(-1).push(x); size += x.body.length; }
   for (const p of parts) await mine.tell({ p_chat: t.id, p_turns: p, p_whole_text: true });
-  rmSync(half, { force: true }); log(`${t.external_id} brought, ${turns.length} messages`);
+  rmSync(half, { force: true }); log(`${t.external_id} brought, ${turns.length} messages${have ? ` after ${have}` : ''}`);
 }
 function lookForChats() {
   indexed = Date.now(); index = spawn('nice', ['-n', '15', process.execPath, '--no-warnings', join(here, 'index.mjs'), person], { stdio: ['ignore', 'pipe', 'pipe'] });

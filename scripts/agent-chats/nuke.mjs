@@ -59,6 +59,8 @@ export function nuke(env, person, store) {
   return {
     beat: (agent, name, plan) => rpc('agent_runner_beat', { p_user: person, p_agent: agent, p_name: name, p_plan_used: plan?.used ?? null, p_plan_resets_at: plan?.resetsAt ?? null }),
     tell: (body) => rpc('chat_tell', body),
+    // how many messages of a chat are there already
+    have: async (chat) => (await req(`agent_chat_turns?select=seq&chat_id=eq.${chat}&order=seq.desc&limit=1`))[0]?.seq ?? 0,
     land: (agent, door, rows) => rpc('chats_land', { p_user: person, p_agent: agent, p_door: door, p_rows: rows }),
     cars: () => req(`vehicles?select=id,year,make,model,vin&user_id=eq.${person}&deleted_at=is.null&merged_into_vehicle_id=is.null&limit=500`),
     whichAreCars: async (ids) => (await req(`vehicles?select=id&id=in.(${ids.join(',')})`)).map((v) => v.id),

@@ -30,17 +30,18 @@ test('events become steps and one message, and its last words are the message', 
     said('e', use('Bash', { command: 'python3 x.py', description: 'Add up the loads' })), said('f', { type: 'thinking', thinking: 'secret' }), said('g', text('The cab box is full.')), { type: 'result', subtype: 'success', is_error: false, result: 'The cab box is full.', usage: { output_tokens: 9 }, queued_turn_count: 1 }]) all.push(read(e));
   assert.deepEqual(all.flatMap((r) => r.turns).map((t) => `${t.kind}: ${t.body}`), ['step: I look at the boxes first.', 'step: Read pdm channels', 'step: Add up the loads', 'text: The cab box is full.']);
   assert.deepEqual(all.at(-1).done, { ok: true, limit: false, said: 'The cab box is full.', spoke: true, tokens: 9, queued: 1 });
+  assert.deepEqual(all.flatMap((r) => r.turns).map((t) => t.detail?.final === true), [false, false, false, true], 'only the end of a round is an answer');
 });
 
 test('long words before more work stay a message; words of a helper and the notice of a spent plan are not messages', () => {
   const read = reading('s'); const long = 'The starter loop loses too much. '.repeat(10).trim();
-  assert.deepEqual(read(said('a', text(long))).turns, []); assert.deepEqual(read(said('b', use('Read', { file_path: '/x/y/load.csv' }))).turns.map((t) => [t.kind, t.body]), [['text', long], ['step', 'Read load.csv']]);
+  assert.deepEqual(read(said('a', text(long))).turns, []); assert.deepEqual(read(said('b', use('Read', { file_path: '/x/y/load.csv' }))).turns.map((t) => [t.kind, t.body, t.detail]), [['text', long, undefined], ['step', 'Read load.csv', undefined]]);
   assert.deepEqual(read({ ...said('c', text('from a helper')), parent_tool_use_id: 'p' }).turns, []);
   read(said('d', text("You've hit your weekly limit"))); const r = read({ type: 'result', is_error: true, result: "You've hit your weekly limit", usage: {} }); assert.deepEqual(r.turns, []); assert.equal(r.done.limit, true); assert.equal(r.done.ok, false);
 });
 
 test('the same event gets the same id, another one does not', () => {
-  assert.equal(turnId('s', 'a', 0), turnId('s', 'a', 0)); assert.notEqual(turnId('s', 'a', 0), turnId('s', 'a', 1)); assert.match(turnId('s'), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(turnId('s', 'a', 0), turnId('s', 'a', 0)); assert.notEqual(turnId('s', 'a', 0), turnId('s', 'a', 1)); assert.match(turnId('s'), /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.equal(stepWords('WebFetch', { url: 'https://www.motec.com.au/pdm30?x=1' }), 'Read motec.com.au'); assert.equal(stepWords('mcp__car__ask', {}), null);
 });
 
