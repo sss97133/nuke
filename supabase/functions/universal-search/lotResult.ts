@@ -7,11 +7,9 @@ export interface PriceFact {
 }
 export interface PastLot {
   vehicle_id: string; event_type: string | null; event_status: string | null; sale_outcome: string | null; final_price: number | string | null; current_price: number | string | null;
-  currency_code: string | null; ended_at: string | null; sold_at: string | null; duplicate_of_event_id: string | null;
-  identity_check: string | null; source_suspect: string[] | null; sale_truth_role: string | null; source_url: string | null;
-  sold_at_precision: string | null; precision_note: string | null;
+  currency_code: string | null; duplicate_of_event_id: string | null; identity_check: string | null; source_suspect: string[] | null; sale_truth_role: string | null;
 }
-export interface CarRow { sale_status?: string | null; auction_outcome?: string | null; auction_end_date?: string | null }
+export interface CarRow { sale_status?: string | null; auction_outcome?: string | null }
 /** A sale after the unsold lot. `on` is null when the source gives only the month. */
 export interface LaterSale { price: number; on: string | null; currency?: string }
 
@@ -28,28 +26,10 @@ export const saysUnsold = (r: CarRow): boolean => r.sale_status !== 'auction_liv
 export const lotOutcome = (e: Pick<PastLot, 'sale_outcome' | 'event_status'>): string | null => e.sale_outcome ?? e.event_status;
 const usable = (events: PastLot[]): PastLot[] => events.filter((e) => e.event_type === 'auction' && !e.duplicate_of_event_id
   && e.identity_check !== 'mismatch' && !e.source_suspect?.length && e.sale_truth_role !== 'duplicate' && e.sale_truth_role !== 'ask');
-const address = (e: PastLot): string => String(e.source_url ?? '').replace(/\/+$/, '');
 
-/** The newest lot recorded as sold after the one that did not sell: the rule of the car page's header
- *  (vehicle_recorded_sale_claim). One auction is often stored twice, so the sale must be more than three days later (a sale
- *  known by its month: a later month), at another address, with one price that day. The caller still asks
- *  vehicle_sale_price_untrusted about the price before it is shown. */
-export function laterSale(row: CarRow, events: PastLot[]): LaterSale | undefined {
-  const lots = usable(events);
-  const missed = lots.filter((e) => lotOutcome(e) && lotOutcome(e) !== 'sold');
-  const missedOn = missed.map((e) => day(e.ended_at ?? e.sold_at)).sort().pop() || day(row.auction_end_date ?? null);
-  const today = new Date().toISOString().slice(0, 10);
-  const sold = lots.filter((e) => lotOutcome(e) === 'sold' && money(e.final_price) && e.sold_at && day(e.sold_at) <= today);
-  const on = sold.map((e) => day(e.sold_at)).sort().pop();
-  if (!on || !missedOn) return;
-  const last = sold.filter((e) => day(e.sold_at) === on);
-  const units = [...new Set(last.map((e) => e.currency_code).filter(Boolean))];
-  if (new Set(last.map((e) => Number(e.final_price))).size > 1 || units.length > 1) return;
-  const monthOnly = last.some((e) => (e.precision_note ?? e.sold_at_precision) === 'month_placeholder');
-  if (monthOnly ? on.slice(0, 7) <= missedOn.slice(0, 7) : Date.parse(on) - Date.parse(missedOn) <= 3 * 86_400_000) return;
-  if (missed.some((e) => address(e) && last.some((s) => address(s) === address(e)))) return;
-  return { price: money(last[0].final_price)!, on: monthOnly ? null : on, currency: units[0] ?? undefined };
-}
+/** A row of vehicle_later_sales, the rule the car page's header uses too: public, not a duplicate, trusted, at another address. */
+export const asLaterSale = (r?: { amount: number | string | null; currency_code: string | null; sold_on: string | null }): LaterSale | undefined =>
+  (r && money(r.amount) ? { price: money(r.amount)!, on: r.sold_on, currency: r.currency_code ?? undefined } : undefined);
 
 /** The metadata to lay over an unsold car's row. Without a fact (a failed read) the word stands alone. */
 export function lotResult(row: CarRow, fact: PriceFact | undefined, events: PastLot[], later?: LaterSale): Record<string, unknown> {

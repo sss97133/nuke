@@ -12,7 +12,7 @@ import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts'
 import { parseBoundsQuery } from './boundsQuery.ts';
 import { listingUrlKeys } from './listingUrl.ts';
 import { liveBids } from './liveBid.ts';
-import { laterSale, lotOutcome, lotResult, saysUnsold } from './lotResult.ts';
+import { asLaterSale, lotOutcome, lotResult, saysUnsold } from './lotResult.ts';
 
 // Only a user's session JWT can name a user. A signed-out visitor sends the publishable key (not a JWT) or the legacy
 // anon JWT; asking Auth about those always fails and costs a round trip on every signed-out search. The payload is read
@@ -374,13 +374,13 @@ Deno.serve(async (req) => {
         && ![r.metadata!.sale_status, r.metadata!.auction_outcome].includes('sold')).slice(0, 100);
       const ids = [...new Set([...open, ...unsold].map((r) => r.id))];
       if (!ids.length) return;
-      const [facts, events, ends] = await Promise.all([
+      const [facts, events, laters] = await Promise.all([
         supabase.rpc('vehicle_price_facts', { p_vehicle_ids: ids }),
-        supabase.from('vehicle_events').select('vehicle_id, event_type, event_status, sale_outcome, final_price, current_price, currency_code, ended_at, sold_at, duplicate_of_event_id, identity_check, source_suspect, sale_truth_role, source_url, sold_at_precision, precision_note:metadata->>sold_at_precision')
+        supabase.from('vehicle_events').select('vehicle_id, event_type, event_status, sale_outcome, final_price, current_price, currency_code, duplicate_of_event_id, identity_check, source_suspect, sale_truth_role')
           .in('vehicle_id', ids).or('event_type.eq.auction,event_status.eq.sold,sale_outcome.eq.sold'),
-        unsold.length ? supabase.from('vehicles').select('id, auction_end_date').in('id', unsold.map((r) => r.id)) : { data: [], error: null },
+        unsold.length ? supabase.rpc('vehicle_later_sales', { p_vehicle_ids: unsold.map((r) => r.id) }) : { data: [], error: null },
       ]);
-      const failed = facts.error || events.error || ends.error;
+      const failed = facts.error || events.error || laters.error;
       if (failed) console.error('Sale check failed:', failed.message);
       const fact = new Map<string, any>((facts.data || []).map((f: any) => [f.vehicle_id, f]));
       const lots = (id: string) => (events.data || []).filter((e: any) => e.vehicle_id === id);
@@ -389,16 +389,8 @@ Deno.serve(async (req) => {
         r.metadata!.sale_confirmed = fact.get(r.id)?.price_kind === 'sold' || lots(r.id).some((e: any) =>
           lotOutcome(e) === 'sold' && Math.abs(Number(e.final_price) - price) <= 1) || undefined;
       }
-      const endOf = new Map((ends.data || []).map((v: any) => [v.id, v.auction_end_date]));
-      await Promise.all(unsold.map(async (r) => {
-        let later = laterSale({ ...r.metadata!, auction_end_date: endOf.get(r.id) }, lots(r.id));
-        if (later) {
-          const doubt = await supabase.rpc('vehicle_sale_price_untrusted', { p_vehicle_id: r.id, p_sale_price: later.price });
-          if (doubt.error) console.error('Sale trust check failed:', doubt.error.message);
-          if (doubt.data !== false) later = undefined;
-        }
-        Object.assign(r.metadata!, lotResult(r.metadata!, fact.get(r.id), lots(r.id), later));
-      }));
+      const later = new Map<string, any>((laters.data || []).map((l: any) => [l.vehicle_id, l]));
+      for (const r of unsold) Object.assign(r.metadata!, lotResult(r.metadata!, fact.get(r.id), lots(r.id), asLaterSale(later.get(r.id))));
     };
 
     // A live lot carries its own bid, currency and close (liveBid.ts). A failed read leaves the card at BID with no number.

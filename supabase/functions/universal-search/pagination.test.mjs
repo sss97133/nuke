@@ -66,7 +66,7 @@ const applyPredicates = (values, q) => {
 
 function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], vin = [], vinLookup = null, vinLookupError = false, deep = [], fuzzy = [], parents = [], missingIds = [], tags = [], owned = [],
   rankedError = () => false, enrichmentError = () => false, directError = false, ilikeError = false,
-  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null, within = null, events = [], facts = [], untrusted = () => ({ data: false }) } = {}) {
+  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null, within = null, events = [], facts = [], later = { data: [], error: null } } = {}) {
   const calls = [], allVehicles = new Map([...ranked, ...direct, ...ilike, ...year, ...vin, ...owned,
     ...deep.map(v => ({ ...v, id: v.vehicle_id })), ...fuzzy.map(v => ({ ...v, id: v.vehicle_id })), ...parents].map(v => [v.id, v]));
   for (const id of missingIds) allVehicles.delete(id);
@@ -116,7 +116,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
       if (name === 'listing_url_vehicle_ids') return urlIds ? urlIds(args) : { data: null, error: { code: 'PGRST202', message: 'not found' } };
       if (name === 'search_vehicles_within') return within ? within(args) : { data: null, error: { code: 'PGRST202', message: 'not found' } };
       if (name === 'vehicle_price_facts') return { data: facts.filter(f => args.p_vehicle_ids.includes(f.vehicle_id)) };
-      if (name === 'vehicle_sale_price_untrusted') return untrusted(args);
+      if (name === 'vehicle_later_sales') return later;
       if (name === 'search_vehicles_deep') return { data: deep };
       if (name === 'search_vehicles_fuzzy') return { data: fuzzy };
       if (name === 'expand_search_query') {
@@ -656,17 +656,18 @@ test('an unsold car carries its last lot\'s word and bid, and a sold one keeps i
   assert.deepEqual(f.calls.filter(c => c.rpc === 'vehicle_price_facts').map(c => c.args.p_vehicle_ids.length), [2]);
 });
 
-test('a sale after the unsold lot is shown only when the database trusts its price', async () => {
-  const [car] = rows(1);
-  Object.assign(car, { sale_status: 'not_sold', auction_outcome: 'reserve_not_met', sale_price: null });
-  const events = [{ vehicle_id: car.id, event_type: 'auction', event_status: 'reserve_not_met', ended_at: '2025-08-15T19:00:00Z' },
-    { vehicle_id: car.id, event_type: 'auction', event_status: 'sold', final_price: 63000, currency_code: 'USD', sold_at: '2026-11-04T00:00:00Z' }];
-  const shown = async untrusted => {
-    const f = edgeFixture({ ranked: [car], events, untrusted });
-    const m = (await f.search({ query: 'porsche', limit: 10 })).results[0].metadata;
-    return [m.lot_result, m.sale_price, m.sold_on, f.calls.filter(c => c.rpc === 'vehicle_sale_price_untrusted').length];
+test('a sale after the unsold lot is shown only when vehicle_later_sales gives one, asked once for all unsold cars', async () => {
+  const cars = rows(2);
+  for (const c of cars) Object.assign(c, { sale_status: 'not_sold', auction_outcome: 'reserve_not_met', sale_price: null });
+  const shown = async later => {
+    const f = edgeFixture({ ranked: cars, later });
+    const r = (await f.search({ query: 'porsche', limit: 10 })).results;
+    const m = r.find(x => x.id === cars[0].id).metadata;
+    return [m.lot_result, m.sale_price, m.sold_on, r.find(x => x.id === cars[1].id).metadata.lot_result,
+      f.calls.filter(c => c.rpc === 'vehicle_later_sales').map(c => c.args.p_vehicle_ids.length).join()];
   };
-  assert.deepEqual(await shown(() => ({ data: false })), [undefined, 63000, '2026-11-04', 1]);
-  assert.deepEqual(await shown(() => ({ data: true })), ['RESERVE NOT MET', undefined, undefined, 1]);
-  assert.deepEqual(await shown(() => ({ data: null, error: { message: 'timeout' } })), ['RESERVE NOT MET', undefined, undefined, 1]);
+  const sale = { vehicle_id: cars[0].id, amount: 63000, currency_code: 'USD', sold_on: '2026-11-04' };
+  assert.deepEqual(await shown({ data: [sale] }), [undefined, 63000, '2026-11-04', 'RESERVE NOT MET', '2']);
+  assert.deepEqual(await shown({ data: [] }), ['RESERVE NOT MET', undefined, undefined, 'RESERVE NOT MET', '2']);
+  assert.deepEqual(await shown({ data: null, error: { message: 'timeout' } }), ['RESERVE NOT MET', undefined, undefined, 'RESERVE NOT MET', '2']);
 });
