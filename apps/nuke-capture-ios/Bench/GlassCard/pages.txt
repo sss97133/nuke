@@ -1,8 +1,8 @@
-plates-clear|BENCH=plates GLASS=clear|4|0
-plates-regular|BENCH=plates GLASS=regular|2|0
-plates-clear-tint|BENCH=plates GLASS=clearTint|2|0
-plates-regular-tint|BENCH=plates GLASS=regularTint|2|0
-zoom-clear|BENCH=zoom GLASS=clear|2|0
-zoom-regular|BENCH=zoom GLASS=regular|2|0
-zoom-clear-tint|BENCH=zoom GLASS=clearTint|2|0
-metal|BENCH=metal|4|5
+card|BENCH=card|9|0
+card-ours|BENCH=card SYS=0|4|0
+card-lean|BENCH=card TILT=7,-3|4|0
+zoom-head|BENCH=card WIN=0,0,24,16|4|0
+zoom-shell|BENCH=card WIN=20,20,22,30|4|0
+zoom-foot|BENCH=card WIN=20,72,43,16|4|0
+pieces|BENCH=pieces|7|0
+spin|BENCH=spin|4|6

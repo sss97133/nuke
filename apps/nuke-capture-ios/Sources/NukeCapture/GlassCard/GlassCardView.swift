@@ -1,0 +1,162 @@
+// GlassCardView.swift — the glass card on screen: our cut glass, Apple's glass on the smooth plates, solid ink on top.
+
+import MetalKit
+import SwiftUI
+
+/// A card face, or some of its pieces, as glass. The smooth plates also carry Apple's own glass in their own outlines, so they
+/// bend what is under them and catch the light the way the system's controls do.
+struct GlassCardView: View {
+    let face: GlassCardFace
+    /// nil: the whole card. Otherwise these pieces alone, cut out with the sheet they lie on.
+    var pieces: Set<String>? = nil
+    /// The part of the card in view, card mm. nil: all of it.
+    var window: CGRect? = nil
+    /// How the card leans, degrees: x right side away, y top side away.
+    var tilt: SIMD2<Float> = GlassCardView.rest
+    var systemGlass = true
+
+    /// The lean a card in the hand rests at.
+    static let rest = SIMD2<Float>(-1.6, 8.2)
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var scene: GlassCardScene?
+
+    private var view: CGRect { window ?? CGRect(origin: .zero, size: face.size) }
+
+    var body: some View {
+        GeometryReader { g in
+            let u = g.size.width / view.width
+            ZStack(alignment: .topLeading) {
+                GlassCardSurface(scene: scene, tilt: tilt)
+                if systemGlass { GlassCardPlates(face: face, pieces: pieces, window: view, u: u) }
+                GlassCardLetters(letters: face.letters.filter { t in pieces.map { $0.contains(t.piece) } ?? true }, window: view, u: u)
+            }
+            .task(id: Size(width: g.size.width, scale: displayScale, window: view)) {
+                let card = face, only = pieces, part = view, scale = u * displayScale
+                guard scale > 0 else { return }
+                scene = await Task.detached(priority: .userInitiated) { GlassCardScene(face: card, pieces: only, window: part, scale: scale) }.value
+            }
+        }
+        .aspectRatio(view.width / view.height, contentMode: .fit)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(name)
+    }
+
+    /// What a screen reader says: the one piece's name, or the card's.
+    private var name: String {
+        guard let pieces, let piece = face.pieces.first(where: { pieces.contains($0.id) }) else { return face.title }
+        return piece.name
+    }
+
+    private struct Size: Equatable { let width: CGFloat, scale: CGFloat, window: CGRect }
+}
+
+/// The lit glass itself: a Metal layer that draws only when the light or the card changes.
+private struct GlassCardSurface: UIViewRepresentable {
+    let scene: GlassCardScene?
+    let tilt: SIMD2<Float>
+
+    func makeUIView(context: Context) -> GlassCardMetalView { GlassCardMetalView() }
+    func updateUIView(_ view: GlassCardMetalView, context: Context) { view.show(scene, tilt: tilt) }
+}
+
+final class GlassCardMetalView: MTKView, MTKViewDelegate {
+    private var card: GlassCardScene?
+    private var tilt = SIMD2<Float>()
+
+    init() {
+        super.init(frame: .zero, device: GlassCardEngine.shared?.device)
+        colorPixelFormat = .rgba16Float
+        clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        isPaused = true
+        enableSetNeedsDisplay = true
+        autoResizeDrawable = false
+        isOpaque = false
+        backgroundColor = .clear
+        isUserInteractionEnabled = false
+        delegate = self
+        // Highlights may go brighter than white where the screen can: glints on real foil do.
+        if let layer = self.layer as? CAMetalLayer {
+            layer.isOpaque = false
+            layer.colorspace = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)
+            layer.wantsExtendedDynamicRangeContent = true
+        }
+    }
+
+    @available(*, unavailable) required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ next: GlassCardScene?, tilt lean: SIMD2<Float>) {
+        guard next !== card || lean != tilt else { return }
+        if let next, next !== card { drawableSize = CGSize(width: next.width, height: next.height) }
+        card = next
+        tilt = lean
+        setNeedsDisplay()
+    }
+
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+
+    func draw(in view: MTKView) {
+        guard let card, let target = currentRenderPassDescriptor, let drawable = currentDrawable else { return }
+        let room = Float(window?.screen.currentEDRHeadroom ?? 1)
+        card.draw(tilt: tilt, headroom: min(room, 1.8), on: target, present: drawable)
+    }
+}
+
+/// Apple's glass, cut to the smooth plates' own outlines.
+private struct GlassCardPlates: View {
+    let face: GlassCardFace
+    let pieces: Set<String>?
+    let window: CGRect
+    let u: CGFloat
+
+    var body: some View {
+        let plates = face.regions.filter { r in r.system && (pieces.map { $0.contains(r.piece) } ?? true) }
+        GlassEffectContainer(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(plates.enumerated()), id: \.offset) { _, plate in
+                    let box = plate.outline.boundingRect
+                    Color.clear
+                        .frame(width: box.width * u, height: box.height * u)
+                        .glassEffect(.clear, in: GlassCardOutline(path: plate.outline, box: box)) // native-first-allow: the glass card is card artwork in Apple's glass (owner, 2026-12-31)
+                        .offset(x: (box.minX - window.minX) * u, y: (box.minY - window.minY) * u)
+                }
+            }
+            .frame(width: window.width * u, height: window.height * u, alignment: .topLeading)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// A part's outline, stretched from its box on the card to the view's rect.
+struct GlassCardOutline: Shape {
+    let path: Path
+    let box: CGRect
+
+    func path(in rect: CGRect) -> Path {
+        guard box.width > 0, box.height > 0 else { return Path() }
+        return path.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / box.width, y: rect.height / box.height).translatedBy(x: -box.minX, y: -box.minY))
+    }
+}
+
+/// The lettering and the stamp: solid ink with its edge, drawn from outlines so it stays sharp at any size.
+private struct GlassCardLetters: View {
+    let letters: [GlassCardFace.Letter]
+    let window: CGRect
+    let u: CGFloat
+
+    var body: some View {
+        Canvas { c, _ in
+            c.scaleBy(x: u, y: u)
+            c.translateBy(x: -window.minX, y: -window.minY)
+            for t in letters {
+                if let edge = t.edge { c.stroke(t.outline, with: .color(edge), style: StrokeStyle(lineWidth: t.edgeWidth * 2, lineCap: .round, lineJoin: .round)) }
+                if let run = t.run {
+                    c.fill(t.outline, with: .linearGradient(run.gradient, startPoint: run.from, endPoint: run.to))
+                } else if let ink = t.ink {
+                    c.fill(t.outline, with: .color(ink))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}

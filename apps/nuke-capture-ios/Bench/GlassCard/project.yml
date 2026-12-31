@@ -15,6 +15,7 @@ targets:
     sources:
       - path: App
       - path: ../../Sources/NukeCapture/CardEmblem.swift
+      - path: ../../Sources/NukeCapture/GlassCard
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.glassbench
