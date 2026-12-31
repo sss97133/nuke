@@ -20,6 +20,8 @@ export interface FetchOptions {
   retries?: number;
   /** One identified public request; source backoff handles subsequent attempts. */
   publicOnly?: boolean;
+  /** Return a 401, 403, 429, 451 or a block page at once instead of asking again. */
+  stopOnRefusal?: boolean;
 }
 
 const DEFAULT_TIMEOUT = 15000;
@@ -91,6 +93,7 @@ export async function fetchPage(
         clearTimeout(timeoutId);
       }
       lastStatus = response.status;
+      let blockPage = false;
 
       // Detect redirects — check for login/auth before following
       if (response.status >= 300 && response.status < 400) {
@@ -164,11 +167,16 @@ export async function fetchPage(
           return { html, source: 'direct', statusCode: response.status };
         }
         lastError = 'Blocked by site';
+        blockPage = hasBlockedPageContent(html); // else the page was only too short
       } else {
         lastError = `HTTP ${response.status}`;
         if (response.status === 404) {
           return { html: null, source: 'direct', error: 'Not found (404)', statusCode: 404 };
         }
+      }
+      // A caller that takes a refusal as final gets it from the first answer, not after the retries.
+      if (options?.stopOnRefusal && (blockPage || [401, 403, 429, 451].includes(lastStatus))) {
+        return { html: null, source: 'direct', error: blockPage ? 'Blocked by site: block page' : lastError, statusCode: lastStatus };
       }
 
       if (attempt < retries) {

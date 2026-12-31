@@ -263,7 +263,7 @@ function fixture(options = {}) {
           ...config,auth:{persistSession:false,autoRefreshToken:false,...config.auth},
           global:{...config.global,fetch:config.global?.fetch ?? http},
         })};
-        if(specifier==='./batFetcher.ts')return {fetchBatPage:()=>assert.fail('No crawl'),logFetchCost:()=>assert.fail('No paid fetch'),isLoginPage:()=>false};
+        if(specifier==='./batFetcher.ts')return {fetchBatPage:()=>assert.fail('No crawl'),isLoginPage:()=>false};
         if(specifier==='./hybridFetcher.ts')return {fetchPage:()=>assert.fail('No crawl')};
         if(specifier==='./firecrawl.ts')return {firecrawlScrape:()=>assert.fail('No paid fetch')};
         if(specifier==='./batParser.ts')return load('parser');

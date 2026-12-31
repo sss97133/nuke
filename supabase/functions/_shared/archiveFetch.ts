@@ -14,7 +14,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import { fetchBatPage, type FetchOptions as BatFetchOptions, type FetchResult as BatFetchResult, logFetchCost, isLoginPage } from "./batFetcher.ts";
+import { fetchBatPage, type FetchOptions as BatFetchOptions, type FetchResult as BatFetchResult, isLoginPage } from "./batFetcher.ts";
 import { fetchPage, type FetchOptions as DirectFetchOptions } from "./hybridFetcher.ts";
 import { firecrawlScrape, type FirecrawlScrapeResult } from "./firecrawl.ts";
 import { parseQualifiedBaTSale } from "./batParser.ts";
@@ -387,11 +387,6 @@ export async function archiveFetch(
       console.error(`[archiveFetch] AUTH_REQUIRED from batFetcher for ${url} — not caching`);
       result.error = batResult.error ?? "AUTH_REQUIRED";
     }
-
-    // Log Firecrawl costs
-    if (batResult.costCents > 0) {
-      await logFetchCost(supabase, options?.callerName ?? "archiveFetch", url, batResult).catch(() => {});
-    }
   } else if (useFirecrawl && options?.firecrawlAllowed && !(await options.firecrawlAllowed())) {
     result.error = "firecrawl_allowance_exhausted";
   } else if (useFirecrawl) {
@@ -411,16 +406,7 @@ export async function archiveFetch(
     result.source = "firecrawl";
     result.statusCode = fcResult.httpStatus;
     result.error = fcResult.error;
-    result.costCents = 1; // ~$0.01 per Firecrawl scrape
-
-    // Log cost
-    await logFetchCost(supabase, options?.callerName ?? "archiveFetch", url, {
-      html: result.html,
-      source: "firecrawl",
-      costCents: 1,
-      error: result.error ?? undefined,
-      statusCode: result.statusCode ?? undefined,
-    }).catch(() => {});
+    result.costCents = fcResult.attempts > 0 ? 1 : 0; // ~$0.01 per scrape sent; 0 when the allowance refused it
   } else {
     // Generic direct fetch with retries
     const directResult = await fetchPage(url, options?.directFetchOptions);
@@ -445,14 +431,7 @@ export async function archiveFetch(
       result.source = "firecrawl";
       result.statusCode = fcResult.httpStatus;
       result.error = fcResult.error;
-      result.costCents = 1;
-      await logFetchCost(supabase, options?.callerName ?? "archiveFetch", url, {
-        html: result.html,
-        source: "firecrawl",
-        costCents: 1,
-        error: result.error ?? undefined,
-        statusCode: result.statusCode ?? undefined,
-      }).catch(() => {});
+      result.costCents = fcResult.attempts > 0 ? 1 : 0;
     }
   }
 

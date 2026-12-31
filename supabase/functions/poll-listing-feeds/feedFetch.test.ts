@@ -1,4 +1,4 @@
-import { fetchCraigslistFeed, type CraigslistArchiveOptions, type CraigslistArchiveResult } from "./feedFetch.ts";
+import { fetchCraigslistFeed, siteRefusal, type CraigslistArchiveOptions, type CraigslistArchiveResult } from "./feedFetch.ts";
 import { fetchPage } from "../_shared/hybridFetcher.ts";
 import { failureCategoryFor, intakeThrottle, selectIntakeFeeds } from "./ledger.ts";
 import { emptySearchHtml as emptySearch } from "./fixtures/empty-search.ts";
@@ -142,4 +142,17 @@ Deno.test("other callers retain their default browser headers", async () => {
     equal(new Headers((init as { headers?: HeadersInit } | undefined)?.headers).get("user-agent")?.startsWith("Mozilla/"), true);
     return new Response(html);
   }, async () => { equal((await fetchPage("https://example.com")).html, html); });
+});
+
+Deno.test("a site that refuses the page holds its feed back, and only a refusal does", () => {
+  const now = Date.parse("2026-12-31T08:00:00Z");
+  const due = (last_error: string, minutes: number, error_count = 1) => selectIntakeFeeds([{ source_slug: "classiccars",
+    last_polled_at: new Date(now - minutes * 60_000).toISOString(), poll_interval_minutes: 60, last_error, error_count }], 5, intakeThrottle({}), now).length;
+  for (const status of [401, 403, 451]) equal(failureCategoryFor(siteRefusal({ statusCode: status, error: null })!), "blocked");
+  equal(failureCategoryFor(siteRefusal({ statusCode: 429, error: null })!), "rate_limited");
+  equal([siteRefusal({ statusCode: 403, error: null })].flatMap((e) => [due(e!, 61), due(e!, 361), due(e!, 361, 2), due(e!, 1441, 9)]).join(), "0,1,0,1");
+  // What was recorded before: the allowance's wording won, and the feed was due again an hour after a 403.
+  equal(due("fetch_failed: direct-first: HTTP 403 | firecrawl: firecrawl_allowance_exhausted | direct: HTTP 403", 61), 1);
+  for (const statusCode of [200, 404, 500, null]) equal(siteRefusal({ statusCode, error: "Blocked by site" }), null); // a page that was only too short
+  equal(failureCategoryFor(siteRefusal({ statusCode: 200, error: "Blocked by site: block page" })!), "blocked");
 });

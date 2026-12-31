@@ -41,7 +41,7 @@ import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
 import { readGatewayBrowserCapture } from "../_shared/gatewayCapture.ts";
 import { fetchMecumFeedUrls } from "../_shared/mecumSearch.ts";
-import { fetchCraigslistFeed } from "./feedFetch.ts";
+import { fetchCraigslistFeed, siteRefusal } from "./feedFetch.ts";
 import { extractCraigslistCanonicalUrls } from "../_shared/urlNormalization.ts";
 import { isGarbageMake } from "../_shared/normalizeVehicle.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
@@ -578,7 +578,7 @@ async function pollArticleHopFeed(supabase: any, feed: any, budget: IntakeBudget
  * listing URLs, ingest unknown ones (capped), and write honest bookkeeping
  * to the feed row. Never throws; every failure lands in last_error.
  */
-async function pollFirecrawlHtmlFeed(
+export async function pollFirecrawlHtmlFeed(
   supabase: any,
   feed: any,
   budget: IntakeBudget,
@@ -744,7 +744,7 @@ async function pollFirecrawlHtmlFeed(
       // Server-rendered sources (KSL, ClassicCars) carry their listing
       // links in plain HTML — fetching them through Firecrawl works but spends
       // credits for nothing. prefer_direct_fetch=true tries the free direct
-      // fetch first; Firecrawl below remains the fallback either way.
+      // fetch first; Firecrawl below remains the fallback for a page that did not load.
       if (feed.search_criteria?.prefer_direct_fetch === true) {
         try {
           const direct = await archiveFetch(feed.feed_url, {
@@ -752,11 +752,15 @@ async function pollFirecrawlHtmlFeed(
             skipCache: true,
             useFirecrawl: false,
             includeMarkdown: false,
+            directFetchOptions: { stopOnRefusal: true },
             callerName: "poll-listing-feeds",
           });
           html = direct.html;
           if (!html && direct.error)
             fetchErrors.push(`direct-first: ${direct.error}`);
+          // A refusal is final: not asked again, and not by the paid route. KSL alone has an allowance of its own for that (below).
+          const refusal = html || feed.source_slug === "ksl" ? null : siteRefusal(direct);
+          if (refusal) return await failFeed(refusal);
         } catch (err: any) {
           fetchErrors.push(`direct-first: ${err?.message || String(err)}`);
         }

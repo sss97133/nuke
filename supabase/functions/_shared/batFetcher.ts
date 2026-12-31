@@ -4,9 +4,8 @@
  * DECISION TREE (No Magic):
  * 1. Always try direct fetch first (FREE)
  * 2. If rate limited (403/429), fall back to Firecrawl (PAID ~$0.01)
- * 3. Log all Firecrawl usage to api_usage_logs for cost tracking
- * 
- * This is NOT a black box - every decision is logged and costs are tracked.
+ *
+ * What a Firecrawl scrape costs is recorded in firecrawl_spend_log by firecrawl.ts, not here.
  */
 
 export interface FetchResult {
@@ -310,40 +309,6 @@ export async function fetchBatPage(
       costCents: FIRECRAWL_COST_CENTS,
       error: err.message,
     };
-  }
-}
-
-/**
- * Log Firecrawl usage to api_usage_logs for cost tracking
- * Only logs when Firecrawl was used (costCents > 0)
- */
-export async function logFetchCost(
-  supabase: any,
-  functionName: string,
-  url: string,
-  result: FetchResult
-): Promise<void> {
-  // Only log paid requests
-  if (result.costCents === 0) return;
-
-  try {
-    await supabase.from('api_usage_logs').insert({
-      user_id: null,  // System scraping, no user context
-      provider: 'firecrawl',
-      function_name: functionName,
-      cost_cents: result.costCents,
-      success: result.html !== null,
-      error_message: result.error || null,
-      metadata: {
-        url,
-        source: result.source,
-        status_code: result.statusCode,
-      },
-    });
-    console.log(`[batFetcher] Logged Firecrawl cost: ${result.costCents} cents for ${functionName}`);
-  } catch (err: any) {
-    // Don't fail the main operation if logging fails
-    console.error(`[batFetcher] Failed to log cost: ${err.message}`);
   }
 }
 
