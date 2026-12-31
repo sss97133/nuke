@@ -58,7 +58,9 @@ struct GlassCardScreen: View {
     }
 
     private func link<V: View>(_ face: GlassCardFace, _ piece: GlassCardFace.Piece?, @ViewBuilder _ label: () -> V) -> some View {
-        NavigationLink { GlassCardCloseUp(face: face, piece: piece) } label: { label().contentShape(.rect) }.buttonStyle(.plain)
+        NavigationLink { GlassCardCloseUp(face: face, piece: piece) } label: { label().contentShape(.rect) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("glass.\(piece?.id ?? "card")")
     }
 }
 
@@ -114,8 +116,9 @@ struct GlassCardCloseUp: View {
     }
 }
 
-/// A finger turning the card. A page can be swiped back from anywhere on it, so the stack's own swipe waits for this one, as
-/// on the market chart (`MarketScrub`): a drag to the right turns the card, and a swipe from the edge still goes back.
+/// A finger turning the card. A page can be swiped back from anywhere on it, and the sheet it may be in can be pulled closed from
+/// anywhere too, so every drag around the card waits for this one (as the market chart's `MarketScrub` does with the swipe back).
+/// A swipe from the screen's edge still goes back.
 private struct GlassCardTurn: UIGestureRecognizerRepresentable {
     /// Where the finger is on the card, nil once it lifts.
     let turn: (CGPoint?) -> Void
@@ -124,7 +127,8 @@ private struct GlassCardTurn: UIGestureRecognizerRepresentable {
         func gestureRecognizer(_ pan: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
             var next: UIResponder? = pan.view
             while let responder = next, !(responder is UINavigationController) { next = responder.next }
-            return other === (next as? UINavigationController)?.interactiveContentPopGestureRecognizer
+            if other === (next as? UINavigationController)?.interactiveContentPopGestureRecognizer { return true }
+            return other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer)
         }
     }
 

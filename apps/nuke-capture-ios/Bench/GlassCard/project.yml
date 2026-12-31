@@ -12,7 +12,8 @@ targets:
   GlassCardBench:
     type: application
     platform: iOS
-    scheme: {}
+    scheme:
+      testTargets: [GlassCardTouch]
     sources:
       - path: App
       - path: ../../Sources/NukeCapture/CardEmblem.swift
@@ -25,4 +26,19 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: NO
+  # A finger on the card, in the simulator.
+  GlassCardTouch:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Touch
+    dependencies:
+      - target: GlassCardBench
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.glassbench.touch
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_TARGET_NAME: GlassCardBench
         CODE_SIGNING_ALLOWED: NO

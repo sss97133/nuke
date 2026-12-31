@@ -1,7 +1,8 @@
 name: iOS glass card pictures
 
-# Builds the glass card's own files in the bench app (apps/nuke-capture-ios/Bench/GlassCard) and photographs them in
-# Apple's simulator, so the card can be judged from the real renderer without a Mac. The pictures are kept as an artifact.
+# Builds the glass card's own files in the bench app (apps/nuke-capture-ios/Bench/GlassCard), photographs them in Apple's
+# simulator and puts a finger on the card, so it can be judged from the real renderer without a Mac. The pictures are kept
+# as an artifact.
 # It proves nothing about the app: ios-build.yml compiles and tests that. Run by hand on a branch to look between commits.
 
 permissions:
@@ -50,7 +51,7 @@ jobs:
           xcrun simctl list runtimes | grep iOS
           xcrun simctl boot "$name" || true
 
-      - name: Build the bench and photograph its pages
+      - name: Build the bench, photograph its pages and touch the card
         run: apps/nuke-capture-ios/Bench/GlassCard/round.sh "$RUNNER_TEMP/look"
 
       - uses: actions/upload-artifact@v4

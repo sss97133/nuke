@@ -24,6 +24,7 @@ enum Env {
 struct BenchRoot: View {
     @State private var face: GlassCardFace?
     @State private var opened: [Int] = []
+    @State private var sheet = true
     private let page = Env.s("BENCH", "card"), system = Env.s("SYS", "1") == "1"
     private var tilt: SIMD2<Float> { Env.n("TILT").map { SIMD2(Float($0[0]), Float($0[1])) } ?? GlassCardView.rest }
     /// PIECES=6-13,32 shows those pieces, the first being 0: a few pages then hold them all, each once and whole.
@@ -73,6 +74,8 @@ struct BenchRoot: View {
                             opened = opened.isEmpty ? [1] : []
                         }
                     }
+                case "sheet":    // the pages in a sheet, as the app stacks them under Account (Touch/)
+                    Color.clear.sheet(isPresented: $sheet) { NavigationStack { GlassCardScreen() } }
                 case "closeup":
                     NavigationStack { GlassCardCloseUp(face: face, piece: face.pieces.first { $0.id == Env.s("PIECE", "") }) }
                 default:

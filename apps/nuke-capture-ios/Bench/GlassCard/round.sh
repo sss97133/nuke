@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One look at the glass card in Apple's simulator: build the bench, open each page in pages.txt, save its picture.
 #   SIM="iPhone 17 Pro" round.sh <output folder>        (boot that simulator first)
-# Fails when the bench does not build or a page dies, so a red run always means the card cannot be drawn.
+# Fails when the bench does not build, a page dies or the touch test fails.
 set -uo pipefail
 mkdir -p "${1:?an output folder}" && out=$(cd "$1" && pwd) || exit 1
 cd "$(dirname "$0")" || exit 1
@@ -31,4 +31,15 @@ while IFS='|' read -r name env wait film; do
   grep -h "BENCH" "$out/$name.txt" 2>/dev/null | head -40
   if ! grep -q "BENCH face" "$out/$name.txt" 2>/dev/null || grep -q "BENCH died" "$out/$name.txt"; then echo "page $name did not draw"; bad=1; fi
 done < pages.txt
+# Touch/ puts a finger on the card; the film shows what it did.
+finger() {
+  limit "$1" xcodebuild "$2" -project GlassCardBench.xcodeproj -scheme GlassCardBench -configuration "${CONFIG:-Debug}" \
+    -destination "platform=iOS Simulator,name=$sim" -derivedDataPath "$app" CODE_SIGNING_ALLOWED=NO >> "$out/touch.log" 2>&1
+}
+if finger 300 build-for-testing; then
+  xcrun simctl io booted recordVideo --codec=h264 --force "$out/touch.mp4" > /dev/null 2>&1 & pid=$!
+  finger 300 test-without-building || bad=1
+  kill -INT $pid; wait $pid 2>/dev/null
+else bad=1; fi
+grep -E "error:|Test Case.*(passed|failed)" "$out/touch.log" | sort -u | head -20
 exit $bad
