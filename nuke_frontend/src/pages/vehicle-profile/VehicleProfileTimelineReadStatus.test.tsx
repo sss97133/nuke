@@ -57,7 +57,7 @@ beforeEach(async () => {
       requests.push(request);
       const path = request.url.pathname, rpc = path.split('/').pop();
       if (!['GET', 'HEAD'].includes(request.method) && !(request.method === 'POST' && path.startsWith('/rest/v1/rpc/') &&
-        ['get_vehicle_profile_data', 'get_vehicle_day_depth', 'get_vehicle_days', 'get_daily_work_receipt'].includes(rpc!))) return refused();
+        ['get_vehicle_profile_data', 'get_vehicle_day_depth', 'get_vehicle_days', 'get_daily_work_receipt', 'vehicle_timeline_rows'].includes(rpc!))) return refused();
       const special = reply?.(request); if (special) return (await special).clone();
       const subject = request.body?.p_vehicle_id ?? request.url.searchParams.get('vehicle_id')?.replace(/^eq\./, '') ?? request.url.searchParams.get('id')?.replace(/^eq\./, '');
       const selected = inputs.get(subject) ?? {};
@@ -65,7 +65,7 @@ beforeEach(async () => {
       if (rpc === 'get_vehicle_day_depth' || rpc === 'get_vehicle_days') return json([]);
       if (rpc === 'get_daily_work_receipt') return json({ photos: [] });
       if (path === '/rest/v1/vehicles') return json(vehicle(subject));
-      if (path === '/rest/v1/timeline_events') return selected.timelineError ? refused() : json(selected.timeline ?? []);
+      if (rpc === 'vehicle_timeline_rows') return selected.timelineError ? refused() : json(selected.timeline ?? []);
       if (path === '/rest/v1/work_sessions') return selected.workError ? refused() : json(selected.work ?? []);
       if (path === '/rest/v1/vehicle_images') return json([photo(subject)]);
       return json([]);
@@ -101,7 +101,8 @@ const unavailable = (source: 'timeline' | 'work') => `${source === 'timeline' ? 
 const pendingText = 'Timeline details are still being read.';
 const statuses = () => [...host.querySelectorAll('[role="status"]')].map(e => e.textContent);
 function deferred() { let resolve!: (response: Response) => void; return { promise: new Promise<Response>(done => { resolve = done; }), resolve }; }
-const core = (r: Request, id = a) => r.url.searchParams.get('vehicle_id') === `eq.${id}` && ['/rest/v1/timeline_events', '/rest/v1/work_sessions'].includes(r.url.pathname);
+const core = (r: Request, id = a) => (r.url.pathname === '/rest/v1/rpc/vehicle_timeline_rows' && r.body?.p_vehicle_id === id) ||
+  (r.url.pathname === '/rest/v1/work_sessions' && r.url.searchParams.get('vehicle_id') === `eq.${id}`);
 async function resolveBoth(timeline: ReturnType<typeof deferred>, workRead: ReturnType<typeof deferred>, tl: Response, ws: Response) {
   await act(async () => { timeline.resolve(tl); workRead.resolve(ws); }); await flush();
 }
@@ -109,7 +110,7 @@ async function resolveBoth(timeline: ReturnType<typeof deferred>, workRead: Retu
 it.each([false, true])('preserves successful known-empty RPC/fallback=%s without an incomplete claim or visible timeline', async fallback => {
   inputs.set(a, { fallback, timeline: [], work: [] }); await draw();
   expect(hasTimeline()).toBe(false); expect(statuses()).toEqual([]);
-  expect(calls('timeline_events')).toHaveLength(fallback ? 1 : 0); expect(calls('work_sessions')).toHaveLength(fallback ? 1 : 0);
+  expect(calls('vehicle_timeline_rows')).toHaveLength(fallback ? 1 : 0); expect(calls('work_sessions')).toHaveLength(fallback ? 1 : 0);
 });
 it.each(['timeline', 'work'] as const)('shows a generic %s refusal even when all retained rows are empty', async source => {
   inputs.set(a, { fallback: true, [`${source}Error`]: true }); await draw();
@@ -128,7 +129,7 @@ it('retains known work details and its recorded total beside an incomplete timel
 });
 it.each([undefined, null, { not: 'an array' }])('does not certify absent/malformed RPC work as known-empty (%s) or add fallback demand', async work => {
   inputs.set(a, { timeline: [], work }); await draw(); expect(statuses()).toContain(unavailable('work'));
-  expect(state()).toEqual({ timeline: 'ready', work: 'unavailable' }); expect(calls('timeline_events')).toHaveLength(0); expect(calls('work_sessions')).toHaveLength(0);
+  expect(state()).toEqual({ timeline: 'ready', work: 'unavailable' }); expect(calls('vehicle_timeline_rows')).toHaveLength(0); expect(calls('work_sessions')).toHaveLength(0);
 });
 it.each(['timeline', 'work'] as const)('treats malformed fallback %s as unavailable while retaining the other successful source', async source => {
   inputs.set(a, { fallback: true, [source]: { not: 'an array' } }); await draw(); expect(statuses()).toContain(unavailable(source));
@@ -136,7 +137,7 @@ it.each(['timeline', 'work'] as const)('treats malformed fallback %s as unavaila
 });
 it('shows selected-day pending instead of NO ACTIVITY, then restores successful known-empty behavior', async () => {
   await draw(true); expect(drawer().textContent).toContain('NO ACTIVITY');
-  const tl = deferred(), ws = deferred(); reply = r => core(r) ? r.url.pathname.endsWith('timeline_events') ? tl.promise : ws.promise : undefined;
+  const tl = deferred(), ws = deferred(); reply = r => core(r) ? r.url.pathname.endsWith('vehicle_timeline_rows') ? tl.promise : ws.promise : undefined;
   let loading!: Promise<void>; await act(async () => { loading = current.reloadTimeline(); });
   expect(drawer().textContent).not.toContain('NO ACTIVITY'); expect(drawer().textContent).toContain(pendingText);
   await resolveBoth(tl, ws, json([event('Fresh retained event')]), json([])); await loading;
@@ -153,7 +154,7 @@ it('clears a prior terminal failure during explicit reload and retains useful cu
   inputs.set(a, { fallback: true, workError: true }); await draw(); expect(statuses()).toContain(unavailable('work'));
   inputs.set(a, { timeline: [event('Recovered event')], work: [] }); await act(async () => { await current.reloadTimeline(); });
   expect(state()).toEqual({ timeline: 'ready', work: 'ready' }); expect(statuses()).toEqual([]); expect(current.timelineEvents[0].id).toBe('Recovered event');
-  expect(calls('timeline_events')).toHaveLength(2); expect(calls('work_sessions')).toHaveLength(2);
+  expect(calls('vehicle_timeline_rows')).toHaveLength(2); expect(calls('work_sessions')).toHaveLength(2);
 });
 it('withholds prior-route failure in the first B commit and during pending B', async () => {
   inputs.set(a, { fallback: true, workError: true }); await draw(); const pending = deferred();
@@ -164,21 +165,21 @@ it('withholds prior-route failure in the first B commit and during pending B', a
 });
 it('refuses departed A failures after current B is ready', async () => {
   inputs.set(a, { fallback: true }); const tl = deferred(), ws = deferred();
-  reply = r => core(r) ? r.url.pathname.endsWith('timeline_events') ? tl.promise : ws.promise : undefined;
+  reply = r => core(r) ? r.url.pathname.endsWith('vehicle_timeline_rows') ? tl.promise : ws.promise : undefined;
   await draw(); await visit(b); await resolveBoth(tl, ws, refused(), refused());
   expect(current.vehicleId).toBe(b); expect(statuses()).toEqual([]);
   expect(current.timelineEvents.map(e => e.id)).toEqual([`${b}-known`]);
 });
 it('does not revive an ended A1 failure when A2 has completed', async () => {
   inputs.set(a, { fallback: true }); const tl = deferred(), ws = deferred(); let old = true;
-  reply = r => old && core(r) ? r.url.pathname.endsWith('timeline_events') ? tl.promise : ws.promise : undefined;
+  reply = r => old && core(r) ? r.url.pathname.endsWith('vehicle_timeline_rows') ? tl.promise : ws.promise : undefined;
   await draw(); await visit(b); old = false; inputs.set(a, { timeline: [event('Fresh A2')], work: [] }); await visit(a);
   await resolveBoth(tl, ws, refused(), refused()); expect(current.timelineEvents[0].id).toBe('Fresh A2');
   expect(statuses()).toEqual([]);
 });
 it('keeps the newest supplementary read when an older same-primary read completes last', async () => {
   await draw(); const tl = deferred(), ws = deferred(); let hold = true;
-  reply = r => hold && core(r) ? r.url.pathname.endsWith('timeline_events') ? tl.promise : ws.promise : undefined;
+  reply = r => hold && core(r) ? r.url.pathname.endsWith('vehicle_timeline_rows') ? tl.promise : ws.promise : undefined;
   await act(async () => { void current.reloadTimeline(); }); hold = false;
   inputs.set(a, { timeline: [event('Newest supplementary event')], work: [] });
   await act(async () => { await current.reloadTimeline(); }); expect(current.timelineEvents[0].id).toBe('Newest supplementary event');
@@ -187,29 +188,29 @@ it('keeps the newest supplementary read when an older same-primary read complete
 });
 it('retains primary RPC authority over a supplementary read started while that primary was pending', async () => {
   const primary = deferred(), tl = deferred(), ws = deferred();
-  reply = r => r.url.pathname.endsWith('/rpc/get_vehicle_profile_data') ? primary.promise : core(r) ? r.url.pathname.endsWith('timeline_events') ? tl.promise : ws.promise : undefined;
+  reply = r => r.url.pathname.endsWith('/rpc/get_vehicle_profile_data') ? primary.promise : core(r) ? r.url.pathname.endsWith('vehicle_timeline_rows') ? tl.promise : ws.promise : undefined;
   await draw(); await act(async () => { void current.reloadTimeline(); });
   await act(async () => primary.resolve(json(profile(a)))); await flush(); expect(current.timelineEvents[0].id).toBe(`${a}-known`);
   await resolveBoth(tl, ws, refused(), refused()); expect(current.timelineEvents.map(e => e.id)).toEqual([`${a}-known`]);
   expect(state()).toEqual({ timeline: 'ready', work: 'ready' });
 });
 it('preserves existing primary-reload supersession of an older supplementary response', async () => {
-  await draw(); const tl = deferred(), ws = deferred(); reply = r => core(r) ? r.url.pathname.endsWith('timeline_events') ? tl.promise : ws.promise : undefined;
+  await draw(); const tl = deferred(), ws = deferred(); reply = r => core(r) ? r.url.pathname.endsWith('vehicle_timeline_rows') ? tl.promise : ws.promise : undefined;
   await act(async () => { void current.reloadTimeline(); }); inputs.set(a, { timeline: [event('Authoritative primary')], work: [] });
   await act(async () => { await current.reloadVehicle(); }); await resolveBoth(tl, ws, refused(), refused());
   expect(current.timelineEvents.map(e => e.id)).toEqual(['Authoritative primary']); expect(statuses()).toEqual([]);
 });
 it('preserves exact fallback predicates and the existing one-read demand', async () => {
   inputs.set(a, { fallback: true, timeline: [event('Useful fallback')], work: [work('Useful work')] }); await draw();
-  const tl = calls('timeline_events'), ws = calls('work_sessions'); expect(tl).toHaveLength(1); expect(ws).toHaveLength(1);
-  expect(Object.fromEntries(tl[0].url.searchParams)).toEqual({ select: '*', vehicle_id: `eq.${a}`, order: 'event_date.desc', limit: '200' });
+  const tl = calls('vehicle_timeline_rows'), ws = calls('work_sessions'); expect(tl).toHaveLength(1); expect(ws).toHaveLength(1);
+  expect({ ...tl[0].body, ...Object.fromEntries(tl[0].url.searchParams) }).toEqual({ p_vehicle_id: a, order: 'event_date.desc', limit: '200' });
   expect(Object.fromEntries(ws[0].url.searchParams)).toEqual({ select: 'id,session_date,days,title,work_type,image_count,duration_minutes,total_parts_cost,work_description,status,total_labor_cost,total_job_cost,session_type',
     vehicle_id: `eq.${a}`, or: '(session_type.is.null,session_type.not.in.(imessage_sync,baseline_backfill))', order: 'session_date.desc' });
   expect(current.timelineEvents.map(e => e.id)).toEqual(['Useful fallback', 'Useful work']);
 });
 it('does not let a departed route action invalidate the current pending supplementary read', async () => {
   await draw(); const oldReload = current.reloadTimeline, tl = deferred(), ws = deferred();
-  inputs.set(b, { fallback: true }); reply = r => core(r, b) ? r.url.pathname.endsWith('timeline_events') ? tl.promise : ws.promise : undefined;
+  inputs.set(b, { fallback: true }); reply = r => core(r, b) ? r.url.pathname.endsWith('vehicle_timeline_rows') ? tl.promise : ws.promise : undefined;
   await visit(b); await act(async () => { await oldReload(); });
   await resolveBoth(tl, ws, json([event('Current B event')]), json([]));
   expect(current.timelineEvents.map(e => e.id)).toEqual(['Current B event']); expect(statuses()).toEqual([]);
@@ -221,12 +222,12 @@ it('turns the existing supplementary timeout into a generic terminal state witho
   expect(current.timelineEvents.map(e => e.id)).toEqual([`${a}-known`]);
   expect(statuses()).toContain(unavailable('timeline')); expect(statuses()).toContain(unavailable('work'));
   expect(drawer().textContent).not.toContain('NO ACTIVITY'); expect(drawer().textContent).not.toContain(pendingText);
-  expect(calls('timeline_events')).toHaveLength(1); expect(calls('work_sessions')).toHaveLength(1);
+  expect(calls('vehicle_timeline_rows')).toHaveLength(1); expect(calls('work_sessions')).toHaveLength(1);
 });
 it('keeps existing fallback demand and useful fallback rows after an unusable primary timeline shape', async () => {
   inputs.set(a, { timeline: { not: 'an array' }, work: [] });
-  reply = r => r.url.pathname === '/rest/v1/timeline_events' ? json([event('Recovered fallback event')]) : undefined;
-  await draw(); expect(calls('timeline_events')).toHaveLength(1); expect(calls('work_sessions')).toHaveLength(1);
+  reply = r => r.url.pathname === '/rest/v1/rpc/vehicle_timeline_rows' ? json([event('Recovered fallback event')]) : undefined;
+  await draw(); expect(calls('vehicle_timeline_rows')).toHaveLength(1); expect(calls('work_sessions')).toHaveLength(1);
   expect(current.timelineEvents.map(e => e.id)).toEqual(['Recovered fallback event']);
   expect(state()).toEqual({ timeline: 'ready', work: 'ready' }); expect(statuses()).toEqual([]);
 });

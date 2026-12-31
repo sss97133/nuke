@@ -73,10 +73,18 @@
   --text-secondary: var(--up-data-dim);
   --border: var(--up-ghost);
   color-scheme: light;
+  /* The page's words take its own ink. Without this they inherit the colour <body> worked out from the site's theme: white, in the dark one. */
+  color: var(--text);
 }
 /* The page stays light in the dark theme, so its links and danger buttons keep the light theme's colours: the dark
-   ones read 2.4:1 and 1.9:1 on this white. */
-html[data-theme="dark"] .user-profile-page { --accent: #0066cc; --link: #0066cc; --error-dark: #b91c1c; }
+   ones read 2.4:1 and 1.9:1 on this white. The older names (toolbox, receipts, library, merge) were worked out on
+   <html> and stay dark in here unless the page names them again: its dark words would stand on dark panels. */
+html[data-theme="dark"] .user-profile-page {
+  --accent: #0066cc; --link: #0066cc; --error-dark: #b91c1c;
+  --white: var(--up-surface); --grey-50: var(--up-row-alt); --grey-100: var(--up-bg); --grey-200: var(--up-bg);
+  --grey-300: var(--up-ghost); --grey-800: var(--up-ink); --border-light: var(--border); --border-medium: var(--border);
+  --primary: var(--accent);
+}
 
 /* ─── User Header ─── */
 .up-header {
@@ -329,6 +337,24 @@ html[data-theme="dark"] .user-profile-page { --accent: #0066cc; --link: #0066cc;
   scrollbar-width: thin;
   scrollbar-color: var(--up-ghost) transparent;
 }
+
+/* Nothing stands on the right: the left column has the page. */
+.up-columns:has(> .up-col-right:empty) > .up-col-left { width: 100% !important; }
+.up-columns:has(> .up-col-right:empty) > .vp-col-divider { display: none; }
+
+/* Section heads as on the car page (vehicle-profile.css), on this column's own edge */
+.user-profile-page .collapsible-widget--profile__header { min-height: 44px; padding: 8px 12px; }
+.user-profile-page .collapsible-widget--profile__title { font: 600 var(--text-callout)/1.35 var(--font-family); }
+#vehicle-collection > .text-muted { margin: 0; padding: 8px 12px; font: 400 var(--text-callout)/1.35 var(--font-family); color: var(--text-muted); }
+
+/* Builder history: a year, its bar, what it holds */
+.up-year { display: grid; grid-template-columns: 4ch minmax(0, 1fr) minmax(0, 27ch); align-items: center; gap: 12px; padding: 7px 0; }
+.up-year .k-share-bar { max-width: none; margin-top: 0; }
+.up-columns .k-row > .k-label { flex: none; }
+.up-columns .k-row a { color: var(--link); }
+.up-how { margin-top: 12px; }
+.up-how > summary { cursor: pointer; padding-block: 6px; }
+.up-note { margin: 0; padding: 12px; }
 
 /* Reuse vehicle-profile column divider */
 .up-col-divider {
@@ -758,6 +784,9 @@ html[data-theme="dark"] .user-profile-page { --accent: #0066cc; --link: #0066cc;
   .vp-col-divider {
     display: none;
   }
+
+  /* A visitor's phone shows the work first, as the app does. */
+  .up-col-right:has(> .k-section) { order: -1; }
 
   .up-header {
     flex-wrap: wrap;
