@@ -211,7 +211,7 @@ struct BrandArchive: View {
     var body: some View {
         Button { showing = true } label: {
             Label("Find every page · \(name)",systemImage:"text.magnifyingglass")
-                .frame(minHeight:44).multilineTextAlignment(.leading)
+                .frame(minHeight:44).multilineTextAlignment(.leading).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("reader.brand.search")

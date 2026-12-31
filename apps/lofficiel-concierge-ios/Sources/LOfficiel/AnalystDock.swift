@@ -848,7 +848,8 @@ struct AnalystDock: View {
     private var entityBody: some View {
         let isPerson = { if case .entity("person", _) = route { return true }; return false }()
 
-        if entityLoading && entity == nil {
+        let waiting = entityLoading && entity == nil
+        if waiting && isPerson {
             ProgressView().tint(Color.roomInkSoft)
         }
         if let e = entity {
@@ -869,6 +870,8 @@ struct AnalystDock: View {
                     spreadThumbs(for: mine)
                 }
             }
+            // Under what is already there: above it, its going moved the button as a finger came down.
+            if waiting { ProgressView().tint(Color.roomInkSoft) }
             if let e = entity {
                 let sources = e.published.filter { model.book(slug:$0.slug,page:$0.page) != nil }
                 if !sources.isEmpty {
