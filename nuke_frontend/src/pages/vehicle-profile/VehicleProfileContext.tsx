@@ -14,6 +14,7 @@ import { readCachedSession } from '../../utils/cachedSession';
 import { useVehiclePermissions } from '../../hooks/useVehiclePermissions';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
 import { useViewHistory } from '../../hooks/useViewHistory';
+import { useComeBack } from '../../hooks/useComeBack';
 import { useProfileRead } from './profileDocument';
 import { relistedResult } from './relistedResult';
 import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
@@ -614,32 +615,9 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     return () => window.removeEventListener('resize', check);
   }, []);
 
-  // ── Realtime subscriptions ──
+  // ── Photos and work added elsewhere, read again when a signed-in person comes back to the page ──
 
-  useEffect(() => {
-    if (!vehicle?.id) return;
-    const id = vehicle.id;
-    // Debounce realtime refetches: the photo pipeline updates each image row
-    // 2-3 times (pending → processing → completed), so a batch upload fires
-    // hundreds of events. Trailing-edge debounce collapses them into one
-    // refetch per quiet period instead of one full gallery fetch per event.
-    const timers: Record<string, ReturnType<typeof setTimeout>> = {};
-    const debounced = (key: string, fn: () => void, ms = 1500) => {
-      if (timers[key]) clearTimeout(timers[key]);
-      timers[key] = setTimeout(fn, ms);
-    };
-    const channel = supabase
-      .channel(`vp-ctx:${id}`)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'vehicles', filter: `id=eq.${id}` }, () => debounced('vehicle', loadVehicle))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicle_images', filter: `vehicle_id=eq.${id}` }, () => debounced('images', loadVehicleImages))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'timeline_events', filter: `vehicle_id=eq.${id}` }, () => debounced('timeline', loadTimelineEvents))
-      .subscribe();
-    return () => {
-      Object.values(timers).forEach(clearTimeout);
-      supabase.removeChannel(channel);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vehicle?.id]);
+  useComeBack(() => { void loadVehicleImages(); void loadTimelineEvents(); }, Boolean(vehicle?.id && session?.user?.id));
 
   // ── Auction pulse while live: a 30 s read of this vehicle's episodes ──
   // vehicle_events left the supabase_realtime publication on 2026-11-09: decoding every ingest write for Realtime was

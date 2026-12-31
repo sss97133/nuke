@@ -58,7 +58,8 @@ const VehicleProfileInner: React.FC = () => {
   const [showAddEvent, setShowAddEvent] = useState(false);
   const [showAddOrgRelationship, setShowAddOrgRelationship] = useState(false);
   const [showOwnershipClaim, setShowOwnershipClaim] = useState(false);
-  const { lastMemeDrop } = useVehicleMemeDrops(vehicle?.id);
+  // Drops belong to a live stream: without one there is nothing to listen for.
+  const { lastMemeDrop } = useVehicleMemeDrops(ctx.liveSession ? vehicle?.id : null);
 
   // Left column: make all cards collapsible by clicking the header bar.
   // This avoids rewriting every individual card component while keeping behavior consistent.
