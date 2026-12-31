@@ -8,13 +8,15 @@
 -- What: the same keys, columns and price range as idx_vehicles_public_price_cohort, holding only the marked rows. The next
 -- change takes them off the curve from here. No function changes in this file, so nothing reads it until then.
 --
--- Build: CONCURRENTLY; reads and writes continue. It reads the whole table (362,665 pages) to keep about 18,000 rows; the
--- last indexes on vehicles took 52 s and 87 s. It has 110 s, inside the deploy's 120 s. An interrupted build leaves an
--- INVALID index, named by the check below.
+-- Build: CONCURRENTLY; reads and writes continue. It reads the whole table (362,665 pages) to keep at most 18,000 rows; the
+-- last indexes on vehicles took 52 s and 87 s. A concurrent build also waits for the transactions open when each of its
+-- passes ends, and the pg_net worker holds one until its slowest request ends (scheduled jobs allow up to 150 s). Two builds
+-- failed on shorter limits (deploy runs 52793008180 and 52808126383), so this waits up to 3 minutes for a lock and has 15 in
+-- all. An interrupted build leaves an INVALID index, named by the check below.
 -- Contract: supabase/sql/test_vehicles_marked_price_index.sql
 -- Undo: supabase/rollbacks/20261231005845_vehicles_marked_price_index_down.sql
-SET statement_timeout = '110s';
-SET lock_timeout = '60s';
+SET statement_timeout = '15min';
+SET lock_timeout = '3min';
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_vehicles_public_price_not_a_vehicle
   ON public.vehicles (make, model, year)
