@@ -59,6 +59,8 @@ SELECT 'vehicle-photos', 'f/' || n || '.jpg', :'u', jsonb_build_object('size', 1
 \ir ../migrations/20261231142300_photo_file_place.sql
 \ir ../migrations/20261231193700_photo_file_place_every_photo.sql
 \ir ../migrations/20261231193700_photo_file_place_every_photo.sql
+\ir ../migrations/20261231201500_photo_file_address_decodes.sql
+\ir ../migrations/20261231201500_photo_file_address_decodes.sql
 SELECT t_assert((SELECT count(*) FROM photo_file_place_work) = 0 AND (SELECT count(*) FROM cron.job) = 2
   AND (SELECT failure_is_signal FROM job_registry WHERE jobname = 'photo-file-place-watch')
   AND NOT (SELECT failure_is_signal FROM job_registry WHERE jobname = 'photo-file-place'), 'applied twice: two registered jobs, an empty line');
@@ -278,6 +280,20 @@ SELECT t_assert((SELECT count(*) FROM photo_file_place_cuts WHERE object_name = 
   'a way back that names nobody is read by no account');
 RESET ROLE;
 
+-- an address writes some characters of a name in code; the store knows the name itself
+SELECT t_assert((SELECT count(*) = 5 AND bool_and(a.bucket_id = 'b' AND a.object_name = x.name) FROM (VALUES ('a%20b/c.jpg', 'a b/c.jpg'), ('caf%C3%A9%20%281%29.jpg', 'café (1).jpg'),
+    ('100%25.jpg', '100%.jpg'), ('50%.jpg', '50%.jpg'), ('plain-1.jpg', 'plain-1.jpg')) x(coded, name) CROSS JOIN LATERAL photo_file_address('https://x.supabase.co/storage/v1/object/public/b/' || x.coded || '?v=%20') a),
+  'the store''s own name, whatever the address writes in code');
+INSERT INTO vehicle_images (id, user_id, image_url, is_external) VALUES (t_id(80), NULL, 'https://x.supabase.co/storage/v1/object/public/vehicle-photos/f/8%200.jpg', false),
+  (t_id(81), :'u', 'https://x.supabase.co/storage/v1/object/public/vehicle-photos/f/8%201.jpg', true);
+INSERT INTO storage.objects (bucket_id, name, metadata) VALUES ('vehicle-photos', 'f/8 0.jpg', '{"size": 8, "eTag": "\"e80\""}'), ('vehicle-photos', 'f/8 1.jpg', '{"size": 8, "eTag": "\"e81\""}');
+SELECT photo_file_place_line_up_photos(ARRAY[t_id(80)]);
+SELECT t_assert((SELECT object_name = 'f/8 0.jpg' FROM photo_file_place_work WHERE image_id = t_id(80)), 'such a photo goes in line under that name');
+INSERT INTO photo_file_place_work (image_id, user_id, bucket_id, object_name, attempts, due_at) VALUES (t_id(81), :'u', 'vehicle-photos', 'f/8%201.jpg', 2, now() + interval '4 hours');
+\ir ../migrations/20261231201500_photo_file_address_decodes.sql
+SELECT t_assert((SELECT object_name = 'f/8 1.jpg' AND attempts = 0 AND due_at <= now() FROM photo_file_place_work WHERE image_id = t_id(81)), 'and one that waited under the coded name goes on under its own');
+DELETE FROM photo_file_place_work WHERE image_id IN (t_id(80), t_id(81));
+
 -- files that were done before the store's fingerprint was noted get it from the store, those that are not done do not
 UPDATE storage.objects SET metadata = metadata || jsonb_build_object('eTag', '"' || md5('c75') || '"') WHERE name = 'f/75.jpg';
 SELECT t_assert(photo_file_place_settle('vehicle-photos', 'f/75.jpg', 'clean'), 'fixture: 75 is done');
@@ -298,6 +314,10 @@ INSERT INTO platform_config (config_key, config_value) VALUES ('photo_file_place
 UPDATE photo_file_place_work SET state = 'waiting', attempts = 0, due_at = now() - interval '1 minute' WHERE image_id = t_id(6);
 SELECT t_assert((SELECT count(*) FROM photo_file_place_next(20)) = 1, 'before the undo a file is handed out');
 UPDATE photo_file_place_work SET due_at = now() - interval '1 minute' WHERE image_id = t_id(6);
+
+-- undo of the third file: the name as the address writes it
+\ir ../rollbacks/20261231201500_photo_file_address_decodes_down.sql
+SELECT t_assert((SELECT object_name = 'a%20b.jpg' FROM photo_file_address('https://x.supabase.co/storage/v1/object/public/b/a%20b.jpg')), 'as it was before');
 
 -- undo of the second file: what names nobody leaves the line, its way back stays, and the store's fingerprint is still known
 \ir ../rollbacks/20261231193700_photo_file_place_every_photo_down.sql
