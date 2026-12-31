@@ -37,18 +37,26 @@ describe('middleware when the data store cannot be read', () => {
   beforeEach(() => {
     vi.stubEnv('SUPABASE_URL', 'https://example.supabase.co');
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'service-key-for-tests');
-    vi.stubEnv('SUPABASE_ANON_KEY', 'anon');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon');
     vi.resetModules();
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
   describe('/api/v1/vehicle/:id', () => {
-    it('returns the description without the seller\'s phone number or e-mail address, and leaves the VIN alone', async () => {
-      upstream(() => json([{ ...ROW, vin: '7025550148', description: 'Runs well. Call (702) 555-0142 or a@b.invalid' }]));
-      const text = await (await call(`/api/v1/vehicle/${VEH}`))!.text();
-      expect(text).not.toMatch(/555-0142|a@b\.invalid/);
-      expect(text).toContain('Runs well. Call [contact through Nuke] or [contact through Nuke]');
-      expect(text).toContain('7025550148');
+    it.each([[`/api/v1/vehicle/${VEH}`, '*/*'], [`/vehicle/${VEH}`, 'application/json']])('%s returns the description as a signed-out visitor reads it', async (path, accept) => {
+      const fetched = upstream((url) => json(url.includes('/rpc/vehicle_descriptions_read') ? [{ vehicle_id: VEH, description: 'Runs well. Call ****' }] : [{ ...ROW, vin: '7025550148' }]));
+      const body = await (await call(path, accept))!.json();
+      expect(body.data).toEqual({ ...ROW, vin: '7025550148', description: 'Runs well. Call ****' });
+      const [car, words] = fetched.mock.calls as unknown as [string, RequestInit][];
+      // The row is read with the service key, so it never asks for the words themselves.
+      expect(car[0]).not.toContain('description');
+      expect((words[1].headers as Record<string, string>).apikey).toBe('anon');
+      expect(words[0]).toBe(`https://example.supabase.co/rest/v1/rpc/vehicle_descriptions_read?p_vehicle_ids={${VEH}}`);
+    });
+
+    it('answers 503 when only the description cannot be read, and never returns the car as if it had none', async () => {
+      upstream((url) => (url.includes('/rpc/') ? refused(500) : json([ROW])));
+      await expectUnavailable(await call(`/api/v1/vehicle/${VEH}`), 500);
     });
 
     it('answers 404 only when the read worked and found no public vehicle', async () => {
@@ -76,11 +84,11 @@ describe('middleware when the data store cannot be read', () => {
       });
 
     it('serves the vehicle when the read returns its row', async () => {
-      upstream(() => json([ROW]));
+      upstream((url) => json(url.includes('/rpc/') ? [] : [ROW]));
       const res = await call(`/api/v1/vehicle/${VEH}`);
       expect(res!.status).toBe(200);
       const body = await res!.json();
-      expect(body.data).toEqual(ROW);
+      expect(body.data).toEqual({ ...ROW, description: null });
       expect(body.meta.api_url).toBe(`https://nuke.ag/api/v1/vehicle/${VEH}`);
       expect(res!.headers.get('Cache-Control')).toContain('s-maxage=300');
     });
@@ -115,7 +123,7 @@ describe('middleware when the data store cannot be read', () => {
     it('asks the price reader once', async () => {
       const fetched = answers(fact({ outcome: 'unknown' }));
       await call(`/api/v1/vehicle/${VEH}`);
-      expect(fetched).toHaveBeenCalledTimes(2);
+      expect(fetched.mock.calls.filter(([url]) => String(url).includes('rpc/vehicle_price_facts'))).toHaveLength(1);
     });
   });
 

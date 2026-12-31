@@ -10,8 +10,8 @@ import { TABLES } from './tables.mjs';
 
 const run = promisify(execFile); const DAY = 86_400_000;
 
-// One picture as the model gets it: a JPEG of at most 1600 points a side. With an area, that part of the full picture.
-export async function picture(bytes, area) {
+// One picture as the model gets it: a JPEG of at most 1600 points a side, or as small as asked. With an area, that part of the full picture.
+export async function picture(bytes, area, most = 1600) {
   const dir = mkdtempSync(join(tmpdir(), 'nuke-photo-')); const raw = join(dir, 'raw'); const out = join(dir, 'out.jpg');
   try {
     writeFileSync(raw, bytes);
@@ -19,8 +19,8 @@ export async function picture(bytes, area) {
       const { stdout } = await run('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', raw]); const size = (k) => Number(stdout.match(new RegExp(`${k}: (\\d+)`))?.[1]);
       const [w, h] = [size('pixelWidth'), size('pixelHeight')]; const [l, t, r, b] = area.map((x, i) => Math.round(x * (i % 2 ? h : w)));
       await run('sips', ['-s', 'format', 'jpeg', '-c', String(b - t), String(r - l), '--cropOffset', String(t), String(l), raw, '--out', out]);
-      if (Math.max(b - t, r - l) > 1600) await run('sips', ['-Z', '1600', out]);
-    } else await run('sips', ['-s', 'format', 'jpeg', '-Z', '1600', raw, '--out', out]);
+      if (Math.max(b - t, r - l) > most) await run('sips', ['-Z', String(most), out]);
+    } else await run('sips', ['-s', 'format', 'jpeg', '-Z', String(most), raw, '--out', out]);
     return readFileSync(out).toString('base64');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -36,6 +36,13 @@ export function nuke(env, person, store) {
     const body = await res.text(); let json; try { json = JSON.parse(body); } catch { json = null; }
     if (!res.ok || !Array.isArray(json)) throw new Error(`the rows could not be read: ${json?.message ?? `answer ${res.status}`}${json?.hint ? ` (${json.hint})` : ''}`);
     const total = Number.parseInt(res.headers.get('content-range')?.split('/')[1], 10); return { rows: json, total: Number.isNaN(total) ? null : total };
+  };
+  const load = async (address) => { const res = await fetch(address, { signal: AbortSignal.timeout(60_000) }); if (!res.ok) throw new Error(`the photo could not be fetched: answer ${res.status}`); return Buffer.from(await res.arrayBuffer()); };
+  // Photos taken where the person's cars stand that their phone has not handed over yet: a search cannot find those.
+  const notHere = async (from, to) => {
+    const res = await fetch(`${url}/rest/v1/library_inventory?select=user_id&user_id=eq.${person}&gate_verdict=eq.at_site&drain_state=eq.pending${from ? `&creation_date=gte.${from}` : ''}${to ? `&creation_date=lt.${to}` : ''}&limit=1`,
+      { method: 'HEAD', headers: { apikey: own, Authorization: `Bearer ${own}`, Prefer: 'count=exact' }, signal: AbortSignal.timeout(30_000) });
+    const n = Number.parseInt(res.headers.get('content-range')?.split('/')[1], 10); return res.ok && !Number.isNaN(n) ? n : null;
   };
   // What each readable table and column means, in the database's own words.
   const shapes = async () => {
@@ -65,6 +72,15 @@ export function nuke(env, person, store) {
     cars: () => req(`vehicles?select=id,year,make,model,vin&user_id=eq.${person}&deleted_at=is.null&merged_into_vehicle_id=is.null&limit=500`),
     whichAreCars: async (ids) => (await req(`vehicles?select=id&id=in.(${ids.join(',')})`)).map((v) => v.id),
     car: async (id) => (await req(`vehicles?select=id,year,make,model,trim&id=eq.${id}`))[0] ?? null,
+    // The text of a chat as Nuke keeps it, for one that is not on this computer.
+    said: async ({ door, external_id: id }) => {
+      const all = [];
+      for (let more = true; more;) {
+        const part = await req(`agent_chat_turns?select=who,body,said_at,agent_chats!inner()&agent_chats.user_id=eq.${person}&agent_chats.door=eq.${encodeURIComponent(door)}&agent_chats.external_id=eq.${encodeURIComponent(id)}&kind=in.(text,question)&order=seq.asc&limit=1000&offset=${all.length}`);
+        all.push(...part); more = part.length === 1000;
+      }
+      return all;
+    },
     // A file for the person: their own folder of the private bucket, which only they can open.
     keep: async (chat, turn, f) => {
       const path = `${person}/chats/${chat}/${turn.slice(0, 8)}-${f.name.normalize('NFKD').replace(/[^A-Za-z0-9._-]+/g, '-').slice(-100)}`;
@@ -75,12 +91,19 @@ export function nuke(env, person, store) {
     forCar: (car) => ({
       shapes,
       rows: async (path) => read(path, await keyFor(car)),
+      // One photo with what is known about it: this car's, and any other of the person's that person_photo_search gives. Never one marked sensitive.
       photo: async (id, area) => {
-        const { rows: [row] } = await read(`vehicle_images?select=id,image_url,taken_at&id=eq.${id}&vehicle_id=eq.${car}`, await keyFor(car));
-        if (!row?.image_url) return null;
-        const res = await fetch(row.image_url, { signal: AbortSignal.timeout(60_000) }); if (!res.ok) throw new Error(`the photo could not be fetched: answer ${res.status}`);
-        return { data: await picture(Buffer.from(await res.arrayBuffer()), area), taken_at: row.taken_at };
+        const { rows: [row] } = await read(`vehicle_images?select=id,image_url,taken_at&id=eq.${id}&vehicle_id=eq.${car}&is_sensitive=is.false`, await keyFor(car));
+        const known = await rpc('person_photo_around', { p_user: person, p_id: id }).catch((e) => { if (row) return null; throw e; });
+        const address = row?.image_url ?? known?.image_url; if (!address) return null;
+        return { data: await picture(await load(address), area), taken_at: row?.taken_at ?? known?.taken_at ?? null, known };
       },
+      // The person's own photos on any car or none. Which of them a session may learn of is decided in the database.
+      find: async ({ words, from, to, around, on, limit, offset }) => {
+        const rows = await rpc('person_photo_search', { p_user: person, p_words: words, p_from: from, p_to: to, p_around: around, p_vehicle: on === 'this car' ? car : null, p_loose: on === 'no car', p_limit: limit, p_offset: offset });
+        return { rows, total: rows[0]?.total ?? 0, notHere: await notHere(from, to).catch(() => null) };
+      },
+      small: async (address) => picture(await load(address), null, 480),
       // The person's own chats about this car, and theirs alone.
       chats: async ({ words, chat, seq }) => {
         const mine = `user_id=eq.${person}`;

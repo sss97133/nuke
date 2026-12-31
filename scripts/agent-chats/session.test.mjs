@@ -101,6 +101,34 @@ test('the tools answer only their own session, and hand out only files from its 
   await t.close();
 });
 
+test('photos: what a session asks for, and what it is told of each', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'photos-')); const asked = []; const fetched = []; const id = (n) => `40000000-0000-4000-8000-00000000000${n}`;
+  const all = [{ id: id(1), taken_at: '2026-10-15T13:46:00+00:00', vehicle_id: null, car: null, kind: 'detail_closeup', words: 'A red firewall with a rectangular cutout.', lines: null, image_url: 'https://example.invalid/1.jpg', total: 14 },
+    { id: id(2), taken_at: null, vehicle_id: CAR, car: '1977 Chevrolet Blazer', kind: 'part_closeup', words: 'A box.', lines: ['FOUR SEASONS', '35587'], image_url: 'https://example.invalid/2.jpg', total: 14 },
+    { id: id(3), taken_at: '2026-10-14T09:00:00+00:00', vehicle_id: id(9), car: '1966 Ford Mustang', kind: 'other', words: 'A connector.', lines: [], image_url: 'gone', total: 14 }];
+  const known = { ...all[0], near: [{ id: id(3), minutes: -72, car: '1966 Ford Mustang', words: 'A connector.' }, { id: id(4), minutes: 2, car: null, words: 'A tape.' }], cars_near: { '1966 Ford Mustang': 1, 'on no car': 30 }, sorter: { car: '1977 Chevrolet Blazer', band: 'likely' } };
+  let give = { rows: all, total: 14, notHere: 1424 };
+  const nuke = { find: async (q) => { asked.push(q); return give; }, small: async (address) => { fetched.push(address); if (address === 'gone') throw new Error('404'); return 'AAAA'; },
+    photo: async (x) => (x === id(1) ? { data: 'BBBB', taken_at: all[0].taken_at, known } : x === id(2) ? { data: 'BBBB', taken_at: '2026-10-15', known: null } : null) };
+  const t = await serveTools({ car: CAR, folder, nuke, on: {} });
+  const call = async (name, a = {}) => (await (await fetch(t.url, { method: 'POST', headers: { Authorization: `Bearer ${t.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) })).json()).result; const words = (r) => r.content[0].text;
+  const some = words(await call('find_photos', { words: ' measuring, "tape" ', from: '2026-10-01', to: '2026-10-31', on: 'no car' }));
+  assert.deepEqual(asked.pop(), { words: ['measuring', 'tape'], from: '2026-10-01', to: '2026-11-01', around: null, on: 'no car', limit: 20, offset: 0 }, 'the last day counts whole');
+  assert.match(some, /^Photos 1 to 3 of 14, newest first\. 1424 photos taken where their cars stand in that time have not arrived/);
+  assert.match(some, /\n1\. 40000000-0000-4000-8000-000000000001, 2026-10-15T13:46:00\+00:00, on no car, detail_closeup: A red firewall/); assert.match(some, /\n2\. .*, at an unknown time, this car, .*Printed in it: FOUR SEASONS \/ 35587/); assert.match(some, /\n3\. .*, on the 1966 Ford Mustang, other: A connector\.$/);
+  assert.ok(!/example\.invalid/.test(some), 'no address of a picture'); assert.equal(fetched.length, 0);
+  const shown = (await call('find_photos', { around: id(1), show: true, limit: 50, offset: 12 })).content; assert.deepEqual(asked.pop(), { words: null, from: null, to: null, around: id(1), on: 'any', limit: 12, offset: 12 }, 'twelve pictures at most');
+  assert.deepEqual(shown.map((c) => c.type), ['text', 'text', 'image', 'text', 'image', 'text', 'text']); assert.match(shown[0].text, /^Photos 13 to 15 of 14, nearest first/); assert.match(shown[1].text, /^13\. /); assert.match(shown[6].text, /could not be fetched/);
+  await call('find_photos', { on: 'this car', limit: 900 }); assert.equal(asked.pop().limit, 60);
+  for (const a of [{}, { words: '  ' }, { words: 'a 3' }, { on: 'no car' }, { from: 'October' }, { to: '2026-13-40' }, { around: '1 or true' }]) assert.equal((await call('find_photos', a)).isError, true, JSON.stringify(a)); assert.equal(asked.length, 0);
+  give = { rows: [], total: 0, notHere: 22825 }; assert.match(words(await call('find_photos', { words: 'booster label' })), /^No photo fits\..* 22825 photos taken where their cars stand have not arrived/); assert.match(words(await call('find_photos', { words: 'booster', offset: 20 })), /^No more photos\./);
+  give = { rows: [], total: 0, notHere: null }; assert.ok(!/arrived/.test(words(await call('find_photos', { words: 'booster' }))), 'what could not be counted is not said');
+  const one = (await call('car_photo', { image_id: id(1) })).content; assert.equal(one[0].type, 'image');
+  assert.match(one[1].text, /^2026-10-15T13:46:00\+00:00, on no car, .*cutout\.\nTaken around it:\n-72 min, on the 1966 Ford Mustang: A connector\. \(40000000-0000-4000-8000-000000000003\)\n\+2 min, on no car: A tape\. .*\nThe photos of those days: 1 on the 1966 Ford Mustang, 30 on no car\.\nThe program that sorts photos guesses the 1977 Chevrolet Blazer \(likely\)\.$/);
+  assert.equal((await call('car_photo', { image_id: id(2) })).content[1].text, '2026-10-15, this car'); const none = await call('car_photo', { image_id: id(5) }); assert.equal(none.isError, true); assert.match(words(none), /nor one of theirs that can be shown/);
+  await t.close();
+});
+
 test('keys and passwords leave the text, part numbers and figures stay', () => {
   const key = (...p) => p.join(''); const gone = (t, left) => assert.equal(cut(t), left);
   gone(key('PGPASS', 'WORD="a b!c" psql'), 'PGPASSWORD=[key removed] psql'); gone(key('postgres', '://postgres.x:hunter2@db.example.com:5432/p'), 'postgres://postgres.x:[key removed]@db.example.com:5432/p'); gone(key('sb_', 'secret_', 'abcdefghij0123'), '[key removed]');
