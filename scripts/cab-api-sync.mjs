@@ -157,7 +157,7 @@ function buildCanonicalUrl(id, title) {
 
 // "90,300 Miles Shown (5-digit odo)": the comma belongs to the number, and "5-digit" is not a mileage.
 function milesFromText(raw) {
-  const m = String(raw).match(/(\d{1,3}(?:,\d{3})+|\d+(?:\.\d)?(?=\s*k\b)|\d+(?![\d\s-]*digit))\s*(k\b)?/i);
+  const m = String(raw).match(/(\d{1,3}(?:,\d{3})+|\d+(?:\.\d)?(?=\s*k\b)|\d+(?![\d\s-]*digit|\d*X))\s*(k\b)?/i);
   if (!m) return null;
   return Math.round(parseFloat(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1)) || null;
 }

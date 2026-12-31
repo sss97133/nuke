@@ -110,6 +110,6 @@ test('a mileage given as text keeps its comma groups and its k',()=>{
   const at=source.indexOf('function milesFromText(raw)');
   assert(at>0);
   const read=runInNewContext('('+source.slice(at,source.indexOf('\n}\n',at)+2)+')',{});
-  assert.deepEqual(['90k Miles Shown','90,200 Miles','90,300 Miles Shown (5-digit odo)','12.5k','1,204,000','178','650 Miles; new engine','TMU','TMU (5-digit odo)','No Odometer - TMU','23,700 Miles Shown - TMU'].map((t)=>read(t)),
-    [90000,90200,90300,12500,1204000,178,650,null,null,null,23700]);
+  assert.deepEqual(['90k Miles Shown','90,200 Miles','90,300 Miles Shown (5-digit odo)','12.5k','1,204,000','178','650 Miles; new engine','TMU','TMU (5-digit odo)','No Odometer - TMU','9X,XXX Miles Shown - TMU','23,700 Miles Shown - TMU'].map((t)=>read(t)),
+    [90000,90200,90300,12500,1204000,178,650,null,null,null,null,23700]);
 });
