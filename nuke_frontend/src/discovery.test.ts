@@ -224,6 +224,7 @@ describe('discovery faces', () => {
   it('/vehicle/:id canonicalizes to its own URL, not the homepage', async () => {
     const out = await call(`/vehicle/${VEH}`, {
       'rest:vehicles': [{ id: VEH, year: 1983, make: 'GMC', model: 'K2500', trim: 'Sierra Classic', sale_price: 31000 }],
+      vehicle_price_facts: [{ vehicle_id: VEH, outcome: 'unknown', sold_amount: null }],
     });
     expect(out!.body).toContain(`<link rel="canonical" href="https://nuke.ag/vehicle/${VEH}" />`);
     expect(out!.body).toContain('<title>1983 GMC K2500 Sierra Classic | Nuke</title>');
@@ -246,6 +247,7 @@ describe('discovery faces', () => {
         source_url: 'https://bringatrailer.com/listing/1983-gmc-k2500/',
         price_verification: 'verified', sale_truth_role: 'primary',
       }],
+      vehicle_price_facts: [{ vehicle_id: VEH, outcome: 'sold', sold_amount: 27500, sold_on: '2026-10-02', sold_amount_from: 'vehicle_events' }],
       get_make_model_terminal: {
         resolved: true,
         price_distribution: { populated: true, median: 57208, n: 105, observed_at: '2026-11-20T00:00:00Z' },
@@ -296,7 +298,7 @@ describe('discovery faces', () => {
         await gate;
         return Response.json({ resolved: true, price_distribution: { populated: true, median: args.p_year, n: 1 } });
       }
-      if (url.includes('sold:vehicle_events')) { eventReads++; return Response.json([{ sold: [], listing: [] }]); }
+      if (url.includes('listing:vehicle_events')) { eventReads++; return Response.json([{ sold: [], listing: [] }]); }
       if (url.includes('/vehicles?')) return Response.json([{ id: VEH, make: 'Sample', model: 'Alpha', year: 1980 }]);
       return new Response(SHELL);
     }));
