@@ -32,6 +32,7 @@ import crypto from "crypto";
 import fs from "fs";
 import { createClient } from "@supabase/supabase-js";
 import { writeObservation } from "../supabase/functions/_shared/observationWriter.ts";
+import { lotSaleForCar } from "../supabase/functions/_shared/lotSale.ts";
 import { buildCabAuctionCommentRows } from "../supabase/functions/_shared/batAuctionRecord.ts";
 import { requireCabCapture } from "./inspect-cab-snapshot.mjs";
 
@@ -954,6 +955,21 @@ async function createCabApiClient() {
   };
 }
 
+// A lot that ended writes its sale onto a car that already exists as one piece or not at all (lotSaleForCar). A live lot
+// keeps its status: the car is on auction now.
+async function keepCarSale(payload, vehicleId, { sold, ended, usd, day, urls }) {
+  if (!ended && !sold) return;
+  const { data: car, error } = await supabase.from("vehicles")
+    .select("sale_price, sale_date, sale_status, provenance_metadata, listing_url, discovery_url").eq("id", vehicleId).maybeSingle();
+  if (error) throw new Error(`Car sale lookup failed for ${vehicleId}: ${describePgError(error)}`);
+  const sale = lotSaleForCar(car, {
+    sold, usd, day, status: payload.sale_status, sameLot: urls.includes(car?.listing_url) || urls.includes(car?.discovery_url),
+  });
+  if (!sale.sale_status) for (const f of ["auction_outcome", "sold_price", "winning_bid"]) delete payload[f];
+  for (const f of ["sale_price", "sale_date", "sale_status"]) delete payload[f];
+  Object.assign(payload, sale);
+}
+
 /**
  * Full Gold-Standard Extraction for a single Cars & Bids auction ID via
  * /v2/autos/auctions/{id} + /v1/autos/auctions/{id}/comments
@@ -1359,6 +1375,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
   });
 
   if (vehicleId) {
+    await keepCarSale(vehiclePayload, vehicleId, { sold: isSold, ended: isEnded, day: endDateIso, usd: currentBidAmount, urls: [canonicalUrl, lowerUrl] });
     let { error: uErr } = await supabase
       .from("vehicles")
       .update(vehiclePayload)
