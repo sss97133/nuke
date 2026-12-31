@@ -117,6 +117,7 @@
     "globals": "^16.0.0",
     "http-proxy": "^1.18.1",
     "jsdom": "^27.0.1",
+    "parse5": "7.3.0",
     "postcss": "^8.5.34",
     "tailwindcss": "^3.3.5",
     "typescript": "~5.8.3",
