@@ -1,4 +1,4 @@
-import { cursorAt, fromPlace, placeAfter, placeOf } from "./keyset.ts";
+import { cursorAt, fromPlace, placeAfter, placeOf, VALUES_FIRST } from "./keyset.ts";
 
 type Row = { vehicle_id: string; display_price: number | null };
 
@@ -81,4 +81,16 @@ Deno.test("Deals and the other sorts keep their order and still end at a row wit
   equal(placeAfter({ tail: false, after: null }, { vehicle_id: "a", deal_score: null }, "deal_score", true), null);
   equal(placeAfter({ tail: false, after: null }, { vehicle_id: "a", deal_score: 3 }, "deal_score", false), null);
   equal(placeAfter({ tail: false, after: null }, { vehicle_id: "a", deal_score: 3 }, "deal_score", true), { tail: false, after: ["3", "a"] });
+});
+
+Deno.test("price, heat and mileage read rows with a value first; their cursor says when it stands among the rest", () => {
+  equal([...VALUES_FIRST], ["display_price", "heat_score", "mileage"]);
+  for (const column of VALUES_FIRST) {
+    const calls: string[] = [];
+    const q = { not: (c: string) => { calls.push(`not ${c}`); return q; }, order: (c: string) => { calls.push(c); return q; } };
+    fromPlace(q, column, false, placeOf(undefined));
+    equal(calls, [`not ${column}`, column, "vehicle_id"]);
+    equal(cursorAt(null, "a", column), "null::a");
+    equal(placeAfter({ tail: false, after: null }, { vehicle_id: "a", [column]: 3 }, column, false), { tail: true, after: null });
+  }
 });
