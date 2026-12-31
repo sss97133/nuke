@@ -21,7 +21,9 @@ The feature names match the board's (`log_sold_p50_over_ask`, `share_asked_at_or
 with its counts, dates and AUC in `trained_on` and `evaluated_on`.
 
 Limits:
-- A Facebook exit means the listing was missing from a later sweep of the same search. That is not a sale.
+- A Facebook exit means the listing was missing from a later sweep of the same search. That is not a sale. Since 2026-12-23 an
+  ad is opened again and says itself whether it is up, sold or not there (`fb_listing_sightings.state`): fit the next model on
+  `sold` from those looks (`marketplace_ad_survival` folds them), not on this exit.
 - The sale position reads today's fold, which holds sales recorded after a listing was first seen.
 - Craigslist exits (404 on revisit) accrue from 2026-10-15; refit on them once a cohort has a known 7-day fate.
 - The output files hold listing and vehicle ids. Keep them out of the repo.
