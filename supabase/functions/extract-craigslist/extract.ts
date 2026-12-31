@@ -155,6 +155,18 @@ function postHeadingPrice(html: string, url: string, title: string): number | nu
   return Number(match[2].replace(/,/g, ""));
 }
 
+/**
+ * Sellers type "178" in the odometer box and "178k miles" in the text. The text's number is the mileage then.
+ * Only on the same leading digits, and not when the text also gives the box's own number as the miles.
+ */
+function milesInThousands(box: number | null, text: string | null): number | null {
+  if (box === null || box < 1 || box > 999 || !text) return box;
+  const miles = String.raw`\s*(?:(?:original|actual|highway)\s+)?mi(?:les?)?\b`;
+  if (new RegExp(String.raw`(?<![\d.,])${box}${miles}`, "i").test(text)) return box;
+  const m = text.match(new RegExp(String.raw`(?<![\d.,$])${box}(?:\s?k|,(\d{3}))${miles}`, "i"));
+  return m ? box * 1000 + Number(m[1] ?? 0) : box;
+}
+
 export function extractFromHtml(html: string, url: string): CraigslistExtracted {
   // Parse JSON-LD structured data
   const jsonLd = extractJsonLd(html);
@@ -210,7 +222,7 @@ export function extractFromHtml(html: string, url: string): CraigslistExtracted 
     make,
     model,
     price,
-    mileage: attributes.odometer,
+    mileage: milesInThousands(attributes.odometer, description),
     location,
     exterior_color: attributes.paint_color,
     transmission: attributes.transmission,
