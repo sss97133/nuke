@@ -141,14 +141,15 @@ How each layer of a real card ([`fabrication.md`](card-anatomy/reference/fabrica
 |---|---|
 | Rainbow film under the whole sheet | The same film: its colour at a point comes from the angle between the lamp, the cut line there and the eye |
 | Clear inks over the film | Stained glass: each part lets a set share of the picture under it through (`clear` in the face file), colours it less the more it lets through, and throws a coloured shade on the level below |
-| Pressed lines, 0.40 to 0.42 mm apart, another way in every part | Lines cut into the glass at the same spacing, each part with its own direction: waves on the frame, leaf strokes on the ground, rings on the beads |
-| A raised border | A glass frame, bevelled 0.85 mm wide and 0.42 mm high, with its waves between two polished edges |
+| Pressed lines, 0.40 to 0.42 mm apart, another way in every part | Lines cut into the glass at the same spacing: waves on the frame, leaf strokes on the ground, lines and arcs in the subject, each part its own way, and rings on the balls and the kind mark. The shader averages the light across the lines inside each pixel, or a fine line would break into dots |
+| A raised border | A glass frame with polished bevels, 0.62 mm wide and 0.31 mm high, and its waves on the flat between them |
 | Smooth name bar, tab and rule box | Polished see-through bars that also carry Apple's own `.clear` glass, cut to their outlines |
 | Type marks and rarity star | Glass beads on white rims |
 | Lettering and stamp, printed last | Solid ink, laid on last; the light does not move on it |
 
 The card has four levels (sheet; frame, ball and signs; subject; plates and marks). Each bends the picture of the levels under
-it. It leans one degree for each degree the phone leans, under two lamps that stay still, and rests under Reduce Motion.
+it. It leans one degree for each degree the phone leans, until `FoilLight` stops its light (13 to 27 degrees, by direction), under
+two lamps that stay still. It rests under Reduce Motion.
 
 **What is Apple's and what is ours.** `glassEffect` takes an outline and draws a smooth pane in it. It cannot carry cut lines, a
 bevel or a facet, and it blurs a drawing under it (simulator pictures, 2026-12-31). So Apple's glass lies on four
@@ -158,11 +159,13 @@ piece shown alone goes without it. Under Reduce Transparency the plates show wit
 
 | File in `Sources/NukeCapture/GlassCard/` | What it holds |
 |---|---|
-| `glass-card-<key>.json`, `glass-card-<key>-ground.png` | A face: outlines, colours, line recipes, forms, lettering, Apple's panes, and the pieces with their zone numbers. A new face is a new file |
+| `glass-card-<key>.json`, `glass-card-<key>-ground.png` | A face: outlines, colours, line recipes, forms, lettering, Apple's panes, and the pieces with their zone numbers; and the picture of its smooth inks. A new face is these two files, and without the picture nothing is drawn |
+| `GlassCardFace.swift` | Reads a face |
 | `GlassCard.metal` | The line recipes, the forms and the light |
 | `GlassCardScene.swift` | Works a face out once for a size, then lights it for every tilt |
 | `GlassCardView.swift`, `GlassCardScreen.swift` | The card, a piece alone, the page and the close-up |
 | `GlassCardLight.swift` | The phone's tilt, taken from the same light that moves the printed card's foil (`FoilLight`) |
 
-`Bench/GlassCard` is a small app with only these files. `.github/workflows/ios-glass-card.yml` builds it and photographs its
-pages in Apple's simulator, so a change is looked at before it reaches the phone.
+`Bench/GlassCard` is a small app with only these files, the outline reader in `CardEmblem.swift` and a stand-in for `FoilLight`,
+so it does not show how the card follows a phone. `.github/workflows/ios-glass-card.yml` builds it and photographs its pages in
+Apple's simulator when a pull request changes them, so a change is looked at before it reaches the phone.

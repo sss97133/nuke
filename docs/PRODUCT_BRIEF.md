@@ -222,8 +222,9 @@ Not yet decided:
   explored (refractor, cracked ice, etched gold, Superfractor, and Starlight while live). Skylar has not
   confirmed either. Since then, foil that follows the phone's tilt and a foil ladder are in the app
   (`CardFoil.swift`, at rest under Reduce Motion and Low Power), and his 2026-12-04 words above ask for a make's
-  mark that is "accelerometer run". The glass card (2026-12-31) leans one degree for each degree the phone leans, with
-  no parallax, and rests under Reduce Motion. The angle and the parallax are still his to decide.
+  mark that is "accelerometer run". The glass card (2026-12-31) leans one degree for each degree the phone leans. Its
+  parts keep their places, and what shows through the glass shifts a little behind them. It rests under Reduce Motion.
+  The angle and the parallax are still his to decide.
 - **One card or two.** The 2026-12-01 target is one canonical card, and two are in the app. Open question: which
   one is it, and what happens to the other?
 - **The card's shadow.** The one-across printed card sits on a drop shadow (`ExplorePagerCard.swift`, line 556).

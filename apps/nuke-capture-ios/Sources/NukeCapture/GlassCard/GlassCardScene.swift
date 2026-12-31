@@ -40,7 +40,7 @@ final class GlassCardEngine: @unchecked Sendable {
         do {
             rim = try program("glassCardEdgeVertex", "glassCardRim", [.r8Unorm], highest: true)
             edge = try program("glassCardEdgeVertex", "glassCardEdge", [.rgba16Float], depth: true)
-            bake = try program("glassCardQuad", "glassCardBake", [.rg16Float, .rgba8Unorm])
+            bake = try program("glassCardQuad", "glassCardBake", [.rg16Float, .rgba8Unorm, .rgba8Unorm])
             cast = try program("glassCardQuad", "glassCardCast", [.rgba16Float])
             light = try program("glassCardQuad", "glassCardLight", [.rgba16Float])
             show = try program("glassCardQuad", "glassCardShow", [.rgba16Float])
@@ -91,7 +91,7 @@ private struct GlassCardStrip { var first: UInt32; var reach: Float }
 
 /// A window of a card face at one size, ready to be lit.
 final class GlassCardScene: @unchecked Sendable {
-    private struct Level { let index: Int; let slope, owner, shade: MTLTexture }
+    private struct Level { let index: Int; let slope, owner, cut, shade: MTLTexture }
     private struct Outline { let level: Int, part: UInt8, pieces: Range<Int> }
 
     let width: Int, height: Int
@@ -152,7 +152,8 @@ final class GlassCardScene: @unchecked Sendable {
 
         for level in 0 ..< 4 where level == 0 || outlines.contains(where: { $0.level == level }) {
             let mine = outlines.filter { $0.level == level }
-            guard let own = engine.texture(.r8Unorm, w, h, target: false), let slope = engine.texture(.rg16Float, w, h), let owner = engine.texture(.rgba8Unorm, w, h) else { return nil }
+            guard let own = engine.texture(.r8Unorm, w, h, target: false), let slope = engine.texture(.rg16Float, w, h),
+                  let owner = engine.texture(.rgba8Unorm, w, h), let cut = engine.texture(.rgba8Unorm, w, h) else { return nil }
             let sw = 256, sh = max(1, Int((256 * window.height / window.width).rounded()))
             guard let shade = engine.texture(.rgba16Float, sw, sh, levels: 7.clamped(to: 1 ... Int(log2(Double(max(sw, sh)))) + 1)) else { return nil }
             var f = frame
@@ -181,7 +182,7 @@ final class GlassCardScene: @unchecked Sendable {
                     strip(e, reach: 0)
                 }
             }
-            Self.pass(queue, [slope, owner]) { e in
+            Self.pass(queue, [slope, owner, cut]) { e in
                 e.setRenderPipelineState(engine.bake)
                 e.setFragmentBytes(&f, length: MemoryLayout<GlassCardFrame>.stride, index: 0)
                 e.setFragmentBuffer(rows, offset: 0, index: 1)
@@ -202,7 +203,7 @@ final class GlassCardScene: @unchecked Sendable {
                 blit.generateMipmaps(for: shade)
                 blit.endEncoding()
             }
-            levels.append(Level(index: level, slope: slope, owner: owner, shade: shade))
+            levels.append(Level(index: level, slope: slope, owner: owner, cut: cut, shade: shade))
         }
         queue.commit()
     }
@@ -222,7 +223,7 @@ final class GlassCardScene: @unchecked Sendable {
                 e.setFragmentBytes(&f, length: MemoryLayout<GlassCardFrame>.stride, index: 0)
                 e.setFragmentBuffer(rows, offset: 0, index: 1)
                 e.setFragmentBuffer(runs, offset: 0, index: 2)
-                e.setFragmentTextures([picture, lit[1 - (i & 1)], level.shade, rain, level.slope, level.owner], range: 0 ..< 6)
+                e.setFragmentTextures([picture, lit[1 - (i & 1)], level.shade, rain, level.slope, level.owner, level.cut], range: 0 ..< 7)
                 e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
             last = to
