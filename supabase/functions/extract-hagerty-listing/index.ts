@@ -22,10 +22,12 @@ import { findHagertyVehicleId, hagertyListingKey } from '../_shared/listingKey.t
 import { resolveVinRefusal, vinDuplicateRefusal } from './vinDuplicate.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
+import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
+import { recordRevision } from '../_shared/revision.ts';
 import { requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { type HagertySale, type HagertyStatus, hagertyResult, resultColumns } from './result.ts';
+import { type HagertySale, type HagertyStatus, hagertyResult, resultColumns, statedFields } from './result.ts';
 
 // ============================================================================
 // TYPES
@@ -903,12 +905,13 @@ Deno.serve(async (req) => {
 
       // A sale once read stays: a later page that no longer states the figure writes nothing over it, here or on the event below.
       const eventKey = normalizeListingUrlKey(extracted.url) || extracted.listing_uuid;
-      let soldBefore = false;
+      let soldBefore = false, sameLot = matchedBy === 'listing_key' || matchedBy === 'legacy_url';
       if (existingId) {
         const { data: known, error: knownError } = await supabase.from('vehicle_events').select('event_status')
           .eq('vehicle_id', existingId).eq('source_platform', 'hagerty').eq('source_listing_id', eventKey).limit(1);
         if (knownError) throw new Error(`Failed to read the stored result: ${knownError.message}`);
         soldBefore = known?.[0]?.event_status === 'sold';
+        sameLot ||= !!known?.length;
       }
       const keepSale = soldBefore && extracted.status !== 'sold';
       const saleStatus = { sold: 'sold', active: 'available', unsold: 'not_sold', ended: 'ended', unknown: 'ended' }[extracted.status];
@@ -942,7 +945,7 @@ Deno.serve(async (req) => {
 
       if (existingId) {
         // Update existing vehicle
-        let update = supabase.from('vehicles').update(updateFields).eq('id', existingId);
+        let update = supabase.from('vehicles').update(statedFields(updateFields, sameLot)).eq('id', existingId);
         if (resultOnly && extracted.auction_end) {
           // Days after the close the car may be on another auction, or sold on one: this older lot's result stays on its event.
           const end = Date.parse(extracted.auction_end);
@@ -992,6 +995,9 @@ Deno.serve(async (req) => {
           const holder = await resolveVinRefusal(supabase, error!, extracted);
           if (!holder) throw new Error(`Failed to insert vehicle: ${insertMsg}`);
           console.log(`[hagerty] VIN already on vehicle ${holder}; resolved to it without writing to it`);
+          // The pair is kept for relinking; poll-listing-feeds does not ask for a filed pair again.
+          await recordRevision(supabase, { url: extracted.url, missing: ['vehicle_link'], reason: 'duplicate_key', next_action: 'relink', raised_by: 'extract-hagerty-listing',
+            detail: { reason: 'vin_on_another_vehicle', vin: extracted.vin, vin_held_by_vehicle_id: holder } });
           vinDuplicate = true;
           matchedBy = 'vin';
           extracted.vehicle_id = holder;
@@ -1001,7 +1007,7 @@ Deno.serve(async (req) => {
           // vehicle exists now. Update it instead of failing.
           const raced = await findHagertyVehicleId(supabase, listingKey, { keyOnly: true });
           if (!raced) throw new Error(`Failed to insert vehicle: ${error.message}`);
-          const { error: raceUpdateError } = await supabase.from('vehicles').update(updateFields).eq('id', raced.id);
+          const { error: raceUpdateError } = await supabase.from('vehicles').update(statedFields(updateFields, true)).eq('id', raced.id);
           if (raceUpdateError) throw new Error(`Failed to update vehicle: ${raceUpdateError.message}`);
           console.log(`[hagerty] Updated vehicle after insert race: ${raced.id}`);
           matchedBy = 'listing_key';
@@ -1042,6 +1048,11 @@ Deno.serve(async (req) => {
       // Save images - must satisfy vehicle_images_attribution_check
       // Constraint now allows platform-specific sources
       if (extracted.image_urls.length > 0 && targetVehicleId && !vinDuplicate && !resultOnly) {
+        // A new primary clears the mark on the car's other photos (trigger), so the first photo takes it only when no photo has it.
+        const { data: primary, error: primaryError } = await supabase.from('vehicle_images').select('id')
+          .eq('vehicle_id', targetVehicleId).eq('is_primary', true).limit(1);
+        if (primaryError) dbErrors.push(`images: primary photo not read: ${primaryError.message}`);
+        const noPrimary = !primaryError && !primary?.length;
         const imageRecords = extracted.image_urls.slice(0, 100).map((img_url, i) => ({
           vehicle_id: targetVehicleId,
           image_url: img_url,
@@ -1053,7 +1064,7 @@ Deno.serve(async (req) => {
           redaction_level: 'none',
           position: i,
           display_order: i,
-          is_primary: i === 0,
+          is_primary: i === 0 && noPrimary,
           exif_data: {
             source_url: extracted.url,
             discovery_url: extracted.url,
@@ -1061,26 +1072,15 @@ Deno.serve(async (req) => {
           },
         }));
 
-        // Delete existing hagerty/external_import images for this vehicle to avoid duplicates
-        // Includes 'external_import' for backwards compatibility during migration
-        const { error: deleteError } = await supabase
-          .from('vehicle_images')
-          .delete()
-          .eq('vehicle_id', targetVehicleId)
-          .in('source', ['hagerty', 'external_import']);
-        if (deleteError) console.error('Failed to delete existing images:', deleteError?.message || deleteError);
-
-        const { data: insertedImages, error: imgError } = await supabase
-          .from('vehicle_images')
-          .insert(imageRecords)
-          .select('id');
+        // Adds what the car does not hold yet and leaves the rest: a second import used to store every photo again.
+        const { data: insertedImages, error: imgError, skipped } = await insertMissingVehicleImages(supabase, targetVehicleId, imageRecords, { select: 'id' });
 
         if (imgError) {
           console.error('[hagerty] Image save error:', JSON.stringify(imgError));
           dbErrors.push(`images: ${imgError.message || JSON.stringify(imgError)}`);
         } else {
           imagesSaved = insertedImages?.length || 0;
-          console.log(`[hagerty] Saved ${imagesSaved} images for vehicle ${targetVehicleId}`);
+          console.log(`[hagerty] Saved ${imagesSaved} images for vehicle ${targetVehicleId}, ${skipped} already held`);
         }
       }
 

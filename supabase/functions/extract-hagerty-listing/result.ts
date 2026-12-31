@@ -64,3 +64,14 @@ export function resultColumns(status: HagertyStatus, sale: HagertySale | null, l
     ...cited(`lot page: "Sold ${sale.after_end ? 'after ' : ''}for", totalSalePrice ${sale.total}, salePrice ${sale.hammer ?? 'not stated'}`),
   };
 }
+
+/**
+ * What an update of a known car may carry (the shape of settledLotFields for PCarMarket). A field the page leaves out is not an
+ * answer: the car keeps what it has. A mileage of "TMU" parses to NaN, which JSON would send as null, so it is left out too.
+ * Two nulls are answers: the bid of another lot does not stand beside this one, and a price without a day (sale_date comes
+ * only with sale_price) clears the day of an earlier sale.
+ */
+export function statedFields(fields: Record<string, unknown>, sameLot: boolean): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(fields).filter(([k, v]) =>
+    (v !== null && v !== undefined && v !== '' && !Number.isNaN(v)) || k === 'sale_date' || (k === 'high_bid' && !sameLot)));
+}
