@@ -59,11 +59,23 @@ export type Corrections = Record<string, { value: string | null; expected?: stri
 
 /**
  * A sale is one fact: when the corrections carry sale_price, its currency (USD included), day and status go in the same
- * correction, not in the plain update that follows. False when the page states no currency: nothing is assumed, the caller
- * logs the lot.
+ * correction, not in the plain update that follows. `held` is given when the car already holds the page's amount: then only a
+ * different currency is corrected. False when a corrected price has no stated currency: nothing is assumed, the caller logs
+ * the lot.
  */
-export function correctSaleWhole(corrections: Corrections, update: Record<string, any>, currency: string | null): boolean {
-  if (!corrections.sale_price?.value) return true;
+export function correctSaleWhole(
+  corrections: Corrections,
+  update: Record<string, any>,
+  currency: string | null,
+  held?: { sale_price_currency?: string | null },
+): boolean {
+  if (!corrections.sale_price?.value) {
+    if (!held) return true;
+    delete update.sale_price_currency;
+    const label = held.sale_price_currency ?? null;
+    if (currency && currency !== (label ?? "USD").toUpperCase()) corrections.sale_price_currency = { value: currency, expected: label };
+    return true;
+  }
   for (const f of ["sale_date", "sale_status", "auction_outcome"]) {
     if (update[f] == null) continue;
     corrections[f] = { value: String(update[f]), expected: null }; // still here, so the car holds none

@@ -90,7 +90,7 @@ const EXTRACTOR_VERSION = 'extract-bat-core:4.8.0';
 // source of truth means a future column addition can't silently drift and
 // produce inconsistent read-back data across the branches.
 const VEHICLE_MATCH_COLUMNS =
-  "id, year, make, model, listing_title, bat_listing_title, vin, description, description_source, discovery_url, listing_url, listing_source, listing_location, city, state, listing_kind, bat_seller, bat_buyer, bat_location, bat_lot_number, bat_views, bat_watchers, bat_bids, bat_comments, mileage, mileage_source, color, color_source, interior_color, transmission, transmission_source, drivetrain, engine_size, engine_source, body_style, sale_price, high_bid, auction_end_date, reserve_status, sale_status, sale_date, auction_outcome, winning_bid, platform_source";
+  "id, year, make, model, listing_title, bat_listing_title, vin, description, description_source, discovery_url, listing_url, listing_source, listing_location, city, state, listing_kind, bat_seller, bat_buyer, bat_location, bat_lot_number, bat_views, bat_watchers, bat_bids, bat_comments, mileage, mileage_source, color, color_source, interior_color, transmission, transmission_source, drivetrain, engine_size, engine_source, body_style, sale_price, sale_price_currency, high_bid, auction_end_date, reserve_status, sale_status, sale_date, auction_outcome, winning_bid, platform_source";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -2114,6 +2114,7 @@ Deno.serve(async (req) => {
       // refuses a stale expectation). Gap-fills stay in the direct update with their Tetris receipts.
       const SALE_FIELDS = ["sale_price", "sale_status", "auction_outcome", "reserve_status", "high_bid", "sale_date", "auction_end_date", "bat_buyer"];
       const supersede: Corrections = {};
+      const sameAmount = Number(updatePayload.sale_price) > 0 && String(existing?.sale_price) === String(updatePayload.sale_price);
       for (const f of SALE_FIELDS) {
         if (!(f in updatePayload)) continue;
         const cur = (existing as any)?.[f];
@@ -2123,7 +2124,7 @@ Deno.serve(async (req) => {
         supersede[f] = { value: next === null || next === undefined ? null : String(next), expected: String(cur) };
         delete updatePayload[f];
       }
-      if (!correctSaleWhole(supersede, updatePayload, pageMoney.currency)) {
+      if (!correctSaleWhole(supersede, updatePayload, pageMoney.currency, sameAmount ? existing : undefined)) {
         console.warn(`[supersede] ${listingUrlCanonical}: sale_price corrected without a currency, the page states none`);
       }
       if (Object.keys(supersede).length > 0) {

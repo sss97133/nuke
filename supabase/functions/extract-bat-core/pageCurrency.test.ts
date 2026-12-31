@@ -71,3 +71,14 @@ Deno.test("without a corrected price the plain update stays as it was", () => {
   same([correctSaleWhole(c, update, "EUR"), Object.keys(c), Object.keys(update)], [true, ["bat_buyer"], ["sale_price", "sale_price_currency", "sale_date"]]);
   same(correctSaleWhole({ sale_price: { value: null, expected: "61000" } }, {}, null), true); // a price taken off names no currency
 });
+
+Deno.test("the amount is on the car already: only a different currency is corrected, and never in the plain update", () => {
+  const run = (currency: string | null, label: string | null) => {
+    const c: Corrections = {}, update: Record<string, any> = currency && currency !== "USD" ? { sale_price_currency: currency } : {};
+    correctSaleWhole(c, update, currency, { sale_price_currency: label });
+    return [c, update];
+  };
+  same(run("EUR", null), [{ sale_price_currency: { value: "EUR", expected: null } }, {}]);
+  same(run("USD", "EUR"), [{ sale_price_currency: { value: "USD", expected: "EUR" } }, {}]);
+  for (const [page, label] of [["USD", null], ["EUR", "EUR"], [null, "EUR"], [null, null]]) same(run(page, label), [{}, {}]);
+});
