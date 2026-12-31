@@ -56,6 +56,22 @@ Deno.test("the 10,000,000 odometer is no longer written as mileage", () => {
   equal([x.mileage, x.attributes.odometer_raw], [null, "10,000,000"]);
 });
 
+Deno.test("an odometer box filled in thousands takes the miles the text states", () => {
+  const read = (box: string, text: string) => {
+    const x = extractFromHtml(page("classic-vin-manual-truck.html").replace("96,213", box).replace("SAMPLE POSTING TEXT.", text), URL1);
+    return [x.mileage, x.attributes.odometer, x.attributes.odometer_raw];
+  };
+  equal(read("178", "7.3l diesel with 178k miles. Runs"), [178000, 178, "178"]);
+  equal(read("175", "2wd auto v6<br>175K original miles<br>Clean title"), [175000, 175, "175"]);
+  equal(read("160", "Only 160,412 miles."), [160412, 160, "160"]);
+  // a car that has the box's miles, another number, or no miles in the text keeps the box
+  equal(read("178", "178 miles since the rebuild, body has 178k miles")[0], 178);
+  equal(read("25", "Asking $25k, 80k miles on the engine")[0], 25);
+  equal(read("78", "178k miles")[0], 78);
+  equal(read("500", "Barely driven")[0], 500);
+  equal(read("96,213", "96k miles")[0], 96213);
+});
+
 // ---- the queue payload ---------------------------------------------------------------------------------------
 
 Deno.test("the queue row's raw_data carries the attribute block, the post id and the clocks", () => {

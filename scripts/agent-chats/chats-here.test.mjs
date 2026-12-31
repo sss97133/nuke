@@ -49,6 +49,10 @@ test('a hand-checked list stands over the count', () => {
   assert.equal(carsOf({ ...k, cars: { [BLAZER]: { named: 0, calls: 10, alone: 10, timing: 8 } }, calls: 10 })[0].about, false);  // timing its page
 });
 
+test('a chat that reaches Nuke another way is left alone', async () => {
+  const c = computer({ a: [typed('the blazer')], b: [typed('the blazer too')] }); const { rows } = await c.here.changed(namesOf(MINE, MORE), { ...known, checked: { a: false } }); assert.deepEqual(rows.map((r) => r.external_id), ['b']);
+});
+
 test('only what was added is read, what did not land comes again, and another name reads everything again', async () => {
   const c = computer({ a: [typed('the blazer')] }); const cars = namesOf(MINE, MORE); const first = await c.here.changed(cars, known); assert.equal(first.rows.length, 1);
   assert.equal((await c.here.changed(cars, known)).rows.length, 1);  // it was not kept

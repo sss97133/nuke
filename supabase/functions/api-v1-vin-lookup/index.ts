@@ -13,7 +13,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { maskOwnerMoney } from "../_shared/ownerMoney.ts";
 import { requestedVin } from "./vinRequest.ts";
 import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
-import { jsonForReader, ownClosedRows, textForReader, vehicleReader } from "../_shared/vehicleReader.ts";
+import { ownClosedRows, vehicleReader, wordsForReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -133,8 +133,7 @@ Deno.serve(reportUsage(async (req) => {
     const [
       valuationResult,
       listingCountResult,
-      observationsResult,
-      own,
+      seen,
       imagesResult,
       commentDiscoveriesResult,
       descriptionDiscoveriesResult,
@@ -153,11 +152,15 @@ Deno.serve(reportUsage(async (req) => {
         .select("id", { count: "exact", head: true })
         .eq("vehicle_id", vehicle.id),
 
-      // All observations — the full intelligence layer
-      observationsIn(reader.db),
-
-      // What the caller sent about a car that is not theirs, beside what everyone reads
-      ownClosedRows<any>(supabase, reader, auth, observationsIn),
+      // All observations — the full intelligence layer: everyone's rows and what the caller sent about a car that is not theirs.
+      // Null when either could not be read: a count and a newest row of each kind without them would look right and be wrong.
+      Promise.all([observationsIn(reader.db), ownClosedRows<any>(supabase, reader, auth, observationsIn)]).then(([everyones, own]) => {
+        if (everyones.error) throw new Error(everyones.error.message);
+        return { own, rows: [...own, ...(everyones.data || [])].sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at)) };
+      }).catch((error: unknown) => {
+        console.error("VIN lookup answers without the observations:", error);
+        return null;
+      }),
 
       // First 5 images
       reader.db
@@ -168,11 +171,11 @@ Deno.serve(reportUsage(async (req) => {
         .order("position", { ascending: true })
         .limit(5),
 
-      // Comment discoveries — community intelligence. This and the next are read with the service key and masked below:
+      // Comment discoveries — community intelligence. This and the next are read with the service key and checked below:
       // the row policy withholds a reading that holds a contact, and a stranger keeps the rest of it.
       supabase
         .from("comment_discoveries")
-        .select("overall_sentiment, sentiment_score, comment_count, total_fields, raw_extraction, data_quality_score")
+        .select("id, overall_sentiment, sentiment_score, comment_count, total_fields, raw_extraction, data_quality_score")
         .eq("vehicle_id", vehicle.id)
         .order("discovered_at", { ascending: false })
         .limit(1)
@@ -181,7 +184,7 @@ Deno.serve(reportUsage(async (req) => {
       // Description discoveries — extracted specs
       supabase
         .from("description_discoveries")
-        .select("raw_extraction, keys_found, total_fields")
+        .select("id, raw_extraction, keys_found, total_fields")
         .eq("vehicle_id", vehicle.id)
         .order("discovered_at", { ascending: false })
         .limit(1)
@@ -194,46 +197,43 @@ Deno.serve(reportUsage(async (req) => {
         .eq("vehicle_id", vehicle.id),
     ]);
 
-    // Without everyone's rows the count and the newest of each kind would look right and be wrong.
-    if (observationsResult.error) throw new Error(`reading the car's observations failed: ${observationsResult.error.message}`);
-
     // Build observations index by kind
     const observations: Record<string, any> = {};
-    const all: any[] = [...own, ...(observationsResult.data || [])]
-      .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at));
-    for (const obs of all) {
+    for (const obs of seen?.rows ?? []) {
       if (!observations[obs.kind]) {
         observations[obs.kind] = obs;
       }
     }
 
-    // Only what is returned is masked: the first observation of each kind and the two extractions. The caller's own words are not.
-    const theirs = new Set(own.map((r) => r.id));
+    // The words that are returned, each with the row it stands in: the description, the two extractions and the first
+    // observation of each kind. What the caller sent comes back as they wrote it.
+    const theirs = new Set(seen?.own.map((r) => r.id));
     const kinds = Object.keys(observations).filter((k) => !theirs.has(observations[k].id));
-    const [insights, extracted, ...masked] = await jsonForReader(supabase, reader, [
-      commentDiscoveriesResult.data?.raw_extraction ?? null,
-      descriptionDiscoveriesResult.data?.raw_extraction ?? null,
-      ...kinds.map((k) => observations[k].structured_data),
+    const [description, insights, extracted, ...words] = await wordsForReader(supabase, reader, [
+      { words: vehicle.description, relation: "vehicles", id: vehicle.id },
+      { words: commentDiscoveriesResult.data?.raw_extraction, relation: "comment_discoveries", id: commentDiscoveriesResult.data?.id },
+      { words: descriptionDiscoveriesResult.data?.raw_extraction, relation: "description_discoveries", id: descriptionDiscoveriesResult.data?.id },
+      ...kinds.map((k) => ({ words: observations[k].structured_data, relation: "vehicle_observations", id: observations[k].id })),
     ]);
-    kinds.forEach((k, i) => { observations[k] = { ...observations[k], structured_data: masked[i] }; });
+    kinds.forEach((k, i) => { observations[k] = { ...observations[k], structured_data: words[i] }; });
 
     // Owner money is owner-only (#1164): the owner and the service role keep purchase_price, every other API
     // key gets null.
     const response = {
       data: {
         ...maskOwnerMoney(vehicle, userId, isServiceRole),
-        description: await textForReader(supabase, reader, vehicle.description),
+        description,
         valuation: (await readEstimateCurrent(supabase, vehicle.id)) ?? valuationResult.data ?? null,
         counts: {
           listings: listingCountResult.count || 0,
-          observations: all.length,
+          observations: seen ? seen.rows.length : null,
           images: imageCountResult.count || 0,
           comments: commentDiscoveriesResult.data?.comment_count || 0,
         },
         images: imagesResult.data || [],
         // The full intelligence layer
         intelligence: {
-          observations,
+          observations: seen ? observations : null,
           community: commentDiscoveriesResult.data ? {
             sentiment: commentDiscoveriesResult.data.overall_sentiment,
             sentiment_score: commentDiscoveriesResult.data.sentiment_score,
