@@ -6,12 +6,12 @@ DO $$ BEGIN IF current_database() NOT LIKE 'dm_refinement_%' OR to_regclass('pub
 DO $$ BEGIN
   CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE FUNCTION pg_temp.ok(l text, c boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF c IS NOT TRUE THEN RAISE EXCEPTION 'Contract failed: %', l; END IF; RAISE NOTICE 'PASS %', l; END $$;
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY, status text DEFAULT 'active', merged_into_vehicle_id uuid, deleted_at timestamptz, user_id uuid, owner_id uuid,
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, status text DEFAULT 'active', merged_into_vehicle_id uuid REFERENCES public.vehicles(id), deleted_at timestamptz, user_id uuid, owner_id uuid,
   uploaded_by uuid, year int, make text, vin text, mileage int, color text, interior_color text, transmission text, engine_size text, engine_type text, drivetrain text,
   body_style text, fuel_type text, trim text, asking_price numeric, sale_price numeric, city text);
 CREATE TABLE public.field_evidence (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL REFERENCES public.vehicles(id), field_name text NOT NULL,
   proposed_value text NOT NULL, source_type text NOT NULL, source_confidence int, supporting_signals jsonb, status text, UNIQUE (vehicle_id, field_name, source_type, proposed_value));
-CREATE TABLE public.vehicle_merge_proposals (id uuid PRIMARY KEY, primary_vehicle_id uuid, duplicate_vehicle_id uuid, status text, merge_journal jsonb);
+CREATE TABLE public.vehicle_merge_proposals (id uuid PRIMARY KEY, primary_vehicle_id uuid REFERENCES public.vehicles(id), duplicate_vehicle_id uuid REFERENCES public.vehicles(id), status text, merge_journal jsonb);
 -- a trigger that tidies on write, as the live table has
 CREATE FUNCTION public.tidy() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.color := initcap(NEW.color); RETURN NEW; END $$;
 CREATE TRIGGER tidy BEFORE UPDATE OF color ON public.vehicles FOR EACH ROW EXECUTE FUNCTION public.tidy();
