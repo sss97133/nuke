@@ -86,7 +86,7 @@ ALTER TABLE public.photo_file_place_work ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.photo_file_place_cuts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.photo_file_place_work, public.photo_file_place_cuts FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.photo_file_place_work, public.photo_file_place_cuts TO service_role;
-GRANT SELECT ON public.photo_file_place_cuts TO authenticated;
+GRANT SELECT (bucket_id, object_name, original_sha256, clean_sha256, user_id, byte_size, cuts, recorded_at) ON public.photo_file_place_cuts TO authenticated;
 DROP POLICY IF EXISTS photo_file_place_cuts_owner_reads ON public.photo_file_place_cuts;
 CREATE POLICY photo_file_place_cuts_owner_reads ON public.photo_file_place_cuts FOR SELECT TO authenticated
   USING (user_id = (SELECT auth.uid()));
@@ -177,6 +177,7 @@ RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $fn$
 $fn$;
 
 -- Puts the place a file named on its owner's rows that have none. Never on a row whose own hash says it is another photo.
+-- guardrail-allow(testimony-write): photo_file_place_to_rows: fills latitude and longitude only where both are empty, from the photo's own file, as iphoto-intake does; keep and settle call it, no role may call it alone
 CREATE OR REPLACE FUNCTION public.photo_file_place_to_rows(p_bucket text, p_name text)
 RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $fn$
   WITH said AS (

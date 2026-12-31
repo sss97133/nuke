@@ -68,7 +68,8 @@ SELECT t_assert((SELECT count(*) = 11 AND bool_and(NOT has_function_privilege('a
   FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (p.proname LIKE 'photo\_file\_%' OR p.proname IN ('photo_copy_matches', 'photo_first_etag'))),
   'none of the eleven functions answers a visitor or a signed-in account');
 SELECT t_assert(NOT has_table_privilege('anon', 'photo_file_place_cuts', 'SELECT') AND NOT has_table_privilege('anon', 'photo_file_place_work', 'SELECT')
-  AND NOT has_table_privilege('authenticated', 'photo_file_place_work', 'SELECT') AND has_table_privilege('authenticated', 'photo_file_place_cuts', 'SELECT')
+  AND NOT has_table_privilege('authenticated', 'photo_file_place_work', 'SELECT') AND has_column_privilege('authenticated', 'photo_file_place_cuts', 'cuts', 'SELECT')
+  AND NOT has_column_privilege('authenticated', 'photo_file_place_cuts', 'latitude', 'SELECT') AND NOT has_column_privilege('anon', 'photo_file_place_cuts', 'cuts', 'SELECT')
   AND NOT has_table_privilege('service_role', 'photo_file_place_cuts', 'INSERT, UPDATE, DELETE, TRUNCATE')
   AND NOT has_table_privilege('service_role', 'photo_file_place_work', 'INSERT, UPDATE, DELETE, TRUNCATE')
   AND NOT has_table_privilege('authenticated', 'photo_file_place_cuts', 'INSERT, UPDATE, DELETE, TRUNCATE'), 'table grants');

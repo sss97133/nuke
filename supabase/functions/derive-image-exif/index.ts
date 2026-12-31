@@ -208,8 +208,8 @@ async function complete(admin: any, userId: string, body: Record<string, unknown
 // deno-lint-ignore no-explicit-any
 async function place(admin: any, body: Record<string, any>) {
   const key = projectSecretKey()!;
-  const address = (f: StoredFile) =>
-    `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/${[f.bucket_id, ...f.object_name.split("/")].map(encodeURIComponent).join("/")}`;
+  const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+  const path = (f: StoredFile) => [f.bucket_id, ...f.object_name.split("/")].map(encodeURIComponent).join("/");
   const auth = { apikey: key, Authorization: `Bearer ${key}` };
   const deps: PlaceDeps = {
     async rpc(name, args) {
@@ -218,18 +218,19 @@ async function place(admin: any, body: Record<string, any>) {
       return data;
     },
     async get(f, head) {
-      const res = await fetch(`${address(f)}?fresh=${Date.now()}`, { headers: { ...auth, ...(head ? { Range: `bytes=0-${head - 1}` } : {}) } });
+      const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${path(f)}?fresh=${Date.now()}`, {
+        headers: { ...auth, ...(head ? { Range: `bytes=0-${head - 1}` } : {}) } });
       if (!res.ok) { await res.body?.cancel(); throw new Error(`the store answered ${res.status} to the read`); }
       return new Uint8Array(await res.arrayBuffer());
     },
     async put(f, bytes) {
       const headers = { ...auth, "content-type": f.content_type ?? "application/octet-stream", "cache-control": f.cache_control ?? "no-cache" };
-      const res = await fetch(address(f), { method: "PUT", headers, body: bytes as BodyInit });
+      const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${path(f)}`, { method: "PUT", headers, body: bytes as BodyInit });
       await res.body?.cancel();
       if (!res.ok) throw new Error(`the store answered ${res.status} to the replacement`);
     },
     async setAside(f, version) {
-      const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/storage/v1/object/move`, {
+      const res = await fetch(`${SUPABASE_URL}/storage/v1/object/move`, {
         method: "POST", headers: { ...auth, "content-type": "application/json" },
         body: JSON.stringify({ bucketId: f.bucket_id, sourceKey: f.object_name, sourceVersionId: version, destinationBucket: "masters",
           destinationKey: `photo-files/${f.bucket_id}/${f.object_name}/${version}` }),
