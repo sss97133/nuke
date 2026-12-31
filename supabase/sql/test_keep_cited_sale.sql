@@ -47,6 +47,10 @@ CREATE OR REPLACE FUNCTION public.vehicle_sale_price_fx_usd_preferred(p_amount n
   SELECT CASE WHEN p_cur = 'USD' THEN p_amount ELSE round(p_amount * r.rate, 2) END, CASE WHEN p_cur <> 'USD' THEN r.rate END,
          CASE WHEN p_cur <> 'USD' THEN p_date END, CASE WHEN p_cur <> 'USD' THEN 'boe ' || p_cur END, CASE WHEN p_cur <> 'USD' THEN 'boe' END
   FROM (VALUES ('EUR', 1.1918997114), ('CHF', 1.0396928294), ('JPY', 0.0067113207), ('USD', 1)) r(cur, rate) WHERE r.cur = p_cur AND p_date IS NOT NULL $$;
+-- the form the currency guard calls
+CREATE FUNCTION public.vehicle_sale_price_fx_usd_preferred(p_amount numeric, p_cur text, p_date date)
+ RETURNS TABLE (amount_usd numeric, fx_rate numeric, fx_date date, fx_source text, fx_provider text) LANGUAGE sql AS $$
+  SELECT * FROM public.vehicle_sale_price_fx_usd_preferred(p_amount, p_cur, p_date, NULL::text) $$;
 \ir ../migrations/20261230235400_settled_lot_not_active.sql
 \ir ../migrations/20261231001500_auction_status_correctable.sql
 -- auction_event_result_car() as 20261231005330 defines it; the rest of that file needs the lots.
@@ -204,6 +208,26 @@ SELECT pg_temp.ok('a car without a sale keeps its corrections too', (SELECT prov
 UPDATE vehicles SET sale_price = 5000, sale_date = '2026-12-02', sale_status = 'sold' WHERE id = pg_temp.u(26);
 SELECT pg_temp.ok('and takes its first sale', pg_temp.car(26) = '5000|2026-12-02|sold');
 
+-- A re-read lot replaces the sale through the writer. Its currency belongs in that correction: sent in a second request it is refused,
+-- because a label on a cited amount needs a source too.
+CREATE FUNCTION pg_temp.reread(n integer, p_was_cur text, p_was_day date, p_cur text, p_day date) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
+  INSERT INTO vehicles (id, sale_price, sale_date, sale_status, sale_price_currency) VALUES (pg_temp.u(n), 50000, p_was_day, 'sold', p_was_cur);
+  PERFORM correct_vehicle_sale_provenance_batch(jsonb_build_array(jsonb_build_object('vehicle_id', pg_temp.u(n), 'source', '{"type":"page","ref":"https://example.org/lot"}'::jsonb,
+    'corrections', jsonb_build_object('sale_price', '{"value":"61000","expected":"50000"}'::jsonb, 'sale_date', jsonb_build_object('value', p_day, 'expected', p_was_day))
+      || CASE WHEN p_cur IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('sale_price_currency', jsonb_build_object('value', p_cur)) END)), 'contract', 'the page says so'); END $$;
+SELECT pg_temp.reread(30, NULL, '2024-01-10', NULL, '2025-08-13');
+UPDATE vehicles SET sale_price_currency = 'EUR', extractor_version = 'imp:late' WHERE id = pg_temp.u(30);
+SELECT pg_temp.ok('a currency in a second request is refused and counted', pg_temp.money(30) = '61000|-|-|2025-08-13'
+  AND (SELECT offered_currency = 'EUR' FROM cited_sale_refusals WHERE vehicle_id = pg_temp.u(30) AND writer = 'imp:late'));
+SELECT pg_temp.reread(31, NULL, '2024-01-10', 'EUR', '2025-08-13');
+SELECT pg_temp.ok('euros in the same correction, over dollars', pg_temp.money(31) = '61000|EUR|72705.88|2025-08-13');
+SELECT pg_temp.reread(32, 'EUR', '2024-01-10', 'USD', '2025-08-13');
+SELECT pg_temp.ok('dollars over euros, new day', pg_temp.money(32) = '61000|USD|61000|2025-08-13');
+SELECT pg_temp.reread(33, 'EUR', '2024-01-10', 'USD', '2024-01-10');
+SELECT pg_temp.ok('dollars over euros, same day', pg_temp.money(33) = '61000|USD|61000|2024-01-10');
+SELECT pg_temp.reread(34, NULL, NULL, 'EUR', '2025-08-13');
+SELECT pg_temp.ok('euros on a car whose sale had no day', pg_temp.money(34) = '61000|EUR|72705.88|2025-08-13');
+
 -- The undo of a merge: the merge filled an empty day beside a cited amount, unmerge_vehicle() takes it back (its statement of 20261021200000).
 SELECT pg_temp.cited(25, 100, 8000, NULL, 'https://other.example/25');
 UPDATE vehicles SET sale_date = coalesce(sale_date, '2024-05-01') WHERE id = pg_temp.u(25);
@@ -247,7 +271,7 @@ SELECT pg_temp.ok('the log is closed to visitors', NOT has_table_privilege('anon
   AND NOT has_table_privilege('authenticated', 'public.cited_sale_refusals', 'SELECT') AND has_table_privilege('service_role', 'public.cited_sale_refusals', 'SELECT'));
 DO $$ DECLARE r record; BEGIN
   EXECUTE (SELECT count_sql FROM done_checks WHERE key = 'cited-sales-not-overwritten') INTO r;
-  PERFORM pg_temp.ok('the daily count reads it', r.left_n = 6 AND r.of_n = 6);
+  PERFORM pg_temp.ok('the daily count reads it', r.left_n = 7 AND r.of_n = 7);
 END $$;
 
 \ir ../rollbacks/20261231134500_keep_cited_sale_down.sql
