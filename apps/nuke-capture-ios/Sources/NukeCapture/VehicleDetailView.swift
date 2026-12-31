@@ -89,8 +89,6 @@ struct VehicleGalleryImage: Decodable, Identifiable {
     let vision_gate_agent_reasoning: String?  // names the medium → photo vs rendering/receipt (hero pick)
     var is_document: Bool? = nil
     var source: String? = nil
-    var photo_imported_at: String? = nil
-    var photo_listing_url: String? = nil
 
     /// The web gallery's population, applied to a vehicle_images query: the shared database
     /// predicate `vehicle_image_gallery_eligible` (gate null or approved, pending only with proven
@@ -125,9 +123,7 @@ struct VehicleGalleryImage: Decodable, Identifiable {
 
     // Legacy importers copied the import clock into taken_at. It is not a
     // camera date, even though the column's name suggests one.
-    var isImported: Bool {
-        photo_imported_at != nil || source?.lowercased().contains("import") == true
-    }
+    var isImported: Bool { source?.lowercased().contains("import") == true }
     var galleryGroup: String {
         if isImported { return "Listing photos" }
         return taken_at.map { String($0.prefix(10)) } ?? "undated"
