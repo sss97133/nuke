@@ -143,12 +143,12 @@ ON CONFLICT (name) DO NOTHING;
 INSERT INTO public.live_price_value_rule (state, rank, applies, uses, reason, description, citation) VALUES
   ('no_value', 1, 'No value is stored', 'nothing', 'no value yet', 'Jumps are judged against the bid they beat.', 'The no_value_* rows of live_price_look_measure'),
   ('arrived_past_top', 2, 'The standing bid was already above the top when the value was stored', 'nothing', 'value ignored: the bid was already past its top when it arrived', 'Such a value says more about the comparison than the car. Not used for this auction again.', 'Bring a Trailer closes 2026-10-05 to 2026-12-30, 8,408 lots, replayed 2026-12-30: 12 values arrived this way, and 10 of them turned the glass red on an ordinary raise'),
-  ('waits_for_bid', 3, 'The value was stored after the last bid', 'nothing', 'value takes effect at the next bid', 'The glass moves only for a bid or the clock.', 'Bring a Trailer closes 2026-10-05 to 2026-12-30, 8,408 lots, replayed 2026-12-30: a value acting when stored moved the glass with no bid on 177 lots; waiting, on none'),
+  ('waits_for_bid', 3, 'The value was stored after the last bid. With no time for that bid: the standing bid is no higher than when the value was stored', 'nothing', 'value takes effect at the next bid', 'The glass moves only for a bid or the clock.', 'Bring a Trailer closes 2026-10-05 to 2026-12-30, 8,408 lots, replayed 2026-12-30: a value acting when stored moved the glass with no bid on 177 lots; waiting, on none. With every bid time hidden and the standing bid used instead: on 2'),
   ('no_top', 4, 'The value has no top', 'middle', 'no top', 'The middle still judges jumps. The price is never past its market; the last two minutes still glow.', 'Bring a Trailer closes 2026-10-05 to 2026-12-30, replayed 2026-12-30: on 710 cars whose title names a race car, replica, style build or engine swap, 12.6% of bids flare with the middle kept and 15.0% with no value; the aim is 10%'),
   ('in_use', 5, 'Otherwise', 'middle and top', 'value in use', 'The middle judges jumps, the top says past its market.', 'Owner, 2026-12-30: cold is no bid; red hot is the last two minutes or a price past its market; an outsize bid surges, then cools')
 ON CONFLICT (state) DO NOTHING;
 
-CREATE OR REPLACE FUNCTION public.live_price_value(p_valued_at timestamptz, p_top numeric, p_bid_when_valued numeric, p_last_bid_at timestamptz, p_no_top_because text DEFAULT NULL)
+CREATE OR REPLACE FUNCTION public.live_price_value(p_valued_at timestamptz, p_top numeric, p_bid_when_valued numeric, p_last_bid_at timestamptz, p_standing_bid numeric, p_no_top_because text DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE sql
 STABLE
@@ -161,16 +161,17 @@ AS $$
   WHERE CASE r.state
     WHEN 'no_value' THEN p_valued_at IS NULL
     WHEN 'arrived_past_top' THEN p_bid_when_valued > p_top
-    WHEN 'waits_for_bid' THEN p_last_bid_at < p_valued_at
+    -- No time for the last bid: a standing bid above the one stored with the value proves a bid came after it.
+    WHEN 'waits_for_bid' THEN coalesce(p_last_bid_at < p_valued_at, NOT coalesce(p_standing_bid > coalesce(p_bid_when_valued, 0), false))
     WHEN 'no_top' THEN p_top IS NULL OR nullif(btrim(p_no_top_because), '') IS NOT NULL
     ELSE true END
   ORDER BY r.rank
   LIMIT 1
 $$;
-COMMENT ON FUNCTION public.live_price_value(timestamptz, numeric, numeric, timestamptz, text) IS
-  'Which part of a live car''s value the glass may use, and why. From the value''s own row: predicted_at, predicted_high and current_bid (the bid when it was stored). p_top is the higher of predicted_high and the car''s own last sale, passed even when p_no_top_because sets it aside, so an already passed top is still caught. p_no_top_because may come as the board sends it ("no top: engine swap") or bare. p_last_bid_at is the time of a bid (external_auction_bids.bid_timestamp), never a row''s updated_at: a re-read of the page is not a bid.';
-REVOKE ALL ON FUNCTION public.live_price_value(timestamptz, numeric, numeric, timestamptz, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.live_price_value(timestamptz, numeric, numeric, timestamptz, text) TO anon, authenticated, service_role;
+COMMENT ON FUNCTION public.live_price_value(timestamptz, numeric, numeric, timestamptz, numeric, text) IS
+  'Which part of a live car''s value the glass may use, and why. From the value''s own row: predicted_at, predicted_high and current_bid (the bid when it was stored). p_top is the higher of predicted_high and the car''s own last sale, passed even when p_no_top_because sets it aside, so an already passed top is still caught. p_no_top_because may come as the board sends it ("no top: engine swap") or bare. p_last_bid_at is the time of a bid (external_auction_bids.bid_timestamp), never a row''s updated_at: a re-read of the page is not a bid. When it is NULL (a new lot''s bids are not read yet), p_standing_bid, the bid the board shows now, stands in: higher than p_bid_when_valued proves a later bid, anything else waits.';
+REVOKE ALL ON FUNCTION public.live_price_value(timestamptz, numeric, numeric, timestamptz, numeric, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.live_price_value(timestamptz, numeric, numeric, timestamptz, numeric, text) TO anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.live_price_look()
 RETURNS jsonb

@@ -59,24 +59,30 @@ DECLARE
   v jsonb;
 BEGIN
   -- 924S: valued at 40,000 with a top of 18,000; then the 1,000 raise.
-  v := public.live_price_value(valued, 18000, 40000, valued + interval '2 hours');
+  v := public.live_price_value(valued, 18000, 40000, valued + interval '2 hours', 41000);
   ASSERT v->>'state' = 'arrived_past_top' AND v->>'uses' = 'nothing', '924S: ' || v;
   ASSERT pg_temp.rest(41000, 18000, v->>'uses') = 0.11, '924S stays at rest on the 1,000 raise';
   ASSERT pg_temp.rest(41000, 18000, 'middle and top') = 0.80, 'without the rule the same raise turns it red';
-  ASSERT public.live_price_value(valued, 18000, 40000, valued + interval '2 hours', 'race car')->>'state' = 'arrived_past_top',
+  ASSERT public.live_price_value(valued, 18000, 40000, valued + interval '2 hours', 41000, 'race car')->>'state' = 'arrived_past_top',
     'a top set aside for its title is still checked against the bid';
-  ASSERT public.live_price_value(valued, 18000, 18000, valued + interval '2 hours')->>'state' = 'in_use', 'a bid at the top has not passed it';
+  ASSERT public.live_price_value(valued, 18000, 18000, valued + interval '2 hours', 41000)->>'state' = 'in_use', 'a bid at the top has not passed it';
 
-  v := public.live_price_value(valued, 18000, 9000, valued - interval '1 minute');
+  v := public.live_price_value(valued, 18000, 9000, valued - interval '1 minute', 9000);
   ASSERT v->>'state' = 'waits_for_bid' AND v->>'uses' = 'nothing', 'no bid since the value: ' || v;
-  ASSERT public.live_price_value(valued, 18000, 9000, valued)->>'uses' = 'middle and top', 'a bid at that moment or later uses it';
-  ASSERT public.live_price_value(valued, 18000, NULL, valued + interval '1 day')->>'state' = 'in_use', 'valued before the first bid';
-  ASSERT public.live_price_value(NULL, NULL, NULL, valued)->>'state' = 'no_value', 'never valued';
-  v := public.live_price_value(valued, 18000, 9000, valued, 'engine swap');
+  ASSERT public.live_price_value(valued, 18000, 9000, valued, 9500)->>'uses' = 'middle and top', 'a bid at that moment or later uses it';
+  ASSERT public.live_price_value(valued, 18000, NULL, valued + interval '1 day', 500)->>'state' = 'in_use', 'valued before the first bid';
+  -- A new lot's bids are not read yet, so their times are missing.
+  ASSERT public.live_price_value(valued, 18000, 9000, NULL, 9500)->>'state' = 'in_use', 'no time, a higher bid: one came after';
+  ASSERT public.live_price_value(valued, 18000, 0, NULL, 500)->>'state' = 'in_use', 'no time, the first bid came after';
+  ASSERT public.live_price_value(valued, 18000, 9000, NULL, 9000)->>'state' = 'waits_for_bid', 'no time, the same bid: wait';
+  ASSERT public.live_price_value(valued, 18000, 0, NULL, NULL)->>'state' = 'waits_for_bid', 'no time, no bid at all: wait';
+  ASSERT public.live_price_value(valued, 18000, 9000, valued - interval '1 minute', 9500)->>'state' = 'waits_for_bid', 'a known time decides';
+  ASSERT public.live_price_value(NULL, NULL, NULL, valued, 500)->>'state' = 'no_value', 'never valued';
+  v := public.live_price_value(valued, 18000, 9000, valued, 9500, 'engine swap');
   ASSERT v->>'uses' = 'middle' AND v->>'reason' = 'no top: engine swap', 'the reason is said: ' || v;
-  ASSERT public.live_price_value(valued, 18000, 9000, valued, 'no top: engine swap') = v, 'the board''s own wording is not doubled';
+  ASSERT public.live_price_value(valued, 18000, 9000, valued, 9500, 'no top: engine swap') = v, 'the board''s own wording is not doubled';
   ASSERT pg_temp.rest(30000, 18000, v->>'uses') = 0.11, 'no top, never past its market';
-  ASSERT public.live_price_value(valued, NULL, 9000, valued)->>'reason' = 'no top', 'an empty top needs no reason';
+  ASSERT public.live_price_value(valued, NULL, 9000, valued, 9500)->>'reason' = 'no top', 'an empty top needs no reason';
 END $$;
 RESET ROLE;
 DO $$ BEGIN
