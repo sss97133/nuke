@@ -316,6 +316,10 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     One writer of this store is live (from `20261230193000`): `fold_photo_evidence(person)`, called the same way. It works
     its rows out from what is stored and takes none from its caller. First step: which car each phone album stands for
     (`v_photo_album_cars`).
+  - What people say in auction comments about having had the car (from `20261231085500`): `land_comment_ownership_claims(comment
+    ids)` is the only writer of `ownership_claim_v1` rows. It takes comments, not claims: it reads each one itself and files,
+    supersedes, withdraws or moves what it says. The job `comment-ownership-walk` calls it. After a change of its rules
+    (`evidence_claim_patterns`), set the walk back with the statement at the top of that migration; do not file such a row yourself.
   - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
     whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
     `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its
