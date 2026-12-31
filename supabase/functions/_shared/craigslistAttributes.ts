@@ -126,7 +126,23 @@ export interface CraigslistCapture {
   /** Archive receipt, carried only by the fetching extractor. Not the processing clock. */
   source_capture?: { snapshot_id: string; observed_at: string };
   asking_price?: number | null;
+  /** The ISO code the page states for asking_price, in the same offer. Absent when it states none. */
+  asking_currency?: string;
   seller_class?: CraigslistSellerClass;
+}
+
+/** A currency as a page writes it down: three capitals. A symbol or a word is not a code. */
+export function isCurrencyCode(v: unknown): v is string {
+  return typeof v === "string" && /^[A-Z]{3}$/.test(v);
+}
+
+/**
+ * The unit an ad's record carries beside its amount: the ISO code the page states in the same offer, and the page that
+ * states it. An amount whose page states none clears the last one, which belonged to another amount.
+ */
+export function statedCurrency(currency: string | null | undefined, snapshotId: string): { currency_code: string | null; currency_source: string | null } {
+  return currency ? { currency_code: currency, currency_source: `craigslist offers.priceCurrency, page ${snapshotId}` }
+    : { currency_code: null, currency_source: null };
 }
 
 // ─── text helpers ────────────────────────────────────────────────────────
@@ -507,7 +523,11 @@ export function pickCapture(obj: unknown): CraigslistCapture | null {
     if (parsed && parsed.value === seller.value) capture.seller_class = parsed;
   }
   const price = o.asking_price ?? o.price;
-  if (typeof price === "number" && Number.isFinite(price) && price >= 0) capture.asking_price = price;
+  if (typeof price === "number" && Number.isFinite(price) && price >= 0) {
+    capture.asking_price = price;
+    const currency = o.asking_price == null ? o.price_currency : o.asking_currency;
+    if (isCurrencyCode(currency)) capture.asking_currency = currency;
+  }
   const place = o.place && typeof o.place === "object" ? cleanPlace(o.place as Record<string, unknown>) : null;
   if (place) capture.place = place;
   return captureHasContent(capture) ? capture : null;
@@ -523,5 +543,6 @@ export function captureFields(obj: unknown): Record<string, unknown> {
     ...(c.seller_class ? { seller_class: c.seller_class } : {}),
     ...(c.source_capture ? { source_capture: c.source_capture } : {}),
     ...(c.asking_price !== undefined ? { asking_price: c.asking_price } : {}),
+    ...(c.asking_currency ? { asking_currency: c.asking_currency } : {}),
     ...(c.place ? { place: c.place } : {}) } : {};
 }
