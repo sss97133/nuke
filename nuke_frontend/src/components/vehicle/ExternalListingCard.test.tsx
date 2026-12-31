@@ -47,6 +47,19 @@ it('shows a captured publisher result when no auction episode exists, with sourc
  expect(container.textContent).toContain('not independently verified');
  expect(container.querySelector('a[href$="/observation/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]')).not.toBeNull();
 });
+it('shows the kept episode, not a duplicate of it still marked active with the same close', async () => {
+ const kept = listing({ event_status: 'sold', final_price: 14000, metadata: { currency: 'USD' } });
+ fixture.rows = [kept, listing({ id: '00000000-0000-4000-8000-000000000003', event_status: 'active', current_price: 10000,
+  duplicate_of_event_id: kept.id, metadata: { currency: 'USD' } })]; await render();
+ expect(container.textContent).toContain('SOLD'); expect(container.textContent).toContain('$14,000');
+ expect(container.textContent).not.toContain('ACTIVE');
+});
+it('keeps a duplicate-marked row when the episode it points at is not in the list, or is a duplicate too', async () => {
+ const alone = listing({ event_status: 'sold', final_price: 14000, metadata: { currency: 'USD' }, duplicate_of_event_id: 'on-another-car' });
+ fixture.rows = [alone]; await render(); expect(container.textContent).toContain('$14,000');
+ fixture.rows = [{ ...alone, duplicate_of_event_id: 'b' }, { ...alone, id: 'b', duplicate_of_event_id: alone.id }];
+ await act(async () => root.render(<ExternalListingCard key="pair" vehicleId={vehicleId} />)); expect(container.textContent).toContain('$14,000');
+});
 it('keeps sold-with-undisclosed-price distinct from unsold', async () => {
  fixture.rows = []; fixture.history = [native({ reported_amount: null })]; await render();
  expect(container.textContent).toContain('reports sold'); expect(container.textContent).toContain('Sale amount not stated');

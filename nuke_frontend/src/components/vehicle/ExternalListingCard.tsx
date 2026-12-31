@@ -114,10 +114,13 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
         event_status: String(r?.event_status || '').trim(),
       }))
       .filter((r: any) => r.source_platform && r.source_url);
+    // A row marked as a duplicate is left out only when the episode it duplicates is in this list itself.
+    const kept = new Set(arr.filter((r: any) => !r.duplicate_of_event_id).map((r: any) => r.id));
+    const episodes = arr.filter((r: any) => !kept.has(r.duplicate_of_event_id));
 
     // Dedupe by normalized URL (old pipelines could insert duplicates).
     const byKey = new Map<string, VehicleEvent>();
-    for (const row of arr) {
+    for (const row of episodes) {
       const key = normalizeListingUrlKey(row.source_url);
       if (!key) continue;
 
