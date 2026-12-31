@@ -1,5 +1,6 @@
 -- Contract of 20261231005851_profile_later_sale, on an empty disposable database: the patch, its undo, who may call it, and the
--- words for a private sale. The later-lot branch holds no fixture here: it was read over the 372 real cars (see the PR).
+-- words for a private sale. The later-lot rule holds no fixture here: production reads it daily on real cars (done_checks
+-- later-sale-rule-holds). Here only that both counts run, and that a car with other facts is counted as changed, not as broken.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF current_database() NOT LIKE 'dm_refinement_%' OR to_regclass('public.vehicles') IS NOT NULL THEN RAISE EXCEPTION 'Requires an empty disposable database'; END IF;
@@ -15,6 +16,8 @@ CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
   currency_code text, duplicate_of_event_id uuid, identity_check text, source_suspect text[], sale_truth_role text, sale_outcome text, metadata jsonb);
 CREATE FUNCTION public.vehicle_sold_event_source(uuid, numeric) RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb';
 CREATE FUNCTION public.vehicle_sale_price_untrusted(uuid, numeric) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';
+CREATE TABLE public.done_checks (key text PRIMARY KEY, expectation text NOT NULL CHECK (length(btrim(expectation)) BETWEEN 12 AND 200), said_done_in text NOT NULL, stall_days int NOT NULL,
+  count_sql text NOT NULL CHECK (count_sql ~* '^\s*(select|with)\s' AND position(';' in count_sql) = 0), closed_at timestamptz, closed_reason text CHECK (length(btrim(closed_reason)) >= 20));
 GRANT USAGE ON SCHEMA public TO anon; GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon;
 -- The profile reader is a stand-in that holds production's text at the place the migration edits.
 CREATE FUNCTION public.vehicle_profile_read(p_vehicle_id uuid) RETURNS jsonb LANGUAGE plpgsql STABLE AS $function$
@@ -30,6 +33,13 @@ CREATE TEMP TABLE was AS SELECT pg_get_functiondef('public.vehicle_profile_read(
 
 \ir ../migrations/20261231005851_profile_later_sale.sql
 \ir ../migrations/20261231005851_profile_later_sale.sql
+
+DO $$ DECLARE l bigint; o bigint; BEGIN
+  EXECUTE (SELECT count_sql FROM public.done_checks WHERE key = 'later-sale-rule-holds') INTO l, o;
+  ASSERT l = 0 AND o = 0, 'no known car here: nothing is called broken';
+  EXECUTE (SELECT count_sql FROM public.done_checks WHERE key = 'later-sale-examples-current') INTO l, o;
+  ASSERT l = o AND o = 10, 'every example is called changed';
+END $$;
 
 INSERT INTO public.vehicles (id, sale_status, sale_price, is_public, provenance_metadata)
 SELECT ('00000000-0000-0000-0000-00000000000' || k)::uuid, s, p, pub, m::jsonb FROM (VALUES
@@ -56,5 +66,6 @@ RESET ROLE;
 \ir ../rollbacks/20261231005851_profile_later_sale_down.sql
 DO $$ BEGIN
   ASSERT pg_get_functiondef('public.vehicle_profile_read(uuid)'::regprocedure) = (SELECT d FROM was), 'undo restores the text';
+  ASSERT (SELECT bool_and(closed_at IS NOT NULL) FROM public.done_checks), 'the undo stops both counts';
   ASSERT to_regprocedure('public.vehicle_recorded_sale_claim(uuid)') IS NULL AND to_regprocedure('public.vehicle_later_sales(uuid[])') IS NULL, 'undone';
 END $$;

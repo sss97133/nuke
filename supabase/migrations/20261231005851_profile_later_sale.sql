@@ -102,6 +102,56 @@ COMMENT ON FUNCTION public.vehicle_recorded_sale_claim(uuid) IS
 REVOKE ALL ON FUNCTION public.vehicle_recorded_sale_claim(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.vehicle_recorded_sale_claim(uuid) TO anon, authenticated, service_role;
 
+-- The rule is read once a day on 10 real cars, one row each for a different condition. Each was chosen because its answer changes
+-- when that condition is taken out of the rule (2026-12-31). facts is a mark over the car's own row, its lots and the trust answer:
+-- a car whose facts change leaves the first count and enters the second, so new data is not reported as a broken rule.
+INSERT INTO public.done_checks (key, expectation, said_done_in, stall_days, count_sql) VALUES
+  ('later-sale-rule-holds', 'Known cars with unchanged facts still get the same later sale, or none, from vehicle_later_sales.', '#6013', 0,
+   $q$WITH want(car, why, asked, amount, unit, sold_on, facts) AS (VALUES
+        ('30671b0e-863e-419c-aa83-30f5f319087a'::uuid, 'a plain later sale, with its day'::text, 346000::numeric, 346000::numeric, 'USD'::text, '2024-08-17'::date, 'bb6139b26ac9a2355e7537304ecc70fc'::text),
+        ('0f479678-3375-4f03-86d7-a5155d22a62c', 'own auction day when no unsold lot is dated', 175000, 175000, 'USD', '2024-05-05', 'ee578008cb98b0e0c68cceb01194315c'),
+        ('33bba849-709a-4dd7-a961-c14bb53f7d73', 'no recorded currency', 47300, 47300, NULL, NULL, '3e26d704af761bed0a554b74e894ce00'),
+        ('1451cf2b-ed28-4d11-b741-1b3dd21cad9a', 'no day where the row holds the first day of the auction', 902000, 902000, 'USD', NULL, '3d6d2b295d142b3312e99b49c85c966b'),
+        ('98b0d3de-b085-4fd5-8fdb-b5c5cc6efe67', 'unsold lot dated only by sold_at', 192500, NULL, NULL, NULL, '8b53c47ac8ecd019b7db0fa1f1041878'),
+        ('1184b909-6df5-448b-962a-86bdc7c60689', 'two prices on the newest day', 49500, NULL, NULL, NULL, '06e84b4c5a365b0652b9d7d854c9337c'),
+        ('3ee59381-1d16-4ece-ad1f-ac26c38948b0', 'a row marked as an ask', 20600, NULL, NULL, NULL, '248b622f46d2b26df9b0dc9aa9e4fedb'),
+        ('2b2d146f-19f2-4985-8a49-32d63a23f5b2', 'a row marked as a duplicate', 59000, NULL, NULL, NULL, '375bc6a01fc34ee5415752eba6645767'),
+        ('076fe709-c185-4046-ba01-abc35eb85a91', 'a price the trust check refuses', 30800, NULL, NULL, NULL, '88cfaeb9261619dcad79fecdb9738695'),
+        ('1a158c6f-cd0e-4e25-9c3b-a5d37e4739c7', 'a price with a low trust mark', 48500, NULL, NULL, NULL, 'c4c6acd54dcc2b95642bb5f48e925806')),
+      now AS (SELECT w.*, w.facts = f.mark AS same, (a.amount, a.currency_code, a.sold_on) IS DISTINCT FROM (w.amount, w.unit, w.sold_on) AS other
+        FROM want w CROSS JOIN LATERAL (SELECT md5(concat_ws('|', (SELECT jsonb_build_array(v.is_public, v.deleted_at IS NULL, v.merged_into_vehicle_id IS NULL, v.sale_status, v.auction_outcome,
+                       to_char(v.auction_end_date::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD'))::text FROM public.vehicles v WHERE v.id = w.car),
+                (SELECT string_agg(jsonb_build_array(e.event_type, e.sale_outcome::text, e.event_status, e.final_price, e.currency_code, rtrim(e.source_url, '/'), e.source_platform,
+                       e.duplicate_of_event_id IS NULL, e.identity_check, e.source_suspect, e.sale_truth_role, e.sold_at_precision, e.metadata->>'sold_at_precision',
+                       e.metadata ? 'sold_at_method', to_char(e.sold_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), to_char(e.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'),
+                       (e.sold_at AT TIME ZONE 'UTC')::date > current_date)::text, chr(59) ORDER BY e.id) FROM public.vehicle_events e WHERE e.vehicle_id = w.car),
+                public.vehicle_sale_price_untrusted(w.car, w.asked)::text)) AS mark) f
+        LEFT JOIN public.vehicle_later_sales(ARRAY(SELECT car FROM want)) a ON a.vehicle_id = w.car)
+      SELECT count(*) FILTER (WHERE other) AS left_n, count(*) AS of_n FROM now WHERE same$q$),
+  ('later-sale-examples-current', 'The example cars of later-sale-rule-holds still have the facts they were chosen for; replace those that changed.', '#6013', 30,
+   $q$WITH want(car, why, asked, amount, unit, sold_on, facts) AS (VALUES
+        ('30671b0e-863e-419c-aa83-30f5f319087a'::uuid, 'a plain later sale, with its day'::text, 346000::numeric, 346000::numeric, 'USD'::text, '2024-08-17'::date, 'bb6139b26ac9a2355e7537304ecc70fc'::text),
+        ('0f479678-3375-4f03-86d7-a5155d22a62c', 'own auction day when no unsold lot is dated', 175000, 175000, 'USD', '2024-05-05', 'ee578008cb98b0e0c68cceb01194315c'),
+        ('33bba849-709a-4dd7-a961-c14bb53f7d73', 'no recorded currency', 47300, 47300, NULL, NULL, '3e26d704af761bed0a554b74e894ce00'),
+        ('1451cf2b-ed28-4d11-b741-1b3dd21cad9a', 'no day where the row holds the first day of the auction', 902000, 902000, 'USD', NULL, '3d6d2b295d142b3312e99b49c85c966b'),
+        ('98b0d3de-b085-4fd5-8fdb-b5c5cc6efe67', 'unsold lot dated only by sold_at', 192500, NULL, NULL, NULL, '8b53c47ac8ecd019b7db0fa1f1041878'),
+        ('1184b909-6df5-448b-962a-86bdc7c60689', 'two prices on the newest day', 49500, NULL, NULL, NULL, '06e84b4c5a365b0652b9d7d854c9337c'),
+        ('3ee59381-1d16-4ece-ad1f-ac26c38948b0', 'a row marked as an ask', 20600, NULL, NULL, NULL, '248b622f46d2b26df9b0dc9aa9e4fedb'),
+        ('2b2d146f-19f2-4985-8a49-32d63a23f5b2', 'a row marked as a duplicate', 59000, NULL, NULL, NULL, '375bc6a01fc34ee5415752eba6645767'),
+        ('076fe709-c185-4046-ba01-abc35eb85a91', 'a price the trust check refuses', 30800, NULL, NULL, NULL, '88cfaeb9261619dcad79fecdb9738695'),
+        ('1a158c6f-cd0e-4e25-9c3b-a5d37e4739c7', 'a price with a low trust mark', 48500, NULL, NULL, NULL, 'c4c6acd54dcc2b95642bb5f48e925806')),
+      now AS (SELECT w.*, w.facts = f.mark AS same, (a.amount, a.currency_code, a.sold_on) IS DISTINCT FROM (w.amount, w.unit, w.sold_on) AS other
+        FROM want w CROSS JOIN LATERAL (SELECT md5(concat_ws('|', (SELECT jsonb_build_array(v.is_public, v.deleted_at IS NULL, v.merged_into_vehicle_id IS NULL, v.sale_status, v.auction_outcome,
+                       to_char(v.auction_end_date::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD'))::text FROM public.vehicles v WHERE v.id = w.car),
+                (SELECT string_agg(jsonb_build_array(e.event_type, e.sale_outcome::text, e.event_status, e.final_price, e.currency_code, rtrim(e.source_url, '/'), e.source_platform,
+                       e.duplicate_of_event_id IS NULL, e.identity_check, e.source_suspect, e.sale_truth_role, e.sold_at_precision, e.metadata->>'sold_at_precision',
+                       e.metadata ? 'sold_at_method', to_char(e.sold_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'), to_char(e.ended_at AT TIME ZONE 'UTC', 'YYYY-MM-DD'),
+                       (e.sold_at AT TIME ZONE 'UTC')::date > current_date)::text, chr(59) ORDER BY e.id) FROM public.vehicle_events e WHERE e.vehicle_id = w.car),
+                public.vehicle_sale_price_untrusted(w.car, w.asked)::text)) AS mark) f
+        LEFT JOIN public.vehicle_later_sales(ARRAY(SELECT car FROM want)) a ON a.vehicle_id = w.car)
+      SELECT count(*) FILTER (WHERE same IS NOT TRUE) AS left_n, count(*) AS of_n FROM now$q$)
+ON CONFLICT (key) DO NOTHING;
+
 DO $patch$
 DECLARE
   target constant regprocedure := 'public.vehicle_profile_read(uuid)'::regprocedure;

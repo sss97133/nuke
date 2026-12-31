@@ -30,6 +30,9 @@ BEGIN
   EXECUTE replace(body, o1, n1);
 END
 $undo$;
+-- Their readings stay.
+UPDATE public.done_checks SET closed_at = now(), closed_reason = 'The migration that added it was rolled back.'
+ WHERE key IN ('later-sale-rule-holds', 'later-sale-examples-current') AND closed_at IS NULL;
 DROP FUNCTION IF EXISTS public.vehicle_recorded_sale_claim(uuid);
 -- Search cards call this one too; without it they keep the unsold lot's word.
 DROP FUNCTION IF EXISTS public.vehicle_later_sales(uuid[]);
