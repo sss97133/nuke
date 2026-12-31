@@ -207,7 +207,10 @@ are supposed to be in the same manner of fabrication as the pokemon cards", with
 "different finishes in different areas" (1:52 AM AST), and then "Start Liquid Glass" (7:12 AM AST), to a proposal to
 build them in SwiftUI as a set of their own. The first face is in the app under Account, "Liquid Glass card": zone words, no
 car data, not in the Cars tab. How it is made is in
-[`docs/design/LIQUID_GLASS_CARD.md`](design/LIQUID_GLASS_CARD.md). He has not judged it yet.
+[`docs/design/LIQUID_GLASS_CARD.md`](design/LIQUID_GLASS_CARD.md). After its first pictures and clip (about 9:06 AM AST) he
+wrote "its pretty much developing in the right directiom" and asked whether the set could go to a real printer; what each
+layer would need for that is in [`fabrication.md`](design/card-anatomy/reference/fabrication.md), section 6. He had not seen
+the card on a phone then.
 
 Not yet decided:
 - **Size proportions.** `NukeVehicleCard` now has six sizes (feed, board, tile, row and two for search) rather

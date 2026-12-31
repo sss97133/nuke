@@ -155,6 +155,33 @@ not name the border.
 - Where the confetti pattern sits on the 2026 reprints.
 - The exact spark pattern of the one-character subset.
 
+## 6. What a printer needs for each layer
+
+Skylar, 2026-12-31, about 9:06 AM AST, on the drawn pieces: "so would these be in theory ready to send to a real printer to
+produce? the different layers need print rules and such". Not yet. The pieces kit of that day (1,353 pieces, not in this
+repository) holds every layer apart, but it was drawn for a screen. In press order:
+
+| Layer | What a shop asks for | What the kit holds |
+|---|---|---|
+| Hologram film | foil board in the right pattern | the pattern of each print ([`finishes.md`](finishes.md), section 2) |
+| White ink | a file of its own in a spot colour, covering everything the foil must not show through `[F9]` | a layer of its own in the drawing code, not exported |
+| Colour | the four process inks, run past the cut line (`[F9]` asks for bleed and gives no amount) | vectors in millimetres, in screen colours, ending at the cut line |
+| Texture | a plate of its own (section 1.1) | the line direction and spacing of each textured part in the drawing code, not exported |
+| Clear coat | over the whole sheet | nothing to draw |
+| Stamp | a file of its own with solid shapes, 3 mm or more inside the cut `[F11]` | a vector of its own |
+| Cut | the card's outline and a sheet layout | the outline |
+
+**Sheet.** The one published figure is 11 x 11 = 121 cards ([`finishes.md`](finishes.md), section 1.1). Side by side they take
+693 x 968 mm. A1 (594 x 841 mm) is too small for that, and A0 (841 x 1189 mm) is larger than a 40-inch press takes
+(720 x 1020 mm `[F8]`).
+
+**Fine lines.** The pressed lines repeat every 0.40 mm (section 1.2), so a line is about 0.2 mm wide. Shops state limits for foil and
+spot gloss, not for texture: at least 0.5 pt, 0.18 mm `[F11]`, or at least 1 pt, 0.35 mm `[F10]`. A maker of refraction plates
+works at 0.15 mm (section 1.1). The texture is therefore a job for a shop that makes such plates `[reading]`.
+
+`[unknown]` until a shop is chosen: how far the colour runs past the cut, how far the white stays back from the edge of the colour,
+and how much the layers may shift against each other.
+
 ## Sources
 
 | # | Source |
@@ -166,3 +193,7 @@ not name the border.
 | F5 | Clip of the twelve Japanese special art cards of the 30th set: https://www.bilibili.com/video/BV1uisV6pEY5/ |
 | F6 | The set notes quoted in `finishes.md`, section 2.3, and the publisher's page: https://tcg.pokemon.com/en-us/expansions/30th-celebration/ |
 | F7 | US patent 5,762,379 (Serigraph): https://patents.google.com/patent/US5762379A/en |
+| F8 | Heidelberg, Speedmaster CD 102, "Max. sheet size 720 mm x 1,020 mm (28.35 in x 40.16 in)", read in the page's search entry (the data sheet answered 404): https://heidelberg.com/cn/zh/products/press/sheetfed_offset/spedmaster_cd_102/technical_data___equipment_8/technical_data___equipment_16.jsp |
+| F9 | QinPrinting, files for holographic paper: https://www.qinprinting.com/blog/how-to-prepare-print-ready-files-for-holographic-paper-printing/ |
+| F10 | 4OVER4, lines and text for spot gloss and foil: https://www.4over4.com/help/artwork-and-design/line-art-and-text-recommendations-for-spot-uv-and-foil |
+| F11 | Aura Print, foil files (read through a summary of the page): https://aura-print.com/usa/foil-artwork-setup-guide |
