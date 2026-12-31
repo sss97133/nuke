@@ -8,7 +8,7 @@
 //
 // Why this exists (2026-10-19): a privacy migration limited anon to column grants; every logged-out gallery read
 // failed with 42501 and no profile showed a photo. Every pre-merge check was green and nobody looked at the live
-// page. This runs after each deploy and every 30 minutes (.github/workflows/logged-out-live.yml) and opens an issue.
+// page. This runs after each deploy (.github/workflows/logged-out-live.yml) and opens an issue.
 //
 // Gated: any 400/401/403 from supabase.co/rest|rpc|functions (deterministic: a permission, grant or query-shape
 // break), "permission denied"/42501 in the console, error text on the page, a vehicle with anon-visible photos
