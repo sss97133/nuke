@@ -9,11 +9,11 @@ export type Place = { tail: boolean; after: [string, string] | null };
 const NO_VALUE = "null";
 
 /**
- * The columns read this way. Heat and mileage have no index, so each read walks the whole view (1.5 to 5.2 s, 2026-12-31) and
- * this order needs a second read to fill a page: they join once the view has one. Deals keeps its order until it is settled
- * whether its score is shown at all (#6035).
+ * The columns read this way; each has an index on the view (idx_vvf_display_price, idx_vvf_heat_vid, idx_vvf_mileage_vid).
+ * Without one a read walks the whole view, 16 to 17 s on 2026-12-31. Deals keeps its order until it is settled whether its
+ * score is shown at all (#6035).
  */
-export const VALUES_FIRST = new Set(["display_price"]);
+export const VALUES_FIRST = new Set(["display_price", "heat_score", "mileage"]);
 
 export function placeOf(cursor: string | undefined): Place {
   const [key, id] = (cursor ?? "").split("::");

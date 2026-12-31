@@ -35,7 +35,7 @@ import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";
-import { hagertyArchivePage } from "../_shared/hagertyDoor.ts";
+import { HAGERTY, hagertyArchivePage } from "../_shared/hagertyDoor.ts";
 import { DEALERS, dealerParserVersion, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
 import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
@@ -68,6 +68,7 @@ import { prepareCollectingCarsHistory } from "./collectingCarsHistory.ts";
 // Native history preparation also admits bounded, explicitly configured retained discovery manifests.
 import { nextYield } from "./schedule.ts";
 import { pollPurplewave } from "./purplewave.ts";
+import { withScheduledLots } from "./scheduledLots.ts";
 import { pollMcCormick } from "./mccormick.ts";
 import { CC_LISTING_METHOD, CC_OBSERVATION_COLUMNS, collectingCarsReceipt, collectingCarsAdmissionMatches,
   prepareCollectingCarsLedger, planCollectingCarsIngests, collectingCarsCaptureInterval, readCollectingCarsInventory, type CollectingCarsReceipt } from "./collectingCars.ts";
@@ -854,6 +855,12 @@ export async function pollFirecrawlHtmlFeed(
           feed.source_slug
         )
       : extractCraigslistListingUrls(html, markdown);
+    if (feed.source_slug === "hagerty") {
+      // The page holds 33 lots of over a hundred. Until 2026-12-31 the others had no car until days before they closed.
+      const all = await withScheduledLots(supabase, HAGERTY, urls);
+      urls = all.urls;
+      result.retained_inventory = all.receipt;
+    }
   }
 
   result.items_found = urls.length;

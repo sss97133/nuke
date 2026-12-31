@@ -28,7 +28,7 @@ vi.mock('../../components/map/ZipOutlineContent', () => ({ ZipOutlineContent: ()
 // This suite owns price provenance; the financial department has its own reader/interaction tests.
 vi.mock('./ProfileFinancials', () => ({ default: ({ market, open, onToggle }: any) => <>{market}<button aria-label="Explore vehicle financials" onClick={onToggle}>$$$</button>{open && <div role="dialog" aria-label="Financials" />}</> }));
 vi.mock('../../components/auction/ExternalAuctionLiveBanner', () => ({ default: () => null,
-  ExternalAuctionSummary: ({ currentBid, onClick }: any) => <button data-live-bid={currentBid} onClick={onClick}>Live episode</button> }));
+  ExternalAuctionSummary: ({ currentBid, noBid, onClick }: any) => <button data-live-bid={currentBid} data-no-bid={noBid} onClick={onClick}>Live episode</button> }));
 vi.mock('../../hooks/useIsMobile', () => ({ useIsMobile: () => fixture.mobile }));
 // The provenance suites below read the admin (non-public) header; the public copy layer has its own test at the end.
 vi.mock('../../lib/publicCopy/useIsPublicViewer', () => ({ useIsPublicViewer: () => fixture.publicViewer }));
@@ -153,6 +153,11 @@ it.each([
   await render();
   expect(host.textContent).toContain(expected);
   if (unit !== 'USD') expect(host.textContent).not.toContain('$1,450');
+  head.price = { ...head.price, source: { ...head.price.source, method: 'sold' } };
+  head.priceLabel = unit ? 'Last recorded sale' : 'Last recorded sale · currency unrecorded';
+  await render();
+  expect(host.textContent).toContain(expected);
+  if (unit !== 'USD') expect(host.textContent).not.toContain('$1,450');
 });
 
 function priceSource(vehicleId: string, url: string | null) {
@@ -216,7 +221,7 @@ it.each([true, false])('shows USD only for a dated ask with its own unit receipt
   head.priceLabel = removed ? 'Last ask' : 'Asking';
   Object.assign(form.reports[0], { unit: 'USD', unit_observation_id: proof });
   const result = classifiedAsk(fixture.read, { id: car, listing_url: form.url });
-  expect(result?.reports.map(r => r.unitObservation)).toEqual([proof, null]);
+  expect(result?.reports.map(r => r.unit)).toEqual(['USD', null]);
   expect(result?.removed).toBe(removed);
   await render();
   expect(host.querySelector('.vp-header-sticky')?.textContent).toContain('$4,000');
@@ -234,7 +239,7 @@ it('requires a separate currency receipt on each dollar amount, including in the
   const unit = { unit: 'USD', unit_observation_id: proof };
   const [first, earlier] = form.reports;
   head.header_form = { ...form, reports: [first, { ...earlier, ...unit }] };
-  expect(classifiedAsk(fixture.read, subject)?.reports.map(r => r.unitObservation)).toEqual([null, proof]);
+  expect(classifiedAsk(fixture.read, subject)?.reports.map(r => r.unit)).toEqual([null, 'USD']);
   head.price!.unit = 'USD';
   head.priceLabel = 'Asking';
   expect(classifiedAsk(fixture.read, subject)).toBeNull();
@@ -247,6 +252,34 @@ it('requires a separate currency receipt on each dollar amount, including in the
   expect(classifiedAsk(fixture.read, subject)).toBeNull();
   head.header_form = { ...form, reports: [{ ...first, ...unit }, earlier] };
   head.priceLabel = 'Asking · currency unrecorded';
+  expect(classifiedAsk(fixture.read, subject)).toBeNull();
+});
+
+it.each([['USD', '$4,000'], ['CAD', 'CAD 4,000']])('shows an ask in the %s its own ad states, and no older price in it', async (unit, shown) => {
+  const { car, head, form } = classifiedFixture(false);
+  const subject = { id: car, listing_url: form.url };
+  const [first, earlier] = form.reports;
+  const stated = { unit, unit_event_id: form.event_id };
+  head.price!.unit = unit;
+  head.priceLabel = 'Asking';
+  head.header_form = { ...form, reports: [{ ...first, ...stated }, earlier] };
+  expect(classifiedAsk(fixture.read, subject)?.reports.map(r => r.unit)).toEqual([unit, null]);
+  await render();
+  expect(host.querySelector('.vp-header-sticky')?.textContent).toContain('Asking' + shown);
+  expect(host.querySelector('.vp-header-sticky')?.textContent).not.toContain('unrecorded');
+  await openPrice();
+  const panel = document.body.querySelector('.vp-ask-history')!;
+  expect(Array.from(panel.querySelectorAll('li strong')).map(el => el.textContent)).toEqual([shown, '6,500']);
+  expect(panel.textContent).toContain(`${unit} where marked. Other amounts have no recorded currency.`);
+  // Another ad, no ad, two proofs, two quotes in the name of one ad, or a headline in another unit.
+  for (const reports of [[{ ...first, ...stated, unit_event_id: car }, earlier], [{ ...first, unit }, earlier],
+    [{ ...first, ...stated, unit: 'US$' }, earlier], [{ ...first, ...stated, unit_observation_id: car }, earlier],
+    [{ ...first, ...stated }, { ...earlier, ...stated }], [first, { ...earlier, ...stated }]]) {
+    head.header_form = { ...form, reports };
+    expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  }
+  head.header_form = { ...form, reports: [{ ...first, ...stated }, earlier] };
+  head.price!.unit = 'GBP';
   expect(classifiedAsk(fixture.read, subject)).toBeNull();
 });
 
@@ -1133,10 +1166,23 @@ it('shows no odometer when the read carries none', async () => {
   expect(host.textContent).not.toContain('facts attributed');
 });
 
-it('renders nothing until the read answers', async () => {
+it('keeps the name up until the read answers, and nothing the row alone cannot say', async () => {
   fixture.read = null;
   await render();
-  expect(host.querySelector('.vp-header-sticky')).toBeNull();
+  expect(host.querySelector('.vp-header-sticky')?.textContent).toBe('1966 Ford Mustang');
+  fixture.read = mustangRead();
+  await render();
+  expect(host.querySelectorAll('h1')).toHaveLength(1);
+  expect(host.textContent).toContain('$24,000');
+});
+
+it('gives the header line the words of an open lot nobody has bid on', async () => {
+  const listing_url = 'https://ebay.com/itm/1', ends_at = new Date(Date.now() + 3_600_000).toISOString();
+  fixture.pulse = { platform: 'ebay-motors', listing_url, listing_status: 'active', end_date: ends_at, current_bid: null,
+    open_lot: { house: 'ebay-motors', label: 'eBay Motors', listing_url, ends_at, currency: 'USD', current_bid: null, bid_count: 0, opening_price: 5000, no_reserve: false, read_at: null } };
+  await render();
+  expect(host.querySelector('[data-no-bid]')?.getAttribute('data-no-bid')).toBe('No bids yet · opens at $5,000');
+  expect(host.textContent).not.toContain('$24,000');
 });
 
 it('normalizes Mecum lot URLs and extracts inline lot provenance from description or provenance_metadata', () => {
@@ -1189,7 +1235,7 @@ it('enriches price claim popover with source-bound inline Mecum lot provenance w
   expect(new URL(search!.href).searchParams.get('search_query')).toContain('Indy 2019 Lot F130');
 });
 
-it('measures the masthead when its async document arrives and keeps the sticky stack current', async () => {
+it('measures the masthead from the name on and keeps the sticky stack current', async () => {
   const height = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 112.625 } as DOMRect);
   const originalObserver = globalThis.ResizeObserver;
   let resize: (() => void) | undefined;
@@ -1203,14 +1249,14 @@ it('measures the masthead when its async document arrives and keeps the sticky s
   try {
     fixture.read = null;
     await render();
-    expect(host.style.getPropertyValue('--vp-h-masthead')).toBe('');
+    expect(host.style.getPropertyValue('--vp-h-masthead')).toBe('112.625px');
     fixture.read = mustangRead();
     await render();
-    expect(host.style.getPropertyValue('--vp-h-masthead')).toBe('112.625px');
     height.mockReturnValue({ height: 176.25 } as DOMRect);
     act(() => resize?.());
     expect(host.style.getPropertyValue('--vp-h-masthead')).toBe('176.25px');
-    fixture.read = null;
+    disconnect.mockClear();
+    fixture.vehicle = null as any;
     await render();
     expect(disconnect).toHaveBeenCalledOnce();
     expect(host.style.getPropertyValue('--vp-h-masthead')).toBe('');

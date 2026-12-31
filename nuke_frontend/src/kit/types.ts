@@ -36,6 +36,8 @@ export type Source = {
   lotNumber?: string | null;
   /** UTC date on the linked sale record. Only day precision dates the sale itself. */
   eventDate?: { on: string; precision: 'day' | 'unrecorded' } | null;
+  /** The amount as the house states it, where the claim's value is that amount in dollars at the sale day's rate. */
+  reported?: { amount: number; currency: string } | null;
   auctionName?: string | null;
   video?: SaleVideoMoment | null;
 };

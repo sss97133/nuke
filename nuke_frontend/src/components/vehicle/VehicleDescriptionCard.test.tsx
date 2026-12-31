@@ -209,8 +209,8 @@ describe('Craigslist text attached to the observed ask', () => {
   const priorId = '00000000-0000-4000-8000-000000000003';
   const url = 'https://www.craigslist.org/view/d/heading/ABcdEf123';
   const offer = { removed: false, url, post: '8123456', checked: '2026-12-23T00:00:00+00:00', reports: [
-    { id: sourceId, at: '2026-12-22T08:13:00+00:00', amount: 4000, unitObservation: null },
-    { id: priorId, at: '2026-12-12T08:13:00+00:00', amount: 6500, unitObservation: null },
+    { id: sourceId, at: '2026-12-22T08:13:00+00:00', amount: 4000, unit: null },
+    { id: priorId, at: '2026-12-12T08:13:00+00:00', amount: 6500, unit: null },
   ] };
   const latest = { ...entry, source_url: url, recorded_observed_at: offer.reports[0].at, extraction_method: 'html_parse',
     source_text_field: 'content_text', text: 'Hardtop $4,000. ' + 'Recent repairs. '.repeat(8) + 'Asking $6,500.' };
@@ -244,7 +244,7 @@ describe('Craigslist text attached to the observed ask', () => {
   it('uses the unit of the matching text version without changing the quoted words', async () => {
     const [current, previous] = offer.reports;
     await render(false, '', { ...offer, reports: [
-      { ...current, unitObservation: '00000000-0000-4000-8000-000000000005' }, previous,
+      { ...current, unit: 'USD' }, previous,
     ] });
     const all = container.querySelectorAll('.vp-listing-report');
     expect(all[0].querySelector('summary')?.textContent).toContain('Ask $4,000');

@@ -3,6 +3,7 @@
 import type { MapWire, WiringMapData } from './useWiringMap';
 import { SECTIONS } from './useWiringMap';
 import { mask, publicName, wireGaugeDisplay, type SiteFiles } from './useWorkspaceSelection';
+import { findingsOf, verdictOf } from './wireChecks';
 
 export type ScheduleCell = string | number | null;
 export type ScheduleId = 'wires' | 'pins' | 'conns' | 'circuits';
@@ -22,6 +23,7 @@ const section = (id: string | null) => SECTIONS.find(s => s.id === id)?.label ??
 const word = (s: string | null | undefined) => s ? s.replaceAll('_', ' ') : null;
 const compare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 const col = (key: string, label: string, width = 22, numeric = false): ScheduleColumn => ({ key, label, width, numeric });
+const RESULTS = [['fail', 'wrong'], ['hold', 'open'], ['pass', 'right']] as const;
 const recordColumn: ScheduleColumn = { key: 'record', label: 'Open record', width: 25, link: true };
 
 /** Keep engineering uncertainty verbatim; redact amounts/order IDs with the same mask as the UI. */
@@ -51,8 +53,8 @@ export function buildWiringSchedule(map: WiringMapData, site: SiteFiles, vehicle
     col('spec', 'Wire specification', 24), col('planned', 'Planned length (ft)', 20, true), col('lengthKind', 'Length basis', 30),
     col('measured', 'Measured length (ft)', 22, true), col('build', 'Build state', 18), col('section', 'Section', 24),
   ];
-  if (isOwner) wireColumns.push(col('basisDetail', 'Length evidence', 65), col('checks', 'Recorded rule checks', 65),
-    col('checkedAt', 'Checks recorded at', 28), col('checksVersion', 'Check version', 38), col('observedAt', 'Observed at', 28),
+  if (isOwner) wireColumns.push(col('basisDetail', 'Length evidence', 65), col('checks', 'Checked against the rules', 65),
+    col('checkedAt', 'Checked at', 28), col('observedAt', 'Observed at', 28),
     col('source', 'Source', 55), col('trust', 'Source trust', 16));
   wireColumns.push(col('id', 'Circuit record ID', 38), recordColumn);
   const wireRows: ScheduleRow[] = map.wires.slice().sort((a, b) => compare(a.code, b.code)).map(w => {
@@ -66,8 +68,8 @@ export function buildWiringSchedule(map: WiringMapData, site: SiteFiles, vehicle
     };
     if (isOwner) Object.assign(cells, {
       basisDetail: length.basis,
-      checks: w.checks && Object.keys(w.checks).length ? Object.entries(w.checks).map(([rule, [result, note]]) => `${rule}: ${result}${note ? ` — ${note}` : ''}`).join('\n') : null,
-      checkedAt: w.checkedAt ?? null, checksVersion: w.checksVersion ?? null, observedAt: w.observedAt ?? null, source: w.source ?? null, trust: w.trust ?? null,
+      checks: RESULTS.flatMap(([result, says]) => findingsOf(w, map.checks.rules, result).map(f => `${f.rule.name}: ${says} — ${f.note}`)).join('\n') || null,
+      checkedAt: verdictOf(w) === 'UNCHECKED' ? null : map.checks.checkedAt, observedAt: w.observedAt ?? null, source: w.source ?? null, trust: w.trust ?? null,
     });
     return { id: w.id, selection, cells };
   });

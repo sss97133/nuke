@@ -1,0 +1,18 @@
+card|BENCH=card|9|0
+card-ours|BENCH=card SYS=0|4|0
+zoom-head|BENCH=card WIN=0,0,24,16|4|0
+zoom-foot|BENCH=card WIN=20,72,43,16|4|0
+zoom-cut|BENCH=card WIN=2,4,21,30|4|0
+screen|BENCH=screen|6|0
+light|BENCH=screen SCHEME=light|6|0
+closeup|BENCH=closeup PIECE=rule_box|4|0
+closeup-card|BENCH=closeup|6|0
+closeup-large|BENCH=closeup PIECE=border TYPE=largest|5|0
+pieces-1|BENCH=pieces PIECES=0-5|7|0
+pieces-2|BENCH=pieces PIECES=6-13|7|0
+pieces-3|BENCH=pieces PIECES=14-25,32|7|0
+pieces-4|BENCH=pieces PIECES=26-31|7|0
+spin|BENCH=spin|4|10
+spin-head|BENCH=spin WIN=0,0,30,60|4|7
+spin-foot|BENCH=spin WIN=20,28,43,60|4|7
+back|BENCH=back|5|7

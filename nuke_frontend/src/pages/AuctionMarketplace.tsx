@@ -9,7 +9,7 @@ import { openUntilMs, SALE_DAY_MS, saleDayOf, saleDayText, type SaleDayRule } fr
 import '../styles/unified-design-system.css';
 import '../styles/auction-card.css';
 import { AuctionFlow } from './market/AuctionFlow';
-import { useAuctionReceipts, fetchBoard, withTapeBids, type MarketPulse, type TapeBid, type LiveAuction as ReceiptAuction } from './market/useMarketPulse';
+import { useAuctionReceipts, fetchBoard, tapeEpisode, withTapeBids, type MarketPulse, type TapeBid, type LiveAuction as ReceiptAuction } from './market/useMarketPulse';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
 import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
@@ -112,15 +112,17 @@ type SortType = 'ending_soon' | 'most_bids' | 'price_low' | 'price_high' | 'newe
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 const SIXTY_DAYS_MS = 60 * 24 * 60 * 60 * 1000;
 
-const HOUSE_TO_PLATFORM: Record<string,string> = { 'ebay-motors':'ebay_motors', bringatrailer:'bat', 'collecting-cars':'collecting_cars', 'cars-and-bids':'cars_and_bids', 'broad-arrow':'broad_arrow' };
+const HOUSE_TO_PLATFORM: Record<string,string> = { 'ebay-motors':'ebay_motors', bringatrailer:'bat', 'collecting-cars':'collecting_cars', 'cars-and-bids':'cars_and_bids', 'broad-arrow':'broad_arrow', 'hagerty-marketplace':'hagerty' };
 export const auctionPlatform = (house: string) => HOUSE_TO_PLATFORM[house] ?? house;
 export const auctionHouse = (platform: string) => Object.entries(HOUSE_TO_PLATFORM).find(([,value])=>value===platform)?.[0] ?? platform;
 
 export function mergeMarketplaceAuctions(eventAuctions: MarketplaceAuction[], board: MarketPulse, bids: TapeBid[], nowTick: number): MarketplaceAuction[] {
     const platform = auctionPlatform;
+    // A lot's record and its car can write the same address differently: Purple Wave's records carry www., its cars do not.
+    const sameLot = (x: string | null, y: string | null) => tapeEpisode(x) !== null && tapeEpisode(x) === tapeEpisode(y);
     const owned = new Set(board.houses.map(h => platform(h.house)));
     const fresh = withTapeBids(board.auctions, new Map(bids.map(b => [b.id, b]))).filter(a => a.endsAt > nowTick).map(a => {
-      const old = eventAuctions.find(e => e.vehicle_id === a.id && e.platform === platform(a.house) && e.source_url === a.listingUrl);
+      const old = eventAuctions.find(e => e.vehicle_id === a.id && e.platform === platform(a.house) && sameLot(e.source_url, a.listingUrl));
       return { id: old?.id ?? `${a.house}:${a.id}`, vehicle_id: a.id, platform: platform(a.house), source_url: a.listingUrl,
         end_time: new Date(a.endsAt).toISOString(), current_price_cents: a.currentBid == null ? null : Math.round(a.currentBid * 100),
         currency_code: a.currency, bid_count: old?.bid_count ?? null, comment_count: old?.comment_count ?? null, no_reserve: a.noReserve,
@@ -135,8 +137,15 @@ export function mergeMarketplaceAuctions(eventAuctions: MarketplaceAuction[], bo
       const witnessedAt = Date.parse(a.source_observed_at ?? '');
       return ['ebay_motors','purplewave'].includes(a.platform) && Number.isFinite(witnessedAt)
         && witnessedAt <= nowTick && nowTick - witnessedAt < 6 * 60 * 60_000
-        && !fresh.some(b => b.vehicle_id === a.vehicle_id && b.platform === a.platform && b.source_url === a.source_url);
+        && !fresh.some(b => b.vehicle_id === a.vehicle_id && b.platform === a.platform && sameLot(b.source_url, a.source_url));
     }), ...fresh];
+}
+
+/** The lots closing within two hours, the first to close first, and the others in the order they came: each lot in one of the two. */
+export function splitByClose(lots: MarketplaceAuction[], now: number) {
+  const closes = (a: MarketplaceAuction) => a.end_time && !a.sale_day ? Date.parse(a.end_time) : NaN;
+  const soon = (a: MarketplaceAuction) => closes(a) > now && closes(a) <= now + TWO_HOURS_MS;
+  return { endingNow: lots.filter(soon).sort((a, b) => closes(a) - closes(b)), endingLater: lots.filter(a => !soon(a)) };
 }
 
 export default function AuctionMarketplace() {
@@ -518,14 +527,7 @@ export default function AuctionMarketplace() {
     return list;
   }, [auctions, platformFilter, searchQuery, sort]);
 
-  const endingNow = useMemo(() => {
-    const now = nowTick;
-    return filtered.filter(a => {
-      if (!a.end_time || a.sale_day) return false;
-      const diff = new Date(a.end_time).getTime() - now;
-      return diff > 0 && diff <= TWO_HOURS_MS;
-    }).sort((a, b) => new Date(a.end_time!).getTime() - new Date(b.end_time!).getTime());
-  }, [filtered, nowTick]);
+  const { endingNow, endingLater } = useMemo(() => splitByClose(filtered, nowTick), [filtered, nowTick]);
 
   const platformCount = activePlatforms.size;
   const totalCount = auctions.length;
@@ -609,7 +611,7 @@ export default function AuctionMarketplace() {
               >
                 ALL
               </ChipButton>
-              {AUCTION_PLATFORMS.map(p => {
+              {[...new Set<string>([...AUCTION_PLATFORMS, ...activePlatforms.keys()])].map(p => {
                 const count = activePlatforms.get(p);
                 if (!count) return null;
                 return (
@@ -721,8 +723,8 @@ export default function AuctionMarketplace() {
           </div>
         )}
 
-        {/* All Live */}
-        {!loading && filtered.length > 0 && (
+        {/* The others */}
+        {!loading && endingLater.length > 0 && (
           <div>
             <div style={{
               display: 'flex',
@@ -740,14 +742,14 @@ export default function AuctionMarketplace() {
                 letterSpacing: '0.5px',
                 color: 'var(--text)',
               }}>
-                ALL LIVE
+                {endingNow.length > 0 ? 'ENDING LATER' : 'ALL LIVE'}
               </span>
               <span style={{
                 fontFamily: '"Courier New", monospace',
                 fontSize: 'var(--fs-9)',
                 color: 'var(--text-secondary)',
               }}>
-                {filtered.length}
+                {endingLater.length}
               </span>
             </div>
             <div style={{
@@ -755,7 +757,7 @@ export default function AuctionMarketplace() {
               gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
               gap: 'var(--space-3)',
             }}>
-              {filtered.map(a => (
+              {endingLater.map(a => (
                 <AuctionCard key={a.id} auction={a} now={nowTick} />
               ))}
             </div>

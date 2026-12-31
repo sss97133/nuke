@@ -4,6 +4,7 @@ import type { Claim, Role } from './types';
 import { Text } from './Text';
 import { day, sourceEventDate } from './format';
 import { resolveSourceLogo } from './sourceLogo';
+import { formatRecordedBid } from '../utils/currency';
 
 // Creating the lazy component has no side effects. Lists that need a source
 // mark alone can leave this popover and its recording controls out of the bundle.
@@ -117,6 +118,13 @@ export function SourceView({ claim, linkedRecordingOnly }: { claim: Claim; linke
         </p>
       )}
       {unconfirmed && <Text role="caption">Exact sale day unconfirmed.</Text>}
+      {claim.source.reported && <>
+        <p>
+          <Text role="label">Sold for</Text>
+          <Text role="body">{formatRecordedBid(claim.source.reported.amount, claim.source.reported.currency)}</Text>
+        </p>
+        <Text role="caption">Shown in dollars at the sale day’s exchange rate.</Text>
+      </>}
       <p className="k-claim__source-row">
         <Text role="label">Source</Text>
         <span className="k-claim__source-identity">

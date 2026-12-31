@@ -277,6 +277,9 @@ final class FoilLight {
         refresh()
     }
 
+    /// Takes how the phone is held now as level: a page opened over other cards does not go by the level they took.
+    func level() { reference = nil }
+
     /// Start handing the phone's tilt to `sink` (one reader at a time).
     func attachTilt(_ sink: @escaping (Double, Double) -> Void) {
         tiltSink = sink

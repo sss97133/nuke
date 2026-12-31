@@ -17,11 +17,12 @@ import { useViewHistory } from '../../hooks/useViewHistory';
 import { useComeBack } from '../../hooks/useComeBack';
 import { useProfileRead } from './profileDocument';
 import { relistedResult } from './relistedResult';
+import { pulseWithOpenLot, useOpenLot } from './openLot';
 import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
 import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult, isAuctionSettled, type AuctionPulseReads } from './buildAuctionPulse';
 import { loadVehicleImpl, selectBestHeroImage, type RpcLoadResult, type TimelineReadState } from './loadVehicleData';
 import { isPromoGraphic } from './imageFilterUtils';
-import { resolveVehicleImages } from './resolveVehicleImages';
+import { listingPhoto, resolveVehicleImages } from './resolveVehicleImages';
 import { isVerifiedOwnerOf } from './ownerStatus';
 import { withTimeout } from '../../lib/withTimeout';
 import { resolveCurrencyCode } from '../../utils/currency';
@@ -173,6 +174,9 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
   const currentAuctionUrlRef = useRef<string | null>(null);
   const loadedPulseRef = useRef<{ pulse: any; reads: AuctionPulseReads } | null>(null);
   useEffect(() => { currentAuctionUrlRef.current = auctionPulse?.listing_url ?? null; }, [auctionPulse?.listing_url]);
+  // What the page shows: the events' state, with the car's open lot in it as the auctions board reads it.
+  const openLot = useOpenLot(vehicle);
+  const shownPulse = useMemo(() => pulseWithOpenLot(auctionPulse, openLot), [auctionPulse, openLot]);
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
 
   // ── Header data ──
@@ -334,8 +338,9 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     setVehicleImages(result.urls);
     try {
       const heroResult = await selectBestHeroImage(vehicle.id, supabase, result.leadUrl);
+      const lead = heroResult?.url || (result.urls.length === 0 ? await listingPhoto(vehicle) : null);
       if (!isCurrent()) return;
-      setLeadImageUrl(heroResult?.url || null);
+      setLeadImageUrl(lead);
       setHeroMeta(heroResult?.meta || null);
       heroResolvedRef.current = true;
     } catch {
@@ -522,9 +527,9 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
   const auctionCurrency = useMemo(() => {
     const v: any = vehicle as any;
     const externalListing = v?.vehicle_events?.[0] ?? v?.external_listings?.[0];
-    const pulseMeta = (auctionPulse as any)?.metadata;
+    const pulseMeta = (shownPulse as any)?.metadata;
     return resolveCurrencyCode(
-      (auctionPulse as any)?.currency_code,
+      (shownPulse as any)?.currency_code,
       pulseMeta?.currency, pulseMeta?.currency_code, pulseMeta?.currencyCode,
       pulseMeta?.price_currency, pulseMeta?.priceCurrency,
       externalListing?.currency, externalListing?.currency_code, externalListing?.price_currency,
@@ -535,7 +540,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
       v?.origin_metadata?.price_currency, v?.origin_metadata?.priceCurrency,
       v?.origin_metadata?.priceCurrencyCode,
     );
-  }, [vehicle, auctionPulse]);
+  }, [vehicle, shownPulse]);
 
   // ── Auth bootstrap ──
 
@@ -1077,7 +1082,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     leadImageUrl: primaryRouteLoaded ? leadImageUrl : null,
     linkedPhoto,
     heroMeta: primaryRouteLoaded ? heroMeta : null,
-    auctionPulse: primaryRouteLoaded ? auctionPulse : null,
+    auctionPulse: primaryRouteLoaded ? shownPulse : null,
     liveSession,
     session,
     permissions,
@@ -1108,7 +1113,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     vehicleId, primaryRouteLoaded, vehicle, vehicleImages, fallbackListingImageUrls,
     timelineEvents, timelineReadState, totalCommentCount, observationCount,
     vehicleIntel, vehicleIntelLoading,
-    leadImageUrl, linkedPhoto, heroMeta, auctionPulse, liveSession,
+    leadImageUrl, linkedPhoto, heroMeta, shownPulse, liveSession,
     session, isRowOwner, isVerifiedOwner, hasContributorAccess,
     canEdit, isAdminUser, canTriggerProofAnalysis, userOwnershipClaim,
     responsibleName, linkedOrganizations, auctionCurrency,

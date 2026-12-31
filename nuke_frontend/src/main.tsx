@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import SubdomainRouter from './SubdomainRouter';
 import ErrorBoundary from './components/util/ErrorBoundary';
+import { rememberServedHeading } from './lib/servedHeading';
 
 // Recover from deploy drift where a cached entry bundle tries to import a now-missing chunk.
 // Without this, Vercel's SPA fallback can serve `index.html` for missing `/assets/*.js`, which
@@ -36,6 +37,7 @@ window.addEventListener('unhandledrejection', (e) => {
   maybeReloadForChunkError((e as PromiseRejectionEvent).reason);
 });
 
+rememberServedHeading();
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>

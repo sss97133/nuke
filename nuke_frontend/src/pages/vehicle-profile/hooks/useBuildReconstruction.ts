@@ -71,3 +71,23 @@ export function usePartEvidence(vehicleId: string, enabled: boolean) {
     },
   });
 }
+
+export interface PlaceDay { day: string; photos: number; sample: { image_id: string; image_url: string }[]; observation_ids: string[] }
+export interface PlaceState { state_key: string; state: string; fitted: boolean; first_day: string; last_day: string; photos: number; days: PlaceDay[] }
+/** One place of the car on one side: its states in the order they were photographed, a new part last. */
+export interface CarPlace { place_key: string; place: string; side: string | null; system_key: string; replaced_on: string | null; states: PlaceState[] }
+
+/** What the photographs say happened to each place a bought part goes. Read after the build record; the page works without it. */
+export function usePlaceStates(vehicleId: string, enabled: boolean) {
+  const { user, loading: authLoading } = useAuthContext();
+  return useQuery({
+    queryKey: ['vehicle-place-states', vehicleId, user?.id ?? 'anonymous'],
+    enabled: enabled && !!vehicleId && !authLoading, staleTime: 300_000, retry: false,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await bounded(requestSignal => supabase.rpc('vehicle_place_states', { p_vehicle_id: vehicleId })
+        .abortSignal(requestSignal), signal);
+      if (error || !data || data.version !== 1 || !Array.isArray(data.places)) return null;
+      return data.places as CarPlace[];
+    },
+  });
+}

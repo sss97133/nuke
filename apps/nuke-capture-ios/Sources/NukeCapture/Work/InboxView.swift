@@ -4,6 +4,7 @@ import SwiftUI
 /// marking a notification read, accepting a request or attaching a receipt.
 struct InboxView: View {
     @StateObject private var reader = WorkConsoleReader()
+    @ObservedObject private var asking = WhoseCarAsking.shared
 
     var body: some View {
         NavigationStack {
@@ -58,6 +59,10 @@ struct InboxView: View {
                 guard case .loaded(let page) = $0 else { return }
                 InboxBadgeStore.shared.update(unread: page.unread, owner: SupabaseService.currentUserId)
             }
+            .onReceive(reader.$signatures) {
+                guard case .loaded(let queue) = $0 else { return }
+                asking.take(queue.questions, for: SupabaseService.currentUserId)
+            }
         }
     }
 
@@ -77,6 +82,10 @@ struct InboxView: View {
                                         skipping: WorkDaySkips.shared.ids(for: SupabaseService.currentUserId))
             guard let item = review.first else {
                 if queue.unreadableItems > 0 { return row(JobCopy.newerVersion(queue.unreadableItems)) }
+                if review.total == 0, let question = asking.question {
+                    return row("Whose car was it? \(question.work)", question.name,
+                               status: asking.carsLeft == 1 ? "1 car" : "\(asking.carsLeft.formatted()) cars")
+                }
                 if review.total == 0, !review.skipped.isEmpty { return row("Skipped work days · \(review.skipped.count)") }
                 return row(review.total > 0 ? "Open for details" : "Signatures and receipts")
             }
@@ -203,6 +212,7 @@ struct ReviewList: View {
     var inbox: JobLoad<ContactInbox> = .loading
     var onSigned: (() -> Void)? = nil
 
+    @ObservedObject private var asking = WhoseCarAsking.shared
     @State private var owner = SupabaseService.currentUserId
     @State private var signing: SignatureItem?
     @State private var opening: SignatureItem?
@@ -211,6 +221,7 @@ struct ReviewList: View {
 
     var body: some View {
         List {
+            WhoseCarSection(asking: asking)
             MoneyConfirmationsSection()
             signatureSection
         }
@@ -238,7 +249,7 @@ struct ReviewList: View {
             }
         case .loaded(let queue):
             let review = ReviewContents(queue, inbox: inbox, skipping: WorkDaySkips.shared.ids(for: owner))
-            if review.total == 0 && queue.unreadableItems == 0 {
+            if review.total == 0 && queue.unreadableItems == 0 && asking.question == nil {
                 Label("No signatures waiting", systemImage: "checkmark.circle")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .frame(minHeight: NukeSize.minTap, alignment: .leading)

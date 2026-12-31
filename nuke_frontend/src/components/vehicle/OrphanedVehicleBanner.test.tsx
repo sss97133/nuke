@@ -65,6 +65,12 @@ describe('OrphanedVehicleBanner image check', () => {
     expect(container.textContent).toContain('Missing VIN');
     expect(container.textContent).not.toContain('No images');
   });
+  it('neither asks for an image nor calls one missing while the page shows a picture', async () => {
+    await act(async () => root.render(<OrphanedVehicleBanner vehicle={pendingVehicle('pictured')} session={null} permissions={{}} pictured />));
+    expect(container.textContent).toContain('Missing VIN');
+    expect(container.textContent).not.toContain('images');
+    expect(fixture.calls).toHaveLength(0);
+  });
   it('names a missing image when the vehicle has none', async () => {
     fixture.images = [];
     await render({ id: 'v3', vin: '', uploaded_by: 'u1', status: 'pending' });

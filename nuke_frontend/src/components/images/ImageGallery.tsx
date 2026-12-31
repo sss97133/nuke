@@ -2762,7 +2762,7 @@ const ImageGallery = ({
       </p>}
       {usingFallback && (
         <div style={{ marginBottom: 'var(--space-2)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '11px' }}>
-          <span className="text-muted">Listing images · read-only until imported</span>
+          <span className="text-muted">{session?.user?.id ? 'Listing images · read-only until imported' : 'From the listing'}</span>
           {session?.user?.id && normalizeFallbackUrls(fallbackImageUrls).length > 0 && (
             <>
               <button

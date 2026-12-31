@@ -134,7 +134,7 @@ jobs:
       - name: Verify legacy service manual writer safety
         run: python3 scripts/test_ingest_service_manual_safety.py
       - name: Verify fact-doubt producer and blind runner pure parts (offline)
-        run: node --test scripts/doubts/fact-doubts.test.mjs
+        run: node --test scripts/doubts/fact-doubts.test.mjs scripts/doubts/fact-doubt-cycle.test.mjs scripts/doubts/answer-ownership-statements.test.mjs
 
   autotrader-history-contract:
     runs-on: ubuntu-latest
@@ -778,8 +778,8 @@ jobs:
         run: deno test --no-check --node-modules-dir=none --allow-env --allow-net --allow-read supabase/functions/_shared/archiveFetch.cache.test.ts supabase/functions/_shared/hagertyDoor.test.ts supabase/functions/_shared/archiveFetch.nul.test.ts supabase/functions/_shared/archiveFetch.retention.test.ts supabase/functions/_shared/firecrawlGate.test.ts supabase/functions/_shared/firecrawlMeter.test.ts supabase/functions/index-reference-document/catalogStockImage.test.ts supabase/functions/_shared/batFetcher.test.ts
       - name: Verify maximum stock image within a bounded heap
         run: deno test --node-modules-dir=none --allow-env --v8-flags=--max-old-space-size=128 --filter 'maximum allowed remote image' supabase/functions/index-reference-document/catalogStockImage.test.ts
-      - name: Verify the live board readers for PCarMarket and Bonhams
-        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/hagertyBoard.test.ts supabase/functions/sync-live-auctions/hagertyResults.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
+      - name: Verify the live board readers for PCarMarket, Bonhams, Hagerty and Purple Wave
+        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/hagertyBoard.test.ts supabase/functions/sync-live-auctions/hagertyResults.test.ts supabase/functions/sync-live-auctions/purplewaveBoard.test.ts supabase/functions/sync-live-auctions/purplewaveResults.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
 
   discovery-contract:
     runs-on: ubuntu-latest

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { recentAuctionEnd, mergeMarketplaceAuctions, auctionPlatform, auctionHouse, type MarketplaceAuction } from './AuctionMarketplace';
+import { recentAuctionEnd, mergeMarketplaceAuctions, splitByClose, auctionPlatform, auctionHouse, type MarketplaceAuction } from './AuctionMarketplace';
 import type { MarketPulse, LiveAuction, TapeBid } from './market/useMarketPulse';
 const now = Date.parse('2026-11-08T18:00:00Z');
 const lot: LiveAuction = { id:'v', house:'ebay-motors', listingUrl:'https://www.ebay.com/itm/123', year:1990, make:'Ford', model:'F-150', currentBid:1234.25, currency:'USD', endsAt:now+60000, updatedAt:now-60000, listedAt:now-86400000, imageUrl:null, noReserve:false, title:null, band:null };
@@ -18,9 +18,32 @@ it('lands only matching episode receipts and preserves exact cents without borro
  expect(mergeMarketplaceAuctions([],board(),[],now+60001)).toEqual([]);
 });
 
-it('maps every established board alias to the event platform and back',()=>{ for(const [house,platform] of [['bringatrailer','bat'],['collecting-cars','collecting_cars'],['cars-and-bids','cars_and_bids'],['broad-arrow','broad_arrow'],['ebay-motors','ebay_motors']]) { expect(auctionPlatform(house)).toBe(platform); expect(auctionHouse(platform)).toBe(house); } });
+it('maps every established board alias to the event platform and back',()=>{ for(const [house,platform] of [['bringatrailer','bat'],['collecting-cars','collecting_cars'],['cars-and-bids','cars_and_bids'],['broad-arrow','broad_arrow'],['ebay-motors','ebay_motors'],['hagerty-marketplace','hagerty']]) { expect(auctionPlatform(house)).toBe(platform); expect(auctionHouse(platform)).toBe(house); } });
 
 it('preserves a shared Purple Wave episode independently of its canonical board listing',()=>{ const pulse=board([{...lot,house:'purplewave',listingUrl:'https://www.purplewave.com/auction/261111A/item/EX2391'}]); pulse.houses=[{house:'purplewave',onBoard:true,lots:1,readAt:now}]; const shared=event('purplewave','https://www.purplewave.com/auction/261111A/item/EX2392'); expect(mergeMarketplaceAuctions([shared],pulse,[],now)).toHaveLength(2); });
+
+it('shows a Purple Wave lot once: its record says www., its car does not',()=>{
+ const record={...event('purplewave','https://www.purplewave.com/auction/270112/item/EM6518'),bid_count:21};
+ const car={...lot,house:'purplewave',listingUrl:'https://purplewave.com/auction/270112/item/EM6518',currentBid:4400};
+ const pulse={auctions:[car],houses:[{house:'purplewave',onBoard:true}]} as MarketPulse;
+ expect(mergeMarketplaceAuctions([record],pulse,[],now)).toMatchObject([{platform:'purplewave',source_url:car.listingUrl,current_price_cents:440000,bid_count:21}]);
+ const next={...record,source_url:'https://www.purplewave.com/auction/270112/item/EM6519'};
+ expect(mergeMarketplaceAuctions([record,next],pulse,[],now)).toHaveLength(2);
+});
+
+it('shows a Hagerty lot once, under the name its records carry',()=>{
+ const url='https://www.hagerty.com/marketplace/auction/1967-Chevrolet-Corvette/abc';
+ const pulse={auctions:[{...lot,house:'hagerty-marketplace',listingUrl:url,currentBid:51000}],houses:[{house:'hagerty-marketplace',onBoard:true}]} as MarketPulse;
+ expect(mergeMarketplaceAuctions([event('hagerty',url)],pulse,[],now)).toMatchObject([{platform:'hagerty',current_price_cents:5100000,bid_count:3}]);
+});
+
+it('lists a lot ending within two hours above the others and not again among them',()=>{
+ const at=(id:string,ms:number,sale_day:string|null=null)=>({...event('bat',id),end_time:new Date(now+ms).toISOString(),sale_day});
+ const lots=[at('d',3*3600000),at('b',2*3600000),at('a',60000),at('today',60000,'2026-11-08'),{...at('open',0),end_time:null},at('gone',0)];
+ const { endingNow, endingLater }=splitByClose(lots,now);
+ expect(endingNow.map(a=>a.id)).toEqual(['a','b']);
+ expect(endingLater.map(a=>a.id)).toEqual(['d','today','open','gone']);
+});
 
 it('retains a fresh PW episode when the canonical board has no equivalent inventory but suppresses a stale witness',()=>{ const pulse=board([]);pulse.houses=[{house:'purplewave',onBoard:false,lots:0,readAt:null}];const lot=event('purplewave','https://www.purplewave.com/auction/261111A/item/EX2392');expect(mergeMarketplaceAuctions([lot],pulse,[],now)).toHaveLength(1);expect(mergeMarketplaceAuctions([{...lot,source_observed_at:new Date(now-7*3600000).toISOString()}],pulse,[],now)).toHaveLength(0); });
 

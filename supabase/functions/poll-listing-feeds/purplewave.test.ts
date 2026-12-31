@@ -1,4 +1,4 @@
-import { purplewaveLot, purplewaveObservation, purplewavePageUrl, purplewaveProjection, purplewaveImages, landPurplewaveLot, pollPurplewave } from "./purplewave.ts";
+import { purplewaveBidding, purplewaveCarLink, purplewaveLot, purplewaveObservation, purplewaveListUrl, purplewaveProjection, purplewaveImages, landPurplewaveLot, pollPurplewave, readPurplewaveList } from "./purplewave.ts";
 const equal = (a: unknown, b: unknown) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(`${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
 const clock = "2026-11-08T19:00:00.000Z";
 const raw = { auction: "261111", item: "EX2391", year: 2012, make: "Dodge", model: "Ram 2500", industry_category_id: 277,
@@ -38,30 +38,57 @@ Deno.test("PurpleWave rejects wrong taxonomy, malformed identity and invalid bid
   for (const patch of [{ auction: "../../other" }, { item: "evil?" }, { current_bid: -1 }, { bid_count: 1.5 }, { endtime: null }, { industry_category_id: 151 }]) {
     let failed = false; try { purplewaveLot({ ...raw, ...patch }, clock); } catch { failed = true; } equal(failed, true);
   }
-  equal(new URL(purplewavePageUrl(2)).searchParams.get("filters"), "industry_category_id:277");
+  const asked = new URL(purplewaveListUrl()).searchParams;
+  equal([asked.get("filters"), asked.get("page"), asked.get("perPage")], ["industry_category_id:277", "1", "1000"]);
+});
+Deno.test("a number the house writes as text is read; one that is no number still refuses the lot", () => {
+  const asText = purplewaveLot({ ...raw, endtime: String(raw.endtime), current_bid: "8300", bid_count: "29", closed: "0", halted: "0" }, clock), lot = purplewaveLot(raw, clock);
+  equal([asText.end, asText.bid, asText.count, asText.closed], [lot.end, lot.bid, lot.count, lot.closed]);
+  for (const patch of [{ endtime: "soon" }, { endtime: "" }, { current_bid: "8,300" }, { bid_count: "2.5" }, { halted: "1" }]) {
+    let failed = false; try { purplewaveLot({ ...raw, ...patch }, clock); } catch { failed = true; } equal(failed, true);
+  }
+});
+Deno.test("one unreadable lot is named and the others are read; an answer without a readable lot is an error, not an empty house", async () => {
+  const answer = (rows: unknown) => (async () => new Response(JSON.stringify(rows))) as unknown as typeof fetch;
+  const list = await readPurplewaveList(answer([{ ...raw, endtime: null }, { ...raw, item: "EX2392" }, { ...raw, item: "EX2392" }, null]));
+  equal([list.lots.map(l => l.key), list.unread, list.cut], [["261111:EX2392"], ["261111:EX2391", "?:?"], false]);
+  for (const [rows, words] of [[[], "PurpleWave list has no readable lot (0 returned)"], [[{ ...raw, endtime: null }], "PurpleWave list has no readable lot (1 returned)"],
+    [{ error: "moved" }, "PurpleWave response is not a lot array"]] as const) {
+    let said = ""; try { await readPurplewaveList(answer(rows)); } catch (e) { said = (e as Error).message; } equal(said, words);
+  }
+});
+Deno.test("the bidding a car carries: the standing bid, or what the first bid has to be; no reserve only in the house's words", () => {
+  const terms = "All items sell regardless of price, inventory added daily.";
+  const { currency_source: _, ...open } = purplewaveBidding(purplewaveLot({ ...raw, current_bid: 0, bid_count: 0, next_bid: 10, summary: terms }, clock));
+  equal(open, { bid_count: 0, currency: "USD", current_bid: 10, current_bid_kind: "opening_price", no_reserve: true });
+  const { currency_source: __, ...bid } = purplewaveBidding(purplewaveLot({ ...raw, next_bid: 8400 }, clock));
+  equal(bid, { bid_count: 29, currency: "USD", current_bid: 8300, current_bid_kind: "high_bid" });
+  equal(purplewaveBidding(purplewaveLot({ ...raw, bid_count: 0 }, clock)).current_bid_kind, "unknown");
+  equal(purplewaveCarLink("261111A:EX2391"), "https://purplewave.com/auction/261111A/item/EX2391");
 });
 
 function fixture(failAdmission = false, ingestAnswer: any = { status: "created", vehicle_id: "vehicle" }) {
   const calls: { name: string; body: any }[] = [], writes: { table: string; body: any }[] = [];
   const snapshots = new Map<string, any>();
-  const controls = { progressConflict: false, newerEpisode: false };
+  const controls = { progressConflict: false, newerEpisode: false, onFile: [] as string[], failing: [] as string[] };
   let saved: any;
   const db = { functions: { invoke: async (name: string, { body }: any) => {
     calls.push({ name, body });
-    if (name === "ingest") return { data: ingestAnswer };
+    if (name === "ingest") return { data: controls.failing.some(item => body.url.endsWith(item)) ? { status: "error", reason: "timeout" } : ingestAnswer };
     saved = body;
     return failAdmission ? { error: { message: "refused" } } : { data: { success: true, observation_id: "observation" } };
   } }, from(table: string) {
     let action = "read";
-    let selectedId: string | undefined, insertedId: string | undefined;
+    let selectedId: string | undefined, insertedId: string | undefined, asked: string[] | undefined;
     const result = () => ({ data: table === "listing_page_snapshots" ? (action === "insert" ? { id: insertedId } : [...snapshots.values()].filter(r => !selectedId || r.id === selectedId))
       : table === "listing_feeds" ? (controls.progressConflict ? [] : [{ id: "feed" }])
       : table === "observation_sources" ? { species: "timed_auction", supported_observations: ["listing"] }
       : table === "vehicle_observations" ? { id: "observation", ...saved }
+      : table === "vehicle_events" && asked ? controls.onFile.filter(key => asked!.includes(key)).map(key => ({ source_listing_id: key }))
       : table === "vehicle_events" ? (action === "insert" ? [{ id: "episode" }] : controls.newerEpisode ? [{ id: "episode", metadata: { source_observed_at: "2026-11-09T00:00:00Z" } }] : [])
       : table === "vehicles" ? (action === "update" ? [{ id: "vehicle" }] : { id: "vehicle", platform_source: "purplewave", listing_url: `https://www.purplewave.com/auction/${raw.auction}/item/${raw.item}`, origin_metadata: null, deleted_at: null })
       : null, error: null });
-    const q: any = { select: () => q, eq: (key: string, value: string) => { if (key === "id") selectedId = value; return q; }, is: () => q, limit: () => q,
+    const q: any = { select: () => q, eq: (key: string, value: string) => { if (key === "id") selectedId = value; return q; }, is: () => q, limit: () => q, in: (_: string, keys: string[]) => { asked = keys; return q; },
       maybeSingle: async () => { const r = result(); return table === "listing_page_snapshots" && action === "read" ? { ...r, data: (r.data as any[])[0] } : r; }, single: async () => result(),
       update: (body: any) => { action = "update"; writes.push({ table, body }); return q; },
       insert: (body: any) => { action = "insert"; writes.push({ table, body });
@@ -95,15 +122,20 @@ Deno.test("missing source identity stays unresolved rather than inventing a vehi
   const f = fixture(); const result = await landPurplewaveLot(f.db, purplewaveLot({ ...raw, year: 0 }, clock));
   equal(result.vehicle_id, null); equal(f.calls.map(c => c.name), ["ingest-observation"]); equal(f.writes, []);
 });
-Deno.test("feed advances only admitted bounded slots and preserves controls", async () => {
+const freely = () => ({ refusal: () => null, reserve: () => ({ timeout_ms: 5000 }), record: () => {} }) as any;
+const lots = (n: number, more: Record<string, unknown> = {}) => Array.from({ length: n }, (_, i) => ({ ...raw, item: `EX${String(i).padStart(4, "0")}`, ...more }));
+const answering = (rows: unknown[]) => async () => new Response(JSON.stringify(rows));
+const landed = (f: ReturnType<typeof fixture>) => f.calls.filter(c => c.name === "ingest").map(c => c.body.url.slice(-6));
+const progressOf = (f: ReturnType<typeof fixture>) => f.writes.filter(w => w.table === "listing_feeds").at(-1)!.body;
+
+Deno.test("a poll lands what its slots allow, keeps the feed's settings and drops the paged reader's place", async () => {
   const f = fixture(); let reservations = 0;
-  const budget = { refusal: () => null, reserve: () => (++reservations <= 1 ? { timeout_ms: 5000 } : null), record: () => {} } as any;
-  const feed = { id: "feed", enabled: true, display_name: "PurpleWave", search_criteria: { native_page: 1, native_offset: 0, kept: true } };
-  const result = await pollPurplewave(f.db, feed, budget, 1, async () => new Response(JSON.stringify([raw, { ...raw, item: "EX2392" }])));
-  equal(result.snapshots_admitted, 1); equal(result.error, null);
-  const progress = f.writes.filter(w => w.table === "listing_feeds").at(-1)!.body;
-  equal(progress.search_criteria.native_offset, 1); equal(progress.search_criteria.kept, true);
-  equal("poll_interval_minutes" in progress, false); equal("enabled" in progress, false);
+  const budget = { ...freely(), reserve: () => (++reservations <= 1 ? { timeout_ms: 5000 } : null) } as any;
+  const feed = { id: "feed", enabled: true, display_name: "PurpleWave", search_criteria: { native_page: 3, native_offset: 16, native_capture: { id: "old" }, kept: true } };
+  const result = await pollPurplewave(f.db, feed, budget, 5, answering([raw, { ...raw, item: "EX2392" }]));
+  equal([result.snapshots_admitted, result.waiting, result.error], [1, 2, null]);
+  equal(progressOf(f).search_criteria, { kept: true, native_aside: { unnamed: [], refused: [], failed: [] } });
+  equal("poll_interval_minutes" in progressOf(f), false); equal("enabled" in progressOf(f), false);
 });
 Deno.test("scalar projection preserves other source ownership, freshness and opening-price semantics", () => {
   const lot = purplewaveLot(raw, clock);
@@ -123,21 +155,17 @@ Deno.test("public API refusal does not invoke a renderer or intake", async () =>
   equal(result.error, "PurpleWave HTTP 403; no fallback"); equal(f.calls, []);
 });
 
-Deno.test("native call cap preserves the partial page for the next invocation", async () => {
-  const f = fixture();
-  const budget = { refusal: () => null, reserve: () => ({ timeout_ms: 5000 }), record: () => {} } as any;
-  const feed = { id: "feed", enabled: true, display_name: "PurpleWave", search_criteria: { native_page: 1, native_offset: 0 } };
-  const rows = Array.from({ length: 25 }, (_, i) => ({ ...raw, item: `EX${String(i).padStart(4, "0")}` }));
-  const fetcher = async () => new Response(JSON.stringify(rows));
-  const first = await pollPurplewave(f.db, feed, budget, 40, fetcher);
-  equal(first.error, null); equal(first.snapshots_admitted, 8); equal(f.calls.length, 16);
-  const saved = f.writes.filter(w => w.table === "listing_feeds").at(-1)!.body.search_criteria;
-  equal(saved.native_page, 1); equal(saved.native_offset, 8);
-  const second = await pollPurplewave(f.db, { ...feed, search_criteria: saved }, budget, 40, fetcher);
-  equal(second.error, null); equal(second.snapshots_admitted, 8);
-  const resumed = f.calls.filter(c => c.name === "ingest")[8].body.url;
-  equal(resumed.endsWith("/item/EX0008"), true);
-  equal(f.writes.filter(w => w.table === "listing_feeds").at(-1)!.body.search_criteria.native_offset, 16);
+Deno.test("only lots without a record are landed, the first to close first and eight a poll, until none is left", async () => {
+  const f = fixture(), rows = lots(20).map((r, i) => ({ ...r, endtime: raw.endtime + (20 - i) * 60 }));
+  f.controls.onFile = ["261111:EX0019", "261111:EX0000"];
+  const feed = { id: "feed", enabled: true, search_criteria: {} };
+  for (const expected of [8, 8, 2, 0]) {
+    const before = landed(f).length, result = await pollPurplewave(f.db, feed, freely(), 40, answering(rows));
+    equal([result.error, result.snapshots_admitted, result.items_found], [null, expected, 20]);
+    f.controls.onFile.push(...landed(f).slice(before).map(item => `261111:${item}`));
+  }
+  equal(landed(f), Array.from({ length: 18 }, (_, i) => `EX${String(18 - i).padStart(4, "0")}`));
+  equal(f.snapshots.size, 3); // a poll with nothing to land keeps nothing
 });
 
 Deno.test("explicit native VIN reaches intake and raw source HTML remains attributed", async () => {
@@ -152,46 +180,47 @@ Deno.test("explicit native VIN reaches intake and raw source HTML remains attrib
   equal(purplewaveProjection(lot, { ...owned, description: "Owner's separate description" }, "obs")?.description, undefined);
 });
 
-Deno.test("resumed page keeps all 25 original members and source clock even if publisher reorders", async () => {
-  const f = fixture(), budget = { refusal: () => null, reserve: () => ({ timeout_ms: 5000 }), record: () => {} } as any;
-  const rows = Array.from({ length: 25 }, (_, i) => ({ ...raw, item: `EX${String(i).padStart(4, "0")}` }));
-  let reads = 0, config: any = { native_page: 1, native_offset: 0, kept: true };
-  const fetcher = async () => { reads++; return new Response(JSON.stringify(reads === 1 ? rows : rows.toReversed())); };
-  for (const expected of [8, 8, 8, 1]) {
-    const result = await pollPurplewave(f.db, { id: "feed", enabled: true, search_criteria: config }, budget, 40, fetcher);
-    equal(result.error, null); equal(result.snapshots_admitted, expected);
-    config = f.writes.filter(w => w.table === "listing_feeds").at(-1)!.body.search_criteria;
-  }
-  const observations = f.calls.filter(c => c.name === "ingest-observation").map(c => c.body);
-  equal(reads, 1); equal(observations.length, 25); equal(new Set(observations.map(o => o.structured_data.native_item_id)).size, 25);
-  equal(new Set(observations.map(o => o.observed_at)).size, 1);
-  equal(new Set(observations.map(o => o.raw_source_ref)).size, 1);
-  equal(config.native_page, 2); equal(config.native_offset, 0); equal(config.native_capture, null); equal(config.kept, true);
+Deno.test("what the house sent for the landed lots is kept once, with the read's clock, and every snapshot cites it", async () => {
+  const f = fixture(), rows = lots(12);
+  await pollPurplewave(f.db, { id: "feed", enabled: true, search_criteria: {} }, freely(), 40, answering(rows));
+  const observations = f.calls.filter(c => c.name === "ingest-observation").map(c => c.body), [[id, kept]] = [...f.snapshots];
+  const body = JSON.parse(kept.html);
+  equal(body.lots, rows.slice(0, 8)); equal(kept.metadata.open_lots, 12);
+  equal(new Set(observations.map(o => o.raw_source_ref)), new Set([`listing_page_snapshots:${id}`]));
+  equal([...new Set(observations.map(o => o.observed_at))], [body.read_at]);
 });
 
-Deno.test("legacy partial offset restarts a retained page; corrupt custody refuses fresh-page fallback", async () => {
-  const f = fixture(), budget = { refusal: () => null, reserve: () => ({ timeout_ms: 5000 }), record: () => {} } as any;
-  const rows = Array.from({ length: 25 }, (_, i) => ({ ...raw, item: `EX${String(i).padStart(4, "0")}` }));
-  const feed = { id: "feed", enabled: true, search_criteria: { native_page: 2, native_offset: 16 } };
-  const first = await pollPurplewave(f.db, feed, budget, 1, async () => new Response(JSON.stringify(rows)));
-  equal(first.error, null); equal(f.calls[0].body.url.endsWith("EX0000"), true);
-  const config = f.writes.filter(w => w.table === "listing_feeds").at(-1)!.body.search_criteria;
-  equal(config.native_offset, 1);
-  f.snapshots.get(config.native_capture.id).html += " ";
-  const second = await pollPurplewave(f.db, { ...feed, search_criteria: config }, budget, 8, async () => { throw Error("must not refetch"); });
-  equal(second.error, "PurpleWave retained page verification failed"); equal(second.snapshots_admitted, 0);
-  equal(f.calls.length, 2);
+Deno.test("a lot that fails goes behind the others and stops nobody; a poll in which every lot fails says why", async () => {
+  const f = fixture(), rows = lots(10); f.controls.failing = ["EX0000", "EX0001"];
+  const feed = { id: "feed", enabled: true, error_count: 0, search_criteria: {} as any };
+  const first = await pollPurplewave(f.db, feed, freely(), 40, answering(rows));
+  equal([first.error, first.snapshots_admitted, first.failed], [null, 6, ["261111:EX0000", "261111:EX0001"]]);
+  equal([progressOf(f).error_count, progressOf(f).search_criteria.native_aside.failed], [0, ["261111:EX0000", "261111:EX0001"]]);
+  f.controls.onFile = ["EX0002", "EX0003", "EX0004", "EX0005", "EX0006", "EX0007"].map(item => `261111:${item}`);
+  feed.search_criteria = progressOf(f).search_criteria;
+  const from = landed(f).length;
+  await pollPurplewave(f.db, feed, freely(), 40, answering(rows));
+  equal(landed(f).slice(from), ["EX0008", "EX0009", "EX0000", "EX0001"]);
+  f.controls.onFile.push("261111:EX0008", "261111:EX0009");
+  feed.search_criteria = progressOf(f).search_criteria;
+  const last = await pollPurplewave(f.db, feed, freely(), 40, answering(rows));
+  equal([last.error, last.snapshots_admitted, progressOf(f).error_count], ["PurpleWave identity unresolved: timeout", 0, 1]);
 });
 
-Deno.test("conflicting checkpoint cannot admit lots from an unclaimed page", async () => {
+Deno.test("an unreadable lot is named in the feed's own row and the rest land", async () => {
+  const f = fixture();
+  const result = await pollPurplewave(f.db, { id: "feed", enabled: true, search_criteria: {} }, freely(), 40, answering([{ ...raw, endtime: "soon" }, { ...raw, item: "EX2392" }]));
+  equal([result.error, result.snapshots_admitted, result.items_found], [null, 1, 2]);
+  equal([progressOf(f).last_error, progressOf(f).error_count], ["PurpleWave lots not readable (1): 261111:EX2391", 0]);
+});
+
+Deno.test("progress that another run changed meanwhile is reported, not overwritten", async () => {
   const f = fixture(); f.controls.progressConflict = true;
-  const result = await pollPurplewave(f.db, { id: "feed", enabled: true, search_criteria: {} },
-    { refusal: () => null, reserve: () => ({ timeout_ms: 5000 }), record: () => {} } as any, 8,
-    async () => new Response(JSON.stringify([raw])));
-  equal(result.error, "PurpleWave progress changed concurrently or could not be saved"); equal(f.calls, []);
+  const result = await pollPurplewave(f.db, { id: "feed", enabled: true, search_criteria: {} }, freely(), 8, answering([raw]));
+  equal(result.error, "PurpleWave progress changed concurrently or could not be saved");
 });
 
-Deno.test("a resumed older snapshot is retained without regressing a newer episode or blocking the cursor", async () => {
+Deno.test("an older snapshot is retained without regressing a newer episode", async () => {
   const f = fixture(); f.controls.newerEpisode = true;
   const result = await landPurplewaveLot(f.db, purplewaveLot(raw, clock));
   equal(result.observation_id, "observation"); equal("newer_state_preserved" in result && result.newer_state_preserved, true);
@@ -208,17 +237,21 @@ Deno.test("a deterministic quality-gate refusal is kept as an unresolved snapsho
   equal(f.calls[1].body.extraction_metadata.identity_refusal, gateRefusal.reason);
   equal(f.writes, []);
 });
-Deno.test("a refused lot advances the feed cursor instead of wedging it", async () => {
-  const f = fixture(false, gateRefusal); let reservations = 0;
-  const budget = { refusal: () => null, reserve: () => (++reservations <= 2 ? { timeout_ms: 5000 } : null), record: () => {} } as any;
-  const feed = { id: "feed", enabled: true, display_name: "PurpleWave", search_criteria: { native_page: 1, native_offset: 0 } };
-  const result: any = await pollPurplewave(f.db, feed, budget, 2, async () => new Response(JSON.stringify([raw, { ...raw, item: "EX2392" }])));
-  equal(result.error, null); equal(result.identity_refused, 2); equal(result.unresolved, 2);
-  const progress = f.writes.filter(w => w.table === "listing_feeds").at(-1)!.body;
-  equal(progress.search_criteria.native_page, 1); equal(progress.search_criteria.native_offset, 0); // short page wrapped
-  equal(progress.last_error, null);
+Deno.test("a refused lot and one without a year are set aside while they are open, asked once, and forgotten when they leave", async () => {
+  const f = fixture(false, gateRefusal), unnamed = { ...raw, item: "EX2392", year: 0 };
+  const feed = { id: "feed", enabled: true, search_criteria: {} as any };
+  const first: any = await pollPurplewave(f.db, feed, freely(), 40, answering([raw, unnamed]));
+  equal([first.error, first.identity_refused, first.unresolved], [null, 1, 2]);
+  feed.search_criteria = progressOf(f).search_criteria;
+  equal(feed.search_criteria.native_aside, { unnamed: ["261111:EX2392"], refused: ["261111:EX2391"], failed: [] });
+  const calls = f.calls.length, second = await pollPurplewave(f.db, feed, freely(), 40, answering([raw, unnamed]));
+  equal([second.error, second.waiting, f.calls.length - calls], [null, 0, 0]);
+  const named: any = await pollPurplewave(f.db, feed, freely(), 40, answering([raw, { ...unnamed, year: 2012 }])); // the house filled the year in
+  equal([named.waiting, landed(f).at(-1)], [1, "EX2392"]);
+  await pollPurplewave(f.db, feed, freely(), 40, answering([{ ...raw, item: "EX2393" }]));
+  equal(progressOf(f).search_criteria.native_aside, { unnamed: [], refused: ["261111:EX2393"], failed: [] });
 });
-Deno.test("a transient intake failure still holds the cursor for retry", async () => {
+Deno.test("a transient intake failure is a failure, never an unresolved snapshot", async () => {
   const f = fixture(false, { status: "error", reason: "timeout" }); let failed = false;
   try { await landPurplewaveLot(f.db, purplewaveLot(raw, clock)); } catch { failed = true; }
   equal(failed, true); equal(f.calls.map(c => c.name), ["ingest"]);

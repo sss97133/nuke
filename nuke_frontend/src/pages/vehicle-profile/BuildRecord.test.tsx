@@ -40,6 +40,31 @@ describe('BuildRecord', () => {
     expect(own).toContain('$900.00');
     expect(own).toContain('visible to you only');
   });
+  it('tells what happened to a place: on the closed row in one phrase, opened with its days and photographs, each photograph once', () => {
+    const day = (value: string, ids: string[]) => ({ day: value, photos: ids.length, sample: ids.map(id => ({ image_id: id, image_url: `https://x/${id}.jpg` })), observation_ids: ids });
+    const state = (key: string, label: string, fitted: boolean, days: ReturnType<typeof day>[]) => ({ state_key: key, state: label, fitted, first_day: days[0].day, last_day: days[days.length - 1].day,
+      photos: days.reduce((sum, one) => sum + one.photos, 0), days });
+    const rust = (days: ReturnType<typeof day>[]) => state('exterior.metal.perforation', 'Rust-Through/Perforation', false, days);
+    const place = (side: string | null, name: string, system: string, on: string | null, states: ReturnType<typeof state>[]) => ({ place_key: name, place: name, side, system_key: system, replaced_on: on, states });
+    const places = [
+      place('driver', 'Rocker Panel', 'electrical', '2021-07-23', [rust([day('2021-04-12', ['p1']), day('2021-07-18', ['p2', 'p3'])]), state('exterior.metal.pitting', 'Metal Pitting', false, [day('2021-07-18', ['p2'])]),
+        state('exterior.body.panel_replaced', 'Body Panel Replaced', true, [day('2021-07-23', ['p4'])])]),
+      place('passenger', 'Rocker Panel', 'electrical', '2021-08-23', [state('exterior.body.panel_replaced', 'Body Panel Replaced', true, [day('2021-08-23', ['p5'])])]),
+      place(null, 'Floor', 'machining', null, [rust([day('2021-08-21', ['p6'])])]),
+    ];
+    const html = renderToStaticMarkup(<BuildRecord record={record(false)} places={places} />);
+    expect(html).toContain('2 parts · rocker panel replaced on both sides, Jul 2021 – Aug 2021');
+    expect(html).toContain('floor: rust-through, last seen Aug 2021');
+    expect(html).toContain('<h5>Rocker panel, driver side</h5>');
+    expect(html).toContain('Rust-through · Apr 12, 2021 – Jul 18, 2021 · 3 photos');
+    expect(html).toContain('Metal pitting · Jul 18, 2021 · 1 photo<');
+    expect(html).toContain('Body panel replaced · Jul 23, 2021 · 1 photo<');
+    // the old state opens with its last day, and the photograph it shares with the pitting stands once
+    expect([...html.matchAll(/src="[^"]*\/(p\d)\.jpg/g)].map(match => match[1])).toEqual(expect.arrayContaining(['p1', 'p2', 'p3', 'p4', 'p5', 'p6']));
+    expect(html.match(/p2\.jpg/g)?.length).toBe(1);
+    expect(html.indexOf('p2.jpg')).toBeLessThan(html.indexOf('p1.jpg'));
+    expect(renderToStaticMarkup(<BuildRecord record={record(false)} places={[]} />)).toBe(renderToStaticMarkup(<BuildRecord record={record(false)} />));
+  });
   it('shows a system seen only in photos, with its photographs and no invented paper', () => {
     const withPhotos = record(false); withPhotos.totals.photo_images = 9;
     withPhotos.systems.push({ system_key: 'tires', first_day: null, last_day: null, part_lines: 0, backordered_lines: 0, suppliers: [],

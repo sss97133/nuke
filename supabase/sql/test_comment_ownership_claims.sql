@@ -669,6 +669,150 @@ SELECT pg_temp.ok('and the next run withdraws it and leaves the owner; nothing i
   AND EXISTS (SELECT 1 FROM public.vehicle_observations o WHERE o.source_comment_id = pg_temp.u(25, 970) AND o.is_superseded));
 \ir ../migrations/20261231204500_comment_rules_read_before_the_claim.sql
 SELECT pg_temp.ok('applied again it changes nothing', pg_temp.wrong(true) IS NULL AND NOT EXISTS (SELECT 1 FROM public.comment_walk_waiting w WHERE w.waits_for = 'to be read'));
+-- 12e. 20261231211500: said without a time, it is filed after an agent has read the comment. The store is a stand-in with the live columns and checks, and so are the
+-- other kinds' functions its two switches call; what a claim and an answer do to a row there is written out here (claim_evidence_judgments() has its own contract).
+ALTER TABLE public.platform_config ADD COLUMN IF NOT EXISTS updated_at timestamptz;
+INSERT INTO public.platform_config (config_key, config_value) VALUES ('evidence_judgment_daily_caps', '{"car_question": 10}');
+CREATE TABLE public.evidence_judgment_requests (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), department text NOT NULL, question_kind text NOT NULL, subject_table text NOT NULL, subject_id uuid NOT NULL,
+  vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, params jsonb NOT NULL, answer_schema jsonb NOT NULL, priority integer NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'pending' CHECK (status = ANY (ARRAY['pending', 'claimed', 'answered', 'cancelled', 'withdrawn'])), trigger_evidence_dedupe_key text, producer_agent text NOT NULL,
+  producer_script text NOT NULL, producer_version text NOT NULL, run_id uuid NOT NULL, dedupe_key text NOT NULL UNIQUE, created_at timestamptz NOT NULL DEFAULT now(), claimed_at timestamptz, claimed_by text,
+  answered_at timestamptz, answer jsonb, answer_agent text, answer_model text, answer_version text, cancelled_at timestamptz, cancelled_reason text, cancelled_by_run_id uuid,
+  answer_history jsonb NOT NULL DEFAULT '[]', lifecycle jsonb NOT NULL DEFAULT '[]', question_hash text, retire_kind text, superseded_by uuid, answer_observation_id uuid REFERENCES public.vehicle_observations(id));
+CREATE FUNCTION public.evidence_judgment_transition(p_from text, p_to text, p_run_id uuid, p_actor text, p_kind text, p_reason text) RETURNS jsonb LANGUAGE sql STABLE SET search_path TO 'pg_catalog' AS $$
+  SELECT jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('at', now(), 'from', p_from, 'to', p_to, 'run_id', p_run_id, 'actor', p_actor, 'kind', p_kind, 'reason', p_reason))) $$;
+CREATE FUNCTION public.receipt_part_visible_ineligibility(uuid) RETURNS text[] LANGUAGE sql AS $$ SELECT '{receipt}'::text[] $$;
+CREATE FUNCTION public.fact_doubt_ineligibility(uuid) RETURNS text[] LANGUAGE sql AS $$ SELECT '{doubt}'::text[] $$;
+CREATE FUNCTION public.car_question_ineligibility(uuid) RETURNS text[] LANGUAGE sql AS $$ SELECT '{car}'::text[] $$;
+CREATE FUNCTION public.receipt_part_visible_answer_problems(text, jsonb, jsonb) RETURNS text[] LANGUAGE sql IMMUTABLE AS $$ SELECT '{receipt}'::text[] $$;
+CREATE FUNCTION public.fact_doubt_answer_problems(jsonb, jsonb) RETURNS text[] LANGUAGE sql IMMUTABLE AS $$ SELECT '{doubt}'::text[] $$;
+CREATE FUNCTION public.car_question_answer_problems(jsonb, jsonb) RETURNS text[] LANGUAGE sql IMMUTABLE AS $$ SELECT '{car}'::text[] $$;
+CREATE FUNCTION pg_temp.asked(p_n integer) RETURNS text LANGUAGE sql AS $$ SELECT string_agg(concat_ws(' ', q.status, q.params ->> 'relation', q.answer ->> 'answer'), ', ' ORDER BY q.params ->> 'relation') FROM public.evidence_judgment_requests q WHERE q.subject_id = pg_temp.u(25, p_n) $$;
+CREATE FUNCTION pg_temp.answer(p_n integer, p_what text) RETURNS void LANGUAGE sql AS $$
+  UPDATE public.evidence_judgment_requests q SET status = 'answered', answered_at = now(), answer = jsonb_build_object('answer', p_what) WHERE q.subject_id = pg_temp.u(25, p_n) $$;
+CREATE FUNCTION pg_temp.claim_of(p_n integer) RETURNS uuid LANGUAGE sql AS $$ SELECT o.id FROM public.vehicle_observations o WHERE o.source_comment_id = pg_temp.u(25, p_n) AND NOT o.is_superseded $$;
+CREATE FUNCTION pg_temp.linked(p_n integer) RETURNS boolean LANGUAGE sql AS $$ SELECT bool_and(q.answer_observation_id = pg_temp.claim_of(p_n)) FROM public.evidence_judgment_requests q WHERE q.subject_id = pg_temp.u(25, p_n) $$;
+CREATE FUNCTION pg_temp.read_out(VARIADIC p_n integer[]) RETURNS jsonb LANGUAGE sql AS $$ SELECT public.land_comment_ownership_claims(ARRAY(SELECT pg_temp.u(25, n) FROM unnest(p_n) n)) $$;
+-- 980 to 984 stand already when it comes
+SELECT pg_temp.say(n, car, 1, t) FROM (VALUES (980, 7, 'I owned this car and loved every mile of it.'), (981, 7, 'We sold this car to a very nice gentleman up north.'), (982, 7, 'I sold this car and have missed it ever since.'),
+  (983, 7, 'I owned this car from 1985 to 1990 and drove it daily.'), (984, 3, 'I owned this car and loved every minute of it.')) AS x (n, car, t);
+SELECT pg_temp.read_out(980, 981, 982, 983, 984);
+SELECT pg_temp.ok('before it, a statement without a time stands as soon as a rule has read it', (SELECT bool_and(pg_temp.stands(n) LIKE '_ owner_past%') FROM generate_series(980, 984) n));
+CREATE TEMP TABLE stood AS SELECT n, pg_temp.claim_of(n) AS id FROM generate_series(980, 984) n;
+CREATE TEMP TABLE bodies_then AS SELECT p.oid, p.prosrc, obj_description(p.oid, 'pg_proc') AS says FROM pg_proc p WHERE p.oid = 'public.land_comment_ownership_claims(uuid[])'::regprocedure;
+CREATE TEMP TABLE marks_then AS SELECT e.id, to_jsonb(e) AS body FROM public.evidence_claim_patterns e;
+TRUNCATE public.comment_walk_waiting;
+\ir ../migrations/20261231211500_undated_ownership_words_read_first.sql
+SELECT pg_temp.ok('five rules are marked, no seller''s and none that says it outright', (SELECT array_agg(e.rule_key ORDER BY e.rule_key) FROM public.evidence_claim_patterns e WHERE e.second_reading)
+  = ARRAY['family-had-this', 'owned-this', 'sold-this', 'this-was-my-car', 'worked-on-this']);
+SELECT pg_temp.ok('what stands and is now in doubt is first in line; what gives a time is due like the others', (SELECT bool_and((w.next_try = '-infinity') = (w.comment_id <> pg_temp.u(25, 983))) AND count(*) = 5
+  FROM public.comment_walk_waiting w WHERE w.comment_id BETWEEN pg_temp.u(25, 980) AND pg_temp.u(25, 984)));
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('the walk asks about them and leaves them standing meanwhile, the same rows', (SELECT array_agg(pg_temp.asked(n) ORDER BY n) FROM generate_series(980, 984) n) = ARRAY['pending owner_past', 'pending owner_past', 'pending owner_past', NULL, 'pending owner_past']
+  AND (SELECT bool_and(pg_temp.claim_of(s.n) = s.id AND pg_temp.waits(s.n) IS NULL) FROM stood s));
+-- new ones: without a time, with one, outright, a relative's, a shop's, on a car that is not public, two things in one comment
+UPDATE public.vehicles SET is_public = false WHERE id = pg_temp.u(21, 5);
+SELECT pg_temp.say(n, car, 1, t) FROM (VALUES (985, 7, 'What a sight. I owned this car and loved every mile of it. Good luck with the auction!'), (986, 7, 'I owned this car from 1985 to 1990.'), (987, 7, 'I am the previous owner of this car.'),
+  (988, 7, 'This was my dad''s car.'), (989, 7, 'I worked on this car at the shop.'), (990, 5, 'I owned this car and loved every mile of it.'), (991, 7, 'I owned this car from 1985 to 1990. This was my dad''s car.')) AS x (n, car, t);
+CREATE TEMP TABLE first_reading AS SELECT pg_temp.read_out(985, 986, 987, 988, 989, 990, 991) AS did;
+SELECT pg_temp.ok('with a time or said outright it lands at once and nobody is asked', pg_temp.stands(986) LIKE '7 owner_past 1985%' AND pg_temp.stands(987) = '7 owner_past' AND pg_temp.asked(986) IS NULL AND pg_temp.asked(987) IS NULL);
+SELECT pg_temp.ok('without one it waits for a second reading, and is asked about', (SELECT bool_and(pg_temp.stands(n) IS NULL AND pg_temp.waits(n) = 'a second reading') FROM unnest(ARRAY[985, 988, 989]) n)
+  AND (SELECT array_agg(pg_temp.asked(n) ORDER BY n) FROM unnest(ARRAY[985, 988, 989]) n) = ARRAY['pending owner_past', 'pending family', 'pending shop'] AND (SELECT did ->> 'found' = '8' AND did ->> 'waiting' = '5' FROM first_reading));
+SELECT pg_temp.ok('two things in one comment: the one with a time lands, the other is asked about', pg_temp.stands(991) LIKE '7 owner_past 1985%' AND pg_temp.waits(991) = 'a second reading' AND pg_temp.asked(991) = 'pending family');
+SELECT pg_temp.ok('nobody is asked about what could not be filed anyway', pg_temp.waits(990) = 'public car' AND pg_temp.asked(990) IS NULL);
+SELECT pg_temp.ok('the question has the sentence, the comment around it and the car in words; it names no person and no car, and says who raised it', (SELECT q.department = 'comment_ownership' AND q.question_kind = 'ownership_statement'
+    AND q.subject_table = 'auction_comments' AND q.params = '{"car": "1972 Datsun 240Z", "rule": "owned-this", "relation": "owner_past", "sentence": "I owned this car and loved every mile of it.", "comment": "What a sight. I owned this car and loved every mile of it. Good luck with the auction!"}'
+    AND q.vehicle_id IS NULL AND q.user_id IS NULL AND q.lifecycle -> 0 ->> 'kind' = 'raised' AND q.lifecycle -> 0 ->> 'run_id' = q.run_id::text AND q.producer_script = 'land_comment_ownership_claims'
+  FROM public.evidence_judgment_requests q WHERE q.subject_id = pg_temp.u(25, 985)));
+CREATE TEMP TABLE store_then AS SELECT md5(string_agg(q.xmin::text || to_jsonb(q)::text, '|' ORDER BY q.id)) AS store, pg_temp.everything() AS body FROM public.evidence_judgment_requests q;
+SELECT pg_temp.read_out(980, 981, 982, 983, 984, 985, 986, 987, 988, 989, 991);
+SELECT pg_temp.ok('read again before anybody has answered: no second question, and nothing else is written', (SELECT md5(string_agg(q.xmin::text || to_jsonb(q)::text, '|' ORDER BY q.id)) FROM public.evidence_judgment_requests q) = (SELECT store FROM store_then)
+  AND pg_temp.everything() = (SELECT body FROM store_then));
+SELECT pg_temp.ok('the switches know the kind, and the others as before', (SELECT public.evidence_judgment_ineligibility(q.id) = '{}' FROM public.evidence_judgment_requests q WHERE q.subject_id = pg_temp.u(25, 985))
+  AND public.evidence_judgment_ineligibility(pg_temp.u(99, 1)) = '{no_request}' AND public.evidence_judgment_answer_problems('ownership_statement', '{}', '{"answer": "dealer"}') = '{}'
+  AND (SELECT bool_and(cardinality(public.evidence_judgment_answer_problems('ownership_statement', '{}', a)) = 1) FROM unnest(ARRAY['{"answer": "maybe"}', '{"says": "owner"}', '"owner"', 'null', '{"answer": null}']::jsonb[]) a)
+  AND public.evidence_judgment_answer_problems('ownership_statement', '{}', NULL) <> '{}' AND public.evidence_judgment_answer_problems('car_question', '{}', '{}') = '{car}' AND public.evidence_judgment_answer_problems('x', '{}', '{}') = ARRAY['unknown question_kind x']);
+-- the answers
+SELECT pg_temp.answer(985, 'owner'), pg_temp.answer(988, 'owner'), pg_temp.answer(989, 'cannot_tell'), pg_temp.answer(980, 'owner'), pg_temp.answer(981, 'dealer'), pg_temp.answer(982, 'none');
+SELECT pg_temp.ok('an answer puts its comment first in line', (SELECT count(*) = 6 AND bool_and(w.waits_for = 'to be read') FROM public.comment_walk_waiting w WHERE w.next_try = '-infinity'));
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('read as an owner''s: filed; a relative''s car stays a relative''s when the reader says owner', pg_temp.stands(985) = '7 owner_past' AND pg_temp.stands(988) = '7 family');
+SELECT pg_temp.ok('the reader cannot tell: not filed', pg_temp.stands(989) IS NULL);
+SELECT pg_temp.ok('what stood and was confirmed is the same row still', pg_temp.claim_of(980) = (SELECT id FROM stood WHERE n = 980));
+SELECT pg_temp.ok('what stood as an owner''s and was a dealer''s sale stands as that now, in the same words; the old row is superseded, not deleted', pg_temp.stands(981) = '7 dealer'
+  AND (SELECT o.content_text = b.content_text AND b.is_superseded AND NOT o.structured_data ? 'relation_detail' FROM public.vehicle_observations o, public.vehicle_observations b WHERE o.id = pg_temp.claim_of(981) AND b.id = (SELECT id FROM stood WHERE n = 981)));
+SELECT pg_temp.ok('what stood and is about something else is taken back', pg_temp.stands(982) IS NULL AND (SELECT o.is_superseded FROM public.vehicle_observations o WHERE o.id = (SELECT id FROM stood WHERE n = 982)));
+SELECT pg_temp.ok('the question points at the claim its answer stands behind', pg_temp.linked(980) AND pg_temp.linked(981) AND pg_temp.linked(985) AND pg_temp.linked(988)
+  AND (SELECT count(*) = 0 FROM public.evidence_judgment_requests q WHERE q.subject_id IN (pg_temp.u(25, 982), pg_temp.u(25, 989)) AND q.answer_observation_id IS NOT NULL));
+SELECT pg_temp.ok('and nothing of it waits any more', (SELECT bool_and(pg_temp.waits(n) IS NULL) FROM unnest(ARRAY[980, 981, 982, 985, 988, 989]) n));
+CREATE TEMP TABLE settled AS SELECT pg_temp.everything() AS body;
+SELECT pg_temp.read_out(980, 981, 982, 985, 988, 989);
+SELECT pg_temp.ok('read once more: the same, nobody is asked again', pg_temp.everything() = (SELECT body FROM settled) AND pg_temp.asked(989) = 'answered shop cannot_tell' AND pg_temp.waits(989) IS NULL);
+SELECT pg_temp.answer(982, 'owner');
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('an answer put right gives the first row back', pg_temp.claim_of(982) = (SELECT id FROM stood WHERE n = 982));
+UPDATE public.evidence_judgment_requests q SET status = 'withdrawn' WHERE q.subject_id = pg_temp.u(25, 988);
+SELECT pg_temp.read_out(988);
+SELECT pg_temp.ok('an answer that was withdrawn counts for nothing, and takes nothing back', pg_temp.stands(988) = '7 family');
+-- the car becomes public: now it is asked about
+UPDATE public.vehicles SET is_public = true WHERE id = pg_temp.u(21, 5);
+SELECT pg_temp.read_out(990);
+SELECT pg_temp.ok('asked about once it could be filed', pg_temp.waits(990) = 'a second reading' AND pg_temp.asked(990) = 'pending owner_past');
+-- the comment goes to another car while its question is open
+BEGIN;
+UPDATE public.auction_events SET vehicle_id = pg_temp.u(21, 6), merged_from_vehicle_id = pg_temp.u(21, 3) WHERE id = pg_temp.u(23, 3);
+UPDATE public.auction_comments SET vehicle_id = pg_temp.u(21, 6), merged_from_vehicle_id = pg_temp.u(21, 3) WHERE id = pg_temp.u(25, 984);
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('a claim whose question is open moves with its comment', pg_temp.stands(984) = '6 owner_past' AND pg_temp.asked(984) = 'pending owner_past');
+ROLLBACK;
+-- an answer that comes in while a run has that very comment in hand
+UPDATE public.comment_walk_waiting SET next_try = now() WHERE comment_id = pg_temp.u(25, 990);
+SELECT dblink_connect('merge', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user));
+UPDATE public.auction_comments SET comment_text = 'MEANWHILE. ' || comment_text WHERE id = pg_temp.u(25, 990);
+SELECT dblink_exec('merge', 'BEGIN');
+SELECT dblink_exec('merge', format('UPDATE public.evidence_judgment_requests SET status = ''answered'', answer = ''{"answer": "owner"}'' WHERE subject_id = %L', pg_temp.u(25, 990)));
+SELECT pg_temp.read_out(990);
+SELECT dblink_disconnect('merge');
+UPDATE public.auction_comments SET comment_text = replace(comment_text, 'MEANWHILE. ', '') WHERE id = pg_temp.u(25, 990);
+SELECT pg_temp.ok('that run does not put it off for a day', pg_temp.stands(990) IS NULL AND (SELECT w.next_try = '-infinity' AND w.waits_for = 'to be read' FROM public.comment_walk_waiting w WHERE w.comment_id = pg_temp.u(25, 990)));
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('and the next files it', pg_temp.stands(990) = '5 owner_past');
+BEGIN;
+UPDATE public.auction_comments SET comment_text = 'Never mind.' WHERE id = pg_temp.u(25, 991);
+SELECT pg_temp.ok('a question whose words are gone is not handed out', (SELECT public.evidence_judgment_ineligibility(q.id) = '{words_changed}' FROM public.evidence_judgment_requests q WHERE q.subject_id = pg_temp.u(25, 991)));
+ROLLBACK;
+SELECT pg_temp.ok('600 a day beside the other caps, and what lies two days unread is counted', (SELECT config_value = '{"car_question": 10, "ownership_statement": 600}' FROM public.platform_config WHERE config_key = 'evidence_judgment_daily_caps')
+  AND (SELECT closed_at IS NULL AND count_sql LIKE '%ownership_statement%' FROM public.done_checks WHERE key = 'ownership-statements-get-read'));
+SELECT format('SELECT pg_temp.ok(%L, (%s) = 0)', 'nothing is that old yet', count_sql) FROM public.done_checks WHERE key = 'ownership-statements-get-read' \gexec
+UPDATE public.evidence_judgment_requests SET created_at = now() - interval '3 days' WHERE subject_id = pg_temp.u(25, 984);
+SELECT format('SELECT pg_temp.ok(%L, (%s) = 1)', 'one is now', count_sql) FROM public.done_checks WHERE key = 'ownership-statements-get-read' \gexec
+DO $$
+DECLARE f text;
+BEGIN
+  FOREACH f IN ARRAY ARRAY['public.ownership_statement_ineligibility(uuid)', 'public.ownership_statement_answer_problems(jsonb)', 'public.ownership_statement_answered()', 'public.land_comment_ownership_claims(uuid[])'] LOOP
+    PERFORM pg_temp.ok(f || ': no visitor and no signed-in person runs it', NOT has_function_privilege('anon', f, 'EXECUTE') AND NOT has_function_privilege('authenticated', f, 'EXECUTE'));
+  END LOOP;
+END $$;
+UPDATE public.platform_config SET config_value = config_value || '{"ownership_statement": 30}' WHERE config_key = 'evidence_judgment_daily_caps';
+DELETE FROM public.comment_walk_waiting;
+\ir ../migrations/20261231211500_undated_ownership_words_read_first.sql
+SELECT pg_temp.ok('applied again it hands nothing over and leaves a cap somebody has changed', NOT EXISTS (SELECT 1 FROM public.comment_walk_waiting) AND (SELECT config_value ->> 'ownership_statement' = '30' FROM public.platform_config WHERE config_key = 'evidence_judgment_daily_caps'));
+SELECT pg_temp.say(992, 7, 1, 'I owned this car and loved every mile of it.');
+SELECT pg_temp.read_out(992);
+\ir ../rollbacks/20261231211500_undated_ownership_words_read_first_down.sql
+SELECT pg_temp.ok('undone: what waited for a second reading is due by the rules alone', pg_temp.waits(992) = 'to be read' AND NOT EXISTS (SELECT 1 FROM public.comment_walk_waiting w WHERE w.waits_for = 'a second reading'));
+\ir ../rollbacks/20261231211500_undated_ownership_words_read_first_down.sql
+SELECT pg_temp.ok('undone: the writer, its note and the rules are what they were; the switches do not know the kind; the cap is gone and the count closed',
+  (SELECT p.prosrc = b.prosrc AND obj_description(p.oid, 'pg_proc') = b.says FROM pg_proc p JOIN bodies_then b USING (oid)) AND NOT EXISTS (SELECT 1 FROM public.evidence_claim_patterns e JOIN marks_then m USING (id) WHERE to_jsonb(e) <> m.body)
+  AND public.evidence_judgment_answer_problems('ownership_statement', '{}', '{}') = ARRAY['unknown question_kind ownership_statement'] AND (SELECT config_value = '{"car_question": 10}' FROM public.platform_config WHERE config_key = 'evidence_judgment_daily_caps')
+  AND (SELECT closed_at IS NOT NULL FROM public.done_checks WHERE key = 'ownership-statements-get-read') AND to_regprocedure('public.ownership_statement_answered()') IS NULL
+  AND NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_ownership_statement_answered'));
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('and the rules alone decide again: what an answer had held back or renamed stands as they read it', pg_temp.stands(992) = '7 owner_past' AND pg_temp.stands(981) = '7 owner_past');
+DELETE FROM public.done_checks WHERE key = 'ownership-statements-get-read';
+DELETE FROM public.platform_config WHERE config_key = 'evidence_judgment_daily_caps';
+DROP TABLE public.evidence_judgment_requests, stood, bodies_then, marks_then, first_reading, store_then, settled;
+DROP FUNCTION pg_temp.asked(integer), pg_temp.answer(integer, text), pg_temp.linked(integer), pg_temp.claim_of(integer), pg_temp.read_out(integer[]);
 \ir ../rollbacks/20261231204500_comment_rules_read_before_the_claim_down.sql
 \ir ../rollbacks/20261231204500_comment_rules_read_before_the_claim_down.sql
 SELECT pg_temp.ok('its undo gives back the rules and the reader', pg_temp.wrong(false) IS NULL AND NOT EXISTS (SELECT 1 FROM public.evidence_claim_patterns e JOIN rules_then b USING (id) WHERE to_jsonb(e) <> b.body));

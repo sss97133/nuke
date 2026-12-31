@@ -925,6 +925,47 @@ final class GuideProofTests: XCTestCase {
     }
 
     /// Needs rows from v_island_vessel, live or saved on the simulator.
+    func testYachtWithoutAModelCanBeLocatedFromAllReports() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-30"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-30"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launchArguments += ["-mapYachts", "YES"]
+        app.launch()
+        let all = app.buttons["map.allYachts"].firstMatch
+        guard all.wait(for: \.isHittable, toEqual: true, timeout: 14) else {
+            throw XCTSkip("No shareable positions available")
+        }
+        // The whole circle answers, not just the thin waves drawn in it.
+        XCTAssertGreaterThanOrEqual(all.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(all.frame.height, 44)
+        all.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)).tap()
+        let scope = app.descendants(matching: .any)["map.yachtCoverage"].firstMatch
+        XCTAssertTrue(scope.waitForExistence(timeout: 7))
+        XCTAssertTrue(scope.label.contains("Last reports") && scope.label.contains("in 3D"), scope.label)
+        tap("map.yachts")
+        let unmodelled = app.buttons.matching(NSPredicate(format:
+            "identifier IN {'yachts.profile', 'yachts.row'} AND NOT label CONTAINS[c] '3D'"))
+        guard let row = unmodelled.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            throw XCTSkip("No unmodelled yacht in the visible list")
+        }
+        let name = row.label.components(separatedBy: ",").first ?? ""
+        XCTAssertFalse(name.isEmpty)
+        row.tap()
+        let signal = app.descendants(matching: .any)["vessel.signal"].firstMatch
+        XCTAssertTrue(signal.waitForExistence(timeout: 8))
+        guard signal.label.contains("° N") else {
+            XCTAssertFalse(app.buttons["vessel.map"].exists)
+            throw XCTSkip("This network withholds the position")
+        }
+        XCTAssertTrue(signal.label.contains("° W") && signal.label.contains("may have moved"), signal.label)
+        tap("vessel.map")
+        let mark = app.buttons.matching(NSPredicate(format: "identifier == 'map.vessel' AND label BEGINSWITH[c] %@", name))
+        XCTAssertTrue(mark.firstMatch.waitForExistence(timeout: 10), name)
+        capture("An unmodelled yacht at its radio position")
+        tap("map.leaveYachts")
+        XCTAssertTrue(all.waitForExistence(timeout: 6))
+    }
+
     func testYachtsOpenFromTheListAndNeverShowOnAnotherDate() throws {
         app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
@@ -944,7 +985,8 @@ final class GuideProofTests: XCTestCase {
         // The words that keep the claim honest and the time that keeps the position honest.
         let signal = app.descendants(matching:.any)["vessel.signal"].firstMatch
         XCTAssertTrue(signal.exists)
-        XCTAssertTrue(signal.label.hasPrefix("Last signal · "),signal.label)
+        XCTAssertTrue(signal.label.hasPrefix("Last signal · ") || signal.label.hasPrefix("Position · "),signal.label)
+        XCTAssertTrue(signal.label.contains("island time"),signal.label)
         let caveat = app.staticTexts["As published. This doesn’t say who is aboard."].firstMatch
         for _ in 0..<5 where !caveat.exists { app.swipeUp() }
         XCTAssertTrue(caveat.exists)
@@ -1172,7 +1214,12 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(date.firstMatch.waitForExistence(timeout:4))
         XCTAssertEqual(date.count,1)
         XCTAssertFalse(app.buttons["Change map style"].firstMatch.exists)
-        app.buttons["Fit all locations"].firstMatch.press(forDuration:0.9)
+        // A slow simulator can miss the first hold; a tap there only fits the map, so holding again is safe.
+        let styles = app.buttons["Street map"].firstMatch
+        for _ in 0..<3 where !styles.exists {
+            app.buttons["Fit all locations"].firstMatch.press(forDuration:1.5)
+            _ = styles.waitForExistence(timeout:4)
+        }
         capture("Map style on hold")
         tap("Street map")
     }
@@ -1504,13 +1551,12 @@ final class GuideProofTests: XCTestCase {
         capture("James Perse complete cover")
         let frankie = app.buttons["issue.lofficiel-stbarth-07"].firstMatch
         let moda = app.buttons["issue.lofficiel-stbarth-10"].firstMatch
-        for _ in 0..<8 where !frankie.isHittable || frankie.frame.maxY > app.frame.height - 100 {
-            app.swipeUp(velocity:.slow)
-        }
         let head = app.buttons["All issues"].firstMatch
         XCTAssertTrue(head.waitForExistence(timeout:4))
-        if frankie.frame.minY < head.frame.maxY {
-            app.swipeDown(velocity:.slow)
+        // A swipe coasts, and on some screens it carried the row past the top. Drag less than the room a row leaves, then hold.
+        let from = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.7))
+        for _ in 0..<16 where !frankie.exists || !moda.exists || max(frankie.frame.maxY,moda.frame.maxY) >= magazine.frame.minY {
+            from.press(forDuration:0.05,thenDragTo:from.withOffset(CGVector(dx:0,dy:-180)),withVelocity:.default,thenHoldForDuration:0.2)
         }
         XCTAssertTrue(frankie.isHittable && moda.isHittable)
         XCTAssertGreaterThanOrEqual(frankie.frame.minY,head.frame.maxY)
@@ -2335,7 +2381,7 @@ final class ModelProofTests: XCTestCase {
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
         let name = row.label.components(separatedBy: "3D").first!.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
         XCTAssertFalse(name.isEmpty)
-        XCTAssertTrue(row.label.contains("Last signal · "), row.label)
+        XCTAssertTrue(row.label.contains("Last signal · ") || row.label.contains("Position · "), row.label)
         shot("3D yachts")
         row.tap()
         let signal = app.descendants(matching: .any)["vessel.signal"].firstMatch

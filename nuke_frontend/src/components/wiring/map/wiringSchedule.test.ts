@@ -13,11 +13,12 @@ const wire = (changes: Partial<MapWire> = {}): MapWire => ({ id: 'wire-112', cod
   fromId: 'ecu', toId: 'sensor', fromCavity: 'A16', toCavity: 'signal (AEM pin letter unknown until drawing is read)',
   fromText: 'old source text', toText: 'old destination text', buildState: null, checks: null,
   plannedLengthFt: 4.6, plannedLengthKind: 'estimate', plannedLengthBasis: 'PRIVATE length source', measuredLengthFt: null,
-  observedAt: '2026-10-16', checkedAt: null, checksVersion: null, source: 'PRIVATE wire source', trust: 'T3', ...changes });
+  observedAt: '2026-10-16', source: 'PRIVATE wire source', trust: 'T3', ...changes });
 const map: WiringMapData = { loaded: true, error: null, readAt: '2026-11-25T21:11:05Z',
   nodes: [node('ecu', 'M130'), node('sensor', 'SENSOR')], wires: [wire(), wire({ id: 'wire-concept', code: 'C1', designStatus: 'concept', plannedLengthFt: null })],
   ends: [{ id: 'end-1', circuitId: 'wire-112', endpointId: 'sensor', cavity: 'signal (pin letter unknown)', terminal: null, seal: null, tool: null, source: 'PRIVATE end source' },
-    { id: 'end-2', circuitId: 'missing-wire', endpointId: 'missing-endpoint', cavity: 'A', terminal: 'terminal-2', seal: null, tool: null, source: null }], calls: [] };
+    { id: 'end-2', circuitId: 'missing-wire', endpointId: 'missing-endpoint', cavity: 'A', terminal: 'terminal-2', seal: null, tool: null, source: null }], calls: [],
+  checks: { state: 'current', checkedAt: '2026-12-31T12:06:30Z', rules: [{ key: 'ends', name: 'Both ends', says: '', toDo: '' }, { key: 'fuse', name: 'Protected', says: '', toDo: '' }] } };
 const segment = (id: string, len: number | null): SiteSeg => ({ id, b: null, od: null, par: 1, len, mar: null, cov: null, f: '', t: '', w: ['112'], clips: 0, pts: [] });
 const site: SiteFiles = { loaded: true, sourceVehicleId: vehicleId, ends: {}, segs: [segment('s1', 1)], models: null, routesOn: '2026-09-29' };
 
@@ -57,7 +58,10 @@ describe('current wiring schedule', () => {
     expect(visitor.tables[0].rows[0].cells.name).toBe('Pressure signal');
     const owner = buildWiringSchedule(publicMap, site, vehicleId, true);
     expect(owner.tables[0].rows[0].cells.source).toBe('PRIVATE wire source');
-    expect(owner.tables[0].rows[0].cells.checks).toBeNull(); // no results is not PASS
+    expect(owner.tables[0].rows[0].cells.checks).toBeNull(); // no results is not a pass
+    expect(owner.tables[0].rows[0].cells.checkedAt).toBeNull();
+    const judged = buildWiringSchedule({ ...map, wires: [wire({ checks: { ends: ['pass', 'A16 to B'], fuse: ['fail', '10 A on 18 AWG'] } })] }, site, vehicleId, true);
+    expect(judged.tables[0].rows[0].cells).toMatchObject({ checks: 'Protected: wrong — 10 A on 18 AWG\nBoth ends: right — A16 to B', checkedAt: '2026-12-31T12:06:30Z' });
   });
 
   it('keeps every termination as its own record even when its relation is unresolved', () => {

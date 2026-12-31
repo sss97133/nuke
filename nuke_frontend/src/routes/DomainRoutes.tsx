@@ -2,6 +2,7 @@
 import React, { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { ProtectedRoute } from '../components/auth/ProtectedRoute';
+import RouteOpening from '../components/layout/RouteOpening';
 import { warmJobRoute } from '../pages/jobs/jobWarm';
 
 // Static pages (footer/legal) — lazy-loaded since rarely visited
@@ -155,7 +156,7 @@ const LiveIntakeScreen = React.lazy(() => import('../pages/intake/LiveIntakeScre
 
 export const DomainRoutes = () => {
   return (
-    <Suspense fallback={<div style={{ height: '100vh', background: 'var(--bg)' }} />}>
+    <Suspense fallback={<RouteOpening />}>
       <Routes>
 
         {/* ── Auth ──────────────────────────────────────────────────────── */}

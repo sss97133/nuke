@@ -1,22 +1,9 @@
-// Organizations Directory - Investment-grade organization commodities
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+// Organizations directory: who the records come from, most cars on file first
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { OrgLogo } from '../components/common/OrgLogo';
-import {
-  TrendingUp,
-  TrendingDown,
-  BarChart3,
-  Package,
-  DollarSign,
-  Clock,
-  Percent,
-  ChevronDown,
-  Search,
-  Plus,
-  SlidersHorizontal,
-  ArrowUpDown,
-} from 'lucide-react';
+import { Search, Plus, ArrowUpDown } from 'lucide-react';
 
 interface Organization {
   id: string;
@@ -32,40 +19,16 @@ interface Organization {
   is_tradable: boolean;
   stock_symbol?: string;
   created_at: string;
-  // Core counts
   total_vehicles?: number;
   total_images?: number;
   total_events?: number;
-  total_inventory?: number;
-  total_listings?: number;
-  total_sold?: number;
-  // Financial
-  total_revenue?: number;
-  gmv?: number;
-  gross_margin_pct?: number;
-  inventory_turnover?: number;
-  avg_days_to_sell?: number;
-  estimated_value?: number;
-  labor_rate?: number;
-  // Engagement
-  repeat_customer_rate?: number;
-  repeat_customer_count?: number;
-  total_reviews?: number;
-  average_project_rating?: number;
-  // Computed
-  avg_sale_price?: number;
-  sold_count?: number;
-  total_gmv_computed?: number;
-  data_signal_score?: number;
 }
 
-type SortKey = 'vehicles' | 'gmv' | 'revenue' | 'recent' | 'name' | 'signal';
+type SortKey = 'vehicles' | 'recent' | 'name';
 
 const SORT_OPTIONS: { key: SortKey; label: string }[] = [
-  { key: 'signal', label: 'Data Signal' },
-  { key: 'vehicles', label: 'Vehicles' },
-  { key: 'gmv', label: 'GMV' },
-  { key: 'recent', label: 'Recent' },
+  { key: 'vehicles', label: 'Most cars' },
+  { key: 'recent', label: 'Newest' },
   { key: 'name', label: 'Name' },
 ];
 
@@ -110,13 +73,6 @@ const TYPE_LABELS: Record<string, string> = {
   other: 'Other',
 };
 
-function formatCompact(value: number): string {
-  if (value >= 1_000_000_000) return `$${(value / 1_000_000_000).toFixed(1)}B`;
-  if (value >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `$${Math.round(value / 1_000)}K`;
-  return `$${value.toLocaleString()}`;
-}
-
 function formatNum(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (value >= 10_000) return `${(value / 1_000).toFixed(0)}K`;
@@ -124,170 +80,67 @@ function formatNum(value: number): string {
   return value.toLocaleString();
 }
 
-/** Compute a 0-100 data signal score based on how much quantitative data an org has */
-function computeSignalScore(org: Organization): number {
-  let score = 0;
-  if ((org.total_vehicles || 0) > 0) score += 25;
-  if ((org.total_vehicles || 0) > 100) score += 10;
-  if ((org.total_vehicles || 0) > 1000) score += 10;
-  if (org.description) score += 10;
-  if (org.logo_url || org.website) score += 5;
-  if ((org.total_revenue || 0) > 0) score += 15;
-  if ((org.gmv || 0) > 0) score += 10;
-  if ((org.gross_margin_pct || 0) > 0) score += 5;
-  if ((org.total_images || 0) > 0) score += 5;
-  if ((org.city && org.state)) score += 5;
-  return Math.min(score, 100);
-}
-
-/** Get a tier label based on signal score */
-function getSignalTier(score: number): { label: string; color: string; bg: string } {
-  if (score >= 70) return { label: 'RICH DATA', color: 'var(--success)', bg: 'rgba(22,163,74,0.1)' };
-  if (score >= 40) return { label: 'MODERATE', color: '#ca8a04', bg: 'rgba(202,138,4,0.1)' };
-  if (score >= 15) return { label: 'SPARSE', color: 'var(--text-disabled)', bg: 'rgba(156,163,175,0.1)' };
-  return { label: 'STUB', color: 'var(--text-secondary)', bg: 'rgba(107,114,128,0.08)' };
-}
+const SHOWN = 1000;   // what the API gives in one read
 
 export default function Organizations() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const urlSearch = searchParams.get('search') || '';
-  const urlType = searchParams.get('type') || 'all';
-  const urlSort = (searchParams.get('sort') as SortKey) || 'signal';
+  const [searchParams] = useSearchParams();
+  const urlSort = searchParams.get('sort') as SortKey;
 
   const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [total, setTotal] = useState(0);
+  const [everyone, setEveryone] = useState<{ all: number; withCars: number } | null>(null);
+  const [types, setTypes] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState(urlSearch);
-  const [typeFilter, setTypeFilter] = useState(urlType);
-  const [sortKey, setSortKey] = useState<SortKey>(urlSort);
-  const [showFilters, setShowFilters] = useState(false);
+  const [searchQuery, setSearchQuery] = useState(searchParams.get('search') || '');
+  const [typeFilter, setTypeFilter] = useState(searchParams.get('type') || 'all');
+  const [sortKey, setSortKey] = useState<SortKey>(SORT_OPTIONS.some(o => o.key === urlSort) ? urlSort : 'vehicles');
+  const [attempt, setAttempt] = useState(0);
 
-  const loadOrganizations = useCallback(async () => {
-    try {
-      setLoading(true);
-      setLoadError(null);
-
-      const { data: orgs, error } = await supabase
+  // The database sorts and searches all of them. The page read the newest thousand of 4,552 and sorted those, so Bring a Trailer and
+  // Mecum were not on it (2026-12-31).
+  const words = searchQuery.replace(/[,()"\\%*]/g, ' ').trim().split(/\s+/).join('%');
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(async () => {
+      let read = supabase
         .from('businesses')
-        .select(`
-          id, business_name, legal_name, business_type, description,
-          logo_url, website, city, state, country,
-          is_tradable, stock_symbol, created_at,
-          total_vehicles, total_images, total_events, total_inventory,
-          total_listings, total_sold,
-          gmv, gross_margin_pct,
-          inventory_turnover, avg_days_to_sell, estimated_value, labor_rate,
-          repeat_customer_rate, repeat_customer_count,
-          total_reviews, average_project_rating
-        `)
-        .eq('is_public', true)
-        .order('created_at', { ascending: false })
-        .limit(2000);
-
-      if (error) throw error;
-
-      // Compute signal scores
-      const enriched = (orgs || []).map(org => ({
-        ...org,
-        data_signal_score: computeSignalScore(org),
-      }));
-
-      setOrganizations(enriched);
-    } catch {
-      setOrganizations([]);
-      setLoadError('Organization records could not be read.');
-    } finally {
+        .select('id, business_name, legal_name, business_type, description, logo_url, website, city, state, country, is_tradable, stock_symbol, created_at, total_vehicles, total_images, total_events', { count: 'exact' })
+        .eq('is_public', true);
+      if (typeFilter !== 'all') read = read.eq('business_type', typeFilter);
+      if (words) read = read.or(['business_name', 'description', 'city', 'state'].map(column => `${column}.ilike.%${words}%`).join(','));
+      if (sortKey === 'vehicles') read = read.order('total_vehicles', { ascending: false, nullsFirst: false });
+      if (sortKey === 'recent') read = read.order('created_at', { ascending: false });
+      const { data, error, count } = await read.order('business_name').order('id').limit(SHOWN);
+      if (!live) return;
+      setLoadError(error ? 'Organization records could not be read.' : null);
+      setOrganizations(error ? [] : (data as Organization[]) ?? []);
+      setTotal(error ? 0 : count ?? 0);
+      if (!error) setTypes(seen => [...new Set([...seen, ...(data ?? []).map(o => o.business_type).filter(Boolean)])].sort());
       setLoading(false);
-    }
-  }, []);
+    }, words ? 300 : 0);
+    return () => { live = false; clearTimeout(timer); };
+  }, [words, typeFilter, sortKey, attempt]);
 
   useEffect(() => {
-    loadOrganizations();
-  }, [loadOrganizations]);
+    let live = true;
+    const all = () => supabase.from('businesses').select('id', { count: 'exact', head: true }).eq('is_public', true);
+    Promise.all([all(), all().gt('total_vehicles', 0)]).then(([a, b]) => {
+      if (live && a.count != null && b.count != null) setEveryone({ all: a.count, withCars: b.count });
+    }, () => {});
+    return () => { live = false; };
+  }, []);
 
-  // Extract available types from data
-  const availableTypes = useMemo(() => {
-    const types = new Set(organizations.map(o => o.business_type).filter(Boolean));
-    return Array.from(types).sort();
-  }, [organizations]);
-
-  // Filter + search + sort + dedupe by name
+  // One card a name: the record with the most cars stands for it.
   const displayOrgs = useMemo(() => {
-    let filtered = organizations;
-
-    // Type filter
-    if (typeFilter !== 'all') {
-      filtered = filtered.filter(o => o.business_type === typeFilter);
-    }
-
-    // Search
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      filtered = filtered.filter(o =>
-        o.business_name?.toLowerCase().includes(q) ||
-        o.description?.toLowerCase().includes(q) ||
-        o.city?.toLowerCase().includes(q) ||
-        o.state?.toLowerCase().includes(q)
-      );
-    }
-
-    // Dedupe by business_name: keep the one with the highest total_vehicles
-    const byName = new Map<string, Organization[]>();
-    for (const o of filtered) {
+    const best = new Map<string, Organization>();
+    for (const o of organizations) {
       const name = (o.business_name || '').trim() || '(unnamed)';
-      if (!byName.has(name)) byName.set(name, []);
-      byName.get(name)!.push(o);
+      const kept = best.get(name);
+      if (!kept || (o.total_vehicles || 0) > (kept.total_vehicles || 0)) best.set(name, o);
     }
-    filtered = [];
-    for (const [, group] of byName) {
-      if (group.length === 1) {
-        filtered.push(group[0]);
-        continue;
-      }
-      filtered.push(group.reduce((best, o) => (o.total_vehicles || 0) > (best.total_vehicles || 0) ? o : best));
-    }
-
-    // Sort
-    const sorted = [...filtered];
-    switch (sortKey) {
-      case 'vehicles':
-        sorted.sort((a, b) => (b.total_vehicles || 0) - (a.total_vehicles || 0));
-        break;
-      case 'gmv':
-        sorted.sort((a, b) => (b.gmv || b.total_revenue || 0) - (a.gmv || a.total_revenue || 0));
-        break;
-      case 'revenue':
-        sorted.sort((a, b) => (b.total_revenue || 0) - (a.total_revenue || 0));
-        break;
-      case 'recent':
-        sorted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-        break;
-      case 'name':
-        sorted.sort((a, b) => (a.business_name || '').localeCompare(b.business_name || ''));
-        break;
-      case 'signal':
-      default:
-        sorted.sort((a, b) => (b.data_signal_score || 0) - (a.data_signal_score || 0));
-        break;
-    }
-
-    return sorted;
-  }, [organizations, typeFilter, searchQuery, sortKey]);
-
-  // Aggregate stats (from display list so counts match what we show after dedupe)
-  const stats = useMemo(() => {
-    const withVehicles = displayOrgs.filter(o => (o.total_vehicles || 0) > 0);
-    const totalVehicles = displayOrgs.reduce((sum, o) => sum + (o.total_vehicles || 0), 0);
-    const totalGmv = displayOrgs.reduce((sum, o) => sum + (o.gmv || 0), 0);
-    const totalRevenue = displayOrgs.reduce((sum, o) => sum + (o.total_revenue || 0), 0);
-    return {
-      total: displayOrgs.length,
-      withVehicles: withVehicles.length,
-      totalVehicles,
-      totalGmv,
-      totalRevenue,
-    };
-  }, [displayOrgs]);
+    return organizations.filter(o => best.get((o.business_name || '').trim() || '(unnamed)') === o);
+  }, [organizations]);
 
   if (loading) {
     return (
@@ -299,7 +152,7 @@ export default function Organizations() {
 
   return (
     <div style={{ padding: '20px', maxWidth: '1400px', margin: '0 auto' }}>
-      {loadError && <div role="alert">{loadError} <button type="button" onClick={loadOrganizations}>Read again</button></div>}
+      {loadError && <div role="alert">{loadError} <button type="button" onClick={() => setAttempt(n => n + 1)}>Read again</button></div>}
       {/* Header */}
       <div style={{ marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
         <div>
@@ -307,46 +160,16 @@ export default function Organizations() {
             Organizations
           </h1>
           <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: 0 }}>
-            Attributed activity from auction houses, dealerships, shops and collections
+            Auction houses, dealers, shops and collections{everyone && `: ${everyone.all.toLocaleString('en-US')}, ${everyone.withCars.toLocaleString('en-US')} of them with cars on file`}
           </p>
         </div>
         <Link
           to="/org/create"
           className="button button-primary"
-          style={{ textDecoration: 'none', color: 'inherit', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px' }}
+          style={{ textDecoration: 'none', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '4px' }}
         >
           <Plus size={12} /> Add Organization
         </Link>
-      </div>
-
-      {/* Market Summary Bar */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(5, 1fr)',
-        gap: '1px',
-        background: 'var(--border)',
-        border: '1px solid var(--border)', overflow: 'hidden',
-        marginBottom: '16px',
-      }}>
-        {[
-          { label: 'Organizations', value: stats.total.toLocaleString() },
-          { label: 'With Vehicles', value: stats.withVehicles.toLocaleString() },
-          { label: 'Total Vehicles', value: formatNum(stats.totalVehicles) },
-          { label: 'Platform GMV', value: stats.totalGmv > 0 ? formatCompact(stats.totalGmv) : '—' },
-        ].map((stat, i) => (
-          <div key={i} style={{
-            background: 'var(--white)',
-            padding: '10px 12px',
-            textAlign: 'center',
-          }}>
-            <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text)' }}>
-              {stat.value}
-            </div>
-            <div style={{ fontSize: '9px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              {stat.label}
-            </div>
-          </div>
-        ))}
       </div>
 
       {/* Search + Sort + Filter Bar */}
@@ -381,7 +204,7 @@ export default function Organizations() {
           style={{ fontSize: '11px', minWidth: '120px' }}
         >
           <option value="all">All Types</option>
-          {availableTypes.map(type => (
+          {types.map(type => (
             <option key={type} value={type}>
               {TYPE_LABELS[type] || type.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
             </option>
@@ -405,7 +228,7 @@ export default function Organizations() {
 
         {/* Count */}
         <div style={{ fontSize: '9px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-          {displayOrgs.length} result{displayOrgs.length !== 1 ? 's' : ''}
+          {organizations.length < total ? `${organizations.length.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} shown` : `${displayOrgs.length.toLocaleString('en-US')} shown`}
         </div>
       </div>
 
@@ -445,59 +268,16 @@ export default function Organizations() {
   );
 }
 
-/** Individual org card - investment commodity style */
+/** One organization: who it is and what is on file with it */
 function OrgCard({ org, to }: { org: Organization; to: string }) {
-  const signalScore = org.data_signal_score || 0;
-  const signalTier = getSignalTier(signalScore);
-  const vehicles = org.total_vehicles || 0;
-  const gmv = org.gmv || 0;
-  const revenue = org.total_revenue || 0;
-  const margin = org.gross_margin_pct || 0;
-  const turnover = org.inventory_turnover || 0;
-  const avgDays = org.avg_days_to_sell || 0;
   const typeLabel = TYPE_LABELS[org.business_type] || org.business_type?.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) || '—';
+  const metrics = [
+    { value: org.total_vehicles || 0, label: 'Vehicles' },
+    { value: org.total_images || 0, label: 'Images' },
+    { value: org.total_events || 0, label: 'Events' },
+  ].filter(m => m.value > 0);
 
-  // Pick the best 3 quantitative metrics to show
-  const metrics: { icon: React.ReactNode; value: string; label: string }[] = [];
-
-  // Always show vehicles if > 0
-  if (vehicles > 0) {
-    metrics.push({ icon: <Package size={10} />, value: formatNum(vehicles), label: 'Vehicles' });
-  }
-
-  // GMV
-  if (gmv > 0) {
-    metrics.push({ icon: <DollarSign size={10} />, value: formatCompact(gmv), label: 'GMV' });
-  } else if (revenue > 0) {
-    metrics.push({ icon: <DollarSign size={10} />, value: formatCompact(revenue), label: 'Revenue' });
-  }
-
-  // Margin
-  if (margin > 0) {
-    metrics.push({ icon: <Percent size={10} />, value: `${margin.toFixed(1)}%`, label: 'Margin' });
-  }
-
-  // Turnover
-  if (turnover > 0 && metrics.length < 3) {
-    metrics.push({ icon: <BarChart3 size={10} />, value: `${turnover.toFixed(1)}x`, label: 'Turnover' });
-  }
-
-  // Avg days to sell
-  if (avgDays > 0 && metrics.length < 3) {
-    metrics.push({ icon: <Clock size={10} />, value: `${Math.round(avgDays)}d`, label: 'Avg Days' });
-  }
-
-  // Images as fallback
-  if ((org.total_images || 0) > 0 && metrics.length < 3) {
-    metrics.push({ icon: <BarChart3 size={10} />, value: formatNum(org.total_images || 0), label: 'Images' });
-  }
-
-  // Events as fallback
-  if ((org.total_events || 0) > 0 && metrics.length < 3) {
-    metrics.push({ icon: <BarChart3 size={10} />, value: formatNum(org.total_events || 0), label: 'Events' });
-  }
-
-  const location = [org.city, org.state].filter(Boolean).join(', ');
+  const location = [org.city, org.state].filter(v => v && !/^(not provided|n\/a|unknown|none)$/i.test(v.trim())).join(', ');
 
   return (
     <Link
@@ -554,20 +334,6 @@ function OrgCard({ org, to }: { org: Organization; to: string }) {
           </div>
         )}
 
-        {/* Signal tier badge - bottom right */}
-        <div style={{
-          position: 'absolute',
-          bottom: '8px',
-          right: '8px',
-          background: 'rgba(0,0,0,0.75)',
-          color: signalTier.color,
-          padding: '2px 7px', fontSize: '8px',
-          fontWeight: 700,
-          letterSpacing: '0.05em',
-          backdropFilter: 'blur(4px)',
-        }}>
-          {signalTier.label}
-        </div>
       </div>
 
       {/* Content */}
@@ -625,12 +391,12 @@ function OrgCard({ org, to }: { org: Organization; to: string }) {
         {metrics.length > 0 ? (
           <div style={{
             display: 'grid',
-            gridTemplateColumns: `repeat(${Math.min(metrics.length, 3)}, 1fr)`,
+            gridTemplateColumns: `repeat(${metrics.length}, 1fr)`,
             gap: '8px',
             paddingTop: '8px',
             borderTop: '1px solid var(--border-light, #eee)',
           }}>
-            {metrics.slice(0, 3).map((m, i) => (
+            {metrics.map((m, i) => (
               <div key={i} style={{ textAlign: 'center' }}>
                 <div style={{
                   fontSize: '15px',
@@ -641,7 +407,7 @@ function OrgCard({ org, to }: { org: Organization; to: string }) {
                   justifyContent: 'center',
                   gap: '3px',
                 }}>
-                  {m.value}
+                  {formatNum(m.value)}
                 </div>
                 <div style={{
                   fontSize: '6.5pt',
@@ -666,23 +432,10 @@ function OrgCard({ org, to }: { org: Organization; to: string }) {
             letterSpacing: '0.08em',
             color: 'var(--text-muted)',
           }}>
-            PENDING DATA INGESTION
+            No cars on file yet
           </div>
         )}
 
-        {/* Signal bar */}
-        <div style={{ marginTop: '8px' }}>
-          <div style={{
-            height: '2px',
-            background: 'var(--border-light, #eee)', overflow: 'hidden',
-          }}>
-            <div style={{
-              height: '100%',
-              width: `${signalScore}%`,
-              background: signalTier.color, transition: 'width 0.3s ease',
-            }} />
-          </div>
-        </div>
       </div>
     </Link>
   );

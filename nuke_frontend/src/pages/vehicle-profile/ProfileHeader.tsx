@@ -19,7 +19,9 @@ import type { Claim, ListingState } from '../../kit';
 import type { FacetItem } from '../../kit/types';
 import { supabase } from '../../lib/supabase';
 import { useVehicleProfile } from './VehicleProfileContext';
-import { hasLiveAuction } from './buildAuctionPulse';
+import { comparableLotKey, hasLiveAuction } from './buildAuctionPulse';
+import { noBidLine } from './openLot';
+import { recordedAudienceCount } from './auctionEvidenceDisplay';
 import { useProfileDocument } from './profileDocument';
 import { displayPriceLabel, type ListingDisplayContext } from './canonicalDisplayName';
 import ProfileFinancials from './ProfileFinancials';
@@ -32,13 +34,14 @@ import { publicFact, publicIdentity, publicSourceName, publicText } from '../../
 import { useIsPublicViewer } from '../../lib/publicCopy/useIsPublicViewer';
 import { formatCurrencyAmount, formatRecordedBid } from '../../utils/currency';
 
+export { comparableLotKey };
+
 function headerAmount(price: Claim<number>): string {
   const value = Number(price.value);
   if (price.source.method === 'bid') return formatRecordedBid(value, price.unit);
   if (price.unit === '') return value.toLocaleString('en-US');
-  if (price.unit === 'GBP' || price.unit === 'EUR') {
-    return formatCurrencyAmount(value, { currency: price.unit, maximumFractionDigits: 2 });
-  }
+  // An amount in another currency never wears a dollar sign.
+  if (price.unit && price.unit !== 'USD') return formatRecordedBid(value, price.unit);
   // The standard USD measure rounds to whole dollars. Preserve the seller's cents.
   if (price.unit === 'USD' && price.source.kind === 'listing' && price.source.method === 'ask' && !Number.isInteger(value)) {
     return formatCurrencyAmount(value, { currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -99,7 +102,8 @@ function HeaderLiveAuction({ vehicleId, pulse, currency }: { vehicleId: string; 
   return <React.Suspense fallback={<p role="status">Reading live auction…</p>}><ExternalAuctionLiveBanner vehicleId={vehicleId}
     sellerStack={<React.Suspense fallback={null}><SellerStackButton /></React.Suspense>}
     externalListingId={pulse.external_listing_id || null} platform={pulse.platform} listingUrl={pulse.listing_url}
-    currentBid={pulse.current_bid} bidCount={pulse.bid_count} watcherCount={pulse.watcher_count} commentCount={comments?.commentCount ?? null}
+    currentBid={pulse.current_bid} bidCount={pulse.bid_count} watcherCount={recordedAudienceCount(pulse.watcher_count, null)} commentCount={comments?.commentCount ?? null}
+    openingPrice={pulse.open_lot?.opening_price ?? null}
     endDate={pulse.end_date} listingStatus={pulse.listing_status} lastUpdatedAt={pulse.source_observed_at ?? null} currencyCode={currency} /></React.Suspense>;
 }
 
@@ -119,22 +123,6 @@ type LotProvenanceRead = {
   status: 'matched' | 'unmatched' | 'failed';
   candidates: SaleLotProvenance[];
 };
-
-/** Normalize a listing/lot URL into a comparable lot key so multi-event vehicles match the right sale episode. */
-export function comparableLotKey(url: string | null | undefined): string | null {
-  if (!url || typeof url !== 'string') return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  let parsed: URL;
-  try { parsed = new URL(trimmed); } catch { return null; }
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.port) return null;
-  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
-  const mecumMatch = host === 'mecum.com' ? parsed.pathname.match(/^\/lots\/(?:[A-Za-z]{2}\d{2}-)?(\d+)(?:\/|$)/) : null;
-  if (mecumMatch?.[1]) {
-    return `mecum:${mecumMatch[1]}${parsed.search}${parsed.hash}`;
-  }
-  return host + parsed.pathname.replace(/\/+$/, '') + parsed.search + parsed.hash;
-}
 
 const BROADCAST_SOURCE_ID = 'e980c7bd-404f-41f6-8a17-1c7cabd1d8a4';
 
@@ -426,7 +414,12 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         : currentLotRead.status === 'failed' ? 'Additional lot provenance unavailable.'
           : currentLotRead.status === 'unmatched' ? 'No additional matching lot provenance in this read.' : null;
 
-  if (!vehicle || !doc || !masthead) return null;
+  if (!vehicle) return null;
+  // One identity string per car. The listing's own title joins it once the record is read.
+  const shownTitle = isPublicViewer && vehicle.listing_kind !== 'non_vehicle_item'
+    ? publicIdentity({ ...vehicle, listing_title: publicText(vehicle.listing_title) }) : title;
+  // The name stands while the record is read, and when that read fails.
+  if (!doc || !masthead) return <div ref={sticky} className="vp-header-sticky route-opening"><Masthead><Text role="entity" as="h1">{shownTitle}</Text></Masthead></div>;
   const agreement = masthead.price?.reported_agreement;
   const asArtwork = !!masthead.model && vehicle.listing_kind !== 'non_vehicle_item';
   // A header token opens its line items (vehicle_facet_items). Identity variant kinds the reader has no token for
@@ -467,7 +460,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         onClick={() => explore(g.dimension, g.label, true)} />)}
   </div>;
 
-  // One identity string per car, and the live bid cited to the one listing that states it.
+  // The live bid is cited to the one listing that states it.
   const cancellation = doc.vehicle_id === vehicle.id && !priceOwnedByLiveStack && !masthead.price && !masthead.listing
     ? cancelledListing(masthead.header_form, vehicle.listing_url) : null;
   const listedAs = doc.vehicle_id === vehicle.id && vehicle.listing_kind !== 'non_vehicle_item'
@@ -475,12 +468,12 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const titleUrl = listedAs && listedAs === listing?.listingTitle?.trim()
     && /^https:\/\/bringatrailer[.]com\/listing\/[a-z0-9-]+\/?$/.test(vehicle.listing_url ?? '')
     ? vehicle.listing_url : null;
-  const headerTitle = isPublicViewer && vehicle.listing_kind !== 'non_vehicle_item'
-    ? publicIdentity(listedAs ? {
+  const headerTitle = isPublicViewer && listedAs
+    ? publicIdentity({
       year: masthead.year, make: masthead.make, model: masthead.model,
       series: masthead.identity.differentiators.find(token => token.kind === 'series')?.value,
       trim: masthead.identity.differentiators.find(token => token.kind === 'trim')?.value,
-    } : { ...vehicle, listing_title: publicText(vehicle.listing_title) }) : title;
+    }) : shownTitle;
   const liveBidFact = auctionPulse ? publicFact({ label: 'Current bid', amount: auctionPulse.current_bid, currency: auctionCurrency,
     platform: auctionPulse.platform, sourceUrl: auctionPulse.listing_url, asOf: auctionPulse.source_observed_at ?? null }) : null;
   // The native closing message supplies both currency and event day. The
@@ -504,7 +497,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
         sourceObservedAt={auctionPulse.source_observed_at}
         citation={isPublicViewer ? liveBidFact?.citation ?? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
         sourceName={isPublicViewer ? publicSourceName(auctionPulse.platform, auctionPulse.listing_url) : undefined}
-        hideAmount={reduced}
+        hideAmount={reduced} noBid={noBidLine(auctionPulse)}
         onClick={() => { setActiveFacet(null); setFinancialOpen(false); setActivityOpen(false); setZipOpen(false); setLiveOpen(current => !current); }} /></React.Suspense> : !reduced && (closedPrice || (priceProjection && <HeaderPriceClaim
         label={displayPriceLabel(masthead.priceLabel, listing) ?? 'Recorded price'}
         vehicleId={vehicle.id}
@@ -523,7 +516,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   return <>
     <div ref={sticky} className="vp-header-sticky">
       <Masthead result={<div className="vp-header-departments">
-        <ProfileActivity offer={offer} trackerClose={close && vehicle.id !== close.car ? close : null}
+        <ProfileActivity offer={offer} price={masthead.price} trackerClose={close && vehicle.id !== close.car ? close : null}
           vehicleId={vehicle.id} events={timelineEvents ?? []} pulse={close && auctionPulse ? { ...auctionPulse, listing_status: 'ended' } : auctionPulse} days={contributionDays} readState={timelineReadState}
           open={activityOpen} onToggle={() => { setFinancialOpen(false); setLiveOpen(false); setActiveFacet(null); setListingOpen(false); setZipOpen(false); setActivityOpen(current => !current); }}
           onClose={() => setActivityOpen(false)} boundaryRef={sticky} />

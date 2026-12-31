@@ -39,6 +39,19 @@ describe('visible soft-close state', () => {
     await act(async () => container.querySelector('button')!.click());
     expect(open).toHaveBeenCalledOnce();
   });
+  it('says what is known of an open lot without a bid instead of naming a bid', async () => {
+    const show = (over: object) => act(async () => root.render(<ExternalAuctionSummary {...props} currentBid={null} endDate="2026-10-04T17:40:00Z"
+      sourceName="eBay Motors" noBid="No bids yet · opens at $5,000" onClick={() => {}} {...over} />));
+    await show({});
+    expect([...container.querySelector('button')!.children].map(x => x.textContent)).toEqual(['No bids yet · opens at $5,000', 'eBay Motors', '2m 00s']);
+    await show({ currentBid: 5100 });
+    expect([...container.querySelector('button')!.children].map(x => x.textContent)).toEqual(['Last bid', '$5,100', 'eBay Motors', '2m 00s']);
+    await show({ hideAmount: true });
+    expect(container.textContent).not.toContain('opens at');
+    await act(async () => root.render(<ExternalAuctionLiveBanner {...props} currentBid={null} bidCount={0} openingPrice={5000} endDate="2026-10-04T17:40:00Z" />));
+    expect(container.textContent).toContain('Opens at');
+    expect(container.textContent).toContain('$5,000');
+  });
   it('does not announce an active lot ended at zero and follows a later extension', async () => {
     await act(async () => root.render(<ExternalAuctionLiveBanner {...props} />));
     expect(container.textContent).toContain('RESULT PENDING');

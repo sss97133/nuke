@@ -45,6 +45,8 @@ import { WorkspaceTables } from './WorkspaceTables';
 import { WorkspaceProps } from './WorkspaceProps';
 import { PartLibrary } from './PartLibrary';
 import { MissingList, missingOf } from './MissingList';
+import { WireChecked, WireVerdict } from './WireFindings';
+import { tallyOf, verdictOf } from './wireChecks';
 import { WireSearch } from './WireSearch';
 import { needsOwner } from './ownerLayer';
 import { useScene3dURL } from './useScene3dURL';
@@ -64,17 +66,6 @@ const RUNGS: { label: string; yes: string; no?: string }[] = [
   { label: 'ACQUIRED', yes: 'bought' },
   { label: 'INSTALLED', yes: 'installed', no: 'not_installed' },
 ];
-// Owner 2026-09-27: "need to ensure all our wires are right". Each wire carries the registry's rule checks.
-const RULE_WORD: Record<string, string> = {
-  'R8 ends': 'BOTH ENDS', 'R9 pin': 'PIN FITS', 'R10 circuit': 'CIRCUIT COMPLETE', 'R11 command': 'WHAT SWITCHES IT',
-  'R12 firewall': 'FIREWALL PATH', 'R13 locked': 'LOCKED DECISIONS', 'R14 agree': 'RECORDS AGREE',
-};
-type Verdict = 'RIGHT' | 'WRONG' | 'INCOMPLETE' | 'UNCHECKED';
-function verdictOf(w: MapWire): Verdict {
-  const v = Object.values(w.checks ?? {});
-  if (!v.length) return 'UNCHECKED';
-  return v.some(x => x[0] === 'FAIL') ? 'WRONG' : v.some(x => x[0] === 'OPEN') ? 'INCOMPLETE' : 'RIGHT';
-}
 const ON_LADDER = new Set(['lined_up', 'bought', 'installed', 'not_installed']);
 const LEVEL_WORD: Record<string, string> = {
   lined_up: 'LINED UP', bought: 'ACQUIRED', installed: 'INSTALLED', not_installed: 'NOT INSTALLED',
@@ -218,6 +209,9 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
     : rawWire ? <WireRecords cw={cw} w={rawWire} facts={facts} />
     : rawCall ? <CallCard cw={cw} c={rawCall} map={raw} byId={byId} onNode={c => pick('n:' + c)} />
     : undefined;
+  // everyone reads what the database's check says of the wire a record belongs to
+  const checks = rawWire && verdictOf(rawWire) !== 'UNCHECKED' ? <WireChecked cw={cw} w={rawWire} rules={raw.checks.rules} /> : undefined;
+  const said = useMemo(() => tallyOf(map.wires), [map.wires]);
   const needCalls = isOwner ? raw.calls.filter(needsOwner) : [];   // money, hands, legal, credentials (ownerLayer.ts)
 
   const loading = !map.loaded;
@@ -264,11 +258,11 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
         ? !sourceRecord ? <p role="alert">This source-record address is not supported.</p>
           : physicalRead.error ? <p role="alert">{physicalRead.error}</p>
             : !physicalRead.model ? <p>Reading the exact source record…</p>
-              : <PhysicalRecordDetail model={physicalRead.model} target={sourceRecord} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} />
+              : <PhysicalRecordDetail model={physicalRead.model} target={sourceRecord} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} checks={checks} />
         : k === 'p'
           ? physicalRead.error ? <p role="alert">{physicalRead.error}</p>
             : !physicalRead.model ? <p>Reading physical termination records…</p>
-              : pinRecord ? <PhysicalRecordDetail model={physicalRead.model} target={pinRecord} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} />
+              : pinRecord ? <PhysicalRecordDetail model={physicalRead.model} target={pinRecord} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} checks={checks} />
                 : pinRecords.length ? <div><p>Several source ends use this pin address. Choose the exact termination.</p><ul>{pinRecords.map(t => <li key={t.id}>
                   <button type="button" onClick={() => pickRecord({ kind: 'ends', id: t.id })}
                     style={{ minHeight: 44, padding: '6px 0', border: 0, background: 'transparent', color: cw.accent, font: 'inherit', textAlign: 'left', overflowWrap: 'anywhere' }}>
@@ -278,7 +272,7 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
           ? physicalRead.error ? <p role="alert">{physicalRead.error}</p>
             : !physicalRead.model ? <p>Reading physical wire records…</p>
               : physicalRead.model.circuits.some(c => c.code === v)
-                ? <PhysicalRecordDetail model={physicalRead.model} target={{ kind: 'circuits', id: physicalRead.model.circuits.find(c => c.code === v)!.id }} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} />
+                ? <PhysicalRecordDetail model={physicalRead.model} target={{ kind: 'circuits', id: physicalRead.model.circuits.find(c => c.code === v)!.id }} onRecord={pickRecord} isOwner={isOwner} ownerExtra={records} checks={checks} />
                 : <p role="alert">This circuit is not returned by the current physical source reader.</p>
         : sel
         ? <WorkspaceProps cw={cw} map={map} ix={ix} site={site} sel={sel} isOwner={isOwner} onSelect={pick} ownerExtra={records}
@@ -348,8 +342,17 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: cw.bg, color: cw.ink, fontFamily: cw.fontBody,
         overflowY: narrow || !door ? 'auto' : 'hidden', overflowX: 'hidden' }}>
         {door !== 'schedule' && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 12px', borderBottom: frame(cw), background: cw.surface, flexShrink: 0 }}>
-          <Summary cw={cw} map={map} ix={ix} site={site} cov={cov} isOwner={isOwner} />
+          <Summary cw={cw} map={map} ix={ix} site={site} cov={cov} said={said} isOwner={isOwner} />
         </div>}
+        {door === 'schedule' && map.wires.length > said.UNCHECKED && (
+          <button onClick={() => go('missing')} style={{ border: 'none', borderBottom: frame(cw), background: cw.surface, color: cw.ink, textAlign: 'left',
+            fontFamily: cw.fontBody, fontSize: 13, lineHeight: 1.5, minHeight: 44, padding: '6px 12px', cursor: 'pointer', flexShrink: 0 }}>
+            <b>{said.RIGHT}</b> of <b>{map.wires.length - said.UNCHECKED}</b> checked wires pass every rule.
+            {said.WRONG > 0 && <> <b style={{ color: cw.danger }}>{said.WRONG}</b> go against one.</>}
+            {said.INCOMPLETE > 0 && <> <b style={{ color: cw.warn }}>{said.INCOMPLETE}</b> have a point that isn't settled.</>}
+            {' '}<span style={{ color: cw.accent }}>See them ▸</span>
+          </button>
+        )}
         {door !== 'schedule' && needCalls.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', overflowX: 'auto', padding: '5px 12px', borderBottom: `2px solid ${cw.warn}`, background: cw.bg, flexShrink: 0 }}>
             <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 0.8, color: cw.warn, whiteSpace: 'nowrap' }}>NEEDS YOU ({needCalls.length}) · OWNER ONLY</span>
@@ -420,10 +423,16 @@ function chipStyle(cw: Colorway, on: boolean): React.CSSProperties {
   };
 }
 
+// when the verdicts were made, and whether the records have moved on since
+function checkedWhen(c: WiringMapData['checks']): string {
+  const at = c.checkedAt ? new Date(c.checkedAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : null;
+  return `${at ? `Last check ${at}.` : ''}${c.state === 'pending' ? ' Something has changed since; the next check is on its way.' : c.state === 'error' ? ' The newest check did not finish.' : ''}`;
+}
+
 // the status line (brief 2026-09-30): how far along it is, in plain words, from the index and the rows the page reads.
 // Its caret opens the split, which says what each word counts. It says drawn and modelled only: the records don't say more.
-function Summary({ cw, map, ix, site, cov, isOwner }: {
-  cw: Colorway; map: WiringMapData; ix: WsIndex; site: SiteFiles; cov: ReturnType<typeof coverage>; isOwner: boolean;
+function Summary({ cw, map, ix, site, cov, said, isOwner }: {
+  cw: Colorway; map: WiringMapData; ix: WsIndex; site: SiteFiles; cov: ReturnType<typeof coverage>; said: ReturnType<typeof tallyOf>; isOwner: boolean;
 }) {
   // the split opens on hover with a mouse, and on click or tap anywhere (a tap sets no hover); a tap outside closes it
   const [hover, setHover] = useState(false);
@@ -438,6 +447,7 @@ function Summary({ cw, map, ix, site, cov, isOwner }: {
   }, [pinned]);
   const decided = map.wires.filter(w => w.designStatus === 'decided').length;
   const withEnds = map.wires.filter(w => (ix.chain.get(w.code) ?? []).length > 1).length;
+  const checked = map.wires.length - said.UNCHECKED;
   const openEnds = map.wires.length - withEnds;
   const lenM = site.segs.reduce((a, s) => a + (s.len ?? 0), 0);
   const threeD = !!site.models && cov.total > 0;
@@ -461,6 +471,7 @@ function Summary({ cw, map, ix, site, cov, isOwner }: {
           {map.wires.length > 0 && (openEnds > 0
             ? <><B>{openEnds}</B> of <B>{map.wires.length}</B> wires still have an open end.</>
             : <>All <B>{map.wires.length}</B> wires have both ends on a connection point.</>)}
+          {checked > 0 && <> <B>{said.RIGHT}</B> of <B>{checked}</B> checked wires pass every rule.</>}
           {' ▾'}
         </button>
         {open && (
@@ -504,6 +515,13 @@ function Summary({ cw, map, ix, site, cov, isOwner }: {
                 Fewer than two of the wire's ends are on a connection point on file. <b>{withEnds}</b> of the <b>{map.wires.length}</b> wires have both ends.
               </Word>
             )}
+            {checked > 0 && (
+              <Word k="CHECKED">
+                The database holds each decided wire against <b>{map.checks.rules.length}</b> rules ({map.checks.rules.map(r => r.name.toLowerCase()).join(', ')}):
+                {' '}<b>{said.WRONG}</b> go against one, <b>{said.INCOMPLETE}</b> have a point that isn't settled. {checkedWhen(map.checks)}
+              </Word>
+            )}
+            {map.checks.state === 'unread' && <Word k="CHECKED">The checks could not be read just now, so no wire shows a verdict.</Word>}
             {site.segs.length > 0 && <Word k="LOOM DRAWN"><b>{site.segs.length}</b> loom segments, <b>{lenM.toFixed(1)}</b> m.</Word>}
             {isOwner && map.wires.length > 0 && <Word k="DECIDED (OWNER)"><b>{decided}</b> of the <b>{map.wires.length}</b> wires; the rest are concept.</Word>}
           </div>
@@ -575,17 +593,10 @@ function AtRest({ cw, map, ix, site, vehicleId, isOwner, rollupFacts, calls }: {
   );
 }
 
-// the owner's records on a wire: the registry's rule checks and the paper behind it
+// the owner's records on a wire: its name as recorded and the paper behind it
 function WireRecords({ cw, w, facts }: { cw: Colorway; w: MapWire; facts: ReturnType<typeof useWiringFacts> }) {
-  const checks = Object.entries(w.checks ?? {}).filter(([, x]) => x[0] !== 'PASS');
   return (
     <div>
-      <WireVerdict cw={cw} w={w} />
-      {checks.map(([key, x]) => (
-        <Field key={key} cw={cw} label={RULE_WORD[key] ?? key}>
-          <span style={{ color: x[0] === 'FAIL' ? cw.danger : cw.warn, fontWeight: 700 }}>{x[0] === 'FAIL' ? 'WRONG' : 'OPEN'}</span>{' — '}{x[1]}
-        </Field>
-      ))}
       {w.name && <Field cw={cw} label="AS RECORDED">{w.name}</Field>}
       <WireEvidence wireId={w.code} facts={facts} cw={cw} />
     </div>
@@ -684,7 +695,7 @@ function NodeCard({ cw, n, map, byId, facts, recordsOnly, onNode, onCall }: {
                 {' · '}{pathOf(w)}
                 {w.designStatus === 'concept' ? ' · CONCEPT' : ''}{isOpen ? ' ▾' : ' ▸'}
               </span>
-              <WireVerdict cw={cw} w={w} />
+              <WireVerdict cw={cw} w={w} rules={map.checks.rules} />
             </button>
             {isOpen && (
               <div style={{ paddingLeft: 8 }}>
@@ -693,12 +704,7 @@ function NodeCard({ cw, n, map, byId, facts, recordsOnly, onNode, onCall }: {
                     {[end.terminal, end.seal].filter(Boolean).join(' + ') || '—'}{end.tool ? ` · TOOL ${end.tool}` : ''}
                   </Field>
                 )}
-                {Object.entries(w.checks ?? {}).filter(([, v]) => v[0] !== 'PASS').map(([k, v]) => (
-                  <Field key={k} cw={cw} label={RULE_WORD[k] ?? k}>
-                    <span style={{ color: v[0] === 'FAIL' ? cw.danger : cw.warn, fontWeight: 700 }}>{v[0] === 'FAIL' ? 'WRONG' : 'OPEN'}</span>
-                    {' — '}{v[1]}
-                  </Field>
-                ))}
+                <WireChecked cw={cw} w={w} rules={map.checks.rules} />
                 {other && <button onClick={() => onNode(other.code)} style={linkStyle(cw)}>OPEN {other.code} ▸</button>}
                 <WireEvidence wireId={w.code} facts={facts} cw={cw} />
               </div>
@@ -770,19 +776,6 @@ function CallCard({ cw, c, map, byId, onNode }: {
         );
       })}
     </div>
-  );
-}
-
-// a wire's verdict from its rule checks: right, wrong (what fails), or incomplete (what is still open)
-function WireVerdict({ cw, w }: { cw: Colorway; w: MapWire }) {
-  const v = verdictOf(w);
-  if (v === 'UNCHECKED') return null;
-  const bad = Object.entries(w.checks ?? {}).filter(([, x]) => x[0] === (v === 'WRONG' ? 'FAIL' : 'OPEN')).map(([k]) => RULE_WORD[k] ?? k);
-  const tone = v === 'RIGHT' ? cw.ok : v === 'WRONG' ? cw.danger : cw.warn;
-  return (
-    <span style={{ display: 'block', fontSize: 14, color: tone, fontWeight: 700 }}>
-      {v}{bad.length ? ` — ${bad.join(', ')}` : ''}
-    </span>
   );
 }
 
