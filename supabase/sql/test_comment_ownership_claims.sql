@@ -583,6 +583,29 @@ ROLLBACK;
 SELECT pg_temp.ok('with it the comment is handed over while the walk runs', :'after' = 'handed' AND (SELECT count(*) = 1 FROM public.comment_walk_waiting x WHERE x.comment_id = :'a_bid'));
 SELECT pg_temp.ok('and a second walk still keeps out', :'second' = '{"busy": true}');
 DELETE FROM public.comment_walk_waiting x WHERE x.comment_id = :'a_bid';
+-- 20261231184500: a changed rule hands over every comment a claim was read from. The walk reads them in portions against the clock.
+CREATE FUNCTION pg_temp.handed(p_run text) RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM public.comment_walk_waiting x WHERE x.comment_id BETWEEN pg_temp.u(25, 2001) AND pg_temp.u(25, 2060) $$;
+BEGIN;
+SELECT pg_temp.say(n, 7, 1, 'I sold this car in 2005.') FROM generate_series(2001, 2060) n;
+DELETE FROM public.comment_walk_waiting;
+INSERT INTO public.comment_walk_waiting (reader, comment_id, waits_for, next_try) SELECT 'ownership', pg_temp.u(25, n), 'to be read', now() FROM generate_series(2001, 2060) n;
+SELECT public.comment_ownership_walk(0, 1000);
+SELECT pg_temp.ok('before it, a run whose time is up has read all sixty in one go', pg_temp.handed('before') = 0);
+ROLLBACK;
+\ir ../migrations/20261231184500_comment_walk_reads_in_portions.sql
+\ir ../migrations/20261231184500_comment_walk_reads_in_portions.sql
+BEGIN;
+SELECT pg_temp.say(n, 7, 1, 'I sold this car in 2005.') FROM generate_series(2001, 2060) n;
+DELETE FROM public.comment_walk_waiting;
+INSERT INTO public.comment_walk_waiting (reader, comment_id, waits_for, next_try) SELECT 'ownership', pg_temp.u(25, n), 'to be read', now() FROM generate_series(2001, 2060) n;
+SELECT public.comment_ownership_walk(0, 1000);
+SELECT pg_temp.ok('with it, it stops after 25 and leaves the others for the next run', pg_temp.handed('after') = 35 AND pg_temp.stands(2001) = '7 owner_past');
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('which reads them', pg_temp.handed('next') = 0 AND pg_temp.stands(2060) = '7 owner_past');
+ROLLBACK;
+\ir ../rollbacks/20261231184500_comment_walk_reads_in_portions_down.sql
+SELECT pg_temp.ok('its undo gives back the body', (SELECT md5(p.prosrc) = '23456d19a080e3d1c6f69a6bf7b54d33' FROM pg_proc p WHERE p.proname = 'comment_ownership_walk'));
+DROP FUNCTION pg_temp.handed(text);
 \ir ../rollbacks/20261231170500_comment_walk_shares_its_row_down.sql
 SELECT pg_temp.ok('its undo gives back the body', (SELECT md5(p.prosrc) = 'd44118c4ccf529beb2d06460307c978e' FROM pg_proc p WHERE p.proname = 'comment_ownership_walk'));
 -- 12c. 20261231173500: statements about another car, another person, a part or a look at an auction; and a sentence cut at "Mr.".
