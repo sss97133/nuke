@@ -37,7 +37,7 @@ main() {
       xcrun simctl io booted recordVideo --codec=h264 --force "$out/$name.mp4" > /dev/null 2>&1 & local pid=$!
       sleep "$film"; kill -INT $pid; wait $pid 2>/dev/null
     fi
-    grep -h "BENCH" "$out/$name.txt" 2>/dev/null | head -20
+    grep -h "BENCH" "$out/$name.txt" 2>/dev/null | head -40
   done < pages.txt
   ls -la "$out" | awk '{print $5, $9}'; echo "round $n done in $((SECONDS - t)) s"
 }

@@ -157,7 +157,8 @@ price rule and the Codex, not words of his.
    words above, which an agent recorded in a migration header, and on his asking the same day, in the card
    session, for named releases, which this repository does not record.
 2. **Glass.** The newer statement wins. The printed card's face is print, and the controls around it are Apple's
-   glass. The "Liquid Glass cards" switch (`ExploreFilterBar.swift`, key `explore.glassCard`) goes.
+   glass. The "Liquid Glass cards" switch (`ExploreFilterBar.swift`, key `explore.glassCard`) goes. Since 2026-12-31
+   glass cards are a set of their own beside the printed one (below).
 3. **Slab.** The slab is earned. It is not the default card. The app has worked that way since 2026-12-13
    (`586d8bc33`); from 2026-12-09 (`848be167a`) until then every card sat in a slab. The reading rests on his
    2026-12-04 words above about a card shop's cabinets. The 2026-12-13 change cites no statement of his. A card
@@ -192,8 +193,7 @@ files). Each gap is its own later change:
   radius or gradient, and ruling 5 does not say whether fixed ink and fixed type are part of the exception.
   Other card lines carry no comment and count against the script's floor, such as seven inks in
   `CardPrintImprint.swift`.
-- Glass: the switch is still in the Cars tab's Filters sheet, and `docs/design/LIQUID_GLASS_CARD.md` still plans
-  to move the printed parts to glass.
+- Glass: the switch is still in the Cars tab's Filters sheet.
 - Sets: the phone decodes the cohort's label and never prints it (`CardDoctrine.swift`, line 418). The word
   "set" names two other things today: the eight foil era sets the face prints (`card_foil_sets`) and a print
   edition's `set_code`.
@@ -201,6 +201,13 @@ files). Each gap is its own later change:
 Next, by his 2026-12-30 words above: the anatomy and trigger documentation first, then the generative structure.
 The documentation is in [`docs/design/card-anatomy/`](design/card-anatomy/README.md) since 2026-12-31. The generative
 structure is its last page, as a proposal: he has not ruled on it.
+
+Glass cards: on 2026-12-31 he said "the only "creative"  versions im interested in is liquid glass versions but they
+are supposed to be in the same manner of fabrication as the pokemon cards", with their embossing, textures and
+"different finishes in different areas" (1:52 AM AST), and then "Start Liquid Glass" (7:12 AM AST), to a proposal to
+build them in SwiftUI as a set of their own. The first face is in the app under Account, "Liquid Glass card": zone words, no
+car data, not in the Cars tab. How it is made is in
+[`docs/design/LIQUID_GLASS_CARD.md`](design/LIQUID_GLASS_CARD.md). He has not judged it yet.
 
 Not yet decided:
 - **Size proportions.** `NukeVehicleCard` now has six sizes (feed, board, tile, row and two for search) rather
@@ -215,14 +222,15 @@ Not yet decided:
   explored (refractor, cracked ice, etched gold, Superfractor, and Starlight while live). Skylar has not
   confirmed either. Since then, foil that follows the phone's tilt and a foil ladder are in the app
   (`CardFoil.swift`, at rest under Reduce Motion and Low Power), and his 2026-12-04 words above ask for a make's
-  mark that is "accelerometer run". The angle and the parallax are still open.
+  mark that is "accelerometer run". The glass card (2026-12-31) leans one degree for each degree the phone leans, with
+  no parallax, and rests under Reduce Motion. The angle and the parallax are still his to decide.
 - **One card or two.** The 2026-12-01 target is one canonical card, and two are in the app. Open question: which
   one is it, and what happens to the other?
 - **The card's shadow.** The one-across printed card sits on a drop shadow (`ExplorePagerCard.swift`, line 556).
   Whether ruling 5 covers a shadow under the card was not put to him.
 - **Glass on the printed face.** His 2026-12-03 words above ask for the card's parts and emblems in Liquid
-  Glass, and ruling 2 reads the printed face as print. Open question: does anything on the printed face stay
-  glass, such as the set emblem or the make's mark?
+  Glass, and ruling 2 reads the printed face as print. The glass cards of 2026-12-31 answer the parts. Open question:
+  does anything on the printed face stay glass, such as the set emblem or the make's mark?
 
 ## 3. What the Postgres ledger model means for the app
 

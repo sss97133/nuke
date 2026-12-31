@@ -16,12 +16,12 @@ final class GlassCardEngine: @unchecked Sendable {
     let device: MTLDevice
     let queue: MTLCommandQueue
     let fan, own, rim, edge, bake, cast, light, show: MTLRenderPipelineState
-    /// flip: turn the stencil over. take: draw where it is set and clear it. nearest: the closest outline wins.
-    let flip, take, nearest: MTLDepthStencilState
+    /// flip: turn the stencil over. take: draw where it is set and clear it. plain: draw everywhere. nearest: the closest outline wins.
+    let flip, take, plain, nearest: MTLDepthStencilState
 
     private init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary() else { return nil }
-        func program(_ vertex: String, _ fragment: String, _ formats: [MTLPixelFormat], depth: Bool = false, stencil: Bool = false, writes: Bool = true) throws -> MTLRenderPipelineState {
+        func program(_ vertex: String, _ fragment: String, _ formats: [MTLPixelFormat], depth: Bool = false, writes: Bool = true) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
             d.fragmentFunction = library.makeFunction(name: fragment)
@@ -29,14 +29,16 @@ final class GlassCardEngine: @unchecked Sendable {
                 d.colorAttachments[i].pixelFormat = f
                 if !writes { d.colorAttachments[i].writeMask = [] }
             }
-            if depth { d.depthAttachmentPixelFormat = .depth32Float }
-            if stencil { d.stencilAttachmentPixelFormat = .stencil8 }
+            if depth {
+                d.depthAttachmentPixelFormat = .depth32Float_stencil8
+                d.stencilAttachmentPixelFormat = .depth32Float_stencil8
+            }
             return try device.makeRenderPipelineState(descriptor: d)
         }
         do {
-            fan = try program("glassCardFan", "glassCardOwner", [.r8Unorm], stencil: true, writes: false)
-            own = try program("glassCardBox", "glassCardOwner", [.r8Unorm], stencil: true)
-            rim = try program("glassCardEdgeVertex", "glassCardRim", [.r8Unorm], stencil: true)
+            fan = try program("glassCardFan", "glassCardOwner", [.r8Unorm], depth: true, writes: false)
+            own = try program("glassCardBox", "glassCardOwner", [.r8Unorm], depth: true)
+            rim = try program("glassCardEdgeVertex", "glassCardRim", [.r8Unorm], depth: true)
             edge = try program("glassCardEdgeVertex", "glassCardEdge", [.rgba16Float], depth: true)
             bake = try program("glassCardQuad", "glassCardBake", [.rg16Float, .rgba8Unorm])
             cast = try program("glassCardQuad", "glassCardCast", [.rgba16Float])
@@ -59,11 +61,13 @@ final class GlassCardEngine: @unchecked Sendable {
         let z = MTLDepthStencilDescriptor()
         z.depthCompareFunction = .less
         z.isDepthWriteEnabled = true
-        guard let flip = stencil(.always, .invert), let take = stencil(.notEqual, .zero), let nearest = device.makeDepthStencilState(descriptor: z) else { return nil }
+        guard let flip = stencil(.always, .invert), let take = stencil(.notEqual, .zero), let plain = stencil(.always, .keep),
+              let nearest = device.makeDepthStencilState(descriptor: z) else { return nil }
         self.device = device
         self.queue = queue
         self.flip = flip
         self.take = take
+        self.plain = plain
         self.nearest = nearest
     }
 
@@ -142,7 +146,7 @@ final class GlassCardScene: @unchecked Sendable {
               let runs = engine.device.makeBuffer(bytes: colours, length: colours.count * stride),
               let picture = Self.picture(engine, "glass-card-\(face.key)-ground"), let rain = Self.rain(engine, face.rain),
               let a = engine.texture(.rgba16Float, w, h), let b = engine.texture(.rgba16Float, w, h),
-              let near = engine.texture(.rgba16Float, w, h), let depth = engine.texture(.depth32Float, w, h) else { return nil }
+              let near = engine.texture(.rgba16Float, w, h), let depth = engine.texture(.depth32Float_stencil8, w, h) else { return nil }
         self.rows = rows
         self.runs = runs
         self.picture = picture
@@ -160,7 +164,7 @@ final class GlassCardScene: @unchecked Sendable {
             outlines.append((r.level, part, lines.count - first))
         }
         guard let outline = engine.device.makeBuffer(bytes: lines.isEmpty ? [.zero] : lines, length: max(lines.count, 1) * stride),
-              let stencil = engine.texture(.stencil8, w, h), let fat = engine.texture(.r8Unorm, w, h), let own = engine.texture(.r8Unorm, w, h) else { return nil }
+              let fat = engine.texture(.r8Unorm, w, h), let own = engine.texture(.r8Unorm, w, h) else { return nil }
 
         for level in 0 ..< 4 where level == 0 || outlines.contains(where: { $0.level == level }) {
             let mine = outlines.filter { $0.level == level }
@@ -181,7 +185,7 @@ final class GlassCardScene: @unchecked Sendable {
             }
             if level > 0 {
                 for map in [own, fat] {
-                    Self.pass(queue, [map], stencil: stencil, clear: MTLClearColorMake(0, 0, 0, 0)) { e in
+                    Self.pass(queue, [map], depth: depth, clear: MTLClearColorMake(0, 0, 0, 0)) { e in
                         each(e) { part, count in
                             set(e, part)
                             e.setRenderPipelineState(engine.fan)
@@ -195,7 +199,7 @@ final class GlassCardScene: @unchecked Sendable {
                             rim.reach = 0.5 / f.px
                             set(e, rim)
                             e.setRenderPipelineState(engine.rim)
-                            e.setDepthStencilState(nil)
+                            e.setDepthStencilState(engine.plain)
                             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
                         }
                     }
@@ -269,7 +273,7 @@ final class GlassCardScene: @unchecked Sendable {
 
     // MARK: Making the maps
 
-    private static func pass(_ queue: MTLCommandBuffer, _ targets: [MTLTexture], depth: MTLTexture? = nil, stencil: MTLTexture? = nil, clear: MTLClearColor? = nil, _ body: (MTLRenderCommandEncoder) -> Void) {
+    private static func pass(_ queue: MTLCommandBuffer, _ targets: [MTLTexture], depth: MTLTexture? = nil, clear: MTLClearColor? = nil, _ body: (MTLRenderCommandEncoder) -> Void) {
         let d = MTLRenderPassDescriptor()
         for (i, t) in targets.enumerated() {
             d.colorAttachments[i].texture = t
@@ -282,9 +286,7 @@ final class GlassCardScene: @unchecked Sendable {
             d.depthAttachment.loadAction = .clear
             d.depthAttachment.storeAction = .dontCare
             d.depthAttachment.clearDepth = 1
-        }
-        if let stencil {
-            d.stencilAttachment.texture = stencil
+            d.stencilAttachment.texture = depth
             d.stencilAttachment.loadAction = .clear
             d.stencilAttachment.storeAction = .dontCare
             d.stencilAttachment.clearStencil = 0

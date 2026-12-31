@@ -2,7 +2,17 @@ import SwiftUI
 
 /// Pages of the glass card for scripted pictures: BENCH names the page, the other values set it up (pages.txt).
 @main struct BenchApp: App {
-    init() { setvbuf(stdout, nil, _IONBF, 0) }
+    init() {
+        setvbuf(stdout, nil, _IONBF, 0)
+        // If a page dies, its text says where: no crash report leaves the simulator.
+        for died in [SIGSEGV, SIGBUS, SIGABRT, SIGTRAP, SIGILL] {
+            signal(died) { s in
+                print("BENCH died of signal \(s)")
+                Thread.callStackSymbols.prefix(24).forEach { print("BENCH   \($0)") }
+                _exit(s)
+            }
+        }
+    }
     var body: some Scene { WindowGroup { BenchRoot().preferredColorScheme(Env.s("SCHEME", "dark") == "light" ? .light : .dark) } }
 }
 
