@@ -31,7 +31,7 @@ CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random
   source_identifier text, observer_id uuid REFERENCES public.external_identities(id), observer_raw jsonb, kind public.observation_kind NOT NULL,
   content_text text, content_hash text, structured_data jsonb NOT NULL DEFAULT '{}'::jsonb, confidence_score numeric(3,2), is_processed boolean DEFAULT false,
   processing_metadata jsonb, is_superseded boolean DEFAULT false, superseded_by uuid REFERENCES public.vehicle_observations(id), superseded_at timestamptz,
-  extraction_method text, merged_from_vehicle_id uuid, rank text NOT NULL DEFAULT 'normal', property_id uuid REFERENCES public.observation_properties(id),
+  extraction_method text, merged_from_vehicle_id uuid REFERENCES public.vehicles(id), rank text NOT NULL DEFAULT 'normal', property_id uuid REFERENCES public.observation_properties(id),
   subject_type text NOT NULL DEFAULT 'vehicle', subject_id uuid, source_comment_id uuid REFERENCES public.auction_comments(id),
   source_vehicle_event_id uuid, source_snapshot_id uuid);
 CREATE INDEX idx_vehicle_observations_property ON public.vehicle_observations (vehicle_id, property_id) WHERE property_id IS NOT NULL AND is_superseded = false;
