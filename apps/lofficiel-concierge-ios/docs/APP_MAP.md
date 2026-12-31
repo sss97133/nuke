@@ -163,7 +163,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
 ### R3 — Boutique (`Boutique.swift` · `BoutiqueSheet`) — NATIVE storefront (L1)
 - **Trigger**: stockist "Browse the boutique" (bubbled to ReaderView, presented full-screen
   ZStack overlay). **Shows**: `THE WEB SHOP` + shop name (Didot) + `N pieces`;
-  category chips w/ counts (selectable); paginated product grid (packshot on paper-white,
+  category chips w/ counts (selectable), in the readable words the site sends (`label`), never the shop's own code; paginated product grid (packshot on paper-white,
   name, price). **Data**: `GET /api/mag/shop/<orgId>?page=N&type=<optional>`.
   Each card has its own bookmark (`PieceCard`), so a shelf is collected without opening a piece.
 - **R3.1 Product detail** — every photograph, name (Didot), price or "Price on request", the day the shop was read, "Listed as
