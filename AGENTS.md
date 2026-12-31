@@ -353,8 +353,8 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
   site reads (`vehicle_images`, `vehicles`, `vehicle_events`) is not done at "tests pass". Before it merges, grep every
   consumer: PostgREST filters and computed-column functions that take the whole row (`vehicle_image_gallery_eligible`;
   a whole-row reference needs every column, so column grants break it), `select=*`, joins, and policies on other
-  tables. After it deploys, run `node scripts/ci/logged-out-live.mjs` (it also runs after every deploy and every 30
-  minutes and opens an issue, "Live site broken for logged-out visitors"); say "live" only with its output.
+  tables. After it deploys, run `node scripts/ci/logged-out-live.mjs` (it also runs after every deploy
+  and opens an issue, "Live site broken for logged-out visitors"); say "live" only with its output.
   2026-10-19: #2293 limited anon to column grants and every logged-out gallery failed for hours while every check was
   green (fixed in #2320, #2322; the live check is #2323).
 - **Never** hand-apply a migration or function deploy, and never change compute, plan or disk.
@@ -454,8 +454,8 @@ the migration changes and which tables it touches; that is the heads-up. For eve
 human approval step and no waiting for Skylar. His checkpoint is the live product, plus the two exceptions
 above.
 
-Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys production on every
-push to `main`. `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
+Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys the site when a push changes a file it
+is built from (its `paths`). `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
 those paths change. After a merge, verify the live surface and say which stage was reached:
 implemented, tested, merged, deployed or runtime-verified. Green means every job the workflows define
 ran and passed: "nothing pending" with jobs missing is a broken workflow, not a pass (2026-10-13,
