@@ -99,7 +99,7 @@ Deno.test("a caller's own closed rows: asked for by their account alone, not for
   const answer = (rows: Row[], error: { message: string } | null = null) => Promise.resolve({ data: error ? null : rows, error });
   // deno-lint-ignore no-explicit-any
   const visitor = (open: Row[], error?: { message: string }): any => ({ from: () => ({ select: () => ({ in: (_: string, ids: string[]) => { asked.push(`open ${ids}`); return answer(open, error); } }) }) });
-  const query = (mine: Row[], error?: { message: string }) => () => ({ eq: (column: string, who: string) => { asked.push(`${column} ${who}`); return answer(mine, error); } });
+  const query = (mine: Row[], error?: { message: string }) => () => ({ eq: (column: string, who: string) => { asked.push(`${column} ${who}`); return { order: () => ({ range: () => answer(mine, error) }) }; } });
   const read = (userId: string | null, tied: boolean, mine: Row[], open: Row[] = []) => ownClosedRows<Row>({}, { db: visitor(open), tied }, { userId }, query(mine));
 
   eq(await read(ME, false, [{ id: "a" }, { id: "b" }], [{ id: "b" }]), [{ id: "a" }], "the closed one");

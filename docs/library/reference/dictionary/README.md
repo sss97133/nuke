@@ -88,7 +88,7 @@ author. Missing, held and ambiguous originals remain unlinked.
 
 **Confidence Score** — A 0-1 numeric value attached to every observation indicating how reliable the data is. Derived from: source trust weight, match quality, content substance, and corroboration.
 
-**Contact Point** — A phone number or email address printed on a public page: in an ad, or in an auction comment. Stored in `contact_points`, one row for each value in each landed row, with its type (`observation_properties`: `contact_phone`, `contact_email`), source, page, the observation or comment it was read from, and the car. The same number on several cars points to one advertiser: evidence for `external_identities`, not an identity itself. What a user gives us is not a contact point. Read with `vehicle_contact_points(vehicle_id)`, which follows the type's Visibility; the older masks on running text do not yet. Written only by `contact_points_land`.
+**Contact Point** — A phone number or email address printed on a public page: in an ad, or in an auction comment. Stored in `contact_points`, one row for each value in each landed row, with its type (`observation_properties`: `contact_phone`, `contact_email`), source, page, the observation or comment it was read from, and the car. The same number on several cars points to one advertiser: evidence for `external_identities`, not an identity itself. What a user gives us is not a contact point. Read with `vehicle_contact_points(vehicle_id)`, which follows the type's Visibility, as do the readers of an ad's text (`viewer_text.public_words`). Written only by `contact_points_land`.
 
 **Content Hash** — SHA256 hash of an observation's content. Used for deduplication. If two observations produce the same hash, the second is a duplicate.
 
@@ -139,6 +139,8 @@ author. Missing, held and ambiguous originals remain unlinked.
 **Extraction Handbook** — The complete institutional knowledge of the extraction pipeline, at 2,998 lines across 14 chapters and 4 appendices. Documents every extraction method (16), every documented failure (14), every source-specific technical note (11), the prompt evolution arc, and the graduation path. Located at `docs/library/technical/extraction-playbook.md`.
 
 ## F
+
+**Facility reservation** — A customer or accepted provider asks a shop to hold an asset for a specific time. Confirmation assigns one slot. Check the current state and unreleased interval before counting it as booked. The calendar records reserved time. A work history needs separate evidence of attendance.
 
 **Function Word Fingerprint** — The unconscious writing signature derived from function word usage rates (the, of, and, to, etc.). The top 100 English function words are produced unconsciously and are the single most diagnostic feature for authorship attribution (Mosteller & Wallace 1964). Topic-independent: they reveal HOW someone thinks, not WHAT they think about. Stored per user in `bat_user_profiles.metadata.stylometric_profile.function_word_fingerprint`. Computed by `scripts/user-stylometric-analyzer.mjs`.
 
@@ -342,6 +344,8 @@ name can contradict an answer and never gives one.
 
 **Snapshot** — An archived copy of a web page stored in `listing_page_snapshots`. Created automatically by `archiveFetch()`. Contains raw HTML and/or markdown representation. Snapshots enable re-extraction from stored content without re-fetching. The table holds 440K+ snapshots totaling 79GB. Snapshots are being migrated to Supabase Storage via `migrate-snapshots-to-storage` cron.
 
+**Stated tenure** — When somebody says they had a thing, in their own words, turned into days: the first and last day it can have begun, the first and last day it can have ended, how precise the words are, and the exact words. "From 1985 to 1990" is two spans of a year, "about ten years ago" a span of four, "in the early 90s" only says they had it at some time in it. It is a claim (`ownership_claim_v1`), never a sale or a title: a keyed lot or transfer is what agrees or disagrees with it. Read from comments by `stated_ownership_claims`, from listings by `listing_stated_start`.
+
 **Stylometric Profile** — The quantitative writing fingerprint of a BaT user, computed from their comment history using zero-cost structural analysis. Includes: writing signature (sentence/comment length distributions), vocabulary metrics (Yule's K, TTR, hapax ratio), function word fingerprint (top 20 per-1000-word rates), punctuation signature, opening patterns, self/other reference rates, epistemic stance (hedging vs boosting), taste fingerprint (make distribution), and comment role distribution. Stored as JSONB in `bat_user_profiles.metadata.stylometric_profile`. Methodology grounded in Mosteller-Wallace, Yule, Pennebaker, Hyland, and Stamatatos.
 
 **Schema** — The structured definition of what data to extract from a source. The schema IS the prompt — hand the LLM a schema and raw input, it fills the fields and cites everything. Domain-specific (vehicle schema, artwork schema) but the extraction mechanism is universal.
@@ -361,6 +365,8 @@ name can contradict an answer and never gives one.
 **Strangler Fig** — The migration pattern. The new system grows around the old one, gradually replacing it. Art launches on the new platform, vehicles migrate after the pattern is proven. Neither system stops during the transition.
 
 ## T
+
+**Technician work evidence** — A record that attributes an operation or time to a person. One writer copies session minutes onto a representative image. Check the attribution method, the image’s current vehicle and the date used for the calculation. Provider productivity excludes these estimates.
 
 **Trust Assessment Card** — One of five signal cards on the Vehicle Briefing. Shows documentation depth: total observation count, source diversity, VIN confirmation status, and three sub-dimensions (Identity: STRONG/MODERATE/THIN, Provenance: same, Condition: same). The trust card always renders if the vehicle exists — even a sparse vehicle shows "limited data." Expandable to source list with observation counts and trust scores. The trust card is how the system communicates its own uncertainty — honest about what it knows and doesn't know. See Design Book Ch. 11.
 
@@ -386,7 +392,7 @@ name can contradict an answer and never gives one.
 
 **Value Badge** — A subtle badge on vehicle cards in browse results indicating deal quality relative to the system's estimate. Levels: GOOD DEAL (10-20% below estimate), GREAT DEAL (20%+ below), ABOVE MARKET (10%+ above), no badge (within ±10% or no estimate). Green for good/great deals, amber for above market. Source: `nuke_estimate` vs. current listing price. See Design Book Ch. 11: ValueBadge.
 
-**Visibility (of a type)** — The label on a type whose values come from public pages, in `observation_properties.visibility`. For contacts it is followed by `vehicle_contact_points`, not yet by the masks on running text. `shown`: a visitor sees the value. `masked`: a visitor sees that there is one, its page and its cars, and `****` for the value. `hidden`: nothing. Empty: not labelled. It is about public pages only: what a user gives us is closed by row-level security on the user's key.
+**Visibility (of a type)** — The label on a type whose values come from public pages, in `observation_properties.visibility`. For contacts it is followed by `vehicle_contact_points` and by the text of a public ad (`viewer_text.public_words`), where anything but `shown` leaves a mark in the contact's place. `shown`: a visitor sees the value. `masked`: a visitor sees that there is one, its page and its cars, and `****` for the value. `hidden`: nothing. Empty: not labelled. It is about public pages only: what a user gives us is closed by row-level security on the user's key.
 
 **Vehicle Briefing** — The master intelligence component on the vehicle profile page. Positioned below the hero image, above the sub-header. Contains the BriefingHeadline (L0) and up to 5 SignalCards (L1), each expandable to an evidence layer (L2). Self-guards: renders nothing if no intelligence data is available (progressive density). Implements the Briefing Model — the system presents rather than waiting to be queried. The single highest-leverage feature for making data depth serve vanilla users. See Design Book Ch. 11, Engineering Manual: Intelligence Surface Build Guide, Discourse: The Knowing System.
 

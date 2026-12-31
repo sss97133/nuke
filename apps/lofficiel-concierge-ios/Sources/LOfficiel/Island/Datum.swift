@@ -84,7 +84,7 @@ struct DefinitionSheet: View {
                             Label("Estimate", systemImage: "wand.and.sparkles")
                                 .font(.caption.weight(.semibold))
                                 .padding(.horizontal, 10).padding(.vertical, 4)
-                                .glassEffect(.regular, in: .capsule)
+                                .background(Color(uiColor: .secondarySystemFill), in: .capsule)
                         }
                     }
                     .padding(.vertical, 6)

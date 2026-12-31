@@ -208,7 +208,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `vehicle_match_signals` | jsonb | YES |  |  |
 | `observed_at` | timestamp with time zone | NO |  |  |
 | `ingested_at` | timestamp with time zone | YES | now() |  |
-| `source_id` | uuid | YES |  | FK to observation_sources.id. Identifies which source produced this observation. Always required — every observation must have a source. |
+| `source_id` | uuid | YES |  | FK to observation_sources.id. Identifies which source produced this observation. Always required — every observation must have a source. One an agent wrote (`extracted_by`) that names neither a source nor a public page (`is_public_page(source_url)`: a pointer at another row or a file in our own storage is none) is read by the people of its car only (policy `vo_user_row_private_read`). |
 | `source_url` | text | YES |  |  |
 | `source_identifier` | text | YES |  |  |
 | `observer_id` | uuid | YES |  |  |
@@ -232,7 +232,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `original_source_url` | text | YES |  |  |
 | `discovered_via_id` | uuid | YES |  |  |
 | `data_freshness_at_discovery` | interval | YES |  |  |
-| `submitted_by_user_id` | uuid | YES |  | The person who sent the row, written in its insert by the door they used; empty when no person is behind it. A keyed row is read by its sender and the car's people, and by everyone only when its source is labelled (`observation_sources.user_row_visibility`): policy `vo_user_row_private_read`. |
+| `submitted_by_user_id` | uuid | YES |  | The person who sent the row, written in its insert by the door they used; empty when no person is behind it. A keyed row is read by its sender and the car's people, and by everyone only when its source is labelled shown (`observation_sources.user_row_visibility`), one of the car's own people filed it and it was not read off a photo of a document. A row under a source labelled hidden is a person's paper and is read by its sender and the car's people with or without a key: policy `vo_user_row_private_read`. |
 
 ### `vehicles`
 
@@ -4065,7 +4065,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `species` | source_species | YES |  | How its listings live (data-machine-cases.md §6): timed_auction, block_house, dealer, classifieds, auth_walled_marketplace, aggregator, media_forum_video, owner_private. NULL = not examined. Refused without `species_set` and `species_evidence` (CHECK `observation_sources_species_evidenced`). 2026-10-18. |
 | `species_set` | source_species[] | YES |  | Every species the source's listings take; contains `species`. A listing's own: `listing_species_from_evidence()` / `v_listing_species`. |
 | `species_evidence` | jsonb | YES |  | `{examined_at, examined[], seen, doc, extractor, listing_rule}`: what the species was read from. |
-| `user_row_visibility` | text | YES |  | Who reads the rows people file under this source (`vehicle_observations.submitted_by_user_id` set): `shown` = everyone who reads the source's other rows; `hidden` or empty = the person who sent the row and the car's people. |
+| `user_row_visibility` | text | YES |  | Who reads the rows people file under this source: `shown` = everyone who reads the source's other rows, for a row one of the car's own people filed that was not read off a photo of a document or one marked sensitive (`viewer_text.user_row_shown`); `hidden` = the source holds a person's own papers (spreadsheets, receipts, statements, titles, messages, uploads, a dealer's files), and every row under it, keyed or not, is read by the person who sent it and the car's people; empty = that holds for the rows with a key (`vehicle_observations.submitted_by_user_id`), the others follow the older policies. |
 
 ### `source_registry`
 

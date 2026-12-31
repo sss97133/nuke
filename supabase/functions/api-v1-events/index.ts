@@ -223,14 +223,18 @@ async function handleGet(req: Request, supabase: any, auth: any): Promise<Respon
       .select(`id, kind, observed_at, ingested_at, content_text, structured_data, confidence_score, is_superseded, superseded_by, superseded_at`)
       .eq("vehicle_id", vehicle.id)
       .in("source_id", sourceIds)
-      .order("observed_at", { ascending: false })
-      .limit(limit);
+      .order("observed_at", { ascending: false });
     return includeSuperseded ? q : q.eq("is_superseded", false);
   };
 
-  const { data: rows, error: rowsErr } = await eventsIn(reader.db, reader.tied ? "vehicle_observations" : "vehicle_observations_read");
+  const { data: rows, error: rowsErr } = await eventsIn(reader.db, reader.tied ? "vehicle_observations" : "vehicle_observations_read").limit(limit);
   if (rowsErr) return jsonResponse({ error: "Read failed", details: rowsErr.message }, 500);
-  const own = await ownClosedRows<any>(supabase, reader, auth, (db) => eventsIn(db, "vehicle_observations"));
+  let own: any[];
+  try {
+    own = await ownClosedRows<any>(supabase, reader, auth, (db) => eventsIn(db, "vehicle_observations"));
+  } catch (e) {
+    return jsonResponse({ error: "Read failed", details: (e as Error).message }, 500);
+  }
   const newest = [...own, ...await rowsForReader<any>(supabase, reader, rows)]
     .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at)).slice(0, limit);
 

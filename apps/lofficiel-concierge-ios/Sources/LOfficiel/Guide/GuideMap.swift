@@ -212,11 +212,7 @@ struct GuideMap: View {
                             ProgressView().frame(maxWidth:.infinity).padding(.vertical,24)
                         } else if rows.isEmpty, let close {
                             Button { vessel = close } label: {
-                                HStack {
-                                    VesselRow(vessel:close)
-                                    Spacer(minLength:8)
-                                    Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                                }.padding(.vertical,14).contentShape(Rectangle())
+                                VesselRow(vessel:close).padding(.vertical,14).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityIdentifier("map.close")
                             Divider()
                         } else if rows.isEmpty {
@@ -408,7 +404,12 @@ struct GuideMap: View {
             guard origin == nil, scenePhase == .active else { return }
             await live.refreshVessels()
         }
-        .task { if origin == nil { await live.refreshVillaModels() } }
+        .task {
+            guard origin == nil else { return }
+            async let counts: Void = live.refreshCounts()
+            await live.refreshVillaModels()
+            await counts
+        }
         .onChange(of:yachts.isEmpty) { _, none in
             if !none && footprint != nil && selection == nil && directory == nil && store.mapFocus == nil { frameDay() }
         }
@@ -548,18 +549,19 @@ struct GuideMap: View {
                 .onChange(of:places) { project(footprint) }
                 .onChange(of:yachts) { project(footprint) }
                 .sheet(item:$vessel) { yacht in
-                    NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large])
+                    NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large]).closesOnMove()
                 }
                 .sheet(item:$villa) { pin in
-                    UnitDossier(pin:pin,onShowOnMap:{ chosen in villa = nil; store.directoryPin = chosen },night:store.villaStay.night)
+                    UnitDossier(pin:pin,onShowOnMap:{ chosen in villa = nil; store.directoryPin = chosen },night:store.villaStay.night).closesOnMove()
                 }
-                .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts) { listsYachts = false; approach($0) }.presentationDetents([.medium,.large]) }
+                .sheet(isPresented:$listsYachts) { VesselList(vessels:yachts) { listsYachts = false; approach($0) }.presentationDetents([.medium,.large]).closesOnMove() }
                 .sheet(isPresented: $listsVillas) {
                     ModelledVillas(live: live) { pin in
                         listsVillas = false
                         store.directoryPin = pin
                     }
                     .presentationDetents([.medium, .large])
+                    .closesOnMove()
                 }
                 .sheet(item:$cluster) { group in
                     NavigationStack {
@@ -590,7 +592,7 @@ struct GuideMap: View {
                                     Button("Done") { cluster = nil }
                                 }
                             }
-                    }.presentationDetents([.medium,.large])
+                    }.presentationDetents([.medium,.large]).closesOnMove()
                 }
         }
     }
@@ -693,17 +695,13 @@ struct GuideMap: View {
                 }
                 .highPriorityGesture(handle).accessibilityIdentifier("map.scope")
             Divider()
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:0) {
-                    ForEach(rows) { place in
-                        Button { store.follow(.place(place)) } label: { PlaceRow(place:place) }
-                            .buttonStyle(.plain).accessibilityIdentifier("place." + place.id)
-                        Divider()
-                    }
-                    if rows.isEmpty && hasFrame {
-                        Button("Show all pins",action:fit).padding(.vertical,18)
-                    }
-                }.padding(.horizontal,Edition.margin).padding(.bottom,12)
+            PaperList(foot:12) {
+                ForEach(rows) { place in
+                    PaperRow(id:"place." + place.id) { store.follow(.place(place)) } label: { PlaceRow(place:place) }
+                }
+                if rows.isEmpty && hasFrame {
+                    Button("Show all pins",action:fit).padding(.vertical,18)
+                }
             }.accessibilityIdentifier("map.list")
         }
         .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
@@ -739,6 +737,8 @@ struct GuideMap: View {
     private func touch(_ at:CGPoint) {
         let stay = store.villaStay
         guard let calendar = stay.calendar, let answer = stay.answer, let frame = ground.rested else { return }
+        // A price opens the villa it belongs to, also where the dot of another one is nearer to the finger.
+        if let price = ground.prices.first(where:{ $0.plate.insetBy(dx:-2,dy:-2).contains(at) }) { villa = price.villa; return }
         let free = Set(answer.free.map(\.id)), (width,points) = VillaDots.place(calendar,frame,in:mapSize)
         let near = zip(calendar.villas,points).compactMap { villa,point in
             point.map { (villa:villa,away:hypot($0.x - at.x,$0.y - at.y),free:free.contains(villa.id)) }
@@ -962,7 +962,7 @@ private struct ModelledVillas: View {
                             .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(model.name).font(.didot(23))
-                            Text([model.area, model.bedrooms.map { "\($0) bedrooms" }].compactMap { $0 }.joined(separator: " · "))
+                            Text([model.area, model.bedrooms?.asBedrooms].compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption).foregroundStyle(.secondary)
                             Text("3D exterior · \(model.fileSize)").font(.caption2).foregroundStyle(.secondary)
                         }

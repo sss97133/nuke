@@ -54,6 +54,8 @@ export interface TreemapNode {
   auction_count?: number;
   avg_bids?: number;
   avg_watchers?: number;
+  /** On a sale: the whole cell it came from (treemap_sales, 20261231002000), the same on every row of one read. */
+  cell?: MapCell;
   // A brand's market (mv_brand_market via treemap_brand_market, 2026-10-15): dollars, sell-through, the p10-p90 band,
   // the model year that trades, and the last 12 months against the 12 before.
   usd?: number | null;
@@ -338,17 +340,22 @@ export function ledgerViewsStamp(refreshedAt: string | null): string | undefined
   return Number.isFinite(t) ? `Views refreshed ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC` : undefined;
 }
 
+/** All the sales of one year cell, and their median (null under 5 sales). The rows that come with it end at 200. */
+export interface MapCell { count: number; median: number | null }
+
 /** The count beside the map, with its population and date. At the top level the numbers come from the refresh
  *  receipt (treemap_refreshes.populations), so they share one snapshot: `mapped_sales` is the priced sales in makes
  *  with 5+ sales (what the map draws), `confirmed_sales` every confirmed sale (owner, 2026-12-03: the caption called
  *  the first "vehicles with a confirmed sale"). The denominator is printed only when the receipt carries it. Below
- *  it the count is the level's own; the leaf shows at most 200 sales, the largest. */
-export function mapCaption(level: MapLevel, levelCount: number, refresh: MapRefresh, now = Date.now(), clause = ''): string {
+ *  it the count is the level's own; the leaf shows at most 200 sales, the largest, and says how many the cell holds. */
+export function mapCaption(level: MapLevel, levelCount: number, refresh: MapRefresh, now = Date.now(), clause = '', cell?: MapCell): string {
   const fmt = (n: number) => n.toLocaleString('en-US');
   const p = refresh.populations;
   const receipt = level === 'brands' && p?.measure === 'confirmed_sale_v1'
     && Number.isFinite(p.mapped_sales) && Number.isFinite(p.public_records);
-  const count = level === 'vehicles'
+  const count = level === 'vehicles' && cell
+    ? `${fmt(cell.count)} confirmed sales${cell.median ? `, median ${fmtMoney(cell.median)}` : ''}${levelCount < cell.count ? `, ${cell.count > 200 ? 'largest ' : ''}${fmt(levelCount)} shown` : ''}`
+    : level === 'vehicles'
     ? `${levelCount >= 200 ? 'largest 200' : fmt(levelCount)} confirmed sales`
     : receipt ? `${fmt(p!.mapped_sales!)} priced sales mapped${Number.isFinite(p!.confirmed_sales) ? ` of ${fmt(p!.confirmed_sales!)} confirmed sales` : ''}`
       : `${fmt(levelCount)} vehicles with a confirmed sale`;
@@ -372,7 +379,10 @@ export function makeSalesCaption(
 }
 
 /** The caption on a phone, where the full sentence does not fit: the count alone, the population still on the title. */
-export function mapCaptionShort(level: MapLevel, levelCount: number, refresh: MapRefresh): string {
+export function mapCaptionShort(level: MapLevel, levelCount: number, refresh: MapRefresh, cell?: MapCell): string {
+  if (level === 'vehicles' && cell) {
+    return `${cell.count.toLocaleString('en-US')} sold${levelCount < cell.count ? ` · ${levelCount.toLocaleString('en-US')} shown` : ''}`;
+  }
   const p = refresh.populations;
   const mapped = level === 'brands' && p?.measure === 'confirmed_sale_v1' && Number.isFinite(p.mapped_sales);
   const n = mapped ? p!.mapped_sales! : levelCount;
@@ -574,6 +584,7 @@ function readTreemapSales(make: string, model: string, year?: number | null): Pr
       isVehicle: true,
       listingTitle: v.listing_title || undefined,
       mileage: v.mileage || undefined,
+      cell: Number.isFinite(v.cell_count) ? { count: v.cell_count, median: v.cell_median ?? null } : undefined,
     })))),
     () => null,
   );
@@ -2660,7 +2671,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
               {levelType === 'brands' && horizon === '1y' && !isCustomBase
                 ? <HouseCaptureStrip compact fallback={isNarrow ? mapCaptionShort(levelType, totalCount, refresh) : mapCaption(levelType, totalCount, refresh)} />
-                : makeCaption ?? (isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh))
+                : makeCaption ?? (isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh, activeData[0]?.cell))
                 : mapCaption(levelType, totalCount, refresh, Date.now(), levelType === 'families' ? captionBridge + familyCoverage(activeData)
                   : levelType === 'models' ? captionBridge + familyNamesShown(
                     facetAxis === 'series' && isGmTruckBrand(currentLevel.make) && activeFamilyLabel === 'Truck'
@@ -2668,7 +2679,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
                     selectedEra
                       ? (eraFilteredFamilyModels?.length ?? activeData?.length)
                       : Math.max(currentLevel.names ?? 0, familyModelsData?.length ?? 0) || undefined,
-                  ) : ''))}
+                  ) : '', activeData[0]?.cell))}
             </Text>
           )}
           {currentLevel.year && currentLevel.make && currentLevel.model && (

@@ -373,6 +373,8 @@ interface VehicleEnrichment {
   imageUrl?: string | null;
   imageUrls?: string[];
   description?: string | null;
+  /** 'user_input' when a person wrote the description, as the car's own page marks an edit; nothing for a page's words. */
+  descriptionSource?: string;
   mileage?: number | null;
   engine?: string | null;
   transmission?: string | null;
@@ -731,7 +733,10 @@ async function matchOrCreateVehicle(
 
   // Populate everything we have (real vehicles columns only — the table has
   // engine_type, not engine, and no condition_notes column)
-  if (parsed.description) vehicleData.description = parsed.description;
+  if (parsed.description) {
+    vehicleData.description = parsed.description;
+    if (parsed.descriptionSource) vehicleData.description_source = parsed.descriptionSource;
+  }
   if (parsed.mileage) vehicleData.mileage = parsed.mileage;
   if (parsed.engine) vehicleData.engine_type = parsed.engine;
   if (parsed.transmission) vehicleData.transmission = parsed.transmission;
@@ -834,7 +839,10 @@ async function enrichVehicle(vehicleId: string, data: VehicleEnrichment, platfor
   const updates: Record<string, any> = {};
   if (!existing.platform_source && platformSourceFor(platform)) updates.platform_source = platformSourceFor(platform); // C7
 
-  if (!existing.description && data.description) updates.description = data.description;
+  if (!existing.description && data.description) {
+    updates.description = data.description;
+    if (data.descriptionSource) updates.description_source = data.descriptionSource;
+  }
   if (!existing.mileage && data.mileage) updates.mileage = data.mileage;
   if (!existing.engine_type && data.engine) updates.engine_type = data.engine;
   if (!existing.transmission && data.transmission) updates.transmission = data.transmission;
@@ -1340,6 +1348,9 @@ async function keepPersonsNote(vehicleId: string | null | undefined, userId: str
 async function ingestOne(input: IngestInput, userId: string | null, signedIn: boolean): Promise<IngestResult> {
   // The listing's own words. A person's notes are never among them: the car's description is public.
   const listingText = () => input.description || (userId ? undefined : input.notes);
+  // Whose words those are, settled before a page's own text can fill the field: a person's when they sent them, or when our own
+  // server passes on words for somebody and no page.
+  const descriptionSource = input.description && (signedIn || (userId && !input.url)) ? "user_input" : undefined;
   // Keep the accepted extractor response available if a subsequent write fails.
   // Never synthesize a landing receipt for an interrupted operation.
   let capture: CraigslistCapture | null = null;
@@ -1845,6 +1856,7 @@ async function ingestOne(input: IngestInput, userId: string | null, signedIn: bo
       imageUrl: input.image_url,
       imageUrls: input.image_urls,
       description: listingText(),
+      descriptionSource,
       mileage: input.mileage,
       engine: input.engine,
       transmission: input.transmission,

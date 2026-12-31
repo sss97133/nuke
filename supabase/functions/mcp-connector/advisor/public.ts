@@ -3,9 +3,8 @@
 // The advisor's handlers read through the service client, which sees every row. A caller who is not the service
 // key or an active admin gets the same handlers through this scope instead:
 //   1. publicOnlyClient: every read of `vehicles` carries is_public = true (the rule vehicles_public_select gives a
-//      logged-out visitor), and every read of `vehicle_observations` drops the private extraction methods,
-//      non-public kinds and what a person sent (owner_statement_private_read & co., observation_is_public,
-//      vo_user_row_private_read). Writes and RPCs outside the advisor's read list are refused, so a public call
+//      logged-out visitor), and `vehicle_observations` is read with the publishable key, so the table's own policies
+//      decide what a visitor gets. Writes and RPCs outside the advisor's read list are refused, so a public call
 //      cannot write a row (no coverage log, no import queue).
 //   2. listingSourceRefusal: Bring a Trailer listings only. Cars & Bids and Mecum are refused for every caller
 //      (their answers are wrong today: a JS-shell C&B page and an 88 s Mecum read); any other host is refused
@@ -75,19 +74,17 @@ export const PUBLIC_READ_RPCS = new Set([
 
 const WRITE_METHODS = new Set(["insert", "update", "upsert", "delete"]);
 
-/** A row a person sent is theirs, unless its source is labelled as shown (vo_user_row_private_read). The joined source
- *  adds nothing to the answer: it is there for the filter. */
-const SHOWN_SOURCE = "shown:observation_sources!source_id()";
-
 /**
- * The service client narrowed to what a logged-out visitor may read. `vehicles` reads get is_public = true;
- * `vehicle_observations` reads drop private methods and kinds and what a person sent; writes throw; RPCs off the read
- * list answer an error.
+ * The service client narrowed to what a logged-out visitor may read. `vehicles` reads get is_public = true; writes throw;
+ * RPCs off the read list answer an error. `vehicle_observations` goes through `visitor`, a client with the publishable key:
+ * whose row it is, which rows are a person's papers, private shapes and withheld rows are the policies' to say, not this
+ * file's. The two filters on it only spare those policies rows they would refuse.
  */
-export function publicOnlyClient(client: any): any {
+export function publicOnlyClient(client: any, visitor?: () => any): any {
   return {
     from(table: string) {
-      const builder = client.from(table);
+      if (table === "vehicle_observations" && !visitor) throw new Error("public advisor scope has no visitor client");
+      const builder = (table === "vehicle_observations" ? visitor!() : client).from(table);
       return new Proxy(builder, {
         get(target, prop) {
           if (typeof prop === "string" && WRITE_METHODS.has(prop)) {
@@ -98,15 +95,12 @@ export function publicOnlyClient(client: any): any {
           const v = (target as any)[prop];
           if (prop === "select" && typeof v === "function") {
             return (...args: unknown[]) => {
-              if (table === "vehicle_observations") args[0] = `${args[0] ?? "*"},${SHOWN_SOURCE}`;
               let q = v.apply(target, args);
               if (table === "vehicles") q = q.eq("is_public", true);
               if (table === "vehicle_observations") {
                 q = q
                   .in("kind", [...PUBLIC_OBSERVATION_KINDS])
-                  .or(`extraction_method.is.null,extraction_method.not.in.(${PRIVATE_EXTRACTION_METHODS.join(",")})`)
-                  .eq("shown.user_row_visibility", "shown")
-                  .or("submitted_by_user_id.is.null,shown.not.is.null");
+                  .or(`extraction_method.is.null,extraction_method.not.in.(${PRIVATE_EXTRACTION_METHODS.join(",")})`);
               }
               return q;
             };

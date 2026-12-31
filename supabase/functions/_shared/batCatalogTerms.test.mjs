@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { catalogTerms, preserveCatalogRow, queuePrice } from "./batCatalogTerms.mjs";
+import { catalogTerms, closedInDealWindow, preserveCatalogRow, queuePrice, soldSinceRead } from "./batCatalogTerms.mjs";
 
 const closed = { active: false, timestamp_end: 1796670771, sold_text_timestamp: 1796670771,
   currency: "USD", current_bid: 59500, sold_text: "Sold for USD $63,000 <span> on 12/7/2026 </span>" };
@@ -68,4 +68,23 @@ test("an ambiguous revisit must not clear, downgrade or silently replace known s
   assert.equal(preserveCatalogRow({ final_bid: 59500, listing_status: "ended" }, read()), false);
   assert.equal(preserveCatalogRow({ final_bid: 63000 }, sale), false);
   assert.equal(preserveCatalogRow(null, sale), false);
+});
+
+test("a lot sold after its reserve was not met is read again; one stored sold, still unsold or in euros is not", () => {
+  const row = (slug, update) => { const { evidence, ...terms } = read(update);
+    return { bat_listing_url: `https://bringatrailer.com/listing/${slug}/`, ...terms, raw_data: { catalog_result: evidence } }; };
+  const rows = [row("later-sale"), row("same-price", { current_bid: 63000 }), row("stored-sold"), row("no-lot-row"),
+    row("still-unsold", { sold_text: "Bid to USD $59,500 <span> on 12/7/2026 </span>" }),
+    row("in-euros", { currency: "EUR", sold_text: "Sold for EUR €63,000 <span> on 12/7/2026 </span>" })];
+  const lot = (slug, outcome) => ({ source_url: `https://bringatrailer.com/listing/${slug}`, outcome });
+  const lots = [lot("later-sale", "reserve_not_met"), lot("same-price", "bid_to"), lot("stored-sold", "sold"),
+    lot("stored-sold", "reserve_not_met"), lot("still-unsold", "reserve_not_met"), lot("in-euros", "reserve_not_met")];
+  assert.deepEqual(soldSinceRead(rows, lots).map((r) => r.bat_listing_url.split("/")[4]), ["later-sale", "same-price"]);
+});
+
+test("the catalog is read back past BaT's 72 h deal window", () => {
+  const close = closed.timestamp_end * 1000, h = 3_600_000;
+  assert.equal(closedInDealWindow(closed, close + 72 * h), true);
+  assert.equal(closedInDealWindow(closed, close + 97 * h), false);
+  assert.equal(closedInDealWindow({}, close), false);
 });

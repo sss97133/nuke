@@ -41,14 +41,21 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Search external_identities
+    // The database's own lookup, the one every surface uses: the exact name first, then names that begin the same.
+    const { data: found, error: findError } = await supabase.rpc("find_auction_name", { p_text: query, p_limit: 20 });
+    if (findError) throw findError;
+    const names: { id: string; house: string; exact: boolean; taken: boolean }[] = found?.names ?? [];
+    const foundIds = names.filter((n) => !n.taken && (!platform || n.house === platform)).map((n) => n.id).slice(0, limit);
+
     let identityQuery = supabase
       .from("external_identities")
       .select("id, platform, handle, display_name, profile_url, claimed_by_user_id, first_seen_at, last_seen_at, metadata")
-      .ilike("handle", `%${query}%`)
-      .is("claimed_by_user_id", null) // Only unclaimed
-      .order("handle")
-      .limit(limit);
+      .is("claimed_by_user_id", null); // Only unclaimed
+
+    // A site that is not an auction house, or the middle of a name, is still looked for by spelling.
+    identityQuery = foundIds.length > 0
+      ? identityQuery.in("id", foundIds)
+      : identityQuery.ilike("handle", `%${query}%`).order("handle").limit(limit);
 
     if (platform) {
       identityQuery = identityQuery.eq("platform", platform);
@@ -57,6 +64,7 @@ Deno.serve(async (req) => {
     const { data: identities, error: idError } = await identityQuery;
 
     if (idError) throw idError;
+    identities?.sort((a, b) => foundIds.indexOf(a.id) - foundIds.indexOf(b.id));
 
     // For BaT identities, enrich with activity stats
     const enrichedResults = await Promise.all(
@@ -134,19 +142,13 @@ Deno.serve(async (req) => {
       })
     );
 
-    // Also check for exact match that might be claimed (to tell user)
-    const { data: exactMatch } = await supabase
-      .from("external_identities")
-      .select("id, handle, claimed_by_user_id")
-      .eq("handle", query)
-      .single();
-
     const response = {
       query,
       platform,
       results: enrichedResults,
       total_found: enrichedResults.length,
-      exact_match_claimed: exactMatch?.claimed_by_user_id ? true : false,
+      // The exact name belongs to somebody already (to tell the user)
+      exact_match_claimed: names.some((n) => n.exact && n.taken && (!platform || n.house === platform)),
     };
 
     return new Response(JSON.stringify(response), {

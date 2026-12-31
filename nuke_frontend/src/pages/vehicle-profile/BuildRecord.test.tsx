@@ -88,7 +88,7 @@ describe('BuildRecord', () => {
       lines: [{ item_id: part.item_id, status: 'seen', seen_images: 2, first_day: '2026-10-28', last_day: '2026-10-28', seen: [{ image_id: 'p1', image_url: 'https://x.test/1.jpg' }] }] }} />);
     expect(html).toContain('Seen on the car in 2 photos, Oct 2026');
     expect(html.match(/vp-build-seen/g)).toHaveLength(1);
-    expect(html).toContain('1 of 3 bought parts are named in a photograph of the finished car');
+    expect(html).toContain('1 of 3 bought parts are seen on the car in a photograph');
     expect(renderToStaticMarkup(<BuildRecord record={base} />)).not.toContain('vp-build-seen');
   });
   it('quotes what the shop paper printed as its subject', () => {

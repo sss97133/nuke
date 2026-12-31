@@ -54,37 +54,35 @@ function recorder(rows: Record<string, unknown[]> = {}) {
   return { client, log, rpcs };
 }
 
-Deno.test("public client: vehicles reads carry is_public = true; observation reads drop private methods and kinds", async () => {
+Deno.test("public client: vehicles reads carry is_public = true; observations are read as a visitor", async () => {
   const { client, log } = recorder();
-  const pub = publicOnlyClient(client);
+  const visitor = recorder();
+  const pub = publicOnlyClient(client, () => visitor.client);
   await pub.from("vehicles").select("id, vin").eq("id", "x").limit(1);
   await pub.from("vehicle_observations").select("id").eq("vehicle_id", "x");
   await pub.from("vehicle_events").select("id").eq("vehicle_id", "x");
   const v = log.find((e) => e.table === "vehicles")!;
   assert(v.calls.some(([m, a]) => m === "eq" && a[0] === "is_public" && a[1] === true), `vehicles: ${JSON.stringify(v.calls)}`);
-  const o = log.find((e) => e.table === "vehicle_observations")!;
+  // Whose row it is and which rows are papers is the table's policies' to say: the service client never reads the table for a visitor.
+  assert(!log.some((e) => e.table === "vehicle_observations") && visitor.log.length === 1, "observations are read with the visitor's client alone");
+  const o = visitor.log[0];
   assert(o.calls.some(([m, a]) => m === "in" && a[0] === "kind" && !(a[1] as string[]).includes("work_order")), "observation kinds");
   const orCall = o.calls.find(([m]) => m === "or");
   assert(orCall && String(orCall[1][0]).includes("owner_statement_v1") && String(orCall[1][0]).includes("extraction_method.is.null"),
     `observation methods: ${JSON.stringify(orCall)}`);
-  // What a person sent stays theirs unless its source is labelled as shown; the joined source adds nothing to the answer.
-  const has = (m: string, ...args: unknown[]) => o.calls.some(([name, a]) => name === m && JSON.stringify(a) === JSON.stringify(args));
-  assert(has("select", "id,shown:observation_sources!source_id()") && has("eq", "shown.user_row_visibility", "shown") &&
-    has("or", "submitted_by_user_id.is.null,shown.not.is.null"), `rows a person sent: ${JSON.stringify(o.calls)}`);
   const e = log.find((x) => x.table === "vehicle_events")!;
   assert(!e.calls.some(([m, a]) => m === "eq" && a[0] === "is_public"), "other tables untouched");
-  assert(JSON.stringify(e.calls[0]) === JSON.stringify(["select", ["id"]]), `another table's select: ${JSON.stringify(e.calls[0])}`);
 });
 
-Deno.test("public client: a count and a bare select of observations carry the same filter", async () => {
+Deno.test("public client: without a visitor's client no observation is read", () => {
   const { client, log } = recorder();
-  const pub = publicOnlyClient(client);
-  await pub.from("vehicle_observations").select("id", { count: "exact", head: true }).eq("vehicle_id", "x");
-  await pub.from("vehicle_observations").select();
-  assert(JSON.stringify(log[0].calls[0]) === JSON.stringify(["select", ["id,shown:observation_sources!source_id()", { count: "exact", head: true }]]),
-    `count: ${JSON.stringify(log[0].calls[0])}`);
-  assert(String(log[1].calls[0][1][0]).startsWith("*,shown:"), `bare select: ${JSON.stringify(log[1].calls[0])}`);
-  for (const entry of log) assert(entry.calls.some(([m, a]) => m === "or" && String(a[0]).startsWith("submitted_by_user_id.is.null")), "the filter is missing");
+  let message = "";
+  try {
+    publicOnlyClient(client).from("vehicle_observations").select("id");
+  } catch (e) {
+    message = (e as Error).message;
+  }
+  assert(/no visitor client/.test(message) && log.length === 0, `refused: ${message}`);
 });
 
 Deno.test("public client: writes throw and only the read RPCs run (no coverage log, no queue)", async () => {

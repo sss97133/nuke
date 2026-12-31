@@ -48,11 +48,10 @@ private struct TableRows: View {
     var body: some View {
         ForEach(tables) { table in
             let time = table.night.readTime(.now)
-            Button { store.follow(.place(table.page)) } label: {
+            PaperRow(id:"tables.row." + table.id) { store.follow(.place(table.page)) } label: {
                 PlaceRow(place:table.page,title:table.name,
                          detail:[table.page.area,table.night.meal,time == checked ? nil:time].compactMap { $0 }.joined(separator:" · "))
-            }.buttonStyle(.plain).accessibilityIdentifier("tables.row." + table.id)
-            Divider()
+            }
         }
     }
 }
@@ -64,26 +63,22 @@ struct TablesTonight: View {
 
     var body: some View {
         let tables = store.tables
-        ScrollView {
-            LazyVStack(alignment:.leading,spacing:0) {
-                if let checked = tables.checked {
-                    Text(checked).font(.subheadline).foregroundStyle(.secondary).padding(.top,18)
-                        .accessibilityIdentifier("tables.checked")
-                    ForEach(VenueNight.Table.allCases,id:\.self) { state in
-                        let group = tables.filter { $0.night.table == state }
-                        if !group.isEmpty {
-                            Eyebrow(state.rawValue).padding(.top,22).padding(.bottom,8).accessibilityAddTraits(.isHeader)
-                            Divider()
-                            TableRows(tables:group,checked:checked)
-                        }
+        PaperList {
+            if let checked = tables.checked {
+                Text(checked).font(.subheadline).foregroundStyle(.secondary).padding(.top,18)
+                    .accessibilityIdentifier("tables.checked")
+                ForEach(VenueNight.Table.allCases,id:\.self) { state in
+                    let group = tables.filter { $0.night.table == state }
+                    if !group.isEmpty {
+                        PartHead(state.rawValue)
+                        TableRows(tables:group,checked:checked)
                     }
-                    Text(VenueNight.caution).font(.footnote).foregroundStyle(.secondary).padding(.top,18)
-                } else {
-                    nothing.padding(.top,18)
                 }
-            }.padding(.horizontal,Edition.margin).padding(.bottom,24)
+                Text(VenueNight.caution).font(.footnote).foregroundStyle(.secondary).padding(.top,18)
+            } else {
+                nothing.padding(.top,18)
+            }
         }
-        .background(Color.roomBackground)
         .navigationTitle("Tables tonight").navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible,for:.navigationBar)
         .task { await live.refreshVenues() }
@@ -124,7 +119,7 @@ private extension [TableTonight] {
     }
 }
 
-private func wayOn(_ title:String,id:String,action:@escaping () -> Void) -> some View {
+func wayOn(_ title:String,id:String,action:@escaping () -> Void) -> some View {
     Button(action:action) {
         Text(title).font(.subheadline.weight(.medium)).foregroundStyle(Color.roomRed)
             .frame(minHeight:48).contentShape(Rectangle())

@@ -22,10 +22,15 @@ const ME = "00000000-0000-0000-0000-0000000000aa", OTHER = "00000000-0000-0000-0
 const SECRET = "private words about this car", RAW = "raw captured words";
 const WIRE = { sanitizeOps: false, sanitizeResources: false };
 interface Seen { method: string; path: string; key: string | null; select: string; sender: string | null }
-/** What the caller sent about the car; `open` when everyone reads it too. */
-interface Own { id: string; observed_at: string; kind: string; content_text: string; structured_data: unknown; open: boolean }
+/** A row the caller sent; `open` when everyone reads it too. */
+interface Own { id: string; observed_at: string; kind: string; content_text: string; structured_data: unknown; open: boolean; is_superseded?: boolean }
+// The newest rows of the table, of another car: one everyone reads and one the caller sent. No answer about CAR may hold them.
+const ELSEWHERE = ["everyone's", "mine"].map((whose) => ({ id: `elsewhere, ${whose}`, observed_at: "2026-12-29T00:00:00Z", kind: "comment", content_text: "of another car",
+  structured_data: { note: "of another car" }, open: whose !== "mine", vehicle_id: "00000000-0000-4000-8000-0000000000ca", submitted_by_user_id: whose === "mine" ? ME : null }));
+/** Which read of the observations fails: the one everyone gets, the caller's own, or the question which of those everyone reads. */
+type Failing = "everyone's" | "own" | "open ones" | null;
 
-async function call(name: string, path: string, isPublic: boolean, init: RequestInit = {}, own: Own[] = []) {
+async function call(name: string, path: string, isPublic: boolean, init: RequestInit = {}, own: Own[] = [], everyones = 1, failing: Failing = null) {
   const seen: Seen[] = [];
   const real = globalThis.fetch;
   globalThis.fetch = (input: string | URL | Request, i?: RequestInit) => {
@@ -36,6 +41,31 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
     seen.push({ method: i?.method ?? "GET", path: u.pathname, key: headers.get("apikey"), select: u.searchParams.get("select") ?? "", sender: u.searchParams.get("submitted_by_user_id") });
     const one = headers.get("accept")?.includes("vnd.pgrst.object");
     const rows = (row: unknown) => json(one ? row : [row]);
+    // The observations as PostgREST answers for them: the rows the key may read, by the filters and in the order of the request, at most 1,000 an answer. A
+    // total asked for as estimated stops at 1,001 (the planner's figure here), and an offset past the total is refused. An address over 8 KB is refused too.
+    const observations = (content_text: string) => {
+      const others = Array.from({ length: everyones }, (_, i) =>
+        ({ id: i ? `other ${i}` : SIGNAL, observed_at: new Date(Date.UTC(2026, 11, 12) - i * 60_000).toISOString(), kind: "comment", content_text, structured_data: { note: RAW }, open: true }));
+      const held = (row: Own, sender: string | null) => ({ ...row, vehicle_id: CAR, submitted_by_user_id: sender });
+      // deno-lint-ignore no-explicit-any
+      const table: any[] = [...others.map((row) => held(row, null)), ...own.map((row) => held(row, ME)), ...ELSEWHERE]
+        .map((row) => ({ ...row, source_id: SIGNAL, is_superseded: (row as Own).is_superseded ?? false }));
+      const kept = table.filter((row) => row.open || headers.get("apikey") === SERVICE).filter((row) =>
+        ["vehicle_id", "submitted_by_user_id", "source_id", "kind", "is_superseded", "id"].every((column) => {
+          const asked = u.searchParams.get(column), value = String(row[column]);
+          return !asked || asked === `eq.${value}` || (asked.startsWith("in.(") && asked.slice(4, -1).split(",").includes(value));
+        }));
+      for (const by of (u.searchParams.get("order") ?? "").split(",").filter(Boolean).reverse()) {
+        const [column, way] = by.split("."), down = way === "desc" ? -1 : 1;
+        kept.sort((a, b) => a[column] < b[column] ? -down : a[column] > b[column] ? down : 0);
+      }
+      const from = Number(u.searchParams.get("offset") ?? 0), some = kept.slice(from, from + Math.min(Number(u.searchParams.get("limit") ?? 1000), 1000));
+      const counted = /count=(\w+)/.exec(headers.get("prefer") ?? "")?.[1], total = counted === "estimated" ? Math.min(kept.length, 1001) : kept.length;
+      if (u.href.length > 8000) return json({ message: "address too long" }, 414);
+      if (failing === (u.searchParams.has("submitted_by_user_id") ? "own" : u.searchParams.has("id") ? "open ones" : "everyone's")) return json({ message: "the read failed" }, 500);
+      if (counted && from > total) return json({ message: `An offset of ${from} was requested, but there are only ${total} rows.` }, 416);
+      return Promise.resolve(new Response(JSON.stringify(some.map(({ open: _open, ...row }) => row)), { headers: { "Content-Type": "application/json", "Content-Range": `${from}-${from + some.length - 1}/${counted ? total : "*"}` } }));
+    };
     switch (u.pathname) {
       case "/rest/v1/rpc/rate_limit_increment": return json(1);
       case "/rest/v1/rpc/check_api_key_rate_limit":
@@ -53,11 +83,8 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
       case "/rest/v1/auction_comments": return i?.method === "HEAD" ? json(null) : rows({ id: SIGNAL, comment_text: { note: RAW } });
       case "/rest/v1/analysis_signals": return rows({ id: SIGNAL, vehicle_id: CAR, headline: SECRET });
       case "/rest/v1/observation_sources": return rows({ id: SIGNAL, slug: "shop" });
-      case "/rest/v1/vehicle_observations_read": return rows({ id: SIGNAL, kind: "comment", content_text: "masked", structured_data: { note: RAW } });
-      case "/rest/v1/vehicle_observations":
-        if (u.searchParams.has("submitted_by_user_id")) return json(u.searchParams.get("submitted_by_user_id") === `eq.${ME}` ? own.map(({ open: _open, ...row }) => row) : []);
-        if (u.searchParams.has("id")) return json(own.filter((row) => row.open).map(({ id }) => ({ id })));
-        return rows({ id: SIGNAL, kind: "comment", content_text: SECRET, structured_data: { note: RAW } });
+      case "/rest/v1/vehicle_observations_read": return observations("masked");
+      case "/rest/v1/vehicle_observations": return observations(SECRET);
       default: return json(one ? null : []);
     }
   };
@@ -119,22 +146,79 @@ Deno.test("a public car's observations are read with the publishable key and the
     }
   }
 });
+const mine = (id: string, day: string, open: boolean): Own =>
+  ({ id, observed_at: `2026-12-${day}T00:00:00Z`, kind: "comment", content_text: `mine ${id}`, structured_data: { note: `mine ${id}` }, open });
+const OWN = [mine("m3", "20", false), mine("m2", "15", true), mine("m1", "10", false)];
+/** The rows of an answer: which, and what they say. */
+function said(text: string): string[] {
+  const body = JSON.parse(text), rows = (body.events ?? body.data.observations ?? body.data) as { id?: string; event_id?: string; payload?: unknown; structured_data?: unknown }[];
+  return rows.map((row) => `${row.event_id ?? row.id} ${JSON.stringify(row.payload ?? row.structured_data)}`);
+}
 Deno.test("a person reads back what they sent about a car that is not theirs: unmasked, once, in its place, and nobody else's", WIRE, async () => {
-  const mine = (id: string, day: string, open: boolean): Own =>
-    ({ id, observed_at: `2026-12-${day}T00:00:00Z`, kind: "comment", content_text: `mine ${id}`, structured_data: { note: `mine ${id}` }, open });
-  const own = [mine("m3", "20", false), mine("m2", "15", true), mine("m1", "10", false)];
-  for (const [name, path] of [["events", `?vin=${VIN}`], ["observations", `?vehicle_id=${CAR}`]]) {
-    const r = await call(name, path, true, {}, own), body = JSON.parse(r.text);
-    const rows = (body.events ?? body.data) as { id?: string; event_id?: string; payload?: unknown; structured_data?: unknown }[];
-    const got = rows.map((row) => [row.event_id ?? row.id, JSON.stringify(row.payload ?? row.structured_data)]);
-    const want = [["m3", '{"note":"mine m3"}'], ["m1", '{"note":"mine m1"}'], [SIGNAL, '{"note":"masked data"}']];
-    if (r.status !== 200 || JSON.stringify(got.toSorted()) !== JSON.stringify(want.toSorted())) throw new Error(`${name}: ${r.status} ${r.text.slice(0, 600)}`);
-    if (got.findIndex(([id]) => id === "m3") > got.findIndex(([id]) => id === "m1")) throw new Error(`${name}: not newest first`);
-    if ((body.count ?? body.pagination.total) !== 3) throw new Error(`${name} counts ${body.count ?? body.pagination.total}`);
+  // Newest first. What everyone reads comes masked, the caller's own row among it: it is everyone's answer that holds it.
+  const want = ['m3 {"note":"mine m3"}', 'm2 {"note":"masked data"}', `${SIGNAL} {"note":"masked data"}`, 'm1 {"note":"mine m1"}'];
+  for (const [name, path] of [["events", `?vin=${VIN}`], ["observations", `?vehicle_id=${CAR}`], ["vehicle-history", `/${VIN}`]]) {
+    const r = await call(name, path, true, {}, OWN), body = JSON.parse(r.text);
+    if (r.status !== 200 || JSON.stringify(said(r.text)) !== JSON.stringify(want)) throw new Error(`${name}: ${r.status} ${r.text.slice(0, 600)}`);
+    if ((body.count ?? body.pagination.total) !== want.length) throw new Error(`${name} counts ${body.count ?? body.pagination.total}`);
     if (r.seen.some((s) => s.sender !== null && s.sender !== `eq.${ME}`)) throw new Error(`${name} asked for somebody else's rows`);
   }
-  const later = JSON.parse((await call("observations", `?vehicle_id=${CAR}&page=2`, true, {}, own)).text);
-  if (later.data.length !== 1 || later.pagination.total !== 3) throw new Error(`page 2: ${JSON.stringify(later).slice(0, 300)}`);
+  // A VIN lookup answers with the newest row of each kind: the caller's own when it is newer, as they wrote it.
+  for (const [sent, id, note, held] of [[OWN, "m3", "mine m3", 4], [OWN.slice(1), "m2", "masked data", 3], [[], SIGNAL, "masked data", 1]] as const) {
+    const { intelligence, counts } = JSON.parse((await call("vin-lookup", `/${VIN}`, true, {}, [...sent])).text).data, newest = intelligence.observations.comment;
+    if (newest.id !== id || newest.structured_data.note !== note || counts.observations !== held) throw new Error(`vin-lookup: ${JSON.stringify({ intelligence, counts }).slice(0, 400)}`);
+  }
+});
+Deno.test("the caller's own rows follow the kind, the limit, the page and the superseded rows asked for", WIRE, async () => {
+  const own = [{ ...mine("m5", "28", false), kind: "listing" }, { ...mine("m4", "25", false), is_superseded: true }, ...OWN];
+  const newest = ['m3 {"note":"mine m3"}', 'm2 {"note":"masked data"}'], replaced = 'm4 {"note":"mine m4"}', listing = 'm5 {"note":"mine m5"}';
+  for (const [name, path, want, total] of [
+    ["observations", `?vehicle_id=${CAR}&kind=listing`, [listing], 1],
+    ["vehicle-history", `/${VIN}?kind=listing`, [listing], 1],
+    ["events", `?vin=${VIN}&limit=3`, [listing, ...newest], 3],
+    ["events", `?vin=${VIN}&limit=3&include_superseded=true`, [listing, replaced, newest[0]], 3],
+  ] as const) {
+    const r = await call(name, path, true, {}, own), body = JSON.parse(r.text);
+    if (r.status !== 200 || JSON.stringify(said(r.text)) !== JSON.stringify(want) || (body.count ?? body.pagination.total) !== total) throw new Error(`${name}${path}: ${r.status} ${r.text.slice(0, 600)}`);
+  }
+  // A page or a size below one is the first page and one row; the largest page holds 100, and one that is no number the usual 50.
+  for (const [asked, page, limit] of [["page=0&limit=-5", 1, 1], ["page=1&limit=500", 1, 100], ["page=x&limit=x", 1, 50]] as const) {
+    for (const [name, path] of [["observations", `?vehicle_id=${CAR}&`], ["vehicle-history", `/${VIN}?`]]) {
+      const r = await call(name, path + asked, true, {}, own, 130), { pagination } = JSON.parse(r.text);
+      if (r.status !== 200 || said(r.text).length !== limit || pagination.page !== page || pagination.limit !== limit) throw new Error(`${name}, ${asked}: ${r.status} ${r.text.slice(0, 300)}`);
+    }
+  }
+  const { intelligence, counts } = JSON.parse((await call("vin-lookup", `/${VIN}`, true, {}, own)).text).data;
+  if (intelligence.observations.comment.id !== "m3" || intelligence.observations.listing.id !== "m5" || counts.observations !== 5) throw new Error(`vin-lookup: ${JSON.stringify({ intelligence, counts }).slice(0, 400)}`);
+});
+Deno.test("a read that fails is said, never an answer with the rest", WIRE, async () => {
+  for (const failing of ["everyone's", "own", "open ones"] as const) {
+    for (const [name, path] of [["events", `?vin=${VIN}`], ["observations", `?vehicle_id=${CAR}`], ["vehicle-history", `/${VIN}`], ["vin-lookup", `/${VIN}`]]) {
+      const r = await call(name, path, true, {}, OWN, 1, failing);
+      if (r.status !== 500 || !JSON.stringify(JSON.parse(r.text)).includes("the read failed") || r.text.includes("mine")) throw new Error(`${name}, ${failing} read down: ${r.status} ${r.text.slice(0, 300)}`);
+    }
+  }
+});
+Deno.test("pages hold their size and each row once, however many a person sent about a car that is not theirs", WIRE, async () => {
+  const id = (i: number) => `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`;
+  // 2,405 sent, every tenth of them everyone's as well: more than two answers hold, more than an estimate counts, and more ids than one address holds.
+  const own = Array.from({ length: 2405 }, (_, i): Own =>
+    ({ id: id(i), observed_at: new Date(Date.UTC(2026, 11, 30) - i * 60_000).toISOString(), kind: "comment", content_text: "mine", structured_data: { note: `mine ${i}` }, open: i % 10 === 0 }));
+  const LIMIT = 100, OTHERS = 130, total = own.length + OTHERS, pages = Math.ceil(total / LIMIT);
+  for (const [name, path] of [["observations", `?vehicle_id=${CAR}&`], ["vehicle-history", `/${VIN}?`]]) {
+    const got: string[] = [];
+    for (let page = 1; page <= pages; page++) {
+      const r = await call(name, `${path}limit=${LIMIT}&page=${page}`, true, {}, own, OTHERS);
+      if (r.status !== 200) throw new Error(`${name}, page ${page}: ${r.status} ${r.text.slice(0, 300)}`);
+      const { data, pagination } = JSON.parse(r.text), rows = (data.observations ?? data) as { id: string; observed_at: string }[];
+      if (pagination.total !== total || pagination.pages !== pages) throw new Error(`${name}, page ${page}: ${JSON.stringify(pagination)}`);
+      if (page < pages && rows.length !== LIMIT) throw new Error(`${name}, page ${page} holds ${rows.length}`);
+      if (rows.some((row, i) => i > 0 && row.observed_at > rows[i - 1].observed_at)) throw new Error(`${name}, page ${page} is not newest first`);
+      got.push(...rows.map((row) => row.id));
+    }
+    const want = [...own.map((row) => row.id), SIGNAL, ...Array.from({ length: OTHERS - 1 }, (_, i) => `other ${i + 1}`)];
+    if (got.length !== want.length || new Set(got).size !== want.length || want.some((w) => !got.includes(w))) throw new Error(`${name} hands out ${got.length} rows, ${new Set(got).size} different, of ${want.length}`);
+  }
 });
 Deno.test("a public car's description is masked in a VIN lookup", WIRE, async () => {
   const r = await call("vin-lookup", `/${VIN}`, true);

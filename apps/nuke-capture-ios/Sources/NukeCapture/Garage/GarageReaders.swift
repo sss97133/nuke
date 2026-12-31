@@ -42,8 +42,7 @@ struct GarageVehicleRow: Decodable, Equatable {
     let merged_into_vehicle_id: String?
 
     var title: String {
-        let normalized = normalized_model?.trimmingCharacters(in: .whitespaces)
-        return [year.map(String.init), make, normalized?.isEmpty == false ? normalized : model, trim]
+        [year.map(String.init), make, VehicleIdentity.modelName(recorded: model, family: normalized_model), trim]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
     }
 

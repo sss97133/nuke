@@ -1,10 +1,19 @@
--- Reverse 20261230235800_user_rows_by_sender: the two policies, their test, the label and the watch's two lines go, the readers, the fold, the two writers of a
+-- Reverse 20261230235800_user_rows_by_sender: the two policies, their test, the label, the watch's five lines and the daily count go, the readers, the fold, the two writers of a
 -- build's pictures and add_photo_comment take their earlier text again, and the register of readers that restate the policies records the ones that are left
 -- (its notes keep both dates). No observation changes: a row keeps the key and the source it landed with, so the source owner-shown stays, and from here on the
 -- older policies alone decide who reads it. The labels are lost; the file sets them again when it is applied again.
--- First put mcp-connector/advisor/public.ts back to its version before this change: it filters on the label.
 SET statement_timeout = '60s';
 SET lock_timeout = '5s';
+
+-- What has been built on this file since goes first: PostgreSQL does not see a call inside a function's text, so the drops below would break the caller without a word.
+DO $guard$
+DECLARE v text;
+BEGIN
+  SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text) INTO v FROM pg_proc p
+   WHERE p.prosrc ~ '\m(user_row_open|user_row_shown|user_row_visibility)\M|viewer_text\.closed_sources' AND position('user_rows_v1' IN p.prosrc) = 0
+     AND NOT (p.pronamespace = 'viewer_text'::regnamespace AND p.proname IN ('user_row_open', 'user_row_shown', 'closed_sources'));
+  IF v IS NOT NULL THEN RAISE EXCEPTION 'undo of 20261230235800: % still read(s) what this file takes away; undo that first', v; END IF;
+END $guard$;
 
 DO $policy$
 BEGIN
@@ -21,37 +30,51 @@ BEGIN
   END LOOP;
 END $policy$;
 DELETE FROM public.private_row_probes WHERE owner_lane = 'user-rows';
+DELETE FROM public.done_check_runs WHERE key = 'user-rows-patches-in-place';
+DELETE FROM public.done_checks WHERE key = 'user-rows-patches-in-place';
+DELETE FROM public.vehicle_observation_private_shapes WHERE shape_key = 'receipt_lines_batch_2026_05_23';
 
 DO $readers$
 DECLARE
-  c_key CONSTANT text := $t$(o.submitted_by_user_id IS NULL OR viewer_text.user_row_open(o.submitted_by_user_id,o.source_id,o.vehicle_id)) /* user_rows_v1 */ AND $t$;
+  c_key CONSTANT text := $t$((o.submitted_by_user_id IS NULL AND (o.source_id = ANY ((SELECT viewer_text.closed_sources())::uuid[])) IS NOT TRUE AND (o.source_id IS NOT NULL OR o.extracted_by IS NULL OR public.is_public_page(o.source_url))) OR viewer_text.user_row_open(o.submitted_by_user_id,o.source_id,o.vehicle_id,o.structured_data->>'image_id')) /* user_rows_v1 */ AND $t$;
+  c_log CONSTANT text := $t$(((o.source_id = ANY ((SELECT viewer_text.closed_sources())::uuid[])) IS NOT TRUE
+         AND CASE WHEN o.submitted_by_user_id IS NULL THEN o.source_id IS NOT NULL OR o.extracted_by IS NULL OR public.is_public_page(o.source_url)
+                  ELSE public.vehicle_user_has_access(o.vehicle_id, o.submitted_by_user_id) END)
+     OR viewer_text.user_row_open(o.submitted_by_user_id, o.source_id, o.vehicle_id, o.structured_data->>'image_id')) /* user_rows_v1 */ AND $t$;
   r record; v_def text; v_new text;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public.get_field_provenance(uuid,text)',
-     $t$      -- user_rows_v1 (20261230235800): vo_user_row_private_read closes a row a person sent, unless its source is labelled shown; a claim drawn
-      -- from such a row goes with it.
+     $t$      -- user_rows_v1 (20261230235800): vo_user_row_private_read closes a row a person sent, unless everyone may read it, and a person's papers; a
+      -- claim drawn from such a row goes with it.
       and ((select privileged from viewer)
-        or ((o.submitted_by_user_id is null or viewer_text.user_row_open(o.submitted_by_user_id, o.source_id, o.vehicle_id))
-          and (a.submitted_by_user_id is null or viewer_text.user_row_open(a.submitted_by_user_id, a.source_id, a.vehicle_id))))
+        or (((o.submitted_by_user_id is null and (o.source_id = any ((select viewer_text.closed_sources())::uuid[])) is not true
+              and (o.source_id is not null or o.extracted_by is null or public.is_public_page(o.source_url)))
+             or viewer_text.user_row_open(o.submitted_by_user_id, o.source_id, o.vehicle_id, o.structured_data ->> 'image_id'))
+          and ((a.submitted_by_user_id is null and (a.source_id = any ((select viewer_text.closed_sources())::uuid[])) is not true
+              and (a.source_id is not null or a.extracted_by is null or public.is_public_page(a.source_url)))
+             or viewer_text.user_row_open(a.submitted_by_user_id, a.source_id, a.vehicle_id, a.structured_data ->> 'image_id'))))
 $t$),
     ('public.retained_projection_verdicts_for(uuid[])',
-     $t$     -- user_rows_v1 (20261230235800): vo_user_row_private_read closes a row a person sent to anon, unless its source is labelled shown: neither the
-     -- source p nor the projection o may be such a row
-     AND (p.submitted_by_user_id IS NULL
-          OR EXISTS (SELECT 1 FROM public.observation_sources s WHERE s.id = p.source_id AND s.user_row_visibility = 'shown'))
-     AND (o.submitted_by_user_id IS NULL
-          OR EXISTS (SELECT 1 FROM public.observation_sources s WHERE s.id = o.source_id AND s.user_row_visibility = 'shown'))
+     $t$     -- user_rows_v1 (20261230235800): vo_user_row_private_read closes a row a person sent to anon, unless everyone may read it, and a person's
+     -- papers: neither the source p nor the projection o may be such a row
+     AND NOT EXISTS (SELECT 1 FROM public.observation_sources s WHERE s.id IN (p.source_id, o.source_id) AND s.user_row_visibility = 'hidden')
+     AND NOT EXISTS (SELECT 1 FROM (VALUES (p.submitted_by_user_id, p.source_id, p.source_url, p.extracted_by), (o.submitted_by_user_id, o.source_id, o.source_url, o.extracted_by)) n(sender, source, page, writer)
+                      WHERE n.sender IS NULL AND n.source IS NULL AND n.writer IS NOT NULL AND NOT public.is_public_page(n.page))
+     AND (p.submitted_by_user_id IS NULL OR viewer_text.user_row_shown(p.submitted_by_user_id, p.source_id, p.vehicle_id, p.structured_data ->> 'image_id'))
+     AND (o.submitted_by_user_id IS NULL OR viewer_text.user_row_shown(o.submitted_by_user_id, o.source_id, o.vehicle_id, o.structured_data ->> 'image_id'))
 $t$),
     ('public.get_vehicle_specs(uuid)', c_key),
     ('public.get_vehicle_specs(uuid[],boolean)', c_key),
     ('public.get_vehicle_specs(uuid[],boolean,jsonb)', c_key),
     ('public.listing_work_plan_read(uuid)', c_key),
     ('public.treemap_family_models(text,text,boolean,uuid,integer)', c_key),
-    ('public.vehicle_build_log_public(uuid)', c_key),
+    ('public.vehicle_build_log_public(uuid)', c_log),
     ('public.detect_field_conflicts(uuid)',
      $t$      -- user_rows_v1 (20261230235800): everyone reads the value this fold leaves, so it takes no row that is closed to them.
-      AND (o.submitted_by_user_id IS NULL OR s.user_row_visibility = 'shown')
+      AND s.user_row_visibility IS DISTINCT FROM 'hidden'
+      AND (o.submitted_by_user_id IS NOT NULL OR o.source_id IS NOT NULL OR o.extracted_by IS NULL OR public.is_public_page(o.source_url))
+      AND (o.submitted_by_user_id IS NULL OR viewer_text.user_row_shown(o.submitted_by_user_id, o.source_id, o.vehicle_id, o.structured_data ->> 'image_id'))
 $t$)
   ) x(reader, term) LOOP
     v_def := pg_get_functiondef(r.reader::regprocedure);
@@ -61,6 +84,33 @@ $t$)
     EXECUTE v_new;
   END LOOP;
 END $readers$;
+
+DO $pick$
+DECLARE
+  c_pick CONSTANT text := $t$(( SELECT (NOT row_security_active('public.vehicle_observations'::text))) OR vehicle_observation_readable(o.id))$t$;
+  -- as the server prints what the file put in its place
+  c_term CONSTANT text := $t$CASE
+                    WHEN ( SELECT (NOT row_security_active('public.vehicle_observations'::text))) THEN (((o.submitted_by_user_id IS NULL) AND ((o.source_id = ANY (( SELECT viewer_text.closed_sources() AS closed_sources)::uuid[])) IS NOT TRUE) AND ((o.source_id IS NOT NULL) OR (o.extracted_by IS NULL) OR is_public_page(o.source_url))) OR viewer_text.user_row_open(o.submitted_by_user_id, o.source_id, o.vehicle_id, (o.structured_data ->> 'image_id'::text)))
+                    ELSE vehicle_observation_readable(o.id)
+                END$t$;
+  v_def text := pg_get_viewdef('public.vehicle_canonical'::regclass);
+  v_options text := (SELECT ' WITH (' || array_to_string(c.reloptions, ', ') || ')' FROM pg_class c WHERE c.oid = 'public.vehicle_canonical'::regclass);
+BEGIN
+  IF position('user_row_open' IN v_def) = 0 THEN RETURN; END IF;
+  v_def := replace(v_def, c_term, c_pick);
+  IF position('user_row_open' IN v_def) > 0 THEN RAISE EXCEPTION 'vehicle_canonical: its test is not the text this file expects'; END IF;
+  SET LOCAL lock_timeout = '2s';
+  FOR i IN 1..15 LOOP
+    BEGIN
+      EXECUTE 'CREATE OR REPLACE VIEW public.vehicle_canonical' || coalesce(v_options, '') || ' AS ' || v_def;
+      RETURN;
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+      IF i = 15 THEN RAISE; END IF;
+      PERFORM pg_sleep(1.5);
+    END;
+  END LOOP;
+END $pick$;
+REVOKE EXECUTE ON FUNCTION public.is_public_page(text) FROM anon, authenticated;
 
 DO $pictures$
 DECLARE f text;
@@ -91,7 +141,9 @@ BEGIN
   EXECUTE v_new;
 END $comment$;
 
-DROP FUNCTION IF EXISTS viewer_text.user_row_open(uuid, uuid, uuid);
+DROP FUNCTION IF EXISTS viewer_text.user_row_open(uuid, uuid, uuid, text);
+DROP FUNCTION IF EXISTS viewer_text.user_row_shown(uuid, uuid, uuid, text);
+DROP FUNCTION IF EXISTS viewer_text.closed_sources();
 DO $label$
 BEGIN
   SET LOCAL lock_timeout = '1s';

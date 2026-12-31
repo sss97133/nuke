@@ -10,7 +10,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { ownClosedRows, rowsForReader, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
+import { observationPage, pageAsked, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 import { accountId } from "../_shared/submitter.ts";
 
 const corsHeaders = {
@@ -68,9 +68,7 @@ Deno.serve(reportUsage(async (req) => {
       const vehicleId = url.searchParams.get("vehicle_id");
       const vin = url.searchParams.get("vin");
       const kind = url.searchParams.get("kind");
-      const page = parseInt(url.searchParams.get("page") || "1", 10);
-      const limit = Math.min(parseInt(url.searchParams.get("limit") || "50", 10), 100);
-      const offset = (page - 1) * limit;
+      const { page, limit, offset } = pageAsked(url.searchParams);
 
       if (!vehicleId && !vin) {
         return new Response(
@@ -100,30 +98,24 @@ Deno.serve(reportUsage(async (req) => {
         );
       }
 
-      const observationsIn = (db: any) => {
+      const observationsIn = (db: any, options: { count?: "estimated" } = {}) => {
         const query = db
           .from("vehicle_observations")
           .select(`
           id, vehicle_id, source_id, kind,
           observed_at, structured_data, confidence_score,
           created_at:ingested_at
-        `, { count: "estimated" })
+        `, options)
           .eq("vehicle_id", resolvedVehicleId)
           .order("observed_at", { ascending: false });
         return kind ? query.eq("kind", kind) : query;
       };
 
-      const { data, error, count } = await observationsIn(reader.db).range(offset, offset + limit - 1);
-
+      const { rows, total, error } = await observationPage<any>(supabase, reader, auth, { offset, limit },
+        (db) => observationsIn(db), (db) => observationsIn(db, { count: "estimated" }));
       if (error) {
-        throw error;
+        throw new Error(error.message);
       }
-
-      // What the caller sent about a car that is not theirs: on the first page, beside its rows, and in every total.
-      const own = await ownClosedRows<any>(supabase, reader, auth, (db) => observationsIn(db).limit(limit));
-      const total = (count ?? 0) + own.length;
-      const rows = [...(page === 1 ? own : []), ...await rowsForReader<any>(supabase, reader, data)]
-        .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at));
 
       return new Response(
         JSON.stringify({

@@ -1,5 +1,5 @@
 import { deepStrictEqual, equal, ok } from 'node:assert/strict';
-import { parseListingMarkdown } from './listingParser.ts';
+import { parseListingMarkdown, parseListingUrls } from './listingParser.ts';
 
 const URL = 'https://www.jamesedition.com/cars/porsche/911/porsche-911-for-sale-12345678';
 
@@ -98,4 +98,15 @@ Deno.test('source path case and genuine query or fragment are preserved', () => 
   equal(result.url, url);
   deepStrictEqual([result.year, result.make, result.model], [2022, 'Porsche', '911']);
   deepStrictEqual(result.identity_issues, []);
+});
+
+// Links are synthetic; their shape, a title inside the link's parentheses, is the one found glued onto stored listing URLs.
+Deno.test('a link title is not part of the listing URL', () => {
+  const other = URL.replace('12345678', '87654321');
+  const md = `[a](${URL} "Real Deal (Numbers Matching) 911") [b](${other}) [again](${URL}) [c](https://www.jamesedition.com/cars/porsche "All")`;
+  deepStrictEqual(parseListingUrls(md), [URL, other]);
+});
+
+Deno.test('a query on the listing URL is kept', () => {
+  deepStrictEqual(parseListingUrls(`[a](${URL}?utm=1 'x')`), [`${URL}?utm=1`]);
 });

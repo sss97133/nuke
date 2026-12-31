@@ -241,6 +241,41 @@ it('keeps an unadmitted Marketplace photo blank and the ad available', async () 
   expect(second.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(held.url);
 });
 
+it.each([
+  ['classiccars', 'https://classiccars.com/listings/view/2147946/1965-ford-mustang-for-sale'],
+  ['GR Auto Gallery', 'https://www.grautogallery.com/vehicles/bw4538/1969-pontiac-gto'],
+  ['GR Auto Gallery', 'https://www.grautogallery.com/vehicles/bin1317-s/1973-volkswagen'],
+  ['www.gatewayclassiccars.com', 'https://www.gatewayclassiccars.com/vehicles/chi/2589/1989-chrysler-new-yorker'],
+  ['gatewayclassiccars', 'https://www.gatewayclassiccars.com/vehicles/tul/974/1965-chevrolet-impala'],
+])('keeps the %s source on the exact ad, even when unpriced', async (source, url) => {
+  const [, row] = fixture.boardQuery.data.pages[0].rows;
+  Object.assign(row, { source, url });
+  await render('collection=listings');
+  const card = container.querySelectorAll('.market-ask')[1];
+  const link = card.querySelector('.market-ask__seen a');
+  expect(link?.getAttribute('href')).toBe(url);
+  expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+  const name = link?.querySelector('span')?.textContent;
+  expect(name).toBeTruthy();
+  expect(link?.textContent).toBe(name + ' · ' + link?.getAttribute('aria-label')?.split(' listing, ')[1]);
+  expect(card.querySelector('.market-ask__summary')?.getAttribute('href')).toBe('/vehicle/v2');
+  expect(card.textContent).toContain('Unpriced');
+});
+
+it.each([
+  ['classiccars', 'https://classiccars.com/listings/view/2147946/1965-ford?next=1'],
+  ['classiccars', 'https://classiccars.com/listings/view/2147946/../login'],
+  ['GR Auto Gallery', 'https://www.grautogallery.com/vehicles/help/contact'],
+  ['GR Auto Gallery', 'https://classiccars.com/listings/view/2147946/1965-ford'],
+  ['www.gatewayclassiccars.com', 'https://www.gatewayclassiccars.com/account/chi/2589/1989-chrysler'],
+])('keeps non-listing and conflicting %s destinations as plain text', async (source, url) => {
+  Object.assign(fixture.boardQuery.data.pages[0].rows[0], { source, url });
+  await render('collection=listings');
+  const card = container.querySelector('.market-ask')!;
+  expect(card.querySelector('.market-ask__seen a')).toBeNull();
+  expect(card.querySelector('.market-ask__summary')?.getAttribute('href')).toBe('/vehicle/v1');
+});
+
 it('identifies the board vehicle photo and keeps its listing and record links', async () => {
   const row = fixture.boardQuery.data.pages[0].rows[0];
   row.source = 'facebook_marketplace';

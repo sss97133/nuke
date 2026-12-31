@@ -285,7 +285,7 @@ enum MagazineService {
     static func pageRenderURL(slug: String, page: Int, width: Int) -> URL? {
         let original = pageURL(slug: slug, page: page)
         guard width < 1000 else { return original }
-        return URL(string: original.absoluteString + "#mag-width=\(max(1, width))")
+        return original.longest(min(2000, width * 2))
     }
 
     // ─── Reads (PostgREST, anon — the public editorial layer) ────────────────
