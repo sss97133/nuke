@@ -70,6 +70,16 @@ describe.each(['dossier', 'widget'] as const)('stored condition: %s', surface =>
   });
 });
 
+it('draws only the scores the vehicle has, and no panel for the default zero', async () => {
+  fixture.vehicle = { id: 'offline-public-subject', value_score: 0, investment_quality_score: null };
+  await mount('widget');
+  expect(host.textContent).toBe('');
+  fixture.vehicle = { id: 'offline-public-subject', value_score: 0, provenance_score: 40, investment_quality_score: null };
+  await mount('widget');
+  expect([...host.querySelectorAll('.score-row')].map(row => row.textContent)).toEqual(['Provenance40']);
+  expect(host.querySelector('.widget__db-tooltip')?.textContent).toBe('Provenance');
+});
+
 it('preserves distinct domain scores as neutral reported numbers, with unknown overall score', async () => {
   fixture.assessment = { condition_score: null, mechanical_score: 60, provenance_score: 0, presentation_score: null };
   await mount('dossier');

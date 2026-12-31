@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface MessageCardProps {
   id: string;
@@ -113,7 +114,7 @@ export const MessageCard: React.FC<MessageCardProps> = ({
   const loadVehicleImage = async (vehicleId: string) => {
     try {
       const { data, error } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('image_url, thumbnail_url, large_url, variants, is_primary')
         .eq('vehicle_id', vehicleId)
         .order('is_primary', { ascending: false })

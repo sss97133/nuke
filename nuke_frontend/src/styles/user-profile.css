@@ -349,7 +349,12 @@ html[data-theme="dark"] .user-profile-page {
 
 /* Builder history: a year, its bar, what it holds */
 .up-year { display: grid; grid-template-columns: 4ch minmax(0, 1fr) minmax(0, 27ch); align-items: center; gap: 12px; padding: 7px 0; }
+.up-year--whose { grid-template-columns: 14ch minmax(0, 1fr) minmax(0, 27ch); }
 .up-year .k-share-bar { max-width: none; margin-top: 0; }
+@media (max-width: 480px) {
+  .up-year--whose { grid-template-columns: 14ch minmax(0, 1fr); row-gap: 2px; }
+  .up-year--whose > :last-child { grid-column: 2; }
+}
 .up-columns .k-row > .k-label { flex: none; }
 .up-columns .k-row a { color: var(--link); }
 .up-how { margin-top: 12px; }

@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from '../../../lib/supabase';
+import { fetchAllPages } from '../../../lib/fetchAllPages';
 
 export type Section =
   | 'engine' | 'power_spine' | 'comms' | 'dash_cabin' | 'body_convenience'
@@ -141,42 +142,35 @@ export function useWiringMap(vehicleId: string | undefined): WiringMapData {
       const designIds = (designs.data ?? []).map(d => (d as Row).id as string);
       const overlayIds = (overlays.data ?? []).map(o => (o as Row).id as string);
       const callIds = (calls.data ?? []).map(c => (c as Row).id as string);
-      const [nodes, wires, ends, options, links] = await Promise.all([
-        designIds.length
-          ? supabase.from('harness_endpoints')
-              .select('id, code, name, endpoint_type, family, harness_section, design_status, work_status, assignee, pos_x_m, pos_y_m, pos_source, part_number, notes, source, trust, topology:harness_topology_nodes(node_code, pos_x_m, pos_y_m, pos_source)')
-              .in('design_id', designIds).eq('is_superseded', false).not('code', 'is', null).limit(2000)
-          : Promise.resolve({ data: [], error: null }),
-        overlayIds.length
-          ? supabase.from('vehicle_custom_circuits')
-              .select('id, circuit_code, circuit_name, harness_section, design_status, derivation_version, wire_gauge_awg, wire_color, wire_type, from_endpoint_id, to_endpoint_id, from_cavity, to_cavity, from_component, to_component, build_state, checks, planned_length_ft, planned_length_kind, planned_length_basis, measured_length_ft, observed_at, checked_at, checks_version, source, trust')
-              .in('overlay_id', overlayIds).eq('is_superseded', false).limit(3000)
-          : Promise.resolve({ data: [], error: null }),
-        supabase.from('wire_termination_specs')
-          .select('id, circuit_id, endpoint_id, cavity, terminal_contact_pn, pin_seal_pn, crimp_tool_pn, source')
-          .eq('vehicle_id', vehicleId).eq('is_superseded', false).not('circuit_id', 'is', null).limit(3000),
-        callIds.length
-          ? supabase.from('wiring_decision_alternatives').select('id, decision_id, key, label, zone, source')
-              .in('decision_id', callIds).eq('is_superseded', false)
-          : Promise.resolve({ data: [], error: null }),
-        callIds.length
-          ? supabase.from('wiring_decision_links')
-              .select('decision_id, relation, other_decision_id, endpoint_id, note, source, trust, endpoint:harness_endpoints(code, name)')
-              .in('decision_id', callIds)
-          : Promise.resolve({ data: [], error: null }),
-      ]);
-      const err = nodes.error || wires.error || ends.error || options.error || links.error;
-      if (err) return fail(err.message);
+      let nodes: Row[], wires: Row[], ends: Row[], opts: Row[], lks: Row[];
+      try {
+        // in pages: the truck has more wire ends and more links than one answer of the API holds
+        [nodes, wires, ends, opts, lks] = await Promise.all([
+          designIds.length ? fetchAllPages<Row>((a, b) => supabase.from('harness_endpoints')
+            .select('id, code, name, endpoint_type, family, harness_section, design_status, work_status, assignee, pos_x_m, pos_y_m, pos_source, part_number, notes, source, trust, topology:harness_topology_nodes(node_code, pos_x_m, pos_y_m, pos_source)')
+            .in('design_id', designIds).eq('is_superseded', false).not('code', 'is', null).order('id').range(a, b)) : [],
+          overlayIds.length ? fetchAllPages<Row>((a, b) => supabase.from('vehicle_custom_circuits')
+            .select('id, circuit_code, circuit_name, harness_section, design_status, derivation_version, wire_gauge_awg, wire_color, wire_type, from_endpoint_id, to_endpoint_id, from_cavity, to_cavity, from_component, to_component, build_state, checks, planned_length_ft, planned_length_kind, planned_length_basis, measured_length_ft, observed_at, checked_at, checks_version, source, trust')
+            .in('overlay_id', overlayIds).eq('is_superseded', false).order('id').range(a, b)) : [],
+          fetchAllPages<Row>((a, b) => supabase.from('wire_termination_specs')
+            .select('id, circuit_id, endpoint_id, cavity, terminal_contact_pn, pin_seal_pn, crimp_tool_pn, source')
+            .eq('vehicle_id', vehicleId).eq('is_superseded', false).not('circuit_id', 'is', null).order('id').range(a, b)),
+          callIds.length ? fetchAllPages<Row>((a, b) => supabase.from('wiring_decision_alternatives')
+            .select('id, decision_id, key, label, zone, source')
+            .in('decision_id', callIds).eq('is_superseded', false).order('id').range(a, b)) : [],
+          callIds.length ? fetchAllPages<Row>((a, b) => supabase.from('wiring_decision_links')
+            .select('decision_id, relation, other_decision_id, endpoint_id, note, source, trust, endpoint:harness_endpoints(code, name)')
+            .in('decision_id', callIds).order('id').range(a, b)) : [],
+        ]);
+      } catch (e) { return fail((e as { message?: string })?.message ?? String(e)); }
       if (cancelled) return;
-      const opts = (options.data ?? []) as Row[];
-      const lks = (links.data ?? []) as Row[];
       setData({
         loaded: true,
         error: null,
         readAt: new Date().toISOString(),
         // a plug keyed to the route graph sits at its live point (overtaken twin anchors fall to their successors);
         // the copied twin coordinates stand only for a plug with no point
-        nodes: ((nodes.data ?? []) as Row[]).map(r => { const t = r.topology as Row | null; return {
+        nodes: nodes.map(r => { const t = r.topology as Row | null; return {
           id: r.id as string, code: r.code as string, name: s(r.name) ?? (r.code as string), type: s(r.endpoint_type) ?? 'custom',
           family: s(r.family), section: s(r.harness_section) as Section | null,
           designStatus: (s(r.design_status) ?? 'concept') as MapNode['designStatus'],
@@ -185,7 +179,7 @@ export function useWiringMap(vehicleId: string | undefined): WiringMapData {
           posSource: t ? [s(t.node_code), s(t.pos_source)].filter(Boolean).join(': ') || null : s(r.pos_source),
           partNumber: s(r.part_number), notes: s(r.notes), source: s(r.source), trust: s(r.trust),
         }; }),
-        wires: ((wires.data ?? []) as Row[]).map(r => ({
+        wires: wires.map(r => ({
           id: r.id as string, code: r.circuit_code as string, name: s(r.circuit_name) ?? '', section: s(r.harness_section) as Section | null,
           designStatus: (s(r.design_status) ?? 'concept') as MapWire['designStatus'], derivation: s(r.derivation_version),
           gauge: n(r.wire_gauge_awg), color: s(r.wire_color), spec: s(r.wire_type),
@@ -197,7 +191,7 @@ export function useWiringMap(vehicleId: string | undefined): WiringMapData {
           source: s(r.source), trust: s(r.trust),
           checks: (r.checks as Record<string, [string, string]> | null) ?? null,
         })),
-        ends: ((ends.data ?? []) as Row[]).map(r => ({
+        ends: ends.map(r => ({
           id: r.id as string,
           circuitId: r.circuit_id as string, endpointId: r.endpoint_id as string, cavity: s(r.cavity),
           terminal: s(r.terminal_contact_pn), seal: s(r.pin_seal_pn), tool: s(r.crimp_tool_pn), source: s(r.source),

@@ -29,7 +29,9 @@ export class BuildImportService {
    */
   static parseCSV(csvText: string): Promise<BuildLineItemImport[]> {
     return new Promise((resolve, reject) => {
-      Papa.parse(csvText, {
+      // papaparse 5.7 skips transformHeader when the header row follows a
+      // skipped blank line, so leading blank lines are dropped first.
+      Papa.parse(csvText.replace(/^(?:[ \t]*\r?\n)+/, ''), {
         header: true,
         skipEmptyLines: true,
         transformHeader: (header) => {

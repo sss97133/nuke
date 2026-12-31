@@ -3,6 +3,7 @@ import React, { useState, useEffect, useRef, useMemo, Suspense } from 'react';
 import { Link, useParams, useNavigate, useLocation } from 'react-router-dom';
 import ReactDOM from 'react-dom';
 import { supabase, SUPABASE_URL, SUPABASE_ANON_KEY } from '../lib/supabase';
+import { storeOwnPaper } from '../lib/ownStorage';
 import { FaviconIcon } from '../components/common/FaviconIcon';
 // Always loaded — used in the overview tab or global page structure
 import OrganizationTimelineHeatmap from '../components/organization/OrganizationTimelineHeatmap';
@@ -1947,18 +1948,7 @@ export default function OrganizationProfile() {
     }
 
     try {
-      // Upload to storage
-      const fileExt = documentFile.name.split('.').pop();
-      const fileName = `${Date.now()}_${verificationType}.${fileExt}`;
-      const storagePath = `organization-data/${organization.id}/ownership/${fileName}`;
-
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from('vehicle-data')
-        .upload(storagePath, documentFile);
-
-      if (uploadError) throw uploadError;
-
-      const publicUrl = supabase.storage.from('vehicle-data').getPublicUrl(storagePath).data.publicUrl;
+      const documentUrl = await storeOwnPaper(session.user.id, documentFile);
 
       // Check for existing verification
       const { data: existing } = await supabase
@@ -1975,7 +1965,7 @@ export default function OrganizationProfile() {
           .from('organization_ownership_verifications')
           .update({
             verification_type: verificationType,
-            document_url: publicUrl,
+            document_url: documentUrl,
             status: 'pending',
             updated_at: new Date().toISOString()
           })
@@ -1988,7 +1978,7 @@ export default function OrganizationProfile() {
             organization_id: organization.id,
             user_id: session.user.id,
             verification_type: verificationType,
-            document_url: publicUrl,
+            document_url: documentUrl,
             status: 'pending'
           });
       }

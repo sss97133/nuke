@@ -15,6 +15,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { type HouseDb, sourcesByPlatform } from "./house.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -62,17 +63,6 @@ Deno.serve(async (req) => {
 
     console.log(`=== MIGRATION BATCH ${batchNumber} (${sourceTable}) ===`);
 
-    // Get BaT source ID
-    const { data: batSource } = await supabase
-      .from("observation_sources")
-      .select("id")
-      .eq("slug", "bat")
-      .single();
-
-    if (!batSource) {
-      throw new Error("BaT source not found in observation_sources. Run the schema migration first.");
-    }
-
     if (sourceTable === "auction_comments") {
       // Use pagination based on batch number
       const offset = (batchNumber - 1) * batchSize;
@@ -83,6 +73,7 @@ Deno.serve(async (req) => {
         .select(`
           id,
           vehicle_id,
+          platform,
           comment_text,
           posted_at,
           author_username,
@@ -114,42 +105,48 @@ Deno.serve(async (req) => {
 
       // Check which comments already have observations
       const commentIds = comments.map(c => `comment-${c.id}`);
-      const { data: existing } = await supabase
+      const { data: existing, error: existingError } = await supabase
         .from("vehicle_observations")
         .select("source_identifier")
         .in("source_identifier", commentIds);
+      // Without this list a comment copied earlier under another house would be copied twice.
+      if (existingError) throw existingError;
 
       const existingIds = new Set((existing || []).map(e => e.source_identifier));
 
       // Filter to comments that need migration
-      const toMigrate = comments.filter(c => !existingIds.has(`comment-${c.id}`));
+      const missing = comments.filter(c => !existingIds.has(`comment-${c.id}`));
+
+      // The house is the comment's own. A comment whose house is empty or has no source row is left out and counted.
+      const sources = await sourcesByPlatform(supabase as unknown as HouseDb, missing.map(c => c.platform));
+      const toMigrate = missing.filter(c => c.platform && sources.has(c.platform));
+      const noHouse = missing.length - toMigrate.length;
+      if (noHouse) console.warn(`${noHouse} comments skipped: no known house`);
 
       if (!toMigrate.length) {
-        // All in this batch exist, continue to next batch
-        console.log(`All ${comments.length} comments already migrated, continuing...`);
+        // Nothing left to copy in this batch, continue to next batch
+        console.log(`Nothing to copy from ${comments.length} comments, continuing...`);
       } else {
         // Build observation records
         const observations = await Promise.all(toMigrate.map(async (c) => {
+          const source = sources.get(c.platform)!;
+          const kind = c.bid_amount ? "bid" : "comment";
           const contentHash = await hashContent(JSON.stringify({
-            source: "bat",
-            kind: c.bid_amount ? "bid" : "comment",
+            source: source.slug,
+            kind,
             identifier: `comment-${c.id}`,
             text: c.comment_text
           }));
 
-          // Determine kind
-          let kind = "comment";
-          if (c.bid_amount) kind = "bid";
-
           // Map existing sentiment to confidence
-          let confidenceScore = 0.85; // BaT has high base trust
+          let confidenceScore = source.trust;
           if (c.sentiment) confidenceScore += 0.05;
 
           return {
             vehicle_id: c.vehicle_id,
             vehicle_match_confidence: 1.0, // Direct link from original table
             observed_at: c.posted_at,
-            source_id: batSource.id,
+            source_id: source.id,
             source_identifier: `comment-${c.id}`,
             kind,
             content_text: c.comment_text,
@@ -220,7 +217,8 @@ Deno.serve(async (req) => {
         batch_number: batchNumber,
         comments_in_batch: comments.length,
         migrated: toMigrate.length,
-        already_existed: comments.length - toMigrate.length,
+        already_existed: comments.length - missing.length,
+        skipped_no_house: noHouse,
         continuing: true
       }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }

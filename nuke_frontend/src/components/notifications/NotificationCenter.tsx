@@ -8,6 +8,7 @@
 import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface Notification {
   id: string
@@ -120,7 +121,7 @@ export default function NotificationCenter({ isOpen, onClose }: NotificationCent
   const loadVehicleImages = async (vehicleIds: string[]) => {
     try {
       const { data, error } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         // Lean payload: avoid pulling large JSON blobs when just rendering a tiny thumbnail.
         .select('vehicle_id, image_url, thumbnail_url, large_url, is_primary, created_at')
         .in('vehicle_id', vehicleIds)

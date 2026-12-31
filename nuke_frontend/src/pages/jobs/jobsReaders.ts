@@ -75,10 +75,22 @@ export type SignQueueItem = {
   sign?: { rpc?: string; binds?: string[] | string; does_not_bind?: string[] };
 };
 
+/** Whose car the viewer's work was on, where nothing on record says: one car, their first and last day of work on it. */
+export type WhoseCarQuestion = {
+  kind: string; ref_id: string; from: string; until: string; sessions: number; missing?: string | null; photo?: string | null;
+  vehicle_label?: { text?: string | null } | null; on_file?: Array<{ name?: string | null; as?: string | null }> | null;
+};
+export type WhoseCarQuestions = { cars: number; sessions: number; items: WhoseCarQuestion[] };
+/** The first question this version has answers for. */
+export const askedFirst = (q: WhoseCarQuestions | null | undefined) => q?.items?.find(i => i.kind === 'whose_car') ?? null;
+export const carName = (q: WhoseCarQuestion) => q.vehicle_label?.text || 'This car';
+
 export type SignQueueRead = {
   as_of: string;
   items: SignQueueItem[];
   coverage: { returned: number; total: number; kinds_not_yet_available?: string[] };
+  /** What only the viewer can say, beside what waits for a signature. */
+  questions?: WhoseCarQuestions | null;
 };
 
 export type WorkOrderRow = {

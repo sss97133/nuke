@@ -289,7 +289,7 @@ const VehiclePhotoLightbox: React.FC<{ onDismiss?: () => void }> = ({ onDismiss 
     if (!settled || !target?.id || !vehicleId || index >= 0) return;
     let cancelled = false;
     Promise.resolve(supabase
-      .from('vehicle_images')
+      .from(VEHICLE_IMAGES_READ)
       .select('id, image_url, taken_at, source, is_duplicate, duplicate_of, is_external')
       .eq('id', target.id)
       .eq('vehicle_id', vehicleId)

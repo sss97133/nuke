@@ -202,7 +202,18 @@ Deno.test("advisor JSON-RPC lists tools, refuses writes, and returns envelopes",
   assert(make?.value === "Volkswagen", `make=${make?.value}`);
   const sale = envelope.claims.find((c) => c.field === "sale_price");
   assert(sale?.value === 21000, `sale_price=${sale?.value}`);
+  // The stored model estimate (16,500 in the reader's answer) is withheld.
+  assert(!/16[,.]?500/.test(JSON.stringify(asset)), "get_asset gives the model estimate");
   void calls;
+});
+
+Deno.test("no connector source reads a stored model estimate", async () => {
+  for (const file of ["index.ts", "advisor/handlers.ts"]) {
+    const src = await Deno.readTextFile(new URL(file, import.meta.url));
+    for (const word of ["nuke_estimate_current", "readEstimateCurrent", '.from("nuke_estimates', "vehicle.nuke_estimate", "r.estimate_amount"]) {
+      assert(!src.includes(word), `${file} reads ${word}`);
+    }
+  }
 });
 
 /** Minimal thenable query builder for advisor handler tests. */

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it } from 'vitest';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
 import { FeedStatsStrip, type FeedStatsStripProps } from './FeedStatsStrip';
 
 const stats = {
@@ -33,4 +35,20 @@ it('does not invent zero loaded rows or sales before the feed responds', () => {
   const rows = labels({ stats, hasActiveFilters: true });
   expect(rows.join('')).not.toMatch(/LOADED|FOR SALE/);
   expect(rows.join('')).toContain('ALL RECORDS1,243,418');
+});
+
+it('gives a phone the public total as a short number, and the full one with its day on tap', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('innerWidth', 390);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  await act(async () => root.render(<FeedStatsStrip stats={stats} filteredStats={filteredStats} />));
+  const total = [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith('PUBLIC'))!;
+  const full = `1,243,418 on ${new Date(stats.total_as_of).toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
+  expect(total.textContent).toBe('PUBLIC1.24M');
+  expect(total.title).toBe(full);
+  await act(async () => total.click());
+  expect(total.textContent).toBe(`PUBLIC${full}`);
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
 });

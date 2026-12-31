@@ -16,8 +16,9 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import Anthropic from "npm:@anthropic-ai/sdk@0.39.0";
-import { requireWriteAuth } from "../_shared/writeGuard.ts";
+import { isServiceCaller, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { type CallerStore, privatePaper } from "./privatePaper.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -136,11 +137,14 @@ Respond with ONLY valid JSON, no markdown:
 
 async function analyzeDocument(
   anthropic: Anthropic,
-  imageUrl: string
+  imageUrl: string,
+  caller: CallerStore
 ): Promise<ExtractedServiceRecord | { error: string; [key: string]: any }> {
   try {
     // Fetch the image and convert to base64
-    const imageResponse = await fetch(imageUrl);
+    const own = await privatePaper(imageUrl, caller);
+    if (own === null) return { error: "not_open_to_caller" };
+    const imageResponse = own ? new Response(own) : await fetch(imageUrl);
     if (!imageResponse.ok) {
       return { error: "fetch_failed", reason: `HTTP ${imageResponse.status}` };
     }
@@ -207,6 +211,13 @@ Deno.serve(async (req) => {
     projectSecretKey() ?? ""
   );
 
+  // A private paper is opened with the caller's rights, not with ours: whoever may add a paper to a car writes its address.
+  const caller = await isServiceCaller(req) ? supabase : createClient(
+    Deno.env.get("SUPABASE_URL") ?? "",
+    Deno.env.get("SUPABASE_ANON_KEY") ?? "",
+    { global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } }, auth: { persistSession: false } }
+  );
+
   const anthropic = new Anthropic({
     apiKey: Deno.env.get("ANTHROPIC_API_KEY") ?? ""
   });
@@ -268,16 +279,19 @@ Deno.serve(async (req) => {
     let errors = 0;
 
     for (const doc of documents) {
-      console.log(`Processing document ${doc.id}: ${doc.file_url}`);
+      console.log(`Processing document ${doc.id}`);
 
-      const extraction = await analyzeDocument(anthropic, doc.file_url);
+      const extraction = await analyzeDocument(anthropic, doc.file_url, caller);
 
       if ('error' in extraction) {
-        // Mark as processed with error by setting vendor_name to error indicator
-        await supabase
-          .from("vehicle_documents")
-          .update({ vendor_name: `[ERROR: ${extraction.error}]` })
-          .eq("id", doc.id);
+        // Mark as processed with error by setting vendor_name to error indicator. A paper this caller may not open was not
+        // looked at, so its row stays as it is.
+        if (extraction.error !== "not_open_to_caller") {
+          await supabase
+            .from("vehicle_documents")
+            .update({ vendor_name: `[ERROR: ${extraction.error}]` })
+            .eq("id", doc.id);
+        }
 
         results.push({
           document_id: doc.id,

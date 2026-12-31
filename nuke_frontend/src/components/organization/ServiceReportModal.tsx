@@ -11,6 +11,7 @@
 import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom';
 import { supabase } from '../../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface WorkSession {
   id: string;
@@ -76,7 +77,7 @@ export function ServiceReportModal({
 
       // Get images
       const { data: imgs } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('image_url, thumbnail_url, taken_at')
         .eq('vehicle_id', vehicleId)
         .order('taken_at', { ascending: false, nullsFirst: false })

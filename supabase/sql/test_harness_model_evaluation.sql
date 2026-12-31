@@ -166,6 +166,67 @@ BEGIN
  IF (SELECT source_epoch FROM public.harness_model_state)<>before_epoch THEN RAISE EXCEPTION 'No-op writes invalidate the model'; END IF;
 END $$;
 
+-- One mark per transaction (20261231173000): many changed rows are one change to the evaluator, and nothing that could be missed is.
+BEGIN;
+DO $$
+DECLARE car uuid:='e08bf694-970f-4cbe-8a74-8715158a0f2e'; other uuid; epoch_ bigint; n int;
+BEGIN
+ CALL public.model_fold_tick();
+ SELECT source_epoch INTO epoch_ FROM public.harness_model_state WHERE vehicle_id=car AND source_epoch=folded_epoch;
+ IF NOT FOUND THEN RAISE EXCEPTION 'The cursor should be current before this part'; END IF;
+ UPDATE public.harness_segments SET planned_length_ft=planned_length_ft+0.1 WHERE NOT is_superseded AND planned_length_ft IS NOT NULL;
+ GET DIAGNOSTICS n=ROW_COUNT;
+ UPDATE public.vehicle_custom_circuits SET circuit_name=coalesce(circuit_name,'')||' again' WHERE circuit_code='110';
+ IF n<2 OR (SELECT source_epoch FROM public.harness_model_state WHERE vehicle_id=car)<>epoch_+1 THEN RAISE EXCEPTION '% changed rows raised the epoch by %',n,(SELECT source_epoch FROM public.harness_model_state WHERE vehicle_id=car)-epoch_; END IF;
+ IF (SELECT count(*) FROM public.model_fold_signal WHERE vehicle_id=car)<>1 THEN RAISE EXCEPTION 'One change should leave one signal'; END IF;
+ -- a part that is rolled back takes its mark along: the next change counts
+ CALL public.model_fold_tick();
+ SELECT source_epoch INTO epoch_ FROM public.harness_model_state WHERE vehicle_id=car;
+ BEGIN
+  UPDATE public.harness_segments SET planned_length_ft=planned_length_ft+0.1 WHERE NOT is_superseded;
+  RAISE EXCEPTION USING ERRCODE='CC001';
+ EXCEPTION WHEN SQLSTATE 'CC001' THEN NULL; END;
+ IF (SELECT source_epoch FROM public.harness_model_state WHERE vehicle_id=car)<>epoch_ THEN RAISE EXCEPTION 'A rolled back part left a mark'; END IF;
+ UPDATE public.harness_segments SET planned_length_ft=planned_length_ft+0.1 WHERE NOT is_superseded;
+ IF NOT EXISTS (SELECT FROM public.harness_model_state WHERE vehicle_id=car AND source_epoch=epoch_+1 AND source_epoch<>folded_epoch) THEN RAISE EXCEPTION 'The change after a rolled back part was not marked'; END IF;
+ -- an evaluation in between: the next change is a new one
+ CALL public.model_fold_tick();
+ IF NOT EXISTS (SELECT FROM public.harness_model_state WHERE vehicle_id=car AND source_epoch=folded_epoch) THEN RAISE EXCEPTION 'The worker did not follow'; END IF;
+ UPDATE public.harness_segments SET planned_length_ft=planned_length_ft+0.1 WHERE NOT is_superseded;
+ IF NOT EXISTS (SELECT FROM public.harness_model_state WHERE vehicle_id=car AND source_epoch=epoch_+2 AND source_epoch<>folded_epoch) THEN RAISE EXCEPTION 'A change after an evaluation was not marked'; END IF;
+ -- a failure in between: the next change clears it, as it always did
+ UPDATE public.harness_model_state SET last_error_code='XX000',failure_count=3,retry_after=clock_timestamp()+interval '1 hour' WHERE vehicle_id=car;
+ UPDATE public.harness_segments SET planned_length_ft=planned_length_ft+0.1 WHERE NOT is_superseded;
+ IF NOT EXISTS (SELECT FROM public.harness_model_state WHERE vehicle_id=car AND source_epoch=epoch_+3 AND last_error_code IS NULL AND failure_count=0 AND retry_after IS NULL) THEN RAISE EXCEPTION 'A change after a failure did not clear it'; END IF;
+ -- asked for at once: served each time, for one car and for several
+ PERFORM public.harness_model_signal(ARRAY[car],'by hand',true);
+ SELECT v.id INTO STRICT other FROM public.vehicles v WHERE v.id<>car ORDER BY v.id LIMIT 1;
+ PERFORM public.harness_model_signal(ARRAY[car,other],'two cars');
+ IF (SELECT source_epoch FROM public.harness_model_state WHERE vehicle_id=car)<>epoch_+5 THEN RAISE EXCEPTION 'A direct call was swallowed'; END IF;
+ -- the mark of one car says nothing about another that was waiting already, and the first is marked again after it
+ INSERT INTO public.harness_model_state(vehicle_id,source_epoch,source_changed_at) VALUES (other,7,clock_timestamp()) ON CONFLICT(vehicle_id) DO UPDATE SET source_epoch=7,folded_epoch=NULL;
+ PERFORM public.harness_model_signal(ARRAY[car],'this one');
+ PERFORM public.harness_model_signal(ARRAY[other],'the other');
+ PERFORM public.harness_model_signal(ARRAY[other,NULL,other],'the same again');
+ IF (SELECT source_epoch FROM public.harness_model_state WHERE vehicle_id=other)<>8 THEN RAISE EXCEPTION 'The other car stands at % after its change, not 8',(SELECT source_epoch FROM public.harness_model_state WHERE vehicle_id=other); END IF;
+END $$;
+ROLLBACK;
+-- two transactions are two changes: the worker may have read the harness between them
+SELECT source_epoch AS epoch_before FROM public.harness_model_state WHERE vehicle_id='e08bf694-970f-4cbe-8a74-8715158a0f2e' \gset
+UPDATE public.harness_segments SET planned_length_ft=planned_length_ft+0.1 WHERE NOT is_superseded;
+UPDATE public.harness_segments SET planned_length_ft=planned_length_ft-0.1 WHERE NOT is_superseded;
+SELECT (source_epoch=:epoch_before+2) AS marked_twice FROM public.harness_model_state WHERE vehicle_id='e08bf694-970f-4cbe-8a74-8715158a0f2e' \gset
+\if :marked_twice
+\else
+DO $$ BEGIN RAISE EXCEPTION 'A change was taken for one an earlier transaction had marked'; END $$;
+\endif
+CALL public.model_fold_tick();
+DO $$ BEGIN
+ IF coalesce(current_setting('nuke.harness_marked',true),'')<>'' THEN RAISE EXCEPTION 'The mark outlived its transaction'; END IF;
+ IF has_function_privilege('anon','public.harness_model_signal(uuid[],text,boolean)','EXECUTE') OR has_function_privilege('authenticated','public.harness_model_signal(uuid[],text,boolean)','EXECUTE')
+  THEN RAISE EXCEPTION 'The replaced function lost its grants'; END IF;
+END $$;
+
 -- The legacy reader lacks physical_progress; circuit/event history must still hold new wire demand.
 DO $$
 DECLARE i jsonb; cid uuid; sid text;

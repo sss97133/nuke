@@ -561,6 +561,92 @@ SELECT current_setting('looks.tick') \gexec
 SELECT pg_temp.ok('refused, and nothing of it stays, when somebody has changed a rule or the other job''s run since', pg_temp.bodies_and_rules() = (SELECT before FROM looks) AND to_regprocedure('public.may_state_ownership(text, boolean)') IS NULL);
 DROP FUNCTION pg_temp.bodies_and_rules(), pg_temp.around(), pg_temp.f(), pg_temp.listed(), pg_temp.with_claims(), pg_temp.landed_at(integer);
 
+-- 12b. 20261231170500: the job that reads all comments hands one over while the walk runs. Two sessions, as in production.
+\ir ../migrations/20261231121500_comments_read_once.sql
+\setenv PGDATABASE :DBNAME
+-- a bid: no walk ever has it in hand
+SELECT c.id AS a_bid FROM public.auction_comments c WHERE c.comment_type = 'bid' ORDER BY c.id LIMIT 1 \gset
+\set hand_one 'SET lock_timeout = ''300ms''; INSERT INTO public.comment_walk_waiting (reader, comment_id, waits_for) VALUES (''ownership'', ''' :a_bid ''', ''to be read'') ON CONFLICT DO NOTHING'
+\setenv HAND_ONE :hand_one
+BEGIN;
+SELECT public.comment_ownership_walk(5000, 1000);
+\set before `"$DB_CONTRACT_PSQL" -X -q -v ON_ERROR_STOP=1 -c "$HAND_ONE" 2>&1 | grep -c "lock timeout"`
+ROLLBACK;
+SELECT pg_temp.ok('without it the hand-over waits for the walk and gives up', :'before' = '1');
+\ir ../migrations/20261231170500_comment_walk_shares_its_row.sql
+\ir ../migrations/20261231170500_comment_walk_shares_its_row.sql
+BEGIN;
+SELECT public.comment_ownership_walk(5000, 1000);
+\set after `"$DB_CONTRACT_PSQL" -X -q -v ON_ERROR_STOP=1 -c "$HAND_ONE" 2>&1 && echo handed`
+\set second `"$DB_CONTRACT_PSQL" -X -q -A -t -c "SELECT public.comment_ownership_walk(5000, 1000)" 2>&1`
+ROLLBACK;
+SELECT pg_temp.ok('with it the comment is handed over while the walk runs', :'after' = 'handed' AND (SELECT count(*) = 1 FROM public.comment_walk_waiting x WHERE x.comment_id = :'a_bid'));
+SELECT pg_temp.ok('and a second walk still keeps out', :'second' = '{"busy": true}');
+DELETE FROM public.comment_walk_waiting x WHERE x.comment_id = :'a_bid';
+-- 20261231184500: a changed rule hands over every comment a claim was read from. The walk reads them in portions against the clock.
+CREATE FUNCTION pg_temp.handed(p_run text) RETURNS bigint LANGUAGE sql AS $$ SELECT count(*) FROM public.comment_walk_waiting x WHERE x.comment_id BETWEEN pg_temp.u(25, 2001) AND pg_temp.u(25, 2060) $$;
+BEGIN;
+SELECT pg_temp.say(n, 7, 1, 'I sold this car in 2005.') FROM generate_series(2001, 2060) n;
+DELETE FROM public.comment_walk_waiting;
+INSERT INTO public.comment_walk_waiting (reader, comment_id, waits_for, next_try) SELECT 'ownership', pg_temp.u(25, n), 'to be read', now() FROM generate_series(2001, 2060) n;
+SELECT public.comment_ownership_walk(0, 1000);
+SELECT pg_temp.ok('before it, a run whose time is up has read all sixty in one go', pg_temp.handed('before') = 0);
+ROLLBACK;
+\ir ../migrations/20261231184500_comment_walk_reads_in_portions.sql
+\ir ../migrations/20261231184500_comment_walk_reads_in_portions.sql
+BEGIN;
+SELECT pg_temp.say(n, 7, 1, 'I sold this car in 2005.') FROM generate_series(2001, 2060) n;
+DELETE FROM public.comment_walk_waiting;
+INSERT INTO public.comment_walk_waiting (reader, comment_id, waits_for, next_try) SELECT 'ownership', pg_temp.u(25, n), 'to be read', now() FROM generate_series(2001, 2060) n;
+SELECT public.comment_ownership_walk(0, 1000);
+SELECT pg_temp.ok('with it, it stops after 25 and leaves the others for the next run', pg_temp.handed('after') = 35 AND pg_temp.stands(2001) = '7 owner_past');
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('which reads them', pg_temp.handed('next') = 0 AND pg_temp.stands(2060) = '7 owner_past');
+ROLLBACK;
+\ir ../rollbacks/20261231184500_comment_walk_reads_in_portions_down.sql
+SELECT pg_temp.ok('its undo gives back the body', (SELECT md5(p.prosrc) = '23456d19a080e3d1c6f69a6bf7b54d33' FROM pg_proc p WHERE p.proname = 'comment_ownership_walk'));
+DROP FUNCTION pg_temp.handed(text);
+\ir ../rollbacks/20261231170500_comment_walk_shares_its_row_down.sql
+SELECT pg_temp.ok('its undo gives back the body', (SELECT md5(p.prosrc) = 'd44118c4ccf529beb2d06460307c978e' FROM pg_proc p WHERE p.proname = 'comment_ownership_walk'));
+-- 12c. 20261231173500: statements about another car, another person, a part or a look at an auction; and a sentence cut at "Mr.".
+CREATE TEMP TABLE tells (t text, before integer, after integer);
+INSERT INTO tells VALUES
+  ('I owned this https://example.com/listing/1966-coupe/ back in the day.', 1, 0), ('I sold this https://example.com/listing/1966-coupe/ because I needed the money.', 1, 0), ('I owned this (almost) exact truck in the 70s.', 1, 0),
+  ('My dad bought this "exact" car new in 1956.', 1, 0), ('It was my old car he was racing against.', 1, 0), ('I first looked at this thinking it was my old car.', 1, 0), ('I owned this special edition and loved it, just buy a new one.', 1, 0),
+  ('I am a former owner and still would love to have one.', 1, 0), ('I just bought it and would love to connect as the first owner of this beauty if you like.', 1, 0), ('Parking it will bring the same return as the first owner of this one.', 1, 0),
+  ('I sold this complete front and rear coil-over suspension to the previous owner.', 1, 0), ('My wife bought this silly looking scooter thing and loves it.', 1, 0), ('A buyer asked, so I inspected this car in detail when it was offered at Mecum.', 1, 0),
+  ('I sold this car with the original engine.', 1, 1), ('I sold this truck and kept the wheels.', 1, 1), ('I sold this Camaro with its 302 engine in 1985.', 1, 1), ('I sold this kit car in 1999.', 1, 1), ('I sold this one to a friend, spare parts included.', 1, 1),
+  ('As the original owner of this car I can answer questions.', 1, 1), ('I am the previous owner of this car and would love to have it back.', 1, 1), ('This was my old car, he was racing it for years.', 1, 1), ('This is my old car. They were kind to it.', 1, 1),
+  ('I owned this one, and I would still love to have it.', 1, 1), ('I inspected this car for its buyer in 2019.', 1, 1), ('My dad bought this car new in 1956.', 1, 1), ('My wife bought this car and did her thing with it.', 1, 1);
+CREATE FUNCTION pg_temp.told(p_t text) RETURNS text LANGUAGE sql AS $$ SELECT coalesce(string_agg(r.words, ' / '), '') FROM public.stated_ownership_claims(p_t, '2024-06-10', false, 1972) r $$;
+CREATE FUNCTION pg_temp.wrong(p_with boolean) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(x.t, ' / ') FROM tells x WHERE (SELECT count(*) FROM public.stated_ownership_claims(x.t, '2024-06-10', false, 1972)) <> CASE WHEN p_with THEN x.after ELSE x.before END $$;
+SELECT pg_temp.say(n, 7, 1, t) FROM (VALUES (960, 'I sold this complete front and rear coil-over suspension to the previous owner.'), (961, 'I sold this car to Mr. Becker in 2005.')) AS x (n, t);
+SELECT public.land_comment_ownership_claims(ARRAY[pg_temp.u(25, 960), pg_temp.u(25, 961)]);
+SELECT pg_temp.ok('before it, a suspension makes an owner and a name is cut at Mr.', pg_temp.stands(960) = '7 owner_past' AND pg_temp.wrong(false) IS NULL AND pg_temp.told('I sold this car to Mr. Becker in 2005.') = 'I sold this car to Mr.');
+CREATE TEMP TABLE rules_before AS SELECT e.id, to_jsonb(e) AS body FROM public.evidence_claim_patterns e;
+TRUNCATE public.comment_walk_waiting;
+\ir ../migrations/20261231173500_comment_rules_tell_other_cars.sql
+SELECT pg_temp.ok('none of those is a claim now, and everybody who had the car still is', pg_temp.wrong(true) IS NULL);
+SELECT pg_temp.ok('the whole sentence is quoted, on either side of a short form, and no more than the sentence', pg_temp.told('I sold this car to Mr. Becker in 2005. He loved it.') = 'I sold this car to Mr. Becker in 2005.'
+  AND pg_temp.told('It came from Dr. Hale and I owned this car until 2010.') = 'It came from Dr. Hale and I owned this car until 2010.' AND pg_temp.told('He got it from Dr. Hale. I owned this car until 2010. Nice.') = 'I owned this car until 2010.');
+SELECT pg_temp.ok('every comment a claim was read from is due again', (SELECT count(*) FROM public.comment_walk_waiting w WHERE w.waits_for = 'to be read') = (SELECT count(DISTINCT o.source_comment_id) FROM public.vehicle_observations o WHERE o.source_identifier LIKE 'comment-ownership:%'));
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('and the next run withdraws the one about a part and quotes the other whole; nothing is deleted', coalesce(pg_temp.stands(960), '') = '' AND pg_temp.stands(961) LIKE '7 owner_past%'
+  AND EXISTS (SELECT 1 FROM public.vehicle_observations o WHERE o.source_comment_id = pg_temp.u(25, 960) AND o.is_superseded) AND EXISTS (SELECT 1 FROM public.vehicle_observations o WHERE o.source_comment_id = pg_temp.u(25, 961) AND NOT o.is_superseded AND o.content_text = 'I sold this car to Mr. Becker in 2005.'));
+\ir ../migrations/20261231173500_comment_rules_tell_other_cars.sql
+SELECT pg_temp.ok('applied again it changes nothing', pg_temp.wrong(true) IS NULL AND NOT EXISTS (SELECT 1 FROM public.comment_walk_waiting w WHERE w.waits_for = 'to be read'));
+\ir ../rollbacks/20261231173500_comment_rules_tell_other_cars_down.sql
+\ir ../rollbacks/20261231173500_comment_rules_tell_other_cars_down.sql
+SELECT pg_temp.ok('its undo gives back the rules and the reader', pg_temp.wrong(false) IS NULL AND pg_temp.told('I sold this car to Mr. Becker in 2005.') = 'I sold this car to Mr.'
+  AND NOT EXISTS (SELECT 1 FROM public.evidence_claim_patterns e JOIN rules_before b USING (id) WHERE to_jsonb(e) <> b.body));
+SELECT public.comment_ownership_walk(5000, 1000);
+DROP FUNCTION pg_temp.wrong(boolean), pg_temp.told(text);
+\ir ../rollbacks/20261231121500_comments_read_once_down.sql
+-- all read once more, so that what stands is what the rules of the first file say
+UPDATE public.comment_walks SET down_to = '-infinity', landed_before = 'infinity', after_id = NULL, done_at = NULL WHERE reader = 'ownership';
+SELECT public.comment_ownership_walk(5000, 1000);
+
 -- 13. The undo, what it leaves, and the file once more.
 CREATE TEMP TABLE standing AS SELECT pg_temp.everything() AS body, (SELECT count(*) FROM public.vehicle_observations) AS n;
 DROP FUNCTION pg_temp.w();
@@ -581,6 +667,6 @@ CREATE FUNCTION pg_temp.w() RETURNS public.comment_walks LANGUAGE sql AS $$ SELE
 SELECT pg_temp.ok('with it, it goes through', public.unmerge_vehicle(pg_temp.u(26, 3)) = '{"observations": 0, "events": 1, "comments": 1}');
 UPDATE public.vehicles SET is_public = true;
 SELECT public.comment_ownership_walk(5000, 1000);
-SELECT pg_temp.ok('applied again it reads everything again, finds what stands and adds nothing; its count is open again', (SELECT count(*) FROM public.vehicle_observations) = (SELECT n FROM standing) AND (SELECT landed_n = 0 AND found_n = (SELECT n FROM standing)
+SELECT pg_temp.ok('applied again it reads everything again, finds what stands and adds nothing; its count is open again', (SELECT count(*) FROM public.vehicle_observations) = (SELECT n FROM standing) AND (SELECT landed_n = 0 AND found_n = (SELECT count(*) FROM public.vehicle_observations o WHERE NOT o.is_superseded)
   AND done_at IS NOT NULL FROM pg_temp.w()) AND pg_temp.stands(4) LIKE '2 %, 2 %' AND (SELECT closed_at IS NULL FROM public.done_checks));
 \echo comment_ownership_claims: ok

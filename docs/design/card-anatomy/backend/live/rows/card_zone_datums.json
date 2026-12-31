@@ -1,0 +1,215 @@
+{
+ "table": "public.card_zone_datums",
+ "read_ast": "2026-12-30 23:01:15.43219",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "zone_key, datum_key",
+ "row_count": 34,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/013_rows_a.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "analysis",
+   "datum_key": "band",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "analysis",
+   "datum_key": "estimate",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "analysis",
+   "datum_key": "heat",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "art",
+   "datum_key": "photos",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "engagement",
+   "datum_key": "bidders",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "engagement",
+   "datum_key": "bids",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "engagement",
+   "datum_key": "comments",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "engagement",
+   "datum_key": "views",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "engagement",
+   "datum_key": "watchers",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "figure",
+   "datum_key": "headline",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-print-imprints-20261205",
+   "zone_key": "imprint",
+   "datum_key": "design_credit",
+   "created_at": "2026-12-05T05:06:12.643847+00:00"
+  },
+  {
+   "run_id": "card-print-imprints-20261205",
+   "zone_key": "imprint",
+   "datum_key": "print_copy",
+   "created_at": "2026-12-05T05:06:12.643847+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "location",
+   "datum_key": "location",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "make",
+   "datum_key": "make",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "name",
+   "datum_key": "model",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "name",
+   "datum_key": "year",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "price",
+   "datum_key": "price",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "set",
+   "datum_key": "card_number",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "set",
+   "datum_key": "cohort",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "set",
+   "datum_key": "production",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "set",
+   "datum_key": "tier",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "source",
+   "datum_key": "venue",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "specs",
+   "datum_key": "color",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "specs",
+   "datum_key": "drive",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "specs",
+   "datum_key": "engine",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "specs",
+   "datum_key": "interior",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "specs",
+   "datum_key": "mileage",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "specs",
+   "datum_key": "seller_type",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "specs",
+   "datum_key": "title_status",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "specs",
+   "datum_key": "transmission",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "state",
+   "datum_key": "clock",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "state",
+   "datum_key": "days_on_market",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "state",
+   "datum_key": "no_reserve",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  },
+  {
+   "run_id": "card-zone-doctrine-20261204",
+   "zone_key": "state",
+   "datum_key": "state_mark",
+   "created_at": "2026-12-04T13:37:43.671387+00:00"
+  }
+ ]
+}

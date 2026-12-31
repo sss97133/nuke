@@ -21,9 +21,10 @@ const SCORES: ScoreConfig[] = [
     maxValue: 100,
   },
   {
-    label: 'Value Score',
+    // Points for photos, tags, recent events and filled-in fields (compute_vehicle_value), not a price. 0 is the column's default: nobody computed it.
+    label: 'Record activity',
     field: 'vehicles.value_score',
-    getValue: (v) => v?.value_score ?? null,
+    getValue: (v) => v?.value_score || null,
     format: (v) => String(v),
     maxValue: 100,
   },
@@ -77,9 +78,9 @@ const VehicleScoresWidget: React.FC = () => {
       ? reportedCondition
       : score.getValue(vehicle);
 
-  // Don't render if all scores are null
-  const hasAnyScore = SCORES.some((score) => valueFor(score) != null);
-  if (!hasAnyScore) return null;
+  // Only the scores this vehicle has. None: no panel.
+  const rows = SCORES.flatMap((score) => { const val = valueFor(score); return val == null ? [] : [{ score, val }]; });
+  if (rows.length === 0) return null;
 
   return (
     <div className={`widget ${collapsed ? 'widget--collapsed' : ''}`} id="widgetScores">
@@ -89,7 +90,7 @@ const VehicleScoresWidget: React.FC = () => {
           <span className="widget__db">
             DB
             <span className="widget__db-tooltip">
-              Condition · Value · Investment Quality · Provenance · Desirability
+              {rows.map(({ score }) => score.label).join(' · ')}
             </span>
           </span>
         </div>
@@ -105,23 +106,15 @@ const VehicleScoresWidget: React.FC = () => {
         </div>
       </div>
       <div className="widget__body">
-        {SCORES.map((score) => {
-          const val = valueFor(score);
-          const pct = val != null ? (val / score.maxValue) * 100 : 0;
-          return (
-            <div className="score-row" key={score.field}>
-              <div className="score-row__label">{score.label}</div>
-              <div className="score-row__bar">
-                <div className="score-row__bar-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div
-                className={`score-row__value ${val == null ? 'score-row__value--null' : ''}`}
-              >
-                {val != null ? score.format(val) : '--'}
-              </div>
+        {rows.map(({ score, val }) => (
+          <div className="score-row" key={score.field}>
+            <div className="score-row__label">{score.label}</div>
+            <div className="score-row__bar">
+              <div className="score-row__bar-fill" style={{ width: `${(val / score.maxValue) * 100}%` }} />
             </div>
-          );
-        })}
+            <div className="score-row__value">{score.format(val)}</div>
+          </div>
+        ))}
         {valueFor(SCORES[0]) != null && (
           <div style={{ fontSize: '9px', color: 'var(--text-secondary)', marginTop: '6px' }}>
             Condition inputs, method and assessment time unavailable. Condition matching unverified.

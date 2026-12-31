@@ -1,9 +1,17 @@
 name: Deploy to Vercel
 
+# Only a push that changes a file the site is built from. Every deploy is followed by a live check that opens the public pages
+# as a stranger, and Vercel throttles a project that deploys too often ("Try deploying less frequently", 2026-12-13 and 12-23).
+# In the day to 2026-12-31 10:30Z, 34 of 271 merges touched the site and 140 deploys went out. A changed Vercel setting (an
+# environment variable) is not a push: run this by hand. scripts/ci/site-deploy-paths.test.mjs keeps the list whole.
 on:
   push:
     branches:
       - main
+    paths:
+      - 'nuke_frontend/**'
+      - 'supabase/functions/_shared/htmlToText.ts'
+      - '.github/workflows/deploy-vercel.yml'
   workflow_dispatch:  # Allow manual trigger
 
 # One production deploy at a time, in push order. Two overlapping `vercel deploy --prod` runs race for the
@@ -67,7 +75,8 @@ jobs:
         run: |
           # Deploy to the Vercel project that owns the custom domain (nuke.ag), from the frontend so its SPA rewrites
           # and output are used; the prebuilt output needs no build on Vercel.
-          DEPLOY_URL=$(vercel deploy --prebuilt --prod --yes)
+          # Tried twice: the next merge no longer deploys again by chance after a throttled one.
+          DEPLOY_URL=$(vercel deploy --prebuilt --prod --yes) || { sleep 120; DEPLOY_URL=$(vercel deploy --prebuilt --prod --yes); }
           if [[ ! "$DEPLOY_URL" =~ ^https://[a-zA-Z0-9-]+\.vercel\.app$ ]]; then
             echo "Vercel did not return a deployment URL" >&2
             exit 1

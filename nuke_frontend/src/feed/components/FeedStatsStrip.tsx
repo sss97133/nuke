@@ -6,6 +6,7 @@
  */
 
 import { useState, type CSSProperties } from 'react';
+import { useIsMobile } from '../../hooks/useIsMobile';
 import type { FeedStats } from '../types/feed';
 
 export interface FilteredStats {
@@ -87,6 +88,8 @@ function Stat({
         padding: '2px 6px',
         margin: '-2px 0',
         cursor: isClickable ? 'pointer' : 'default',
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
         transition: 'border-color 180ms cubic-bezier(0.16, 1, 0.3, 1)',
         borderBottom: hovered && isClickable && !active ? '2px solid var(--text-disabled)' : undefined,
       }}
@@ -121,6 +124,8 @@ export function FeedStatsStrip({
   onMetricClick,
   activeMetric,
 }: FeedStatsStripProps) {
+  const isMobile = useIsMobile();
+  const [fullTotal, setFullTotal] = useState(false);
   if (isLoading || !stats) {
     return (
       <div style={{
@@ -149,15 +154,23 @@ export function FeedStatsStrip({
   const totalLabel = stats.total_is_estimate
     ? `about ${formatCompact(stats.total_vehicles)} (estimate)`
     : `${stats.total_vehicles.toLocaleString('en-US')} public records${asOfLabel ? `, as of ${asOfLabel}` : ''}`;
+  // On a phone the total is a short number like its neighbours; the full one, with its day, is behind a tap.
+  const shortTotal = `${stats.total_is_estimate ? '~' : ''}${stats.total_vehicles >= 1_000_000 ? `${(stats.total_vehicles / 1_000_000).toFixed(2)}M` : formatCompact(stats.total_vehicles)}`;
+  const dayTotal = stats.total_is_estimate || !asOfLabel || !asOf
+    ? totalLabel
+    : `${stats.total_vehicles.toLocaleString()} on ${asOf.toLocaleDateString(undefined, { dateStyle: 'medium' })}`;
 
   return (
     <div
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: '8px',
-        padding: '0 12px',
-        height: '36px',
+        // When the numbers need more than the width, one moves to a second line whole instead of breaking inside a fixed height.
+        flexWrap: 'wrap',
+        gap: isMobile ? '4px' : '4px 8px',
+        padding: '4px min(12px, 2vw)',
+        minHeight: '36px',
+        boxSizing: 'border-box',
         borderBottom: '2px solid var(--border)',
         background: 'var(--surface)',
         overflowX: 'auto',
@@ -165,8 +178,8 @@ export function FeedStatsStrip({
     >
       {/* A public total is not the denominator of a filtered page. */}
       <Stat
-        label={filteredStats ? 'LOADED' : 'ALL RECORDS'}
-        value={filteredStats ? filtered.count.toLocaleString('en-US') : totalLabel}
+        label={filteredStats ? 'LOADED' : isMobile ? 'PUBLIC' : 'ALL RECORDS'}
+        value={filteredStats ? filtered.count.toLocaleString('en-US') : isMobile ? shortTotal : totalLabel}
         onClick={() => onMetricClick?.('vehicles')}
         active={activeMetric === 'vehicles'}
         hoverHint={filteredStats ? 'Rows loaded in this feed. Click to reset filters.' : 'Reset to all vehicles'}
@@ -174,9 +187,10 @@ export function FeedStatsStrip({
 
       {filteredStats && (
         <Stat
-          label="ALL RECORDS"
-          value={totalLabel}
-          hoverHint={stats.total_is_estimate
+          label={isMobile ? 'PUBLIC' : 'ALL RECORDS'}
+          value={!isMobile ? totalLabel : fullTotal ? dayTotal : shortTotal}
+          onClick={isMobile ? () => setFullTotal((v) => !v) : undefined}
+          hoverHint={isMobile ? dayTotal : stats.total_is_estimate
             ? `Estimate of all public records, updated ${stats.counts_updated_at ?? 'at an unknown time'}.`
             : 'Public vehicle records across all filters. Deleted records and non-vehicle items are excluded.'}
         />
@@ -245,7 +259,7 @@ export function FeedStatsStrip({
 
       {/* Inline search -- right-aligned */}
       {onSearchChange && (
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', ...(isMobile ? { flex: '1 1 72px', maxWidth: '120px' } : { flexShrink: 0 }) }}>
           <input
             type="text"
             value={searchText ?? ''}
@@ -259,7 +273,9 @@ export function FeedStatsStrip({
               textTransform: 'uppercase',
               padding: '2px 6px',
               height: '20px',
-              width: '120px',
+              width: isMobile ? '100%' : '120px',
+              minWidth: 0,
+              boxSizing: 'border-box',
               border: '1px solid var(--border)',
               background: 'var(--bg)',
               color: 'var(--text)',

@@ -1,0 +1,83 @@
+{
+ "table": "public.card_dress_tiers",
+ "read_ast": "2026-12-30 23:01:25.197605",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "tier_key",
+ "row_count": 5,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/014_rows_b.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "rule": "Four points: a decorated frame and the refractor.",
+   "frames": [
+    "stages",
+    "battle"
+   ],
+   "run_id": "card-cohort-20261204",
+   "cabinet": 3,
+   "ornament": "bevel",
+   "tier_key": "foil",
+   "created_at": "2026-12-04T13:42:25.800731+00:00",
+   "min_points": 4,
+   "cabinet_label": "Foil case",
+   "parallel_tier": "uncommon"
+  },
+  {
+   "rule": "Eight points or more: the metal frame in gold.",
+   "frames": [
+    "tech"
+   ],
+   "run_id": "card-cohort-20261204",
+   "cabinet": 1,
+   "ornament": "gold",
+   "tier_key": "grail",
+   "created_at": "2026-12-04T13:42:25.800731+00:00",
+   "min_points": 8,
+   "cabinet_label": "Top case",
+   "parallel_tier": "ultra"
+  },
+  {
+   "rule": "Earned nothing: the house frame, plain stock, no foil.",
+   "frames": [
+    "house"
+   ],
+   "run_id": "card-cohort-20261204",
+   "cabinet": 5,
+   "ornament": "none",
+   "tier_key": "plain",
+   "created_at": "2026-12-04T13:42:25.800731+00:00",
+   "min_points": -99,
+   "cabinet_label": "Commons",
+   "parallel_tier": "plain"
+  },
+  {
+   "rule": "Six points: the metal frame and the make's ink refractor.",
+   "frames": [
+    "tech"
+   ],
+   "run_id": "card-cohort-20261204",
+   "cabinet": 2,
+   "ornament": "bevel_metal",
+   "tier_key": "premium",
+   "created_at": "2026-12-04T13:42:25.800731+00:00",
+   "min_points": 6,
+   "cabinet_label": "Premium case",
+   "parallel_tier": "rare"
+  },
+  {
+   "rule": "Two points (an old car at a low price, or a mid-price modern car with attention): a simple frame and the base foil.",
+   "frames": [
+    "house",
+    "creature"
+   ],
+   "run_id": "card-cohort-20261204",
+   "cabinet": 4,
+   "ornament": "keyline",
+   "tier_key": "standard",
+   "created_at": "2026-12-04T13:42:25.800731+00:00",
+   "min_points": 2,
+   "cabinet_label": "Open shelf",
+   "parallel_tier": "common"
+  }
+ ]
+}

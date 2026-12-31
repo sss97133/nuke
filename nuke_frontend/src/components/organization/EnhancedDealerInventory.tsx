@@ -8,6 +8,7 @@ import QuickStatusBadge from './QuickStatusBadge';
 import FlagProblemButton from './FlagProblemButton';
 import ResilientImage from '../images/ResilientImage';
 import { fetchOrganizationVehicleBooks, withOrganizationVehicleBook } from '../../lib/privateMoney';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface DealerVehicle {
   id: string;
@@ -146,7 +147,7 @@ const EnhancedDealerInventory: React.FC<Props> = ({ organizationId, userId, canE
       for (let i = 0; i < uniqueVehicleIds.length; i += chunkSize) {
         const chunk = uniqueVehicleIds.slice(i, i + chunkSize);
         const { data: imgs, error: imgErr } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('vehicle_id, thumbnail_url, medium_url, image_url, variants')
           .in('vehicle_id', chunk)
           .eq('is_primary', true)
@@ -180,7 +181,7 @@ const EnhancedDealerInventory: React.FC<Props> = ({ organizationId, userId, canE
         const missing = chunk.filter((vid) => !thumbByVehicleId.has(vid));
         if (missing.length > 0) {
           const { data: fallbackImgs, error: fallbackErr } = await supabase
-            .from('vehicle_images')
+            .from(VEHICLE_IMAGES_READ)
             .select('vehicle_id, thumbnail_url, medium_url, image_url, variants, is_primary, created_at')
             .in('vehicle_id', missing)
             .not('is_document', 'is', true)

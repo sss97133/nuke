@@ -408,6 +408,37 @@ DO $$ BEGIN PERFORM register_sale_correction_context(c(3), 'x', 'x'), register_s
 SELECT public.t_assert(public.t_line(75) = '1 looked at, 2 read' AND public.t_line(76) = '2 looked at, 4 read', 'it rings again: ' || public.t_line(75) || '; ' || public.t_line(76));
 ROLLBACK;
 
+-- 20261231134710: a car merged into another one (c32) still answers a stranger, so the writer changes it too; one that was only deleted (c33) and a merged one that is not public (c34) stay as they are.
+BEGIN;
+ALTER TABLE public.vehicles ADD COLUMN merged_into_vehicle_id uuid REFERENCES public.vehicles (id);
+CREATE FUNCTION public.vehicle_publicly_readable(p_is_public boolean, p_deleted_at timestamptz, p_merged_into_vehicle_id uuid) RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT coalesce(p_is_public, false) AND (p_deleted_at IS NULL OR p_merged_into_vehicle_id IS NOT NULL) $$;
+INSERT INTO public.vehicles (id, is_public, deleted_at, merged_into_vehicle_id, year, make, model, source, sale_status, origin_metadata)
+SELECT c(n), n <> 34, now(), CASE WHEN n <> 33 THEN c(2) END, 1970, 'Ford', 'Bronco', 'deal_jacket_ocr', 'available', '{"deal_jacket_forensics": {"image_id": "i-32", "sale_price": 3200, "adjusted_profit": 640}}' FROM generate_series(32, 34) n;
+CREATE TABLE public.t_writer AS SELECT pg_get_functiondef('public.retire_paper_figures(uuid[],jsonb,text,text,boolean)'::regprocedure) AS f, (SELECT proacl FROM pg_proc WHERE proname = 'retire_paper_figures') AS acl;
+CREATE FUNCTION public.t_merged() RETURNS text LANGUAGE sql AS $f$ SELECT concat_ws('; ', public.t_brief(s), s -> 'not_public', s -> 'refused') FROM (SELECT
+  public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(32, 34) n), '{"ref": "rule"}', 'why', 'test')::text$q$)::jsonb) x (s) $f$;
+SELECT public.t_assert(jsonb_array_length(split_part(public.t_merged(), '; ', 2)::jsonb) = 3, 'before, all three are left alone: ' || public.t_merged());
+\ir ../migrations/20261231134710_paper_figures_merged_cars.sql
+\ir ../migrations/20261231134710_paper_figures_merged_cars.sql
+SELECT public.t_assert(public.t_merged() = concat_ws('; ', '32 forensics', to_jsonb(ARRAY[c(33), c(34)])::text, '[]'), 'then only the two a stranger does not read: ' || public.t_merged());
+SELECT public.t_assert(proacl = w.acl AND pg_get_functiondef(p.oid) <> w.f, 'the same callers as before') FROM pg_proc p, public.t_writer w WHERE p.proname = 'retire_paper_figures';
+SELECT public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(32, 34) n), '{"ref": "rule"}', 'why', 'test', false)::text$q$) IS NOT NULL;
+SELECT public.t_assert(string_agg(v.origin_metadata ->> 'deal_jacket_forensics', ' ' ORDER BY v.id) = concat_ws(' ', '{"image_id": "i-32"}', o.x, o.x), 'the record leaves the merged car alone: ' || string_agg(v.origin_metadata::text, ' ' ORDER BY v.id))
+  FROM public.vehicles v, (SELECT '{"image_id": "i-32", "sale_price": 3200, "adjusted_profit": 640}'::jsonb::text AS x) o WHERE v.id IN (c(32), c(33), c(34)) GROUP BY o.x;
+\ir ../rollbacks/20261231134710_paper_figures_merged_cars_down.sql
+\ir ../rollbacks/20261231134710_paper_figures_merged_cars_down.sql
+SELECT public.t_assert(pg_get_functiondef('public.retire_paper_figures(uuid[],jsonb,text,text,boolean)'::regprocedure) = w.f, 'undone, the writer has its earlier text') FROM public.t_writer w;
+SAVEPOINT s;
+DO $$ BEGIN EXECUTE replace(pg_get_functiondef('public.retire_paper_figures(uuid[],jsonb,text,text,boolean)'::regprocedure), 'v_car.deleted_at IS NOT NULL THEN', '(v_car.deleted_at IS NOT NULL) THEN'); END $$;
+\set ON_ERROR_STOP off
+\ir ../migrations/20261231134710_paper_figures_merged_cars.sql
+\set refused :ERROR
+\set ON_ERROR_STOP on
+ROLLBACK TO s;
+SELECT public.t_assert(:'refused' = 'true', 'a line somebody changed is refused');
+ROLLBACK;
+
 -- The undo: the live texts and rules back, the copy recorded as before, nothing of the file left; twice; and the file goes on again after it. What was taken off cars stays off.
 INSERT INTO public.done_check_runs (key, run_day, left_n, of_n) VALUES ('paper-figures-patch-in-place', '2026-12-31', 0, 1);
 \ir ../rollbacks/20261231064500_paper_figures_stay_with_the_car_down.sql

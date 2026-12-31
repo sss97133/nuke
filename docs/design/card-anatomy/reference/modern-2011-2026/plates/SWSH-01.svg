@@ -1,0 +1,393 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1146 1374" width="1146" height="1374" role="img" aria-label="SWSH-01: Regular Pokemon, Sword &amp; Shield frame (2020): labelled zones" font-family="Inter, Arial, Helvetica, sans-serif"><style>.m{font-family:'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace}</style>
+<rect width="1146" height="1374" fill="#ffffff"/>
+<text x="46" y="34" font-size="18" font-weight="700" fill="#191919">SWSH-01: Regular Pokemon, Sword &amp; Shield frame (2020)</text>
+<text x="46" y="54" font-size="11.5" fill="#666666">Measured on swsh1-58, a 734 x 1024 px card image. Full sheet.</text>
+<line x1="46" y1="85" x2="46" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="46" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">0</text>
+<line x1="86" y1="88" x2="86" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="126" y1="85" x2="126" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="126" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">10</text>
+<line x1="166" y1="88" x2="166" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="206" y1="85" x2="206" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="206" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">20</text>
+<line x1="246" y1="88" x2="246" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="286" y1="85" x2="286" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="286" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">30</text>
+<line x1="326" y1="88" x2="326" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="366" y1="85" x2="366" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="366" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">40</text>
+<line x1="406" y1="88" x2="406" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="446" y1="85" x2="446" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="446" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">50</text>
+<line x1="486" y1="88" x2="486" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="526" y1="85" x2="526" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="526" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">60</text>
+<line x1="39" y1="92" x2="46" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="36" y="95" font-size="9" fill="#666666" text-anchor="end" class="m">0</text>
+<line x1="42" y1="132" x2="46" y2="132" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="172" x2="46" y2="172" stroke="#666666" stroke-width="1"/>
+<text x="36" y="175" font-size="9" fill="#666666" text-anchor="end" class="m">10</text>
+<line x1="42" y1="212" x2="46" y2="212" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="252" x2="46" y2="252" stroke="#666666" stroke-width="1"/>
+<text x="36" y="255" font-size="9" fill="#666666" text-anchor="end" class="m">20</text>
+<line x1="42" y1="292" x2="46" y2="292" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="332" x2="46" y2="332" stroke="#666666" stroke-width="1"/>
+<text x="36" y="335" font-size="9" fill="#666666" text-anchor="end" class="m">30</text>
+<line x1="42" y1="372" x2="46" y2="372" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="412" x2="46" y2="412" stroke="#666666" stroke-width="1"/>
+<text x="36" y="415" font-size="9" fill="#666666" text-anchor="end" class="m">40</text>
+<line x1="42" y1="452" x2="46" y2="452" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="492" x2="46" y2="492" stroke="#666666" stroke-width="1"/>
+<text x="36" y="495" font-size="9" fill="#666666" text-anchor="end" class="m">50</text>
+<line x1="42" y1="532" x2="46" y2="532" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="572" x2="46" y2="572" stroke="#666666" stroke-width="1"/>
+<text x="36" y="575" font-size="9" fill="#666666" text-anchor="end" class="m">60</text>
+<line x1="42" y1="612" x2="46" y2="612" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="652" x2="46" y2="652" stroke="#666666" stroke-width="1"/>
+<text x="36" y="655" font-size="9" fill="#666666" text-anchor="end" class="m">70</text>
+<line x1="42" y1="692" x2="46" y2="692" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="732" x2="46" y2="732" stroke="#666666" stroke-width="1"/>
+<text x="36" y="735" font-size="9" fill="#666666" text-anchor="end" class="m">80</text>
+<line x1="42" y1="772" x2="46" y2="772" stroke="#666666" stroke-width="1"/>
+<rect x="46" y="92" width="504" height="704" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="46" y="92" width="504" height="704" fill="#257de0" fill-opacity="0" stroke="#257de0" stroke-width="1.5"/>
+<rect x="46" y="92" width="504" height="704" fill="#257de0" fill-opacity="0" stroke="#257de0" stroke-width="1.5"/>
+<rect x="65.2" y="112" width="464" height="664" fill="#f47230" fill-opacity="0" stroke="#f47230" stroke-width="1.5"/>
+<rect x="60.4" y="122.4" width="94.4" height="30.4" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="63.6" y="151.2" width="84.8" height="76.8" fill="#00b894" fill-opacity="0.08" stroke="#00b894" stroke-width="1.5"/>
+<rect x="153.2" y="122.4" width="104.8" height="23.2" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="391.6" y="135.2" width="17.6" height="24" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="409.2" y="122.4" width="73.6" height="27.2" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="488.4" y="121.6" width="34.4" height="34.4" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="143.6" y="161.6" width="101.6" height="9.6" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="85.2" y="156.8" width="428.8" height="268" fill="#f47230" fill-opacity="0" stroke="#f47230" stroke-width="1.5"/>
+<rect x="85.2" y="175.2" width="428.8" height="249.6" fill="#00b894" fill-opacity="0.08" stroke="#00b894" stroke-width="1.5"/>
+<rect x="85.2" y="426.4" width="430.4" height="20" fill="#f47230" fill-opacity="0.08" stroke="#f47230" stroke-width="1.5"/>
+<rect x="78.8" y="471.2" width="115.2" height="22.4" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="209.2" y="472.8" width="156" height="26.4" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="86.8" y="503.2" width="422.4" height="76" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="86.8" y="600" width="16" height="17.6" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="208.4" y="599.2" width="121.6" height="26.4" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="473.2" y="600" width="36.8" height="19.2" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="86.8" y="630.4" width="422.4" height="56" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="122.8" y="432.8" width="302.4" height="15.2" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="57.2" y="696.8" width="272" height="21.6" fill="#f47230" fill-opacity="0" stroke="#f47230" stroke-width="1.5"/>
+<rect x="73.2" y="703.2" width="46.4" height="8" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="130.8" y="699.2" width="38.4" height="17.6" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="202" y="704" width="49.6" height="7.2" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="322" y="708" width="1.6" height="4.8" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="333.2" y="696.8" width="203.2" height="21.6" fill="#f47230" fill-opacity="0" stroke="#f47230" stroke-width="1.5"/>
+<rect x="358.8" y="704.8" width="34.4" height="7.2" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="410" y="700" width="16" height="16.8" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="80.4" y="739.2" width="105.6" height="10.4" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="78.8" y="759.2" width="16.8" height="9.6" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="109.2" y="754.4" width="9.6" height="16" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="125.2" y="762.4" width="48" height="8.8" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="177.2" y="762.4" width="9.6" height="8" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="195.6" y="773.6" width="203.2" height="12.8" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="251.6" y="728.8" width="265.6" height="41.6" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="47" y="93" width="15" height="15" fill="#191919"/>
+<text x="54.5" y="104" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<rect x="64" y="93" width="15" height="15" fill="#191919"/>
+<text x="71.5" y="104" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<rect x="66.2" y="113" width="15" height="15" fill="#191919"/>
+<text x="73.7" y="124" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<rect x="95.4" y="123.4" width="15" height="15" fill="#191919"/>
+<text x="102.9" y="134.4" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<rect x="64.6" y="152.2" width="15" height="15" fill="#191919"/>
+<text x="72.1" y="163.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<rect x="154.2" y="123.4" width="15" height="15" fill="#191919"/>
+<text x="161.7" y="134.4" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<rect x="392.6" y="136.2" width="15" height="15" fill="#191919"/>
+<text x="400.1" y="147.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<rect x="410.2" y="123.4" width="15" height="15" fill="#191919"/>
+<text x="417.7" y="134.4" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<rect x="489.4" y="122.6" width="15" height="15" fill="#191919"/>
+<text x="496.9" y="133.6" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<rect x="144.6" y="158.9" width="15" height="15" fill="#191919"/>
+<text x="152.1" y="169.9" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
+<rect x="86.2" y="157.8" width="15" height="15" fill="#191919"/>
+<text x="93.7" y="168.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">11</text>
+<rect x="86.2" y="176.2" width="15" height="15" fill="#191919"/>
+<text x="93.7" y="187.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">12</text>
+<rect x="86.2" y="427.4" width="15" height="15" fill="#191919"/>
+<text x="93.7" y="438.4" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">13</text>
+<rect x="79.8" y="472.2" width="15" height="15" fill="#191919"/>
+<text x="87.3" y="483.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">14</text>
+<rect x="210.2" y="473.8" width="15" height="15" fill="#191919"/>
+<text x="217.7" y="484.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">15</text>
+<rect x="87.8" y="504.2" width="15" height="15" fill="#191919"/>
+<text x="95.3" y="515.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">16</text>
+<rect x="87.8" y="601" width="15" height="15" fill="#191919"/>
+<text x="95.3" y="612" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">17</text>
+<rect x="209.4" y="600.2" width="15" height="15" fill="#191919"/>
+<text x="216.9" y="611.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">18</text>
+<rect x="474.2" y="601" width="15" height="15" fill="#191919"/>
+<text x="481.7" y="612" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">19</text>
+<rect x="87.8" y="631.4" width="15" height="15" fill="#191919"/>
+<text x="95.3" y="642.4" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">20</text>
+<rect x="123.8" y="432.9" width="15" height="15" fill="#191919"/>
+<text x="131.3" y="443.9" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">21</text>
+<rect x="58.2" y="697.8" width="15" height="15" fill="#191919"/>
+<text x="65.7" y="708.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">22</text>
+<rect x="74.2" y="699.7" width="15" height="15" fill="#191919"/>
+<text x="81.7" y="710.7" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">23</text>
+<rect x="131.8" y="700.2" width="15" height="15" fill="#191919"/>
+<text x="139.3" y="711.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">24</text>
+<rect x="203" y="700.1" width="15" height="15" fill="#191919"/>
+<text x="210.5" y="711.1" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">25</text>
+<rect x="323" y="702.9" width="15" height="15" fill="#191919"/>
+<text x="330.5" y="713.9" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">26</text>
+<rect x="351.2" y="697.8" width="15" height="15" fill="#191919"/>
+<text x="358.7" y="708.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">27</text>
+<rect x="376.8" y="700.9" width="15" height="15" fill="#191919"/>
+<text x="384.3" y="711.9" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">28</text>
+<rect x="411" y="700.9" width="15" height="15" fill="#191919"/>
+<text x="418.5" y="711.9" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">29</text>
+<rect x="81.4" y="736.9" width="15" height="15" fill="#191919"/>
+<text x="88.9" y="747.9" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">30</text>
+<rect x="79.8" y="756.5" width="15" height="15" fill="#191919"/>
+<text x="87.3" y="767.5" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">31</text>
+<rect x="110.2" y="754.9" width="15" height="15" fill="#191919"/>
+<text x="117.7" y="765.9" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">32</text>
+<rect x="126.2" y="759.3" width="15" height="15" fill="#191919"/>
+<text x="133.7" y="770.3" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">33</text>
+<rect x="178.2" y="758.9" width="15" height="15" fill="#191919"/>
+<text x="185.7" y="769.9" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">34</text>
+<rect x="196.6" y="772.5" width="15" height="15" fill="#191919"/>
+<text x="204.1" y="783.5" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">35</text>
+<rect x="252.6" y="729.8" width="15" height="15" fill="#191919"/>
+<text x="260.1" y="740.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">36</text>
+<text x="46" y="818" font-size="10.5" fill="#666666">63 × 88 mm. Boxes are x, y, width, height in millimetres from the top-left corner.</text>
+<rect x="586" y="82" width="11" height="11" fill="#257de0"/>
+<text x="604" y="92" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">STOCK AND BORDER  ·  2</text>
+<line x1="586" y1="98" x2="1126" y2="98" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="103" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="114" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="610" y="114" font-size="12" font-weight="600" fill="#191919">Card stock, die-cut with rounded…</text>
+<text x="876" y="114" font-size="10.5" fill="#666666" class="m">stock</text>
+<text x="1126" y="114" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 0  63 × 88</text>
+<text x="610" y="128" font-size="10.5" fill="#666666">the physical card</text>
+<rect x="586" y="134" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="145" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="610" y="145" font-size="12" font-weight="600" fill="#191919">Yellow border ring</text>
+<text x="876" y="145" font-size="10.5" fill="#666666" class="m">border</text>
+<text x="1126" y="145" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 0  63 × 88</text>
+<text x="610" y="159" font-size="10.5" fill="#666666">the international border, 2.5 mm; the last era that uses yellow</text>
+<rect x="586" y="174" width="11" height="11" fill="#f47230"/>
+<text x="604" y="184" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">FRAME PLATE, PANEL  ·  5</text>
+<line x1="586" y1="190" x2="1126" y2="190" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="195" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="206" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="610" y="206" font-size="12" font-weight="600" fill="#191919">Type-coloured frame plate</text>
+<text x="876" y="206" font-size="10.5" fill="#666666" class="m">frame_plate</text>
+<text x="1126" y="206" font-size="10.5" fill="#191919" text-anchor="end" class="m">2.4, 2.5  58 × 83</text>
+<text x="610" y="220" font-size="10.5" fill="#666666">the Pokemon's type by colour and texture; flat field, every other element sits on it</text>
+<rect x="586" y="226" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="237" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">11</text>
+<text x="610" y="237" font-size="12" font-weight="600" fill="#191919">Silver bevel around the art window</text>
+<text x="876" y="237" font-size="10.5" fill="#666666" class="m">art_frame</text>
+<text x="1126" y="237" font-size="10.5" fill="#191919" text-anchor="end" class="m">4.9, 8.1  53.6 × 33.5</text>
+<text x="610" y="251" font-size="10.5" fill="#666666">frames the illustration</text>
+<rect x="586" y="257" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="268" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">13</text>
+<text x="610" y="268" font-size="12" font-weight="600" fill="#191919">Species strip</text>
+<text x="876" y="268" font-size="10.5" fill="#666666" class="m">dex_strip</text>
+<text x="1126" y="268" font-size="10.5" fill="#191919" text-anchor="end" class="m">4.9, 41.8  53.8 × 2.5</text>
+<text x="610" y="282" font-size="10.5" fill="#666666">silver strip closing the art window</text>
+<rect x="586" y="288" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="299" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">22</text>
+<text x="610" y="299" font-size="12" font-weight="600" fill="#191919">Silver bar: weakness and resistan…</text>
+<text x="876" y="299" font-size="10.5" fill="#666666" class="m">weakness_bar</text>
+<text x="1126" y="299" font-size="10.5" fill="#191919" text-anchor="end" class="m">1.4, 75.6  34 × 2.7</text>
+<text x="610" y="313" font-size="10.5" fill="#666666">two chrome pills with slanted ends; the row is one continuous bar across the card that…</text>
+<rect x="586" y="319" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="330" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">27</text>
+<text x="610" y="330" font-size="12" font-weight="600" fill="#191919">Silver bar: retreat pill</text>
+<text x="876" y="330" font-size="10.5" fill="#666666" class="m">retreat_bar</text>
+<text x="1126" y="330" font-size="10.5" fill="#191919" text-anchor="end" class="m">35.9, 75.6  25.4 × 2.7</text>
+<text x="610" y="344" font-size="10.5" fill="#666666">third pill of the stat row</text>
+<rect x="586" y="359" width="11" height="11" fill="#00b894"/>
+<text x="604" y="369" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">ART WINDOW  ·  2</text>
+<line x1="586" y1="375" x2="1126" y2="375" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="380" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="391" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="610" y="391" font-size="12" font-weight="600" fill="#191919">Previous-stage portrait</text>
+<text x="876" y="391" font-size="10.5" fill="#666666" class="m">evo_inset</text>
+<text x="1126" y="391" font-size="10.5" fill="#191919" text-anchor="end" class="m">2.2, 7.4  10.6 × 9.6</text>
+<text x="610" y="405" font-size="10.5" fill="#666666">the Pokemon this card evolves from, in a silver frame (absent on Basic)</text>
+<rect x="586" y="411" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="422" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">12</text>
+<text x="610" y="422" font-size="12" font-weight="600" fill="#191919">Art window</text>
+<text x="876" y="422" font-size="10.5" fill="#666666" class="m">art</text>
+<text x="1126" y="422" font-size="10.5" fill="#191919" text-anchor="end" class="m">4.9, 10.4  53.6 × 31.2</text>
+<text x="610" y="436" font-size="10.5" fill="#666666">the illustration, landscape, clipped by the window</text>
+<rect x="586" y="451" width="11" height="11" fill="#008a17"/>
+<text x="604" y="461" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">TYPE  ·  18</text>
+<line x1="586" y1="467" x2="1126" y2="467" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="472" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="483" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="610" y="483" font-size="12" font-weight="600" fill="#191919">Stage label tab</text>
+<text x="876" y="483" font-size="10.5" fill="#666666" class="m">stage_badge</text>
+<text x="1126" y="483" font-size="10.5" fill="#191919" text-anchor="end" class="m">1.8, 3.8  11.8 × 3.8</text>
+<text x="610" y="497" font-size="10.5" fill="#666666">evolution stage: BASIC, STAGE 1, STAGE 2</text>
+<rect x="586" y="503" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="514" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="610" y="514" font-size="12" font-weight="600" fill="#191919">Card name</text>
+<text x="876" y="514" font-size="10.5" fill="#666666" class="m">name</text>
+<text x="1126" y="514" font-size="10.5" fill="#191919" text-anchor="end" class="m">13.4, 3.8  13.1 × 2.9</text>
+<text x="610" y="528" font-size="10.5" fill="#666666">the Pokemon's name</text>
+<rect x="586" y="534" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="545" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<text x="610" y="545" font-size="12" font-weight="600" fill="#191919">HP label</text>
+<text x="876" y="545" font-size="10.5" fill="#666666" class="m">hp_label</text>
+<text x="1126" y="545" font-size="10.5" fill="#191919" text-anchor="end" class="m">43.2, 5.4  2.2 × 3</text>
+<text x="610" y="559" font-size="10.5" fill="#666666">labels the number that follows</text>
+<rect x="586" y="565" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="576" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<text x="610" y="576" font-size="12" font-weight="600" fill="#191919">HP value</text>
+<text x="876" y="576" font-size="10.5" fill="#666666" class="m">hp_value</text>
+<text x="1126" y="576" font-size="10.5" fill="#191919" text-anchor="end" class="m">45.4, 3.8  9.2 × 3.4</text>
+<text x="610" y="590" font-size="10.5" fill="#666666">hit points</text>
+<rect x="586" y="596" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="607" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
+<text x="610" y="607" font-size="12" font-weight="600" fill="#191919">Evolves-from line</text>
+<text x="876" y="607" font-size="10.5" fill="#666666" class="m">evolves_from</text>
+<text x="1126" y="607" font-size="10.5" fill="#191919" text-anchor="end" class="m">12.2, 8.7  12.7 × 1.2</text>
+<text x="610" y="621" font-size="10.5" fill="#666666">the name of the previous stage</text>
+<rect x="586" y="627" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="638" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">15</text>
+<text x="610" y="638" font-size="12" font-weight="600" fill="#191919">Ability name</text>
+<text x="876" y="638" font-size="10.5" fill="#666666" class="m">ability_name</text>
+<text x="1126" y="638" font-size="10.5" fill="#191919" text-anchor="end" class="m">20.4, 47.6  19.5 × 3.3</text>
+<text x="610" y="652" font-size="10.5" fill="#666666">name of the Ability</text>
+<rect x="586" y="658" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="669" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">16</text>
+<text x="610" y="669" font-size="12" font-weight="600" fill="#191919">Ability effect text</text>
+<text x="876" y="669" font-size="10.5" fill="#666666" class="m">ability_text</text>
+<text x="1126" y="669" font-size="10.5" fill="#191919" text-anchor="end" class="m">5.1, 51.4  52.8 × 9.5</text>
+<text x="610" y="683" font-size="10.5" fill="#666666">rules text of the block above</text>
+<rect x="586" y="689" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="700" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">18</text>
+<text x="610" y="700" font-size="12" font-weight="600" fill="#191919">Attack 1 name</text>
+<text x="876" y="700" font-size="10.5" fill="#666666" class="m">atk1_name</text>
+<text x="1126" y="700" font-size="10.5" fill="#191919" text-anchor="end" class="m">20.3, 63.4  15.2 × 3.3</text>
+<text x="610" y="714" font-size="10.5" fill="#666666">attack name</text>
+<rect x="586" y="720" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="731" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">19</text>
+<text x="610" y="731" font-size="12" font-weight="600" fill="#191919">Attack 1 damage</text>
+<text x="876" y="731" font-size="10.5" fill="#666666" class="m">atk1_damage</text>
+<text x="1126" y="731" font-size="10.5" fill="#191919" text-anchor="end" class="m">53.4, 63.5  4.6 × 2.4</text>
+<text x="610" y="745" font-size="10.5" fill="#666666">base damage (with +, x or - modifiers when present)</text>
+<rect x="586" y="751" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="762" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">20</text>
+<text x="610" y="762" font-size="12" font-weight="600" fill="#191919">Attack effect text</text>
+<text x="876" y="762" font-size="10.5" fill="#666666" class="m">atk1_text</text>
+<text x="1126" y="762" font-size="10.5" fill="#191919" text-anchor="end" class="m">5.1, 67.3  52.8 × 7</text>
+<text x="610" y="776" font-size="10.5" fill="#666666">rules text of the block above</text>
+<rect x="586" y="782" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="793" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">21</text>
+<text x="610" y="793" font-size="12" font-weight="600" fill="#191919">Species line</text>
+<text x="876" y="793" font-size="10.5" fill="#666666" class="m">dex_text</text>
+<text x="1126" y="793" font-size="10.5" fill="#191919" text-anchor="end" class="m">9.6, 42.6  37.8 × 1.9</text>
+<text x="610" y="807" font-size="10.5" fill="#666666">National Pokedex number, category, height, weight</text>
+<rect x="586" y="813" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="824" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">23</text>
+<text x="610" y="824" font-size="12" font-weight="600" fill="#191919">Weakness label</text>
+<text x="876" y="824" font-size="10.5" fill="#666666" class="m">weakness_label</text>
+<text x="1126" y="824" font-size="10.5" fill="#191919" text-anchor="end" class="m">3.4, 76.4  5.8 × 1</text>
+<text x="610" y="838" font-size="10.5" fill="#666666">labels the weakness</text>
+<rect x="586" y="844" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="855" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">25</text>
+<text x="610" y="855" font-size="12" font-weight="600" fill="#191919">Resistance label</text>
+<text x="876" y="855" font-size="10.5" fill="#666666" class="m">resistance_label</text>
+<text x="1126" y="855" font-size="10.5" fill="#191919" text-anchor="end" class="m">19.5, 76.5  6.2 × 0.9</text>
+<text x="610" y="869" font-size="10.5" fill="#666666">labels the resistance</text>
+<rect x="586" y="875" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="886" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">28</text>
+<text x="610" y="886" font-size="12" font-weight="600" fill="#191919">Retreat label</text>
+<text x="876" y="886" font-size="10.5" fill="#666666" class="m">retreat_label</text>
+<text x="1126" y="886" font-size="10.5" fill="#191919" text-anchor="end" class="m">39.1, 76.6  4.3 × 0.9</text>
+<text x="610" y="900" font-size="10.5" fill="#666666">labels the retreat cost</text>
+<rect x="586" y="906" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="917" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">30</text>
+<text x="610" y="917" font-size="12" font-weight="600" fill="#191919">Illustrator credit</text>
+<text x="876" y="917" font-size="10.5" fill="#666666" class="m">illustrator</text>
+<text x="1126" y="917" font-size="10.5" fill="#191919" text-anchor="end" class="m">4.3, 80.9  13.2 × 1.3</text>
+<text x="610" y="931" font-size="10.5" fill="#666666">the artist, prefixed Illus.</text>
+<rect x="586" y="937" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="948" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">33</text>
+<text x="610" y="948" font-size="12" font-weight="600" fill="#191919">Collector number</text>
+<text x="876" y="948" font-size="10.5" fill="#666666" class="m">collector_no</text>
+<text x="1126" y="948" font-size="10.5" fill="#191919" text-anchor="end" class="m">9.9, 83.8  6 × 1.1</text>
+<text x="610" y="962" font-size="10.5" fill="#666666">card number / printed set total, now zero-padded to three digits</text>
+<rect x="586" y="968" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="979" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">35</text>
+<text x="610" y="979" font-size="12" font-weight="600" fill="#191919">Copyright line</text>
+<text x="876" y="979" font-size="10.5" fill="#666666" class="m">copyright</text>
+<text x="1126" y="979" font-size="10.5" fill="#191919" text-anchor="end" class="m">18.7, 85.2  25.4 × 1.6</text>
+<text x="610" y="993" font-size="10.5" fill="#666666">copyright year and the four rights holders</text>
+<rect x="586" y="999" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1010" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">36</text>
+<text x="610" y="1010" font-size="12" font-weight="600" fill="#191919">Pokedex entry</text>
+<text x="876" y="1010" font-size="10.5" fill="#666666" class="m">flavor_text</text>
+<text x="1126" y="1010" font-size="10.5" fill="#191919" text-anchor="end" class="m">25.7, 79.6  33.2 × 5.2</text>
+<text x="610" y="1024" font-size="10.5" fill="#666666">flavour text from the video games</text>
+<rect x="586" y="1039" width="11" height="11" fill="#6a4ce2"/>
+<text x="604" y="1049" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">MARKS AND SYMBOLS  ·  9</text>
+<line x1="586" y1="1055" x2="1126" y2="1055" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="1060" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1071" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<text x="610" y="1071" font-size="12" font-weight="600" fill="#191919">Type symbol</text>
+<text x="876" y="1071" font-size="10.5" fill="#666666" class="m">type_icon</text>
+<text x="1126" y="1071" font-size="10.5" fill="#191919" text-anchor="end" class="m">55.3, 3.7  4.3 × 4.3</text>
+<text x="610" y="1085" font-size="10.5" fill="#666666">the Pokemon's energy type</text>
+<rect x="586" y="1091" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1102" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">14</text>
+<text x="610" y="1102" font-size="12" font-weight="600" fill="#191919">Ability label plate</text>
+<text x="876" y="1102" font-size="10.5" fill="#666666" class="m">ability_label</text>
+<text x="1126" y="1102" font-size="10.5" fill="#191919" text-anchor="end" class="m">4.1, 47.4  14.4 × 2.8</text>
+<text x="610" y="1116" font-size="10.5" fill="#666666">marks the block as an Ability (a passive rule, not an attack)</text>
+<rect x="586" y="1122" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1133" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">17</text>
+<text x="610" y="1133" font-size="12" font-weight="600" fill="#191919">Attack 1 cost</text>
+<text x="876" y="1133" font-size="10.5" fill="#666666" class="m">atk1_cost</text>
+<text x="1126" y="1133" font-size="10.5" fill="#191919" text-anchor="end" class="m">5.1, 63.5  2 × 2.2</text>
+<text x="610" y="1147" font-size="10.5" fill="#666666">energy cost: one type symbol per energy required</text>
+<rect x="586" y="1153" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1164" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">24</text>
+<text x="610" y="1164" font-size="12" font-weight="600" fill="#191919">Weakness value</text>
+<text x="876" y="1164" font-size="10.5" fill="#666666" class="m">weakness_value</text>
+<text x="1126" y="1164" font-size="10.5" fill="#191919" text-anchor="end" class="m">10.6, 75.9  4.8 × 2.2</text>
+<text x="610" y="1178" font-size="10.5" fill="#666666">type symbol and multiplier</text>
+<rect x="586" y="1184" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1195" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">26</text>
+<text x="610" y="1195" font-size="12" font-weight="600" fill="#191919">Resistance value</text>
+<text x="876" y="1195" font-size="10.5" fill="#666666" class="m">resistance_value</text>
+<text x="1126" y="1195" font-size="10.5" fill="#191919" text-anchor="end" class="m">34.5, 77  0.2 × 0.6</text>
+<text x="610" y="1209" font-size="10.5" fill="#666666">type symbol and reduction (zone stays empty when there is none)</text>
+<rect x="586" y="1215" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1226" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">29</text>
+<text x="610" y="1226" font-size="12" font-weight="600" fill="#191919">Retreat cost</text>
+<text x="876" y="1226" font-size="10.5" fill="#666666" class="m">retreat_value</text>
+<text x="1126" y="1226" font-size="10.5" fill="#191919" text-anchor="end" class="m">45.5, 76  2 × 2.1</text>
+<text x="610" y="1240" font-size="10.5" fill="#666666">retreat cost as Colorless symbols (zero to four)</text>
+<rect x="586" y="1246" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1257" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">31</text>
+<text x="610" y="1257" font-size="12" font-weight="600" fill="#191919">Expansion symbol</text>
+<text x="876" y="1257" font-size="10.5" fill="#666666" class="m">set_mark</text>
+<text x="1126" y="1257" font-size="10.5" fill="#191919" text-anchor="end" class="m">4.1, 83.4  2.1 × 1.2</text>
+<text x="610" y="1271" font-size="10.5" fill="#666666">which expansion the card belongs to (pictogram; international cards still carry no lett…</text>
+<rect x="586" y="1277" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1288" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">32</text>
+<text x="610" y="1288" font-size="12" font-weight="600" fill="#191919">Regulation mark</text>
+<text x="876" y="1288" font-size="10.5" fill="#666666" class="m">regulation_mark</text>
+<text x="1126" y="1288" font-size="10.5" fill="#191919" text-anchor="end" class="m">7.9, 82.8  1.2 × 2</text>
+<text x="610" y="1302" font-size="10.5" fill="#666666">tournament legality block: one capital letter (D in 2020, E 2021, F 2022) in a white ro…</text>
+<rect x="586" y="1308" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="1319" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">34</text>
+<text x="610" y="1319" font-size="12" font-weight="600" fill="#191919">Rarity mark</text>
+<text x="876" y="1319" font-size="10.5" fill="#666666" class="m">rarity_mark</text>
+<text x="1126" y="1319" font-size="10.5" fill="#191919" text-anchor="end" class="m">16.4, 83.8  1.2 × 1</text>
+<text x="610" y="1333" font-size="10.5" fill="#666666">rarity: circle, diamond, star (black on regular cards)</text>
+</svg>

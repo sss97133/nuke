@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { vehicleImageGallerySource, vehicleImageColumnsForViewer, splitScanReadingColumns, withScanReadings } from './vehicleImageColumns';
+import { vehicleImageGallerySource, vehicleImageListColumns, splitScanReadingColumns, withScanReadings } from './vehicleImageColumns';
 import { createViewerScopedInflight } from './viewerScopedInflight';
 
 // PostgREST's row cap on this project (probed 2026-10-14: limit=1500 returns 1000 rows). Every page re-runs the whole
@@ -99,16 +99,16 @@ async function fetchVehicleImagesUncached<T = any>(
   // with approved publication provenance tied to this vehicle's auction event.
   // It preserves the gate for private intake and excludes rejected/unsafe rows;
   // display eligibility does not claim that vision analysis has completed.
-  const source = await vehicleImageGallerySource(selectClause);
-  const viewerColumns = await vehicleImageColumnsForViewer(selectClause);
-  // Signed out, the view redacts ai_scan_metadata for every photo of the car below the page's sort; the page reads its
-  // rows without it, then the readings of exactly its rows (one redaction each). A read naming the reading goes to the view for every viewer, signed in too.
-  const scan = (source as string) === 'vehicle_images_public' ? splitScanReadingColumns(viewerColumns) : null;
-  const columns = scan && scan.readings.length > 0 ? scan.page : viewerColumns;
+  const source = await vehicleImageGallerySource();
+  const viewerColumns = vehicleImageListColumns(selectClause);
+  // The view redacts ai_scan_metadata for every photo of the car below the page's sort; the page reads its
+  // rows without it, then the readings of exactly its rows (one redaction each).
+  const scan = splitScanReadingColumns(viewerColumns);
+  const columns = scan.readings.length > 0 ? scan.page : viewerColumns;
   const fetchPage = async (from: number, withCount: boolean, signal: AbortSignal) => {
     const result = await fetchPageRows(from, withCount).abortSignal(signal);
     if (!result.error && !signal.aborted && !Array.isArray(result.data)) throw new Error('Invalid image page.');
-    if (result.error || !scan || scan.readings.length === 0) return result;
+    if (result.error || scan.readings.length === 0) return result;
     if (signal.aborted) return result;
     assertCurrent();
     if (from === 0 && result.data?.length && !scan.addedId) {
@@ -183,7 +183,7 @@ async function fetchVehicleImagesUncached<T = any>(
   // The row cap is server configuration. If it gave fewer rows than asked while more exist, page by what it gives
   // instead of mistaking the short page for the last one.
   if (rows.length > 0 && rows.length < pageSize && total > rows.length) pageSize = rows.length;
-  if (options.requireComplete && rows.length && rows.length < total && !scan?.readings.length) {
+  if (options.requireComplete && rows.length && rows.length < total && !scan.readings.length) {
     publish({ rows: rows.slice(), coverage: { loaded: rows.length, total } });
   }
   const settle = (collected: T[]) => {

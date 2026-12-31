@@ -1,0 +1,47 @@
+{
+ "table": "public.card_production_rarity_scale",
+ "read_ast": "2026-12-30 23:01:25.197605",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "tier",
+ "row_count": 6,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/014_rows_b.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "tier": "common",
+   "mark_key": "dot",
+   "mark_description": "One dot",
+   "production_range": "[100000,)"
+  },
+  {
+   "tier": "grail",
+   "mark_key": "three_gold_stars",
+   "mark_description": "Three gold stars",
+   "production_range": "[2,100)"
+  },
+  {
+   "tier": "one_off",
+   "mark_key": "gold_rosette_one",
+   "mark_description": "Single 1 in a gold rosette",
+   "production_range": "[1,2)"
+  },
+  {
+   "tier": "rare",
+   "mark_key": "star",
+   "mark_description": "One star",
+   "production_range": "[1000,10000)"
+  },
+  {
+   "tier": "ultra",
+   "mark_key": "two_silver_stars",
+   "mark_description": "Two silver stars",
+   "production_range": "[100,1000)"
+  },
+  {
+   "tier": "uncommon",
+   "mark_key": "diamond",
+   "mark_description": "One diamond",
+   "production_range": "[10000,100000)"
+  }
+ ]
+}
