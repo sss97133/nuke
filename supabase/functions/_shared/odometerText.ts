@@ -49,3 +49,13 @@ export function isNonOdometerMention(text: string, at: number, length: number): 
   const after = text.slice(at + length, at + length + 25);
   return NOT_ODO_AFTER.test(after) || /mpg|km\/h|mph|kph/i.test(matched + after.slice(0, 4)) || NOT_ODO_BEFORE.test(before);
 }
+
+/**
+ * A listing's own qualifier on its odometer figure: "10k Miles Shown, TMU" = the odometer shows 10k and the true total
+ * is unknown ("shown, TMU"); "Miles Shown" = the reading, not verified ("shown"). Null when the text qualifies nothing.
+ */
+export function mileageClaimFrom(text: string | null | undefined): string | null {
+  const t = String(text ?? "");
+  const shown = /\b(?:shown|indicated)\b/i.test(t) && !/\bno\s+(?:mileage|miles?)\s+shown/i.test(t);
+  return /\bTMU\b|true mileage unknown/i.test(t) ? (shown ? "shown, TMU" : "TMU") : shown ? "shown" : null;
+}
