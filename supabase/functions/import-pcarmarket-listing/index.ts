@@ -1161,6 +1161,7 @@ Deno.serve(async (req: Request) => {
       const endedAlready = !listing.auctionLive && !!listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now();
       const eventStatus = listing.auctionOutcome === 'sold' ? 'sold'
         : endedAlready ? (listing.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : 'ended') : 'active';
+      const lotBid = listing.salePrice || listing.currentBid || null;
       const vehicleEventData: Record<string, any> = {
         vehicle_id: episodeVehicleId,
         source_platform: 'pcarmarket',
@@ -1170,7 +1171,10 @@ Deno.serve(async (req: Request) => {
         event_status: eventStatus,
         extraction_method: 'ssr_parse',
         extractor_version: 'import-pcarmarket-listing:2',
-        current_price: listing.salePrice || listing.currentBid || null,
+        current_price: lotBid,
+        // The same amount in both: vehicle_work_now_read shows high_bid first, and a row reused for a car's next lot kept the
+        // earlier lot's (79,250 on an open lot at 10,000). A sold lot has final_price instead.
+        ...(lotBid || eventStatus === 'active' ? { high_bid: eventStatus === 'sold' ? null : lotBid } : {}),
         // both this and metadata.currency, or neither: a page that states none leaves a stored label alone
         ...(listing.currency ? { currency_code: listing.currency, currency_source: "pcarmarket lot page: item record" } : {}),
         bid_count: listing.bidCount || null,
