@@ -28,7 +28,7 @@ CREATE TABLE public.observation_sources (id uuid PRIMARY KEY DEFAULT gen_random_
   user_row_visibility text CHECK (user_row_visibility IN ('shown', 'hidden')));
 CREATE TABLE public.field_evidence_source_type_map (raw_source_type text PRIMARY KEY, observation_source_slug text, method text NOT NULL, artifact_kind text NOT NULL, basis text NOT NULL);
 CREATE TABLE public.field_evidence (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL REFERENCES public.vehicles (id), field_name text NOT NULL, proposed_value text NOT NULL,
-  source_type text NOT NULL, source_confidence integer, extraction_context text, status text DEFAULT 'pending', raw_extraction_data jsonb, created_at timestamptz DEFAULT now(),
+  source_type text NOT NULL, source_confidence integer, extraction_context text, status text DEFAULT 'pending', raw_extraction_data jsonb, supporting_signals jsonb, created_at timestamptz DEFAULT now(),
   UNIQUE (vehicle_id, field_name, source_type, proposed_value));
 CREATE TABLE public.superseded_rows (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), source_table text NOT NULL, row_id uuid NOT NULL, row_data jsonb NOT NULL,
   superseded_at timestamptz NOT NULL DEFAULT now(), asserted_by text NOT NULL, source jsonb NOT NULL, reason text NOT NULL, restored_at timestamptz);

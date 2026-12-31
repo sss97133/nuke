@@ -525,16 +525,26 @@ async function extractWithXAI(imageUrl: string, apiKey: string): Promise<any> {
 
 // ─── MAIN HANDLER ─────────────────────────────────────────────────────────────
 
+/** Whether a reading holds an amount, a name or a note anywhere: a number other than 0, or words. */
+const saysSomething = (v: unknown): boolean =>
+  typeof v === "number" ? v !== 0 : typeof v === "string" ? v.trim() !== "" : v !== null && typeof v === "object" && Object.values(v).some(saysSomething);
+
 /**
  * The whole paper is about to be written on its photo, names and amounts included, and a photo is as open as its car. So a photo somebody sent in is closed
- * to strangers first, by the one writer of that flag, and nothing is stored when it refuses. A picture that stands on a public page, by the address it was found
- * at or by the listing it came from, stays as it is; the database tells which (is_external does not: a photo sent in by its link carries it too). No answer: it closes.
+ * to strangers first, by the one writer of that flag, and nothing is stored when it refuses. Left as they are: a photo whose reading says nothing beyond the
+ * car, and a picture that stands on a public page, by the address it was found at or by the listing it came from. The database tells which (is_external does
+ * not: a photo sent in by its link carries it too), and is asked only about a photo no person is named for, by an address that is a page's: the file name in
+ * our own storage is the sender's, and may name an auction house. No answer: it closes.
  */
-async function closePaperPhoto(supabase: any, imageId: string, photo: { source: string | null; source_url: string | null; image_url: string | null }) {
-  const { data: onPage } = await supabase.rpc("is_public_page", { p_url: photo.source_url });
-  if (onPage === true) return;
-  const { data: origin } = await supabase.rpc("classify_image_origin", { p_source: photo.source, p_url: photo.image_url });
-  if (origin === "listing") return;
+async function closePaperPhoto(supabase: any, imageId: string, photo: { source: string | null; source_url: string | null; image_url: string | null; documented_by_user_id: string | null }, reading: any) {
+  const { vehicle: _car, math_verification: _sums, ...more } = reading ?? {};
+  if (!saysSomething(more)) return;
+  const isPage = async (address: string | null) => (await supabase.rpc("is_public_page", { p_url: address })).data === true;
+  if (await isPage(photo.source_url)) return;
+  if (!photo.documented_by_user_id) {
+    const { data: origin } = await supabase.rpc("classify_image_origin", { p_source: photo.source, p_url: (await isPage(photo.image_url)) ? photo.image_url : null });
+    if (origin === "listing") return;
+  }
   const { error } = await supabase.rpc("set_image_sensitivity", {
     p_image_ids: [imageId],
     p_sensitive: true,
@@ -701,11 +711,11 @@ Deno.serve(async (req) => {
       if (store_results && imgId !== "manual") {
         const { data: currentImg, error: notRead } = await supabase
           .from("vehicle_images")
-          .select("ai_extractions, source, source_url, image_url")
+          .select("ai_extractions, source, source_url, image_url, documented_by_user_id")
           .eq("id", imgId)
           .single();
         if (notRead) throw new Error(`the photo of the paper could not be read: ${notRead.message}`);
-        await closePaperPhoto(supabase, imgId, currentImg);
+        await closePaperPhoto(supabase, imgId, currentImg, extraction);
 
         const existingExtractions = (currentImg?.ai_extractions || []).filter(
           (e: any) => e.type !== "forensic_deal_jacket"
@@ -877,11 +887,11 @@ Deno.serve(async (req) => {
           // Append to ai_extractions array
           const { data: currentImg, error: notRead } = await supabase
             .from("vehicle_images")
-            .select("ai_extractions, source, source_url, image_url")
+            .select("ai_extractions, source, source_url, image_url, documented_by_user_id")
             .eq("id", img.id)
             .single();
           if (notRead) throw new Error(`the photo of the paper could not be read: ${notRead.message}`);
-          await closePaperPhoto(supabase, img.id, currentImg);
+          await closePaperPhoto(supabase, img.id, currentImg, extraction);
 
           const existingExtractions = (currentImg?.ai_extractions || []).filter(
             (e: any) => e.type !== "forensic_deal_jacket"

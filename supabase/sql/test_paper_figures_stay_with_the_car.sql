@@ -87,11 +87,12 @@ INSERT INTO public.vehicle_price_history (id, vehicle_id, price_type, value, sou
   ('a0000000-0000-0000-0000-000000000016', c(18), 'current', 7301, 'db_trigger'), ('a0000000-0000-0000-0000-000000000017', c(17), 'sale', 7150, 'db_trigger');
 -- What a car is said to be worth now: a paper's cost, a price a page states too, a number that is no price, another car's cost, a figure with its cents, an amount only a rejected reading states, and one
 -- no paper knows.
--- c7 holds the paper's figure in two more columns, and c16 shows a price an older rule gave it. The triggers are switched past, so the lines above stay the only ones.
+-- c7 holds the paper's figure in two more columns, c16 shows a price an older rule gave it, and c1 and c11 still count as sold by one, as the live cars with such a price do. The triggers are switched past, so the lines above stay the only ones.
 SET session_replication_role = replica;
 UPDATE public.vehicles v SET current_value = x.worth FROM (VALUES (2, 22000), (4, 5000), (5, 3300), (7, 7700), (9, 12500), (18, 7300.60), (20, 5000), (21, 1111)) x (n, worth) WHERE v.id = c(x.n);
 UPDATE public.vehicles SET notes = 'sold at $7,000 cash', purchase_price = 7000, listing_url = 'https://example.com/97000' WHERE id = c(7);
 UPDATE public.vehicles SET canonical_sold_price = 30000 WHERE id = c(16);
+UPDATE public.vehicles SET canonical_outcome = 'sold' WHERE id IN (c(1), c(11));
 RESET session_replication_role;
 INSERT INTO public.vehicle_images (id, vehicle_id, image_url) VALUES ('f0000000-0000-0000-0000-000000000001', c(1), 'https://example.invalid/paper.jpg');
 INSERT INTO public.field_evidence (vehicle_id, field_name, proposed_value, source_type, source_confidence, status, raw_extraction_data) VALUES
@@ -230,7 +231,8 @@ SELECT public.t_assert(bool_and(viewer_text.describes_the_car(f)), 'these say wh
   FROM unnest(ARRAY['year', 'make', 'model', 'trim', 'series', 'vin', 'VIN ', 'body_style', 'color', 'interior_color', 'paint_code', 'engine_size', 'engine_type', 'displacement', 'horsepower', 'transmission', 'drivetrain', 'mileage', 'Odometer']) f;
 SELECT public.t_assert(NOT bool_or(viewer_text.describes_the_car(f)), 'these do not') FROM unnest(ARRAY['sale_price', 'purchase_price', 'price', 'buyer', 'buyer_name', 'seller_name', 'stock_number', 'sold_date', 'profit', 'spend:parts', '', NULL]) f;
 SELECT public.t_assert(viewer_text.amount_said(x.said) IS NOT DISTINCT FROM x.amount, coalesce(x.said, 'nothing') || ' states ' || coalesce(viewer_text.amount_said(x.said)::text, 'no amount'))
-  FROM (VALUES ('$12,500', 12500), (' $ 6,400 ', 6400), ('USD 12,500.50', 12500.50), ('8000.00', 8000), ('12 500', 12500), ('about 12-500', NULL), ('1.2.3', NULL), ('n/a', NULL), ('', NULL), (NULL, NULL)) x (said, amount);
+  FROM (VALUES ('$12,500', 12500), (' $ 6,400 ', 6400), ('USD 12,500.50', 12500.50), ('8000.00', 8000), ('12 500', 12500), ('12,500 usd', 12500), ('USD12500', 12500), ('12500USD', 12500), ('US$ 12,500', 12500), ('€12,500', 12500), ('£ 9,000', 9000), ('12500', 12500), ('-40', -40), ('about 12-500', NULL), ('12.5k', NULL), ('1e3', NULL), ('NaN', NULL),
+    ('Infinity', NULL), ('12,500 miles', NULL), ('{"amount": 12500}', NULL), ('[12500, 13000]', NULL), ('1.2.3', NULL), ('n/a', NULL), ('', NULL), (NULL, NULL)) x (said, amount);
 SELECT public.t_assert(count(*) = 4 AND bool_and(has_function_privilege('service_role', p.oid, 'EXECUTE')) AND bool_and(has_function_privilege('anon', p.oid, 'EXECUTE') = (p.proname IN ('describes_the_car', 'paper_evidence_kinds')))
     AND bool_and(has_function_privilege('authenticated', p.oid, 'EXECUTE') = (p.proname IN ('describes_the_car', 'paper_evidence_kinds'))) AND NOT bool_or(p.proacl::text ~ '[{,]=X')
     AND bool_and(p.prosecdef AND p.proconfig IS NOT DISTINCT FROM '{"search_path=public, pg_temp"}') FILTER (WHERE p.proname IN ('paper_evidence_kinds', 'retire_paper_figures')), 'who may call what, and as whom it runs')
@@ -278,8 +280,9 @@ CREATE FUNCTION public.t_brief(p jsonb) RETURNS text LANGUAGE sql AS $$
 SELECT public.t_assert(public.t_brief(said) = '01 price sale_price events1 history1 forensics, 02 events1, 03 events1, 04 worth history2 data+decomposed+ocr, 05 worth events1, 06 price, 07 sale_price, 08 history1, '
   || '11 price sale_price events1, 12 forensics, 13 sale_price, 14 price, 15 sale_price, 16 data, 18 price sale_price worth history1, 19 sale_price evidence1 data, 21 data+ocr', 'what it would do: ' || public.t_brief(said)) FROM public.t_said WHERE what = 'dry';
 SELECT public.t_assert(said -> 'refused' = jsonb_build_array(jsonb_build_object('vehicle_id', c(17), 'because', '23503 reported_spend_statements_since_event_id_fkey correct_vehicle_event_link')), 'the car it could not change, and why: ' || (said ->> 'refused')) FROM public.t_said WHERE what = 'dry';
-SELECT public.t_assert(said -> 'still_there' = jsonb_build_array(jsonb_build_object('vehicle_id', c(7), 'columns', ARRAY['notes', 'purchase_price']), jsonb_build_object('vehicle_id', c(15), 'columns', ARRAY['asking_price', 'canonical_sold_price'])),
-  'the columns that hold such a figure and are not its own: ' || (said ->> 'still_there')) FROM public.t_said WHERE what = 'dry';
+SELECT public.t_assert(said -> 'still_there' = jsonb_build_array(jsonb_build_object('vehicle_id', c(1), 'where', ARRAY['vehicle_price_history']), jsonb_build_object('vehicle_id', c(7), 'where', ARRAY['notes', 'purchase_price']),
+    jsonb_build_object('vehicle_id', c(15), 'where', ARRAY['asking_price', 'canonical_sold_price'])) AND said -> 'unread' = '[]' AND said -> 'not_public' = to_jsonb(ARRAY[c(10)]),
+  'where such a figure stands that is not its own to take: ' || (said ->> 'still_there')) FROM public.t_said WHERE what = 'dry';
 
 -- A car it cannot change stays whole, the others go on, and the answer says why without the words of the error: they can hold the amount.
 BEGIN;
@@ -294,6 +297,11 @@ SELECT public.t_assert(public.t_brief(said) = '01 price sale_price events1 histo
 SELECT public.t_assert(string_agg(e.n::text, ' ' ORDER BY e.n) = '1 8', 'only those two changed: ' || string_agg(e.n::text, ' ' ORDER BY e.n)) FROM public.t_each e WHERE e.state <> public.t_state(public.c(e.n));
 ROLLBACK;
 SELECT public.t_assert((SELECT state FROM public.t_was) = public.t_state(), 'all as before');
+
+CREATE FUNCTION public.t_shown(p jsonb) RETURNS text LANGUAGE sql AS $$
+  SELECT string_agg(right(c ->> 'vehicle_id', 2) || ' ' || (c ->> 'shown') || ' ' || coalesce(c ->> 'outcome', '-'), ', ' ORDER BY c ->> 'vehicle_id') FROM jsonb_array_elements(p -> 'changed') c $$;
+SELECT public.t_assert(public.t_shown(said) = '01 cleared unknown, 02 same sold, 03 same unknown, 04 same unknown, 05 same unknown, 06 same for_sale, 07 another amount unknown, 08 same unknown, 11 cleared unknown, '
+  || '12 same unknown, 13 cleared sold, 14 same sold, 15 same for_sale, 16 same ended, 18 cleared unknown, 19 cleared unknown, 21 same unknown', 'the price a car is shown with, and its outcome: ' || public.t_shown(said)) FROM public.t_said WHERE what = 'dry';
 
 -- For real: the figures leave the car, whatever a public page or a person states stays, and everything taken off is kept whole.
 INSERT INTO public.t_said SELECT 'real', public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(1, 21) n) || ARRAY[public.c(99)], '{"ref": "rule"}', 'why', 'test', false)::text$q$)::jsonb;
@@ -317,7 +325,7 @@ SELECT public.t_assert(string_agg(x.source_table || ' ' || x.n, ', ' ORDER BY x.
   FROM (SELECT s.source_table, count(*) AS n, bool_and(s.asserted_by = 'test' AND s.source = '{"ref": "rule"}' AND s.reason = 'why') AS said FROM public.superseded_rows s GROUP BY 1) x;
 SELECT public.t_assert(bool_and(s.row_data ->> 'id' = s.row_id::text AND s.row_data ? CASE s.source_table WHEN 'field_evidence' THEN 'proposed_value' WHEN 'vehicle_price_history' THEN 'value' ELSE 'metadata' END)
   AND bool_or(s.row_id = 'e0000000-0000-0000-0000-000000000001' AND s.row_data -> 'metadata' = '{"k": 1}') AND bool_or(s.row_data ->> 'proposed_value' = '$4,150'), 'the rows themselves are kept whole') FROM public.superseded_rows s WHERE s.source_table <> 'vehicles';
-SELECT public.t_assert(bool_and((SELECT count(*) = 11 AND bool_and(k.key = 'origin_metadata' OR k.value IS NOT DISTINCT FROM b.row -> k.key) FROM jsonb_each(s.row_data) k)), 'the fourteen cars'' own ten values are kept as they were')
+SELECT public.t_assert(bool_and((SELECT count(*) = 13 AND bool_and(k.key = 'origin_metadata' OR k.value IS NOT DISTINCT FROM b.row -> k.key) FROM jsonb_each(s.row_data) k)), 'the fourteen cars'' own twelve values are kept as they were')
   FROM public.superseded_rows s JOIN public.t_before b ON b.id = s.row_id WHERE s.source_table = 'vehicles';
 SELECT public.t_assert(s.row_data -> 'origin_metadata' = (b.row -> 'origin_metadata') - 'import' - 'colour_note', 'the import records are kept whole: ' || (s.row_data ->> 'origin_metadata'))
   FROM public.superseded_rows s JOIN public.t_before b ON b.id = s.row_id WHERE s.source_table = 'vehicles' AND s.row_id IN (public.c(1), public.c(4), public.c(16), public.c(21));
@@ -334,6 +342,45 @@ SELECT public.t_assert(public.t_line(74) ~ '^[1-9][0-9]* looked at, 0 read$' AND
 -- A second run finds nothing to do.
 DELETE FROM public.t_was; INSERT INTO public.t_was SELECT public.t_state();
 SELECT public.t_assert(public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(1, 21) n), '{"ref": "rule"}', 'why', 'test', false) ->> 'cars'$q$) = '0' AND (SELECT state FROM public.t_was) = public.t_state(), 'a second run changes nothing');
+-- Ten more cars. c22 a page's reading states the price, with no event beside it; c23 such a reading is withdrawn, a copy lies in our own storage and an e-mail names a page; c24 prices no one can
+-- read; c25 not public, c26 deleted; c27 sold, with another amount in an ad; c28 the figure on an event no page is named for and as a dealer typed it; c29 the same number as a weight, a lot, a count and
+-- in the owner's books, and on another car's event; c30 a small one that is asked too, and a number in the notes; c31 one that can be read beside one that cannot.
+BEGIN;
+DO $$ BEGIN PERFORM register_sale_correction_context(c(n), 'fixture', 'fixture') FROM generate_series(22, 31) n; END $$;
+INSERT INTO public.vehicles (id, is_public, deleted_at, year, make, model, source, sale_status, price, sale_price, asking_price, origin_metadata)
+SELECT c(x.n), x.n <> 25, CASE x.n WHEN 26 THEN now() END, 1970 + x.n, 'Ford', 'Bronco', 'deal_jacket_ocr', x.status, x.price, x.sale, x.asking, x.rec::jsonb FROM (VALUES (22, 'available', 22500, 22500, NULL, '{}'),
+  (23, 'available', 23500, 23500, NULL, '{}'), (24, 'available', 12400, 12400, NULL, '{"deal_jacket_forensics": {"image_id": "i-24", "sale_price": {"amount": 12400}}, "deal_jacket_data": {"purchase_cost": "9,000 or 9,500", "sale_price": "n/a"}}'),
+  (25, 'available', 2600, 2600, NULL, '{"deal_jacket_data": {"sale_price": 2600}}'), (26, 'available', 2700, 2700, NULL, '{"deal_jacket_data": {"sale_price": 2700}}'), (27, 'sold', 14900, 12700, NULL, '{}'), (28, 'available', 2800, NULL, NULL, '{}'),
+  (29, 'available', 5600, NULL, NULL, '{}'), (30, 'available', 450, NULL, 450, '{}'), (31, 'available', 12300, NULL, NULL, '{"deal_jacket_data": {"image_id": "i-31", "sale_price": "12.3k"}}')) x (n, status, price, sale, asking, rec);
+INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, current_price, final_price) VALUES (c(27), 'craigslist', 'https://reno.craigslist.org/cto/27.html', 14900, NULL), (c(28), 'bat', NULL, NULL, 2800), (c(30), 'bat', NULL, NULL, 5600);
+UPDATE public.vehicles SET notes = '450' WHERE id = c(30);
+DELETE FROM public.vehicle_price_history WHERE vehicle_id = ANY (ARRAY(SELECT c(n) FROM generate_series(22, 31) n));
+INSERT INTO public.vehicle_price_history (vehicle_id, price_type, value, source) VALUES (c(28), 'sale', 2800, 'dealer_input'), (c(29), 'current', 5600, 'user'), (c(29), 'purchase', 5600, 'db_trigger'), (c(31), 'purchase', 12300, 'db_trigger');
+INSERT INTO public.field_evidence (vehicle_id, field_name, proposed_value, source_type, source_confidence, status, supporting_signals)
+SELECT c(x.n), x.field, x.said, x.kind, 90, x.status, CASE WHEN x.page IS NOT NULL THEN jsonb_build_array(jsonb_build_object('url', x.page)) END FROM (VALUES
+  (22, 'sale_price', '22500', 'deal_jacket_ocr_listing', 'accepted', NULL), (22, 'sale_price', '$22,500', 'bat_listing', 'accepted', 'https://bringatrailer.com/listing/example-22'),
+  (23, 'sale_price', '23500', 'deal_jacket_ocr_listing', 'accepted', NULL), (23, 'sale_price', '$23,500', 'bat_listing', 'superseded', 'https://bringatrailer.com/listing/example-23'), (23, 'winning_bid', '23500', 'bat_listing', 'rejected_wrong_car', 'https://bringatrailer.com/listing/example-23b'),
+  (23, 'sale_price', '23,500', 'user-submission_listing', 'accepted', 'https://project.supabase.co/storage/v1/object/public/papers/23.jpg'), (23, 'total_cost', '23500', 'email_receipt', 'accepted', 'https://shop.example.com/receipt/23'), (23, 'lot_number', '23500', 'bat_listing', 'accepted', 'https://bringatrailer.com/listing/example-23c'),
+  (25, 'sale_price', '2600', 'deal_jacket_ocr_listing', 'accepted', NULL), (26, 'sale_price', '2700', 'deal_jacket_ocr_listing', 'accepted', NULL), (27, 'sale_price', '12700', 'deal_jacket_ocr_listing', 'accepted', NULL), (28, 'sale_price', '2800', 'deal_jacket_ocr_listing', 'accepted', NULL),
+  (29, 'sale_price', '5600', 'deal_jacket_ocr_listing', 'accepted', NULL), (29, 'gvwr', '5,600', 'bat_listing', 'accepted', NULL), (29, 'lot_number', '5600', 'bat_listing', 'accepted', NULL), (29, 'production_count', '5600', 'user_input', 'accepted', NULL), (29, 'spend:purchase:2026-01-02', '5600.00', 'quickbooks', 'accepted', NULL),
+  (30, 'sale_price', '450', 'deal_jacket_ocr_listing', 'accepted', NULL), (31, 'sale_price', '12300', 'deal_jacket_ocr_listing', 'accepted', NULL)) x (n, field, said, kind, status, page);
+CREATE TABLE public.t_ten AS SELECT c(n) AS id, public.t_state(c(n)) AS state FROM generate_series(22, 31) n;
+-- The watch sees the two the writer clears a sale price of (c23, c27): not c22, whose page states it, nor the two that are not public.
+SELECT public.t_assert(public.t_line(76) = '2 looked at, 4 read', 'line 76 among the ten: ' || public.t_line(76));
+INSERT INTO public.t_said SELECT 'ten dry', public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(22, 31) n), '{"ref": "rule"}', 'why', 'test')::text$q$)::jsonb;
+SELECT public.t_assert(bool_and(n.state = public.t_state(n.id)), 'a dry run over the ten writes nothing') FROM public.t_ten n;
+INSERT INTO public.t_said SELECT 'ten', public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(22, 31) n), '{"ref": "rule"}', 'why', 'test', false)::text$q$)::jsonb;
+SELECT public.t_assert(count(DISTINCT said - 'dry_run') = 1, 'and says what the run does') FROM public.t_said WHERE what LIKE 'ten%';
+SELECT public.t_assert(public.t_brief(said) = '23 price sale_price evidence1, 27 sale_price, 28 price, 29 price, 30 price, 31 price' AND said -> 'refused' = '[]', 'the ten: ' || said::text) FROM public.t_said WHERE what = 'ten';
+SELECT public.t_assert(public.t_shown(said) = '23 cleared unknown, 27 another amount sold, 28 cleared unknown, 29 cleared unknown, 30 same for_sale, 31 cleared unknown', 'what they are shown with afterwards: ' || public.t_shown(said)) FROM public.t_said WHERE what = 'ten';
+SELECT public.t_assert(said -> 'still_there' = jsonb_build_array(jsonb_build_object('vehicle_id', c(28), 'where', ARRAY['vehicle_events', 'vehicle_price_history']), jsonb_build_object('vehicle_id', c(29), 'where', ARRAY['vehicle_price_history']),
+    jsonb_build_object('vehicle_id', c(30), 'where', ARRAY['asking_price', 'canonical_sold_price'])) AND said -> 'unread' = jsonb_build_array(jsonb_build_object('vehicle_id', c(24), 'prices', 2), jsonb_build_object('vehicle_id', c(31), 'prices', 1))
+  AND said -> 'not_public' = to_jsonb(ARRAY[c(25), c(26)]) AND said::text !~ '22500|23500|12400|9,?000|2600|2700|14900|12700|2800|5600|450|12300', 'and what a person has to look at: ' || (said - 'changed')::text) FROM public.t_said WHERE what = 'ten';
+SELECT public.t_assert(string_agg(right(n.id::text, 2), ' ' ORDER BY n.id) = '22 24 25 26', 'the cars that stay whole: ' || string_agg(right(n.id::text, 2), ' ' ORDER BY n.id)) FROM public.t_ten n WHERE n.state = public.t_state(n.id);
+SELECT public.t_assert(v.origin_metadata = '{"deal_jacket_data": {"image_id": "i-31", "sale_price": "12.3k"}}', 'a record with a price no one can read stays: ' || v.origin_metadata::text) FROM public.vehicles v WHERE v.id = c(31);
+SELECT public.t_assert(public.t_line(76) = '0 looked at, 0 read', 'and none after the run: ' || public.t_line(76));
+SELECT public.t_reads('service', c(23), 'lot_number=23500, sale_price=$23,500, sale_price=23500, total_cost=23500, winning_bid=23500'), public.t_reads('service', c(29), 'gvwr=5,600, lot_number=5600, production_count=5600, sale_price=5600, spend:purchase:2026-01-02=5600.00');
+ROLLBACK;
 -- A price a paper alone states that lands on a public car again makes the watch ring, with its cents or without.
 BEGIN;
 DO $$ BEGIN PERFORM register_sale_correction_context(c(3), 'x', 'x'), register_sale_correction_context(c(18), 'x', 'x'); UPDATE vehicles SET sale_price = 8000 WHERE id = c(3); UPDATE vehicles SET sale_price = 7301 WHERE id = c(18);

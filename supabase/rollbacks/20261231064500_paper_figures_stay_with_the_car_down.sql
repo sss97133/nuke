@@ -30,8 +30,14 @@ BEGIN
   END IF;
 END $guard$;
 
-DO $policy$
-DECLARE v_try int := 0;
+-- The policy, the reader's lines and the copy's hash go together: broken off between them, a second run would find a copy that agrees with no rules and leave it ringing.
+-- Only a copy that agreed with the live rules before is moved to them; one that did not goes on ringing.
+DO $together$
+DECLARE
+  v_try int := 0;
+  v_def text := pg_get_functiondef('public.get_field_provenance(uuid,text)'::regprocedure);
+  c_added text := E'      -- paper_figures_v1: field_evidence_paper_read, the table''s own rule, likewise.\n'
+    || E'      and ((select privileged from viewer) or viewer_text.describes_the_car(fe.field_name) or coalesce(fe.source_type,'''') <> all ((select viewer_text.paper_evidence_kinds())::text[]))\n';
 BEGIN
   LOOP
     BEGIN
@@ -43,27 +49,14 @@ BEGIN
       PERFORM pg_sleep(1);
     END;
   END LOOP;
-END $policy$;
-
-DO $reader$
-DECLARE
-  v_def text := pg_get_functiondef('public.get_field_provenance(uuid,text)'::regprocedure);
-  c_added text := E'      -- paper_figures_v1: field_evidence_paper_read, the table''s own rule, likewise.\n'
-    || E'      and ((select privileged from viewer) or viewer_text.describes_the_car(fe.field_name) or coalesce(fe.source_type,'''') <> all ((select viewer_text.paper_evidence_kinds())::text[]))\n';
-BEGIN
   IF position(c_added IN v_def) > 0 THEN EXECUTE replace(v_def, c_added, ''); END IF;
-END $reader$;
-
--- Only a copy that agreed with the live rules before is moved to them; one that did not goes on ringing.
-DO $copies$
-BEGIN
   IF to_regclass('public.private_row_policy_copies') IS NULL THEN RETURN; END IF;
   UPDATE public.private_row_policy_copies c
      SET recorded_hash = h.policy_hash, recorded_at = now(), note = replace(c.note, ' | 20261231064500 adds field_evidence_paper_read', '')
     FROM public.private_row_policy_hash('field_evidence', $q$p.cmd IN ('SELECT', 'ALL')$q$) h
    WHERE c.reader = 'get_field_provenance(uuid,text)' AND c.relation = 'field_evidence' AND c.policy_filter = $q$p.cmd IN ('SELECT', 'ALL')$q$ AND c.active
      AND c.recorded_hash = current_setting('paper_figures.agreed', true) AND c.recorded_hash <> h.policy_hash AND position(' | 20261231064500 adds field_evidence_paper_read' IN c.note) > 0;
-END $copies$;
+END $together$;
 
 DELETE FROM public.private_row_probes WHERE owner_lane = 'dealer-papers';
 DELETE FROM public.done_check_runs WHERE key = 'paper-figures-patch-in-place';
