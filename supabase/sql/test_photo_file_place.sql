@@ -1,4 +1,4 @@
--- Contract: 20261231142300_photo_file_place. A photo whose file lands goes in line; files are handed out uploads first and
+-- Contract: 20261231142300_photo_file_place and 20261231193700_photo_file_place_every_photo. A photo whose file lands goes in line; files are handed out uploads first and
 -- within the daily bytes; the way back, and a place the row lacks, are kept before a file may count as done; "clean" needs
 -- the store's own word and no earlier version left; the file keeps its owner; only the owner reads the way back.
 -- The taught functions are tested on their real bodies in test_wrong_byte_image_holds, test_library_file_keys (the Mac
@@ -57,6 +57,8 @@ SELECT 'vehicle-photos', 'f/' || n || '.jpg', :'u', jsonb_build_object('size', 1
 
 \ir ../migrations/20261231142300_photo_file_place.sql
 \ir ../migrations/20261231142300_photo_file_place.sql
+\ir ../migrations/20261231193700_photo_file_place_every_photo.sql
+\ir ../migrations/20261231193700_photo_file_place_every_photo.sql
 SELECT t_assert((SELECT count(*) FROM photo_file_place_work) = 0 AND (SELECT count(*) FROM cron.job) = 2
   AND (SELECT failure_is_signal FROM job_registry WHERE jobname = 'photo-file-place-watch')
   AND NOT (SELECT failure_is_signal FROM job_registry WHERE jobname = 'photo-file-place'), 'applied twice: two registered jobs, an empty line');
@@ -64,9 +66,9 @@ SELECT t_assert((SELECT config_value = '{"enabled": false, "daily_bytes": 500000
 UPDATE platform_config SET config_value = config_value || '{"enabled": true}' WHERE config_key = 'photo_file_place';
 
 -- who may do what
-SELECT t_assert((SELECT count(*) = 11 AND bool_and(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+SELECT t_assert((SELECT count(*) = 12 AND bool_and(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE'))
   FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (p.proname LIKE 'photo\_file\_%' OR p.proname IN ('photo_copy_matches', 'photo_first_etag'))),
-  'none of the eleven functions answers a visitor or a signed-in account');
+  'none of the twelve functions answers a visitor or a signed-in account');
 SELECT t_assert(NOT has_table_privilege('anon', 'photo_file_place_cuts', 'SELECT') AND NOT has_table_privilege('anon', 'photo_file_place_work', 'SELECT')
   AND NOT has_table_privilege('authenticated', 'photo_file_place_work', 'SELECT') AND has_column_privilege('authenticated', 'photo_file_place_cuts', 'cuts', 'SELECT')
   AND NOT has_column_privilege('authenticated', 'photo_file_place_cuts', 'latitude', 'SELECT') AND NOT has_column_privilege('anon', 'photo_file_place_cuts', 'cuts', 'SELECT')
@@ -147,7 +149,7 @@ SELECT t_assert(t_refused($q$SELECT photo_file_place_keep('vehicle-photos', 'f/5
 SELECT photo_file_place_keep('vehicle-photos', 'f/1.jpg', t_read(1));
 RESET ROLE;
 SELECT t_assert((SELECT count(*) = 2 AND bool_and(user_id = :'u') FROM photo_file_place_cuts), 'one record per file, its owner''s');
-SELECT t_assert((SELECT count(*) = 3 AND bool_and(latitude = 12.5 AND longitude = -45.26) FROM vehicle_images WHERE id IN (t_id(5), t_id(52), t_id(10))), 'the place is on the rows that had none');
+SELECT t_assert((SELECT count(*) = 3 FROM vehicle_images WHERE id IN (t_id(5), t_id(52), t_id(10)) AND latitude = 12.5 AND longitude = -45.26), 'the place is on the rows that had none');
 SELECT t_assert((SELECT bool_and(latitude IS NULL) FROM vehicle_images WHERE id IN (t_id(51), t_id(53), t_id(55))), 'not on a row of other bytes, not on another person''s, not on one held as wrong');
 SELECT t_assert((SELECT latitude = 1.001 FROM vehicle_images WHERE id = t_id(1)), 'a place that is there is never changed');
 
@@ -163,7 +165,10 @@ SELECT photo_file_place_settle('vehicle-photos', 'f/5.jpg', 'no_place');
 SELECT t_assert((SELECT bool_and(state = 'clean') FROM photo_file_place_work WHERE object_name = 'f/5.jpg'), 'a second reading finds none in a clean file: it stays clean');
 UPDATE storage.objects SET metadata = metadata || '{"eTag": "\"abc-2\""}' WHERE name = 'f/1.jpg';
 SELECT t_assert(NOT photo_file_place_settle('vehicle-photos', 'f/1.jpg', 'clean') AND NOT photo_file_place_settle('vehicle-photos', 'f/1.jpg', 'clean', NULL, NULL, t_sha('o1'))
+  AND photo_first_etag('vehicle-photos', 'f/1.jpg', '"abc-2"') = '"abc-2"'
   AND photo_file_place_settle('vehicle-photos', 'f/1.jpg', 'clean', NULL, NULL, t_sha('c1')), 'stored in parts: by the hash of the file read back');
+SELECT t_assert(photo_first_etag('vehicle-photos', 'f/1.jpg', '"abc-2"') = '"' || md5('o1') || '"' AND photo_first_etag('vehicle-photos', 'f/1.jpg', '"abd-2"') = '"abd-2"'
+  AND (SELECT clean_etag = '"' || md5('c5') || '"' FROM photo_file_place_cuts WHERE object_name = 'f/5.jpg'), 'then the store''s own fingerprint of it leads back to the file that landed');
 SELECT photo_file_place_settle('vehicle-photos', 'f/2.jpg', 'no_place', NULL, 512), photo_file_place_settle('vehicle-photos', 'f/3.jpg', 'waiting', 'stopped');
 SELECT t_assert((SELECT state = 'no_place' AND bytes_read = 512 FROM photo_file_place_work WHERE image_id = t_id(2)), 'a file that names no place, at what it cost');
 SELECT t_assert((SELECT state = 'waiting' AND reason = 'stopped' AND settled_at IS NULL FROM photo_file_place_work WHERE image_id = t_id(3)), 'a try that failed stays in line');
@@ -248,6 +253,40 @@ UPDATE photo_file_place_work SET state = 'waiting', due_at = now() - interval '1
 SELECT t_assert((SELECT count(*) = 1 AND bool_and(byte_size IS NULL) FROM photo_file_place_next(20)), 'a deleted file has no size');
 SELECT t_assert((SELECT owner_id IS NULL FROM storage.objects WHERE version = 'gone'), 'and its marker gets no owner');
 
+-- photos by their id: 70 and 75 name nobody, 71 and 76 are marked external and 76 is the file of 75; 72 is stored elsewhere, the store does not hold 73
+INSERT INTO vehicle_images (id, user_id, image_url, is_external, vehicle_id) VALUES (t_id(70), NULL, t_url(70), false, 'c0000000-0000-4000-8000-000000000001'),
+  (t_id(71), :'u', t_url(71), true, NULL), (t_id(72), NULL, 'https://example.test/72.jpg', false, NULL), (t_id(73), NULL, t_url(73), false, NULL),
+  (t_id(75), NULL, t_url(75), false, NULL), (t_id(76), :'u', t_url(75), true, NULL);
+INSERT INTO storage.objects (bucket_id, name, metadata)
+SELECT 'vehicle-photos', 'f/' || n || '.jpg', jsonb_build_object('size', 1000 * n, 'eTag', '"' || md5('o' || n) || '"', 'mimetype', 'image/jpeg', 'cacheControl', '3600') FROM unnest('{70,71,75}'::int[]) n;
+SELECT t_assert(NOT EXISTS (SELECT FROM photo_file_place_work WHERE image_id IN (t_id(70), t_id(71), t_id(75), t_id(76))), 'fixture: none of them goes in line by itself');
+SET ROLE service_role;
+SELECT t_assert(photo_file_place_line_up_photos(ARRAY[t_id(70), t_id(71), t_id(72), t_id(73), t_id(75), t_id(76), t_id(5)]) = 4
+  AND photo_file_place_line_up_photos(ARRAY[t_id(70)]) = 0 AND photo_file_place_line_up_photos('{}') = 0, 'whoever the row names, once, and only a file the store holds');
+SELECT photo_file_place_keep('vehicle-photos', 'f/70.jpg', t_read(70)), photo_file_place_keep('vehicle-photos', 'f/75.jpg', t_read(75));
+RESET ROLE;
+SELECT t_assert((SELECT user_id IS NULL AND on_public_car AND NOT is_upload AND state = 'waiting' FROM photo_file_place_work WHERE image_id = t_id(70))
+  AND (SELECT user_id IS NULL FROM photo_file_place_cuts WHERE object_name = 'f/70.jpg') AND (SELECT user_id = :'u' FROM photo_file_place_cuts WHERE object_name = 'f/75.jpg'),
+  'nobody is claimed; a file two rows share is kept for the one that names an account');
+SELECT t_assert((SELECT array_agg(t_no(id)) = '{76}' FROM vehicle_images WHERE id IN (t_id(70), t_id(75), t_id(76)) AND (latitude IS NOT NULL OR longitude IS NOT NULL))
+  AND (SELECT latitude = 12.5 AND longitude = -45.26 FROM photo_file_place_cuts WHERE object_name = 'f/70.jpg'), 'a row that names nobody gets no place; it stays with the way back');
+UPDATE photo_file_place_work SET due_at = CASE WHEN user_id IS NULL THEN now() - interval '1 minute' ELSE now() + interval '1 day' END;
+SELECT t_assert((SELECT array_agg(object_name) FROM photo_file_place_next(20)) = '{f/70.jpg,f/75.jpg}', 'they are handed out like the others');
+SET ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub": "00000000-0000-4000-9000-00000000000a"}', false);
+SELECT t_assert((SELECT count(*) FROM photo_file_place_cuts WHERE object_name = 'f/75.jpg') = 1 AND (SELECT count(*) FROM photo_file_place_cuts WHERE object_name = 'f/70.jpg') = 0,
+  'a way back that names nobody is read by no account');
+RESET ROLE;
+
+-- files that were done before the store's fingerprint was noted get it from the store, those that are not done do not
+UPDATE storage.objects SET metadata = metadata || jsonb_build_object('eTag', '"' || md5('c75') || '"') WHERE name = 'f/75.jpg';
+SELECT t_assert(photo_file_place_settle('vehicle-photos', 'f/75.jpg', 'clean'), 'fixture: 75 is done');
+UPDATE storage.objects SET metadata = metadata || jsonb_build_object('size', CASE name WHEN 'f/5.jpg' THEN 5000 ELSE 7 END) WHERE name IN ('f/5.jpg', 'f/75.jpg');   -- another file lies at 75 by now
+UPDATE photo_file_place_cuts SET clean_etag = NULL;
+\ir ../migrations/20261231193700_photo_file_place_every_photo.sql
+SELECT t_assert((SELECT clean_etag FROM photo_file_place_cuts WHERE object_name = 'f/1.jpg') = '"abc-2"' AND (SELECT count(*) FROM photo_file_place_cuts WHERE clean_etag IS NOT NULL) = 1,
+  'only where the file is done, of the same length, and has one record');
+
 -- a taught function this file was not written for stops the whole migration
 CREATE OR REPLACE FUNCTION public.receipt_file_content_key(text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RETURN 'something else'; END $$;
 DELETE FROM platform_config;
@@ -260,9 +299,14 @@ UPDATE photo_file_place_work SET state = 'waiting', attempts = 0, due_at = now()
 SELECT t_assert((SELECT count(*) FROM photo_file_place_next(20)) = 1, 'before the undo a file is handed out');
 UPDATE photo_file_place_work SET due_at = now() - interval '1 minute' WHERE image_id = t_id(6);
 
+-- undo of the second file: what names nobody leaves the line, its way back stays, and the store's fingerprint is still known
+\ir ../rollbacks/20261231193700_photo_file_place_every_photo_down.sql
+SELECT t_assert(to_regprocedure('public.photo_file_place_line_up_photos(uuid[])') IS NULL AND NOT EXISTS (SELECT FROM photo_file_place_work WHERE user_id IS NULL AND state = 'waiting')
+  AND (SELECT count(*) FROM photo_file_place_cuts WHERE user_id IS NULL) = 1 AND photo_first_etag('vehicle-photos', 'f/1.jpg', '"abc-2"') = '"' || md5('o1') || '"', 'the way back outlives the line');
+
 -- undo: the line stops; the way back and the two questions stay
 \ir ../rollbacks/20261231142300_photo_file_place_down.sql
 INSERT INTO vehicle_images (id, user_id, image_url) VALUES (t_id(60), :'u', t_url(60));
 SELECT t_assert(NOT EXISTS (SELECT FROM cron.job) AND NOT EXISTS (SELECT FROM photo_file_place_work WHERE image_id = t_id(60)) AND (SELECT count(*) FROM photo_file_place_next(20)) = 0
-  AND (SELECT count(*) FROM photo_file_place_cuts) = 5 AND photo_copy_matches(t_sha('c5'), t_sha('o5')), 'undo stops the line and keeps the way back');
+  AND (SELECT count(*) FROM photo_file_place_cuts) = 7 AND photo_copy_matches(t_sha('c5'), t_sha('o5')), 'undo stops the line and keeps the way back');
 SELECT 'test_photo_file_place: ok' AS result;
