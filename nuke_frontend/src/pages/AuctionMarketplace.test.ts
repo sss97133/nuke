@@ -34,3 +34,10 @@ it('includes only finite ended clocks within the stated recent window',()=>{
  }
  expect(recentAuctionEnd('2026-11-08T17:36:30Z',NaN)).toBeNull();
 });
+
+it('keeps a day-only lot through its sale day and drops it after', () => {
+  const day = { ...event('mecum', 'https://www.mecum.com/lots/1/'), end_time: new Date(now - 6 * 3600000).toISOString(), sale_day: '2026-01-01' };
+  expect(mergeMarketplaceAuctions([day], board([]), [], now)).toHaveLength(1);
+  expect(mergeMarketplaceAuctions([{ ...day, sale_day: null }], board([]), [], now)).toHaveLength(0);
+  expect(mergeMarketplaceAuctions([{ ...day, end_time: new Date(now - 25 * 3600000).toISOString() }], board([]), [], now)).toHaveLength(0);
+});

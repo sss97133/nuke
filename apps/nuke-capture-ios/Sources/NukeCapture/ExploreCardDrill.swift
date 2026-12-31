@@ -205,7 +205,7 @@ struct ExploreSourceSheet: View {
                     let venue = EvidenceWords.source(label: item.source, url: listingURL)
                     HStack(spacing: 12) {
                         if let url = item.sourceLogoURL {
-                            NukeSourceLogo(url: url, name: item.source, height: 32, plainFallback: true, bare: true)
+                            NukeSourceLogo(url: url, name: item.source, height: 32)
                                 .frame(maxWidth: 75)
                         }
                         VStack(alignment: .leading) {
@@ -222,7 +222,9 @@ struct ExploreSourceSheet: View {
                             LabeledContent("First seen by Nuke", value: ExploreAnalytics.ago(date, now: now))
                         }
                         if let price = item.amount, price > 0, !item.liveStatusUnavailable {
-                            LabeledContent(item.amountLabel, value: LiveBoardView.bidNumber(price))
+                            LabeledContent(item.amountLabel, value: LiveMoney.text(price, currency: item.currency))
+                        } else if item.noBidsYet {
+                            LabeledContent(item.amountLabel, value: item.displayedAmount)
                         }
                         if let disclosure = item.offerDisclosure {
                             LabeledContent("Listing", value: disclosure)
@@ -305,9 +307,9 @@ struct ExploreClockSheet: View {
                     } else {
                         EvidenceSheetHeader(eyebrow: "Auction clock", title: "Close time not recorded")
                     }
-                    // vehicle_pulse carries a vehicle-level counter, not an
-                    // auction-episode count. It cannot qualify this listing.
-                    drillLine("Bid count", "Unavailable for this listing")
+                    // The lot's own reader, or nothing. vehicle_pulse carries a vehicle-level
+                    // counter, not an auction-episode count. It cannot qualify this listing.
+                    drillLine("Bid count", item.bidCount.map(String.init) ?? (item.noBidsYet ? "0" : "Unavailable for this listing"))
                     if let url = WebLink.url(item.link?.absoluteString) {
                         Link(destination: url) {
                             Label("Open auction", systemImage: "arrow.up.right.square")

@@ -200,12 +200,37 @@ enum VisionEngine {
         let maxCoreConfidence: Float
     }
 
-    static func classify(_ cg: CGImage) -> Classification? {
-        let request = VNClassifyImageRequest()
-        request.revision = VNClassifyImageRequestRevision2
-        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        do { try handler.perform([request]) } catch { return nil }
-        guard let observations = request.results else { return nil }
+    /// The local viewer needs both checks even when Vision cannot create its default
+    /// compute context. Retry a failed request once, with the same revision and pixels,
+    /// on a supported CPU. No retry for other clients (including upload triage).
+    private static func check<Request: VNImageBasedRequest>(
+        _ cg: CGImage, library: Bool, make: () -> Request
+    ) throws -> Request {
+        func run(_ request: Request) throws -> Request {
+            try VNImageRequestHandler(cgImage: cg, options: [:]).perform([request])
+            return request
+        }
+        do { return try run(make()) } catch {
+            guard library, !Task.isCancelled else { throw error }
+            let retry = make()
+            guard let cpu = try retry.supportedComputeStageDevices[.main]?.first(where: {
+                if case .cpu = $0 { return true }
+                return false
+            }) else { throw error }
+            retry.setComputeDevice(cpu, for: .main)
+            return try run(retry)
+        }
+    }
+
+    static func classify(_ cg: CGImage) -> Classification? { classify(cg, library: false) }
+
+    private static func classify(_ cg: CGImage, library: Bool) -> Classification? {
+        let request: VNClassifyImageRequest? = try? check(cg, library: library) {
+            let input = VNClassifyImageRequest()
+            input.revision = VNClassifyImageRequestRevision2
+            return input
+        }
+        guard let observations = request?.results else { return nil }
         let results = observations
             .filter { $0.confidence > 0.02 }
             .sorted { $0.confidence > $1.confidence }
@@ -240,15 +265,22 @@ enum VisionEngine {
         }
     }
 
+    private static let prominentFaceArea: CGFloat = 0.045
+
     /// True when a human face occupies a meaningful share of the frame — a
     /// person-centric photo, not a worker incidentally in a wide garage shot.
     /// `minAreaFraction` is the bbox area fraction: a distant bystander stays
     /// under it, a selfie/portrait trips it. A failed detector is unknown.
-    static func detectProminentFace(_ cg: CGImage, minAreaFraction: CGFloat = 0.045) throws -> Bool {
-        let request = VNDetectFaceRectanglesRequest()
-        request.revision = VNDetectFaceRectanglesRequestRevision3
-        let handler = VNImageRequestHandler(cgImage: cg, options: [:])
-        try handler.perform([request])
+    static func detectProminentFace(_ cg: CGImage, minAreaFraction: CGFloat = prominentFaceArea) throws -> Bool {
+        try detectProminentFace(cg, minAreaFraction: minAreaFraction, library: false)
+    }
+
+    private static func detectProminentFace(_ cg: CGImage, minAreaFraction: CGFloat, library: Bool) throws -> Bool {
+        let request: VNDetectFaceRectanglesRequest = try check(cg, library: library) {
+            let input = VNDetectFaceRectanglesRequest()
+            input.revision = VNDetectFaceRectanglesRequestRevision3
+            return input
+        }
         guard let faces = request.results else { throw TriageFailure.faceDetectorUnavailable }
         // VNFaceObservation.boundingBox is normalized [0,1] in image space;
         // width*height is the fraction of the frame the face covers.
@@ -259,7 +291,7 @@ enum VisionEngine {
 
     /// Existing local-review callers still use a Boolean face result. Upload
     /// triage uses detectProminentFace directly so a failed read remains pending.
-    static func hasProminentFace(_ cg: CGImage, minAreaFraction: CGFloat = 0.045) -> Bool {
+    static func hasProminentFace(_ cg: CGImage, minAreaFraction: CGFloat = prominentFaceArea) -> Bool {
         (try? detectProminentFace(cg, minAreaFraction: minAreaFraction)) ?? false
     }
 
@@ -393,8 +425,8 @@ enum VisionEngine {
         }
         guard let cg else { return nil }
         return await Task.detached(priority: .utility) {
-            guard let cls = classify(cg) else { return nil }
-            guard let face = try? detectProminentFace(cg) else { return nil }
+            guard let cls = classify(cg, library: true),
+                  let face = try? detectProminentFace(cg, minAreaFraction: prominentFaceArea, library: true) else { return nil }
             let labels = Array(cls.labels.prefix(12).map { $0.0 })
             // Auto-hide ONLY a person-centric, NON-vehicle photo (kids/family/selfies).
             // A work photo is NEVER auto-hidden — not a car-with-a-person (it's a vehicle),

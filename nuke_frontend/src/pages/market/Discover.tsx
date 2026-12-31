@@ -16,6 +16,7 @@ import { DiscoveryReminder } from './DiscoveryReminder';
 import type { Look } from './finds';
 import { sourceName } from './useCapturedListings';
 import { ArchivePreview, AuctionArchive } from './AuctionArchive';
+import { MarketWeekendLink } from './MarketWeekendLink';
 import { PhotoGlass } from './PhotoGlass';
 import './Discover.css';
 import { ProjectFinds, ProjectIntro, ProjectPreview } from './ProjectFinds';
@@ -468,7 +469,10 @@ function FrontPage({ viewer }: { viewer: string }) {
     {book.error && !key && <p role="alert">{book.error}</p>}
     <div className="df-stream">
       {!notebook && !projects && leadWithQuestion && reminder()}
-      {!notebook && !projects && archiveFirst && <ArchivePreview opening onOpen={remember} />}
+      {!notebook && !projects && archiveFirst && <>
+        <ArchivePreview opening onOpen={remember} />
+        <MarketWeekendLink onOpen={remember} />
+      </>}
       {projects ? <ProjectFinds query={research} recent={recent} actions={actions} remember={remember} /> : notebook ? <NotebookView all={all} actions={actions} guest={viewer.endsWith(':guest')} reset={reset} /> :
         lead.length ? <>
           {archiveFirst && <h2 aria-live="polite">Latest listings</h2>}
@@ -476,7 +480,10 @@ function FrontPage({ viewer }: { viewer: string }) {
             <Feature items={lead} actions={actions} picked={story} select={setStory}>{reminder}</Feature>
             {start}
           </div>
-          {!archiveFirst && <ArchivePreview onOpen={remember} />}
+          {!archiveFirst && <>
+            <ArchivePreview onOpen={remember} />
+            <MarketWeekendLink onOpen={remember} />
+          </>}
           {classifieds.isLoading ? <ShelfSpace /> : first &&
             <Shelf key={first.theme} title={first.title} items={first.items} actions={actions} positions={offsets} />}
           <ProjectShelf viewer={viewer} now={now} held={held} retain={retain}

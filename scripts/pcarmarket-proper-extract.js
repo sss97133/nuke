@@ -142,8 +142,10 @@ async function scrapeDetailPage(page, url) {
       const currentBidMatch2 = bodyText.match(/(?:Current|Winning)\s*Bid[:\s]*\$?([\d,]+)/i);
       const reserveMatch = bodyText.match(/Reserve\s*(Met|Not Met)/i);
       
-      // Seller info
-      const sellerMatch = bodyText.match(/(?:Seller|Listed by)[:\s]+([^\n]+)/i);
+      // Seller info. PCarMarket pages show no seller handle (import-pcarmarket-listing records it as
+      // not_exposed_on_page). The old "Seller[:\s]+" match read the "Seller Type" label and saved "Type" as the
+      // seller on 70 lots (2026-01-25), so the seller is not read from the page text here.
+      const sellerMatch = null;
       const locationMatch = bodyText.match(/Location[:\s]+([^\n]+)/i);
       
       // Description

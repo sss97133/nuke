@@ -100,7 +100,7 @@ beforeEach(() => {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
       requests.push({ method, url, body });
       const endpoint = url.pathname.replace('/rest/v1/', '');
-      const allowedRpc = ['get_vehicle_profile_data', 'get_vehicle_day_depth', 'get_vehicle_contribution_days', 'get_vehicle_day_documents', 'get_vehicle_receipt_work_context'];
+      const allowedRpc = ['get_vehicle_profile_data', 'get_vehicle_day_depth', 'get_vehicle_days', 'get_daily_work_receipt', 'get_vehicle_day_documents', 'get_vehicle_receipt_work_context'];
       if (url.pathname.startsWith('/storage/v1/object/sign/')) {
         // the private bucket signs for this viewer only; a signed render URL comes back for the page
         return json({ signedURL: `/render/image/sign/${url.pathname.replace('/storage/v1/object/sign/', '')}?token=synthetic` });
@@ -110,11 +110,12 @@ beforeEach(() => {
       }
       if (endpoint === 'rpc/get_vehicle_profile_data') return json({ vehicle: vehicle(), images: [photo()], timeline_events: [{ id: `${vehicleId}-native`, event_date: photoDay, event_type: 'inspection' }], work_sessions: [], stats: { comment_count: 0, observation_count: 0 } });
       if (endpoint === 'rpc/get_vehicle_day_depth') return json([]);
-      if (endpoint === 'rpc/get_vehicle_contribution_days') return json([{ day: photoDay, kind: 'photo', n: 1 }, ...(documentDays ? [{ day: paperDay, kind: 'document', n: documentDays }] : [])]);
+      if (endpoint === 'rpc/get_vehicle_days') return json([{ day: photoDay, kind: 'photo', n: 1 }, ...(documentDays ? [{ day: paperDay, kind: 'document', n: documentDays }] : [])]);
       if (endpoint === 'rpc/get_vehicle_day_documents') return body?.p_date === paperDay ? json(dayDocuments()) : json({ date: body?.p_date, tied, documents: [] });
       if (endpoint === 'rpc/get_vehicle_receipt_work_context') return contextFails ? json({ message: 'synthetic failure' }, 500) : json(workContext(body?.p_page_date));
       if (endpoint === 'vehicles') return json(url.searchParams.get('select') === 'id' ? [{ id: vehicleId }] : vehicle());
-      if (endpoint === 'vehicle_images') return json(url.searchParams.has('gte') || url.searchParams.get('taken_at')?.startsWith('gte.') ? [] : [photo()]);
+      if (endpoint === 'rpc/get_daily_work_receipt') return json({ photos: [] });
+      if (endpoint === 'vehicle_images') return json([photo()]);
       return json([]);
     } },
   });

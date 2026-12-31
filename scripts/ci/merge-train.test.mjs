@@ -2,7 +2,8 @@
 //   node --test scripts/ci/merge-train.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { definedObjects, plainIndexes, isMergeFromMain, lockHeld, pickLoggedOut } from './merge-train.mjs';
+import { readFileSync } from 'node:fs';
+import { definedObjects, plainIndexes, isFork, isMergeFromMain, lockHeld, pickLoggedOut } from './merge-train.mjs';
 
 test('functions, views, policies and triggers are named the same way across files', () => {
   const sql = `-- create function public.ignored()
@@ -76,4 +77,14 @@ test('a live check run that replaced the one the train dispatched still answers'
   assert.equal(pickLoggedOut(runs, '2026-12-13T03:04:00Z').conclusion, 'failure');
   assert.equal(pickLoggedOut([{ ...runs[0], status: 'queued', conclusion: '' }], '2026-12-13T03:06:52Z').status, 'queued');
   assert.equal(pickLoggedOut(runs.slice(1, 2), '2026-12-13T03:06:52Z'), null);
+});
+
+test('a pull request from a fork is never merged by the train', () => {
+  assert.equal(isFork({ isCrossRepository: true }), true);
+  assert.equal(isFork({}), true, 'an answer that does not say counts as a fork');
+  assert.equal(isFork({ isCrossRepository: false }), false);
+  // The loop asks GitHub for the field and tests it before anything else about the pull request.
+  const src = readFileSync(new URL('./merge-train.mjs', import.meta.url), 'utf8');
+  assert.match(src, /'number,title,isDraft,isCrossRepository,/);
+  assert.match(src, /const skip = [^\n]*\n\s+if \(isFork\(p\)\) \{ skip\(/);
 });

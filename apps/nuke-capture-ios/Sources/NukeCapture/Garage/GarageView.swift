@@ -4,11 +4,8 @@
 // Relationship and work controls remain under Garage details (the card's menu).
 //
 // Reads: get_user_garage + get_my_garage_owner_corrections (GarageReaders.ownGarage, shared with ProfileView),
-// get_vehicle_contribution_days_batch (every card's day squares, one window and scale for the garage) and
-// my_unorganized_photo_count. Each card reads its own header and reel (GarageCard). Each car opens VehicleDetailView.
-//
-// The top of the list is "Today in your garage" (GarageActivityViews), then one compact group of utility rows
-// (photos with no vehicle, Organize photos, Identity pending) so they stay reachable above a long run of cards.
+// get_vehicle_contribution_days_batch (all cards share one scale) and the account's live listings.
+// Saved cars remain a separate collection. Photo filing and local albums live in Photos.
 
 import SwiftUI
 
@@ -20,6 +17,7 @@ struct GarageRoute: Hashable, Identifiable {
 
 struct GarageView: View {
     let userId: String
+    var profile: (() -> Void)? = nil
 
     @State private var garage: OwnGarage?
     @State private var readAt: Date?
@@ -27,7 +25,6 @@ struct GarageView: View {
     /// Approved title verifications (TitleBackedOwnership); nil until read or when the read failed.
     @State private var titleIds: Set<String>?
     @State private var failure: JobRefusal?
-    @State private var photos: JobLoad<UnorganizedPhotos> = .loading
     @State private var timelines: JobLoad<[String: GarageTimeline]> = .loading
     @State private var axis = GarageAxis.make([])
     @State private var query = ""
@@ -36,10 +33,11 @@ struct GarageView: View {
     @State private var agentVehicle: GarageVehicle?
     @State private var requests = ReadRequestGuard()
     @State private var openRoute: GarageRoute?
+    @State private var timelineID: String?
+    @State private var showingUnlinked = false
     @State private var addingCar = false
-    @StateObject private var activity = GarageActivityStore()
+    @State private var section: GaragePage?
     @State private var liveByVehicle: [String: LiveListing] = [:]
-    @Environment(\.scenePhase) private var scenePhase
 
     private func garageSections(_ vehicles: [GarageVehicle]) -> GarageSections {
         var s = GarageSections(vehicles)
@@ -61,24 +59,29 @@ struct GarageView: View {
 
     var body: some View {
         List {
-            if !isSearching {
-                GarageActivitySections(store: activity, retry: { refreshActivity() },
-                                       open: { openRoute = GarageRoute(id: $0, fromCard: false) })
-                utilitySection
-            }
+            if !isSearching { garageLinks }
             if let garage {
                 let matches = GarageSections.matching(garage.vehicles, query: query)
                 if isSearching && matches.isEmpty {
                     ContentUnavailableView.search(text: query)
                 } else if garage.vehicles.isEmpty {
-                    Section { Text(GarageCopy.noneOwned).font(.footnote).foregroundStyle(.secondary) }
+                    Section {
+                        unlinkedStatements
+                        Button { addingCar = true } label: { Label("Add a car", systemImage: "plus.circle") }
+                    } header: {
+                        vehicleHeading("No linked vehicles", first: true)
+                    } footer: {
+                        Text("You can save a car without adding it to your garage.")
+                    }
                 } else {
                     let map = timelineMap
-                    ForEach(GarageOrder.grouped(matches, timelines: map)) { group in
+                    let groups = GarageOrder.grouped(matches, timelines: map)
+                    ForEach(groups) { group in
                         Section {
+                            if group.id == groups.first?.id { unlinkedStatements }
                             ForEach(group.vehicles) { v in card(v, timeline: map[v.vehicle_id.lowercased()]) }
                         } header: {
-                            Text("\(group.label) · \(group.vehicles.count)")
+                            vehicleHeading("\(group.label) · \(group.vehicles.count)", first: group.id == groups.first?.id)
                         }
                     }
                 }
@@ -95,8 +98,13 @@ struct GarageView: View {
                 Section { ProgressView().frame(maxWidth: .infinity) }
             }
         }
+        .listSectionSpacing(.custom(8))
+        .contentMargins(.top, 4, for: .scrollContent)
         .navigationTitle("Garage")
         .toolbar {
+            if let profile {
+                ToolbarItem(placement: .topBarLeading) { ProfileButton(open: profile) }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button { addingCar = true } label: { Label("Add a car", systemImage: "plus") }
                     .accessibilityIdentifier("garage.addCar")
@@ -115,8 +123,21 @@ struct GarageView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Year, make or model")
         .refreshable { await load() }
         .task(id: userId) { await load() }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshActivity() }
+        .navigationDestination(item: $section) { page in
+            switch page {
+            case .saved: SavedVehiclesView(accountID: userId)
+            case .jobs: WorkOrdersView()
+            case .listings: MyListingsView()
+            case .activity: GarageActivityPage(vehicles: garage?.vehicles ?? [])
+            }
+        }
+        .navigationDestination(item: $timelineID) { id in
+            if let car = garage?.vehicles.first(where: { $0.vehicle_id == id }),
+               let timeline = timelineMap[id.lowercased()] {
+                GarageRecordedDays(vehicle: car, timeline: timeline, axis: axis)
+            } else {
+                ContentUnavailableView("Timeline unavailable", systemImage: "calendar")
+            }
         }
         .navigationDestination(item: $openRoute) { route in
             VehicleDetailView(vehicleId: route.id, embedInNavigationStack: false)
@@ -138,8 +159,9 @@ struct GarageView: View {
     private func card(_ v: GarageVehicle, timeline: GarageTimeline?) -> some View {
         GarageCard(vehicle: v, timeline: timeline, timelineFailed: timelineFailed, axis: axis,
                    live: liveByVehicle[v.vehicle_id.lowercased()],
-                   onOpen: { openRoute = GarageRoute(id: v.vehicle_id, fromCard: true) })
-            .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                   onOpen: { openRoute = GarageRoute(id: v.vehicle_id, fromCard: true) },
+                   onLogBook: { logBookVehicle = v }, onTimeline: { timelineID = v.vehicle_id })
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .accessibilityElement(children: .contain)
@@ -156,55 +178,100 @@ struct GarageView: View {
             }
     }
 
-    /// Photos waiting for a vehicle and account-stated vehicles still waiting for identity: small rows above the
-    /// cards, so a garage of any size keeps them one glance away. Identity pending stays folded until opened.
-    private var utilitySection: some View {
-        Section {
-            UnorganizedPhotosRow(load: photos)
-            NavigationLink { SessionConfirmView() } label: {
-                Label("Organize photos", systemImage: "checklist")
+    /// Vehicle filing lives in Photos. Personal collections and job history open from the garage.
+    private enum GaragePage: String, Hashable, CaseIterable {
+        case saved, jobs, listings, activity
+
+        var symbol: String {
+            switch self {
+            case .saved: "bookmark"
+            case .jobs: "wrench.and.screwdriver"
+            case .listings: "tag"
+            case .activity: "clock"
             }
-            .accessibilityIdentifier("garage.organize")
-            if let unresolved = garage?.unresolved, !unresolved.isEmpty {
-                DisclosureGroup {
-                    ForEach(unresolved) { source in
-                        NavigationLink {
-                            GarageUnresolvedSourceView(userId: userId, sourceId: source.id)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(source.label).font(.subheadline)
-                                Text("Account statement · vehicle not linked")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityIdentifier("garage.unresolved.\(source.id)")
-                    }
-                } label: {
-                    Label("Identity pending · \(unresolved.count)", systemImage: "questionmark.circle")
-                        .accessibilityIdentifier("garage.identityPending")
+        }
+    }
+
+    private var garageLinks: some View {
+        DestinationRow {
+            ForEach(GaragePage.allCases, id: \.self) { page in
+                DestinationButton(page.rawValue.capitalized, icon: page.symbol, id: "garage." + page.rawValue) {
+                    section = page
                 }
+                .disabled(page == .activity && garage == nil)
             }
-        } footer: {
-            Text(GarageCopy.organizeScope)
+        }
+    }
+
+    /// One line for the year and the account statements that still need
+    /// a vehicle. Opening the disclosure preserves the car list underneath.
+    private func vehicleHeading(_ text: String, first: Bool) -> some View {
+        HStack {
+            Text(text)
+            if first, !isSearching, let count = garage?.unresolved.count, count > 0 {
+                Spacer()
+                Button { showingUnlinked.toggle() } label: {
+                    HStack(spacing: 5) {
+                        Text("\(count) unlinked")
+                        Image(systemName: showingUnlinked ? "chevron.up" : "chevron.down")
+                    }
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .textCase(nil)
+                .accessibilityLabel("Identity pending, \(count) unlinked vehicle statements")
+                .accessibilityValue(showingUnlinked ? "Expanded" : "Collapsed")
+                .accessibilityIdentifier("garage.identityPending")
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var unlinkedStatements: some View {
+        if showingUnlinked && !isSearching, let unresolved = garage?.unresolved {
+            ForEach(unresolved) { source in
+                NavigationLink {
+                    GarageUnresolvedSourceView(userId: userId, sourceId: source.id)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.label).font(.subheadline)
+                        Text("Account statement · vehicle not linked")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("garage.unresolved.\(source.id)")
+            }
         }
     }
 
     private func load() async {
-        async let counted = GarageReaders.unorganizedPhotos()
         // The cars saved from the last good read go up at once, with their saved time in the footer; the live
-        // read below replaces them (garage, cars, then the day squares and activity take several round trips).
+        // read below replaces them (the garage read takes several round trips).
         if garage == nil { showSaved() }
+        if case .loading = timelines, let saved = SavedSquares().read(userId: userId) { apply(.loaded(saved)) }
+        // The saved cars' squares do not wait for the garage read, which only changes them when the cars changed.
+        let shown = (garage?.vehicles ?? []).map(\.vehicle_id)
+        async let early: Void = readSquares(shown)
         async let titles = TitleBackedOwnership.approvedTitleVehicleIds(userId: userId)
         await loadGarage()
         if let t = await titles { titleIds = t }
         if let vehicles = garage?.vehicles {
-            async let read = GarageTimelineReader.read(ids: vehicles.map(\.vehicle_id))
             async let live = LiveListingReader.load(account: userId)
-            await activity.refresh(vehicles: vehicles)
-            apply(await read)
+            await early
+            let ids = vehicles.map(\.vehicle_id)
+            if ids.isEmpty { apply(.loaded([:])) } else if Set(ids) != Set(shown) { await readSquares(ids) }
             if case .loaded(let rows) = await live { liveByVehicle = rows.byGarageVehicle() }
         }
-        photos = await counted
+    }
+
+    private func readSquares(_ ids: [String]) async {
+        guard !ids.isEmpty else { return }
+        let read = await GarageTimelineReader.read(ids: ids)
+        guard !Task.isCancelled else { return }
+        apply(read)
+        if case .loaded(let map) = read { SavedSquares().write(map, userId: userId) }
     }
 
     /// A failed re-read keeps the squares already drawn; the axis is the whole garage's, never the search's.
@@ -212,11 +279,6 @@ struct GarageView: View {
         if case .refused = read, case .loaded = timelines { return }
         timelines = read
         if case .loaded(let map) = read { axis = GarageAxis.make(Array(map.values)) }
-    }
-
-    private func refreshActivity() {
-        guard let vehicles = garage?.vehicles else { return }
-        Task { await activity.refresh(vehicles: vehicles) }
     }
 
     private func loadGarage() async {

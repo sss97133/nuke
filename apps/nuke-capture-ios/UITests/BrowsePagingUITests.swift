@@ -16,6 +16,27 @@ final class BrowsePagingUITests: XCTestCase {
         return app
     }
 
+    func testPreviouslyShownAuctionCanReturnWithoutResettingHistory() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
+                               "-explore.signals.upload", "NO", "-exploreBrowseColumns", "1"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "app", "NUKE_DEBUG_DESTINATION": "cars",
+                                 "NUKE_FIXTURE_SCENARIO": "social-browse", "NUKE_FIXTURE_PREVIOUSLY_SHOWN": "1"]
+        app.launch()
+        let include = app.buttons["browse.earlier"].firstMatch
+        let remove = app.buttons["browse.unseenOnly"].firstMatch
+        let comments = app.buttons["Comments"].firstMatch
+        XCTAssertTrue(include.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(comments.exists)
+        include.tap()
+        XCTAssertTrue(comments.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        XCTAssertTrue(include.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(comments.exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
+    }
+
     func testBrowseContinuesBeyondEightyReturnedListings() {
         let app = open("browse-paging")
         XCTAssertTrue(app.staticTexts["Fixture page 0"].waitForExistence(timeout: 20), app.debugDescription)

@@ -120,7 +120,7 @@ Deno.serve(async (req) => {
         urls_found: 0,
         message_id: messageId || null,
         status: truncated ? "no_urls_truncated" : "no_urls",
-        urls: x.unmatched,
+        urls: x.ids?.missing.length ? [...x.unmatched, ...x.ids.missing.map((id) => "listing-id:" + id + " (sitemap " + x.ids!.sitemap + ")")] : x.unmatched,
         raw_snippet: (text || html).slice(0, 2000),
       }).then(() => {}, () => {});
 
@@ -133,6 +133,7 @@ Deno.serve(async (req) => {
         queued: 0,
         tracking: x.tracking,
         articles: x.articles,
+        ids: x.ids,
         truncated,
         message: "No listing URLs found in email",
       });
@@ -211,6 +212,7 @@ Deno.serve(async (req) => {
       drain_requested: drainIds.length,
       tracking: x.tracking,
         articles: x.articles,
+      ids: x.ids,
       truncated,
       hints: x.hints,
       ...(insertError ? { error: insertError.message } : {}),

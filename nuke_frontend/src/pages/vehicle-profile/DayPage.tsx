@@ -11,12 +11,18 @@
  * timeline cell → day route → individual event → ground-truth artifact.
  */
 import React, { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import type { DailyReceipt, DaySessionInfo } from './hooks/useBuildLog';
 import DayCard from './DayCard';
+import DayAuction from './DayAuction';
+import { auctionDiscussionUrl } from './auctionDiscussion';
+import { canonicalVehicleTitle } from './canonicalDisplayName';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { publicObservationData, publicObservationArtifact, OBSERVATION_PRIVACY_NOTICE } from './observationPrivacy';
+
+const DAY = 86_400_000;
+const OBSERVATION_LIMIT = 1000;
 
 interface DayPageVehicle {
   id: string;
@@ -24,6 +30,11 @@ interface DayPageVehicle {
   make: string | null;
   model: string | null;
   trim: string | null;
+  listing_url: string | null;
+  is_public: boolean;
+  listing_kind: string | null;
+  merged_into_vehicle_id: string | null;
+  deleted_at: string | null;
 }
 
 interface DayObservation {
@@ -59,9 +70,11 @@ const formatDateLong = (iso: string): string => {
 
 const DayPage: React.FC = () => {
   const { vehicleId, date } = useParams<{ vehicleId: string; date: string }>();
+  const [params] = useSearchParams();
   const [vehicle, setVehicle] = useState<DayPageVehicle | null>(null);
   const [detailRow, setDetail] = useState<DailyReceipt | null>(null);
   const [observationRows, setObservations] = useState<DayObservation[]>([]);
+  const [observationsCut, setObservationsCut] = useState(false);
   const [loadedSubject, setLoadedSubject] = useState<string | null>(null);
   const [detailError, setDetailError] = useState(false);
   const [observationsError, setObservationsError] = useState(false);
@@ -82,19 +95,19 @@ const DayPage: React.FC = () => {
     setVehicle(null);
     setDetail(null);
     setObservations([]);
+    setObservationsCut(false);
     setDetailError(false);
     setObservationsError(false);
 
-    // A half-open UTC interval includes Postgres sub-millisecond timestamps.
-    const dayStart = `${date}T00:00:00Z`;
-    const start = Date.parse(dayStart);
+    const start = Date.parse(`${date}T00:00:00Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(start) || new Date(start).toISOString().slice(0, 10) !== date) {
       setError('Invalid calendar date.');
       setLoadedSubject(subject);
       setLoading(false);
       return;
     }
-    const dayEnd = new Date(start + 86_400_000).toISOString();
+    // The receipt says when the day began and ended where the car was. Wherever that is, the day lies within these 48 hours.
+    const earliest = start - DAY / 2, latest = start + DAY * 1.5;
     const controller = new AbortController();
     const deadline = window.setTimeout(() => controller.abort(), 10_000);
 
@@ -102,7 +115,7 @@ const DayPage: React.FC = () => {
       try {
         const vehRes = await supabase
           .from('vehicles')
-          .select('id, year, make, model, trim')
+          .select('id, year, make, model, trim, listing_url, is_public, listing_kind, merged_into_vehicle_id, deleted_at')
           .eq('id', vehicleId)
           .abortSignal(controller.signal)
           .maybeSingle();
@@ -126,18 +139,19 @@ const DayPage: React.FC = () => {
             `)
             .eq('vehicle_id', vehicleId)
             .eq('is_superseded', false)
-            .gte('observed_at', dayStart)
-            .lt('observed_at', dayEnd)
+            .gte('observed_at', new Date(earliest).toISOString())
+            .lt('observed_at', new Date(latest).toISOString())
             .order('observed_at', { ascending: true })
-            .limit(500)
+            .limit(OBSERVATION_LIMIT)
             .abortSignal(controller.signal),
         ]);
         if (cancelled) return;
+        let day: DailyReceipt | null = null;
         if (dayRes.status === 'rejected' || dayRes.value.error || dayRes.value.data?.error) {
           setDetailError(true);
         } else if (dayRes.value.data) {
           const row = dayRes.value.data as DailyReceipt;
-          if (row.vehicle?.id === vehicleId && row.receipt_date === date) setDetail(row);
+          if (row.vehicle?.id === vehicleId && row.receipt_date === date) { day = row; setDetail(row); }
           else setDetailError(true);
         }
 
@@ -147,13 +161,21 @@ const DayPage: React.FC = () => {
           const rows = obsRes.value.data as unknown as (DayObservation & { observation_sources?: { slug?: string; display_name?: string } })[];
           if (rows.some(row => {
             const observed = row.observed_at ? Date.parse(row.observed_at) : NaN;
-            return row.vehicle_id !== vehicleId || !Number.isFinite(observed) || observed < start || observed >= start + 86_400_000;
+            return row.vehicle_id !== vehicleId || !Number.isFinite(observed) || observed < earliest || observed >= latest;
           })) {
             setObservationsError(true);
-          } else setObservations(rows.map(row => ({ ...row,
-            source_slug: row.observation_sources?.slug ?? null,
-            source_name: row.observation_sources?.display_name ?? null,
-          })));
+          } else {
+            const from = day?.day_start ? Date.parse(day.day_start) : start, to = day?.day_end ? Date.parse(day.day_end) : start + DAY;
+            setObservationsCut(rows.length === OBSERVATION_LIMIT);
+            setObservations(rows.filter(row => {
+              const observed = Date.parse(row.observed_at!);
+              // Midnight UTC on the dot is a date stored as a time: it is that date anywhere.
+              return observed % DAY === 0 ? observed === start : observed >= from && observed < to;
+            }).map(row => ({ ...row,
+              source_slug: row.observation_sources?.slug ?? null,
+              source_name: row.observation_sources?.display_name ?? null,
+            })));
+          }
         }
       } catch (failure) {
         if (!cancelled) {
@@ -188,7 +210,7 @@ const DayPage: React.FC = () => {
     date,
     title: sessionInfo?.title || (detail?.summary?.has_session ? 'Work day' : 'Build log day'),
     work_type: sessionInfo?.work_type || 'work',
-    image_count: sessionInfo?.image_count || detail?.photo_count || 0,
+    image_count: detail?.photo_count ?? sessionInfo?.image_count ?? 0,
     duration_minutes: sessionInfo?.duration_minutes || 0,
     total_parts_cost: sessionInfo?.total_parts_cost || detail?.parts_total || 0,
     has_receipts: (detail?.parts_count || 0) > 0,
@@ -196,9 +218,12 @@ const DayPage: React.FC = () => {
     status: sessionInfo?.status || 'complete',
   };
 
-  const vehLabel = vehicle?.id === vehicleId
-    ? `${vehicle.year ?? ''} ${vehicle.make ?? ''} ${vehicle.model ?? ''} ${vehicle.trim ?? ''}`.replace(/\s+/g, ' ').trim()
-    : 'Vehicle';
+  const vehLabel = vehicle?.id === vehicleId ? canonicalVehicleTitle(vehicle) : 'Vehicle';
+  const listing = auctionDiscussionUrl(vehicle?.listing_url);
+  const requested = params.has('auction');
+  const auction = requested ? auctionDiscussionUrl(params.get('auction')) : listing;
+  const publicVehicle = current && !error && vehicle?.id === vehicleId && vehicle.is_public === true
+    && vehicle.deleted_at === null && vehicle.merged_into_vehicle_id === null && vehicle.listing_kind !== 'non_vehicle_item';
 
   return (
     <div
@@ -206,54 +231,44 @@ const DayPage: React.FC = () => {
         maxWidth: 1100,
         margin: '0 auto',
         padding: '16px 12px 48px',
-        fontFamily: 'Arial, sans-serif',
+        fontFamily: 'var(--font-family)',
         color: 'var(--text, #1a1a1a)',
       }}
     >
       {/* Breadcrumb */}
       <nav
         aria-label="breadcrumb"
-        style={{
-          fontSize: 8,
-          letterSpacing: '0.08em',
-          textTransform: 'uppercase',
-          color: 'var(--text-secondary, #666)',
-          marginBottom: 12,
-          fontWeight: 700,
-        }}
+        style={{ fontSize: 'var(--text-callout)', marginBottom: 8 }}
       >
-        <Link to={`/vehicle/${vehicleId}`} style={{ color: 'inherit', textDecoration: 'none' }}>
-          {vehLabel || 'Vehicle'}
+        <Link to={`/vehicle/${vehicleId}`} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, color: 'var(--link)', overflowWrap: 'anywhere' }}>
+          ← {vehLabel || 'Vehicle'}
         </Link>
-        <span style={{ margin: '0 6px' }}>/</span>
-        <span>Day</span>
-        <span style={{ margin: '0 6px' }}>/</span>
-        <span style={{ color: 'var(--text, #1a1a1a)' }}>{date}</span>
       </nav>
 
       <h1
         style={{
-          fontSize: 14,
+          fontSize: 'var(--text-title)',
           fontWeight: 700,
-          letterSpacing: '0.04em',
-          textTransform: 'uppercase',
-          margin: '0 0 4px',
-          fontFamily: 'Arial, sans-serif',
+          textWrap: 'balance',
+          lineHeight: 1.15,
+          margin: '0 0 8px',
+          fontFamily: 'var(--font-family)',
         }}
       >
         {formatDateLong(date)}
       </h1>
       <div
         style={{
-          fontSize: 9,
+          fontSize: 'var(--text-caption)',
+          lineHeight: 1.5,
           color: 'var(--text-secondary, #666)',
           marginBottom: 16,
-          fontFamily: 'Courier New, monospace',
+          fontVariantNumeric: 'tabular-nums',
         }}
       >
-        UTC observation day · {date}
-        {detail && <> · {detail.photo_count} PHOTOS · {detail.parts_count} PART ITEMS · {detail.component_events?.length ?? 0} EVENTS · {detail.line_items?.length ?? 0} LINE ITEMS</>}
-        {current && !error && !observationsError && <> · {observations.length} OBSERVATIONS RETURNED{observations.length === 500 ? ' · READ LIMIT 500; MORE MAY EXIST' : ''}</>}
+        {[detail && `${detail.photo_count} PHOTOS · ${detail.parts_count} PART ITEMS · ${detail.component_events?.length ?? 0} COMPONENT EVENTS · ${detail.line_items?.length ?? 0} LINE ITEMS`,
+          current && !error && !observationsError && `${observations.length} OBSERVATIONS RETURNED${observationsCut ? ` · READ LIMIT ${OBSERVATION_LIMIT}; MORE MAY EXIST` : ''}`,
+        ].filter(Boolean).join(' · ')}
       </div>
 
       {(loading || !current) && (
@@ -268,6 +283,9 @@ const DayPage: React.FC = () => {
 
       {current && !error && detailError && <p role="alert" style={{ fontSize: 10 }}>Build-log details unavailable. Try again.</p>}
       {current && !error && observationsError && <p role="alert" style={{ fontSize: 10 }}>Observations unavailable. Try again.</p>}
+
+      {publicVehicle && auction && <DayAuction key={JSON.stringify([subject, auction, listing])}
+        vehicleId={vehicleId} date={date} url={auction} requested={requested} />}
 
       {!loading && current && !error && !detailError && !detail && (
         <div style={{ fontSize: 10, color: 'var(--text-secondary)', padding: 12, border: '2px solid var(--text-disabled, #ccc)' }}>
@@ -304,7 +322,7 @@ const DayPage: React.FC = () => {
               fontFamily: 'Arial, sans-serif',
             }}
           >
-            Observations on this UTC day · {observations.length} returned
+            Observations on this day · {observations.length} returned
           </h2>
           <ObservationsList key={subject} observations={observations} vehicleId={vehicleId} />
         </section>

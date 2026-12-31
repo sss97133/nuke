@@ -36,7 +36,7 @@ process.stdin.on('end', () => {
 });
 `;
 
-async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extraArgs = [], rereads = null, readingOn = true } = {}) {
+async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extraArgs = [], rereads = null, readingOn = true, memory = null, recent = [], recentFails = false, fullFails = false } = {}) {
   const calls = { receipts: [], lands: [], queries: [], rereads: [] };
   let port;
   const url = (n) => `http://127.0.0.1:${port}/img/${n}`;
@@ -56,8 +56,16 @@ async function withStandIns(frameNames, fn, { blocked = [], ledger = true, extra
         calls.queries.push(path);
         return ledger ? json(200, blocked.map((n) => ({ image_id: n, input_fingerprint: md5(url(n)) }))) : json(404, { code: 'PGRST205' });
       }
+      if (path.startsWith('/rest/v1/job_assay_readings')) return json(200, memory ? [{ reading: memory }] : []);
+      const frame = (n) => ({ id: n, vehicle_id: null, image_url: url(n), file_name: null, taken_at: '2019-01-01T00:00:00Z', document_type: 'receipt' });
+      if (path.startsWith('/rest/v1/image_stage_receipts')) { calls.queries.push(path); return recentFails ? json(500, { code: 'XX000' }) : json(200, recent.map((n) => ({ observed_at: new Date().toISOString(), vehicle_images: frame(n) }))); }
+      if (path.startsWith('/rest/v1/vehicle_images') && path.includes('&id=in.(')) {
+        calls.queries.push(path);
+        return json(200, path.split('&id=in.(')[1].split(')')[0].split(',').map(frame));
+      }
       if (path.startsWith('/rest/v1/vehicle_images')) {
         calls.queries.push(path);
+        if (fullFails) return json(500, { code: '57014' });
         // the frames come back from the "typed" query; the "routed" one adds nothing
         if (!path.includes('document_type')) return json(200, []);
         return json(200, [...frameNames, 'z-already-read.jpg'].map((n) => ({ id: n, vehicle_id: null, image_url: url(n), file_name: null, taken_at: null, document_type: 'receipt' })));
@@ -211,4 +219,71 @@ test('the person\'s switch: off or unanswered reads nothing on their plan, and s
     assert.equal(summary.read, 1);
     assert.ok(calls.receipts[0].p_detail.reads[0].input_tokens >= 0, 'what the read used is on its receipt');
   }, { readingOn: null });
+});
+
+// The worklist's memory: full_pass_at and waiting_ids, on the reader's heartbeat row.
+const hoursAgo = (h) => new Date(Date.now() - h * 3600_000).toISOString();
+const isFullRead = (q) => q.startsWith('/rest/v1/vehicle_images') && !q.includes('&id=in.(');
+
+test('a routine pass finds an old photo classified late, and a frame still waiting, without reading the library', async () => {
+  const fullPassAt = hoursAgo(1);
+  await withStandIns(['only-in-the-library.jpg'], ({ calls, summary }) => {
+    assert.equal(calls.queries.filter(isFullRead).length, 0, 'no unbounded read');
+    const recent = calls.queries.find((q) => q.startsWith('/rest/v1/image_stage_receipts'));
+    // the bound is the classifier's receipt clock, before the last full pass; the photo's own date is not a filter
+    const since = recent.match(/&observed_at=gte\.([^&]+)/)[1];
+    assert.ok(Date.parse(since) < Date.parse(fullPassAt));
+    assert.ok(!/taken_at=|created_at=/.test(recent));
+    for (const q of calls.queries.filter((x) => !x.startsWith('/rest/v1/image_stage_current') && !x.startsWith('/rest/v1/receipt_reread'))) {
+      for (const hold of ['image_url=like.http*', 'is_sensitive=not.is.true', 'is_duplicate=not.is.true', 'is_superseded=not.is.true', 'is_external=not.is.true',
+        'or=(vision_gate_status.is.null,vision_gate_status.neq.rejected_personal)', `user_id=eq.${OWNER}`]) assert.ok(q.includes(hold), `carries ${hold}`);
+    }
+    assert.deepEqual(calls.lands.map((l) => l.image_id), ['waiting.jpg', 'old-photo-late.jpg']);
+    assert.equal(summary.full_pass_at, fullPassAt, 'a routine pass does not move the full pass clock');
+    assert.deepEqual(summary.waiting_ids, ['waiting.jpg', 'old-photo-late.jpg']);
+  }, { memory: { full_pass_at: fullPassAt, waiting_ids: ['waiting.jpg', 'z-already-read.jpg'] }, recent: ['old-photo-late.jpg', 'z-already-read.jpg'] });
+});
+
+test('with no memory, or a full pass older than six hours, the whole library is read and the clock moves', async () => {
+  for (const memory of [null, { frames: 0 }, { full_pass_at: hoursAgo(7), waiting_ids: [] }]) {
+    await withStandIns(['late.jpg'], ({ calls, summary }) => {
+      assert.equal(calls.queries.filter(isFullRead).length, 2);
+      assert.deepEqual(calls.lands.map((l) => l.image_id), ['late.jpg']);
+      assert.ok(Date.now() - Date.parse(summary.full_pass_at) < 60_000);
+    }, { memory });
+  }
+});
+
+test('a full pass that found more frames than it can name is not counted as done', async () => {
+  await withStandIns(Array.from({ length: 201 }, (_, n) => `f${n}.jpg`), ({ summary }) => {
+    assert.equal(summary.full_pass_at, null);
+    assert.equal(summary.waiting_ids.length, 200);
+  }, { extraArgs: ['--dry-run'] });
+});
+
+test('a full pass that fails leaves recent work readable for a day, then fails the pass', async () => {
+  await withStandIns([], ({ calls, summary }) => {
+    assert.deepEqual(calls.lands.map((l) => l.image_id), ['late.jpg']);
+    assert.ok(Date.now() - Date.parse(summary.full_pass_at) > 6 * 3600_000, 'still due');
+  }, { memory: { full_pass_at: hoursAgo(7) }, recent: ['late.jpg'], fullFails: true });
+  await withStandIns([], ({ result, calls }) => {
+    assert.notEqual(result.code, 0);
+    assert.equal(calls.lands.length, 0);
+  }, { memory: { full_pass_at: hoursAgo(25) }, recent: ['late.jpg'], fullFails: true });
+});
+
+test('a routine read that fails takes the full pass instead of failing every fire', async () => {
+  await withStandIns(['late.jpg'], ({ calls, summary }) => {
+    assert.equal(calls.queries.filter(isFullRead).length, 2);
+    assert.deepEqual(calls.lands.map((l) => l.image_id), ['late.jpg']);
+    assert.ok(Date.now() - Date.parse(summary.full_pass_at) < 60_000);
+  }, { memory: { full_pass_at: hoursAgo(1), waiting_ids: ['w.jpg'] }, recentFails: true });
+});
+
+test('with photo reading off the memory is carried, not lost', async () => {
+  const memory = { full_pass_at: hoursAgo(2), waiting_ids: ['w.jpg'] };
+  await withStandIns([], ({ summary }) => {
+    assert.equal(summary.full_pass_at, memory.full_pass_at);
+    assert.deepEqual(summary.waiting_ids, ['w.jpg']);
+  }, { memory, readingOn: false });
 });

@@ -128,7 +128,7 @@ export function useAuctionSequence(
   vehicleId: string | undefined,
   vehicle: Record<string, unknown> | null | undefined,
   timelineEvents: TimelineEventLike[],
-): { auctions: AuctionSequence[]; importStampedDays: string[]; loading: boolean; activityUnavailable: boolean; hasUnpositionedActivity: boolean } {
+): { auctions: AuctionSequence[]; importStamps: string[]; loading: boolean; activityUnavailable: boolean; hasUnpositionedActivity: boolean } {
   const lotHint = useMemo(() => looksLikeBatLot(vehicle, timelineEvents), [vehicle, timelineEvents]);
   const { data, error, isLoading: loading, isError } = useQuery({
     queryKey: ['auction-sequence', vehicleId],
@@ -147,6 +147,6 @@ export function useAuctionSequence(
   }, [rows, lotHint, timelineEvents]);
 
   const hasUnpositionedActivity = built?.hasUnpositionedActivity ?? false;
-  return { auctions: built?.sequences ?? [], importStampedDays: built?.importStampedDays ?? [], loading,
+  return { auctions: built?.sequences ?? [], importStamps: built?.importStamps ?? [], loading,
     activityUnavailable: isError && lotHint !== null, hasUnpositionedActivity };
 }

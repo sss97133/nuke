@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { ingestBatLive } from "./batLive.ts";
 import fixture from "../_shared/batLiveEvents.fixture.json" with { type: "json" };
 import { BatLiveBuffer, type BatLiveFrame } from "../_shared/batLiveEvents.ts";
 
@@ -17,7 +18,6 @@ Deno.test("native bidder link reaches the existing source-bound RPC through the 
   const original = globalThis.fetch;
   const monitor = "00000000-0000-0000-0000-000000000001";
   const vehicle = "00000000-0000-0000-0000-000000000002";
-  const source = "00000000-0000-0000-0000-000000000003";
   const data: Record<string, any> = { ...fixture.events[3].data };
   delete data.high_bidder_username;
   const frame = { ...fixture.events[3], data, monitored_auction_id: monitor, transport: "public_pusher" };
@@ -26,9 +26,11 @@ Deno.test("native bidder link reaches the existing source-bound RPC through the 
   globalThis.fetch = async (resource, init) => {
     const url = new URL(typeof resource === "string" ? resource : resource instanceof URL ? resource.href : resource.url);
     assert.equal(url.hostname, "db.test");
-    if (url.pathname === "/rest/v1/monitored_auctions") return respond([{ id: monitor, source_id: source, vehicle_id: vehicle, external_auction_url: fixture.source_url, stream_state: {} }]);
-    if (url.pathname === "/rest/v1/live_auction_sources") return respond({ id: source });
-    if (url.pathname === "/rest/v1/vehicles") return respond([{ id: vehicle, listing_url: fixture.source_url, origin_metadata: { source: "bat_auctions_page", external_id: String(fixture.post_id) } }]);
+    if (url.pathname === "/rest/v1/rpc/bat_live_admission_bindings") {
+      assert.deepEqual(JSON.parse(String(init?.body)), { p_monitor_ids: [monitor] });
+      return respond([{ id: monitor, is_bat: true, vehicle_id: vehicle, external_auction_url: fixture.source_url,
+        listing_url: fixture.source_url, origin_source: "bat_auctions_page", external_id: String(fixture.post_id) }]);
+    }
     assert.equal(url.pathname, "/rest/v1/rpc/ingest_bat_live_events");
     calls.push(JSON.parse(String((init as { body?: unknown } | undefined)?.body)));
     return respond({ recorded: 1, duplicates: 0 });
@@ -64,7 +66,6 @@ Deno.test("mixed collector batch reaches one canonical RPC with each lot bound t
   Deno.env.set("SUPABASE_URL", "https://db.test");
   Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "test-key");
   const original = globalThis.fetch;
-  const source = "00000000-0000-0000-0000-000000000009";
   const targets = [1, 2].map(i => ({ id: `00000000-0000-0000-0000-${String(i).padStart(12, "0")}`,
     vehicle_id: `00000000-0000-0000-0000-${String(i + 2).padStart(12, "0")}`,
     post: fixture.post_id + i, url: `https://bringatrailer.com/listing/synthetic-lot-${i}/` }));
@@ -73,11 +74,11 @@ Deno.test("mixed collector batch reaches one canonical RPC with each lot bound t
   globalThis.fetch = async (resource, init) => {
     const url = new URL(typeof resource === "string" ? resource : resource instanceof URL ? resource.href : resource.url);
     assert.equal(url.hostname, "db.test");
-    if (url.pathname === "/rest/v1/monitored_auctions") return respond(targets.map(t => ({ id: t.id,
-      source_id: source, vehicle_id: t.vehicle_id, external_auction_url: t.url, stream_state: {} })));
-    if (url.pathname === "/rest/v1/live_auction_sources") return respond({ id: source });
-    if (url.pathname === "/rest/v1/vehicles") return respond(targets.map(t => ({ id: t.vehicle_id,
-      listing_url: t.url, origin_metadata: { source: "bat_auctions_page", external_id: String(t.post) } })));
+    if (url.pathname === "/rest/v1/rpc/bat_live_admission_bindings") {
+      assert.deepEqual(JSON.parse(String(init?.body)), { p_monitor_ids: targets.map(t => t.id) });
+      return respond(targets.map(t => ({ id: t.id, is_bat: true, vehicle_id: t.vehicle_id,
+        external_auction_url: t.url, listing_url: t.url, origin_source: "bat_auctions_page", external_id: t.post })).reverse());
+    }
     assert.equal(url.pathname, "/rest/v1/rpc/ingest_bat_live_events");
     calls.push(JSON.parse(String((init as { body?: unknown } | undefined)?.body)));
     return respond({ recorded: 2, duplicates: 0 });
@@ -107,4 +108,31 @@ Deno.test("mixed collector batch reaches one canonical RPC with each lot bound t
       if (saved[i] === undefined) Deno.env.delete(key); else Deno.env.set(key, saved[i]!);
     }
   }
+});
+
+Deno.test("admission refuses incomplete or ambiguous bindings and preserves database failure categories", async () => {
+  const valid = [1, 2].map(n => ({
+    id: `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`,
+    vehicle_id: `10000000-0000-0000-0000-${String(n).padStart(12, "0")}`,
+    external_auction_url: fixture.source_url, listing_url: fixture.source_url,
+    is_bat: true, origin_source: "bat_auctions_page", external_id: String(fixture.post_id + n),
+  }));
+  const heartbeats = valid.map(m => ({ monitored_auction_id: m.id, session_id: crypto.randomUUID(),
+    at: "2026-12-21T18:07:00.000Z", connected: true, pending: 0, oldest_received_at: null, error: null }));
+  const body = { mode: "bat_live_events_v1", frames: [], heartbeats };
+  const submit = (data: unknown, error: unknown = null) => ingestBatLive({
+    rpc(name: string) {
+      assert.equal(name, "bat_live_admission_bindings", "a refused lookup must not reach the writer");
+      return Promise.resolve({ data, error });
+    },
+  }, body);
+  for (const rows of [null, [], [valid[0]], [valid[0], valid[0]], [valid[1], { ...valid[0], id: crypto.randomUUID() }]]) {
+    await assert.rejects(() => submit(rows), /bat_monitor_unavailable/);
+  }
+  for (const change of [{ is_bat: false }, { origin_source: null }, { external_id: "0" },
+    { external_id: "1.1" }, { listing_url: "https://bringatrailer.com/listing/other/" }]) {
+    await assert.rejects(() => submit([valid[0], { ...valid[1], ...change }]), /bat_source_binding_unavailable/);
+  }
+  await assert.rejects(() => submit(null, { code: "57014" }), { category: "transient" });
+  await assert.rejects(() => submit(null, { code: "22P02" }), { category: "semantic" });
 });

@@ -85,13 +85,47 @@ struct JobActivity: Decodable, Equatable {
     }
 }
 
+/// The events of several jobs (work_order_activity_read_batch), by lowercased job id. A job the account may not
+/// read is left out; there is no `live` block, which only the job's own screen uses.
+struct JobActivityBatch: Decodable, Equatable {
+    let events: [String: [JobActivity.Event]]
+
+    private struct Order: Decodable {
+        let id: String
+        let events: [JobActivity.Event]?
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: JobCodingKey.self)
+            id = try c.decode(String.self, forKey: .init("work_order_id"))
+            events = try c.decode(Bool.self, forKey: .init("available"))
+                ? c.decode(LossyArray<JobActivity.Event>.self, forKey: .init("events")).elements : nil
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: JobCodingKey.self)
+        let orders = try c.decode([Order].self, forKey: .init("orders"))
+        events = Dictionary(orders.compactMap { o in o.events.map { (o.id.lowercased(), $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+}
+
 enum ActivityReaders {
     static let name = "work_order_activity_read"
+    static let batchName = "work_order_activity_read_batch"
 
     static func read(workOrderId: String, since: String? = nil) async -> JobLoad<JobActivity> {
         struct P: Encodable { let p_work_order_id: String; let p_since: String?; let p_limit: Int }
         return await JobReaders.call(name) {
             try await SupabaseService.client.rpc(name, params: P(p_work_order_id: workOrderId, p_since: since, p_limit: 100))
+                .execute().data
+        }
+    }
+
+    /// The events of several jobs in one request, at most 50 (the server refuses more).
+    static func readBatch(workOrderIds: [String], since: String? = nil) async -> JobLoad<JobActivityBatch> {
+        struct P: Encodable { let p_work_order_ids: [String]; let p_since: String?; let p_limit: Int }
+        return await JobReaders.call(batchName) {
+            try await SupabaseService.client.rpc(batchName, params: P(p_work_order_ids: workOrderIds, p_since: since, p_limit: 100))
                 .execute().data
         }
     }

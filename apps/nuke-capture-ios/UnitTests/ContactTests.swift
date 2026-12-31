@@ -53,6 +53,19 @@ final class ContactTests: XCTestCase {
         XCTAssertEqual(ContactCopy.status("pending"), "Waiting for a reply")
     }
 
+    func testAGuestRequestNamesTheGuestAndTheHouse() throws {
+        let item = try XCTUnwrap(decode(ContactInbox.self, ContactFixtures.guestInbox).incoming.first)
+        XCTAssertEqual(item.counterpart?.text, "Guest · Fixture House")
+        XCTAssertEqual(ContactCopy.context(item.contextKind, item.contextLabel, incoming: true), "Villa Fixture")
+        XCTAssertTrue(item.allowsReply(to: ContactFixtures.guestRequestId))
+        let t = try decode(ContactThread.self, ContactFixtures.guestThread)
+        XCTAssertTrue(t.canPost)
+        XCTAssertEqual(t.messages.map { $0.author?.text }, ["Guest", "Fixture House"])
+        XCTAssertEqual(ContactCopy.whoCanRead(t.request?.recipientKind, context: t.request?.contextKind),
+                       "Only the guest and the people who answer for the house can read this.")
+        XCTAssertEqual(ContactCopy.whoCanRead("organization"), "Only you and the shop's team can read this.")
+    }
+
     func testThreadDecodesAndNamesYou() throws {
         let t = try decode(ContactThread.self, ContactFixtures.thread)
         XCTAssertTrue(t.canPost)
@@ -87,5 +100,15 @@ final class ContactTests: XCTestCase {
         let s = try decode(JobStatement.self, JobFixtures.statementVisitor)
         XCTAssertEqual(s.contact?.action, "contact_via_nuke")
         XCTAssertFalse(s.contact?.canRequest == true)
+    }
+
+    /// A message carries the time on the reader's own clock, not the server's.
+    func testAMessageSaysTheTimeOnThisPhone() throws {
+        let vegas = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let now = try XCTUnwrap(JobClock.date("2026-12-30T20:00:00Z"))
+        XCTAssertEqual(JobClock.local("2026-12-30T05:05:00Z", zone: vegas, now: now), "Dec 29, 9:05 PM")
+        XCTAssertEqual(JobClock.local("2025-07-01T18:30:00.123Z", zone: vegas, now: now), "Jul 1, 2025, 11:30 AM")
+        XCTAssertEqual(JobClock.local("soon", zone: vegas, now: now), "soon")
+        XCTAssertNil(JobClock.local(nil))
     }
 }

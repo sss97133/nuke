@@ -188,10 +188,11 @@ export function parseListingMarkdown(md: string, url: string): JamesEditionListi
 
 export function parseListingUrls(md: string): string[] {
   const urls: string[] = [];
-  const pattern = /\(https:\/\/www\.jamesedition\.com\/cars\/[^)]+for-sale-\d+[^)]*\)/g;
+  // A markdown link may carry a title after its URL: (https://… "title"). The URL ends at the first space.
+  const pattern = /\((https:\/\/www\.jamesedition\.com\/cars\/[^)\s]+for-sale-\d+[^)\s]*)(?:\s[^)]*)?\)/g;
   let match;
   while ((match = pattern.exec(md)) !== null) {
-    const url = match[0].slice(1, -1); // remove parens
+    const url = match[1];
     if (!urls.includes(url)) urls.push(url);
   }
   return urls;

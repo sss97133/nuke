@@ -192,6 +192,12 @@ export function useSearchPage() {
   const urlPriceMax = searchParams.get('priceMax') || '';
   const urlColor = searchParams.get('color') || '';
   const parsedQuery = useMemo(() => parseQuery(query), [query]);
+  // A typed range ("911 1970-1979") is a year filter. A single year is already matched by the search itself, and four
+  // digits outside the model years ("5000-9000") are not years.
+  const typedYears = parsedQuery.yearMin != null && parsedQuery.yearMax != null
+    && parsedQuery.yearMin >= 1885 && parsedQuery.yearMax <= 2100 && parsedQuery.yearMin < parsedQuery.yearMax;
+  const typedYearMin = typedYears ? String(parsedQuery.yearMin) : '';
+  const typedYearMax = typedYears ? String(parsedQuery.yearMax) : '';
 
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchSummary, setSearchSummary] = useState('');
@@ -211,8 +217,8 @@ export function useSearchPage() {
   const [filters, setFilters] = useState<VehicleFilters>(() => ({
     ...DEFAULT_FILTERS,
     make: urlMake,
-    yearMin: urlYearMin,
-    yearMax: urlYearMax,
+    yearMin: urlYearMin || typedYearMin,
+    yearMax: urlYearMax || typedYearMax,
     priceMin: urlPriceMin || (parsedQuery.priceMin == null ? '' : String(parsedQuery.priceMin)),
     priceMax: urlPriceMax || (parsedQuery.priceMax == null ? '' : String(parsedQuery.priceMax)),
   }));
@@ -221,11 +227,11 @@ export function useSearchPage() {
   // just as the intent router does. A prior query's budget must not linger.
   useEffect(() => {
     setFilters(previous => ({ ...DEFAULT_FILTERS, showFilters: previous.showFilters,
-      make: urlMake, yearMin: urlYearMin, yearMax: urlYearMax,
+      make: urlMake, yearMin: urlYearMin || typedYearMin, yearMax: urlYearMax || typedYearMax,
       priceMin: urlPriceMin || (parsedQuery.priceMin == null ? '' : String(parsedQuery.priceMin)),
       priceMax: urlPriceMax || (parsedQuery.priceMax == null ? '' : String(parsedQuery.priceMax)),
     }));
-  }, [query, urlMake, urlYearMin, urlYearMax, urlPriceMin, urlPriceMax, parsedQuery.priceMin, parsedQuery.priceMax]);
+  }, [query, urlMake, urlYearMin, urlYearMax, typedYearMin, typedYearMax, urlPriceMin, urlPriceMax, parsedQuery.priceMin, parsedQuery.priceMax]);
 
   // Browse stats for context (fetched alongside results)
   const [browseStats, setBrowseStats] = useState<BrowseStats | null>(null);
@@ -379,7 +385,7 @@ export function useSearchPage() {
         }, () => { /* stats are decoration — never surface their failures */ });
     }
 
-    searchPromise.then(async (searchRes) => {
+    searchPromise.then((searchRes) => {
       if (!isCurrent()) return;
       const { data, error } = searchRes;
 
@@ -388,61 +394,7 @@ export function useSearchPage() {
         return;
       }
 
-      let mapped: SearchResult[] = data.results.map(mapRawResult);
-      const syncAlias = resolveSynchronousMarketAlias(q);
-      const canonicalModel = syncAlias?.model || syncAlias?.family_name || '';
-      if (
-        syncAlias?.make &&
-        canonicalModel &&
-        canonicalModel.toLowerCase() !== q.toLowerCase() &&
-        typeof (supabase as any).from === 'function'
-      ) {
-        try {
-          const { data: canonicalVehicles } = await supabase
-            .from('vehicles')
-            .select('id, year, make, model, trim, title, vin, primary_image_url, sale_price, asking_price, current_value, is_for_sale, sale_status, mileage, transmission, updated_at')
-            .eq('is_public', true)
-            .ilike('make', syncAlias.make)
-            .ilike('model', `%${canonicalModel}%`)
-            .order('sale_price', { ascending: false, nullsFirst: false })
-            .limit(60);
-          if (!isCurrent()) return;
-          if (Array.isArray(canonicalVehicles) && canonicalVehicles.length > 0) {
-            const expanded: SearchResult[] = canonicalVehicles.map((v: any) => mapRawResult({
-              id: v.id,
-              type: 'vehicle',
-              title: [v.year, v.make, v.model].filter(Boolean).join(' ') || v.title || 'Vehicle',
-              subtitle: v.trim || v.title || '',
-              image_url: v.primary_image_url || undefined,
-              relevance_score: 1,
-              metadata: {
-                year: v.year,
-                make: v.make,
-                model: v.model,
-                vin: v.vin,
-                image_url: v.primary_image_url,
-                sale_price: v.sale_price,
-                asking_price: v.asking_price,
-                current_value: v.current_value,
-                is_for_sale: v.is_for_sale,
-                sale_status: v.sale_status,
-                mileage: v.mileage,
-                transmission: v.transmission,
-                updated_at: v.updated_at,
-              },
-            }));
-            const seenIds = new Set<string>();
-            mapped = [...expanded, ...mapped].filter((r) => {
-              if (seenIds.has(r.id)) return false;
-              seenIds.add(r.id);
-              return true;
-            });
-          }
-        } catch {
-          // Keep base results if canonical expansion fails
-        }
-      }
-      if (!isCurrent()) return;
+      const mapped: SearchResult[] = data.results.map(mapRawResult);
       // Prioritize results with images — users see photos, not placeholders
       mapped.sort((a, b) => (b.image_url ? 1 : 0) - (a.image_url ? 1 : 0));
       setResults(mapped);
@@ -569,8 +521,11 @@ export function useSearchPage() {
         if (filters.transmission === 'automatic' && !t.includes('auto')) return false;
         if (filters.transmission === 'manual' && !(t.includes('manual') || t.includes('stick') || /[3-6]-speed/.test(t))) return false;
       }
-      if (filters.listingStatus === 'for_sale' && !m.is_for_sale) return false;
-      if (filters.listingStatus === 'sold' && m.is_for_sale !== false) return false;
+      // The search function's own scope rule (inVehicleScope): it sends sale_status and auction_status, never is_for_sale.
+      // The VIN and id lookups send is_for_sale, and an explicit answer there wins.
+      if (filters.listingStatus === 'for_sale' && !(m.is_for_sale
+        ?? (m.sale_status === 'available' || m.auction_status === 'active' || m.auction_status === 'live'))) return false;
+      if (filters.listingStatus === 'sold' && m.sale_status !== 'sold') return false;
 
       return true;
     });

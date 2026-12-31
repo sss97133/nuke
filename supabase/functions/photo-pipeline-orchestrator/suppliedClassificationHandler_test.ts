@@ -16,7 +16,7 @@ reset();
 globalThis.fetch = (async (url, init) => {
   const u = new URL(typeof url === "string" ? url : url instanceof URL ? url.href : url.url), method = init?.method ?? "GET";
   assertEquals(u.origin, project); calls.push(`${method} ${u.pathname}`);
-  if (u.pathname === "/rest/v1/rpc/classifier_schema_manifest") return Response.json({});
+  if (u.pathname === "/rest/v1/rpc/classifier_schema_manifest") throw new Error("asked for a function that does not exist");
   if (u.pathname === "/rest/v1/vehicle_images") {
     if (method === "GET") return Response.json(structuredClone(row));
     if (method === "PATCH") {

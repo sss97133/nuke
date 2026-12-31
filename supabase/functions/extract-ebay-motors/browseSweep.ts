@@ -18,6 +18,8 @@ const writeVehicleEventByKey = vehicleEventWriterFor("extract-ebay-motors:browse
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { identityConflict } from "../_shared/identityMatch.ts";
 import { recordRevision } from "../_shared/revision.ts";
+import { findVinHolder, reportDeletedTarget, reportHeldVin } from "../_shared/vinHolder.ts";
+import { onLiveVehicles } from "./liveEpisodes.ts";
 import { htmlToText } from "../_shared/htmlToText.ts";
 import { endedRow } from "../poll-listing-feeds/removal.ts";
 import { aspectFilterFor, BrowseClient, CATEGORY_CARS_TRUCKS, ItemGone, QuotaExceeded, yearAspect } from "./browseApi.ts";
@@ -135,33 +137,49 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
   // 2a0. a listing id already linked to a vehicle stays on that vehicle (a second capture of the same item)
   let vinBlocked = false;
   const linked = await supabase.from("vehicle_events").select("vehicle_id").eq("source_platform", PLATFORM)
-    .eq("source_listing_id", landing.listingKey).not("vehicle_id", "is", null).limit(2);
+    .eq("source_listing_id", landing.listingKey).not("vehicle_id", "is", null).limit(10);
   if (linked.error) { rep.errors.push(`listing lookup ${landing.listingKey}: ${linked.error.message}`); return "skipped"; }
-  const linkedIds = [...new Set((linked.data ?? []).map((r: any) => r.vehicle_id))];
+  // The keeper stands in for a merged vehicle. A listing linked only to a deleted one is refused: the VIN and ingest are not
+  // asked for another car, no new vehicle is made, and the listing is kept as an unresolved observation.
+  let resolved: Awaited<ReturnType<typeof onLiveVehicles>>;
+  try { resolved = await onLiveVehicles(supabase, linked.data ?? []); }
+  catch (e) { rep.errors.push(`listing vehicle ${landing.listingKey}: ${(e as Error).message}`); return "skipped"; }
+  const linkedIds = [...new Set(resolved.live.map((r: any) => r.vehicle_id))];
+  const deletedLot = linkedIds.length ? null : resolved.dead[0]?.vehicleId ?? null;
   if (linkedIds.length === 1) vehicleId = linkedIds[0] as string;
   const strong = linkVin(landing.vin.vin, landing.year);
   const heldVin = landing.vin.vin;
   let holdFields = false;
   let otherHolders: string[] = [];
+  let deletedHolder: string | null = null;
   if (vehicleId && strong && (opts.source ?? "ebay-browse-api") === "ebay-browse-api") {
     // A summary may already have linked the item before getItem reveals the seller's VIN.
     // Keep that link. A second live holder blocks derived fields even on observation replay.
-    const held = await supabase.from("vehicles").select("id").in("vin", strong.keys)
+    // A deleted holder is no rival: it only keeps the VIN off this vehicle's column, as on the capture that linked the item.
+    const held = await supabase.from("vehicles").select("id,status,deleted_at").in("vin", strong.keys)
       .or("status.is.null,status.neq.merged").limit(3);
     if (held.error || !Array.isArray(held.data)) {
       holdFields = true;
       rep.errors.push(`linked vin lookup ${landing.listingKey}: ${held.error?.message ?? "missing result"}`);
     } else {
-      otherHolders = held.data.map((r: { id: string }) => r.id).filter((id: string) => id !== vehicleId);
+      const others = held.data.filter((r: any) => r.id !== vehicleId);
+      const isDead = (r: any) => !!r.deleted_at || r.status === "deleted";
+      otherHolders = others.filter((r: any) => !isDead(r)).map((r: any) => r.id);
+      if (!otherHolders.length) deletedHolder = others.find(isDead)?.id ?? null;
       if (otherHolders.length) {
         holdFields = true;
         rep.linked_vin_conflicts = (rep.linked_vin_conflicts ?? 0) + 1;
         rep.vin_conflicts = (rep.vin_conflicts ?? 0) + 1;
       }
     }
-  } else if (!vehicleId && strong && heldVin) {
-    const held = await supabase.from("vehicles").select("id,year,make,model,vin").in("vin", strong.keys).limit(3);
+  } else if (!vehicleId && !deletedLot && strong && heldVin) {
+    const holder = await findVinHolder(supabase, strong.keys);
+    const holderIds = holder.kind === "live" ? [holder.id] : holder.kind === "ambiguous" ? holder.ids : [];
+    const held = holder.kind === "error" ? { data: null, error: { message: holder.message } }
+      : holderIds.length ? await supabase.from("vehicles").select("id,year,make,model,vin").in("id", holderIds) : { data: [], error: null };
     if (held.error) { rep.errors.push(`vin lookup ${landing.listingKey}: ${held.error.message}`); return "skipped"; }
+    // Only a deleted vehicle holds it: the listing goes to ingest, which is never given the VIN, and the pair is filed below.
+    if (holder.kind === "deleted") deletedHolder = holder.id;
     const rows = held.data ?? [];
     const incoming = { year: landing.year, make: landing.make, model: landing.model, vin: rows.length === 1 ? rows[0].vin : heldVin };
     const conflict = rows.length > 1 ? `${rows.length} vehicles hold vin ${heldVin}` : rows.length === 1 ? identityConflict(rows[0], incoming) : null;
@@ -173,7 +191,11 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
         vehicle_id: rows[0]?.id ?? null, snapshot_id: snapshotId, detail: { reason: "different_car", detail: conflict, vin: heldVin, holders: rows.map((r: any) => r.id) } });
     }
   }
-  if (vinBlocked) { outcome = "blip"; rep.blips++; }
+  if (deletedLot) {
+    outcome = "rejected"; rep.rejected++;
+    await reportDeletedTarget(supabase, { url: landing.url, raised_by: "extract-ebay-motors", vehicle_id: deletedLot });
+  }
+  else if (vinBlocked) { outcome = "blip"; rep.blips++; }
   else if (vehicleId) { /* linked above */ }
   else if (landing.ingestInput) {
     const res = await callIngest(landing.ingestInput);
@@ -195,7 +217,8 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
     fields: landing.obsFields, observationKind: "listing", extractionMethod: opts.method ?? METHOD, observedAt: now,
     ...(opts.hashRawData ? { hashRawData: true } : {}),
     // a VIN too weak to pick a vehicle is too weak to write onto one: it stays a claim on this row
-    testimonyOnly: holdFields ? Object.keys(landing.obsFields) : heldVin && !strong ? ["vin"] : undefined,
+    testimonyOnly: holdFields ? Object.keys(landing.obsFields) : heldVin && (!strong || deletedHolder) ? ["vin"] : undefined,
+    ...(deletedHolder && vehicleId ? { evidenceOnly: { vin: heldVin } } : {}),
     contentText: landing.descriptionText || raw.title,
     rawData: {
       snapshot_id: snapshotId, item_id: raw.itemId, title: raw.title, category_path: raw.categoryPath ?? null, condition: raw.condition ?? null,
@@ -205,6 +228,7 @@ export async function landItem(supabase: any, raw: any, rep: Report, now = new D
     },
   } as any);
   if (obs.errors?.length) rep.errors.push(`observation ${landing.listingKey}: ${obs.errors.slice(0, 2).join("; ")}`);
+  if (deletedHolder && heldVin) await reportHeldVin(supabase, { url: landing.url, raised_by: "extract-ebay-motors", vin: heldVin, heldBy: deletedHolder, vehicle_id: vehicleId });
   if (vehicleId && otherHolders.length) {
     // Require a revision receipt even when the observation is a duplicate. The RPC owns
     // URL deduplication and preserves resolved decisions. No automatic transfer or merge.

@@ -44,12 +44,15 @@ export interface IndexLot {
   exterior_color: string | null;
   interior_color: string | null;
   transmission: string | null;
+  /** The highlights line as Mecum prints it ("5.0L, 18,060 Miles"), not an engine. `specs` holds what it states. */
   engine: string | null;
   engine_configuration: string | null;
+  specs: LotHighlights;
   collection_name: string | null;
   description: string | null;
 }
 
+import { lotSpecs, type LotHighlights } from "./highlights.ts";
 import { extractVehicleFacets } from "../_shared/vehicleFacets.ts";
 
 export const INDEX_VEHICLE_TYPES = new Set(["Auto", "Motorcycle", "Tractor", "Boat"]);
@@ -283,6 +286,7 @@ export function indexLot(hit: any): { lot: IndexLot } | { skip: string; url?: st
       transmission,
       engine,
       engine_configuration: engineConfig,
+      specs: lotSpecs(hit.lot_series_meta, engineConfig, transmission),
       collection_name: collectionName,
       description,
     },

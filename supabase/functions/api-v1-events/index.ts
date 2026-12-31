@@ -28,6 +28,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { ownClosedRows, rowsForReader, vehicleReader } from "../_shared/vehicleReader.ts";
+import { accountId } from "../_shared/submitter.ts";
 
 const RESPONSE_HEADERS = {
   ...corsHeaders,
@@ -201,7 +203,10 @@ async function handleGet(req: Request, supabase: any, auth: any): Promise<Respon
   const { data: vehicle, error: vinErr } = await supabase
     .from("vehicles").select("id").eq("vin", vin).limit(1).maybeSingle();
   if (vinErr) return jsonResponse({ error: "Vehicle lookup failed", details: vinErr.message }, 500);
-  if (!vehicle) return jsonResponse({ error: "vehicle_not_found", vin }, 404, auth.headers || {});
+  // A person issues their own key any events scope (api-keys-manage/scopeValidation.ts), so the scope says what the key
+  // is for and never which cars its person may see.
+  const reader = vehicle ? await vehicleReader(supabase, auth, vehicle.id) : null;
+  if (!vehicle || !reader) return jsonResponse({ error: "vehicle_not_found", vin }, 404, auth.headers || {});
 
   // Query events written through /v1/events (filtered by source_slug)
   const sourceSlugs = ["shop", "agent-submission"];
@@ -212,19 +217,28 @@ async function handleGet(req: Request, supabase: any, auth: any): Promise<Respon
     return jsonResponse({ vehicle_id: vehicle.id, vin, events: [], count: 0 }, 200, auth.headers || {});
   }
 
-  let q = supabase
-    .from("vehicle_observations")
-    .select("id, kind, observed_at, ingested_at, content_text, structured_data, confidence_score, is_superseded, superseded_by, superseded_at")
-    .eq("vehicle_id", vehicle.id)
-    .in("source_id", sourceIds)
-    .order("observed_at", { ascending: false })
-    .limit(limit);
-  if (!includeSuperseded) q = q.eq("is_superseded", false);
+  const eventsIn = (db: any, relation: string) => {
+    const q = db
+      .from(relation)
+      .select(`id, kind, observed_at, ingested_at, content_text, structured_data, confidence_score, is_superseded, superseded_by, superseded_at`)
+      .eq("vehicle_id", vehicle.id)
+      .in("source_id", sourceIds)
+      .order("observed_at", { ascending: false });
+    return includeSuperseded ? q : q.eq("is_superseded", false);
+  };
 
-  const { data: rows, error: rowsErr } = await q;
+  const { data: rows, error: rowsErr } = await eventsIn(reader.db, reader.tied ? "vehicle_observations" : "vehicle_observations_read").limit(limit);
   if (rowsErr) return jsonResponse({ error: "Read failed", details: rowsErr.message }, 500);
+  let own: any[];
+  try {
+    own = await ownClosedRows<any>(supabase, reader, auth, (db) => eventsIn(db, "vehicle_observations"));
+  } catch (e) {
+    return jsonResponse({ error: "Read failed", details: (e as Error).message }, 500);
+  }
+  const newest = [...own, ...await rowsForReader<any>(supabase, reader, rows)]
+    .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at)).slice(0, limit);
 
-  const events = (rows ?? []).map((r: any) => ({
+  const events = newest.map((r) => ({
     event_id: r.id,
     observation_id: r.id,
     kind: r.kind,
@@ -490,7 +504,9 @@ Deno.serve(reportUsage(async (req) => {
     console.error("[api-v1-events] VIN lookup error:", vinErr.message);
     return jsonResponse({ error: "Vehicle lookup failed", details: vinErr.message }, 500);
   }
-  if (!vehicle) {
+  // Scopes are self-issued: a car this person may not see answers as one Nuke does not hold.
+  const reader = vehicle ? await vehicleReader(supabase, auth, vehicle.id) : null;
+  if (!vehicle || !reader) {
     return jsonResponse(
       {
         error: "vehicle_not_found",
@@ -522,7 +538,10 @@ Deno.serve(reportUsage(async (req) => {
       ? `agent://${envelope.agent.id}${envelope.agent.session_id ? `#${envelope.agent.session_id}` : ""}`
       : null;
 
+  // The person whose key this is; the service key and an agent's own key are nobody. The row lands with it.
+  const submitter = auth.isServiceRole ? null : accountId(auth.userId);
   const ingestBody = {
+    ...(submitter ? { submitted_by_user_id: submitter } : {}),
     vehicle_id: vehicleId,
     source_slug: mapping.source_slug,
     kind: mapping.kind,
@@ -606,17 +625,8 @@ Deno.serve(reportUsage(async (req) => {
 
   const observationId = ingestResult.observation_id;
 
-  // 8. Backfill submitted_by_user_id + confidence_score (ingest-observation
-  //    doesn't currently accept these — set them post-write).
-  //    submitted_by_user_id is uuid; only set when caller is a real user
-  //    (not service-role, not agent:* synthetic IDs).
-  const isUuid = (s: string) =>
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
-  const updates: Record<string, unknown> = { confidence_score: confidenceScore };
-  if (auth.userId && !auth.isServiceRole && isUuid(auth.userId)) {
-    updates.submitted_by_user_id = auth.userId;
-  }
-  await supabase.from("vehicle_observations").update(updates).eq("id", observationId);
+  // 8. Set confidence_score (ingest-observation doesn't currently accept it).
+  await supabase.from("vehicle_observations").update({ confidence_score: confidenceScore }).eq("id", observationId);
 
   // 9. Handle correction_of: mark prior row as superseded (after authz check).
   let correctionApplied = false;
@@ -637,13 +647,11 @@ Deno.serve(reportUsage(async (req) => {
         "[api-v1-events] correction_of target belongs to a different vehicle; ignoring",
       );
     } else {
-      // Authorization: caller must own the prior row OR be service-role OR
-      // hold events:write:all. Otherwise we refuse the supersession.
+      // Authorization: the caller wrote the prior row, or is tied to the car (the service role always is).
+      // events:write:all is self-issued, so it does not decide this.
       const callerOwns =
         prior.submitted_by_user_id && prior.submitted_by_user_id === auth.userId;
-      const hasGlobalWrite =
-        auth.scopes?.includes("events:write:all") || auth.isServiceRole;
-      if (callerOwns || hasGlobalWrite) {
+      if (callerOwns || reader.tied) {
         await supabase
           .from("vehicle_observations")
           .update({

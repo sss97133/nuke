@@ -684,4 +684,274 @@ SELECT pg_temp.ok('re-applying the v3 file adds nothing',
   (SELECT count(*) FROM public.stacks WHERE stack_id = 'SA') = 3
   AND (SELECT count(*) FROM public.stack_needs WHERE stack_id = 'SA') = 39);
 
+-- The bid questions move to the shared bid record (20261230004500) ----------------------------------------------------
+-- Checks: S03, S09, S21 and SA each gain one version with as many needs as the last; no current need reads bat_bids; the
+-- bidder key, lot key and bid clock name external_auction_bids; SA counts seller and winner keys over the lots that name
+-- one; everything not about bids is carried unchanged; earlier versions stay; the replay adds nothing.
+\ir ../migrations/20261230004500_stacks_read_shared_bid_record.sql
+SELECT pg_temp.ok('S03, S09 and S21 are at version 2 and SA at version 4, each superseding the version before',
+  (SELECT array_agg(stack_id || ' ' || version || ' ' || supersedes_version ORDER BY stack_id) FROM public.stacks
+    WHERE registered_by = 'claude-code (Opus 5.6), for the owner') = '{S03 2 1,S09 2 1,S21 2 1,SA 4 3}');
+SELECT pg_temp.ok('question, scoring, status, path and thesis are carried unchanged', NOT EXISTS (
+  SELECT 1 FROM public.stacks n JOIN public.stacks o ON o.stack_id = n.stack_id AND o.version = n.supersedes_version
+   WHERE n.registered_by = 'claude-code (Opus 5.6), for the owner'
+     AND (n.name, n.question, n.scoring, n.status, n.path, n.thesis_vein_id) IS DISTINCT FROM (o.name, o.question, o.scoring, o.status, o.path, o.thesis_vein_id)));
+SELECT pg_temp.ok('the reader takes the new versions with 2, 4, 2 and 18 needs and names no need on bat_bids',
+  (SELECT array_agg(stack_id || ' ' || n_needs ORDER BY stack_id) FROM public.v_stacks WHERE stack_id IN ('S03', 'S09', 'S21', 'SA')) = '{S03 2,S09 4,S21 2,SA 18}'
+  AND NOT EXISTS (SELECT 1 FROM public.stack_coverage(NULL) c CROSS JOIN LATERAL jsonb_array_elements(c.needs) n WHERE n ->> 'object' LIKE 'bat\_bids.%'));
+SELECT pg_temp.ok('the shared record holds the bidder key for three questions, the lot key for one and the clock for three',
+  (SELECT array_agg(object || ' ' || c ORDER BY object COLLATE "C") FROM (
+     SELECT object, count(*) AS c FROM public.stack_needs WHERE object LIKE 'external\_auction\_bids.%' GROUP BY object) x)
+  = '{"external_auction_bids.auction_event_id 1","external_auction_bids.bid_timestamp 3","external_auction_bids.bidder_external_identity_id 3"}');
+SELECT pg_temp.ok('SA counts its seller and winner keys over the lots that name one',
+  (SELECT array_agg(denominator ORDER BY denominator COLLATE "C") FROM public.stack_needs WHERE stack_id = 'SA' AND version = 4 AND denominator IS NOT NULL)
+  = '{auction_events.seller_name,auction_events.winning_bidder}');
+SELECT pg_temp.ok('every other need of the four is carried unchanged', (
+  SELECT count(*) = 17 FROM public.stack_needs n JOIN public.stacks s ON s.stack_id = n.stack_id AND s.version = n.version
+    JOIN public.stack_needs o ON o.stack_id = n.stack_id AND o.version = s.supersedes_version AND o.layer = n.layer AND o.object = n.object
+     AND (o.kind, o.denominator, o.fresh_within, o.note) IS NOT DISTINCT FROM (n.kind, n.denominator, n.fresh_within, n.note)
+   WHERE s.registered_by = 'claude-code (Opus 5.6), for the owner'));
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230004500_stacks_read_shared_bid_record.sql
+SELECT pg_temp.ok('re-applying the file adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs)
+  AND (SELECT count(*) = 4 FROM public.stacks WHERE stack_id = 'SA'));
+
+-- S62, a photo library as a work history: the question being built (20261230023000) --------------------------------------
+\ir ../migrations/20261230023000_stack_s62_library_work_history.sql
+SELECT pg_temp.ok('S62 is the one question being built, with who cares and how it is scored',
+  (SELECT array_agg(stack_id) FROM public.v_stacks WHERE status = 'building' AND stack_id NOT LIKE 'SX%') = '{S62}'
+  AND (SELECT who_cares IS NOT NULL AND scoring IS NOT NULL AND cardinality(path) = 9 AND supersedes_version IS NULL FROM public.stacks WHERE stack_id = 'S62'));
+SELECT pg_temp.ok('S62 has 12 needs over six layers: 3 clocks, 2 columns, 4 building blocks, 2 tables, 1 function',
+  (SELECT count(*) = 12 AND count(DISTINCT layer) = 6 AND count(*) FILTER (WHERE kind = 'intake') = 3 AND count(*) FILTER (WHERE kind = 'column') = 2
+     AND count(*) FILTER (WHERE kind = 'abstract') = 4 AND count(*) FILTER (WHERE kind = 'table') = 2 AND count(*) FILTER (WHERE kind = 'function') = 1
+     FROM public.stack_needs WHERE stack_id = 'S62'));
+SELECT pg_temp.ok('its two new building blocks are undeclared; the person and the photo read are the ones other questions wait on',
+  (SELECT count(*) = 2 FROM public.stack_substrates WHERE substrate IN ('library photo to vehicle key', 'work place to organization key') AND declared_table IS NULL)
+  AND (SELECT array_agg(DISTINCT stack_id ORDER BY stack_id) FROM public.stack_needs WHERE object = 'person subject') = '{S61,S62}'
+  AND (SELECT array_agg(DISTINCT stack_id ORDER BY stack_id) FROM public.stack_needs WHERE object = 'image fold') = '{S33,S62}');
+SELECT pg_temp.ok('the reader and the gauge take all 12', (SELECT n_needs = 12 AND version = 1 FROM public.v_stacks WHERE stack_id = 'S62')
+  AND (SELECT n_present + n_partial + n_missing = 12 FROM public.stack_coverage('S62')));
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230023000_stack_s62_library_work_history.sql
+SELECT pg_temp.ok('re-applying the S62 file adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs)
+  AND (SELECT count(*) = 1 FROM public.stacks WHERE stack_id = 'S62'));
+
+-- S62 version 2: the person can say a work day is wrong (20261230040500).
+\ir ../migrations/20261230040500_stack_s62_refused_work_day.sql
+SELECT pg_temp.ok('version 2 carries every need of version 1 and adds one', (SELECT count(*) = 0 FROM (
+    SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 1
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2) lost)
+  AND (SELECT array_agg(object) = '{work day refused by the person}' FROM (
+    SELECT object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2 EXCEPT SELECT object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 1) added));
+SELECT pg_temp.ok('it is still the question being built, and the gauge takes all 13', (SELECT n_needs = 13 AND version = 2 AND status = 'building' FROM public.v_stacks WHERE stack_id = 'S62')
+  AND (SELECT n_present + n_partial + n_missing = 13 FROM public.stack_coverage('S62'))
+  AND (SELECT s2.path = s1.path AND s2.scoring = s1.scoring AND s2.supersedes_version = 1 FROM public.stacks s1, public.stacks s2 WHERE s1.stack_id = 'S62' AND s1.version = 1 AND s2.stack_id = 'S62' AND s2.version = 2));
+SELECT pg_temp.ok('the refusal is a building block nobody has built', (SELECT declared_table IS NULL FROM public.stack_substrates WHERE substrate = 'work day refused by the person'));
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230040500_stack_s62_refused_work_day.sql
+SELECT pg_temp.ok('re-applying version 2 adds nothing', (SELECT count(*) = :needs_before FROM public.stack_needs) AND (SELECT count(*) = 2 FROM public.stacks WHERE stack_id = 'S62'));
+
+-- The closest table to every building block nobody has built (20261230050000) ---------------------------------------------
+-- 20261014113000 registers the two harness blocks in production, and the place and platform entities are declared there; none of that is applied here.
+UPDATE public.stack_substrates SET declared_table = 'us_county_boundaries', declared_at = now(), declared_by = 'test' WHERE substrate = 'place entity' AND declared_table IS NULL;
+UPDATE public.stack_substrates SET declared_table = 'observation_sources', declared_at = now(), declared_by = 'test' WHERE substrate = 'platform entity' AND declared_table IS NULL;
+INSERT INTO public.stack_substrates (substrate, note, source, registered_by) VALUES
+  ('factory harness baseline', 'n', 's', 'test'), ('harness residual against factory', 'n', 's', 'test') ON CONFLICT DO NOTHING;
+CREATE TEMP TABLE before_nearest AS SELECT substrate, declared_table FROM public.stack_substrates;
+CREATE TEMP TABLE verdicts AS SELECT stack_id, n_present, n_partial, n_missing FROM public.stack_coverage();
+\ir ../migrations/20261230050000_stack_nearest_tables.sql
+SELECT pg_temp.ok('every undeclared block has been looked for, and says what the closest table lacks', (SELECT count(*) = 64 AND bool_and(nearest_lacks IS NOT NULL AND nearest_checked_on = '2026-12-30')
+  AND count(nearest_table) = 53 AND count(worked_out_in) = 18 FROM public.stack_substrates WHERE declared_table IS NULL));
+SELECT pg_temp.ok('nothing was declared and no verdict moved', NOT EXISTS (SELECT 1 FROM before_nearest b JOIN public.stack_substrates g USING (substrate) WHERE g.declared_table IS DISTINCT FROM b.declared_table)
+  AND NOT EXISTS (SELECT stack_id, n_present, n_partial, n_missing FROM public.stack_coverage() EXCEPT SELECT * FROM verdicts));
+SELECT pg_temp.fails('a closest table without what it lacks', $$UPDATE public.stack_substrates SET nearest_table = 'us_states' WHERE substrate = 'place entity'$$, '23514');
+SELECT pg_temp.fails('a finding without its date', $$UPDATE public.stack_substrates SET nearest_checked_on = NULL WHERE substrate = 'climate dimension'$$, '23514');
+SELECT pg_temp.fails('a closest table that is not a name', $$UPDATE public.stack_substrates SET nearest_table = 'evidence_claims, probably' WHERE substrate = 'text fold'$$, '23514');
+SELECT pg_temp.fails('a design that is not a document of this repo', $$UPDATE public.stack_substrates SET worked_out_in = 'see the ledger' WHERE substrate = 'text fold'$$, '23514');
+SELECT string_agg(DISTINCT worked_out_in, ' ') AS documents FROM public.stack_substrates \gset
+\set gone `for f in :documents; do test -f "$f" || echo "$f"; done`
+SELECT pg_temp.ok('every document it points to is in the repo (gone: ' || :'gone' || ')', :'gone' = '' AND :'documents' LIKE '%docs/proposals/%');
+SELECT pg_temp.fails('a missing block registered without looking for it', $$INSERT INTO public.stack_substrates (substrate, note, source, registered_by) VALUES ('tire age dimension', 'n', 's', 'test')$$, '23514');
+INSERT INTO public.stack_substrates (substrate, note, source, registered_by, nearest_lacks, nearest_checked_on) VALUES ('looked for, nothing found', 'n', 's', 'test', 'Nothing close.', '2026-12-31');
+INSERT INTO public.stack_substrates (substrate, note, source, registered_by, declared_table, declared_at, declared_by) VALUES ('built and declared together', 'n', 's', 'test', 'fx_log', now(), 'test');
+SELECT pg_temp.ok('one that was looked for, or is declared, registers', (SELECT count(*) = 2 FROM public.stack_substrates WHERE registered_by = 'test' AND source = 's' AND substrate ~ '^(looked|built)'));
+DELETE FROM public.stack_substrates WHERE substrate IN ('looked for, nothing found', 'built and declared together');
+UPDATE public.stack_substrates SET nearest_lacks = 'read again later', nearest_checked_on = '2027-02-01' WHERE substrate = 'text fold';
+\ir ../migrations/20261230050000_stack_nearest_tables.sql
+SELECT pg_temp.ok('a second apply keeps a later reading', (SELECT nearest_lacks = 'read again later' AND nearest_checked_on = '2027-02-01' FROM public.stack_substrates WHERE substrate = 'text fold')
+  AND (SELECT count(*) = 64 FROM public.stack_substrates WHERE nearest_checked_on IS NOT NULL));
+
+-- Three questions read what already exists, and two register what they still lack (20261230051000).
+SELECT sum(n_needs) AS needs_total FROM public.v_stacks \gset
+\ir ../migrations/20261230051000_stacks_measure_what_exists.sql
+SELECT pg_temp.ok('four new versions and two more needs', (SELECT array_agg(stack_id ORDER BY stack_id) = '{S13,S18,S23,S38}' FROM public.stacks WHERE source LIKE 'Migration 20261230051000%')
+  AND (SELECT sum(n_needs) = :needs_total + 2 FROM public.v_stacks));
+SELECT pg_temp.ok('three needs are now a clock, and the two new ones are building blocks', (SELECT array_agg(stack_id || ' ' || layer || ' ' || kind || ' ' || object || coalesce(' within ' || fresh_within, '') ORDER BY stack_id, object) = ARRAY[
+    'S13 log intake listing_snapshots.captured_at within 2 days', 'S18 log intake family_price_index.fitted_at within 4 days', 'S18 dimension abstract macro series',
+    'S23 outcome intake monitored_lot_resolutions.first_resolved_at within 2 days', 'S38 dimension abstract dated outside events']
+  FROM public.stack_needs n WHERE version = 2 AND stack_id IN ('S13', 'S18', 'S23', 'S38')
+   AND NOT EXISTS (SELECT 1 FROM public.stack_needs o WHERE o.stack_id = n.stack_id AND o.version = 1 AND o.object = n.object)));
+SELECT pg_temp.ok('the question and its other needs are carried word for word', (SELECT bool_and(a.question = b.question AND a.status = b.status AND a.path IS NOT DISTINCT FROM b.path
+      AND a.external_dimensions IS NOT DISTINCT FROM b.external_dimensions AND b.supersedes_version = 1)
+    FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE a.version = 1 AND b.version = 2 AND a.stack_id IN ('S13', 'S18', 'S23', 'S38'))
+  AND NOT EXISTS (SELECT stack_id, layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE version = 1 AND stack_id IN ('S13', 'S18', 'S38')
+      AND object NOT IN ('market index series beyond BaT live bids', 'non-BaT intake') EXCEPT SELECT stack_id, layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE version = 2));
+SELECT pg_temp.ok('its source says what moved and what was added', (SELECT source LIKE '%: reads family_price_index.fitted_at in place of market index series beyond BaT live bids; registers what the question names: macro series. Version 1 source: %'
+  FROM public.stacks WHERE stack_id = 'S18' AND version = 2) AND (SELECT source LIKE '%51000: registers what the question names: dated outside events. Version 1 source: %' FROM public.stacks WHERE stack_id = 'S38' AND version = 2));
+SELECT pg_temp.ok('the sale rule alone completes neither question that names outside data', (SELECT array_agg(c.stack_id || ' ' || (n ->> 'object') ORDER BY c.stack_id, n ->> 'object')
+    = '{"S18 dense dated sales","S18 macro series","S38 dated outside events","S38 dense dated sales"}'
+  FROM public.stack_coverage() c, jsonb_array_elements(c.needs) n WHERE c.stack_id IN ('S18', 'S38') AND n ->> 'kind' = 'abstract' AND n ->> 'verdict' = 'missing'));
+SELECT pg_temp.ok('the new block was looked for, and nothing is close', (SELECT nearest_table IS NULL AND nearest_lacks IS NOT NULL AND nearest_checked_on = '2026-12-30' AND declared_table IS NULL
+  FROM public.stack_substrates WHERE substrate = 'dated outside events'));
+SELECT count(*) AS needs_after_one FROM public.stack_needs \gset
+\ir ../migrations/20261230051000_stacks_measure_what_exists.sql
+SELECT pg_temp.ok('a second apply adds nothing', (SELECT count(*) = :needs_after_one FROM public.stack_needs)
+  AND (SELECT count(*) = 4 FROM public.stacks WHERE source LIKE 'Migration 20261230051000%') AND (SELECT count(*) = 1 FROM public.stack_substrates WHERE substrate = 'dated outside events'));
+
+-- S62 version 3: what was done on a work day is measured where it is written (20261230074000).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230074000_stack_s62_what_was_done.sql
+SELECT pg_temp.ok('version 3 reads the written account in place of the image fold, and nothing else moves', (SELECT count(*) = 13 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3)
+  AND (SELECT array_agg(object) = '{image fold}' FROM (SELECT layer, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2
+    EXCEPT SELECT layer, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3) lost)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object) = '{feature column work_sessions.work_description}' FROM (SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3
+    EXCEPT SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 2) added));
+SELECT pg_temp.ok('two notes say what was learned; every other need is carried word for word', (SELECT array_agg(b.object ORDER BY b.object) = '{library photo to vehicle key,work day refused by the person}'
+    AND bool_and((a.kind, a.denominator, a.fresh_within) IS NOT DISTINCT FROM (b.kind, b.denominator, b.fresh_within))
+  FROM public.stack_needs a JOIN public.stack_needs b USING (stack_id, layer, object) WHERE a.stack_id = 'S62' AND a.version = 2 AND b.version = 3
+   AND (a.kind, a.denominator, a.fresh_within, a.note) IS DISTINCT FROM (b.kind, b.denominator, b.fresh_within, b.note)));
+SELECT pg_temp.ok('it is still the question being built, asked in the same words', (SELECT s3.supersedes_version = 2 AND s3.status = 'building' AND s3.question = s2.question AND s3.path = s2.path AND s3.scoring = s2.scoring
+  FROM public.stacks s2 JOIN public.stacks s3 USING (stack_id) WHERE stack_id = 'S62' AND s2.version = 2 AND s3.version = 3));
+SELECT pg_temp.ok('S33 still waits for the image fold', (SELECT array_agg(DISTINCT c.stack_id) = '{S33}' FROM public.stack_coverage() c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'image fold'));
+CREATE TABLE public.work_sessions (id integer, work_description text);
+INSERT INTO public.work_sessions SELECT i, CASE WHEN i <= 60 THEN 'rebuilt the front brakes' END FROM generate_series(1, 100) i;
+ANALYZE public.work_sessions;
+SELECT pg_temp.ok('60 described days in 100 read as a gap to fill, with its size', (SELECT n ->> 'verdict' = 'partial' AND n #>> '{evidence,reason}' = 'filled below 0.9' AND (n #>> '{evidence,fill}')::numeric = 0.6
+  FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.work_description'));
+UPDATE public.work_sessions SET work_description = 'fitted the hood' WHERE id <= 95;
+ANALYZE public.work_sessions;
+SELECT pg_temp.ok('95 in 100 read as met', (SELECT n ->> 'verdict' = 'present' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.work_description'));
+DROP TABLE public.work_sessions;
+\ir ../migrations/20261230074000_stack_s62_what_was_done.sql
+SELECT pg_temp.ok('re-applying version 3 adds nothing', (SELECT count(*) = :needs_before + 13 FROM public.stack_needs) AND (SELECT count(*) = 3 FROM public.stacks WHERE stack_id = 'S62'));
+
+-- S62 version 4: the roles a person held are read where the person's roles are (20261230084000).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230084000_stack_s62_roles_held.sql
+SELECT pg_temp.ok('version 4 swaps one need and carries the other twelve word for word', (SELECT count(*) = 13 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4)
+  AND (SELECT array_agg(object) = '{person_organization_roles}' FROM (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4) lost)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object) = '{dimension column organization_contributors.start_date}' FROM (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 3) added));
+SELECT pg_temp.ok('the question is asked in the same words', (SELECT b.supersedes_version = 3 AND b.status = a.status AND b.question = a.question AND b.path = a.path AND b.scoring = a.scoring
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id = 'S62' AND a.version = 3 AND b.version = 4));
+CREATE TABLE public.organization_contributors (id integer, start_date date);
+INSERT INTO public.organization_contributors SELECT i, CASE WHEN i <= 2 THEN date '2024-01-01' + i END FROM generate_series(1, 10) i;
+ANALYZE public.organization_contributors;
+SELECT pg_temp.ok('2 roles in 10 with a date read as a gap to fill, with its size', (SELECT n ->> 'verdict' = 'partial' AND (n #>> '{evidence,fill}')::numeric = 0.2
+  FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'organization_contributors.start_date'));
+DROP TABLE public.organization_contributors;
+\ir ../migrations/20261230084000_stack_s62_roles_held.sql
+SELECT pg_temp.ok('re-applying version 4 adds nothing', (SELECT count(*) = :needs_before + 13 FROM public.stack_needs) AND (SELECT count(*) = 4 FROM public.stacks WHERE stack_id = 'S62'));
+
+-- S62 version 5: how long, and how many days (20261230095347).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230095347_stack_s62_hours_and_days.sql
+SELECT pg_temp.ok('version 5 adds two needs and carries the other thirteen word for word', (SELECT count(*) = 15 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5)
+  AND NOT EXISTS (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object ORDER BY object) = '{fold function work_days,feature column work_sessions.minutes_by}' FROM (SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5
+    EXCEPT SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 4) added));
+SELECT pg_temp.ok('and asks the question in the same words', (SELECT b.supersedes_version = 4 AND b.status = a.status AND b.question = a.question AND b.path = a.path AND b.scoring = a.scoring
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id = 'S62' AND a.version = 4 AND b.version = 5));
+CREATE TABLE IF NOT EXISTS public.work_sessions (id integer, work_description text);
+ALTER TABLE public.work_sessions ADD COLUMN minutes_by text;
+INSERT INTO public.work_sessions (id, minutes_by) SELECT i, CASE WHEN i <= 78 THEN 'photo_bursts' END FROM generate_series(1, 100) i;
+DELETE FROM public.work_sessions WHERE id > 100 OR ctid NOT IN (SELECT max(ctid) FROM public.work_sessions GROUP BY id);
+ANALYZE public.work_sessions;
+SELECT pg_temp.ok('78 days in 100 with a named rule read as a gap with its size, and the unbuilt fold as missing',
+  (SELECT n ->> 'verdict' = 'partial' AND (n #>> '{evidence,fill}')::numeric = 0.78 FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.minutes_by')
+  AND (SELECT n ->> 'verdict' = 'missing' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_days'));
+CREATE FUNCTION public.work_days(p_user uuid) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+SELECT pg_temp.ok('which reads as met once it exists', (SELECT n ->> 'verdict' = 'present' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_days'));
+DROP FUNCTION public.work_days(uuid);
+DROP TABLE public.work_sessions;
+\ir ../migrations/20261230095347_stack_s62_hours_and_days.sql
+SELECT pg_temp.ok('re-applying version 5 adds nothing', (SELECT count(*) = :needs_before + 15 FROM public.stack_needs) AND (SELECT count(*) = 5 FROM public.stacks WHERE stack_id = 'S62'));
+
+-- S62 version 6: for whom is asked of the day, not of the place (20261230224317).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261230224317_stack_s62_for_whom.sql
+SELECT pg_temp.ok('version 6 asks the day in place of the place, and nothing else moves', (SELECT count(*) = 15 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6)
+  AND (SELECT array_agg(object) = '{work place to organization key}' FROM (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6) lost)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object) = '{key abstract work day to client key}' FROM (SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6
+    EXCEPT SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 5) added));
+SELECT pg_temp.ok('and asks the question in the same words', (SELECT b.supersedes_version = 5 AND b.status = a.status AND b.question = a.question AND b.path = a.path AND b.scoring = a.scoring AND b.who_cares = a.who_cares
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id = 'S62' AND a.version = 5 AND b.version = 6));
+SELECT pg_temp.ok('the new block is missing and says how far what exists reaches, the old one says why distance is no answer',
+  (SELECT n ->> 'verdict' = 'missing' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work day to client key')
+  AND (SELECT declared_table IS NULL AND nearest_table = 'vehicle_ownerships' AND nearest_lacks ~ 'user_vehicle_possession_at' AND nearest_checked_on = '2026-12-30' FROM public.stack_substrates WHERE substrate = 'work day to client key')
+  AND (SELECT nearest_table = 'library_places' AND nearest_lacks ~ 'distance cannot' AND nearest_lacks ~ 'work day to client key' FROM public.stack_substrates WHERE substrate = 'work place to organization key'));
+SELECT pg_temp.ok('the list of open needs asks for the day and no longer for the place',
+  (SELECT array_agg(object) = '{work day to client key}' FROM (SELECT n ->> 'object' AS object FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' ~ '^work (day to|place to)') x));
+\ir ../migrations/20261230224317_stack_s62_for_whom.sql
+SELECT pg_temp.ok('re-applying version 6 adds nothing', (SELECT count(*) = :needs_before + 15 FROM public.stack_needs) AND (SELECT count(*) = 6 FROM public.stacks WHERE stack_id = 'S62')
+  AND (SELECT count(*) = 1 FROM public.stack_substrates WHERE substrate = 'work day to client key'));
+
+-- S62 version 7: whose car it was is a column with a gauge of its own (20261231031700).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261231031700_stack_s62_own_car.sql
+SELECT pg_temp.ok('version 7 adds one need and carries the other fifteen word for word', (SELECT count(*) = 16 FROM public.stack_needs WHERE stack_id = 'S62' AND version = 7)
+  AND NOT EXISTS (SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6
+    EXCEPT SELECT layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id = 'S62' AND version = 7)
+  AND (SELECT array_agg(layer || ' ' || kind || ' ' || object) = '{feature column work_sessions.own_car}' FROM (SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 7
+    EXCEPT SELECT layer, kind, object FROM public.stack_needs WHERE stack_id = 'S62' AND version = 6) added));
+SELECT pg_temp.ok('and asks the question in the same words', (SELECT b.supersedes_version = 6 AND b.status = a.status AND b.question = a.question AND b.path = a.path AND b.scoring = a.scoring AND b.who_cares = a.who_cares
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id = 'S62' AND a.version = 6 AND b.version = 7));
+CREATE TABLE public.work_sessions (id integer, own_car boolean);
+INSERT INTO public.work_sessions SELECT i, CASE WHEN i <= 14 THEN true WHEN i <= 18 THEN false END FROM generate_series(1, 100) i;
+ANALYZE public.work_sessions;
+SELECT pg_temp.ok('18 sessions in 100 with an answer read as a gap with its size, whichever answer it is',
+  (SELECT n ->> 'verdict' = 'partial' AND (n #>> '{evidence,fill}')::numeric = 0.18 FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work_sessions.own_car'));
+DROP TABLE public.work_sessions;
+SELECT pg_temp.ok('the client key is still missing, and its row says what stands and what to look for',
+  (SELECT n ->> 'verdict' = 'missing' FROM public.stack_coverage('S62') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'work day to client key')
+  AND (SELECT declared_table IS NULL AND nearest_table = 'vehicle_ownerships' AND nearest_lacks ~ 'own_car' AND nearest_lacks ~ 'work_days_open_owner' FROM public.stack_substrates WHERE substrate = 'work day to client key'));
+\ir ../migrations/20261231031700_stack_s62_own_car.sql
+SELECT pg_temp.ok('re-applying version 7 adds nothing', (SELECT count(*) = :needs_before + 16 FROM public.stack_needs) AND (SELECT count(*) = 7 FROM public.stacks WHERE stack_id = 'S62'));
+
+-- S02, S16 and S48 version 2: owners are read from the table that holds them (20261231033300).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261231033300_stack_owner_periods.sql
+SELECT pg_temp.ok('the three questions ask in the same words as before', (SELECT count(*) = 3 AND bool_and(b.supersedes_version = 1
+    AND (b.name, b.status, b.question, b.path, b.scoring, b.who_cares) IS NOT DISTINCT FROM (a.name, a.status, a.question, a.path, a.scoring, a.who_cares))
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id IN ('S02', 'S16', 'S48') AND a.version = 1 AND b.version = 2));
+SELECT pg_temp.ok('none of them waits for a column of ownership_transfers any more, and nothing else was dropped',
+  NOT EXISTS (SELECT 1 FROM public.stack_needs WHERE stack_id IN ('S02', 'S16', 'S48') AND version = 2 AND object LIKE 'ownership\_transfers%')
+  AND NOT EXISTS (SELECT stack_id, layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE stack_id IN ('S02', 'S16', 'S48') AND version = 1 AND object NOT LIKE 'ownership\_transfers%'
+    EXCEPT SELECT stack_id, layer, kind, object, denominator, fresh_within, note FROM public.stack_needs WHERE version = 2));
+SELECT pg_temp.ok('what each of them stands on now', (SELECT string_agg(z.stack_id || ': ' || z.o, ' | ' ORDER BY z.stack_id) FROM (
+    SELECT stack_id, string_agg(object, ', ' ORDER BY object) AS o FROM public.stack_needs WHERE stack_id IN ('S02', 'S16', 'S48') AND version = 2 GROUP BY 1) z)
+  = 'S02: cross-platform vehicle identity, platform_fee_schedule, vehicle_ownerships, vehicle_ownerships.fold_run_at, vehicle_ownerships.start_at'
+  || ' | S16: place entity, state-history dimension, vehicle_ownerships, vehicle_ownerships.fold_run_at, vehicle_ownerships.owner_identity_id, vehicle_ownerships.start_at'
+  || ' | S48: vehicle_ownerships, vehicle_ownerships.fold_run_at, vehicle_ownerships.start_at');
+CREATE TABLE public.external_identities (id integer PRIMARY KEY);
+INSERT INTO public.external_identities SELECT generate_series(1, 10);
+CREATE TABLE public.vehicle_ownerships (id integer, owner_identity_id integer REFERENCES public.external_identities, start_at timestamptz, fold_run_at timestamptz);
+INSERT INTO public.vehicle_ownerships SELECT i, 1 + i % 10, CASE WHEN i % 2 = 0 THEN now() END, now() - interval '10 minutes' FROM generate_series(1, 100) i;
+ANALYZE public.vehicle_ownerships;
+INSERT INTO public.v_schema_atlas (table_name, activity, est_rows, registry_fields, registry_owners) VALUES ('vehicle_ownerships', 'written', 100, 1, '{fold}');
+SELECT pg_temp.ok('a fold that runs, with half of the starting days empty, reads as present with one gap of its true size',
+  (SELECT jsonb_object_agg(n ->> 'object', n ->> 'verdict') = '{"vehicle_ownerships": "present", "vehicle_ownerships.fold_run_at": "present", "vehicle_ownerships.start_at": "partial"}'::jsonb
+      AND max(n #>> '{evidence,fill}') = '0.5000' FROM public.stack_coverage('S48') c, jsonb_array_elements(c.needs) n));
+SELECT pg_temp.ok('who held the car is keyed', (SELECT n ->> 'verdict' = 'present' FROM public.stack_coverage('S16') c, jsonb_array_elements(c.needs) n WHERE n ->> 'object' = 'vehicle_ownerships.owner_identity_id'));
+UPDATE public.vehicle_ownerships SET fold_run_at = now() - interval '3 days';
+SELECT pg_temp.ok('a fold that stood still for three days shows', (SELECT count(*) = 3 FROM (VALUES ('S02'), ('S16'), ('S48')) s(id), LATERAL public.stack_coverage(s.id) c, jsonb_array_elements(c.needs) n
+  WHERE n ->> 'object' = 'vehicle_ownerships.fold_run_at' AND n ->> 'verdict' = 'partial'));
+DROP TABLE public.vehicle_ownerships, public.external_identities;
+DELETE FROM public.v_schema_atlas WHERE table_name = 'vehicle_ownerships';
+\ir ../migrations/20261231033300_stack_owner_periods.sql
+SELECT pg_temp.ok('re-applying it adds nothing', (SELECT count(*) = :needs_before + 14 FROM public.stack_needs) AND (SELECT count(*) = 6 FROM public.stacks WHERE stack_id IN ('S02', 'S16', 'S48')));
+
 SELECT pg_temp.ok('done: stack registry contract', true);

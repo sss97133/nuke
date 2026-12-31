@@ -134,6 +134,7 @@ struct ExplorePriceRail: Equatable {
     static func make(item: ExploreFeedItem, estimate: FinishEstimate?, fresh: Bool) -> ExplorePriceRail {
         switch item.kind {
         case .classified: return cohort(ask: item.amount, position: item.position)
+        case .live where item.house != nil: return .plain(caption: nil)
         case .live: return projected(bid: item.amount, estimate: estimate, fresh: fresh)
         }
     }
@@ -191,7 +192,7 @@ struct ExplorePriceRailView: View {
             // origin mark at the start of the track. The dollar figure is small and never stands alone.
             if rail.hasBand || rail.rough != nil {
                 HStack(spacing: 6) {
-                    if let url = item.sourceLogoURL { ExploreOriginMark(url: url, name: item.source) }
+                    if let url = item.sourceLogoURL { NukeSourceLogo(url: url, name: item.source, height: 18, maxWidth: 64, ground: onGlass ? nil : .dark) }
                     ExploreRelationTrack(rail: rail)
                 }
             }
@@ -266,26 +267,6 @@ struct ExploreRelationTrack: View {
             .frame(maxHeight: .infinity)
         }
         .frame(height: height)
-    }
-}
-
-/// The origin-of-data mark at its smallest: the venue's real logo file (nuke.ag/source-logos) on
-/// Liquid Glass shaped to its own bounds, or its name.
-struct ExploreOriginMark: View {
-    let url: URL
-    let name: String
-    var height: CGFloat = 16
-
-    var body: some View {
-        CachedAsyncImage(url: url, maxPixel: 96) { image in
-            image.resizable().scaledToFit()
-                .frame(height: height - 4)
-                .padding(2)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        } placeholder: {
-            Text(name).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-        }
-        .accessibilityLabel(Text(name))
     }
 }
 
@@ -536,7 +517,8 @@ struct ExploreWhyContent: View {
                     } footer: {
                         if let footer = displayedWhy.footer { Text(footer) }
                     }
-                    if why.item.kind == .live {
+                    // The comparable-lots reader is Bring a Trailer's; the other houses' lots carry no verdict.
+                    if why.item.kind == .live, why.item.house == nil {
                         Section("Comparable lots") {
                             switch loadedKey == readKey ? analogs : .loading {
                             case .loading:
@@ -615,7 +597,7 @@ struct ExploreWhyContent: View {
         readGeneration = generation
         loadedKey = readKey
         episode = nil
-        guard why.item.kind == .live, !why.item.liveStatusUnavailable, let id = why.item.lotId else { return }
+        guard why.item.kind == .live, why.item.house == nil, !why.item.liveStatusUnavailable, let id = why.item.lotId else { return }
         analogs = .loading
         let url = why.item.link?.absoluteString
         let useExact = why.estimate == nil && url.flatMap(EpisodeFinish.canonicalListing) != nil

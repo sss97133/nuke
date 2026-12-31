@@ -5,12 +5,14 @@
 //   batch_from_targets  retains explicit caller filters; one Firecrawl scrape per lot (HTML + Markdown + gallery and discussion actions,
 //                       1 credit measured 2026-12-13), then the single-lot path in index.ts archives and parses it
 // Each target tried gets an import_queue row (extractor_version TARGETS_TAG, raw_data.target_id): that row is the cursor.
-// Hard cap: max_total lots landed by this tag (default 5000) so the monthly credit pool is never drained.
+// Hard cap: max_total reservations by this tag including control retries (default 5000).
 
 import { firecrawlScrape, firecrawlRemainingCredits } from "../_shared/firecrawl.ts";
 import { sha256Hex } from "../_shared/batAuctionRecord.ts";
+import { chassisFromListItemText } from "../_shared/batChassis.ts";
 import { softWrite } from "../_shared/writeResult.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
+import { ALL_PHOTOS, captureFailure, discussionControlReceipt, NEWEST, READY_SORT } from "./cabControls.ts";
 
 export const TARGETS_TAG = "carsandbids-targets:1";
 const CAB_SOURCE_ID = "960d1c7f-f711-4f95-9eb5-8e57833f7e0a"; // scrape_sources "Cars and Bids"; claim_revision_items matches on its name
@@ -19,30 +21,37 @@ const SITEMAP = "https://carsandbids.com/cab-sitemap/auctions.xml";
 // Run in the source browser before opening the gallery. If the control is absent
 // or stalls, keep what loaded. The parser still checks each count for revision.
 export const LOAD_MORE_COMMENTS = `(async () => {
-    const thread = document.querySelector(".cnb-details-comments");
-    if (!thread) return 0;
+    const thread = () => document.querySelector(".cnb-details-comments");
     let pages = 0;
     const until = Date.now() + 8500;
-    const count = () => thread.querySelectorAll("li[data-id]").length;
+    const count = () => thread()?.querySelectorAll("li[data-id]").length ?? 0;
+    const loading = () => thread()?.querySelector('li.loading-more [role="status"]')?.getClientRects().length;
+    const pause = () => new Promise(done => setTimeout(done, Math.min(180, Math.max(0, until - Date.now()))));
     while (pages < 12 && Date.now() < until) {
-      const button = thread.querySelector("li.load-more > button");
-      if (!button || button.disabled || !button.getClientRects().length ||
+      // Newest can show the first 20 entries and a spinner in place of
+      // the button. Opening photos at that point freezes a partial thread.
+      if (loading()) { await pause(); continue; }
+      const button = thread()?.querySelector("li.load-more > button");
+      if (!button || button.disabled || button.form || !button.getClientRects().length ||
+          button.closest('a,form,[aria-disabled="true"],[aria-hidden="true"],[hidden],[inert]') ||
+          button.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false ||
           button.textContent.trim().toLowerCase() !== "load more comments") break;
       const before = count();
       button.click();
       pages++;
       const deadline = Math.min(until, Date.now() + 2400);
-      do { await new Promise(done => setTimeout(done, 180)); }
-      while (count() <= before && Date.now() < deadline);
+      do { await pause(); }
+      while (count() <= before && Date.now() < until && (Date.now() < deadline || loading()));
       if (count() <= before) break;
     }
     return pages;
   })()`;
 const DEEP_ACTIONS = [
-  { type: "click", selector: ".cnb-details-comments .dropdown-toggle" }, { type: "wait", milliseconds: 500 },
-  { type: "click", selector: "button[data-ga=newest]" }, { type: "wait", milliseconds: 2500 },
+  { type: "wait", milliseconds: 2000 },
+  { type: "executeJavascript", script: READY_SORT }, { type: "wait", milliseconds: 500 },
+  { type: "executeJavascript", script: NEWEST }, { type: "wait", milliseconds: 2500 },
   { type: "executeJavascript", script: LOAD_MORE_COMMENTS },
-  { type: "click", selector: ".gallery-preview .all" }, { type: "wait", milliseconds: 2500 },
+  { type: "executeJavascript", script: ALL_PHOTOS }, { type: "wait", milliseconds: 2500 },
 ];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
@@ -50,12 +59,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * credit (daily-capture-master found 91 paid re-fetches of URLs that already had a successful snapshot in 7 days). The
  * extractor's own cache lookup reads it for free. A live-auction capture is stale by definition and does not count.
  */
-export async function retainedEndedCapture(supabase: any, url: string): Promise<string | null> {
+export async function retainedEndedCapture(supabase: any, url: string, requireReadable = false): Promise<string | null> {
   const base = url.replace(/\/+$/, "");
   const { data, error } = await supabase.from("listing_page_snapshots").select("id")
     .in("listing_url", [base, `${base}/`]).eq("success", true).like("html", "%bid-bar  ended%")
     .order("fetched_at", { ascending: false }).limit(1);
-  if (error) return null; // unreadable cache: fall through to a fetch, never block the lot
+  if (requireReadable && (error || !Array.isArray(data))) throw Error("C&B recovery cache unreadable");
+  if (error) return null; // preserve the ordinary new-lot policy
   return data?.[0]?.id ?? null;
 }
 
@@ -178,16 +188,102 @@ function repeatLanded(pin: RepeatPin, out: any) {
     c.photos_landed === c.photos_claimed && c.comments_landed >= 0 && c.comments_landed === c.comments_claimed;
 }
 
+// The only allowed replacements are the original 176 provider-control
+// failures, once each. Reuse the same queue row. Keep the reservation in
+// max_total even if an isolate dies after capture and before completion.
+const CONTROL_MISSES = 176;
+type ControlLease = Target & { queue_id: string; worker: string };
+
+async function claimControlRetry(db: any): Promise<ControlLease | null> {
+  const worker = crypto.randomUUID();
+  const { data, error } = await db.rpc("claim_cars_bids_control_retry", { p_worker: worker });
+  if (error || !Array.isArray(data) || data.length > 1) throw Error("Invalid C&B claim");
+  if (data.length === 0) return null;
+  const row = data[0];
+  if (!UUID.test(row?.queue_id) || !Number.isSafeInteger(row?.id) || row.id <= 0 ||
+      !/^https:\/\/carsandbids\.com\/auctions\/[a-zA-Z0-9]+(?:\/[^/?#]+)?$/.test(row.listing_url)) {
+    throw Error("Invalid C&B reservation");
+  }
+  return { ...row, worker };
+}
+
+/** An optional, secondary claim after the original queue has closed. Never
+ * reuse it to match a car, settle the lot, request another page or reopen a
+ * successful receipt. SQL reads the label again on these same retained bytes.
+ */
+export async function citeCabChassis(
+  db: any, queueId: string, url: string, html: string, out: any, deadline: number,
+): Promise<"landed" | "held" | "unconfirmed" | null> {
+  const year = out?.extracted?.year;
+  if (!Number.isInteger(year) || year < 1886 || year >= 1981 || out.extracted.vin != null ||
+      !html || out.created !== true || out.success !== true || out.repeat_event_id || out.listing_url !== url ||
+      !["sold", "reserve_not_met"].includes(out.result?.outcome) ||
+      ![queueId, out.vehicle_id, out.observation_id, out.snapshot_id].every(id => typeof id === "string" && UUID.test(id))) return null;
+
+  const label = html.match(/<dt>VIN<\/dt><dd>([A-Z0-9]{5,10})<\/dd>/)?.[1];
+  if (!label || chassisFromListItemText("VIN: " + label)?.value !== label) return null;
+  try {
+    const digest = await sha256Hex(html);
+    const remaining = Math.min(4000, deadline - Date.now());
+    if (remaining < 1000) return "unconfirmed";
+    const { data, error } = await db.rpc("land_cab_retained_chassis", {
+      p_queue: queueId, p_vehicle: out.vehicle_id, p_observation: out.observation_id,
+      p_snapshot: out.snapshot_id, p_sha: digest,
+    }).abortSignal(AbortSignal.timeout(remaining));
+    return error || typeof data !== "boolean" ? "unconfirmed" : data ? "landed" : "held";
+  } catch {
+    // The writer is idempotent. A lost reply is not proof of failure.
+    return "unconfirmed";
+  }
+}
+
+function controlLanding(t: Target, out: any) {
+  const r = out?.result;
+  if (out?.success !== true || out?.listing_url !== t.listing_url ||
+      ![out.vehicle_id, out.snapshot_id, out.observation_id].every(id => UUID.test(id)) ||
+      !["sold", "reserve_not_met"].includes(r?.outcome) || !Number.isFinite(r?.amount) || r.amount <= 0 ||
+      !r.ended_at || !(Date.parse(r.ended_at) <= Date.now()) ||
+      !out.completeness || typeof out.completeness !== "object" || Array.isArray(out.completeness)) {
+    throw Error("Unproven C&B recovery receipt");
+  }
+  return {
+    kind: "landed", vehicle_id: out.vehicle_id, snapshot_id: out.snapshot_id,
+    observation_id: out.observation_id, outcome: r.outcome, amount: r.amount, ended_at: r.ended_at,
+    completeness: out.completeness,
+  };
+}
+
+async function finishControlRetry(db: any, lease: ControlLease, receipt: Record<string, unknown>) {
+  const { data, error } = await db.rpc("finish_cars_bids_control_retry", {
+    p_id: lease.queue_id, p_worker: lease.worker, p_receipt: { ...receipt, listing_url: lease.listing_url },
+  });
+  const expected = receipt.kind === "landed" ? ["landed_whole", "partial"] :
+    receipt.kind === "dead_page" ? ["dead_page"] : ["held", "superseded"];
+  if (error || !expected.includes(data)) throw Error("C&B control retry receipt failed");
+  return data;
+}
+
 export async function batchFromTargets(supabase: any, supabaseUrl: string, key: string, firecrawlApiKey: string, body: Record<string, any>) {
   const scheduled = body.action === "batch_all_ended";
   const limit = Math.min(Math.max(Math.floor(Number(body.limit)) || 7, 1), scheduled ? 7 : 12);
   const delayMs = Math.max(Math.floor(Number(body.delay_ms)) || 2000, 2000);
   const maxTotal = Math.min(scheduled ? 20000 : Infinity, Math.max(Math.floor(Number(body.max_total)) || 5000, 1));
   const budgetMs = 110_000;
+  // The scheduled pg_net request expires at 120 s. A provider call alone
+  // can take 45 s, followed by canonical intake, receipt and cool-down.
+  // Stop before claiming another lot. Preserve the active lot's full checks.
+  const lastStartMs = scheduled ? 60_000 : budgetMs;
   const started = Date.now();
 
-  const { count: tried, error: countError } = await supabase.from("import_queue").select("id", { count: "exact", head: true }).eq("extractor_version", TARGETS_TAG);
-  if (countError || !Number.isSafeInteger(tried)) return { success: false, stopped: "queue_count_unreadable" };
+  const { count, error: countError } = await supabase.from("import_queue").select("id", { count: "exact", head: true }).eq("extractor_version", TARGETS_TAG);
+  if (countError || !Number.isSafeInteger(count) || count < 0) return { success: false, stopped: "queue_count_unreadable" };
+  if (count >= maxTotal) return { success: true, stopped: "max_total_reached", tried: count, max_total: maxTotal };
+  const { count: used, error: retryError } = await supabase.from("import_queue").select("id", { count: "exact", head: true })
+    .not("revision_detail->cab_control_retry_v1", "is", null).eq("extractor_version", TARGETS_TAG);
+  if (retryError || !Number.isSafeInteger(used) || used < 0 || used > Math.min(count, CONTROL_MISSES)) {
+    return { success: false, stopped: "retry_count_unreadable" };
+  }
+  const tried = count + used;
   if (tried >= maxTotal) return { success: true, stopped: "max_total_reached", tried, max_total: maxTotal };
   let batchSize = Math.min(limit, maxTotal - tried);
   // Credit floor: the account is shared across lanes (FIRECRAWL-BUDGET.md). Stop when the balance is at or under min_balance.
@@ -245,28 +341,65 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
     }
   }
 
-  const results = { candidates: picked.length, duplicate_claims: 0, landed: 0, failed: 0, credits: 0, cache_hits: 0, stopped: null as string | null, errors: [] as string[] };
+  const discussion_controls: Record<string, number> = {};
+  const results = { candidates: picked.length, duplicate_claims: 0, landed: 0, failed: 0, credits: 0, cache_hits: 0,
+    control_retries: 0, control_whole: 0, control_partial: 0, discussion_controls,
+    chassis_claims: { landed: 0, held: 0, unconfirmed: 0 }, stopped: null as string | null, errors: [] as string[] };
   let streak = 0;
   let claimed = 0;
-  for (const t of picked) {
-    if (claimed >= batchSize) break;
-    if (Date.now() - started > budgetMs) { results.stopped = "time_budget"; break; }
-    const { data: row, error: claimErr } = await supabase.from("import_queue").insert({
-      listing_url: t.listing_url, status: "processing", extractor_version: TARGETS_TAG,
-      raw_data: { target_id: t.id }, locked_at: new Date().toISOString(), source_id: CAB_SOURCE_ID,
-    }).select("id").single();
+  // Substitute slots 1 and 3 of a full scheduled batch. Always leave room
+  // for ordinary targets. No extra slot, request window or manual retries.
+  const slots = new Set([0, 2]);
+  let resume = scheduled && batchSize >= 2 && picked.length >= batchSize && used < CONTROL_MISSES;
+  let index = 0;
+  while (index < picked.length && claimed < batchSize) {
+    if (Date.now() - started >= lastStartMs) { results.stopped = "time_budget"; break; }
+    let lease: ControlLease | null = null;
+    if (resume && !results.failed && picked.length - index >= batchSize - claimed && slots.delete(claimed)) {
+      try { lease = await claimControlRetry(supabase); }
+      catch { return { ...results, success: false, stopped: "retry_claim_failed" }; }
+      if (!lease) {
+        resume = false;
+        if (Date.now() - started >= lastStartMs) { results.stopped = "time_budget"; break; }
+      }
+      else {
+        results.control_retries++;
+        resume = used + results.control_retries < CONTROL_MISSES;
+      }
+    }
+    const t = lease ?? picked[index++];
+    const { data: row, error: claimErr } = lease ? { data: { id: lease.queue_id }, error: null } :
+      await supabase.from("import_queue").insert({
+        listing_url: t.listing_url, status: "processing", extractor_version: TARGETS_TAG,
+        raw_data: { target_id: t.id }, locked_at: new Date().toISOString(), source_id: CAB_SOURCE_ID,
+      }).select("id").single();
     if (claimErr?.code === "23505" && claimErr.message?.includes("import_queue_listing_url_key")) {
       results.duplicate_claims++;
       continue;
     }
     if (claimErr || !row?.id) return { ...results, success: false, stopped: "claim_failed", code: claimErr?.code ?? null };
     claimed++;
-    const finish = async (status: string, error?: string, vehicleId?: string) =>
-      softWrite("import_queue update", await supabase.from("import_queue").update({ status, error_message: error?.slice(0, 500) ?? null, vehicle_id: vehicleId ?? null, processed_at: new Date().toISOString() }).eq("id", row.id), results.errors);
     let repeat: RepeatPin | undefined;
+    let failure: ReturnType<typeof captureFailure> = null;
     let held: { refused: string; error: string } | undefined;
+    let closing = false;
+    const finish = async (status: string, error?: string, vehicleId?: string, evidence?: Record<string, unknown>) => {
+      if (lease) {
+        closing = true;
+        const outcome = await finishControlRetry(supabase, lease, evidence ??
+          { kind: "failed", error: error?.slice(0, 500), reason: (failure ?? classifyFailure(error ?? "")).reason });
+        if (outcome === "landed_whole") results.control_whole++;
+        if (outcome === "partial") results.control_partial++;
+        return;
+      }
+      softWrite("import_queue update", await supabase.from("import_queue").update({ status, error_message: error?.slice(0, 500) ?? null, vehicle_id: vehicleId ?? null, processed_at: new Date().toISOString() }).eq("id", row.id), results.errors);
+    };
+    const gone = async (error: string, proof: Record<string, unknown>) => {
+      await finish("skipped", error, undefined, { kind: "dead_page", ...proof });
+      if (!lease) await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: proof });
+    };
     try {
-      const retained = await retainedEndedCapture(supabase, t.listing_url);
+      const retained = await retainedEndedCapture(supabase, t.listing_url, !!lease);
       let html = "";
       let markdown = "";
       if (retained) {
@@ -281,13 +414,14 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
           },
           { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 45_000, maxAttempts: 1 },
         );
-        results.credits += Number(fc.raw?.data?.metadata?.creditsUsed ?? 1);
-        if (fc.httpStatus === 404) { await finish("skipped", "PAGE_NOT_FOUND"); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { http: 404 } }); streak = 0; await sleep(delayMs); continue; }
+        results.credits += Number(fc.raw?.data?.metadata?.creditsUsed ?? (fc.attempts ? 1 : 0));
+        const control = discussionControlReceipt(fc.raw);
+        discussion_controls[control] = (discussion_controls[control] ?? 0) + 1;
+        failure = captureFailure(fc);
+        if (failure?.status) { await gone(failure.error, { http: failure.status }); streak = 0; await sleep(delayMs); continue; }
+        if (failure) throw new Error(failure.error);
         html = fc.data?.html ?? "";
         markdown = fc.data?.markdown ?? "";
-        // The extractor accepts submitted HTML only above 1000 characters.
-        // Never send a short paid response into its cache-miss fetch path.
-        if (html.length <= 1000) throw new Error(fc.error || `insufficient html (${html.length}) status ${fc.httpStatus}`);
       }
       const extract = async (payload: Record<string, unknown>, timeout = 90_000) => {
         const res = await fetch(`${supabaseUrl}/functions/v1/extract-cars-and-bids-core`, {
@@ -313,15 +447,15 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
         };
         if (res.ok && !repeatLanded(repeat, out)) throw Error("Incomplete C&B repeat receipts");
       }
-      if (res.status === 410) { await finish("skipped", "page_gone"); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { page: "gone" } }); streak = 0; await sleep(delayMs); continue; }
+      if (res.status === 410) { await gone("page_gone", { page: "gone", ...(lease && { snapshot_id: out.snapshot_id }) }); streak = 0; await sleep(delayMs); continue; }
       if (!res.ok || out.success === false) throw new Error(`extract ${res.status}: ${out.error ?? "failed"}`);
       if (!out.vehicle_id || out.comments_write_error || out.image_insert_error || out.listing_write_error ||
           (scheduled && !out.snapshot_id)) {
         throw new Error("Incomplete Cars & Bids write: " +
           (out.comments_write_error || out.image_insert_error || out.listing_write_error || "missing vehicle or snapshot receipt"));
       }
-      await finish("complete", undefined, out.vehicle_id);
-      if (out.completeness) {
+      await finish("complete", undefined, out.vehicle_id, lease ? controlLanding(t, out) : undefined);
+      if (!lease && out.completeness) {
         softWrite("import_queue completeness", await supabase.from("import_queue").update({ raw_data: { target_id: t.id, ...out.completeness } }).eq("id", row.id), results.errors);
         const c = out.completeness;
         const gaps = [
@@ -331,23 +465,38 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, key: 
         ];
         if (gaps.length) await recordRevision(supabase, { url: t.listing_url, missing: gaps, reason: "thin_landing", next: "refetch", raisedBy: "extract-cars-and-bids-core", vehicleId: out.vehicle_id, detail: c });
       }
+      if (scheduled && !retained && !repeat) {
+        const cited = await citeCabChassis(supabase, row.id, t.listing_url, html, out, started + budgetMs - 3000);
+        if (cited) results.chassis_claims[cited]++;
+      }
       results.landed++; streak = 0;
     } catch (err: any) {
       const msg = String(err?.message || err);
-      await finish("failed", msg);
+      // Do not turn a failed or ambiguous close into another attempt.
+      if (closing) return { ...results, success: false, stopped: "retry_receipt_failed" };
+      try { await finish("failed", msg); }
+      catch (e) {
+        if (!lease) throw e;
+        return { ...results, success: false, stopped: "retry_receipt_failed" };
+      }
       if (repeat) {
         const revision = repeatRevision(t.listing_url, repeat, held);
         const problem = revision && await recordRevision(supabase, revision);
         if (problem) results.errors.push("Repeat revision registration failed: " + problem);
-      } else if (!/^extract 409/.test(msg)) { const k = classifyFailure(msg); await recordRevision(supabase, { url: t.listing_url, missing: ["landing"], reason: k.reason, next: k.next, raisedBy: "extract-cars-and-bids-core", detail: { error: msg.slice(0, 300) } }); } // a 409 identity refusal is recorded by the extractor itself
+      } else if (!lease && !/^extract 409/.test(msg)) { // The extractor owns identity refusals.
+        const k = failure ?? classifyFailure(msg);
+        const problem = await recordRevision(supabase, { url: t.listing_url, missing: ["landing"], reason: k.reason, next: k.next, raisedBy: "extract-cars-and-bids-core", detail: { error: msg.slice(0, 300) } });
+        if (problem) results.errors.push("Revision registration failed: " + problem);
+      }
       results.failed++; streak++;
       if (results.errors.length < 5) results.errors.push(`${t.listing_url}: ${msg.slice(0, 200)}`);
-      if (/\b(402|403|429)\b/.test(msg)) { results.stopped = "blocked_or_out_of_credits"; break; }
+      if (failure?.next === "wait" || /\b(402|403|429)\b/.test(msg)) { results.stopped = "blocked_or_out_of_credits"; break; }
+      if (failure?.next === "refetch") { results.stopped = "incomplete_capture"; break; }
       if (streak >= 3) { results.stopped = "3_failures_in_a_row"; break; }
     }
     await sleep(delayMs);
   }
-  if (picked.length && results.duplicate_claims === picked.length) results.stopped = "all_candidates_already_claimed";
+  if (!claimed && picked.length && results.duplicate_claims === picked.length) results.stopped = "all_candidates_already_claimed";
   return { success: results.failed === 0 && results.stopped !== "all_candidates_already_claimed", cursor, ...results };
 }
 
@@ -398,42 +547,52 @@ export async function recaptureCab(supabase: any, supabaseUrl: string, key: stri
     if (remaining <= minBalance) return { success: true, stopped: "credit_floor_reached", remaining, min_balance: minBalance, results: [] };
   }
   const results: Record<string, unknown>[] = [];
+  // Reads one ended page through the extractor. A page it refuses leaves a revision item: without one the lot stays "live"
+  // with a capture on file, and cab_close_read_due hands it back every five minutes.
+  const read = async (url: string, page: Record<string, unknown>) => {
+    let status = 0, out: any = {};
+    try {
+      const res = await fetch(`${supabaseUrl}/functions/v1/extract-cars-and-bids-core`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
+        body: JSON.stringify({ url, ...page }), signal: AbortSignal.timeout(90_000),
+      });
+      status = res.status;
+      out = await res.json().catch(() => ({}));
+    } catch (e) { out = { error: String((e as Error)?.message ?? e) }; }
+    const answer = { extract_status: status, snapshot_id: out.snapshot_id ?? null, result: out.result ?? null, vehicle_id: out.vehicle_id ?? null, refused: out.refused ?? null };
+    if (status === 410 || (status >= 200 && status < 300 && out.success !== false)) return answer;
+    const error = `extract ${status}: ${out.error ?? "failed"}`.slice(0, 300);
+    // 409 = whose car this is, is in dispute: nothing to refetch, and the disputed vehicle is not attached.
+    const k = status === 409 ? { reason: "unlinked_capture", next: "wait" } : classifyFailure(error);
+    const problem = await recordRevision(supabase, {
+      url, missing: ["result"], reason: k.reason, next: k.next, raisedBy: "extract-cars-and-bids-core:recapture",
+      snapshotId: out.snapshot_id ?? (page.retained_snapshot_id as string | undefined) ?? null, detail: { error, refused: out.refused ?? null },
+    });
+    return { ...answer, error, ...(problem ? { revision_error: problem } : {}) };
+  };
   for (const url of urls) {
     const retained = await retainedEndedCapture(supabase, url);
-    if (retained) { results.push({ url, fetched: false, cache_hit: true, snapshot_id: retained }); continue; } // an ended capture is final: no credit
-    let fc = await firecrawlScrape(
+    if (retained) { // an ended capture is final: read the page on file, no credit
+      results.push({ url, fetched: false, cache_hit: true, ...await read(url, { retained_only: true, retained_snapshot_id: retained }), snapshot_id: retained });
+      continue;
+    }
+    const fc = await firecrawlScrape(
       { url, formats: ["html", "markdown"], onlyMainContent: false, waitFor: 2500, actions: DEEP_ACTIONS },
       { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 45_000, maxAttempts: 1 },
     );
-    // A lot with no comment filter or gallery link fails the click actions ("Element not found"): the sale facts are still on
-    // the page, so take it without actions (one more credit) rather than lose the lot.
-    if (/ActionError|Element not found/i.test(String(fc.error)) && !(fc.data?.html && fc.data.html.length > 1000)) {
-      fc = await firecrawlScrape(
-        { url, formats: ["html", "markdown"], onlyMainContent: false, waitFor: 2500 },
-        { apiKey: firecrawlApiKey, freshV2: true, timeoutMs: 45_000, maxAttempts: 1 },
-      );
-    }
-    if (fc.httpStatus === 404) {
-      await recordRevision(supabase, { url, missing: ["result"], reason: "not_found", next: "none", raisedBy: "extract-cars-and-bids-core:recapture", detail: { http: 404 } });
-      results.push({ url, fetched: true, status: 404 });
+    const failure = captureFailure(fc);
+    if (failure) {
+      const { error, reason, next, status } = failure;
+      const problem = await recordRevision(supabase, { url, missing: ["result"], reason, next, raisedBy: "extract-cars-and-bids-core:recapture", detail: status ? { http: status } : { error: error.slice(0, 200) } });
+      results.push({ url, fetched: !!status, ...(status ? { status } : { error: error.slice(0, 160) }), ...(problem ? { revision_error: problem } : {}) });
+      if (next === "wait" || next === "refetch") break;
     } else {
       const html = fc.data?.html ?? "";
-      if (!html || html.length < 1000) {
-        const k = classifyFailure(fc.error || "insufficient html");
-        await recordRevision(supabase, { url, missing: ["result"], reason: k.reason, next: k.next, raisedBy: "extract-cars-and-bids-core:recapture", detail: { error: String(fc.error ?? "").slice(0, 200) } });
-        results.push({ url, fetched: false, error: String(fc.error ?? "insufficient html").slice(0, 160) });
-        if (/\b(402|403|429)\b/.test(String(fc.error))) break;
-      } else {
-        const res = await fetch(`${supabaseUrl}/functions/v1/extract-cars-and-bids-core`, {
-          method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
-          body: JSON.stringify({ url, html, markdown: fc.data?.markdown ?? "", recapture: true }), signal: AbortSignal.timeout(90_000),
-        });
-        const out = await res.json().catch(() => ({}));
-        if (res.status === 410) { results.push({ url, fetched: true, status: 404, gone: true, snapshot_id: out.snapshot_id ?? null }); await sleep(2000); continue; }
-        results.push({ url, fetched: true, status: 200, extract_status: res.status, snapshot_id: out.snapshot_id ?? null, result: out.result ?? null, vehicle_id: out.vehicle_id ?? null, refused: out.refused ?? null });
-      }
+      const got = await read(url, { html, markdown: fc.data?.markdown ?? "", recapture: true });
+      if (got.extract_status === 410) { results.push({ url, fetched: true, status: 404, gone: true, snapshot_id: got.snapshot_id }); await sleep(2000); continue; }
+      results.push({ url, fetched: true, status: 200, ...got });
     }
     await sleep(2000);
   }
-  return { success: true, results };
+  return { success: results.every((r) => !r.error && !r.revision_error && Number(r.extract_status ?? 200) < 400), results };
 }

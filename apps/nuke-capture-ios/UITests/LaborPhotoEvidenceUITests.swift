@@ -1,6 +1,17 @@
 import XCTest
 
 final class LaborPhotoEvidenceUITests: XCTestCase {
+    private func backgroundAndReturn(_ app: XCUIApplication) {
+        XCUIDevice.shared.press(.home)
+        let background = NSPredicate { _, _ in
+            app.state == .runningBackground || app.state == .runningBackgroundSuspended
+        }
+        let stopped = XCTNSPredicateExpectation(predicate: background, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [stopped], timeout: 15), .completed, app.debugDescription)
+        app.activate()
+        waitForForeground(app)
+    }
+
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) -> Bool {
         for _ in 0..<18 {
             if element.exists && element.isHittable { return true }
@@ -44,15 +55,13 @@ final class LaborPhotoEvidenceUITests: XCTestCase {
             } else if mode == "superseded_on_return" {
                 XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), app.debugDescription)
                 app.buttons["fixture.supersede-labor"].tap()
-                XCUIDevice.shared.press(.home)
-                app.activate()
+                backgroundAndReturn(app)
                 XCTAssertTrue(app.staticTexts["Photo unavailable"].waitForExistence(timeout: 15), app.debugDescription)
                 XCTAssertFalse(app.buttons["Close"].exists, "A superseded association must not remain visible")
                 app.navigationBars["Photo source"].buttons.firstMatch.tap()
             } else if mode == "available" {
                 XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), app.debugDescription)
-                XCUIDevice.shared.press(.home)
-                app.activate()
+                backgroundAndReturn(app)
                 XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), app.debugDescription)
                 app.buttons["Close"].tap()
             } else {
@@ -97,14 +106,12 @@ final class LaborPhotoEvidenceUITests: XCTestCase {
                 let changedNotice = app.staticTexts["Your account changed. Return to the vehicle and reopen the photo links."]
                 XCTAssertTrue(changedNotice.waitForExistence(timeout: 10), app.debugDescription)
                 XCTAssertFalse(app.buttons["Close"].exists)
-                XCUIDevice.shared.press(.home)
-                app.activate()
+                backgroundAndReturn(app)
                 XCTAssertTrue(changedNotice.waitForExistence(timeout: 15), app.debugDescription)
                 XCTAssertFalse(app.buttons["Close"].exists)
             } else {
                 if mode == "superseded_on_return" { app.buttons["fixture.supersede-labor"].tap() }
-                XCUIDevice.shared.press(.home)
-                app.activate()
+                backgroundAndReturn(app)
                 if mode == "available" {
                     XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 15), app.debugDescription)
                     app.buttons["Close"].tap()

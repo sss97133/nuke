@@ -79,7 +79,8 @@ export function ServiceReportModal({
         .from('vehicle_images')
         .select('image_url, thumbnail_url, taken_at')
         .eq('vehicle_id', vehicleId)
-        .order('taken_at', { ascending: false })
+        .order('taken_at', { ascending: false, nullsFirst: false })
+        .order('created_at', { ascending: false })
         .limit(20);
 
       setImages((imgs || []).map(i => i.image_url));

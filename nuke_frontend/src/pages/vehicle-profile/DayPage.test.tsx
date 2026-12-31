@@ -20,6 +20,9 @@ vi.mock('../../lib/supabase', () => {
       eq: (field: string, value: unknown) => { call.filters.push(['eq', field, value]); return q; },
       gte: (field: string, value: unknown) => { call.filters.push(['gte', field, value]); return q; },
       lt: (field: string, value: unknown) => { call.filters.push(['lt', field, value]); return q; },
+      ...Object.fromEntries(['is', 'or', 'in', 'not'].map(method => [method, (...args: unknown[]) => {
+        call.filters.push([method, ...args]); return q;
+      }])),
       order: () => q, maybeSingle: () => q,
       limit: (limit: number) => { call.limit = limit; return q; },
       abortSignal: (signal: AbortSignal) => { call.signal = signal; return q; },
@@ -30,7 +33,7 @@ vi.mock('../../lib/supabase', () => {
   }
   return { supabase: { from: query, rpc: query } };
 });
-vi.mock('./DayCard', () => ({ default: ({ detail }: any) => <div data-testid="day-detail">{detail.vehicle.id}:{detail.receipt_date}</div> }));
+vi.mock('./DayCard', () => ({ default: ({ detail, session }: any) => <div data-testid="day-detail" data-photos={session.image_count}>{detail.vehicle.id}:{detail.receipt_date}</div> }));
 import DayPage from './DayPage';
 
 const PARENT = 'offline-vehicle', DATE = '2026-04-03';
@@ -47,14 +50,14 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); });
 async function mount() { await act(async () => root.render(<MemoryRouter><DayPage /></MemoryRouter>)); }
 
-it('gates both day readers on the visible parent and uses a bounded half-open UTC event interval', async () => {
+it('gates both day readers on the visible parent and asks for every hour the day can hold anywhere', async () => {
   await mount();
   expect(fixture.calls.map(c => c.table)).toEqual(['vehicles', 'get_daily_work_receipt', 'vehicle_observations']);
   expect(fixture.calls[1].params).toEqual({ p_vehicle_id: PARENT, p_date: DATE });
   expect(fixture.calls[2].filters).toContainEqual(['eq', 'vehicle_id', PARENT]);
-  expect(fixture.calls[2].filters).toContainEqual(['gte', 'observed_at', DATE + 'T00:00:00Z']);
-  expect(fixture.calls[2].filters).toContainEqual(['lt', 'observed_at', '2026-04-04T00:00:00.000Z']);
-  expect(fixture.calls[2].limit).toBe(500);
+  expect(fixture.calls[2].filters).toContainEqual(['gte', 'observed_at', '2026-04-02T12:00:00.000Z']);
+  expect(fixture.calls[2].filters).toContainEqual(['lt', 'observed_at', '2026-04-04T12:00:00.000Z']);
+  expect(fixture.calls[2].limit).toBe(1000);
   expect(fixture.calls.every(c => c.signal instanceof AbortSignal)).toBe(true);
   expect(host.textContent).toContain('2 PHOTOS · 3 PART ITEMS');
 });
@@ -85,8 +88,17 @@ it.each([DATE + 'T00:00:00.000001Z', DATE + 'T23:59:59.999999Z'])(
   },
 );
 
-it.each([{ vehicle_id: 'offline-other' }, { observed_at: '2026-04-04T00:00:00Z' }, { observed_at: null }])(
-  'refuses a collection whose response contradicts its vehicle or UTC day: %j', async extra => {
+it('keeps the observations of the day where the car was, and a date stored as midnight UTC on that date', async () => {
+  const times = ['2026-04-03T00:00:00Z', '2026-04-03T06:59:59Z', '2026-04-03T07:00:00Z', '2026-04-04T00:00:00Z', '2026-04-04T02:15:00Z', '2026-04-04T07:00:00Z'];
+  const rows = times.map(observed_at => observation({ id: observed_at, observed_at }));
+  const day = { day_start: '2026-04-03T07:00:00+00:00', day_end: '2026-04-04T07:00:00+00:00' };
+  fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt' ? receipt(day) : rows, error: null });
+  await mount(); expect(host.textContent).toContain('3 OBSERVATIONS RETURNED');
+  expect([...host.querySelectorAll('button')].map(button => /\d{2}:\d{2}/.exec(button.textContent ?? '')?.[0]).filter(Boolean)).toEqual(['00:00', '07:00', '02:15']);
+});
+
+it.each([{ vehicle_id: 'offline-other' }, { observed_at: '2026-04-04T12:00:00Z' }, { observed_at: null }])(
+  'refuses a collection whose response contradicts its vehicle or the hours asked for: %j', async extra => {
     fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt' ? receipt() : [observation(extra)], error: null });
     await mount(); expect(host.textContent).toContain('Observations unavailable');
     expect(host.textContent).not.toContain('OBSERVATIONS RETURNED');
@@ -121,8 +133,8 @@ it('distinguishes a completed empty observation read from a failed or missing re
 });
 
 it('labels a full read-limit response without claiming complete evidence coverage', async () => {
-  fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt' ? null : Array.from({ length: 500 }, (_, i) => observation({ id: `offline-${i}` })), error: null });
-  await mount(); expect(host.textContent).toContain('READ LIMIT 500; MORE MAY EXIST');
+  fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt' ? null : Array.from({ length: 1000 }, (_, i) => observation({ id: `offline-${i}` })), error: null });
+  await mount(); expect(host.textContent).toContain('READ LIMIT 1000; MORE MAY EXIST');
 });
 
 it('uses UTC row times and keeps the keyboard drill on the bound parent', async () => {
@@ -165,4 +177,109 @@ it.each(['vehicles', 'get_daily_work_receipt'])('bounds a stalled %s read with c
   expect(host.querySelector('[role=status]')).toBeNull();
   expect(host.querySelector('[role=alert]')).not.toBeNull();
   expect(host.textContent).not.toContain('offline abort');
+});
+
+const lot = 'https://carsandbids.com/auctions/3xYp1AxQ/1972-example-coupe';
+const bat = 'https://bringatrailer.com/listing/1974-example';
+const post = (extra = {}) => ({ id: 'one', vehicle_id: PARENT, vehicles: { id: PARENT, listing_url: lot }, platform: 'cars_and_bids',
+  source_url: lot, auction_event_id: 'episode', canonical: { id: 'episode', vehicle_id: PARENT, source_url: lot + '/' },
+  posted_at: DATE + 'T23:59:59.999999Z', comment_type: 'seller_response', comment_text: 'Paint was redone.',
+  is_flagged: false, ...extra });
+function publicDay(posts: unknown[], vehicle = {}, failure = false) {
+  fixture.read.mockImplementation(c => {
+    if (c.table === 'vehicles') return { data: { ...parent(c).data, listing_url: lot, is_public: true,
+      merged_into_vehicle_id: null, deleted_at: null, listing_kind: 'vehicle', ...vehicle } };
+    if (c.table === 'auction_comments') return failure ? { error: { message: 'private SQL' } } : { data: posts };
+    return { data: c.table === 'get_daily_work_receipt' ? receipt() : [observation()] };
+  });
+}
+async function fromActivity(url: string) {
+  await act(async () => root.render(<MemoryRouter initialEntries={['/?auction=' + encodeURIComponent(url)]}><DayPage /></MemoryRouter>));
+}
+
+it.each([[5, 27, '5'], [0, 27, '0'], [5, undefined, '5']])('counts the %s photos the day lists, not the %s of its longest session', async (listed, session, shown) => {
+  fixture.read.mockImplementation(c => c.table === 'vehicles' ? parent(c) : { data: c.table === 'get_daily_work_receipt'
+    ? receipt({ photo_count: listed, work_session: { title: 'Harness', image_count: session } }) : [] });
+  await act(async () => root.render(<MemoryRouter><DayPage /></MemoryRouter>));
+  expect(host.querySelector('[data-testid=day-detail]')?.getAttribute('data-photos')).toBe(shown);
+});
+
+it('reads the day of the selected lot without counting auction activity as build-log evidence', async () => {
+  publicDay([post(), post({ id: 'b', auction_event_id: null, canonical: null,
+    posted_at: DATE + 'T00:00:00Z', comment_type: 'bid', comment_text: 'Bid $19,400', bid_amount: 19400 })]);
+  await fromActivity(lot);
+  const read = fixture.calls.find(c => c.table === 'auction_comments');
+  expect(read.filters).toEqual(expect.arrayContaining([
+    ['eq', 'vehicle_id', PARENT], ['eq', 'vehicles.is_public', true], ['is', 'vehicles.deleted_at', null],
+    ['is', 'vehicles.merged_into_vehicle_id', null], ['in', 'source_url', [lot, lot + '/']],
+    ['not', 'is_flagged', 'is', true], ['gte', 'posted_at', DATE + 'T00:00:00Z'],
+    ['lt', 'posted_at', '2026-04-04T00:00:00.000Z'], ['or', 'auction_event_id.is.null,canonical.not.is.null'],
+  ]));
+  expect(read.limit).toBe(101);
+  expect(host.querySelector('.day-auction header a')?.getAttribute('href')).toBe(lot);
+  expect(host.querySelector('.day-auction')?.textContent).toContain('SellerPaint was redone.');
+  expect(host.querySelector('.day-auction')?.textContent).toContain('Bid$19,400');
+  expect(host.textContent).toContain('1 OBSERVATIONS RETURNED');
+  expect(host.querySelector('[data-testid=day-detail]')).not.toBeNull();
+});
+
+it('does not present a different vehicle, day, hidden post, disowned event or lookalike URL', async () => {
+  const unrelated = { id: 'episode', vehicle_id: PARENT, source_url: lot };
+  publicDay([{ vehicle_id: 'other' }, { vehicles: { id: 'other' } }, { is_flagged: true }, { canonical: null },
+    { auction_event_id: null, canonical: null, vehicles: { id: PARENT, listing_url: bat } },
+    { canonical: { ...unrelated, id: 'wrong' } }, { canonical: { ...unrelated, vehicle_id: 'other' } },
+    { canonical: { ...unrelated, source_url: bat } }, { source_url: lot.toLowerCase() }, { platform: 'bat' },
+    { posted_at: '2026-04-04T00:00:00Z' }, { posted_at: '2026-04-03T00:03:00+02:00' },
+    { posted_at: 'invalid' }].map(post));
+  await fromActivity(lot);
+  expect(host.querySelector('.day-auction')).toBeNull();
+  expect(host.textContent).toContain('No public posts matched');
+  expect(host.textContent).not.toContain('Paint was redone');
+});
+
+it('retains the cited historical lot only when a canonical auction on the car backs it', async () => {
+  const original = { source_url: bat, platform: 'bat', comment_text: '', has_media: true, bat_comment_id: 123,
+    canonical: { id: 'episode', vehicle_id: PARENT, source_url: bat } };
+  publicDay([post(original), post({ ...original, auction_event_id: null, canonical: null, comment_text: 'Not bound' })]);
+  await fromActivity(bat);
+  expect(host.querySelector('.day-auction li a')?.getAttribute('href')).toBe(bat + '#comment-123');
+  expect(host.textContent).toContain('Media post');
+  expect(host.textContent).not.toContain('Not bound');
+});
+
+it.each([{ is_public: false }, { deleted_at: DATE }, { merged_into_vehicle_id: 'retired' },
+  { listing_kind: 'non_vehicle_item' }])('does not request a private or retired discussion for %j', async change => {
+  publicDay([post()], change);
+  await fromActivity(lot);
+  expect(fixture.calls.some(c => c.table === 'auction_comments')).toBe(false);
+});
+
+it.each([lot + '?ref=something', lot.replace('.com', '.com.invalid'), 'javascript:alert(1)', 'https://bringatrailer.com@other.com/listing/x'])(
+  'refuses a non-native lot without substituting the current listing for %s', async url => {
+    publicDay([post()]);
+    await fromActivity(url);
+    expect(fixture.calls.some(c => c.table === 'auction_comments')).toBe(false);
+  });
+
+it('keeps build-log and observation evidence available through an auction discussion failure', async () => {
+  publicDay([], {}, true);
+  await mount();
+  expect(host.textContent).toContain('Auction activity couldn’t be read');
+  expect(host.textContent).not.toContain('private SQL');
+  expect(host.textContent).toContain('1 OBSERVATIONS RETURNED');
+  expect(host.querySelector('[data-testid=day-detail]')).not.toBeNull();
+});
+
+it('presents a bounded discussion, expands it and withdraws it immediately on subject change', async () => {
+  publicDay(Array.from({ length: 101 }, (_, i) => post({ id: String(i), comment_text: 'Message ' + i })));
+  await mount();
+  expect(host.textContent).toContain('Only the latest 100 checked');
+  expect(host.querySelectorAll('.day-auction li')).toHaveLength(4);
+  await act(async () => host.querySelector<HTMLButtonElement>('.day-auction button')!.click());
+  expect(host.querySelectorAll('.day-auction li')).toHaveLength(14);
+  fixture.route = { vehicleId: 'offline-second', date: DATE };
+  fixture.read.mockImplementation(() => new Promise(() => {}));
+  await mount();
+  expect(host.textContent).not.toContain('Message');
+  expect(host.querySelector('.day-auction')).toBeNull();
 });

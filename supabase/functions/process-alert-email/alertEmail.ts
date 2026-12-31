@@ -107,6 +107,55 @@ export interface ArticleSummary {
 /** Max article pages fetched per email (each article is fetched once). */
 export const MAX_ARTICLE_FETCHES = 6;
 
+export interface IdSummary {
+  /** distinct listing ids named in the mail */
+  found: number;
+  /** ids the sitemap lists (queued) */
+  resolved: number;
+  /** ids the sitemap does not list (not queued) */
+  missing: string[];
+  sitemap: "ok" | "error" | "unsafe" | "skipped" | "empty";
+}
+
+/** Sitemap index per source, reused for 10 minutes so a batch of mail fetches it once. */
+const sitemapCache = new Map<string, { at: number; index: Map<string, string> }>();
+const SITEMAP_TTL_MS = 10 * 60 * 1000;
+
+/** Test hook: forget cached sitemaps. */
+export function clearSitemapCache(): void {
+  sitemapCache.clear();
+}
+
+async function sitemapIndex(
+  source: SourceConfig,
+  opts: ResolveOptions,
+): Promise<{ status: IdSummary["sitemap"]; index: Map<string, string> }> {
+  const r = source.idResolver!;
+  const hit = sitemapCache.get(r.sitemapUrl);
+  if (hit && Date.now() - hit.at < SITEMAP_TTL_MS) return { status: "ok", index: hit.index };
+  const got = await fetchArticlePage(r.sitemapUrl, { fetchImpl: opts.fetchImpl, maxBytes: 8_000_000, timeoutMs: 15000 });
+  if (got.status !== "ok") return { status: got.status === "unsafe" || got.status === "skipped" ? got.status : "error", index: new Map() };
+  const index = new Map<string, string>();
+  for (const m of got.html.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)) {
+    const url = cleanUrl(decodeLoc(m[1]), { dropQuery: true });
+    if (!source.urlPatterns.some((p) => p.test(url))) continue;
+    const id = r.idOf(url);
+    if (id && !index.has(id)) index.set(id, url);
+  }
+  if (index.size === 0) return { status: "empty", index };
+  sitemapCache.set(r.sitemapUrl, { at: Date.now(), index });
+  return { status: "ok", index };
+}
+
+const decodeLoc = (s: string) => s.replace(/&amp;/g, "&").trim();
+
+/** Every src="..." in the html (images carry listing ids for some sources). */
+function srcsFromHtml(html: string): string[] {
+  const out: string[] = [];
+  for (const m of (html || "").matchAll(/\bsrc\s*=\s*["']([^"']+)["']/gi)) out.push(m[1].replace(/&amp;/g, "&"));
+  return out;
+}
+
 const GENERIC_LISTING_RE = /(?:listing|vehicle|auction|item|detail|classified|\/cars\/|\/auto\/|\/motors\/|\/for-sale\/)/i;
 const NOT_A_LISTING_RE = /\/(?:blogs?|news|stories|articles?|magazine|press|about|careers|help|support|faq|terms|privacy|contact)(?:[/?#-]|$)/i;
 
@@ -131,6 +180,8 @@ export interface ExtractResult {
   unmatched: string[];
   /** Article pages followed (opt-in sources only): fetched count, listing links found on them. */
   articles: ArticleSummary;
+  /** Listing ids read from the mail and resolved through the source's sitemap (idResolver sources only). */
+  ids?: IdSummary;
   hints: Partial<{ year: number; make: string; model: string; price: number; title: string }>;
 }
 
@@ -151,7 +202,10 @@ export async function extractListings(email: InboundEmail, opts: ResolveOptions 
   }
 
   // 2. resolve click-tracking redirects (never follows unsubscribe/opt-out/preferences links)
-  const resolved = await resolveTrackingLinks(candidates.map((url) => ({ url, label: labels.get(url) ?? "" })), opts);
+  // Sources resolved by listing id (idResolver) never have their tracking links requested.
+  const resolved: Map<string, ResolvedLink> = source?.idResolver
+    ? new Map()
+    : await resolveTrackingLinks(candidates.map((url) => ({ url, label: labels.get(url) ?? "" })), opts);
   const tracking: TrackingSummary = { links: resolved.size, resolved: 0, unresolved: 0, skipped: 0, capped: 0, errors: 0 };
   const finals: { url: string; from?: string }[] = [];
   for (const u of candidates) {
@@ -232,8 +286,36 @@ export async function extractListings(email: InboundEmail, opts: ResolveOptions 
     }
   }
 
+  // 3c. opt-in listing ids: mail that names listings only by id behind a redirector that is never followed.
+  // Ids come from every link and image of the mail; only ids the source's public sitemap lists are queued.
+  let ids: IdSummary | undefined;
+  if (source?.idResolver) {
+    const found: string[] = [];
+    for (const u of [...candidates, ...srcsFromHtml(email.html)]) {
+      const id = source.idResolver.idOf(trimUrl(u));
+      if (id && !found.includes(id)) found.push(id);
+    }
+    ids = { found: found.length, resolved: 0, missing: [], sitemap: "skipped" };
+    if (found.length > 0) {
+      const sm = await sitemapIndex(source, opts);
+      ids.sitemap = sm.status;
+      for (const id of found) {
+        const url = sm.index.get(id);
+        if (!url) {
+          ids.missing.push(id);
+          continue;
+        }
+        ids.resolved++;
+        if (!urls.includes(url)) {
+          urls.push(url);
+          resolvedFrom[url] = "listing id " + id;
+        }
+      }
+    }
+  }
+
   // 4. hints: a subject-derived title/year/make/price only describes a single-listing mail
   const hints = urls.length === 1 ? (source?.parseHints ? source.parseHints(email.subject, email.text) : parseYearMakeModel(email.subject, email.text)) : {};
 
-  return { source, detectedBy: det.by, tag: det.tag, urls, resolvedFrom, tracking, unmatched, hints, articles };
+  return { source, detectedBy: det.by, tag: det.tag, urls, resolvedFrom, tracking, unmatched, hints, articles, ...(ids ? { ids } : {}) };
 }

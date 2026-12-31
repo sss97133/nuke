@@ -40,6 +40,41 @@ final class BrowseDiscussionUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
     }
 
+    func testExactAuctionHasItsOwnScopeWhileNukeKeepsTheOriginalVehicle() {
+        let app = open(source: "separate-auction")
+        let marker = app.descendants(matching: .any)["listing-discussion-auction"].firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 10), app.debugDescription)
+        let row = app.buttons["listing-discussion-00000000-0000-4000-8000-00000000b071"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["listing-discussion-00000000-0000-4000-8000-00000000b072"].exists)
+        if !row.isHittable { app.swipeUp() }
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Are the original wheels included?"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["listing-discussion-source-link"].firstMatch.exists)
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        app.segmentedControls.buttons["Nuke"].tap()
+        XCTAssertTrue(app.staticTexts["A real Nuke fixture comment."].waitForExistence(timeout: 5))
+        XCTAssertFalse(marker.exists)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
+    }
+
+    func testRelistAtAnotherTimeDoesNotFillAnEmptyDiscussion() {
+        let app = open(source: "relisted")
+        let source = app.descendants(matching: .any)["listing-discussion-open-source"].firstMatch
+        XCTAssertTrue(source.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["listing-discussion-auction"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Are the original wheels included?"].exists)
+    }
+
+    func testAnUnavailableAuctionReadDoesNotClaimTheDiscussionIsEmpty() {
+        let app = open(source: "auction-failed")
+        XCTAssertTrue(app.buttons["Retry listing discussion"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["No matching listing entries were returned."].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["listing-discussion-auction"].firstMatch.exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
+    }
+
     func testOlderListingEntriesCanRetryWithoutLosingTheFirstPage() {
         let app = open(source: "pages-fail-once")
         XCTAssertTrue(app.staticTexts["Retained entry 1"].waitForExistence(timeout: 10), app.debugDescription)

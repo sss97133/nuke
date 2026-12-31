@@ -9,6 +9,7 @@
 //     created, so an upcoming lot becomes sold after its sale and a feed-written vehicle gets an episode;
 //   - an upcoming lot's status is 'upcoming' / 'pending' (see lotStatus.ts) and its re-read is a 'listing' observation;
 //   - the timeline row needs a known sale day; the day of extraction is not the day of the sale.
+import { deletedTargetMessage, reportDeletedTarget, vehicleState } from '../_shared/vinHolder.ts';
 import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
 import { discoveryUrlIlikePattern } from '../_shared/resolveVehicleForListing.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
@@ -92,7 +93,7 @@ export type SaleFieldsOutcome = 'written' | 'unchanged' | 'newer_sale' | 'undate
 export type SaveResult =
   | { vehicleId: string; isNew: boolean; episode?: string; sale?: SaleFieldsOutcome; saleError?: string }
   | { skipped: LotSkipReason }
-  | { skipped: 'different_car'; vehicleId: string; detail: string };
+  | { skipped: 'different_car' | 'deleted_vehicle'; vehicleId: string; detail: string };
 
 // Save extracted vehicle to database.
 // The one place a lot becomes a row, so the vehicles-only rule lives here: every action that writes (process,
@@ -135,11 +136,22 @@ export async function saveVehicle(
   const resolvedBodyStyle = normalizedFacets.body_style ?? vehicle.body_style ?? facets.body_style_facet ?? null;
 
   // Resolve existing vehicle (listing key, discovery_url exact, or URL pattern) to avoid duplicate
-  let { vehicleId: resolvedId } = await deps.resolveExisting(supabase, {
+  const { vehicleId: foundId } = await deps.resolveExisting(supabase, {
     url: vehicle.url,
     platform: RM_PLATFORM,
     discoveryUrlIlikePattern: discoveryUrlIlikePattern(vehicle.url),
   });
+
+  // The resolver answers with a deleted vehicle too (its events and discovery_url outlive it). Nothing may be written there.
+  let deletedId: string | null = null;
+  const live = async (id: string | null): Promise<string | null> => {
+    if (!id) return null;
+    const state = await vehicleState(supabase, id);
+    if (state.kind === 'error') throw new Error(`Vehicle check failed: ${state.message}`);
+    if (state.kind === 'deleted') { deletedId ??= state.id; return null; }
+    return state.kind === 'live' ? state.id : id;
+  };
+  let resolvedId = await live(foundId);
 
   // The resolver looks at events and discovery_url only. A vehicle a listing feed wrote carries listing_url and neither
   // (37 of the 192 MO26 vehicle lots on 2026-10-14), and RM's link ends in a slash where the stored URL does not. Without
@@ -152,7 +164,11 @@ export async function saveVehicle(
       .is('deleted_at', null)
       .limit(1)
       .maybeSingle();
-    resolvedId = byListingUrl?.id ?? null;
+    resolvedId = await live(byListingUrl?.id ?? null);
+  }
+  if (!resolvedId && deletedId) {
+    await reportDeletedTarget(supabase, { url: vehicle.url, raised_by: 'extract-rmsothebys', vehicle_id: deletedId });
+    return { skipped: 'deleted_vehicle', vehicleId: deletedId, detail: deletedTargetMessage(vehicle.url) };
   }
 
   let vehicleId: string;

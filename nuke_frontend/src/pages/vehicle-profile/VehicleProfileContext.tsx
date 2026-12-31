@@ -14,8 +14,10 @@ import { readCachedSession } from '../../utils/cachedSession';
 import { useVehiclePermissions } from '../../hooks/useVehiclePermissions';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
 import { useViewHistory } from '../../hooks/useViewHistory';
+import { useProfileRead } from './profileDocument';
+import { relistedResult } from './relistedResult';
 import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
-import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
+import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult, isAuctionSettled, type AuctionPulseReads } from './buildAuctionPulse';
 import { loadVehicleImpl, selectBestHeroImage, type RpcLoadResult, type TimelineReadState } from './loadVehicleData';
 import { isPromoGraphic } from './imageFilterUtils';
 import { resolveVehicleImages } from './resolveVehicleImages';
@@ -23,6 +25,7 @@ import { isVerifiedOwnerOf } from './ownerStatus';
 import { withTimeout } from '../../lib/withTimeout';
 import { resolveCurrencyCode } from '../../utils/currency';
 import { useVehicleIntel } from './hooks/useVehicleIntel';
+import { workSessionEvents, type OpenDay } from './vehicleDays';
 import type { VehicleIntel } from './hooks/useVehicleIntel';
 import type { Vehicle, VehiclePermissions, LiveSession, AuctionPulse } from './types';
 import type { HeroImageMeta } from './loadVehicleData';
@@ -40,7 +43,7 @@ export interface GalleryFilter {
   zone?: string;
   category?: string;
   tag?: string;
-  dateRange?: [string, string];
+  day?: OpenDay;
 }
 
 const pendingTimelineRead: TimelineReadState = { timeline: 'pending', work: 'pending' };
@@ -62,6 +65,7 @@ interface VehicleProfileContextValue {
 
   // Hero
   leadImageUrl: string | null;
+  linkedPhoto: { vehicleId: string; url: string } | null;
   heroMeta: HeroImageMeta | null;
 
   // Auction
@@ -166,6 +170,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
   // ── Auction ──
   const [auctionPulse, setAuctionPulse] = useState<AuctionPulse | null>(null);
   const currentAuctionUrlRef = useRef<string | null>(null);
+  const loadedPulseRef = useRef<{ pulse: any; reads: AuctionPulseReads } | null>(null);
   useEffect(() => { currentAuctionUrlRef.current = auctionPulse?.listing_url ?? null; }, [auctionPulse?.listing_url]);
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
 
@@ -277,7 +282,8 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
         timelineRequest = ++timelineLoadRequestRef.current;
         setTimelineRead(prev => isCurrentTimeline() ? { vehicleId, primaryRequest: request, state } : prev);
       },
-      setAuctionPulse: (next) => {
+      setAuctionPulse: (next, reads) => {
+        if (isCurrent() && reads) loadedPulseRef.current = { pulse: next, reads };
         if (isCurrent()) setAuctionPulse(prev => !isCurrent() ? prev : typeof next === 'function' ? next(prev) : next);
       },
     });
@@ -365,7 +371,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
           .limit(200),
         supabase
           .from('work_sessions')
-          .select('id, session_date, title, work_type, image_count, duration_minutes, total_parts_cost, work_description, status, total_labor_cost, total_job_cost, session_type')
+          .select('id, session_date, days, title, work_type, image_count, duration_minutes, total_parts_cost, work_description, status, total_labor_cost, total_job_cost, session_type')
           // Communication-derived sessions (imessage threads, optimistic backfill) are
           // context, not build labor — exclude them so the timeline shows real work only
           // and build-hours stop inflating (e.g. K2500 5,009h was 4,860h of texting).
@@ -381,29 +387,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
 
       // Convert work_sessions to timeline event shape and merge
       if (workReady) {
-        for (const ws of wsResult.data) {
-          // Add as a work_session event type so BarcodeTimeline can render it
-          events.push({
-            id: ws.id,
-            vehicle_id: vehicleId,
-            event_date: ws.session_date,
-            event_type: 'work_session',
-            title: ws.title,
-            category: ws.work_type,
-            cost_amount: ws.total_job_cost ?? null,
-            metadata: {
-              work_type: ws.work_type,
-              image_count: ws.image_count,
-              duration_minutes: ws.duration_minutes,
-              total_parts_cost: ws.total_parts_cost,
-              total_labor_cost: ws.total_labor_cost,
-              total_job_cost: ws.total_job_cost,
-              work_description: ws.work_description,
-              status: ws.status,
-              source: 'work_sessions',
-            },
-          });
-        }
+        for (const ws of wsResult.data) events.push(...workSessionEvents(vehicleId, ws));
       }
 
       // Sort by event_date descending
@@ -726,17 +710,18 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     };
   }, [vehicle?.id, queryClient]);
 
-  // ── Auction pulse polling (60s) ──
+  // ── Auction pulse polling (60s, until the lot is settled) ──
 
   useEffect(() => {
     if (!vehicle?.id) return;
     if (!auctionPulse?.listing_url) return;
 
     let cancelled = false;
+    let settled = false;
 
-    const refreshAuctionPulse = async () => {
+    const refreshAuctionPulse = async (loaded?: AuctionPulseReads) => {
       try {
-        const result = await supabase
+        const result = loaded ? loaded.events : await supabase
           .from('vehicle_events')
           .select('source_platform, source_url, event_type, event_status, ended_at, current_price, currency_code, bid_count, watcher_count, view_count, final_price, sold_at, metadata, updated_at')
           .is('duplicate_of_event_id', null)
@@ -763,7 +748,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
         let lastCommentAt: string | null = (auctionPulse as any)?.last_comment_at || null;
 
         try {
-          const [cCount, lastBid, lastComment, lastSeller] = await Promise.all([
+          const [cCount, lastBid, lastComment, lastSeller] = loaded ? loaded.comments : await Promise.all([
             commentCount === null
               ? supabase.from('auction_comments').select('id,canonical:auction_events_canonical(id)', { count: 'exact', head: true }).or('auction_event_id.is.null,canonical.not.is.null').eq('vehicle_id', vehicle!.id).in('source_url', auctionSourceUrlVariants(listingUrl)).or('bid_amount.is.null,comment_type.neq.bid')
               : Promise.resolve({ count: commentCount } as any),
@@ -775,6 +760,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
               .eq('is_seller', true).order('posted_at', { ascending: false }).limit(1).maybeSingle(),
           ]);
 
+          settled = isAuctionSettled(merged) && ![cCount, lastBid, lastComment, lastSeller].some((read: any) => read?.error);
           if (commentCount === null) commentCount = typeof (cCount as any)?.count === 'number' ? (cCount as any).count : null;
           lastBidAt = (lastBid as any)?.data?.posted_at || lastBidAt;
           lastCommentAt = (lastComment as any)?.data?.posted_at || lastCommentAt;
@@ -815,14 +801,43 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
       } catch { /* ignore refresh failures */ }
     };
 
-    refreshAuctionPulse();
+    // The load that set this very pulse object has just read the listing: use its answers instead of asking
+    // again. Any other pulse (a failed or partial load, a synced or live update) is read at once.
+    const loaded = loadedPulseRef.current;
+    loadedPulseRef.current = null;
+    refreshAuctionPulse(loaded?.pulse === auctionPulse ? loaded?.reads : undefined);
     const id = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
+      if (settled || document.visibilityState !== 'visible') return;
       refreshAuctionPulse();
     }, 60000);
 
     return () => { cancelled = true; window.clearInterval(id); };
   }, [vehicle?.id, auctionPulse?.listing_url]);
+
+  // A tracker can legitimately have no gallery of its own. Wait for
+  // the same addressed result as the header before trying a network
+  // fallback. The selected photograph stays on the linked car.
+  const trackerKey = vehicle?.id && vehicle.id === vehicleId && vehicle.vin == null &&
+    vehicle.listing_url?.includes('bringatrailer.com/listing/') ? vehicle.id : undefined;
+  const trackerRead = useProfileRead(trackerKey);
+  const trackerPending = !!trackerKey && (trackerRead.isPending || trackerRead.isFetching);
+  const close = trackerKey && !trackerRead.isError && !trackerPending
+    ? relistedResult(trackerRead.data, vehicle, auctionPulse) : null;
+  const linkedCar = close && close.car !== trackerKey ? close.car : null;
+  const linkedSubject = !leadImageUrl && vehicleImages.length === 0 && linkedCar
+    ? JSON.stringify([trackerKey, linkedCar, session?.user?.id ?? null]) : null;
+  const [preview, setPreview] = useState<{ subject: string; url: string } | null>(null);
+  useEffect(() => {
+    setPreview(null);
+    if (!linkedSubject || !linkedCar) return;
+    let cancelled = false;
+    selectBestHeroImage(linkedCar, supabase).then(image => {
+      if (!cancelled && image?.url) setPreview({ subject: linkedSubject, url: image.url });
+    }).catch(() => { /* Keep the vehicle history link if no image can be read. */ });
+    return () => { cancelled = true; };
+  }, [linkedCar, linkedSubject]);
+  const linkedPhoto = useMemo(() => linkedSubject && linkedCar && preview?.subject === linkedSubject
+    ? { vehicleId: linkedCar, url: preview.url } : null, [linkedCar, linkedSubject, preview]);
 
   // ── Fallback listing images (BaT/C&B vehicles with no DB images) ──
 
@@ -836,6 +851,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
           if (fallbackListingImageUrls.length > 0) setFallbackListingImageUrls([]);
           return;
         }
+        if (trackerPending || linkedCar) return;
         const origin = String((vehicle as any)?.profile_origin || '');
         const discoveryUrl = String((vehicle as any)?.discovery_url || '');
         const listingUrl =
@@ -958,6 +974,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vehicle?.id, (vehicle as any)?.profile_origin, (vehicle as any)?.discovery_url,
+    trackerPending, linkedCar,
     (vehicle as any)?.bat_auction_url, (vehicle as any)?.listing_url, auctionPulse?.listing_url, vehicleImages.length]);
 
   // ── Event listeners ──
@@ -1080,6 +1097,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     vehicleIntel,
     vehicleIntelLoading,
     leadImageUrl: primaryRouteLoaded ? leadImageUrl : null,
+    linkedPhoto,
     heroMeta: primaryRouteLoaded ? heroMeta : null,
     auctionPulse: primaryRouteLoaded ? auctionPulse : null,
     liveSession,
@@ -1112,7 +1130,7 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     vehicleId, primaryRouteLoaded, vehicle, vehicleImages, fallbackListingImageUrls,
     timelineEvents, timelineReadState, totalCommentCount, observationCount,
     vehicleIntel, vehicleIntelLoading,
-    leadImageUrl, heroMeta, auctionPulse, liveSession,
+    leadImageUrl, linkedPhoto, heroMeta, auctionPulse, liveSession,
     session, isRowOwner, isVerifiedOwner, hasContributorAccess,
     canEdit, isAdminUser, canTriggerProofAnalysis, userOwnershipClaim,
     responsibleName, linkedOrganizations, auctionCurrency,

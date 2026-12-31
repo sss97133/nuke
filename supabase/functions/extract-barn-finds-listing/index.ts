@@ -32,6 +32,7 @@ import { bindableSubject, type CitedListing, citedListings, type ListingLink } f
 import { type Binding, bindToListing, citationMetadata, identityAgrees, mergePostVehicle, resolveCitedListing } from "./bind.ts";
 import { fetchHeldImageUrls, insertMissingVehicleImages } from "../_shared/vehicleImageWrite.ts";
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
+import { deletedTargetMessage, heldVinObservation, lotTarget, reportDeletedTarget, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 
 const USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36";
 
@@ -77,7 +78,7 @@ async function extractOne(supabase: Supabase, url: string): Promise<Outcome> {
   return await landPost(supabase, url, html);
 }
 
-async function landPost(supabase: Supabase, url: string, html: string): Promise<Outcome> {
+export async function landPost(supabase: Supabase, url: string, html: string): Promise<Outcome> {
   const post = parseBarnFindsPost(html);
   const { year, make, model, vin, title } = post;
   // A post with no year in its headline is an article about cars (round-ups, news), not one car.
@@ -87,7 +88,10 @@ async function landPost(supabase: Supabase, url: string, html: string): Promise<
   const slug = url.replace(/^https?:\/\/[^/]+\//, "").replace(/\/$/, "");
   // Skip ILIKE pattern (causes full table scan timeout on 800K+ vehicles)
   // Barn Finds URLs are consistent, so exact match is sufficient
-  const { vehicleId } = await resolveExistingVehicleId(supabase, { url, platform, discoveryUrlIlikePattern: null });
+  const { vehicleId: foundId } = await resolveExistingVehicleId(supabase, { url, platform, discoveryUrlIlikePattern: null });
+  // The post's vehicle may be merged (use its keeper) or deleted (never written to). The VIN is not a way in here: this writer
+  // puts the post's URL, title and source on the vehicle, which would overwrite another listing's car.
+  const { id: vehicleId, deleted } = await lotTarget(supabase, { found: [foundId], urls: [url] });
 
   const listingUrlKey = normalizeListingUrlKey(url);
   const norm = normalizeVehicleFields({ make, model, year });
@@ -102,19 +106,23 @@ async function landPost(supabase: Supabase, url: string, html: string): Promise<
   const citation = citationMetadata(cites, subject, binding, observedAt);
   const featuredBy = { curator: "barnfinds", post_url: url, author: post.author, published_at: post.publishedAt, comment_count: post.comments.length };
 
-  let finalVehicleId: string;
+  let finalVehicleId: string, heldBy: string | null = null;
   if (listingVehicleId) {
     // The listing's vehicle keeps its own identity and description; the post's headline and prose stay on its observation.
     finalVehicleId = listingVehicleId;
+  } else if (deleted) {
+    await reportDeletedTarget(supabase, { url, raised_by: "extract-barn-finds-listing", vehicle_id: deleted });
+    return { status: 409, body: { success: false, error: deletedTargetMessage(url) } };
   } else {
     const landed = await upsertPostVehicle(supabase, { url, platform, vehicleId, post, norm });
     if ("rejected" in landed) return landed.rejected;
     finalVehicleId = landed.id;
+    heldBy = landed.heldBy;
   }
-  return await writePost(supabase, { url, slug, platform, listingUrlKey, post, finalVehicleId, bound: !!listingVehicleId, cites, subject, binding, citation, featuredBy, observedAt });
+  return await writePost(supabase, { url, slug, platform, listingUrlKey, post, finalVehicleId, heldBy, bound: !!listingVehicleId, cites, subject, binding, citation, featuredBy, observedAt });
 }
 
-async function upsertPostVehicle(supabase: Supabase, o: { url: string; platform: string; vehicleId: string | null; post: BarnFindsPost; norm: Record<string, any> }): Promise<{ id: string } | { rejected: Outcome }> {
+async function upsertPostVehicle(supabase: Supabase, o: { url: string; platform: string; vehicleId: string | null; post: BarnFindsPost; norm: Record<string, any> }): Promise<{ id: string; heldBy: string | null } | { rejected: Outcome }> {
   const { url, platform, vehicleId, post, norm } = o;
   const { year, make, model, vin, title } = post;
   const vehicleRow: Record<string, unknown> = {
@@ -148,18 +156,24 @@ async function upsertPostVehicle(supabase: Supabase, o: { url: string; platform:
   Object.assign(vehicleRow, gateResult.cleaned);
 
   if (vehicleId) {
-    await supabase.from("vehicles").update(vehicleRow).eq("id", vehicleId);
-    return { id: vehicleId };
+    const { result, heldBy } = await writeWithoutHeldVin(supabase, vehicleRow, (row) => supabase.from("vehicles").update(row).eq("id", vehicleId));
+    if (result.error) console.warn(`[barnfinds] vehicle update ${vehicleId}: ${result.error.message}`);
+    if (heldBy) await reportHeldVin(supabase, { url, raised_by: "extract-barn-finds-listing", vin: String(vehicleRow.vin), heldBy, vehicle_id: vehicleId });
+    return { id: vehicleId, heldBy };
   }
-  const { data: inserted, error: insErr } = await supabase.from("vehicles").insert(vehicleRow).select("id").maybeSingle();
+  const { result: { data: inserted, error: insErr }, heldBy } = await writeWithoutHeldVin(supabase, vehicleRow,
+    (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
   if (insErr) throw new Error(insErr?.message || String(insErr));
   if (!inserted) throw new Error("Vehicle insert returned no data");
   await landIdentifierClaims(supabase, { vehicleId: inserted.id, text: (vehicleRow as any).description, sourceUrl: (vehicleRow as any).listing_url ?? (vehicleRow as any).discovery_url, title: (vehicleRow as any).listing_title ?? null, extractor: "extract-barn-finds-listing" });
-  return { id: inserted.id };
+  if (heldBy) await reportHeldVin(supabase, { url, raised_by: "extract-barn-finds-listing", vin: String(vehicleRow.vin), heldBy, vehicle_id: inserted.id });
+  return { id: inserted.id, heldBy };
 }
 
 interface PostWrite {
   url: string; slug: string; platform: string; listingUrlKey: string | null; post: BarnFindsPost; finalVehicleId: string;
+  /** The deleted vehicle that has this VIN: the number stays testimony and evidence. */
+  heldBy: string | null;
   /** The post landed on the vehicle of the listing it cites (not a vehicle of its own). */
   bound: boolean;
   cites: CitedListing[]; subject: (CitedListing & ListingLink) | null; binding: Binding;
@@ -184,6 +198,7 @@ async function writePost(supabase: Supabase, o: PostWrite): Promise<Outcome> {
     observedAt,
     contentText: post.articleText,
     testimonyOnly: bound ? Object.keys(obsFields) : undefined,
+    ...(o.heldBy ? heldVinObservation(vin) : {}),
     rawData: {
       title, asking_price: post.askingPrice, price_text: post.priceText, location: post.location, listing_platform: post.listingPlatform,
       tipster: post.tipster, author: post.author, published_at: post.publishedAt, modified_at: post.modifiedAt, image_count: post.imageUrls.length,
@@ -425,7 +440,8 @@ async function runBatch(supabase: Supabase, limit: number) {
       await supabase.from("import_queue").update({ status: "skipped", processed_at: now, error_message: String(out.body.error).slice(0, 500), failure_category: "extraction_failed" }).eq("id", row.id);
     } else {
       tally.failed++;
-      consecutiveFailures++;
+      // A refusal over a deleted vehicle (409) says nothing about the site: it must not stop the batch.
+      if (out.status !== 409) consecutiveFailures++;
       await supabase.from("import_queue").update({ status: "failed", processed_at: now, error_message: String(out.body.error).slice(0, 500), failure_category: "extraction_failed" }).eq("id", row.id);
       if (consecutiveFailures >= 3) { tally.stopped = "3_failures_in_a_row"; break; }
     }

@@ -34,27 +34,25 @@ export async function ingestBatLive(db: any, body: any, diagnostics?: BatLiveDia
       || body.heartbeats.length > 200 || (!body.frames.length && !body.heartbeats.length)) throw new Error("invalid_bat_live_batch");
     const ids = [...new Set([...body.frames.map((f: any) => f.monitored_auction_id), ...body.heartbeats.map((h: any) => h.monitored_auction_id)])];
     if (ids.some(id => typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))) throw new Error("invalid_monitor_locator");
-    const { data: monitors, error } = await measured("monitors", () => db.from("monitored_auctions")
-      .select("id,source_id,vehicle_id,external_auction_url,stream_state").in("id", ids));
+    // The collector's previously selected target is only a rejection check.
+    // Read the monitor, BaT source and live parent together on every batch.
+    const { data: monitors, error } = await measured("bindings", () =>
+      db.rpc("bat_live_admission_bindings", { p_monitor_ids: ids }));
     if (error) throw databaseFailure(error, "bat_monitor_unavailable");
-    if (monitors?.length !== ids.length) throw new Error("bat_monitor_unavailable");
-    const source = await measured("source", () => db.from("live_auction_sources").select("id").eq("slug", "bat").single());
-    const parents = await measured("parents", () => db.from("vehicles").select("id,listing_url,origin_metadata")
-      .in("id", monitors.map((m: any) => m.vehicle_id)).is("deleted_at", null));
-    if (source.error || parents.error) throw databaseFailure(source.error || parents.error, "bat_parent_unavailable");
-    const targets = new Map<string, BatLiveTarget>();
+    if (!Array.isArray(monitors) || monitors.length !== ids.length) throw new Error("bat_monitor_unavailable");
     stage = "binding";
+    const targets = new Map<string, BatLiveTarget>();
     for (const m of monitors) {
-      const v = parents.data?.find((v: any) => v.id === m.vehicle_id);
-      const postId = Number(v?.origin_metadata?.external_id);
-      if (m.source_id !== source.data.id || !v || v.origin_metadata?.source !== "bat_auctions_page"
-        || !Number.isSafeInteger(postId) || postId <= 0 || batUrl(v.listing_url) !== batUrl(m.external_auction_url)) {
+      if (!ids.includes(m.id) || targets.has(m.id)) throw new Error("bat_monitor_unavailable");
+      const postId = Number(m.external_id);
+      if (m.is_bat !== true || !m.vehicle_id || m.origin_source !== "bat_auctions_page"
+        || !Number.isSafeInteger(postId) || postId <= 0 || batUrl(m.listing_url) !== batUrl(m.external_auction_url)) {
         throw new Error("bat_source_binding_unavailable");
       }
       const current = { id: m.id, vehicle_id: m.vehicle_id, post_id: postId,
-        source_url: batUrl(m.external_auction_url), last_comment_id: Number(m.stream_state?.last_comment_id || 0) };
+        source_url: batUrl(m.external_auction_url), last_comment_id: Number(m.last_comment_id || 0) };
       // A socket's selected identity is a rejection fence, never authority to skip
-      // the fresh reads above. A changed post must not validate an old channel's
+      // the fresh lookup above. A changed post must not validate an old channel's
       // coverage heartbeat merely because the replacement post is also numeric.
       const selected = expectedBindings?.get(m.id);
       if (expectedBindings && (!selected || selected.vehicle_id !== current.vehicle_id

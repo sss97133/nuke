@@ -72,6 +72,18 @@
     "listing_paper_pages": {
       "reason": "Which gallery images of a public sale listing are the pages of one invoice or repair order (grain: paper x page). The reading itself lives in listing_papers and listing_paper_jobs, keyed to the sale event and to receipt_line_systems, written only by record_listing_paper. land_document_pages cannot take these: it needs a custodian account tied to the vehicle and page bytes in storage.",
       "approved": "Owner (Skylar), 2026-12-17, in the Claude Code session that opened pull request #5157: told the gate refused this store and asked to approve or reject it, he answered \"i approve whhatever u need\". No schema_proposals row was filed."
+    },
+    "island.place_photo": {
+      "reason": "The photographs a St Barth place (org_id -> organizations) or beach (beach -> island.beach) is shown with, one row per address: its order, its size, the page it is on, or why it is left out. photo_id is the table's own row number; no vehicle photo is in it. Stores no reading. organization_images does not fit: it needs the account that uploaded the picture, holds no beach, and queues every row for analysis.",
+      "approved": "Not asked about this table by name. Owner (Skylar), 2026-11-25, in the lead Claude Code session, when an agent asked him to approve another photo-keyed table that stores no reading (capture_set_members, above): \"why are u asking me about one table id expect you dont have to ask approval. we need so much data expansion\". No schema_proposals row was filed."
+    },
+    "island.place_photo_check": {
+      "reason": "The last question the weekly check asked about each address of island.place_photo (photo_id -> island.place_photo) and what the server answered: status and size, so a dead picture leaves the app. Looks at no picture. Stores no reading.",
+      "approved": "Not asked about this table by name. Owner (Skylar), 2026-11-25, in the lead Claude Code session, when an agent asked him to approve another photo-keyed table that stores no reading (capture_set_members, above): \"why are u asking me about one table id expect you dont have to ask approval. we need so much data expansion\". No schema_proposals row was filed."
+    },
+    "person_filed_photos": {
+      "reason": "Which photos are filed to whom: one row per photo a person filed to a car, image_id -> vehicle_images, vehicle_id -> vehicles, with when it was taken and whether it counts (not a copy, not replaced). Copied from vehicle_images by its own write trigger. Read by _profile_vehicle_evidence_v1, the builder history on a profile, which otherwise looks each photo up in vehicle_images. Holds no reading of any photo; if it ever does, this entry no longer covers it.",
+      "approved": "Not asked about this table by name. Owner (Skylar), 2026-11-25, in the lead Claude Code session, when an agent asked him to approve another photo-keyed table that stores no reading (capture_set_members, above): \"why are u asking me about one table id expect you dont have to ask approval. we need so much data expansion\". No schema_proposals row was filed."
     }
   },
   "functions": {},

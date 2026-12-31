@@ -6,7 +6,8 @@ import tempfile
 import unittest
 
 
-SQL, _ = (Path(__file__).parents[1] / "bat-archive.sql").read_text().split("-- ── The comp band", 1)
+SQL, BAND = (Path(__file__).parents[1] / "bat-archive.sql").read_text().split("-- ── The comp band", 1)
+COMP_BASE = "-- " + BAND.split("CREATE OR REPLACE MACRO comp_weight", 1)[0]
 JAN_31 = 1738281600
 
 
@@ -39,7 +40,7 @@ def query(items, sql, *, prior=None):
                     # Even a page saying "Sold" must not create dollars on an unsold lot.
                     print(json.dumps(dict(url=row["url"], comment_id=i, author=author, type=kind,
                                           bid_amount=row["current_bid"] if i == 1 else None,
-                                          text="Sold for $777" if i == 2 else "fixture",
+                                          text=row.get("page_record", "Sold for $777") if i == 2 else "fixture",
                                           posted_at="2025-01-30T23:00:00")), file=events)
         run = subprocess.run(["duckdb", "-init", "/dev/null", "-bail", "-json", ":memory:"],
                              input=SQL + sql + ";\n", text=True, capture_output=True, cwd=home, timeout=15)
@@ -114,6 +115,14 @@ class ArchivePrices(unittest.TestCase):
         """), [dict(total_bids=3, total_wins=3, wins_priced_usd=1, bought_usd=120, avg_bid_amount=80,
                     max_bid_amount=90, band=[70, 70, 90], reported_sale_differs_from_bid=1,
                     sale_record_price_mismatch=1, unsold_with_sale_record=1, n=1, volume=120)])
+
+    def test_a_comparable_is_priced_at_the_recorded_sale_or_left_out(self):
+        rows = [item("1990-sold-later", "Sold for USD $1,200", 900, page_record="Reserve not met"),
+                item("1990-page-record", "Sold for USD $1,200", 900),
+                item("1990-euro", "Sold for EUR €4,000", 3900, "EUR", page_record="Reserve not met"),
+                item("1990-unsold", "Bid to USD $400", 400, page_record="Reserve not met")]
+        self.assertEqual(query(rows, COMP_BASE + "SELECT slug, price FROM comp_base ORDER BY slug"),
+                         [dict(slug="1990-page-record", price=777.0), dict(slug="1990-sold-later", price=1200.0)])
 
     def test_resale_reversal_and_no_bridge_across_foreign_or_unpriced_sales(self):
         rows = [item("first", "Sold for USD $120", 90), item("second", "Sold for USD $100", day=1),

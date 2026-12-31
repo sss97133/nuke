@@ -46,6 +46,8 @@ import { aspectFilterFor, type BrowseClient, CATEGORY_CARS_TRUCKS, QuotaExceeded
 import { VINTAGE_MAX_YEAR, zip3Of } from "./browseCensus.ts";
 import { type IdentityClaim, currentEpisodePrice, listingKey, originalPrice, priceOf, tierOfYear } from "./browseMap.ts";
 import { emptyReport, landItem, PLATFORM, pool, type Report } from "./browseSweep.ts";
+import { onLiveVehicles } from "./liveEpisodes.ts";
+import { reportDeletedTarget } from "../_shared/vinHolder.ts";
 import { auctionLedger, type CallLedger } from "./browseAuctions.ts";
 import { deletedLookup, handleHash, handleHashes, type Lookup, tombstoneItem } from "./deletedMembers.ts";
 
@@ -219,7 +221,7 @@ interface Orig { orig: number | null; origCur: string | null }
 export type Held =
   | ({ kind: "episode"; vehicle_id: string; price: number | null; bids: number | null; status: string | null; observationId?: string | null; checked?: string | null } & Orig)
   | ({ kind: "blip"; price: number | null; observed_at: string; method: string | null } & Orig)
-  | { kind: "other"; why: string };
+  | { kind: "other"; why: string; deletedVehicle?: string };
 const num = (v: unknown) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 export const itemUrl = (key: string) => `https://www.ebay.com/itm/${key}`;
 
@@ -232,7 +234,8 @@ export async function heldListings(supabase: any, keys: string[], sourceId: stri
     .select("source_url,vehicle_id,current_price,event_status,checked:metadata->>last_checked_at,observation_id:metadata->>auction_observation_id,bids:metadata->>bid_count,po:metadata->price_original->>amount,pc:metadata->price_original->>currency,ppo:metadata->page->price_original->>amount,ppc:metadata->page->price_original->>currency")
     .in("source_url", keys.map(itemUrl)).eq("source_platform", PLATFORM).eq("event_type", "listing").limit(1000));
   const byKey = new Map<string, any[]>();
-  for (const r of ev.data ?? []) {
+  const { live, dead } = await onLiveVehicles(supabase, ev.data ?? []);
+  for (const r of live as any[]) {
     const k = String(r.source_url).split("/").pop()!;
     byKey.set(k, [...(byKey.get(k) ?? []), r]);
   }
@@ -243,6 +246,10 @@ export async function heldListings(supabase: any, keys: string[], sourceId: stri
       ? { kind: "episode", vehicle_id: r.vehicle_id, price: num(r.current_price), bids: num(r.bids), status: r.event_status ?? null, observationId: r.observation_id ?? null, checked: r.checked ?? null,
           orig: num(r.po ?? r.ppo), origCur: (r.po != null ? r.pc : r.ppc) ?? null }   // an update's record is newer than the landing's
       : { kind: "other", why: `${rows.length} episodes` });
+  }
+  for (const { episode, vehicleId } of dead) {
+    const k = String((episode as any).source_url).split("/").pop()!;
+    if (!held.has(k)) held.set(k, { kind: "other", why: "vehicle deleted", deletedVehicle: vehicleId });
   }
   const rest = keys.filter((k) => !held.has(k));
   if (rest.length) {
@@ -467,6 +474,9 @@ export async function bulk(supabase: any, client: BrowseClient, o: BulkOptions =
       const items = await Promise.all(sums.map(async (s) => (await tombstoneItem(pl, s)).raw as SearchSummary));
       const held = await heldListings(supabase, items.map((s) => listingKey(s)!), src.data.id);
       row.ms.held = now() - th;
+      if (!o.dryRun) for (const [k, h] of held) if (h.kind === "other" && h.deletedVehicle) {
+        await reportDeletedTarget(supabase, { url: itemUrl(k), raised_by: "extract-ebay-motors", vehicle_id: h.deletedVehicle });
+      }
       const work: { s: SearchSummary; kind: "new" | "changed"; h?: Held }[] = [];
       // Held, unchanged, open listings this page shows still listed, last checked over restampHours ago: re-stamped as seen
       // (metadata.last_checked_at, the page as witness), so the live asks fold keeps them live without a getItem each.

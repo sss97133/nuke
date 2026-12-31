@@ -11,7 +11,7 @@ const fixture = vi.hoisted(() => ({ rpc: vi.fn(), recordView: vi.fn(), resolveLo
 vi.mock('../../lib/supabase', () => ({ supabase: { rpc: fixture.rpc } }));
 vi.mock('../../hooks/useViewHistory', () => ({ useViewHistory: () => ({ recordView: fixture.recordView }) }));
 // The kit finds a mark from a source's name with a table of real names. The page's use of it is tested with a made-up name, so no test names a source.
-vi.mock('../../kit/Claim', async importOriginal => ({ ...(await importOriginal<typeof import('../../kit/Claim')>()), resolveSourceLogo: fixture.resolveLogo }));
+vi.mock('../../kit/sourceLogo', async importOriginal => ({ ...(await importOriginal<typeof import('../../kit/sourceLogo')>()), resolveSourceLogo: fixture.resolveLogo }));
 import SourceBrowse from './SourceBrowse';
 import {
   appendRows, labelsFor, parseSourceBrowse, priceLine, readSourceBrowse, statusLabel, statusWord, totalHow, usd, yearOfClock, yearSpan,

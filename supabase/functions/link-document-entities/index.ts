@@ -17,6 +17,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { requireOwnerOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { normalizeVin } from "../_shared/normalizeVehicle.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -32,7 +33,7 @@ const supabase = createClient(
 // Reuses autoLinkVehicle logic from deal-jacket-pipeline
 
 async function resolveVehicle(data: any): Promise<{ vehicleId: string | null; created: boolean; confidence: number }> {
-  const vin = (data.vin || "").replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+  const vin = normalizeVin(data.vin) ?? "";
   const year = data.year ? Number(data.year) : null;
   const make = (data.make || "").trim();
   const model = (data.model || "").trim();
@@ -90,7 +91,7 @@ async function resolveVehicle(data: any): Promise<{ vehicleId: string | null; cr
 async function enrichVehicle(vehicleId: string, data: any, docType: string) {
   const updates: Record<string, any> = {};
 
-  const vin = (data.vin || "").replace(/[^A-HJ-NPR-Z0-9]/gi, "").toUpperCase();
+  const vin = normalizeVin(data.vin) ?? "";
   if (vin.length >= 11) {
     updates.vin = vin;
     updates.vin_source = "deal_jacket_ocr";

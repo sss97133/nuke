@@ -23,6 +23,7 @@ interface World {
   reads?: { table: string; count: number }[];
   failScalar?: boolean;
   failEpisode?: boolean;
+  deleted?: string[];                                     // vehicle ids that are deleted
   snapshots: string[];                                    // item keys with a stored capture
   vehicles: any[];                                        // vehicles rows (listing_url, platform_source, ...)
   episodes?: any[];                                       // auction-format listing episodes past their end
@@ -45,6 +46,8 @@ function fakeSb(w: World) {
       return { data: [{ id: "ev1" }], error: null };
     }
     if (table === "listing_page_snapshots") return { data: w.snapshots.map((k) => ({ listing_url: `https://www.ebay.com/itm/${k}` })).filter((r) => inList.includes(r.listing_url)), error: null };
+    if (table === "vehicles" && has("in", "id")) return { data: (has("in", "id")!.args[1] as string[]).map((id) => ({ id, deleted_at: w.deleted?.includes(id) ? "2026-03-10T00:00:00Z" : null })), error: null };
+    if (table === "vehicles" && has("maybeSingle")) return { data: { id: has("eq", "id")!.args[1], deleted_at: "2026-03-10T00:00:00Z" }, error: null };
     if (table === "vehicles" && has("in", "listing_url")) return { data: w.vehicles.filter((v) => inList.includes(v.listing_url)), error: null };
     if (table === "vehicles" && has("eq", "sale_status")) return { data: w.vehicles.filter((v) => v.sale_status === "auction_live" && v.platform_source === "ebay-motors"), error: null };
     if (table === "vehicle_events" && has("in", "source_listing_id")) return { data: (w.episodes ?? []).filter(e => ((has("in", "source_listing_id")?.args[1] ?? []) as string[]).includes(e.source_listing_id)), error: null };
@@ -173,6 +176,15 @@ Deno.test("admitted evidence stays queued until episode and scalar projections s
   }
 });
 
+Deno.test("a lot whose only episode is on a deleted vehicle is not read again, written or captured; it is filed", async () => {
+  const f = replayFixture(1), id = f.w.episodes![0].vehicle_id;
+  f.w.vehicles = []; f.w.deleted = [id];
+  const client = fakeClient([f.summaries]);
+  const r = await auctions(fakeSb(f.w), client, { now: () => NOW, ledger: open, replayStore: f.store, snapshotWriter: f.writer });
+  assertEquals([client.items, f.admissions.length, r.auctions.unheld.vintage + r.auctions.unheld.other, r.auctions.held_elsewhere], [[], 0, 0, 1]);
+  assertEquals(f.w.rpcs.filter((c) => c.name === "record_revision_item").map((c) => [c.args.p_vehicle_id, c.args.p_detail.reason]), [[id, "lot_on_deleted_vehicle"]]);
+});
+
 Deno.test("replay ownership reads are batched for the bounded 200 candidate window", async () => {
   const f = replayFixture(200);
   await auctions(fakeSb(f.w), fakeClient([f.summaries]), { maxItems: 0, maxSnapshots: 0, now: () => NOW,
@@ -181,7 +193,8 @@ Deno.test("replay ownership reads are batched for the bounded 200 candidate wind
   await auctions(fakeSb(f.w), fakeClient([], { remaining: 0 }), { maxSnapshots: 0, now: () => NOW,
     ledger: open, replayStore: f.store, snapshotWriter: f.writer });
   assertEquals(f.w.reads.filter(r => r.table === "vehicle_events").length, 2);
-  assertEquals(f.w.reads.filter(r => r.table === "vehicles").length, 4);
+  // Four by listing URL, two for the deleted check on the episodes' vehicles.
+  assertEquals(f.w.reads.filter(r => r.table === "vehicles").length, 6);
   assertEquals(f.w.reads.every(r => r.count <= 100), true);
   assertEquals(f.queue().length, 200);
 });
@@ -252,6 +265,7 @@ Deno.test("a partial pass writes held lots' live state and ends nothing, even a 
   const client = fakeClient([[lot("100000000001", { bids: 2, bid: "4100.00" })], [lot("100000000003")]]);
   const rep = await auctions(fakeSb(w), client, { replayStore: noReplay, maxPages: 1, maxItems: 0, now: () => NOW, ledger: open, snapshotWriter: admitted });
   assertEquals([rep.auctions.complete, rep.auctions.pages_read, rep.auctions.held_rows], [false, 1, 1]);
+  assertEquals(w.updates.filter((u) => u.table === "live_board_houses"), []);   // a partial pass moves no clock
   assertEquals(w.rpcs.map((r) => r.name), ["upsert_live_auction_vehicles"]);
   assertEquals(w.rpcs[0].args.p_rows.map((r: any) => [r.listing_url, r.sale_price]), [["https://ebay.com/itm/100000000001", 4100]]);
   assertEquals(w.updates.length, 1);                                   // admitted episode state, no listing episode ended
@@ -272,6 +286,7 @@ Deno.test("ended is written only after a complete pass: absent and past its end,
   const client = fakeClient([[lot("100000000001", { bids: 2, bid: "4100.00" })], [lot("100000000002", { ends: at(30) })]]);
   const rep = await auctions(fakeSb(w), client, { replayStore: noReplay, maxPages: 5, maxItems: 0, now: () => NOW, ledger: open, snapshotWriter: admitted });
   assertEquals([rep.auctions.complete, rep.auctions.pages_read, rep.auctions.unchanged], [true, 2, 1]);
+  assertEquals(w.updates.filter((u) => u.table === "live_board_houses").map((u) => u.patch), [{ last_full_read_at: new Date(NOW).toISOString(), last_full_read_lots: [w.vehicles[0].id] }]);
   const end = w.rpcs.find((r) => r.name === "end_live_auctions_absent")!;
   assertEquals(end.args.p_platform, "ebay-motors");
   const keep = new Set(end.args.p_live_urls as string[]);
@@ -403,6 +418,22 @@ Deno.test("a count-only or sub-dollar change requires a retained admission befor
   }
 });
 
+Deno.test("a complete pass confirms the unchanged lot, never one whose new bid was deferred or refused", async () => {
+  const stored = (id: string) => {
+    const row = liveRow(held(id), lot(id, { bids: 2, bid: "4100.00" }), at(-6))!;
+    return held(id, { sale_status: "auction_live", auction_status: "active", high_bid: 4100, auction_end_date: at(3),
+      origin_metadata: { ...(row.origin_metadata as any), auction_observation_id: "old" } });
+  };
+  const same = "100000000001", moved = "100000000002";
+  for (const o of [{ maxSnapshots: 0 }, { snapshotWriter: async () => { throw new Error("admission unavailable"); } }]) {
+    const w = world({ vehicles: [stored(same), stored(moved)] });
+    const rep = await auctions(fakeSb(w), fakeClient([[lot(same, { bids: 2, bid: "4100.00" }), lot(moved, { bids: 3, bid: "4600.00" })]]),
+      { replayStore: noReplay, maxItems: 0, now: () => NOW, ledger: open, snapshotWriter: admitted, ...o });
+    assertEquals([rep.auctions.complete, rep.auctions.unchanged, rep.auctions.written_live], [true, 1, 0]);
+    assertEquals(w.updates.filter((u) => u.table === "live_board_houses").map((u) => u.patch.last_full_read_lots), [[`veh-${same}`]]);
+  }
+});
+
 Deno.test("snapshot admission cap counts deferred changes and only projects admitted provenance", async () => {
   const ids = ["100000000001", "100000000002"];
   const w = world({ vehicles: ids.map(id => held(id)) });
@@ -425,7 +456,7 @@ Deno.test("a shared car's eBay episode gets canonical state without rewriting it
   assertEquals([observed.vehicleId, observed.url], [vehicleId, itemUrls(id)[1]]);
   assertEquals([rep.auctions.held_elsewhere, rep.auctions.snapshots_admitted, rep.auctions.written_episodes], [1, 1, 1]);
   assertEquals(w.rpcs.some(r => r.name === "upsert_live_auction_vehicles"), false);
-  assertEquals(w.updates.map(u => [u.table, u.patch.current_price, u.patch.bid_count, u.patch.metadata.currency]), [["vehicle_events", 42100.25, 7, "USD"]]);
+  assertEquals(w.updates.filter((u) => u.table === "vehicle_events").map(u => [u.table, u.patch.current_price, u.patch.bid_count, u.patch.metadata.currency]), [["vehicle_events", 42100.25, 7, "USD"]]);
   assertEquals(w.vehicles[0].listing_url, "https://www.pcarmarket.com/auction/1984-911-cab");
 });
 

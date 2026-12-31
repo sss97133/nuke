@@ -55,20 +55,6 @@ targets:
       # Use the same attributed period reference catalogue as the web profile.
       - path: ../../nuke_frontend/public/stacks/makes/vehicle-identities.json
         buildPhase: resources
-      # The ten venue marks shared with the web. BaT and Cars & Bids use native-size artwork in Resources.
-      - path: ../../nuke_frontend/public/source-logos
-        includes:
-          - barrett-jackson.png
-          - classiccars-com.png
-          - craigslist.png
-          - ebay-motors.png
-          - facebook_marketplace.png
-          - gateway-classic-cars.png
-          - gr-auto-gallery.png
-          - ksl.png
-          - mecum.png
-          - streetside-classics.png
-        buildPhase: resources
     dependencies:
       - package: Supabase
         product: Supabase
@@ -96,7 +82,7 @@ targets:
         # Owner sets Team in Xcode after `xcodegen generate` (see header).
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         # App icon: the reactor (Icons/Reactor*.icon, Icon Composer / Liquid Glass; source
-        # Icons/make_reactor_icons.py). ReactorActive is primary (App Store, signed out); the
+        # Icons/make_reactor_icons.cjs). ReactorActive is primary (App Store, signed out); the
         # other three are alternates that ReactorIcon.swift picks from get_my_reaction_state().
         # actool renders every size and the light/dark/tinted 1024px images. Upload validation
         # rejects icon-less bundles (codes 90022/90713).
@@ -148,6 +134,9 @@ targets:
         # work sites), spelled out in Capture's footer (CaptureTools.footer).
         # iOS shows this same string for limited access; the app never adds to the
         # library outside the DEBUG simulator seeder, so there is no add-only string.
+        # Photos > Edit selection opens Apple's picker on demand. Leave the initial
+        # and changed access choices to iOS without asking again on every launch.
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         NSPhotoLibraryUsageDescription: >-
           Nuke reads your photos' dates and places on this phone. Only photos you
           pick are sent, unless you share your library.
@@ -219,8 +208,10 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: UnitTests
-      # The hot/cold contract shared with the web (#1088): the same JSON its vitest reads, so one file
+      # Cross-client market contracts (#1088 and weekend comparisons). Each JSON file
       # binds both clients' verdicts. A change to it runs this target too (ios-build.yml paths).
+      - path: ../../nuke_frontend/src/pages/market/__fixtures__/weekend-contract.json
+        buildPhase: resources
       - path: ../../nuke_frontend/src/pages/market/__fixtures__/heat-fixture-20261013T2300Z.json
         buildPhase: resources
     dependencies:

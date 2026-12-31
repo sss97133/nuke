@@ -110,7 +110,7 @@ async function scrapeDetailPage(page, url) {
 
       // Stock/Dealer info
       const stockMatch = bodyText.match(/Stock\s*#?[:\s]+([^\n]+)/i);
-      const dealerMatch = bodyText.match(/(?:Seller|Dealer|Offered By)[:\s]+([^\n]+)/i);
+      const dealerMatch = bodyText.match(/(?:^|\n)[ \t]*(?:Seller|Dealer|Offered By)[ \t]*:[ \t]*([^\n]+)/i);
       const locationMatch = bodyText.match(/(?:Location|Located)[:\s]+([^\n]+)/i);
       
       // Chassis number - critical for classic/collector cars

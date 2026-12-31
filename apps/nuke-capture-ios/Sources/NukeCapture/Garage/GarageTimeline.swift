@@ -16,7 +16,7 @@ import Supabase
 
 // MARK: The day reader
 
-/// One day of recorded activity: photos, work sessions, events and document pages.
+/// One day of recorded activity: photos, work sessions, events and linked documents.
 struct GarageTimelineDay: Equatable {
     let day: String
     let photos: Int
@@ -281,7 +281,7 @@ enum GarageCardText {
             photos > 0 ? plural(photos, "dated photo", "dated photos") : nil,
             t.work_days > 0 ? plural(t.work_days, "work day", "work days") : nil,
             t.events > 0 ? plural(t.events, "event", "events") : nil,
-            t.documents > 0 ? plural(t.documents, "paper", "papers") : nil,
+            t.documents > 0 ? plural(t.documents, "document", "documents") : nil,
         ].compactMap { $0 }
     }
 }
@@ -299,7 +299,7 @@ struct GarageCardHeader {
     init(_ read: ProfileRead) {
         let p = read.masthead?.price
         price = (p?.value.number ?? 0) > 0 ? p : nil
-        priceLabel = read.masthead?.priceLabel
+        priceLabel = VehicleFirstScreen.recordedPriceLabel(read.masthead?.priceLabel, price: p)
         facets = (read.strip?.facets ?? []).filter { $0.dimension != "body_style" && !$0.label.isEmpty }.map(\.label)
     }
 }
@@ -327,17 +327,16 @@ enum GarageCardReads {
     private static let reels = CoalescingCache<[GarageReelPhoto]>(ttl: 300, limit: 600)
 
     /// vehicle_profile_read, once per card per ten minutes; nil when the read fails (the card leaves the price off).
+    /// The whole document stays in VehicleProfileReads, so opening the car draws from it.
     static func header(_ vehicleId: String) async -> GarageCardHeader? {
-        (try? await headers.value(vehicleId) {
-            let read: ProfileRead? = try await SupabaseService.client
-                .rpc("vehicle_profile_read", params: ["p_vehicle_id": vehicleId]).execute().value
-            return read.map(GarageCardHeader.init)
+        (try? await headers.value("\(vehicleId)|\(SupabaseService.currentUserId ?? "visitor")") {
+            try await VehicleProfileReads.shared.read(vehicleId).map(GarageCardHeader.init)
         }) ?? nil
     }
 
     /// The first 12 gallery-eligible, non-sensitive photos in the web's order (primary first, then position, then upload).
     static func reel(_ vehicleId: String) async -> [GarageReelPhoto]? {
-        try? await reels.value(vehicleId) {
+        try? await reels.value("\(vehicleId)|\(SupabaseService.currentUserId ?? "visitor")") {
             let rows: [GarageReelPhoto] = try await VehicleGalleryImage.eligible(SupabaseService.client
                 .from(VehicleImageLoader.source)
                 .select("image_url,taken_at,is_sensitive")
@@ -352,14 +351,30 @@ enum GarageCardReads {
         }
     }
 
-    /// The cover first, then the reel's other photos once each; the cover's day comes from its own row.
-    nonisolated static func pages(cover: String?, reel: [GarageReelPhoto]) -> [(url: String, day: String?)] {
-        var seen = Set<String>()
+    /// Never change the stored cover. Only skip a gap in this card when a later
+    /// photo of this car actually decodes. Bound the work to two other frames.
+    static func gap(after failed: String, on pages: [(url: String, day: String?)],
+                    readable: (String) async -> Bool) async -> Set<String> {
+        guard let i = pages.firstIndex(where: { $0.url == failed }) else { return [] }
+        var missing: Set<String> = [failed]
+        for next in pages.dropFirst(i + 1).prefix(2) {
+            guard !Task.isCancelled else { return [] }
+            if await readable(next.url) { return missing }
+            missing.insert(next.url)
+        }
+        return []
+    }
+
+    /// The cover first, then the reel's other photos once each. Keep the date
+    /// on the actual photo even when a missing cover or a later page is skipped.
+    nonisolated static func pages(cover: String?, reel: [GarageReelPhoto],
+                                  skipping: Set<String> = []) -> [(url: String, day: String?)] {
+        var seen = skipping
         let rows = reel.filter { $0.is_sensitive != true }.compactMap { r -> (url: String, day: String?)? in
             guard let url = r.image_url, !url.isEmpty, seen.insert(url).inserted else { return nil }
             return (url, r.day)
         }
-        guard let cover, !cover.isEmpty else { return rows }
+        guard let cover, !cover.isEmpty, !skipping.contains(cover) else { return rows }
         return [(cover, rows.first { $0.url == cover }?.day)] + rows.filter { $0.url != cover }
     }
 }

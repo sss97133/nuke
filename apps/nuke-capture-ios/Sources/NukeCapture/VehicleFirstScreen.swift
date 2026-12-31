@@ -9,6 +9,16 @@ import Supabase
 // MARK: Plain formatting (unit-tested)
 
 enum VehicleFirstScreen {
+    /// The masthead can outlive a close. Reserve “Current bid” for the
+    /// separate live reader. Keep any recorded currency qualification.
+    static func recordedPriceLabel(_ label: String?, price: Claim?) -> String? {
+        guard price?.source.kind == .listing, price?.source.method == "bid" else { return label }
+        if let label, label.hasPrefix("Current bid · ") {
+            return "Bid on file" + label.dropFirst("Current bid".count)
+        }
+        return label == "Current bid" || label == nil ? "Bid on file" : label
+    }
+
     /// How long ago a clock was: "just now", "12m ago", "5h ago", "3d ago", "4mo ago", "2y ago".
     /// nil when the clock is missing, unparseable, or in the future (an unknown age is not shown).
     static func age(_ raw: String?, now: Date) -> String? {
@@ -113,6 +123,11 @@ enum VehicleFirstScreen {
         "gatewayclassiccars": "gateway-classic-cars",
         "streetsideclassics": "streetside-classics",
         "barnfinds": "barnfinds", "collectingcars": "collecting-cars", "pcarmarket": "pcarmarket", "hemmings": "hemmings",
+        "autotraderclassics": "autotrader-classics", "bonhams": "bonhams", "broadarrow": "broad-arrow",
+        "broadarrowauctions": "broad-arrow", "carandclassic": "carandclassic", "classiccom": "classic-com",
+        "classicdriver": "classicdriver", "gooding": "gooding", "goodingcompany": "gooding",
+        "hagertymarketplace": "hagerty-marketplace", "jamesedition": "jamesedition", "motorious": "motorious",
+        "rmsothebys": "rm-sothebys", "sbxcars": "sbx-cars"
     ]
 }
 
@@ -266,37 +281,15 @@ struct VehicleIdentityTitle: View {
 
 // MARK: Source mark
 
-/// The source's real mark at row height: no plate, no circle, no grey pill. Until it loads the
-/// slot holds still; with no known mark the source's name is printed plainly.
+/// The source's logo at row height, or its name when it has none.
 struct VehicleSourceMark: View {
     let label: String?
     var logoUrl: String? = nil
-    var prefersBundledMark = false
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if prefersBundledMark {
-            if let asset = VehicleFirstScreen.sourceMarkURL(label: label)?.deletingPathExtension().lastPathComponent,
-               let image = UIImage(named: asset) {
-                // Both canonical PNGs use dark ink on transparency. Keep the
-                // original source colors legible against the dark system surface.
-                Image(uiImage: image).renderingMode(.original).resizable().scaledToFit()
-                    .frame(height: 32)
-                    .background(colorScheme == .dark ? Color.white : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 3))
-                    .accessibilityLabel(Text(label ?? "Source"))
-            } else if let label {
-                Text(label).font(.caption.weight(.medium))
-            }
-        } else if let url = VehicleFirstScreen.sourceMarkURL(label: label, logoUrl: logoUrl) {
-            CachedAsyncImage(url: url, maxPixel: 160) { image in
-                image.resizable().scaledToFit()
-                    .frame(height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            } placeholder: {
-                Color.clear.frame(width: 28, height: 28)
-            }
-            .accessibilityLabel(Text(label ?? "Source"))
+        if let url = VehicleFirstScreen.sourceMarkURL(label: label, logoUrl: logoUrl) {
+            NukeSourceLogo(url: url, name: label ?? "Source", height: 28)
+                .font(.subheadline.weight(.semibold))
         } else if let name = NukeDisplay.text(label) {
             Text(name)
                 .font(.subheadline.weight(.semibold))
@@ -322,7 +315,7 @@ struct VehiclePriceHeadline: View {
 
     var body: some View {
         let claim = enrichedPriceClaim(price, masthead: masthead)
-        let label = masthead.priceLabel ?? "Recorded price"
+        let label = VehicleFirstScreen.recordedPriceLabel(masthead.priceLabel, price: price) ?? "Recorded price"
         let status = claim.rootStatus
         Button {
             if status.isDrillable { openField?(VehicleFieldRoute(vehicleId: vehicleId, kind: .claim(ClaimDrill(title: label, claim: claim, spec: nil)))) }

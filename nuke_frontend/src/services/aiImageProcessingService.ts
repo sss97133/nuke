@@ -379,7 +379,8 @@ export class AIImageProcessingService {
       .from('vehicle_images')
       .select('category, tags, taken_at')
       .eq('vehicle_id', vehicleContext.primaryVehicleId)
-      .order('taken_at', { ascending: false })
+      .order('taken_at', { ascending: false, nullsFirst: false })
+      .order('created_at', { ascending: false })
       .limit(10);
 
     // Determine work phase based on recent images

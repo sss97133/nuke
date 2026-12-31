@@ -19,7 +19,7 @@
    ],
    "status": "redacted",
    "finding": "phone numbers in 82 of 1,500 and e-mail addresses in 13 of 1,500 anon-visible descriptions (classiccars.com and eBay Motors dealer lines, some Craigslist sellers)",
-   "why": "Listing text is testimony and stays as captured; vehicle_row_read and get_vehicle_profile_data return it through vehicle_row_public_projection. Residual: direct REST selects of vehicles.description still return it."
+   "why": "Listing text is testimony and stays as captured; vehicle_row_read and get_vehicle_profile_data return it through vehicle_row_public_projection; get_vehicle_specs(uuid), get_field_provenance, the vehicle page and /api/v1/vehicle redact it for untied readers (20261222235000, nuke_frontend/src/lib/redactContact.ts). Residual: direct REST selects of vehicles.description still return it."
   },
   {
    "table": "vehicles",

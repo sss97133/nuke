@@ -9,7 +9,9 @@ import SwiftUI
 final class CardArtFitTests: XCTestCase {
     private let session = SessionStore()
     func testTheArtRowDecodes() {
-        typealias Row = CardArtFit.Row
+        func Row(zone_key: String, photo_fit: String?) -> CardZoneDoctrineRow {
+            CardZoneDoctrineRow(zone_key: zone_key, density_rank: 1, photo_fit: photo_fit)
+        }
         XCTAssertEqual(CardArtFit.decode([Row(zone_key: "art", photo_fit: "fit")]), .fit)
         XCTAssertEqual(CardArtFit.decode([Row(zone_key: "art", photo_fit: "fill")]), .fill)
         // No art row, a null, or a word this build does not know: nothing decoded, and the built-in row stands.
@@ -20,8 +22,8 @@ final class CardArtFitTests: XCTestCase {
     }
 
     func testTheRowDecodesFromTheWire() throws {
-        let json = Data(#"[{"zone_key":"art","photo_fit":"fit"}]"#.utf8)
-        XCTAssertEqual(CardArtFit.decode(try JSONDecoder().decode([CardArtFit.Row].self, from: json)), .fit)
+        let json = Data(#"[{"zone_key":"art","density_rank":1,"photo_fit":"fit"}]"#.utf8)
+        XCTAssertEqual(CardArtFit.decode(try JSONDecoder().decode([CardZoneDoctrineRow].self, from: json)), .fit)
     }
 
     func testTheBuiltInIsFitAndMatchesTheMigration() throws {

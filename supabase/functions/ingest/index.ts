@@ -25,6 +25,7 @@ import { decodeVin } from "../_shared/vin-decoder.ts";
 import { archiveFetch } from "../_shared/archiveFetch.ts";
 import { normalizeListingUrl } from "../_shared/urlNormalization.ts";
 import { requireWriteAuth, authenticateWriter } from "../_shared/writeGuard.ts";
+import { accountId } from "../_shared/submitter.ts";
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { insertMissingVehicleImages } from "../_shared/vehicleImageWrite.ts";
 import { applyCraigslistImagePlan, planCraigslistImages } from "../_shared/craigslistImages.ts";
@@ -36,6 +37,8 @@ import { vinMakeConflict } from "./vinGate.ts";
 import { classifiedListingId, classifiedPlatform, landClassifiedListing } from "./classifiedEvent.ts";
 import { type CardLanding, landCardTwin, landCraigslistCard, validCard } from "./craigslistCard.ts";
 import { findCraigslistRepost } from "./repostMatch.ts";
+import { DeletedMatch, keepHeldVin, liveMatcher, vehicleOrNone } from "./liveMatch.ts";
+import { writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { slugStubRejection } from "./slugStub.ts";
 import { parseVehicleTitle, type ParsedVehicle } from "./vehicleTitle.ts";
 import { extractFromHtml } from "../extract-craigslist/extract.ts";
@@ -43,7 +46,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { vicariListingId } from "../_shared/vicariParser.ts";
 import { prepareGatewayCapture, landGatewayCapture, type GatewayCapture } from "./gateway.ts";
 import { gatewayListing } from "../_shared/gatewayParser.ts";
-import { dealerListing, dealerHost } from "../_shared/dealerParser.ts";
+import { dealerListing, dealerHost, isDealerPlatform } from "../_shared/dealerParser.ts";
 import { prepareDealerCapture, landDealerCapture, dealerIdentityConflict, type DealerCapture } from "./dealer.ts";
 import { mccormickTarget } from "../_shared/mccormickParser.ts";
 import { ingestMcCormick } from "./mccormick.ts";
@@ -370,6 +373,8 @@ interface VehicleEnrichment {
   imageUrl?: string | null;
   imageUrls?: string[];
   description?: string | null;
+  /** 'user_input' when a person wrote the description, as the car's own page marks an edit; nothing for a page's words. */
+  descriptionSource?: string;
   mileage?: number | null;
   engine?: string | null;
   transmission?: string | null;
@@ -420,15 +425,21 @@ const PLATFORM_OBSERVATION_SOURCE_SLUG: Record<string, string> = {
  * Falls back to the always-present 'user-input' source so this never
  * silently no-ops. Mirrors the existing facebook-saved observation write
  * below (same upsert/content-hash pattern), generalized across platforms.
+ * A feed quotes a known platform's public page, so its row carries nobody's
+ * account. Under 'user-input' the words are the sender's: the row lands with
+ * their account, and the same words from two people are two rows. A signed-in
+ * person's call names no platform here (ingestOne), whatever link it brought.
  */
 async function recordConditionObservation(
   vehicleId: string,
   platform: string | null | undefined,
   condition: string,
   sourceUrl: string | null,
+  userId: string | null,
 ) {
   try {
     const slug = (platform && PLATFORM_OBSERVATION_SOURCE_SLUG[platform]) || "user-input";
+    const submitter = slug === "user-input" ? accountId(userId) : null;
     const { data: srcRow } = await supabaseAdmin
       .from("observation_sources")
       .select("id")
@@ -440,7 +451,7 @@ async function recordConditionObservation(
     }
     const contentText = `Condition: ${condition}`;
     const contentHash = await crypto.subtle
-      .digest("SHA-256", new TextEncoder().encode(`${slug}:condition:${vehicleId}:${condition}`))
+      .digest("SHA-256", new TextEncoder().encode(`${slug}:condition:${vehicleId}:${condition}${submitter ? `:${submitter}` : ""}`))
       .then((buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""));
     await supabaseAdmin.from("vehicle_observations").upsert({
       vehicle_id: vehicleId,
@@ -449,6 +460,7 @@ async function recordConditionObservation(
       source_id: srcRow.id,
       source_url: sourceUrl,
       source_identifier: `ingest-condition-${vehicleId}`,
+      ...(submitter ? { submitted_by_user_id: submitter } : {}),
       kind: "condition",
       content_text: contentText,
       content_hash: contentHash,
@@ -462,12 +474,19 @@ async function recordConditionObservation(
 async function matchOrCreateVehicle(
   parsed: ParsedVehicle & VehicleEnrichment,
   platform?: string | null,
-  opts?: { identityUncertain?: boolean; extractorVehicleId?: string; ccReplay?: boolean; withoutListingUrl?: boolean },
+  opts?: { identityUncertain?: boolean; extractorVehicleId?: string; ccReplay?: boolean; withoutListingUrl?: boolean; soldListing?: boolean },
 ): Promise<MatchResult> {
   // Only tryAutoEnrich's successful database read-back supplies this id. The
   // source writer has already resolved and written the entity; do not create
   // another one or relabel its sold/high-bid amount as an asking price.
-  if (opts?.extractorVehicleId) return { vehicleId: opts.extractorVehicleId, isNew: false, matchTier: 2, matchConfidence: 0.99 };
+  // Every id below is checked first (./liveMatch.ts): a merged vehicle answers with its keeper, a deleted one is never written to.
+  const matcher = liveMatcher(supabaseAdmin);
+  if (opts?.extractorVehicleId) {
+    const written = await matcher.live([opts.extractorVehicleId]);
+    if (written) return { vehicleId: written, isNew: false, matchTier: 2, matchConfidence: 0.99 };
+    await matcher.refuse(parsed.url);
+    throw new Error(`the extractor's vehicle ${opts.extractorVehicleId} does not exist`);
+  }
   // Canonicalize the listing URL once for matching + storage. Per Entity
   // Resolution Rules ("Add URL normalization to entity resolution... extract
   // platform-specific listing IDs"): URL variants (trailing slash, www,
@@ -494,37 +513,26 @@ async function matchOrCreateVehicle(
   // aliases (including a deleted VIN match) must not enrich a foreign record
   // before that admission guard runs. With no owner, use normal creation below.
   if (parsed.vin && platform !== "collecting_cars") {
-    let vinQuery = supabaseAdmin
-      .from("vehicles")
-      .select("id")
-      .eq("vin", parsed.vin);
-    // Use the same live-owner boundary as McCormick's ambiguity preflight.
-    // Otherwise an arbitrary merged alias can win the later LIMIT 1 lookup.
-    if (platform === "mccormicks") vinQuery = vinQuery
-      .is("deleted_at", null).is("merged_into_vehicle_id", null).or("status.is.null,status.neq.merged");
-    const { data: vinMatch } = await vinQuery
-      .limit(1)
-      .single();
-
+    const vinMatch = await matcher.byVin(parsed.vin);
     if (vinMatch) {
-      await enrichVehicle(vinMatch.id, parsed, platform);
-      return { vehicleId: vinMatch.id, isNew: false, matchTier: 1, matchConfidence: 0.99 };
+      await enrichVehicle(vinMatch, parsed, platform);
+      return { vehicleId: vinMatch, isNew: false, matchTier: 1, matchConfidence: 0.99 };
     }
   }
 
   // ── Tier 2a: URL match in marketplace_listings ────────────────
   if (parsed.url && platform !== "collecting_cars") {
-    const { data: urlMatch } = await supabaseAdmin
+    const { data: urlRows } = await supabaseAdmin
       .from("marketplace_listings")
       .select("vehicle_id")
       .eq("url", parsed.url)
       .not("vehicle_id", "is", null)
-      .limit(1)
-      .single();
+      .limit(10);
 
-    if (urlMatch?.vehicle_id) {
-      await enrichVehicle(urlMatch.vehicle_id, parsed, platform);
-      return { vehicleId: urlMatch.vehicle_id, isNew: false, matchTier: 2, matchConfidence: 0.99 };
+    const urlMatch = await matcher.live((urlRows ?? []).map((r: { vehicle_id: string }) => r.vehicle_id));
+    if (urlMatch) {
+      await enrichVehicle(urlMatch, parsed, platform);
+      return { vehicleId: urlMatch, isNew: false, matchTier: 2, matchConfidence: 0.99 };
     }
   }
 
@@ -533,31 +541,32 @@ async function matchOrCreateVehicle(
   // match above misses a listing this function is handed in the short form.
   const facebookItemId = platform === "facebook_marketplace" ? parsed.url?.match(/\/marketplace\/item\/(\d+)/)?.[1] ?? null : null;
   if (facebookItemId) {
-    const { data: heldMatch } = await supabaseAdmin
+    const { data: heldRow } = await supabaseAdmin
       .from("marketplace_listings")
       .select("vehicle_id")
       .eq("facebook_id", facebookItemId)
       .not("vehicle_id", "is", null)
       .maybeSingle();
-    if (heldMatch?.vehicle_id) {
-      await enrichVehicle(heldMatch.vehicle_id, parsed, platform);
-      return { vehicleId: heldMatch.vehicle_id, isNew: false, matchTier: 2, matchConfidence: 0.99, matchBasis: "facebook_id" };
+    const heldMatch = await matcher.live([heldRow?.vehicle_id]);
+    if (heldMatch) {
+      await enrichVehicle(heldMatch, parsed, platform);
+      return { vehicleId: heldMatch, isNew: false, matchTier: 2, matchConfidence: 0.99, matchBasis: "facebook_id" };
     }
   }
 
   // ── Tier 2b: URL match in vehicle_events.source_url ───────────
   if (parsed.url && platform !== "collecting_cars") {
-    const { data: eventUrlMatch } = await supabaseAdmin
+    const { data: eventRows } = await supabaseAdmin
       .from("vehicle_events")
       .select("vehicle_id")
       .eq("source_url", parsed.url)
       .not("vehicle_id", "is", null)
-      .limit(1)
-      .single();
+      .limit(10);
 
-    if (eventUrlMatch?.vehicle_id) {
-      await enrichVehicle(eventUrlMatch.vehicle_id, parsed, platform);
-      return { vehicleId: eventUrlMatch.vehicle_id, isNew: false, matchTier: 2, matchConfidence: 0.99 };
+    const eventUrlMatch = await matcher.live((eventRows ?? []).map((r: { vehicle_id: string }) => r.vehicle_id));
+    if (eventUrlMatch) {
+      await enrichVehicle(eventUrlMatch, parsed, platform);
+      return { vehicleId: eventUrlMatch, isNew: false, matchTier: 2, matchConfidence: 0.99 };
     }
   }
 
@@ -568,20 +577,22 @@ async function matchOrCreateVehicle(
   if (canonicalUrl && platform !== "collecting_cars") {
     const keyRead = await supabaseAdmin.rpc("vehicle_for_listing_key", { p_url: canonicalUrl });
     if (keyRead.error) console.error("vehicle_for_listing_key error (falling back to the raw url):", keyRead.error.message);
-    else if (typeof keyRead.data === "string" && keyRead.data) {
-      await enrichVehicle(keyRead.data, parsed, platform);
-      return { vehicleId: keyRead.data, isNew: false, matchTier: 2, matchConfidence: 0.95, matchBasis: "listing_key" };
+    const keyMatch = await matcher.live([typeof keyRead.data === "string" ? keyRead.data : null]);
+    if (keyMatch) {
+      await enrichVehicle(keyMatch, parsed, platform);
+      return { vehicleId: keyMatch, isNew: false, matchTier: 2, matchConfidence: 0.95, matchBasis: "listing_key" };
     }
-    const { data: listingUrlMatch } = await supabaseAdmin
+    // The key read skips deleted vehicles. This one sees them, so a listing whose vehicle was deleted is refused below, not minted again.
+    const { data: listingRows } = await supabaseAdmin
       .from("vehicles")
       .select("id")
       .eq("listing_url", canonicalUrl)
-      .limit(1)
-      .single();
+      .limit(10);
 
+    const listingUrlMatch = await matcher.live((listingRows ?? []).map((r: { id: string }) => r.id));
     if (listingUrlMatch) {
-      await enrichVehicle(listingUrlMatch.id, parsed, platform);
-      return { vehicleId: listingUrlMatch.id, isNew: false, matchTier: 2, matchConfidence: 0.95 };
+      await enrichVehicle(listingUrlMatch, parsed, platform);
+      return { vehicleId: listingUrlMatch, isNew: false, matchTier: 2, matchConfidence: 0.95 };
     }
   }
 
@@ -596,6 +607,8 @@ async function matchOrCreateVehicle(
       return { vehicleId: repost.vehicleId, isNew: false, matchTier: 2, matchConfidence: 0.97, matchBasis: "repost_shared_photos" };
     }
   }
+
+  await matcher.refuse(parsed.url);
 
   // ── Tier 3: Year+Make+Model fuzzy match ───────────────────────
   // Only attempt if we have all three identity fields.
@@ -616,6 +629,7 @@ async function matchOrCreateVehicle(
       .eq("year", parsed.year)
       .eq("make", parsed.make)
       .eq("model", parsed.model)
+      .is("deleted_at", null)
       .limit(5);
 
     // When identity resolution itself is uncertain (e.g. an unresolved
@@ -709,7 +723,8 @@ async function matchOrCreateVehicle(
     platform_source: platformSourceFor(platform), // C7: the platform key
   };
   // A block-house appearance does not establish current availability. Do not inherit the DB's "available" default.
-  if (["vicari", "mccormicks"].includes(platform ?? "")) vehicleData.sale_status = null;
+  // Nor does a dealer page that says the car is already sold.
+  if (["vicari", "mccormicks"].includes(platform ?? "") || opts?.soldListing) vehicleData.sale_status = null;
   // A Craigslist post is a live classified when we read it. The column defaulted to false for every one of them
   // (1,053 of 1,053 created in two days, 2026-10-15) while sale_status said "available".
   if (platform === "craigslist") vehicleData.is_for_sale = true;
@@ -718,7 +733,10 @@ async function matchOrCreateVehicle(
 
   // Populate everything we have (real vehicles columns only — the table has
   // engine_type, not engine, and no condition_notes column)
-  if (parsed.description) vehicleData.description = parsed.description;
+  if (parsed.description) {
+    vehicleData.description = parsed.description;
+    if (parsed.descriptionSource) vehicleData.description_source = parsed.descriptionSource;
+  }
   if (parsed.mileage) vehicleData.mileage = parsed.mileage;
   if (parsed.engine) vehicleData.engine_type = parsed.engine;
   if (parsed.transmission) vehicleData.transmission = parsed.transmission;
@@ -747,15 +765,13 @@ async function matchOrCreateVehicle(
     }
   }
 
-  const { data: newVehicle, error } = await supabaseAdmin
-    .from("vehicles")
-    .insert(vehicleData)
-    .select("id")
-    .single();
+  const { result: { data: newVehicle, error }, heldBy } = await writeWithoutHeldVin(supabaseAdmin, vehicleData,
+    (row) => supabaseAdmin.from("vehicles").insert(row).select("id").single());
 
   if (error) {
     throw new Error(`Failed to create vehicle: ${error.message}`);
   }
+  if (heldBy) await keepHeldVin(supabaseAdmin, writeObservation, { vehicleId: newVehicle.id, vin: vehicleData.vin, heldBy, url: parsed.url, platform });
   // Placeholder odometers (99999, 123456, ...) stay on the row but are flagged suspect so readers skip them.
   await flagPlaceholderMileage(supabaseAdmin, newVehicle.id, vehicleData.mileage as number | null | undefined, `ingest_${platform || "unknown"}`, parsed.url || null);
 
@@ -823,7 +839,10 @@ async function enrichVehicle(vehicleId: string, data: VehicleEnrichment, platfor
   const updates: Record<string, any> = {};
   if (!existing.platform_source && platformSourceFor(platform)) updates.platform_source = platformSourceFor(platform); // C7
 
-  if (!existing.description && data.description) updates.description = data.description;
+  if (!existing.description && data.description) {
+    updates.description = data.description;
+    if (data.descriptionSource) updates.description_source = data.descriptionSource;
+  }
   if (!existing.mileage && data.mileage) updates.mileage = data.mileage;
   if (!existing.engine_type && data.engine) updates.engine_type = data.engine;
   if (!existing.transmission && data.transmission) updates.transmission = data.transmission;
@@ -854,7 +873,11 @@ async function enrichVehicle(vehicleId: string, data: VehicleEnrichment, platfor
   if (!existing.vin && data.vin) updates.vin = data.vin;
 
   if (Object.keys(updates).length > 0) {
-    await supabaseAdmin.from("vehicles").update(updates).eq("id", vehicleId);
+    // A VIN a deleted vehicle holds would refuse the whole update: the other fields still land.
+    const { result, heldBy } = await writeWithoutHeldVin(supabaseAdmin, updates,
+      (row) => supabaseAdmin.from("vehicles").update(row).eq("id", vehicleId));
+    if (result.error) console.error(`[ingest] vehicle fill ${vehicleId}: ${result.error.message}`);
+    if (heldBy) await keepHeldVin(supabaseAdmin, writeObservation, { vehicleId, vin: updates.vin, heldBy, url: data.url, platform });
     if (updates.mileage) await flagPlaceholderMileage(supabaseAdmin, vehicleId, updates.mileage as number, `ingest_${platform || "unknown"}`, data.url || null);
   }
 
@@ -949,7 +972,7 @@ async function tryAutoEnrich(url: string, platform: string, ccPin?: CcSnapshotPi
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
   const serviceKey = projectSecretKey()!;
 
-  if (platform === "gr_auto_gallery" || platform === "streetside_classics") {
+  if (isDealerPlatform(platform)) {
     try {
       const capture = await prepareDealerCapture(supabaseAdmin, url);
       return { ok: true, data: { ...capture.fields, listing_url: capture.fields.url, dealer_capture: capture } };
@@ -965,8 +988,8 @@ async function tryAutoEnrich(url: string, platform: string, ccPin?: CcSnapshotPi
 
   if (platform === "mccormicks") {
     try {
-      const data = await ingestMcCormick(url, { supabase: supabaseAdmin, archiveFetch,
-        matchVehicle: (fields) => matchOrCreateVehicle(fields, "mccormicks") });
+      const data = await ingestMcCormick(url, { supabase: supabaseAdmin, archiveFetch, writeObservation,
+        matchVehicle: (fields) => vehicleOrNone(matchOrCreateVehicle(fields, "mccormicks")) });
       return { ok: true, data: { ...data, vehicle_id: data.vehicle_id ?? undefined } };
     } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
   }
@@ -974,7 +997,7 @@ async function tryAutoEnrich(url: string, platform: string, ccPin?: CcSnapshotPi
   if (platform === "vicari") {
     try {
       const data = await ingestVicari(url, { supabase: supabaseAdmin, archiveFetch,
-        matchVehicle: (fields) => matchOrCreateVehicle(fields, "vicari") });
+        matchVehicle: (fields) => vehicleOrNone(matchOrCreateVehicle(fields, "vicari")) });
       return { ok: true, data: { ...data, vehicle_id: data.vehicle_id ?? undefined } };
     } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
   }
@@ -1267,6 +1290,8 @@ interface IngestResult {
   issues?: string[];
   suggestions?: Record<string, string>;
   needs_review?: boolean;
+  /** Only when a person sent notes: whether their keyed note holds them now. */
+  note_kept?: boolean;
   // preview mode only: what was parsed without writing
   parsed?: { year: number | null; make: string | null; model: string | null };
   price?: number | null;
@@ -1304,7 +1329,28 @@ function normalizeLocation(loc: unknown): string | null {
   return null;
 }
 
-async function ingestOne(input: IngestInput, userId: string | null): Promise<IngestResult> {
+/**
+ * What a person writes about a car is theirs from the first row: a vehicle_notes row with their key, which row security shows to them alone.
+ * It is the note the car's edit page opens. False when no row holds it: the call led to no car, or the insert failed.
+ */
+async function keepPersonsNote(vehicleId: string | null | undefined, userId: string, note: string): Promise<boolean> {
+  if (!vehicleId) return false;
+  const box = "vehicles.notes";
+  const last = await supabaseAdmin.from("vehicle_notes").select("note").eq("vehicle_id", vehicleId).eq("user_id", userId).eq("source", box)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (last.data?.note === note) return true;
+  const kept = await supabaseAdmin.from("vehicle_notes").insert({ vehicle_id: vehicleId, user_id: userId, source: box, note, created_by: "ingest" });
+  if (kept.error) console.error("vehicle_notes insert failed:", kept.error.message);
+  return !kept.error;
+}
+
+/** `signedIn`: the person themself is calling. Otherwise `userId`, if any, is whom a feed or our own server names. */
+async function ingestOne(input: IngestInput, userId: string | null, signedIn: boolean): Promise<IngestResult> {
+  // The listing's own words. A person's notes are never among them: the car's description is public.
+  const listingText = () => input.description || (userId ? undefined : input.notes);
+  // Whose words those are, settled before a page's own text can fill the field: a person's when they sent them, or when our own
+  // server passes on words for somebody and no page.
+  const descriptionSource = input.description && (signedIn || (userId && !input.url)) ? "user_input" : undefined;
   // Keep the accepted extractor response available if a subsequent write fails.
   // Never synthesize a landing receipt for an interrupted operation.
   let capture: CraigslistCapture | null = null;
@@ -1468,9 +1514,9 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     let gatewayCapture: GatewayCapture | undefined;
     let gatewayReceipt: Record<string, unknown> | undefined;
 
-    if (listingUrl && (["vicari", "mccormicks", "collecting_cars"].includes(platform) || (platform === "gr_auto_gallery" || platform === "streetside_classics") || platform === "gateway_classics" || (input.enrich !== false && !input.description))) {
+    if (listingUrl && (["vicari", "mccormicks", "collecting_cars"].includes(platform) || isDealerPlatform(platform) || platform === "gateway_classics" || (input.enrich !== false && !input.description))) {
       const enrichResult = await tryAutoEnrich(listingUrl, platform, ccPin);
-      if (["gr_auto_gallery", "streetside_classics", "gateway_classics"].includes(platform) && !enrichResult.ok) return { status: "rejected", reason: `enrichment_failed: ${enrichResult.error}`, source: platform };
+      if ((isDealerPlatform(platform) || platform === "gateway_classics") && !enrichResult.ok) return { status: "rejected", reason: `enrichment_failed: ${enrichResult.error}`, source: platform };
       if (enrichResult.ok) {
         enrichmentSucceeded = true;
         const enriched = enrichResult.data;
@@ -1576,8 +1622,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Never mint a stub from a URL slug guess. Creating a vehicle requires
     // full identity (year+make+model) AND a trusted origin (recognized
     // platform or a successful extraction). No silent green.
-    if (enrichmentSkipped) {
-      // The extractor's editorial gate said this page is not a vehicle listing
+    if (enrichmentSkipped && !(userId && input.year && input.make && input.model)) {
+      // The extractor's editorial gate said this page is not a vehicle listing. A person who names the car vouches for it.
       return {
         status: "rejected",
         reason: `extractor skipped page: ${enrichmentError}`,
@@ -1588,7 +1634,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Craigslist: a blank model may be stated in the post's own text. Read it with its citation, or keep the post.
     let modelCitation: ModelCitation | null = null;
     if (platform === "craigslist" && capture && parsed.year && parsed.make && !parsed.model) {
-      modelCitation = modelFromText(input.description || input.notes, parsed.year, parsed.make);
+      modelCitation = modelFromText(listingText(), parsed.year, parsed.make);
       if (modelCitation) { parsed.model = modelCitation.value; (parsed as any).modelSource = "listing_text"; }
     }
     if ((!parsed.year || !parsed.make || !parsed.model) && platform === "craigslist" && capture) {
@@ -1596,7 +1642,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       const blip = await landCraigslistBlip(
         { supabase: supabaseAdmin, writeObservation },
         { listingUrl: listingUrl ?? input.url ?? "", capture, year: parsed.year ?? null, make: parsed.make ?? null,
-          description: input.description || input.notes, imageUrls: input.image_urls ?? (input.image_url ? [input.image_url] : null) },
+          description: listingText(), imageUrls: input.image_urls ?? (input.image_url ? [input.image_url] : null) },
       );
       return {
         status: "unresolved",
@@ -1677,7 +1723,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       vin: input.vin ?? null,
       price: input.price ?? null,
       asking_price: input.price ?? null,
-      description: input.description || input.notes || null,
+      description: listingText() || null,
       mileage: input.mileage ?? null,
       engine: input.engine ?? null,
       transmission: input.transmission ?? null,
@@ -1809,7 +1855,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       location: input.location,
       imageUrl: input.image_url,
       imageUrls: input.image_urls,
-      description: input.description || input.notes,
+      description: listingText(),
+      descriptionSource,
       mileage: input.mileage,
       engine: input.engine,
       transmission: input.transmission,
@@ -1818,7 +1865,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       bodyStyle: input.body_style,
       titleStatus: input.title_status,
       sellerName: input.seller_name,
-    }, platform, { identityUncertain, extractorVehicleId, ccReplay: !!ccPin, withoutListingUrl: !!craigslistCard });
+    }, platform, { identityUncertain, extractorVehicleId, ccReplay: !!ccPin, withoutListingUrl: !!craigslistCard,
+      soldListing: dealerCapture?.fields.availability === "sold" });
 
     if (ccCapture) ccReceipt = await landCollectingCarsCapture(supabaseAdmin, ccCapture, match.vehicleId);
     if (dealerCapture) dealerReceipt = await landDealerCapture(supabaseAdmin, dealerCapture, match.vehicleId);
@@ -1830,7 +1878,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Not for Craigslist: its one-word condition travels inside the listing observation (./craigslistCapture.ts),
     // because a condition-kind observation marks a vehicle "description already read" for discover-description-data.
     if (input.condition && match.vehicleId && platform !== "craigslist") {
-      await recordConditionObservation(match.vehicleId, platform, input.condition, listingUrl);
+      // No reader here takes a condition from a page: a signed-in person sent these words themselves.
+      await recordConditionObservation(match.vehicleId, signedIn ? null : platform, input.condition, listingUrl, userId);
     }
 
     // Craigslist: land the attribute block now that the vehicle exists. Bounded, never throws, outcome reported.
@@ -1845,7 +1894,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
           sourceDescription: captureDescription,
           isNewVehicle: match.isNew,
           modelCitation,
-          description: input.description || input.notes,
+          description: listingText(),
           written: {
             mileage: input.mileage,
             title_status: input.title_status,
@@ -2019,7 +2068,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
             parsed_make: parsed.make?.toLowerCase() || null,
             parsed_model: parsed.model?.toLowerCase() || null,
             seller_name: input.seller_name || null,
-            description: input.notes || null,
+            description: userId ? null : input.notes || null,
             image_url: input.image_url || null,
             vehicle_id: match.vehicleId,
             status: "active",
@@ -2103,6 +2152,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       ...(cardLanding ? { card_landing: { event: cardLanding.listing_event.action, place: cardLanding.place } } : {}),
     };
   } catch (err: any) {
+    // The listing's own vehicle is deleted: a decision, already filed for relinking, not a failure of this call.
+    if (err instanceof DeletedMatch) return { status: "rejected", reason: err.message, ...captureAnswer() };
     return {
       status: "error",
       error: err?.message ?? String(err),
@@ -2125,7 +2176,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "GET") {
     return new Response(JSON.stringify({
       name: "nuke.ingest",
-      capabilities: { mccormicks_native_fresh_capture: true, mccormicks_native_listing: true, collecting_cars_pinned_closed_replay: true, collecting_cars_native_listing: true, gateway_browser_native: true, dealer_microdata_native: true },
+      capabilities: { mccormicks_native_fresh_capture: true, mccormicks_native_listing: true, collecting_cars_pinned_closed_replay: true, collecting_cars_native_listing: true, gateway_browser_native: true, dealer_microdata_native: true, dealer_motors_native: true },
       description: "Universal vehicle ingestion endpoint. Accepts structured data, URLs, or free text.",
       methods: { POST: "Ingest vehicle(s)", GET: "This schema documentation" },
       fields: {
@@ -2149,12 +2200,12 @@ Deno.serve(async (req: Request) => {
         image_url:    { type: "string",   required: false, description: "Primary image URL" },
         image_urls:   { type: "string[]", required: false, description: "Array of image URLs" },
         seller_name:  { type: "string",   required: false, description: "Seller display name" },
-        notes:        { type: "string",   required: false, description: "User notes about the vehicle" },
+        notes:        { type: "string",   required: false, description: "The person's own notes about the vehicle. With a user they stay on that account and are never shown on the car; note_kept in the response says whether they were stored" },
         tags:         { type: "string[]", required: false, example: ["project", "barn find"], description: "User-defined tags" },
         enrich:       { type: "boolean",  required: false, default: true, description: "Auto-enrich from source URL extractors" },
         preview:      { type: "boolean",  required: false, default: false, description: "Parse-only: detect platform + parse identity, write NOTHING, return status 'preview' with {parsed, price, location}. For form prefill — creation stays at the caller's explicit submit." },
         batch:        { type: "array",    required: false, description: "Array of up to 50 items (each an object with fields above)" },
-        user_id:      { type: "string",   required: false, description: "Explicit user ID (service role only)" },
+        user_id:      { type: "string",   required: false, description: "The person the call is for, on the call or on a batch item (service role only; a signed-in caller is always themselves)" },
       },
       validation: {
         description: "All submissions pass through a quality gate before DB write",
@@ -2192,14 +2243,16 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // Auth — determine the acting user
-  let userId: string | null = null;
-  const authHeader = req.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) {
-    const token = authHeader.slice(7);
-    const { data: { user } } = await supabaseAdmin.auth.getUser(token);
-    if (user) userId = user.id;
+  // Who is calling is settled once, the way the guard settles it. A call whose login cannot be read is turned away: taken for a feed's, it
+  // would put a person's notes in the car's public description.
+  const auth = await authenticateWriter(req);
+  if (!auth.ok) {
+    return new Response(JSON.stringify({ status: "error", error: "Your sign-in could not be checked. Nothing was saved, try again." }), {
+      status: 503,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
+  const { caller } = auth;
 
   let body: any;
   try {
@@ -2211,15 +2264,18 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // Allow service role to specify user_id explicitly
   if (body.cc_snapshot !== undefined || (Array.isArray(body.batch) && body.batch.some((item: any) => item?.cc_snapshot !== undefined))) {
-    const auth = await authenticateWriter(req);
-    if (!auth.ok || auth.caller.kind !== 'service_role') return new Response(JSON.stringify({ error: 'Historical replay requires a service writer' }),
+    if (caller.kind !== 'service_role') return new Response(JSON.stringify({ error: 'Historical replay requires a service writer' }),
       { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   }
-  if (body.user_id && !userId) {
-    userId = body.user_id;
-  }
+
+  /** One item under the key of the person behind it: whoever is signed in, or whom the service key names. Their notes go on their own row. */
+  const land = async (item: IngestInput & { user_id?: string }): Promise<IngestResult> => {
+    const userId = caller.kind === "user" ? caller.userId : item.user_id || body.user_id || null;
+    const note = userId && item.preview !== true && typeof item.notes === "string" ? item.notes.trim() : "";
+    const result = await ingestOne(item, userId, caller.kind === "user");
+    return note ? { ...result, note_kept: await keepPersonsNote(result.vehicle_id, userId, note) } : result;
+  };
 
   // Batch mode
   if (body.batch && Array.isArray(body.batch)) {
@@ -2235,7 +2291,7 @@ Deno.serve(async (req: Request) => {
       // item-level preview wins) — without this, {"preview":true,"batch":[...]}
       // silently ran the FULL write path (refuter finding, 2026-07-12).
       body.batch.map((item: IngestInput) =>
-        ingestOne({ preview: body.preview === true, ...item }, userId)
+        land({ preview: body.preview === true, ...item })
       )
     );
 
@@ -2258,7 +2314,7 @@ Deno.serve(async (req: Request) => {
   }
 
   // Single mode
-  const result = await ingestOne(body as IngestInput, userId);
+  const result = await land(body);
 
   const httpStatus = result.status === "error" ? 500 : 200;
 

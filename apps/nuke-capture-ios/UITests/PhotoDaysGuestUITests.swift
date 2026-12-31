@@ -112,7 +112,7 @@ final class PhotoDaysGuestUITests: XCTestCase {
         let skip = app.buttons["startCar.skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 20), app.debugDescription)
         skip.tap()
-        let profile = app.tabBars.buttons["Profile"]
+        let profile = app.buttons["nuke.profile"].firstMatch
         XCTAssertTrue(profile.waitForExistence(timeout: 10), app.debugDescription)
         profile.tap()
         // Showing Profile and its Photo days row asks nothing; opening Photo days is the person asking (#5153).
@@ -143,8 +143,14 @@ final class PhotoDaysGuestUITests: XCTestCase {
                        "foreground pass: \(app.descendants(matching: .any)["photodays.passes"].label)")
         back()
         if name == "profile" {
-            // Answered on Photo days without leaving the app: the tabs follow the new grant once it closes, no relaunch.
-            XCTAssertTrue(app.tabBars.buttons["Library"].waitForExistence(timeout: 5), "no Library tab after full access")
+            // A grant updates Photos in place. Opening it must not start a transfer.
+            let close = app.buttons["profile.close"].firstMatch
+            XCTAssertTrue(close.waitForExistence(timeout: 10))
+            close.tap()
+            let photos = app.tabBars.buttons["Photos"].firstMatch
+            XCTAssertTrue(photos.waitForExistence(timeout: 5))
+            photos.tap()
+            XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10))
         }
         XCUIDevice.shared.press(.home)
         app.activate()

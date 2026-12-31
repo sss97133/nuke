@@ -1117,5 +1117,20 @@ rolling back the current selector. Linked, unlinked and total source memberships
 are separate measures. Complete raw OCR/visual-reading cloud retention and
 appearance-based physical identity remain outstanding.
 
+Since 2026-12-30 the stored lists are joined to the photo rows, and the filings already
+in an album say which car it stands for. The name can only speak against an answer:
+
+```text
+image_sets.metadata.capture.album.photos[].local_id
+  -> library_inventory (person, asset_local_id): capture time to the millisecond
+  -> vehicle_images, by the phone's id or by that time      photo_library_items, photo_album_members
+  -> filings per car, read through vehicle_merge_terminal   photo_album_cars
+  -> evidence_links (photos_album), one current row per album and car      fold_photo_evidence
+  -> v_photo_album_cars
+```
+
+The fold files no photo. `album_sync_map.vehicle_id` is not the album's car: it was set once,
+when the album first arrived, and can name a car that is gone.
+
 See `docs/design/GARAGE_EVIDENCE_MODEL.md` and the actual isolated migration test
 `scripts/tests/native-album-source.sql` for the contract and evidence boundaries.

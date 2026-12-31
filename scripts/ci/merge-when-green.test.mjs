@@ -13,7 +13,7 @@ const pending = run(2, 'db', 'in_progress', null);
 const snapshot = (...checks) => JSON.stringify({ total_count: checks.length, check_runs: checks });
 const green = snapshot(ok, run(2, 'db'));
 
-function poll(data = green, scenario = '') {
+function poll(data = green, scenario = '', extra = {}) {
   const { status, stdout, stderr, error } = spawnSync('/bin/bash', ['-c', `
     tick=0
     date() { echo "$tick"; }
@@ -21,6 +21,11 @@ function poll(data = green, scenario = '') {
     gh() {
       case "$1 $2" in
         "pr view")
+          if [ "$5" = labels ]; then
+            if [ "$SCENARIO" = labels ]; then return 1; fi
+            if [ "$SCENARIO" = hold ] || { [ "$SCENARIO" = unheld ] && [ "$tick" -lt 210 ]; }; then echo labels:ci,hold; else echo labels:threshold; fi
+            return
+          fi
           if [ "$SCENARIO" = changed ] && [ "$tick" -gt 60 ]; then echo b; else echo "$SHA"; fi ;;
         "pr merge") echo "MERGE $tick $*" ;;
         "api "*check-runs*)
@@ -52,7 +57,7 @@ function poll(data = green, scenario = '') {
     . "$1" 71
   `, 'test', script], {
     encoding: 'utf8', timeout: 10000,
-    env: { PATH: process.env.PATH, TMPDIR: '/dev/null', SHA: sha, SCENARIO: scenario, DATA: data,
+    env: { PATH: process.env.PATH, TMPDIR: '/dev/null', SHA: sha, SCENARIO: scenario, DATA: data, MERGE_TRAIN_HALT: '/nonexistent/HALT', ...extra,
       PENDING: snapshot(ok, pending), RERUN: snapshot(ok, run(3, 'db')) },
   });
   assert.ifError(error);
@@ -90,4 +95,18 @@ test('only two uninterrupted minutes on the same successful checks merge the pin
     assert.equal(result.status, 0, JSON.stringify(result));
     assert.equal(result.stdout.trim().split('\n').at(-1), `MERGE ${tick} pr merge 71 --squash --match-head-commit ${sha}`);
   }
+});
+
+test('a paused train, the hold label or unreadable labels keep a green PR out', () => {
+  for (const [scenario, extra] of [['', { MERGE_TRAIN_HALT: script }], ['hold', {}], ['labels', {}], ['hold', { MERGE_THROUGH_HALT: '1' }]]) {
+    const result = poll(green, scenario, extra);
+    assert.equal(result.status, 2, JSON.stringify(result));
+    assert.doesNotMatch(result.stdout, /MERGE \d/);
+    if (scenario !== 'labels') assert.equal(result.stdout.match(/green, waiting/g).length, 1, result.stdout);
+  }
+});
+
+test('it merges once the hold comes off, and the fix for a red deploy can pass the pause', () => {
+  assert.match(poll(green, 'unheld').stdout, /MERGE 210 pr merge 71/);
+  assert.match(poll(green, '', { MERGE_TRAIN_HALT: script, MERGE_THROUGH_HALT: '1' }).stdout, /MERGE 150 pr merge 71/);
 });

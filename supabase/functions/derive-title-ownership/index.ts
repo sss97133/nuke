@@ -296,6 +296,7 @@ Deno.serve(async (req) => {
         citation: { secure_document_id: doc.id, excerpt: t.excerpt ?? null },
         agent_model: MODEL,
         observer_raw: { derived_for_user: userId, credential_source: run.source },
+        submitted_by_user_id: userId, // whose title it is: the row is theirs from the insert
       };
 
       const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/ingest-observation`, {

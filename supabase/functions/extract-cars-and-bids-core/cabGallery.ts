@@ -9,10 +9,46 @@ export type ArchivedGallery = {
   html_sha256: string;
   byUrl: Map<string, { category: string; photo_id: string | number | null }>;
   preview: boolean;
+  domAnchors?: Set<string>;
 };
 
 function lotId(url: string | null): string | null {
   return url?.match(/^https?:\/\/(?:www\.)?carsandbids\.com\/auctions\/([A-Za-z0-9]+)(?:[/?#]|$)/i)?.[1] ?? null;
+}
+
+export type SharedPhoto = { image_id: string; url: string; sequence: number; counterpart_sequence: number };
+export type PinnedGallery = {
+  counterpart: { url: string; photos: string[]; citedSerial?: boolean } | null;
+  expected?: SharedPhoto[];
+};
+
+// Matching two positions is meaningful only when both retained pages
+// name that exact same normalized source URL and it still belongs to
+// the same car. A related ad, alternate render or duplicate row cannot
+// account for a missing photo. Preserve the existing photo's attribution.
+function recordAppearance(
+  row: any, url: string, other: PinnedGallery["counterpart"],
+  current: Map<string, number>, shared: SharedPhoto[], owner: string, alternates: Set<string>,
+) {
+  const pos = current.get(url);
+  if (!pos || row.is_superseded || row.superseded_by || row.is_duplicate ||
+      row.eligible !== true || row.is_approved !== true || row.redaction_level !== "none" ||
+      row.imported !== "cars_and_bids" || row.listing !== row.discovery || !row.id) throw Error("Unverified retained C&B photo");
+  const index = other?.photos.indexOf(url) ?? -1;
+  if (row.image_url !== url) {
+    // The historical API and DOM separately retained the 80 and 70
+    // quality encodings. Neither can stand in for the other. An extra
+    // encoding must agree on every attribution and eligibility check.
+    const path = "https://media.carsandbids.com/cdn-cgi/image/width=2080,quality=";
+    if (!other?.citedSerial || index + 1 !== pos || row.listing !== other.url ||
+        !url.startsWith(path + "70/") || row.image_url !== path + "80/" + url.slice(path.length + 3) ||
+        alternates.has(url)) throw Error("Conflicting retained C&B rendition");
+    alternates.add(url);
+    return false;
+  }
+  if (index < 0 && row.listing === owner) return;
+  if (!other || row.listing !== other.url || index < 0) throw Error("Conflicting retained C&B gallery attribution");
+  shared.push({ image_id: row.id, url, sequence: pos, counterpart_sequence: index + 1 });
 }
 
 // A listing is one sighting of a vehicle. Its gallery cannot retire any earlier
@@ -25,6 +61,7 @@ export async function saveCabGallery(
   claimed: number | null,
   archive?: ArchivedGallery,
   verifyOnly = false,
+  pinned?: PinnedGallery,
 ) {
   let inserted = 0;
   let landed = 0;
@@ -41,13 +78,24 @@ export async function saveCabGallery(
     // Only keys in this gallery need to be retained in memory. An existing
     // render prevents a duplicate, even if superseded. Only active rows with
     // unambiguous attribution to this exact case-sensitive lot count as landed.
+    const shared: SharedPhoto[] = [];
+    const alternates = new Set<string>();
+    const sequence = new Map<string, number>();
+    if (pinned) {
+      if (archive || gallery.size !== images.length || claimed !== gallery.size || !claimed ||
+          (!verifyOnly && !pinned.expected) || pinned.counterpart?.url === listingUrl) {
+        throw Error("Unproven retained C&B gallery");
+      }
+      images.forEach((url, i) => sequence.set(url, i + 1));
+    }
     const missing = new Map(gallery);
     const attributed = new Set<string>();
     let cursor: string | null = null;
     let position = 0;
     for (;;) {
       let query = db.from("vehicle_images")
-        .select("id,image_url,is_superseded,superseded_by,position,display_order,imported:exif_data->>imported_from,listing:exif_data->>source_url,discovery:exif_data->>discovery_url")
+        .select("id,image_url,is_superseded,superseded_by,position,display_order,imported:exif_data->>imported_from,listing:exif_data->>source_url,discovery:exif_data->>discovery_url" +
+          (pinned ? ",eligible:vehicle_image_gallery_eligible,is_duplicate,is_approved,redaction_level" : ""))
         .eq("vehicle_id", vehicleId).order("id").limit(500);
       if (cursor) query = query.gt("id", cursor);
       const { data, error } = await query;
@@ -58,6 +106,11 @@ export async function saveCabGallery(
         if (!row.image_url || !/^https:\/\/media\.carsandbids\.com\//i.test(row.image_url)) continue;
         const key = cabPhotoKey(row.image_url);
         if (!gallery.has(key)) continue;
+        if (pinned) {
+          if (recordAppearance(row, gallery.get(key)!, pinned.counterpart, sequence, shared, listingUrl, alternates) === false) continue;
+          if (!missing.has(key)) throw Error("Ambiguous retained C&B image key");
+          attributed.add(key);
+        }
         missing.delete(key);
         const sources = [row.listing, row.discovery].filter(Boolean);
         if (!row.is_superseded && !row.superseded_by && row.imported === "cars_and_bids" && sources.length &&
@@ -69,12 +122,28 @@ export async function saveCabGallery(
       if (data.length < 500) break;
     }
     landed = attributed.size;
+    if (pinned) {
+      shared.sort((a, b) => a.sequence - b.sequence);
+      const overlap = pinned.counterpart?.photos.filter(url => sequence.has(url)) ?? [];
+      if (overlap.length !== shared.length || new Set(overlap).size !== overlap.length ||
+          (pinned.counterpart?.citedSerial && (shared.length !== gallery.size || missing.size !== 0 ||
+            shared.some(r => r.sequence !== r.counterpart_sequence) || (alternates.size > 0 && alternates.size !== gallery.size))) ||
+          (pinned.expected && JSON.stringify(pinned.expected) !== JSON.stringify(shared))) {
+        throw Error("Unverified overlap between retained C&B galleries");
+      }
+      if (verifyOnly) return { inserted, landed, shared, error: null };
+    }
     if (verifyOnly) return { inserted, landed, error: null };
     if (archive) {
-      // Only extend the proven, formerly capped gallery. Never fill a hole
-      // inside its first 300 or recreate a previously withdrawn association.
-      if (gallery.size <= 300 || [...gallery.keys()].slice(0, 300).some(key => !attributed.has(key)) ||
-        landed + missing.size !== gallery.size || images.some(url => !archive.byUrl.has(url))) {
+      // The legacy API stopped at 300. A DOM preview with repeated
+      // numbered slots instead requires every one of its nine anchors.
+      // Never recreate a previously withdrawn or misattributed link.
+      const prefix = archive.domAnchors;
+      const verified = prefix
+        ? prefix.size === 9 && !!claimed && claimed > gallery.size && gallery.size > 9 &&
+          [...prefix].every(key => attributed.has(key))
+        : gallery.size > 300 && [...gallery.keys()].slice(0, 300).every(key => attributed.has(key));
+      if (!verified || landed + missing.size !== gallery.size || images.some(url => !archive.byUrl.has(url))) {
         throw new Error("Unproven archive gallery prefix or conflicting image attribution");
       }
       if (archive.preview) return { inserted, landed, error: null };
@@ -95,7 +164,7 @@ export async function saveCabGallery(
         ai_scan_metadata: {
           image_intake: {
             version: 1,
-            producer: archive ? "ingest-observation:cab_archived_gallery_v1" : "extract-cars-and-bids-core",
+            producer: archive && !archive.domAnchors ? "ingest-observation:cab_archived_gallery_v1" : "extract-cars-and-bids-core",
             mode: "source_link_only",
             analysis_requested: false,
             reason: "external_link_analysis_requires_explicit_request",

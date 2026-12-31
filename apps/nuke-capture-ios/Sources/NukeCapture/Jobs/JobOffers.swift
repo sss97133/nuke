@@ -307,11 +307,13 @@ struct AcceptedProvider: Decodable, Equatable {
 }
 
 struct WorkOrderOffers: Decodable, Equatable {
+    let workOrderId: String?
     let requirements: [RequirementOffers]
     let acceptedProviders: [AcceptedProvider]
     let viewer: JobViewer?
 
     enum CodingKeys: String, CodingKey {
+        case workOrderId = "work_order_id"
         case requirements, viewer
         case acceptedProviders = "accepted_providers"
     }
@@ -322,6 +324,7 @@ struct WorkOrderOffers: Decodable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        workOrderId = try? c.decode(String.self, forKey: .workOrderId)
         requirements = ((try? c.decode([Slot].self, forKey: .requirements)) ?? []).compactMap(\.req)
         acceptedProviders = (try? c.decode([AcceptedProvider].self, forKey: .acceptedProviders)) ?? []
         viewer = try? c.decode(JobViewer.self, forKey: .viewer)

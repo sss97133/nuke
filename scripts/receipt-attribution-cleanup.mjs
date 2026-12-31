@@ -362,6 +362,7 @@ async function submitObservation(receipt, attribution) {
     content_text: re.raw_text || null,
     structured_data,
     vehicle_id: attribution.vehicleId,
+    submitted_by_user_id: SKYLAR_USER_ID,
     extraction_method: 'ws8-heuristic-attribution',
     extraction_metadata: {
       heuristic: attribution.signal,

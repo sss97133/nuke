@@ -32,7 +32,7 @@ it('the deal read lists standing readings only', async () => {
   expect(q).toBeTruthy();
   await q!.queryFn();
   const url = new URL(String(transport.fetch.mock.calls[0][0]));
-  expect(url.pathname).toBe('/rest/v1/vehicle_observations');
+  expect(url.pathname).toBe('/rest/v1/vehicle_observations_read');
   expect(url.searchParams.get('vehicle_id')).toBe(`eq.${vehicleId}`);
   expect(url.searchParams.get('is_superseded')).toBe('not.is.true');
   expect(url.searchParams.get('or')).toBe('(agent_tier.is.null,agent_tier.neq.subscription automatic)');

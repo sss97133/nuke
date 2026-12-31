@@ -1,8 +1,8 @@
-// ContactInboxSection.swift — Contact via Nuke requests in the Work tab.
+// ContactInboxSection.swift — Contact via Nuke requests in Inbox.
 //
 // Incoming requests can be accepted or declined; outgoing ones withdrawn while pending. Each row
 // names the counterpart by public handle (or "Unnamed party") and what the request is about, and
-// opens its thread. The list refreshes when Work appears and on pull-to-refresh; there is no
+// opens its thread. The list refreshes when Inbox appears and on pull-to-refresh; there is no
 // background polling, push or email.
 
 import SwiftUI
@@ -34,7 +34,7 @@ struct ContactInboxSection: View {
             }
         } header: {
             if case .loaded(let box) = inbox, box.pendingIncoming > 0 {
-                Text("Messages · \(box.pendingIncoming) new")
+                Text(box.pendingIncoming == 1 ? "1 request" : "\(box.pendingIncoming) requests")
             } else {
                 Text("Messages")
             }
@@ -45,13 +45,13 @@ struct ContactInboxSection: View {
 
     @ViewBuilder private func row(_ item: ContactItem) -> some View {
         NavigationLink {
-            ContactThreadView(requestId: item.requestId)
+            ContactThreadView(requestId: item.requestId, onChanged: onChanged)
         } label: {
             ContactItemRow(item: item)
         }
-        if item.canRespond || item.canWithdraw {
+        if item.allowsReply(to: item.requestId) || item.canWithdraw {
             HStack(spacing: 12) {
-                if item.canRespond {
+                if item.allowsReply(to: item.requestId) {
                     Button("Accept") { Task { await act(item) { await ContactReaders.respond(item.requestId, accept: true) } } }
                         .buttonStyle(.borderedProminent)
                     Button("Decline") { Task { await act(item) { await ContactReaders.respond(item.requestId, accept: false) } } }

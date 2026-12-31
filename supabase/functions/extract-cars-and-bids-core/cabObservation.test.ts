@@ -202,3 +202,11 @@ Deno.test("a repeat auction keeps every field on its hashed receipt without vehi
   c.repeatCaptureDigest = "cd".repeat(32);
   await refused(() => loadCabObservation(db, c), "receipt does not match");
 });
+
+Deno.test("a VIN a deleted vehicle has is testimony and evidence, never a vehicle column", async () => {
+  for (const heldVin of [null, "TESTVIN"]) {
+    let input: ObservationInput | undefined;
+    await loadCabObservation(reader(() => persisted(input!)), { ...capture(), heldVin }, async (_s, value) => { input = value; return success(); });
+    eq([input!.fields.vin, !!input!.testimonyOnly?.includes("vin"), input!.evidenceOnly?.vin], ["TESTVIN", !!heldVin, heldVin ?? undefined]);
+  }
+});

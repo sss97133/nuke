@@ -9,6 +9,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { buildDossier, resolveVehicle } from "../_shared/dossier.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { observationPage, pageAsked, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -55,8 +56,10 @@ Deno.serve(reportUsage(async (req) => {
     // Dossier view — full Build-History + Proof-of-Ownership artifact (nuke.dossier/v1).
     // Accepts VIN or vehicle UUID as the path identifier.
     if (url.searchParams.get("view") === "dossier") {
+      // The dossier carries recorded job costs and the owner's id: for the service role and people tied to the car.
       const vehicleRow = await resolveVehicle(supabase, vin);
-      if (!vehicleRow) {
+      const access = vehicleRow ? await vehicleReader(supabase, auth, vehicleRow.id) : null;
+      if (!vehicleRow || !access?.tied) {
         return jsonResponse({ error: "Vehicle not found", identifier: vin }, 404);
       }
       const laborRate = parseFloat(url.searchParams.get("labor_rate") || "85");
@@ -66,19 +69,19 @@ Deno.serve(reportUsage(async (req) => {
     }
 
     // Pagination
-    const rawPage = parseInt(url.searchParams.get("page") || "1", 10);
-    const rawLimit = parseInt(url.searchParams.get("limit") || "50", 10);
-    const page = Math.max(1, isNaN(rawPage) ? 1 : rawPage);
-    const limit = Math.max(1, Math.min(isNaN(rawLimit) ? 50 : rawLimit, 100));
-    const offset = (page - 1) * limit;
+    const { page, limit, offset } = pageAsked(url.searchParams);
     const kindFilter = url.searchParams.get("kind");
 
     // Resolve VIN → vehicle_id
+    const vehicleId = await vehicleIdForVin(supabase, vin);
+    const reader = vehicleId ? await vehicleReader(supabase, auth, vehicleId) : null;
+    if (!vehicleId || !reader) {
+      return jsonResponse({ error: "Vehicle not found for VIN", vin }, 404);
+    }
     const { data: vehicle, error: vehicleError } = await supabase
       .from("vehicles")
       .select("id, year, make, model, vin")
-      .ilike("vin", vin)
-      .limit(1)
+      .eq("id", vehicleId)
       .maybeSingle();
 
     if (vehicleError || !vehicle) {
@@ -86,22 +89,25 @@ Deno.serve(reportUsage(async (req) => {
     }
 
     // Query observations
-    let query = supabase
-      .from("vehicle_observations")
-      .select(`
+    // Counting exactly runs the row policy on every row of the car: 15 s and a timeout at 18,000 rows. "estimated" is
+    // exact for an ordinary car and the planner's figure for a very large one, and the answer says which kind it is.
+    const countMode = reader.tied ? "exact" : "estimated";
+    const historyIn = (db: any, relation: string, options: { count?: "exact" | "estimated" } = {}) => {
+      const query = db
+        .from(relation)
+        .select(`
         id, vehicle_id, source_id, kind, observed_at,
         structured_data, confidence, content_text,
         source_url, ingested_at
-      `, { count: "exact" })
-      .eq("vehicle_id", vehicle.id);
+      `, options)
+        .eq("vehicle_id", vehicle.id)
+        .order("observed_at", { ascending: false });
+      return kindFilter ? query.eq("kind", kindFilter) : query;
+    };
 
-    if (kindFilter) {
-      query = query.eq("kind", kindFilter);
-    }
-
-    const { data: observations, error: obsError, count } = await query
-      .order("observed_at", { ascending: false })
-      .range(offset, offset + limit - 1);
+    const { rows, total, error: obsError } = await observationPage<any>(supabase, reader, auth, { offset, limit },
+      (db) => historyIn(db, "vehicle_observations"),
+      (db) => historyIn(db, reader.tied ? "vehicle_observations" : "vehicle_observations_read", { count: countMode }));
 
     if (obsError) {
       console.error("Observations query error:", JSON.stringify(obsError));
@@ -117,13 +123,14 @@ Deno.serve(reportUsage(async (req) => {
           model: vehicle.model,
           vin: vehicle.vin,
         },
-        observations: observations || [],
+        observations: rows,
       },
       pagination: {
         page,
         limit,
-        total: count,
-        pages: Math.ceil((count || 0) / limit),
+        total,
+        total_is_estimate: countMode === "estimated",
+        pages: Math.ceil(total / limit),
       },
     };
 

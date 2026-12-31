@@ -46,9 +46,10 @@ final class StartCarUITests: XCTestCase {
         app.resetAuthorizationStatus(for: .photos)
         app.launch()
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        XCTAssertTrue(app.buttons["Look around"].waitForExistence(timeout: 15), app.debugDescription)
-        app.buttons["Look around"].tap()
+        XCTAssertTrue(app.buttons["startCar.skip"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["startCar.skip"].tap()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.tabBars.buttons["Market"].isSelected, app.debugDescription)
         // Look before touching anything: a tap makes XCTest dismiss a system alert on its own, and the check would miss it.
         XCTAssertFalse(prompt.waitForExistence(timeout: 8), "asked for the library when the tabs opened: \(prompt.label)")
         let tabs = app.tabBars.buttons
@@ -76,19 +77,15 @@ final class StartCarUITests: XCTestCase {
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"].firstMatch
         XCTAssertTrue(allow.waitForExistence(timeout: 20), app.debugDescription)
         allow.tap()
-        XCTAssertTrue(app.buttons["Look around"].waitForExistence(timeout: 10), app.debugDescription)
-        app.buttons["Look around"].tap()
+        XCTAssertTrue(app.buttons["startCar.skip"].waitForExistence(timeout: 10), app.debugDescription)
+        app.buttons["startCar.skip"].tap()
 
-        let library = app.tabBars.buttons["Library"]
+        let library = app.tabBars.buttons["Photos"]
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
+        XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         let photo = app.buttons["Photo"].firstMatch
-        // The first load reads every photo on the phone, and a slow machine can't describe its screen meanwhile. That
-        // wait may time out; the check after it may not.
-        XCTExpectFailure("the library's first load can outlast one screen read", strict: false) {
-            _ = photo.waitForExistence(timeout: 90)
-        }
-        XCTAssertTrue(photo.waitForExistence(timeout: 90), "no photo in the simulator's library to open: \(app.debugDescription)")
+        XCTAssertTrue(photo.waitForExistence(timeout: 10), "no visible photo to open: \(app.debugDescription)")
         photo.tap()
         XCTAssertTrue(app.buttons["Close"].waitForExistence(timeout: 10), app.debugDescription)
         // The simulator can't run the on-device privacy check, and a covered photo asks for nothing: uncover it.
@@ -101,8 +98,12 @@ final class StartCarUITests: XCTestCase {
         keep("7-info", app)
         app.swipeDown(velocity: .fast)
         app.buttons["Close"].tap()
-        XCTAssertTrue(app.buttons["Days"].waitForExistence(timeout: 8), app.debugDescription)
-        app.buttons["Days"].tap()
+        let options = app.buttons["photos.options"].firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 8))
+        options.tap()
+        let recorded = app.buttons["photos.records"].firstMatch
+        XCTAssertTrue(recorded.waitForExistence(timeout: 8), app.debugDescription)
+        recorded.tap()
         let day = app.buttons.matching(NSPredicate(format: "label MATCHES %@", ".*day, .*[0-9]{4}.*")).firstMatch
         XCTAssertTrue(day.waitForExistence(timeout: 15), app.debugDescription)
         day.tap()
@@ -121,11 +122,12 @@ final class StartCarUITests: XCTestCase {
         // A phone that gave access long ago: a cold start reads the library with nothing asking again.
         app.terminate()
         app.launch()
-        XCTAssertTrue(app.buttons["Look around"].waitForExistence(timeout: 15), app.debugDescription)
-        app.buttons["Look around"].tap()
+        XCTAssertTrue(app.buttons["startCar.skip"].waitForExistence(timeout: 15), app.debugDescription)
+        app.buttons["startCar.skip"].tap()
         XCTAssertTrue(library.waitForExistence(timeout: 10), app.debugDescription)
         library.tap()
-        XCTAssertTrue(app.buttons["Photo"].firstMatch.waitForExistence(timeout: 90), "the library is empty after a cold start with access")
+        XCTAssertTrue(app.navigationBars.buttons["photos.albums"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["Photo"].firstMatch.waitForExistence(timeout: 10), "the library is empty after a cold start with access")
         XCTAssertEqual(app.descendants(matching: .any)["fixture.photos"].label, "full")
     }
 }

@@ -3,8 +3,10 @@ import { moneyAmounts } from './lib/cohortReport';
 import {
   buildVehicleReport,
   fixtureMoney,
+  parseGallery,
   parseSoldEvent,
   parseVehicleIdentity,
+  parseVehicleListing,
   parseVehicleReport,
   parseVehicleSales,
   soldUsd,
@@ -132,6 +134,100 @@ describe('buildVehicleReport', () => {
     const page = buildVehicleReport({ id: VEH, year: 1967, make: 'Chevrolet', model: 'Chevelle' }, [], null)!;
     expect(page.body).not.toContain('<dt>VIN</dt>');
     expect(page.body).not.toContain('<dt>Mileage</dt>');
+  });
+});
+
+const SVO_IMAGE = 'https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object/public/vehicle-images/9cbb84df-c18a-4959-b9ed-7a820f3f6982/facebook_marketplace/1046328984496049.jpg';
+
+// A freshly caught Marketplace car, shaped like vehicle 9cbb84df (1984 Ford
+// Mustang, Facebook listing 1046328984496049): the vehicles row holds the
+// photo, the listing URL and listing_location, but no trim, no description
+// and no city/state; the asking price lives on the listing event.
+const SVO = {
+  id: '9cbb84df-c18a-4959-b9ed-7a820f3f6982',
+  year: 1984,
+  make: 'Ford',
+  model: 'Mustang',
+  trim: null,
+  description: null,
+  primary_image_url: SVO_IMAGE,
+  listing_url: 'https://www.facebook.com/marketplace/item/1046328984496049',
+  listing_location: 'Corpus Christi, TX',
+  city: null,
+  state: null,
+  updated_at: '2026-12-24T04:51:11Z',
+};
+
+const SVO_LISTING = [{
+  event_type: 'listing',
+  event_status: 'active',
+  source_platform: 'facebook_marketplace',
+  source_url: 'https://www.facebook.com/marketplace/item/1046328984496049',
+  buy_now_price: 6000,
+  current_price: 6000,
+  currency_code: 'USD',
+  started_at: null,
+  created_at: '2026-12-24T04:51:12Z',
+  metadata: { source: 'finds-landing', listing_posted_at: '2026-12-24T03:54:06.000Z' },
+}];
+
+describe('the current listing on the vehicle page', () => {
+  it('shows the car itself for a freshly caught Marketplace listing', () => {
+    const report = parseVehicleReport(SVO, [], null, SVO_LISTING, [{ image_url: SVO_IMAGE, position: 0 }])!;
+    const page = buildVehicleReport(SVO, [], null, SVO_LISTING, [{ image_url: SVO_IMAGE, position: 0 }])!;
+    expect(page.title).toBe('1984 Ford Mustang | Nuke');
+    expect(page.body).toContain(`<img src="${SVO_IMAGE}"`);
+    expect(page.body).toContain('Asking price $6,000');
+    expect(page.body).toContain('Listed on Facebook Marketplace');
+    expect(page.body).toContain('Corpus Christi, TX');
+    expect(page.body).toContain('Listed 2026-12-24');
+    expect(page.body).toContain('href="https://www.facebook.com/marketplace/item/1046328984496049"');
+    expect(page.body).toContain('No recorded sold event');
+    expect(report.listing?.asking_price).toBe(6000);
+    expect(report.listing?.posted_at).toBe('2026-12-24');
+    expect(new Set(moneyAmounts(page.body + page.head + page.description))).toEqual(new Set(fixtureMoney(report)));
+    expect(page.head).not.toContain('"@type":"Offer"');
+  });
+
+  it('never shows an auction current bid as an asking price', () => {
+    const auction = [{
+      event_type: 'listing', event_status: 'active', source_platform: 'bringatrailer',
+      source_url: 'https://bringatrailer.com/listing/1983-gmc-k2500/',
+      buy_now_price: null, current_price: 5000, currency_code: 'USD',
+      started_at: '2026-12-01T00:00:00Z', created_at: '2026-12-01T00:00:00Z', metadata: null,
+    }];
+    expect(parseVehicleListing(auction)?.asking_price).toBeNull();
+    const page = buildVehicleReport(VEHICLE, [], null, auction)!;
+    expect(page.body).not.toContain('Asking price $');
+    expect(page.body).not.toContain('5,000');
+    expect(page.body).toContain('Listed on Bring a Trailer');
+  });
+
+  it('omits a non-USD asking price instead of showing it as dollars', () => {
+    const gbp = [{ ...SVO_LISTING[0], buy_now_price: 6000, currency_code: 'GBP' }];
+    expect(parseVehicleListing(gbp)?.asking_price).toBeNull();
+    const page = buildVehicleReport(SVO, [], null, gbp)!;
+    expect(page.body).not.toContain('Asking price $');
+  });
+
+  it('prefers an active listing over an ended one, and dedupes the gallery', () => {
+    const rows = [
+      { ...SVO_LISTING[0], event_status: 'ended', buy_now_price: 100 },
+      { ...SVO_LISTING[0], event_status: 'active', buy_now_price: 6000 },
+    ];
+    expect(parseVehicleListing(rows)?.asking_price).toBe(6000);
+    expect(parseGallery(SVO_IMAGE, [{ image_url: SVO_IMAGE }, { image_url: 'https://example.com/2.jpg' }]))
+      .toEqual([SVO_IMAGE, 'https://example.com/2.jpg']);
+    expect(parseVehicleListing(null)).toBeNull();
+    expect(parseVehicleListing([])).toBeNull();
+  });
+
+  it('falls back to the listing-source link when no listing rows are passed', () => {
+    const page = buildVehicleReport(SVO, [], null)!;
+    expect(page.body).not.toContain('Asking price $');
+    expect(page.body).not.toContain('Current listing');
+    expect(page.body).toContain('Listing source');
+    expect(page.body).toContain('Corpus Christi, TX');
   });
 });
 

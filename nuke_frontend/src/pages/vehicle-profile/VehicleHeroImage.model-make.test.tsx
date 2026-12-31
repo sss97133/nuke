@@ -48,13 +48,17 @@ async function openModel(expectedMake: string, expectedTotal: number) {
   expect(content.type).toBe(ModelPopup); expect([title, width]).toEqual(['Coupe', 360]);
   popup = document.createElement('div'); document.body.appendChild(popup); popupRoot = createRoot(popup);
   await act(async () => popupRoot!.render(<PopupStackContext.Provider value={context}>{content}</PopupStackContext.Provider>));
-  expect(popup.textContent).toBe('LOADING...'); expect(reads).toHaveLength(1);
+  expect(popup.querySelector('[role=status]')?.textContent).toBe('Loading model details…');
+  const link = popup.querySelector('a');
+  expect(link?.textContent).toBe('View matching vehicles');
+  expect(link?.getAttribute('href')).toBe(`/?tab=feed&make=${encodeURIComponent(expectedMake)}&model=Coupe`);
+  expect(reads).toHaveLength(1);
   expect(reads[0].method).toBe('POST'); expect(reads[0].url.pathname).toBe('/rest/v1/rpc/popup_model_intel'); expect([...reads[0].url.searchParams]).toEqual([]);
   const result = rowsByMake[reads[0].body.p_make] ?? empty;
   await act(async () => reads[0].resolve(new Response(JSON.stringify(result), { status: 200, headers: { 'Content-Type': 'application/json' } })));
   expect(fixture.current).toEqual(raw); expect(rowsByMake).toEqual(rows); expect(reads).toHaveLength(1); expect(fixture.load).not.toHaveBeenCalled();
   expect({ props: content.props, requested: reads[0].body, after: popup.textContent }).toEqual({
-    props: { make: expectedMake, model: 'Coupe' }, requested: { p_make: expectedMake, p_model: 'Coupe' }, after: `TOTAL${expectedTotal}TAB`,
+    props: { make: expectedMake, model: 'Coupe' }, requested: { p_make: expectedMake, p_model: 'Coupe' }, after: `Same make & model on file${expectedTotal}TAB`,
   });
 }
 beforeEach(() => {

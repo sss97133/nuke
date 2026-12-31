@@ -6,6 +6,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import { getBatPhotoPreviewUrl } from '../../lib/imageOptimizer';
+import ResilientImage from './ResilientImage';
 
 interface SensitiveImageOverlayProps {
   imageId: string;
@@ -26,7 +28,7 @@ export const SensitiveImageOverlay: React.FC<SensitiveImageOverlayProps> = ({
   sensitiveType,
   onRequestAccess,
   objectFit = 'cover',
-  loading: imageLoading = 'eager'
+  loading: imageLoading = isSensitive ? 'eager' : 'lazy'
 }) => {
   const [hasAccess, setHasAccess] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -84,16 +86,26 @@ export const SensitiveImageOverlay: React.FC<SensitiveImageOverlayProps> = ({
 
   // If not sensitive, show image normally
   if (!isSensitive) {
+    const preview = getBatPhotoPreviewUrl(imageUrl, 'medium');
+    if (preview) {
+      return <ResilientImage
+        sources={[preview, imageUrl]}
+        optimizeSize="full"
+        alt="Vehicle image"
+        objectFit={objectFit}
+        fill={objectFit === 'cover'}
+        imgStyle={{ width: '100%', height: '100%', aspectRatio: 'auto 3 / 2' }}
+        placeholderOpacity={0}
+        loading={imageLoading}
+      />;
+    }
     return (
-      <img 
-        src={imageUrl} 
+      <img
+        src={imageUrl}
         alt="Vehicle image"
         loading={imageLoading}
         decoding="async"
         style={{ width: '100%', height: '100%', objectFit }}
-        onError={() => {
-          // Image load error handled silently
-        }}
       />
     );
   }

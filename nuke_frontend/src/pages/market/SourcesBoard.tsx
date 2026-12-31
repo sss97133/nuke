@@ -1465,6 +1465,14 @@ export function recordEndsAt(recordDate: string | null): number | null {
   return Number.isNaN(t) ? null : t;
 }
 
+/** A record that carries a sale day and no hour: the day while it is ahead or today, then how many days ago it was. */
+export function recordSaleDay(recordDate: string | null, now: number): { text: string; endsBy: number } | null {
+  if (!recordDate || !/^\d{4}-\d{2}-\d{2}$/.test(recordDate)) return null;
+  const endsBy = Date.parse(`${recordDate}T23:59:59Z`);
+  if (Number.isNaN(endsBy)) return null;
+  return { text: endsBy >= now ? shortDay(recordDate) : `ended ${Math.max(1, Math.floor((now - endsBy) / 86_400_000))}d`, endsBy };
+}
+
 /** "6d 04:12:09", "3:12:09", "12:09" counting down; "ended 3d" after. */
 export function formatCountdown(endsAt: number, now: number): { text: string; live: boolean; soon: boolean } {
   const ms = endsAt - now;
@@ -1498,7 +1506,7 @@ export type DrillColumnKey = 'ends' | 'year' | 'make' | 'model' | 'vin' | 'lot' 
 export function drillColumnValue(ev: LandingRecentEvent, key: DrillColumnKey, now: number): number | string | null {
   switch (key) {
     case 'ends': {
-      const t = recordEndsAt(ev.recordDate);
+      const t = recordEndsAt(ev.recordDate) ?? recordSaleDay(ev.recordDate, now)?.endsBy ?? null;
       return t == null ? null : t > now ? t - now : 1e15 + (now - t);
     }
     case 'year': return ev.year;
@@ -1926,13 +1934,14 @@ function SourceLandingInspector({
               const st = formatStatusCell(ev);
               const endsAt = recordEndsAt(ev.recordDate);
               const cd = endsAt != null && !ev.archived ? formatCountdown(endsAt, tickNow) : null;
+              const saleDay = ev.archived ? null : recordSaleDay(ev.recordDate, tickNow);
               const modelPrimary = ev.model || ev.rawTitle || ev.title || ev.lot || ev.id;
               const href = ev.vehicleId ? `/vehicle/${ev.vehicleId}` : null;
               return (
                 <li key={ev.id} className="market-sources__event">
                   <span className={`market-sources__event-ends${cd?.live ? ' is-live' : ''}${cd?.soon ? ' is-soon' : ''}`}
-                    title={endsAt != null ? formatExactTime(new Date(endsAt).toISOString()) : 'No end time recorded'}>
-                    {cd ? cd.text : '—'}
+                    title={endsAt != null ? formatExactTime(new Date(endsAt).toISOString()) : saleDay ? 'Sale day. No closing time recorded' : 'No end time recorded'}>
+                    {cd ? cd.text : saleDay ? saleDay.text : '—'}
                   </span>
                   <span className={`market-sources__event-year n${ev.year == null ? ' is-missing' : ''}`}>{ev.year ?? '—'}</span>
                   <span className="market-sources__event-make">

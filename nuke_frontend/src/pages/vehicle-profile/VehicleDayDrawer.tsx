@@ -8,17 +8,18 @@ import { CatalogProductReference, type ReceiptCatalogProduct } from './CatalogPr
  * Reuses the user-profile day-receipt drawer pattern (UserBarcodeTimeline):
  * inline below the grid, additive, reversible (ESC / click-out / ✕).
  *
- * Data: photos come from one indexed vehicle_images query (day window on
- * taken_at — same attribution as get_vehicle_contribution_days); the work
- * story and event lines come from context timelineEvents (already loaded
- * via the security-definer profile RPC) so the drawer adds exactly ONE
- * cheap query per day viewed.
+ * Data: photos come from the day page's own reader, get_daily_work_receipt
+ * (the day where the car was, never a UTC date), so the day's count, this
+ * drawer and that page follow one rule for every viewer; the work story and
+ * event lines come from context timelineEvents (already loaded via the
+ * security-definer profile RPC) so the drawer adds exactly ONE read per day.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuthContext } from '../../contexts/AuthContext';
 import { useVehicleProfile } from './VehicleProfileContext';
+import { isPhotoRow, type PhotoSpan } from './vehicleDays';
 import { highlightVehicleDays, openVehicleDay, openVehiclePhoto, openVehiclePhotoByUrl } from './VehiclePhotoLightbox';
 import WorkSessionContext from './WorkSessionContext';
 import { ReceiptLineContext, receiptLineKey, useReceiptWorkContext } from './ReceiptWorkContext';
@@ -62,9 +63,6 @@ interface DayDocumentInstall {
 interface DayDocumentLine { product?: ReceiptCatalogProduct | null; line_number: number | null; description: string | null; part_number: string | null; quantity: number | null; unit_price: number | null; amount: number | null; line_date: string | null; hours: number | null; performer: string | null; install?: DayDocumentInstall | null }
 interface DayDocumentPage { bucket: string; path: string; bytes?: number | null; page_no?: number | null }
 interface DayDocumentVendor { id?: string | null; name?: string | null; logo_url?: string | null; website?: string | null }
-/** Thumbnails load lazily, so the day view asks for every frame of a capture day up to the API's row cap. */
-const CAPTURE_DAY_PHOTO_LIMIT = 1000;
-
 export interface DayDocument { receipt_id: string; vendor: string | null; vendor_org?: DayDocumentVendor | null; document_type: string | null; document_number: string | null; pages: number | null; page?: DayDocumentPage | null; page_paths?: string[] | null; payer_as_named: string | null; subtotal: number | null; tax: number | null; total: number | null; currency: string | null; date_basis: string | null; lines: DayDocumentLine[]; recorded_payment?: { amount: number | null; date: string | null } | null; recorded_hours?: number | null; hour_entries?: number }
 
 /** The install proofs a document's lines point at: the distinct days, oldest first. */
@@ -94,10 +92,12 @@ async function signDocumentPage(page: DayDocumentPage): Promise<string | null> {
 
 interface VehicleDayDrawerProps {
   date: string; // YYYY-MM-DD
+  /** the day's first and last photo, null on a day with none, or where the read of the car's days stands */
+  photoDay: PhotoSpan | null | 'reading' | 'unavailable';
   /** the BaT auction sequences, one per listing, when this vehicle was a lot — bids and comments land on their days */
   auctions?: AuctionSequence[];
   hasWorkSummary?: boolean;
-  /** receipts linked to this vehicle on this page date (get_vehicle_contribution_days kind 'document'); 0 = no read */
+  /** receipts linked to this vehicle on this page date (get_vehicle_days kind 'document'); 0 = no read */
   documentCount?: number;
   onClose: () => void;
   onPrev?: () => void;
@@ -161,8 +161,9 @@ const mono: React.CSSProperties = { fontFamily: "var(--vp-font-mono, 'Courier Ne
 
 // Session-scoped photo cache so re-opening a day never refetches.
 const dayPhotoCache = new Map<string, DayPhoto[]>();
+const NO_PHOTOS: DayPhoto[] = [];
 
-const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, auctions = [], hasWorkSummary = false, documentCount = 0, onClose, onPrev, onNext }) => {
+const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, photoDay, auctions = [], hasWorkSummary = false, documentCount = 0, onClose, onPrev, onNext }) => {
   const { vehicleId, timelineEvents, timelineReadState } = useVehicleProfile();
   const { user, loading: authLoading } = useAuthContext();
   const [photoRead, setPhotoRead] = useState<{ key: string; rows: DayPhoto[]; failed: boolean } | null>(null);
@@ -194,43 +195,40 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, auctions = []
   // Equivalent input arrays produce the same key and keep their cache/pending read.
   const photoContextKey = JSON.stringify([vehicleId, date, isListingDay ? ['listing', listingOfDay.key,
     auctions.map(a => [a.key, a.open?.at ?? a.items[0]?.at ?? a.close?.at ?? null, a.ordinal, a.listingCount]),
-  ] : ['capture']]);
-  const currentPhotoRead = photoRead?.key === photoContextKey ? photoRead : null;
+  ] : ['capture', photoDay]]);
+  // Without a listing's photos to show, a day with no first and last photo has nothing to ask for.
+  const bounds = !isListingDay && typeof photoDay === 'object' ? photoDay : null;
+  const settled = isListingDay || bounds || photoDay === 'reading' ? null : { rows: NO_PHOTOS, failed: photoDay === 'unavailable' };
+  const currentPhotoRead = settled ?? (photoRead?.key === photoContextKey ? photoRead : null);
   const photos = currentPhotoRead?.rows ?? null;
   const photosUnavailable = currentPhotoRead?.failed ?? false;
 
   // ── Photos of the day (one query, cached) ──
   useEffect(() => {
-    if (!vehicleId || !date) return;
+    if (!vehicleId || !date || (!isListingDay && !bounds)) return;
     const cached = dayPhotoCache.get(photoContextKey);
     if (cached) { setPhotoRead({ key: photoContextKey, rows: cached, failed: false }); return; }
     let cancelled = false;
     setPhotoRead(null);
-    const base = supabase
-      .from('vehicle_images')
-      .select('id, image_url, taken_at, source, source_url')
-      .eq('vehicle_id', vehicleId)
-      .not('is_duplicate', 'is', true);
-    const captureStart = Date.parse(`${date}T00:00:00Z`);
-    const captureEnd = Number.isFinite(captureStart) ? new Date(captureStart + 86_400_000).toISOString() : `${date}T23:59:59.999Z`;
-    const query = isListingDay
+    const query: PromiseLike<{ data: any; error: unknown }> = !bounds
       // Candidate records for the same inferred upload-month/fallback group as the timeline;
       // the path does not identify an exact listing or publication time.
-      ? base.or('source.ilike.%bat%,source_url.ilike.%bringatrailer.com%,taken_at.is.null').limit(600)
-      : base
-          .gte('taken_at', `${date}T00:00:00Z`)
-          .lt('taken_at', captureEnd)
-          .order('taken_at', { ascending: true })
-          // A whole capture day: a shoot can run to several hundred frames, and a cut list reads as the day's count.
-          .limit(CAPTURE_DAY_PHOTO_LIMIT);
+      ? supabase
+          .from('vehicle_images')
+          .select('id, image_url, taken_at, source, source_url')
+          .eq('vehicle_id', vehicleId)
+          .not('is_duplicate', 'is', true)
+          .or('source.ilike.%bat%,source_url.ilike.%bringatrailer.com%,taken_at.is.null').limit(600)
+      : supabase.rpc('get_daily_work_receipt', { p_vehicle_id: vehicleId, p_date: date });
     Promise.resolve(query)
       .then(({ data, error }) => {
         if (cancelled) return;
-        if (error || !Array.isArray(data)) {
+        const listed = bounds ? data?.photos : data;
+        if (error || !Array.isArray(listed)) {
           setPhotoRead({ key: photoContextKey, rows: [], failed: true });
           return;
         }
-        let rows = (data as DayPhoto[]).filter(p => p.image_url);
+        let rows = (listed as DayPhoto[]).filter(p => p.image_url);
         if (isListingDay && listingOfDay) {
           rows = rows.filter(p => listingForPhoto({ id: p.id, taken_at: p.taken_at, source: p.source ?? null, source_url: p.source_url ?? null }, auctions)?.key === listingOfDay.key).slice(0, 120);
         }
@@ -276,7 +274,7 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, auctions = []
     [dayEvents],
   );
   const otherEvents = useMemo(
-    () => dayEvents.filter((ev) => !['work_session', 'photo_session', 'document'].includes(String(ev.event_type || ''))),
+    () => dayEvents.filter((ev) => !isPhotoRow(ev.event_type) && !['work_session', 'document'].includes(String(ev.event_type || ''))),
     [dayEvents],
   );
 
@@ -292,6 +290,9 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, auctions = []
   const timelineUnavailable = timelineReadState?.timeline === 'unavailable' || timelineReadState?.work === 'unavailable';
 
   const loading = photos === null;
+  // The journal's pages are UTC days: the one that holds this day's first photo.
+  const opens = bounds ? Date.parse(bounds.first) : NaN;
+  const journalDay = Number.isFinite(opens) ? new Date(opens).toISOString().slice(0, 10) : date;
   const paperPending = documentCount > 0 && documents === null && !documentsUnavailable;
   // The days the paper's lines point at as install proofs: the date header illuminates them on the timeline.
   const proofDays = useMemo(() => [...new Set((documents ?? []).flatMap(installProofDays))].sort(), [documents]);
@@ -342,7 +343,7 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, auctions = []
           <button onClick={onNext} aria-label="Next day" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 9, fontWeight: 700, padding: '2px 4px' }}>NEXT →</button>
         )}
         <Link
-          to={`/journal/${date}`}
+          to={`/journal/${journalDay}`}
           style={{ fontSize: 8, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--vp-pencil, #888)', textDecoration: 'none', border: '1px solid var(--vp-ghost, #ddd)', padding: '2px 5px' }}
         >
           JOURNAL →
@@ -458,7 +459,7 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, auctions = []
                 {String(meta.work_description)}
               </div>
             )}
-            {vehicleId && ev.id && <WorkSessionContext key={`${vehicleId}:${ev.id}:${date}`} vehicleId={vehicleId} sessionId={ev.id} date={date} />}
+            {vehicleId && ev.id && <WorkSessionContext key={`${vehicleId}:${ev.id}`} vehicleId={vehicleId} sessionId={ev.id} />}
           </div>
         );
       })}

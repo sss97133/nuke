@@ -42,3 +42,12 @@ it('labels an ended lot by its outcome and a lot without bids plainly', async ()
   await render(lot({ current_price_cents: null }));
   expect(host.querySelector('[data-testid="auction-price"]')?.textContent).toBe('No bids yet');
 });
+
+it('shows the sale day, not a countdown, when the house gave no hour', async () => {
+  await render(lot({ platform: 'mecum', end_time: '2026-12-02T06:00:00Z', sale_day: '2026-12-02' }));
+  expect(host.querySelector('[data-testid="auction-time-left"]')?.textContent).toBe('Sells Dec 2');
+  await render(lot({ platform: 'mecum', end_time: '2026-12-01T06:00:00Z', sale_day: '2026-12-01' }));
+  expect(host.querySelector('[data-testid="auction-time-left"]')?.textContent).toBe('Sells today');
+  await render(lot({ platform: 'mecum', end_time: '2026-11-30T06:00:00Z', sale_day: '2026-11-30' }));
+  expect(host.querySelector('[data-testid="auction-time-left"]')?.textContent).toBe('Ended');
+});

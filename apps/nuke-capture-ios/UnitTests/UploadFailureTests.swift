@@ -26,6 +26,12 @@ final class UploadFailureTests: XCTestCase {
         XCTAssertFalse(SyncEngine.countsAgainstThePhoto(PostgrestError(code: "57014", message: "canceling statement due to statement timeout")))
     }
 
+    /// iOS ending a background task cancels the request in hand; three of those must not give the photo up.
+    func testACancelledRequestRetriesFree() {
+        XCTAssertFalse(SyncEngine.countsAgainstThePhoto(URLError(.cancelled)))
+        XCTAssertTrue(SyncEngine.countsAgainstThePhoto(URLError(.cannotDecodeContentData)))
+    }
+
     func testThePhotosOwnFailuresCount() {
         XCTAssertTrue(SyncEngine.countsAgainstThePhoto(http(400, body: "invalid mime type")))
         XCTAssertTrue(SyncEngine.countsAgainstThePhoto(http(413)))
@@ -357,7 +363,7 @@ extension UploadFailureTests {
             let row = try capture(client, asset: "fixture/\(i)")
             q.enqueue(try storedItem(row))
         }
-        for _ in 0..<12 {
+        for _ in 0..<4 {
             q = try JSONDecoder().decode(UploadQueueState.self, from: JSONEncoder().encode(q))
             let first = try XCTUnwrap(q.nextStoredRetry(userID: account, inFlight: []))
             let batch = q.storedReceiptBatch(startingWith: first, inFlight: [])

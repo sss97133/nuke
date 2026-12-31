@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { MakeIdentity, VehicleIdentity } from '../../components/common/MakeIdentity';
 import { OrgLogo } from '../../components/common/OrgLogo';
-import { resolveSourceLogo } from '../../kit/Claim';
+import { resolveSourceLogo } from '../../kit/sourceLogo';
 import { day, formatMeasure } from '../../kit/format';
 import { Text } from '../../kit/Text';
 import { getGridImageUrl } from '../../lib/imageOptimizer';

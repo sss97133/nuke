@@ -130,7 +130,9 @@ export function promotionSql(record, registry = { stacks: [], needs: [], substra
       ...shares.map(sh => `--   ${sh.layer} ${sh.kind} ${sh.object}: ${sh.stacks.map(t => `${t.stack_id}${t.coverage == null ? '' : ` (${t.coverage})`}`).join(', ')}`)]
       : ['-- No registered stack needs any of the same tables, columns or substrates.']),
     ...skipped.map(s => `-- skipped need (${s.why}): ${s.layer} ${s.kind} ${s.object}`),
-    ...newSubstrates.map(name => `INSERT INTO public.stack_substrates (substrate, source, registered_by) VALUES (${lit(name)}, ${lit(stack.source)}, ${lit(REGISTERED_BY)}) ON CONFLICT (substrate) DO NOTHING;`),
+    ...(newSubstrates.length ? ['-- Look before registering: the registry refuses a missing block nobody has looked for. For each one fill in nearest_table (NULL when',
+      '-- nothing is close), nearest_lacks (what it is missing, or that nothing is close) and nearest_checked_on.'] : []),
+    ...newSubstrates.map(name => `INSERT INTO public.stack_substrates (substrate, source, registered_by, nearest_table, nearest_lacks, nearest_checked_on) VALUES (${lit(name)}, ${lit(stack.source)}, ${lit(REGISTERED_BY)}, NULL, NULL, NULL) ON CONFLICT (substrate) DO NOTHING;`),
     'INSERT INTO public.stacks (stack_id, version, name, question, path, external_dimensions, who_cares, scoring, status, source, registered_by)',
     `VALUES (${lit(stack.stack_id)}, 1, ${lit(stack.name)}, ${lit(stack.question)}, ${arr(stack.path)}, ${stack.external_dimensions ? arr(stack.external_dimensions) : 'NULL'}, ${lit(stack.who_cares)}, ${lit(stack.scoring)}, 'proposed', ${lit(stack.source)}, ${lit(stack.registered_by)});`,
     'INSERT INTO public.stack_needs (stack_id, version, layer, kind, object) VALUES',

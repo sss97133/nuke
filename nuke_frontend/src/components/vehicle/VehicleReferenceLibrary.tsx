@@ -30,7 +30,7 @@ interface ReferenceBook {
 interface VehicleReferenceLibraryProps {
   vehicleId: string;
   userId?: string;
-  year: number;
+  year: number | null;
   make: string;
   series?: string | null;
   model?: string;
@@ -52,7 +52,8 @@ const VehicleReferenceLibrary: React.FC<VehicleReferenceLibraryProps> = ({
 }) => {
   const { showToast } = useToast();
   const [books, setBooks] = useState<ReferenceBook[]>([]);
-  const [loadingFactory, setLoadingFactory] = useState(true);
+  const knownYear = year != null && Number.isInteger(year) && year > 0;
+  const [loadingFactory, setLoadingFactory] = useState(knownYear);
 
   // Upload state
   const [uploading, setUploading] = useState(false);
@@ -113,6 +114,7 @@ const VehicleReferenceLibrary: React.FC<VehicleReferenceLibraryProps> = ({
   }, []);
 
   const handleUpload = async () => {
+    if (!knownYear) return;
     if (files.length === 0) {
       showToast('Please select at least one file', 'error');
       return;
@@ -261,6 +263,13 @@ const VehicleReferenceLibrary: React.FC<VehicleReferenceLibraryProps> = ({
   };
 
   const loadReferenceBooks = async () => {
+    // Factory books require a model year. Independently linked references
+    // are still available when a listing has no production year.
+    if (!knownYear) {
+      setBooks([]);
+      setLoadingFactory(false);
+      return;
+    }
     try {
       setLoadingFactory(true);
       
@@ -364,7 +373,7 @@ const VehicleReferenceLibrary: React.FC<VehicleReferenceLibraryProps> = ({
     const yearExactMatch = !doc.year || doc.year === vehicleCtx.year;
     const rangeStart = doc.year_range_start ?? null;
     const rangeEnd = doc.year_range_end ?? null;
-    const yearRangeMatch = rangeStart !== null && rangeEnd !== null && vehicleCtx.year >= rangeStart && vehicleCtx.year <= rangeEnd;
+    const yearRangeMatch = vehicleCtx.year !== null && rangeStart !== null && rangeEnd !== null && vehicleCtx.year >= rangeStart && vehicleCtx.year <= rangeEnd;
 
     return makeMatch && seriesMatch && bodyStyleMatch && (yearExactMatch || yearRangeMatch);
   };
@@ -572,8 +581,8 @@ const VehicleReferenceLibrary: React.FC<VehicleReferenceLibraryProps> = ({
           badge={books.length > 0 ? <span className="badge badge-secondary">{books.length}</span> : undefined}
         >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {/* Upload Section - Only show if user is logged in */}
-              {userId && (
+              {/* Uploads belong to a factory library for a known year. */}
+              {knownYear && userId && (
                 <div style={{
                   background: 'var(--surface)',
                   border: '1px solid var(--border)', padding: '8px'
@@ -670,7 +679,7 @@ const VehicleReferenceLibrary: React.FC<VehicleReferenceLibraryProps> = ({
               )}
 
               {/* Factory Library Section - Only show if there are books OR user is logged in */}
-              {(books.length > 0 || userId) && (
+              {knownYear && (books.length > 0 || userId) && (
                 <div className="card" style={{ marginTop: 'var(--space-3)' }}>
                   <div className="card-header" style={{ fontSize: '12px', fontWeight: 700 }}>
                     Factory Library
@@ -909,4 +918,3 @@ const VehicleReferenceLibrary: React.FC<VehicleReferenceLibraryProps> = ({
 };
 
 export default VehicleReferenceLibrary;
-

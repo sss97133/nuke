@@ -38,15 +38,15 @@ export const METHODOLOGY_FAQS: { q: string; a: string }[] = [
   },
   {
     q: 'How are citations and confidence represented?',
-    a: 'On the Asset Advisor, every claim carries a value or “not recorded”, a confidence (0..1 when known, or null), a confidence_basis (claim_score, consensus, source_trust, estimate_model, or none), and citations. A citation keeps source_name, source_url, observation_id, event_time (the real-world event, never the scrape clock), ingested_at, and is_superseded. Advisor instructions say to cite source_url and event_time when present, never treat ingested_at as the event date, and never invent a missing value. A “not recorded” claim must have null confidence. Those rules live in supabase/functions/mcp-connector/advisor/evidence.ts.',
+    a: 'On the Asset Advisor, every claim carries a value or “not recorded”, how sure we are (0 to 1, or nothing when that is unknown), what that rests on (the claim itself, agreement between sources, how far the source is trusted, or an estimate model), and its citations. A citation names the source, links to it, says whether a newer record has replaced it, and keeps two dates apart: when the sale or auction happened, and when Nuke learned of it. The second is never given as the first. A missing value is never invented, and a “not recorded” claim has no confidence number.',
   },
   {
     q: 'Why is advisor confidence capped?',
-    a: 'The advisor catalog instructions in supabase/functions/mcp-connector/advisor/tools.ts say: asking prices are not sales, and confidence is capped at 0.6 until a published sale backtest justifies more.',
+    a: 'The advisor’s own instructions say that asking prices are not sales, and that confidence is capped at 0.6 until a published sale backtest justifies more.',
   },
   {
     q: 'How are recorded sale prices computed on /valuation and cohort pages?',
-    a: 'The /valuation page calls valuation_by_ymm against recorded Bring a Trailer sold-result snapshots. Published winning bids exclude buyer fees, taxes, and transport (BaT policy). Amounts stay in the original currency, without inflation or exchange-rate adjustment, and condition and equipment are not matched. The /cohort year terminal (get_make_model_terminal) uses sold events only, reports prices in USD (non-USD only when fx_to_usd is present), and leaves out unverified, contradicted, and duplicate events and unsold high bids.',
+    a: 'The valuation page uses recorded Bring a Trailer sold results. Published winning bids exclude buyer fees, taxes, and transport (BaT policy). Amounts stay in the original currency, without inflation or exchange-rate adjustment, and condition and equipment are not matched. The year pages count sold events only, report prices in US dollars (a foreign price only when its exchange rate is on record), and leave out unverified, contradicted, and duplicate events and unsold high bids.',
   },
 ];
 
@@ -64,14 +64,16 @@ export function methodologyFace(): FacePage {
     `<p>Nuke is an observational ledger for physical assets, with its predictions graded in the open. The positioning document and the About page state the same rule: every number should carry its source, its date, its unit, and its denominator.</p>` +
     `<section><h2>Data origin</h2>` +
     `<p>Each observation is an append-only row with a source, an event time, an ingest time, and a trust. Vehicles are the first asset class. Language and vision models are sensors, never sources: a model may turn a comment into an attributed claim or a photograph into a condition observation, and that output lands as a row with provenance. It does not produce the number.</p>` +
-    `<p>The daily grading table is measured from the live database by <code>scripts/data/readme-stats.mjs</code> and published at <a href="${EVIDENCE_URL}">/evidence.md</a> and on <a href="${SITE}/about">About</a>. This page does not copy a stale count from an older draft.</p>` +
+    `<p>The daily grading table is measured from the live database and published at <a href="${EVIDENCE_URL}">/evidence.md</a> and on <a href="${SITE}/about">About</a>. This page does not copy a stale count from an older draft.</p>` +
     `<p>Source: <a href="${POSITIONING_URL}">docs/POSITIONING.md</a>.</p></section>` +
     `<section><h2>Citations and clocks</h2>` +
-    `<p>Advisor citations separate <code>event_time</code> (when the sale or auction ended) from <code>ingested_at</code> (when Nuke learned it). A missing value is reported as not recorded, with <code>checked_sources</code> when present, rather than a stand-in number.</p></section>` +
+    `<p>Advisor citations keep the date a sale or auction ended apart from the date Nuke learned of it. A missing value is reported as not recorded, with the sources that were checked when they are known, rather than a stand-in number.</p></section>` +
     `<section><h2>Confidence scores</h2>` +
-    `<p>Advisor claims include <code>confidence</code> and <code>confidence_basis</code>. The catalog caps confidence at 0.6 until a published sale backtest justifies more. Unrecorded fields use null confidence.</p></section>` +
+    `<p>Advisor claims say how sure they are and what that rests on. Confidence is capped at 0.6 until a published sale backtest justifies more. A field that is not recorded has no confidence number.</p></section>` +
     `<section><h2>Recorded sale evidence</h2>` +
-    `<p>Cohort medians on year pages and the <a href="${SITE}/valuation">valuation tool</a> are computed from recorded sold prices, not asking prices or unsold high bids. Details are on those pages and in <code>valuation_by_ymm</code> / <code>get_make_model_terminal</code>.</p></section>` +
+    `<p>Medians on year pages and the <a href="${SITE}/valuation">valuation tool</a> are computed from recorded sold prices, not asking prices or unsold high bids. Details are on those pages.</p></section>` +
+    `<section><h2>Field names for API users</h2>` +
+    `<p>In API answers the date of the event is <code>event_time</code>, the date Nuke learned of it is <code>ingested_at</code>, and a claim carries <code>confidence</code>, <code>confidence_basis</code> and, when a value is missing, <code>checked_sources</code>. The medians come from <code>valuation_by_ymm</code> and <code>get_make_model_terminal</code>.</p></section>` +
     `<p><a href="${SITE}/sources">Sources board</a> · <a href="${SITE}/about">About</a> · <a href="${SITE}/grades">Grades</a> · <a href="${SITE}/mcp-advisor">Asset Advisor</a> · <a href="${SITE}/api/docs">API docs</a></p>` +
     faqs.map((f) => `<section><h2>${escapeHtml(f.q)}</h2><p>${escapeHtml(f.a)}</p></section>`).join('') +
     `</article></main>`;
@@ -111,7 +113,7 @@ export function aboutFace(evidence: Evidence | null): FacePage {
   const faqs = ABOUT_FAQS;
   const grades = evidence
     ? renderEvidence(evidence)
-    : `<section><h2>What you can check</h2><p>The grading table could not be read here. It is the evidence block published at <a href="${EVIDENCE_URL}">/evidence.md</a>, rewritten every morning from the live database by scripts/data/readme-stats.mjs. This page does not fall back to a typed number.</p></section>`;
+    : `<section><h2>What you can check</h2><p>The grading table could not be read here. It is the evidence block published at <a href="${EVIDENCE_URL}">/evidence.md</a>, rewritten every morning from the live database. This page does not fall back to a typed number.</p></section>`;
   const body =
     `<main><article>` +
     crumbs([{ label: 'Nuke', href: `${SITE}/` }, { label: 'Methodology', href: `${SITE}/methodology` }]) +
@@ -130,7 +132,7 @@ export function aboutFace(evidence: Evidence | null): FacePage {
 export const GRADES_FAQS: { q: string; a: string }[] = [
   {
     q: 'What is the grading table on /grades?',
-    a: 'It is the evidence block published at /evidence.md, rewritten every morning from the live database by scripts/data/readme-stats.mjs and also used on the About page. The preface and table on this page are that block, parsed, not a second set of numbers. A block the parser cannot read is omitted; the page never falls back to a typed count or error rate.',
+    a: 'It is the evidence block published at /evidence.md, rewritten every morning from the live database and also used on the About page. The preface and table on this page are that block, parsed, not a second set of numbers. A block the parser cannot read is omitted; the page never falls back to a typed count or error rate.',
   },
 ];
 
@@ -144,7 +146,7 @@ export function gradesFace(evidence: Evidence | null): FacePage {
   const faqs = GRADES_FAQS;
   const table = evidence
     ? renderEvidence(evidence, 'Graded models')
-    : `<section><h2>Graded models</h2><p>The grading table could not be read here. It is the evidence block published at <a href="${EVIDENCE_URL}">/evidence.md</a>, rewritten every morning from the live database by scripts/data/readme-stats.mjs. This page does not fall back to a typed number.</p></section>`;
+    : `<section><h2>Graded models</h2><p>The grading table could not be read here. It is the evidence block published at <a href="${EVIDENCE_URL}">/evidence.md</a>, rewritten every morning from the live database. This page does not fall back to a typed number.</p></section>`;
   const extra: Record<string, unknown> = { '@type': 'Dataset', name: 'Nuke graded predictions', isAccessibleForFree: true };
   if (evidence?.measuredAt) extra.dateModified = evidence.measuredAt;
   const body =

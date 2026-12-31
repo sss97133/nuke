@@ -35,8 +35,6 @@ export interface OrganizationIntelligence {
       total: number;
       with_labor: number;
       with_parts: number;
-      avg_value: number;
-      total_investment: number;
     };
     timeline: {
       total_events: number;
@@ -90,29 +88,6 @@ export class OrganizationIntelligenceService {
       };
     } catch (error) {
       console.error('Error in getIntelligence:', error);
-      return null;
-    }
-  }
-
-  /**
-   * Analyze data signals for an organization
-   * Updates data_signals column in businesses table
-   */
-  static async analyzeDataSignals(organizationId: string): Promise<any> {
-    try {
-      const { data, error } = await supabase
-        .rpc('analyze_organization_data_signals', {
-          p_organization_id: organizationId
-        });
-
-      if (error) {
-        console.error('Error analyzing data signals:', error);
-        return null;
-      }
-
-      return data;
-    } catch (error) {
-      console.error('Error in analyzeDataSignals:', error);
       return null;
     }
   }

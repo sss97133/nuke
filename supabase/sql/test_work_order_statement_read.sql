@@ -39,7 +39,7 @@ UPDATE public.profiles SET username_lower=lower(username);
 \ir ../migrations/20261019130000_work_order_statement_read.sql
 
 CREATE FUNCTION public.t_statement_pii(j jsonb) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
-  SELECT j::text ~ '(Fixture Customer|Other Customer|5550100|5550144|example\.com|Fixture Rd|83702|Fixture Holdings|prefers calls|call customer|private labor note|"amount"|sender_name|pay-shop)' $$;
+  SELECT j::text ~ '(Fixture Customer|Other Customer|5550100|5550144|example\.com|Fixture Rd|\m83702\M|Fixture Holdings|prefers calls|call customer|private labor note|"amount"|sender_name|pay-shop)' $$;
 GRANT EXECUTE ON FUNCTION public.t_statement_pii(jsonb) TO anon, authenticated;
 
 SELECT t_assert(has_function_privilege('anon','public.work_order_statement_read(uuid,uuid,text)','EXECUTE')

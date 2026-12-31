@@ -46,7 +46,13 @@ const env: Record<string, string> = {
 interface Call { method: string; url: string; body: string | null }
 
 /** Every outbound call goes through here: the admin lookup, the inbox read and update, Resend. */
-function world(opts: { admins: string[]; adminLookupStatus?: number }, calls: Call[]): typeof fetch {
+function world(opts: {
+  admins: string[];
+  adminLookupStatus?: number;
+  previous?: string;
+  providerId?: string | null;
+  patch?: () => Response;
+}, calls: Call[]): typeof fetch {
   return (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
@@ -60,17 +66,18 @@ function world(opts: { admins: string[]; adminLookupStatus?: number }, calls: Ca
     if (url.includes("/rest/v1/contact_inbox") && method === "GET") {
       return new Response(JSON.stringify({
         id: INBOX_ID, from_address: "sender@example.com", to_address: "investors@nuke.ag",
-        subject: "Question", message_id: "<m1@example.com>",
+        subject: "Question", message_id: "<m1@example.com>", status: "read", reply_resend_id: opts.previous ?? null,
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     if (url.includes("/rest/v1/contact_inbox") && method === "PATCH") {
-      return new Response(null, { status: 204 });
+      if (opts.patch) return opts.patch();
+      return Response.json({ id: INBOX_ID, status: "replied", reply_resend_id: "re_sent_01" });
     }
     if (url.includes("/rest/v1/outbound_messages") && method === "POST") {
       return new Response(JSON.stringify([{ id: "outbox_01" }]), { status: 201 });
     }
     if (url.startsWith("https://api.resend.com/")) {
-      return new Response(JSON.stringify({ id: "re_sent_01" }), { status: 200 });
+      return new Response(JSON.stringify({ id: opts.providerId === undefined ? "re_sent_01" : opts.providerId }), { status: 200 });
     }
     return new Response("", { status: 404 });
   }) as typeof fetch;
@@ -118,6 +125,11 @@ Deno.test("an active admin → the reply goes to the original sender, from the a
   assertEquals(sent.from, "Nuke Investor Relations <investors@nuke.ag>");
   const update = touchedInbox(calls).find((c) => c.method === "PATCH");
   assertEquals(JSON.parse(update!.body!).replied_by, ADMIN);
+  const params = new URL(update!.url).searchParams;
+  assertEquals(params.get("id"), "eq." + INBOX_ID);
+  assertEquals(params.get("reply_resend_id"), "is.null");
+  assertEquals(params.get("select"), "id,status,reply_resend_id");
+  assertEquals(await res.json(), { success: true, resend_id: "re_sent_01" });
 });
 
 Deno.test("the service key → sends, with no admin lookup and no replier", async () => {
@@ -157,3 +169,45 @@ Deno.test("default mode (OUTBOUND_MODE unset) holds a reply to a non-allowlisted
   assertEquals(touchedInbox(calls).filter((c) => c.method === "PATCH").length, 0);
   assertEquals(calls.filter((c) => c.url.includes("/rest/v1/outbound_messages")).length, 1);
 });
+
+Deno.test("advancing a prior reply requires its exact previous receipt and inbox state", async () => {
+  const calls: Call[] = [];
+  const res = await handleReplyEmail(reply(DEFAULT_KEY), deps(world({ admins: [], previous: "old" }, calls)));
+  assertEquals(res.status, 200);
+  const patch = touchedInbox(calls).find(c => c.method === "PATCH")!;
+  const params = new URL(patch.url).searchParams;
+  assertEquals(params.get("reply_resend_id"), "eq.old");
+  assertEquals(params.get("status"), "eq.read");
+});
+
+for (const providerId of [null, "", "   "]) {
+  Deno.test("provider acceptance without a usable ID never marks replied " + JSON.stringify(providerId), async () => {
+    const calls: Call[] = [];
+    const res = await handleReplyEmail(reply(DEFAULT_KEY), deps(world({ admins: [], providerId }, calls)));
+    assertEquals(res.status, 409);
+    assertEquals((await res.json()).recorded, false);
+    assertEquals(sentMail(calls).length, 1);
+    assertEquals(touchedInbox(calls).filter(c => c.method === "PATCH").length, 0);
+  });
+}
+
+const saved = { id: INBOX_ID, status: "replied", reply_resend_id: "re_sent_01" };
+for (const [name, patch] of Object.entries({
+  empty: () => new Response(null, { status: 204 }),
+  refused: () => Response.json({ message: "no update" }, { status: 403 }),
+  missing: () => Response.json({ message: "no rows" }, { status: 406 }),
+  other: () => Response.json({ ...saved, id: "different" }),
+  unrelated: () => Response.json({ ...saved, reply_resend_id: "old" }),
+  unchanged: () => Response.json({ ...saved, status: "read" }),
+  disconnected: () => { throw new Error("offline"); },
+})) {
+  Deno.test("accepted mail but unconfirmed update never reports success or retries delivery: " + name, async () => {
+    const calls: Call[] = [];
+    const res = await handleReplyEmail(reply(DEFAULT_KEY), deps(world({ admins: [], patch }, calls)));
+    assertEquals(res.status, 409);
+    const result = await res.json();
+    assertEquals(result.recorded, false);
+    assertEquals(result.success, false);
+    assertEquals(sentMail(calls).length, 1);
+  });
+}

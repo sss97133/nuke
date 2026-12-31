@@ -234,8 +234,8 @@ enum SupabaseService {
 
     /// Fetch the signed-in user's confirmed sites from the server.
     /// RLS scopes the SELECT to the current user — no explicit user_id filter needed.
-    /// Returns [] on error (caller merges into local store silently).
-    static func fetchUserSites() async -> [Site] {
+    /// Returns nil on error: the caller keeps its local store and may ask again.
+    static func fetchUserSites() async -> [Site]? {
         do {
             struct ServerSiteRow: Decodable {
                 let name: String
@@ -251,7 +251,7 @@ enum SupabaseService {
             return rows.map { Site(name: $0.name, latitude: $0.lat, longitude: $0.lon, radiusMeters: Double($0.radius_m)) }
         } catch {
             NSLog("NukeCapture: fetchUserSites failed: %@", String(describing: error))
-            return []
+            return nil
         }
     }
 

@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
+import { deletedTargetMessage, lotTarget, reportDeletedTarget } from '../_shared/vinHolder.ts';
 import { resolveExistingVehicleId, discoveryUrlIlikePattern } from '../_shared/resolveVehicleForListing.ts';
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { requireWriteAuth } from '../_shared/writeGuard.ts';
@@ -256,7 +257,13 @@ Deno.serve(async (req) => {
       platform: 'classic_com',
       discoveryUrlIlikePattern: discoveryUrlIlikePattern(url),
     });
-    let vehicleId: string | null = resolvedId;
+    // The page's vehicle may be merged (use its keeper) or deleted (never written to).
+    const { id: liveId, deleted } = await lotTarget(supabase, { found: [resolvedId], urls: [url] });
+    if (!liveId && deleted) {
+      await reportDeletedTarget(supabase, { url, raised_by: 'import-classic-auction', vehicle_id: deleted });
+      throw new Error(deletedTargetMessage(url));
+    }
+    let vehicleId: string | null = liveId;
 
     if (!vehicleId) {
       const { data: newVehicle, error: vehicleErr } = await supabase

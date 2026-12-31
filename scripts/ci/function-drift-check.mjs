@@ -23,6 +23,14 @@
  *   SUPABASE_ACCESS_TOKEN              Management API read query (project ref SUPABASE_PROJECT_REF, default qkgaybvrernstplzjaam)
  *
  *   node scripts/ci/function-drift-check.mjs [--migrations DIR] [--strict] [--json] [--live-json FILE]
+ *
+ * New drift only (.github/workflows/function-drift.yml, hourly). --accepted FILE names the digests already known to
+ * differ (first list: scripts/ci/function-drift-accepted.tsv) and the commit they were read at; judge() has the rules.
+ *   --accepted FILE    exit 1 only on drift that is not in FILE and that no migration added since FILE's commit explains
+ *   --commit SHA       the deployed commit whose migrations are in --migrations (default HEAD)
+ *   --write-accepted FILE  write the list for the next run (unexplained drift is left out, so it stays red). Without
+ *                      --accepted it takes everything live as it is: how the committed list is made.
+ *   Live source here: --live-digests FILE with DIGEST_SQL's rows, else scripts/ci/db-transport.mjs.
  *   node --test scripts/ci/function-drift-check.test.mjs
  */
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -71,8 +79,9 @@ export function countArgs(list) {
 const unq = (n) => n.replace(/"/g, '').toLowerCase();
 const CREATE_RE = /^[ \t]*create[ \t]+(?:or[ \t]+replace[ \t]+)?(?:function|procedure)[ \t]+(?:public\.)?("?[A-Za-z_][\w]*"?)[ \t]*\(/gim;
 const DROP_RE = /^[ \t]*drop[ \t]+(?:function|procedure)[ \t]+(?:if[ \t]+exists[ \t]+)?(?:public\.)?("?[A-Za-z_][\w]*"?)[ \t]*\(/gim;
+const ALTER_RE = /^[ \t]*alter[ \t]+(?:function|procedure)[ \t]+(?:if[ \t]+exists[ \t]+)?(?:public\.)?("?[A-Za-z_][\w]*"?)[ \t]*\(/gim;
 
-// Definitions in one migration's text, in order: {name, nargs, body} or {drop: name}. Lines that start with `--` never match.
+// Definitions in one migration's text, in order: {name, nargs, body}, {drop: name} or {rename: name, nargs, to}. Lines that start with `--` never match.
 export function parseMigration(sql) {
   const events = [];
   for (const m of sql.matchAll(CREATE_RE)) {
@@ -87,6 +96,11 @@ export function parseMigration(sql) {
     events.push({ at: m.index, name: unq(m[1]), nargs: countArgs(sql.slice(open + 1, close)), body: tail.slice(q.index + q[0].length, end) });
   }
   for (const m of sql.matchAll(DROP_RE)) events.push({ at: m.index, drop: unq(m[1]) });
+  for (const m of sql.matchAll(ALTER_RE)) {
+    const open = m.index + m[0].length - 1, close = matchParen(sql, open);
+    const to = close < 0 ? null : /^\s*rename\s+to\s+("?[A-Za-z_]\w*"?)/i.exec(sql.slice(close + 1));
+    if (to) events.push({ at: m.index, rename: unq(m[1]), nargs: countArgs(sql.slice(open + 1, close)), to: unq(to[1]) });
+  }
   return events.sort((a, b) => a.at - b.at);
 }
 
@@ -96,6 +110,11 @@ export function latestDefinitions(files) {
   for (const { file, sql } of files) {
     for (const e of parseMigration(sql)) {
       if (e.drop) { for (const k of [...defs.keys()]) if (defs.get(k).name === e.drop) defs.delete(k); continue; }
+      if (e.rename) { // the body goes on under the new name
+        const k = `${e.rename}/${e.nargs}`, d = defs.get(k);
+        if (d) { defs.delete(k); defs.set(`${e.to}/${e.nargs}`, { ...d, name: e.to }); }
+        continue;
+      }
       defs.set(`${e.name}/${e.nargs}`, { name: e.name, nargs: e.nargs, body: e.body, file });
     }
   }
@@ -181,8 +200,117 @@ function fetchLive() {
   throw new Error('no live source: set DATABASE_URL, or SUPABASE_ACCESS_TOKEN, or pass --live-json FILE');
 }
 
+// One short read: digests, never bodies. The empty search_path makes every argument type print with its schema.
+// bat_regex: the BaT listing pattern used as a regular expression with its dot unescaped, which misses
+// idx_vehicle_events_bat_lot_slug (2026-12-24). bat_text: the same text anywhere, normally a LIKE or a URL.
+export const DIGEST_SQL = `begin read only; set local statement_timeout = '10s'; set local search_path = '';
+  select p.proname as name, p.pronargs::int as nargs, pg_catalog.pg_get_function_identity_arguments(p.oid) as args,
+         pg_catalog.md5(p.prosrc) as md5,
+         p.prosrc ~ 'bringatrailer[.]com/listing/[^''[:space:]]*[[(+*]' as bat_regex,
+         pg_catalog.strpos(p.prosrc, 'bringatrailer.com/listing') > 0 as bat_text
+    from pg_catalog.pg_proc p
+   where p.pronamespace = 'public'::pg_catalog.regnamespace and p.prokind in ('f', 'p')
+     and not exists (select 1 from pg_catalog.pg_depend d
+                      where d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass and d.objid = p.oid and d.deptype = 'e');
+  commit;`;
+
+const short = (h) => (h ? h.slice(0, 12) : '-');
+const namesFn = (sql, name) => new RegExp(`(?<![\\w$])${name.replace(/[^\w]/g, '\\$&')}(?![\\w$])`, 'i').test(sql);
+const PATCHES = /pg_get_functiondef/i; // a migration that edits the live body has no body of its own to compare with
+
+// rows: DIGEST_SQL's. accepted: Map "name(args)" -> {live, repo}, 12-hex. files: every deployed migration {file, sql}.
+// added: Set of the files deployed since `accepted` was written. Returns {fail: [{key, why, ...}], patched, known, next}.
+export function judge({ rows, files, accepted, added }) {
+  const defs = latestDefinitions(files);
+  const renames = files.filter((f) => added.has(f.file)).flatMap((f) => parseMigration(f.sql)).filter((e) => e.rename);
+  const fail = [], patched = [], next = new Map();
+  let known = 0;
+  for (const r of rows) {
+    const key = `${r.name}(${r.args})`, live = short(r.md5);
+    const def = defs.get(`${r.name}/${r.nargs}`);
+    const repo = def ? short(md5(def.body)) : '-';
+    const from = renames.findLast((e) => e.to === r.name && e.nargs === r.nargs)?.rename;
+    const was = accepted.get(key) ?? (from && accepted.get(`${from}(${r.args})`)); // a listed function stays listed under its new name
+    const patchers = files.filter((f) => added.has(f.file) && PATCHES.test(f.sql) && namesFn(f.sql, r.name));
+    const no = (why) => { fail.push({ key, why, live, was: was?.live, file: def?.file }); if (was) next.set(key, was); };
+    if (r.bat_regex) fail.push({ key, why: 'BaT listing pattern used as a regular expression without the backslash', live, file: def?.file });
+    if (live === repo) {
+      // A listed function holds a later patch. Back at the older CREATE body with no migration behind it: the patch is lost.
+      if (was && was.live !== live && was.repo === repo && !patchers.length) no('went back to an older migration body; a later patch is gone');
+      continue;
+    }
+    if (was && was.live === live && was.repo === repo) { known++; next.set(key, was); continue; }
+    if (patchers.length) { patched.push({ key, live, file: patchers.at(-1).file }); next.set(key, { live, repo }); continue; }
+    if (was && was.live === live) no('a migration redefined it and the live body did not change');
+    else if (was) no('live body changed with no migration behind it');
+    else no(def ? 'live body differs from its latest migration' : 'no migration creates it');
+  }
+  return { fail, patched, known, next };
+}
+
+export function parseAccepted(text) {
+  const commit = /^# commit ([0-9a-f]{40})$/m.exec(text)?.[1];
+  if (!commit) throw new Error('the accepted list has no "# commit <sha>" line');
+  const map = new Map();
+  for (const l of text.split('\n')) {
+    if (!l || l.startsWith('#')) continue;
+    const [key, live, repo] = l.split('\t');
+    if (!/^[0-9a-f]{12}$/.test(live || '') || !/^([0-9a-f]{12}|-)$/.test(repo || '')) throw new Error(`bad line in the accepted list: ${key}`);
+    map.set(key, { live, repo });
+  }
+  return { commit, map };
+}
+export function formatAccepted(map, commit) {
+  const lines = [...map].map(([k, v]) => `${k}\t${v.live}\t${v.repo}`).sort();
+  return `# Live public functions whose body is not the one in supabase/migrations. Columns: function, md5(prosrc), md5 of the\n# latest migration body (- when no migration creates it), 12 hex each. Made by function-drift-check.mjs --write-accepted.\n# commit ${commit}\n${lines.join('\n')}\n`;
+}
+
+function git(...args) {
+  const r = spawnSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, cwd: path.dirname(fileURLToPath(import.meta.url)) });
+  if (r.status !== 0) throw new Error(`git ${args[0]} failed: ${r.stderr.trim().split('\n')[0]}`);
+  return r.stdout.trim();
+}
+const migrationsAt = (sha) => git('ls-tree', '--full-tree', '--name-only', sha, 'supabase/migrations/').split('\n').map((f) => path.basename(f));
+
+async function newDrift(opt) {
+  let rows;
+  if (opt.liveDigests) rows = JSON.parse(readFileSync(opt.liveDigests, 'utf8'));
+  else {
+    const { dbRows, closeDb } = await import('./db-transport.mjs');
+    try { rows = await dbRows(DIGEST_SQL); } finally { await closeDb(); }
+  }
+  // An empty or partial read must not look like a clean one.
+  if (!Array.isArray(rows) || rows.length < opt.minRows || rows.some((r) => !r.name || !/^[0-9a-f]{32}$/.test(r.md5))) throw new Error('the live read did not return the function list');
+  const commit = git('rev-parse', `${opt.commit}^{commit}`);
+  const files = loadMigrations(opt.migrations);
+  const seed = opt.accepted ? parseAccepted(readFileSync(opt.accepted, 'utf8')) : null;
+  const before = new Set(seed ? migrationsAt(seed.commit) : []);
+  const added = new Set(seed ? migrationsAt(commit).filter((f) => !before.has(f)) : []);
+  const res = judge({ rows, files, accepted: seed?.map ?? new Map(), added });
+  if (!seed) {
+    // First list: everything that differs today, whatever the reason.
+    const defs = latestDefinitions(files);
+    for (const r of rows) {
+      const d = defs.get(`${r.name}/${r.nargs}`), repo = d ? short(md5(d.body)) : '-';
+      if (short(r.md5) !== repo) res.next.set(`${r.name}(${r.args})`, { live: short(r.md5), repo });
+    }
+  }
+  if (opt.writeAccepted) writeFileSync(opt.writeAccepted, formatAccepted(res.next, commit));
+  const text = rows.filter((r) => r.bat_text);
+  console.log(`live functions ${rows.length}; differing and already listed ${res.known}; migrations added since the list ${added.size}`);
+  console.log(`patched by one of those migrations: ${res.patched.length}`);
+  for (const p of res.patched) console.log(`  ${p.key}  live=${p.live}  ${p.file}`);
+  console.log(`contain bringatrailer.com/listing without the backslash: ${text.length}, as a regular expression: ${rows.filter((r) => r.bat_regex).length}`);
+  for (const r of text) console.log(`  ${r.name}(${r.args})${r.bat_regex ? '  REGULAR EXPRESSION' : ''}`);
+  if (!seed) { console.log(`listed ${res.next.size}: ${[...res.next.values()].filter((v) => v.repo !== '-').length} differ from their migration, ${[...res.next.values()].filter((v) => v.repo === '-').length} have none`); return 0; }
+  console.log(`NEW DRIFT: ${res.fail.length}`);
+  for (const f of res.fail) console.log(`  ${f.key}  ${f.why}  live=${f.live}${f.was ? ` listed=${f.was}` : ''}${f.file ? `  ${f.file}` : ''}`);
+  if (res.fail.length) console.log('Fix: add a migration that records the live body or restores the repo body. To accept instead, regenerate scripts/ci/function-drift-accepted.tsv with --write-accepted.');
+  return res.fail.length ? 1 : 0;
+}
+
 async function main(argv) {
-  const opt = { migrations: path.join(path.dirname(fileURLToPath(import.meta.url)), '../../supabase/migrations'), strict: false, json: false, liveJson: null, liveDigests: null, markdown: null };
+  const opt = { migrations: path.join(path.dirname(fileURLToPath(import.meta.url)), '../../supabase/migrations'), strict: false, json: false, liveJson: null, liveDigests: null, markdown: null, accepted: null, writeAccepted: null, commit: 'HEAD', minRows: 1000 };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--strict') opt.strict = true;
     else if (argv[i] === '--json') opt.json = true;
@@ -190,9 +318,14 @@ async function main(argv) {
     else if (argv[i] === '--live-json') opt.liveJson = argv[++i];
     else if (argv[i] === '--live-digests') opt.liveDigests = argv[++i];
     else if (argv[i] === '--markdown') opt.markdown = argv[++i];
+    else if (argv[i] === '--accepted') opt.accepted = argv[++i];
+    else if (argv[i] === '--write-accepted') opt.writeAccepted = argv[++i];
+    else if (argv[i] === '--commit') opt.commit = argv[++i];
+    else if (argv[i] === '--min-rows') opt.minRows = Number(argv[++i]);
     else { console.error(`unknown argument ${argv[i]}`); return 2; }
   }
   try {
+    if (opt.accepted || opt.writeAccepted) return await newDrift(opt);
     const live = opt.liveDigests ? fromDigests(JSON.parse(readFileSync(opt.liveDigests, 'utf8')))
       : opt.liveJson ? JSON.parse(readFileSync(opt.liveJson, 'utf8')) : await fetchLive();
     const defs = latestDefinitions(loadMigrations(opt.migrations));

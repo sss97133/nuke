@@ -89,28 +89,16 @@ enum ExploreBrowseDensity {
 }
 
 /// The smallest size a card may be drawn at, in points per card millimetre: the least `proven_min_pt_per_mm` among
-/// card_density_steps. One cached read; the built-in copy holds until it answers or when it fails.
+/// card_density_steps, in the read the cards share; the built-in copy holds until it answers or when it fails.
+@MainActor
 enum ExploreBrowseFloor {
     /// The thumb step's measured size (migration 20261204150500: the Duo cover screen, 180 pt, 2.86 pt/mm).
     nonisolated static let builtIn: CGFloat = 2.86
-    private static var table: CGFloat?
-    private static var loading: Task<CGFloat?, Never>?
-    private struct Row: Decodable { let proven_min_pt_per_mm: Double? }
 
-    static var current: CGFloat { table ?? builtIn }
+    static var current: CGFloat { floor(of: (CardDensityStepRow.read.table ?? []).map(\.proven_min_pt_per_mm)) ?? builtIn }
 
     static func load() async -> CGFloat {
-        if let table { return table }
-        if let loading { return await loading.value ?? builtIn }
-        let t = Task { () -> CGFloat? in
-            let rows: [Row]? = try? await SupabaseService.client.from("card_density_steps")
-                .select("proven_min_pt_per_mm").execute().value
-            return floor(of: (rows ?? []).map(\.proven_min_pt_per_mm))
-        }
-        loading = t
-        let read = await t.value
-        loading = nil
-        if let read { table = read }
+        _ = await CardDensityStepRow.read.rows()
         return current
     }
 
@@ -135,6 +123,19 @@ final class ExploreBrowseAnchors {
     var origin: CGPoint = .zero
     /// The scroll's frame on the screen.
     var viewport: CGRect = .zero
+
+    /// Reuse pinch geometry after layout settles. Lazy preloading and a sliver at the edge do not
+    /// count as seeing a car, nor does a card still holding its frame from an earlier density.
+    func visibleCards(columns: Int) -> Set<String> {
+        guard !viewport.isEmpty else { return [] }
+        return Set(frames.compactMap { id, frame in
+            guard frame.columns == columns, !frame.rect.isEmpty else { return nil }
+            let onScreen = frame.rect.intersection(viewport)
+            guard !onScreen.isEmpty, onScreen.width * onScreen.height >= frame.rect.width * frame.rect.height / 2
+            else { return nil }
+            return id
+        })
+    }
 
     /// The frames drawn at `columns` that are on screen now (a card scrolled away keeps its last frame).
     private func shown(columns: Int) -> [String: CGRect] {

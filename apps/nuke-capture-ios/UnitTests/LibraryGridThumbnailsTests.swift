@@ -3,12 +3,41 @@ import XCTest
 @testable import NukeCapture
 
 final class LibraryGridThumbnailsTests: XCTestCase {
+    func testDayOpeningCannotCancelTheSamePhotosNewRead() {
+        var tiles = LibraryTileReaders()
+        let old = UUID(), new = UUID()
+        tiles.add("a", reader: old)
+        tiles.add("a", reader: new)
+        tiles.add("a", reader: new)
+        tiles.add("b", reader: old)
+        XCTAssertFalse(tiles.release("a", reader: old))
+        XCTAssertFalse(tiles.release("a", reader: old))
+        XCTAssertTrue(tiles.release("b", reader: old))
+        XCTAssertTrue(tiles.release("a", reader: new))
+        XCTAssertFalse(tiles.release("a", reader: new))
+    }
+
     func testShiftedDayOrAlbumIndexCannotPassAsTheExpectedPhoto() {
         let photo = LibraryGridKey(identifier: "A", modified: nil, expectedID: "A")
         XCTAssertNotNil(photo)
         XCTAssertNil(LibraryGridKey(identifier: "B", modified: nil, expectedID: "A"))
         XCTAssertNotEqual(photo, LibraryGridKey(identifier: "B", modified: nil, expectedID: nil))
         XCTAssertNotEqual(photo, LibraryGridKey(identifier: "A", modified: Date(timeIntervalSince1970: 1), expectedID: nil))
+    }
+
+    @MainActor
+    func testOpeningOrRestoringAGridDoesNotStartPrefetch() {
+        let preheater = LibraryGridPreheater()
+        let fetch = NSObject()
+        var updates: [Int] = []
+        for (old, next): (Int?, Int?) in [(nil, 0), (0, 0), (0, nil), (nil, 200)] {
+            preheater.follow(from: old, to: next, in: fetch) { updates.append($0) }
+        }
+        XCTAssertTrue(updates.isEmpty)
+        for index in 201...215 {
+            preheater.follow(from: index - 1, to: index, in: fetch) { updates.append($0) }
+        }
+        XCTAssertEqual(updates, [201, 213])
     }
 
     @MainActor
@@ -26,6 +55,25 @@ final class LibraryGridThumbnailsTests: XCTestCase {
         XCTAssertEqual(updates.suffix(2), [96, 720])
         preheater.advance(to: 720, in: NSObject()) { updates.append($0) }
         XCTAssertEqual(updates.suffix(2), [720, 720])
+    }
+
+    @MainActor
+    func testUnavailableThumbnailCanRecoverAndLateNilCannotEraseThePhoto() async {
+        let loader = LibraryThumbLoader()
+        var deliver: ((UIImage?) -> Void)?
+        loader.load { callback in deliver = callback; callback(nil); return 1 }
+        await drainCallbacks()
+        XCTAssertTrue(loader.unavailable)
+        let actual = UIImage()
+        deliver?(actual)
+        deliver?(nil)
+        await drainCallbacks()
+        XCTAssertFalse(loader.unavailable)
+        XCTAssertTrue(loader.image === actual)
+        loader.cancel { _ in deliver?(nil) }
+        await drainCallbacks()
+        XCTAssertFalse(loader.unavailable)
+        XCTAssertNil(loader.image)
     }
 
     @MainActor

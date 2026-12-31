@@ -116,34 +116,19 @@ enum CardStatePick {
     }
 }
 
-/// card_state_marks, read once per launch like card_frame_zones. `current` is the table's rows once read, else the
+/// card_state_marks, read once per launch like card_frame_zones. `load` is the table's rows once read, else the
 /// built-in copy of the same rows (a failed or empty read never replaces it, and is never cached as the table).
 @MainActor
 enum CardStateMarks {
-    private(set) static var table: [CardStateMark]?
-    private static var loading: Task<[CardStateMark], Never>?
-    /// When the last read failed or came back empty: no card asks again for ten minutes (the built-in rows print).
-    private static var missedAt: Date?
-
-    static var current: [CardStateMark] { table ?? builtIn }
-
-    static func load() async -> [CardStateMark] {
-        if let table { return table }
-        if let missedAt, Date().timeIntervalSince(missedAt) < 600 { return builtIn }
-        if let loading { return await loading.value }
-        let t = Task { () -> [CardStateMark] in
-            (try? await SupabaseService.client.from("card_state_marks")
-                .select("state_key,ord,label,symbol,rule,reader,reasoning")
-                .is("retired_at", value: nil)
-                .order("ord")
-                .execute().value) ?? []
-        }
-        loading = t
-        let rows = await t.value
-        loading = nil
-        if rows.isEmpty { missedAt = Date() } else { table = rows; missedAt = nil }
-        return current
+    private static let read = CardSettingsRead<CardStateMark> {
+        try await SupabaseService.client.from("card_state_marks")
+            .select("state_key,ord,label,symbol,rule,reader,reasoning")
+            .is("retired_at", value: nil)
+            .order("ord")
+            .execute().value
     }
+
+    static func load() async -> [CardStateMark] { await read.rows() ?? builtIn }
 
     /// The mark for a key: the table's row, else the built-in row.
     nonisolated static func mark(_ key: String, in rows: [CardStateMark]) -> CardStateMark? {
@@ -308,12 +293,12 @@ extension CardKit {
 
     /// The venue's mark (NukeSourceLogo) at a line's height, its name when no mark is known or until it loads; a tap
     /// opens the source sheet. `prefix` prints before it ("Photo").
-    func sourceMark(height: CGFloat, prefix: String? = nil, uppercased: Bool = false) -> some View {
+    func sourceMark(height: CGFloat, on ground: ColorScheme, prefix: String? = nil, uppercased: Bool = false) -> some View {
         let name = print.item.source
         return zone("source", HStack(spacing: mm(0.6)) {
             if let prefix { Text(prefix).lineLimit(1) }
             if let url = print.item.sourceLogoURL {
-                NukeSourceLogo(url: url, name: name, height: mm(height), plainFallback: true, bare: true)
+                NukeSourceLogo(url: url, name: name, height: mm(height), maxWidth: mm(16), ground: ground)
             } else {
                 Text(uppercased ? name.uppercased() : name).lineLimit(1)
             }

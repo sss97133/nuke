@@ -37,7 +37,7 @@ const CAP = 500;
  * retained; each consumer must bind the returned observation to its vehicle. */
 export function readImageWitnesses(imageId: string, signal: AbortSignal) {
   return supabase.from('observation_witnesses').select(`witness_role,
-    observation:vehicle_observations!observation_id(
+    observation:vehicle_observations_read!observation_id(
       id, vehicle_id, kind, observed_at, content_text, structured_data, is_superseded, superseded_by, extraction_method
     )`).eq('image_id', imageId).abortSignal(signal).limit(100);
 }

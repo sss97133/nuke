@@ -31,6 +31,7 @@ struct ReceiptEvidenceDocument: Decodable {
     let link_basis: String?
     let currency: String?
     let lines: [ReceiptEvidenceLine]
+    var vendor: String? = nil
 
     var currencyText: String {
         guard let currency, currency.range(of: "^[A-Z]{3}$", options: .regularExpression) != nil else {
@@ -268,7 +269,7 @@ enum ReceiptEvidenceReaders {
         }
     }
 
-    static func load(receipt id: UUID, vehicle: UUID, reads: Reads = Reads(),
+    static func load(receipt id: UUID, vehicle: UUID, expectedDay: String? = nil, reads: Reads = Reads(),
                      account: () -> String? = { SupabaseService.currentUserId }) async -> JobLoad<ReceiptEvidence> {
         let requestedAccount = account()
         func current() throws {
@@ -283,6 +284,9 @@ enum ReceiptEvidenceReaders {
             }
             guard let date = link.page_date, validDay(date) else {
                 return unavailable("The receipt's page date is unknown. Its items cannot be resolved by the current source reader.")
+            }
+            if let expectedDay, expectedDay != date {
+                return unavailable("This document is no longer linked to the day you opened.")
             }
             let day = try await reads.day(vehicle, date)
             try current()
@@ -325,9 +329,99 @@ enum ReceiptEvidenceReaders {
     }
 }
 
+/// Day totals count current document links. They say nothing about the number
+/// of pages, what was paid or whether this viewer may see an attachment.
+/// Keep only the menu here. Each detail rechecks access, membership and date.
+struct GarageDocument: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let kind: String?
+    let lines: Int
+
+    @MainActor static func menu(_ result: ReceiptEvidenceDay, on date: String) -> [GarageDocument]? {
+        guard result.tied, result.date == date, ReceiptEvidenceReaders.validDay(date),
+              result.documents.allSatisfy({ $0.date == date }),
+              Set(result.documents.map(\.receipt_id)).count == result.documents.count else { return nil }
+        return result.documents.enumerated().map { n, d in
+            let vendor = NukeDisplay.text(d.vendor)
+            let kind = NukeDisplay.text(d.document_kind).map(JobWords.humanize)
+            return GarageDocument(id: d.receipt_id, name: vendor ?? kind ?? "Document \(n + 1)",
+                                  kind: vendor == nil ? nil : kind, lines: d.lines.count)
+        }
+    }
+}
+
+struct GarageDocumentRows: View {
+    let vehicle: UUID
+    let date: String
+    let count: Int
+
+    private enum StateOfRead {
+        case loading, withheld, failed, ready([GarageDocument])
+    }
+    @EnvironmentObject private var session: SessionStore
+    @State private var state: StateOfRead = .loading
+    @State private var retry = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("\(count) document\(count == 1 ? "" : "s") recorded", systemImage: "doc")
+                .font(.subheadline.weight(.semibold))
+            switch state {
+            case .loading: ProgressView("Loading documents…")
+            case .failed: Text("Couldn’t load the documents.")
+            case .withheld: Text("Document details are unavailable for this account or date.")
+            case .ready(let rows):
+                if rows.isEmpty {
+                    Text("There are no longer any documents available on this day.")
+                } else if count != rows.count {
+                    Text("\(rows.count) available now").foregroundStyle(.secondary)
+                }
+                ForEach(rows) { row in
+                    NavigationLink {
+                        ReceiptEvidenceView(receiptId: row.id, vehicleId: vehicle, expectedDay: date)
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(row.name).font(.body.weight(.medium))
+                                Text(NukeDisplay.joined([row.kind, NukeDisplay.count(row.lines, "item")]) ?? "")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .multilineTextAlignment(.leading)
+                            .padding(.vertical, 6)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.medium))
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("garage.document.\(row.id.uuidString.lowercased())")
+                }
+            }
+            if case .failed = state {
+                Button("Retry documents") { retry += 1 }.frame(minHeight: 44)
+            }
+        }
+        .font(.footnote)
+        .task(id: "\(vehicle)|\(date)|\(session.viewerId ?? "")|\(retry)") {
+            state = .loading
+            guard let viewer = session.viewerId, viewer == SupabaseService.currentUserId,
+                  ReceiptEvidenceReaders.validDay(date) else { state = .withheld; return }
+            do {
+                let read = try await ReceiptEvidenceReaders.Reads().day(vehicle, date)
+                guard !Task.isCancelled, viewer == session.viewerId, viewer == SupabaseService.currentUserId else { return }
+                if let menu = GarageDocument.menu(read, on: date) { state = .ready(menu) }
+                else { state = .withheld }
+            } catch {
+                if !Task.isCancelled { state = .failed }
+            }
+        }
+    }
+}
+
 struct ReceiptEvidenceView: View {
     let receiptId: UUID
     let vehicleId: UUID
+    var expectedDay: String? = nil
     var onInvalidated: () -> Void = {}
     @State private var state: JobLoad<ReceiptEvidence> = .loading
     @State private var generation = UUID()
@@ -343,10 +437,10 @@ struct ReceiptEvidenceView: View {
             }
         }
         .accessibilityIdentifier("receipt-evidence")
-        .navigationTitle("Receipt evidence")
+        .navigationTitle(documentTitle)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await reload() }
-        .task(id: "\(receiptId)|\(vehicleId)") {
+        .task(id: "\(receiptId)|\(vehicleId)|\(expectedDay ?? "")") {
             var account = SupabaseService.currentUserId
             await reload()
             for await _ in SupabaseService.client.auth.authStateChanges {
@@ -357,9 +451,17 @@ struct ReceiptEvidenceView: View {
         }
     }
 
+    private var documentTitle: String {
+        if expectedDay != nil, case .loaded(let evidence) = state {
+            return NukeDisplay.text(evidence.document.vendor)
+                ?? NukeDisplay.text(evidence.document.document_kind).map(JobWords.humanize) ?? "Document"
+        }
+        return expectedDay == nil ? "Receipt evidence" : "Document"
+    }
+
     private func reload() async {
         let request = UUID(); generation = request; state = .loading
-        let result = await ReceiptEvidenceReaders.load(receipt: receiptId, vehicle: vehicleId)
+        let result = await ReceiptEvidenceReaders.load(receipt: receiptId, vehicle: vehicleId, expectedDay: expectedDay)
         guard !Task.isCancelled, generation == request else { return }
         state = result
         if case .refused(let refusal) = result, refusal.kind == .unavailable { onInvalidated() }
@@ -372,17 +474,17 @@ struct ReceiptEvidenceContent: View {
     private var document: ReceiptEvidenceDocument { evidence.document }
 
     var body: some View {
-        Section("Recorded line items") {
-            Text("\(document.lines.count) lines returned by the current source reader. Original completeness is not established.")
-                .font(.caption).foregroundStyle(.secondary)
-            if document.lines.isEmpty { Text("No current line items returned. Older extraction text is not substituted.") }
+        let count = NukeDisplay.count(document.lines.count, "item")
+        let kind = NukeDisplay.text(document.document_kind).map(JobWords.humanize)
+        Section(NukeDisplay.joined([kind, count, document.date]) ?? count) {
+            if document.lines.isEmpty { Text("No line items are available for this document.") }
             ForEach(Array(document.lines.enumerated()), id: \.offset) { _, line in
                 VStack(alignment: .leading, spacing: 6) {
                     Text(line.description ?? "Description not recorded").textSelection(.enabled)
                     if let part = line.part_number { RootedValueView(label: "Part number", value: part, status: .attributed) }
-                    reading("Quantity", line.quantity)
-                    reading("Unit price", line.unit_price)
-                    reading("Line amount", line.amount)
+                    if let quantity = line.quantity { reading("Quantity", quantity) }
+                    if let price = line.unit_price { reading("Unit price", price) }
+                    if let amount = line.amount { reading("Line amount", amount) }
                     if let hours = line.hours { reading("Recorded hours", hours) }
                     if let performer = line.performer { RootedValueView(label: "Performer reading", value: performer, status: .attributed) }
                     if let date = line.line_date { RootedValueView(label: "Recorded line date", value: date, status: .attributed) }
@@ -396,7 +498,7 @@ struct ReceiptEvidenceContent: View {
             }
             RootedValueView(label: "Currency", value: document.currencyText, status: .recorded)
         }
-        Section("Source and qualification") {
+        Section("Source") {
             if let kind = document.document_kind { RootedValueView(label: "Document kind", value: JobWords.humanize(kind), status: .recorded) }
             if let date = document.date { RootedValueView(label: "Page date", value: date, status: .attributed) }
             if let basis = document.date_source { RootedValueView(label: "Date source", value: JobWords.humanize(basis), status: .recorded) }
@@ -404,10 +506,10 @@ struct ReceiptEvidenceContent: View {
             if let basis = document.date_basis, basis != .null {
                 DisclosureGroup("Recorded date evidence") { Text(basis.text).font(.caption).textSelection(.enabled) }
             }
-            Text("These are recorded document readings. They do not establish payment, allocation, installation, or who performed work. Investment totals are not reconciled here. Original pages are not opened here.")
+            Text("The items may be incomplete. They do not establish payment, allocation, installation or who did the work. Nuke shows the recorded details here. The original pages and investment totals are separate.")
                 .font(.caption).foregroundStyle(.secondary)
             if evidence.work == nil {
-                Text("Proposed work context unavailable in this read.").font(.caption).foregroundStyle(.secondary)
+                Text("Work details are unavailable.").font(.caption).foregroundStyle(.secondary)
             }
         }
         Section {

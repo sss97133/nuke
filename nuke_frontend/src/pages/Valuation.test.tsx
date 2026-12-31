@@ -84,6 +84,21 @@ describe('comparison evidence revisions in the actual page', () => {
     expect(panel?.textContent).toContain('percentile: 75.0 → 65.0');
     expect(fixture.rpc).toHaveBeenCalledTimes(2);
   });
+  it('asks once more after a timeout, and only after a timeout', async () => {
+    const timeout = { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } };
+    fixture.rpc.mockResolvedValueOnce(timeout);
+    await render();
+    expect(fixture.rpc).toHaveBeenCalledTimes(2);
+    expect(fixture.rpc.mock.calls[1]).toEqual(fixture.rpc.mock.calls[0]);
+    expect(container.textContent).not.toContain('took too long to load');
+    fixture.rpc.mockClear(); fixture.rpc.mockResolvedValueOnce(timeout).mockResolvedValueOnce(timeout);
+    await submit();
+    expect(fixture.rpc).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('took too long to load');
+    fixture.rpc.mockClear(); fixture.rpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'permission denied' } });
+    await submit();
+    expect(fixture.rpc).toHaveBeenCalledTimes(1);
+  });
   it('preserves the last successful pair after a failed refresh and clears it for another requested cohort', async () => {
     fixture.rpc.mockResolvedValueOnce({ data: evidence(11), error: null }).mockResolvedValueOnce({ data: evidence(), error: null });
     await render(); await submit();
@@ -221,13 +236,13 @@ describe('qualified cohort sale-price reader UI', () => {
     expect(container.querySelector('.source-sales')).not.toBeNull();
   });
   it('explains a source-reader timeout without exposing SQL or inventing a comparison', async () => {
-    fixture.rpc.mockResolvedValueOnce({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } });
+    fixture.rpc.mockResolvedValue({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } });
     await render();
     expect(container.querySelector('[role=alert]')?.textContent).toContain('Choose a narrower year, model or sales window');
     expect(container.textContent).toContain('No new comparison was produced');
     expect(container.textContent).not.toContain('canceling statement');
     expect(container.querySelector('.source-sales')).toBeNull();
-    expect(fixture.rpc).toHaveBeenCalledTimes(1);
+    expect(fixture.rpc).toHaveBeenCalledTimes(2);
   });
   it('retains the existing all-years action when no source sale qualifies, without rendering an empty price graph', async () => {
     fixture.rpc.mockResolvedValue({ data: evidence(0), error: null }); await render();

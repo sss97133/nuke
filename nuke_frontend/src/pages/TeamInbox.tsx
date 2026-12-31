@@ -1,25 +1,10 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { type InboxEmail, useInboxReply } from '../hooks/useInboxReply';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../hooks/useAuth';
-
+import './InboxReplies.css';
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-type InboxEmail = {
-  id: string;
-  email_id: string;
-  from_address: string;
-  from_name: string | null;
-  to_address: string;
-  subject: string;
-  body_text: string | null;
-  body_html: string | null;
-  attachments: any[];
-  status: 'unread' | 'read' | 'replied' | 'archived' | 'spam';
-  received_at: string;
-  replied_at: string | null;
-  replied_by: string | null;
-};
 
 type AgentMessage = {
   id: string;
@@ -264,11 +249,8 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | 'unread' | 'read' | 'replied' | 'archived'>('all');
   const [mailboxFilter, setMailboxFilter] = useState<string>('all');
-  const [replyText, setReplyText] = useState('');
-  const [sending, setSending] = useState(false);
   const [counts, setCounts] = useState<Record<string, { total: number; unread: number }>>({});
   const [countsUnavailable, setCountsUnavailable] = useState(false);
-  const [showMobileDetail, setShowMobileDetail] = useState(false);
 
   const fetchEmails = useCallback(async () => {
     setLoading(true);
@@ -320,14 +302,13 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
 
   const openEmail = async (email: InboxEmail) => {
     setSelected(email);
-    setReplyText('');
-    setShowMobileDetail(true);
     if (email.status === 'unread') {
       await supabase
         .from('contact_inbox')
         .update({ status: 'read', read_at: new Date().toISOString() })
-        .eq('id', email.id);
-      setEmails(prev => prev.map(e => e.id === email.id ? { ...e, status: 'read' } : e));
+        .eq('id', email.id)
+        .eq('status', 'unread');
+      setEmails(prev => prev.map(e => e.id === email.id && e.status === 'unread' ? { ...e, status: 'read' } : e));
       fetchCounts();
     }
   };
@@ -346,32 +327,19 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
     fetchCounts();
   };
 
-  const sendReply = async () => {
-    if (!selected || !replyText.trim()) return;
-    setSending(true);
-    try {
-      const res = await supabase.functions.invoke('reply-email', {
-        body: { inbox_id: selected.id, reply_text: replyText },
-      });
-      if (res.error) throw res.error;
-      setSelected(prev => prev ? { ...prev, status: 'replied' } : null);
-      setEmails(prev => prev.map(e => e.id === selected.id ? { ...e, status: 'replied' as const } : e));
-      setReplyText('');
-      fetchCounts();
-    } catch (err) {
-      console.error('Reply failed:', err);
-      alert('Failed to send reply');
-    } finally {
-      setSending(false);
-    }
-  };
+  const { replyText, setReplyText, sending, canSend, sendReply, notice, checkRecord } =
+    useInboxReply(selected?.id, id => {
+      setSelected(prev => prev?.id === id ? { ...prev, status: 'replied' } : prev);
+      setEmails(prev => prev.map(e => e.id === id ? { ...e, status: 'replied' as const } : e));
+      void fetchCounts();
+    });
 
   const mailboxesWithEmails = Object.keys(counts).filter(addr =>
     alertsOnly ? addr.includes('alerts') : !addr.includes('alerts')
   ).sort();
 
   return (
-    <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
+    <div className="inbox-mail-view inbox-team" data-open={!!selected} style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
       {/* ── Middle pane: email list (360px) ── */}
       <div
         className="inbox-middle-pane"
@@ -577,7 +545,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
               background: 'var(--surface)',
             }}>
               {/* Sender row */}
-              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+              <div className="inbox-sender" style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
                 <SenderAvatar name={selected.from_name} email={selected.from_address} size={48} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text)', lineHeight: 1.2 }}>
@@ -588,7 +556,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
                   </div>
                 </div>
                 {/* Actions */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <div className="inbox-actions" style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                   <StatusBadge status={selected.status} />
                   {!alertsOnly && (
                     <>
@@ -718,7 +686,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
             })()}
 
             {/* Email body */}
-            <div style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
+            <div className="inbox-message-body" style={{ flex: 1, overflow: 'auto', padding: '20px 24px' }}>
               {selected.body_html ? (
                 <div
                   className="email-body"
@@ -752,7 +720,7 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: 6, fontFamily: 'var(--font-mono)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
                     Attachments ({selected.attachments.length})
                   </div>
-                  {selected.attachments.map((att: any, i: number) => (
+                  {selected.attachments.map((att, i) => (
                     <div key={i} style={{ fontSize: '13px', color: 'var(--text)', padding: '2px 0' }}>
                       {att.filename} <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>({att.content_type})</span>
                     </div>
@@ -761,9 +729,9 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
               )}
 
               {/* Image attachment thumbnails */}
-              {selected.attachments?.filter((a: any) => a.content_type?.startsWith('image/') && a.url).length > 0 && (
+              {selected.attachments?.filter(a => a.content_type?.startsWith('image/') && a.url).length > 0 && (
                 <div style={{ padding: '12px 0', borderTop: '1px solid var(--border)', display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: 12 }}>
-                  {selected.attachments.filter((a: any) => a.content_type?.startsWith('image/') && a.url).map((att: any, i: number) => (
+                  {selected.attachments.filter(a => a.content_type?.startsWith('image/') && a.url).map((att, i) => (
                     <a key={i} href={att.url} target="_blank" rel="noopener noreferrer">
                       <img
                         src={att.url}
@@ -801,20 +769,30 @@ function EmailsTab({ alertsOnly = false }: { alertsOnly?: boolean }) {
                     lineHeight: 1.5,
                   }}
                 />
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                {notice && (
+                  <div role="status" className="k-body">
+                    {notice}
+                    {checkRecord && (
+                      <button type="button" disabled={sending} onClick={checkRecord} className="btn-base">
+                        Check record
+                      </button>
+                    )}
+                  </div>
+                )}
+                <div className="inbox-reply-actions" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
                   <span style={{ fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
                     Sending from {selected.to_address}
                   </span>
                   <button
                     onClick={sendReply}
-                    disabled={sending || !replyText.trim()}
+                    disabled={!canSend}
                     style={{
                       padding: '7px 20px',
                       fontSize: '13px',
                       fontWeight: 600,
-                      background: replyText.trim() && !sending ? 'var(--accent)' : 'var(--surface-hover)',
-                      color: replyText.trim() && !sending ? 'var(--bg)' : 'var(--text-muted)',
-                      border: 'none', cursor: replyText.trim() && !sending ? 'pointer' : 'default',
+                      background: canSend ? 'var(--accent)' : 'var(--surface-hover)',
+                      color: canSend ? 'var(--bg)' : 'var(--text-muted)',
+                      border: 'none', cursor: canSend ? 'pointer' : 'default',
                       transition: 'background 0.1s',
                       letterSpacing: '0.01em',
                     }}
@@ -1424,8 +1402,6 @@ export default function TeamInbox() {
       {/* Scoped styles for responsive behavior + email body rendering */}
       <style>{`
         @media (max-width: 768px) {
-          .inbox-middle-pane { width: 100% !important; max-width: 100% !important; min-width: 0 !important; border-right: none !important; }
-          .inbox-detail-pane { display: none !important; }
           .inbox-left-sidebar { display: none !important; }
           .inbox-mobile-tabbar { display: flex !important; }
         }

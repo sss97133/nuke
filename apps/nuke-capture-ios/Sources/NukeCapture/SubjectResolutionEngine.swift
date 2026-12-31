@@ -14,20 +14,12 @@ final class SubjectResolutionEngine: ObservableObject {
     @Published private(set) var providerNeedsReview = false
     @Published private(set) var isRunning = false
     private let defaults = UserDefaults.standard
+    private let store = SubjectResolutionStore(rows: .onDisk("nuke-subject-queue.sqlite"), legacy: .standard)
     private init() {}
 
     private func key(_ userId: String) -> String { "subjectResolution.\(SubjectResolutionQueue.method).\(userId.lowercased())" }
-    private func load(_ userId: String) throws -> SubjectResolutionQueue {
-        guard let data = defaults.data(forKey: key(userId)) else { return SubjectResolutionQueue() }
-        return try JSONDecoder().decode(SubjectResolutionQueue.self, from: data)
-    }
-    private func save(_ queue: SubjectResolutionQueue, _ userId: String) throws {
-        // The background uploader may acknowledge another frame during an awaited network read.
-        // Retain those new queue entries when this foreground attempt saves its older snapshot.
-        var merged = queue
-        merged.preserveAcknowledgements(from: try load(userId))
-        defaults.set(try JSONEncoder().encode(merged), forKey: key(userId))
-    }
+    private func load(_ userId: String) throws -> SubjectResolutionQueue { try store.load(key(userId)) }
+    private func save(_ queue: SubjectResolutionQueue, _ userId: String) throws { try store.save(queue, key(userId)) }
     private func stillOwnAccount(_ userId: String) -> Bool {
         guard let current = SupabaseService.currentUserId else { return false }
         return UUID(uuidString: current) == UUID(uuidString: userId) && UUID(uuidString: userId) != nil
@@ -335,6 +327,10 @@ final class SubjectResolutionEngine: ObservableObject {
                 let reason = response.refusal ?? "unspecified_refusal"
                 if reason == "source_needs_corresponding_view" {
                     queue.awaitCorrespondingView(reason: "Visual analysis needs another corresponding photo; the upload remains saved.")
+                } else if ["provider_unavailable", "provider_call_failed"].contains(reason), !batch.reuseOnly,
+                          SubjectProviderDiagnostic.serviceCannotStart(response.provider_diagnostics,
+                              coverage: response.provider_attempt_coverage) {
+                    queue.holdForService(reason: providerDiagnostic?.message ?? SubjectProviderDiagnostic.comparisonNotRunning, now: Date())
                 } else if ["source_not_ready", "provider_unavailable", "provider_call_failed", "required_input_unavailable"].contains(reason) {
                     let reuseOnly = SubjectResolutionQueue.retryRequiresRetainedReading(refusal: reason,
                         alreadyReuseOnly: batch.reuseOnly,

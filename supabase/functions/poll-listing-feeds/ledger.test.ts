@@ -701,3 +701,10 @@ Deno.test("optional lookup requests only the bounded candidate projection", asyn
     ["gt","current_price",0], ["order","witnessed_at",{ascending:false}], ["limit",256],
   ]);
 });
+
+Deno.test("a listing whose own vehicle is deleted is rescheduled like an identity reject, not fetched again every poll", () => {
+  const ingest: IngestOutcome = { status: "rejected", reason: "identity refused: the vehicle of lot https://a.test/1 is deleted" };
+  const w = ledgerWriteFor({ url: "u", feedId: "f", ingest, batch: { rows: new Map(), error: null }, now: NOW });
+  equal(w?.row.status, "failed");
+  equal(typeof w?.row.next_attempt_at, "string");
+});

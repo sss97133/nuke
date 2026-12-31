@@ -23,6 +23,11 @@
 // ancestor test. The operator dispatches the missing migrations by name, sets it to the commit production is
 // applied through, re-runs, and clears it; while it is set and unused each run warns.
 //
+// Gaps: GitHub can answer this list with runs missing. 2026-12-23 06:45Z run 51268835593 was given run 50687651243 of
+// 12-20 as the newest one that applied, and set out to re-apply 101 files that were already live (the first one refused,
+// so nothing was). run_number counts every run of the workflow, so the list is read unfiltered and each number between
+// this run and the base must be in it; otherwise it is read again, and after LIST_TRIES the step fails.
+//
 // Usage (in the workflow): BASE=$(node scripts/ci/deploy-base.mjs) ; prints one sha on stdout, notes on stderr, exit 1
 // when no safe base exists.
 
@@ -57,10 +62,19 @@ export async function selectBase(runs, stepsByRun, { currentRunId, currentCreate
 export function isAncestorStatus(status) { return status === 'ahead' || status === 'identical'; }
 
 export const MAX_PAGES = 3;
+export const LIST_TRIES = 3;
+
+// The run numbers missing between this run and the base (or, with no base, the oldest run listed).
+export function missingRunNumbers(seen, currentNumber, baseNumber) {
+  const floor = baseNumber ?? (seen.size ? Math.min(...seen) : 0);
+  const missing = [];
+  for (let n = currentNumber - 1; n > floor; n--) if (!seen.has(n)) missing.push(n);
+  return missing;
+}
 
 // api(path) -> parsed JSON (throws on HTTP errors). env: GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA, DEPLOY_BASE_SHA.
 // Returns { sha, notes: [], warnings: [] } or { error, notes: [] }.
-export async function resolveBase(api, env, { maxPages = MAX_PAGES } = {}) {
+export async function resolveBase(api, env, { maxPages = MAX_PAGES, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const { GITHUB_REPOSITORY: repo, GITHUB_RUN_ID: runId, GITHUB_SHA: head } = env;
   const escape = (env.DEPLOY_BASE_SHA || '').trim();
   const notes = []; const warnings = [];
@@ -78,13 +92,30 @@ export async function resolveBase(api, env, { maxPages = MAX_PAGES } = {}) {
         return jobs.flatMap((j) => j.steps || []);
       } catch { return null; }
     };
-    for (let page = 1; page <= maxPages && !out.sha; page++) {
-      const { workflow_runs: runs } = await api(
-        `/repos/${repo}/actions/workflows/supabase-deploy.yml/runs?branch=main&event=push&per_page=100&page=${page}`);
-      out = await selectBase(runs || [], stepsByRun, { currentRunId: runId, currentCreatedAt: current.created_at });
-      for (const s of out.skipped || []) notes.push(`run ${s.id} (${s.sha.slice(0, 9)}) applied nothing (${s.why}); its files ride this run`);
-      if (out.why && out.why.includes('unreadable')) break;
-      if (!runs || runs.length < 100) break;
+    for (let attempt = 1; ; attempt++) {
+      const seen = new Map(); // run_number -> id
+      const skipped = [];
+      out = { sha: null, why: NO_APPLIED_RUN };
+      for (let page = 1; page <= maxPages && !out.sha; page++) {
+        const { workflow_runs: runs } = await api(
+          `/repos/${repo}/actions/workflows/supabase-deploy.yml/runs?per_page=100&page=${page}`);
+        for (const r of runs || []) seen.set(r.run_number, r.id);
+        out = await selectBase(runs || [], stepsByRun, { currentRunId: runId, currentCreatedAt: current.created_at });
+        skipped.push(...(out.skipped || []));
+        if (out.why && out.why.includes('unreadable')) break;
+        if (!runs || runs.length < 100) break;
+      }
+      const baseNumber = out.sha ? [...seen].find(([, id]) => id === out.run)[0] : undefined;
+      const missing = missingRunNumbers(new Set(seen.keys()), current.run_number, baseNumber);
+      if (!Number.isInteger(current.run_number) || missing.length) {
+        const why = `GitHub's run list is missing ${missing.length} run(s) before #${current.run_number} (${missing.slice(0, 5).map((n) => `#${n}`).join(', ')})`;
+        if (attempt >= LIST_TRIES) return { error: `${why} after ${attempt} reads; nothing is applied. Re-run this job`, notes };
+        notes.push(`${why}; read ${attempt} of ${LIST_TRIES}`);
+        await wait(attempt * 10e3);
+        continue;
+      }
+      for (const s of skipped) notes.push(`run ${s.id} (${s.sha.slice(0, 9)}) applied nothing (${s.why}); its files ride this run`);
+      break;
     }
   } catch (e) {
     return { error: e.message, notes };
@@ -93,7 +124,7 @@ export async function resolveBase(api, env, { maxPages = MAX_PAGES } = {}) {
     // the escape answers only 'no run applied'; an unreadable run (a transient 5xx) fails, never falls to a stale sha
     if (out.why !== NO_APPLIED_RUN) return { error: out.why, notes };
     if (!escape) {
-      return { error: `${out.why} in the newest ${maxPages * 100} push runs. Nothing is applied. Dispatch the missing migrations by name, then set the repo variable DEPLOY_BASE_SHA to the commit production is applied through, re-run, and clear it`, notes };
+      return { error: `${out.why} in the newest ${maxPages * 100} runs. Nothing is applied. Dispatch the missing migrations by name, then set the repo variable DEPLOY_BASE_SHA to the commit production is applied through, re-run, and clear it`, notes };
     }
     if (!/^[0-9a-f]{40}$/.test(escape)) return { error: `DEPLOY_BASE_SHA is not a full commit sha`, notes };
     let bad;

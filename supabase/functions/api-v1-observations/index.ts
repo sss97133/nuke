@@ -10,6 +10,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { observationPage, pageAsked, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
+import { accountId } from "../_shared/submitter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -66,9 +68,7 @@ Deno.serve(reportUsage(async (req) => {
       const vehicleId = url.searchParams.get("vehicle_id");
       const vin = url.searchParams.get("vin");
       const kind = url.searchParams.get("kind");
-      const page = parseInt(url.searchParams.get("page") || "1", 10);
-      const limit = Math.min(parseInt(url.searchParams.get("limit") || "50", 10), 100);
-      const offset = (page - 1) * limit;
+      const { page, limit, offset } = pageAsked(url.searchParams);
 
       if (!vehicleId && !vin) {
         return new Response(
@@ -80,52 +80,51 @@ Deno.serve(reportUsage(async (req) => {
       // Resolve VIN to vehicle_id (vin column doesn't exist on vehicle_observations)
       let resolvedVehicleId = vehicleId;
       if (!resolvedVehicleId && vin) {
-        const { data: vehicle } = await supabase
-          .from("vehicles")
-          .select("id")
-          .eq("vin", vin.trim().toUpperCase())
-          .maybeSingle();
+        resolvedVehicleId = await vehicleIdForVin(supabase, vin);
 
-        if (!vehicle) {
+        if (!resolvedVehicleId || !(await vehicleReader(supabase, auth, resolvedVehicleId))) {
           return new Response(
             JSON.stringify({ error: "No vehicle found for VIN", vin }),
             { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
           );
         }
-        resolvedVehicleId = vehicle.id;
       }
 
-      let query = supabase
-        .from("vehicle_observations")
-        .select(`
+      const reader = await vehicleReader(supabase, auth, resolvedVehicleId!);
+      if (!reader) {
+        return new Response(
+          JSON.stringify({ error: "Vehicle not found", vehicle_id: resolvedVehicleId }),
+          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      const observationsIn = (db: any, options: { count?: "estimated" } = {}) => {
+        const query = db
+          .from("vehicle_observations")
+          .select(`
           id, vehicle_id, source_id, kind,
           observed_at, structured_data, confidence_score,
-          created_at
-        `, { count: "estimated" });
+          created_at:ingested_at
+        `, options)
+          .eq("vehicle_id", resolvedVehicleId)
+          .order("observed_at", { ascending: false });
+        return kind ? query.eq("kind", kind) : query;
+      };
 
-      if (resolvedVehicleId) {
-        query = query.eq("vehicle_id", resolvedVehicleId);
-      }
-      if (kind) {
-        query = query.eq("kind", kind);
-      }
-
-      const { data, error, count } = await query
-        .order("observed_at", { ascending: false })
-        .range(offset, offset + limit - 1);
-
+      const { rows, total, error } = await observationPage<any>(supabase, reader, auth, { offset, limit },
+        (db) => observationsIn(db), (db) => observationsIn(db, { count: "estimated" }));
       if (error) {
-        throw error;
+        throw new Error(error.message);
       }
 
       return new Response(
         JSON.stringify({
-          data,
+          data: rows,
           pagination: {
             page,
             limit,
-            total: count,
-            pages: Math.ceil((count || 0) / limit),
+            total,
+            pages: Math.ceil(total / limit),
           },
         }),
         { headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -293,6 +292,7 @@ Deno.serve(reportUsage(async (req) => {
         .from("vehicle_observations")
         .insert({
           vehicle_id: vehicleId,
+          submitted_by_user_id: accountId(userId), // the key's person; an agent's own key and the service key are nobody
           source_id: body.source_id,
           observed_at: body.observed_at || new Date().toISOString(),
           kind: body.kind,

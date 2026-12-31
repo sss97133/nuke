@@ -1,5 +1,5 @@
+import { Text } from '../../../kit/Text';
 import { Treemap, ResponsiveContainer, Tooltip } from 'recharts';
-import { useState } from 'react';
 
 interface ModelEntry {
   model: string;
@@ -7,93 +7,64 @@ interface ModelEntry {
   avg_price: number;
 }
 
-function formatPrice(n: number): string {
-  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `$${Math.round(n / 1_000)}K`;
-  return `$${n.toLocaleString()}`;
-}
-
-// Grayscale palette — darker = more listings
-function shade(index: number, total: number): string {
-  const lightness = Math.round(20 + (index / Math.max(total - 1, 1)) * 55);
-  return `hsl(0, 0%, ${lightness}%)`;
-}
-
-function TreemapCell(props: any) {
-  const { x, y, width, height, model, count, avg_price, index, colors } = props;
+function TreemapCell({ x, y, width, height, model, count, lightness }: {
+  x: number; y: number; width: number; height: number;
+  model: string; count: number; lightness: number;
+}) {
   if (width < 2 || height < 2) return null;
-  if (count == null) return null;
-
-  const showLabel = width > 40 && height > 28;
-  const showCount = width > 55 && height > 40;
-  const fill = colors?.[index] ?? 'var(--text-disabled)';
-  const textColor = index < 3 ? 'var(--surface-elevated)' : '#222';
+  const number = count.toLocaleString();
+  const showLabel = width >= model.length * 8.5 + 12 && height >= 24;
+  const showCount = showLabel && width >= number.length * 8.5 + 12 && height >= 40;
+  const ink = lightness < 46 ? '#fff' : '#000';
 
   return (
     <g>
-      <rect x={x} y={y} width={width} height={height} fill={fill} stroke="var(--bg)" strokeWidth={2} />
+      <title>{model} · {number} priced records</title>
+      <rect x={x} y={y} width={width} height={height} fill={`hsl(0, 0%, ${lightness}%)`} stroke="var(--bg)" strokeWidth={2} />
       {showLabel && (
         <text
-          x={x + 4} y={y + 12}
-          fill={textColor}
-          style={{ fontFamily: 'Arial, sans-serif', fontSize: 9, fontWeight: 700, textTransform: 'uppercase' }}
+          x={x + 5} y={y + 16} stroke="none" fill={ink}
+          style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-caption)', fontWeight: 700 }}
         >
           {model}
-        </text>
-      )}
-      {showCount && (
-        <text
-          x={x + 4} y={y + 24}
-          fill={textColor}
-          style={{ fontFamily: "'Courier New', monospace", fontSize: 8, opacity: 0.8 }}
-        >
-          {count.toLocaleString()} listings
+          {showCount && <tspan x={x + 5} dy="1.25em" fontWeight={400}>{number}</tspan>}
         </text>
       )}
     </g>
   );
 }
 
-export function HeartbeatModelBar({ models, onModelClick }: {
+export function HeartbeatModelBar({ models, total, onModelClick }: {
+  total: number;
   models: ModelEntry[];
   onModelClick?: (model: string) => void;
 }) {
-  const [hovered, setHovered] = useState<string | null>(null);
+  const shown = models.reduce((sum, m) => sum + m.count, 0);
+  if (!models.length || !Number.isSafeInteger(shown) || shown <= 0 || shown > total) return null;
 
-  if (!models.length) return null;
-
-  const colors = models.map((_, i) => shade(i, models.length));
-  const data = models.map((m, i) => ({ ...m, name: m.model, size: m.count, colors, index: i }));
+  const data = models.map(m => ({ ...m, name: m.model, size: m.count }));
 
   return (
     <div style={{ width: '100%' }}>
-      <div style={{
-        fontFamily: 'Arial, sans-serif',
-        fontSize: '8px',
-        fontWeight: 700,
-        textTransform: 'uppercase',
-        letterSpacing: '0.3px',
-        color: 'var(--text-disabled)',
-        marginBottom: '4px',
-      }}>
-        MODEL DISTRIBUTION ({models.length})
-      </div>
+      <Text as="div" role="caption">
+        {models.length} leading model {models.length === 1 ? 'group' : 'groups'} · {shown.toLocaleString()} of {total.toLocaleString()} priced records
+      </Text>
       <div
         style={{ width: '100%', height: 160, cursor: onModelClick ? 'pointer' : 'default' }}
-        onClick={(e) => {
-          if (!onModelClick || !hovered) return;
-          onModelClick(hovered);
-        }}
       >
         <ResponsiveContainer width="100%" height={160}>
           <Treemap
             data={data}
             dataKey="size"
             stroke="var(--bg)"
-            content={<TreemapCell colors={colors} />}
+            content={({ x, y, width, height, name, value, depth, index }) => depth === 1 ? (
+              <TreemapCell
+                x={x} y={y} width={width} height={height} model={name} count={value}
+                lightness={Math.round(20 + (index / Math.max(data.length - 1, 1)) * 55)}
+              />
+            ) : <g />}
             isAnimationActive={false}
-            onMouseEnter={(node: any) => setHovered(node?.model ?? null)}
-            onMouseLeave={() => setHovered(null)}
+            onClick={onModelClick && (node => { if (node.depth === 1) onModelClick(node.name); })}
           >
             <Tooltip
               content={({ payload }) => {
@@ -101,14 +72,14 @@ export function HeartbeatModelBar({ models, onModelClick }: {
                 if (!d) return null;
                 return (
                   <div style={{
-                    fontFamily: 'Arial, sans-serif',
-                    fontSize: 10,
+                    fontFamily: 'var(--font-family)',
+                    fontSize: 'var(--text-caption)',
                     padding: '4px 8px',
                     border: '2px solid var(--border)',
                     background: 'var(--surface)',
                     color: 'var(--text)',
                   }}>
-                    <strong>{d.model}</strong> — {d.count.toLocaleString()} listings
+                    <strong>{d.name}</strong> · {d.value.toLocaleString()} priced records
                   </div>
                 );
               }}

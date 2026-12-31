@@ -15,7 +15,8 @@
 --     could not write itself;
 --   * after: neither executes any of the 22, by privilege and by an actual call of every one; the service role and
 --     the owner (the role the scheduled jobs run as) call all 22; the chains still work (service role -> wrapper ->
---     writer -> writer; a signed-in insert -> owner-run trigger -> writer); the five kept signatures are untouched;
+--     writer -> writer; a signed-in insert -> owner-run trigger -> writer); the five kept signatures are untouched
+--     (20261224235822 later closes one, analyze_organization_data_signals, and four stay open);
 --     a rerun changes no ACL; CREATE OR REPLACE keeps the revoke; a signature that no longer exists is skipped; a
 --     function dropped and created again gets the default grant back and the migration closes it again;
 --   * the revert puts PUBLIC back;
@@ -241,6 +242,10 @@ SELECT pg_temp.ok('after: all 22 carry owner plus service role and nothing else'
   (SELECT count(*) FROM unnest(pg_temp.sigs()) s JOIN pg_proc p ON p.oid = to_regprocedure(s)
     WHERE p.proacl::text = '{dm_contract_deployer=X/dm_contract_deployer,service_role=X/dm_contract_deployer}') = 22);
 SELECT pg_temp.ok('after: the five kept signatures still answer anon and authenticated', pg_temp.kept_open() = 5);
+\ir ../migrations/20261224235822_org_signals_and_refresh_writers_revoke.sql
+SELECT pg_temp.ok('after 20261224235822: four kept signatures answer, the organization writer does not', pg_temp.kept_open() = 4
+  AND NOT has_function_privilege('anon', 'public.analyze_organization_data_signals(uuid)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'public.analyze_organization_data_signals(uuid)', 'EXECUTE'));
 SELECT pg_temp.ok('after: the owner-run trigger function is untouched',
   has_function_privilege('authenticated', 'public.trg_vehicle_activity_image()', 'EXECUTE'));
 

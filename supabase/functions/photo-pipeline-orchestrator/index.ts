@@ -27,6 +27,7 @@ import { runClassifierAssay } from "./classifierAssay.ts";
 import { intakeRefusalWord, projectionFailure, recordReviewedAnalysis, ReviewedAnalysisError, REVIEW_SELECT } from "./reviewedAnalysis.ts";
 import { admitPhotoFields, type FieldSourceAdmission } from "./fieldSourceAdmission.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { findVinHolder } from "../_shared/vinHolder.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = projectSecretKey() ?? "";
@@ -850,15 +851,10 @@ async function resolveVehicle(
 ): Promise<ResolvedVehicle | null> {
   // Strategy 1: VIN detected in image
   if (classification.vin_detected && classification.vin_detected.length === 17) {
-    const { data: vinMatch } = await supabase
-      .from("vehicles")
-      .select("id")
-      .eq("vin", classification.vin_detected)
-      .maybeSingle();
-
-    if (vinMatch) {
+    const holder = await findVinHolder(supabase, classification.vin_detected);
+    if (holder.kind === "live") {
       console.log(`[photo-pipeline] Vehicle resolved via VIN: ${classification.vin_detected}`);
-      return { vehicle_id: vinMatch.id, signal: "vin_in_frame", confidence: null };
+      return { vehicle_id: holder.id, signal: "vin_in_frame", confidence: null };
     }
   }
 

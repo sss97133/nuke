@@ -6,11 +6,11 @@ import { openVehiclePhoto } from './VehiclePhotoLightbox';
 import './work-session-context.css';
 
 /** In-place operation/evidence drill. Purchase matching and valuation remain separate. */
-type Props = { vehicleId: string; sessionId: string; date: string };
-function WorkContextRead({ vehicleId, sessionId, date }: Props) {
+type Props = { vehicleId: string; sessionId: string };
+function WorkContextRead({ vehicleId, sessionId }: Props) {
   const { user } = useAuthContext();
-  const read = useQuery({ queryKey: ['work-session-context', user?.id, vehicleId, sessionId, date],
-    queryFn: () => readWorkSessionContext(vehicleId, sessionId, date), enabled: !!user,
+  const read = useQuery({ queryKey: ['work-session-context', user?.id, vehicleId, sessionId],
+    queryFn: () => readWorkSessionContext(vehicleId, sessionId), enabled: !!user,
     staleTime: 0, gcTime: 0, retry: false });
   return <>
       {read.isFetching && <p role="status">Reading work evidence…</p>}

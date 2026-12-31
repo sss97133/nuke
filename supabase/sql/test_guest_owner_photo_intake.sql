@@ -15,7 +15,7 @@ CREATE TABLE public.profiles(id uuid PRIMARY KEY);
 CREATE TABLE public.canonical_makes(canonical_name text, display_name text, aliases text[]);
 INSERT INTO canonical_makes VALUES ('LAND ROVER', 'Land Rover', '{land rover,landrover,range,range rover}'), ('ROVER', 'Rover', '{rover}'),
   ('CHEVROLET', 'Chevrolet', '{chevy}');
-CREATE TABLE public.vehicles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, owner_id uuid, uploaded_by uuid, created_by_user_id uuid,
+CREATE TABLE public.vehicles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid GENERATED ALWAYS AS (uploaded_by) STORED, owner_id uuid, uploaded_by uuid, created_by_user_id uuid,
   year integer, make text, model text, vin text, is_public boolean, status text, is_draft boolean, entry_type text, verification_status text,
   source text, profile_origin text, import_method text, content_source_type text, vin_source text, year_source text, make_source text,
   model_source text, origin_metadata jsonb, deleted_at timestamptz, created_at timestamptz DEFAULT now());
@@ -43,6 +43,7 @@ INSERT INTO auth.users SELECT pg_temp.u(n) FROM generate_series(1, 3) n;
 INSERT INTO profiles SELECT pg_temp.u(n) FROM generate_series(1, 3) n;
 INSERT INTO vehicle_images(id, user_id, source, file_hash) VALUES (pg_temp.u(11), pg_temp.u(1), 'capture_relay_ios', 'x');
 \ir ../migrations/20261217160000_guest_owner_photo_intake.sql
+\ir ../migrations/20261218120000_start_my_vehicle_generated_user_id.sql
 
 -- what leaves the phone
 SELECT pg_temp.be(1);
@@ -74,13 +75,14 @@ CREATE TEMP TABLE ch AS SELECT start_my_vehicle('Chevy K10 1984') r;
 SELECT pg_temp.ok((SELECT (make, model) = ('Chevrolet', 'K10') FROM vehicles WHERE id = (SELECT (r ->> 'vehicle_id')::uuid FROM ch)), 'the year can come last');
 SELECT pg_temp.ok(start_my_vehicle('Land Rover Defender') ->> 'status' = 'needs_year' AND start_my_vehicle('1995 Zzyzx 90') ->> 'status' = 'needs_make'
   AND start_my_vehicle('1995 Land Rover') ->> 'status' = 'needs_model', 'what is missing is named, nothing is guessed');
-INSERT INTO vehicles(id, vin, is_public, status, user_id) VALUES (pg_temp.u(21), 'SALDV2282SA000001', true, 'active', pg_temp.u(3)), (pg_temp.u(22), 'SALDV2282SA000002', false, 'active', pg_temp.u(3));
+INSERT INTO vehicles(id, vin, is_public, status, uploaded_by) VALUES (pg_temp.u(21), 'SALDV2282SA000001', true, 'active', pg_temp.u(3)), (pg_temp.u(22), 'SALDV2282SA000002', false, 'active', pg_temp.u(3));
 SELECT pg_temp.ok(start_my_vehicle('saldv2282sa000001') = jsonb_build_object('status', 'on_record', 'vehicle_id', pg_temp.u(21)), 'a VIN on record is shown, not handed over');
 SELECT pg_temp.ok(start_my_vehicle('SALDV2282SA000002') = '{"status":"vin_not_found"}' AND start_my_vehicle('SALDV2282SA000003') = '{"status":"vin_not_found"}', 'a private car and an unknown VIN answer the same');
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM vehicles WHERE vin = 'SALDV2282SA000003'), 'typing a VIN never takes it');
-INSERT INTO vehicles(id, vin, is_public, status, user_id, uploaded_by) VALUES (pg_temp.u(23), 'SALDV2282SA000004', false, 'active', pg_temp.u(3), pg_temp.u(2)),
-  (pg_temp.u(24), 'SALDV2282SA000005', false, 'active', pg_temp.u(2), pg_temp.u(2));
-SELECT pg_temp.ok(start_my_vehicle('SALDV2282SA000004') ->> 'status' = 'on_record' AND start_my_vehicle('SALDV2282SA000005') ->> 'status' = 'yours', 'yours means a car they can file photos on');
+-- user_id is generated from uploaded_by, as on production: a car they uploaded, and a car another account uploaded that names them owner.
+INSERT INTO vehicles(id, vin, is_public, status, owner_id, uploaded_by) VALUES (pg_temp.u(23), 'SALDV2282SA000004', false, 'active', pg_temp.u(2), pg_temp.u(3)),
+  (pg_temp.u(24), 'SALDV2282SA000005', false, 'active', NULL, pg_temp.u(2));
+SELECT pg_temp.ok(start_my_vehicle('SALDV2282SA000004') ->> 'status' = 'yours' AND start_my_vehicle('SALDV2282SA000005') ->> 'status' = 'yours', 'yours means a car they can file photos on');
 
 -- their photos, their car
 INSERT INTO vehicle_images(id, user_id, vehicle_id, file_hash) VALUES (pg_temp.u(31), pg_temp.u(2), NULL, 'a'), (pg_temp.u(32), pg_temp.u(3), NULL, 'b'),

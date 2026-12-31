@@ -33,6 +33,12 @@ struct ExploreFeedImpressions: Equatable {
 
     var shownIds: Set<String> { Set(records.map(\.id)) }
 
+    /// Revisit is a temporary view. Do not clear the first-show clock,
+    /// preference file or unseen cursor to find something again.
+    func excludedIDs(includingShown: Bool) -> Set<String> {
+        includingShown ? [] : shownIds
+    }
+
     /// The newest ledger ingest time of a card this person has already been shown; nil before any.
     var ingestCursor: Date? { records.compactMap(\.ingestedAt).max() }
 
@@ -77,6 +83,12 @@ struct ExploreFeedImpressions: Equatable {
         let key = userKey(userId)
         let empty = ExploreFeedImpressions(userKey: key, records: [])
         #if DEBUG
+        if FixtureBackend.isActive, FixtureBackend.scenario == "social-browse",
+           ProcessInfo.processInfo.environment["NUKE_FIXTURE_PREVIOUSLY_SHOWN"] == "1" {
+            let item = ExploreFeedImpressionRecord(id: "live:" + FixtureBackend.navigationVehicleId,
+                                                  ingestedAt: nil, shownAt: Date().addingTimeInterval(-3600))
+            return Self(userKey: key, records: [item])
+        }
         // Fixture UI tests relaunch the same simulator; a persisted shown set would hide
         // cards the tests still need to see. "-explore.feedImpressions.v1 reset" also clears.
         if FixtureBackend.isActive || defaults.string(forKey: resetDefaultsKey) == "reset" {
@@ -117,12 +129,16 @@ struct ExploreFeedImpressions: Equatable {
     }
 
     /// Records cards the person actually saw. Already-recorded ids stay as they were (first shown wins).
-    mutating func record(_ items: [ExploreFeedItem], at now: Date = Date(), cap: Int = cap) {
+    @discardableResult
+    mutating func record(_ items: [ExploreFeedItem], at now: Date = Date(), cap: Int = cap) -> Bool {
         var have = shownIds
+        let first = records.count
         for item in items where have.insert(item.id).inserted {
             records.append(ExploreFeedImpressionRecord(id: item.id, ingestedAt: item.ingestedAt, shownAt: now))
         }
+        guard records.count != first else { return false }
         records = Self.capped(records, cap: cap)
+        return true
     }
 
     private static func capped(_ records: [ExploreFeedImpressionRecord], cap: Int = cap) -> [ExploreFeedImpressionRecord] {
@@ -135,9 +151,29 @@ struct ExploreFeedImpressions: Equatable {
     }
 }
 
+extension ExploreTuning {
+    /// A named or bounded auction search can be answered from the complete live boards.
+    /// No cabinet or page of classified ads can supply another matching auction.
+    var targetedAuctions: Bool {
+        !ebayPrivate && phases.contains(.live) && !phases.contains(.classified)
+            && (hasMakes || !makeWords.isEmpty || hasPrice || hasEra || hasSources)
+    }
+}
+
 /// Pure rules for assembling a Browse page: exclude shown ids, put newly ingested cards first,
 /// then the unseen backlog, each source still interleaved so neither buries the other.
 enum ExploreFeedFreshness {
+    /// A deliberate way to return to a seen listing. Keep the normal card, filter and hide rules.
+    static func earlierMatches(_ items: [ExploreFeedItem], shown: Set<String>, tune: ExploreTuning,
+                               prefs: ExplorePreferences, now: Date) -> [ExploreFeedItem] {
+        guard tune.targetedAuctions, !shown.isEmpty else { return [] }
+        let matches = items.filter {
+            $0.kind == .live && shown.contains($0.id) && $0.canShowInBrowse && !$0.liveStatusUnavailable
+                && ($0.endsAt ?? .distantPast) > now && tune.matches($0)
+        }
+        return ExplorePreferences.apply(sortByIngest(matches), prefs)
+    }
+
     /// First page on a pull-to-refresh (and a fresh load): bigger than the scroll page of 40.
     static let refreshLivePage = 80
     static let refreshAskPage = 80

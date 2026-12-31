@@ -57,16 +57,17 @@ beforeEach(async () => {
       requests.push(request);
       const path = request.url.pathname, rpc = path.split('/').pop();
       if (!['GET', 'HEAD'].includes(request.method) && !(request.method === 'POST' && path.startsWith('/rest/v1/rpc/') &&
-        ['get_vehicle_profile_data', 'get_vehicle_day_depth', 'get_vehicle_contribution_days'].includes(rpc!))) return refused();
+        ['get_vehicle_profile_data', 'get_vehicle_day_depth', 'get_vehicle_days', 'get_daily_work_receipt'].includes(rpc!))) return refused();
       const special = reply?.(request); if (special) return (await special).clone();
       const subject = request.body?.p_vehicle_id ?? request.url.searchParams.get('vehicle_id')?.replace(/^eq\./, '') ?? request.url.searchParams.get('id')?.replace(/^eq\./, '');
       const selected = inputs.get(subject) ?? {};
       if (rpc === 'get_vehicle_profile_data') return selected.fallback ? refused() : json(profile(subject));
-      if (rpc === 'get_vehicle_day_depth' || rpc === 'get_vehicle_contribution_days') return json([]);
+      if (rpc === 'get_vehicle_day_depth' || rpc === 'get_vehicle_days') return json([]);
+      if (rpc === 'get_daily_work_receipt') return json({ photos: [] });
       if (path === '/rest/v1/vehicles') return json(vehicle(subject));
       if (path === '/rest/v1/timeline_events') return selected.timelineError ? refused() : json(selected.timeline ?? []);
       if (path === '/rest/v1/work_sessions') return selected.workError ? refused() : json(selected.work ?? []);
-      if (path === '/rest/v1/vehicle_images') return json(request.url.searchParams.has('taken_at') ? [] : [photo(subject)]);
+      if (path === '/rest/v1/vehicle_images') return json([photo(subject)]);
       return json([]);
     } },
   });
@@ -202,7 +203,7 @@ it('preserves exact fallback predicates and the existing one-read demand', async
   inputs.set(a, { fallback: true, timeline: [event('Useful fallback')], work: [work('Useful work')] }); await draw();
   const tl = calls('timeline_events'), ws = calls('work_sessions'); expect(tl).toHaveLength(1); expect(ws).toHaveLength(1);
   expect(Object.fromEntries(tl[0].url.searchParams)).toEqual({ select: '*', vehicle_id: `eq.${a}`, order: 'event_date.desc', limit: '200' });
-  expect(Object.fromEntries(ws[0].url.searchParams)).toEqual({ select: 'id,session_date,title,work_type,image_count,duration_minutes,total_parts_cost,work_description,status,total_labor_cost,total_job_cost,session_type',
+  expect(Object.fromEntries(ws[0].url.searchParams)).toEqual({ select: 'id,session_date,days,title,work_type,image_count,duration_minutes,total_parts_cost,work_description,status,total_labor_cost,total_job_cost,session_type',
     vehicle_id: `eq.${a}`, or: '(session_type.is.null,session_type.not.in.(imessage_sync,baseline_backfill))', order: 'session_date.desc' });
   expect(current.timelineEvents.map(e => e.id)).toEqual(['Useful fallback', 'Useful work']);
 });

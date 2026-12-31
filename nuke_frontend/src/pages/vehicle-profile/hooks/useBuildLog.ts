@@ -91,6 +91,9 @@ export interface DaySessionInfo {
 
 export interface DailyReceipt {
   receipt_date: string;
+  /** when the day began and ended where the car was */
+  day_start?: string;
+  day_end?: string;
   vehicle: any;
   work_session: DaySessionInfo | null;
   photos: DayPhoto[];

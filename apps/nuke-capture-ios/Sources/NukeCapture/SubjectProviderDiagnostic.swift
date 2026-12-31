@@ -16,6 +16,8 @@ struct SubjectProviderDiagnostic: Decodable, Equatable {
     let http_status: Int?
     let credential_kind: String?
 
+    static let comparisonNotRunning = "Same-car photo comparison isn't running right now. Your photos are saved and still in line."
+
     private var providerName: String {
         switch provider {
         case "anthropic": return "Claude"
@@ -30,7 +32,7 @@ struct SubjectProviderDiagnostic: Decodable, Equatable {
         case "platform_not_configured", "platform_unavailable":
             return "Nuke photo analysis is temporarily unavailable. Your photos are saved; try again later."
         case "analysis_balance_required":
-            return "Your Nuke analysis balance needs funding to continue. Your photos are saved."
+            return Self.comparisonNotRunning
         case "analysis_pending":
             return "Nuke is checking an earlier analysis request. Your photos are saved; no second analysis was started."
         case "platform_result_unreadable":
@@ -92,6 +94,11 @@ struct SubjectProviderDiagnostic: Decodable, Equatable {
             (["no_connected_key", "credential_lookup_failed"].contains($0.code) && $0.http_status == nil)
                 || ($0.code == "credential_not_accepted" && $0.http_status == 401)
         }
+    }
+
+    /// Nuke's own service refused before any reading. No photo or customer setting can change that answer.
+    static func serviceCannotStart(_ diagnostics: [Self]?, coverage: AttemptCoverage?) -> Bool {
+        coverage?.method == "platform_vision_attempt_v1" && provesNoReading(diagnostics, coverage: coverage)
     }
 
     /// Republishing an unchanged not-due outcome keeps its ephemeral action for that

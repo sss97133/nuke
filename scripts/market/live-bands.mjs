@@ -60,16 +60,30 @@ const [header, ...lines] = readFileSync(bandsCsv, 'utf8').trim().split('\n');
 const cols = header.split(',');
 const bands = lines.filter(Boolean).map((line) => Object.fromEntries(line.split(',').map((v, i) => [cols[i], v])));
 
-// 3. only lots without a band of this version yet (the band is priced once, at first sight, from sales before it)
+// 3. only lots without a band of this version yet (the band is priced once, at first sight, from sales before it).
+// A car sold here before has a band from that auction. market_pulse_live shows a band only when it was set within 16 days
+// of the close, so an older one does not count here either, or the relisted car would never be valued.
+const BAND_DAYS = 16;
 const byId = new Map(lots.map((l) => [l.id, l]));
 const existing = new Set();
 for (let i = 0; i < bands.length; i += 200) {
   const ids = bands.slice(i, i + 200).map((b) => b.vehicle_id).join(',');
-  const rows = await rest(`hammer_predictions?select=vehicle_id&model_version=eq.${MODEL_VERSION}&vehicle_id=in.(${ids})`);
-  for (const r of rows ?? []) existing.add(r.vehicle_id);
+  const rows = await rest(`hammer_predictions?select=vehicle_id,predicted_at&model_version=eq.${MODEL_VERSION}&vehicle_id=in.(${ids})`);
+  for (const r of rows ?? []) {
+    if (Date.parse(r.predicted_at) > (byId.get(r.vehicle_id)?.endsAt ?? now.getTime()) - BAND_DAYS * 86400000) existing.add(r.vehicle_id);
+  }
 }
 const tier = (p) => (p < 25000 ? 'a' : p < 50000 ? 'b' : p < 100000 ? 'c' : 'd');
-const rows = bands.filter((b) => !existing.has(b.vehicle_id)).map((b) => {
+// What each title says the car is instead of the ordinary model (race car, replica, engine swap): one list, in the database.
+// The whole title is sent, because live-bands.sql drops the words before the year ("LS1-Powered 1953 ..."). Before its migration
+// is live the call answers 404: the values are written without the words, and the board reads the titles itself.
+const fresh = bands.filter((b) => !existing.has(b.vehicle_id));
+const says = fresh.length
+  ? await rest('rpc/nuke_build_class_titles', { method: 'POST', body: { p_titles: fresh.map((b) => byId.get(b.vehicle_id)?.title ?? null) } })
+    .catch((e) => { if (!/: 404 /.test(e.message)) throw e; console.error(e.message); return null; })
+  : [];
+if (says && says.length !== fresh.length) throw new Error(`nuke_build_class_titles answered ${says.length} of ${fresh.length} titles`);
+const rows = fresh.map((b, i) => {
   const lot = byId.get(b.vehicle_id);
   const p50 = Number(b.p50);
   return {
@@ -84,14 +98,15 @@ const rows = bands.filter((b) => !existing.has(b.vehicle_id)).map((b) => {
     predicted_hammer: p50,
     predicted_low: Number(b.p10),
     predicted_high: Number(b.p90),
-    confidence_score: Number(b.share),
+    confidence_score: b.share ? Number(b.share) : null,   // no page matched (basis model_words): no share, not zero
     predicted_at: now.toISOString(),
-    notes: JSON.stringify({ method: 'title-only CompBase band, variant-weighted (live-bands.sql)', cohort: b.cohort,
-                            match_share: Number(b.share), n_eff: Number(b.n_eff), p25: Number(b.p25), p75: Number(b.p75),
+    ...(says ? { title_says: says[i] } : {}),
+    notes: JSON.stringify({ method: 'title-only CompBase band, variant-weighted (live-bands.sql)', basis: b.basis || 'page',
+                            cohort: b.cohort || null, match_share: b.share ? Number(b.share) : null, n_eff: Number(b.n_eff), p25: Number(b.p25), p75: Number(b.p75),
                             variant_level: Number(b.variant_level), variant_words: b.variant_words || null }),
   };
 });
 for (let i = 0; i < rows.length; i += 500) {
   await rest('hammer_predictions', { method: 'POST', body: rows.slice(i, i + 500), prefer: 'return=minimal' });
 }
-console.log(JSON.stringify({ live: lots.length, priced: bands.length, already_had_band: existing.size, inserted: rows.length }));
+console.log(JSON.stringify({ live: lots.length, priced: bands.length, already_had_band: existing.size, inserted: rows.length, no_top: says && rows.filter((r) => r.title_says?.length).length }));

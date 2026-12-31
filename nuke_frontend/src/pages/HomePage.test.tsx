@@ -8,6 +8,7 @@ vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: null, loading: fals
 vi.mock('../hooks/useVehiclesDashboard', () => ({ useVehiclesDashboard: () => ({}) }));
 vi.mock('../components/onboarding/OnboardingSlideshow', () => ({ OnboardingSlideshow: () => null }));
 vi.mock('./market/MarketFinds', () => ({ default: () => <section aria-label="Market finds" /> }));
+vi.mock('./market/MarketDay', () => ({ default: () => <section aria-label="Today's market" /> }));
 vi.mock('./market/MarketInventory', () => ({ default: () => {
   if (fixture.pendingPanel === 'market') throw fixture.pending;
   return <div role="region" aria-label="Market screen" />;
@@ -184,6 +185,20 @@ describe('composable Truck map', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Complete truck membership could not be read');
     expect(container.querySelector('button.market-tile[aria-label="Porsche"]')).toBeNull();
   });
+  it('asks a timed-out page once more, and gives up when it times out again', async () => {
+    for (const [timeouts, calls, broken] of [[1, 5, false], [2, 5, true]] as const) {
+      installTruckRead();
+      const answer = fixture.client.rpc;
+      let left = timeouts;
+      fixture.client.rpc = vi.fn((name: string, args: any) => args?.p_members && args.p_partition === 0 && left-- > 0
+        ? Promise.resolve({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) : answer(name, args));
+      await renderTreemap('tab=market&make=Chevrolet&family=pickup&family_name=Truck&truck_group=drive');
+      expect(fixture.client.rpc.mock.calls.filter(([, a]: any[]) => a?.p_members)).toHaveLength(calls);
+      expect(!!container.querySelector('[role="alert"]')).toBe(broken);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+    }
+  });
   it('reads representative photos only from members of the selected drivetrain', async () => {
     installTruckRead();
     const previousFrom = fixture.client.from;
@@ -231,7 +246,7 @@ describe('phone vehicle browsing', () => {
       ] }),
       treemap_years: Promise.resolve({ error: null, data: [{ name: '1974', count: 12, value: 1_200_000 }] }),
       treemap_sales: Promise.resolve({ error: null, data: [{
-        id: '1974-sale', year: 1974, make: 'Porsche', model: '911', sold_amount: 100_000,
+        id: '1974-sale', year: 1974, make: 'Porsche', model: '911', sold_amount: 100_000, cell_count: 12, cell_median: 100_000,
       }] }),
     });
   });
@@ -293,6 +308,7 @@ describe('phone vehicle browsing', () => {
     expect(fixture.client.rpc).toHaveBeenCalledWith('treemap_years', { p_source: null, p_make: 'Porsche', p_model: '911' });
     await choose('year', '1974');
     expect(fixture.client.rpc).toHaveBeenCalledWith('treemap_sales', { p_make: 'Porsche', p_model: '911', p_year: 1974 });
+    expect(container.textContent).toContain('12 sold · 1 shown');
     const sale = container.querySelector<HTMLButtonElement>('button[aria-label="Open 1974 Porsche 911"]')!;
     expect(sale).not.toBeNull();
     await act(async () => sale.click());

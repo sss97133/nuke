@@ -512,6 +512,46 @@ SELECT pg_temp.check((SELECT count(*) = 16 + 6 + 28 + 14 + 3 + 5 + 1 + 7 + 48 FR
 \ir ../migrations/20261021193000_source_holdings_fold.sql
 \ir ../migrations/20261021193000_source_holdings_fold.sql
 
+-- Compare the original and revised helpers on every fixture event before
+-- testing both refresh paths and all three public reader levels.
+SET TIME ZONE 'America/New_York';
+CREATE TEMP TABLE original_clocks AS
+  SELECT e.id,c.* FROM public.vehicle_events e
+  CROSS JOIN LATERAL public.browse_source_clocks(e.started_at,e.ended_at,e.metadata) c;
+\ir ../migrations/20261221193700_source_clock_plan_reuse.sql
+\ir ../migrations/20261221193700_source_clock_plan_reuse.sql
+\ir ../migrations/20261224233500_browse_source_when_regex.sql
+\ir ../migrations/20261224233500_browse_source_when_regex.sql
+SELECT pg_temp.check(NOT EXISTS (
+  SELECT 1 FROM public.vehicle_events e
+  CROSS JOIN LATERAL public.browse_source_clocks(e.started_at,e.ended_at,e.metadata) c
+  JOIN original_clocks b ON b.id=e.id
+  WHERE (c.listed_at,c.ends_at,c.happened_at) IS DISTINCT FROM (b.listed_at,b.ends_at,b.happened_at)),
+  'each event keeps its source clocks in a non-UTC session');
+SELECT pg_temp.check(
+  public.browse_source_when(' 1990-01-01 ') = '1990-01-01 00:00:00+00'::timestamptz
+  AND public.browse_source_when('2099-12-31',true) = '2099-12-31 23:59:59+00'::timestamptz
+  AND public.browse_source_when('2100-01-01') IS NULL
+  AND public.browse_source_when('2025-02-29') IS NULL
+  AND public.browse_source_when('2001-02-03T02:03:04-08',true) = '2001-02-03 10:03:04+00'::timestamptz
+  AND public.browse_source_when('2001-02-03',NULL) IS NULL,
+  'UTC bounds, invalid days, explicit offsets and strict nulls survive replay');
+SELECT pg_temp.check(NOT EXISTS (
+  SELECT 1 FROM (VALUES (NULL::jsonb), ('null'::jsonb), ('[]'::jsonb), ('["2026-03-08"]'::jsonb),
+                        ('"2012-01-03"'::jsonb), ('1'::jsonb), ('false'::jsonb)) m(doc)
+  CROSS JOIN LATERAL public.browse_source_clocks(NULL,'2026-01-01 09:00+00',m.doc) c
+  WHERE c.listed_at IS NOT NULL OR c.ends_at IS DISTINCT FROM '2026-01-01 09:00+00'::timestamptz
+     OR c.happened_at IS DISTINCT FROM c.ends_at),
+  'non-object metadata has no named fields and preserves the explicit endpoint');
+SELECT pg_temp.check((SELECT c.listed_at='2025-03-02 00:00+00'::timestamptz
+    AND c.ends_at='2025-03-03 23:59:59+00'::timestamptz AND c.happened_at=c.ends_at
+   FROM public.browse_source_clocks(NULL,NULL,
+     jsonb_build_object('description',repeat('x',20000),'listing_posted_at','invalid',
+                        'sale_starts_on','2025-03-02','listing_ends_at',NULL,'sale_ends_on','2025-03-03',
+                        'auction_date','2025-03-04')) c),
+  'wide documents keep date precedence and UTC end of day across invalid keys');
+RESET TIME ZONE;
+
 SELECT pg_temp.check((SELECT bool_and(NOT relispopulated) AND count(*) = 2 FROM pg_class
                       WHERE oid IN ('public.mv_source_episodes'::regclass, 'public.mv_source_holdings'::regclass)),
   'both views start unpopulated');
@@ -1248,6 +1288,24 @@ SELECT pg_temp.check((SELECT public.browse_source_when('2026-10-20') = '2026-10-
 SET timezone = 'Asia/Tokyo';
 SELECT pg_temp.check(public.browse_source_when('2026-10-20') = '2026-10-20 00:00:00+00'::timestamptz
   AND public.browse_source_when('2026-10-20 05:06:07') = '2026-10-20 05:06:07+00'::timestamptz, 'whatever the session''s time zone says');
+-- The zoneless forms a source writes, either side of UTC. The range edges move out of range when read in the caller's zone.
+CREATE FUNCTION pg_temp.zoneless_clocks_are_utc() RETURNS boolean LANGUAGE sql AS $$
+  SELECT bool_and(public.browse_source_when(v.input, e.is_end) IS NOT DISTINCT FROM v.expected)
+  FROM (VALUES ('2026-10-20T05:06:07', '2026-10-20 05:06:07+00'::timestamptz),
+               ('2026-10-20T05:06', '2026-10-20 05:06:00+00'),
+               ('2026-10-20 05:06', '2026-10-20 05:06:00+00'),
+               ('2026-10-20T05:06:07.123', '2026-10-20 05:06:07.123+00'),
+               ('1990-01-01 00:00:00', '1990-01-01 00:00:00+00'),
+               ('1989-12-31 23:59:59', NULL),
+               ('2099-12-31 23:59:59', '2099-12-31 23:59:59+00'),
+               ('2100-01-01 00:00:00', NULL),
+               ('2026-10-20 05:06:07-08', '2026-10-20 13:06:07+00'),
+               ('2026-10-20T05:06:07Z', '2026-10-20 05:06:07+00'),
+               ('2026-02-30 05:06:07', NULL)) v(input, expected),
+       (VALUES (false), (true)) e(is_end) $$;
+SELECT pg_temp.check(pg_temp.zoneless_clocks_are_utc(), 'a zoneless date-time is UTC in Tokyo');
+SET timezone = 'America/Los_Angeles';
+SELECT pg_temp.check(pg_temp.zoneless_clocks_are_utc(), 'and in Los Angeles');
 RESET timezone;
 SELECT pg_temp.check((SELECT c.listed_at = '2026-03-01 10:00:00+00' AND c.ends_at = '2026-03-02 10:00:00+00' AND c.happened_at = c.ends_at
   FROM public.browse_source_clocks('2026-03-01 10:00:00+00', '2026-03-02 10:00:00+00', '{"sale_ends_on": "2020-01-01", "listing_posted_at": "2019-01-01"}') c),
@@ -1316,6 +1374,8 @@ CREATE FUNCTION cron.unschedule(p_job bigint) RETURNS boolean LANGUAGE sql AS $$
 INSERT INTO cron.job (jobname, schedule, command) VALUES ('source-holdings-refresh', '0 0 * * *', 'select 1');
 \ir ../migrations/20261021193000_source_holdings_fold.sql
 \ir ../migrations/20261021193000_source_holdings_fold.sql
+\ir ../migrations/20261221193700_source_clock_plan_reuse.sql
+\ir ../migrations/20261224233500_browse_source_when_regex.sql
 SELECT pg_temp.check((SELECT count(*) = 1 AND min(schedule) = '35 10 * * *'
   AND min(command) = 'SET statement_timeout = ''20min''; SELECT public.source_holdings_refresh();' FROM cron.job WHERE jobname = 'source-holdings-refresh'),
   'one job at 10:35 UTC with its own 20 minute timeout, replacing an older one');

@@ -3,12 +3,12 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ params: new URLSearchParams(), requests: [] as any[], navigate: vi.fn(),
-  respond: null as null | ((request: any) => any), rpcCalls: [] as any[], vin: null as null | ((args: any) => any), stats: null as null | ((args: any) => any), byId: null as null | ((id: string) => any) }));
+  respond: null as null | ((request: any) => any), rpcCalls: [] as any[], reads: [] as string[], vin: null as null | ((args: any) => any), stats: null as null | ((args: any) => any), byId: null as null | ((id: string) => any) }));
 vi.mock('react-router-dom', () => ({ useSearchParams: () => [fixture.params], useNavigate: () => fixture.navigate }));
 vi.mock('../lib/track', () => ({ track: vi.fn() }));
 vi.mock('../services/aiDataIngestion', () => ({ ingestVehicle: vi.fn() }));
 vi.mock('../lib/supabase', () => ({ supabase: {
-  from: () => { let id = ''; const chain: any = { select: () => chain, eq: (_key: string, value: string) => { id = value; return chain; }, maybeSingle: () => fixture.byId ? fixture.byId(id) : Promise.resolve({data:null,error:null}) }; return chain; },
+  from: (table: string) => { fixture.reads.push(table); let id = ''; const chain: any = { select: () => chain, eq: (_key: string, value: string) => { id = value; return chain; }, maybeSingle: () => fixture.byId ? fixture.byId(id) : Promise.resolve({data:null,error:null}) }; return chain; },
   rpc: async (name: string, args: any) => {
     fixture.rpcCalls.push([name, args]);
     if (name === 'vehicle_by_vin_public' && fixture.vin) return fixture.vin(args);
@@ -34,7 +34,7 @@ let state: ReturnType<typeof useSearchPage>; let root: Root; let container: HTML
 function Harness() { state = useSearchPage(); return <div>{state.displayResults.map(r => <span key={r.id}>{r.id}</span>)}</div>; }
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  fixture.params = new URLSearchParams({ q: 'cool cars under $30,000' }); fixture.requests = []; fixture.respond = null; fixture.rpcCalls = []; fixture.vin = null; fixture.stats = null; fixture.byId = null; fixture.navigate.mockReset(); vi.mocked(ingestVehicle).mockReset();
+  fixture.params = new URLSearchParams({ q: 'cool cars under $30,000' }); fixture.requests = []; fixture.respond = null; fixture.rpcCalls = []; fixture.reads = []; fixture.vin = null; fixture.stats = null; fixture.byId = null; fixture.navigate.mockReset(); vi.mocked(ingestVehicle).mockReset();
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
@@ -58,6 +58,45 @@ it('uses explicit URL price filters and never lets absent sale prices bypass an 
   fixture.params = new URLSearchParams({ q: 'Jeep Cherokee', priceMax: '13000' });
   await act(async () => root.render(<Harness />));
   expect(state.displayResults.map(r => r.id)).toEqual(['under']);
+});
+it('filters for sale and sold on the status fields the search function sends', async () => {
+  const rows = { available: { sale_status: 'available' }, live: { auction_status: 'live' }, sold: { sale_status: 'sold' },
+    unsold: { sale_status: 'not_sold' }, unknown: {}, withheld: { sale_status: 'available', is_for_sale: false } };
+  fixture.params = new URLSearchParams({ q: '1973 Porsche 911' });
+  fixture.respond = () => ({ error: null, data: { results: Object.entries(rows).map(([id, metadata]) => ({ id, type: 'vehicle', metadata })),
+    meta: { total_count: null, returned_count: 6, offset: 0, limit: 100, has_more: false, next_offset: null, vehicle_source: 'ranked' } } });
+  await act(async () => root.render(<Harness />));
+  expect(state.displayResults).toHaveLength(6);
+  await act(async () => state.setFilters(previous => ({ ...previous, listingStatus: 'sold' })));
+  expect(state.displayResults.map(r => r.id)).toEqual(['sold']);
+  await act(async () => state.setFilters(previous => ({ ...previous, listingStatus: 'for_sale' })));
+  expect(state.displayResults.map(r => r.id)).toEqual(['available', 'live']);
+});
+it('shows what the search returned for a nickname and reads no table beside it', async () => {
+  // A text match on vehicles walks every public car for a visitor (15 s, then an error), and the page used to wait for it.
+  for (const q of ['1967 Shelby GT500', 'squarebody', 'gullwing']) {
+    fixture.params = new URLSearchParams({ q });
+    await act(async () => root.render(<Harness />));
+    expect(state.loading).toBe(false); expect(state.displayResults).toHaveLength(5);
+    expect(fixture.reads).toEqual([]);
+  }
+});
+it('applies a typed year range, lets URL years win, and clears it with the next query', async () => {
+  const years = [1969, 1973, 1979, 1988].map(year => ({ id: `y${year}`, type: 'vehicle', metadata: { year } }));
+  fixture.respond = () => ({ error: null, data: { results: years, meta: { total_count: null, returned_count: 4, offset: 0, limit: 100, has_more: false, next_offset: null, vehicle_source: 'ranked' } } });
+  fixture.params = new URLSearchParams({ q: 'Porsche 911 1970-1979' });
+  await act(async () => root.render(<Harness />));
+  expect([state.filters.yearMin, state.filters.yearMax]).toEqual(['1970', '1979']);
+  expect(state.displayResults.map(r => r.id)).toEqual(['y1973', 'y1979']);
+  fixture.params = new URLSearchParams({ q: 'Porsche 911 1970-1979', yearMin: '1975' });
+  await act(async () => root.render(<Harness />));
+  expect(state.displayResults.map(r => r.id)).toEqual(['y1979']);
+  for (const q of ['Porsche 911', 'Porsche 5000-9000']) {
+    fixture.params = new URLSearchParams({ q });
+    await act(async () => root.render(<Harness />));
+    expect([state.filters.yearMin, state.filters.yearMax]).toEqual(['', '']);
+    expect(state.displayResults).toHaveLength(4);
+  }
 });
 
 const vehicle = (n: number) => ({ id: `vehicle_${n}`, type: 'vehicle', metadata: {} });

@@ -8,6 +8,7 @@
  * every 10 min via pg_cron). Single connection. Target: <1s response.
  *
  * GET /functions/v1/db-stats
+ * GET /functions/v1/db-stats?counts=1   only the four sizes the public developers page shows (planner estimates, one read)
  */
 
 
@@ -82,15 +83,26 @@ Deno.serve(async (req) => {
           ? await readListingHistory(conn1, historyScope)
           : await readIntakeSection(conn1, section as IntakeSection)), { headers });
       }
-      // Single query: pg_class estimates + small counts + MVs (all fast now)
-      const [lightweightResult, eventsResult, vehiclesResult, snapshotsResult] = await Promise.all([
-        // pg_class estimates + small exact counts + queue stats + coverage
+      if (params.get('counts') !== null) {
+        const counted = await conn1.queryObject<{ vehicles: number | null; images: number | null; observations: number | null; auctions: number | null }>`
+          SELECT max(reltuples::bigint) FILTER (WHERE oid = 'public.vehicles'::regclass)::float8 AS vehicles,
+            max(reltuples::bigint) FILTER (WHERE oid = 'public.vehicle_images'::regclass)::float8 AS images,
+            max(reltuples::bigint) FILTER (WHERE oid = 'public.vehicle_observations'::regclass)::float8 AS observations,
+            (SELECT max(cnt)::float8 FROM public.mv_events_by_platform WHERE source_platform = 'bat') AS auctions
+          FROM pg_class
+          WHERE oid IN ('public.vehicles'::regclass, 'public.vehicle_images'::regclass, 'public.vehicle_observations'::regclass)`;
+        const { auctions, ...sizes } = counted.rows[0];
+        return new Response(JSON.stringify({ ...sizes, details: { auctions: { total: auctions } }, generated_at: new Date().toISOString() }),
+          { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+      // pg_class estimates + small counts + MVs. The queue count and the coverage view are read on their own: in one
+      // statement they passed the 10 s limit and the whole answer was a 500 (2026-12-20: about 6 s and 2.5 s).
+      const [lightweightResult, queueResult, coverageResult, eventsResult, vehiclesResult, snapshotsResult] = await Promise.all([
+        // pg_class estimates + small exact counts
         conn1.queryObject<{
           big_counts: Record<string, number> | null;
-          queue_stats: Record<string, number> | null;
           active_users: number;
           claimed_identities: number;
-          coverage: any[] | null;
         }>`
           SELECT
             (SELECT json_object_agg(relname, reltuples::bigint)
@@ -102,12 +114,17 @@ Deno.serve(async (req) => {
                'comment_discoveries', 'description_discoveries', 'vehicle_events'
              )
             ) as big_counts,
-            (SELECT json_object_agg(status, cnt)
-             FROM (SELECT status, count(*)::bigint as cnt FROM import_queue GROUP BY status) q
-            ) as queue_stats,
             (SELECT count(*)::bigint FROM profiles WHERE email IS NOT NULL) as active_users,
-            (SELECT count(*)::bigint FROM external_identities WHERE claimed_by_user_id IS NOT NULL) as claimed_identities,
-            (SELECT COALESCE(json_agg(row_to_json(s)), '[]'::json) FROM source_target_coverage s) as coverage
+            (SELECT count(*)::bigint FROM external_identities WHERE claimed_by_user_id IS NOT NULL) as claimed_identities
+        `,
+
+        conn1.queryObject<{ queue_stats: Record<string, number> | null }>`
+          SELECT json_object_agg(status, cnt) as queue_stats
+          FROM (SELECT status, count(*)::bigint as cnt FROM import_queue GROUP BY status) q
+        `,
+
+        conn1.queryObject<{ coverage: any[] | null }>`
+          SELECT COALESCE(json_agg(row_to_json(s)), '[]'::json) as coverage FROM source_target_coverage s
         `,
 
         // Read from materialized view (refreshed every 10 min, <5ms)
@@ -142,11 +159,11 @@ Deno.serve(async (req) => {
       const sn = snapshotsResult.rows[0];
 
       const bigCounts: Record<string, number> = lw.big_counts || {};
-      const queueStats: Record<string, number> = lw.queue_stats || {};
+      const queueStats: Record<string, number> = queueResult.rows[0]?.queue_stats || {};
       const eventsByPlatform: Array<{ source_platform: string; cnt: number; with_comments: number }> = (ev.events_by_platform || []) as any;
       const vehiclesBySource: Array<{ source: string; total: number; with_desc: number }> = (vh.vehicles_by_source || []) as any;
       const snapshotsByPlatform: Array<{ platform: string; total: number; successful: number }> = (sn.snapshots_by_platform || []) as any;
-      const coverageRows: any[] = (lw.coverage || []) as any;
+      const coverageRows: any[] = (coverageResult.rows[0]?.coverage || []) as any;
 
       const vehicleCount = bigCounts.vehicles || 0;
       const estimateCount = bigCounts.nuke_estimates || 0;

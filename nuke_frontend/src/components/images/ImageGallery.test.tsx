@@ -55,7 +55,6 @@ vi.mock('../image/ImageLightbox', () => ({ default: ({ imageId, title, onNext, o
   <div data-testid="lightbox">{imageId}</div><span data-testid="lightbox-title">{title}</span>
   <button data-testid="lightbox-next" onClick={onNext}>Next</button><button data-testid="lightbox-prev" onClick={onPrev}>Previous</button>
 </> }));
-vi.mock('./SensitiveImageOverlay', () => ({ SensitiveImageOverlay: ({ imageUrl }: any) => <img src={imageUrl} alt="Vehicle image" /> }));
 vi.mock('../onboarding/OnboardingSlideshow', () => ({ OnboardingSlideshow: () => null }));
 
 import ImageGallery from './ImageGallery';
@@ -124,6 +123,24 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
   }));
   const renders = () => [...container.querySelectorAll('img[src*="media.carsandbids.com"]')];
 
+  it.each(['GRID', 'SOURCE'])('defers offscreen photos, retries only the same source and opens the retained ID in %s', async galleryView => {
+    fixture.rows = photos(4);
+    await mount({ galleryView });
+    const images = galleryPhotos();
+    expect(images).toHaveLength(4);
+    expect(images.map(image => image.getAttribute('loading'))).toEqual(Array(4).fill('lazy'));
+    const first = images[0] as HTMLImageElement;
+    const original = fixture.rows[0].image_url;
+    expect(first.src).toBe(original + '?w=600');
+    await act(async () => first.dispatchEvent(new Event('error')));
+    expect(first.src).toBe(original);
+    await act(async () => first.dispatchEvent(new Event('error')));
+    expect(container.textContent).toContain('IMAGE UNAVAILABLE');
+    expect(images[1].getAttribute('src')).toBe(fixture.rows[1].image_url + '?w=600');
+    await act(async () => (images[1] as HTMLImageElement).click());
+    expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[1].id);
+  });
+
   it('shows one full render per exact path for the same lot, keeps edits and case, reports one source link', async () => {
     fixture.rows = auctionPhotos();
     const onReadCount = vi.fn(), onAnalysisRead = vi.fn();
@@ -148,10 +165,16 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
   it('finds the thumbnail on its own date even when a wider copy arrived later', async () => {
     fixture.rows = auctionPhotos().slice(0, 2);
     fixture.rows[0].created_at = '2025-11-15T12:00:00Z';
-    await mount({ galleryFilter: { dateRange: ['2025-11-15', '2025-11-15'] } });
+    await mount({ galleryFilter: { day: { date: '2025-11-15', photos: null } } });
     expect(renders()).toHaveLength(1);
     await act(async () => renders()[0].dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(container.querySelector('[data-testid="lightbox"]')?.textContent).toBe(fixture.rows[0].id);
+  });
+
+  it('shows an open day by its first and last photo, so an evening photo stays on the day it was taken', async () => {
+    fixture.rows = photos(4).map((row, i) => ({ ...row, taken_at: ['2026-09-11T17:00:00Z', '2026-09-12T04:30:00Z', '2026-09-12T15:00:00Z', null][i] }));
+    await mount({ galleryView: 'GRID', galleryFilter: { day: { date: '2026-09-11', photos: { first: '2026-09-11T17:00:00+00:00', last: '2026-09-12T04:30:00+00:00' } } } });
+    expect(galleryPhotos().map(img => img.getAttribute('src'))).toEqual(fixture.rows.slice(0, 2).map(row => `${row.image_url}?w=600`));
   });
 
   it('opens the exact thumbnail named in a session rather than losing it to another size', async () => {
@@ -508,5 +531,22 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
     const rendered = galleryPhotos();
     expect(rendered).toHaveLength(3);
     expect(rendered.every(img => img.getAttribute('src')?.includes('2006_pontiac_solstice'))).toBe(true);
+  });
+
+  it('joins the reads already out when the fallback arrives mid-load, and asks again after the load', async () => {
+    const sent = (table: string, column: string) => fixture.requests.filter(r => r.table === table && r.key === 'eq' && r.args[0] === column).length;
+    const counts = () => [sent('vehicles', 'id'), sent('vehicle_images', 'is_duplicate')];
+    const gallery = (url: string) => root.render(<ImageGallery vehicleId="vehicle-fixture" showUpload={false} galleryView="FULL" fallbackImageUrls={[url]} />);
+    const finish: Array<(rows: any[]) => void> = [];
+    fixture.fetch.mockImplementation(() => new Promise(resolve => { finish.push(resolve); }));
+    act(() => gallery('https://example.test/1.jpg'));
+    act(() => gallery('https://example.test/2.jpg')); // the car read is still out
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => gallery('https://example.test/3.jpg')); // the photo and duplicate reads are still out
+    expect(counts()).toEqual([1, 1]);
+    await act(async () => { finish.forEach(resolve => resolve(photos(3))); await vi.advanceTimersByTimeAsync(500); });
+    expect(galleryPhotos()).toHaveLength(3);
+    await act(async () => gallery('https://example.test/4.jpg'));
+    expect(counts()).toEqual([1, 2]);
   });
 });

@@ -19,6 +19,8 @@ import { Text } from '../kit';
 import { MakeIdentity } from '../components/common/MakeIdentity';
 import LoadingSkeleton from '../components/common/LoadingSkeleton';
 import FamilyMovers from './market/FamilyMovers';
+import MarketDay from './market/MarketDay';
+import { MarketWeekendLink } from './market/MarketWeekendLink';
 import { clearPaceSelection } from '../lib/search/marketPaceParams';
 import { inspectionParams, readInspection, type Inspection } from './market/paceSelection';
 import MarketLine, { isMarketRange, isShortRange, type MarketRange } from './market/MarketLine';
@@ -52,6 +54,8 @@ export interface TreemapNode {
   auction_count?: number;
   avg_bids?: number;
   avg_watchers?: number;
+  /** On a sale: the whole cell it came from (treemap_sales, 20261231002000), the same on every row of one read. */
+  cell?: MapCell;
   // A brand's market (mv_brand_market via treemap_brand_market, 2026-10-15): dollars, sell-through, the p10-p90 band,
   // the model year that trades, and the last 12 months against the 12 before.
   usd?: number | null;
@@ -336,25 +340,49 @@ export function ledgerViewsStamp(refreshedAt: string | null): string | undefined
   return Number.isFinite(t) ? `Views refreshed ${new Date(t).toISOString().slice(0, 16).replace('T', ' ')} UTC` : undefined;
 }
 
+/** All the sales of one year cell, and their median (null under 5 sales). The rows that come with it end at 200. */
+export interface MapCell { count: number; median: number | null }
+
 /** The count beside the map, with its population and date. At the top level the numbers come from the refresh
  *  receipt (treemap_refreshes.populations), so they share one snapshot: `mapped_sales` is the priced sales in makes
  *  with 5+ sales (what the map draws), `confirmed_sales` every confirmed sale (owner, 2026-12-03: the caption called
  *  the first "vehicles with a confirmed sale"). The denominator is printed only when the receipt carries it. Below
- *  it the count is the level's own; the leaf shows at most 200 sales, the largest. */
-export function mapCaption(level: MapLevel, levelCount: number, refresh: MapRefresh, now = Date.now(), clause = ''): string {
+ *  it the count is the level's own; the leaf shows at most 200 sales, the largest, and says how many the cell holds. */
+export function mapCaption(level: MapLevel, levelCount: number, refresh: MapRefresh, now = Date.now(), clause = '', cell?: MapCell): string {
   const fmt = (n: number) => n.toLocaleString('en-US');
   const p = refresh.populations;
   const receipt = level === 'brands' && p?.measure === 'confirmed_sale_v1'
     && Number.isFinite(p.mapped_sales) && Number.isFinite(p.public_records);
-  const count = level === 'vehicles'
+  const count = level === 'vehicles' && cell
+    ? `${fmt(cell.count)} confirmed sales${cell.median ? `, median ${fmtMoney(cell.median)}` : ''}${levelCount < cell.count ? `, ${cell.count > 200 ? 'largest ' : ''}${fmt(levelCount)} shown` : ''}`
+    : level === 'vehicles'
     ? `${levelCount >= 200 ? 'largest 200' : fmt(levelCount)} confirmed sales`
     : receipt ? `${fmt(p!.mapped_sales!)} priced sales mapped${Number.isFinite(p!.confirmed_sales) ? ` of ${fmt(p!.confirmed_sales!)} confirmed sales` : ''}`
       : `${fmt(levelCount)} vehicles with a confirmed sale`;
   return `${count}${receipt ? ` · ${fmt(p!.public_records!)} public records` : ''}, all time${clause}${ledgerViewsClock(refresh.refreshedAt, now)}`;
 }
 
+/** treemap_brand_families counts only positive sale amounts in sold. Read
+ * sold_any before grouping pickups, which can fall back to their priced count. */
+export function makeSalesCaption(
+  families: ReadonlyArray<Pick<TreemapNode, 'count' | 'sold_any'>>,
+  priced: number, narrow: boolean, refresh: MapRefresh, clause = '', now = Date.now(),
+): string {
+  const count = priced.toLocaleString('en-US') + ' priced sales';
+  if (narrow) return count;
+  const reported = families.length > 0 && families.every(({ count, sold_any }) =>
+    Number.isSafeInteger(count) && count >= 0 && sold_any != null && Number.isSafeInteger(sold_any) && count <= sold_any);
+  const sold = reported ? families.reduce((sum, f) => sum + f.sold_any!, 0) : null;
+  const complete = sold != null && Number.isSafeInteger(sold) && families.reduce((sum, f) => sum + f.count, 0) === priced;
+  const total = complete ? ' of ' + sold.toLocaleString('en-US') + ' marked sold' : '';
+  return count + total + ', all time' + clause + ledgerViewsClock(refresh.refreshedAt, now);
+}
+
 /** The caption on a phone, where the full sentence does not fit: the count alone, the population still on the title. */
-export function mapCaptionShort(level: MapLevel, levelCount: number, refresh: MapRefresh): string {
+export function mapCaptionShort(level: MapLevel, levelCount: number, refresh: MapRefresh, cell?: MapCell): string {
+  if (level === 'vehicles' && cell) {
+    return `${cell.count.toLocaleString('en-US')} sold${levelCount < cell.count ? ` · ${levelCount.toLocaleString('en-US')} shown` : ''}`;
+  }
   const p = refresh.populations;
   const mapped = level === 'brands' && p?.measure === 'confirmed_sale_v1' && Number.isFinite(p.mapped_sales);
   const n = mapped ? p!.mapped_sales! : levelCount;
@@ -556,6 +584,7 @@ function readTreemapSales(make: string, model: string, year?: number | null): Pr
       isVehicle: true,
       listingTitle: v.listing_title || undefined,
       mileage: v.mileage || undefined,
+      cell: Number.isFinite(v.cell_count) ? { count: v.cell_count, median: v.cell_median ?? null } : undefined,
     })))),
     () => null,
   );
@@ -1720,9 +1749,13 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       const readPartition = async (partition: number) => {
         let cursor: string | null = null;
         for (let page = 0; page < 100; page++) {
-          const { data, error }: { data: unknown; error: unknown } = await supabase.rpc('treemap_family_models', {
+          const ask = async (): Promise<{ data: unknown; error: { code?: string; message?: string } | null }> => await supabase.rpc('treemap_family_models', {
             p_brand: currentLevel.make!, p_family_key: currentLevel.family!, p_members: true, p_after: cursor, p_partition: partition,
           });
+          let { data, error } = await ask();
+          // A page read from disk can pass the 15 s limit and answers from cache when asked again (Chevrolet, signed
+          // out, 2026-12-20: two of four parts timed out on the first visit, none on the second). Asked once more.
+          if (live && error && (error.code === '57014' || /statement timeout/i.test(error.message ?? ''))) ({ data, error } = await ask());
           if (!live) return;
           const parsed = error ? null : parseTruckMembers(data);
           const meta = data as { has_more?: unknown; snapshot?: unknown; next_cursor?: unknown } | null;
@@ -2233,6 +2266,13 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     [activeData]
   );
 
+  // The make drill reads priced totals from families. Raw models, trucks,
+  // other levels and the fallback map have their own population.
+  const pricedFamilies = levelType === 'families' && activeData === familiesData && rawFamiliesData;
+  const makeCaption = pricedFamilies && !isLoading
+    ? makeSalesCaption(pricedFamilies, totalCount, isNarrow, refresh, captionBridge + familyCoverage(activeData))
+    : null;
+
   // Tooltip
   const [tooltip, setTooltip] = useState<TooltipData | null>(null);
   const tooltipId = useId();
@@ -2387,6 +2427,15 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
   const browseOptions = (isLoading ? [] : activeData ?? []).filter(node => node.count > 0);
 
   const atRoot = drillStack.length === 1;
+  // The front is the counted moves, then the map. The pace chart stays, under the map, until a make is open.
+  const atMarketDoor = embedded && !currentLevel.make;
+  const paceChart = (!truckMode || searchParams.has('paceDay')) ? (
+    <MarketLine brand={paceScope[1]?.make ?? null} familyKey={paceScope[2]?.family ?? null}
+      scopeLabel={paceScope[1] ? paceScope.slice(1, paceScope[2]?.family ? 3 : 2).map(d => d.label).join(' ') : 'All makes'}
+      broaderScope={!!(paceScope.at(-1)?.year || paceScope.at(-1)?.model || selectedEra)}
+      range={range} onRange={setRange}
+      inspection={inspection} onInspect={inspect} />
+  ) : null;
   const displaySwitch = isNarrow && (
     <div role="group" aria-label="Browse display" className="home-phone-display">
       {(['list', 'map'] as const).map(view => <button type="button" key={view} aria-pressed={phoneBrowseView === view} onClick={() => { setPhoneBrowseView(view); if (view === 'list') setFamilyView('names'); }}>
@@ -2545,6 +2594,10 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         </button>
       </div>}
 
+      {/* ─── TODAY: the front of the site. Good or bad day, the countdown, the day as it goes by (market_day_read).
+          It sits above the map's own bar: the map is the year, this is the day. ─── */}
+      {atMarketDoor && <><MarketWeekendLink /><MarketDay /></>}
+
       {/* ─── BREADCRUMB / NAVIGATION BAR ─── (one row on a desktop; on a phone the caption and the view switch wrap
           to a second row instead of being clipped) */}
       <div
@@ -2618,7 +2671,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
             <Text role="caption" title={ledgerViewsStamp(refresh.refreshedAt)}>
               {levelType === 'brands' && horizon === '1y' && !isCustomBase
                 ? <HouseCaptureStrip compact fallback={isNarrow ? mapCaptionShort(levelType, totalCount, refresh) : mapCaption(levelType, totalCount, refresh)} />
-                : isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh))
+                : makeCaption ?? (isNarrow ? (isLoading ? 'Reading sales…' : mapCaptionShort(levelType, totalCount, refresh, activeData[0]?.cell))
                 : mapCaption(levelType, totalCount, refresh, Date.now(), levelType === 'families' ? captionBridge + familyCoverage(activeData)
                   : levelType === 'models' ? captionBridge + familyNamesShown(
                     facetAxis === 'series' && isGmTruckBrand(currentLevel.make) && activeFamilyLabel === 'Truck'
@@ -2626,7 +2679,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
                     selectedEra
                       ? (eraFilteredFamilyModels?.length ?? activeData?.length)
                       : Math.max(currentLevel.names ?? 0, familyModelsData?.length ?? 0) || undefined,
-                  ) : '')}
+                  ) : '', activeData[0]?.cell))}
             </Text>
           )}
           {currentLevel.year && currentLevel.make && currentLevel.model && (
@@ -2694,6 +2747,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
         </div>
         {atRoot && displaySwitch}
       </div>
+
 
       {isNarrow && (!atRoot || phoneList) && <section className="home-phone-browse" aria-label="Browse vehicles">
         {!atRoot && <div className="home-phone-browse-actions">
@@ -3043,20 +3097,14 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       </details>
 
       {/* ─── MARKET LINE: the scope's sales pace, the range buttons zoom it (market_pace_series) ─── */}
-      {(!truckMode || searchParams.has('paceDay')) && (
-        <MarketLine brand={paceScope[1]?.make ?? null} familyKey={paceScope[2]?.family ?? null}
-          scopeLabel={paceScope[1] ? paceScope.slice(1, paceScope[2]?.family ? 3 : 2).map(d => d.label).join(' ') : 'All makes'}
-          broaderScope={!!(paceScope.at(-1)?.year || paceScope.at(-1)?.model || selectedEra)}
-          range={range} onRange={setRange}
-          inspection={inspection} onInspect={inspect} />
-      )}
+      {!atMarketDoor && paceChart}
 
       {/* ─── CALLOUTS: the clearest gain and loss against BaT and the largest tile, each a way into its tile ─── */}
       {!phoneList && !plainTiles && levelType === 'brands' && isLoading && !activeData && (
         <div className="market-overview-pending" aria-hidden="true" />
       )}
       {!phoneList && !plainTiles && (canvasMakeNodes || marketLevel) && activeData && (
-        <MapCallouts items={shownCallouts} windowLabel={horizonWindowLabel} clock={countsClock}
+        <MapCallouts items={shownCallouts} invite={atMarketDoor} windowLabel={horizonWindowLabel} clock={countsClock}
           floor={`among ${levelType === 'families' && !canvasMakeNodes ? 'families' : 'makes'} with ${calloutFloor(gateMin)}+ sales in both windows`} onPick={(name) => {
           const make = canvasMakeNodes?.find((n) => n.name === name);
           if (make) { setDrillStack([{ label: 'ALL MAKES' }, { label: make.name, make: make.name }]); return; }
@@ -3246,6 +3294,8 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           </div>
         )}
       </div>
+
+      {atMarketDoor && paceChart}
 
       <h2 ref={mapExit} id="market-map-exit" tabIndex={-1} className="market-map-exit">Market comparisons and legend</h2>
 
@@ -3583,6 +3633,7 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
 const IntakePage = lazy(() => import('./intake/IntakePage'));
 const FeedPage = lazy(() => import('../feed/components/FeedPage'));
 const MarketPulse = lazy(() => import('./market/MarketInventory'));
+const MarketWeekend = lazy(() => import('./market/MarketWeekend'));
 const SourcesBoard = lazy(() => import('./market/SourcesBoard'));
 const GarageTab = lazy(() => import('../components/garage/GarageTab'));
 
@@ -3605,13 +3656,19 @@ export default function HomePage() {
   // browser back/forward. A saved tab must not replace the market on arrival.
   const requestedTab = searchParams.get('tab');
   const activeTab: TabId = TABS.find(tab => tab.id === requestedTab)?.id || 'market';
+  const weekend = activeTab === 'market' && searchParams.get('view') === 'weekend';
   usePageTitle(searchParams.get('force_treemap') === '1' ? 'Nuke — Vehicle Intelligence'
-    : TABS.find(tab => tab.id === activeTab)!.label);
+    : weekend ? 'Weekend auctions · Market' : TABS.find(tab => tab.id === activeTab)!.label);
 
   const garage = useVehiclesDashboard(user?.id);
   // The refresh receipt, for the Sources board's sales-by-house hover (one read per page lifetime, shared with the map).
   const [sourcesRefresh, setSourcesRefresh] = useState<MapRefresh>(NO_REFRESH);
-  useEffect(() => { let live = true; readTreemapRefresh().then((v) => { if (live) setSourcesRefresh(v); }); return () => { live = false; }; }, []);
+  useEffect(() => {
+    if (weekend) return;
+    let live = true;
+    readTreemapRefresh().then((v) => { if (live) setSourcesRefresh(v); });
+    return () => { live = false; };
+  }, [weekend]);
 
   const [showOnboarding, setShowOnboarding] = useState(false);
   useEffect(() => {
@@ -3669,7 +3726,8 @@ export default function HomePage() {
       </nav>
 
       <Suspense fallback={<TabSkeleton />}>
-        {activeTab === 'market' && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
+        {weekend && <MarketWeekend />}
+        {activeTab === 'market' && !weekend && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
           ? [marketPanels[2],marketPanels[0],marketPanels[1]] : marketPanels)}
         {activeTab === 'garage' && <GarageTab dashboard={garage} publishing={searchParams.get('publish') === 'concept'} />}
         {activeTab === 'feed' && <FeedPage />}

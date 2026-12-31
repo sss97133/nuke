@@ -32,9 +32,16 @@ final class AttributionThrottleTests: XCTestCase {
     }
 
     func testGlassesLanesDropWhenWarm() {
-        XCTAssertEqual(LibraryOverlayStore.laneCount(thermal: .nominal, lowPower: false), 4)
+        XCTAssertEqual(LibraryOverlayStore.laneCount(thermal: .nominal, lowPower: false, processors: 6), 4)
         XCTAssertEqual(LibraryOverlayStore.laneCount(thermal: .fair, lowPower: false), 1)
         XCTAssertEqual(LibraryOverlayStore.laneCount(thermal: .critical, lowPower: false), 1)
         XCTAssertEqual(LibraryOverlayStore.laneCount(thermal: .nominal, lowPower: true), 1)
+    }
+
+    func testLibraryLeavesRoomForGridAndImageDecoding() {
+        let workers = [1, 2, 3, 4, 5, 6, 12].map {
+            LibraryOverlayStore.laneCount(thermal: .nominal, lowPower: false, processors: $0)
+        }
+        XCTAssertEqual(workers, [1, 1, 1, 2, 3, 4, 4])
     }
 }

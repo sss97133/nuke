@@ -12,6 +12,7 @@ import { useOptionalTheme } from '../../contexts/ThemeContext';
 import GlobalUploadIndicator from '../UploadIndicatorLauncher';
 import ActivityLauncher from './ActivityLauncher';
 import { NAV_LINKS, SIGNED_IN_NAV_LINKS } from './headerNavigation';
+import { destinationActive } from '../../tools/registry';
 import './AppHeader.css';
 
 interface AppHeaderProps {
@@ -51,15 +52,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     return () => document.removeEventListener('keydown', handler);
   }, []);
 
-  const isActive = (to: string) => {
-    if (to.includes('?tab=')) {
-      const tab = new URLSearchParams(to.split('?')[1]).get('tab');
-      const requestedTab = new URLSearchParams(location.search).get('tab');
-      const currentTab = requestedTab === 'feed' || requestedTab === 'garage' ? requestedTab : 'market';
-      return location.pathname === '/' && currentTab === tab;
-    }
-    return location.pathname.startsWith(to);
-  };
+  const active = (to: string) => destinationActive(to, location.pathname, location.search);
 
   return (
     <div className="header-wrapper" ref={headerRef}>
@@ -81,8 +74,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             <PrefetchLink
               key={to}
               to={to}
-              className={`header-nav-link${isActive(to) ? ' active' : ''}`}
-              aria-current={isActive(to) ? 'page' : undefined}
+              className={`header-nav-link${active(to) ? ' active' : ''}`}
+              aria-current={active(to) ? 'page' : undefined}
             >
               {label}
             </PrefetchLink>

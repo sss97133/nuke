@@ -89,7 +89,7 @@ export function terminalQueueStatus(noAi: boolean, regexEmpty: boolean): 'comple
 }
 
 /** The platforms that have a regex parser in index.ts. Any other platform is parsed by the model, or not at all. */
-export const REGEX_PLATFORMS: ReadonlySet<string> = new Set(['bat', 'bonhams', 'mecum', 'barrett-jackson', 'carsandbids']);
+export const REGEX_PLATFORMS: ReadonlySet<string> = new Set(['bat', 'bonhams', 'mecum', 'barrett-jackson', 'carsandbids', 'classiccars']);
 
 /** Why a request cannot run with no_ai, or null. Checked before any row is claimed. */
 export function noAiConflict(noAi: boolean, mode: string, platform: string): string | null {

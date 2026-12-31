@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 /**
  * Choose which landed Facebook listings the capture machine should look at again, to learn when each one ends.
- * Read-only against the database (scripts/data/q.sh). Policy: tier 1 (1964-73) before tier 2, newest first within a
- * tier; first look once a listing is 3 h old, then once a day, for 45 days or until a revisit records it gone.
- * Local state (not the database) remembers when each id was last handed out. Skips if the machine still holds a list.
+ * Read-only against the database (scripts/data/q.sh). Selection is canonical in the database
+ * (public.marketplace_revisit_due, migration 20261223113700): P1 years 1960-1991 first, newest first-seen first;
+ * first look once a listing is 3 h old, then once a day, for 45 days or until a revisit records it gone.
+ * The old inline query gated on raw_scrape_data ? 'browser_captures', which excluded every proto-landed
+ * listing -- the entire current intake -- so this list ran dry while listings kept landing. That gate is gone;
+ * due() below only applies the local hand-out state (when each id was last handed out) on top of the DB batch.
+ * Skips if the machine still holds a list.
  *   node make-revisit-list.mjs        (laptop; launchd hourly)
  */
 import fs from 'node:fs';
@@ -30,7 +34,7 @@ function main() {
   const held = spawnSync('ssh', [...ssh, host, `test -e ${remote}/spool/in/revisit.json && echo held || true`], { encoding: 'utf8' });
   if (held.status !== 0) { console.error('ssh_unavailable'); process.exitCode = 1; return; }
   if (held.stdout.includes('held')) { console.log('list_still_held'); return; }
-  const q = spawnSync(path.resolve(here, '../../data/q.sh'), ["select facebook_id, parsed_year, first_seen_at from marketplace_listings where platform='facebook_marketplace' and status='active' and removed_at is null and first_seen_at > now() - interval '45 days' and first_seen_at < now() - interval '3 hours' and parsed_year between 1964 and 1991 and raw_scrape_data ? 'browser_captures' order by first_seen_at desc limit 400"], { encoding: 'utf8' });
+  const q = spawnSync(path.resolve(here, '../../data/q.sh'), ["select facebook_id, parsed_year, first_seen_at from public.marketplace_revisit_due(400)"], { encoding: 'utf8' });
   let rows; try { rows = JSON.parse(q.stdout); if (!Array.isArray(rows)) throw new Error(q.stdout.slice(0, 200)); } catch (e) { console.error('query_failed', e.message); process.exitCode = 1; return; }
   let state = {}; try { state = JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch {}
   const ids = due(rows, state); if (!ids.length) { console.log('nothing_due', rows.length); return; }

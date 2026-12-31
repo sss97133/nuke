@@ -12,6 +12,7 @@ import ImageZoneSection, { groupImagesByZone } from './ImageZoneSection';
 import { ImageSetService } from '../../services/imageSetService';
 import { OnboardingSlideshow } from '../onboarding/OnboardingSlideshow';
 import type { GalleryFilter } from '../../pages/vehicle-profile/VehicleProfileContext';
+import { isPhotoOfDay } from '../../pages/vehicle-profile/vehicleDays';
 import { isRelatedFieldImage, useVehicleImageEvidence } from '../../pages/vehicle-profile/hooks/useVehicleImageEvidence';
 
 /** Profile toolbar mode: maps to viewMode + groupBySource + chronologicalMode */
@@ -594,11 +595,7 @@ const ImageGallery = ({
               if (!caption.includes(target) && !aiMeta.includes(target)) return false;
             }
           }
-          if (galleryFilter.dateRange) {
-            const [start, end] = galleryFilter.dateRange;
-            const imgDate = String(img.taken_at || img.created_at || '').slice(0, 10);
-            if (!imgDate || imgDate < start || imgDate > end) return false;
-          }
+          if (galleryFilter.day && !isPhotoOfDay(img, galleryFilter.day)) return false;
           return true;
         })
       : allImages;
@@ -1292,7 +1289,7 @@ const ImageGallery = ({
           category: 'general',
           is_document: false,
           is_duplicate: false,
-          taken_at: nowIso,
+          taken_at: null, // a listing photo's capture time is unknown; created_at holds the import time
           is_external: true,
           source: 'bat_import',
           source_url: typeof fallbackSourceUrl === 'string' && fallbackSourceUrl.startsWith('http') ? fallbackSourceUrl : null,
@@ -1479,11 +1476,7 @@ const ImageGallery = ({
           if (!caption.includes(target) && !aiMeta.includes(target)) return false;
         }
       }
-      if (galleryFilter.dateRange) {
-        const [start, end] = galleryFilter.dateRange;
-        const imgDate = String(img.taken_at || img.created_at || '').slice(0, 10);
-        if (!imgDate || imgDate < start || imgDate > end) return false;
-      }
+      if (galleryFilter.day && !isPhotoOfDay(img, galleryFilter.day)) return false;
       return true;
     });
   }, [allImages, galleryFilter, citedImageIds]);
@@ -1977,8 +1970,14 @@ const ImageGallery = ({
     }
   }, [selectedTagType, activeTagId, tagText]);
 
+  // This effect runs again when the fallback or the listing dates arrive while its first read is still out.
+  // The rerun joins the reads already sent for the same car and viewer; once a run finishes, the next asks again.
+  const openReads = useRef<{ key: string; meta?: Promise<any>; duplicates?: Promise<any> }>({ key: '' });
   useEffect(() => {
     let current = true;
+    const readsKey = `${vehicleId}:${viewerKey}`;
+    if (openReads.current.key !== readsKey) openReads.current = { key: readsKey };
+    const reads = openReads.current;
     const fetchImages = async () => {
       try {
         setLoading(true);
@@ -1988,11 +1987,12 @@ const ImageGallery = ({
         // Ensure we have vehicle meta before setting images so BaT imports don't briefly render wrong images.
         let meta = vehicleMeta;
         if (!meta) {
-          const { data: vm, error: vmErr } = await supabase
+          reads.meta ??= Promise.resolve(supabase
             .from('vehicles')
             .select('id, year, make, model, profile_origin, discovery_url, bat_auction_url, origin_metadata')
             .eq('id', vehicleId)
-            .maybeSingle();
+            .maybeSingle());
+          const { data: vm, error: vmErr } = await reads.meta;
           if (!current) return;
           if (!vmErr) {
             meta = vm || null;
@@ -2016,12 +2016,12 @@ const ImageGallery = ({
             setPreview(true);
           } : undefined),
           // Count duplicates filtered out (for "dupes removed" display)
-          supabase
+          reads.duplicates ??= Promise.resolve(supabase
             .from('vehicle_images')
             .select('id', { count: 'exact', head: true })
             .eq('vehicle_id', vehicleId)
             .eq('is_duplicate', true)
-            .not('is_document', 'is', true),
+            .not('is_document', 'is', true)),
         ]);
 
         if (!current) return;
@@ -2074,7 +2074,10 @@ const ImageGallery = ({
         console.error('Error fetching vehicle images:', err);
         setError('Failed to load vehicle images. Please try again.');
       } finally {
-        if (current) setLoading(false);
+        if (current) {
+          openReads.current = { key: '' };
+          setLoading(false);
+        }
       }
     };
 

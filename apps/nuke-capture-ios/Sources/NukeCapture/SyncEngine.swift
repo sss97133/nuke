@@ -277,7 +277,7 @@ final class SyncEngine: ObservableObject {
         // A person on "by hand" is never asked for the library, and nothing is read from it.
         guard await PhotoSharing.shared.allowsLibrary() else { return }
         if started {
-            await sync()
+            await sync(trigger: .open)
             // One open spends one foreground budget: when the live pass used it, the queue waits.
             if !foregroundBudgetReached { await resumeBackfillIfNeeded() }
             return
@@ -303,7 +303,7 @@ final class SyncEngine: ObservableObject {
         PHPhotoLibrary.shared().register(observer)
         changeObserver = observer
 
-        await sync()
+        await sync(trigger: .open)
         // A backfill interrupted by an app kill (or a pause) left its queue
         // persisted — pick it back up.
         await resumeBackfillIfNeeded()
@@ -319,7 +319,7 @@ final class SyncEngine: ObservableObject {
         isPaused = paused
         defaults.set(paused, forKey: Key.paused)
         if !paused {
-            Task { await self.sync(); await self.resumeBackfillIfNeeded() }
+            Task { await self.sync(trigger: .person); await self.resumeBackfillIfNeeded() }
         }
     }
 
@@ -358,7 +358,7 @@ final class SyncEngine: ObservableObject {
         pendingRescan = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             guard !Task.isCancelled else { return }
-            await self?.sync()
+            await self?.sync(trigger: .libraryChange)
         }
     }
 
@@ -427,7 +427,7 @@ final class SyncEngine: ObservableObject {
     /// failures (the BGAppRefreshTask handler reports this to the system via
     /// setTaskCompleted(success:)).
     @discardableResult
-    func sync() async -> Bool {
+    func sync(trigger: SyncTrigger) async -> Bool {
         guard !isSyncing else { return false }
         guard await PhotoSharing.shared.allowsLibrary() else { return true }
         guard !isSyncing else { return false }  // another pass may have started while the server answered
@@ -440,6 +440,7 @@ final class SyncEngine: ObservableObject {
             return false
         }
         isSyncing = true
+        passTally.count(trigger.rawValue)
         lastError = nil
         // Leaving the app no longer ends the pass at once: iOS grants about 30 s more, enough to finish
         // the original being read and hand it to the background uploader. The remainder waits for the
@@ -508,6 +509,7 @@ final class SyncEngine: ObservableObject {
         }
 
         var uploaded = 0, skipped = 0, deduped = 0, failed = 0
+        var alreadySettled = 0   // skipped by id: nothing read, hashed or asked of the server
         var heldPrivate = 0   // contributor-mode firewall holds (face / not-a-vehicle)
         var metadataOnly = 0  // owner-triage: row uploaded WITHOUT pixels (personal/sensitive — alibi metadata only)
         var queuedForUpload = 0  // originals handed to the background uploader (the row lands when the bytes do)
@@ -543,7 +545,7 @@ final class SyncEngine: ObservableObject {
             // Pending originals cost no new byte work. A full window of stored rows must
             // not consume every foreground slot on each open.
             if let pending = BackgroundUploader.shared.pendingOutcome(assetID: asset.localIdentifier, userID: userId) {
-                if case .queued = pending { queuedForUpload += 1 } else { deduped += 1 }
+                if case .queued = pending { queuedForUpload += 1 } else { gates["other_account_pending", default: 0] += 1 }
                 continue
             }
             let budget = lowPower ? Config.lowPowerRecentBudget : Config.foregroundBackfillBudget
@@ -596,8 +598,10 @@ final class SyncEngine: ObservableObject {
                 heldPrivate += 1
                 // the ledger learns that a photo was held (id and clock only; what it showed stays on the phone)
                 CaptureLedgerReporter.shared.record(assetId: asset.localIdentifier, reason: "personal", takenAt: asset.creationDate)
-            case .deduped, .handledLocally:
+            case .deduped:
                 deduped += 1
+            case .handledLocally:
+                alreadySettled += 1
             case .gaveUp:
                 gates["gave_up", default: 0] += 1   // failed Config.maxAttemptsPerAsset times; holds nothing back
                 CaptureLedgerReporter.shared.record(assetId: asset.localIdentifier, reason: "gave_up", takenAt: asset.creationDate)
@@ -617,7 +621,8 @@ final class SyncEngine: ObservableObject {
             if stop { break }
         }
         report("ios_sync_pass", [
-            "uploaded": uploaded, "metadata_only": metadataOnly, "queued": queuedForUpload, "deduped": deduped, "deferred": deferred,
+            "uploaded": uploaded, "metadata_only": metadataOnly, "queued": queuedForUpload,
+            "deduped": deduped, "already_settled": alreadySettled, "deferred": deferred,
             "held_private": heldPrivate, "failed": failed, "recent": recent.count, "window": assets.count,
             "page_full": assets.count >= Config.maxPerRun ? 1 : 0,  // a full page every pass with an unmoved watermark = a stuck cursor
         ], extra: ["gates": gates, "stop": stopReason ?? "end",
@@ -625,7 +630,7 @@ final class SyncEngine: ObservableObject {
         let transfers = CaptureTransferCounts(uploaded: uploaded, metadataOnly: metadataOnly, queuedForUpload: queuedForUpload)
         lastPassSummary = [
             transfers.summary,
-            "\(deduped) previously handled",
+            "\(deduped + alreadySettled) previously handled",
             gates.isEmpty ? nil : "skipped: " + gates.sorted { $0.key < $1.key }
                 .map { "\($0.value) \($0.key.replacingOccurrences(of: "_", with: " "))" }.joined(separator: ", "),
             stopReason == "low_power_window" ? "Low Power Mode: older photos wait" : nil,
@@ -659,8 +664,8 @@ final class SyncEngine: ObservableObject {
                                            previous: watermark, runStarted: runStarted, overlap: overlap)
         advanceWatermark(to: reachedTo, failures: failed)
 
-        NSLog("NukeCapture sync: %d uploaded (%d metadata-only), %d off-shop skipped, %d held(private), %d deduped, %d failed",
-              uploaded, metadataOnly, skipped, heldPrivate, deduped, failed)
+        NSLog("NukeCapture sync: %d uploaded (%d metadata-only), %d off-shop skipped, %d held(private), %d deduped, %d already settled, %d failed",
+              uploaded, metadataOnly, skipped, heldPrivate, deduped, alreadySettled, failed)
         await refreshAnalyzedCount()
         // A PhotoKit-triggered pass or refresh wake can upload without reopening the app.
         // File mapped albums after that pass too; this path reads metadata, never originals.
@@ -683,9 +688,14 @@ final class SyncEngine: ObservableObject {
     // the owner's phone and the server could not tell why; this is the thing that notices. No
     // coordinates, file names or photo ids leave the phone in it. At most one row a minute.
     private var lastReportAt: Date?
+    /// What started each pass since the last report: most passes fall inside the minute and send no row.
+    private var passTally = ReportTally()
     private func report(_ event: String, _ counts: [String: Int], extra: [String: Any]) {
         if let last = lastReportAt, Date().timeIntervalSince(last) < 60 { return }
         lastReportAt = Date()
+        let passes = passTally.take()
+        let uploader = BackgroundUploader.shared
+        let storedRetries = uploader.takeStoredRetryTally()
         let p = ProcessInfo.processInfo
         var props: [String: AnyJSON] = counts.mapValues { .integer($0) }
         props["build"] = .string(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")
@@ -696,6 +706,11 @@ final class SyncEngine: ObservableObject {
         props["paused"] = .bool(isPaused)
         props["sites"] = .integer(SiteStore.shared.sites.count)
         props["backfill_queue"] = .integer(backfillRemaining)
+        props["passes"] = .object(passes.mapValues { .integer($0) })
+        // Photos on the server whose row this phone has not confirmed, and how the retries for them went
+        // since the last report. `started` above the sum of the ends: iOS suspended one, or one is running.
+        props["stored_owed"] = .integer(uploader.storedOwed)
+        props["stored_retries"] = .object(storedRetries.mapValues { .integer($0) })
         for (k, v) in extra {
             if let s = v as? String { props[k] = .string(s) }
             else if let d = v as? [String: Int] { props[k] = .object(d.mapValues { .integer($0) }) }
@@ -999,7 +1014,7 @@ final class SyncEngine: ObservableObject {
             if requireWiFi && !NetworkMonitor.shared.isUnmetered { return false }
 
             // Spend the wake on recent photos before waiting for inventory or historical work.
-            let syncClean = await sync()
+            let syncClean = await sync(trigger: .charging)
             if Task.isCancelled || isPaused { return false }
             await LibraryInventory.shared.runIfDue(background: true)
             await refillBackfillFromInventory()
@@ -1321,7 +1336,7 @@ final class SyncEngine: ObservableObject {
         failedAttempts = [:]
         defaults.set(failedAttempts, forKey: Key.failedAttempts)
         gaveUpCount = 0
-        await sync()
+        await sync(trigger: .person)
     }
 
     /// A build whose attempt counting changed starts every photo over once (see init).
@@ -1340,7 +1355,8 @@ final class SyncEngine: ObservableObject {
             switch u.code {
             case .notConnectedToInternet, .networkConnectionLost, .dataNotAllowed, .internationalRoamingOff,
                  .timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .secureConnectionFailed,
-                 .resourceUnavailable, .backgroundSessionWasDisconnected:
+                 .resourceUnavailable, .backgroundSessionWasDisconnected,
+                 .cancelled:  // iOS ended the background task, not the photo's fault
                 return false
             default:
                 return true
@@ -1643,4 +1659,19 @@ private final class PhotoLibraryObserver: NSObject, PHPhotoLibraryChangeObserver
     private let onChange: () -> Void
     init(onChange: @escaping () -> Void) { self.onChange = onChange }
     func photoLibraryDidChange(_ changeInstance: PHChange) { onChange() }
+}
+
+/// What asked for a sync pass.
+enum SyncTrigger: String {
+    case open, person, refresh, charging
+    case libraryChange = "library_change"
+    case recentUploads = "recent_uploads"
+}
+
+/// Counts kept between reports, because most passes send no row.
+struct ReportTally {
+    private var counts: [String: Int] = [:]
+    mutating func count(_ key: String, by n: Int = 1) { counts[key, default: 0] += n }
+    /// The counts since the last call, which start over.
+    mutating func take() -> [String: Int] { defer { counts = [:] }; return counts }
 }

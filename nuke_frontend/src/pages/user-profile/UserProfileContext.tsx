@@ -215,8 +215,8 @@ export const UserProfileProvider: React.FC<{ children: React.ReactNode }> = ({ c
       // that path ran three wide row-level selects (vehicle_images /
       // vehicle_timeline_events / business_timeline_events) each silently
       // capped at 1000 rows by PostgREST db-max-rows, so the timeline rendered
-      // whichever arbitrary slice fit — and only for the owner. The RPC returns
-      // complete (day, kind, n) aggregates for any profile in one small call.
+      // whichever arbitrary slice fit — and only for the owner. The calendar
+      // comes whole, for any profile, in one small call.
       const [compData, contributionDays] = await Promise.all([
         getUserProfileData(uid).catch(() => null),
         ProfileService.getContributionDays(uid).catch(() => null),
@@ -290,9 +290,9 @@ export const UserProfileProvider: React.FC<{ children: React.ReactNode }> = ({ c
     setActivityEvents(events);
   }, []);
 
-  // Map get_user_contribution_days rows (day, kind, n) → ContributionEvents.
+  // Map the calendar's (day, kind, n) entries → ContributionEvents.
   // The kind map is OPEN: photo/event/work flow today; business / auction /
-  // comment kinds pass through to their own facets the moment the RPC emits
+  // comment kinds pass through to their own facets the moment the calendar holds
   // them, instead of being collapsed into timeline_event (the old remap
   // flattened everything non-photo, which is why auctions/comments never
   // reached the heatmap).

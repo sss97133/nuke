@@ -106,6 +106,7 @@ enum PriorityReaders {
 
 struct PrioritiesSection: View {
     @State private var load: JobLoad<PriorityList> = .loading
+    @State private var expanded = false
     var limit = 8
 
     var body: some View {
@@ -119,12 +120,21 @@ struct PrioritiesSection: View {
                 if list.rows.isEmpty {
                     Text("Nothing needs attention right now.").font(.footnote).foregroundStyle(.secondary)
                 }
-                ForEach(list.rows.prefix(limit)) { row in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(row.title).font(.subheadline)
-                        Text(PriorityCopy.reasons(row.reasons)).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    .accessibilityElement(children: .combine)
+                ForEach(list.rows.prefix(expanded ? list.rows.count : limit)) { row in
+                    let label = VStack(alignment: .leading, spacing: 3) {
+                        Text(row.title).font(.subheadline.weight(.medium))
+                        let reasons = PriorityCopy.reasons(row.reasons)
+                        if !reasons.isEmpty { Text(reasons).font(.footnote).foregroundStyle(.secondary) }
+                    }.accessibilityElement(children: .combine)
+                    if UUID(uuidString: row.vehicleId) != nil {
+                        NavigationLink {
+                            VehicleDetailView(vehicleId: row.vehicleId, embedInNavigationStack: false)
+                        } label: { label }
+                        .accessibilityIdentifier("work.priority." + row.vehicleId)
+                    } else { label }
+                }
+                if list.rows.count > limit {
+                    Button(expanded ? "Show fewer" : "Show all \(list.rows.count) priorities") { expanded.toggle() }
                 }
             }
         } header: {

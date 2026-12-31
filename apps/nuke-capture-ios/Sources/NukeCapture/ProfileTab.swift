@@ -76,7 +76,7 @@ struct CalendarDay: Decodable {
 /// Day rows after grouping (one per calendar day, newest first). Carries the
 /// day-VALUE signals (labor minutes + job cost) so the timeline heats by real
 /// work, not photo count — a selfie day and a welding day must not read alike.
-struct DayRecord: Identifiable {
+struct DayRecord: Identifiable, Equatable {
     let day: String
     var photos = 0
     var events = 0
@@ -152,6 +152,7 @@ struct ProfileTab: View {
     let ownUserId: String?
     /// Explore mode: the door back to sign-in (toolbar). nil when signed in.
     var onSignIn: (() -> Void)? = nil
+    var close: (() -> Void)? = nil
     @State private var query = ""
     @State private var results: [ProfileRow] = []
     @State private var searchError = false   // a failed handle search ≠ "no such user"
@@ -222,6 +223,12 @@ struct ProfileTab: View {
             .navigationTitle("Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let close {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark", action: close)
+                            .accessibilityIdentifier("profile.close")
+                    }
+                }
                 if let onSignIn {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Sign In", action: onSignIn)
@@ -573,7 +580,7 @@ struct ProfileView: View {
         async let producerRead: Void = loadProducer()
         async let affiliationsRead: Void = loadAffiliations()
         async let agentsRead: Void = loadAgents()
-        async let photoRead: Void = runPhotoPipeline()
+        async let photoRead: Void = loadPhotoCatalog()
         async let recentRead: Void = loadRecentPhotos()
         async let liveRead: Void = loadLiveListings()
         _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, agentsRead, photoRead, recentRead, liveRead)
@@ -619,21 +626,13 @@ struct ProfileView: View {
         }
     }
 
-    /// Catalog refresh → ONE evidence load → optional on-device review → native album sync.
-    /// Review completion reloads evidence through `onChange(libraryIngest.running)`; the album
-    /// sync reloads only when it reports a change.
-    private func runPhotoPipeline() async {
+    /// Opening a profile or its settings only consults the on-device catalog.
+    /// The app's ingestion tasks own automatic review and sharing.
+    private func loadPhotoCatalog() async {
         guard isOwn else { return }
         await LibraryStore.shared.ensureAlbumCatalog()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, isOwn else { return }
         await loadPhotoEvidence()
-        // OCR over originals: on a charger at a nominal temperature only (LibraryIngest).
-        if LibraryIngest.mayReviewInForeground {
-            await libraryIngest.runAlbumReview(budget: 24)
-        }
-        let before = libraryIngest.albumSyncSummary
-        await libraryIngest.syncNativeAlbums()
-        if libraryIngest.albumSyncSummary != before { await loadPhotoEvidence() }
     }
 
     private var ingestionSnapshot: IngestionSnapshot {
@@ -794,8 +793,6 @@ struct ProfileView: View {
                         .padding(.horizontal, NukeSpace.md + 2).padding(.vertical, NukeSpace.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        // Liquid Glass (owner, 2026-12-09): native .glassEffect through nukeSurface.
-                        .environment(\.nukeSurfaceStyle, .glass)
                         .nukeSurface()
                 }
                 .buttonStyle(.plain)
@@ -900,7 +897,7 @@ struct ProfileView: View {
                 .order("year", ascending: false).limit(50).execute().value
             garage = metadata.map { m in
                 GarageVehicle(vehicle_id: m.id, year: m.year, make: m.make,
-                              model: m.normalized_model?.isEmpty == false ? m.normalized_model : m.model,
+                              model: VehicleIdentity.modelName(recorded: m.model, family: m.normalized_model),
                               trim_name: m.trim, image_url: m.primary_image_url, current_value: nil,
                               image_count: m.image_count ?? 0, relationship: "owner", vin: m.vin)
             }

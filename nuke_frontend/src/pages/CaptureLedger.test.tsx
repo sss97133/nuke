@@ -166,7 +166,7 @@ it('opens a day with one read and shows each photo the way the phone does; a pri
   expect(text).toContain('Skipped on the phone: no location on the photo');
   expect(host.querySelectorAll('.cl-frame img.cl-frame__thumb')).toHaveLength(2);
   expect(host.querySelector('.cl-frame--private img')).toBeNull();
-  expect(host.querySelector<HTMLAnchorElement>('.cl-frame--on_vehicle a.cl-frame__open')?.getAttribute('href')).toBe(`/vehicle/${firebird.vehicle_id}?day=2026-11-04`);
+  expect(host.querySelector<HTMLAnchorElement>('.cl-frame--on_vehicle a.cl-frame__open')?.getAttribute('href')).toBe(`/vehicle/${firebird.vehicle_id}?at=${encodeURIComponent('2026-11-04T18:00:00Z')}`);
   // closing and reopening never reads again
   await act(async () => button('Wed, Nov 4, 2026')!.click());
   await act(async () => button('Wed, Nov 4, 2026')!.click());

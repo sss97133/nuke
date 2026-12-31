@@ -50,7 +50,7 @@ struct ExploreTuning: Equatable {
 
     /// Sources this feed already names, in the same labels CapturedListings and the live board use.
     static let sourceChoices = [
-        "Bring a Trailer", "Cars & Bids", "Craigslist", "Facebook Marketplace",
+        "Bring a Trailer", "Cars & Bids", "Collecting Cars", "PCarMarket", "Craigslist", "Facebook Marketplace",
         "KSL", "Mecum", "Barrett-Jackson",
     ]
 
@@ -109,7 +109,8 @@ struct ExploreTuning: Equatable {
             if let t = eraTo, y > t { return false }
         }
         if hasPrice {
-            guard let a = item.amount, a > 0 else { return false }
+            // The bands are US dollars; a bid in another currency is not converted, so it matches none of them.
+            guard let a = item.amount, a > 0, item.currency == "USD" else { return false }
             if let lo = priceMin, a < lo { return false }
             if let hi = priceMax, a > hi { return false }
         }

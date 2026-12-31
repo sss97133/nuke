@@ -32,6 +32,7 @@ import { isPublicMarketSource } from './src/lib/publicMarketSources';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
 import { buildVehicleReport } from './src/lib/vehicleReport';
+import { publicVehicleRow } from './src/lib/redactContact';
 
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
@@ -48,7 +49,7 @@ const VEHICLE_SELECT = [
   'id', 'vin', 'year', 'make', 'model', 'trim', 'series', 'body_style',
   'engine_type', 'transmission', 'drivetrain', 'color', 'interior_color',
   'mileage', 'sale_price', 'description', 'primary_image_url', 'image_count',
-  'city', 'state', 'status', 'data_quality_score', 'listing_url',
+  'city', 'state', 'listing_location', 'status', 'data_quality_score', 'listing_url',
   'nuke_estimate', 'created_at', 'updated_at',
 ].join(',');
 
@@ -100,7 +101,7 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows[0] ?? null };
+    return { ok: true, value: rows[0] ? publicVehicleRow(rows[0]) : null };
   } catch {
     return { ok: false, status: null };
   }
@@ -108,10 +109,24 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
 
 
 
-/** Sold events for a vehicle already known to be public. Null value means the read failed. */
-async function fetchVehicleEvents(vehicleId: string): Promise<Read<Record<string, unknown>[] | null>> {
-  const select = 'id,source_platform,source_url,event_status,ended_at,final_price,currency_code,fx_to_usd,sold_at,price_verification,sale_truth_role';
-  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicle_events?vehicle_id=eq.${vehicleId}&event_status=eq.sold&final_price=gt.0&select=${select}&order=sold_at.desc.nullslast&limit=20`;
+type EventRows = Record<string, unknown>[];
+type VehicleEventRows = { sold: EventRows; listing: EventRows };
+
+const SOLD_SELECT = 'id,source_platform,source_url,event_status,ended_at,final_price,currency_code,fx_to_usd,sold_at,price_verification,sale_truth_role';
+const LISTING_SELECT = 'id,source_platform,source_url,event_status,buy_now_price,currency_code,started_at,created_at,metadata';
+// Named because a second path between the two tables would make an unnamed embed ambiguous, which PostgREST refuses.
+const EVENTS_OF_VEHICLE = 'vehicle_events!vehicle_events_vehicle_id_fkey';
+
+/**
+ * A public vehicle's event rows in one request: its sold events, and its listing events (the rows the vehicle page
+ * reads its current-listing facts from: asking price, platform, posted date). Each part keeps its own filter, order
+ * and limit. The two arrive or fail together; on a failed read the page says so for sales and omits the listing.
+ */
+async function fetchVehicleEvents(vehicleId: string): Promise<Read<VehicleEventRows>> {
+  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true`
+    + `&select=sold:${EVENTS_OF_VEHICLE}(${SOLD_SELECT}),listing:${EVENTS_OF_VEHICLE}(${LISTING_SELECT})`
+    + '&sold.event_status=eq.sold&sold.final_price=gt.0&sold.order=sold_at.desc.nullslast&sold.limit=20'
+    + '&listing.event_type=eq.listing&listing.order=created_at.desc&listing.limit=5';
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 4000);
@@ -127,7 +142,10 @@ async function fetchVehicleEvents(vehicleId: string): Promise<Read<Record<string
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows };
+    if (rows.length === 0) return { ok: true, value: { sold: [], listing: [] } };
+    const { sold, listing } = (rows[0] ?? {}) as Partial<VehicleEventRows>;
+    if (!Array.isArray(sold) || !Array.isArray(listing)) return { ok: false, status: null };
+    return { ok: true, value: { sold, listing } };
   } catch {
     return { ok: false, status: null };
   }
@@ -584,8 +602,15 @@ async function getBaseHtml(requestUrl: string): Promise<string> {
 
 // ── Inject vehicle data into HTML ────────────────────────────────────────────
 
-function injectVehicleData(html: string, v: Record<string, unknown>, sales: Record<string, unknown>[] | null, terminal: unknown): string {
-  const page = buildVehicleReport(v, sales, terminal);
+function injectVehicleData(
+  html: string,
+  v: Record<string, unknown>,
+  sales: Record<string, unknown>[] | null,
+  terminal: unknown,
+  listing: Record<string, unknown>[] | null = null,
+  images: Record<string, unknown>[] | null = null,
+): string {
+  const page = buildVehicleReport(v, sales, terminal, listing, images);
   if (!page) return html;
   html = injectPage(html, page);
   const vehicleDataScript = `<script type="application/json" id="vehicle-data">${JSON.stringify(v)}</script>`;
@@ -855,14 +880,25 @@ export default async function middleware(request: Request): Promise<Response | u
   const year = typeof vehicle.year === 'number' ? vehicle.year : Number(vehicle.year);
   const make = typeof vehicle.make === 'string' ? vehicle.make : '';
   const model = typeof vehicle.model === 'string' ? vehicle.model : '';
-  const [html, eventsRead, terminal] = await Promise.all([
+  const [html, eventsRead, imageRows, terminal] = await Promise.all([
     getBaseHtml(request.url),
     fetchVehicleEvents(String(vehicle.id)),
+    // Gallery photos are read as anon on purpose: only photos the image
+    // policies show to anyone are rendered. The primary photo comes from the
+    // vehicles row itself, as it already did for the page's preview image.
+    anonRows(`vehicle_images?vehicle_id=eq.${vehicleId}&select=image_url,position&order=position.asc&limit=12`, 2500),
     vehicle.year != null && Number.isFinite(year) && make && model
       ? readPublicYear(make, model, year)
       : Promise.resolve(null),
   ]);
-  const pageHtml = injectVehicleData(html, vehicle, eventsRead.ok ? eventsRead.value : null, terminal);
+  const pageHtml = injectVehicleData(
+    html,
+    vehicle,
+    eventsRead.ok ? eventsRead.value.sold : null,
+    terminal,
+    eventsRead.ok ? eventsRead.value.listing : null,
+    imageRows,
+  );
 
   return new Response(pageHtml, {
     headers: {

@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { readVehicleDescriptions } from '../../lib/vehicleDescriptions';
 import { FaviconIcon } from '../common/FaviconIcon';
-import { listingDescriptionsFromSpecs, listingDescriptionText, type ListingDescription } from './listingDescriptions';
+import { listingDescriptionsFromSpecs, listingDescriptionText, orderListingReports, type ClassifiedOffer, type ListingDescription } from './listingDescriptions';
 import { CollapsibleWidget } from '../ui/CollapsibleWidget';
 import { Text } from '../../kit/Text';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
@@ -58,24 +59,28 @@ function ListingText({ text }: { text: string }) {
   if (!line.endsWith('}') || (!dealer && !startsWithMarketFont(line))) return <>{text}</>;
 
   // The navigation line, when present, ends at the repeated gallery label.
+  // Public readers replace the store's phone number with the CONTACT_REDACTED words.
   const controls = text.slice(end + 1, end + 2049).match(
-    /^(?:(?:\(\d{3}\) \d{3}-\d{4}){1,2}\r?\n)?Visit eBay Store\s+123456789\d*of\d+\s+(?:Full size photos(?:Video)?\r?\n\r?\n){2}/,
+    /^(?:(?:\(\d{3}\) \d{3}-\d{4}|\[contact through Nuke\]){1,2}\r?\n)?Visit eBay Store\s+1\d*of\d+\s+(?:Full size photos(?:Video)?\r?\n\r?\n){2}/,
   );
   const start = end + 1 + (controls?.[0].length ?? 0);
   const prose = text.slice(start);
   if (!prose.trim()) return <>{text}</>;
+  // The seller's words come first; the eBay page's own text sits closed under them.
   return <>
+    {prose}
     <details>
       <summary>Imported page formatting{controls && ' and controls'}</summary>
       <textarea aria-label="Original listing page formatting" rows={5} readOnly value={text.slice(0, start)} />
     </details>
-    {prose}
   </>;
 }
 
 interface VehicleDescriptionCardProps {
   vehicleId: string;
   initialDescription?: string | null;
+  offer?: ClassifiedOffer | null;
+  waitingForAd?: boolean;
   isEditable: boolean;
   onUpdate?: (description: string) => void;
 }
@@ -83,6 +88,8 @@ interface VehicleDescriptionCardProps {
 export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
   vehicleId,
   initialDescription,
+  offer,
+  waitingForAd,
   isEditable,
   onUpdate
 }) => {
@@ -106,7 +113,7 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
   useEffect(() => {
     if (!cited || !loaded || !anchor.current) return;
     return focusCitation(anchor.current);
-  }, [cited, loaded, vehicleId]);
+  }, [cited, loaded, vehicleId, waitingForAd]);
   const [generating, setGenerating] = useState(false);
   const [sourceInfo, setSourceInfo] = useState<{
     url?: string;
@@ -141,18 +148,19 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
     setHistory(undefined);
     setDescription(initialDescription || '');
     const load = async () => {
-      const [{ data }, reports] = await Promise.all([
-        supabase.from('vehicles').select('description, description_source, description_generated_at')
-          .eq('id', vehicleId).single(),
+      const [descriptions, reports] = await Promise.all([
+        // A failed summary read must not hide the seller reports beside it.
+        readVehicleDescriptions([vehicleId]).catch(() => null),
         supabase.rpc('get_vehicle_specs', { p_vehicle_id: vehicleId }),
       ]);
       if (!active) return;
+      const data = descriptions?.get(vehicleId);
       if (data) {
         setDescription(data.description || '');
         setIsAIGenerated(data.description_source === 'ai_generated');
         setGeneratedAt(data.description_generated_at);
         // Manual summaries do not inherit a mutable listing URL as their citation.
-        setSourceInfo({ source: data.description_source, date: data.description_generated_at });
+        setSourceInfo({ source: data.description_source ?? undefined, date: data.description_generated_at ?? undefined });
       }
       setHistory({ vehicle: vehicleId, entries: reports.error ? [] : listingDescriptionsFromSpecs(reports.data) });
     };
@@ -216,8 +224,7 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
         if (onUpdate) onUpdate(next);
       }
       // Refresh the generated summary without changing source testimony.
-      const { data: refreshed } = await supabase.from('vehicles')
-        .select('description, description_source, description_generated_at').eq('id', vehicleId).single();
+      const refreshed = (await readVehicleDescriptions([vehicleId])).get(vehicleId);
       if (refreshed) {
         setDescription(refreshed.description || '');
         setIsAIGenerated(refreshed.description_source === 'ai_generated');
@@ -232,6 +239,10 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
 
   const isEmpty = !description || description.trim().length === 0;
   const summaryRepeatsSource = listingDescriptions.some(entry => entry.text.trim() === description.trim() || reportText(entry).trim() === description.trim());
+
+  const reports = orderListingReports(listingDescriptions, offer);
+  const foldSummary = reports[0]?.primary && !isAIGenerated && sourceInfo?.source !== 'user_input';
+  if (!isEditable && (waitingForAd || (offer && !loaded))) return null;
 
   // Progressive density: hide entirely when no description and user can't edit
   if (isEmpty && !isEditable && listingDescriptions.length === 0 && !missing) return null;
@@ -307,12 +318,12 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
             {missing && <section ref={anchor} role="status" tabIndex={-1} className="vp-listing-unavailable">
               <Text role="body">The cited listing text is unavailable for this vehicle. Other descriptions may refer to a different listing.</Text>
             </section>}
-            {/* Single description — show vehicles.description, with source attribution if available */}
+            {/* Keep unversioned prose available separately from the price report. */}
             {isEmpty && listingDescriptions.length === 0 && isEditable ? (
               <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                 No description yet. Use Generate or Edit to create one.
               </div>
-            ) : !isEmpty && !summaryRepeatsSource ? (
+            ) : !isEmpty && !summaryRepeatsSource && !foldSummary ? (
               <div>
                 <div style={{ fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '11px', lineHeight: 1.7, whiteSpace: 'pre-wrap', color: 'var(--text)' }}>
                   {sourceInfo?.source === 'user_input' || isAIGenerated ? description : <ListingText text={description} />}
@@ -334,11 +345,17 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
                 )}
               </div>
             ) : null}
-            {listingDescriptions.map(entry => (
+            {reports.map(({ entry, primary, report }) => (
               <details key={entry.source_observation_id} id={'listing-' + entry.source_observation_id}
-                open={cited ? target === entry : listingDescriptions.length === 1} className="vp-listing-report">
+                open={cited ? target === entry : offer ? primary : listingDescriptions.length === 1} className="vp-listing-report">
                 <summary ref={target === entry ? anchor : null}>
-                  <Text role="label">Preserved listing text · {getSourceDomain(entry.source_url)}</Text>
+                  {report ? <>
+                    <Text role="label">{primary ? (offer?.removed ? 'Ad before removal' : 'Ad text') : 'Earlier ad text'} · Craigslist</Text>
+                    <Text as="div" role="caption">Ask {report.unitObservation && '$'}{report.amount.toLocaleString('en-US')} · <time dateTime={report.at}>
+                      {new Date(report.at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}
+                    </time></Text>
+                  </> : <Text role="label">{entry.extraction_method === 'retained_listing_property_projection_v1'
+                    ? 'Recorded field' : 'Preserved listing text'} · {getSourceDomain(entry.source_url)}</Text>}
                 </summary>
                 <Text as="div" role="body"><ListingText text={reportText(entry)} /></Text>
                 <Text as="div" role="caption">
@@ -352,6 +369,12 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
                 </Text>
               </details>
             ))}
+            {foldSummary && !isEmpty && !summaryRepeatsSource && (
+              <details className="vp-listing-report">
+                <summary><Text role="label">Other vehicle description</Text></summary>
+                <Text as="div" role="body"><ListingText text={description} /></Text>
+              </details>
+            )}
           </div>
         )}
       </div>

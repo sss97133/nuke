@@ -24,19 +24,22 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { parseLocation } from "../_shared/parseLocation.ts";
-import { CabMatchConflict, inspectRepeatThread, proveCabRepeat, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
+import { adPins } from "./classifiedAnchor.ts";
+import { CabMatchConflict, inspectRepeatThread, proveCabRepeat, proveCabSeed, retainCabSeed, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
 import { pinnedCabClose } from "./pinnedClose.ts";
 import { loadCabObservation } from "./cabObservation.ts";
 import { isServiceCaller, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { recoverThread, type ThreadWriter } from "./retainedDiscussion.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { deletedTargetMessage, reportDeletedTarget, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEvent, auctionId } from "./targets.ts";
 import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
-import { cleanCabText, extractCabFacets } from "./cabFacets.ts";
+import { cabPrototype } from "./cabPrototype.ts";
+import { cabMultiWordMake, cleanCabText, extractCabFacets } from "./cabFacets.ts";
 import { mileageFromCabTitle } from "./titleMileage.ts";
 import { cabHighlightsTitle } from "./highlightsTitle.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
-import { saveCabGallery } from "./cabGallery.ts";
+import { type PinnedGallery, saveCabGallery } from "./cabGallery.ts";
 import { cabThreadReceipt } from "./cabThread.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from "../_shared/identityMatch.ts";
 import { buildCabAuctionCommentRows, legacyCabCommentId, linkAuctionCommentIdentities } from "../_shared/batAuctionRecord.ts";
@@ -249,6 +252,13 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
     }
     console.log(`✅ C&B [dt/dd]: mileage=${result.mileage}, vin=${result.vin}, engine=${result.engine}, trans=${result.transmission}, drivetrain=${result.drivetrain}, titleStatus=${result.titleStatus}`);
 
+    // Keep the full label in the make before normalization and observation.
+    const identity = cabMultiWordMake(html, result);
+    if (identity) {
+      result.make = identity.make;
+      result.model = identity.model;
+    }
+
     // Update title with corrected make/model from dt/dd
     if (result.year && result.make && result.model && !result.title) {
       result.title = `${result.year} ${result.make} ${result.model}`;
@@ -275,18 +285,8 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
     }
 
     // 5. Auction stats
-    // Bid value: class="bid-value">$52,000
-    if (!result.currentBid) {
-      const bidValMatch = html.match(/class=["'][^"']*bid-value[^"']*["'][^>]*>\s*\$?([\d,]+)/i);
-      if (bidValMatch) {
-        const b = parseInt(bidValMatch[1].replace(/,/g, ''), 10);
-        if (b > 0) result.currentBid = b;
-      }
-    }
-
-    // Bid count
-    const bidCountMatch = html.match(/num-bids[\s\S]{0,300}?class=["'][^"']*value[^"']*["'][^>]*>\s*(\d+)/i);
-    if (bidCountMatch) result.bidCount = parseInt(bidCountMatch[1], 10) || null;
+    // The full page also contains prices and bid counts for other cars.
+    // Read the subject's price, bid count and outcome together in parseCabDepth.
 
     // Comment count
     const commentCountMatch = html.match(/num-comments[\s\S]{0,300}?class=["'][^"']*value[^"']*["'][^>]*>\s*(\d+)/i);
@@ -308,18 +308,6 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
         const d = new Date(endDateMatch[1]);
         if (!isNaN(d.getTime())) result.endDate = d.toISOString();
       } catch { /* ignore */ }
-    }
-
-    // Auction status
-    // C&B: "Auction Ended" = sold (unless "Reserve Not Met" also present)
-    if (!result.auctionStatus) {
-      if (/reserve\s+not\s+met/i.test(html)) {
-        result.auctionStatus = 'reserve_not_met';
-      } else if (/auction\s+ended/i.test(html) || /sold\s+for\s+\$/i.test(html)) {
-        result.auctionStatus = 'sold';
-      } else {
-        result.auctionStatus = 'active';
-      }
     }
 
     // 6. Detail sections — all known C&B section types
@@ -558,6 +546,15 @@ Deno.serve(async (req) => {
     };
 
     const body = await req.json().catch(() => ({}));
+    const seeded = body?.action === "close_retained_seed";
+    if (seeded || body?.seed_pin !== undefined) {
+      if (!await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
+      const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+      if (!seeded || !body.seed_pin || body.repeat_pin !== undefined || body.retained_only !== true ||
+          body.require_ended !== true || body.recapture || !uuid.test(body.vehicle_id) ||
+          !uuid.test(body.seed_pin.event_id) || !uuid.test(body.retained_snapshot_id) ||
+          !/^[a-f0-9]{64}$/.test(body.seed_pin.html_sha256)) throw new CabMatchConflict("Invalid C&B backfill pin");
+    }
     if (body?.action === "recover_retained_thread") {
       if (!await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
       try {
@@ -613,8 +610,17 @@ Deno.serve(async (req) => {
     console.log(`extract-cars-and-bids-core: Processing ${listingUrlCanonical}`);
 
     const pin = body?.repeat_pin;
+    const pinnedPrior = pin?.prior_snapshot_id !== undefined || pin?.prior_html_sha256 !== undefined;
+    const counterpart = pin?.counterpart_snapshot_id !== undefined || pin?.counterpart_html_sha256 !== undefined;
+    const classified = pin?.classifieds !== undefined;
+    if ((pinnedPrior || counterpart || classified) && !await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
     if (pin !== undefined && (!pin || body.retained_only !== true || body.require_ended !== true || body.recapture ||
         !pin.snapshot_id || pin.snapshot_id !== body.retained_snapshot_id || !pin.vehicle_id ||
+        (classified && (pinnedPrior || counterpart || !adPins(pin.classifieds))) ||
+        (counterpart && (pinnedPrior || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(pin.counterpart_snapshot_id) ||
+          !/^[a-f0-9]{64}$/.test(pin.counterpart_html_sha256))) ||
+        (pinnedPrior && (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(pin.prior_snapshot_id) ||
+          !/^[a-f0-9]{64}$/.test(pin.prior_html_sha256))) ||
         !/^[a-f0-9]{64}$/.test(pin.html_sha256))) throw new CabMatchConflict("Invalid C&B repeat pin");
 
     // Cache-first: check listing_page_snapshots before calling Firecrawl
@@ -626,6 +632,11 @@ Deno.serve(async (req) => {
       ? cacheRead.eq("id", body.retained_snapshot_id).in("listing_url", [listingUrlCanonical, listingUrlNorm])
       : cacheRead.eq("listing_url", listingUrlNorm);
     const { data: cachedSnapshot, error: cacheError } = await cacheRead.order("fetched_at", { ascending: false }).limit(1).maybeSingle();
+    if (seeded && (cacheError || !cachedSnapshot?.html || cachedSnapshot.id !== body.retained_snapshot_id ||
+        body.seed_pin.html_sha256 !== cachedSnapshot.html_sha256 ||
+        cachedSnapshot.html_sha256 !== await sha256Hex(cachedSnapshot.html))) {
+      throw new CabMatchConflict("Missing or altered C&B backfill capture");
+    }
     if (pin && cacheError) throw Error("Cannot verify C&B repeat capture");
     if (pin && (!cachedSnapshot?.html || pin.snapshot_id !== cachedSnapshot.id ||
         pin.html_sha256 !== cachedSnapshot.html_sha256 || pin.html_sha256 !== await sha256Hex(cachedSnapshot.html))) {
@@ -748,8 +759,8 @@ Deno.serve(async (req) => {
     // Depth pass over the same retained capture: full description, comment/bid stream, seller/buyer, end moment, outcome, gallery.
     const depth = parseCabDepth(html, cachedSnapshot?.fetched_at ? new Date(cachedSnapshot.fetched_at) : new Date(), extracted.lotNumber);
     if (depth.seller) { extracted.sellerName = depth.seller.name; extracted.sellerProfileUrl = depth.seller.profileUrl; }
-    if (depth.endedAt) extracted.endDate = depth.endedAt;
-    if (body.require_ended && !["sold", "reserve_not_met", "ended"].includes(depth.outcome)) {
+    if (depth.endedAt || depth.outcome !== "active") extracted.endDate = depth.endedAt;
+    if (depth.outcome === "unknown" || (body.require_ended && depth.outcome === "active")) {
       return new Response(JSON.stringify({ success: false, error: "no_ended_outcome", snapshot_id: newSnapshotId }), {
         status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
@@ -758,10 +769,9 @@ Deno.serve(async (req) => {
     // The full page also advertises other no-reserve cars. The result on
     // this lot overrides any incidental no-reserve text elsewhere.
     if (depth.outcome === "reserve_not_met") extracted.noReserve = false;
-    if (depth.postAuctionSale) extracted.currentBid = depth.amount;
-    else if (depth.amount) extracted.currentBid = depth.amount;
+    extracted.currentBid = depth.amount;
     const laterSale = depth.postAuctionSale ? { post_auction_sale: depth.postAuctionSale } : {};
-    if (depth.bidCount != null) extracted.bidCount = depth.bidCount;
+    extracted.bidCount = depth.bidCount;
     if (depth.commentCount != null) extracted.commentCount = depth.commentCount;
     if (depth.viewCount != null) extracted.viewCount = depth.viewCount;
     if (depth.watchingCount != null) extracted.watchingCount = depth.watchingCount;
@@ -803,8 +813,11 @@ Deno.serve(async (req) => {
       if (named) Object.assign(extracted, named);
     }
 
-    // Still no year/make? Return error
-    if (!extracted.year || !extracted.make) {
+    // Only the service-pinned close of a matching blank seed may keep
+    // a manufacturer prototype's year unknown. Never use its donor year.
+    const prototype = seeded && extracted.year === null ? cabPrototype(html, depth) : null;
+    if (prototype) extracted.title = prototype.title;
+    if ((!extracted.year && !prototype) || !extracted.make) {
       // Log failure to scraping_health
       await logScrapingHealth({
         supabase,
@@ -853,6 +866,7 @@ Deno.serve(async (req) => {
     const parsedLoc = parseLocation(extracted.location);
     const isSold = extracted.auctionStatus === 'sold';
     const isEndedUnsold = extracted.auctionStatus === 'reserve_not_met';
+    const cancelled = depth.outcome === 'cancelled';
     const saleDateIso = isSold && extracted.endDate ? extracted.endDate.slice(0, 10) : null;
 
     // Prepare vehicle data (use actual column names from vehicles table)
@@ -900,9 +914,10 @@ Deno.serve(async (req) => {
       sale_date: saleDateIso,
       auction_end_date: extracted.endDate,
       // Sale rule (lock 1, 2026-09-27): the status travels with the price (nulls are stripped below).
-      sale_status: isSold ? 'sold' : (isEndedUnsold ? 'not_sold' : (extracted.auctionStatus === 'active' ? 'auction_live' : null)),
+      sale_status: isSold ? 'sold' : isEndedUnsold ? 'not_sold' : cancelled ? 'ended' :
+        depth.outcome === 'active' ? 'auction_live' : null,
       auction_outcome: isSold ? 'sold' : (isEndedUnsold ? 'reserve_not_met' : null),
-      auction_status: isSold ? 'sold' : (isEndedUnsold || depth.outcome === 'ended' ? 'ended' : (extracted.auctionStatus === 'active' ? 'active' : null)),
+      auction_status: isSold ? 'sold' : (depth.outcome === 'active' ? 'active' : 'ended'),
       reserve_status: extracted.noReserve ? 'no_reserve' : (isSold ? 'reserve_met' : (isEndedUnsold ? 'reserve_not_met' : null)),
       bid_count: extracted.bidCount,
       listing_url: listingUrlCanonical,
@@ -977,8 +992,42 @@ Deno.serve(async (req) => {
       vehicleData.quality_issues = gateResult.issues;
     }
 
-    const { vehicleId: matchedId, vinOnly } = await resolveCabMatch(supabase, listingUrlCanonical, extracted.vin, providedVehicleId);
+    const { vehicleId: matchedId, vinOnly, deleted } = await resolveCabMatch(supabase, listingUrlCanonical, extracted.vin, providedVehicleId);
+    if (deleted) {
+      await reportDeletedTarget(supabase, { url: listingUrlCanonical, raised_by: "extract-cars-and-bids-core", vehicle_id: deleted });
+      throw new CabMatchConflict(deletedTargetMessage(listingUrlCanonical));
+    }
+    let vinHeldBy: string | null = null; // the deleted vehicle that has this lot's VIN: the lot lands without the column
     let vehicleId = matchedId;
+    let seed: Awaited<ReturnType<typeof proveCabSeed>> | null = null;
+    if (seeded) {
+      if (!fromCache || !cachedSnapshot || !vinOnly || !vehicleId || vehicleId !== providedVehicleId ||
+          !extracted.lotNumber || !extracted.make || !extracted.model || vehicleData.auction_end_date !== depth.endedAt ||
+          (isSold ? vehicleData.sale_price : vehicleData.high_bid) !== depth.amount) {
+        throw new CabMatchConflict("Changed C&B backfill owner or close");
+      }
+      seed = await proveCabSeed(supabase, {
+        vehicleId, eventId: body.seed_pin.event_id, url: listingUrlCanonical, lot: extracted.lotNumber,
+        year: extracted.year, make: extracted.make, model: extracted.model, vin: vehicleData.vin,
+        depth, snapshot: cachedSnapshot, expectedSnapshot: body.retained_snapshot_id, digest: body.seed_pin.html_sha256,
+      });
+      if (seed.prototype) {
+        if (vehicleData.year != null || vehicleData.make !== seed.prototype.make ||
+            vehicleData.model !== seed.prototype.model || vehicleData.listing_title !== seed.prototype.title) {
+          throw new CabMatchConflict("Changed C&B prototype identity");
+        }
+        vehicleData.import_metadata.manufacturer_prototype = seed.prototype;
+      }
+      if (!seed.vin) {
+        delete vehicleData.vin;
+        extracted.vin = null;
+      }
+    }
+    // A previous sale or bid on an existing vehicle needs a cited correction.
+    // The standard patch strips nulls and cannot retract the earlier amount.
+    if (cancelled && vehicleId) {
+      throw new CabMatchConflict("C&B cancellation requires review of prior auction evidence");
+    }
     if (pin && (!vinOnly || pin.vehicle_id !== vehicleId)) {
       throw new CabMatchConflict("Changed C&B repeat owner or capture");
     }
@@ -1019,8 +1068,20 @@ Deno.serve(async (req) => {
     const fillOnly = <T extends Record<string, unknown>>(row: T, id: string | null, known: ExistingIdentity | null) => (id && known ? fillOnlyIdentity(row, known) : row);
 
     let observationReceipt: Awaited<ReturnType<typeof loadCabObservation>> | null = null;
+    let pairedPhotos: PinnedGallery | undefined;
     let repeat: Awaited<ReturnType<typeof proveCabRepeat>> | null = null;
-    if (vinOnly) {
+    if (seed) {
+      // Prove the existing observation writer read back the exact page
+      // before projecting any fields. The digest also suppresses gap-fill.
+      vehicleData.listing_location_observed_at = cachedSnapshot!.fetched_at;
+      vehicleData.import_metadata.extracted_at = cachedSnapshot!.fetched_at;
+      observationReceipt = await loadCabObservation(supabase, {
+        vehicleId: vehicleId!, listingUrl: listingUrlCanonical, listingId: extracted.lotNumber, vehicleData,
+        capturedAt: cachedSnapshot!.fetched_at, repeatCaptureDigest: body.seed_pin.html_sha256,
+        existingReceipt: seed.existingReceipt,
+      });
+      seed = await retainCabSeed(supabase, seed, observationReceipt.observationId);
+    } else if (vinOnly) {
       // Fresh archive handoff. Never offer an older URL lookup or a
       // duplicate-insert fallback as the ID of this newly saved page.
       if (body.recapture === true && body.require_ended === true && !providedVehicleId && vehicleId &&
@@ -1035,7 +1096,7 @@ Deno.serve(async (req) => {
       // A fresh fetch may have been archived but cannot serve as its own
       // receipt. Only the exact retained post-close page may add a new lot.
       if (!vehicleId || !fromCache || !cachedSnapshot || body.retained_only !== true ||
-          body.require_ended !== true || !body.retained_snapshot_id || !extracted.vin ||
+          body.require_ended !== true || !body.retained_snapshot_id || !extracted.vin || !extracted.year ||
           !extracted.lotNumber || !extracted.make || !extracted.model || vehicleData.vin !== extracted.vin ||
           (!pinnedUnsold && vehicleData.sale_price !== depth.amount) || vehicleData.auction_end_date !== depth.endedAt) {
         throw new CabMatchConflict("C&B VIN-only match needs a verified retained close");
@@ -1044,8 +1105,40 @@ Deno.serve(async (req) => {
       repeat = await proveCabRepeat(supabase, {
         vehicleId, url: listingUrlCanonical, lot: extracted.lotNumber, vin: extracted.vin,
         year: extracted.year, make: extracted.make, model: extracted.model, sellerType: extracted.sellerId,
+        classifieds: pin?.classifieds,
+        counterpartPin: counterpart ? { id: pin.counterpart_snapshot_id, digest: pin.counterpart_html_sha256 } : undefined,
+        priorPin: pinnedPrior ? { id: pin.prior_snapshot_id, digest: pin.prior_html_sha256 } : undefined,
         depth, pinnedUnsold, snapshot: cachedSnapshot, expectedSnapshot: body.retained_snapshot_id, digest,
       });
+      if (repeat.classifiedAnchors) {
+        vehicleData.import_metadata.classified_anchors = repeat.classifiedAnchors;
+      }
+      // Prove both photo sets before the first receipt. Keep each shared
+      // appearance on this observation without attributing another image row.
+      if (counterpart || classified) {
+        if (repeat.counterpartGallery === undefined || (counterpart && !repeat.anchor) ||
+            (classified && (!repeat.classifiedAnchors || repeat.counterpartGallery !== null)) ||
+            JSON.stringify(extracted.images) !== JSON.stringify(depth.photos)) {
+          throw new CabMatchConflict("Unproven C&B counterpart gallery");
+        }
+        const check = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, depth.photos,
+          depth.photoCountClaimed, undefined, true, { counterpart: repeat.counterpartGallery });
+        if (check.error || !check.shared || (check.shared.length && (!repeat.anchor || !repeat.counterpartGallery)) ||
+            (repeat.eventId && check.landed !== depth.photoCountClaimed)) {
+          throw new CabMatchConflict("Unverified C&B counterpart gallery inventory");
+        }
+        pairedPhotos = { counterpart: repeat.counterpartGallery, expected: check.shared };
+        if (repeat.counterpartGallery?.citedSerial) {
+          vehicleData.import_metadata.printed_chassis = extracted.vin;
+          delete vehicleData.vin;
+          extracted.vin = null;
+        }
+        if (check.shared.length) vehicleData.import_metadata.shared_gallery = {
+          method: "cab_gallery_appearances_v1", snapshot_id: cachedSnapshot.id,
+          counterpart: { ...repeat.anchor, url: repeat.counterpartGallery!.url },
+          images: check.shared,
+        };
+      }
       // Keep the content hash stable across replays and preserve all
       // testimony on the observation, including the later price and URL.
       vehicleData.listing_location_observed_at = cachedSnapshot.fetched_at;
@@ -1055,7 +1148,7 @@ Deno.serve(async (req) => {
         capturedAt: cachedSnapshot.fetched_at, repeatCaptureDigest: digest, existingReceipt: repeat.existingReceipt,
       });
     }
-    const pinClose = !repeat && !!(providedVehicleId && body.retained_only === true && body.retained_snapshot_id && body.require_ended === true);
+    const pinClose = !seed && !repeat && !!(providedVehicleId && body.retained_only === true && body.retained_snapshot_id && body.require_ended === true);
     if (pinClose) {
       if (!fromCache || !cachedSnapshot || cachedSnapshot.id !== body.retained_snapshot_id ||
           cachedSnapshot.html_sha256 !== await sha256Hex(html) || providedVehicleId !== vehicleId ||
@@ -1077,32 +1170,50 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Upsert vehicle
-    let created = false;
-    if (vehicleId && !repeat) {
+    // A seed must remain eligible for a retry until the observation,
+    // preserved event, gallery, auction and discussion have receipts.
+    const projectVehicle = async (vehicleId: string) => {
       const patch: Record<string, unknown> = fillOnly({ ...vehicleData, updated_at: new Date().toISOString() }, vehicleId, existingIdentity);
       if (pinClose) {
         delete patch.listing_url;
         delete patch.discovery_url;
       }
-      const update = supabase.from("vehicles").update(patch).eq("id", vehicleId);
-      const { error: updateError } = pinClose
+      // high_bid on an open seed was a running bid. On sale it survives
+      // in the native bid ledger and the event's backfill receipt only.
+      if (seed && isSold) patch.high_bid = null;
+      const write = (row: Record<string, unknown>) => supabase.from("vehicles").update(row).eq("id", vehicleId);
+      const update = write(patch); // sent only when awaited
+      const seedUpdate = seed && (seed.prototype
+        ? update.is("year", null).is("make", null).is("model", null).eq("listing_title", seed.prototype.title)
+        : update.eq("year", extracted.year).eq("make", extracted.make).eq("model", extracted.model));
+      const applySeed = seed && seedUpdate ? seedUpdate.eq("listing_url", listingUrlCanonical).is("discovery_url", null).is("vin", null)
+          .eq("status", "active").eq("listing_kind", "vehicle").eq("is_public", true)
+          .eq("auction_end_date", seed.timer).eq("auction_status", "ended").eq("sale_status", seed.saleStatus)
+          .eq("high_bid", seed.high).is("owner_id", null).is("user_id", null).is("uploaded_by", null)
+          .is("owner_shop_id", null).is("created_by_user_id", null).eq("ownership_verified", false)
+          .is("deleted_at", null).is("merged_into_vehicle_id", null).is("sale_date", null).is("sale_price", null)
+          .is("sold_price", null).is("winning_bid", null).is("auction_outcome", null).is("reserve_status", null)
+          .is("import_metadata", null).select("id").single() : null;
+      const { data: updated, error: updateError } = applySeed ? await applySeed : pinClose
         ? await update.eq("vin", extracted.vin).is("sale_price", null).is("sale_date", null)
           .is("sold_price", null).is("winning_bid", null).is("auction_outcome", null)
           .is("deleted_at", null).is("merged_into_vehicle_id", null).eq("is_public", true).select("id").single()
-        : await update;
-      if (updateError && pinClose) throw new Error("Pinned vehicle update failed: " + updateError.message);
+        : await writeWithoutHeldVin(supabase, patch, write).then((w) => { vinHeldBy = w.heldBy; return w.result; });
+      if (updateError && (pinClose || seed)) throw new Error("Pinned vehicle update failed: " + updateError.message);
+      if (seed && (!updated || updated.id !== vehicleId)) throw new CabMatchConflict("C&B backfill vehicle changed");
 
       if (updateError) {
         console.error(`⚠️ C&B: Vehicle update failed: ${updateError.message}`);
       }
+    };
+    let created = false;
+    if (vehicleId && !repeat && !seed) {
+      await projectVehicle(vehicleId);
     } else if (!vehicleId) {
       // Insert new
-      const { data: insertedVehicle, error: insertError } = await supabase
-        .from("vehicles")
-        .insert(vehicleData)
-        .select("id")
-        .maybeSingle();
+      const { result: { data: insertedVehicle, error: insertError }, heldBy } = await writeWithoutHeldVin(supabase, vehicleData,
+        (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
+      vinHeldBy = heldBy;
 
       if (insertError) {
         // A competing insert must restart resolution. A bare URL retry
@@ -1116,6 +1227,10 @@ Deno.serve(async (req) => {
       }
     }
 
+    if (vehicleId && vinHeldBy) {
+      await reportHeldVin(supabase, { url: listingUrlCanonical, raised_by: "extract-cars-and-bids-core", vin: String(vehicleData.vin), heldBy: vinHeldBy, vehicle_id: vehicleId });
+    }
+
     // A load succeeds only after the existing writer and its persisted receipt succeed.
     if (vehicleId && !observationReceipt) {
       observationReceipt = await loadCabObservation(supabase, {
@@ -1125,11 +1240,12 @@ Deno.serve(async (req) => {
         keepVehicleUrls: pinClose,
         capturedAt: fromCache ? (cachedSnapshot?.fetched_at ?? "") : new Date().toISOString(),
         vehicleData,
+        heldVin: vinHeldBy ? String(vehicleData.vin) : null,
       });
     }
 
     // Write location observation
-    if (vehicleId && !repeat && parsedLoc.clean) {
+    if (vehicleId && !repeat && !seed && parsedLoc.clean) {
       try {
         await supabase.from("vehicle_location_observations").insert({
           vehicle_id: vehicleId,
@@ -1155,14 +1271,15 @@ Deno.serve(async (req) => {
     let photosLanded = 0;
     let imageInsertError: string | null = null;
     if (vehicleId && extracted.images.length > 0) {
-      const gallery = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, extracted.images, depth.photoCountClaimed, undefined, !!repeat?.eventId);
+      const gallery = await saveCabGallery(supabase, vehicleId, listingUrlCanonical, extracted.images, depth.photoCountClaimed, undefined, !!repeat?.eventId, pairedPhotos);
       imagesInserted = gallery.inserted;
       // An Open Graph fallback is a cover only. It cannot verify the gallery.
       photosLanded = depth.photos.length ? gallery.landed : 0;
       imageInsertError = gallery.error;
+      if (seed && (gallery.error || photosLanded !== depth.photos.length)) throw Error("Incomplete C&B backfill gallery");
       if (repeat && (gallery.error || photosLanded !== depth.photoCountClaimed)) throw Error("Incomplete C&B repeat gallery");
       if (gallery.error) console.warn("C&B: incomplete image import", gallery.error);
-      if (!repeat && imagesInserted > 0 && body?.skip_image_match !== true) {
+      if (!repeat && !seed && imagesInserted > 0 && body?.skip_image_match !== true) {
         // Fire-and-forget: async image-vehicle match validation
         fetch(`${Deno.env.get('SUPABASE_URL')}/functions/v1/check-image-vehicle-match`, {
           method: 'POST',
@@ -1178,7 +1295,7 @@ Deno.serve(async (req) => {
       const handles = new Map<string, string | null>();
       if (depth.seller) handles.set(depth.seller.name, depth.seller.profileUrl);
       if (depth.buyer) handles.set(depth.buyer.name, depth.buyer.profileUrl);
-      for (const c of depth.comments) if (!handles.has(c.author)) handles.set(c.author, c.profileUrl);
+      for (const c of depth.comments) if (c.author !== "Unknown" && !handles.has(c.author)) handles.set(c.author, c.profileUrl);
       if (handles.size > 0) {
         const nowIso = new Date().toISOString();
         const rows = [...handles].map(([handle, profile]) => ({
@@ -1186,8 +1303,8 @@ Deno.serve(async (req) => {
           last_seen_at: nowIso, updated_at: nowIso,
         }));
         const { data: idRows, error: idErr } = repeat?.eventId ? { data: [], error: null } : await supabase.from("external_identities")
-          .upsert(rows, { onConflict: "platform,handle", ignoreDuplicates: !!repeat }).select("id, handle");
-        if (repeat) {
+          .upsert(rows, { onConflict: "platform,handle", ignoreDuplicates: !!repeat || !!seed }).select("id, handle");
+        if (repeat || seed) {
           if (idErr) throw Error("Cannot retain C&B repeat identities");
           // Existing handles were left untouched. Resolve the auction participants
           // from the same platform, including any who appeared on the first lot.
@@ -1201,7 +1318,7 @@ Deno.serve(async (req) => {
         for (const r of idRows ?? []) identityIds.set(r.handle, r.id);
       }
     }
-    if (repeat && (!depth.seller || !identityIds.get(depth.seller.name))) throw Error("Missing C&B repeat seller identity");
+    if ((repeat || seed) && (!depth.seller || !identityIds.get(depth.seller.name))) throw Error("Missing C&B repeat seller identity");
     if (repeat?.eventId && repeat.sellerId !== identityIds.get(depth.seller!.name)) throw new CabMatchConflict("Changed C&B repeat seller");
     const reserveStatus = extracted.noReserve ? "no_reserve" : depth.outcome === "sold" ? "reserve_met" : depth.outcome === "reserve_not_met" ? "reserve_not_met" : "unknown";
 
@@ -1231,8 +1348,13 @@ Deno.serve(async (req) => {
       // Only a sale at auction can inherit the auction clock.
       sold_at: extracted.auctionStatus === 'sold' ? extracted.endDate : null,
       metadata: {
+        ...(seed && { ...seed.retainedMetadata, auction_observation_id: observationReceipt!.observationId,
+          seed_snapshot_id: cachedSnapshot!.id, html_sha256: cachedSnapshot!.html_sha256,
+          backfill: { metadata: seed.previousMetadata, high_bid: seed.high, sale_status: seed.saleStatus, auction_end_date: seed.timer } }),
         ...(repeat && { auction_observation_id: observationReceipt!.observationId,
-          repeat_snapshot_id: cachedSnapshot!.id, html_sha256: cachedSnapshot!.html_sha256 }),
+          repeat_snapshot_id: cachedSnapshot!.id, html_sha256: cachedSnapshot!.html_sha256,
+          ...(repeat.classifiedAnchors && { classified_anchors: repeat.classifiedAnchors }),
+          ...(repeat.anchor && { repeat_anchor: repeat.anchor }) }),
         title: extracted.title,
         ...laterSale,
         seller_id: extracted.sellerId,
@@ -1261,14 +1383,24 @@ Deno.serve(async (req) => {
       .in("source_platform", ["cars_and_bids", "carsandbids", "cars-and-bids"]);
     if (priorError || !priorLots) throw new Error("Cannot verify prior Cars & Bids events");
     const priorId = sameLotEvent(priorLots, lotId);
+    if (seed && priorId !== seed.eventId) throw new CabMatchConflict("C&B backfill event changed");
     if (repeat && priorId !== (repeat.eventId ?? null)) throw new CabMatchConflict("C&B repeat event changed");
-    const { data: writtenEvent, error: listingError } = repeat?.eventId
-      ? { data: { id: repeat.eventId, duplicate_of_event_id: null }, error: null }
+    // The supersession owns ended_at. Project only the remaining
+    // parsed fields on the replacement and retain its clock lock.
+    if (seed) delete vehicleEventData.ended_at;
+    const guardSeed = (edit: any) => !seed ? edit : edit.eq("vehicle_id", vehicleId)
+      .eq("source_platform", "cars_and_bids").eq("source_listing_id", lotId).eq("source_url", listingUrlCanonical)
+      .eq("extractor_version", "cab-core-backfill:1.0").eq("event_status", "active").eq("current_price", seed.high)
+      .eq("ended_at", depth.endedAt).is("final_price", null).is("sold_at", null).is("duplicate_of_event_id", null)
+      .is("merged_from_vehicle_id", null);
+    const retainedEvent = repeat?.eventId ?? (seed?.closed ? seed.eventId : null);
+    const { data: writtenEvent, error: listingError } = retainedEvent
+      ? { data: { id: retainedEvent, duplicate_of_event_id: null }, error: null }
       : await (priorId
-        ? supabase.from("vehicle_events").update({ ...vehicleEventData, updated_at: new Date().toISOString() }).eq("id", priorId)
+        ? guardSeed(supabase.from("vehicle_events").update({ ...vehicleEventData, updated_at: new Date().toISOString() }).eq("id", priorId))
         : supabase.from("vehicle_events").insert(vehicleEventData))
         .select("id,duplicate_of_event_id").single();
-    if (repeat && (listingError || !writtenEvent?.id || writtenEvent.duplicate_of_event_id)) throw Error("Missing C&B repeat event receipt");
+    if ((repeat || seed) && (listingError || !writtenEvent?.id || writtenEvent.duplicate_of_event_id)) throw Error("Missing C&B pinned event receipt");
     if (listingError) console.warn(`C&B: Vehicle event write failed: ${listingError.message}`);
 
     // Seller type must be recorded against this auction only.
@@ -1279,14 +1411,14 @@ Deno.serve(async (req) => {
         const signal = sellerTypeRow({ eventId: evId, value, basis: "declared", field: "Seller Type",
           text: value === "unknown" ? null : `Seller Type: ${repeat?.declared ?? value}`, method: "cab_seller_type_label" });
         // The seller writer upserts. Never call it again over a retained signal.
-        const held = repeat?.eventId && await verifyRepeatSeller(supabase, signal, repeat.auctionId ? "required" : "if-present");
+        const held = retainedEvent && await verifyRepeatSeller(supabase, signal, (repeat?.auctionId || seed?.auctionId) ? "required" : "if-present");
         if (!held) {
           const accepted = await recordSellerTypes(supabase, [signal], "extract-cars-and-bids-core");
-          if (repeat) await verifyRepeatSeller(supabase, signal, accepted);
+          if (repeat || seed) await verifyRepeatSeller(supabase, signal, accepted);
         }
       }
     } catch (e) {
-      if (repeat) throw e;
+      if (repeat || seed) throw e;
       console.warn(`⚠️ C&B: seller type not written: ${e instanceof Error ? e.message : String(e)}`);
     }
 
@@ -1325,7 +1457,7 @@ Deno.serve(async (req) => {
         source_listing_id: extracted.lotNumber,
         lot_number: extracted.lotNumber,
         auction_end_date: extracted.endDate,
-        outcome: depth.outcome === "sold" ? "sold" : depth.outcome === "reserve_not_met" ? "reserve_not_met" : depth.outcome === "ended" ? "pending" : "live",
+        outcome: depth.outcome === "active" ? "live" : depth.outcome === "ended" ? "pending" : depth.outcome,
         reserve_disclosed: extracted.noReserve ? true : null,
         high_bid: extracted.currentBid,
         winning_bid: depth.outcome === "sold" ? extracted.currentBid : null,
@@ -1340,22 +1472,23 @@ Deno.serve(async (req) => {
         watchers: extracted.watchingCount,
         comments_count: extracted.commentCount,
         scraped_at: new Date().toISOString(),
-        raw_data: { ...(repeat && { repeat_event_id: writtenEvent!.id }), ...laterSale, comments_claimed: depth.commentCount, bids_claimed: depth.bidCount, photos_claimed: depth.photoCountClaimed, photos_on_page: depth.photos.length, reserve_status: reserveStatus, snapshot_fetched_at: cachedSnapshot?.fetched_at ?? null, comments_on_page: depth.comments.length },
+        raw_data: { ...(seed && { seed_event_id: seed.eventId, seed_snapshot_id: cachedSnapshot!.id }), ...(repeat && { repeat_event_id: writtenEvent!.id }), ...laterSale, comments_claimed: depth.commentCount, bids_claimed: depth.bidCount, photos_claimed: depth.photoCountClaimed, photos_on_page: depth.photos.length, reserve_status: reserveStatus, snapshot_fetched_at: cachedSnapshot?.fetched_at ?? null, comments_on_page: depth.comments.length },
       };
       Object.keys(auctionEventData).forEach((key) => {
         if (auctionEventData[key] === null || auctionEventData[key] === undefined) delete auctionEventData[key];
       });
-      const { data: auctionRow, error: auctionError } = repeat?.auctionId
-        ? { data: { id: repeat.auctionId, duplicate_of: null }, error: null } : await supabase
+      const retainedAuction = repeat?.auctionId ?? seed?.auctionId;
+      const { data: auctionRow, error: auctionError } = retainedAuction
+        ? { data: { id: retainedAuction, duplicate_of: null }, error: null } : await supabase
         .from("auction_events")
-        .upsert(auctionEventData, { onConflict: "vehicle_id,source_url", ignoreDuplicates: !!repeat })
+        .upsert(auctionEventData, { onConflict: "vehicle_id,source_url", ignoreDuplicates: !!repeat || !!seed })
         .select("id,duplicate_of")
         .maybeSingle();
-      if (repeat && (auctionError || !auctionRow?.id || auctionRow.duplicate_of)) throw Error("Missing C&B repeat auction receipt");
+      if ((repeat || seed) && (auctionError || !auctionRow?.id || auctionRow.duplicate_of)) throw Error("Missing C&B pinned auction receipt");
       if (auctionError) console.warn(`⚠️ C&B: Auction event upsert failed: ${auctionError.message}`);
 
-      const completeThread = repeat?.auctionId
-        ? await inspectRepeatThread(supabase, vehicleId, repeat.auctionId, depth) : null;
+      const completeThread = retainedAuction
+        ? await inspectRepeatThread(supabase, vehicleId, retainedAuction, depth) : null;
       // The BaT recipe (_shared/batAuctionRecord.ts): one builder, dedupe on the platform's own comment id, exact
       // (cars_and_bids, handle) identity link, and a failed write stops the stream and is reported, never skipped.
       // Bids reach external_auction_bids through trg_external_auction_bids_from_comments, as BaT's do.
@@ -1377,6 +1510,18 @@ Deno.serve(async (req) => {
     if (repeat && (commentsWriteError ||
         thread.bids_landed !== depth.bidCount || thread.comments_landed !== depth.commentCount)) {
       throw Error("Incomplete C&B repeat thread receipts");
+    }
+
+    if (seed) {
+      if (!vehicleId || commentsWriteError || thread.bids_landed !== depth.bidCount ||
+          thread.comments_landed + thread.bids_landed !== depth.comments.length ||
+          photosLanded !== depth.photos.length) throw Error("Incomplete C&B backfill receipts");
+      // Re-read the new episode, custody and auction under the original
+      // pins. A failure at any earlier stage can resume on the same IDs.
+      const saved = await proveCabSeed(supabase, seed.input);
+      if (!saved.closed || !saved.auctionId || saved.eventId !== seed.eventId ||
+          saved.existingReceipt !== observationReceipt?.observationId) throw Error("C&B backfill verification failed");
+      await projectVehicle(vehicleId);
     }
 
     // A verified, complete retry has no writes.

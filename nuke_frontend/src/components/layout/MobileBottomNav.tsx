@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom';
 import { Home, Layers, Plus, Images, UserRound } from 'lucide-react';
 import { PrefetchLink } from '../PrefetchLink';
 import { supabase } from '../../lib/supabase';
+import { toolActive, toolsFor } from '../../tools/registry';
 
 export const MobileBottomNav: React.FC = () => {
   const location = useLocation();
@@ -26,28 +27,28 @@ export const MobileBottomNav: React.FC = () => {
     return () => { cancelled = true; };
   }, [location.pathname]); // refresh on nav
 
-  const items = [
-    { to: '/', label: 'Home', icon: Home, match: (p: string) => p === '/' },
-    { to: '/stacks', label: 'Stacks', icon: Layers, match: (p: string) => p.startsWith('/stacks') },
-    { to: '/capture', label: 'Capture', icon: Plus, match: (p: string) => p === '/capture', isAdd: true },
-    { to: '/capture/ledger', label: 'Photos', icon: Images, match: (p: string) => p.startsWith('/capture/ledger'), badge: inboxCount },
-    { to: '/profile', label: 'Profile', icon: UserRound, match: (p: string) => p.startsWith('/profile') },
-  ];
+  const icons = { home: Home, stacks: Layers, capture: Plus, photos: Images, profile: UserRound };
+  const items = toolsFor('mobile').map((tool) => ({
+    tool,
+    icon: icons[tool.id as keyof typeof icons],
+    active: toolActive(tool, location.pathname, location.search),
+    badge: tool.id === 'photos' ? inboxCount : 0,
+  }));
 
   return (
     <nav className="mobile-bottom-nav" aria-label="Primary">
-      {items.map(item => (
+      {items.map(({ tool, icon: Icon, active, badge }) => (
         <PrefetchLink
-          key={item.to}
-          to={item.to}
-          aria-label={item.label}
-          aria-current={item.match(location.pathname) ? 'page' : undefined}
-          className={`mobile-bottom-nav-item${item.match(location.pathname) ? ' active' : ''}${item.isAdd ? ' mobile-bottom-nav-item--capture' : ''}`}
+          key={tool.id}
+          to={tool.to || '/'}
+          aria-label={tool.label}
+          aria-current={active ? 'page' : undefined}
+          className={`mobile-bottom-nav-item${active ? ' active' : ''}${tool.id === 'capture' ? ' mobile-bottom-nav-item--capture' : ''}`}
         >
-          <item.icon aria-hidden="true" size={21} strokeWidth={item.match(location.pathname) ? 2.3 : 1.8} />
-          <small>{item.label}</small>
-          {(item.badge ?? 0) > 0 && (
-            <span className="mobile-bottom-nav-badge">{(item.badge ?? 0) > 999 ? '999+' : item.badge}</span>
+          <Icon aria-hidden="true" size={21} strokeWidth={active ? 2.3 : 1.8} />
+          <small>{tool.label}</small>
+          {badge > 0 && (
+            <span className="mobile-bottom-nav-badge">{badge > 999 ? '999+' : badge}</span>
           )}
         </PrefetchLink>
       ))}
