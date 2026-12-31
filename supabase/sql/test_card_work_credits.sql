@@ -1,4 +1,4 @@
--- Contract test for 20261231235930_card_work_credits.sql. Local Postgres 17 only, never production:
+-- Contract test for 20261231235917_card_work_credits.sql. Local Postgres 17 only, never production:
 -- psql -f this file into an empty database, from the repo root. It builds the stubs, applies the migration and asserts.
 create role anon; create role authenticated; create role service_role bypassrls;
 create schema private; grant usage on schema private to service_role;
@@ -101,7 +101,7 @@ create function public.open_requirements_read(p_after uuid, p_limit integer, p_k
   {"requirement_id":"t3","area_band":{"state":"nv"},"capability_keys":[{"key":"welding_tig"}]},
   {"requirement_id":"t4","area_band":{},"capability_keys":[{"key":"glass"}]},{"requirement_id":"t5","capability_keys":[]}]}'::jsonb end $f$;
 \ir ../migrations/20261215204500_reference_citations.sql
-\ir ../migrations/20261231235930_card_work_credits.sql
+\ir ../migrations/20261231235917_card_work_credits.sql
 do $$ begin
  assert (select status='enforced' and citation_column='basis' from reference_table_registry where table_name='trade_card_rules'),'rules table registered on its basis';
  assert not exists(select 1 from reference_table_registry_violations() where table_name='trade_card_rules'),'no citation violation';
