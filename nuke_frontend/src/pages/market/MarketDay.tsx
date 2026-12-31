@@ -10,10 +10,10 @@ import './MarketDay.css';
 // Owner, 2026-12-23: the homepage says whether it is a good or a bad day for the market, red or green, and lets a
 // viewer watch the day go by. The verdict is market_day_read()'s; this draws it and its basis.
 
-const WORD: Record<DayState, string> = { up: 'Good day', up_slight: 'Slightly up', down_slight: 'Slightly down', down: 'Bad day', normal: 'Flat day', early: 'Too early to call', unknown: 'No reading' };
+const WORD: Record<DayState, string> = { up: 'Good day', up_slight: 'Slightly up', down_slight: 'Slightly down', down: 'Bad day', normal: 'Flat day', early: 'Few results', unknown: 'No reading' };
 // The one-word answer. The reader's state decides it; the page never does.
-const COLOUR: Record<DayState, string> = { up: 'Green.', up_slight: 'Green.', down_slight: 'Red.', down: 'Red.', normal: 'Flat.', early: 'Too early.', unknown: 'No reading.' };
-const DEGREE: Record<DayState, string> = { up: 'Well above a usual day.', up_slight: 'Slightly above a usual day.', down_slight: 'Slightly below a usual day.', down: 'Well below a usual day.', normal: 'A usual day.', early: 'Too few lots have closed to call it.', unknown: '' };
+const COLOUR: Record<DayState, string> = { up: 'Green.', up_slight: 'Green.', down_slight: 'Red.', down: 'Red.', normal: 'Flat.', early: 'Few results.', unknown: 'No reading.' };
+const DEGREE: Record<DayState, string> = { up: 'Well above a usual day.', up_slight: 'Slightly above a usual day.', down_slight: 'Slightly below a usual day.', down: 'Well below a usual day.', normal: 'A usual day.', early: '', unknown: '' };
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const of100 = (share: number) => Math.round(share * 100);
@@ -149,20 +149,24 @@ export default function MarketDay() {
   const first = d.lots[0]?.ends;
   const last = d.lots[d.lots.length - 1]?.ends;
   const before = closed + d.noReserveSold === 0;
-  const prior = before ? lastDay(d) : null;
-  // Before the first close the day has no verdict: the page leads with the last finished day and counts down.
-  const shown: DayState = closed ? d.state : prior ? prior.p.state : 'early';
+  // Until the day has a verdict of its own the page leads with the last finished day and says where today stands.
+  const prior = before || d.state === 'early' ? lastDay(d) : null;
+  const shown: DayState = prior ? prior.p.state : closed ? d.state : 'early';
   const none = d.lots.length === 0 && !prior;
-  const when = closed ? 'Today so far' : prior ? `Last finished day · ${prior.name}` : 'Today';
-  const count = closed ? `${d.met} of ${closed} lots with a reserve sold.` : prior ? `${prior.p.met} of ${prior.p.met + prior.p.unmet} lots with a reserve sold.` : '';
+  // Owner, 2026-12-31: "its never too early to look at the market". Until the day has a verdict, say what is open.
+  const word = none ? 'No auctions today.' : shown !== 'early' ? COLOUR[shown] : open > 0 ? `${open} open now.` : COLOUR.early;
+  const when = prior ? `Last finished day · ${prior.name}` : closed ? 'Today so far' : 'Today';
+  const count = prior ? `${prior.p.met} of ${prior.p.met + prior.p.unmet} lots with a reserve sold.` : closed ? `${d.met} of ${closed} lots with a reserve sold.` : '';
+  const soFar = prior && closed > 0 ? `Today so far: ${d.met} of ${closed} lots with a reserve sold${open > 0 ? `, ${open} open` : ''}.` : '';
   const usual = d.usualShare != null ? `A usual ${d.weekday || 'day'}: ${of100(d.usualShare)} of 100.` : '';
   const houses = d.houses.map((h) => `${h.label} ${h.lots}`).join(' · ');
   return (
     <section className={`market-day market-day--${shown}`} aria-label="Today's market">
       <div className="market-day__read">
         <Text role="caption" className="market-day__when">{when}</Text>
-        <h2 className="market-day__word">{none ? 'No auctions today.' : closed || prior ? COLOUR[shown] : 'Not yet.'}</h2>
-        {(closed > 0 || prior) && <Text role="body" className="market-day__degree">{DEGREE[shown]} {count}</Text>}
+        <h2 className="market-day__word">{word}</h2>
+        {(closed > 0 || prior) && <Text role="body" className="market-day__degree">{`${DEGREE[shown]} ${count}`.trim()}</Text>}
+        {soFar && <Text role="body" className="market-day__degree">{soFar}</Text>}
         {d.lots.length > 0 && (
           <div className="market-day__countdown">
             {before && first && first > now ? (
