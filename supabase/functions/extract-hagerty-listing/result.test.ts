@@ -43,7 +43,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const req = new Request(input, init), at = new URL(req.url), table = at.pathname.replace('/rest/v1/', '');
   if (at.hostname === 'www.hagerty.com') {
     const auction = { ...page, id: 'AbCdEfGhIjKlMnOpQrStUv', startDateTime: '2026-12-15T19:00:00.000Z', winner: { id: 'w', displayName: 'LastBidder' }, profile: { id: 's', displayName: 'Seller' },
-      auctionItems: [{ year: '1964', make: 'Chevrolet', model: 'Chevy II', images: (page.photos ?? ['1']).map((n: string) => ({ url: `https://fixture.imgix.net/${n}.jpg` })) }] };
+      auctionItems: [{ year: '1964', make: 'Chevrolet', model: 'Chevy II', images: (page.photos ?? ['1']).map((n: string) => ({ url: `https://fixture.imgix.net/${n}.jpg` })), ...page.item }] };
     return new Response(`<html><body>${'<p>Lot page</p>'.repeat(300)}<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { auction } } })}</script></body></html>`, { headers: { 'content-type': 'text/html' } });
   }
   const one = req.headers.get('accept')?.includes('vnd.pgrst.object');
@@ -165,4 +165,43 @@ test('a refused photo insert, or a photo list that cannot be read, is an error i
     assertEquals([photos.length, photos.some((x) => x.is_primary)], [stored, false]);
     await new Promise((r) => setTimeout(r, 20));
   }
+});
+
+// One of each kind of field: a number, a name, a colour, a specification, the text, the bid.
+const HELD = { year: 1964, make: 'Chevrolet', model: 'Chevy II', mileage: 41200, color: 'Red', interior_color: 'Black', transmission: '4-Speed Manual', engine_type: '283 V8',
+  drivetrain: 'RWD', body_style: 'Coupe', description: 'Its own words.', high_bid: 34250 };
+const SILENT = { status: 'ENDED', item: { year: null, make: null, model: null } };
+const facts = () => Object.fromEntries(Object.keys(HELD).map((k) => [k, car[k]]));
+for (const [field, value] of Object.entries(HELD)) {
+  test(`a full import of a page that leaves out ${field}: the car keeps it`, async () => {
+    start();
+    Object.assign(car, HELD);
+    await read(SILENT, {});
+    assertEquals(car[field], value);
+  });
+}
+
+test('a year and a mileage that are not numbers empty nothing', async () => {
+  start();
+  Object.assign(car, HELD);
+  await read({ ...SILENT, item: { ...SILENT.item, year: 'n/a', mileage: { mileage: 'TMU' } } }, {});
+  assertEquals(facts(), HELD);
+});
+
+test('what the page states is written, and zero miles is stated', async () => {
+  start();
+  Object.assign(car, HELD);
+  await read({ ...CORVETTE, item: { mileage: { mileage: '0' }, exteriorColor: 'Blue', transmission: 'Automatic', description: 'New words.' } }, {});
+  assertEquals([car.mileage, car.color, car.transmission, car.description, car.high_bid], [0, 'Blue', 'Automatic', 'New words.', 135000]);
+  assertEquals([car.engine_type, car.interior_color], ['283 V8', 'Black']);
+});
+
+test("another lot's bid does not stay on a car matched by hand to this lot", async () => {
+  start();
+  Object.assign(car, HELD, { source_listing_key: 'hagerty:another' });
+  await read(SILENT, { vehicle_id: CAR });
+  assertEquals([car.high_bid, car.mileage, car.description], [null, 41200, 'Its own words.']);
+  Object.assign(car, { high_bid: 900 });
+  await read(SILENT, { vehicle_id: CAR }); // its event now names this lot
+  assertEquals(car.high_bid, 900);
 });

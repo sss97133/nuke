@@ -26,7 +26,7 @@ import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
 import { requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { type HagertySale, type HagertyStatus, hagertyResult, resultColumns } from './result.ts';
+import { type HagertySale, type HagertyStatus, hagertyResult, resultColumns, statedFields } from './result.ts';
 
 // ============================================================================
 // TYPES
@@ -904,12 +904,13 @@ Deno.serve(async (req) => {
 
       // A sale once read stays: a later page that no longer states the figure writes nothing over it, here or on the event below.
       const eventKey = normalizeListingUrlKey(extracted.url) || extracted.listing_uuid;
-      let soldBefore = false;
+      let soldBefore = false, sameLot = matchedBy === 'listing_key' || matchedBy === 'legacy_url';
       if (existingId) {
         const { data: known, error: knownError } = await supabase.from('vehicle_events').select('event_status')
           .eq('vehicle_id', existingId).eq('source_platform', 'hagerty').eq('source_listing_id', eventKey).limit(1);
         if (knownError) throw new Error(`Failed to read the stored result: ${knownError.message}`);
         soldBefore = known?.[0]?.event_status === 'sold';
+        sameLot ||= !!known?.length;
       }
       const keepSale = soldBefore && extracted.status !== 'sold';
       const saleStatus = { sold: 'sold', active: 'available', unsold: 'not_sold', ended: 'ended', unknown: 'ended' }[extracted.status];
@@ -943,7 +944,7 @@ Deno.serve(async (req) => {
 
       if (existingId) {
         // Update existing vehicle
-        let update = supabase.from('vehicles').update(updateFields).eq('id', existingId);
+        let update = supabase.from('vehicles').update(statedFields(updateFields, sameLot)).eq('id', existingId);
         if (resultOnly && extracted.auction_end) {
           // Days after the close the car may be on another auction, or sold on one: this older lot's result stays on its event.
           const end = Date.parse(extracted.auction_end);
@@ -1002,7 +1003,7 @@ Deno.serve(async (req) => {
           // vehicle exists now. Update it instead of failing.
           const raced = await findHagertyVehicleId(supabase, listingKey, { keyOnly: true });
           if (!raced) throw new Error(`Failed to insert vehicle: ${error.message}`);
-          const { error: raceUpdateError } = await supabase.from('vehicles').update(updateFields).eq('id', raced.id);
+          const { error: raceUpdateError } = await supabase.from('vehicles').update(statedFields(updateFields, true)).eq('id', raced.id);
           if (raceUpdateError) throw new Error(`Failed to update vehicle: ${raceUpdateError.message}`);
           console.log(`[hagerty] Updated vehicle after insert race: ${raced.id}`);
           matchedBy = 'listing_key';
