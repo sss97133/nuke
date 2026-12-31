@@ -807,7 +807,7 @@
           "Signal"
         ],
         "summary": "Get market signal score",
-        "description": "Returns the market signal score for a vehicle — the \"is this a good deal?\" answer.\n\nCombines comparable sales, listing price vs estimated market value, heat score,\nand auction sentiment into a single 0–100 deal score with confidence-weighted\nsignal breakdown.\n\nRequires an existing Nuke Estimate (`nuke_estimates` row). If none exists,\ncall `/api-v1-valuations` first to trigger computation.\n\n**Use cases:**\n- Dealer acquisition tools (\"is this worth buying at asking price?\")\n- Insurance platforms (\"what's the market risk on this vehicle?\")\n- Auction bidding tools (\"when to bid and when to walk away\")\n",
+        "description": "Returns the heat score of a vehicle.\n\nThe model estimate is withheld for now: the deal score and label, the value range, price against the market, comp count, weights and confidence answer null, and `withheld_reason` says why.\n",
         "operationId": "getSignalScore",
         "parameters": [
           {
@@ -849,26 +849,21 @@
                 "example": {
                   "data": {
                     "vehicle_id": "b4f2e8a0-1234-4abc-9def-000000000001",
-                    "deal_score": 87,
-                    "deal_score_label": "strong_buy",
+                    "deal_score": null,
+                    "deal_score_label": null,
                     "heat_score": 72,
                     "heat_score_label": "hot",
-                    "estimated_value": 48000,
-                    "value_low": 42000,
-                    "value_high": 55000,
-                    "price_vs_market": -12,
-                    "comp_count": 28,
-                    "signal_weights": {
-                      "comp_coverage": 0.45,
-                      "condition_signal": 0.18,
-                      "auction_sentiment": 0.05,
-                      "listing_velocity": 0.1,
-                      "price_position": 0.1
-                    },
-                    "confidence": 0.78,
-                    "model_version": "v1",
+                    "estimated_value": null,
+                    "value_low": null,
+                    "value_high": null,
+                    "price_vs_market": null,
+                    "comp_count": null,
+                    "signal_weights": null,
+                    "confidence": null,
+                    "model_version": null,
                     "calculated_at": "2026-02-27T00:00:00Z",
-                    "is_stale": false
+                    "is_stale": false,
+                    "withheld_reason": "The model estimate misses recorded sales by about a third at the median, so it and the fields worked out from it are not given."
                   }
                 }
               }
@@ -881,7 +876,7 @@
             "$ref": "#/components/responses/Unauthorized"
           },
           "404": {
-            "description": "No signal score exists for this vehicle yet",
+            "description": "Vehicle not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -889,15 +884,7 @@
                   "properties": {
                     "error": {
                       "type": "string",
-                      "example": "No signal score available for this vehicle. Run a valuation first."
-                    },
-                    "vehicle_id": {
-                      "type": "string",
-                      "format": "uuid"
-                    },
-                    "hint": {
-                      "type": "string",
-                      "example": "Use nuke.valuations.get() to trigger a valuation, then retry."
+                      "example": "Vehicle not found"
                     }
                   }
                 }
@@ -3363,7 +3350,7 @@
       },
       "SignalScore": {
         "type": "object",
-        "description": "Market signal score — answers \"is this a good deal?\"\nCombines comparable sales, heat score, pricing position, and auction sentiment.\n",
+        "description": "Heat score of a vehicle. The fields worked out from the model estimate are null while it is withheld.\n",
         "properties": {
           "vehicle_id": {
             "type": "string",
@@ -3486,6 +3473,11 @@
             "type": "boolean",
             "nullable": true,
             "description": "True if the score is older than the staleness threshold"
+          },
+          "withheld_reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why the estimate fields are null"
           }
         }
       },
