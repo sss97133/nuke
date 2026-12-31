@@ -194,8 +194,6 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
     private var cache: [String: (row: Row?, at: Date)] = [:]
     private var waiting: [String: [CheckedContinuation<Row?, Never>]] = [:]
     private var inFlight: [String: [CheckedContinuation<Row?, Never>]] = [:]
-    /// Cars whose last read brought no row, or failed.
-    private var empty: Set<String> = []
     private var flushing = false
 
     init(rpc: String, batchSize: Int = 200, cacheLifetime: TimeInterval = 3600, cacheCapacity: Int = 2000,
@@ -231,12 +229,6 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
         guard scopeIsCurrent(), let vehicleId, let uuid = UUID(uuidString: vehicleId),
               let hit = cache[uuid.uuidString.lowercased()], hit.at.timeIntervalSinceNow > -cacheLifetime else { return nil }
         return hit.row
-    }
-
-    /// The last read of this car brought no row, or failed: a card that has another face to show need not wait for this one.
-    func cameBackEmpty(_ vehicleId: String?) -> Bool {
-        guard scopeIsCurrent(), let vehicleId, let uuid = UUID(uuidString: vehicleId) else { return false }
-        return empty.contains(uuid.uuidString.lowercased())
     }
 
     /// Reads ids before their cards ask (the feed's next page), in the same batched RPC; never waits and never
@@ -293,7 +285,6 @@ final class VehicleBatchRead<Row: Decodable & Sendable> {
         for (id, continuations) in inFlight {
             let row = acceptResults ? found[id] : nil
             if acceptResults, read.contains(id) { cache[id] = (row, now) }
-            if row == nil { empty.insert(id) } else { empty.remove(id) }
             for continuation in continuations { continuation.resume(returning: row) }
         }
         if cache.count > cacheCapacity {

@@ -94,6 +94,22 @@
     "url": "https://example.com/lot"
    },
    {
+    "datum": "photos",
+    "zone": "art",
+    "printed": true,
+    "words": "12 photos",
+    "label": "Photos",
+    "source": "vehicle_images"
+   },
+   {
+    "datum": "case",
+    "zone": "rule",
+    "printed": false,
+    "words": "Foil case",
+    "label": "Case",
+    "source": "card_cohort"
+   },
+   {
     "datum": "county",
     "printed": false,
     "words": "Placer County",

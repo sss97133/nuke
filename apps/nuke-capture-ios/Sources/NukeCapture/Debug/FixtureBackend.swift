@@ -351,7 +351,7 @@ enum FixtureBackend {
         "vehicle_labor_appraisal", "vehicle_card_foil",
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
         "vehicle_labor_segment_sources",
-        // The card face (20261202214000_card_frames.sql) and the glass card (20270101003200_vehicle_card_layers.sql): STABLE readers.
+        // The card face (20261202214000_card_frames.sql) and the glass card (vehicle_card_layers): STABLE readers.
         "vehicle_card_face", "vehicle_card_layers", "card_print_credit",
         // The card's engagement row (20261204141500) and cohort, cabinet and dress (20261204143000): STABLE readers.
         "card_lot_engagement", "card_cohort",

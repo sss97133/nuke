@@ -45,7 +45,10 @@ jobs:
           - half: rest
             flag: -skip-testing
     env:
-      LONG_UI_TESTS: NavigationUITests JobFlowUITests MapSearchControlsUITests LaborPhotoEvidenceUITests ReceiptEvidenceUITests
+      # 2026-12-31, run 53025882010: the second half took 117 of its 120 minutes, the first 67. The last four were moved.
+      LONG_UI_TESTS: >-
+        NavigationUITests JobFlowUITests MapSearchControlsUITests LaborPhotoEvidenceUITests ReceiptEvidenceUITests
+        ProfileAgentsUITests MarketSoldUITests EpisodePriceUITests LiveHousesUITests
     # Run 46923438873 passed all 104 tests, then hit 75 minutes as Xcode reported the result.
     # Allow the full suite to finish and retain failure evidence on a slow runner.
     # 2026-12-04: main's run 47232162309 took 83 of 90 minutes (UI suite 4,181 s for 123 tests), and run

@@ -297,7 +297,7 @@ struct ExplorePagerCard: View {
         _foil = State(initialValue: CardFoilReads.cached(item.vehicleId))
         _face = State(initialValue: CardFaceReads.cached(item.vehicleId))
         _glass = State(initialValue: VehicleCardReads.cached(item.vehicleId))
-        _glassLate = State(initialValue: VehicleCardReads.hasNone(item.vehicleId))
+        _glassLate = State(initialValue: VehicleCardReads.cached(item.vehicleId) == nil)
     }
 
     private enum PageID: Hashable {
@@ -350,8 +350,8 @@ struct ExplorePagerCard: View {
     /// The card the database built for this car (vehicle_card_layers), and what the phone made of it and the car's photo.
     @State private var glass: GlassCardRows?
     @State private var glassFace: GlassCardFace?
-    /// Nothing more to wait for: the car has no card, it cannot be made, or three seconds have gone by. The printed card is up
-    /// until a glass one is made.
+    /// The printed card is up until a glass one is made: no rows are here for this car, its card cannot be made, or three seconds
+    /// have gone by. Most cars have none: the database gives one only to a car that earns it.
     @State private var glassLate = false
     /// The glass did not come up on this phone.
     @State private var glassFailed = false
@@ -587,7 +587,7 @@ struct ExplorePagerCard: View {
         }
         .task(id: [item.vehicleId?.uuidString ?? "", pinnedFrame] + said) { await readGlass() }
         .task(id: item.vehicleId) {
-            // A slow answer or a slow photo does not leave the card without a word; the glass takes its place when it is made.
+            // A slow photo does not leave the card without a word; the glass takes its place when it is made.
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { glassLate = true }
         }

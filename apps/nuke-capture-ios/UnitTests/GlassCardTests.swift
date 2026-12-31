@@ -247,6 +247,7 @@ final class GlassCardTests: XCTestCase {
         XCTAssertEqual(card.layer(at: CGPoint(x: 31, y: 30))?.zone, "art")
         XCTAssertEqual(card.layer(at: CGPoint(x: 52, y: 62))?.zone, "rule")
         XCTAssertNil(card.layer(at: CGPoint(x: 31, y: 72)), "the board is the card itself")
+        XCTAssertNil(card.layer(at: CGPoint(x: 31, y: 81)), "nothing is known of the house, so a tap there opens the car")
     }
 
     func testTheClockIsATimeOnTheLastDayAndADateBefore() throws {

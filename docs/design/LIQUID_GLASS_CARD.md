@@ -131,7 +131,7 @@ pieces, as a set of their own, because the printed face stays print (`docs/PRODU
 plan above to move the printed parts to glass one at a time no longer applies: the printed card stays print, and glass cards
 are built beside it.
 
-**What is built:** every car's own card, in the Cars tab with one card across, and the first face, `dark-metal`, with 33
+**What is built:** a car's own card, in the Cars tab with one card across, and the first face, `dark-metal`, with 33
 separate pieces and zone words ("Name", "000") instead of a car: Account, then "Liquid Glass card", or in the simulator
 `NUKE_DEBUG_SCREEN=glass-card`.
 
@@ -149,8 +149,8 @@ The phone adds what needs eyes or a ruler:
    its smallest size), then without the last one. A word that does not fit is read on the panel, never cut.
 4. It draws the parts and lights them. A new bid changes ink only, so the glass is not worked out again.
 
-A tap opens the rows behind the part. Without an answer, or with one this version cannot draw (`v` is another number), a car keeps the
-printed card.
+A tap opens the rows behind the part. The printed card is up until a glass one is made: a car the database gives no card keeps it, and
+so does one whose card this version cannot draw (`v` is another number).
 
 How each layer of a real card ([`fabrication.md`](card-anatomy/reference/fabrication.md)) is made here:
 

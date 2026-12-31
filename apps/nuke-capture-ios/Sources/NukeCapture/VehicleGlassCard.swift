@@ -2,7 +2,7 @@
 //
 // Postgres builds the card: vehicle_card_layers joins the car's rows to the rule rows and returns every layer with its place, finish
 // and words. The phone makes the photo ready, draws the layers in glass (GlassCard/) and opens the rows behind the part that is
-// tapped. A car whose card cannot be read or drawn keeps the printed card (TradingCard.swift).
+// tapped. A car the database gives no card, or whose card cannot be drawn, keeps the printed card (TradingCard.swift).
 
 import SwiftUI
 
@@ -31,10 +31,6 @@ enum VehicleCardReads {
 
     static func card(_ vehicle: UUID?, maxAge: TimeInterval = fresh) async -> GlassCardRows? { await reader.row(vehicle?.uuidString, maxAge: maxAge)?.card }
     static func cached(_ vehicle: UUID?) -> GlassCardRows? { reader.cached(vehicle?.uuidString)?.card }
-    /// The car was asked for and came back without a card: its printed card is there from the first frame.
-    static func hasNone(_ vehicle: UUID?) -> Bool {
-        reader.cameBackEmpty(vehicle?.uuidString) || reader.cached(vehicle?.uuidString).map { $0.card == nil } ?? false
-    }
     static func prefetch(_ vehicles: [UUID]) { reader.prefetch(vehicles.map(\.uuidString)) }
 
     /// The photo a card is printed from, at the size it is printed.
