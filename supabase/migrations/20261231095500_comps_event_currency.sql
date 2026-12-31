@@ -1,10 +1,14 @@
--- get_comps_scored(p_basis, ...) reads a sale taken from vehicle_events in the currency it was made in.
--- That branch passed NULL as the currency, so a car sold at GBP 57,500 came back as sale_price 57,500 (2026-12-31).
---   * event_sale_currency() (20261231095400) goes to fx_usd_rate() at the sale day, as the auction_events branch already does.
+-- get_comps_scored(p_basis, ...) reads every sale in the currency it was made in.
+-- The vehicle_events half passed NULL as the currency, so a car sold at GBP 57,500 came back as sale_price 57,500 (2026-12-31).
+-- The auction_events half read 15 sold euro and sterling BaT lots as dollars: 8 rows without a code, 7 stamped USD by mistake.
+--   * Both halves ask event_sale_currency() (20261231095400) and convert with fx_usd_rate() at the sale day.
 --   * The answer already carries the rate, its day and its source (fx_rate, fx_rate_date, fx_source) and the native amount.
 --   * The rate is the sale day's (UTC), else the nearest earlier day's, at most seven days back (weekends, holidays); never a later one.
---   * No such rate, no sale day for a foreign sale, or a currency stated nowhere: left out, never read as dollars.
--- Only this overload changes. No row changes.
+--   * An event with no such rate, no sale day for a foreign sale, or a currency stated nowhere: left out, never read as dollars.
+--     An auction row whose currency nothing states stays "as reported", as before.
+--   * An event whose price_basis is the asked basis and whose basis column is empty is read from final_price.
+-- Only this overload changes. No row changes. A view that later replaces the vehicle_events half takes over its filters and these
+-- rules with it: then the half here goes, so that the rule is kept in one place.
 SET lock_timeout = '3s';
 SET statement_timeout = '30s';
 
@@ -70,7 +74,7 @@ BEGIN
   auction_sales AS MATERIALIZED (
     SELECT ae.vehicle_id, (CASE p_basis WHEN 'hammer' THEN ae.hammer_price WHEN 'gross_incl_premium' THEN ae.gross_price WHEN 'net_to_owner' THEN ae.net_to_owner END) AS price,
       ae.source_url, ae.source, ae.auction_end_date,
-      public.event_sale_currency(ae.currency_code, NULL, CASE ae.source WHEN 'bringatrailer' THEN 'bat' ELSE ae.source END, ae.source_url) AS currency_code
+      public.event_sale_currency(ae.currency_code, NULL, ae.source, ae.source_url) AS currency_code
     FROM comp_ids ci JOIN public.auction_events_canonical ae ON ae.vehicle_id = ci.id
     WHERE (CASE p_basis WHEN 'hammer' THEN ae.hammer_price WHEN 'gross_incl_premium' THEN ae.gross_price WHEN 'net_to_owner' THEN ae.net_to_owner END) > 0
       AND ae.outcome = 'sold' AND NOT public.auction_event_typed_not_sold(ae.vehicle_id, ae.source_url)
