@@ -5,6 +5,7 @@
  */
 
 import { supabase } from '../lib/supabase';
+import { PAPER_BUCKET, paperObjectPath, uploadOwnObject } from '../lib/ownStorage';
 import { SnapOnParser } from './snapOnParser';
 import { ClaudeReceiptParser, type ClaudeReceiptParseResult } from './claudeReceiptParser';
 import type { ParsedTool, ToolImportResult } from './types/toolTypes';
@@ -289,15 +290,9 @@ export class ProfessionalToolsService {
       }
       
       // Upload file to storage
-      const storagePath = `${userId}/receipts/${Date.now()}_${file.name}`;
-      const { error: uploadError } = await supabase.storage
-        .from('vehicle-data')
-        .upload(storagePath, file);
-      
-      if (uploadError) {
-        console.error('Storage upload failed:', uploadError);
-        throw uploadError;
-      }
+      const storagePath = paperObjectPath(userId, fileHash, file.name);
+      const refused = await uploadOwnObject(PAPER_BUCKET, storagePath, file, file.type || undefined);
+      if (refused) throw new Error(refused);
       
       // Create database record
       const { data: receipt, error: dbError } = await supabase
