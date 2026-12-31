@@ -41,6 +41,7 @@ import { projectCcEpisodes } from "./ccEpisodeState.ts";
 import { settleCcNotSold } from "./ccResultState.ts";
 import { planCcTransitions, refreshCcTransition } from "./ccSnapshotTransition.ts";
 import { ingestPcarBids } from "./pcarBidCapture.ts";
+import { projectPcarBids } from "./pcarEpisodeState.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import {
   type BonhamsBidState, type BonhamsLotDoc, type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind,
@@ -1578,6 +1579,13 @@ Deno.serve(async (req) => {
           if (bsErr) dbStats.write_errors.push(`live_auction_board_sync: ${bsErr.message}`);
           board = (bs as Record<string, unknown>) ?? null;
           const moved = Array.isArray(board?.moved) ? board!.moved as { url: string; vehicle_id: string | null }[] : [];
+          // The board's standing bids onto the lots' own open episodes. Nothing is fetched for it, and a failed one is reported
+          // beside the board: in write_errors it would call this complete read incomplete, and no closed lot would be released.
+          if (normalizedPlatform === "pcarmarket" && !syncResult.error) {
+            const episodeBids = await projectPcarBids(supabase, syncResult.auctions, functionStartTime + 30_000);
+            board = { ...(board ?? {}), episode_bids: episodeBids };
+            if (episodeBids.errors.length) console.warn(`[sync-live-auctions] PCarMarket episode bids: ${episodeBids.errors.slice(0, 3).join("; ")}`);
+          }
           if (normalizedPlatform === "pcarmarket" && !syncResult.error && Date.now() - functionStartTime < 30_000) {
             // Board counters advance before bid capture. Retained evidence keeps failed/capped reads retryable.
             const { data: pending, error: pendingError } = await supabase.rpc("pcarmarket_bid_capture_backlog", { p_limit: 9 });
