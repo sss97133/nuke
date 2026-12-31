@@ -7,6 +7,8 @@
 -- reading that changed supersedes, one that is gone withdraws, one that comes back stands again, one a person took back does not; a
 -- claim follows its comment through both merges and the undo; a merge that commits in the middle of a run is not lost; the walk reads
 -- each comment once, ties included, then what landed since; it steps aside while auctions close; its check; who may run it; the undo.
+-- And 20261231121500: each comment is read once, by the job that reads them all for phone numbers, and asked there; the walk reads what it is handed; a changed rule
+-- makes the claims it stands under due again; two rules stop reading what is not about having had the car.
 \set ON_ERROR_STOP on
 \ir test_comment_ownership_reader.sql
 CREATE EXTENSION IF NOT EXISTS dblink;
@@ -376,7 +378,190 @@ SET ROLE service_role;
 SELECT pg_temp.ok('service_role runs it: it goes over what landed in the last minutes and writes nothing', (SELECT d ->> 'landed' = '0' AND d ->> 'done' = 'true' FROM public.comment_ownership_walk(0, 1000) d));
 RESET ROLE;
 
--- 12. The undo, what it leaves, and the file once more.
+-- 12. 20261231121500: a comment is read once, by the job that goes through all of them for phone numbers, and asked both questions then.
+-- That job's run as live on 2026-12-31 (20261230223700), word for word: the migration refuses any other. Its writer is a stand-in that notes what it gets.
+CREATE TABLE public.contact_points_fill (relation text PRIMARY KEY CHECK (relation IN ('vehicle_observations', 'auction_comments')), pass_began timestamptz NOT NULL DEFAULT now(),
+  down_to timestamptz NOT NULL DEFAULT '-infinity', landed_before timestamptz NOT NULL DEFAULT 'infinity', after_id uuid, read_n bigint NOT NULL DEFAULT 0, found_n bigint NOT NULL DEFAULT 0, touched_at timestamptz, done_at timestamptz);
+INSERT INTO public.contact_points_fill (relation) VALUES ('vehicle_observations'), ('auction_comments');
+CREATE FUNCTION public.may_hold_contact(p_text text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT p_text ~ '@' $$;
+CREATE TABLE public.held_contacts (id uuid);
+CREATE FUNCTION public.contact_points_land(p_relation text, p_ids uuid[]) RETURNS integer LANGUAGE sql AS $$
+  WITH x AS (INSERT INTO public.held_contacts SELECT unnest(p_ids) RETURNING 1) SELECT count(*)::integer FROM x $$;
+CREATE FUNCTION public.contact_points_fill_tick(p_relation text, p_ms integer DEFAULT 3000, p_n integer DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $f$
+DECLARE
+  f public.contact_points_fill;
+  v_started timestamptz := clock_timestamp();
+  v_limit integer := coalesce(p_n, CASE p_relation WHEN 'vehicle_observations' THEN 200 ELSE 2000 END);
+  v_rows uuid[];
+  v_n integer;
+  v_t timestamptz;
+  v_id uuid;
+BEGIN
+  SELECT * INTO f FROM public.contact_points_fill x WHERE x.relation = p_relation FOR UPDATE SKIP LOCKED;
+  IF NOT FOUND THEN RETURN jsonb_build_object('relation', p_relation, 'busy', true); END IF;
+  IF f.landed_before = 'infinity' THEN f.pass_began := now(); END IF;
+  LOOP
+    -- The last row of a batch is the oldest and, among those that landed at the same moment, the one with the highest id.
+    IF p_relation = 'vehicle_observations' THEN
+      SELECT array_agg(r.id), count(*), (array_agg(r.t ORDER BY r.t, r.id DESC))[1], (array_agg(r.id ORDER BY r.t, r.id DESC))[1] INTO v_rows, v_n, v_t, v_id
+        FROM (SELECT o.id, o.ingested_at AS t FROM public.vehicle_observations o
+               WHERE o.kind = 'listing' AND o.ingested_at >= f.down_to AND o.ingested_at <= f.landed_before AND (o.ingested_at < f.landed_before OR o.id > f.after_id)
+               ORDER BY o.ingested_at DESC, o.id LIMIT v_limit) r;
+    ELSE
+      SELECT array_agg(r.id) FILTER (WHERE r.comment_type IS DISTINCT FROM 'bid' AND public.may_hold_contact(r.comment_text)), count(*),
+             (array_agg(r.t ORDER BY r.t, r.id DESC))[1], (array_agg(r.id ORDER BY r.t, r.id DESC))[1] INTO v_rows, v_n, v_t, v_id
+        FROM (SELECT c.id, c.created_at AS t, c.comment_type, c.comment_text FROM public.auction_comments c
+               WHERE c.created_at >= f.down_to AND c.created_at <= f.landed_before AND (c.created_at < f.landed_before OR c.id > f.after_id)
+               ORDER BY c.created_at DESC, c.id LIMIT v_limit) r;
+    END IF;
+    f.found_n := f.found_n + public.contact_points_land(p_relation, v_rows);
+    f.read_n := f.read_n + v_n;
+    IF v_n < v_limit THEN
+      f.done_at := coalesce(f.done_at, now());
+      f.down_to := f.pass_began - interval '10 minutes';
+      f.landed_before := 'infinity';
+      f.after_id := NULL;
+      EXIT;
+    END IF;
+    f.landed_before := v_t;
+    f.after_id := v_id;
+    EXIT WHEN clock_timestamp() - v_started > make_interval(secs => p_ms / 1000.0);
+  END LOOP;
+  UPDATE public.contact_points_fill x
+     SET pass_began = f.pass_began, down_to = f.down_to, landed_before = f.landed_before, after_id = f.after_id,
+         read_n = f.read_n, found_n = f.found_n, touched_at = now(), done_at = f.done_at
+   WHERE x.relation = p_relation;
+  -- Both tables read once: from every minute to every ten. A run reads about 2,400 listings, and a busy day lands 66,000.
+  IF NOT EXISTS (SELECT 1 FROM public.contact_points_fill x WHERE x.done_at IS NULL) THEN
+    PERFORM cron.schedule(j.jobname, '*/10 * * * *', j.command) FROM cron.job j WHERE j.jobname = 'contact-points-fill' AND j.schedule <> '*/10 * * * *';
+  END IF;
+  RETURN jsonb_build_object('relation', p_relation, 'read', f.read_n, 'found', f.found_n, 'done', f.done_at IS NOT NULL);
+END $f$;
+CREATE FUNCTION public.job_registry_set_budget(p_jobname text, p_max_runtime_ms integer, p_max_runs_per_hour integer, p_max_failure_rate numeric, p_failure_window interval, p_max_daily_db_share numeric,
+  p_budget_basis text, p_actor text, p_failure_is_signal boolean DEFAULT NULL, p_min_runs_for_rate integer DEFAULT NULL) RETURNS public.job_registry LANGUAGE sql AS $$
+  UPDATE public.job_registry SET max_runs_per_hour = p_max_runs_per_hour, max_daily_db_share = p_max_daily_db_share, budget_basis = p_budget_basis WHERE jobname = p_jobname RETURNING * $$;
+INSERT INTO public.job_registry (jobname, purpose) VALUES ('contact-points-fill', 'a stand-in');
+
+SELECT pg_temp.say(n, 7, 1, t) FROM (VALUES (50, 'I sold this car for Eddie at the big auction in 2009.'), (51, 'I sold this car for $20,000 in 2010.'), (52, 'Years ago I owned this car from 1985 to 1990.')) AS x (n, t);
+UPDATE public.comment_walks SET down_to = '-infinity', landed_before = 'infinity', after_id = NULL, done_at = NULL WHERE reader = 'ownership';
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('before it, Eddie''s agent is an owner', pg_temp.stands(50) = '7 owner_past' AND pg_temp.stands(51) = '7 owner_past' AND pg_temp.stands(52) LIKE '7 owner_past 1985-01-01%' AND (SELECT done_at IS NOT NULL FROM pg_temp.w()));
+-- 24 comments that landed before all the others, each a minute before the last: 1 the seller, 2 good wishes, 3 a bid, 4 somebody who had the car, and so on.
+-- 220 landed in the same moment as 216. The old walk has read eight of them, the phone-number read sixteen and all that is newer.
+SELECT pg_temp.say(200 + n, 9, CASE n % 4 WHEN 1 THEN 2 ELSE 1 END, CASE WHEN n = 18 THEN 'Beautiful. Write to me at someone@example.test.' WHEN n % 4 = 1 THEN 'I bought it from a friend in Aug. 2020.' WHEN n % 4 = 2 THEN 'Beautiful. Good luck with the sale.'
+  ELSE 'I owned this car from 1985 to 1990.' END, CASE n WHEN 20 THEN -16 ELSE -n END) FROM generate_series(1, 24) n;
+UPDATE public.auction_comments SET comment_type = 'bid', bid_amount = 9000 WHERE id IN (SELECT pg_temp.u(25, 200 + n) FROM generate_series(3, 23, 4) n);
+UPDATE public.comment_walks SET landed_before = '2024-07-01 00:00+00', after_id = NULL, down_to = '-infinity', done_at = NULL WHERE reader = 'ownership';
+SELECT public.comment_ownership_walk(0, 8);
+SELECT count(*) AS newer FROM public.auction_comments WHERE created_at >= '2024-07-01 00:00+00' \gset
+SELECT public.contact_points_fill_tick('auction_comments', 0, :newer + 16);
+CREATE FUNCTION pg_temp.landed_at(p_n integer) RETURNS timestamptz LANGUAGE sql AS $$ SELECT c.created_at FROM public.auction_comments c WHERE c.id = pg_temp.u(25, p_n) $$;
+CREATE FUNCTION pg_temp.f() RETURNS public.contact_points_fill LANGUAGE sql AS $$ SELECT x FROM public.contact_points_fill x WHERE x.relation = 'auction_comments' $$;
+CREATE FUNCTION pg_temp.with_claims() RETURNS uuid[] LANGUAGE sql AS $$ SELECT array_agg(DISTINCT o.source_comment_id ORDER BY o.source_comment_id) FROM public.vehicle_observations o $$;
+CREATE FUNCTION pg_temp.listed() RETURNS uuid[] LANGUAGE sql AS $$ SELECT array_agg(x.comment_id ORDER BY x.comment_id) FROM public.comment_walk_waiting x WHERE x.reader = 'ownership' AND x.next_try <= now() $$;
+SELECT pg_temp.ok('where the two reads stand before it', (SELECT landed_before = pg_temp.landed_at(208) AND after_id = pg_temp.u(25, 208) FROM pg_temp.w()) AND (SELECT landed_before = pg_temp.landed_at(216) AND after_id = pg_temp.u(25, 216) FROM pg_temp.f())
+  AND pg_temp.stands(201) IS NOT NULL AND pg_temp.stands(208) IS NOT NULL AND pg_temp.stands(209) IS NULL);
+CREATE FUNCTION pg_temp.bodies_and_rules() RETURNS text LANGUAGE sql AS $$ SELECT string_agg(p.prosrc, '|' ORDER BY p.proname) || (SELECT string_agg(to_jsonb(e)::text, '|' ORDER BY e.id) FROM public.evidence_claim_patterns e) FROM pg_proc p
+  WHERE p.oid IN ('public.comment_ownership_walk(integer, integer)'::regprocedure, 'public.contact_points_fill_tick(text, integer, integer)'::regprocedure) $$;
+CREATE FUNCTION pg_temp.around() RETURNS text LANGUAGE sql AS $$ SELECT concat_ws('|', (SELECT to_jsonb(j) FROM cron.job j), (SELECT string_agg(to_jsonb(r)::text, '|' ORDER BY r.jobname) FROM public.job_registry r), (SELECT to_jsonb(d) FROM public.done_checks d), to_jsonb(pg_temp.w()),
+  (SELECT string_agg(to_jsonb(x)::text, '|' ORDER BY x.comment_id) FROM public.comment_walk_waiting x)) $$;
+UPDATE cron.job SET active = false;
+CREATE TEMP TABLE looks AS SELECT pg_temp.bodies_and_rules() AS before, NULL::text AS after, NULL::text AS around, NULL::text AS stood;
+UPDATE looks SET stood = (SELECT md5(string_agg(o.id::text, '|' ORDER BY o.id)) FROM public.vehicle_observations o WHERE o.source_comment_id <> pg_temp.u(25, 50) AND NOT o.is_superseded);
+\ir ../migrations/20261231121500_comments_read_once.sql
+UPDATE looks SET after = pg_temp.bodies_and_rules(), around = pg_temp.around();
+SELECT pg_temp.ok('what the other read had gone past is left to the walk, and it goes on from where it stood', (SELECT down_to = pg_temp.landed_at(216) AND landed_before = pg_temp.landed_at(208) AND after_id = pg_temp.u(25, 208) AND done_at IS NULL FROM pg_temp.w()));
+SELECT pg_temp.ok('a rule changed: every comment a claim was read from is due again, and nothing else', pg_temp.listed() = pg_temp.with_claims());
+SELECT pg_temp.ok('six runs an hour, a budget to match, and a paused job stays paused', (SELECT schedule = '1-59/10 * * * *' AND NOT active FROM cron.job) AND (SELECT max_runs_per_hour = 10 AND max_daily_db_share = 0.02 AND purpose LIKE '%contact-points-fill%' FROM public.job_registry WHERE jobname = 'comment-ownership-walk')
+  AND (SELECT purpose LIKE '%comment-ownership-walk%' FROM public.job_registry WHERE jobname = 'contact-points-fill'));
+SELECT pg_temp.ok('no claim for whoever sold it for a person; one for whoever got a price for it, or had a reason', NOT EXISTS (
+  SELECT 1 FROM (VALUES ('I sold this car for Eddie at the big auction in 2009.', 0), ('I sold this car at the big auction for Eddie in 2009.', 0), ('I sold this for him last month.', 0), ('I sold this truck for my dad in 2010.', 0),
+    ('We sold this car for its first owner.', 0), ('I sold it to the current owner for Mark.', 0), ('I sold this car for $20,000 in 2010.', 1), ('I sold this car for less than that.', 1), ('I sold this one last year for north of 40k.', 1),
+    ('I sold this car for twenty grand.', 1), ('I sold this car for the price of a new Civic.', 1), ('I sold this car in 2004 for exactly what I paid.', 1), ('I sold this car for college tuition.', 1), ('I sold this car for my son’s college fund.', 1),
+    ('I sold this car to a dealer for cash.', 1), ('I sold this car. For years I missed it.', 1)) AS x (t, claims)
+   WHERE (SELECT count(*) FROM public.stated_ownership_claims(x.t, '2024-06-10', false, 1972)) <> x.claims));
+SELECT pg_temp.ok('no claim for a seller who had something done to it, or found it for somebody; one for a seller who got it', NOT EXISTS (
+  SELECT 1 FROM (VALUES ('I got it into the dealer''s shop around May of this year.', 0), ('I got it wrapped for my business in December 2020.', 0), ('We got it accepted for the auction about six months ago, and my brother helped.', 0), ('My friend was looking, and I found the car for him a few years ago.', 0),
+    ('My friend had always wanted one, so I found him the car in 2011.', 0), ('I got it back in 2017.', 1), ('I got it used in 2010.', 1), ('We got it home in 1976.', 1), ('The second owner bought it in 1978 and I got the car from him in 2021.', 1), ('The family had it from new. I found it in 2007.', 1), ('My uncle told me about it. In 2019, I found this car.', 1)) AS x (t, claims)
+   WHERE (SELECT count(*) FROM public.stated_ownership_claims(x.t, '2024-06-10', true, 1972)) <> x.claims));
+SELECT pg_temp.ok('the question loses nothing: whatever the reader reads, for a seller or for anybody else, it lets through', NOT EXISTS (
+  SELECT 1 FROM public.auction_comments c CROSS JOIN (VALUES (true), (false)) s (is_seller)
+   WHERE EXISTS (SELECT 1 FROM public.stated_ownership_claims(c.comment_text, '2024-06-10', s.is_seller, 1972)) AND public.may_state_ownership(c.comment_text, s.is_seller) IS NOT TRUE));
+SELECT pg_temp.ok('... it knows who speaks, takes blanks as the reader does, and turns the rest away', public.may_state_ownership(E'I owned \n this car in 1985.', false) AND public.may_state_ownership('I bought it in 2020.', true) AND NOT public.may_state_ownership('I bought it in 2020.', false)
+  AND NOT public.may_state_ownership('I owned one just like it.', false) AND NOT public.may_state_ownership('Beautiful. Good luck with the sale.', false) AND public.may_state_ownership(NULL, false) = false);
+SELECT count_sql AS counts FROM public.done_checks \gset
+SELECT left_n AS open_before FROM (:counts) x \gset
+-- both go on: the phone-number read three at a time to its end, then the walk
+TRUNCATE public.comment_walk_waiting, public.held_contacts;
+DO $$ BEGIN FOR i IN 1..20 LOOP EXIT WHEN (public.contact_points_fill_tick('auction_comments', 0, 3) ->> 'done')::boolean; END LOOP; END $$;
+SELECT pg_temp.ok('it hands over whoever says they had the car: not its seller, not a bid, and none it had gone past; phone numbers as before', pg_temp.listed() = ARRAY[pg_temp.u(25, 220), pg_temp.u(25, 224)]
+  AND (SELECT bool_and(waits_for = 'to be read') FROM public.comment_walk_waiting) AND (SELECT array_agg(id) FROM public.held_contacts) = ARRAY[pg_temp.u(25, 218)] AND (SELECT read_n = (SELECT count(*) FROM public.auction_comments) AND done_at IS NOT NULL FROM pg_temp.f()));
+SELECT read_n AS read_before, landed_n AS landed_before_n FROM pg_temp.w() \gset
+SELECT pg_temp.ok('with no time at all the walk still gets a batch further', (SELECT did ->> 'done' = 'false' FROM (SELECT public.comment_ownership_walk(0, 3) AS did) x) AND (SELECT read_n = :read_before + 3 AND landed_before = pg_temp.landed_at(211) FROM pg_temp.w()));
+SELECT public.comment_ownership_walk(5000, 3);
+SELECT pg_temp.ok('it reads its own part once, nine comments with the one both have, and is done', (SELECT read_n = :read_before + 9 AND done_at IS NOT NULL AND landed_n = :landed_before_n + 4 FROM pg_temp.w()) AND pg_temp.listed() IS NULL);
+SELECT pg_temp.ok('everybody who had the car is on it, each once', (SELECT bool_and(pg_temp.stands(n) LIKE '9 owner_past 1985-01-01..1985-12-31') FROM unnest(ARRAY[204, 208, 212, 216, 220, 224]) n));
+SELECT pg_temp.ok('... no seller who was not read before, and no bid', (SELECT bool_and(pg_temp.stands(n) IS NULL) FROM unnest(ARRAY[209, 213, 217, 221, 203, 207, 211, 215, 219, 223]) n) AND pg_temp.stands(201) IS NOT NULL AND pg_temp.stands(205) IS NOT NULL);
+SELECT left_n AS open_after FROM (:counts) x \gset
+SELECT pg_temp.ok('the open count: days nobody has asked about yet, then none', :open_before > 0 AND :open_after = 0);
+-- what lands from now on comes through the one read
+SELECT pg_temp.say(60, 9, 1, 'I owned this car from 1985 to 1990.'), pg_temp.say(61, 9, 2, 'I bought it from a friend in Aug. 2020.');
+UPDATE public.auction_comments SET created_at = now() WHERE id IN (pg_temp.u(25, 60), pg_temp.u(25, 61));
+SELECT read_n AS read_then FROM pg_temp.w() \gset
+SELECT public.contact_points_fill_tick('auction_comments', 0, 1000);
+SELECT public.comment_ownership_walk(0, 1000);
+SELECT pg_temp.ok('a comment that lands later is handed over by the next read, and the walk reads none by itself', pg_temp.stands(60) LIKE '9 owner_past 1985%' AND pg_temp.stands(61) IS NULL AND (SELECT read_n = :read_then FROM pg_temp.w()) AND pg_temp.listed() IS NULL);
+SELECT public.contact_points_fill_tick('auction_comments', 0, 1000);
+CREATE TEMP TABLE as_it_was AS SELECT pg_temp.everything() AS was;
+SELECT public.comment_ownership_walk(0, 1000);
+SELECT pg_temp.ok('... handed over twice it writes nothing', (SELECT was FROM as_it_was) = pg_temp.everything());
+-- the rule that changed: what the walk does with the comments that claims were read from
+SELECT pg_temp.ok('a rule is saved again: they are due', (SELECT count(*) = 0 FROM public.comment_walk_waiting));
+UPDATE public.evidence_claim_patterns SET active = active WHERE rule_key = 'sold-this' AND claim_kind = 'ownership_relation';
+SELECT pg_temp.ok('... all of them, whatever became of the claim', pg_temp.listed() = pg_temp.with_claims());
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('the agent''s claim is withdrawn and every other stands as it stood', pg_temp.stands(50) IS NULL AND pg_temp.stands(51) = '7 owner_past' AND pg_temp.listed() IS NULL
+  AND (SELECT count(*) = 1 AND bool_and(is_superseded AND superseded_by IS NULL) FROM public.vehicle_observations WHERE source_comment_id = pg_temp.u(25, 50))
+  AND (SELECT stood FROM looks) = (SELECT md5(string_agg(o.id::text, '|' ORDER BY o.id)) FROM public.vehicle_observations o WHERE NOT o.is_superseded AND o.source_comment_id NOT IN (SELECT pg_temp.u(25, n) FROM unnest(ARRAY[60, 212, 216, 220, 224]) n)));
+UPDATE public.evidence_claim_patterns SET active = active WHERE claim_kind IS DISTINCT FROM 'ownership_relation';
+SELECT pg_temp.ok('a rule of another reader makes nothing due', pg_temp.listed() IS NULL);
+DO $$
+DECLARE f text;
+BEGIN
+  FOREACH f IN ARRAY ARRAY['public.may_state_ownership(text, boolean)', 'public.claims_follow_their_rules()', 'public.comment_ownership_walk(integer, integer)'] LOOP
+    PERFORM pg_temp.ok(f || ': service_role only', has_function_privilege('service_role', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE') AND NOT has_function_privilege('authenticated', f, 'EXECUTE'));
+  END LOOP;
+END $$;
+UPDATE looks SET around = pg_temp.around();
+\ir ../migrations/20261231121500_comments_read_once.sql
+SELECT pg_temp.ok('applied again it changes nothing', pg_temp.bodies_and_rules() = (SELECT after FROM looks) AND pg_temp.around() = (SELECT around FROM looks));
+\ir ../rollbacks/20261231121500_comments_read_once_down.sql
+SELECT pg_temp.ok('undone: both runs and the rules are what they were, and the walk goes on by itself, every minute', pg_temp.bodies_and_rules() = (SELECT before FROM looks) AND (SELECT done_at IS NULL AND down_to = '-infinity' FROM pg_temp.w())
+  AND (SELECT schedule = '* * * * *' FROM cron.job) AND to_regprocedure('public.may_state_ownership(text, boolean)') IS NULL AND to_regprocedure('public.claims_follow_their_rules()') IS NULL
+  AND NOT EXISTS (SELECT 1 FROM public.comment_walk_waiting WHERE waits_for = 'to be read'));
+CREATE TEMP TABLE undone AS SELECT pg_temp.bodies_and_rules() || pg_temp.around() AS was;
+\ir ../rollbacks/20261231121500_comments_read_once_down.sql
+SELECT pg_temp.ok('undone twice: nothing more', pg_temp.bodies_and_rules() || pg_temp.around() = (SELECT was FROM undone));
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('... and it files again what the old rule reads', pg_temp.stands(50) = '7 owner_past' AND pg_temp.stands(217) LIKE '9 owner_current 2020%' AND NOT EXISTS (SELECT 1 FROM public.vehicle_observations WHERE is_superseded));
+UPDATE public.comment_walks SET down_to = '-infinity', landed_before = 'infinity', after_id = NULL, done_at = NULL WHERE reader = 'ownership';
+SELECT public.comment_ownership_walk(5000, 1000);
+\set ON_ERROR_STOP off
+UPDATE public.evidence_claim_patterns SET refuse_pattern = refuse_pattern || '|\mfor sure\M' WHERE rule_key = 'sold-this';
+\ir ../migrations/20261231121500_comments_read_once.sql
+ROLLBACK;
+UPDATE public.evidence_claim_patterns SET refuse_pattern = left(refuse_pattern, -length('|\mfor sure\M')) WHERE rule_key = 'sold-this';
+SELECT set_config('looks.tick', pg_get_functiondef('public.contact_points_fill_tick(text, integer, integer)'::regprocedure), false) IS NOT NULL AS kept;
+CREATE OR REPLACE FUNCTION public.contact_points_fill_tick(p_relation text, p_ms integer DEFAULT 3000, p_n integer DEFAULT NULL) RETURNS jsonb LANGUAGE sql AS $$ SELECT '{}'::jsonb $$;
+\ir ../migrations/20261231121500_comments_read_once.sql
+ROLLBACK;
+SELECT current_setting('looks.tick') \gexec
+\set ON_ERROR_STOP on
+SELECT pg_temp.ok('refused, and nothing of it stays, when somebody has changed a rule or the other job''s run since', pg_temp.bodies_and_rules() = (SELECT before FROM looks) AND to_regprocedure('public.may_state_ownership(text, boolean)') IS NULL);
+DROP FUNCTION pg_temp.bodies_and_rules(), pg_temp.around(), pg_temp.f(), pg_temp.listed(), pg_temp.with_claims(), pg_temp.landed_at(integer);
+
+-- 13. The undo, what it leaves, and the file once more.
 CREATE TEMP TABLE standing AS SELECT pg_temp.everything() AS body, (SELECT count(*) FROM public.vehicle_observations) AS n;
 DROP FUNCTION pg_temp.w();
 \ir ../rollbacks/20261231085500_comment_ownership_claims_down.sql
