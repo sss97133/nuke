@@ -24,6 +24,7 @@ import { useAuth } from './hooks/useAuth';
 import { readBrandFamilyMap } from './pages/market/brandFamilyRead';
 import { isDiscoveryHome } from './lib/search/homeRoute';
 const Discover = React.lazy(() => import('./pages/market/Discover'));
+const LiveFeed = React.lazy(() => import('./pages/live/LiveFeed'));
 const HomePage = React.lazy(() => {
   // Start the map request while the rest of the homepage loads. Never prefetch
   // the market on a direct Feed, Garage or other tab visit.
@@ -125,6 +126,8 @@ function RoutedApp() {
           <Route path="/products/:slug" element={<Suspense fallback={LazyFallback}><ProductPage /></Suspense>} />
           {/* One map: new listings per county. /atlas was the point map; it now opens the same map. */}
           <Route path="/map" element={<Suspense fallback={LazyFallback}><div style={{ position: 'fixed', inset: 0 }}><MapHome /></div></Suspense>} />
+          {/* the endless feed: no app chrome, the marble is the navigation */}
+          <Route path="/feed" element={<Suspense fallback={LazyFallback}><LiveFeed /></Suspense>} />
           <Route path="/atlas" element={<Navigate to="/map" replace />} />
           <Route path="/showcase" element={<Suspense fallback={LazyFallback}><VehicleShowcase /></Suspense>} />
           <Route path="/showcase/:vehicleId" element={<Suspense fallback={LazyFallback}><VehicleShowcase /></Suspense>} />
