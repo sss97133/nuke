@@ -196,6 +196,24 @@ SELECT pg_temp.ok('a metadata write is not a refused sale', NOT EXISTS (SELECT F
 UPDATE vehicles SET provenance_metadata = jsonb_set(provenance_metadata, '{sale_provenance_corrections,0,source,ref}', '"masked"') WHERE id = pg_temp.u(20);
 SELECT pg_temp.ok('a reference in a correction can still be masked', (SELECT provenance_metadata #>> '{sale_provenance_corrections,0,source,ref}' = 'masked' FROM vehicles WHERE id = pg_temp.u(20)));
 
+-- A car that never sold: the list holds citations of other fields too.
+INSERT INTO vehicles (id, provenance_metadata) VALUES (pg_temp.u(26), '{"sale_provenance_corrections":[{"field":"mileage","corrected":37300,"asserted_at":"2026-12-01"}]}');
+UPDATE vehicles SET provenance_metadata = '{"other": 1}' WHERE id = pg_temp.u(26);
+SELECT pg_temp.ok('a car without a sale keeps its corrections too', (SELECT provenance_metadata ? 'other' AND provenance_metadata #>> '{sale_provenance_corrections,0,field}' = 'mileage'
+  FROM vehicles WHERE id = pg_temp.u(26)));
+UPDATE vehicles SET sale_price = 5000, sale_date = '2026-12-02', sale_status = 'sold' WHERE id = pg_temp.u(26);
+SELECT pg_temp.ok('and takes its first sale', pg_temp.car(26) = '5000|2026-12-02|sold');
+
+-- The undo of a merge: the merge filled an empty day beside a cited amount, unmerge_vehicle() takes it back (its statement of 20261021200000).
+SELECT pg_temp.cited(25, 100, 8000, NULL, 'https://other.example/25');
+UPDATE vehicles SET sale_date = coalesce(sale_date, '2024-05-01') WHERE id = pg_temp.u(25);
+CREATE FUNCTION public.unmerge_vehicle(p uuid, v_key text, v_val jsonb) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
+  EXECUTE format('UPDATE vehicles SET %1$I = NULL WHERE id = $1 AND to_jsonb(%1$I) = $2', v_key) USING p, v_val; END $$;
+SELECT unmerge_vehicle(pg_temp.u(25), 'sale_price', '8000');
+SELECT pg_temp.ok('the undo of a merge never takes the amount', pg_temp.car(25) = '8000|2024-05-01|sold');
+SELECT unmerge_vehicle(pg_temp.u(25), 'sale_date', '"2024-05-01"');
+SELECT pg_temp.ok('it takes back the day the merge filled', pg_temp.car(25) = '8000|-|sold');
+
 -- A signed-in person who saves the form.
 DO $$ DECLARE said text; BEGIN
   PERFORM set_config('test.uid', '30000000-0000-0000-0000-000000000001', true);
@@ -229,7 +247,7 @@ SELECT pg_temp.ok('the log is closed to visitors', NOT has_table_privilege('anon
   AND NOT has_table_privilege('authenticated', 'public.cited_sale_refusals', 'SELECT') AND has_table_privilege('service_role', 'public.cited_sale_refusals', 'SELECT'));
 DO $$ DECLARE r record; BEGIN
   EXECUTE (SELECT count_sql FROM done_checks WHERE key = 'cited-sales-not-overwritten') INTO r;
-  PERFORM pg_temp.ok('the daily count reads it', r.left_n = 5 AND r.of_n = 5);
+  PERFORM pg_temp.ok('the daily count reads it', r.left_n = 6 AND r.of_n = 6);
 END $$;
 
 \ir ../rollbacks/20261231134500_keep_cited_sale_down.sql

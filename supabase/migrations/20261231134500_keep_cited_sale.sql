@@ -13,7 +13,7 @@
 -- Anything else keeps the amount, currency, day and status of the car, and the rest of the write lands. No importer gets an error.
 --   * A signed-in person who saves another sale on the car's form does get one: it names the source, and nothing is saved.
 --   * A write that replaces provenance_metadata keeps the corrections in it.
---   * An empty day may still be filled while the amount stays.
+--   * An empty day may still be filled while the amount stays, and unmerge_vehicle() may take back the day its merge filled.
 --   * sale_status alone is not held: a car that sold and is offered again is for sale.
 --   * vehicles has no column for the price basis (hammer, or with premium). The basis belongs to the lot's own event.
 --
@@ -21,7 +21,7 @@
 --   standing_sale_citation()           the citation behind the amount on the car, or null.
 --   trg_01_keep_cited_sale             first of the sale triggers on vehicles, so the currency, canonical and score triggers after it
 --                                      compute from the sale that stays. Runs only when a write changes one of the three sale
---                                      columns, or the corrections, on a car that holds an amount.
+--                                      columns of a car that holds an amount, or the list of corrections of any car.
 --   cited_sale_refusals                one row per car, writer and offered sale, with a count.
 --   project_bat_result_to_vehicle()    writes through (a), so the trigger lets it pass. It stepped aside for a citation of another page only;
 --                                      now also for one of the lot's own page. It never puts an older lot over a later sale, and an amount
@@ -125,6 +125,9 @@ BEGIN
   GET DIAGNOSTICS v_ctx = PG_CONTEXT;
   SELECT m[1] INTO v_by FROM regexp_matches(v_ctx, 'function (?:public[.])?([a-z_0-9]+)[(]', 'g') WITH ORDINALITY x(m, n)
    WHERE m[1] <> 'vehicles_keep_cited_sale' ORDER BY n LIMIT 1;
+  -- the undo of a merge takes back the day that merge filled in; the amount stays
+  IF v_by = 'unmerge_vehicle' AND NEW.sale_date IS NULL AND NEW.sale_price = OLD.sale_price
+     AND NEW.sale_price_currency IS NOT DISTINCT FROM OLD.sale_price_currency THEN RETURN NEW; END IF;
   -- a person who saves a form is told; an importer or a function goes on without the sale
   IF auth.uid() IS NOT NULL AND v_by IS NULL THEN
     v_url := (SELECT u FROM unnest(ARRAY[v_cite #>> '{source,url}', v_cite #>> '{source,ref}']) u WHERE u ~ '^https?://' LIMIT 1);
@@ -166,9 +169,9 @@ COMMENT ON FUNCTION public.vehicles_keep_cited_sale() IS
 CREATE OR REPLACE TRIGGER trg_01_keep_cited_sale
   BEFORE UPDATE OF sale_price, sale_date, sale_price_currency, provenance_metadata ON public.vehicles
   FOR EACH ROW
-  WHEN (OLD.sale_price IS NOT NULL
-        AND ((NEW.sale_price, NEW.sale_date, NEW.sale_price_currency) IS DISTINCT FROM (OLD.sale_price, OLD.sale_date, OLD.sale_price_currency)
-             OR (NEW.provenance_metadata -> 'sale_provenance_corrections') IS DISTINCT FROM (OLD.provenance_metadata -> 'sale_provenance_corrections')))
+  WHEN ((OLD.sale_price IS NOT NULL
+         AND (NEW.sale_price, NEW.sale_date, NEW.sale_price_currency) IS DISTINCT FROM (OLD.sale_price, OLD.sale_date, OLD.sale_price_currency))
+        OR (NEW.provenance_metadata -> 'sale_provenance_corrections') IS DISTINCT FROM (OLD.provenance_metadata -> 'sale_provenance_corrections'))
   EXECUTE FUNCTION public.vehicles_keep_cited_sale();
 
 CREATE OR REPLACE FUNCTION public.project_bat_result_to_vehicle(p_event_id uuid, p_apply boolean DEFAULT true, p_asserted_by text DEFAULT 'project_bat_result_to_vehicle'::text)
