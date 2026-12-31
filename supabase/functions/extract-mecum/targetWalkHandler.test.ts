@@ -16,7 +16,7 @@ const same = (v: any, lit: string) => lit === "null" ? v == null : v != null && 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const req = new Request(input, init), url = new URL(req.url);
   if (url.pathname.startsWith("/auth/")) return Response.json({ message: "no user" }, { status: 401 });
-  if (url.hostname.endsWith("algolia.net")) {
+  if (url.hostname.endsWith(".algolia.net")) {
     const params = decodeURIComponent(JSON.parse(await req.text()).requests[0].params);
     return Response.json({ results: [typeof index === "function" ? index(params) : { hits: index, nbHits: index.length }] });
   }

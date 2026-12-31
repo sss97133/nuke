@@ -12,8 +12,8 @@ CREATE FUNCTION public.job_registry_register(p_jobname text, p_owner text, p_pur
   p_failure_window interval, p_max_daily_db_share numeric, p_budget_basis text, p_actor text, p_failure_is_signal boolean DEFAULT false, p_min_runs_for_rate integer DEFAULT 3, p_defined_in text DEFAULT NULL)
 RETURNS void LANGUAGE sql AS $$ INSERT INTO public.job_registry VALUES (p_jobname, p_owner, p_purpose, p_max_runtime_ms, p_max_runs_per_hour) $$;
 CREATE TABLE public.done_checks (key text PRIMARY KEY, expectation text NOT NULL, count_sql text NOT NULL, said_done_in text NOT NULL, stall_days integer NOT NULL DEFAULT 3, closed_at timestamptz, closed_reason text);
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, deleted_at timestamptz, merged_into_vehicle_id uuid);
-CREATE TABLE public.import_queue (listing_url text UNIQUE, extractor_version text, vehicle_id uuid);
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, make text, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles(id));
+CREATE TABLE public.import_queue (listing_url text UNIQUE, extractor_version text, vehicle_id uuid REFERENCES public.vehicles(id));
 
 \ir ../migrations/20261231120000_mecum_results_job.sql
 \ir ../migrations/20261231120000_mecum_results_job.sql
