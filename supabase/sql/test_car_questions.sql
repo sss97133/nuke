@@ -1,4 +1,4 @@
--- Contract for 20261231121500_car_questions (disposable PG17). It goes on from test_fact_doubt_questions.sql: the question store, its claim and
+-- Contract for 20261231135100_car_questions (disposable PG17). It goes on from test_fact_doubt_questions.sql: the question store, its claim and
 -- its answer are the real ones, and so is the search of a person's photos (20261231111500). People, cars, photos and sizes are invented.
 -- Asserts: vehicle_open_questions says about the two older kinds exactly what it said before, to anyone; a car question is raised on a row of
 -- its person's own car or refused; it is put only to that person's own photos, on the car or on none, never to one the search keeps back, a copy,
@@ -54,8 +54,8 @@ DO $$ DECLARE b record; BEGIN
   PERFORM pg_temp.as_who('service_role', NULL);
 END $$;
 
-\ir ../migrations/20261231121500_car_questions.sql
-\ir ../migrations/20261231121500_car_questions.sql
+\ir ../migrations/20261231135100_car_questions.sql
+\ir ../migrations/20261231135100_car_questions.sql
 
 DO $$ DECLARE b record; BEGIN
   ASSERT (SELECT config_value FROM platform_config) = '{"receipt_part_visible": 7, "car_question": 10}', 'the day''s number is added, the other one stays';
@@ -252,7 +252,7 @@ DO $$ DECLARE f record; BEGIN
 END $$;
 
 -- 9. the undo: the older kinds as they were, no car question on any page, and the migration goes on again
-\ir ../rollbacks/20261231121500_car_questions_down.sql
+\ir ../rollbacks/20261231135100_car_questions_down.sql
 DO $$ DECLARE b record; BEGIN
   ASSERT to_regproc('public.raise_car_question') IS NULL AND (SELECT config_value FROM platform_config) = '{"receipt_part_visible": 7}'
      AND (SELECT closed_at IS NOT NULL FROM done_checks), 'the functions, the number and the check are gone';
@@ -262,7 +262,7 @@ DO $$ DECLARE b record; BEGIN
   ASSERT pg_temp.page(pg_temp.fx('c', 1)) -> 'questions' = '[]', 'a car question is on the page after the undo';
   PERFORM pg_temp.as_who('service_role', NULL);
 END $$;
-\ir ../migrations/20261231121500_car_questions.sql
+\ir ../migrations/20261231135100_car_questions.sql
 DO $$ BEGIN
   ASSERT (SELECT closed_at IS NULL FROM done_checks) AND to_regproc('public.raise_car_question') IS NOT NULL, 'it goes on again after the undo';
   RAISE NOTICE 'car questions: ok';

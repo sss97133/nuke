@@ -1,4 +1,4 @@
--- Undo of 20261231121500_car_questions: the five shared functions as they were live on 2026-12-31, the car questions taken out of view, the
+-- Undo of 20261231135100_car_questions: the five shared functions as they were live on 2026-12-31, the car questions taken out of view, the
 -- new functions and the two chat keys dropped. The question rows stay, cancelled or withdrawn: the old reader would show them to anyone.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -6,10 +6,10 @@ SET LOCAL statement_timeout = '30s';
 
 UPDATE public.evidence_judgment_requests r
    SET status = CASE WHEN r.status = 'answered' THEN 'withdrawn' ELSE 'cancelled' END, cancelled_at = now(), retire_kind = 'rollback',
-       cancelled_reason = 'undo of 20261231121500_car_questions',
-       lifecycle = r.lifecycle || public.evidence_judgment_transition(r.status, CASE WHEN r.status = 'answered' THEN 'withdrawn' ELSE 'cancelled' END, NULL, 'rollback', 'rollback', 'undo of 20261231121500_car_questions')
+       cancelled_reason = 'undo of 20261231135100_car_questions',
+       lifecycle = r.lifecycle || public.evidence_judgment_transition(r.status, CASE WHEN r.status = 'answered' THEN 'withdrawn' ELSE 'cancelled' END, NULL, 'rollback', 'rollback', 'undo of 20261231135100_car_questions')
  WHERE r.question_kind = 'car_question' AND r.status IN ('pending', 'claimed', 'answered');
-UPDATE public.done_checks SET closed_at = now(), closed_reason = 'undo of 20261231121500_car_questions' WHERE key = 'car-question-answers-are-records';
+UPDATE public.done_checks SET closed_at = now(), closed_reason = 'undo of 20261231135100_car_questions' WHERE key = 'car-question-answers-are-records';
 UPDATE public.platform_config SET config_value = config_value - 'car_question', updated_at = now() WHERE config_key = 'evidence_judgment_daily_caps';
 
 CREATE OR REPLACE FUNCTION public.evidence_judgment_ineligibility(p_id uuid) RETURNS text[]

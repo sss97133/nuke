@@ -24,7 +24,7 @@
 -- Not here: writing a measured value to the car's record (a question names no observation property yet, and a value needs one), and filing a
 -- photo on the car because it answered a question.
 -- Needs person_photo_search (20261231111500).
--- Contract: supabase/sql/test_car_questions.sql. Undo: supabase/rollbacks/20261231121500_car_questions_down.sql.
+-- Contract: supabase/sql/test_car_questions.sql. Undo: supabase/rollbacks/20261231135100_car_questions_down.sql.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -565,6 +565,6 @@ INSERT INTO public.done_checks (key, expectation, count_sql, said_done_in) VALUE
   'A value that answered a question about a car is also a record on that car',
   $sql$SELECT count(*) FILTER (WHERE r.answer_observation_id IS NULL) AS left_n, count(*) AS of_n
         FROM public.evidence_judgment_requests r WHERE r.question_kind = 'car_question' AND r.status = 'answered' AND r.answer ->> 'outcome' = 'value'$sql$,
-  'supabase/migrations/20261231121500_car_questions.sql')
+  'supabase/migrations/20261231135100_car_questions.sql')
 ON CONFLICT (key) DO UPDATE SET closed_at = NULL, closed_reason = NULL;
 COMMIT;
