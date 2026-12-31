@@ -92,11 +92,13 @@ export async function syncHagerty(
   link: boolean,
   get: typeof fetchPage = fetchPage,
   keep: typeof retainFetchedCapture = retainFetchedCapture,
+  pause: () => Promise<void> = () => new Promise((done) => setTimeout(done, 1000)), // between two pages: we are guests
 ): Promise<{ auctions: HagertyAuction[]; error: string | null; write_errors?: string[]; state?: string; truncated?: boolean }> {
   const lots = new Map<string, HagertyLot>();
   const began = Date.now(), totals = new Set<number | null>();
   let full = true, unread = 0, read = 0, pageError: string | null = null;
   for (let page = 1; full && !pageError && page <= HAGERTY_PAGES && Date.now() - began < PAGING_MS; page++) {
+    if (page > 1) await pause();
     const { page: got, stop } = await askHagerty(supabase, () =>
       get(page === 1 ? HAGERTY_SEARCH : `${HAGERTY_SEARCH}?page=${page}`, { publicOnly: true, timeout: 10_000 }));
     if (stop) return { auctions: [], error: stop };
