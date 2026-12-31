@@ -32,6 +32,7 @@ import { isPublicMarketSource } from './src/lib/publicMarketSources';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
 import { buildVehicleReport } from './src/lib/vehicleReport';
+import { SOLD_CONTEXT, soldAnswer, withSoldAnswer, type SoldAnswer } from './src/lib/vehicleSoldPrice';
 
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
@@ -87,8 +88,9 @@ function upstreamUnavailable(status: number | null): Response {
 }
 
 /** The public vehicle row (value null when no public vehicle has that id), or why the read failed. */
-async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unknown> | null>> {
-  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT}`;
+async function fetchVehicle(vehicleId: string, beside = { select: '', filter: '' }): Promise<Read<Record<string, unknown> | null>> {
+  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT}`
+    + (beside.select && `,${beside.select}&${beside.filter}`);
   try {
     const resp = await fetch(apiUrl, {
       headers: {
@@ -106,10 +108,13 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
   }
 }
 
-/** The same row for a JSON client, with the car's description as the database hands it to a signed-out visitor. */
+/**
+ * The same row for a JSON client, with the car's description as the database hands it to a signed-out visitor, and beside it
+ * what soldAnswer needs; withSoldAnswer takes that off again.
+ */
 async function fetchVehicleJson(vehicleId: string): Promise<Read<Record<string, unknown> | null>> {
   const [vehicle, words] = await Promise.all([
-    fetchVehicle(vehicleId),
+    fetchVehicle(vehicleId, SOLD_CONTEXT),
     anonRowsRead(`rpc/vehicle_descriptions_read?p_vehicle_ids={${vehicleId}}`),
   ]);
   if (!vehicle.ok || !vehicle.value) return vehicle;
@@ -119,8 +124,18 @@ async function fetchVehicleJson(vehicleId: string): Promise<Read<Record<string, 
 
 
 
+/** What vehicle_price_facts, the page header's reader, answers for a vehicle; null when it did not answer in time. */
+async function fetchPriceFacts(vehicleId: string): Promise<unknown> {
+  const r = await anonRead('rpc/vehicle_price_facts', { method: 'POST', body: JSON.stringify({ p_vehicle_ids: [vehicleId] }) }, 2500);
+  return r.ok ? r.value : null;
+}
+
+/** An answer without a price because the reader was silent is kept for half a minute, not five. */
+const vehicleCache = (answer: SoldAnswer | null) =>
+  answer ? 'public, s-maxage=300, stale-while-revalidate=600' : 'public, s-maxage=30';
+
 type EventRows = Record<string, unknown>[];
-type VehicleEventRows = { sold: EventRows; listing: EventRows };
+type VehicleEventRows = { sold: EventRows; listing: EventRows; trust: unknown };
 
 const SOLD_SELECT = 'id,source_platform,source_url,event_status,ended_at,final_price,currency_code,fx_to_usd,sold_at,price_verification,sale_truth_role';
 const LISTING_SELECT = 'id,source_platform,source_url,event_status,buy_now_price,currency_code,started_at,created_at,metadata';
@@ -134,7 +149,7 @@ const EVENTS_OF_VEHICLE = 'vehicle_events!vehicle_events_vehicle_id_fkey';
  */
 async function fetchVehicleEvents(vehicleId: string): Promise<Read<VehicleEventRows>> {
   const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true`
-    + `&select=sold:${EVENTS_OF_VEHICLE}(${SOLD_SELECT}),listing:${EVENTS_OF_VEHICLE}(${LISTING_SELECT})`
+    + `&select=sold:${EVENTS_OF_VEHICLE}(${SOLD_SELECT}),listing:${EVENTS_OF_VEHICLE}(${LISTING_SELECT}),trust:vehicle_sale_price_trust(sale_price,untrusted)`
     + '&sold.event_status=eq.sold&sold.final_price=gt.0&sold.order=sold_at.desc.nullslast&sold.limit=20'
     + '&listing.event_type=eq.listing&listing.order=created_at.desc&listing.limit=5';
   try {
@@ -152,10 +167,10 @@ async function fetchVehicleEvents(vehicleId: string): Promise<Read<VehicleEventR
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    if (rows.length === 0) return { ok: true, value: { sold: [], listing: [] } };
-    const { sold, listing } = (rows[0] ?? {}) as Partial<VehicleEventRows>;
+    if (rows.length === 0) return { ok: true, value: { sold: [], listing: [], trust: null } };
+    const { sold, listing, trust } = (rows[0] ?? {}) as Partial<VehicleEventRows>;
     if (!Array.isArray(sold) || !Array.isArray(listing)) return { ok: false, status: null };
-    return { ok: true, value: { sold, listing } };
+    return { ok: true, value: { sold, listing, trust } };
   } catch {
     return { ok: false, status: null };
   }
@@ -619,8 +634,9 @@ function injectVehicleData(
   terminal: unknown,
   listing: Record<string, unknown>[] | null = null,
   images: Record<string, unknown>[] | null = null,
+  answer: SoldAnswer | null = null,
 ): string {
-  const page = buildVehicleReport(v, sales, terminal, listing, images);
+  const page = buildVehicleReport(v, sales, terminal, listing, images, answer);
   if (!page) return html;
   html = injectPage(html, page);
   const vehicleDataScript = `<script type="application/json" id="vehicle-data">${JSON.stringify(v)}</script>`;
@@ -785,7 +801,7 @@ export default async function middleware(request: Request): Promise<Response | u
         status: 500, headers: { 'Content-Type': 'application/json' },
       });
     }
-    const read = await fetchVehicleJson(apiVehicleId);
+    const [read, facts] = await Promise.all([fetchVehicleJson(apiVehicleId), fetchPriceFacts(apiVehicleId)]);
     if (!read.ok) return upstreamUnavailable(read.status);
     const vehicle = read.value;
     if (!vehicle) {
@@ -794,9 +810,10 @@ export default async function middleware(request: Request): Promise<Response | u
         { status: 404, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
       );
     }
+    const answer = soldAnswer(vehicle, facts, vehicle.trust, vehicle.sold);
     return new Response(
       JSON.stringify({
-        data: vehicle,
+        data: withSoldAnswer(vehicle, answer),
         meta: {
           url: `https://nuke.ag/vehicle/${vehicle.id}`,
           api_url: `https://nuke.ag/api/v1/vehicle/${vehicle.id}`,
@@ -808,7 +825,7 @@ export default async function middleware(request: Request): Promise<Response | u
       {
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+          'Cache-Control': vehicleCache(answer),
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, OPTIONS',
         },
@@ -828,6 +845,7 @@ export default async function middleware(request: Request): Promise<Response | u
             path: '/api/v1/vehicle/{id}',
             description: 'Returns public vehicle data by UUID.',
             example: 'https://nuke.ag/api/v1/vehicle/14123fbf-7eb6-4dd6-b0ca-bbc83db06a28',
+            fields: { sale_price: 'US dollars: the sold amount the vehicle page shows. Null when no sale is proven, when the amount is not trusted or when it could not be read. A sale abroad is converted, so this is not the amount in the currency of that sale.' },
           },
         },
         mcp: {
@@ -866,9 +884,10 @@ export default async function middleware(request: Request): Promise<Response | u
 
   // ── Accept: application/json → return raw JSON ──
   if (wantsJson) {
+    const answer = soldAnswer(vehicle, await fetchPriceFacts(vehicleId), vehicle.trust, vehicle.sold);
     return new Response(
       JSON.stringify({
-        data: vehicle,
+        data: withSoldAnswer(vehicle, answer),
         meta: {
           url: `https://nuke.ag/vehicle/${vehicle.id}`,
           api_url: `https://nuke.ag/api/v1/vehicle/${vehicle.id}`,
@@ -879,7 +898,7 @@ export default async function middleware(request: Request): Promise<Response | u
       {
         headers: {
           'Content-Type': 'application/json',
-          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+          'Cache-Control': vehicleCache(answer),
           'Access-Control-Allow-Origin': '*',
         },
       },
@@ -890,8 +909,9 @@ export default async function middleware(request: Request): Promise<Response | u
   const year = typeof vehicle.year === 'number' ? vehicle.year : Number(vehicle.year);
   const make = typeof vehicle.make === 'string' ? vehicle.make : '';
   const model = typeof vehicle.model === 'string' ? vehicle.model : '';
-  const [html, eventsRead, imageRows, terminal] = await Promise.all([
+  const [html, facts, eventsRead, imageRows, terminal] = await Promise.all([
     getBaseHtml(request.url),
+    fetchPriceFacts(vehicleId),
     fetchVehicleEvents(String(vehicle.id)),
     // Gallery photos are read as anon on purpose: only photos the image
     // policies show to anyone are rendered. The primary photo comes from the
@@ -901,19 +921,23 @@ export default async function middleware(request: Request): Promise<Response | u
       ? readPublicYear(make, model, year)
       : Promise.resolve(null),
   ]);
+  const events = eventsRead.ok ? eventsRead.value : null;
+  const answer = soldAnswer(vehicle, facts, events?.trust, events?.sold);
   const pageHtml = injectVehicleData(
     html,
-    vehicle,
-    eventsRead.ok ? eventsRead.value.sold : null,
+    withSoldAnswer(vehicle, answer),
+    // Without the reader's answer no sold event can be checked against it, so none is shown.
+    eventsRead.ok && answer ? eventsRead.value.sold : null,
     terminal,
     eventsRead.ok ? eventsRead.value.listing : null,
     imageRows,
+    answer,
   );
 
   return new Response(pageHtml, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+      'Cache-Control': vehicleCache(answer),
     },
   });
 }
