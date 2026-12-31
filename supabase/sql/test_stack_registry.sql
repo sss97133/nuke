@@ -954,4 +954,19 @@ DELETE FROM public.v_schema_atlas WHERE table_name = 'vehicle_ownerships';
 \ir ../migrations/20261231033300_stack_owner_periods.sql
 SELECT pg_temp.ok('re-applying it adds nothing', (SELECT count(*) = :needs_before + 14 FROM public.stack_needs) AND (SELECT count(*) = 6 FROM public.stacks WHERE stack_id IN ('S02', 'S16', 'S48')));
 
+-- S02, S16 and S48 version 3: a start no sale shows is read from what people say (20261231103600).
+SELECT count(*) AS needs_before FROM public.stack_needs \gset
+\ir ../migrations/20261231103600_stack_owner_periods_in_their_words.sql
+SELECT pg_temp.ok('the three questions ask in the same words, of the same objects', (SELECT count(*) = 3 AND bool_and(b.supersedes_version = 2
+    AND (b.name, b.status, b.question, b.path, b.scoring, b.who_cares) IS NOT DISTINCT FROM (a.name, a.status, a.question, a.path, a.scoring, a.who_cares))
+  FROM public.stacks a JOIN public.stacks b USING (stack_id) WHERE stack_id IN ('S02', 'S16', 'S48') AND a.version = 2 AND b.version = 3)
+  AND NOT EXISTS ((SELECT stack_id, layer, kind, object, denominator, fresh_within FROM public.stack_needs WHERE stack_id IN ('S02', 'S16', 'S48') AND version = 2)
+    EXCEPT SELECT stack_id, layer, kind, object, denominator, fresh_within FROM public.stack_needs WHERE version = 3)
+  AND (SELECT count(*) = :needs_before + 14 FROM public.stack_needs));
+SELECT pg_temp.ok('only what they say of the owners'' table is new, and nobody is sent to write the rule again', (SELECT array_agg(DISTINCT b.object ORDER BY b.object) = ARRAY['vehicle_ownerships', 'vehicle_ownerships.fold_run_at', 'vehicle_ownerships.start_at']
+    AND bool_and(b.note !~ 'belongs in') AND count(*) FILTER (WHERE b.object = 'vehicle_ownerships.start_at' AND b.note ~ 'start_latest') = 3
+  FROM public.stack_needs a JOIN public.stack_needs b USING (stack_id, layer, object) WHERE stack_id IN ('S02', 'S16', 'S48') AND a.version = 2 AND b.version = 3 AND a.note IS DISTINCT FROM b.note));
+\ir ../migrations/20261231103600_stack_owner_periods_in_their_words.sql
+SELECT pg_temp.ok('re-applying version 3 adds nothing', (SELECT count(*) = :needs_before + 14 FROM public.stack_needs) AND (SELECT count(*) = 9 FROM public.stacks WHERE stack_id IN ('S02', 'S16', 'S48')));
+
 SELECT pg_temp.ok('done: stack registry contract', true);
