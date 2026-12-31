@@ -15,7 +15,7 @@ const row = { sale_price: 29200, sale_status: 'not_sold', auction_outcome: 'rese
 const fact = { vehicle_id: 'a', price_kind: 'bid', price_amount: '26000', price_live: false, sold_amount: null, sold_on: null, bid_amount: '26000', bid_on: '2025-08-15' };
 const lot = { vehicle_id: 'a', event_type: 'auction', event_status: 'reserve_not_met', final_price: '29200', current_price: '26000', currency_code: 'USD',
   ended_at: '2025-08-15T19:00:00Z', sold_at: '2025-06-12T19:01:00Z', duplicate_of_event_id: null, identity_check: null, source_suspect: null,
-  sale_truth_role: null, source_url: 'https://house.test/lot/1', sold_at_precision: null, precision_note: null };
+  sale_outcome: null, sale_truth_role: null, source_url: 'https://house.test/lot/1', sold_at_precision: null, precision_note: null };
 const sale = { ...lot, event_status: 'sold', final_price: '63000', current_price: '63000', ended_at: '2026-11-04T00:00:00Z', sold_at: '2026-11-04T00:00:00Z',
   source_url: 'https://house.test/lot/2' };
 const show = (r, f, lots) => { const m = { ...r, ...lotResult(r, f, lots, laterSale(r, lots)) }; return [m.lot_result, m.high_bid, m.sale_price, m.sold_on, m.currency]; };
@@ -50,6 +50,11 @@ test('one auction stored twice is not a second lot: three days, the same address
   assert.equal(later(sale, { ...sale, final_price: '58000' }), undefined);
   assert.equal(later(sale, { ...sale, currency_code: 'EUR' }), undefined);
   assert.equal(later(sale, { ...sale, source_url: 'https://other.test/2' }).price, 63000);
+});
+test('sale_outcome decides what sold means, event_status only where it is empty', () => {
+  assert.equal(laterSale(row, [lot, { ...sale, event_status: 'ended', sale_outcome: 'sold' }]).price, 63000);
+  assert.equal(laterSale(row, [lot, { ...sale, sale_outcome: 'bid_to' }]), undefined);
+  assert.equal(laterSale(row, [{ ...lot, sale_outcome: 'sold' }, sale]), undefined);
 });
 test('a sale known by its month must be in a later month and shows no day', () => {
   const month = { ...sale, precision_note: 'month_placeholder' };

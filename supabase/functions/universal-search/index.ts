@@ -12,7 +12,7 @@ import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts'
 import { parseBoundsQuery } from './boundsQuery.ts';
 import { listingUrlKeys } from './listingUrl.ts';
 import { liveBids } from './liveBid.ts';
-import { laterSale, lotResult, saysUnsold } from './lotResult.ts';
+import { laterSale, lotOutcome, lotResult, saysUnsold } from './lotResult.ts';
 
 // Only a user's session JWT can name a user. A signed-out visitor sends the publishable key (not a JWT) or the legacy
 // anon JWT; asking Auth about those always fails and costs a round trip on every signed-out search. The payload is read
@@ -376,8 +376,8 @@ Deno.serve(async (req) => {
       if (!ids.length) return;
       const [facts, events, ends] = await Promise.all([
         supabase.rpc('vehicle_price_facts', { p_vehicle_ids: ids }),
-        supabase.from('vehicle_events').select('vehicle_id, event_type, event_status, final_price, current_price, currency_code, ended_at, sold_at, duplicate_of_event_id, identity_check, source_suspect, sale_truth_role, source_url, sold_at_precision, precision_note:metadata->>sold_at_precision')
-          .in('vehicle_id', ids).or('event_type.eq.auction,event_status.eq.sold'),
+        supabase.from('vehicle_events').select('vehicle_id, event_type, event_status, sale_outcome, final_price, current_price, currency_code, ended_at, sold_at, duplicate_of_event_id, identity_check, source_suspect, sale_truth_role, source_url, sold_at_precision, precision_note:metadata->>sold_at_precision')
+          .in('vehicle_id', ids).or('event_type.eq.auction,event_status.eq.sold,sale_outcome.eq.sold'),
         unsold.length ? supabase.from('vehicles').select('id, auction_end_date').in('id', unsold.map((r) => r.id)) : { data: [], error: null },
       ]);
       const failed = facts.error || events.error || ends.error;
@@ -387,7 +387,7 @@ Deno.serve(async (req) => {
       for (const r of open) {
         const price = Number(r.metadata!.sale_price);
         r.metadata!.sale_confirmed = fact.get(r.id)?.price_kind === 'sold' || lots(r.id).some((e: any) =>
-          e.event_status === 'sold' && Math.abs(Number(e.final_price) - price) <= 1) || undefined;
+          lotOutcome(e) === 'sold' && Math.abs(Number(e.final_price) - price) <= 1) || undefined;
       }
       const endOf = new Map((ends.data || []).map((v: any) => [v.id, v.auction_end_date]));
       await Promise.all(unsold.map(async (r) => {

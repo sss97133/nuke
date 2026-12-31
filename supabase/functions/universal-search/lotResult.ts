@@ -6,7 +6,7 @@ export interface PriceFact {
   sold_amount: number | string | null; sold_on: string | null; bid_amount: number | string | null; bid_on: string | null;
 }
 export interface PastLot {
-  vehicle_id: string; event_type: string | null; event_status: string | null; final_price: number | string | null; current_price: number | string | null;
+  vehicle_id: string; event_type: string | null; event_status: string | null; sale_outcome: string | null; final_price: number | string | null; current_price: number | string | null;
   currency_code: string | null; ended_at: string | null; sold_at: string | null; duplicate_of_event_id: string | null;
   identity_check: string | null; source_suspect: string[] | null; sale_truth_role: string | null; source_url: string | null;
   sold_at_precision: string | null; precision_note: string | null;
@@ -24,6 +24,8 @@ const currency = (e?: PastLot): string => (/^[A-Z]{3}$/.test(e?.currency_code ??
 export const saysUnsold = (r: CarRow): boolean => r.sale_status !== 'auction_live'
   && [r.sale_status, r.auction_outcome].some((w) => UNSOLD.includes(String(w)));
 
+/** One definition of sold for a lot, the same as the car page's: sale_outcome decides, event_status only where it is empty. */
+export const lotOutcome = (e: Pick<PastLot, 'sale_outcome' | 'event_status'>): string | null => e.sale_outcome ?? e.event_status;
 const usable = (events: PastLot[]): PastLot[] => events.filter((e) => e.event_type === 'auction' && !e.duplicate_of_event_id
   && e.identity_check !== 'mismatch' && !e.source_suspect?.length && e.sale_truth_role !== 'duplicate' && e.sale_truth_role !== 'ask');
 const address = (e: PastLot): string => String(e.source_url ?? '').replace(/\/+$/, '');
@@ -34,10 +36,10 @@ const address = (e: PastLot): string => String(e.source_url ?? '').replace(/\/+$
  *  vehicle_sale_price_untrusted about the price before it is shown. */
 export function laterSale(row: CarRow, events: PastLot[]): LaterSale | undefined {
   const lots = usable(events);
-  const missed = lots.filter((e) => e.event_status !== 'sold');
+  const missed = lots.filter((e) => lotOutcome(e) && lotOutcome(e) !== 'sold');
   const missedOn = missed.map((e) => day(e.ended_at)).sort().pop() || day(row.auction_end_date ?? null);
   const today = new Date().toISOString().slice(0, 10);
-  const sold = lots.filter((e) => e.event_status === 'sold' && money(e.final_price) && e.sold_at && day(e.sold_at) <= today);
+  const sold = lots.filter((e) => lotOutcome(e) === 'sold' && money(e.final_price) && e.sold_at && day(e.sold_at) <= today);
   const on = sold.map((e) => day(e.sold_at)).sort().pop();
   if (!on || !missedOn) return;
   const last = sold.filter((e) => day(e.sold_at) === on);
@@ -57,7 +59,7 @@ export function lotResult(row: CarRow, fact: PriceFact | undefined, events: Past
   // A price whose currency nobody recorded is not printed as dollars: the card says SOLD and the day.
   if (later) return { ...sold(later.price, later.on, later.currency), ...(!later.currency && { sale_price: undefined }) };
   if (fact?.price_kind === 'sold' && money(fact.sold_amount) && fact.sold_on) {
-    return sold(money(fact.sold_amount)!, day(fact.sold_on), currency(lots.find((e) => e.event_status === 'sold' && money(e.final_price) === money(fact.sold_amount))));
+    return sold(money(fact.sold_amount)!, day(fact.sold_on), currency(lots.find((e) => lotOutcome(e) === 'sold' && money(e.final_price) === money(fact.sold_amount))));
   }
   const unsold = { sale_price: undefined, sale_confirmed: undefined, sale_status: row.sale_status === 'sold' ? 'not_sold' : row.sale_status ?? undefined,
     auction_outcome: row.auction_outcome === 'sold' ? undefined : row.auction_outcome ?? undefined };
