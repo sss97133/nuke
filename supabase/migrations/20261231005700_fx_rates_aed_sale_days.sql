@@ -2,6 +2,7 @@
 -- ("Exchange Rates against UAE Dirham for VAT related obligations", monthly PDF, row "US Dollar").
 -- The ECB publishes no dirham rate, so a dirham sale could not be converted and correct_vehicle_sale_provenance_batch
 -- stopped on it. Each row states the day it was read for; no rate is filled in for a day that was not read.
+BEGIN;
 SET LOCAL statement_timeout = '10s';
 SET LOCAL lock_timeout = '3s';
 
@@ -30,3 +31,4 @@ BEGIN
     RAISE EXCEPTION 'fx_rates: expected nine dirham rates of 0.2722940776';
   END IF;
 END $$;
+COMMIT;
