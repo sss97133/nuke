@@ -346,7 +346,7 @@ enum FixtureBackend {
         // Their _v1 suffix does not match the generic _read classifier.
         "profile_vehicle_relationships_read_v1", "profile_labor_read_v1", "profile_money_read_v1",
         // A vehicle's log book (20261120100000_vehicle_bound_statements.sql): a STABLE reader.
-        "vehicle_statements", "vehicle_working_concepts", "vehicle_working_concept_media",
+        "vehicle_statements", "vehicle_owner_words", "vehicle_working_concepts", "vehicle_working_concept_media",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal", "vehicle_card_foil",
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
