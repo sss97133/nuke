@@ -40,9 +40,8 @@ function headerAmount(price: Claim<number>): string {
   const value = Number(price.value);
   if (price.source.method === 'bid') return formatRecordedBid(value, price.unit);
   if (price.unit === '') return value.toLocaleString('en-US');
-  if (price.unit === 'GBP' || price.unit === 'EUR') {
-    return formatCurrencyAmount(value, { currency: price.unit, maximumFractionDigits: 2 });
-  }
+  // An amount in another currency never wears a dollar sign.
+  if (price.unit && price.unit !== 'USD') return formatRecordedBid(value, price.unit);
   // The standard USD measure rounds to whole dollars. Preserve the seller's cents.
   if (price.unit === 'USD' && price.source.kind === 'listing' && price.source.method === 'ask' && !Number.isInteger(value)) {
     return formatCurrencyAmount(value, { currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
