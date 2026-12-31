@@ -568,7 +568,7 @@ Table comment: Printed card frames (TradingCard.swift draws them). weight > 0: i
 
 ## 6. Live function bodies against main
 
-The task notes say the fold writers run bodies in production that no file on main holds. Checked mechanically (**computed**, `live_against_main.json`): for each live function, every `CREATE FUNCTION` in `supabase/migrations/*.sql` at `2f3c49a71` was found by regex and its dollar-quoted body compared by md5 with live `pg_proc.prosrc`; the live body was also searched verbatim in every migration file naming the function. Many card migrations do not restate a function: they read the live definition, apply `replace()` and execute the result, so the body that runs exists only in the database (**code**: for example `supabase/migrations/20261230235850_card_headline_cylinders.sql:26`). Those files are counted in the "patch it in place" column (heuristic: the file names the function and contains pg_get_functiondef or prosrc, EXECUTE and replace(). 
+Some fold writers run a body in production that no file on main holds. Checked by program (**computed**, `live_against_main.json`): for each live function, every `CREATE FUNCTION` in `supabase/migrations/*.sql` at `2f3c49a71` was found by regex and its dollar-quoted body compared by md5 with live `pg_proc.prosrc`; the live body was also searched verbatim in every migration file naming the function. Many card migrations do not restate a function: they read the live definition, apply `replace()` and execute the result, so the body that runs exists only in the database (**code**: for example `supabase/migrations/20261230235850_card_headline_cylinders.sql:26`). Those files are counted in the "patch it in place" column (heuristic: the file names the function and contains pg_get_functiondef or prosrc, EXECUTE and replace().
 
 The repository keeps its own list of this, `scripts/ci/function-drift-accepted.tsv` (**code**; written at commit `aa2089db6`; columns: function, md5 of the live body, md5 of the latest migration body, 12 hex each). The last column says whether the live md5 read here equals the one that file records.
 
@@ -666,4 +666,3 @@ The copy covers `public` relations named `card_*`/`vehicle_card_*` and `public` 
 - Schema USAGE for anon on schema `private`, and column-level grants beyond "any column select", were not read.
 - The write analysis is a regex over function text: dynamic SQL, writes made through a called function, and writers outside these 39 functions (edge functions, migrations, other SQL functions) are not followed.
 - Storage objects (venue mark files, make marks) and the Swift drawing code were not read.
-

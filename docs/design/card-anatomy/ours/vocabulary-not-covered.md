@@ -63,4 +63,3 @@ Live rows and live definitions, read on 2026-12-30 (AST):
 - five further SELECTs on production, 23:42:55 to 23:43:33: the catalog's zone columns, the
   film zone constraints and keys, the zone-key matrix, and the frame, tier, parallel, rarity, point, state, palette,
   density, cabinet, type-role and foil-set rows
-
