@@ -111,4 +111,11 @@ describe('garage card analysis lines', () => {
       computed_at: '2026-11-21T08:00:00Z' } })).toEqual([]);
     expect(analysisLines({ classPrice: null })).toEqual([]);
   });
+
+  it('says a class has too few sales to price, with its count, instead of dropping the line', () => {
+    const [line] = analysisLines({ classPrice: { vehicle_id: 'car', status: 'blocked', n: 4, computed_at: '2026-12-31T08:00:00Z',
+      blocked_reason: 'only 4 sold comps of the same build class (need 5)' } });
+    expect([line.key, line.label, line.value]).toEqual(['class-value', 'Class · 4 comps', 'Too few to price']);
+    expect(line.title).toContain('only 4 sold comps of the same build class (need 5)');
+  });
 });
