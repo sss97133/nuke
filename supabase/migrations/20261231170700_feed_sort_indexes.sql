@@ -8,6 +8,13 @@
 -- No BEGIN: CREATE INDEX CONCURRENTLY cannot run in a transaction block. It blocks neither readers nor the writer of the view.
 -- It and REFRESH MATERIALIZED VIEW CONCURRENTLY (refresh-feed-mv) exclude each other, so lock_timeout bounds the wait.
 -- A cancelled build leaves an invalid index, which IF NOT EXISTS would then skip: the last statement fails the run if one is there.
+-- Who reads or refreshes the view (cron.job and pg_proc, 2026-12-31 10:17 UTC). A new index can change their plan, so look at
+-- their next runs in cron.job_run_details after the deploy:
+--   refresh-feed-mv (447, 20 */6 * * *): refreshes it; 12 runs in 3 days, none failed, 147 s on average. Do not deploy across it.
+--   refresh-vehicle-search-feed (1003, 40 */6 * * *): reads it for mv_vehicle_search_feed.
+--   sale-price-trust-drain (988, */2 * * * *): reads it in sale_price_trust_drain, 55 s limit.
+-- Functions: feed_public_page_read, hero_deals, hero_finds, nuke_estimate_current, popup_make_intel, popup_model_intel,
+-- popup_vehicle_intel. Views: feed_event_items, vehicle_feed_estimates, vehicle_search_feed. Edge function: feed-query.
 -- Revert: DROP INDEX CONCURRENTLY IF EXISTS public.idx_vvf_heat_vid; the same for idx_vvf_mileage_vid.
 SET statement_timeout = '120s';
 SET lock_timeout = '60s';
