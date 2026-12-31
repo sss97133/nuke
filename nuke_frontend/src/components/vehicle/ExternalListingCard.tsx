@@ -237,9 +237,10 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
           const isActive = statusStr === 'active' || statusStr === 'live';
           const isScheduled = ['pending', 'upcoming', 'scheduled'].includes(statusStr);
           const isSold = statusStr === 'sold';
+          const isClosed = isSold || statusStr === 'unsold' || statusStr === 'ended';
           // The same auction close can populate both fields. Collapse only within
           // this lot. Even equal amounts from different sales belong separately.
-          const repeatsClose = isSold &&
+          const repeatsClose = isClosed &&
             Number.isFinite(Number(listing.final_price)) && Number(listing.final_price) > 0 &&
             Number(listing.current_price) === Number(listing.final_price);
           // The canonical price currency is nullable (unknown), never a platform-based USD default.
@@ -336,10 +337,10 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
 
               {/* Stats */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '12px', marginBottom: '8px' }}>
-                {!repeatsClose && listing.current_price !== null && listing.current_price !== undefined && (
+                {!isSold && !(repeatsClose && !reserveNotMet) && listing.current_price !== null && listing.current_price !== undefined && (
                   <div>
                     <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '2px' }}>
-                      {reserveNotMet ? 'High Bid' : currency ? 'Current Bid' : 'Recorded amount'}
+                      {reserveNotMet ? 'High Bid' : currency && !isClosed ? 'Current Bid' : 'Recorded amount'}
                     </div>
                     <div style={{ fontSize: '15px', fontWeight: 700 }}>
                       {recordedAmount(listing.current_price, currency)}
@@ -356,7 +357,9 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
                     </div>
                   </div>
                 )}
-                {listing.bid_count !== null && listing.bid_count !== undefined && (
+                {/* A bid below the sale price is an earlier read, and the count came with it. */}
+                {!(isSold && listing.current_price != null && Number(listing.current_price) < Number(listing.final_price)) &&
+                  listing.bid_count !== null && listing.bid_count !== undefined && (
                   <div>
                     <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '2px' }}>
                       Bids

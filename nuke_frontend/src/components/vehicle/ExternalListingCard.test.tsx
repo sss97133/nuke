@@ -67,6 +67,22 @@ it.each([
  expect(Array.from(container.querySelectorAll('div'), node => node.textContent)).toContain(badge);
  expect(container.textContent!.includes('Sold For')).toBe(badge === 'SOLD');
 });
+it.each([
+ ['2011 BMW 328i', { event_status: 'unsold', sale_outcome: 'sold', current_price: 5000, final_price: 12600, bid_count: 2 }, '$12,600', '$5,000'],
+ ['1982 AMC Eagle', { event_status: 'sold', current_price: 7500, final_price: 9507, bid_count: 9 }, '$9,507', '$7,500'],
+])('%s: a sold row leaves out the earlier bid and its count', async (_car, changes, sale, bid) => {
+ fixture.rows = [listing({ metadata: { currency: 'USD' }, ...changes })]; await render();
+ expect(container.textContent).toContain('Sold For'); expect(container.textContent).toContain(sale);
+ expect(container.textContent).not.toContain(bid); expect(container.textContent).not.toMatch(/Current Bid|Bids/);
+});
+it('keeps the count on a sale whose bid is the price, and an unsold amount without calling it current', async () => {
+ fixture.rows = [listing({ metadata: { currency: 'USD' }, event_status: 'sold', current_price: 11500, final_price: 11500, bid_count: 22 })];
+ await render(); expect(container.textContent).toContain('Bids22');
+ fixture.rows = [listing({ metadata: { currency: 'USD' }, event_status: 'unsold', current_price: 8000, bid_count: 5 })];
+ await act(async () => root.render(<ExternalListingCard key="unsold" vehicleId={vehicleId} />));
+ expect(container.textContent).toContain('Recorded amount$8,000'); expect(container.textContent).toContain('Bids5');
+ expect(container.textContent).not.toContain('Current Bid');
+});
 it('keeps a duplicate-marked row when the episode it points at is not in the list, or is a duplicate too', async () => {
  const alone = listing({ event_status: 'sold', final_price: 14000, metadata: { currency: 'USD' }, duplicate_of_event_id: 'on-another-car' });
  fixture.rows = [alone]; await render(); expect(container.textContent).toContain('$14,000');
@@ -249,11 +265,11 @@ it('shows a Cars & Bids close once per lot even when two sales have the same amo
   expect(container.querySelectorAll('a')).toHaveLength(2);
 });
 
-it('preserves different amounts on a Cars & Bids result', async () => {
+it('shows the sale price, not an earlier bid, on a Cars & Bids result', async () => {
   fixture.rows = [listing({ source_platform: 'cars_and_bids', currency_code: 'USD', event_status: 'sold',
     current_price: 6800, final_price: 7350 })];
   await render();
-  expect(container.textContent).toContain('$6,800');
+  expect(container.textContent).not.toContain('$6,800');
   expect(container.textContent).toContain('$7,350');
 });
 
