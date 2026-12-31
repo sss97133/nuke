@@ -441,12 +441,15 @@ final class IslandLive {
         // Keeps the saved rows, to look at the map with a harbour we chose.
         if ProcessInfo.processInfo.environment["LOFFICIEL_DEBUG_SAVED_YACHTS"] != nil { return }
         #endif
+        // Decode the guest projection. Its time and antenna fields are
+        // optional so this also reads earlier views and saved editions.
         if let rows = await fetch("vessels", IslandEndpoint.vessels, [
-            .init(name: "select", value: IslandVessel.columns),
+            .init(name: "select", value: "*"),
             .init(name: "presence", value: "neq.left"),
             .init(name: "order", value: "length_m.asc"),
-            .init(name: "limit", value: "500")], as: IslandVessel.self), rows != vessels {
-            vessels = rows.filter { !$0.pastVisit }
+            .init(name: "limit", value: "1000")], as: IslandVessel.self) {
+            let current = rows.filter { !$0.pastVisit }
+            if current != vessels { vessels = current }
         }
     }
 

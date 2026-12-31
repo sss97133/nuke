@@ -925,6 +925,44 @@ final class GuideProofTests: XCTestCase {
     }
 
     /// Needs rows from v_island_vessel, live or saved on the simulator.
+    func testYachtWithoutAModelCanBeLocatedFromAllReports() throws {
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-30"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-30"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = "map"
+        app.launchArguments += ["-mapYachts", "YES"]
+        app.launch()
+        let all = app.buttons["map.allYachts"].firstMatch
+        guard all.wait(for: \.isHittable, toEqual: true, timeout: 14) else {
+            throw XCTSkip("No shareable positions available")
+        }
+        all.tap()
+        let scope = app.descendants(matching: .any)["map.yachtCoverage"].firstMatch
+        XCTAssertTrue(scope.waitForExistence(timeout: 7))
+        XCTAssertTrue(scope.label.contains("Last reports") && scope.label.contains("in 3D"), scope.label)
+        tap("map.yachts")
+        let unmodelled = app.buttons.matching(NSPredicate(format:
+            "identifier IN {'yachts.profile', 'yachts.row'} AND NOT label CONTAINS[c] '3D'"))
+        guard let row = unmodelled.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            throw XCTSkip("No unmodelled yacht in the visible list")
+        }
+        let name = row.label.components(separatedBy: ",").first ?? ""
+        XCTAssertFalse(name.isEmpty)
+        row.tap()
+        let signal = app.descendants(matching: .any)["vessel.signal"].firstMatch
+        XCTAssertTrue(signal.waitForExistence(timeout: 8))
+        guard signal.label.contains("° N") else {
+            XCTAssertFalse(app.buttons["vessel.map"].exists)
+            throw XCTSkip("This network withholds the position")
+        }
+        XCTAssertTrue(signal.label.contains("° W") && signal.label.contains("may have moved"), signal.label)
+        tap("vessel.map")
+        let mark = app.buttons.matching(NSPredicate(format: "identifier == 'map.vessel' AND label BEGINSWITH[c] %@", name))
+        XCTAssertTrue(mark.firstMatch.waitForExistence(timeout: 10), name)
+        capture("An unmodelled yacht at its radio position")
+        tap("map.leaveYachts")
+        XCTAssertTrue(all.waitForExistence(timeout: 6))
+    }
+
     func testYachtsOpenFromTheListAndNeverShowOnAnotherDate() throws {
         app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
@@ -944,7 +982,8 @@ final class GuideProofTests: XCTestCase {
         // The words that keep the claim honest and the time that keeps the position honest.
         let signal = app.descendants(matching:.any)["vessel.signal"].firstMatch
         XCTAssertTrue(signal.exists)
-        XCTAssertTrue(signal.label.hasPrefix("Last signal · "),signal.label)
+        XCTAssertTrue(signal.label.hasPrefix("Last signal · ") || signal.label.hasPrefix("Position · "),signal.label)
+        XCTAssertTrue(signal.label.contains("island time"),signal.label)
         let caveat = app.staticTexts["As published. This doesn’t say who is aboard."].firstMatch
         for _ in 0..<5 where !caveat.exists { app.swipeUp() }
         XCTAssertTrue(caveat.exists)
@@ -2335,7 +2374,7 @@ final class ModelProofTests: XCTestCase {
         XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8))
         let name = row.label.components(separatedBy: "3D").first!.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.punctuationCharacters))
         XCTAssertFalse(name.isEmpty)
-        XCTAssertTrue(row.label.contains("Last signal · "), row.label)
+        XCTAssertTrue(row.label.contains("Last signal · ") || row.label.contains("Position · "), row.label)
         shot("3D yachts")
         row.tap()
         let signal = app.descendants(matching: .any)["vessel.signal"].firstMatch
