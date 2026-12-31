@@ -111,13 +111,14 @@ SELECT pg_temp.ok('and the check sees one it does not', pg_temp.left_n() = '1 of
 UPDATE public.mv_family_sales SET usd = 20000 WHERE vehicle_id = md5('y2')::uuid;
 
 -- The day itself.
-SELECT pg_temp.sale('gt', 'Mustang GT', 50000, pg_temp.at(0, 17.2)), pg_temp.sale('gt2', 'mustang', 7000, pg_temp.at(0, 17.9), NULL, 'b'), pg_temp.sale('truck', 'F-100', 9000, pg_temp.at(0, 0)),
+SELECT pg_temp.sale('gt', 'Mustang GT', 50000, pg_temp.at(0, 17.2)), pg_temp.sale('gt2', 'mustang', 7000, pg_temp.at(0, 17.9), NULL, 'b'), pg_temp.sale('truck', 'F-100', 9000, pg_temp.at(0, 0.01)), pg_temp.sale('dateonly', 'F-100', 600, pg_temp.at(0, 0)),
        pg_temp.sale('odd', 'Special', 1500, pg_temp.at(0, 23.99));
 -- Closed two days ago, the seller agreed today: today's sale, at the time it was confirmed.
 SELECT pg_temp.sale('agreed', 'F-100', 8000, pg_temp.at(-2, 19), pg_temp.at(0, 9.5), 'b', current_date);
 -- The same, confirmed "today" without a time.
 SELECT pg_temp.sale('agreed2', 'F-100', 8100, pg_temp.at(-2, 19), pg_temp.at(0, 0), 'b', current_date);
--- A hall gives the day of a session and no time: one sold, five not, all on one second. Two others share a real closing time.
+-- A hall gives the day of a session and no time: one sold, five not, all on one second. Five lots share a real closing second. "dateonly" is
+-- one lot stamped with midnight.
 SELECT pg_temp.sale('hall', 'F-100', 60000, pg_temp.at(0, 6), pg_temp.at(0, 0), 'hall');
 INSERT INTO public.vehicles (id) SELECT md5('unsold' || n)::uuid FROM generate_series(1, 5) n;
 INSERT INTO public.vehicle_events (vehicle_id, event_status, source_platform, ended_at) SELECT md5('unsold' || n)::uuid, 'ended', 'hall', pg_temp.at(0, 6) FROM generate_series(1, 5) n;
@@ -143,7 +144,7 @@ UPDATE public.vehicle_events SET duplicate_of_event_id = gen_random_uuid() WHERE
 
 SELECT pg_temp.ok('the day''s sales are exactly these, each at its hour and in its box', (
   SELECT array_agg(v.title || ' ' || coalesce(extract(hour FROM s.at)::text, '-') || ' ' || s.brand || '/' || coalesce(s.family, s.family_key) || '/' || s.model_key || ' ' || s.usd || ' ' || s.house ORDER BY v.title COLLATE "C")
-         = ARRAY['Title agreed 9 Ford/F-100/f-100 8000 House B', 'Title agreed2 - Ford/F-100/f-100 8100 House B', 'Title bid 17 Ford/F-100/f-100 300 House A', 'Title gt 17 Ford/Mustang/gt 50000 House A',
+         = ARRAY['Title agreed 9 Ford/F-100/f-100 8000 House B', 'Title agreed2 - Ford/F-100/f-100 8100 House B', 'Title bid 17 Ford/F-100/f-100 300 House A', 'Title dateonly - Ford/F-100/f-100 600 House A', 'Title gt 17 Ford/Mustang/gt 50000 House A',
                  'Title gt2 17 Ford/Mustang/gt 7000 House B', 'Title hall - Ford/F-100/f-100 60000 The Hall', 'Title odd 23 Ford/other/special 1500 House A', 'Title pounds 17 Ford/F-100/f-100 5000 House A',
                  'Title truck 0 Ford/F-100/f-100 9000 House A']
   FROM public.market_slice_day_sales(current_date) s JOIN public.vehicles v ON v.id = s.vehicle_id));
@@ -168,8 +169,8 @@ END $$;
 SELECT pg_temp.ok('the hours, the boxes, the total and the cars are the same sales', pg_temp.agrees());
 SELECT pg_temp.ok('also inside a make, a family and a model', pg_temp.agrees('Ford') AND pg_temp.agrees('Ford', md5('f100')::uuid::text) AND pg_temp.agrees('Ford', md5('mustang')::uuid::text, 'gt') AND pg_temp.agrees('Ford', 'other'));
 SELECT pg_temp.ok('the running day: its date, its total, the hours in order, what has no time before them',
-  (j->>'through')::date = current_date AND j->>'running' = 'true' AND (j->>'n')::int = 9 AND (j->>'usd')::int = 148900 AND j->>'unit' = 'hour'
-  AND j#>'{bars,0}' = '[null, null, 2, 68100]' AND j#>'{bars,1}' = jsonb_build_array(pg_temp.at(0, 0), pg_temp.at(0, 1), 1, 9000) AND j#>'{bars,24}' = jsonb_build_array(pg_temp.at(0, 23), pg_temp.at(1, 0), 1, 1500)
+  (j->>'through')::date = current_date AND j->>'running' = 'true' AND (j->>'n')::int = 10 AND (j->>'usd')::int = 149500 AND j->>'unit' = 'hour'
+  AND j#>'{bars,0}' = '[null, null, 3, 68700]' AND j#>'{bars,1}' = jsonb_build_array(pg_temp.at(0, 0), pg_temp.at(0, 1), 1, 9000) AND j#>'{bars,24}' = jsonb_build_array(pg_temp.at(0, 23), pg_temp.at(1, 0), 1, 1500)
   AND j#>'{bars,18}' = jsonb_build_array(pg_temp.at(0, 17), pg_temp.at(0, 18), 4, 62300)) FROM (SELECT public.market_slice('1d') j) q;
 SELECT pg_temp.ok('a make by its families, a family by its models, two spellings one box',
   j->'groups' @> jsonb_build_array(jsonb_build_array(md5('f100')::uuid::text, 'F-100')) AND j#>>'{groups,0,1}' = 'F-100' AND j#>>'{groups,-1,0}' = 'other'
@@ -192,7 +193,7 @@ SELECT pg_temp.ok('a day is not today once the other periods hold it', public.ma
 UPDATE public.market_slice_snapshot SET through = current_date - 1;
 
 SET ROLE anon;
-SELECT pg_temp.ok('a visitor reads the day and its cars', (public.market_slice('1d')->>'n')::int = 9 AND (public.market_slice('1d', 'Ford')->>'n')::int = 9 AND (public.market_slice_cars(p_from => current_date, p_to => current_date, p_limit => 24, p_offset => 0)->>'n')::int = 9);
+SELECT pg_temp.ok('a visitor reads the day and its cars', (public.market_slice('1d')->>'n')::int = 10 AND (public.market_slice('1d', 'Ford')->>'n')::int = 10 AND (public.market_slice_cars(p_from => current_date, p_to => current_date, p_limit => 24, p_offset => 0)->>'n')::int = 10);
 SELECT pg_temp.ok('not an hour of the day asked for', public.market_slice_cars(current_date - 1, current_date, p_hour => pg_temp.at(0, 1)) IS NULL
   AND public.market_slice_cars(current_date, current_date, p_hour => pg_temp.at(1, 0)) IS NULL AND public.market_slice_cars(current_date, current_date, p_hour => pg_temp.at(-1, 23)) IS NULL
   AND public.market_slice_cars(current_date, current_date, p_hour => 'infinity') IS NULL AND public.market_slice('1d', NULL, 'x') IS NULL);

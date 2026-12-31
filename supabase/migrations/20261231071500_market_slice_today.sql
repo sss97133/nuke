@@ -6,12 +6,13 @@
 --
 -- market_slice('1d') gives it in the same shape, with one bar per hour. A sale already stands on its vehicles row when it is confirmed, so the
 -- day is read live by the rule of the fold (mv_treemap_outcomes, mv_family_outcomes, mv_family_sales). It is the day after the last one the
--- fold holds: a sale is in "today" or in the other periods, never in both and never in neither.
+-- fold holds, so no sale is in "today" and in the other periods at once. What sells between midnight UTC and the fold (10:10Z) shows once the
+-- fold has closed the day before.
 --
--- Measured 2026-12-30, read-only on production, the live rule against the fold, car by car: 23, 24, 25, 26, 27 and 28 December, 5 December
--- and 28 November have the same cars, and make, family, model and dollars are equal on every one of them. 29 December has three more, sold
--- after that night's fold. 23 October has 393 of the fold's 394. Time for a day: 60 ms (97 sales), 0.23 s (393 sales); 3.4 s when everything
--- comes from disk.
+-- Measured 2026-12-30, read-only on production, the live rule against the fold: 23, 26, 27 and 28 December, 4 and 10 December and 28 November
+-- have the same number of cars and the same dollars. Car by car, make, family, model and dollars are equal for every car both hold on 23 to
+-- 29 December, 5 December and 23 October. 29 December has three more, sold after that night's fold; 23 October has 393 of the fold's 394.
+-- Time for a day: 60 ms (97 sales), 0.23 s (393 sales); of eight days read from disk the slowest took 3.4 s.
 --
 -- The same check showed 16 of the week's 645 cars listed under a house that did not sell them: market_slice_cars() named the car's house, not
 -- the sale's. It now takes the house from the sale itself.
@@ -50,7 +51,7 @@ BEGIN
     SELECT e.vehicle_id, e.source_platform, e.sold_at FROM public.vehicle_events e WHERE e.event_status = 'sold' AND e.sold_at >= v_from AND e.sold_at < v_to
   ), dated AS MATERIALIZED (
     -- A house that gives a day and no time puts a whole session on one second. From October to December 2026 no more than five lots of a house
-    -- shared a real closing second, and the smallest session had eleven.
+    -- shared a real closing second, and the smallest session had seven.
     SELECT c.source_platform, c.t FROM clock c GROUP BY 1, 2 HAVING count(DISTINCT c.vehicle_id) > 5
   ), sold AS MATERIALIZED (
     SELECT e.vehicle_id, e.source_platform, e.ended_at, e.sold_at FROM public.vehicle_events e
@@ -59,10 +60,11 @@ BEGIN
     SELECT e.vehicle_id, e.source_platform, e.ended_at, e.sold_at FROM public.vehicle_events e
     WHERE e.event_type = 'auction' AND e.event_status = 'sold' AND e.duplicate_of_event_id IS NULL AND e.sold_at >= v_from AND e.sold_at < v_to
   ), lot AS MATERIALIZED (
-    -- When it sold: at its close, or when the sale was confirmed if that was on a later day. Without a time when the house gave none.
+    -- When it sold: at its close, or when the sale was confirmed if that was on a later day. Without a time when the house gave none: midnight
+    -- to the second is a date too.
     SELECT DISTINCT ON (s.vehicle_id) s.vehicle_id, s.source_platform,
-           (SELECT x.t FROM (VALUES (1, s.ended_at), (2, nullif(s.sold_at, v_from))) x(o, t)
-            WHERE x.t >= v_from AND x.t < v_to AND NOT EXISTS (SELECT FROM dated d WHERE d.source_platform = s.source_platform AND d.t = x.t)
+           (SELECT x.t FROM (VALUES (1, s.ended_at), (2, s.sold_at)) x(o, t)
+            WHERE x.t > v_from AND x.t < v_to AND NOT EXISTS (SELECT FROM dated d WHERE d.source_platform = s.source_platform AND d.t = x.t)
             ORDER BY x.o LIMIT 1) AS at
     FROM sold s
     ORDER BY s.vehicle_id, (s.ended_at >= v_from AND s.ended_at < v_to) DESC NULLS LAST, s.ended_at DESC NULLS LAST, s.source_platform COLLATE "C"
