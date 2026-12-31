@@ -312,22 +312,22 @@ test('a car we have still lands from a page without the block, and takes no VIN 
   assertEquals([r.status, r.body.vehicle_id, db.vehicles.length, db.vehicles[0].vin], [200, LIVE, 1, null], JSON.stringify(r.body));
 });
 
-test('a page fetched through Firecrawl keeps its price, and the extraction beside it sets nothing the page states', async () => {
+test('a page fetched through Firecrawl keeps its price, and no model is asked for the car', async () => {
   const asked = globalThis.fetch;
   Deno.env.set('FIRECRAWL_API_KEY', 'fixture');
-  let scrapes = 0;
+  const scrapes: any[] = [];
   const sold = html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000'));
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const to = String(input instanceof Request ? input.url : input);
     if (to.endsWith('/rpc/firecrawl_allowance_for_url')) return Promise.resolve(Response.json(100));
     if (!to.startsWith('https://api.firecrawl.dev/')) return asked(input, init);
-    scrapes++;
+    scrapes.push(JSON.parse(String(init?.body)));
     return Promise.resolve(Response.json({ success: true, data: { rawHtml: sold, html: sold, markdown: 'x', metadata: { statusCode: 200 }, extract: { vin: 'PVPK12BVMYVGHX', mileage: 5 } } }));
   }) as typeof fetch;
   try {
     db = fakeVehicleDb([]);
     const r = await readByUrl();
-    assertEquals([r.status, scrapes, db.vehicles.length, db.vehicles[0]?.vin, db.vehicles[0]?.mileage, db.vehicles[0]?.sale_price], [200, 1, 1, VIN, 37300, 127000], JSON.stringify(r.body));
+    assertEquals([r.status, scrapes.length, scrapes[0]?.formats, scrapes[0]?.extract ?? null, db.vehicles.length, db.vehicles[0]?.vin, db.vehicles[0]?.mileage, db.vehicles[0]?.sale_price], [200, 1, ['rawHtml', 'markdown'], null, 1, VIN, 37300, 127000], JSON.stringify(r.body));
   } finally { globalThis.fetch = asked; Deno.env.delete('FIRECRAWL_API_KEY'); }
 });
 
@@ -355,3 +355,28 @@ for (const [label, status, high, final] of [['Sold', 'sold', null, 30000], ['Bid
     assertEquals([r.status, held.event_status, held.current_price, held.high_bid, held.final_price ?? null], [200, status, 30000, high, final], JSON.stringify(r.body));
   });
 }
+
+test('a page without the block changes no price and no outcome, whatever a model or its script says', async () => {
+  const asked = globalThis.fetch;
+  Deno.env.set('FIRECRAWL_API_KEY', 'fixture');
+  const bare = '<title>1996 Porsche 911 Turbo | PCARMARKET</title><meta property="og:url" content="' + url + '"/><p>Final bid: $50,000</p><p>12 bids</p>';
+  const said = { price: 50000, sold: true, bid_count: 12, mileage: 5, seller: 'someone', exterior_color: 'Red' };
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const to = String(input instanceof Request ? input.url : input);
+    if (to.endsWith('/rpc/firecrawl_allowance_for_url')) return Promise.resolve(Response.json(100));
+    if (to.startsWith('https://api.firecrawl.dev/')) return Promise.resolve(Response.json({ success: true, data: { rawHtml: bare, html: bare, markdown: 'x', metadata: { statusCode: 200 }, extract: said } }));
+    return asked(input, init);
+  }) as typeof fetch;
+  try {
+    for (const held of [{ sale_status: 'auction_live', high_bid: 27000 }, { sale_status: 'sold', sale_price: 61000, high_bid: 61000, auction_outcome: 'sold' }, { sale_status: null }]) {
+      pages = {};
+      const before = car(LIVE, { discovery_url: url, listing_url: url, vin: VIN, mileage: 37300, bid_count: 7, color: null, ...held }) as any;
+      const event = { id: 'e1', vehicle_id: LIVE, source_platform: 'pcarmarket', source_url: url, event_status: 'active', current_price: 27000 };
+      db = fakeVehicleDb([{ ...before }], { events: [{ ...event }] });
+      const r = await readByUrl();
+      const v = db.vehicles[0];
+      assertEquals([r.status, r.body.vehicle_id, r.body.result_not_stated, episodes()], [200, LIVE, true, []], JSON.stringify(r.body));
+      for (const k of ['sale_price', 'high_bid', 'sale_status', 'auction_outcome', 'bid_count', 'mileage', 'vin', 'color']) assertEquals(v[k] ?? null, before[k] ?? null, k);
+    }
+  } finally { globalThis.fetch = asked; Deno.env.delete('FIRECRAWL_API_KEY'); }
+});

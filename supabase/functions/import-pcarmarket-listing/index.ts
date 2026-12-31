@@ -266,7 +266,6 @@ function parsePCarMarketIdentityFromUrl(url: string): { year: number; make: stri
 async function scrapePCarMarketListing(url: string, providedHtml?: string): Promise<PCarMarketListing | null> {
   try {
     let html: string;
-    let llm: any = null;
 
     // Use provided HTML if available (for pre-scraped content)
     if (providedHtml) {
@@ -283,24 +282,8 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
           console.log('[pcarmarket] Fetching via Firecrawl (JS rendering)...');
           const firecrawlResult = await firecrawlScrape({
             url: url,
-            formats: ['rawHtml', 'markdown', 'extract'],
-            extract: {
-              schema: {
-                type: 'object',
-                properties: {
-                  mileage: { type: 'number', description: 'Current mileage/odometer reading' },
-                  price: { type: 'number', description: 'Final sale price or current high bid in dollars' },
-                  sold: { type: 'boolean', description: 'Whether the auction has sold' },
-                  bid_count: { type: 'number', description: 'Number of bids placed' },
-                  end_date: { type: 'string', description: 'Auction end date' },
-                  seller: { type: 'string', description: 'Seller username' },
-                  exterior_color: { type: 'string', description: 'Exterior color' },
-                  interior_color: { type: 'string', description: 'Interior color' },
-                  transmission: { type: 'string', description: 'Transmission type' },
-                  engine: { type: 'string', description: 'Engine description' },
-                },
-              },
-            },
+            // The page only. A model's price, "sold", miles and VIN went onto cars as facts (its price was "final sale price or current high bid").
+            formats: ['rawHtml', 'markdown'],
             waitFor: 10000,
             timeout: 45000,
             mobile: false,
@@ -315,13 +298,6 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
 
           if (firecrawlResult.success && firecrawlResult.data.html) {
             html = firecrawlResult.data.html;
-            // Store LLM extraction for later use
-            const llmExtract = firecrawlResult.data.extract;
-            if (llmExtract) {
-              console.log(`[pcarmarket] LLM extracted: mileage=${llmExtract.mileage}, price=${llmExtract.price}, sold=${llmExtract.sold}`);
-              // Beside the page, not around it: wrapped in JSON its quotes were escaped, and parseSsrPage lost the price, the bids and the photos.
-              llm = llmExtract;
-            }
             console.log(`[pcarmarket] Firecrawl returned ${html.length} chars`);
             firecrawlWorked = true;
           } else {
@@ -663,40 +639,10 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
       listing.images?.push(match[1]);
     }
 
-    // Extract sale price (look for "Final bid: $X" or "High bid: $X")
-    const finalBidMatch = html.match(/Final bid:\s*\$?([\d,]+)/i);
-    const highBidMatch = html.match(/High bid:\s*\$?([\d,]+)/i);
-    const currentBidMatch = html.match(/Current bid:\s*\$?([\d,]+)/i);
-    if (finalBidMatch) {
-      listing.salePrice = parseInt(finalBidMatch[1].replace(/,/g, ''), 10);
-      listing.auctionOutcome = 'sold';
-    } else if (highBidMatch) {
-      listing.salePrice = parseInt(highBidMatch[1].replace(/,/g, ''), 10);
-      listing.auctionOutcome = null;
-    } else if (currentBidMatch) {
-      listing.salePrice = parseInt(currentBidMatch[1].replace(/,/g, ''), 10);
-      listing.auctionOutcome = null;
-    }
-
-    // Extract bid count
-    const bidCountMatch = html.match(/([\d,]+)\s+bids?/i) ||
-                          html.match(/bid(?:s)?[:\s]*([\d,]+)/i);
-    if (bidCountMatch) {
-      listing.bidCount = parseInt(bidCountMatch[1].replace(/,/g, ''), 10);
-    }
-
     // Extract view count
     const viewCountMatch = html.match(/([\d,]+)\s+views?/i);
     if (viewCountMatch) {
       listing.viewCount = parseInt(viewCountMatch[1].replace(/,/g, ''), 10);
-    }
-
-    // Extract auction end date from JSON fields in HTML
-    const endDateMatch = html.match(/"end_date"\s*:\s*"([^"]+)"/i);
-    if (endDateMatch) {
-      try {
-        listing.auctionEndDate = new Date(endDateMatch[1]).toISOString();
-      } catch { /* ignore */ }
     }
 
     // Extract seller username
@@ -707,41 +653,6 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
       const sellerMatch = html.match(/member\/([a-zA-Z0-9_-]+)/i);
       if (sellerMatch) {
         listing.sellerUsername = sellerMatch[1];
-      }
-    }
-
-    // Check if we have LLM extracted data (from Firecrawl) to fill in gaps
-    // Not its VIN: the number is the page's own, next to its label (vinByLabel), or none.
-    if (llm) {
-      console.log('[pcarmarket] Applying LLM extraction fallbacks');
-      if (!listing.mileage && llm.mileage && typeof llm.mileage === 'number') {
-        listing.mileage = llm.mileage;
-        console.log(`[pcarmarket] LLM filled mileage: ${llm.mileage}`);
-      }
-      if (!listing.salePrice && llm.price && typeof llm.price === 'number') {
-        listing.salePrice = llm.price;
-        console.log(`[pcarmarket] LLM filled price: ${llm.price}`);
-      }
-      if (!listing.auctionOutcome && llm.sold === true) {
-        listing.auctionOutcome = 'sold';
-      }
-      if (!listing.bidCount && llm.bid_count) {
-        listing.bidCount = llm.bid_count;
-      }
-      if (!listing.sellerUsername && llm.seller) {
-        listing.sellerUsername = llm.seller;
-      }
-      if (!listing.color && llm.exterior_color) {
-        listing.color = llm.exterior_color;
-      }
-      if (!listing.interiorColor && llm.interior_color) {
-        listing.interiorColor = llm.interior_color;
-      }
-      if (!listing.engine && llm.engine) {
-        listing.engine = llm.engine;
-      }
-      if (!listing.transmission && llm.transmission) {
-        listing.transmission = llm.transmission;
       }
     }
 
@@ -827,6 +738,11 @@ Deno.serve(async (req: Request) => {
         JSON.stringify({ error: 'Failed to scrape listing' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    // Without the Car Details block no price, result, count, date or miles is taken: the block's page prints each under its label.
+    if (!listing.carDetails) {
+      for (const k of ['salePrice', 'auctionOutcome', 'saleDate', 'auctionEndDate', 'bidCount', 'mileage', 'buyerUsername'] as const) delete listing[k];
     }
 
     if (!listing.year || !listing.make || !listing.model) {
