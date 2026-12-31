@@ -17,7 +17,7 @@ CREATE TABLE public.vehicles(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), year
   sale_price integer, sold_price integer, canonical_sold_price numeric, canonical_outcome text, canonical_platform text,
   listing_kind text, is_public boolean DEFAULT true, deleted_at timestamptz);
 CREATE TABLE public.organizations(id uuid PRIMARY KEY, name text, business_name text, logo_url text, is_public boolean);
-CREATE TABLE public.organization_vehicles(vehicle_id uuid, organization_id uuid, relationship_type text, sale_price numeric, hidden_from_public boolean);
+CREATE TABLE public.organization_vehicles(vehicle_id uuid REFERENCES public.vehicles(id), organization_id uuid REFERENCES public.organizations(id), relationship_type text, sale_price numeric, hidden_from_public boolean);
 CREATE TABLE public.mv_vehicle_name_dictionary(make_l text, model_l text, name_l text);
 
 INSERT INTO public.vehicles(id, year, make, model, primary_image_url, sale_price, listing_kind) VALUES
