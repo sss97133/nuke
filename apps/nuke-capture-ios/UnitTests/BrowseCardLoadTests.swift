@@ -24,6 +24,26 @@ final class BrowseCardLoadTests: XCTestCase {
                        "https://assets.basta.app/images/b?width=300")
     }
 
+    func testAuctionAndClassifiedPhotosAreAskedForAtTheFrameWidth() {
+        func thumb(_ raw: String, _ width: Int) -> String? { NukeImage.thumb(raw, width: width)?.absoluteString }
+        let bat = "https://bringatrailer.com/wp-content/uploads/2026/12/a.jpg"
+        XCTAssertEqual(thumb(bat, 240), bat + "?w=240")
+        XCTAssertEqual(thumb(bat + "?w=470&h=318&crop=1", 1080), bat + "?w=1080")      // the board's stored crop
+        XCTAssertEqual(thumb(bat + "?signature=keep", 1080), bat + "?signature=keep")
+
+        let cc = "https://images.collectingcars.com/096219/a.jpg"
+        XCTAssertEqual(thumb(cc, 600), cc + "?w=600")
+        XCTAssertEqual(thumb(cc + "?w=300", 600), cc + "?w=300")
+
+        let wave = "https://d323w7klwy72q3.cloudfront.net/i/a/2027/20270112govt/FN1705.JPG"
+        XCTAssertEqual(thumb(wave, 1080), "https://d323w7klwy72q3.cloudfront.net/i/a/2027/20270112govt/hires/FN1705.JPG")
+        XCTAssertEqual(thumb(wave, 600), wave)
+
+        let post = "https://images.craigslist.org/00a0a_b_0CI0t2_600x450.jpg"
+        XCTAssertEqual(thumb(post, 1080), "https://images.craigslist.org/00a0a_b_0CI0t2_1200x900.jpg")
+        XCTAssertEqual(thumb(post, 480), post)
+    }
+
     func testConcurrentAsksForOnePhotoShareOneDecode() async throws {
         let png = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).pngData { ctx in
             UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
