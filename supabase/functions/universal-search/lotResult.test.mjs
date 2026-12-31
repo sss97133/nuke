@@ -9,14 +9,16 @@ const mod = { exports: {} };
 new Function('exports', ts.transpileModule(readFileSync(new URL('./lotResult.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText)(mod.exports);
-const { lotResult, saysUnsold } = mod.exports;
+const { laterSale, lotResult, saysUnsold } = mod.exports;
 
 const row = { sale_price: 29200, sale_status: 'not_sold', auction_outcome: 'reserve_not_met' };
 const fact = { vehicle_id: 'a', price_kind: 'bid', price_amount: '26000', price_live: false, sold_amount: null, sold_on: null, bid_amount: '26000', bid_on: '2025-08-15' };
 const lot = { vehicle_id: 'a', event_type: 'auction', event_status: 'reserve_not_met', final_price: '29200', current_price: '26000', currency_code: 'USD',
-  ended_at: '2025-08-15T19:00:00Z', sold_at: '2025-06-12T19:01:00Z', duplicate_of_event_id: null, identity_check: null, source_suspect: null };
-const sale = { ...lot, event_status: 'sold', final_price: '63000', current_price: '63000', ended_at: '2026-11-04T00:00:00Z', sold_at: '2026-11-04T00:00:00Z' };
-const show = (...a) => { const m = { ...a[0], ...lotResult(...a) }; return [m.lot_result, m.high_bid, m.sale_price, m.sold_on, m.currency]; };
+  ended_at: '2025-08-15T19:00:00Z', sold_at: '2025-06-12T19:01:00Z', duplicate_of_event_id: null, identity_check: null, source_suspect: null,
+  sale_truth_role: null, source_url: 'https://house.test/lot/1', sold_at_precision: null, precision_note: null };
+const sale = { ...lot, event_status: 'sold', final_price: '63000', current_price: '63000', ended_at: '2026-11-04T00:00:00Z', sold_at: '2026-11-04T00:00:00Z',
+  source_url: 'https://house.test/lot/2' };
+const show = (r, f, lots) => { const m = { ...r, ...lotResult(r, f, lots, laterSale(r, lots)) }; return [m.lot_result, m.high_bid, m.sale_price, m.sold_on, m.currency]; };
 
 test('an unsold lot shows its word and its own bid, not the sale price', () =>
   assert.deepEqual(show(row, fact, [lot]), ['RESERVE NOT MET', 26000, undefined, undefined, 'USD']));
@@ -36,10 +38,30 @@ test('an earlier sale is not the lot\'s number; a later one is shown with its da
   assert.deepEqual(show(row, { ...fact, bid_amount: null, bid_on: null }, [lot, sale]).slice(2, 4), [63000, '2026-11-04']);
   assert.equal(show(row, fact, [lot, sale, { ...lot, ended_at: '2026-12-20T00:00:00Z' }])[0], 'RESERVE NOT MET');
 });
-test('a duplicate, mismatched, suspect, undated or unpriced sale is not a later sale', () => {
-  for (const bad of [{ duplicate_of_event_id: 'x' }, { identity_check: 'mismatch' }, { source_suspect: ['x'] }, { sold_at: null }, { final_price: null }])
+test('an ask, a duplicate, mismatched, suspect, undated, unpriced or future sale is not a later sale', () => {
+  for (const bad of [{ sale_truth_role: 'ask' }, { sale_truth_role: 'duplicate' }, { sold_at: '2999-01-01T00:00:00Z' }, { duplicate_of_event_id: 'x' }, { identity_check: 'mismatch' }, { source_suspect: ['x'] }, { sold_at: null }, { final_price: null }])
     assert.equal(show(row, fact, [lot, { ...sale, ...bad }])[0], 'RESERVE NOT MET');
 });
+test('one auction stored twice is not a second lot: three days, the same address, or two prices that day', () => {
+  const later = (...lots) => laterSale(row, [lot, ...lots]);
+  assert.equal(later({ ...sale, sold_at: '2025-08-18T00:00:00Z' }), undefined);
+  assert.equal(later({ ...sale, sold_at: '2025-08-19T00:00:00Z' }).on, '2025-08-19');
+  assert.equal(later({ ...sale, source_url: 'https://house.test/lot/1/' }), undefined);
+  assert.equal(later(sale, { ...sale, final_price: '58000' }), undefined);
+  assert.equal(later(sale, { ...sale, currency_code: 'EUR' }), undefined);
+  assert.equal(later(sale, { ...sale, source_url: 'https://other.test/2' }).price, 63000);
+});
+test('a sale known by its month must be in a later month and shows no day', () => {
+  const month = { ...sale, precision_note: 'month_placeholder' };
+  assert.equal(laterSale(row, [lot, { ...month, sold_at: '2025-08-31T00:00:00Z' }]), undefined);
+  assert.deepEqual(laterSale(row, [lot, { ...month, sold_at: '2025-09-01T00:00:00Z' }]), { price: 63000, on: null, currency: 'USD' });
+});
+test('without a dated unsold lot the car\'s own auction day is used, and without either there is no later sale', () => {
+  assert.equal(laterSale({ ...row, auction_end_date: '2025-08-15T19:00:00Z' }, [sale]).price, 63000);
+  assert.equal(laterSale(row, [sale]), undefined);
+});
+test('a later sale without a recorded currency says sold and its day, no amount', () =>
+  assert.deepEqual(show(row, fact, [lot, { ...sale, currency_code: null }]), [undefined, undefined, undefined, '2026-11-04', undefined]));
 test('a car offered again shows its ask', () => {
   const m = lotResult(row, { ...fact, price_kind: 'ask', price_amount: 31000 }, [lot]);
   assert.deepEqual([m.lot_result, m.asking_price, m.for_sale, m.sale_price], [undefined, 31000, true, undefined]);

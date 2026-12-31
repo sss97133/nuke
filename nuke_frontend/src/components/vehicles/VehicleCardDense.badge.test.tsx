@@ -70,6 +70,9 @@ describe('VehicleCardDense price badge', () => {
   });
   it('prints a sale after an unsold lot with its day', async () => {
     expect(await render({ sale_price: 63000, sale_status: 'sold', auction_outcome: 'sold', sold_on: '2026-11-04' })).toMatch(/SOLD\s*\$63,000 · Nov 4, 2026/);
+    const noCurrency = await render({ sale_status: 'sold', auction_outcome: 'sold', sale_confirmed: true, sold_on: '2026-11-04' });
+    expect(noCurrency).toMatch(/SOLD · Nov 4, 2026/);
+    expect(noCurrency).not.toMatch(/\$/);
   });
   it('shows no badge when there is no money to show', async () => {
     const text = await render({});
