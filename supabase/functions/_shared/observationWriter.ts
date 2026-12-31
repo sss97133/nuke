@@ -605,14 +605,50 @@ export async function writeFieldEvidence(
 
   // Use upsert with onConflict to handle the unique constraint
   // (vehicle_id, field_name, source_type, proposed_value)
-  const { data, error } = await supabase
+  const put = (batch: typeof rows) => supabase
     .from("field_evidence")
-    .upsert(rows, { onConflict: "vehicle_id,field_name,source_type,proposed_value", ignoreDuplicates: true })
+    .upsert(batch, { onConflict: "vehicle_id,field_name,source_type,proposed_value", ignoreDuplicates: true })
     .select("id");
+  const { data, error } = await put(rows);
+  if (!error) return (data || []).map((r: any) => r.id);
+  if (!VALUE_REFUSED.test(error.code ?? "")) throw new Error(`field_evidence upsert failed: ${error.message}`);
 
-  if (error) {
-    throw new Error(`field_evidence upsert failed: ${error.message}`);
+  // One value the table cannot take refused every row beside it. Row by row only that value is lost, and it is recorded.
+  const ids: string[] = [];
+  let taken = 0;
+  for (const row of rows) {
+    const one = await put([row]);
+    if (!one.error) { taken++; ids.push(...(one.data || []).map((r: any) => r.id)); continue; }
+    if (!VALUE_REFUSED.test(one.error.code ?? "")) throw new Error(`field_evidence upsert failed: ${one.error.message}`);
+    await recordRefusedEvidence(supabase, row, source.url, one.error);
   }
+  // A caller that sent one value (a VIN that has to file its pair) must hear that it is not there.
+  if (!taken) throw new Error(`field_evidence upsert failed: ${error.message}`);
+  return ids;
+}
 
-  return (data || []).map((r: any) => r.id);
+/** SQLSTATEs that speak of a value: bad data, a check, a trigger's refusal, a limit (54000: the unique key takes 2,704 bytes). */
+const VALUE_REFUSED = /^(22...|23514|P0001|54...)$/;
+/** bat_quarantine.resolution of a value field_evidence refused: what a check counts. */
+export const EVIDENCE_REFUSED = "field_evidence_refused";
+
+/**
+ * Keep a refused value in bat_quarantine (one row per rejected value), closed on arrival: it is no conflict to review, and an open
+ * row would keep the lot out of match_bat_listings_for_propagation. The same value of the same lot is recorded once.
+ */
+async function recordRefusedEvidence(supabase: any, row: { vehicle_id: string; field_name: string; proposed_value: string }, url: string | undefined, error: { code?: string; message: string }) {
+  console.warn(`[field-evidence] refused ${row.field_name} (${row.proposed_value.length} characters) of ${row.vehicle_id}: ${error.code} ${error.message}`);
+  try {
+    const { data: known } = await supabase.from("bat_quarantine").select("proposed_value")
+      .eq("vehicle_id", row.vehicle_id).eq("field_name", row.field_name).eq("resolution", EVIDENCE_REFUSED).limit(50);
+    if ((known ?? []).some((k: any) => k.proposed_value === row.proposed_value)) return;
+    const { error: e } = await supabase.from("bat_quarantine").insert({
+      vehicle_id: row.vehicle_id, listing_url: url ?? "", field_name: row.field_name, proposed_value: row.proposed_value,
+      extraction_version: WRITER_VERSION, issues: [`${error.code}: ${error.message}`.slice(0, 300)],
+      resolved: true, resolution: EVIDENCE_REFUSED, resolved_at: new Date().toISOString(), resolved_by: WRITER_VERSION,
+    });
+    if (e) console.warn(`[field-evidence] refusal not recorded: ${e.message}`);
+  } catch (e: any) {
+    console.warn(`[field-evidence] refusal not recorded: ${e?.message ?? e}`);
+  }
 }
