@@ -6201,7 +6201,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `vehicle_id` | uuid | YES |  |  |
 | `user_id` | uuid | YES | auth.uid() |  |
 | `event_type` | text | NO |  |  Values: `purchase`, `sale`, `registration`, `inspection`, `maintenance`, `repair` ... (32 total) |
-| `source` | text | NO |  |  |
+| `source` | text | NO |  | What wrote the row. Its label in `timeline_row_labels` says who reads it; so does the label of `event_type`. |
 | `title` | text | NO |  |  |
 | `description` | text | YES |  |  |
 | `event_date` | date | NO |  |  |
@@ -19385,7 +19385,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `vehicle_id` | uuid | NO |  |  |
 | `event_type` | character varying | NO |  |  |
 | `event_date` | timestamp without time zone | NO |  |  |
-| `source` | character varying | YES |  |  |
+| `source` | character varying | YES |  | What wrote the row. Its label in `timeline_row_labels` says who reads it; so does the label of `event_type`. |
 | `confidence_score` | double precision | YES | 1.0 |  |
 | `title` | character varying | NO |  |  |
 | `description` | text | YES |  |  |
