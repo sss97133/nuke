@@ -27,6 +27,15 @@ COMMENT ON TABLE public.model_killers IS 'Per model: the fault that decides its 
 COMMENT ON COLUMN public.model_killers.killer_mid IS 'Middle sale price, US dollars, of unrestored examples whose sale text names the killer.';
 COMMENT ON COLUMN public.model_killers.clean_mid IS 'Middle sale price, US dollars, of unrestored examples whose sale text never names it.';
 COMMENT ON COLUMN public.model_killers.basis IS 'Where the two middles come from: venue, dates, how examples were sorted.';
+COMMENT ON COLUMN public.model_killers.model_key IS 'The model family this row prices, in plain words, such as Scout II. Written by a migration; never blank.';
+COMMENT ON COLUMN public.model_killers.killer IS 'The fault that decides this model''s price, in one word, such as rust. Never blank.';
+COMMENT ON COLUMN public.model_killers.title_re IS 'Case-insensitive pattern an ad title must match to be read against this row. Written by hand with the row; never blank.';
+COMMENT ON COLUMN public.model_killers.year_from IS 'First model year the row covers, inclusive.';
+COMMENT ON COLUMN public.model_killers.year_to IS 'Last model year the row covers, inclusive.';
+COMMENT ON COLUMN public.model_killers.killer_n IS 'How many sales killer_mid rests on. A small number means a weak row.';
+COMMENT ON COLUMN public.model_killers.clean_n IS 'How many sales clean_mid rests on. A small number means a weak row.';
+COMMENT ON COLUMN public.model_killers.measured_at IS 'When the two middles were computed. A new measurement is a new row with its own time.';
+COMMENT ON COLUMN public.model_killers.retired_at IS 'When a newer measurement replaced this row. Blank means the row is in use.';
 ALTER TABLE public.model_killers ENABLE ROW LEVEL SECURITY;
 CREATE POLICY model_killers_read ON public.model_killers FOR SELECT TO anon, authenticated USING (true);
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.model_killers FROM anon, authenticated;
