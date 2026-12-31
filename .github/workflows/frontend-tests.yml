@@ -204,6 +204,7 @@ jobs:
     # Every supabase/sql/test_*.sql runs here, each in its own fresh database, unless a job in a workflow names it or
     # scripts/ci/db-contracts-skip.txt lists it. A new contract needs only its file, not a job. Four run at a time, on
     # this service and three more servers the script starts from the same image (one at a time took 28-47 minutes).
+    # A pull request runs those that read a file it changes; a push to main, the daily run and a manual one run all.
     runs-on: ubuntu-latest
     timeout-minutes: 50  # 2026-11-27 run 46063005896 hit 25 minutes; 2026-12-18 run 50401374468 was cancelled at 35 while still replaying migrations
     services:
@@ -223,6 +224,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2  # the merge commit and its base, for --changed
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -251,7 +254,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/sql/test_component_supersession_currentness.sql
           PSQL_BIN="$(command -v psql)" deno test --node-modules-dir=none --allow-env --allow-run=psql supabase/functions/ingest-observation/componentEvidencePostgres.test.ts
       - name: Run each database contract in its own fresh database
-        run: scripts/ci/run-db-contracts.sh --ci-service --jobs 4
+        run: scripts/ci/run-db-contracts.sh --ci-service --jobs 4 ${{ github.event_name == 'pull_request' && '--changed HEAD^1' || '' }}
 
   metric-fold-health-contract:
     runs-on: ubuntu-latest
@@ -762,11 +765,11 @@ jobs:
       - name: Verify derive-image-exif reads clocks and camera fields from JPEG and HEIC heads, never a clock or GPS key
         run: deno test --node-modules-dir=none supabase/functions/derive-image-exif/exif_test.ts supabase/functions/derive-image-exif/camera_test.ts
       - name: Verify archiveFetch cache hits any successful snapshot and does not archive large lot pages as login walls
-        run: deno test --no-check --node-modules-dir=none --allow-env --allow-net --allow-read supabase/functions/_shared/archiveFetch.cache.test.ts supabase/functions/_shared/archiveFetch.nul.test.ts supabase/functions/_shared/archiveFetch.retention.test.ts supabase/functions/_shared/firecrawlGate.test.ts supabase/functions/_shared/firecrawlMeter.test.ts supabase/functions/index-reference-document/catalogStockImage.test.ts supabase/functions/_shared/batFetcher.test.ts
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-net --allow-read supabase/functions/_shared/archiveFetch.cache.test.ts supabase/functions/_shared/hagertyDoor.test.ts supabase/functions/_shared/archiveFetch.nul.test.ts supabase/functions/_shared/archiveFetch.retention.test.ts supabase/functions/_shared/firecrawlGate.test.ts supabase/functions/_shared/firecrawlMeter.test.ts supabase/functions/index-reference-document/catalogStockImage.test.ts supabase/functions/_shared/batFetcher.test.ts
       - name: Verify maximum stock image within a bounded heap
         run: deno test --node-modules-dir=none --allow-env --v8-flags=--max-old-space-size=128 --filter 'maximum allowed remote image' supabase/functions/index-reference-document/catalogStockImage.test.ts
       - name: Verify the live board readers for PCarMarket and Bonhams
-        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
+        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/hagertyBoard.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
 
   discovery-contract:
     runs-on: ubuntu-latest
@@ -880,7 +883,7 @@ jobs:
       - name: Verify Gooding and Mecum lots extract the shared collector series, trim, and body_style facets
         run: |
           deno test --allow-env --allow-read supabase/functions/extract-mecum/
-          deno test --node-modules-dir=none supabase/functions/extract-gooding/
+          deno test --node-modules-dir=none --allow-read supabase/functions/extract-gooding/
       - name: Verify Cars and Bids retained result protection, sections, facets and cache targets
         run: |
           deno test --no-check --node-modules-dir=none supabase/functions/extract-cars-and-bids-core/
@@ -1109,6 +1112,7 @@ jobs:
           deno test --allow-read supabase/functions/mcp-connector/oauth_test.ts
           deno test --allow-read supabase/functions/mcp-connector/surface_test.ts
           deno test --allow-read supabase/functions/mcp-connector/hintedVehicle_test.ts
+          deno test --allow-read supabase/functions/mcp-connector/newestSearch_test.ts
           deno test --allow-read supabase/functions/mcp-connector/ownPhotos_test.ts
           deno test --allow-read supabase/functions/mcp-connector/workDayAnswer_test.ts
           deno test --allow-read supabase/functions/mcp-connector/query_library_test.ts
@@ -1140,7 +1144,7 @@ jobs:
           NODE_PATH: ${{ github.workspace }}/nuke_frontend/node_modules
 
       - name: Verify public search continuation and authenticated ownership (offline)
-        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/boundsQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs
+        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/boundsQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs supabase/functions/universal-search/liveBid.test.mjs
 
       - name: Verify ECR catalogue pagination under API caps
         run: node --test scripts/build-canonical-models.test.mjs

@@ -151,8 +151,7 @@ struct GarageView: View {
         }
         .sheet(item: $logBookVehicle) { vehicle in GarageLogBookView(vehicle: vehicle) }
         .sheet(item: $agentVehicle) { vehicle in
-            AgentChatView(vehicleId: vehicle.vehicle_id, backend: .vehicleAgent,
-                          prompt: "Ask about \(vehicle.title.isEmpty ? "this vehicle" : vehicle.title)")
+            CarChatsSheet(vehicleId: vehicle.vehicle_id, title: vehicle.title)
         }
     }
 
