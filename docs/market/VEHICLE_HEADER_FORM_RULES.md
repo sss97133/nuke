@@ -30,7 +30,9 @@ chooses no `header_form`. `open-lot-same-on-page-and-board` in `done_checks` com
 
 An ask's currency (since `20261231235940`): the amount of a classified ad has the currency its own record states
 (`vehicle_events.currency_code` of this car's newest ad on this site at exactly this amount), or none, and then the label
-says so. No rule gives a whole site a currency: the feeds follow cities in other countries too. In an ad's price history
+says so. No rule gives a whole site a currency: the feeds follow cities in other countries too. A Facebook ad whose record
+states none has the currency of the US town its listing names (since `20270101034500`: `event_ask_currency`, the rule and
+its citation in `event_currency_rules`); one across the border, or without a town, stays unrecorded. In an ad's price history
 the record speaks for the quote filed under it, never for an older one. A Craigslist ad gets its amount and its currency
 from its own page, when it is first read and on every repeat visit (`poll-listing-feeds/removal.ts`, about every six days).
 
