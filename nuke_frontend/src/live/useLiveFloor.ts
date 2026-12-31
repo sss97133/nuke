@@ -2,13 +2,14 @@
  * useLiveFloor — the read engine for the Live floor.
  *
  * Parametrized standing query over the existing browse RPC (search_vehicles_browse)
- * + a realtime subscription to vehicle_listings so genuinely-new inventory pushes
- * a "N new" signal (motion is a derivative of real data landing — never a fake
- * ticker). Reuses the proven realtime channel pattern from useAuctionSubscription.
+ * + a count of the vehicle_listings that landed since it was read, taken when the
+ * person comes back to the page, so genuinely-new inventory gives a "N new" signal
+ * (motion is a derivative of real data landing — never a fake ticker).
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { useComeBack } from '../hooks/useComeBack';
 import { getOfferCounts } from './offers';
 
 export interface LiveParams {
@@ -47,10 +48,12 @@ export function useLiveFloor(initial: LiveParams = {}) {
   const [newCount, setNewCount] = useState(0);
   const paramsRef = useRef(params);
   paramsRef.current = params;
+  const readAt = useRef(new Date().toISOString());
 
   const run = useCallback(async (p: LiveParams) => {
     setLoading(true);
     setError(null);
+    const startedAt = new Date().toISOString();
     try {
       const rpcParams: Record<string, unknown> = {
         p_page: 1,
@@ -105,6 +108,7 @@ export function useLiveFloor(initial: LiveParams = {}) {
         })),
       );
       setNewCount(0);
+      readAt.current = startedAt;
     } catch {
       setRows([]);
       setError('The captured inventory could not be read. Try again.');
@@ -118,20 +122,11 @@ export function useLiveFloor(initial: LiveParams = {}) {
     run(params);
   }, [params, run]);
 
-  // Realtime: count genuinely-new listings so the floor can invite a refresh.
-  useEffect(() => {
-    const channel = supabase
-      .channel('live-floor')
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'vehicle_listings' },
-        () => setNewCount((n) => n + 1),
-      )
-      .subscribe();
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, []);
+  // Count genuinely-new listings so the floor can invite a refresh.
+  useComeBack(async () => {
+    const { count } = await supabase.from('vehicle_listings').select('id', { count: 'exact', head: true }).gt('created_at', readAt.current);
+    setNewCount(count ?? 0);
+  }, true);
 
   const refresh = useCallback(() => run(paramsRef.current), [run]);
 

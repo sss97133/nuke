@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import VehicleRelationshipVerification from './VehicleRelationshipVerification';
@@ -9,6 +9,7 @@ import FlagProblemButton from './FlagProblemButton';
 import ResilientImage from '../images/ResilientImage';
 import { fetchOrganizationVehicleBooks, withOrganizationVehicleBook } from '../../lib/privateMoney';
 import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
+import { useComeBack } from '../../hooks/useComeBack';
 
 interface DealerVehicle {
   id: string;
@@ -72,7 +73,6 @@ const EnhancedDealerInventory: React.FC<Props> = ({ organizationId, userId, canE
   const [showAddVehiclesModal, setShowAddVehiclesModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 50; // Show 50 vehicles per page to improve performance
-  const reloadTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     loadVehicles({ silent: false });
@@ -247,51 +247,8 @@ const EnhancedDealerInventory: React.FC<Props> = ({ organizationId, userId, canE
     }
   };
 
-  // Live updates:
-  // - Subscribe to organization_vehicles changes for this org (new imports land here)
-  // - Also do a low-cost polling fallback every ~3s while the page is open.
-  useEffect(() => {
-    if (!organizationId) return;
-
-    const scheduleReload = () => {
-      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
-      reloadTimerRef.current = window.setTimeout(() => {
-        loadVehicles({ silent: true });
-      }, 500);
-    };
-
-    const channel = supabase
-      .channel(`org-inventory-live:${organizationId}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'organization_vehicles',
-          filter: `organization_id=eq.${organizationId}`,
-        },
-        () => {
-          scheduleReload();
-        }
-      )
-      .subscribe();
-
-    const poll = window.setInterval(() => {
-      // Poll is a safety net if realtime is unavailable / RLS blocks broadcasts.
-      loadVehicles({ silent: true });
-    }, 3000);
-
-    return () => {
-      try {
-        supabase.removeChannel(channel);
-      } catch {
-        // ignore
-      }
-      window.clearInterval(poll);
-      if (reloadTimerRef.current) window.clearTimeout(reloadTimerRef.current);
-      reloadTimerRef.current = null;
-    };
-  }, [organizationId]);
+  // Its own edits read the list again when they are done. Vehicles added elsewhere show when the person comes back to the page.
+  useComeBack(() => loadVehicles({ silent: true }), Boolean(organizationId));
 
   // Smart categorization: Map relationship_type + status to display categories
   // IMPORTANT: Only mark as "sold" if there's proof (BAT URL, sale_date, approved verification, etc.)

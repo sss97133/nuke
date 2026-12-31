@@ -1132,3 +1132,21 @@ describe('the reread after a load', () => {
     expect(rereads()).toBe(1); // the reread settled it
   });
 });
+
+it.each([['a visitor', null], ['a signed-in person', { user: { id: 'person' }, access_token: 'token' }]])(
+  'opens no database channel for %s, and reads the photos again only when a signed-in person comes back after a minute', async (_who, session) => {
+    vi.mocked(fixture.client.auth.getSession).mockResolvedValue({ data: { session }, error: null } as any);
+    await render();
+    expect(current.vehicle?.id).toBe(a);
+    let state = 'visible'; vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state as DocumentVisibilityState);
+    const turn = (to: string, ms = 0) => act(async () => { state = to; document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(ms); });
+    await turn('visible', 2_000);
+    const photoReads = () => requests.filter(request => endpoint(request, 'vehicle_images', a)).length;
+    const before = photoReads();
+    await turn('hidden', 5_000); await turn('visible');
+    expect(photoReads()).toBe(before);
+    await turn('hidden', 61_000); await turn('visible');
+    expect(photoReads() > before).toBe(session !== null);
+    expect(current.loading).toBe(false);
+    expect(fixture.client.channel).not.toHaveBeenCalled();
+  });
