@@ -167,5 +167,6 @@ piece shown alone goes without it. Under Reduce Transparency the plates show wit
 | `GlassCardLight.swift` | The phone's tilt, taken from the same light that moves the printed card's foil (`FoilLight`). How the phone is held when a page opens is level |
 
 `Bench/GlassCard` is a small app with only these files, the outline reader in `CardEmblem.swift` and a stand-in for `FoilLight`,
-so it does not show how the card follows a phone. `.github/workflows/ios-glass-card.yml` builds it and photographs its pages in
-Apple's simulator when a pull request changes them, so a change is looked at before it reaches the phone.
+so it does not show how the card follows a phone. `.github/workflows/ios-glass-card.yml` builds it, photographs its pages in
+Apple's simulator and puts a finger on the card (`Touch/`) when a pull request changes them, so a change is looked at before it
+reaches the phone.

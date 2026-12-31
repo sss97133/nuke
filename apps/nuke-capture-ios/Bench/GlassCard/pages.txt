@@ -7,7 +7,7 @@ screen|BENCH=screen|6|0
 light|BENCH=screen SCHEME=light|6|0
 closeup|BENCH=closeup PIECE=rule_box|4|0
 closeup-card|BENCH=closeup|6|0
-closeup-large|BENCH=closeup PIECE=subject TYPE=largest|5|0
+closeup-large|BENCH=closeup PIECE=border TYPE=largest|5|0
 pieces-1|BENCH=pieces PIECES=0-5|7|0
 pieces-2|BENCH=pieces PIECES=6-13|7|0
 pieces-3|BENCH=pieces PIECES=14-25,32|7|0

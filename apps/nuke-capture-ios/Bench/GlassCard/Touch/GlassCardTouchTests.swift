@@ -19,7 +19,7 @@ final class GlassCardTouchTests: XCTestCase {
 
         at(app, 0.2, 0.45).press(forDuration: 0.05, thenDragTo: at(app, 0.85, 0.45), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertFalse(hint.waitForNonExistence(timeout: 2), "a drag to the right went back instead of turning the card")
-        at(app, 0.5, 0.25).press(forDuration: 0.05, thenDragTo: at(app, 0.5, 0.7), withVelocity: .slow, thenHoldForDuration: 0.3)
+        at(app, 0.5, 0.35).press(forDuration: 0.05, thenDragTo: at(app, 0.5, 0.75), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertFalse(hint.waitForNonExistence(timeout: 2), "a drag down closed the sheet instead of turning the card")
 
         let before = app.screenshot().pngRepresentation

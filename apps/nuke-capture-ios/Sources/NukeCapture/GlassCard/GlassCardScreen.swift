@@ -16,7 +16,8 @@ struct GlassCardScreen: View {
                 let glass = Set(face.regions.map(\.piece))
                 LazyVStack(alignment: .leading, spacing: 28) {
                     link(face, nil) { GlassCardView(face: face) }
-                    Text((still ? "" : "Lean the phone to move the light. ") + "Tap the card or a piece to turn it with your finger.")
+                    // FoilLight rests in Low Power Mode too.
+                    Text((still || ProcessInfo.processInfo.isLowPowerModeEnabled ? "" : "Lean the phone to move the light. ") + "Tap the card or a piece to turn it with your finger.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     Text("Glass").font(.title2.bold())
                     ForEach(face.pieces.filter { glass.contains($0.id) }) { p in
@@ -25,6 +26,7 @@ struct GlassCardScreen: View {
                                 GlassCardView(face: face, pieces: [p.id], window: face.window(of: p))
                                     .frame(maxHeight: 250)
                                     .frame(maxWidth: .infinity)
+                                    .accessibilityHidden(true)    // its name follows in words
                                 GlassCardFacts(piece: p)
                             }
                         }
@@ -36,6 +38,7 @@ struct GlassCardScreen: View {
                                 VStack(alignment: .leading, spacing: 8) {
                                     GlassCardView(face: face, pieces: [p.id], window: face.window(of: p))
                                         .frame(maxHeight: 60, alignment: .leading)
+                                        .accessibilityHidden(true)
                                     Text(p.name).font(.subheadline.weight(.semibold))
                                     Text(p.place).font(.caption).foregroundStyle(.secondary)
                                 }
@@ -58,7 +61,7 @@ struct GlassCardScreen: View {
     }
 
     private func link<V: View>(_ face: GlassCardFace, _ piece: GlassCardFace.Piece?, @ViewBuilder _ label: () -> V) -> some View {
-        NavigationLink { GlassCardCloseUp(face: face, piece: piece) } label: { label().contentShape(.rect) }
+        NavigationLink { GlassCardCloseUp(face: face, piece: piece) } label: { label().multilineTextAlignment(.leading).contentShape(.rect) }
             .buttonStyle(.plain)
             .accessibilityIdentifier("glass.\(piece?.id ?? "card")")
     }
@@ -95,11 +98,13 @@ struct GlassCardCloseUp: View {
             }
             .aspectRatio(whole.width / whole.height, contentMode: .fit)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // The words take the room they need first, at any text size, and the card what is left.
+            // The words take the room they need first and the card what is left. This page does not scroll, so the words stop
+            // growing before the card is gone; the list shows the same words at any size.
             VStack(alignment: .leading, spacing: 16) {
                 if let piece { GlassCardFacts(piece: piece) }
                 Text("Drag to turn it. Double-tap to look closer.").font(.footnote).foregroundStyle(.secondary)
             }
+            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .layoutPriority(1)
         }
         .padding()

@@ -28,7 +28,7 @@ struct BenchRoot: View {
     private let page = Env.s("BENCH", "card"), system = Env.s("SYS", "1") == "1"
     private var tilt: SIMD2<Float> { Env.n("TILT").map { SIMD2(Float($0[0]), Float($0[1])) } ?? GlassCardView.rest }
     /// PIECES=6-13,32 shows those pieces, the first being 0: a few pages then hold them all, each once and whole.
-    private func some(_ all: [GlassCardFace.Piece]) -> [GlassCardFace.Piece] {
+    private func chosen(_ all: [GlassCardFace.Piece]) -> [GlassCardFace.Piece] {
         let named = Env.s("PIECES", "").split(separator: ",").flatMap { part -> [Int] in
             let ends = part.split(separator: "-").compactMap { Int($0) }
             guard let from = ends.first, let to = ends.last, from <= to else { return [] }
@@ -53,7 +53,7 @@ struct BenchRoot: View {
                 case "pieces":
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
-                            ForEach(some(face.pieces)) { p in
+                            ForEach(chosen(face.pieces)) { p in
                                 VStack(spacing: 6) {
                                     GlassCardView(face: face, pieces: [p.id], window: face.window(of: p), systemGlass: system)
                                     Text("\(p.zone)  \(p.name)").font(.caption)
