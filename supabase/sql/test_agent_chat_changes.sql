@@ -7,6 +7,8 @@
 \ir ../migrations/20261231083000_agent_chats_on_cars.sql
 \ir ../migrations/20261231143000_harness_boxes_by_unit.sql
 \ir ../migrations/20261231143500_agent_chat_changes.sql
+\ir ../migrations/20261231173000_harness_model_marks_once.sql
+\ir ../migrations/20261231173100_harness_stands_past_evaluations.sql
 
 -- The helpers of this contract. -----------------------------------------------------------------------------------------------------------
 CREATE FUNCTION public.l(p_table text, p_act text, p_code text, p_row uuid DEFAULT NULL, p_field text DEFAULT NULL, p_was jsonb DEFAULT NULL, p_becomes jsonb DEFAULT NULL, p_more jsonb DEFAULT '{}') RETURNS jsonb
@@ -258,11 +260,38 @@ SELECT assert(enter(false) ->> 'entered' = 'true', 'the end at the sensor only c
 SELECT assert((SELECT terminal_contact_pn || ' ' || (SELECT code FROM harness_endpoints e WHERE e.id = t.endpoint_id AND NOT e.is_superseded) FROM wire_termination_specs t WHERE t.wire_code = 'W5' AND t.endpoint_side = 'source' AND NOT t.is_superseded) = 'T-14 SENSOR', 'it is the renewed end that has the contact now');
 ROLLBACK;
 
+-- what the evaluator has stored names the rows it looked at then and does not stand in the way; a row that is live and names an old one does
+BEGIN;
+CREATE TABLE public.harness_model_evaluations (id uuid PRIMARY KEY);
+CREATE TABLE public.harness_model_component_requirements (id uuid PRIMARY KEY, evaluation_id uuid REFERENCES public.harness_model_evaluations, termination_id uuid REFERENCES public.wire_termination_specs);
+CREATE TABLE public.harness_model_component_contributors (requirement_id uuid REFERENCES public.harness_model_component_requirements, circuit_id uuid REFERENCES public.vehicle_custom_circuits);
+CREATE TABLE public.harness_operating_case_revisions (id uuid PRIMARY KEY, prior_revision_id uuid REFERENCES public.harness_operating_case_revisions, reference_termination_id uuid REFERENCES public.wire_termination_specs);
+INSERT INTO harness_model_evaluations VALUES (k('evaluation'));
+INSERT INTO harness_model_component_requirements VALUES (k('requirement'), k('evaluation'), k('end W1 PUMP'));
+INSERT INTO harness_model_component_contributors VALUES (k('requirement'), k('wire W4'));
+INSERT INTO harness_operating_case_revisions VALUES (k('case'), NULL, k('end W1 PUMP'));
+SELECT land(the_list());
+SELECT chat_changes_enter(k('chat'), k('car')) AS told \gset
+SELECT assert((:'told'::jsonb ->> 'in_the_way') = '0', 'a stored evaluation is history: ' || coalesce(in_the_way(:'told'), ''));
+SELECT assert(NOT EXISTS (SELECT 1 FROM jsonb_object_keys(:'told'::jsonb #> '{after,names_an_old_row}') x WHERE x LIKE 'harness_model%' OR x LIKE 'harness_operating%'), 'and it is not counted at all');
+CREATE TABLE public.harness_tags (termination_id uuid REFERENCES public.wire_termination_specs);
+INSERT INTO harness_tags VALUES (k('end W1 PUMP'));
+SELECT chat_changes_enter(k('chat'), k('car')) AS told \gset
+SELECT assert(in_the_way(:'told') LIKE '%harness_tags.termination_id that name a row which stepped back: 1, was 0%', 'a live row on an old one stops it: ' || coalesce(in_the_way(:'told'), 'nothing'));
+-- a table of the evaluator whose own rows can step back is a live one
+DROP TABLE harness_tags;
+ALTER TABLE harness_model_component_requirements ADD COLUMN is_superseded boolean NOT NULL DEFAULT false;
+SELECT chat_changes_enter(k('chat'), k('car')) AS told \gset
+SELECT assert(in_the_way(:'told') LIKE '%harness_model_component_requirements.termination_id that name a row which stepped back: 1, was 0%', 'so is one whose rows step back: ' || coalesce(in_the_way(:'told'), 'nothing'));
+ROLLBACK;
+
 -- 7. Entered, as the computer does it. ------------------------------------------------------------------------------------------------------
 SELECT land(the_list());
+SELECT coalesce((SELECT source_epoch FROM harness_model_state WHERE vehicle_id = k('car')), 0) AS epoch_before \gset
 SET ROLE service_role;
 SELECT chat_changes_enter(public.k('chat'), public.k('car'), false) AS told \gset
 RESET ROLE;
+SELECT assert((SELECT source_epoch FROM harness_model_state WHERE vehicle_id = k('car')) = :epoch_before + 1, 'the whole step is one change to the evaluator');
 SELECT assert((:'told'::jsonb ->> 'entered') = 'true', 'entered: ' || coalesce(in_the_way(:'told'), ''));
 SELECT assert((SELECT count(*) FROM agent_chat_changes WHERE state = 'proposed') = 1 AND (SELECT count(*) FROM agent_chat_changes WHERE state = 'entered' AND n IS NOT NULL) = jsonb_array_length(the_list()) - 2, 'all lines but the waiting one');
 SELECT assert((SELECT state FROM agent_chat_changes WHERE row_code = 'SENSOR') = 'already' AND EXISTS (SELECT 1 FROM harness_endpoints WHERE id = k('plug SENSOR') AND NOT is_superseded), 'and the one the record says already, whose row stays');
@@ -459,5 +488,9 @@ SELECT assert(to_regclass('public.agent_chat_changes') IS NULL AND NOT EXISTS (S
 \ir ../rollbacks/20261231143000_harness_boxes_by_unit_down.sql
 \ir ../migrations/20261231143000_harness_boxes_by_unit.sql
 \ir ../migrations/20261231143500_agent_chat_changes.sql
+\ir ../migrations/20261231173100_harness_stands_past_evaluations.sql
+\ir ../rollbacks/20261231173100_harness_stands_past_evaluations_down.sql
+\ir ../rollbacks/20261231173000_harness_model_marks_once_down.sql
+SELECT assert((SELECT string_agg(md5(prosrc), ' ' ORDER BY proname) FROM pg_proc WHERE proname IN ('_harness_stands', 'harness_model_signal')) = '24e2f92f51c9c889c542b638db738f29 4868741fd43fa16034837d76a2f65bdc', 'both as they were');
 
 \echo 'agent chat changes: proposal -> harness -> back contract PASS'

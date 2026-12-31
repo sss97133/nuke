@@ -46,4 +46,5 @@ END $$;
 -- Match hosted function default privileges: producer revokes must remove explicit role grants too.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon,authenticated,service_role;
 \i supabase/migrations/20261125233922_harness_model_evaluation_loop.sql
-
+-- One mark per transaction; every contract on this setup runs on it.
+\i supabase/migrations/20261231173000_harness_model_marks_once.sql
