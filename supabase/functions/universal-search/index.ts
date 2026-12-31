@@ -627,8 +627,9 @@ Deno.serve(async (req) => {
         .eq('year', year)
         .not('make', 'is', null)
         .not('model', 'is', null)
-        .order('updated_at', { ascending: false })
-        .order('id', { ascending: true })
+        // Newest record first. updated_at would rank a car by when we last touched its row, so a correction would surface it.
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
         .range(offset, offset + sanitizedLimit);
       if (yearError) throw new Error('Vehicle year search failed; retry the same page');
       const yearPage = candidatePage<any>(yearCandidates || [], offset, sanitizedLimit);

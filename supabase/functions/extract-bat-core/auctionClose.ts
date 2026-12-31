@@ -41,6 +41,16 @@ export interface EndRow {
   metadata: Record<string, any> | null;
   /** the writer; only this extractor's own rows are retired here */
   data_source?: string | null;
+  cost_amount?: number | null;
+  cost_currency?: string | null;
+}
+
+const ours = (r: EndRow) => (r.data_source ?? "extract-bat-core") === "extract-bat-core";
+
+/** One of our rows whose amount is labelled in another currency than the one the page states: until 2026-12-30 every
+ *  amount was labelled USD, so a EUR 72,000 sale reads "BaT sold for $72,000". A page that states none contradicts nothing. */
+export function wrongCurrency(r: EndRow, stated: string | null | undefined): boolean {
+  return !!stated && ours(r) && r.cost_amount != null && !!r.cost_currency && r.cost_currency !== stated;
 }
 
 /** An auction_ended row written before the end it names: data-ends when the row recorded it, else its day. */
@@ -54,13 +64,15 @@ export function writtenBeforeItsEnd(r: EndRow): boolean {
 
 /** One listing, one end. keepId: the row that already states this end (none = insert one). retire: this listing's
  *  auction_ended rows the end replaces (written while it ran, on another day, or beside a result). A sold or
- *  reserve-not-met row is never retired here: those are results, corrected only with their own evidence. Nor is
+ *  reserve-not-met row is a result, retired only by the same result read again in the currency its page states. Nor is
  *  another writer's row: it can stand in for the end, but only extract-bat-core's own rows are retired. */
-export function planEndRows(rows: EndRow[], want: { eventType: string; eventDate: string }): { keepId: string | null; retire: EndRow[] } {
-  const keep = rows.find((r) => r.event_type === want.eventType && r.event_date === want.eventDate && !writtenBeforeItsEnd(r));
+export function planEndRows(rows: EndRow[], want: { eventType: string; eventDate: string; currency?: string | null }): { keepId: string | null; retire: EndRow[] } {
+  const keep = rows.find((r) => r.event_type === want.eventType && r.event_date === want.eventDate && !writtenBeforeItsEnd(r) &&
+    !wrongCurrency(r, want.currency));
   const retire = rows.filter((r) =>
-    r.event_type === "auction_ended" && r.id !== keep?.id && (r.data_source ?? "extract-bat-core") === "extract-bat-core" &&
-    (writtenBeforeItsEnd(r) || r.event_date !== want.eventDate || want.eventType !== "auction_ended")
+    r.id !== keep?.id && ours(r) && (r.event_type === "auction_ended"
+      ? writtenBeforeItsEnd(r) || r.event_date !== want.eventDate || want.eventType !== "auction_ended" || wrongCurrency(r, want.currency)
+      : r.event_type === want.eventType && r.event_date === want.eventDate && wrongCurrency(r, want.currency))
   );
   return { keepId: keep?.id ?? null, retire };
 }
