@@ -54,6 +54,7 @@ import { HAGERTY, hagertySource } from "../_shared/hagertyDoor.ts";
 import { syncHagerty } from "./hagertyBoard.ts";
 import { readHagertyLot, readHagertyResults } from "./hagertyResults.ts";
 import { PURPLEWAVE, PURPLEWAVE_DAYS_AHEAD, syncPurplewave } from "./purplewaveBoard.ts";
+import { settlePurplewave } from "./purplewaveResults.ts";
 import {
   type CcClosedLot, type CcSoldDoc, ccBidObservation, ccResultObservations, type ObservationPost,
 } from "./boards.ts";
@@ -1619,6 +1620,15 @@ Deno.serve(async (req) => {
             try {
               const results = await readHagertyResults(supabase, (await hagertySource(supabase)).id, readHagertyLot, { deadline: functionStartTime + 25_000 });
               if (results.errors.length) console.warn(`[sync-live-auctions] Hagerty results: ${results.errors.join("; ")}`);
+              board = { ...board, results };
+            } catch (e) {   // a result not read never costs the board its sync
+              board = { ...board, results: { error: (e instanceof Error ? e.message : String(e)).slice(0, 300) } };
+            }
+          }
+          if (normalizedPlatform === PURPLEWAVE && !syncResult.error && board) {
+            try {
+              const results = await settlePurplewave(supabase, functionStartTime + 25_000);
+              if (results.failed) console.warn(`[sync-live-auctions] Purple Wave results: ${results.errors.join("; ")}`);
               board = { ...board, results };
             } catch (e) {   // a result not read never costs the board its sync
               board = { ...board, results: { error: (e instanceof Error ? e.message : String(e)).slice(0, 300) } };
