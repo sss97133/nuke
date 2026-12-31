@@ -120,3 +120,53 @@ What that sets:
   The "Glass emblems" preview (`NUKE_DEBUG_SCREEN=emblems`) shows them over a real photo.
 - **Next.** Move one printed part at a time to glass in the workbench, starting with the set mark (the emblem on
   the photo) and the name and price plates, and keep a part printed where the glass has nothing behind it to bend.
+
+## The glass card, a set of its own (2026-12-31)
+
+Skylar, 2026-12-31, 1:52 AM AST: "the only "creative"  versions im interested in is liquid glass versions but they are
+supposed to be in the same manner of fabrication as the pokemon cards with te elaborate embossing and minute detailing the
+fine details in the cards that make it look so special the textures the different finishes in different areas." At 7:12 AM AST
+he answered "Start Liquid Glass" to a message that proposed building the glass versions in SwiftUI from the drawn card
+pieces, as a set of their own, because the printed face stays print (`docs/PRODUCT_BRIEF.md`, section 2, ruling 2). So the
+plan above to move the printed parts to glass one at a time no longer applies: the printed card stays print, and glass cards
+are built beside it.
+
+**What is built:** one face, `dark-metal`, with 33 separate pieces. It holds zone words ("Name", "000"), not a car, and
+nothing in the Cars tab uses it. On the phone: Account, then "Liquid Glass card". In the simulator:
+`NUKE_DEBUG_SCREEN=glass-card`.
+
+How each layer of a real card ([`fabrication.md`](card-anatomy/reference/fabrication.md)) is made here:
+
+| On a real card | In glass |
+|---|---|
+| Rainbow film under the whole sheet | The same film: its colour at a point comes from the angle between the lamp, the cut line there and the eye |
+| Clear inks over the film | Stained glass: each part lets a set share of the picture under it through (`clear` in the face file), colours it less the more it lets through, and throws a coloured shade on the level below |
+| Pressed lines, 0.40 to 0.42 mm apart, another way in every part | Lines cut into the glass at the same spacing: waves on the frame, leaf strokes on the ground, lines and arcs in the subject, each part its own way, and rings on the balls and the kind mark. The shader averages the light across the lines inside each pixel, or a fine line would break into dots |
+| A raised border | A glass frame with polished bevels, 0.62 mm wide and 0.31 mm high, and its waves on the flat between them |
+| Smooth name bar, tab and rule box | Polished see-through bars that also carry Apple's own `.clear` glass, cut to their outlines |
+| Type marks and rarity star | Glass beads on white rims |
+| Lettering and stamp, printed last | Solid ink, laid on last; the light does not move on it |
+
+The card has four levels (sheet; frame, ball and signs; subject; plates and marks). Each bends the picture of the levels under
+it. It leans one degree for each degree the phone leans, until `FoilLight` stops its light (13 to 27 degrees, by direction), under
+two lamps that stay still. It rests under Reduce Motion.
+
+**What is Apple's and what is ours.** `glassEffect` takes an outline and draws a smooth pane in it. It cannot carry cut lines, a
+bevel or a facet, and it blurs a drawing under it (simulator pictures, 2026-12-31). So Apple's glass lies on four
+smooth plates only (header tray, header blade, stage tab and the clear plate inside the rule box), and every worked surface is
+drawn by `GlassCard.metal`. In a narrow neck it creases, so the rule box's pane leaves out the strip round the title, and a
+piece shown alone goes without it. Under Reduce Transparency the plates show without Apple's glass too.
+
+| File in `Sources/NukeCapture/GlassCard/` | What it holds |
+|---|---|
+| `glass-card-<key>.json`, `glass-card-<key>-ground.png` | A face: outlines, colours, line recipes, forms, lettering, Apple's panes, and the pieces with their zone numbers; and the picture of its smooth inks. A new face is these two files, and without the picture nothing is drawn |
+| `GlassCardFace.swift` | Reads a face |
+| `GlassCard.metal` | The line recipes, the forms and the light |
+| `GlassCardScene.swift` | Works a face out once for a size, then lights it for every tilt |
+| `GlassCardView.swift`, `GlassCardScreen.swift` | The card, a piece alone, the page and the close-up. Cards worked out last are kept up to 300 MB (a whole card takes about 110), so a page has its card at once when it comes back |
+| `GlassCardLight.swift` | The phone's tilt, taken from the same light that moves the printed card's foil (`FoilLight`). How the phone is held when a page opens is level |
+
+`Bench/GlassCard` is a small app with only these files, the outline reader in `CardEmblem.swift` and a stand-in for `FoilLight`,
+so it does not show how the card follows a phone. `.github/workflows/ios-glass-card.yml` builds it, photographs its pages in
+Apple's simulator and puts a finger on the card (`Touch/`) when a pull request changes them, so a change is looked at before it
+reaches the phone.
