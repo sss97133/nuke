@@ -5,9 +5,9 @@ import XCTest
 final class CollectionTests: XCTestCase {
     private let app = XCUIApplication()
 
-    private func launch(_ screen: String) {
+    private func launch(_ screen: String, live: Bool = false) {
         continueAfterFailure = false
-        app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1"
+        if !live { app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1" }
         app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-31"
         app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = screen
@@ -20,6 +20,11 @@ final class CollectionTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+    /// The label changes a moment after the tap.
+    private func reads(_ element: XCUIElement, _ start: String) -> Bool {
+        let change = expectation(for: NSPredicate(format: "label BEGINSWITH %@", start), evaluatedWith: element)
+        return XCTWaiter.wait(for: [change], timeout: 5) == .completed
+    }
     private func all(_ prefix: String) -> XCUIElementQuery {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
     }
@@ -28,7 +33,19 @@ final class CollectionTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText(words)
-        XCTAssertTrue(all("piece.card.").firstMatch.waitForExistence(timeout: 20), words)
+        let card = all("piece.card.").firstMatch
+        // The app asks the shops twice by itself, thirteen seconds in all; then it offers to ask again.
+        if !card.waitForExistence(timeout: 16) {
+            let again = app.buttons["pieces.retry"].firstMatch
+            // Short drags: a full swipe goes past it.
+            for _ in 0..<10 where !(again.exists && again.isHittable) {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32)),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
+            if again.exists { again.tap() }
+        }
+        XCTAssertTrue(card.waitForExistence(timeout: 12), words)
     }
     private func reach(_ element: XCUIElement) {
         for _ in 0..<9 where !element.isHittable { app.swipeUp() }
@@ -39,7 +56,7 @@ final class CollectionTests: XCTestCase {
         launch("search")
         search("caftan")
         // The keyboard covers the foot of the page; the search key puts it away.
-        app.keyboards.buttons["Search"].firstMatch.tap()
+        if app.keyboards.buttons["Search"].firstMatch.exists { app.keyboards.buttons["Search"].firstMatch.tap() }
         capture("pieces found")
         let more = app.buttons["pieces.more"].firstMatch
         reach(more)
@@ -106,18 +123,21 @@ final class CollectionTests: XCTestCase {
     }
 
     func testAShopsShelfCollects() {
-        launch("shopping")
+        // The shop windows are read from the island; a phone that never opened the app has none kept.
+        launch("shopping", live: true)
         let window = all("window.").firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 20))
         window.tap()
         let save = all("piece.save.").firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        XCTAssertTrue(save.waitForExistence(timeout: 45))
         sleep(3)
+        // Kept on the phone by a run that stopped halfway.
+        if save.label.hasPrefix("Remove") { save.tap(); XCTAssertTrue(reads(save, "Add"), save.label) }
         save.tap()
-        XCTAssertTrue(save.label.hasPrefix("Remove"), save.label)
+        XCTAssertTrue(reads(save, "Remove"), save.label)
         capture("a shop's shelf")
         save.tap()
-        XCTAssertTrue(save.label.hasPrefix("Add"), save.label)
+        XCTAssertTrue(reads(save, "Add"), save.label)
     }
 
     func testAnEmptyCollectionLeadsToTheShops() {
@@ -134,7 +154,7 @@ final class CollectionTests: XCTestCase {
     func testTheProgrammeStandsBeforeThePieces() {
         launch("search")
         search("black")
-        app.keyboards.buttons["Search"].firstMatch.tap()
+        if app.keyboards.buttons["Search"].firstMatch.exists { app.keyboards.buttons["Search"].firstMatch.tap() }
         let event = all("find.").firstMatch
         XCTAssertTrue(event.exists)
         XCTAssertLessThan(event.frame.minY, all("piece.card.").firstMatch.frame.minY)
@@ -147,7 +167,7 @@ final class CollectionTests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("zzqx")
-        XCTAssertTrue(app.staticTexts["No Results for “zzqx”"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["No Results for “zzqx”"].waitForExistence(timeout: 30))
         XCTAssertEqual(all("piece.card.").count, 0)
     }
 }

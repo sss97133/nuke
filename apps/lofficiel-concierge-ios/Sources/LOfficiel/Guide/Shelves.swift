@@ -68,7 +68,7 @@ final class Shelves {
             keep(rows)
             struct Named: Decodable { let org_id, business_name: String }
             let placeless = rows.filter { $0.org_id == nil && $0.sold == "elsewhere" }
-            let names = try await IslandREST.rpc("mag_shop_directory", [String: String](), as: Named.self)
+            let names = try await IslandREST.rpc("mag_shop_directory", [String: String](), as: Named.self, patience: [10, 20])
             let named = Dictionary(names.map { ($0.org_id.lowercased(), $0.business_name) }, uniquingKeysWith: { a, _ in a })
             brands = placeless.compactMap { row in named[row.shelf_org_id.lowercased()].map { Brand(name: $0, shelf: row.catalogue) } }
                 .sorted { ($0.shelf.pieces ?? 0) > ($1.shelf.pieces ?? 0) }
