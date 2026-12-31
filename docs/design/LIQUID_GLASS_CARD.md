@@ -151,9 +151,10 @@ The card has four levels (sheet; frame, ball and signs; subject; plates and mark
 it. It leans one degree for each degree the phone leans, under two lamps that stay still, and rests under Reduce Motion.
 
 **What is Apple's and what is ours.** `glassEffect` takes an outline and draws a smooth pane in it. It cannot carry cut lines, a
-bevel or a facet, and it blurs a drawing under it (simulator pictures, 2026-12-31). So Apple's glass lies on the four smooth
-plates only, clear of the black title band, and every worked surface is drawn by `GlassCard.metal`. Under Reduce Transparency
-the plates show without Apple's glass.
+bevel or a facet, and it blurs a drawing under it (simulator pictures, 2026-12-31). So Apple's glass lies on four
+smooth plates only (header tray, header blade, stage tab and the clear plate inside the rule box), and every worked surface is
+drawn by `GlassCard.metal`. It folds in a narrow neck, so a pane's outline has none, and a piece shown alone goes without it.
+Under Reduce Transparency the plates show without Apple's glass too.
 
 | File in `Sources/NukeCapture/GlassCard/` | What it holds |
 |---|---|

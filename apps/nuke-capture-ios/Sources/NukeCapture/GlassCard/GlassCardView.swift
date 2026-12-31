@@ -9,8 +9,8 @@ extension EnvironmentValues {
     @Entry var glassCardTilt = GlassCardView.rest
 }
 
-/// A card face, or some of its pieces, as glass. The smooth plates also carry Apple's own glass in their own outlines, so they
-/// bend what is under them and catch the light the way the system's controls do.
+/// A card face, or some of its pieces, as glass. On the whole card the smooth plates also carry Apple's own glass in their own
+/// outlines, so they bend what is under them and catch the light the way the system's controls do.
 struct GlassCardView: View {
     let face: GlassCardFace
     /// nil: the whole card. Otherwise these pieces alone, cut out with the sheet they lie on.
@@ -34,7 +34,8 @@ struct GlassCardView: View {
                 if let ready {    // glass, plates and ink always show the same window, also while a new one is being worked out
                     let u = g.size.width / ready.window.width
                     GlassCardSurface(scene: ready.scene)
-                    if systemGlass, !solid { GlassCardPlates(face: face, pieces: pieces, window: ready.window, u: u) }
+                    // A piece alone has nothing under it for Apple's glass to bend, and in thin parts that glass then shows creases.
+                    if systemGlass, !solid, pieces == nil { GlassCardPlates(face: face, window: ready.window, u: u) }
                     GlassCardLetters(letters: face.letters.filter { t in pieces.map { $0.contains(t.piece) } ?? true }, window: ready.window, u: u)
                 }
             }
@@ -117,12 +118,11 @@ final class GlassCardMetalView: MTKView, MTKViewDelegate {
 /// Apple's glass, cut to the smooth plates' own outlines.
 private struct GlassCardPlates: View {
     let face: GlassCardFace
-    let pieces: Set<String>?
     let window: CGRect
     let u: CGFloat
 
     var body: some View {
-        let panes = face.panes.filter { p in (pieces.map { $0.contains(p.piece) } ?? true) && p.outline.boundingRect.intersects(window) }
+        let panes = face.panes.filter { $0.outline.boundingRect.intersects(window) }
         GlassEffectContainer(spacing: 0) {
             ZStack(alignment: .topLeading) {
                 ForEach(panes, id: \.piece) { pane in
