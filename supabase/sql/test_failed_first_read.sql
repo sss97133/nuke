@@ -78,6 +78,10 @@ SELECT pg_temp.mk(6011, usr => pg_temp.u2(), age => interval '29 days', meta => 
 SELECT pg_temp.walk();
 SELECT pg_temp.ok(pg_temp.queued() = '{}' AND public.enqueue_first_read(pg_temp.img(6001)) = 0, 'before: nothing reads a failed photo again');
 SELECT pg_temp.clear_work();
+CREATE FUNCTION pg_temp.room(n int DEFAULT NULL) RETURNS int LANGUAGE sql AS $$
+  UPDATE platform_config SET config_value = jsonb_set(config_value, '{max_open}', to_jsonb(n)) WHERE config_key = 'image_stage_reconciler' AND n IS NOT NULL;
+  SELECT (config_value ->> 'max_open')::int FROM platform_config WHERE config_key = 'image_stage_reconciler' $$;
+SELECT pg_temp.room(300);   -- as production has it
 
 \ir ../migrations/20261231131500_failed_first_read_is_no_reading.sql
 
@@ -93,16 +97,21 @@ SELECT pg_temp.ok(NOT has_function_privilege('anon', 'public.image_stage_legacy_
 -- ===== the bound: 200 old photos a day, and new ones are not held
 SELECT pg_temp.ok((SELECT daily_cap = 10000 AND live_min_reserved = 9800 AND backfill_daily_cap = 200 FROM image_pipeline_stages WHERE stage = 'classifier')
   AND NOT EXISTS (SELECT 1 FROM image_pipeline_stages WHERE stage <> 'classifier' AND daily_cap = 10000), 'bound: the classifier row alone, 200 for old photos');
+SELECT pg_temp.ok((SELECT pg_temp.room() - backfill_daily_cap = 300 FROM image_pipeline_stages WHERE stage = 'classifier'), 'room: a day''s old photos leave new ones the 300 places they had');
 UPDATE image_pipeline_stages SET daily_cap = 12, live_min_reserved = 10 WHERE stage = 'classifier';   -- two old photos a day, for the test
 SELECT pg_temp.walk();
 SELECT pg_temp.ok(pg_temp.queued() = ARRAY[6001, 6002], 'walk: the oldest two of five are queued, and none that may not be read');
 SELECT pg_temp.walk();
 SELECT pg_temp.ok(pg_temp.queued() = ARRAY[6001, 6002], 'walk: again adds nothing');
-SELECT pg_temp.mk(6020 + k, usr => pg_temp.her(), age => interval '1 hour', meta => '{}', status => 'pending') FROM generate_series(1, 4) k;
-SELECT pg_temp.ok((SELECT sum(public.enqueue_first_read(pg_temp.img(6020 + k))) FROM generate_series(1, 4) k) = 4, 'new photos are queued as they land');
+SELECT pg_temp.mk(6020 + k, usr => pg_temp.her(), age => interval '1 hour', meta => '{}', status => 'pending') FROM generate_series(1, 5) k;
+SELECT pg_temp.room(4 + 2);   -- room for four new photos beside the two old ones
+SELECT pg_temp.ok((SELECT sum(public.enqueue_first_read(pg_temp.img(6020 + k))) FROM generate_series(1, 4) k) = 4, 'new photos are queued as they land, beside the old ones');
+SELECT pg_temp.ok(public.enqueue_first_read(pg_temp.img(6025)) = 0, 'a full queue still turns a new photo away, which is why the old ones need places of their own');
+SELECT pg_temp.room(500);
+SELECT pg_temp.ok(public.enqueue_first_read(pg_temp.img(6025)) = 1, 'with the room this migration gives it is queued');
 CREATE TEMP TABLE day1 AS SELECT * FROM pg_temp.hand_out(20);
 SELECT pg_temp.ok((SELECT array_agg(photo || '/' || lane ORDER BY photo) FROM day1)
-  = ARRAY['6001/backfill', '6002/backfill', '6021/live', '6022/live', '6023/live', '6024/live'], 'claim: both old photos of the day and every new one');
+  = ARRAY['6001/backfill', '6002/backfill', '6021/live', '6022/live', '6023/live', '6024/live', '6025/live'], 'claim: both old photos of the day and every new one');
 SELECT pg_temp.ok(public.record_image_stage_receipt(pg_temp.img(6001), 'classifier', 1, 'succeeded', NULL, NULL, NULL, NULL, '{"reader": "test"}') > 0, 'read: the receipt lands');
 SELECT pg_temp.ok(NOT EXISTS (SELECT 1 FROM image_stage_gaps(ARRAY[pg_temp.img(6001)]) g WHERE g.stage = 'classifier'), 'read: the receipt closes the photo for good');
 SELECT pg_temp.ok(public.enqueue_first_read(pg_temp.img(6003)) = 1, 'one photo can be put forward by name');
@@ -126,12 +135,14 @@ SELECT pg_temp.ok((SELECT left_n = 2 AND of_n = 3 FROM counted), 'count: two of 
 
 -- ===== a replay keeps a number a person set; the rollback puts back the rule and lifts the bound
 UPDATE image_pipeline_stages SET daily_cap = 5000, live_min_reserved = 4900 WHERE stage = 'classifier';
+SELECT pg_temp.room(400);
 \ir ../migrations/20261231131500_failed_first_read_is_no_reading.sql
-SELECT pg_temp.ok((SELECT daily_cap = 5000 AND live_min_reserved = 4900 FROM image_pipeline_stages WHERE stage = 'classifier') AND (SELECT count(*) FROM done_checks) = 1, 'replay: changes nothing a person set');
+SELECT pg_temp.ok((SELECT daily_cap = 5000 AND live_min_reserved = 4900 FROM image_pipeline_stages WHERE stage = 'classifier') AND pg_temp.room() = 400 AND (SELECT count(*) FROM done_checks) = 1, 'replay: changes nothing a person set');
 UPDATE image_pipeline_stages SET daily_cap = 10000, live_min_reserved = 9800 WHERE stage = 'classifier';
+SELECT pg_temp.room(500);
 \ir ../rollbacks/20261231131500_failed_first_read_is_no_reading_down.sql
 SELECT pg_temp.ok((SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.image_stage_legacy_version(text,jsonb)'::regprocedure) = '14983fe5d168ca3606b4907c47de9da1'
   AND NOT EXISTS (SELECT 1 FROM shapes WHERE public.image_stage_legacy_version('classifier', meta) IS DISTINCT FROM was)
   AND (SELECT daily_cap IS NULL AND live_min_reserved = 0 FROM image_pipeline_stages WHERE stage = 'classifier')
-  AND (SELECT closed_at IS NOT NULL FROM done_checks), 'rollback: the former body, no bound, and the count is closed');
+  AND pg_temp.room() = 300 AND (SELECT closed_at IS NOT NULL FROM done_checks), 'rollback: the former body, no bound, the former room, and the count is closed');
 \echo failed first read contract passed
