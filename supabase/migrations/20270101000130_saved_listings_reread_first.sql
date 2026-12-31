@@ -10,6 +10,7 @@
 --   2. marketplace_revisit_record(): fills price, location, description, photos and mileage only
 --      where the row has none, and names the filled fields in raw_scrape_data.revisits[].
 -- No row is written here. The four new arguments are optional, so current callers keep working.
+BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 
@@ -214,3 +215,4 @@ COMMENT ON FUNCTION public.marketplace_revisit_record(text, timestamptz, text, n
   'revisit-v2: records one revisit of a held Facebook listing. alive: last_seen_at, a price move (market.price_change), and any of price, location, description, photos, mileage the row had blank (fill-only; the names go in raw_scrape_data.revisits[].filled). gone/sold: fill-only removed_at + removal_reason. Always one fb_listing_sightings row.';
 REVOKE ALL ON FUNCTION public.marketplace_revisit_record(text, timestamptz, text, numeric, text, text, text, text, text[], int) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.marketplace_revisit_record(text, timestamptz, text, numeric, text, text, text, text, text[], int) TO service_role;
+COMMIT;
