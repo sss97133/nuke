@@ -13,6 +13,7 @@ import '../styles/barcode-timeline.css';
 const AddOrganizationRelationship = React.lazy(() => import('../components/vehicle/AddOrganizationRelationship'));
 import { usePageTitle } from '../hooks/usePageTitle';
 import { getVehicleTitle } from '../hooks/vehicleTitle';
+import RouteOpening from '../components/layout/RouteOpening';
 import { useVehiclePriceFacts } from './vehicle-profile/hooks/useVehiclePriceFacts';
 import ProfileHeader from './vehicle-profile/ProfileHeader';
 import { useProfileRead } from './vehicle-profile/profileDocument';
@@ -178,11 +179,7 @@ const VehicleProfileInner: React.FC = () => {
 
   const handleEditClick = () => ctx.reloadVehicle();
 
-  if (ctx.loading) {
-    return (
-        <div style={{ height: '100vh', background: 'var(--bg)' }} />
-    );
-  }
+  if (ctx.loading) return <RouteOpening />;
 
   if (!vehicle) {
     return (
@@ -221,7 +218,7 @@ const VehicleProfileInner: React.FC = () => {
         {/* Banners: BaT data flag, live auction, external auction, orphaned vehicle, merge proposals */}
         {showDetails && <React.Suspense fallback={null}>
           <VehicleBanners
-            externalAuctionInHeader={!!headerRead.data && headerRead.data.vehicle_id === vehicleId && headerRead.data.sections.some(section => section.kind === 'masthead')}
+            externalAuctionInHeader={headerRead.isPending || (!!headerRead.data && headerRead.data.vehicle_id === vehicleId && headerRead.data.sections.some(section => section.kind === 'masthead'))}
             onMergeComplete={() => ctx.reloadVehicle()}
           />
         </React.Suspense>}

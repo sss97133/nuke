@@ -2,6 +2,7 @@
 import React, { Suspense } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { ProtectedRoute } from '../../../components/auth/ProtectedRoute';
+import RouteOpening from '../../../components/layout/RouteOpening';
 
 const VehicleProfile = React.lazy(() => import('../../../pages/VehicleProfile'));
 const VehiclesDashboard = React.lazy(() => import('../../../pages/VehiclesDashboard'));
@@ -26,7 +27,7 @@ const VehicleListFromPhotos = React.lazy(() => import('../../../pages/VehicleLis
 
 const VehicleModuleRoutes = () => {
   return (
-    <Suspense fallback={<div style={{ height: '100vh', background: 'var(--bg)' }} />}>
+    <Suspense fallback={<RouteOpening />}>
       <Routes>
         {/* Public: browse vehicle list + individual profiles */}
         <Route path="/" element={<VehiclesDashboard />} />

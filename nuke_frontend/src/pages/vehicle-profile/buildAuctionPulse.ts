@@ -33,6 +33,22 @@ export function auctionSourceUrlVariants(value: unknown): string[] {
   } catch { return []; }
 }
 
+/** Normalize a listing/lot URL into a comparable lot key so multi-event vehicles match the right sale episode. */
+export function comparableLotKey(url: string | null | undefined): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try { parsed = new URL(trimmed); } catch { return null; }
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.port) return null;
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  const mecumMatch = host === 'mecum.com' ? parsed.pathname.match(/^\/lots\/(?:[A-Za-z]{2}\d{2}-)?(\d+)(?:\/|$)/) : null;
+  if (mecumMatch?.[1]) {
+    return `mecum:${mecumMatch[1]}${parsed.search}${parsed.hash}`;
+  }
+  return host + parsed.pathname.replace(/\/+$/, '') + parsed.search + parsed.hash;
+}
+
 /** A historical asset sale is not the outcome of a later, distinct auction episode. */
 export function buildAuctionPulseForVehicle(rows: any[], vehicle: any): any | null {
   rows = rows.filter(row => !row?.duplicate_of_event_id);
@@ -72,6 +88,8 @@ export function isClassifiedPresentation(row: any): boolean {
 // Mixed venues require their explicit auction path; an ambiguous item stays out
 // of auction controls while its typed asking-price reader remains available.
 export function isAuctionPresentation(row: any): boolean {
+  // The database has already qualified it: vehicle_open_lot returns only an open lot at a house of the auctions board.
+  if (row?.open_lot) return true;
   const platform = platformKey(row?.source_platform ?? row?.platform);
   if (isClassifiedPresentation(row)) return false;
   const type = String(row?.event_type ?? '').toLowerCase();

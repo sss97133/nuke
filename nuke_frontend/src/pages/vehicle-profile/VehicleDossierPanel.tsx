@@ -20,7 +20,7 @@ import { readProfileSourcePage, sourceValueText, physicalRecordedValue, PHYSICAL
 import { useEndedBidCurrency } from './hooks/useEndedBidCurrency';
 import { currentBidEvidenceAmount, endedBidEvidence, isEndedBatBid } from './auctionEvidenceDisplay';
 import { useProfileRead } from './profileDocument';
-import { auctionSourceUrlVariants, hasLiveAuction } from './buildAuctionPulse';
+import { comparableLotKey, hasLiveAuction } from './buildAuctionPulse';
 import { relistedResult } from './relistedResult';
 import { day, formatMeasure } from '../../kit/format';
 import { ItemList, Row, Rows, valueText } from '../../kit';
@@ -688,7 +688,7 @@ const VehicleDossierPanel: React.FC = () => {
   // A stale vehicle scalar can lag a live bid by several increments.
   // Leave the bid and its source to the header on that exact appearance.
   const coveredBid = priceFacts?.price_kind === 'bid' && priceFacts.price_live && hasLiveAuction(auctionPulse)
-    && auctionSourceUrlVariants(auctionPulse?.listing_url).includes(priceFacts.source_url ?? '');
+    && !!priceFacts.source_url && comparableLotKey(auctionPulse?.listing_url) === comparableLotKey(priceFacts.source_url);
   const priceKind = priceSettled && !priceFailed && !close && !coveredBid ? priceKindLabel(priceFacts) : null;
 
   const endedBatListing = isEndedBatBid(priceFacts) ? priceFacts?.source_url : null;

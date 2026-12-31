@@ -1302,6 +1302,8 @@ a.vp-header-history {
 .vp-financial-action:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
 @media (max-width: 640px) {
   .vp-header-departments { justify-content: flex-start; }
+  /* A long auction line wraps inside itself; the money button keeps its place beside it. */
+  .vp-header-money:has(> .external-auction-summary) { flex-wrap: nowrap; }
   .vp-financial-entry summary { flex-wrap: wrap; gap: 4px; }
 }
 .vehicle-profile-page .vp-header-configuration { position: relative; margin-left: auto; font: var(--text-callout)/1.4 var(--font-family); }
