@@ -15,7 +15,7 @@ enum Car {
             let small = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 1440] as CFDictionary
             guard let source = CGImageSourceCreateWithData(data as CFData, nil), let photo = CGImageSourceCreateThumbnailAtIndex(source, 0, small) else { return nil }
             let a = CACurrentMediaTime(), own = GlassCardCut(photo), b = CACurrentMediaTime(), cut = own ?? given()
-            print("BENCH photo \(photo.width) x \(photo.height), cut out \(own != nil) in \(Int((b - a) * 1000)) ms, box \(cut?.box ?? .zero)")
+            print("BENCH photo \(photo.width) x \(photo.height), cut out \(own != nil ? "here" : cut != nil ? "on the Mac" : "nowhere") in \(Int((b - a) * 1000)) ms, box \(cut?.box ?? .zero)")
             let face = await GlassCardPress.shared.face(card, photo: photo, address: address, cut: cut)
             print("BENCH made in \(Int((CACurrentMediaTime() - b) * 1000)) ms")
             print("SAYS|\(face?.title ?? "nothing")")

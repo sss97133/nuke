@@ -92,11 +92,13 @@ final class GlassCardGround: @unchecked Sendable {
     }
 
     @inline(__always) private static func light(_ p: UInt32, _ l: UnsafePointer<Float>) -> SIMD4<Float> {
-        SIMD4(l[Int(p & 255)], l[Int(p >> 8 & 255)], l[Int(p >> 16 & 255)], 1)
+        let r = Int(p & 255), g = Int((p >> 8) & 255), b = Int((p >> 16) & 255)
+        return SIMD4<Float>(l[r], l[g], l[b], 1)
     }
     @inline(__always) private static func pixel(_ c: SIMD4<Float>, _ b: UnsafePointer<UInt8>) -> UInt32 {
-        let v = simd_clamp(c, SIMD4(repeating: 0), SIMD4(repeating: 1)) * 4095 + 0.5
-        return UInt32(b[Int(v.x)]) | UInt32(b[Int(v.y)]) << 8 | UInt32(b[Int(v.z)]) << 16 | 255 << 24
+        let v: SIMD4<Float> = c.clamped(lowerBound: .zero, upperBound: .one) * 4095 + 0.5
+        let r = UInt32(b[Int(v.x)]), g = UInt32(b[Int(v.y)]), blue = UInt32(b[Int(v.z)])
+        return 0xFF00_0000 | (blue << 16) | (g << 8) | r
     }
 
     /// A small picture read between its pixels.
@@ -105,7 +107,10 @@ final class GlassCardGround: @unchecked Sendable {
         /// The row at `y` (in its own pixels, their middles at whole numbers).
         func row(_ y: Float) -> [SIMD4<Float>] {
             let v = min(max(y, 0), Float(h - 1)), a = Int(v), b = min(a + 1, h - 1), t = v - Float(a)
-            return (0 ..< w).map { c[a * w + $0] + (c[b * w + $0] - c[a * w + $0]) * t }
+            return (0 ..< w).map { (x: Int) -> SIMD4<Float> in
+                let from = c[a * w + x], to = c[b * w + x]
+                return from + (to - from) * t
+            }
         }
         static func at(_ row: UnsafeBufferPointer<SIMD4<Float>>, _ x: Float) -> SIMD4<Float> {
             let v = min(max(x, 0), Float(row.count - 1)), a = Int(v), b = min(a + 1, row.count - 1)
@@ -138,7 +143,7 @@ final class GlassCardGround: @unchecked Sendable {
         let step = 8
         var s = small(p, w, h, step: step)
         let wide = 2.6 * Float(px) / Float(step), n = Int((3 * wide).rounded(.up))
-        var kernel = (-n ... n).map { exp(-Float($0 * $0) / (2 * wide * wide)) }
+        var kernel = (-n ... n).map { (i: Int) -> Float in exp(-Float(i * i) / (2 * wide * wide)) }
         let sum = kernel.reduce(0, +)
         kernel = kernel.map { $0 / sum }
         for across in [true, false] {
@@ -282,7 +287,10 @@ struct GlassCardCut: Sendable {
         let all = Self.rings(Self.softened(Self.softened(mask, w, h), w, h), w, h), areas = all.map(Self.area)
         guard let largest = areas.max(by: { abs($0) < abs($1) }), abs(largest) > 0 else { return nil }
         // Crumbs beside the car go; a hole in it stays.
-        let kept = zip(all, areas).filter { $0.1 * largest > 0 ? abs($0.1) > 0.02 * abs(largest) : abs($0.1) > 0.0004 * abs(largest) }
+        let kept = zip(all, areas).filter { (one: ([SIMD2<Float>], Float)) -> Bool in
+            let share: Float = one.1 / largest    // a hole runs the other way round, so its share is below nothing
+            return share > 0.02 || share < -0.0004
+        }
         var low = SIMD2<Float>(repeating: .infinity), high = SIMD2<Float>(repeating: -.infinity)
         for (ring, area) in kept where area * largest > 0 { for p in ring { low = simd_min(low, p); high = simd_max(high, p) } }
         // A point stands for the middle of its own patch of the photo; the first row and column are the empty ones.
@@ -295,7 +303,11 @@ struct GlassCardCut: Sendable {
         let wide = Float(w - 2), tall = Float(h - 2), size = high - low
         guard abs(largest) > 0.05 * wide * tall, size.x > 0.25 * wide else { return nil }
         // How much of the photo's own edges the car runs into.
-        func covered(_ count: Int, _ value: (Int) -> Float) -> Float { Float((0 ..< count).reduce(0) { $0 + (value($1) > 0.5 ? 1 : 0) }) }
+        func covered(_ count: Int, _ value: (Int) -> Float) -> Float {
+            var sum: Float = 0
+            for i in 0 ..< count where value(i) > 0.5 { sum += 1 }
+            return sum
+        }
         let left = covered(h) { mask[$0 * w + 2] }, right = covered(h) { mask[$0 * w + w - 3] }
         let head = covered(w) { mask[2 * w + $0] }, foot = covered(w) { mask[(h - 3) * w + $0] }
         guard max(left, right) < 0.10 * size.y, head < 0.10 * size.x, foot < 0.20 * size.x else { return nil }

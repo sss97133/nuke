@@ -84,7 +84,7 @@ struct GlassCardMaker {
         guard l.box.count == 4 else { return nil }
         let gap = first ? 0 : l.gap ?? 0
         if let type = l.type {
-            guard let t = card.types[type], lettering.has(t.lettering), let word = word(l, t), !word.isEmpty else { return nil }
+            guard let t = card.types[type], lettering.has(t.lettering), let word = text(l, t), !word.isEmpty else { return nil }
             let join = first ? nil : l.join
             return Member(layer: l, width: lettering.width(t.lettering, word, cap: t.cap, track: t.track ?? 0),
                           join: join, joinWidth: join.map { lettering.width(t.lettering, $0, cap: t.cap) + gap } ?? 0, least: t.min, gap: gap)
@@ -93,7 +93,7 @@ struct GlassCardMaker {
         return Member(layer: l, width: mark.width, join: nil, joinWidth: 0, least: 0.6, gap: gap)
     }
 
-    private func word(_ l: Layer, _ t: GlassCardRows.Lettering) -> String? {
+    private func text(_ l: Layer, _ t: GlassCardRows.Lettering) -> String? {
         let said = l.say ?? l.moment.flatMap { GlassCardRows.clock($0, now: now) }
         return t.upper == true ? said?.uppercased() : said
     }
@@ -126,7 +126,7 @@ struct GlassCardMaker {
         for m in members {
             let l = m.layer, foot = l.box[1] + l.box[3] + at.y
             x += m.gap * fit
-            if let type = l.type, let t = card.types[type], let word = word(l, t) {
+            if let type = l.type, let t = card.types[type], let word = text(l, t) {
                 let cap = t.cap * scale, ink = card.finishes[l.finish]?.surface == "print", run = ink ? 6 : Int.max
                 if let join = m.join {
                     put(l, lettering.outline(t.lettering, join, cap: cap, foot: CGPoint(x: x, y: foot), narrow: narrow, run: run))

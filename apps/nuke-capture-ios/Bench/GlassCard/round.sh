@@ -20,11 +20,14 @@ limit 120 xcrun simctl install booted "$app/Build/Products/${CONFIG:-Debug}-ipho
 pages=pages.txt
 if [ -n "${ROWS:-}" ]; then
   pages=$out/pages.txt
-  python3 - "$ROWS" > "$pages" <<'PY'
+  # The Mac's own cut-out, for a simulator that has none.
+  if swiftc cut.swift -o "$app/cut" > "$out/cut.log" 2>&1; then limit 120 "$app/cut" "$ROWS" "$out"; else tail -5 "$out/cut.log"; fi
+  python3 - "$ROWS" "$out" > "$pages" <<'PY'
 import json, sys
 for n in range(len(json.load(open(sys.argv[1])))):
-    print(f"car-{n}|BENCH=card ROWS={sys.argv[1]} CAR={n} NUMBERS=1|7|0")
-    if n < 3: print(f"car-{n}-spin|BENCH=spin ROWS={sys.argv[1]} CAR={n}|4|6")
+    car = f"ROWS={sys.argv[1]} CAR={n} CUT={sys.argv[2]}/car-{n}-cut.png"
+    print(f"car-{n}|BENCH=card {car} NUMBERS=1|7|0")
+    if n < 3: print(f"car-{n}-spin|BENCH=spin {car}|4|6")
 PY
 fi
 # A page: name|KEY=value KEY=value|seconds before the picture|seconds of film (0 = none)
