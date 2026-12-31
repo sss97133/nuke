@@ -42,6 +42,12 @@ export function scanText(rel, text) {
     .filter(({ text: t }) => /\bfirecrawl\.dev\b(?!\/v\d+\/team\/credit-usage)|firecrawl-js|\bFirecrawlApp\b/i.test(t));
 }
 
+/** True when every address in the line is the removed one, whole. */
+const onlyRemoved = (line) => {
+  const urls = line.match(/https?:\/\/[^\s"'`)]+/g) ?? [];
+  return urls.length > 0 && urls.every((u) => u === REMOVED);
+};
+
 /** Everything wrong in a set of {rel, text} files, as printable lines. */
 export function check(files, known = KNOWN) {
   const out = [], left = new Map(Object.entries(known));
@@ -50,7 +56,7 @@ export function check(files, known = KNOWN) {
     left.delete(rel);
     if (hits.length > allowed) for (const h of hits) out.push(`${rel}:${h.line}: calls Firecrawl past ${DOOR}: ${h.text.slice(0, 120)}`);
     else if (hits.length < allowed) out.push(`${rel}: KNOWN says ${allowed}, found ${hits.length}; lower the number or remove the entry`);
-    else for (const h of hits) if (!h.text.includes(REMOVED)) out.push(`${rel}:${h.line}: a listed file must not move to a working address; use firecrawlScrape`);
+    else for (const h of hits) if (!onlyRemoved(h.text)) out.push(`${rel}:${h.line}: a listed file must not move to a working address; use firecrawlScrape`);
   }
   for (const [rel] of left) out.push(`${rel}: listed in KNOWN but there is no such file`);
   return out;

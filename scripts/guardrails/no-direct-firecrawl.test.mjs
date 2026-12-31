@@ -18,7 +18,8 @@ test("a listed file keeps its count, cannot add one, and cannot be repointed to 
   const known = { "a/index.ts": 1 };
   assert.deepEqual(one("a/index.ts", OLD, known), []);
   assert.equal(one("a/index.ts", `${OLD}\n${OLD}`, known).length, 2);
-  assert.match(one("a/index.ts", OLD.replace("v1", "v2"), known)[0], /working address/);
+  for (const t of [OLD.replace("v1", "v2"), OLD.replace("/scrape", "/scrape/../../v2/scrape"), `fetch(old ? "https://api.firecrawl.dev/v1/scrape" : "https://x.firecrawl.dev/v2/scrape")`])
+    assert.match(one("a/index.ts", t, known)[0], /working address/, t);
 });
 test("a listed file that was fixed or removed has to leave the list", () => {
   assert.match(one("a/index.ts", "", { "a/index.ts": 1 })[0], /remove the entry/);
