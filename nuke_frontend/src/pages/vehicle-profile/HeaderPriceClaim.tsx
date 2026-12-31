@@ -5,6 +5,7 @@ import type { Claim } from '../../kit';
 import { currentBidEvidenceAmount, endedCurrency, isEndedBatBid } from './auctionEvidenceDisplay';
 import { useVehiclePriceFacts } from './hooks/useVehiclePriceFacts';
 import { useEndedBidCurrency } from './hooks/useEndedBidCurrency';
+import { formatRecordedBid } from '../../utils/currency';
 
 type Props = {
   vehicleId: string;
@@ -35,8 +36,9 @@ export function HeaderPriceClaim({ vehicleId, ...props }: Props) {
   const noCurrency = props.label === 'Last recorded sale · currency unrecorded';
   const sale = props.label === 'Last recorded sale' || noCurrency ? recordedSaleDay(claim) : undefined;
   if (sale !== undefined) {
+    const { reported } = claim.source;
     const label = (sale ? (sale.exact ? 'Sold ' : 'Sale record · ') + day(sale.on) : 'Recorded sale')
-      + (noCurrency ? ' · currency unrecorded' : '');
+      + (reported ? ` · ${formatRecordedBid(reported.amount, reported.currency)}` : noCurrency ? ' · currency unrecorded' : '');
     return <ClaimView {...props} label={label} role="measure" />;
   }
   return <ClaimView {...props} role="measure" />;
