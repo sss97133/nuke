@@ -22,7 +22,13 @@ END $$;
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 
 -- the live shapes these functions read (2026-12-31), cut to the columns they touch, with the visitor's row access
-CREATE TABLE public.vehicles(id uuid PRIMARY KEY, is_public boolean DEFAULT true);
+CREATE TABLE public.vehicles(id uuid PRIMARY KEY, is_public boolean DEFAULT true, deleted_at timestamptz, owner_id uuid);
+-- who may open a car, as live: everyone a public one, the server and those tied to it a private one, nobody a deleted one
+CREATE SEQUENCE public.asked;
+CREATE FUNCTION public.data_set_can_read_vehicle(p_vehicle uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT nextval('public.asked') > 0 AND EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = p_vehicle AND v.deleted_at IS NULL AND (v.is_public
+    OR current_setting('request.jwt.claims', true)::jsonb ->> 'role' = 'service_role' OR (current_setting('request.jwt.claims', true)::jsonb ->> 'sub')::uuid = v.owner_id)) $$;
+REVOKE ALL ON FUNCTION public.data_set_can_read_vehicle(uuid) FROM PUBLIC;
 CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY, vehicle_id uuid, image_url text, vision_gate_status text, exif_data jsonb,
   is_duplicate boolean DEFAULT false, duplicate_of uuid, is_superseded boolean DEFAULT false);
 CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images) RETURNS boolean LANGUAGE sql STABLE AS
@@ -36,6 +42,8 @@ CREATE TABLE public.session_type_taxonomy(canonical_key text PRIMARY KEY, displa
 ALTER TABLE public.vehicle_images ENABLE ROW LEVEL SECURITY;
 CREATE POLICY visitor ON public.vehicle_images FOR SELECT TO anon, authenticated USING (is_superseded IS NOT TRUE
   AND (vision_gate_status IS NULL OR vision_gate_status <> 'rejected_personal') AND EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = vehicle_id AND v.is_public));
+CREATE POLICY owner ON public.vehicle_images FOR SELECT TO authenticated USING (EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = vehicle_id
+  AND v.owner_id = (current_setting('request.jwt.claims', true)::jsonb ->> 'sub')::uuid));
 GRANT SELECT ON public.vehicles, public.image_sets, public.image_set_members, public.session_type_taxonomy TO anon, authenticated, service_role;
 GRANT SELECT ON public.vehicle_images TO service_role;
 -- a visitor may not read every column of a photo, so a reader that runs as the visitor may not touch the whole row
@@ -68,12 +76,12 @@ CREATE FUNCTION pg_temp.kept(photos int[]) RETURNS text LANGUAGE sql AS $$
     FROM public.vehicle_images_kept((SELECT array_agg(pg_temp.i(p)) FROM unnest(photos) p)) $$;
 SET check_function_bodies = on;
 
-INSERT INTO public.vehicles VALUES (pg_temp.i(9001), true), (pg_temp.i(9002), false), (pg_temp.i(9003), true);
+INSERT INTO public.vehicles VALUES (pg_temp.i(9001), true, NULL, NULL), (pg_temp.i(9002), false, NULL, pg_temp.i(700)), (pg_temp.i(9003), true, NULL, NULL), (pg_temp.i(9004), true, now(), NULL);
 INSERT INTO public.session_type_taxonomy VALUES ('teardown', 'Teardown', 'restoration');
 SET client_min_messages = warning;
 SELECT pg_temp.photo(111), pg_temp.photo(112, 111), pg_temp.photo(113, 112, true), pg_temp.photo(114), pg_temp.photo(115, 114, true),
        pg_temp.photo(116, gate => 'rejected_personal'), pg_temp.photo(117, 116), pg_temp.photo(301), pg_temp.photo(118, 301), pg_temp.photo(119, 120), pg_temp.photo(120, 119),
-       pg_temp.photo(121, copy => true), pg_temp.photo(122, 111, copy => false), pg_temp.photo(211), pg_temp.photo(212, 211);
+       pg_temp.photo(121, copy => true), pg_temp.photo(122, 111, copy => false), pg_temp.photo(211), pg_temp.photo(212, 211), pg_temp.photo(411), pg_temp.photo(412, 411);
 SELECT pg_temp.session(501, 1, ARRAY[112, 113, 111], 113, kind => 'teardown'), pg_temp.session(502, 1, ARRAY[115]), pg_temp.session(503, 1, ARRAY[116, 117]),
        pg_temp.session(504, 1, ARRAY[118, 119, 120, 121]), pg_temp.session(505, 1, ARRAY[114, 111, 117, 122], 111), pg_temp.session(506, 1, ARRAY[]::int[], auto => false),
        pg_temp.session(507, 1, ARRAY[113], auto => false), pg_temp.session(508, 2, ARRAY[212]), pg_temp.session(509, 1, ARRAY[301, 118]), pg_temp.session(510, 1, ARRAY[]::int[]);
@@ -96,6 +104,11 @@ SELECT pg_temp.ok('a photo that stays on another car does not stand in', pg_temp
 SELECT pg_temp.ok('two copies that name each other, and a copy that names no photo, end with no row', pg_temp.kept(ARRAY[119, 120, 121]) = 'none');
 SELECT pg_temp.ok('a name left behind on a photo that is no copy is not followed', pg_temp.kept(ARRAY[122]) = '122>122');
 SELECT pg_temp.ok('one row for each photo asked, however often it is named', pg_temp.kept(ARRAY[112, 112, 999]) = '112>111');
+DO $$ BEGIN
+  PERFORM setval('public.asked', 100);
+  PERFORM pg_temp.kept(ARRAY[111, 112, 113, 114, 115, 122, 301]);
+END $$;
+SELECT pg_temp.ok('who may open a car is asked once for each car, not once for each photo', (SELECT last_value = 102 FROM public.asked));
 SELECT pg_temp.ok('no photo asked, no row', pg_temp.kept(ARRAY[]::int[]) = 'none' AND (SELECT count(*) = 0 FROM public.vehicle_images_kept(NULL)) AND (SELECT count(*) = 0 FROM public.vehicle_images_kept('{}')));
 SET ROLE anon;
 SELECT pg_temp.ok('a visitor follows a copy whose own row they may not read', (SELECT count(*) = 0 FROM public.vehicle_images WHERE id = pg_temp.i(113)) AND pg_temp.kept(ARRAY[113, 115]) = '113>111 115>114');
@@ -106,19 +119,29 @@ SELECT pg_temp.ok('a session of copies shows the photo that stays', pg_temp.sess
 SELECT pg_temp.ok('the order and the cover of the members carry over, and the count is the photos shown', pg_temp.sessions(1) LIKE '%505:3[114,111,122]111/111%');
 SELECT pg_temp.ok('nothing else is listed: not a session of hidden photos, of loops, of another car''s photos, or of none', pg_temp.sessions(1) = '501:1[111]111/111 502:1[114]114/114 505:3[114,111,122]111/111');
 SELECT pg_temp.ok('sets made by hand come only when asked for, an empty one too', pg_temp.sessions(1, true) = '501:1[111]111/111 502:1[114]114/114 505:3[114,111,122]111/111 506:0[]-/- 507:1[111]111/111');
-SELECT pg_temp.ok('a visitor sees no session of a private car', pg_temp.sessions(2) = 'none');
+SELECT pg_temp.ok('a visitor sees no session of a private car, and learns no step on it', pg_temp.sessions(2) = 'none' AND pg_temp.kept(ARRAY[211, 212]) = 'none');
 SELECT pg_temp.ok('type, label, category and length are kept', (SELECT (session_type_key, session_type_label, session_type_category, duration_minutes) = ('teardown', 'Teardown', 'restoration', 7::numeric)
   FROM public.get_vehicle_sessions(pg_temp.i(9001)) WHERE session_id = pg_temp.i(501)) AND (SELECT (session_type_label, session_type_category) = ('Unclassified', 'documentation')
   FROM public.get_vehicle_sessions(pg_temp.i(9001)) WHERE session_id = pg_temp.i(502)));
 RESET ROLE;
-SET ROLE service_role;
-SELECT pg_temp.ok('who may read the private car sees its session', pg_temp.sessions(2) = '508:1[211]211/211');
+SET ROLE authenticated;
+SET request.jwt.claims = '{"role": "authenticated", "sub": "00000000-0000-4000-8000-000000000701"}';
+SELECT pg_temp.ok('someone else who is signed in sees none of it either', pg_temp.sessions(2) = 'none' AND pg_temp.kept(ARRAY[211, 212]) = 'none');
+SET request.jwt.claims = '{"role": "authenticated", "sub": "00000000-0000-4000-8000-000000000700"}';
+SELECT pg_temp.ok('its owner sees the session', pg_temp.sessions(2) = '508:1[211]211/211' AND pg_temp.kept(ARRAY[211, 212]) = '211>211 212>211');
 RESET ROLE;
+SET ROLE service_role;
+SET request.jwt.claims = '{"role": "service_role"}';
+SELECT pg_temp.ok('so does the server', pg_temp.sessions(2) = '508:1[211]211/211' AND pg_temp.kept(ARRAY[211, 212]) = '211>211 212>211');
+SELECT pg_temp.ok('a deleted car gives nothing to anyone', pg_temp.kept(ARRAY[411, 412]) = 'none');
+RESET ROLE;
+RESET request.jwt.claims;
 
 SELECT pg_temp.ok('the step runs with its own rights and a fixed path, the sessions with the caller''s', (SELECT bool_and(CASE proname WHEN 'vehicle_images_kept' THEN prosecdef ELSE NOT prosecdef END
   AND proconfig IS NOT DISTINCT FROM ARRAY['search_path=""'] AND provolatile = 's') AND count(*) = 2 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname IN ('vehicle_images_kept', 'get_vehicle_sessions')));
-SELECT pg_temp.ok('visitors, members and jobs may call both', (SELECT bool_and(has_function_privilege(r, f, 'execute')) FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r,
-  unnest(ARRAY['public.vehicle_images_kept(uuid[])', 'public.get_vehicle_sessions(uuid,boolean)']) f));
+SELECT pg_temp.ok('visitors, members and jobs may call both, the step by name and not through PUBLIC', (SELECT bool_and(has_function_privilege(r, f, 'execute')) FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r,
+  unnest(ARRAY['public.vehicle_images_kept(uuid[])', 'public.get_vehicle_sessions(uuid,boolean)']) f)
+  AND NOT EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) g WHERE p.oid = 'public.vehicle_images_kept(uuid[])'::regprocedure AND g.grantee = 0));
 
 SET client_min_messages = warning;
 \i supabase/rollbacks/20261231235900_vehicle_images_kept_down.sql

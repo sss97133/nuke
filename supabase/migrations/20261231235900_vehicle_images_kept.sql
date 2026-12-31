@@ -22,15 +22,19 @@ AS $function$
       FROM step s
       JOIN public.vehicle_images n ON n.id = s.next_id AND n.vehicle_id = s.vehicle_id
      WHERE s.is_copy AND s.hops < 8
+  ), car AS MATERIALIZED (
+    -- a photo is as readable as its car: asked once for each car (OFFSET 0 keeps the question from being asked for each photo)
+    SELECT c.vehicle_id FROM (SELECT DISTINCT s.vehicle_id FROM step s OFFSET 0) c WHERE public.data_set_can_read_vehicle(c.vehicle_id)
   )
   SELECT s.image_id, k.id
     FROM step s
+    JOIN car ON car.vehicle_id = s.vehicle_id
     JOIN public.vehicle_images k ON k.id = s.at_id
    WHERE public.vehicle_image_gallery_eligible(k) -- never a copy
 $function$;
 
 COMMENT ON FUNCTION public.vehicle_images_kept(uuid[]) IS
-  'For each photo the photo the gallery shows in its place: itself, or for a marked copy the photo at the end of its duplicate_of chain on the same car. No row when that photo is not in the gallery (vehicle_image_gallery_eligible), is on another car, or the chain names none. Readers join on it instead of dropping a marked copy.';
+  'For each photo the photo the gallery shows in its place: itself, or for a marked copy the photo at the end of its duplicate_of chain on the same car. No row when that photo is not in the gallery (vehicle_image_gallery_eligible), is on another car or on none, when the chain names none, or when the caller may not open the car (data_set_can_read_vehicle). Readers join on it instead of dropping a marked copy.';
 
 REVOKE ALL ON FUNCTION public.vehicle_images_kept(uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.vehicle_images_kept(uuid[]) TO anon, authenticated, service_role;
