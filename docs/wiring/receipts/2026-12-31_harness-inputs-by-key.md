@@ -13,10 +13,15 @@ owner of the tables the same function takes under 2 s, so nothing that runs as t
 **Why.** The function takes ids out of JSON and joins them back to their tables. Under row rules PostgreSQL may use a key's index only when the comparison leaks nothing, and reading a
 value out of JSON does not count as such. So a visitor's call read the whole wire table again for each of 460 wires.
 
-**What changes.** `supabase/migrations/20261231181500_harness_inputs_by_key.sql` looks each row up by its key, one small query per row. On a copy with the live row rules a visitor waits
-0.25 s in place of 3.0 s today, and in place of 5.4 s with the next design entered. The answer is the same to the byte, for the owner and for a visitor.
+**What changes.** `supabase/migrations/20261231181500_harness_inputs_by_key.sql` takes each id out of JSON first and then looks the row up by it, one small query per row. On a copy with
+the live row rules, measured one after the other, a visitor waits 0.13 s in place of 1.5 s today, and in place of 2.8 s with the next design entered. The answer is the same to the byte,
+for the owner and for a visitor.
+
+**Seen on the way.** With the id taken out inside the lookup, PostgreSQL 17.6 (live) and 17.9 use the key's index and 17.12 reads the whole table again. The contract runs on 17.12, so it
+noticed; the page would have stopped opening again with a later update of the database.
 
 **What stays.** Row rules, grants and the contract of the answer. The body that ran live was in no migration; it is kept as the undo.
 
 **Checks.** `supabase/sql/test_harness_inputs_by_key.sql`, on invented rows: the same answers as before for every car, the private one too, and no table read more than a few times over by
-one visitor. 16 single faults were planted: 12 were noticed, and the other 4 cannot change an answer or a cost.
+one visitor. 24 single changes were planted on PostgreSQL 17.12: 14 were noticed, among them every way of taking an id out inside the lookup, and the other 10 change neither an answer
+nor what is read.

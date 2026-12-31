@@ -3,10 +3,11 @@
 -- WHY   The wiring page asks harness_source_workspace, and that harness_model_inputs. For the one car with a whole harness it ran into the 15 s a visitor has (2026-12-31
 --       10:12Z, four calls of four), and the page stayed on "Reading the physical wiring model"; run as the owner of the tables it takes under 2 s. The function joins the
 --       rows of the graph back to their tables by an id it takes out of JSON. Under row rules PostgreSQL may not use a key's index for that, because reading a value out of
---       JSON is not leakproof, so it read the whole wire table again, rules and all, for every wire: 460 times 3,648 rows. On a copy with the live rules a visitor waits
---       3.0 s against 0.24 s, and 5.4 s with the next design in.
--- SHAPE Each of the six lookups is now a query of its own per row (LATERAL, fenced by OFFSET 0): the id is a plain value by then, and the key's index serves it. On the copy a
---       visitor waits 0.25 s in both cases, and the answer is the same to the byte as before, for the owner and for a visitor.
+--       JSON is not leakproof, so it read the whole wire table again, rules and all, for every wire: 460 times 3,648 rows.
+-- SHAPE The id is taken out of JSON first, in a step of its own (fenced by OFFSET 0), and each of the six lookups is a query of its own per row (LATERAL, fenced too) that
+--       is handed the plain id: the key's index serves it. The fence on the ids is what counts: with the id taken out inside the lookup, 17.6, which runs live, uses the
+--       index and 17.12 does not. On a copy with the live rules, one after the other, a visitor waits 0.13 s in place of 1.5 s, and 0.13 s in place of 2.8 s with the next design in. The answer is
+--       the same to the byte as before, for the owner and for a visitor.
 -- RULES No grant and no row rule changes. The body this replaces ran live but was in no migration (scripts/ci/function-drift-accepted.tsv); it is in the undo file.
 -- Contract: supabase/sql/test_harness_inputs_by_key.sql. Undo: supabase/rollbacks/20261231181500_harness_inputs_by_key_down.sql.
 
@@ -36,8 +37,8 @@ WITH raw AS MATERIALIZED (SELECT CASE WHEN public.harness_model_visible(p_vehicl
 c AS MATERIALIZED (
  SELECT a.x || jsonb_build_object('system_category',vc.system_category,
   'from_endpoint_id',vc.from_endpoint_id,'to_endpoint_id',vc.to_endpoint_id) AS x
- FROM raw CROSS JOIN LATERAL jsonb_array_elements(g->'circuits') a(x)
- LEFT JOIN LATERAL (SELECT w.* FROM public.vehicle_custom_circuits w WHERE w.id=(a.x->>'id')::uuid
+ FROM (SELECT o.x,(o.x->>'id')::uuid AS id FROM raw CROSS JOIN LATERAL jsonb_array_elements(g->'circuits') o(x) OFFSET 0) a
+ LEFT JOIN LATERAL (SELECT w.* FROM public.vehicle_custom_circuits w WHERE w.id=a.id
   AND EXISTS(SELECT FROM public.vehicle_wiring_overlays vo WHERE vo.id=w.overlay_id AND vo.vehicle_id=p_vehicle_id) OFFSET 0) vc ON true
  WHERE a.x->>'design_status'='decided' AND NOT coalesce((a.x->>'is_superseded')::boolean,false)),
 c_id_map AS MATERIALIZED (
@@ -51,8 +52,8 @@ s AS MATERIALIZED (
    OR hs.measured_length_ft IS NOT NULL OR hs.measured_at IS NOT NULL
    OR coalesce(vc.build_state,'uncut')<>'uncut' OR to_jsonb(vc)->>'measured_length_ft' IS NOT NULL
    OR hs.vehicle_custom_circuit_id IN (SELECT circuit_id FROM progressed_circuits)) AS x
- FROM raw CROSS JOIN LATERAL jsonb_array_elements(g->'segments') a(x)
- LEFT JOIN LATERAL (SELECT h.* FROM public.harness_segments h WHERE h.id=(a.x->>'id')::uuid AND h.vehicle_id=p_vehicle_id OFFSET 0) hs ON true
+ FROM (SELECT o.x,(o.x->>'id')::uuid AS id FROM raw CROSS JOIN LATERAL jsonb_array_elements(g->'segments') o(x) OFFSET 0) a
+ LEFT JOIN LATERAL (SELECT h.* FROM public.harness_segments h WHERE h.id=a.id AND h.vehicle_id=p_vehicle_id OFFSET 0) hs ON true
  LEFT JOIN LATERAL (SELECT w.* FROM public.vehicle_custom_circuits w WHERE w.id=hs.vehicle_custom_circuit_id
   AND EXISTS (SELECT FROM public.vehicle_wiring_overlays vo WHERE vo.id=w.overlay_id AND vo.vehicle_id=p_vehicle_id) OFFSET 0) vc ON true
  WHERE a.x->>'design_status'='decided' AND coalesce((a.x->>'in_current_plan')::boolean,true)
@@ -70,8 +71,8 @@ t AS MATERIALIZED (
   'wedge_lock_catalog_id',wt.wedge_lock_catalog_id,'wedge_lock_pn',wt.wedge_lock_pn,
   'boot_catalog_id',wt.boot_catalog_id,'boot_pn',wt.boot_pn,
   'is_superseded',wt.is_superseded,'superseded_by',wt.superseded_by) AS x
- FROM raw CROSS JOIN LATERAL jsonb_array_elements(g->'terminations') a(x)
- LEFT JOIN LATERAL (SELECT e.* FROM public.wire_termination_specs e WHERE e.id=(a.x->>'id')::uuid AND e.vehicle_id=p_vehicle_id OFFSET 0) wt ON true
+ FROM (SELECT o.x,(o.x->>'id')::uuid AS id FROM raw CROSS JOIN LATERAL jsonb_array_elements(g->'terminations') o(x) OFFSET 0) a
+ LEFT JOIN LATERAL (SELECT e.* FROM public.wire_termination_specs e WHERE e.id=a.id AND e.vehicle_id=p_vehicle_id OFFSET 0) wt ON true
  WHERE (SELECT m FROM s_term_map) ? (a.x->>'id')),
 t_ep_map AS MATERIALIZED (
  SELECT coalesce(jsonb_object_agg(x->>'endpoint_id', true), '{}'::jsonb) AS m
@@ -92,8 +93,8 @@ unattached AS MATERIALIZED (
   AND EXISTS(SELECT FROM public.harness_designs hd WHERE hd.id=e.design_id AND hd.vehicle_id=p_vehicle_id) OFFSET 0) he ON true),
 qualified_endpoints AS MATERIALIZED (
  SELECT a.x||jsonb_build_object('design_status',he.design_status,'is_superseded',he.is_superseded,'superseded_by',he.superseded_by) AS x
- FROM raw CROSS JOIN LATERAL jsonb_array_elements(g->'endpoints') a(x)
- LEFT JOIN LATERAL (SELECT e.* FROM public.harness_endpoints e WHERE e.id=(a.x->>'id')::uuid
+ FROM (SELECT o.x,(o.x->>'id')::uuid AS id FROM raw CROSS JOIN LATERAL jsonb_array_elements(g->'endpoints') o(x) OFFSET 0) a
+ LEFT JOIN LATERAL (SELECT e.* FROM public.harness_endpoints e WHERE e.id=a.id
   AND EXISTS(SELECT FROM public.harness_designs hd WHERE hd.id=e.design_id AND hd.vehicle_id=p_vehicle_id) OFFSET 0) he ON true),
 splices AS MATERIALIZED (
  SELECT jsonb_build_object('id',sp.id,'endpoint_id',sp.endpoint_id,'placement',sp.placement,'cavity',sp.cavity,

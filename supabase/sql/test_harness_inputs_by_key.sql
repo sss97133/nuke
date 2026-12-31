@@ -73,6 +73,7 @@ DO $$ BEGIN RAISE EXCEPTION 'A body it was not written on was let through'; END 
 -- What one read costs a visitor: rows read from each table, in tables full. The planner gets no hash or merge join and keeps no copy in memory,
 -- and a look by key costs it nothing (in a table this small it would otherwise read the whole of it by choice), so that a join it may not serve by a key shows.
 -- Rows read in full count on the table, rows read through an index count on that index.
+-- (An id taken out of JSON inside the lookup shows only on a newer server: 17.6 and 17.9 serve it by the key, 17.12 does not.)
 CREATE FUNCTION public.by_key_rows(p_rel text) RETURNS bigint LANGUAGE sql VOLATILE AS $$
  SELECT pg_stat_get_xact_tuples_returned(c.oid)+pg_stat_get_xact_tuples_fetched(c.oid)+coalesce((SELECT sum(pg_stat_get_xact_tuples_fetched(i.indexrelid)) FROM pg_index i WHERE i.indrelid=c.oid),0)::bigint
  FROM pg_class c WHERE c.oid=('public.'||p_rel)::regclass
