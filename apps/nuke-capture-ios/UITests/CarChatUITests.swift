@@ -64,7 +64,7 @@ final class CarChatUITests: XCTestCase {
     func testTheGarageCardOpensTheSameChats() {
         let app = launch("1", page: false)
         let garage = app.tabBars.buttons["Garage"].firstMatch; XCTAssertTrue(garage.waitForExistence(timeout: 30)); garage.tap()
-        let card = any("garage.vehicle.profile.00000000-0000-4000-8000-00000000c001", app); reach(card, app); card.press(forDuration: 1.2)
+        let card = app.staticTexts["1973 Fixture Coupe"].firstMatch; reach(card, app); card.press(forDuration: 1.2)
         let ask = app.buttons["Ask this car's agent"].firstMatch; XCTAssertTrue(ask.waitForExistence(timeout: 10), app.debugDescription); ask.tap()
         let old = any("chats.00000000-0000-4000-8000-0000000ca702", app); XCTAssertTrue(old.waitForExistence(timeout: 15), app.debugDescription); keep("From the garage", app)
         app.buttons["Done"].firstMatch.tap(); XCTAssertTrue(waitForHittable(garage))
