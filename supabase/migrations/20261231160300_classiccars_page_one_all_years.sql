@@ -5,7 +5,8 @@
 --   which stopped on 2026-12-23: 43 of the 113 ads it brought from 14 to 23 December were outside those years.
 -- Same job, same hour, same number of requests: only the address changes. Pages 2 and 3 (19ea7ddf, b065cb8d) keep 1960-1999
 --   until page 1 has been read twice. Not known yet: that the site answers this address as it answers the old one. A refusal
---   shows in error_count and last_error of the row, and the feed then backs off by itself.
+--   ends the poll without a second request, is written to last_error as "blocked by site", and the feed waits 6 hours, longer after
+--   each further refusal, at most 24 (poll-listing-feeds, #6055).
 -- Undo, and what to do at a refusal: set feed_url back to https://classiccars.com/listings/find/1960-1999?sort=recent&p=1.
 BEGIN;
 SET LOCAL statement_timeout = '5s';
