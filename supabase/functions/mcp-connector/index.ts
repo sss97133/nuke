@@ -471,7 +471,7 @@ const TOOLS: ToolDef[] = [
     name: "get_vehicle",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Get Vehicle Detail" },
     description:
-      "Get a vehicle profile by ID. Returns identity (year/make/model/VIN), pricing, location, images, and summary counts for observations, events, and images.",
+      "Get a vehicle profile by ID. Returns identity (year/make/model/VIN), pricing, location, images, and summary counts for observations, events, and images. A price of kind ask is what is asked now only while price.live is true; with false it was asked last, and the ad is no longer up.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1780,7 +1780,7 @@ async function priceFacts(supabase: ReturnType<typeof sb>, vid: string) {
     kind: modeled ? null : r.price_kind,
     amount: modeled ? null : r.price_amount,
     as_of: modeled ? null : r.price_as_of,
-    live: r.price_live,
+    live: r.price_live, // of the kind above: the lot is open, or the ad that asks this price is up (false: asked last; null: unknown)
     outcome: r.outcome,
     sold: r.sold_basis ? { amount: r.sold_amount, on: r.sold_on, basis: r.sold_basis, from: r.sold_amount_from } : null,
     ask: r.ask_amount != null ? { amount: r.ask_amount, as_of: r.ask_as_of } : null,

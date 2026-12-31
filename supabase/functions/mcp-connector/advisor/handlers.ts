@@ -163,7 +163,7 @@ async function priceFacts(sb: AdvisorDb, vid: string) {
     kind: modeled ? null : r.price_kind,
     amount: modeled ? null : r.price_amount,
     as_of: modeled ? null : r.price_as_of,
-    live: r.price_live,
+    live: r.price_live, // of the kind above: the lot is open, or the ad that asks this price is up (false: asked last; null: unknown)
     outcome: r.outcome,
     sold: r.sold_basis
       ? { amount: r.sold_amount, on: r.sold_on, basis: r.sold_basis, from: r.sold_amount_from }
@@ -1281,10 +1281,10 @@ async function handleFindListings(
     const id = String(v.id);
     const fact = facts.get(id);
     const verified = lastVerifiedAt(v);
-    // vehicle_price_facts.price_live is only true for sale_status=auction_live — not a
-    // general ask freshness signal. Ask staleness is listing-clock based.
-    const stale = isStaleVerified(verified, staleAfterDays);
-    const auctionLive = fact?.price_live === true || String(v.sale_status || "") === "auction_live";
+    // vehicle_price_facts.price_live speaks of the price's own kind: an open lot for a bid, an ad that is
+    // up for an ask. An ask whose ad is no longer up is as stale as an old listing clock.
+    const stale = isStaleVerified(verified, staleAfterDays) || (fact?.price_kind === "ask" && fact.price_live === false);
+    const auctionLive = (fact?.price_kind === "bid" && fact.price_live === true) || String(v.sale_status || "") === "auction_live";
     // Prefer price_kind=ask; if facts say sold, this is not a live listing.
     if (fact?.price_kind === "sold" || fact?.sold_basis) {
       staleSkipped++;
@@ -1321,7 +1321,7 @@ async function handleFindListings(
           confidence_basis: "source_trust",
           citations: [cit],
           note: stale
-            ? "STALE ask — last_verified_at older than threshold; not a confirmed current offer"
+            ? "STALE ask — its ad is no longer up, or last_verified_at is older than the threshold; not a confirmed current offer"
             : priceKind === "ask"
             ? "Asking price (not a sale)"
             : "Live auction high bid (not a sale)",

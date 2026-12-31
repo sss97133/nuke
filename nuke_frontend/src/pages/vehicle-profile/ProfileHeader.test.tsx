@@ -333,6 +333,10 @@ it.each(['seen', 'unseen', 'ended'] as const)('says what became of the ad behind
   expect(priceKindLabel(priceForProfile(fact, fixture.read))).toBe(past ? 'Last ask' : 'Asking');
   expect(priceForProfile({ ...fact, price_amount: 5000 }, fixture.read)?.ask_past).toBeUndefined();
   expect(priceForProfile({ ...fact, price_kind: 'sold' }, fixture.read)?.ask_past).toBeUndefined();
+  // The header's word holds without an ad to name, and for its own car only.
+  head.header_form = null;
+  expect(priceKindLabel(priceForProfile(fact, fixture.read))).toBe(past ? 'Last ask' : 'Asking');
+  expect(priceForProfile({ ...fact, vehicle_id: 'a0b14222-7d82-4a46-9eb3-4629c8b88199' }, fixture.read)?.ask_past).toBeUndefined();
 
   // Another car, another rule, a state we do not know or that the label contradicts, a day still ahead, two headers: nothing is said.
   expect(adAsk(fixture.read, { id: 'a0b14222-7d82-4a46-9eb3-4629c8b88199' })).toBeNull();
