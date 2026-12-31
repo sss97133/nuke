@@ -19,7 +19,8 @@ const dayOf = (d: string | null | undefined) => (/^\d{4}-\d{2}-\d{2}/.test(d ?? 
 
 export function hasCitedPrice(meta: unknown): boolean {
   const list = (meta as { sale_provenance_corrections?: unknown } | null)?.sale_provenance_corrections;
-  return Array.isArray(list) && list.some((c) => c?.field === "sale_price");
+  // a cited currency cites its amount too: the source prints both
+  return Array.isArray(list) && list.some((c) => c?.field === "sale_price" || (c?.field === "sale_price_currency" && c.corrected != null));
 }
 
 export function lotSaleForCar(car: CarSale | null | undefined, lot: LotSale): Record<string, unknown> {

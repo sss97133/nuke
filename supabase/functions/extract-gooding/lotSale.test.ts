@@ -64,3 +64,9 @@ Deno.test("cab-api-sync drops the sale columns the rule refuses and leaves a liv
   eq(await run(car(43000, "2025-07-15"), { sale_status: "not_sold", auction_outcome: "reserve_not_met" }, { ...lot, sold: false }), {});
   eq(await run(car(43000, "2025-07-15"), { sale_status: "auction_live" }, { ...lot, sold: false, ended: false }), { sale_status: "auction_live" });
 });
+
+Deno.test("a cited currency protects the amount beside it; a currency taken back does not", () => {
+  const money = (corrected: string | null) => ({ sale_provenance_corrections: [{ field: "sale_price_currency", original: null, corrected }] });
+  eq(lotSaleForCar(car(75000, "2018-08-03", money("EUR")), sold(104500, "2018-08-03", true)), {});
+  eq(lotSaleForCar(car(75000, "2018-08-03", money(null)), sold(104500, "2018-08-03", true)).sale_price, 104500);
+});
