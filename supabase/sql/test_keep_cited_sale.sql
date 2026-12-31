@@ -1,0 +1,165 @@
+-- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_keep_cited_sale -f this-file.sql
+-- Contract for 20261231113000_keep_cited_sale.sql, through the live sale writer, the live guards and the BaT result trigger:
+-- a cited sale amount is replaced only by the writer or by a later sale with its own day; the rest of a refused write lands, and
+-- the refusal is counted with the writer's name.
+\set ON_ERROR_STOP on
+DO $$ BEGIN
+ IF current_database() NOT LIKE 'dm_refinement_%'
+   OR current_setting('server_version_num')::int / 10000 <> 17
+   OR EXISTS(SELECT 1 FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind IN ('r','p','v','m')) THEN
+ RAISE EXCEPTION 'Requires an empty disposable PG17 dm_refinement_* database'; END IF;
+END $$;
+SET statement_timeout='30s';
+SET lock_timeout='3s';
+SET TimeZone='UTC';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
+END $$;
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('test.uid', true), '')::uuid $$;
+-- guardrail-allow(center-key-fk): vehicle_observations.vehicle_id: disposable test fixture
+-- guardrail-allow(center-key-fk): auction_events.vehicle_id: disposable test fixture
+CREATE TABLE public.vehicles(
+  id uuid PRIMARY KEY,
+  sale_price integer, sale_status text, auction_outcome text, reserve_status text,
+  high_bid integer, winning_bid integer, bat_sold_price numeric, sold_price integer,
+  sale_date date, bat_sale_date date, auction_end_date text,
+  bat_buyer text, bat_seller text, seller_name text,
+  canonical_platform text, platform_source text, msrp numeric, msrp_source text, listing_kind text,
+  year integer, make text, model text, bat_auction_url text, asking_price numeric,
+  interior_color text, color text, provenance_metadata jsonb,
+  discovery_url text, auction_source text, normalized_model text, normalized_series text,
+  listing_url text, deleted_at timestamptz, sale_price_currency text, extractor_version text,
+  sale_price_usd numeric, sale_price_fx_rate numeric, sale_price_fx_date date, sale_price_fx_source text, sale_price_fx_provider text, updated_at timestamptz);
+CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid, is_superseded boolean);
+CREATE TABLE public.auction_events(
+  id uuid PRIMARY KEY, vehicle_id uuid, source text, source_url text, outcome text,
+  high_bid numeric, winning_bid numeric, winning_bidder text, raw_data jsonb, auction_end_date timestamptz);
+CREATE TABLE public.done_checks(key text PRIMARY KEY, expectation text, count_sql text, said_done_in text, stall_days integer, closed_at timestamptz, closed_reason text);
+CREATE FUNCTION public.auto_normalize_vehicle_model() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+\ir helpers/sale_writers_live_20261224.sql
+\ir ../migrations/20261018041000_project_bat_result_to_vehicle.sql
+\ir ../migrations/20261018042000_project_bat_result_latest_lot_only.sql
+\ir ../migrations/20261018043000_project_bat_result_other_source_stands.sql
+
+CREATE FUNCTION pg_temp.ok(label text, condition boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
+  IF condition IS NOT TRUE THEN RAISE EXCEPTION 'FAILED: %', label; END IF; RAISE NOTICE 'ok %', label; END $$;
+CREATE FUNCTION pg_temp.u(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('10000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
+CREATE FUNCTION pg_temp.e(n integer) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('20000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
+CREATE FUNCTION pg_temp.car(n integer) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT concat_ws('|', coalesce(sale_price::text, '-'), coalesce(sale_date::text, '-'), coalesce(sale_status, '-')) FROM vehicles WHERE id = pg_temp.u(n) $$;
+-- a car whose amount was corrected to p_price with a citation of p_ref
+CREATE FUNCTION pg_temp.cited(n integer, p_was integer, p_price integer, p_day date, p_ref text, p_page text DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
+  INSERT INTO vehicles (id, sale_price, sale_date, sale_status, listing_url, extractor_version) VALUES (pg_temp.u(n), p_was, p_day, 'sold', p_page, 'old-importer');
+  PERFORM correct_vehicle_sale_provenance_batch(jsonb_build_array(jsonb_build_object('vehicle_id', pg_temp.u(n),
+    'source', jsonb_build_object('type', 'page', 'ref', p_ref, 'run_id', 'contract'),
+    'corrections', jsonb_build_object('sale_price', jsonb_build_object('value', p_price, 'expected', p_was)))), 'contract', 'the page says so');
+END $$;
+CREATE FUNCTION pg_temp.lot(n integer, p_car integer, p_page text, p_price numeric, p_day text) RETURNS jsonb LANGUAGE plpgsql AS $$ BEGIN
+  INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, high_bid, winning_bid, raw_data, auction_end_date)
+  VALUES (pg_temp.e(n), pg_temp.u(p_car), 'bat', p_page, 'sold', p_price, p_price, '{}', p_day::timestamptz);
+  RETURN project_bat_result_to_vehicle(pg_temp.e(n)); END $$;
+
+-- What is there today: an uncited older sale replaces the cited one, and a lot's own page no longer protects its correction.
+SELECT pg_temp.cited(90, 100, 550000, '2025-03-01', 'https://bringatrailer.com/listing/before');
+UPDATE vehicles SET sale_price = 687500, extractor_version = 'imp:2' WHERE id = pg_temp.u(90);
+SELECT pg_temp.ok('before: the cited amount is overwritten', pg_temp.car(90) = '687500|2025-03-01|sold');
+SELECT pg_temp.cited(91, 18000, 7400, '2025-06-20', 'https://bringatrailer.com/listing/own', 'https://bringatrailer.com/listing/own');
+SELECT pg_temp.lot(91, 91, 'https://bringatrailer.com/listing/own', 18000, '2025-06-20 18:00Z');
+SELECT pg_temp.ok('before: the lot row undoes a correction cited to its own page', pg_temp.car(91) = '18000|2025-06-20|sold');
+
+\ir ../migrations/20261231113000_keep_cited_sale.sql
+\ir ../migrations/20261231113000_keep_cited_sale.sql
+
+-- An older sale of another house: 550,000 of 2025 is cited, the importer brings 687,500 of 2011.
+SELECT pg_temp.cited(1, 100, 550000, '2025-03-01', 'https://bringatrailer.com/listing/a');
+UPDATE vehicles SET sale_price = 687500, sale_date = '2011-08-20', sale_status = 'sold', color = 'Red', extractor_version = 'imp:2' WHERE id = pg_temp.u(1);
+SELECT pg_temp.ok('an older sale is refused and the rest of the write lands', pg_temp.car(1) = '550000|2025-03-01|sold'
+  AND (SELECT color = 'Red' AND extractor_version = 'imp:2' FROM vehicles WHERE id = pg_temp.u(1)));
+UPDATE vehicles SET sale_price = 687500 WHERE id = pg_temp.u(1);
+SELECT pg_temp.ok('an amount without its day is refused', pg_temp.car(1) = '550000|2025-03-01|sold');
+UPDATE vehicles SET sale_price = 687500, sale_date = '2011-08-20' WHERE id = pg_temp.u(1);
+SELECT pg_temp.ok('the refusal names the writer and counts the tries', (SELECT writer = 'imp:2' AND times = 2 AND kept_price = 550000 AND kept_by = 'contract' AND NOT signed_in
+  FROM cited_sale_refusals WHERE vehicle_id = pg_temp.u(1) AND offered_day = '2011-08-20'));
+
+-- A later sale of another house: 75,000 of 2017 is cited, the importer brings 104,500 of 2018.
+SELECT pg_temp.cited(2, 100, 75000, '2017-05-10', 'https://bringatrailer.com/listing/b');
+UPDATE vehicles SET sale_price = 104500 WHERE id = pg_temp.u(2);
+SELECT pg_temp.ok('a later sale without its day is refused', pg_temp.car(2) = '75000|2017-05-10|sold');
+UPDATE vehicles SET sale_price = 104500, sale_date = '2017-05-12' WHERE id = pg_temp.u(2);
+SELECT pg_temp.ok('two days later is the same sale', pg_temp.car(2) = '75000|2017-05-10|sold');
+UPDATE vehicles SET sale_price = 104500, sale_date = '2018-08-01', sale_status = 'sold' WHERE id = pg_temp.u(2);
+SELECT pg_temp.ok('a later sale brings amount and day together', pg_temp.car(2) = '104500|2018-08-01|sold');
+UPDATE vehicles SET sale_price = 104501 WHERE id = pg_temp.u(2);
+SELECT pg_temp.ok('that sale carries no citation and stays open', pg_temp.car(2) = '104501|2018-08-01|sold');
+
+-- 7,400 is cited to another page; the car's BaT lot row holds 18,000.
+SELECT pg_temp.cited(3, 18000, 7400, '2025-06-20', 'https://other.example/record', 'https://bringatrailer.com/listing/c');
+SELECT pg_temp.lot(3, 3, 'https://bringatrailer.com/listing/c', 18000, '2025-06-20 18:00Z') ->> 'status' AS st \gset
+SELECT pg_temp.ok('same lot, citation of another page', :'st'
+  IN ('later_other_source', 'cited_price_stands')
+  AND pg_temp.car(3) = '7400|2025-06-20|sold');
+SELECT pg_temp.cited(4, 18000, 7400, '2025-06-20', 'https://bringatrailer.com/listing/d', 'https://bringatrailer.com/listing/d');
+SELECT pg_temp.lot(4, 4, 'https://bringatrailer.com/listing/d', 18000, '2025-06-20 18:00Z') ->> 'status' AS st \gset
+SELECT pg_temp.ok('same lot, citation of its own page', :'st' = 'cited_price_stands'
+  AND pg_temp.car(4) = '7400|2025-06-20|sold');
+SELECT pg_temp.cited(5, 18000, 7400, '2023-06-20', 'https://bringatrailer.com/listing/e', 'https://bringatrailer.com/listing/e');
+SELECT pg_temp.lot(5, 5, 'https://bringatrailer.com/listing/e', 18000, '2025-06-20 18:00Z') ->> 'status' AS st \gset
+SELECT pg_temp.ok('a later lot replaces it, amount and day together', :'st' = 'current'
+  AND pg_temp.car(5) = '18000|2025-06-20|sold');
+UPDATE auction_events SET high_bid = 18500, winning_bid = 18500 WHERE id = pg_temp.e(5);
+SELECT project_bat_result_to_vehicle(pg_temp.e(5));
+SELECT pg_temp.ok('a new reading of the same result row still moves its own amount', pg_temp.car(5) = '18500|2025-06-20|sold');
+INSERT INTO vehicles (id, sale_price, sale_date, sale_status, listing_url) VALUES (pg_temp.u(6), 5000, '2026-02-01', 'sold', 'https://bringatrailer.com/listing/f');
+SELECT pg_temp.lot(6, 6, 'https://bringatrailer.com/listing/f', 9000, '2024-02-01 18:00Z') ->> 'status' AS st \gset
+SELECT pg_temp.ok('an older lot never goes over a later sale, cited or not', :'st' = 'car_has_newer_sale'
+  AND pg_temp.car(6) = '5000|2026-02-01|sold');
+
+-- What still passes.
+SELECT correct_vehicle_sale_provenance_batch(jsonb_build_array(jsonb_build_object('vehicle_id', pg_temp.u(1), 'source', jsonb_build_object('type', 'page', 'ref', 'r', 'run_id', 'x'),
+  'corrections', jsonb_build_object('sale_price', jsonb_build_object('value', 540000, 'expected', 550000)))), 'contract', 'read again');
+SELECT pg_temp.ok('the writer corrects a cited amount', pg_temp.car(1) = '540000|2025-03-01|sold');
+UPDATE vehicles SET sale_status = 'auction_live' WHERE id = pg_temp.u(1);
+SELECT pg_temp.ok('a sold car can be offered again', pg_temp.car(1) = '540000|2025-03-01|auction_live');
+SELECT pg_temp.cited(7, 100, 9000, NULL, 'https://other.example/7');
+UPDATE vehicles SET sale_date = '2024-01-05' WHERE id = pg_temp.u(7);
+SELECT pg_temp.ok('an empty day is filled', pg_temp.car(7) = '9000|2024-01-05|sold');
+UPDATE vehicles SET sale_date = '2024-03-05' WHERE id = pg_temp.u(7);
+SELECT pg_temp.ok('a day alone does not move', pg_temp.car(7) = '9000|2024-01-05|sold');
+UPDATE vehicles SET sale_price = NULL, sale_date = NULL, sale_status = 'not_sold' WHERE id = pg_temp.u(7);
+SELECT pg_temp.ok('nothing empties it', pg_temp.car(7) = '9000|2024-01-05|sold');
+UPDATE vehicles SET sale_price_currency = 'EUR' WHERE id = pg_temp.u(7);
+SELECT pg_temp.ok('the currency is part of the sale', (SELECT sale_price_currency IS NULL FROM vehicles WHERE id = pg_temp.u(7)));
+UPDATE vehicles SET sale_price = 1, provenance_metadata = '{"importer": true}' WHERE id = pg_temp.u(7);
+UPDATE vehicles SET sale_price = 1 WHERE id = pg_temp.u(7);
+SELECT pg_temp.ok('a refused write does not take the citation with it', pg_temp.car(7) = '9000|2024-01-05|sold'
+  AND (SELECT provenance_metadata ? 'importer' FROM vehicles WHERE id = pg_temp.u(7)));
+
+-- Who wrote it: a SQL function by its name, a job by app.writer, a person as signed in.
+CREATE FUNCTION public.some_importer(p uuid) RETURNS void LANGUAGE plpgsql AS $$ BEGIN UPDATE vehicles SET sale_price = 2 WHERE id = p; END $$;
+SELECT some_importer(pg_temp.u(7));
+SET app.writer = 'job:x'; UPDATE vehicles SET sale_price = 3 WHERE id = pg_temp.u(7); RESET app.writer;
+SET test.uid = '30000000-0000-0000-0000-000000000001'; UPDATE vehicles SET sale_price = 4 WHERE id = pg_temp.u(7); RESET test.uid;
+SELECT pg_temp.ok('the writer is named', (SELECT array_agg(writer || ':' || offered_price || ':' || signed_in ORDER BY offered_price)
+  FROM cited_sale_refusals WHERE vehicle_id = pg_temp.u(7) AND offered_price BETWEEN 2 AND 4) = ARRAY['some_importer:2:false', 'job:x:3:false', 'old-importer:4:true']);
+
+-- A log that cannot be written never stops the write.
+ALTER TABLE cited_sale_refusals ADD CONSTRAINT broken CHECK (offered_price <> 5);
+UPDATE vehicles SET sale_price = 5, color = 'Blue' WHERE id = pg_temp.u(7);
+SELECT pg_temp.ok('the write lands without the log', pg_temp.car(7) = '9000|2024-01-05|sold' AND (SELECT color = 'Blue' FROM vehicles WHERE id = pg_temp.u(7)));
+
+SELECT pg_temp.ok('it runs before every other sale trigger', (SELECT min(tgname) = 'trg_01_keep_cited_sale' FROM pg_trigger
+  WHERE tgrelid = 'public.vehicles'::regclass AND NOT tgisinternal AND tgtype & 2 = 2));
+SELECT pg_temp.ok('the log is closed to visitors', NOT has_table_privilege('anon', 'public.cited_sale_refusals', 'SELECT')
+  AND NOT has_table_privilege('authenticated', 'public.cited_sale_refusals', 'SELECT') AND has_table_privilege('service_role', 'public.cited_sale_refusals', 'SELECT'));
+DO $$ DECLARE r record; BEGIN
+  EXECUTE (SELECT count_sql FROM done_checks WHERE key = 'cited-sales-not-overwritten') INTO r;
+  PERFORM pg_temp.ok('the daily count reads it', r.left_n = 3 AND r.of_n = 3);
+END $$;
+
+\ir ../rollbacks/20261231113000_keep_cited_sale_down.sql
+UPDATE vehicles SET sale_price = 6 WHERE id = pg_temp.u(7);
+SELECT pg_temp.ok('the rollback opens it again and keeps the log', pg_temp.car(7) = '6|2024-01-05|sold' AND (SELECT count(*) > 0 FROM cited_sale_refusals));
+\echo PASS keep_cited_sale
