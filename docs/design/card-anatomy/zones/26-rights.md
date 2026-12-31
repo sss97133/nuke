@@ -114,7 +114,7 @@ Rows above are the 23 full sheets. On the 59 difference sheets that carry it: BW
 Ink, on the border or the plate.
 
 <details>
-<summary>As drawn piece by piece: 38 pieces</summary>
+<summary>As drawn piece by piece: 39 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -156,6 +156,7 @@ Ink, on the border or the plate.
 | F35, The pearl full picture, 2026 | Rights line | 18.6, 86, 25.9 x 1.2 | who owns what; printed on the border | - |
 | F36, The painted full picture, 2026 | Rights line | 18.6, 86, 25.9 x 1.2 | who owns what; printed on the border | - |
 | F37, The three-colour card, 2026 | Rights line | 18.6, 86.2, 25.9 x 1.2 | printed in the frame colour at half strength: it almost sinks into the ground | - |
+| F38, The dark metal full picture, 2026 | Rights line | 18.6, 86, 25.9 x 1.2 | who owns what; printed on the border | - |
 
 </details>
 

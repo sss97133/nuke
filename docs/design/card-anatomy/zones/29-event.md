@@ -78,7 +78,7 @@ Rows above are the 23 full sheets. On the 0 difference sheets that carry it: non
 Flat ink, printed last. It does not change when the card is tilted ([fabrication 1.3](../reference/fabrication.md)). The older PRERELEASE mark is a foil word on the picture ([rarity and marks 4](../reference/rarity-and-marks.md)).
 
 <details>
-<summary>As drawn piece by piece: 36 pieces</summary>
+<summary>As drawn piece by piece: 37 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -116,8 +116,9 @@ Flat ink, printed last. It does not change when the card is tilted ([fabrication
 | F32, The class card, 2026 | Event stamp (loose variant) | 49.6, 37, 10 x 10 | laid on last, half on the picture and half on the border; our own mark | solid ink over white, laid on last: no film, no texture |
 | F33, The resource card, 2026 | Event stamp (loose variant) | 49.6, 71.2, 8.8 x 8.8 | laid on last, half on the picture and half on the border; our own mark | solid ink over white, laid on last: no film, no texture |
 | F34, The full-picture twin class, 2026 | Event stamp (loose variant) | 49.6, 33.4, 10 x 10 | laid on last, half on the picture and half on the border; our own mark | solid ink over white, laid on last: it never changes with the light |
-| F35, The pearl full picture, 2026 | Event stamp (loose variant) | 49.6, 33.4, 10 x 10 | laid on last, half on the picture and half on the border; our own mark | solid ink in five colours, laid on last |
+| F35, The pearl full picture, 2026 | Event stamp (loose variant) | 49.8, 35.7, 10 x 10 | laid on last, half on the picture and half on the border; our own mark | solid ink in five colours, laid on last |
 | F36, The painted full picture, 2026 | Event stamp (loose variant) | 49.6, 39.4, 10 x 10 | laid on last, half on the picture and half on the border; our own mark | solid ink over white, last |
+| F38, The dark metal full picture, 2026 | Event stamp (loose variant) | 49.8, 39.2, 10 x 10 | laid on last, half on the picture and half on the border; our own mark | solid ink in five colours, laid on last |
 
 </details>
 

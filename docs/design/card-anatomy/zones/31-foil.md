@@ -60,7 +60,7 @@ Spread over the 6 upright Pokémon faces that carry it (the zone's whole box on 
 Film is glued over the whole sheet. White is printed where the picture must stay solid, colour is printed clear where it must shine ([finishes 1.3](../reference/finishes.md), [finishes 1.4](../reference/finishes.md)). So the edge of the shine is a drawn line: the outline of the subject, the edge of a panel.
 
 <details>
-<summary>As drawn piece by piece: 39 rows, one per card</summary>
+<summary>As drawn piece by piece: 40 rows, one per card</summary>
 
 | Card | The film | The white under the ink |
 |---|---|---|
@@ -103,6 +103,7 @@ Film is glued over the whole sheet. White is printed where the picture must stay
 | F35, The pearl full picture, 2026 | smooth rainbow under the whole face (set notes: "in holographic colors") | solid under lettering, thin elsewhere |
 | F36, The painted full picture, 2026 | smooth rainbow under the whole face (set notes: full holo) | solid under lettering; a thin veil under the subject |
 | F37, The three-colour card, 2026 | full (set notes); how it shows through three flat colours is not verified | the dots and the edges of the words |
+| F38, The dark metal full picture, 2026 | smooth rainbow under the whole face (set notes: "in holographic colors") | solid under lettering, a thin veil under the subject |
 
 </details>
 

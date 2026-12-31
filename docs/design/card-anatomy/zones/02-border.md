@@ -114,7 +114,7 @@ Rows above are the 23 full sheets. On the 59 difference sheets that carry it: BW
 Yellow ink on white in 1999; bare film with no ink on the ex of 2005; ink over film on EX and Mega EX ([fabrication 3](../reference/fabrication.md)). On the regular cards of the 2026 set it is smooth rainbow film; on the special illustration rares it is film with glitter ([fabrication 2](../reference/fabrication.md)). Where the border is textured the ridges run in slow waves, 0.40 mm from line to line ([fabrication 1.2](../reference/fabrication.md)).
 
 <details>
-<summary>As drawn piece by piece: 44 pieces</summary>
+<summary>As drawn piece by piece: 45 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -162,6 +162,7 @@ Yellow ink on white in 1999; bare film with no ink on the ex of 2005; ink over f
 | F35, The pearl full picture, 2026 | Border | 0, 0, 63 x 88 | pearl: blue, white, green and pink run into each other | pearl colours as thin ink over film |
 | F36, The painted full picture, 2026 | Border | 0, 0, 63 x 88 | the grey of the regular frame, lit across the corners | silver-grey ink over film, slow-wave ridges 0.40 mm apart |
 | F37, The three-colour card, 2026 | Ground | 0, 0, 63 x 88 | one flat colour to the cut edge; the white is scratched out of it dot by dot | one flat clear colour over film; the dots are 0.1 mm squares of white |
+| F38, The dark metal full picture, 2026 | Border | 0, 0, 63 x 88 | purple metal with one orange light above right and one below left | purple and orange as clear ink over film |
 
 </details>
 

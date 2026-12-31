@@ -47,7 +47,7 @@ Spread over the 5 upright Pokémon faces that carry it (the zone's whole box on 
 Two trade methods are documented: a varnish that makes the gloss coat bead away from the raised parts, and fine lines pressed from a plate of their own. The filmed cards behave like the second. Which one this printer uses is not known ([fabrication 1](../reference/fabrication.md)). The plate is cut by giving every drawn part a grey ramp in seven steps and every step its own line direction ([fabrication 1.1](../reference/fabrication.md)).
 
 <details>
-<summary>As drawn piece by piece: 39 rows, one per card</summary>
+<summary>As drawn piece by piece: 40 rows, one per card</summary>
 
 | Card | Texture |
 |---|---|
@@ -90,6 +90,7 @@ Two trade methods are documented: a varnish that makes the gloss coat bead away 
 | F35, The pearl full picture, 2026 | on this class not verified; drawn like the other full pictures of the set |
 | F36, The painted full picture, 2026 | this class is documented as textured from 2023 on; the direction of the ridges here is a reading |
 | F37, The three-colour card, 2026 | not verified: none drawn |
+| F38, The dark metal full picture, 2026 | on this class not verified; drawn like the other full pictures of the set |
 
 </details>
 

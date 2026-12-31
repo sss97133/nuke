@@ -107,7 +107,7 @@ Rows above are the 23 full sheets. On the 43 difference sheets that carry it: BW
 A small printed box, tab or pill with its own edge ([zones 2011 to 2026 7](../reference/modern-2011-2026/zone-inventory.md)).
 
 <details>
-<summary>As drawn piece by piece: 74 pieces</summary>
+<summary>As drawn piece by piece: 76 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -176,15 +176,17 @@ A small printed box, tab or pill with its own edge ([zones 2011 to 2026 7](../re
 | F26, The second-step class frame | Rule words | 23.9, 80.3, 36.2 x 4.2 | white heading on the black tab; two black lines on the white | - |
 | F27, The white-and-gold class frame | Rule box | 21.5, 79.8, 40.6 x 5.3 | gold shell, pearl field | gold shell on foil, pearl field over white |
 | F27, The white-and-gold class frame | Rule words | 25.7, 80.2, 34.4 x 4.2 | black on gold, then two lines on pearl | - |
-| F31, The twin class, 2026 | Rule box | 21.4, 78.3, 39.9 x 6.6 | a thick silver ring with a notch low on the right, a black title plate with a coloured fold, a pale inner plate | printed silver over white; the title plate is black ink |
+| F31, The twin class, 2026 | Rule box | 21.4, 78.3, 39.9 x 6.6 | a thick metal ring with a notch low on the right, a dark title plate with a coloured fold, a lighter inner plate | printed silver over white; the title plate is black ink |
 | F31, The twin class, 2026 | Rule words | 24.2, 79.2, 34.9 x 4.5 | the title in slanted white, then two lines that say the class rule | - |
 | F32, The class card, 2026 | Rule pill | 19.9, 76.5, 41.9 x 8.6 | what this kind may do in a turn, always the same words for the kind; its colour is the colour of the kind | printed silver ring over white, coloured plate inside |
 | F32, The class card, 2026 | Rule pill, second kind (loose variant) | 19.9, 76.5, 41.9 x 8.6 | the same pill, orange | printed silver ring, orange plate |
 | F32, The class card, 2026 | Rule pill, third kind (loose variant) | 19.9, 76.5, 41.9 x 8.6 | the same pill, green, with three smaller lines | printed silver ring, green plate |
-| F34, The full-picture twin class, 2026 | Rule box | 21.4, 78.3, 39.9 x 6.6 | a thick silver ring with a notch low on the right, a black title plate with a coloured fold, a pale inner plate | printed silver over white; the title plate is black ink |
+| F34, The full-picture twin class, 2026 | Rule box | 21.4, 78.3, 39.9 x 6.6 | a thick metal ring with a notch low on the right, a dark title plate with a coloured fold, a lighter inner plate | printed silver over white; the title plate is black ink |
 | F34, The full-picture twin class, 2026 | Rule words | 24.2, 79.2, 34.9 x 4.5 | the title in slanted white, then two lines that say the class rule | - |
-| F35, The pearl full picture, 2026 | Rule box | 21.4, 78.3, 39.9 x 6.6 | a thick silver ring with a notch low on the right, a black title plate with a coloured fold, a pale inner plate | mint ring round a teal title plate and a pale inner plate, all clear ink over film |
+| F35, The pearl full picture, 2026 | Rule box | 21.4, 78.3, 39.9 x 6.6 | a thick metal ring with a notch low on the right, a dark title plate with a coloured fold, a lighter inner plate | mint ring round a teal title plate and a pale inner plate, all clear ink over film |
 | F35, The pearl full picture, 2026 | Rule words | 24.2, 79.2, 34.9 x 4.5 | the title in slanted white, then two lines that say the class rule | - |
+| F38, The dark metal full picture, 2026 | Rule box | 21.4, 78.3, 39.9 x 6.6 | a thick metal ring with a notch low on the right, a dark title plate with a coloured fold, a lighter inner plate | purple and orange ring round a black title plate and an orange inner plate, clear ink over film |
+| F38, The dark metal full picture, 2026 | Rule words | 24.2, 79.2, 34.9 x 4.5 | the title in slanted white, then two lines that say the class rule | - |
 
 </details>
 

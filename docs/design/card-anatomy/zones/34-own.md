@@ -23,7 +23,7 @@ Parts that only one family of cards has. On the drawn reference faces these are 
 Printed ornament: rays, rounds, ticks and studs in one or two inks, lit from one corner. They are drawn as pieces of their own in the tables below.
 
 <details>
-<summary>As drawn piece by piece: 20 pieces</summary>
+<summary>As drawn piece by piece: 21 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -46,7 +46,8 @@ Printed ornament: rays, rounds, ticks and studs in one or two inks, lit from one
 | F19, The 2015 second-form class frame | Glints | 0, 0, 63 x 88 | fifty small stars of light with fine rays | bare foil with a yellow haze |
 | F25, The torn-paint frame | Paint streaks | 2.4, 2.3, 58.6 x 50.6 | the picture runs on past its frame and tears into strokes across the plate | clear colours over foil; each group of strokes has ridges that follow the brush (texture not verified) |
 | F32, The class card, 2026 | Edge ticks | 2.4, 12.9, 58.2 x 71.5 | a ladder of slanted marks down both edges in the colour of the kind | solid ink |
-| F35, The pearl full picture, 2026 | Floating signs | 2.4, 2.4, 58.2 x 83.2 | one glossy ball for each type, scattered behind the subject | clear ink over film, ridges that follow the ball |
+| F35, The pearl full picture, 2026 | Floating signs | 2.4, 2.4, 58.2 x 83.3 | one glossy ball for each type, scattered behind the subject | clear ink over film, ridges that follow the ball |
+| F38, The dark metal full picture, 2026 | Floating signs | 2.4, 5.2, 58.2 x 80.5 | one glossy ball for each type, scattered behind the subject | clear ink over film, ridges that follow the ball |
 
 </details>
 

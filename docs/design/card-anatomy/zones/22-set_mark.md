@@ -112,7 +112,7 @@ Rows above are the 23 full sheets. On the 59 difference sheets that carry it: BW
 Ink, 1.7 to 4 mm wide ([zones 2011 to 2026 7](../reference/modern-2011-2026/zone-inventory.md)).
 
 <details>
-<summary>As drawn piece by piece: 37 pieces</summary>
+<summary>As drawn piece by piece: 38 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -153,6 +153,7 @@ Ink, 1.7 to 4 mm wide ([zones 2011 to 2026 7](../reference/modern-2011-2026/zone
 | F35, The pearl full picture, 2026 | Set code | 5.8, 82.5, 4.2 x 2.5 | three letters for the set, two for the language | teal box, white line, white letters |
 | F36, The painted full picture, 2026 | Set code | 5.8, 82.5, 4.2 x 2.5 | three letters for the set, two for the language | black box, white line, white letters |
 | F37, The three-colour card, 2026 | Set code | 5.7, 82.7, 4.3 x 2.5 | a coloured tag with a white line | - |
+| F38, The dark metal full picture, 2026 | Set code | 5.8, 82.5, 4.2 x 2.5 | three letters for the set, two for the language | purple box, white line, white letters |
 
 </details>
 

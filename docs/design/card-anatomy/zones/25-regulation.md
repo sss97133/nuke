@@ -62,7 +62,7 @@ Rows above are the 23 full sheets. On the 27 difference sheets that carry it: SW
 Ink: a black letter in a white box ([rarity and marks 3.6](../reference/rarity-and-marks.md)).
 
 <details>
-<summary>As drawn piece by piece: 13 pieces</summary>
+<summary>As drawn piece by piece: 14 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -79,6 +79,7 @@ Ink: a black letter in a white box ([rarity and marks 3.6](../reference/rarity-a
 | F35, The pearl full picture, 2026 | Regulation mark | 3.8, 82.5, 1.6 x 2.5 | which years allow it in play | - |
 | F36, The painted full picture, 2026 | Regulation mark | 3.8, 82.5, 1.6 x 2.5 | which years allow it in play | - |
 | F37, The three-colour card, 2026 | Rotation letter | 3.8, 82.8, 1.6 x 2.4 | a white tag | - |
+| F38, The dark metal full picture, 2026 | Regulation mark | 3.8, 82.5, 1.6 x 2.5 | which years allow it in play | - |
 
 </details>
 

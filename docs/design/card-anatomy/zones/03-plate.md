@@ -98,7 +98,7 @@ Rows above are the 23 full sheets. On the 39 difference sheets that carry it: BW
 Ink with a fine printed pattern, opaque: white lies under it, so the film does not show through on an ordinary card ([fabrication 2](../reference/fabrication.md)). On a reverse holo the relation turns round: the plate shows the film and the picture does not ([finishes 2.2](../reference/finishes.md)).
 
 <details>
-<summary>As drawn piece by piece: 98 pieces</summary>
+<summary>As drawn piece by piece: 100 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -186,20 +186,22 @@ Ink with a fine printed pattern, opaque: white lies under it, so the film does n
 | F31, The twin class, 2026 | Headline plate | 41.5, 2.4, 19 x 5.8 | a paler leaf of the plate; the picture shows through a little | ink over film |
 | F31, The twin class, 2026 | Text panel | 3.6, 44.4, 57 x 30.7 | a milky sheet over the picture: the words are black, the picture goes on faintly behind | milky ink and a white veil over the film |
 | F31, The twin class, 2026 | Foot plate | 2.4, 75, 58.2 x 10.7 | the type colour again behind the rails and the small print | ink over film with a half veil of white |
-| F31, The twin class, 2026 | Header tray | 2.3, 5.2, 40.9 x 4.9 | a silver bar under the name; its left end folds up into the stage tab, its right end lifts | printed silver over white |
-| F31, The twin class, 2026 | Header blade | 39.3, 2.4, 7.9 x 5.8 | a folded silver band between the name and the headline number, with one coloured edge | printed silver over white |
+| F31, The twin class, 2026 | Header tray | 2.3, 5.2, 40.9 x 4.9 | a metal bar under the name; its left end folds up into the stage tab, its right end lifts | printed silver over white |
+| F31, The twin class, 2026 | Header blade | 39.3, 2.4, 7.9 x 5.8 | a folded metal band between the name and the headline number, with one coloured edge | printed silver over white |
 | F32, The class card, 2026 | Ruled ground | 2.4, 11.9, 58.2 x 73.7 | printed fine lines, like brushed metal | ink on white: about four fine lines to the millimetre |
 | F32, The class card, 2026 | Name plate | 2.4, 6, 58.2 x 6.2 | silver, lit in the middle | printed silver over white |
 | F32, The class card, 2026 | Text panel | 3.6, 45.1, 55.9 x 33.8 | a white sheet, ruled the same way, with a thin grey edge | ink on white |
 | F33, The resource card, 2026 | Name plate | 2.4, 6, 58.2 x 6.2 | silver, lit in the middle | printed silver over white |
 | F33, The resource card, 2026 | Foot tube | 2.4, 81.4, 58.2 x 4.3 | one silver tube carries all the small print | printed silver over white |
-| F34, The full-picture twin class, 2026 | Header tray | 2.3, 5.2, 40.9 x 4.9 | a silver bar under the name; its left end folds up into the stage tab, its right end lifts | printed silver over film, pressed smooth |
-| F34, The full-picture twin class, 2026 | Header blade | 39.3, 2.4, 7.9 x 5.8 | a folded silver band between the name and the headline number, with one coloured edge | printed silver over film, pressed smooth |
-| F35, The pearl full picture, 2026 | Header tray | 2.3, 5.2, 40.9 x 4.9 | a silver bar under the name; its left end folds up into the stage tab, its right end lifts | pale blue clear ink over film: it reads as glass |
-| F35, The pearl full picture, 2026 | Header blade | 39.3, 2.4, 7.9 x 5.8 | a folded silver band between the name and the headline number, with one coloured edge | pale glass tones over film, one teal edge |
+| F34, The full-picture twin class, 2026 | Header tray | 2.3, 5.2, 40.9 x 4.9 | a metal bar under the name; its left end folds up into the stage tab, its right end lifts | printed silver over film, pressed smooth |
+| F34, The full-picture twin class, 2026 | Header blade | 39.3, 2.4, 7.9 x 5.8 | a folded metal band between the name and the headline number, with one coloured edge | printed silver over film, pressed smooth |
+| F35, The pearl full picture, 2026 | Header tray | 2.3, 5.2, 40.9 x 4.9 | a metal bar under the name; its left end folds up into the stage tab, its right end lifts | pale blue clear ink over film: it reads as glass |
+| F35, The pearl full picture, 2026 | Header blade | 39.3, 2.4, 7.9 x 5.8 | a folded metal band between the name and the headline number, with one coloured edge | pale glass tones over film, one teal edge |
 | F37, The three-colour card, 2026 | Frame line | 2.4, 1.8, 60.6 x 84.5 | one line draws the name capsule, turns down the side, round the foot and up into the stage tab | a line 0.22 mm wide with a white line beside it |
 | F37, The three-colour card, 2026 | Move box | 0, 51.9, 63 x 16.1 | the line comes in from the left edge, turns at the right and leaves again; the subject crosses it | - |
 | F37, The three-colour card, 2026 | Match-up line | 0, 75, 52.5 x 4.9 | the same line again: it steps up between the two halves and closes round the retreat | - |
+| F38, The dark metal full picture, 2026 | Header tray | 2.3, 5.2, 40.9 x 4.9 | a metal bar under the name; its left end folds up into the stage tab, its right end lifts | orange to purple as clear ink over film: it reads as metal |
+| F38, The dark metal full picture, 2026 | Header blade | 39.3, 2.4, 7.9 x 5.8 | a folded metal band between the name and the headline number, with one coloured edge | the same metal tones over film, one teal edge |
 
 </details>
 

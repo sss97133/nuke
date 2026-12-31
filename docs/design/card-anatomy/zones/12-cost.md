@@ -80,7 +80,7 @@ Rows above are the 23 full sheets. On the 26 difference sheets that carry it: BW
 Printed discs with a lit edge, one symbol each, smooth on a textured card ([fabrication 1.2](../reference/fabrication.md)).
 
 <details>
-<summary>As drawn piece by piece: 48 pieces</summary>
+<summary>As drawn piece by piece: 50 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -132,6 +132,8 @@ Printed discs with a lit edge, one symbol each, smooth on a textured card ([fabr
 | F36, The painted full picture, 2026 | Move cost | 4.4, 49.7, 3.7 x 3.6 | one mark for each unit it needs | printed discs |
 | F36, The painted full picture, 2026 | Second move cost | 4.4, 60.4, 10.8 x 3.6 | one mark for each unit it needs | printed discs |
 | F37, The three-colour card, 2026 | Cost | 4.1, 53.9, 7.7 x 3.8 | one disc for each unit | - |
+| F38, The dark metal full picture, 2026 | Move cost | 4.4, 51, 7.2 x 3.6 | one mark for each unit it needs | printed discs |
+| F38, The dark metal full picture, 2026 | Second move cost | 4.4, 64.2, 10.8 x 3.6 | one mark for each unit it needs | printed discs |
 
 </details>
 

@@ -140,7 +140,7 @@ Rows above are the 23 full sheets. On the 59 difference sheets that carry it: BW
 A small printed tab with its own edge, opaque over the film ([fabrication 2](../reference/fabrication.md)). Drawn piece by piece it is a tab, a word and, on a class card, a band.
 
 <details>
-<summary>As drawn piece by piece: 91 pieces</summary>
+<summary>As drawn piece by piece: 93 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -235,6 +235,8 @@ A small printed tab with its own edge, opaque over the film ([fabrication 2](../
 | F36, The painted full picture, 2026 | Stage word | 2.4, 3.1, 7.4 x 1.5 | where it stands in its line | - |
 | F37, The three-colour card, 2026 | Stage tab | 2.2, 1.8, 8 x 7.2 | the thick end of the frame line | flat colour, worn away in dots at the left |
 | F37, The three-colour card, 2026 | Stage word | 2.4, 2.8, 7.4 x 1.6 | where it stands in its line | - |
+| F38, The dark metal full picture, 2026 | Stage tab | 1.3, 2.3, 11 x 3.1 | a tongue of the same metal out of the border; its right end sweeps in like a wing | orange to purple as clear ink over film |
+| F38, The dark metal full picture, 2026 | Stage word | 2.4, 3.1, 7.4 x 1.5 | where it stands in its line | - |
 
 </details>
 

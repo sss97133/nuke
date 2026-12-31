@@ -194,7 +194,7 @@ Rows above are the 23 full sheets. On the 32 difference sheets that carry it: BW
 Printed on the plate, or on a bar of its own.
 
 <details>
-<summary>As drawn piece by piece: 111 pieces</summary>
+<summary>As drawn piece by piece: 114 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -289,26 +289,29 @@ Printed on the plate, or on a bar of its own.
 | F28, The full scratched picture | Match-up rails | 3.2, 75.1, 57.2 x 4.1 | two hairline tubes; the band between them is the picture, and a fold of silver marks the third slot | printed silver over white: light, white, dark lower edge; the band between is picture |
 | F28, The full scratched picture | Match-up words | 3.1, 76.1, 41 x 1.8 | three fixed slots; an empty one keeps its word | - |
 | F28, The full scratched picture | Match-up marks | 9.7, 76, 38.3 x 2.5 | type and amount | - |
-| F29, The regular frame, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | silver tubes; a fold of silver marks the third slot | printed silver over white: light, white, dark lower edge |
+| F29, The regular frame, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | metal tubes; a fold of the same metal marks the third slot | printed silver over white: light, white, dark lower edge |
 | F29, The regular frame, 2026 | Match-up words | 3.3, 76, 41 x 1.8 | three fixed slots; an empty one keeps its word | - |
 | F29, The regular frame, 2026 | Match-up marks | 9.7, 75.9, 40.5 x 2.4 | type and amount | - |
-| F30, The subset card, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | silver tubes; a fold of silver marks the third slot | printed silver over white: light, white, dark lower edge |
+| F30, The subset card, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | metal tubes; a fold of the same metal marks the third slot | printed silver over white: light, white, dark lower edge |
 | F30, The subset card, 2026 | Match-up words | 3.3, 76, 41 x 1.8 | three fixed slots; an empty one keeps its word | - |
 | F30, The subset card, 2026 | Match-up marks | 9.7, 75.9, 40.4 x 2.4 | type and amount | - |
-| F31, The twin class, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | silver tubes; a fold of silver marks the third slot | printed silver over white: light, white, dark lower edge |
+| F31, The twin class, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | metal tubes; a fold of the same metal marks the third slot | printed silver over white: light, white, dark lower edge |
 | F31, The twin class, 2026 | Match-up words | 3.3, 76, 41 x 1.8 | three fixed slots; an empty one keeps its word | - |
 | F31, The twin class, 2026 | Match-up marks | 9.7, 75.9, 40.5 x 2.4 | type and amount | - |
-| F34, The full-picture twin class, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | silver tubes; a fold of silver marks the third slot | printed silver over white: light, white, dark lower edge |
+| F34, The full-picture twin class, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | metal tubes; a fold of the same metal marks the third slot | printed silver over white: light, white, dark lower edge |
 | F34, The full-picture twin class, 2026 | Match-up words | 3.3, 75.9, 41 x 1.9 | three fixed slots; an empty one keeps its word | - |
 | F34, The full-picture twin class, 2026 | Match-up marks | 9.7, 75.8, 40.5 x 2.5 | type and amount | - |
-| F35, The pearl full picture, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | silver tubes; a fold of silver marks the third slot | pale glass tones over film |
+| F35, The pearl full picture, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | metal tubes; a fold of the same metal marks the third slot | pale glass tones over film |
 | F35, The pearl full picture, 2026 | Match-up words | 3.3, 75.9, 41 x 1.9 | three fixed slots; an empty one keeps its word | - |
 | F35, The pearl full picture, 2026 | Match-up marks | 9.7, 75.8, 40.5 x 2.5 | type and amount | - |
-| F36, The painted full picture, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | silver tubes; a fold of silver marks the third slot | printed silver over white: light, white, dark lower edge |
+| F36, The painted full picture, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | metal tubes; a fold of the same metal marks the third slot | printed silver over white: light, white, dark lower edge |
 | F36, The painted full picture, 2026 | Match-up words | 3.3, 75.9, 41 x 1.9 | three fixed slots; an empty one keeps its word | - |
 | F36, The painted full picture, 2026 | Match-up marks | 9.7, 75.8, 40.5 x 2.5 | type and amount | - |
 | F37, The three-colour card, 2026 | Match-up words | 3.2, 76.1, 41 x 2.3 | three words and two values | - |
 | F37, The three-colour card, 2026 | Match-up marks | 9.5, 76, 38.9 x 2.9 | flat discs | - |
+| F38, The dark metal full picture, 2026 | Match-up rails | 3.2, 75, 56.9 x 4 | metal tubes; a fold of the same metal marks the third slot | the same metal tones over film |
+| F38, The dark metal full picture, 2026 | Match-up words | 3.3, 75.9, 41 x 1.9 | three fixed slots; an empty one keeps its word | - |
+| F38, The dark metal full picture, 2026 | Match-up marks | 9.7, 75.8, 40.5 x 2.5 | type and amount | - |
 
 </details>
 
