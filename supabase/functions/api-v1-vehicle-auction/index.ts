@@ -11,7 +11,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { FORECAST_SEGMENT, handleForecast } from "./forecast.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { jsonForReader, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
+import { vehicleIdForVin, vehicleReader, wordsForReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -113,7 +113,7 @@ Deno.serve(reportUsage(async (req) => {
       supabase
         .from("comment_discoveries")
         .select(`
-          overall_sentiment, sentiment_score, comment_count,
+          id, overall_sentiment, sentiment_score, comment_count,
           total_fields, raw_extraction, discovered_at
         `)
         .eq("vehicle_id", vehicle.id)
@@ -122,11 +122,11 @@ Deno.serve(reportUsage(async (req) => {
         .maybeSingle(),
     ]);
 
-    // What a commenter or the seller wrote can hold a phone number: masked for a caller not tied to the car, in one call.
+    // What a commenter or the seller wrote can hold a phone number: a caller not tied to the car gets it as a visitor does.
     const recent = recentCommentsResult.data || [];
-    const [details, ...words] = await jsonForReader(supabase, reader, [
-      sentimentResult.data?.raw_extraction ?? null,
-      ...recent.map((c) => c.comment_text),
+    const [details, ...words] = await wordsForReader(supabase, reader, [
+      { words: sentimentResult.data?.raw_extraction, relation: "comment_discoveries", id: sentimentResult.data?.id },
+      ...recent.map((c) => ({ words: c.comment_text, relation: "auction_comments", id: c.id })),
     ]);
 
     const response = {

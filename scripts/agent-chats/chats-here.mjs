@@ -129,8 +129,8 @@ export function chatsHere({ root = homedir(), store }) {
   }
 
   // The chats that changed since the last pass and are about one of the cars, or touched one. since: skip files older than this on the first
-  // pass. whichAreCars(ids) says which ids are cars; it is asked once for each. checked: { chat: { car: { basis, about } } }. Call keep() when the
-  // rows are where they belong: until then the next pass finds them again.
+  // pass. whichAreCars(ids) says which ids are cars; it is asked once for each. checked: { chat: { car: { basis, about } } }, or false for one that
+  // reaches Nuke another way. Call keep() when the rows are where they belong: until then the next pass finds them again.
   async function changed(cars, { since = 0, checked = {}, whichAreCars = async (ids) => ids } = {}) {
     const file = join(store, 'chats.json'); let state = {}; try { state = JSON.parse(readFileSync(file, 'utf8')); } catch { /* first pass */ }
     const key = JSON.stringify(cars.map((c) => [c.id, c.vin, c.names])); if (state.key !== key) state = { key, files: {}, chats: {}, ids: state.ids ?? {} };  // another car or name: read again
@@ -140,7 +140,7 @@ export function chatsHere({ root = homedir(), store }) {
       if (s.size <= was || (was === 0 && s.mtimeMs < since)) continue;
       const at = `${f.door} ${f.chat}`; const before = state.chats[at]; const r = addTo(before, f.path, was, cars, f.worker); state.files[f.path] = r.end; state.chats[at] = r.known; moved.add(at);
     }
-    const found = [...moved].filter((at) => Object.keys(state.chats[at].cars).length && state.chats[at].first);
+    const found = [...moved].filter((at) => checked[at.split(' ')[1]] !== false && Object.keys(state.chats[at].cars).length && state.chats[at].first);
     const ask = [...new Set(found.flatMap((at) => Object.keys(state.chats[at].others).flatMap((of) => of.split(' '))))].filter((id) => state.ids[id] === undefined);
     for (let i = 0; i < ask.length; i += 150) { const part = ask.slice(i, i + 150); const are = new Set(await whichAreCars(part)); for (const id of part) state.ids[id] = are.has(id) ? 1 : 0; }
     const keep = () => { writeFileSync(`${file}.new`, JSON.stringify(state)); renameSync(`${file}.new`, file); };

@@ -10,7 +10,7 @@ import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_
 import { deletedVinHolder, heldVinObservation, liveTarget, lotTarget, reportDeletedTarget, reportHeldVin, urlBlocker, vinBlocker } from '../_shared/vinHolder.ts';
 import { softWrite } from '../_shared/writeResult.ts';
 import { recordRevision } from '../_shared/revision.ts';
-import { openLotFields, resultNotStated } from './openLot.ts';
+import { openLotFields, resultNotStated, settledLotFields } from './openLot.ts';
 import { recordSellerTypes, sellerTypeRow } from '../_shared/sellerType.ts';
 import { parseLocation } from "../_shared/parseLocation.ts";
 import { batchFromTargets, discoverTargets, readEnded, readResultsPage, revisePcm } from "./targets.ts";
@@ -876,9 +876,9 @@ Deno.serve(async (req: Request) => {
 
     // Identity guard: a VIN/URL/slug match is not proof it is the same car. A different car is refused and raised as a
     // revision item (identity_match / different_car / relink); for the same car, year/make/model/vin are fill-only.
-    let existingIdentity: { year: number | null; make: string | null; model: string | null; vin: string | null; primary_image_url?: string | null; sale_status?: string | null; origin_metadata?: Record<string, unknown> | null } | null = null;
+    let existingIdentity: { year: number | null; make: string | null; model: string | null; vin: string | null; primary_image_url?: string | null; sale_status?: string | null; listing_url?: string | null; discovery_url?: string | null; origin_metadata?: Record<string, unknown> | null } | null = null;
     if (vehicleId) {
-      const { data: idRow, error: idErr } = await supabase.from('vehicles').select('year,make,model,vin,primary_image_url,sale_status,origin_metadata').eq('id', vehicleId).maybeSingle();
+      const { data: idRow, error: idErr } = await supabase.from('vehicles').select('year,make,model,vin,primary_image_url,sale_status,listing_url,discovery_url,origin_metadata').eq('id', vehicleId).maybeSingle();
       if (idErr) throw new Error(`vehicle read failed: ${idErr.message}`);
       existingIdentity = (idRow as typeof existingIdentity) ?? null;
       const conflict = existingIdentity ? identityConflict(existingIdentity, { year: vehicleData.year, make: vehicleData.make, model: vehicleData.model, vin: vehicleData.vin }) : null;
@@ -900,6 +900,8 @@ Deno.serve(async (req: Request) => {
       let update: Record<string, unknown> = existingIdentity ? fillOnlyIdentity(vehicleData, existingIdentity) : { ...vehicleData };
       if (existingIdentity?.sale_status === 'auction_live' && !listing.auctionOutcome) update = openLotFields(update, existingIdentity.origin_metadata);
       else if (!listing.auctionOutcome && (existingIdentity?.sale_status === 'ended' || resultNotStated(listing))) update = openLotFields(update, existingIdentity?.origin_metadata, []);
+      else update = settledLotFields(update, existingIdentity, listing.url);
+      if (!listing.description) delete update.description;   // the title stands in for it on a new car only
       // Without the stored origin_metadata there is nothing to add the page's keys to: the column stays as it is.
       if (!existingIdentity && resultNotStated(listing)) delete update.origin_metadata;
       // Another live vehicle has this number: one car may be on two rows. The gallery lands on the lot's own row without the
@@ -953,7 +955,10 @@ Deno.serve(async (req: Request) => {
             .maybeSingle()).data?.id : null);
           if (dupId) {
             vehicleId = dupId;
-            await supabase.from('vehicles').update(fillOnlyIdentity(vehicleData, (await supabase.from('vehicles').select('year,make,model,vin').eq('id', vehicleId).maybeSingle()).data ?? {})).eq('id', vehicleId);
+            const { data: held } = await supabase.from('vehicles').select('year,make,model,vin,listing_url,discovery_url,origin_metadata').eq('id', vehicleId).maybeSingle();
+            const update = settledLotFields(fillOnlyIdentity(vehicleData, held ?? {}), held, listing.url);
+            if (!listing.description) delete update.description;
+            await supabase.from('vehicles').update(update).eq('id', vehicleId);
             console.log(`[pcarmarket] Updated existing vehicle after dedup: ${vehicleId}`);
           } else {
             throw vehicleError;

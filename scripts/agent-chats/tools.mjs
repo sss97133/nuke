@@ -18,8 +18,12 @@ export const TOOLS = [
     { table: str('table name'), select: str('column names, comma separated; all when left out'), where: { type: 'object', description: 'column to filter, like {"build_state":"eq.decided","wire_gauge_awg":"lte.12"}', additionalProperties: true },
       order: str('name.asc or name.desc'), limit: { type: 'integer', description: 'up to 1000, 100 when left out' }, offset: { type: 'integer' },
       file: str('a name like wires.json: all rows go into rows/ in your folder and you get only the count. Use it for everything you calculate or join, and work on the file with python') }, ['table']),
-  tool('car_photo', 'Look at one of this car\'s photos. With area you see that part of it in full detail.',
-    { image_id: str('id of a row in vehicle_images'), area: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'left, top, right, bottom as shares of the picture, 0 to 1' } }, ['image_id']),
+  tool('find_photos', 'Search the photos the person took: those on this car, on another of their cars and on none. What a row does not say, or says wrongly, was often photographed. Every word has to fit what the picture shows or what is printed in it, not what it was taken for: "measuring tape", "rectangular cutout", "connector wires", "35587". Pictures of people, papers and addresses are left out, and so are those nobody has described yet.',
+    { words: str('one to four words that all have to fit'), from: str('first day, like 2026-10-15'), to: str('last day'), around: str('id of a photo: what was taken in the three days before and after it, nearest first'),
+      on: { type: 'string', enum: ['this car', 'no car', 'any'], description: 'any when left out' }, show: { type: 'boolean', description: 'see them, small, at most 12 at a time' },
+      limit: { type: 'integer', description: 'up to 60, 20 when left out' }, offset: { type: 'integer' } }),
+  tool('car_photo', 'Look at one photo of this car, or one that find_photos gave, with what is known about it: what was read off it, what was taken around it and which cars those are on. With area you see that part of it in full detail.',
+    { image_id: str('id of the photo'), area: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4, description: 'left, top, right, bottom as shares of the picture, 0 to 1' } }, ['image_id']),
   tool('earlier_chats', 'What the person and their agents already said about this car, in every chat there is. Without words: the chats, newest first. With words: the messages that hold them. With a chat and a seq: the messages around it.',
     { words: str('one or two words as they would write them'), chat: str('id of a chat'), seq: { type: 'integer' } }),
   tool('doing', 'Tell the person what you are on now, in at most eight words. They see this line on the car\'s page.', { words: str('for example: Sorting the wires by plug') }, ['words']),
@@ -30,9 +34,18 @@ export const TOOLS = [
 ];
 
 const text = (t, isError) => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const after = (d) => new Date(Date.parse(d) + 86_400_000).toISOString().slice(0, 10);
+const place = (p, car) => (p.vehicle_id === car ? 'this car' : p.car ? `on the ${p.car}` : 'on no car');
+const seen = (p, car, most = 260) => `${p.taken_at ?? 'at an unknown time'}, ${place(p, car)}, ${p.kind}: ${p.words.slice(0, most)}${p.lines?.length ? ` Printed in it: ${p.lines.join(' / ').slice(0, most)}` : ''}`;
+// What is known about one photo, for the session that looks at it. The sorter's car is a guess and is called one.
+const around = (k, car) => [seen(k, car, 1500),
+  k.near?.length ? `Taken around it:\n${k.near.map((n) => `${n.minutes > 0 ? '+' : ''}${n.minutes} min, ${n.car ? `on the ${n.car}` : 'on no car'}: ${n.words} (${n.id})`).join('\n')}` : 'Nothing else that can be shown was taken in the three days around it.',
+  k.cars_near ? `The photos of those days: ${Object.entries(k.cars_near).map(([c, n]) => `${n} ${c === 'on no car' ? c : `on the ${c}`}`).join(', ')}.` : '',
+  k.sorter ? `The program that sorts photos guesses the ${k.sorter.car} (${k.sorter.band}).` : ''].filter(Boolean).join('\n');
 const share = (a) => Array.isArray(a) && a.length === 4 && a.every((x) => typeof x === 'number' && x >= 0 && x <= 1) && a[2] - a[0] >= 0.02 && a[3] - a[1] >= 0.02;
 
-// nuke: { shapes(), rows(path), photo(id, area), chats(ask) } for this car and person; on: what a call means for the chat.
+// nuke: { shapes(), rows(path), photo(id, area), find(ask), small(address), chats(ask) } for this car and person; on: what a call means for the chat.
 export async function serveTools({ car, folder, nuke, on }) {
   const token = randomBytes(24).toString('hex'); const root = realpathSync(folder);
   const calls = {
@@ -58,11 +71,27 @@ export async function serveTools({ car, folder, nuke, on }) {
       const of = total === null ? '' : ` of ${total > 1000 ? 'more than 1000' : total}`;
       return text(`${kept ? `rows ${from + 1} to ${from + kept}` : 'no rows'}${of}${kept < rows.length ? '; cut to fit: name fewer columns, go on with offset, or use file' : ''}\n${body.slice(0, MOST)}`);
     },
+    find_photos: async (a) => {
+      const words = [a.words ?? ''].flat().join(' ').split(/[\s,;"]+/).filter(Boolean).slice(0, 8); const [from, to] = [a.from || null, a.to || null];
+      for (const d of [from, to]) if (d && !(DAY.test(d) && !Number.isNaN(Date.parse(d)))) return text('from and to are days, written like 2026-10-15', true);
+      if (a.around && !ID.test(a.around)) return text('around is the id of a photo', true);
+      if (words.length && !words.some((w) => w.length > 2)) return text('one word has to have three letters or more', true);
+      if (!words.length && !from && !to && !a.around && a.on !== 'this car') return text('say what to look for: words, days, or a photo to look around', true);
+      const whole = (x, d, most) => Math.min(Math.max(Number.parseInt(x, 10) || d, 0), most); const offset = whole(a.offset, 0, 100_000); const limit = Math.max(whole(a.limit, a.show ? 12 : 20, a.show ? 12 : 60), 1);
+      const { rows, total, notHere } = await nuke.find({ words: words.length ? words : null, from, to: to ? after(to) : null, around: a.around || null, on: a.on ?? 'any', limit, offset });
+      const missing = notHere ? ` ${notHere} photos taken where their cars stand${from || to ? ' in that time' : ''} have not arrived from their phone, and no search finds those.` : '';
+      if (!rows.length) return text(`${offset ? 'No more photos.' : 'No photo fits. Try fewer or other words for what the picture itself would show, or the days it would be from.'}${missing}`);
+      const head = `Photos ${offset + 1} to ${offset + rows.length} of ${total}, ${a.around ? 'nearest' : 'newest'} first.${missing}`; const line = (p, i) => `${offset + i + 1}. ${p.id}, ${seen(p, car)}`;
+      if (!a.show) return text([head, ...rows.map(line)].join('\n'));
+      const shots = []; for (let i = 0; i < rows.length; i += 4) shots.push(...await Promise.all(rows.slice(i, i + 4).map((p) => nuke.small(p.image_url).catch(() => null))));
+      return { content: [{ type: 'text', text: head }, ...rows.flatMap((p, i) => [{ type: 'text', text: line(p, i) }, shots[i] ? { type: 'image', data: shots[i], mimeType: 'image/jpeg' } : { type: 'text', text: '(its picture could not be fetched)' }])] };
+    },
     car_photo: async (a) => {
-      if (!ID.test(a.image_id)) return text('image_id is the id of a row in vehicle_images', true);
+      if (!ID.test(a.image_id)) return text('image_id is the id of a photo', true);
       if (a.area && !share(a.area)) return text('area is left, top, right, bottom, each from 0 to 1', true);
       const shot = await nuke.photo(a.image_id, a.area ?? null);
-      return shot ? { content: [{ type: 'image', data: shot.data, mimeType: 'image/jpeg' }, { type: 'text', text: `taken ${shot.taken_at ?? 'at an unknown time'}` }] } : text('there is no such photo of this car', true);
+      return shot ? { content: [{ type: 'image', data: shot.data, mimeType: 'image/jpeg' }, { type: 'text', text: shot.known ? around(shot.known, car) : `${shot.taken_at ?? 'at an unknown time'}, this car` }] }
+        : text('there is no such photo of this car, nor one of theirs that can be shown here', true);
     },
     earlier_chats: async (a) => {
       if (a.chat && !ID.test(a.chat)) return text('chat is the id of a chat', true);
