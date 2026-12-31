@@ -425,13 +425,14 @@ struct IslandBrowse: View {
                 let places = all.filter { (area.isEmpty || $0.area == area) && (term.isEmpty || $0.matches(term)) }
                 if kind == .restaurant && area.isEmpty && term.isEmpty { TablesOpen() }
                 if kind == .shop && term.isEmpty { ShopWindows(shops:places) }
-                if kind == .shop && !term.isEmpty { PieceMatches(search:pieces) }
                 ForEach(shelves(places)) { shelf in
                     if !shelf.id.isEmpty { PartHead(shelf.id + " · \(shelf.places.count)") }
                     ForEach(shelf.places) { place in
                         PaperRow(id:"place." + place.id) { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id],under:shelf.id) }
                     }
                 }
+                // Under the shops: a piece that lands above one already shown would move it from under a finger.
+                if kind == .shop && !term.isEmpty { PieceMatches(search:pieces) }
                 if places.isEmpty && (kind != .shop || pieces.found == 0) { ContentUnavailableView.search(text:term) }
             }
         }

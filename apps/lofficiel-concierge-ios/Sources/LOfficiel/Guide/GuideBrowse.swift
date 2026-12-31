@@ -94,7 +94,6 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
-                if !term.isEmpty { PieceMatches(search:pieces) }
                 if !issues.isEmpty {
                     Eyebrow("Issues").padding(.vertical,14)
                     ForEach(issues) { issue in
@@ -129,8 +128,11 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
+                // What the phone knows stands first. What it has to ask for comes under it, and in this order:
+                // pieces that landed above a result already shown would move it from under a finger.
+                if !term.isEmpty { PieceMatches(search:pieces) }
                 if searchPrint {
-                    if let result {
+                    if let result, pieces.found != nil {
                         if result.incomplete {
                             VStack(alignment:.leading,spacing:8) {
                                 Text(result.savedOn != nil ? "Couldn’t refresh the full index." :

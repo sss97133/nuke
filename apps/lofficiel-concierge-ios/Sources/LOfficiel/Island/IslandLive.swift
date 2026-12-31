@@ -169,8 +169,8 @@ enum IslandREST {
     }
 
     /// Calls a function. Its rows come back with the server's own times.
-    static func rpc<Row: Decodable>(_ name: String, _ params: some Encodable, as: Row.Type) async throws -> [Row] {
-        var req = URLRequest(url: Config.supabaseURL.appendingPathComponent("rest/v1/rpc/\(name)"), timeoutInterval: 20)
+    static func rpc<Row: Decodable>(_ name: String, _ params: some Encodable, as: Row.Type, timeout: TimeInterval = 20) async throws -> [Row] {
+        var req = URLRequest(url: Config.supabaseURL.appendingPathComponent("rest/v1/rpc/\(name)"), timeoutInterval: timeout)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(params)

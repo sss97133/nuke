@@ -61,7 +61,7 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   nothing is ordered, held or paid for.
 - **Brands without a shop here** (`Shelves.brands`): Shopping has a second strip, "From the brands’ web shops", for shelves whose
   `v_island_shelf.sold` is `elsewhere`. Every shop's shelf is headed "The web shop": its pieces are read there, not in the St Barth shop.
-- **Pieces by words** (`PieceMatches`): Search and Shopping find pieces in every shop (`concierge_pieces(p_words)`, three letters or
+- **Pieces by words** (`PieceMatches`): one row, then "Show more pieces", under everything the phone already knows and above the magazine, which waits for them (8 seconds at most) so nothing moves under a finger. Search and Shopping find pieces in every shop (`concierge_pieces(p_words)`, three letters or
   more), one from each shop before a second from any.
 
 ### R2 — Reader (`ReaderView.swift`, `ReaderModel`)

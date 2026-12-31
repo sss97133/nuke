@@ -53,7 +53,7 @@ struct ShelfPiece: Decodable, Identifiable, Hashable {
 
     static func search(_ words: String) async throws -> [ShelfPiece] {
         struct Ask: Encodable { let p_words: String; let p_limit: Int }
-        return try await IslandREST.rpc("concierge_pieces", Ask(p_words: words, p_limit: 24), as: ShelfPiece.self)
+        return try await IslandREST.rpc("concierge_pieces", Ask(p_words: words, p_limit: 24), as: ShelfPiece.self, timeout: 8)
     }
     static func read(_ ids: [UUID]) async throws -> [ShelfPiece] {
         struct Ask: Encodable { let p_ids: [UUID]; let p_limit: Int }
