@@ -11,6 +11,7 @@ import '../styles/auction-card.css';
 import { AuctionFlow } from './market/AuctionFlow';
 import { useAuctionReceipts, fetchBoard, withTapeBids, type MarketPulse, type TapeBid, type LiveAuction as ReceiptAuction } from './market/useMarketPulse';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
+import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
 const AUCTION_PLATFORMS = [
   'bat', 'cars_and_bids', 'collecting_cars', 'broad_arrow',
@@ -381,7 +382,7 @@ export default function AuctionMarketplace() {
       const noImage = results.filter(a => !a.vehicle.primary_image_url).map(a => a.vehicle_id);
       if (noImage.length > 0) {
         const { data: imgs } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('vehicle_id, image_url')
           .in('vehicle_id', [...new Set(noImage)])
           .not('is_document', 'is', true)

@@ -115,7 +115,7 @@ beforeEach(() => {
       if (endpoint === 'rpc/get_vehicle_receipt_work_context') return contextFails ? json({ message: 'synthetic failure' }, 500) : json(workContext(body?.p_page_date));
       if (endpoint === 'vehicles') return json(url.searchParams.get('select') === 'id' ? [{ id: vehicleId }] : vehicle());
       if (endpoint === 'rpc/get_daily_work_receipt') return json({ photos: [] });
-      if (endpoint === 'vehicle_images') return json([photo()]);
+      if (endpoint === 'vehicle_images_public') return json([photo()]);
       return json([]);
     } },
   });

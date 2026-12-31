@@ -5,6 +5,7 @@
 
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
 interface VINProof {
   id: string;
@@ -98,7 +99,7 @@ export function useVINProofs(vehicleId: string | undefined) {
         const imageUrls: Map<string, string> = new Map();
         if (imageIds.length > 0) {
           const { data: images } = await supabase
-            .from('vehicle_images')
+            .from(VEHICLE_IMAGES_READ)
             .select('id, thumbnail_url, medium_url, image_url')
             .in('id', imageIds);
           

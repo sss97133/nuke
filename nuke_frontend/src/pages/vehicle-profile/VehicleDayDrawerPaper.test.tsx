@@ -94,7 +94,7 @@ beforeEach(() => {
       if (endpoint === 'rpc/get_vehicle_day_documents') return body?.p_date === paperDay ? json(dayDocuments()) : json({ date: body?.p_date, tied, documents: [] });
       if (endpoint === 'vehicles') return json(url.searchParams.get('select') === 'id' ? [{ id: vehicleId }] : vehicle());
       if (endpoint === 'rpc/get_daily_work_receipt') return json({ photos: [] });
-      if (endpoint === 'vehicle_images') return json([photo()]);
+      if (endpoint === 'vehicle_images_public') return json([photo()]);
       return json([]);
     } },
   });

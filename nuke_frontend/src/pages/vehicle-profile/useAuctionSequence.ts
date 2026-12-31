@@ -17,6 +17,7 @@ import {
   buildAuctionSequences, lotKey, type AuctionCommentRow, type AuctionEventRow, type AuctionSequence,
   type ImageStampRow, type TimelineEventLike, type VehicleEventRow,
 } from './auctionSequence';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface RawRows {
   comments: AuctionCommentRow[];
@@ -107,7 +108,7 @@ async function fetchRows(vehicleId: string, signal?: AbortSignal): Promise<RawRo
       .eq('vehicle_id', vehicleId)
       .limit(10),
     supabase
-      .from('vehicle_images')
+      .from(VEHICLE_IMAGES_READ)
       .select('id,taken_at,source,source_url')
       .eq('vehicle_id', vehicleId)
       .not('is_duplicate', 'is', true)

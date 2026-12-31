@@ -29,7 +29,7 @@ beforeEach(() => {
     global: { fetch: async (input, init) => {
       const url = new URL(String(input)); requests.push(url);
       expect(init?.method ?? 'GET').toBe('GET');
-      const refused = deny || (denyPhotos && url.pathname.endsWith('vehicle_images'));
+      const refused = deny || (denyPhotos && url.pathname.endsWith('vehicle_images_public'));
       const data = refused ? { message: 'Unavailable' } : url.pathname.endsWith('work_sessions') ? row : photos;
       return new Response(JSON.stringify(data), { status: refused ? 403 : 200, headers: { 'Content-Type': 'application/json' } });
     } },

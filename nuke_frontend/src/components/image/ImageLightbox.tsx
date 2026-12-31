@@ -547,7 +547,7 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
         
         // Also update vehicle's primary_image_url if available
         const { data: imageData } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('image_url, large_url, medium_url')
           .eq('id', imageId)
           .single();

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface Props {
   orgVehicleId: string;
@@ -51,7 +52,7 @@ const QuickRelationshipEditor: React.FC<Props> = ({
   useEffect(() => {
     const loadImage = async () => {
       const { data } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('thumbnail_url, medium_url')
         .eq('vehicle_id', vehicleId)
         .limit(1)
