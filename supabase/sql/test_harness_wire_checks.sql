@@ -369,6 +369,124 @@ SELECT public.harness_model_fold(wr('car')) AS back \gset
 SELECT public.wr_as_expected('Changed and changed back');
 UPDATE public.harness_model_state SET last_error_code='XX000' WHERE vehicle_id=wr('car'); SET ROLE anon; SELECT public.wr_page_says(wr('car'),'error',true); RESET ROLE; UPDATE public.harness_model_state SET last_error_code=NULL WHERE vehicle_id=wr('car');
 
+-- The follow-up (20261231213000): each fuse on the wire it protects, a stud bar cut into its feeds, the kind of cable, and numbers without a trailing zero.
+\set guard_2 `sed -n '/^DO \$guard\$/,/^END \$guard\$;/p' supabase/migrations/20261231213000_harness_wire_fuses.sql`
+\set body_2 `sed -n '/^BEGIN;$/,$p' supabase/migrations/20261231213000_harness_wire_fuses.sql`
+\set undo_guard_2 `sed -n '/^DO \$guard\$/,/^END \$guard\$;/p' supabase/rollbacks/20261231213000_harness_wire_fuses_down.sql`
+\set undo_2 `sed -n '/^BEGIN;$/,$p' supabase/rollbacks/20261231213000_harness_wire_fuses_down.sql`
+CREATE TABLE IF NOT EXISTS public.agent_chat_change_targets(table_name text PRIMARY KEY, may_set text[] NOT NULL);
+INSERT INTO public.agent_chat_change_targets(table_name,may_set) VALUES('vehicle_custom_circuits',ARRAY['notes','wire_type']),('harness_endpoints',ARRAY['name']);
+CREATE TABLE public.wr_first AS SELECT code FROM public.wr_wires;
+CREATE PROCEDURE public.wr_refused(p_what text, p_refused text) LANGUAGE plpgsql AS $$ BEGIN IF p_refused IS DISTINCT FROM 'true' THEN RAISE EXCEPTION '% was let through',p_what; END IF; END $$;
+:guard_2
+:body_2
+SELECT public.harness_model_fold(wr('car')) AS second \gset
+SELECT public.wr_as_expected('With the follow-up, on the wires from before');
+-- A second time it finds another body and refuses, and the undo refuses one it was not written for.
+\set ON_ERROR_STOP off
+:guard_2
+\set refused :ERROR
+\set ON_ERROR_STOP on
+CALL public.wr_refused('The follow-up on its own bodies',:'refused');
+
+ALTER TABLE public.wr_wires ADD COLUMN kind text DEFAULT 'M22759/16';
+INSERT INTO public.harness_endpoints(id,design_id,code,node_kind,endpoint_type,location_zone) SELECT wr('plug '||c),wr('design'),c,n,t,'engine' FROM (VALUES
+  ('BAR','bus','fuse'),('POST','terminals','power_source'),('SPLICE-3','bus','splice'),('SPLICE-4','bus','splice'),('SPLICE-5','bus','splice'),('RELAY-5','terminals','relay'),('RELAY-6','terminals','relay'),('SPLICE-6','bus','splice'),('SPLICE-7','bus','splice'),('FUSE-2','terminals','fuse'),('ODD','terminals',NULL)) v(c,n,t);
+INSERT INTO public.device_pin_maps(device_family,device_model,connector_name,pin_number,pin_function) VALUES('pdm','PDM32','Connector_A','25','OUT25');
+INSERT INTO public.pdm_channels(id,pdm_unit_id,channel_number,load_a,max_current_setting_a,fuse_rating_amps,setting_status,trigger_logic) VALUES(wr('output PDM3225'),wr('box PDM32'),25,4,5,20,'set','key');
+-- One stud bar with feeds that have a fuse and one cable that has none. Everything on it is one net, and each wire answers for the fuse it hangs behind.
+INSERT INTO public.wr_wires(code,name,awg,path,fuse,fuse_a,net) VALUES
+ ('BAR CABLE','Bar battery',2,'{BATTERY|+ 6,BAR|stud}',NULL,NULL,'bar'),
+ ('BAR FEED','Blower feed',6,'{BAR|way 1,SPLICE-3|1}','MIDI 30',30,'bar'),
+ ('BAR LOAD','Blower relay feed',6,'{SPLICE-3|2,RELAY-5|contact in}',NULL,NULL,'bar'),
+ ('BAR THIN','Blower lamp',20,'{SPLICE-3|3,LAMP|U}',NULL,NULL,'bar'),
+ ('BAR OUT','Blower motor',18,'{RELAY-5|contact out,MOTOR|U}',NULL,NULL,NULL),
+ ('BAR OTHER','Radio feed 2',16,'{BAR|way 2,LAMP|V}','MIDI 10',10,'bar'),
+ ('BAR TWO A','Pump feed a',16,'{BAR|way 3,SPLICE-4|1}','MIDI 5',5,'bar'),
+ ('BAR TWO B','Pump feed b',16,'{BAR|way 4,SPLICE-4|2}','ATC 5',5,'bar'),
+ ('BAR TWO OUT','Pump',18,'{SPLICE-4|3,MOTOR|V}',NULL,NULL,'bar'),
+ ('BAR MIX A','Heater feed a',16,'{BAR|way 5,SPLICE-5|1}','MIDI 5',5,'bar'),
+ ('BAR MIX B','Heater feed b',16,'{BAR|way 6,SPLICE-5|2}',NULL,NULL,'bar'),
+ ('BAR MIX OUT','Heater',16,'{SPLICE-5|3,MOTOR|W}',NULL,NULL,'bar'),
+ ('BAR POST','Second post',2,'{BAR|way 7,POST|stud}','MEGA 80',80,'bar'),
+ ('BAR BEHIND POST','Clock feed 2',16,'{POST|stud,SPLICE-7|1}','ATC 10',10,'bar'),
+ ('BAR FAR BEHIND','Clock 2',16,'{SPLICE-7|2,LAMP|W}',NULL,NULL,'bar'),
+ ('POST UNNAMED','A lead on the battery, which post is not said',16,'{BATTERY|,MOTOR|AA}',NULL,NULL,NULL),
+ ('BAR ODD','Feed to a plug of no kind',16,'{BAR|way 8,ODD|1}','ATC 10',10,'bar'),
+ ('BAR ODD OUT','On from there',20,'{ODD|1,LAMP|X}',NULL,NULL,'bar'),
+ ('BAR SAID SO','Said to hang on the bar',16,'{LAMP|Y,MOTOR|Y}',NULL,NULL,'bar'),
+ ('POST RELAY','Horn relay feed',16,'{BAR|way 9,RELAY-6|contact in}','ATC 10',10,'bar'),
+ ('POST RELAY OUT','Horn',20,'{RELAY-6|contact out,LAMP|Z}',NULL,NULL,NULL),
+ ('BLOCK FEED','Feed of a fuse block, from somewhere else',16,'{MOTOR|Z,FUSE-2|feed stud}',NULL,NULL,NULL),
+ ('MEET OUTPUT','Output that meets a fuse',16,'{PDM32-A|25,SPLICE-6|1}',NULL,NULL,'meet'),
+ ('MEET FUSE','Fuse that meets an output',16,'{BATTERY|+ 12,SPLICE-6|2}','ATC 5',5,'meet'),
+ ('MEET OUT','Fed by both',18,'{SPLICE-6|3,LAMP|EE}',NULL,NULL,'meet');
+UPDATE public.wr_wires SET uncut='FLOOR-PASS' WHERE code IN ('BAR OTHER','BAR TWO OUT');
+-- The maker's table is for Tefzel wire; any other cable is named and stays open.
+INSERT INTO public.wr_wires(code,name,awg,path,fuse,fuse_a,net,kind) VALUES
+ ('KIND CABLE','Winch battery 2',2,'{BATTERY|+ 7,MOTOR|X}','MEGA 200',200,NULL,'battery cable 600 V'),
+ ('KIND TWISTED','Twisted lead',20,'{BATTERY|+ 8,LAMP|AA}','ATO 5',5,NULL,'M22759/16 twisted pair'),
+ ('KIND SCREENED','Screened lead',20,'{BATTERY|+ 9,LAMP|BB}','ATO 7.5',7.5,NULL,'M27500-22TE2T14'),
+ ('KIND NOT SAID','Old lead',16,'{BATTERY|+ 10,LAMP|CC}','ATO 5',5,NULL,NULL),
+ ('KIND BLANK','Older lead',16,'{BATTERY|+ 11,LAMP|DD}','ATO 5',5,NULL,' ');
+CREATE TABLE public.wr_second AS SELECT * FROM public.wr_wires WHERE code NOT IN (SELECT f.code FROM public.wr_first f);
+INSERT INTO public.harness_nets(id,vehicle_id,net_code,source,method,observed_at,trust) SELECT DISTINCT wr('net '||coalesce(net,code)),wr('car'),coalesce(net,code),'made-up car','contract',now(),'T3' FROM public.wr_second;
+INSERT INTO public.vehicle_custom_circuits(id,overlay_id,circuit_code,circuit_name,design_status,build_state,wire_type,wire_gauge_awg,wire_color,from_endpoint_id,to_endpoint_id,fuse_type,fuse_rating_amps)
+ SELECT wr('wire '||code),wr('overlay'),code,name,'decided','uncut',kind,awg,'red',wr('plug '||split_part(path[1],'|',1)),wr('plug '||split_part(path[2],'|',1)),fuse,fuse_a FROM public.wr_second;
+INSERT INTO public.wire_termination_specs(id,vehicle_id,circuit_id,endpoint_id,cavity)
+ SELECT wr('end '||w.code||p.nth),wr('car'),wr('wire '||w.code),wr('plug '||split_part(p.at,'|',1)),split_part(p.at,'|',2) FROM public.wr_second w CROSS JOIN LATERAL unnest(w.path) WITH ORDINALITY p(at,nth);
+INSERT INTO public.wire_termination_specs(id,vehicle_id,circuit_id,endpoint_id) SELECT wr('hole of '||code),wr('car'),wr('wire '||code),wr('plug '||uncut) FROM public.wr_second WHERE uncut IS NOT NULL;
+INSERT INTO public.harness_segments(id,vehicle_id,vehicle_custom_circuit_id,net_id,from_termination_id,to_termination_id,gauge_awg,colour,build_state,design_status,source,method,observed_at,trust)
+ SELECT wr('piece '||code||1),wr('car'),wr('wire '||code),wr('net '||coalesce(net,code)),wr('end '||code||1),wr('end '||code||2),awg,'red','uncut','decided','made-up car','contract',now(),'T3' FROM public.wr_second;
+INSERT INTO public.wr_expect(code,says) VALUES
+ ('BAR CABLE','both_ends right, protection OPEN (fed from the battery side (BAR, BATTERY), and no fuse is recorded for it)'),
+ ('BAR FEED','both_ends right, protection right'),
+ ('BAR LOAD','both_ends right, protection right'),
+ ('BAR THIN','both_ends right, protection WRONG (MIDI 30 lets 30 A through; 20 AWG carries 6 A)'),
+ ('BAR OUT','both_ends right, protection WRONG (MIDI 30 through RELAY-5 lets 30 A through; 18 AWG carries 9 A)'),
+ ('BAR OTHER','both_ends right, crossing right, protection right'),
+ ('BAR TWO A','both_ends right, protection right'),
+ ('BAR TWO B','both_ends right, protection right'),
+ ('BAR TWO OUT','both_ends right, crossing right, protection WRONG (ATC 5 and MIDI 5 let 10 A through; 18 AWG carries 9 A)'),
+ ('BAR MIX A','both_ends right, protection right'),
+ ('BAR MIX B','both_ends right, protection OPEN (fed from the battery side (BAR), and no fuse is recorded for it)'),
+ ('BAR MIX OUT','both_ends right, protection OPEN (fed from the battery side (BAR), and no fuse is recorded for it)'),
+ ('BAR POST','both_ends right, protection right'),
+ ('BAR BEHIND POST','both_ends right, protection right'),
+ ('BAR FAR BEHIND','both_ends right, protection right'),
+ ('POST UNNAMED','both_ends OPEN (contact not known at BATTERY), protection OPEN (fed from the battery side (BATTERY), and no fuse is recorded for it)'),
+ ('BAR ODD','both_ends right, protection right'),
+ ('BAR ODD OUT','both_ends right, protection WRONG (ATC 10 lets 10 A through; 20 AWG carries 6 A)'),
+ ('BAR SAID SO','both_ends right, protection OPEN (fed from the battery side (BAR, BATTERY), and no fuse is recorded for it)'),
+ ('POST RELAY','both_ends right, protection right'),
+ ('POST RELAY OUT','both_ends right, protection WRONG (ATC 10 through RELAY-6 lets 10 A through; 20 AWG carries 6 A)'),
+ ('BLOCK FEED','both_ends right'),
+ ('MEET OUTPUT','both_ends right, box_output right, pin_job right, protection right'),
+ ('MEET FUSE','both_ends right, box_output right, pin_job right, protection right'),
+ ('MEET OUT','both_ends right, box_output right, pin_job right, protection WRONG (ATC 5 and PDM32 output 25 let 10 A through; 18 AWG carries 9 A)'),
+ ('KIND CABLE','both_ends right, protection OPEN (no rating on file for 2 AWG battery cable 600 V)'),
+ ('KIND TWISTED','both_ends right, protection right'),
+ ('KIND SCREENED','both_ends right, protection WRONG (ATO 7.5 lets 7.5 A through; 20 AWG carries 6 A)'),
+ ('KIND NOT SAID','both_ends right, protection OPEN (no rating on file for 16 AWG wire of a kind not recorded)'),
+ ('KIND BLANK','both_ends right, protection OPEN (no rating on file for 16 AWG wire of a kind not recorded)');
+INSERT INTO public.wr_right(code,rule,note) VALUES
+ ('BAR FEED','protection','MIDI 30 lets 30 A through; 6 AWG carries 75 A'),('BAR LOAD','protection','MIDI 30 lets 30 A through; 6 AWG carries 75 A'),('BAR POST','protection','MEGA 80 lets 80 A through; 2 AWG carries 120 A'),
+ ('BAR FAR BEHIND','protection','ATC 10 lets 10 A through; 16 AWG carries 12 A'),('KIND TWISTED','protection','ATO 5 lets 5 A through; 20 AWG carries 6 A');
+-- The same limit and load written with a trailing zero read the same.
+UPDATE public.pdm_channels SET load_a=9.0,max_current_setting_a=12.0 WHERE id=wr('output PDM328'); UPDATE public.pdm_channels SET max_current_setting_a=4.0 WHERE id=wr('output PDM324');
+UPDATE public.pdm_channels SET load_a=25.0,max_current_setting_a=16.0 WHERE id=wr('output PDM322'); UPDATE public.pdm_channels SET max_current_setting_a=25.0,fuse_rating_amps=20.0 WHERE id=wr('output PDM323');
+SELECT public.harness_model_fold(wr('car')) AS third \gset
+SELECT public.wr_as_expected('A stud bar and other kinds of cable');
+SELECT set_config('test.auth_uid','',false); SET ROLE anon;
+DO $$ BEGIN IF public.harness_wire_checks(wr('car'))#>ARRAY['wires',wr('wire BAR THIN')::text,'wire_protection'] IS DISTINCT FROM '["fail","MIDI 30 lets 30 A through; 20 AWG carries 6 A"]'::jsonb THEN RAISE EXCEPTION 'The page is told something else about a wire behind a fuse'; END IF; END $$;
+RESET ROLE;
+DO $$ BEGIN
+ IF (SELECT array_agg(version ORDER BY version) FROM public.harness_model_rules WHERE rule_key='wire_protection' AND is_current) IS DISTINCT FROM ARRAY['2'] OR (SELECT superseded_at FROM public.harness_model_rules WHERE rule_key='wire_protection' AND version='1') IS NULL
+  OR (SELECT count(*) FROM public.harness_model_rules WHERE is_current)<>21 THEN RAISE EXCEPTION 'The rule does not stand once, in its second version'; END IF;
+ IF (SELECT may_set FROM public.agent_chat_change_targets WHERE table_name='vehicle_custom_circuits') IS DISTINCT FROM ARRAY['notes','wire_type','fuse_type','fuse_rating_amps'] OR (SELECT may_set FROM public.agent_chat_change_targets WHERE table_name='harness_endpoints') IS DISTINCT FROM ARRAY['name'] THEN RAISE EXCEPTION 'A chat may set something else than the two columns more'; END IF;
+ IF has_function_privilege('anon','public.harness_wire_facts(jsonb)','EXECUTE') OR has_function_privilege('authenticated','public.harness_wire_check(text,jsonb)','EXECUTE') THEN RAISE EXCEPTION 'The follow-up opens a door'; END IF;
+END $$;
+
 -- What one read costs a visitor: no table is read again for every wire. (See test_harness_inputs_by_key.sql for the settings and why they show it.)
 CREATE FUNCTION public.wr_rows(p_rel text) RETURNS bigint LANGUAGE sql VOLATILE AS $$
  SELECT pg_stat_get_xact_tuples_returned(c.oid)+pg_stat_get_xact_tuples_fetched(c.oid)+coalesce((SELECT sum(pg_stat_get_xact_tuples_fetched(i.indexrelid)) FROM pg_index i WHERE i.indrelid=c.oid),0)::bigint FROM pg_class c WHERE c.oid=('public.'||p_rel)::regclass
@@ -407,6 +525,31 @@ BEGIN
  EXECUTE q INTO l,o;
  IF l<>(SELECT count(*) FROM public.wr_expect WHERE says LIKE '%WRONG%') OR o<>(SELECT count(*) FROM public.wr_wires) THEN RAISE EXCEPTION 'The daily count says % of %',l,o; END IF;
 END $$;
+
+-- Taken back, the follow-up first: the bar is one net again, so a wire too thin for its fuse only stands open, and a battery cable is judged by a table that is not its own.
+UPDATE public.pdm_channels SET load_a=9,max_current_setting_a=12 WHERE id=wr('output PDM328'); UPDATE public.pdm_channels SET max_current_setting_a=4 WHERE id=wr('output PDM324');
+UPDATE public.pdm_channels SET load_a=25,max_current_setting_a=16 WHERE id=wr('output PDM322'); UPDATE public.pdm_channels SET max_current_setting_a=25,fuse_rating_amps=20 WHERE id=wr('output PDM323');
+:undo_guard_2
+:undo_2
+SELECT public.harness_model_fold(wr('car')) AS stepped_back \gset
+DO $$
+DECLARE d text;
+BEGIN
+ SELECT string_agg(coalesce(e.code,g.code)||': '||coalesce(g.says,'nothing'),E'\n') INTO d FROM (SELECT * FROM public.wr_expect WHERE code IN (SELECT code FROM public.wr_first)) e FULL JOIN (SELECT * FROM public.wr_line WHERE code IN (SELECT code FROM public.wr_first)) g USING (code) WHERE e.says IS DISTINCT FROM g.says;
+ IF d IS NOT NULL THEN RAISE EXCEPTION 'Taken back, a wire from before is told something else: %',d; END IF;
+ IF (SELECT says FROM public.wr_line WHERE code='BAR THIN') IS DISTINCT FROM 'both_ends right, protection OPEN (fed from the battery side (BAR, BATTERY), and no fuse is recorded for it)' OR (SELECT says FROM public.wr_line WHERE code='KIND CABLE') NOT LIKE '%WRONG (MEGA 200 lets 200 A through; 2 AWG carries 120 A)'
+  THEN RAISE EXCEPTION 'Taken back, the bar is not one net again: %',(SELECT string_agg(says,' / ') FROM public.wr_line WHERE code IN ('BAR THIN','KIND CABLE')); END IF;
+ IF (SELECT version FROM public.harness_model_rules WHERE rule_key='wire_protection' AND is_current) IS DISTINCT FROM '1-again' OR (SELECT may_set FROM public.agent_chat_change_targets WHERE table_name='vehicle_custom_circuits') IS DISTINCT FROM ARRAY['notes','wire_type'] THEN RAISE EXCEPTION 'The undo of the follow-up leaves something behind'; END IF;
+END $$;
+\set ON_ERROR_STOP off
+:undo_guard_2
+\set refused :ERROR
+\set ON_ERROR_STOP on
+CALL public.wr_refused('The undo of the follow-up on bodies it was not written for',:'refused');
+-- Its wires are retired from the car, so that the rules on structure can be held against the first fold.
+UPDATE public.harness_segments SET is_superseded=true WHERE vehicle_custom_circuit_id IN (SELECT wr('wire '||code) FROM public.wr_second); UPDATE public.wire_termination_specs SET is_superseded=true WHERE circuit_id IN (SELECT wr('wire '||code) FROM public.wr_second);
+UPDATE public.vehicle_custom_circuits SET is_superseded=true WHERE id IN (SELECT wr('wire '||code) FROM public.wr_second); UPDATE public.harness_nets SET is_superseded=true WHERE id IN (SELECT wr('net '||coalesce(net,code)) FROM public.wr_second);
+UPDATE public.harness_endpoints SET is_superseded=true WHERE id IN (SELECT wr('plug '||c) FROM unnest(ARRAY['BAR','POST','SPLICE-3','SPLICE-4','SPLICE-5','RELAY-5','RELAY-6','SPLICE-6','SPLICE-7','FUSE-2','ODD']) c);
 
 -- Undone: the rules step back, the evaluator answers as before, and nothing of it is left on the tables it read.
 :undo
