@@ -386,6 +386,32 @@ UPDATE public.vehicles SET asking_price = 30000 WHERE id = c(2);
 SELECT public.t_assert(public.t_line(88) = '1 looked at, 2 read', 'the line on scores rings: ' || public.t_line(88));
 ROLLBACK;
 SELECT public.t_assert(public.t_reads('visitor', c(1)) = 'no valuation | dealer_input current 20000, db_trigger current 21000', 'what a visitor reads of the first car now: ' || public.t_reads('visitor', c(1)));
+-- 20261231171400: a score whose value went before goes too, on a car without an estimate as well (c7). Not one beside an asking price (c2) or a value typed since (c6), nor one of a car whose value nobody took off (c3) or that has it back (c5).
+CREATE TEMP TABLE t_writer AS SELECT pg_get_functiondef('public.retire_purchase_copies(uuid[],jsonb,text,text,boolean)'::regprocedure) AS d;
+SELECT public.t_assert((a ->> 'cars')::int = 0, 'before it, the writer leaves such a score') FROM (SELECT public.t_retire(ARRAY[c(1)], false) AS a) x;
+\ir ../migrations/20261231171400_score_follows_the_value.sql
+\ir ../migrations/20261231171400_score_follows_the_value.sql
+RESET lock_timeout; RESET statement_timeout;
+BEGIN;
+UPDATE public.vehicles SET deal_score = 20, asking_price = CASE WHEN id = c(2) THEN 30000 END, current_value = CASE WHEN id = c(6) THEN 5000 END WHERE id IN (c(1), c(2), c(3), c(5), c(6), c(7));
+UPDATE public.nuke_estimates SET deal_score = 20, deal_score_label = 'plus_2' WHERE vehicle_id IN (c(1), c(2));
+UPDATE public.superseded_rows SET restored_at = now() WHERE source_table = 'vehicles' AND row_id = c(5);
+SELECT public.t_assert(a -> 'changed' = jsonb_build_array(jsonb_build_object('vehicle_id', c(1), 'current_value', false, 'deal_score', true, 'corrections', false, 'history', 0),
+                                                           jsonb_build_object('vehicle_id', c(7), 'current_value', false, 'deal_score', true, 'corrections', false, 'history', 0)) AND a -> 'refused' = '[]', 'the score left behind: ' || a::text)
+  FROM (SELECT public.t_retire(ARRAY[c(1), c(2), c(3), c(5), c(6), c(7)], false) AS a) x;
+SELECT public.t_assert(array_agg(v.id ORDER BY v.id) = ARRAY[c(2), c(3), c(5), c(6)], 'the other scores stay') FROM public.vehicles v WHERE v.id IN (c(1), c(2), c(3), c(5), c(6), c(7)) AND v.deal_score = 20 AND (v.id <> c(6) OR v.current_value = 5000);
+SELECT public.t_assert(array_agg(e.vehicle_id) = ARRAY[c(2)], 'and their estimates') FROM public.nuke_estimates e WHERE e.deal_score IS NOT NULL AND e.vehicle_id IN (c(1), c(2));
+SELECT public.t_assert(count(*) = 2 AND bool_or(s.row_data = '{"deal_score": 20}'), 'both are kept') FROM public.superseded_rows s
+ WHERE s.superseded_at = now() AND (s.source_table = 'vehicles' AND s.row_id = c(1) OR s.source_table = 'nuke_estimates' AND s.row_id = (SELECT e.id FROM public.nuke_estimates e WHERE e.vehicle_id = c(1)));
+SELECT public.t_assert((a ->> 'cars')::int = 0, 'and a second run finds nothing') FROM (SELECT public.t_retire(ARRAY[c(1), c(2), c(3), c(5), c(6), c(7)], false) AS a) x;
+UPDATE public.vehicles SET deal_score = NULL, current_value = 1 WHERE id IN (c(3), c(5));  -- cars this block made up
+SELECT public.t_assert(public.t_line(88) = '0 looked at, 0 read', 'the line on scores is quiet about the first two: ' || public.t_line(88));
+ROLLBACK;
+\ir ../rollbacks/20261231171400_score_follows_the_value_down.sql
+\ir ../rollbacks/20261231171400_score_follows_the_value_down.sql
+RESET lock_timeout; RESET statement_timeout;
+SELECT public.t_assert(pg_get_functiondef('public.retire_purchase_copies(uuid[],jsonb,text,text,boolean)'::regprocedure) = w.d, 'its undo puts the writer back') FROM t_writer w;
+
 -- A price that is corrected first: the row of the car knows the new one only, and the writer finds what logged the old one by the correction kept in superseded_rows.
 -- Another car that logged the same amount keeps it.
 INSERT INTO public.t_answer SELECT 'fix then retire', public.t_fix(jsonb_build_array(jsonb_build_object('vehicle_id', c(14), 'source', '{"ref": "paper 4"}'::jsonb, 'corrections', '{"purchase_price": {"value": "13000", "expected": "12500"}}'::jsonb)), 'me', 'the wire');

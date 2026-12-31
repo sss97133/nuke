@@ -535,7 +535,7 @@ describe('ImageGallery canonical database rows', { timeout: 20_000 }, () => {
 
   it('joins the reads already out when the fallback arrives mid-load, and asks again after the load', async () => {
     const sent = (table: string, column: string) => fixture.requests.filter(r => r.table === table && r.key === 'eq' && r.args[0] === column).length;
-    const counts = () => [sent('vehicles', 'id'), sent('vehicle_images', 'is_duplicate')];
+    const counts = () => [sent('vehicles', 'id'), sent('vehicle_images_public', 'is_duplicate')];
     const gallery = (url: string) => root.render(<ImageGallery vehicleId="vehicle-fixture" showUpload={false} galleryView="FULL" fallbackImageUrls={[url]} />);
     const finish: Array<(rows: any[]) => void> = [];
     fixture.fetch.mockImplementation(() => new Promise(resolve => { finish.push(resolve); }));

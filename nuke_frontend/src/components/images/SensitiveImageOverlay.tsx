@@ -8,6 +8,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { getBatPhotoPreviewUrl } from '../../lib/imageOptimizer';
 import ResilientImage from './ResilientImage';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface SensitiveImageOverlayProps {
   imageId: string;
@@ -69,7 +70,7 @@ export const SensitiveImageOverlay: React.FC<SensitiveImageOverlayProps> = ({
       // Check if user has access to this image
       // The RLS policies will automatically filter this
       const { data, error } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('id')
         .eq('id', imageId)
         .single();

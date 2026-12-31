@@ -74,6 +74,19 @@ describe('ai_scan_metadata reads go through vehicle_images_public', () => {
   });
 });
 
+// In the table, whoever is signed in reads a photo that names the place it was taken only when they sent it or belong to the car
+// (migration 20261231171500), so a page that reads somebody's car there shows them fewer photos than a visitor sees. The list has
+// all of them. What is left below reads one's own photos, an upload just made, or a tool of an administrator or a car's people.
+const TABLE_READS_LEFT = 93;
+
+describe("photos of a car are read from the public list", () => {
+  it('no new read names the table: use VEHICLE_IMAGES_READ, or raise the number for a read of one\'s own photos', () => {
+    const reads = files(SRC).flatMap((f) => [...readFileSync(f, 'utf8')
+      .matchAll(/\.from\(\s*(['"`])vehicle_images\1\s*\)\s*(?:\/\/[^\n]*\n\s*)*\.\s*select\(/g)].map(() => relative(SRC, f)));
+    expect(reads.length, reads.join('\n')).toBeLessThanOrEqual(TABLE_READS_LEFT);
+  });
+});
+
 describe('the scan document costs a call per row', () => {
   it('the without-scan column list is the public list minus ai_scan_metadata only', async () => {
     const { VEHICLE_IMAGE_PUBLIC_COLUMNS, VEHICLE_IMAGE_COLUMNS_WITHOUT_SCAN } = await import('./vehicleImageColumns');

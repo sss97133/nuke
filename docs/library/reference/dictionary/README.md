@@ -286,6 +286,8 @@ can supersede it without editing the original or guessing from model/year.
 the `album_*` rows of `photo_adjacency_rules`, stored in `evidence_links`, read from `v_photo_album_cars`. The album's
 name can contradict an answer and never gives one.
 
+**Photo Place** — Where a photo was taken, as its row states it: `vehicle_images.latitude`, `longitude`, `location_name`, the sender's own `user_notes`, or a key such as `gps`, `location` or `address` at any depth of `exif_data`. `viewer_text.photo_names_a_place` answers whether a row names one. In the table, a photo that names a place is read by whoever sent it (`user_id`, `documented_by_user_id`) and by the people of its car (`vehicle_viewer_tied`); one that names none is as readable as the car. Everybody finds every photo of a public car in `vehicle_images_public`, which has none of those columns and reads with a visitor's rights through the role `photo_viewer`, so a page that shows a car's photos reads that list whoever is signed in (`VEHICLE_IMAGES_READ`). The file itself is served without its place too (`20261231142300_photo_file_place.sql`, `photo_file_place_cuts`).
+
 **Pipeline Registry** — The `pipeline_registry` table mapping every table.column to its owning edge function. Prevents duplicate tools and data forks. Check before writing to any field.
 
 **Portal** — What a badge becomes when clicked. Every badge in the UI is a portal into the cluster it represents. Year portals, make portals, artist portals, medium portals. Clicking opens, clicking closes.

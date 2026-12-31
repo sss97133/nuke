@@ -49,9 +49,8 @@ beforeEach(() => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.pathname === '/rest/v1/rpc/get_vehicle_days') return json(localDays ?? photoDays(), null);
       expect(init?.method ?? 'GET').toBe('GET'); calls.push(url);
-      // A read that returns ai_scan_metadata goes through the view that strips withheld paths for untied viewers.
-      expect(url.pathname).toBe(!url.searchParams.has('id') || (url.searchParams.get('select') ?? '').includes('ai_scan_metadata')
-        ? '/rest/v1/vehicle_images_public' : '/rest/v1/vehicle_images');
+      // Every read of a car's photos goes to the public list, which has no place and strips withheld paths for untied viewers.
+      expect(url.pathname).toBe('/rest/v1/vehicle_images_public');
       const special = reply?.(url); if (special) return (await special).clone();
       const fields = url.searchParams.get('select')!;
       if (fields === (url.searchParams.has('id') ? directFields : 'id,image_url,taken_at,source')) {

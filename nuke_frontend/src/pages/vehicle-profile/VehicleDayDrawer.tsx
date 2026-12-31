@@ -26,6 +26,7 @@ import WorkSessionContext from './WorkSessionContext';
 import { ReceiptLineContext, receiptLineKey, useReceiptWorkContext } from './ReceiptWorkContext';
 import { receiptSupplierLabel } from './receiptSupplierLabel';
 import { auctionMomentDayTitle, auctionOpenDayTitle, fmtClock, fmtMoment, fmtUsd, isBatHosted, listingForPhoto, localDate, momentDay, type AuctionSequence } from './auctionSequence';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface DayPhoto {
   id: string;
@@ -215,7 +216,7 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, photoDay, auc
       // Candidate records for the same inferred upload-month/fallback group as the timeline;
       // the path does not identify an exact listing or publication time.
       ? supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('id, image_url, taken_at, source, source_url')
           .eq('vehicle_id', vehicleId)
           .not('is_duplicate', 'is', true)

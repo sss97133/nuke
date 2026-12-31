@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface TechnicianDayReceiptProps {
   userId: string;
@@ -155,7 +156,7 @@ const TechnicianDayReceipt: React.FC<TechnicianDayReceiptProps> = ({
 
       if (uniqueVehicleIds.length > 0) {
         const { data: images } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('vehicle_id, image_url')
           .in('vehicle_id', uniqueVehicleIds)
           .order('created_at', { ascending: true });

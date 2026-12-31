@@ -63,9 +63,13 @@ function splitTopLevel(list: string): string[] {
 const ALIAS = /^([A-Za-z_][A-Za-z0-9_]*):(?!:)/;
 const readsColumn = (item: string) => item.replace(ALIAS, '').split('->')[0].trim();
 
-/** The given select list, minus the columns anon may not read when signed out. */
+/** The given select list for a read of the table itself, minus the columns anon may not read when signed out. */
 export async function vehicleImageColumnsForViewer<T extends string>(columns: T): Promise<T> {
-  if (await signedIn()) return columns;
+  return (await signedIn()) ? columns : vehicleImageListColumns(columns);
+}
+
+/** The given select list for a read of vehicle_images_public, which has none of the withheld columns, whoever reads it. */
+export function vehicleImageListColumns<T extends string>(columns: T): T {
   const excluded = new Set<string>(VEHICLE_IMAGE_ANON_EXCLUDED_COLUMNS);
   return splitTopLevel(columns).map((c) => c.trim()).filter((c) => c && !excluded.has(readsColumn(c))).join(', ') as T;
 }
@@ -127,12 +131,11 @@ export async function withScanReadings<T extends { id: string }>(
 }
 
 /**
- * Where a gallery read goes. The gate filter `vehicle_image_gallery_eligible` takes the whole row, which anon cannot form
- * once its column grants withhold location/EXIF/device fields, so a signed-out gallery read uses vehicle_images_public (the
- * same rows and gate, without those columns) and a signed-in read keeps the table. A read whose columns name
- * ai_scan_metadata uses the view for every viewer (see VEHICLE_IMAGES_READ).
+ * Where a gallery read goes, for every viewer: the public list, with its gate `vehicle_image_gallery_eligible`. In the
+ * table, whoever is signed in reads a photo that names the place it was taken only when they sent it or belong to the car
+ * (migration 20261231171500); the list gives everybody the photo, without the place. Name its columns with
+ * vehicleImageListColumns. The table is for one's own photos, with their place.
  */
-export async function vehicleImageGallerySource(columns = ''): Promise<'vehicle_images'> {
-  if (/ai_scan_metadata/.test(columns)) return VEHICLE_IMAGES_READ;
-  return ((await signedIn()) ? 'vehicle_images' : 'vehicle_images_public') as 'vehicle_images';
+export async function vehicleImageGallerySource(): Promise<'vehicle_images'> {
+  return VEHICLE_IMAGES_READ;
 }
