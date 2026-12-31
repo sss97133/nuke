@@ -1871,20 +1871,20 @@ final class GuideProofTests: XCTestCase {
         capture("Separate meanings")
         tap("archive.filter.Other name")
         let name = app.buttons["archive.why.lofficiel-riviera-13.140"].firstMatch
+        for _ in 0..<4 where !(name.exists && name.isHittable) { app.swipeUp(velocity:.slow) }
         XCTAssertTrue(name.waitForExistence(timeout:6))
-        if !name.isHittable { app.swipeUp() }
         name.tap()
         let text = app.staticTexts["archive.excerpt"].firstMatch
         XCTAssertTrue(text.waitForExistence(timeout:5))
         XCTAssertTrue(text.label.contains("Genevaux"))
         capture("A person in the article")
         tap("Done")
-        if !menu.isHittable { app.swipeDown() }
+        for _ in 0..<4 where !(menu.exists && menu.isHittable) { app.swipeDown(velocity:.slow) }
         menu.tap()
         tap("archive.filter.Product")
         let bag = app.buttons["archive.why.lofficiel-stbarth-22.98"].firstMatch
+        for _ in 0..<4 where !(bag.exists && bag.isHittable) { app.swipeUp(velocity:.slow) }
         XCTAssertTrue(bag.waitForExistence(timeout:6))
-        if !bag.isHittable { app.swipeUp() }
         bag.tap()
         XCTAssertTrue(text.waitForExistence(timeout:5))
         XCTAssertTrue(text.label.contains("Sac en cuir"))
@@ -2260,76 +2260,76 @@ final class ModelProofTests: XCTestCase {
         shot(name + " turned")
     }
 
-    func testVillasFromMap() throws {
+    // One villa a test: the three in one took 265 seconds on GitHub, and a test there has 240.
+    func testAVillaFromTheMapAndItsNights() { villaFromMap("Nirvana", "sbh-lurin-nirvana", nights: true) }
+    func testASecondVillaFromTheMap() { villaFromMap("Wine Note", "sbh-saint-jean-winenote") }
+    func testAVillaShownOnTheMap() { villaFromMap("Tichka", "sbh-flamands-tichka", onMap: true) }
+
+    private func villaFromMap(_ name: String, _ id: String, nights: Bool = false, onMap: Bool = false) {
         let directory = app.buttons["map.villas3D"].firstMatch
         XCTAssertTrue(directory.wait(for: \.isHittable, toEqual: true, timeout: 24))
         shot("Map entries")
         directory.tap()
-        let examples = [("Nirvana", "sbh-lurin-nirvana"), ("Wine Note", "sbh-saint-jean-winenote"),
-                        ("Tichka", "sbh-flamands-tichka")]
-        for (i, pair) in examples.enumerated() {
-            let (name, id) = pair
-            let row = app.buttons["villa3D." + id].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 8))
-            if !row.isHittable { app.swipeUp() }
-            XCTAssertTrue(row.isHittable)
-            if i == 0 { shot("Villas in 3D") }
-            row.tap()
-            let model = app.descendants(matching: .any)["villa.model"].firstMatch
-            spin(model, name: name)
-            app.buttons["villa.model.above"].firstMatch.tap()
-            Thread.sleep(forTimeInterval: 0.4)
-            shot(name + " overhead")
-            let top = model.frame.minY
-            let down = model.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.84))
-            let up = model.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.17))
-            down.press(forDuration: 0.08, thenDragTo: up, withVelocity: .slow, thenHoldForDuration: 0.4)
-            XCTAssertTrue(!model.exists || model.frame.minY < top)
-            XCTAssertTrue(app.descendants(matching: .any)["dossier.nights"].firstMatch.waitForExistence(timeout: 15))
-            XCTAssertTrue(app.descendants(matching: .any)["dossier.rates"].firstMatch.waitForExistence(timeout: 12))
-            XCTAssertFalse(app.staticTexts["BOOKING HISTORY"].exists)
-            shot(name + " calendar")
-            if i == 0 {
-                let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'night.'"))
-                let first = dates.firstMatch
-                XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 6))
-                let original = first.identifier
-                XCTAssertTrue(app.buttons["Later nights"].isHittable)
-                app.buttons["Later nights"].tap()
-                XCTAssertTrue(app.buttons[original].waitForNonExistence(timeout: 5))
-                let later = dates.element(boundBy: 1)
-                XCTAssertTrue(later.wait(for: \.isHittable, toEqual: true, timeout: 6))
-                let arrival = String(later.identifier.dropFirst("night.".count))
-                // The page writes 2027-01-15 as Fri 15 Jan.
-                let read = DateFormatter(), written = DateFormatter()
-                for f in [read, written] { f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC") }
-                read.dateFormat = "yyyy-MM-dd"; written.dateFormat = "EEE d MMM"
-                let night = read.date(from: arrival).map(written.string) ?? arrival
-                later.tap()
-                let source = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'calendar' AND label CONTAINS[c] 'this night'")).firstMatch
-                XCTAssertTrue(source.waitForExistence(timeout: 8))
-                shot("Calendar coverage")
-                app.buttons["Close"].firstMatch.tap()
-                XCTAssertTrue(source.waitForNonExistence(timeout: 6))
-                let ratesTitle = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'price a night' AND label CONTAINS[c] %@", night)).firstMatch
-                XCTAssertTrue(ratesTitle.waitForExistence(timeout: 6))
-                XCTAssertTrue(app.buttons["Earlier nights"].isHittable)
-                app.buttons["Earlier nights"].tap()
-                XCTAssertTrue(app.buttons[original].waitForExistence(timeout: 5))
-            }
-            if i == examples.count - 1 {
-                let show = app.buttons["Show on map"].firstMatch
-                XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 10))
-                show.tap()
-                let marker = app.buttons["map.modelVilla"].firstMatch
-                XCTAssertTrue(marker.waitForExistence(timeout: 10))
-                XCTAssertTrue(marker.label.contains(name))
-                XCTAssertTrue(marker.label.localizedCaseInsensitiveContains("approximate"))
-                shot("Villa location")
-            } else {
-                app.buttons["dossier.close"].firstMatch.tap()
-                XCTAssertTrue(model.waitForNonExistence(timeout: 6))
-            }
+        let row = app.buttons["villa3D." + id].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        if !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.isHittable)
+        if nights { shot("Villas in 3D") }
+        row.tap()
+        let model = app.descendants(matching: .any)["villa.model"].firstMatch
+        spin(model, name: name)
+        app.buttons["villa.model.above"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+        shot(name + " overhead")
+        let top = model.frame.minY
+        let down = model.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.84))
+        let up = model.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.17))
+        down.press(forDuration: 0.08, thenDragTo: up, withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertTrue(!model.exists || model.frame.minY < top)
+        XCTAssertTrue(app.descendants(matching: .any)["dossier.nights"].firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any)["dossier.rates"].firstMatch.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.staticTexts["BOOKING HISTORY"].exists)
+        shot(name + " calendar")
+        if nights {
+            let dates = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'night.'"))
+            let first = dates.firstMatch
+            XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            let original = first.identifier
+            XCTAssertTrue(app.buttons["Later nights"].isHittable)
+            app.buttons["Later nights"].tap()
+            XCTAssertTrue(app.buttons[original].waitForNonExistence(timeout: 5))
+            let later = dates.element(boundBy: 1)
+            XCTAssertTrue(later.wait(for: \.isHittable, toEqual: true, timeout: 6))
+            let arrival = String(later.identifier.dropFirst("night.".count))
+            // The page writes 2027-01-15 as Fri 15 Jan.
+            let read = DateFormatter(), written = DateFormatter()
+            for f in [read, written] { f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC") }
+            read.dateFormat = "yyyy-MM-dd"; written.dateFormat = "EEE d MMM"
+            let night = read.date(from: arrival).map(written.string) ?? arrival
+            later.tap()
+            let source = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'calendar' AND label CONTAINS[c] 'this night'")).firstMatch
+            XCTAssertTrue(source.waitForExistence(timeout: 8))
+            shot("Calendar coverage")
+            app.buttons["Close"].firstMatch.tap()
+            XCTAssertTrue(source.waitForNonExistence(timeout: 6))
+            let ratesTitle = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'price a night' AND label CONTAINS[c] %@", night)).firstMatch
+            XCTAssertTrue(ratesTitle.waitForExistence(timeout: 6))
+            XCTAssertTrue(app.buttons["Earlier nights"].isHittable)
+            app.buttons["Earlier nights"].tap()
+            XCTAssertTrue(app.buttons[original].waitForExistence(timeout: 5))
+        }
+        if onMap {
+            let show = app.buttons["Show on map"].firstMatch
+            XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            show.tap()
+            let marker = app.buttons["map.modelVilla"].firstMatch
+            XCTAssertTrue(marker.waitForExistence(timeout: 10))
+            XCTAssertTrue(marker.label.contains(name))
+            XCTAssertTrue(marker.label.localizedCaseInsensitiveContains("approximate"))
+            shot("Villa location")
+        } else {
+            app.buttons["dossier.close"].firstMatch.tap()
+            XCTAssertTrue(model.waitForNonExistence(timeout: 6))
         }
     }
 
