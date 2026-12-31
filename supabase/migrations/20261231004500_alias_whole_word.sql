@@ -8,7 +8,7 @@
 -- THE DATA. Names the old search reached only through a fragment get a written alias: "series", "town country", misspellings such as
 -- "surburban" and "baracuda", run-together forms such as "mgtd", and longer codes of the same family such as "flstci".
 -- 21 aliases that then name the wrong car are retired, each with its reason. The 500K gets its own row; it was an alias of the 540K.
--- No stored car changes here; the next save of one does.
+-- No stored car changes here. A later save writes the new name; where there is none, the trigger keeps the stored one.
 -- Revert: supabase/sql/revert_20261231004500_alias_whole_word.sql
 BEGIN;
 SET LOCAL statement_timeout = '30s';
