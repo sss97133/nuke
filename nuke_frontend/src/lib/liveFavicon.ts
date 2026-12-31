@@ -1,4 +1,5 @@
 /** The tab icon moves for a moment when something happens on the page, then rests. Browsers that ignore a changing icon keep the still. */
+import type { Bid } from './bidPulse';
 import { Marble } from '../pages/live/marble';
 
 export function startLiveFavicon(): void {
@@ -11,5 +12,6 @@ export function startLiveFavicon(): void {
     m.frame(.1); const x = small.getContext('2d')!; x.clearRect(0, 0, 64, 64); x.drawImage(big, 8, 8, 64, 64, 0, 0, 64, 64); link.type = 'image/png'; link.href = small.toDataURL('image/png');
     if (--left > 0) setTimeout(step, 100);
   };
-  addEventListener('nuke:pluck', () => { try { m ??= new Marble(big); } catch { return; } m.pluck(.6); const resting = left <= 0; left = 24; if (resting) step(); });
+  const move = (much: number, hot: boolean) => { if (document.hidden) return; try { m ??= new Marble(big); } catch { return; } m.pluck(much, hot); const resting = left <= 0; left = 24; if (resting) step(); };
+  addEventListener('nuke:pluck', () => move(.6, false)); addEventListener('nuke:bid', e => { const b = (e as CustomEvent<Bid>).detail; move(b.jump, b.hot); });
 }

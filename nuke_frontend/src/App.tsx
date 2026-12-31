@@ -20,10 +20,13 @@ import { DomainRoutes } from './routes/DomainRoutes';
 import ErrorBoundary from './components/ErrorBoundary';
 import { AuthErrorBoundary } from './components/auth/AuthErrorBoundary';
 import { track } from './lib/track';
+import { startBidPulse } from './lib/bidPulse';
 import { startLiveFavicon } from './lib/liveFavicon';
+import { Orb } from './pages/live/Orb';
 import { MarbleMark } from './components/common/MarbleMark';
 
 startLiveFavicon();
+startBidPulse();
 import { useAuth } from './hooks/useAuth';
 import { readBrandFamilyMap } from './pages/market/brandFamilyRead';
 import { isDiscoveryHome } from './lib/search/homeRoute';
@@ -124,6 +127,7 @@ function RoutedApp() {
 
       <ErrorBoundary resetKeys={[location.pathname]}>
         <AuthErrorBoundary>
+        <Orb />
         <Routes>
           {/* ── Standalone pages (no AppLayout chrome) ── */}
           <Route path="/" element={<HomeGate />} />
