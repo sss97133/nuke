@@ -311,7 +311,7 @@ it.each(['seen', 'unseen', 'ended'] as const)('says what became of the ad behind
   const form = { kind: 'classified_ask', method: 'ad_ask_v1', vehicle_id: car, event_id: 'a0b14222-7d82-4a46-9eb3-4629c8b88114',
     site: 'facebook_marketplace', url, checked_at, status };
   head.header_form = form;
-  expect(adAsk(fixture.read, { id: car })).toEqual({ state: status, site: 'facebook_marketplace', url, checked: checked_at, amount: 4900 });
+  expect(adAsk(fixture.read, { id: car })).toEqual({ state: status, site: 'facebook_marketplace', url, checked: checked_at, amount: 4900, sold: null });
   expect(classifiedAsk(fixture.read, { id: car, listing_url: url })).toBeNull();
 
   await render();
@@ -350,6 +350,46 @@ it.each(['seen', 'unseen', 'ended'] as const)('says what became of the ad behind
   head.header_form = form;
   fixture.read!.sections.push(head);
   expect(adAsk(fixture.read, { id: car })).toBeNull();
+});
+
+it('says how fast an ad was marked sold, once, and states no price for the sale', async () => {
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88111', url = 'https://www.facebook.com/marketplace/item/1235567922480417';
+  const listed_at = '2026-09-10T21:20:00+00:00', by = '2026-09-12T19:00:00.123456+00:00';
+  priceSource(car, url);
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead') throw Error('missing fixture');
+  head.priceLabel = 'Last ask · marked sold';
+  const limitation = 'The seller marked it sold within 46 hours of listing it. What it sold for is not stated.';
+  head.price = { value: 4900, unit: 'USD', observed_at: listed_at, trust: 0.5, source: { kind: 'listing', method: 'ask', url, label: 'FACEBOOK MARKETPLACE' },
+    qualification: { role: 'Last observed ask', limitation } };
+  const form = { kind: 'classified_ask', method: 'ad_ask_v1', vehicle_id: car, event_id: 'a0b14222-7d82-4a46-9eb3-4629c8b88114',
+    site: 'facebook_marketplace', url, checked_at: by, status: 'ended', sold: { by, listed_at, within: '46 hours' } };
+  head.header_form = form;
+  expect(adAsk(fixture.read, { id: car })?.sold).toEqual({ by, listed: listed_at, within: '46 hours' });
+
+  await render();
+  expect(host.querySelector('.vp-header-sticky')?.textContent).toContain('Last ask · marked sold$4,900');
+  const button = host.querySelector<HTMLButtonElement>('.vp-profile-activity')!;
+  expect(button.textContent).toBe('● Ad gone within 46 hours of listing');
+  expect(host.textContent?.match(/marked sold/gi)).toHaveLength(1);
+  await act(async () => button.click());
+  const ad = document.body.querySelector('.vp-ask-history')!;
+  expect(ad.textContent).toMatch(/^Facebook MarketplaceThe seller marked it sold within 46 hours of listing it\. Listed Sep 10, 2026.* Seen as sold Sep 12, 2026.*What it sold for is not stated\./);
+  expect([...ad.querySelectorAll('time')].map(time => time.getAttribute('dateTime'))).toEqual([listed_at, by]);
+  await act(async () => button.click());
+  await openPrice();
+  expect(document.body.textContent).toContain(limitation);
+  expect(document.body.textContent).not.toContain('Sale outcome unknown');
+
+  // Without the time it was listed the day has to do, and an answer that is not the reader's says nothing of a sale.
+  const said = (sold: unknown, status = 'ended') => { head.header_form = { ...form, status, sold }; return adAsk(fixture.read, { id: car })?.sold ?? null; };
+  expect(said({ by })).toEqual({ by, listed: null, within: null });
+  expect(said({ by, listed_at: by, within: 'a while' })).toEqual({ by, listed: null, within: null });
+  for (const sold of [null, true, {}, { by: 'yesterday' }, { by: '2028-01-02T18:00:00Z' }]) expect(said(sold)).toBeNull();
+  expect(said(form.sold, 'unseen')).toBeNull();
+  said({ by });
+  await render();
+  expect(host.querySelector('.vp-profile-activity')!.textContent).toBe('● Ad gone by Sep 12');
 });
 
 const auction = (source_url = 'https://bringatrailer.com/listing/x', extra = {}) => ({ vehicle_id: 'v-1', source_url,

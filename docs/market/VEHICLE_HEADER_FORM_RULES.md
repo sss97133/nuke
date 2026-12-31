@@ -49,6 +49,14 @@ older than 168 hours (`ask_is_up`). For every other reader `vehicle_price_facts.
 false when it is not, null when only the person who holds the car can say.
 A Craigslist ad with dated reports keeps its own form (`craigslist_ask_v1`), which is tried first.
 
+An ad its seller marked sold (since `20270101020000`): the label is "Last ask · marked sold", and `header_form.sold` (`ad_marked_sold`)
+carries `by`, when the site was read as showing it sold, `listed_at`, and `within`, the time between the two rounded up: hours up to 72,
+days up to 30, absent when the posting time is unknown or longer ago. It is an upper bound, because an ad is read at intervals. The
+label says that it was marked sold and the activity line how fast, each once. The amount stays the last ask: nobody states what the car
+sold for, so no reader calls it a sale, and `event_status`, `sale_outcome` and `sold_at` stay as they are. An ad that is only gone
+says "The ad has ended. Sale outcome unknown." An ad is gone or sold on the event as the listing has it (`metadata.removal`, written by
+`land_marketplace_listing_event`), and one that is seen up again is open again, with the end it had kept in `metadata.reopened`.
+
 ## Rules
 
 | Evidence situation | Existing header's form | Supported interpretation |

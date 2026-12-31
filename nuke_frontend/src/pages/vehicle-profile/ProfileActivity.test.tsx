@@ -113,7 +113,7 @@ it('names the newest thing on file: the ad\'s last sighting or what was recorded
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers(); vi.setSystemTime(now);
   const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
-  const ad = { state: 'unseen' as const, site: 'ebay_motors', url: 'https://www.ebay.com/itm/1', checked: '2026-10-12T18:00:00Z', amount: 4900 };
+  const ad = { state: 'unseen' as const, site: 'ebay_motors', url: 'https://www.ebay.com/itm/1', checked: '2026-10-12T18:00:00Z', amount: 4900, sold: null };
   const show = (over: object, day?: string) => act(async () => root.render(<ProfileActivity vehicleId="v" ad={{ ...ad, ...over }} pulse={null}
     events={day ? [{ vehicle_id: 'v', event_date: day, event_type: 'photo' }] : []} open onToggle={() => {}} onClose={() => {}} boundaryRef={{ current: host }} />));
   const slot = () => host.querySelector('button')!;
@@ -127,6 +127,13 @@ it('names the newest thing on file: the ad\'s last sighting or what was recorded
     await show({ state: 'ended', checked: '2025-11-18T18:00:00Z' });
     expect(slot().textContent).toContain('Ad gone by Nov 18, 2025');
     expect(slot().dataset.tone).toBe('older');
+    // marked sold by its seller: how fast, until something later is on file about the car
+    const gone = { state: 'ended', sold: { by: ad.checked, listed: '2026-10-10T20:20:00Z', within: '46 hours' } };
+    await show(gone);
+    expect(slot().textContent).toBe('● Ad gone within 46 hours of listing');
+    await show(gone, '2026-10-28');
+    expect(slot().textContent).toContain('Active 2d ago');
+    expect(document.body.querySelector('.vp-ask-history')?.textContent).toContain('marked it sold within 46 hours of listing it');
     // the same day as the sighting is not later than it
     await show({}, '2026-10-12');
     expect(slot().textContent).toContain('Ad seen · Oct 12');
