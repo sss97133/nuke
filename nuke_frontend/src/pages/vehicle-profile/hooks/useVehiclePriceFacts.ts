@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useProfileRead, type ProfileRead } from '../profileDocument';
-import { classifiedAsk } from '../relistedResult';
+import { adAsk, classifiedAsk } from '../relistedResult';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../../lib/supabase';
 
@@ -25,6 +25,8 @@ export interface PriceFacts {
   outcome: string | null;
   platform: string | null;
   source_url: string | null;
+  /** The profile reader found that the ad behind this ask has ended or is no longer seen: it was asked, it is not the price now. */
+  ask_past?: boolean;
 }
 
 const money = (x: unknown): number | null => {
@@ -35,7 +37,10 @@ const money = (x: unknown): number | null => {
 // The per-car profile can see a later removal than the batch price
 // projection. An old scalar cannot establish a second, current offer.
 export function priceForProfile(fact: PriceFacts | null, read: ProfileRead | null | undefined): PriceFacts | null {
-  if (!fact || fact.price_kind !== 'ask' || fact.platform !== 'craigslist' || !fact.vehicle_id) return fact;
+  if (!fact || fact.price_kind !== 'ask' || !fact.vehicle_id) return fact;
+  const last = adAsk(read, { id: fact.vehicle_id });
+  if (last) return last.state !== 'seen' && last.amount === fact.price_amount ? { ...fact, ask_past: true } : fact;
+  if (fact.platform !== 'craigslist') return fact;
   const ad = classifiedAsk(read, { id: fact.vehicle_id, listing_url: fact.source_url });
   if (!ad) return fact;
   if (ad.removed || ad.reports[0].amount !== fact.price_amount) return null;
@@ -64,10 +69,9 @@ export function useVehiclePriceFacts(vehicleId: string | undefined) {
     staleTime: 60 * 1000,
   });
 
-  // Share the document already requested by the header. Keep other
-  // venues and auction readers independent of the classified evidence.
-  const key = data?.vehicle_id === vehicleId && data?.price_kind === 'ask' && data.platform === 'craigslist'
-    ? vehicleId : undefined;
+  // Share the document already requested by the header: it knows what became of the ad behind an ask.
+  // Sales, bids and auction readers stay independent of it.
+  const key = data?.vehicle_id === vehicleId && data?.price_kind === 'ask' ? vehicleId : undefined;
   const profile = useProfileRead(key);
   const priceFacts = useMemo(() => priceForProfile(data ?? null, key ? profile.data : null), [data, key, profile.data]);
   const pending = !!key && profile.isLoading;
@@ -81,12 +85,12 @@ export function useVehiclePriceFacts(vehicleId: string | undefined) {
   };
 }
 
-// The price as what it is: 'Sold' / 'Current bid' / 'High bid' / 'Asking'. An estimate or no price is null —
+// The price as what it is: 'Sold' / 'Current bid' / 'High bid' / 'Asking' / 'Last ask'. An estimate or no price is null —
 // a model estimate is never presented as the car's price.
 export function priceKindLabel(p: PriceFacts | null): string | null {
   if (!p || !p.price_amount) return null;
   if (p.price_kind === 'sold') return 'Sold';
   if (p.price_kind === 'bid') return p.price_live ? 'Current bid' : 'High bid';
-  if (p.price_kind === 'ask') return 'Asking';
+  if (p.price_kind === 'ask') return p.ask_past ? 'Last ask' : 'Asking';
   return null;
 }
