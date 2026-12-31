@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { rowSaysSold, saleAmount, withoutAskAsSale } from './saleAmount';
+import { askAmount, rowSaysSold, saleAmount, withoutAskAsSale } from './saleAmount';
 import { outcome } from '../../components/map/oneMapService';
 import { resolveVehiclePrice } from '../../feed/utils/feedPriceResolution';
 import { computePrimaryPrice } from '../../services/priceSignalService';
 
 const bat = { sale_price: 42000, sale_status: 'sold', auction_outcome: 'sold' };
 const mecum = { sale_price: '88,000', sale_status: 'available', auction_outcome: 'sold' };
-const facebookAsk = { sale_price: 39500, asking_price: 39500, sale_status: 'available' };
+const encore = { sale_price: 39500, asking_price: 39500, sale_status: 'available', source: 'facebook_marketplace' }; // as search sends it
+const facebookAsk = { sale_price: 39500, asking_price: 39500, sale_status: 'available', discovery_source: 'facebook-marketplace' };
+const broadArrow = { sale_price: 95200, asking_price: 95200, sale_status: 'available', discovery_source: 'broad_arrow' };
 const oldRow = { sale_price: 61000 };
 
 describe('saleAmount', () => {
@@ -30,10 +32,28 @@ describe('saleAmount', () => {
   });
 });
 
+describe('an auction house that stored its result as the ask (Broad Arrow)', () => {
+  it('is never an ask, on any card', () => {
+    expect(saleAmount(broadArrow)).toEqual({ kind: null, amount: 95200 });
+    expect(askAmount(broadArrow)).toBeNull();
+    expect(resolveVehiclePrice(broadArrow)).toMatchObject({ source: 'none', amount: 95200, badgeText: '$95,200' });
+    expect(computePrimaryPrice(broadArrow).label).toBeNull();
+    expect(outcome({ sold_price: null, auction_outcome: null, ...broadArrow } as any, 'broad-arrow')).toEqual({ word: '', price: null });
+    expect(withoutAskAsSale(broadArrow)).toBe(broadArrow);
+  });
+  it('keeps the ask of a car the row offers', () => {
+    expect(saleAmount(encore)?.kind).toBe('asking');
+    expect(saleAmount({ ...oldRow, asking_price: 61000, sale_status: 'for_sale' })?.kind).toBe('asking');
+    expect(saleAmount({ ...oldRow, asking_price: 61000, is_for_sale: true })?.kind).toBe('asking');
+    expect(askAmount(facebookAsk)).toBe(39500);
+    expect(askAmount({ asking_price: 12000, sale_status: 'available' })).toBe(12000);
+  });
+});
+
 describe('the other places that print a sale', () => {
   const none = { sold_price: null, asking_price: null, auction_outcome: null, sale_status: null };
   it('the map', () => {
-    expect(outcome({ ...none, ...facebookAsk } as any)).toEqual({ word: 'asking', price: 39500 });
+    expect(outcome({ ...none, ...facebookAsk } as any, 'facebook_marketplace')).toEqual({ word: 'asking', price: 39500 });
     expect(outcome({ ...none, ...bat } as any)).toEqual({ word: 'sold', price: 42000 });
     expect(outcome({ ...none, ...oldRow } as any)).toEqual({ word: '', price: null });
   });

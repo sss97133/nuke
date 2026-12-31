@@ -363,10 +363,12 @@ Deno.serve(async (req) => {
 
     // A sale_price with no sold status or outcome can be an ask, a high bid or a real sale. Two things settle it: the car
     // page's own reader (vehicle_price_facts, the house's sale marker) and a sold event at that price. Only those rows are
-    // asked about; a failed read leaves them unmarked, and a card then prints the amount without SOLD.
+    // asked about, and never one whose own row says it did not sell (a Broad Arrow lot can read reserve_not_met beside a
+    // sold event at its high bid). A failed read leaves them unmarked, and a card then prints the amount without SOLD.
     const markSales = async (found: SearchResult[]) => {
       const open = found.filter((r) => r.type === 'vehicle' && Number(r.metadata?.sale_price) > 0
-        && r.metadata?.sale_status !== 'sold' && r.metadata?.auction_outcome !== 'sold').slice(0, 100);
+        && ![r.metadata?.sale_status, r.metadata?.auction_outcome].some((w) =>
+          ['sold', 'not_sold', 'unsold', 'bid_to', 'reserve_not_met', 'no_sale'].includes(String(w)))).slice(0, 100);
       if (!open.length) return;
       const ids = open.map((r) => r.id);
       const [facts, events] = await Promise.all([
@@ -1176,7 +1178,7 @@ Deno.serve(async (req) => {
           if (deepErr || !deepResults?.length) return;
           const deepCandidates = deepResults.slice(0, 20);
           const eligibleParents = await publicVehiclesByIds(
-            deepCandidates.map((d: any) => d.vehicle_id), 'id, canonical_vehicle_type, canonical_body_style, sale_status, auction_outcome, asking_price');
+            deepCandidates.map((d: any) => d.vehicle_id), 'id, canonical_vehicle_type, canonical_body_style, sale_status, auction_outcome, asking_price, discovery_source');
           const eligible = new Map(eligibleParents.filter((v: any) => !isNonAutomobile(v)).map((v: any) => [v.id, v]));
           for (const d of deepCandidates) {
             const parent: any = eligible.get(d.vehicle_id);
@@ -1213,6 +1215,7 @@ Deno.serve(async (req) => {
                 asking_price: parent.asking_price ?? null,
                 sale_status: parent.sale_status || undefined,
                 auction_outcome: parent.auction_outcome || undefined,
+                source: listingSource(parent),
                 primary_image_url: d.primary_image_url,
                 deep_match_source: d.match_source,
                 deep_snippet: d.snippet,
@@ -1257,7 +1260,7 @@ Deno.serve(async (req) => {
         if (fuzzyResults?.length) {
           const fuzzyCandidates = fuzzyResults.slice(0, 10);
           const eligibleParents = await publicVehiclesByIds(
-            fuzzyCandidates.map((f: any) => f.vehicle_id), 'id, canonical_vehicle_type, canonical_body_style, sale_status, auction_outcome, asking_price');
+            fuzzyCandidates.map((f: any) => f.vehicle_id), 'id, canonical_vehicle_type, canonical_body_style, sale_status, auction_outcome, asking_price, discovery_source');
           const eligible = new Map(eligibleParents.filter((v: any) => !isNonAutomobile(v)).map((v: any) => [v.id, v]));
           for (const f of fuzzyCandidates) {
             const parent: any = eligible.get(f.vehicle_id);
@@ -1278,6 +1281,7 @@ Deno.serve(async (req) => {
                 asking_price: parent.asking_price ?? null,
                 sale_status: parent.sale_status || undefined,
                 auction_outcome: parent.auction_outcome || undefined,
+                source: listingSource(parent),
                 primary_image_url: f.primary_image_url,
                 deep_match_source: 'fuzzy',
               },

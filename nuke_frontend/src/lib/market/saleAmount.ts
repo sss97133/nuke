@@ -19,8 +19,19 @@ export function rowSaysSold(v: Row | null | undefined): boolean {
   return word(event?.event_status || event?.listing_status) === 'sold' && Boolean(event.final_price || event.sold_at);
 }
 
+const CLASSIFIEDS = /facebook|craigslist|ebay|autotrader|oldcaronline|classiccars\.?-?com|classic-?driver|jamesedition|\bksl\b/i;
+
+/** Something on the row offers the car: the flag, the status, or a classified as its source. `available` is only the
+ *  default status, and an auction house's import can store its result as the ask too (Broad Arrow, 77 cars). */
+function rowOffers(v: Row): boolean {
+  return v.is_for_sale === true || word(v.sale_status) === 'for_sale'
+    || CLASSIFIEDS.test([v.discovery_source, v.platform_source, v.source, v.discovery_url, v.listing_url].join(' '));
+}
+
+const same = (a: number | null, b: number) => a !== null && Math.abs(a - b) <= 1;
+
 export type SaleAmount = {
-  /** 'sold': the row says so. 'asking': the same number as the ask. null: recorded, but nothing says what it is. */
+  /** 'sold': the row says so. 'asking': equal to the ask of a car the row offers. null: nothing says what it is. */
   kind: 'sold' | 'asking' | null;
   amount: number;
 };
@@ -29,8 +40,14 @@ export function saleAmount(v: Row | null | undefined): SaleAmount | null {
   const sale = amount(v?.sale_price);
   if (sale === null) return null;
   if (rowSaysSold(v)) return { kind: 'sold', amount: sale };
+  return { kind: same(amount(v?.asking_price), sale) && rowOffers(v!) ? 'asking' : null, amount: sale };
+}
+
+/** The ask a card may print as one. An ask equal to a sale_price nothing explains is not: it may be the hammer price. */
+export function askAmount(v: Row | null | undefined): number | null {
   const ask = amount(v?.asking_price);
-  return { kind: ask !== null && Math.abs(ask - sale) <= 1 ? 'asking' : null, amount: sale };
+  const recorded = saleAmount(v);
+  return recorded?.kind === null && same(ask, recorded.amount) ? null : ask;
 }
 
 /** The row with an ask taken out of `sale_price`, for pages that sort vehicles into sold and for sale by that field. */

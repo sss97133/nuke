@@ -9,7 +9,7 @@
  */
 
 import type { ResolvedPrice, PriceSource } from '../types/feed';
-import { rowSaysSold, saleAmount } from '../../lib/market/saleAmount';
+import { askAmount, rowSaysSold, saleAmount } from '../../lib/market/saleAmount';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -82,7 +82,7 @@ export function resolveVehiclePrice(vehicle: Record<string, any>): ResolvedPrice
 
   // --- Asking price (only if for sale) ---
   const saleStatus = String(v.sale_status || '').toLowerCase();
-  const rawAskingPrice = parseMoneyNumber(v.asking_price);
+  const rawAskingPrice = askAmount(v);
   const isForSaleStatus = saleStatus === 'for_sale' || saleStatus === 'available';
   const asking =
     rawAskingPrice !== null && (v.is_for_sale === true || isForSaleStatus || recorded?.kind === 'asking')

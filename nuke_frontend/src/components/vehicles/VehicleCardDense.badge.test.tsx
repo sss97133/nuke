@@ -35,9 +35,12 @@ describe('VehicleCardDense price badge', () => {
     }
   });
   it('labels a sale price that equals the ask as the ask', async () => {
-    const text = await render({ sale_price: 39500, asking_price: 39500 });
+    const text = await render({ sale_price: 39500, asking_price: 39500, sale_status: 'available', source: 'facebook_marketplace' });
     expect(text).toMatch(/ASKING\s*\$39,500/);
     expect(text).not.toMatch(/SOLD/);
+    const house = await render({ sale_price: 95200, asking_price: 95200, sale_status: 'available', discovery_source: 'broad_arrow' });
+    expect(house).toMatch(/\$95,200/);
+    expect(house).not.toMatch(/SOLD|ASKING/i);
   });
   it('prints an unexplained sale price without the word', async () => {
     const text = await render({ sale_price: 61000 });

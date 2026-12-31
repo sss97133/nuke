@@ -19,7 +19,7 @@ import { formatCurrencyAmount, formatCurrencyFromCents, resolveCurrencyCode } fr
 import VehicleHoverCard from './VehicleHoverCard';
 import BadgeHoverPreview, { useBadgeHover } from './BadgeHoverPreview';
 import { DEAL_SCORE_CONFIG, type DealScoreLabel } from '../../constants/dealScore';
-import { rowSaysSold, saleAmount } from '../../lib/market/saleAmount';
+import { askAmount, rowSaysSold, saleAmount } from '../../lib/market/saleAmount';
 
 const parseMoneyNumber = (val: any): number | null => {
   if (val === null || val === undefined) return null;
@@ -56,6 +56,8 @@ interface VehicleCardDenseProps {
     sale_status?: string | null;
     auction_outcome?: string | null;
     sale_confirmed?: boolean;
+    /** Where the listing came from, when the caller has no discovery_source: a classified's price is an ask. */
+    source?: string;
     auction_end_date?: string | null;
     /** The bid standing on an open lot. */
     current_bid?: number;
@@ -428,7 +430,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     
     // Asking price (only if for sale)
     const saleStatus = String(v.sale_status || '').toLowerCase();
-    const askingPrice = parseMoneyNumber(v.asking_price);
+    const askingPrice = askAmount(v);
     const isForSaleStatus = saleStatus === 'for_sale' || saleStatus === 'available';
     const asking = (askingPrice !== null && (v.is_for_sale === true || isForSaleStatus || recorded?.kind === 'asking'))
       ? askingPrice
@@ -1079,7 +1081,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
   const marketValue = React.useMemo(() => {
     const v: any = vehicle as any;
     // Priority: current_value > asking_price > purchase_price
-    return v.current_value || v.asking_price || v.purchase_price || null;
+    return v.current_value || askAmount(v) || v.purchase_price || null;
   }, [vehicle]);
 
   // Get owner cost (total investment)
@@ -1141,7 +1143,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     // If auction ended > 1 day ago, show asset value instead of auction status
     if (shouldShowAssetValue) {
       if (marketValue) {
-        return `${v.current_value ? 'EST' : v.asking_price ? 'ASKING' : 'PAID'} ${formatCurrencyValue(marketValue)}`;
+        return `${v.current_value ? 'EST' : askAmount(v) ? 'ASKING' : 'PAID'} ${formatCurrencyValue(marketValue)}`;
       }
       if (ownerCost) {
         return `PAID ${formatCurrencyValue(ownerCost)}`;
@@ -1156,7 +1158,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     }
     // Fallback to market value if displayPrice is empty
     if (marketValue) {
-      return `${v.current_value ? 'EST' : v.asking_price ? 'ASKING' : 'PAID'} ${formatCurrencyValue(marketValue)}`;
+      return `${v.current_value ? 'EST' : askAmount(v) ? 'ASKING' : 'PAID'} ${formatCurrencyValue(marketValue)}`;
     }
     if (ownerCost) {
       return `PAID ${formatCurrencyValue(ownerCost)}`;
@@ -2002,7 +2004,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', color: 'rgba(255,255,255,0.8)' }}>
                       {vehicle.nuke_estimate && <div>Nuke Estimate: ${vehicle.nuke_estimate.toLocaleString()}</div>}
-                      {(vehicle.asking_price || vehicle.display_price) && <div>Asking: ${(vehicle.asking_price || vehicle.display_price)?.toLocaleString()}</div>}
+                      {(askAmount(vehicle) || vehicle.display_price) && <div>Asking: ${(askAmount(vehicle) || vehicle.display_price)?.toLocaleString()}</div>}
                       <div>Deal Score: {vehicle.deal_score > 0 ? '+' : ''}{vehicle.deal_score.toFixed(1)}</div>
                       {vehicle.nuke_estimate_confidence && <div>Confidence: {vehicle.nuke_estimate_confidence}%</div>}
                     </div>
@@ -2588,7 +2590,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', color: 'rgba(255,255,255,0.8)' }}>
                       {vehicle.nuke_estimate && <div>Nuke Estimate: ${vehicle.nuke_estimate.toLocaleString()}</div>}
-                      {(vehicle.asking_price || vehicle.display_price) && <div>Asking: ${(vehicle.asking_price || vehicle.display_price)?.toLocaleString()}</div>}
+                      {(askAmount(vehicle) || vehicle.display_price) && <div>Asking: ${(askAmount(vehicle) || vehicle.display_price)?.toLocaleString()}</div>}
                       <div>Deal Score: {vehicle.deal_score > 0 ? '+' : ''}{vehicle.deal_score.toFixed(1)}</div>
                       {vehicle.nuke_estimate_confidence && <div>Confidence: {vehicle.nuke_estimate_confidence}%</div>}
                     </div>
