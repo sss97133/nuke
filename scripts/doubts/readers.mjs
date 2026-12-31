@@ -84,7 +84,7 @@ export function runClaudeCli(dir, env, { timeoutMs = CLI_TIMEOUT_MS, bin = 'clau
 // the owner's settings, notes, skills or servers are loaded into the call. Measured 2026-12-30 on one stored question with eight photos,
 // tokens in: 110,500 with CLI_ARGS above, 28,100 with files and the Read tool but a bare start, 21,300 this way; same answer, same photo.
 export const DIRECT_MODEL = 'claude-sonnet-5-5';
-export const directArgs = (system) => ['-p', '--safe-mode', '--model', DIRECT_MODEL, '--input-format', 'stream-json', '--output-format', 'stream-json',
+export const directArgs = (system, model = DIRECT_MODEL) => ['-p', '--safe-mode', '--model', model, '--input-format', 'stream-json', '--output-format', 'stream-json',
   '--verbose', '--system-prompt', system, '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence'];
 
 // parts, in the order the model gets them: { text } or { jpeg } (base64)
@@ -104,9 +104,9 @@ export function directResult(stdout) {
   return last;
 }
 
-export function runClaudeDirect({ system, parts }, env, { timeoutMs = CLI_TIMEOUT_MS, bin = 'claude' } = {}) {
+export function runClaudeDirect({ system, parts, model }, env, { timeoutMs = CLI_TIMEOUT_MS, bin = 'claude' } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, directArgs(system), { cwd: tmpdir(), env: scrubbedEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(bin, directArgs(system, model), { cwd: tmpdir(), env: scrubbedEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
     let out = ''; let err = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`reader timed out after ${timeoutMs / 1000} s`)); }, timeoutMs);
     child.stdout.on('data', (d) => { out += d; }); child.stderr.on('data', (d) => { err += d; });

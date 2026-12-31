@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HeaderPopover } from '../../components/vehicle/HeaderPopover';
 import type { AuctionPulse } from './types';
-import type { classifiedAsk, relistedResult } from './relistedResult';
+import type { adAsk, classifiedAsk, relistedResult } from './relistedResult';
 import type { TimelineReadState } from './loadVehicleData';
 import { isAuctionPresentation, hasFreshAuctionFeed, AUCTION_FEED_FRESH_MS } from './buildAuctionPulse';
 import type { ContributionDay } from './useContributionDays';
 import { auctionDiscussionUrl } from './auctionDiscussion';
 import { publicSourceName } from '../../lib/publicCopy';
+import { formatRecordedBid } from '../../utils/currency';
 import { recordedSaleDay } from './HeaderPriceClaim';
 import type { Claim } from '../../kit';
 
@@ -69,22 +70,40 @@ export function selectProfileActivity(vehicleId: string, events: ActivityEvent[]
 }
 
 type Offer = NonNullable<ReturnType<typeof classifiedAsk>>;
+type Ad = NonNullable<ReturnType<typeof adAsk>>;
+
+const local = (at: string) => new Date(at).toLocaleString('en-US', {
+  month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+});
+/** "Nov 18", with its year once that is not this one. */
+const adDay = (at: string, now: number) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric',
+  year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' });
+
+/** The one ad behind the header's asking price: when it was last seen, or gone. */
+function AdEvidence({ ad }: { ad: Ad }) {
+  const site = publicSourceName(ad.site, ad.url);
+  return <section className="vp-ask-history" aria-label={`Ad on ${site}`}>
+    <strong>{site}</strong>
+    <p>{ad.state === 'ended' ? 'The ad was gone by' : ad.state === 'seen' ? 'Ad seen on' : 'Ad last seen on'} <time dateTime={ad.checked}>{local(ad.checked)}</time>.
+      {ad.state !== 'seen' && ' Sale outcome unknown.'}</p>
+    {ad.url && <a className="vp-header-history" href={ad.url} target="_blank" rel="noopener noreferrer">
+      {ad.state === 'ended' ? 'Original link' : `View on ${site}`} ↗
+    </a>}
+  </section>;
+}
 
 /** Each price has its own currency evidence, even within a single listing. */
 export function ClassifiedEvidence({ offer, link = false }: { offer: Offer; link?: boolean }) {
-  const local = (at: string) => new Date(at).toLocaleString('en-US', {
-    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-  });
-  const units = offer.reports.filter(r => r.unitObservation).length;
+  const units = [...new Set(offer.reports.flatMap(r => r.unit ?? []))].join(', ');
   return <section className="vp-ask-history" aria-label="Craigslist price history">
     <strong>Craigslist · {offer.post}</strong>
     <p>{offer.removed ? 'The ad was gone when checked on' : 'Ad seen on'} <time dateTime={offer.checked}>{local(offer.checked)}</time>.
       {offer.removed && ' Sale outcome unknown.'}</p>
-    <p>Asking prices when observed · {units === 0 ? 'Currency unrecorded'
-      : units === offer.reports.length ? 'USD' : '$ marks USD. Other amounts have no recorded currency.'}</p>
+    <p>Asking prices when observed · {!units ? 'Currency unrecorded'
+      : offer.reports.every(r => r.unit) ? units : `${units} where marked. Other amounts have no recorded currency.`}</p>
     <ol>{offer.reports.map(r => <li key={r.id}>
       <time dateTime={r.at}>{local(r.at)}</time>
-      <strong>{r.unitObservation && '$'}{r.amount.toLocaleString('en-US')}</strong>
+      <strong>{formatRecordedBid(r.amount, r.unit)}</strong>
     </li>)}</ol>
     {link && <a className="vp-header-history" href={offer.url} target="_blank" rel="noopener noreferrer">
       {offer.removed ? 'Original link · removed' : 'View on Craigslist'} ↗
@@ -92,8 +111,10 @@ export function ClassifiedEvidence({ offer, link = false }: { offer: Offer; link
   </section>;
 }
 
-export default function ProfileActivity({ vehicleId, offer, price, trackerClose, events, pulse, days, readState, open, onToggle, onClose, boundaryRef }: {
+export default function ProfileActivity({ vehicleId, offer, ad, price, trackerClose, events, pulse, days, readState, open, onToggle, onClose, boundaryRef }: {
   offer?: Offer | null;
+  /** The ad behind an asking price without a dated form of its own. */
+  ad?: Ad | null;
   /** The header's price claim: it dates the car's last sale or a closed lot's high bid. */
   price?: Claim<number> | null;
   trackerClose?: ReturnType<typeof relistedResult>;
@@ -130,24 +151,28 @@ export default function ProfileActivity({ vehicleId, offer, price, trackerClose,
   const action = result ? 'Closed' : activity.latest?.word ?? (kind === 'bid' ? 'Bid' : kind === 'comment' ? (auction ? 'Auction post' : 'Comment') : 'Active');
   const listing = /^https:\/\//i.test(activity.latest?.sourceUrl ?? '') ? activity.latest!.sourceUrl! : null;
   const source = !activity.live && !result ? offer : null;
-  const checked = source && new Date(source.checked).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  const adLabel = source?.removed ? `Ad gone by ${checked}`
+  // The ad's last sighting is the car's latest activity unless something was recorded after it.
+  const lastAd = !activity.live && !result && !source && ad && !(recorded && Date.parse(recorded) > Date.parse(ad.checked)) ? ad : null;
+  const checked = (source ?? lastAd) && adDay((source ?? lastAd)!.checked, now);
+  const adLabel = source?.removed || lastAd?.state === 'ended' ? `Ad gone by ${checked}`
     : source && source.reports.length > 1 ? `Price history · ${source.reports.length}` : `Ad seen · ${checked}`;
   const auctionOpen = activity.live || (activity.biddable && !source && !at);
-  const label = activity.live ? 'Live' : source ? adLabel : at ? `${action} ${elapsedActivity(at, now)}` : auctionOpen ? 'Open for bids'
+  const label = activity.live ? 'Live' : source || lastAd ? adLabel : at ? `${action} ${elapsedActivity(at, now)}` : auctionOpen ? 'Open for bids'
     : incomplete ? 'Activity unavailable' : 'Activity undated';
   const utc = at && new Date(at).toISOString();
   const day = utc?.slice(0, 10);
   const search = auction ? '?auction=' + encodeURIComponent(auction) : '';
-  const age = at ? Math.max(0, now - Date.parse(at)) : 0;
+  const dated = lastAd?.checked ?? at;
+  const age = dated ? Math.max(0, now - Date.parse(dated)) : 0;
   const tone = activity.live ? 'live' : age >= 30 * 86400000 ? 'older' : 'recorded';
   return <>
     <button ref={trigger} type="button" className="vp-profile-activity" data-tone={tone} aria-label={`Explore activity: ${label}`} aria-haspopup="dialog" aria-expanded={open} onClick={onToggle}>
       <span aria-hidden="true">●</span> {label}
     </button>
-    {open && <HeaderPopover open title={source ? 'Listing history' : 'Activity'} align="right" width={440} onClose={() => { onClose(); trigger.current?.focus(); }} dismissBoundaryRef={boundaryRef}>
+    {open && <HeaderPopover open title={source ? 'Listing history' : lastAd ? 'Listing' : 'Activity'} align="right" width={440} onClose={() => { onClose(); trigger.current?.focus(); }} dismissBoundaryRef={boundaryRef}>
       <div className="vp-financial-panel">
         {source && <ClassifiedEvidence offer={source} link />}
+        {lastAd && <AdEvidence ad={lastAd} />}
         {auctionOpen && pulse ? <><h3>{activity.live ? 'Live auction' : 'Open for bids'} · {publicSourceName(pulse.platform, pulse.listing_url)}</h3>
           <p>Closes <time dateTime={pulse.end_date!}>{new Date(pulse.end_date!).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}</time></p>
           {/^https:\/\//i.test(pulse.listing_url) && <a href={pulse.listing_url} target="_blank" rel="noreferrer">Open auction source ↗</a>}</>
@@ -158,7 +183,8 @@ export default function ProfileActivity({ vehicleId, offer, price, trackerClose,
           <p><time dateTime={at}>{day}{auction && utc && ` · ${utc.slice(11, 19)} UTC`}</time></p>
           {listing ? <a href={listing} target="_blank" rel="noopener noreferrer">Open auction source ↗</a>
             : <a href={`/vehicle/${vehicleId}/day/${day}${search}`} onClick={onClose}>View this day’s evidence →</a>}
-        </> : !source && <p>No dated activity is available in the visible records.</p>}
+        </> : !source && !lastAd && <p>No dated activity is available in the visible records.</p>}
+        {ad && !lastAd && !activity.live && <AdEvidence ad={ad} />}
         {incomplete && !auctionOpen && <p>Some activity reads are pending or unavailable. The visible record may not be the latest activity.</p>}
       </div>
     </HeaderPopover>}

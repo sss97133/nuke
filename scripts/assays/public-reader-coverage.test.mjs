@@ -131,6 +131,12 @@ test('canonical asks and bids are not reported as inconsistent sale amounts', ()
     assert.deepEqual(r.diagnostics,{});
     assert.equal(r.denominators.canonicalSold,0);
   }
+  // Whether an ask still stands can be unknown (a car its holder speaks for). A bid always knows its lot.
+  for (const [price_kind,left] of [['ask',undefined],['bid',1]]) {
+    const r=inspectPage([{...parent(1),sale_status:'available',auction_outcome:null,canonical_outcome:null}],
+      [{...fact(1),price_kind,price_live:null,sold_amount:null,sold_on:null,sold_basis:null,outcome:null}],{scope:'all'});
+    assert.equal(r.failures.fold_shape_invalid,left);
+  }
   const r=inspectPage([parent(1)],[{...fact(1),sold_amount:29000,price_amount:29000}]);
   assert.equal(r.diagnostics.canonical_amount_differs_from_sale_fold,1);
   assert.deepEqual(r.denominators,{supportedSaleBasis:1,soldAmount:1,datedSoldAmount:1,canonicalSold:1});

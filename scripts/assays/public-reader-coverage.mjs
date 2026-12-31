@@ -301,7 +301,8 @@ export function inspectPage(parents, facts, { after = ZERO, scope = 'sold' } = {
     if (seen.has(id)) { add(failures, 'duplicate_fold_row', id); continue; }
     seen.add(id); result.factRows++;
     const p = map.get(id);
-    if (!['sold', 'ask', 'bid', 'estimate', null].includes(f.price_kind) || typeof f.price_live !== 'boolean' ||
+    // An ask answers null when no ad states it and somebody on Nuke holds the car.
+    if (!['sold', 'ask', 'bid', 'estimate', null].includes(f.price_kind) || (typeof f.price_live !== 'boolean' && !(f.price_kind === 'ask' && f.price_live === null)) ||
       !Object.hasOwn(f, 'sold_amount') || !Object.hasOwn(f, 'sold_basis') || !Object.hasOwn(f, 'outcome')) add(failures, 'fold_shape_invalid', id);
     const sale = number(f.sold_amount), price = number(f.price_amount);
     if (present(f.sold_basis)) result.denominators.supportedSaleBasis++;

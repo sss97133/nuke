@@ -6,7 +6,7 @@ import { HeaderPriceClaim } from './HeaderPriceClaim';
 import { cancelledListing } from './cancelledListing';
 import { mileageInWords } from './mileageClaim';
 import { useFieldEvidence } from './hooks/useFieldEvidence';
-import { classifiedAsk, pairedResult, relistedResult } from './relistedResult';
+import { adAsk, classifiedAsk, pairedResult, relistedResult } from './relistedResult';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
 import { zipAreaRequest } from '../../components/map/zipAreaGeometry';
@@ -217,6 +217,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const close = relistedResult(doc, vehicle, auctionPulse);
   const paired = hasLiveStack || close ? null : pairedResult(doc, vehicle);
   const offer = hasLiveStack || paired || close ? null : classifiedAsk(doc, vehicle);
+  const ad = hasLiveStack || paired || close || offer ? null : adAsk(doc, vehicle);
   const priceOwnedByLiveStack = hasLiveStack && !close;
   const hasLocationToken = doc?.sections.some(section => section.kind === 'strip'
     && (section.facets.some(facet => facet.dimension === 'location') || section.gaps?.some(gap => gap.dimension === 'location')));
@@ -516,7 +517,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   return <>
     <div ref={sticky} className="vp-header-sticky">
       <Masthead result={<div className="vp-header-departments">
-        <ProfileActivity offer={offer} price={masthead.price} trackerClose={close && vehicle.id !== close.car ? close : null}
+        <ProfileActivity offer={offer} ad={ad} price={masthead.price} trackerClose={close && vehicle.id !== close.car ? close : null}
           vehicleId={vehicle.id} events={timelineEvents ?? []} pulse={close && auctionPulse ? { ...auctionPulse, listing_status: 'ended' } : auctionPulse} days={contributionDays} readState={timelineReadState}
           open={activityOpen} onToggle={() => { setFinancialOpen(false); setLiveOpen(false); setActiveFacet(null); setListingOpen(false); setZipOpen(false); setActivityOpen(current => !current); }}
           onClose={() => setActivityOpen(false)} boundaryRef={sticky} />

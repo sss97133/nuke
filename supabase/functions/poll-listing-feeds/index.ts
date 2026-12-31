@@ -1451,7 +1451,7 @@ Deno.serve(async (req) => {
             platform: "craigslist", skipCache: true, useFirecrawl: false, includeMarkdown: false,
             directFetchOptions: { publicOnly: true }, callerName: "poll-listing-feeds",
           } as any);
-          return { status: r.statusCode, observed_at: new Date().toISOString(), snapshot_id: r.snapshotId, notice: noticeFrom(r.html) };
+          return { status: r.statusCode, observed_at: new Date().toISOString(), snapshot_id: r.snapshotId, notice: noticeFrom(r.html), html: r.html };
         },
       // 12 checks, but at most 30 s of the run: measured 2026-10-15, an uncapped sweep took the whole 110 s and 94-99 of 100
       // feeds were deferred at the worker deadline.

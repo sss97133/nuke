@@ -50,16 +50,10 @@ final class CoalescingCache<Value> {
 
 @MainActor
 enum VehicleImageLoader {
-    private static let publicColumns = "id,image_url,thumbnail_url,is_primary,taken_at,labels,ai_processing_status,is_document,image_category,created_at,vision_gate_agent_reasoning,source"
-
-    // Mirror vehicleImageColumns.ts: anon cannot form the table's whole-row
-    // gallery predicate or select private EXIF, so it reads the existing view.
-    static func source(signedIn: Bool) -> String { signedIn ? "vehicle_images" : "vehicle_images_public" }
-    static func columns(signedIn: Bool) -> String {
-        publicColumns + (signedIn ? ",photo_imported_at:exif_data->>imported_at,photo_listing_url:exif_data->>source_url" : "")
-    }
-    static var source: String { source(signedIn: SupabaseService.currentUserId != nil) }
-    static var columns: String { columns(signedIn: SupabaseService.currentUserId != nil) }
+    /// Where every viewer reads a car's photos, signed in or not. The table holds back a photo with a place from a signed-in
+    /// person who does not belong to the car; this list shows it without the place, and one's own photos too.
+    static let source = "vehicle_images_public"
+    static let columns = "id,image_url,thumbnail_url,is_primary,taken_at,labels,ai_processing_status,is_document,image_category,created_at,vision_gate_agent_reasoning,source"
 
     static let cache = CoalescingCache<[VehicleGalleryImage]>(ttl: 60)
 
@@ -128,7 +122,7 @@ enum VehicleImageLoader {
     static func own(ids: [UUID]) async throws -> [VehicleGalleryImage] {
         guard !ids.isEmpty else { return [] }
         guard let viewer = SupabaseService.currentUserId else { throw CancellationError() }
-        let photos: [VehicleGalleryImage] = try await SupabaseService.client.from("vehicle_images").select(columns(signedIn: true))
+        let photos: [VehicleGalleryImage] = try await SupabaseService.client.from("vehicle_images").select(columns)
             .eq("user_id", value: viewer.lowercased())
             .not("is_sensitive", operator: .is, value: "true")
             .not("is_superseded", operator: .is, value: "true")
@@ -141,10 +135,8 @@ enum VehicleImageLoader {
     /// Do not use the short-lived gallery cache here: a withdrawn or moved source needs a fresh read.
     static func currentSourceImage(id: UUID, vehicleId: String) async throws -> VehicleGalleryImage? {
         let viewer = SupabaseService.currentUserId
-        let sourceName = source(signedIn: viewer != nil)
-        let selectedColumns = columns(signedIn: viewer != nil)
         let rows: [VehicleGalleryImage] = try await VehicleGalleryImage.eligible(
-            SupabaseService.client.from(sourceName).select(selectedColumns)
+            SupabaseService.client.from(source).select(columns)
         )
         .eq("vehicle_id", value: vehicleId)
         .eq("id", value: id.uuidString.lowercased())

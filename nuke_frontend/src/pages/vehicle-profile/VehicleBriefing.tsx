@@ -150,8 +150,8 @@ function generateHeadline(
   // Only compare when both values are in the same ballpark (within 5x of each other)
   // to avoid nonsense like "$310 sale price vs $27K estimate" where $310 is a BaT bid, not asking
   const estimate = vehicle?.nuke_estimate;
-  // only a current ask is "priced at"; a sold car's old asking_price is not
-  const asking = priceFacts?.price_kind === 'ask' ? priceFacts.price_amount : null;
+  // only a current ask is "priced at"; a sold car's old asking_price is not, nor what an ad that is gone had asked
+  const asking = priceFacts?.price_kind === 'ask' && !priceFacts.ask_past ? priceFacts.price_amount : null;
   if (estimate && asking && estimate > 0 && asking > 0) {
     const ratio = Math.max(estimate, asking) / Math.min(estimate, asking);
     if (ratio < 5) {

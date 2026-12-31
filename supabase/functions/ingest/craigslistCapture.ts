@@ -32,7 +32,7 @@
  */
 
 import { normalizeDrivetrain, normalizeTransmission } from "../_shared/normalizeVehicle.ts";
-import { pickCapture, type CraigslistCapture } from "../_shared/craigslistAttributes.ts";
+import { pickCapture, statedCurrency, type CraigslistCapture } from "../_shared/craigslistAttributes.ts";
 import type { ObservationInput, WriteResult } from "../_shared/observationWriter.ts";
 import { reportHeldVin, vinBlocker } from "../_shared/vinHolder.ts";
 import { vehicleEventWriterFor, type VehicleEventWriteResult } from "../_shared/vehicleEventWrite.ts";
@@ -136,6 +136,7 @@ export function ledgerFields(capture: CraigslistCapture, landing?: CaptureLandin
     ...(capture.seller_class ? { seller_class: capture.seller_class } : {}),
     ...(capture.source_capture ? { source_capture: capture.source_capture } : {}),
     ...(capture.asking_price !== undefined ? { asking_price: capture.asking_price } : {}),
+    ...(capture.asking_currency ? { asking_currency: capture.asking_currency } : {}),
     ...(capture.place ? { place: capture.place } : {}),
     ...(landing ? { capture_landing: landing } : {}),
   };
@@ -271,6 +272,8 @@ export async function landCraigslistCapture(
     /** The post's body text, read for dealer wording against a declared private class. */
     description?: string | null;
     modelCitation?: { value: string; span: { start: number; end: number; text: string }; rule: string } | null;
+    /** False when another ad of this car is the one the live board shows: this price then stays on its own ad's record. */
+    speaksForCar?: boolean;
     timeoutMs?: number;
   },
 ): Promise<CaptureLanding> {
@@ -353,7 +356,8 @@ export async function landCraigslistCapture(
           // its source time has passed the cursor. Keep both seller clocks and the
           // actual observation time in metadata, and advance the write clock here.
           updated_at: new Date().toISOString(),
-          ...(capture.asking_price != null ? { current_price: capture.asking_price } : {}),
+          ...(capture.asking_price != null ? { current_price: capture.asking_price,
+            ...statedCurrency(capture.asking_currency, capture.source_capture.snapshot_id) } : {}),
           metadata: {
             source: "ingest", observation_id: result.observationId,
             snapshot_id: capture.source_capture.snapshot_id,
@@ -400,7 +404,7 @@ export async function landCraigslistCapture(
     // A rejected or superseded read is still testimony. Never project its price
     // over the offer that won the event writer's source-clock check.
     const rejected = landing.listing_event?.action === "skipped" || landing.listing_event?.action === "error";
-    if (!rejected && result.observationId && capture.asking_price != null && capture.asking_price > 0) {
+    if (!rejected && args.speaksForCar !== false && result.observationId && capture.asking_price != null && capture.asking_price > 0) {
       landing.price = await withTimeout(landAskingPrice(deps.supabase, {
         vehicleId, listingUrl, price: capture.asking_price,
         observedAt: capture.source_capture?.observed_at ?? new Date().toISOString(),

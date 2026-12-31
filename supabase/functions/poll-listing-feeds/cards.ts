@@ -28,7 +28,7 @@
  * 22:45Z: 5 had such a twin held before them.
  */
 import { decodeHtmlEntities } from "../_shared/normalizeVehicle.ts";
-import { stripTags } from "../_shared/craigslistAttributes.ts";
+import { isCurrencyCode, statedCurrency, stripTags } from "../_shared/craigslistAttributes.ts";
 import { vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 import { parseVehicleTitle } from "../ingest/vehicleTitle.ts";
 import { buildMakeCatalogs, buildTrimWords, clipCardModel, type MakeCatalog } from "./cardModel.ts";
@@ -40,6 +40,8 @@ export interface CraigslistCard {
   url: string;
   title: string;
   price: number | null;
+  /** The ISO code the page's JSON-LD states for that price; null for a card no item was paired with. */
+  currency: string | null;
   /** The card's own place text (Craigslist's "hood"), verbatim. */
   hood: string | null;
   /** From the page's JSON-LD item with the same title, when exactly one card and one item carry that title. */
@@ -80,7 +82,7 @@ export function parseCraigslistCards(html: string): CraigslistCard[] {
     if (!title) continue;
     const price = money(text(/<div\b[^>]*class="price"[^>]*>([\s\S]*?)<\/div>/i.exec(body)?.[1] ?? "") || null);
     const hood = text(/<div\b[^>]*class="location"[^>]*>([\s\S]*?)<\/div>/i.exec(body)?.[1] ?? "") || null;
-    cards.push({ token, url, title, price, hood, locality: null, region: null, latitude: null, longitude: null, image: null });
+    cards.push({ token, url, title, price, currency: null, hood, locality: null, region: null, latitude: null, longitude: null, image: null });
   }
   // JSON-LD carries the photo and the place but no URL. Pair by title only where the title is unique on both sides and
   // the prices agree; an unpaired card keeps its own fields and nothing else.
@@ -102,6 +104,7 @@ export function parseCraigslistCards(html: string): CraigslistCard[] {
     const it = hits[0], offer = it.offers ?? {};
     const ldPrice = money(offer.price);
     if ((ldPrice ?? null) !== (c.price ?? null)) continue;
+    c.currency = c.price !== null && isCurrencyCode(offer.priceCurrency) ? offer.priceCurrency : null;
     const at = offer.availableAtOrFrom ?? {}, addr = at.address ?? {}, geo = at.geo ?? {};
     const img = Array.isArray(it.image) ? it.image[0] : typeof it.image === "string" ? it.image : null;
     c.image = typeof img === "string" && /^https:\/\/images\.craigslist\.org\/[\w./-]+\.jpg$/i.test(img) ? img : null;
@@ -289,13 +292,13 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
 
     // What we hold for these share URLs: episodes by URL, and the detail intake's ledger (a post it skipped stays skipped).
     const tl = now();
-    const byUrl = new Map<string, Array<{ id: string; vehicle_id: string | null; source_listing_id: string | null; current_price: number | null; checked: string | null }>>();
+    const byUrl = new Map<string, Array<{ id: string; vehicle_id: string | null; source_listing_id: string | null; current_price: number | null; checked: string | null; updated_at: string | null }>>();
     const ledgerSkipped = new Set<string>();
     const urls = [...new Set(cards.map((c) => c.url))];
     for (let i = 0; i < urls.length; i += 40) {
       const chunk = urls.slice(i, i + 40);
       const [ev, q] = await Promise.all([
-        sb.from("vehicle_events").select("id, vehicle_id, source_listing_id, source_url, current_price, checked:metadata->>last_checked_at")
+        sb.from("vehicle_events").select("id, vehicle_id, source_listing_id, source_url, current_price, updated_at, checked:metadata->>last_checked_at")
           .eq("source_platform", "craigslist").in("source_url", chunk),
         sb.from("import_queue").select("listing_url, status").in("listing_url", chunk).in("status", ["skipped", "complete"]),
       ]);
@@ -367,9 +370,15 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
     const ts = now();
     await pool(stamps, cfg.concurrency, async ({ card: c, held }) => {
       try {
+        const repriced = c.price != null && Number(held.current_price) !== c.price;
         const r: any = await (deps.writeEvent ?? writeVehicleEventByKey)(sb, {
           vehicle_id: held.vehicle_id, source_platform: "craigslist", source_listing_id: `card:${c.token}`, source_url: c.url,
           event_type: "listing", ...(c.price != null ? { current_price: c.price } : {}),
+          // The live board follows updated_at (classified_asks_live_refold_stage) and drops a card when its sighting's life is
+          // over, so a card that is still up has to move it: at once for a new price, else once in half that life.
+          ...(repriced || !(Date.parse(held.updated_at ?? "") > now() - cfg.live_hours * 1_800_000) ? { updated_at: new Date(now()).toISOString() } : {}),
+          // The same amount keeps the unit an earlier page stated for it.
+          ...(c.currency || repriced ? statedCurrency(c.currency, page.id) : {}),
           metadata: { last_checked_at: observedAt, last_checked_via: "craigslist_search_card", card_snapshot_id: page.id, sighting_live_hours: cfg.live_hours },
         } as any, { preserveEventStatus: true, sourceObservedAt: observedAt });
         if (r?.action === "error") rep.errors.push(`stamp ${c.token}: ${String(r.error).slice(0, 120)}`);
@@ -393,6 +402,7 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
             token: c.token, snapshot_id: page.id, search_url: page.listing_url, observed_at: observedAt, title: c.title, hood: c.hood,
             place: c.region || c.latitude !== null ? { locality: c.locality, region: c.region, latitude: c.latitude, longitude: c.longitude } : null,
             sighting_live_hours: cfg.live_hours,
+            ...(c.currency ? { currency: c.currency } : {}),
             ...(twins.length ? { twins } : {}),
           },
         });

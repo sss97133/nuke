@@ -39,6 +39,22 @@ Deno.test("landCraigslistCard: episode keyed by the share token with the sightin
   assertEquals(inserts.length, 1);
 });
 
+Deno.test("the card's price lands with the currency the search page states", async () => {
+  const events: any[] = [];
+  const sb = { from: () => { const b: any = { select: () => b, eq: () => b, is: () => b, limit: async () => ({ data: [{ id: "x" }], error: null }) }; return b; } };
+  const write = (async (_sb: unknown, row: any) => { events.push(row); return { action: "inserted", id: "e1" }; }) as any;
+  const land = (over: Record<string, unknown>, price: number | null = 14000) =>
+    landCraigslistCard(sb, { vehicleId: "v1", listingUrl: URL_, card: validCard(URL_, { ...card, ...over })!, price }, write);
+  await land({ currency: "USD" });
+  await land({});
+  await land({ currency: "dollars" });
+  await land({ currency: "USD" }, null);
+  assertEquals(events.map((e) => [e.current_price, e.currency_code, e.currency_source]), [
+    [14000, "USD", `craigslist offers.priceCurrency, page ${card.snapshot_id}`],
+    [14000, null, null], [14000, null, null], [undefined, undefined, undefined],
+  ]);
+});
+
 Deno.test("landCardTwin: a likely cross-post lands as an unresolved listing observation naming its twins, no vehicle", async () => {
   const TWIN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   assertEquals(validCard(URL_, { ...card, twins: [TWIN, TWIN] })?.twins, [TWIN]);

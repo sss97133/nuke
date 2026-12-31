@@ -27,6 +27,18 @@ Deno.test("the listing: what was already read is still read, from the same page"
   assert((x.description ?? "").startsWith("SAMPLE POSTING TEXT."), "description");
 });
 
+Deno.test("the price keeps the currency its own offer states, and no other", () => {
+  const html = page("classic-vin-manual-truck.html");
+  const read = (h: string) => { const x = extractFromHtml(h, URL1); return [x.price, x.price_currency]; };
+  equal(read(html), [1234, "USD"]);
+  equal(read(html.replace('"priceCurrency":"USD"', '"priceCurrency":"CAD"')), [1234, "CAD"]);
+  for (const other of ['"priceCurrency":"$"', '"priceCurrency":"usd"', '"priceCurrency":null', '"x":1']) {
+    equal(read(html.replace('"priceCurrency":"USD"', other)), [1234, null], other);
+  }
+  // no amount, no currency
+  equal(read(html.replace(/"price":"?[\d.]+"?/, '"price":""')), [null, null]);
+});
+
 Deno.test("the description is the posting text without tags or the QR block, and no tag fragment survives", () => {
   const html = page("classic-vin-manual-truck.html").replace(
     "SAMPLE POSTING TEXT.",

@@ -23,12 +23,24 @@ Revert a run: select capture_clock_backfill_revert('<run_id>') (migration 202611
 --correct-naive-utc: drop-folder rows whose DateTimeOriginal was stored as UTC (7-8h early). Filed rows are
 eligible; rejected_personal and is_sensitive are not. Writes through capture_clock_naive_utc_apply
 (migration 20261114120000). Revert: select capture_clock_naive_utc_revert('<run_id>', false).
+
+  python3 capture_clock_from_file.py --filed --ids-file f --owner UUID --out replay.jsonl [--live --run-id UUID --limit 50]
+
+--filed: the photos named in the file, on a car or not, whose row has the time of the upload, the camera's local time
+read as UTC, or the time of another file of the same name. Only a file that states its time and its zone counts
+(DateTimeOriginal with OffsetTimeOriginal, and the fraction of the second when it is there), read from its first 256 KB.
+rejected_personal and is_sensitive are left out. Writes through capture_clock_backfill_apply (migration 20261231235930),
+which works the instant out from the same values and refuses any other. Revert: select
+capture_clock_backfill_revert('<run_id>', false).
 """
-import os,re,sys,json,uuid,argparse,datetime,subprocess,urllib.request
+import os,re,sys,json,time,uuid,argparse,datetime,subprocess,urllib.request
 from zoneinfo import ZoneInfo
 
 LA=ZoneInfo('America/Los_Angeles')
 SOURCES=('user_upload','owner_upload','drop-folder','image_intake')
+FILED_SOURCES=SOURCES+('iphoto','hd_archive','ssd_blast')
+HEAD=262144 # a JPEG carries its EXIF in the first bytes; --filed does not fetch the picture
+ZONE_RE=re.compile(r'^[+-]\d\d:\d\d$')
 XMP_RE=re.compile(rb'(?:photoshop:DateCreated|exif:DateTimeOriginal|xmp:CreateDate)\s*(?:=\s*"|>)\s*(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:\.\d+)?)([+-]\d\d:\d\d|Z)?')
 
 def parse_exif_clock(dto, off=None):
@@ -44,6 +56,11 @@ def parse_exif_clock(dto, off=None):
         sg=1 if off.strip()[0]=='+' else -1; hh,mm=map(int,off.strip()[1:].split(':'))
         return naive.replace(tzinfo=datetime.timezone(sg*datetime.timedelta(hours=hh,minutes=mm)))
     return naive.replace(tzinfo=LA)
+
+def with_fraction(t, sub):
+    """The time with the fraction the camera wrote (SubSecTimeOriginal '25' is .25 s), or as it is when there is none."""
+    s=str(sub if sub is not None else '').strip('\x00 ')
+    return t.replace(microsecond=int((s+'00000')[:6])) if re.match(r'^\d+$',s) else t
 
 def is_naive_utc(dto, taken_at, slop=2):
     """True when taken_at equals DateTimeOriginal stamped as UTC (the derive-image-exif bug)."""
@@ -61,7 +78,7 @@ def parse_xmp_clock(raw):
     if off=='Z': off='+00:00'
     return parse_exif_clock(t.replace('-',':',2).replace('T',' '), off or None)
 
-def read_clock(raw):
+def read_clock(raw, fraction=False):
     """bytes -> (aware datetime, source, exif_keys) from the file itself, or (None, None, {})."""
     from io import BytesIO
     from PIL import Image
@@ -73,6 +90,7 @@ def read_clock(raw):
         dto=ifd.get(36867); off=ifd.get(36881)
         t=parse_exif_clock(dto, off)
         cam={k:str(v).strip('\x00 ') for k,v in (('Make',ex.get(271)),('Model',ex.get(272))) if v}
+        if t and fraction and ifd.get(37521): t=with_fraction(t,ifd.get(37521)); cam['SubSecTimeOriginal']=str(ifd.get(37521)).strip('\x00 ')
         if t: return t,'file_exif',{'DateTimeOriginal':dto, **({'OffsetTimeOriginal':off} if off else {}), **cam}
     except Exception: pass
     t=parse_xmp_clock(raw[:400000])
@@ -83,7 +101,9 @@ def main():
     ap=argparse.ArgumentParser(); ap.add_argument('--owner',required=True); ap.add_argument('--out',required=True)
     ap.add_argument('--live',action='store_true'); ap.add_argument('--run-id'); ap.add_argument('--limit',type=int,default=50); ap.add_argument('--ids-file')
     ap.add_argument('--correct-naive-utc',action='store_true',help='correct drop-folder clocks stored as naive UTC')
+    ap.add_argument('--filed',action='store_true',help='correct the photos of --ids-file, on a car or not, from a file that states its time and zone')
     a=ap.parse_args()
+    if a.filed and (a.correct_naive_utc or not a.ids_file): sys.exit('--filed needs --ids-file and does not go with --correct-naive-utc')
     U=os.environ['SUPABASE_URL'].rstrip('/'); K=os.environ.get('SUPABASE_SECRET_KEY') or os.environ['SUPABASE_SERVICE_ROLE_KEY']
     H={'apikey':K,'Authorization':'Bearer '+K,'Content-Type':'application/json'}
     SHA=subprocess.run(['git','-C',os.path.dirname(os.path.abspath(__file__)),'rev-parse','--short=12','HEAD'],capture_output=True,text=True).stdout.strip() or 'unknown'
@@ -94,7 +114,13 @@ def main():
     if a.live and not a.run_id: sys.exit('--live needs --run-id')
     sel='id,source,image_url,taken_at,created_at,exif_data,is_sensitive,vision_gate_status,vehicle_id'
     rows=[]; off=0
-    if a.correct_naive_utc:
+    if a.filed:
+        ids=json.load(open(a.ids_file))
+        for i in range(0,len(ids),50):
+            rows+=req('GET',f"/rest/v1/vehicle_images?user_id=eq.{a.owner}&id=in.({','.join(ids[i:i+50])})&select={sel}&order=id")
+        rows=[r for r in rows if r.get('source') in FILED_SOURCES and not r.get('is_sensitive')
+              and (r.get('vision_gate_status') or '')!='rejected_personal' and (r.get('image_url') or '')]
+    elif a.correct_naive_utc:
         # drop-folder rows with a stored DateTimeOriginal; filed rows are eligible; personal/sensitive are not
         while True:
             page=req('GET',f"/rest/v1/vehicle_images?user_id=eq.{a.owner}&source=eq.drop-folder"
@@ -139,10 +165,10 @@ def main():
                 # file confirmed the DTO but had no offset: the instant is the LA reading
                 src='zone_fallback_la'
         else:
-            try: raw=urllib.request.urlopen(r['image_url'],timeout=60).read()
+            try: raw=urllib.request.urlopen(urllib.request.Request(r['image_url'],headers={'Range':f'bytes=0-{HEAD-1}'} if a.filed else {}),timeout=60).read(HEAD if a.filed else None)
             except Exception as e:
                 summary['fetch_error']+=1; out.write(json.dumps({'id':r['id'],'error':str(e)[:80]})+'\n'); continue
-            t,src,keys=read_clock(raw)
+            t,src,keys=read_clock(raw,fraction=a.filed)
         rec={'id':r['id'],'source':r['source'],'prior_taken_at':prior,'created_at':r['created_at'],'clock':t.isoformat() if t else None,'clock_source':src,'keys':keys}
         if not t: summary['none']+=1; out.write(json.dumps(rec)+'\n'); continue
         summary[src]=summary.get(src,0)+1
@@ -150,6 +176,8 @@ def main():
         change=p is None or abs((t-p).total_seconds())> (2 if a.correct_naive_utc else 120)
         if a.correct_naive_utc:
             rec['writable']=src in ('file_exif','zone_fallback_la') and bool(dto) and change
+        elif a.filed:
+            rec['writable']=src=='file_exif' and bool(ZONE_RE.match(keys.get('OffsetTimeOriginal') or '')) and change
         else:
             # only a camera original is written: file EXIF DateTimeOriginal (Make is optional). XMP dates (screenshots, edited graphics) are
             # reported in the replay but never written.
@@ -164,8 +192,9 @@ def main():
             res=req('POST','/rest/v1/rpc/capture_clock_naive_utc_apply',payload)
         else:
             res=req('POST','/rest/v1/rpc/capture_clock_backfill_apply',{**payload,'p_set_taken_at':change})
+        if a.filed: rec['status']=(res or {}).get('status'); print(r['id'],rec['status'],prior,'->',payload['p_clock'],flush=True); time.sleep(1)
         summary['written']+= 1 if (res and (res.get('status')=='written' if isinstance(res,dict) else True)) else 0; n_live+=1
-    summary.update({'live':a.live,'run_id':a.run_id,'producer':PRODUCER,'correct_naive_utc':a.correct_naive_utc}); print(json.dumps(summary))
+    summary.update({'live':a.live,'run_id':a.run_id,'producer':PRODUCER,'correct_naive_utc':a.correct_naive_utc,'filed':a.filed}); print(json.dumps(summary))
 
 if __name__=='__main__':
     main()

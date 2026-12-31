@@ -106,6 +106,9 @@ struct NukeCaptureApp: App {
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "foils" {
                     // Every card finish on one car (CardFoil.swift). DEBUG only.
                     NavigationStack { FoilGalleryView() }
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "glass-card" {
+                    // The glass card and each of its pieces (GlassCard/). DEBUG only.
+                    NavigationStack { GlassCardScreen() }
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "photo-load" {
                     DebugPhotoLoadHost()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "app" {
