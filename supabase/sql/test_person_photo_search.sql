@@ -12,12 +12,12 @@ CREATE TABLE public.vehicles(id uuid PRIMARY KEY, year integer, make text, model
 CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY, user_id uuid, vehicle_id uuid REFERENCES public.vehicles(id), image_url text NOT NULL, taken_at timestamptz, is_sensitive boolean NOT NULL DEFAULT false,
   is_document boolean, doc_flag boolean, document_category text, vision_gate_status public.vision_gate, is_superseded boolean, is_duplicate boolean);
 CREATE INDEX ON public.vehicle_images (user_id, taken_at);
-CREATE TABLE public.photo_extracted_fields(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid, user_id uuid, field_name text, value text, source text, is_superseded boolean NOT NULL DEFAULT false,
+CREATE TABLE public.photo_extracted_fields(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid REFERENCES public.vehicle_images(id), user_id uuid, field_name text, value text, source text, is_superseded boolean NOT NULL DEFAULT false,
   UNIQUE (image_id, field_name, source));
-CREATE TABLE public.photo_text_lines(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid, user_id uuid, line_idx integer, text text, source text, UNIQUE (image_id, line_idx, source));
-CREATE TABLE public.image_text_reads(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid, user_id uuid, lines jsonb, revoked_at timestamptz);
-CREATE TABLE public.capture_set_candidates(id uuid PRIMARY KEY, vehicle_id uuid, rank smallint, combined numeric, band text, created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz);
-CREATE TABLE public.capture_set_members(candidate_id uuid, image_id uuid, PRIMARY KEY (candidate_id, image_id));
+CREATE TABLE public.photo_text_lines(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid REFERENCES public.vehicle_images(id), user_id uuid, line_idx integer, text text, source text, UNIQUE (image_id, line_idx, source));
+CREATE TABLE public.image_text_reads(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), image_id uuid REFERENCES public.vehicle_images(id), user_id uuid, lines jsonb, revoked_at timestamptz);
+CREATE TABLE public.capture_set_candidates(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), rank smallint, combined numeric, band text, created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz);
+CREATE TABLE public.capture_set_members(candidate_id uuid REFERENCES public.capture_set_candidates(id), image_id uuid REFERENCES public.vehicle_images(id), PRIMARY KEY (candidate_id, image_id));
 -- New functions in public are open to everyone by default here, as they are live.
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
