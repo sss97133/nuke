@@ -827,7 +827,7 @@ Deno.serve(async (req) => {
 
   try {
     // result_only: the read after a lot's close. It asks for the page itself, never a stored copy, and leaves photos, people and
-    // the listing's timeline entry alone: a full import replaces the car's photo rows each time.
+    // the listing's timeline entry alone: a full import inserts the car's photo rows again each time.
     const { url, save_to_db, vehicle_id, include_raw, extract_comments, result_only } = await req.json();
 
     if (!url) {
