@@ -3,8 +3,9 @@
 --   * a car whose row still reads as its last auction left it (sold, ended), or that was first seen on a site that is not a
 --     board house, is given the estimate of the lot open now;
 --   * a lot whose own end a late bid moved is given its estimate after its car's row has passed the scheduled end;
---   * a lot that is over, sold, a duplicate or at another venue opens nothing, and neither does a car that is private,
---     deleted or not a vehicle;
+--   * the house is not asked: a lot open anywhere counts;
+--   * a lot that is over, sold or a duplicate opens nothing, and neither does a car that is private, deleted or not a
+--     vehicle;
 --   * a car open by both its row and its lot is given once; naming cars narrows both;
 --   * the estimate itself still has to be the hourly run's, computed or confirmed within two hours.
 \set ON_ERROR_STOP on
@@ -32,7 +33,7 @@ CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
   source_platform text, event_type text, event_status text, ended_at timestamptz, sold_at timestamptz,
   duplicate_of_event_id uuid);
 CREATE TABLE public.live_board_houses (house text PRIMARY KEY, label text, host_pattern text, enabled boolean);
-CREATE TABLE public.auction_events_canonical (id uuid PRIMARY KEY, vehicle_id uuid, source text, source_url text, outcome text,
+CREATE TABLE public.auction_events_canonical (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), source text, source_url text, outcome text,
   auction_end_date timestamptz);
 CREATE TABLE public.hammer_predictions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id),
   model_version integer, predicted_hammer numeric, predicted_low numeric, predicted_high numeric, confidence_score numeric,
@@ -64,7 +65,7 @@ SELECT pg_temp.car(4, 'auction_live', '-4 minutes'), pg_temp.lot(4, '90 seconds'
 SELECT pg_temp.car(5, 'auction_live', '-4 minutes'), pg_temp.lot(5, '-1 minute');                  -- over
 SELECT pg_temp.car(6, 'sold', '-1 minute'),         pg_temp.lot(6, '1 hour', p_sold => now());     -- its lot has a sale
 SELECT pg_temp.car(7, 'sold', '-400 days'),         pg_temp.lot(7, '5 hours', p_duplicate => '00000000-0000-4000-8000-0000000000ff');
-SELECT pg_temp.car(8, 'sold', '-400 days'),         pg_temp.lot(8, '5 hours', p_venue => 'collecting_cars');
+SELECT pg_temp.car(8, 'sold', '-400 days'),         pg_temp.lot(8, '5 hours', p_venue => 'collecting_cars');  -- open at another house
 SELECT pg_temp.car(9, 'sold', '-400 days'),         pg_temp.lot(9, '5 hours', p_type => 'listing');
 SELECT pg_temp.car(10, 'sold', '-400 days', p_public => false),          pg_temp.lot(10, '5 hours');
 SELECT pg_temp.car(11, 'sold', '-400 days', p_deleted => now()),         pg_temp.lot(11, '5 hours');
@@ -81,7 +82,7 @@ $$;
 SELECT pg_temp.ok('before: only the cars whose own row says the lot is open', pg_temp.shown() = '{1,13}');
 
 \ir ../migrations/20270101024500_live_finish_returning_cars.sql
-SELECT pg_temp.ok('returning cars and the lot in overtime are given theirs, once each, and nothing else opens', pg_temp.shown() = '{1,2,3,4,13,16}');
+SELECT pg_temp.ok('returning cars and the lot in overtime are given theirs, once each, and nothing else opens', pg_temp.shown() = '{1,2,3,4,8,13,16}');
 SELECT pg_temp.ok('the estimate given is the lot''s own row',
   (SELECT r->>1 = '2000' AND r->>2 = '1600' AND r->>3 = '2600' AND r->>4 = 'A' FROM jsonb_array_elements(public.live_finish_estimates()->'rows') r
    WHERE r->>0 LIKE '%02'));
@@ -90,10 +91,10 @@ SELECT pg_temp.ok('naming cars narrows both ways in',
 
 -- The hammer falls: the lot closes by itself, with the car's row untouched.
 UPDATE public.vehicle_events SET ended_at = now() - interval '1 second' WHERE vehicle_id = '00000000-0000-4000-8000-000000000004';
-SELECT pg_temp.ok('a lot in overtime leaves when its own end passes', pg_temp.shown() = '{1,2,3,13,16}');
+SELECT pg_temp.ok('a lot in overtime leaves when its own end passes', pg_temp.shown() = '{1,2,3,8,13,16}');
 
 \ir ../migrations/20270101024500_live_finish_returning_cars.sql
-SELECT pg_temp.ok('applying it twice changes nothing', pg_temp.shown() = '{1,2,3,13,16}');
+SELECT pg_temp.ok('applying it twice changes nothing', pg_temp.shown() = '{1,2,3,8,13,16}');
 SELECT pg_temp.ok('still a stable definer with a pinned path', p.prosecdef AND p.provolatile = 's' AND p.proconfig @> ARRAY['search_path=public, pg_temp'])
 FROM pg_proc p WHERE p.oid = 'public.live_finish_estimates(uuid[])'::regprocedure;
 

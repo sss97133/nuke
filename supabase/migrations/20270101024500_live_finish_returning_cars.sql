@@ -17,7 +17,7 @@ SET lock_timeout = '3s';
 DO $$
 BEGIN
   IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.live_finish_estimates(uuid[])'::regprocedure)
-     NOT IN ('1f883455673044f27d481a7cc58ca719', '2f7c322b90236d145171909a215c377f') THEN
+     NOT IN ('1f883455673044f27d481a7cc58ca719', 'b24ac6e9fef821f4055120d4d0f611b6') THEN
     RAISE EXCEPTION 'live_finish_estimates changed since this migration was written: rebuild it on the current body';
   END IF;
 END $$;
@@ -56,7 +56,7 @@ WITH beat AS (
     SELECT v.id
     FROM public.vehicle_events e
     JOIN public.vehicles v ON v.id = e.vehicle_id
-    WHERE e.source_platform = 'bat' AND e.event_type = 'auction' AND e.event_status IN ('active', 'live')
+    WHERE e.event_type = 'auction' AND e.event_status IN ('active', 'live')
       AND e.sold_at IS NULL AND e.duplicate_of_event_id IS NULL AND e.ended_at > now()
       AND v.is_public AND v.deleted_at IS NULL
       AND v.listing_kind IS DISTINCT FROM 'non_vehicle_item'
@@ -111,4 +111,4 @@ END;
 $function$;
 
 COMMENT ON FUNCTION public.live_finish_estimates(uuid[]) IS
-  'Vehicle-keyed live model-32 estimates for supported public auction lots while the writer runs and the lot was computed within two hours. A lot is open by its car''s row or, at Bring a Trailer, by its own episode, so a car that was at auction before and a lot in overtime keep theirs: estimated_at is the row''s own time or, when later, the time the estimator confirmed it (live_finish_checks). Model 33 is temporarily withheld because this vehicle-only interface cannot prove a current auction episode. Model-32 results here are vehicle-scoped; use the separate episode reader for exact-source estimates. Source predictions and writer metadata are not rewritten.';
+  'Vehicle-keyed live model-32 estimates for supported public auction lots while the writer runs and the lot was computed within two hours. A lot is open by its car''s row or by its own auction episode at any house, so a car that was at auction before and a lot in overtime keep theirs: estimated_at is the row''s own time or, when later, the time the estimator confirmed it (live_finish_checks). Model 33 is temporarily withheld because this vehicle-only interface cannot prove a current auction episode. Model-32 results here are vehicle-scoped; use the separate episode reader for exact-source estimates. Source predictions and writer metadata are not rewritten.';
