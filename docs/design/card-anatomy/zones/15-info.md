@@ -141,7 +141,7 @@ Each row of `card_frame_zones` (live, read 2026-12-30 23:01 AST) names, in `scho
 
 | State | Trigger | Where it is decided | Recomputed |
 |---|---|---|---|
-| Specs | up to 8 of 11 non-blank fields | SQL function; Swift filters | same |
+| Specs | up to 8 of 11 non-blank fields | SQL function; Swift filters | with the face fold, as the horsepower figure: twice an hour, for as many cars as a run reaches in 25 s ([jobs 10.3](../backend/jobs.md)); computed live on a miss |
 
 **When the data is missing.** Not drawn when the car has no trim, no body style and no weight ([creature 4.1](../ours/frames/creature.md)).
 

@@ -38,7 +38,7 @@ judgment. The queries are in section 9.
 | Type | plate colour and the type mark | the make | `vehicle_card_foil.ink`, `ink_basis` | 430: 307 by make, 123 by the make's country | The field's colour. The other 69 fall to silver. |
 | Group | a colour or a name that overrides type and class | the venue | `card_venue_inks` (14 rows) | 0: Bring a Trailer has no venue ink | On the other houses' lots the venue's ink replaces the make's |
 | Rarity | where the film is open, texture, the last mark of the foot | a cited production count | `vehicle_card_cohort.produced`, `rarity_tier` | 17 | The last mark. On a scored lot the finish follows the case instead. |
-| Occasion | one stamp, and a border turned gold | the listing's state; a print edition | `card_state_marks` (5 rows); `private.card_print_editions` (0 rows) | 499; 0 | The state prints as a tab with the clock |
+| Occasion | one stamp, and a border turned gold | the listing's state; a print edition | `card_state_marks` (5 rows); `private.card_print_editions` (0 rows) | 499 for the state; 0 print editions exist | The state prints as a tab with the clock |
 
 Counts: `[live 05:43]` for era, type and models, `[live 05:42]` for class, `[live 05:47]` for the power figure and the print editions; 17 cited counts are
 the lots whose rarity tier is not `unrated` `[live 05:41]`.
@@ -339,7 +339,7 @@ Each step is one change with its own count before and after. Later steps do not 
 |---|---|---|---|---|
 | 0 | The face job gets to the end of its list: the frame and every zone wait on it | none | 6 of 13 runs wrote no face; 162 of 19,793 live cards had none (05:23 AST) | 0 runs; under 50 cards, the limit the job's own check allows |
 | 1 | A lot without a score takes the plain dress, and the panel says it has no score yet | none | 126 of 150 sampled lots in a decorated frame, 122 with an empty corner | 0 |
-| 2 | Inside a case the frame is the one the car can fill (`needs_zone`, `frame_basis`) | `card_tier_frames` | 44 empty corners and 45 homeless figures on the Open shelf | 0 and 0 |
+| 2 | Inside a case the frame is the one the car can fill (`needs_zone`, `frame_basis`) | `card_tier_frames` | 44 empty corners and 45 figures with no place, on the Open shelf | 0 and 0 |
 | 3 | Score the other houses' lots; add a signal on `vehicles` for the facts the face prints | none | 7 of 1,386 scored | all that have a year and a make |
 | 4 | Doctrine rows for the 22 keys without one, then the foreign keys | none | 22 | 0 |
 | 5 | One frame drawn from rows on the skeleton of section 3, in SwiftUI, for him to look at | none | 0 frames drawn from rows | 1 |

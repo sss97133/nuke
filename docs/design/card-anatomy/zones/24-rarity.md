@@ -185,7 +185,7 @@ Each row of `card_frame_zones` (live, read 2026-12-30 23:01 AST) names, in `scho
 | Production tier | one reviewed, eligible, most specific, unconflicted production row | SQL function `vehicle_card_production_evidence`; rule rows `private.card_production_scope_reviews`, `card_production_rarity_scale` | on each read |
 | Unrated | no row selected | SQL function | on each read |
 | "Tier · n built" line | tier honoured: same vehicle, count > 0, URL parses | Swift gate over the reader | on render |
-| Tier glyph | tier | Swift table. Rule row `mark_key` unread |  |
+| Tier glyph | tier | Swift table. Rule row `mark_key` unread | on render |
 
 **When the data is missing.** No sign. An unrated car is not called common ([rarity 4.4](../backend/rarity.md)).
 

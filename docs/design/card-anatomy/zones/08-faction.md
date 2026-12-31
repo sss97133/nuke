@@ -109,7 +109,7 @@ Each row of `card_frame_zones` (live, read 2026-12-30 23:01 AST) names, in `scho
 
 | State | Trigger | Where it is decided | Recomputed |
 |---|---|---|---|
-| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car (10.3) |
+| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car ([jobs 10.3](../backend/jobs.md)) |
 | Claim withdrawn | its observation was superseded or moved | SQL function: each run rechecks the 100 claims checked longest ago; the trigger only logs the removal | within about two days (100 of about 72,900 claims every 4 min), then the next face fold |
 
 **When the data is missing.** Left out when the listing does not say ([rule rows 8.9](../ours/rule-rows.md)). Below the full step it is not printed at all ([our card 1.3](../ours/README.md)).

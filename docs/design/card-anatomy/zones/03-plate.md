@@ -234,7 +234,7 @@ Rows of `card_frame_layers` (live, read 2026-12-30 23:01 AST). A layer with fram
 | Frame (earned) | tier's frame list, hash of make and first model word | SQL function; rule row `card_dress_tiers.frames` | hourly; hidden when the cohort row's production inputs are stale |
 | Frame (fallback) | no current cohort row: hash of the vehicle id over frame weights | SQL function `vehicle_card_face`; rule row `card_frames.weight` | on each read |
 | Frame (override) | a pinned frame, the debug variable, or a nil, unknown or `graded` key | Swift (`TradingCardChoice.frame`) | on render |
-| Slab | every test in 9.2 ([cabinets-slab-numbers-claims.md](../backend/cabinets-slab-numbers-claims.md)) | Swift (`CardShowcase.select`). No rule row | on render, for live Tech lots |
+| Slab | every test the slab has ([the slab 9.2](../backend/cabinets-slab-numbers-claims.md)) | Swift (`CardShowcase.select`). No rule row | on render, for live Tech lots |
 | Ink | make's ink row, else country's, else Silver | SQL function; rule row `card_foil_inks` | on each read |
 | Foil set and pattern | model year in a set's range; a parallel's own pattern overrides | SQL function `vehicle_card_foil`; rule rows `card_foil_sets`, `card_foil_parallels` | on each read |
 

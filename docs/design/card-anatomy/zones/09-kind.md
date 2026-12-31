@@ -199,7 +199,7 @@ Each row of `card_frame_zones` (live, read 2026-12-30 23:01 AST) names, in `scho
 
 | State | Trigger | Where it is decided | Recomputed |
 |---|---|---|---|
-| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car (10.3) |
+| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car ([jobs 10.3](../backend/jobs.md)) |
 | Approved artwork | the artwork reader returns a managed make mark that passes every guard | reader `vehicle_identity_artwork_batch`; guards in Swift ([shared parts 3.5](../ours/shared-parts.md)) | read again every 60 s while the card is on screen |
 | Bundled drawing in chrome | the reader's row is not managed, a bundled wordmark covers the car's year, and its strokes are thick enough at this size | Swift ([zone states 6.4](../ours/zone-states.md)) | on render |
 | Name in chrome | the same, with strokes too thin for the drawing and thick enough for the name | Swift ([zone states 6.4](../ours/zone-states.md)) | on render |

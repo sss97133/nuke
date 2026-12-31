@@ -192,7 +192,7 @@ Each row of `card_frame_zones` (live, read 2026-12-30 23:01 AST) names, in `scho
 | Ask without a sold slice | "Vs. other asks" (asked basis, 10 or more, not thin); "Few sales, rough guess" (2 or more sales, but thin or under 5); else "No opinion yet" | Swift | on render |
 | Asking-price comparison ("$X median · N asks") | like-year asked slice: 10 or more asks, not thin, median above 0, dated within 48 h | Swift (`comparableAsks`) over the reader's `position` | asks fold 15 min; on render |
 | Low-ask marker | the board grants `low_ask_until`; the phone tests the price, the dates, the ids and both slices again, not the server's evidence tests | SQL function `classified_low_ask_until` grants; Swift can only withhold | on each board read, over the 15 min fold; on render |
-| Hot, cold | never on the printed card | rule rows exist, unread; the server strips its own heat slot |  |
+| Hot, cold | never on the printed card | rule rows exist, unread; the server strips its own heat slot | never |
 
 **When the data is missing.** A short phrase in its place, or nothing. Tech prints "No similar-sales band yet", also on a lot whose status is unknown while its band exists ([zone states 6.3](../ours/zone-states.md), [listing state 1.3](../backend/listing-state.md)).
 

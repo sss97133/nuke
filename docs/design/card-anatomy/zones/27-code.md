@@ -84,7 +84,7 @@ Black ink on a clear field.
 
 | State | Trigger | Where it is decided | Recomputed |
 |---|---|---|---|
-| Slab | every test in 9.2 ([cabinets-slab-numbers-claims.md](../backend/cabinets-slab-numbers-claims.md)) | Swift (`CardShowcase.select`). No rule row | on render, for live Tech lots |
+| Slab | every test the slab has ([the slab 9.2](../backend/cabinets-slab-numbers-claims.md)) | Swift (`CardShowcase.select`). No rule row | on render, for live Tech lots |
 
 **When the data is missing.** Not drawn when the item has no vehicle id ([slab 4.7](../ours/frames/slab.md)).
 

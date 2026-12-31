@@ -140,7 +140,7 @@ Rows of `card_frame_layers` (live, read 2026-12-30 23:01 AST). A layer with fram
 | Ink | make's ink row, else country's, else Silver | SQL function; rule row `card_foil_inks` | on each read |
 | Cut | hash of make and first model word | SQL function | on each read |
 | Parallel | dress parallel if a current cohort row; else production tier; else unrated | SQL function; rule rows | on each read; dress hourly |
-| No foil at all | deleted, no year, or no set covers the year | SQL function (no row) |  |
+| No foil at all | deleted, no year, or no set covers the year | SQL function (no row) | on each read |
 | Shader drawn | parallel is not base or none | Swift | on render |
 | Starlight | live lot with time left, on a parallel that is not base or none; 0.4 rising to 1 over the last 72 h | Swift | whenever the photo is drawn again; it has no clock of its own |
 

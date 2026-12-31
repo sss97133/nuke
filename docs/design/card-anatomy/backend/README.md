@@ -154,7 +154,7 @@ Sources: `[reg index.md sections 1, 1d]`; `classified_asks_live`, `market_pulse_
 | Low-ask marker | the board grants `low_ask_until`; the phone tests the price, the dates, the ids and both slices again, not the server's evidence tests | SQL function `classified_low_ask_until` grants; Swift can only withhold | on each board read, over the 15 min fold; on render |
 | Asking-price comparison ("$X median · N asks") | like-year asked slice: 10 or more asks, not thin, median above 0, dated within 48 h | Swift (`comparableAsks`) over the reader's `position` | asks fold 15 min; on render |
 | Ask without a sold slice | "Vs. other asks" (asked basis, 10 or more, not thin); "Few sales, rough guess" (2 or more sales, but thin or under 5); else "No opinion yet" | Swift | on render |
-| Hot, cold | never on the printed card | rule rows exist, unread; the server strips its own heat slot | |
+| Hot, cold | never on the printed card | rule rows exist, unread; the server strips its own heat slot | never |
 
 ### Dress: score, case, frame
 
@@ -171,7 +171,7 @@ Sources: `[reg index.md sections 1, 1d]`; `classified_asks_live`, `market_pulse_
 | Frame (earned) | tier's frame list, hash of make and first model word | SQL function; rule row `card_dress_tiers.frames` | hourly; hidden when the cohort row's production inputs are stale |
 | Frame (fallback) | no current cohort row: hash of the vehicle id over frame weights | SQL function `vehicle_card_face`; rule row `card_frames.weight` | on each read |
 | Frame (override) | a pinned frame, the debug variable, or a nil, unknown or `graded` key | Swift (`TradingCardChoice.frame`) | on render |
-| Slab | every test in 9.2 ([cabinets-slab-numbers-claims.md](cabinets-slab-numbers-claims.md)) | Swift (`CardShowcase.select`). No rule row | on render, for live Tech lots |
+| Slab | every test the slab has ([the slab 9.2](cabinets-slab-numbers-claims.md)) | Swift (`CardShowcase.select`). No rule row | on render, for live Tech lots |
 | Cabinet on the cases board | raw newest cohort row; 0 when none | SQL function `card_cabinets_count`, kept in `card_cabinet_board` | every 15 min; reader recounts when the board is over 50 min old |
 
 ### Rarity and foil
@@ -181,12 +181,12 @@ Sources: `[reg index.md sections 1, 1d]`; `classified_asks_live`, `market_pulse_
 | Production tier | one reviewed, eligible, most specific, unconflicted production row | SQL function `vehicle_card_production_evidence`; rule rows `private.card_production_scope_reviews`, `card_production_rarity_scale` | on each read |
 | Unrated | no row selected | SQL function | on each read |
 | "Tier · n built" line | tier honoured: same vehicle, count > 0, URL parses | Swift gate over the reader | on render |
-| Tier glyph | tier | Swift table. Rule row `mark_key` unread | |
+| Tier glyph | tier | Swift table. Rule row `mark_key` unread | on render |
 | Foil set and pattern | model year in a set's range; a parallel's own pattern overrides | SQL function `vehicle_card_foil`; rule rows `card_foil_sets`, `card_foil_parallels` | on each read |
 | Ink | make's ink row, else country's, else Silver | SQL function; rule row `card_foil_inks` | on each read |
 | Cut | hash of make and first model word | SQL function | on each read |
 | Parallel | dress parallel if a current cohort row; else production tier; else unrated | SQL function; rule rows | on each read; dress hourly |
-| No foil at all | deleted, no year, or no set covers the year | SQL function (no row) | |
+| No foil at all | deleted, no year, or no set covers the year | SQL function (no row) | on each read |
 | Shader drawn | parallel is not base or none | Swift | on render |
 | Starlight | live lot with time left, on a parallel that is not base or none; 0.4 rising to 1 over the last 72 h | Swift | whenever the photo is drawn again; it has no clock of its own |
 | Metal gold or silver | creature and stages only: gold when the parallel's gold is over 0.3 or the production tier is grail or one-off, else silver. Battle's metal is tinted by its ink, tech's is always silver, house and arcane have none | Swift | on render |
@@ -195,10 +195,10 @@ Sources: `[reg index.md sections 1, 1d]`; `classified_asks_live`, `market_pulse_
 
 | State | Trigger | Where decided | Recompute cadence |
 |---|---|---|---|
-| Figure (horsepower) | horsepower on the record, or one stated rating in the listing | SQL function (ladder); Swift prints the HP rung only | fold twice an hour, for as many cars as a run reaches in 25 s (10.3); 18 to 20 h sweep for live cards; computed live on a miss. A change to `vehicles` alone is not a signal |
-| Specs | up to 8 of 11 non-blank fields | SQL function; Swift filters | same |
-| Counts (photos, seen, VIN) | image count, event count, VIN on file. **No frame prints them**: panel and gallery text only | SQL function | same; a new event is a signal |
-| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car (10.3) |
+| Figure (horsepower) | horsepower on the record, or one stated rating in the listing | SQL function (ladder); Swift prints the HP rung only | fold twice an hour, for as many cars as a run reaches in 25 s ([jobs 10.3](jobs.md)); 18 to 20 h sweep for live cards; computed live on a miss. A change to `vehicles` alone is not a signal |
+| Specs | up to 8 of 11 non-blank fields | SQL function; Swift filters | with the face fold, as the horsepower figure: twice an hour, for as many cars as a run reaches in 25 s ([jobs 10.3](jobs.md)); computed live on a miss |
+| Counts (photos, seen, VIN) | image count, event count, VIN on file. **No frame prints them**: panel and gallery text only | SQL function | with the face fold, as the horsepower figure; a new event is a signal |
+| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car ([jobs 10.3](jobs.md)) |
 | Claim withdrawn | its observation was superseded or moved | SQL function: each run rechecks the 100 claims checked longest ago; the trigger only logs the removal | within about two days (100 of about 72,900 claims every 4 min), then the next face fold |
 | Card number | arrival order within make and model text | SQL function `card_numbers_run` | every 5 min; the job never changes a number once set, a repair run by hand can |
 | Card number shown | numbering caught up; `n > 0`; total >= n | SQL function (`caught_up_at`); Swift | on read |

@@ -89,8 +89,8 @@ Each row of `card_frame_zones` (live, read 2026-12-30 23:01 AST) names, in `scho
 
 | State | Trigger | Where it is decided | Recomputed |
 |---|---|---|---|
-| Counts (photos, seen, VIN) | image count, event count, VIN on file. **No frame prints them**: panel and gallery text only | SQL function | same; a new event is a signal |
-| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car (10.3) |
+| Counts (photos, seen, VIN) | image count, event count, VIN on file. **No frame prints them**: panel and gallery text only | SQL function | with the face fold, as the horsepower figure; a new event is a signal |
+| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car ([jobs 10.3](../backend/jobs.md)) |
 
 **When the data is missing.** Left out ([rule rows 8.9](../ours/rule-rows.md)).
 

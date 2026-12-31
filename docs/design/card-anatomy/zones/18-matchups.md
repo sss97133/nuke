@@ -353,8 +353,8 @@ Each row of `card_frame_zones` (live, read 2026-12-30 23:01 AST) names, in `scho
 
 | State | Trigger | Where it is decided | Recomputed |
 |---|---|---|---|
-| Specs | up to 8 of 11 non-blank fields | SQL function; Swift filters | same |
-| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car (10.3) |
+| Specs | up to 8 of 11 non-blank fields | SQL function; Swift filters | with the face fold, as the horsepower figure: twice an hour, for as many cars as a run reaches in 25 s ([jobs 10.3](../backend/jobs.md)); computed live on a miss |
+| Seller, title, cylinders, condition, engine claim | the richest, newest listing observation | SQL function `card_claims_run` | every 4 min, then the face fold: near the front of its next run for a live card, only when a run gets that far for any other car ([jobs 10.3](../backend/jobs.md)) |
 | Claim withdrawn | its observation was superseded or moved | SQL function: each run rechecks the 100 claims checked longest ago; the trigger only logs the removal | within about two days (100 of about 72,900 claims every 4 min), then the next face fold |
 
 **When the data is missing.** A spec that is not known is left out, label and all, and the others close up ([shared parts 3.8](../ours/shared-parts.md)).

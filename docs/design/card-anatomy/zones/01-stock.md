@@ -16,7 +16,7 @@ The studies count a zone where they boxed it. The card itself was boxed in two o
 
 ## On the reference cards
 
-- 63 x 88 mm with a corner radius of about 3 mm, on every family from 1996 to 2011 [zones 1996 to 2011 12.1](../reference/early-1996-2011/zone-inventory.md) and on all 82 sheets since ([zones 2011 to 2026 7](../reference/modern-2011-2026/zone-inventory.md)).
+- 63 x 88 mm with a corner radius of about 3 mm, on every family from 1996 to 2011 and on all 82 sheets since ([zones 1996 to 2011 12.1](../reference/early-1996-2011/zone-inventory.md), [zones 2011 to 2026 7](../reference/modern-2011-2026/zone-inventory.md)).
 - The turned cards (LEGEND, 2010; BREAK, 2016) keep the cut. Only what is printed on them turns ([presence and positions 4.3](../reference/anniversary-set/matrix.md)).
 - The back is one design for the whole game and carries no data of the card ([zones 1996 to 2011 13](../reference/early-1996-2011/zone-inventory.md)).
 

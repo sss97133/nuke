@@ -218,7 +218,7 @@ Each row of `card_frame_zones` (live, read 2026-12-30 23:01 AST) names, in `scho
 
 | State | Trigger | Where it is decided | Recomputed |
 |---|---|---|---|
-| Figure (horsepower) | horsepower on the record, or one stated rating in the listing | SQL function (ladder); Swift prints the HP rung only | fold twice an hour, for as many cars as a run reaches in 25 s (10.3); 18 to 20 h sweep for live cards; computed live on a miss. A change to `vehicles` alone is not a signal |
+| Figure (horsepower) | horsepower on the record, or one stated rating in the listing | SQL function (ladder); Swift prints the HP rung only | fold twice an hour, for as many cars as a run reaches in 25 s ([jobs 10.3](../backend/jobs.md)); 18 to 20 h sweep for live cards; computed live on a miss. A change to `vehicles` alone is not a signal |
 
 **When the data is missing.** Nothing is drawn, and the photo or the name takes the room ([zone states 6.14](../ours/zone-states.md)).
 
