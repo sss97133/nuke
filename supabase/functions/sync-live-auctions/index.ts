@@ -1564,6 +1564,12 @@ Deno.serve(async (req) => {
         // count moved have their bids read with their own clocks where the house publishes them (PCarMarket).
         let board: Record<string, unknown> | null = null;
         const boardSlug = BOARD_SOURCES[normalizedPlatform];
+        // PCarMarket's standing bids onto the lots' own open episodes, before the board writer, which records what this read
+        // confirmed. Nothing is fetched for it, and a failure is reported beside the board: in write_errors it would call this
+        // complete read incomplete, and no closed lot would be released.
+        const episodeBids = normalizedPlatform === "pcarmarket" && !syncResult.error
+          ? await projectPcarBids(supabase, syncResult.auctions, functionStartTime + 25_000) : null;
+        if (episodeBids?.errors.length) console.warn(`[sync-live-auctions] PCarMarket episode bids: ${episodeBids.errors.slice(0, 3).join("; ")}`);
         if (boardSlug) {
           const { data: bs, error: bsErr } = await supabase.rpc("live_auction_board_sync", syncResult.error
             ? { p_slug: boardSlug, p_lots: [], p_complete: false, p_error: syncResult.error }
@@ -1578,14 +1584,8 @@ Deno.serve(async (req) => {
             });
           if (bsErr) dbStats.write_errors.push(`live_auction_board_sync: ${bsErr.message}`);
           board = (bs as Record<string, unknown>) ?? null;
+          if (episodeBids) board = { ...(board ?? {}), episode_bids: episodeBids };
           const moved = Array.isArray(board?.moved) ? board!.moved as { url: string; vehicle_id: string | null }[] : [];
-          // The board's standing bids onto the lots' own open episodes. Nothing is fetched for it, and a failed one is reported
-          // beside the board: in write_errors it would call this complete read incomplete, and no closed lot would be released.
-          if (normalizedPlatform === "pcarmarket" && !syncResult.error) {
-            const episodeBids = await projectPcarBids(supabase, syncResult.auctions, functionStartTime + 30_000);
-            board = { ...(board ?? {}), episode_bids: episodeBids };
-            if (episodeBids.errors.length) console.warn(`[sync-live-auctions] PCarMarket episode bids: ${episodeBids.errors.slice(0, 3).join("; ")}`);
-          }
           if (normalizedPlatform === "pcarmarket" && !syncResult.error && Date.now() - functionStartTime < 30_000) {
             // Board counters advance before bid capture. Retained evidence keeps failed/capped reads retryable.
             const { data: pending, error: pendingError } = await supabase.rpc("pcarmarket_bid_capture_backlog", { p_limit: 9 });
