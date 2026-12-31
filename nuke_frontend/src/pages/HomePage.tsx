@@ -27,7 +27,6 @@ import MarketLine, { isMarketRange, isShortRange, type MarketRange } from './mar
 import BrandFamilyMap, { MapViewSwitch, readBrandFamilyMap } from './market/BrandFamilyMap';
 import FamilySalesChart, { FamilyViewSwitch, matchesSaleSubModel, useFamilySales, type Sale } from './market/FamilySalesChart';
 import { getDefinedFamilyEras, getFamilyEraCohorts, matchesEraRange } from '../lib/market/familyEras';
-import { buildMarketScopeUrl, resolveMarketScopeQuery } from '../lib/search/marketScopeResolver';
 import {
   buildFacetNodes,
   classifyVehicleFacets,
@@ -1403,78 +1402,12 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 // ────────────────────────────────────────────────────────────
-// SEARCH BAR (reused from original)
-// ────────────────────────────────────────────────────────────
-
-interface SearchPreviewResult {
-  id: string;
-  year: number | null;
-  make: string | null;
-  model: string | null;
-  sale_price: number | null;
-  asking_price: number | null;
-}
-
-function useSearchPreview(query: string) {
-  const [results, setResults] = useState<SearchPreviewResult[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [noResults, setNoResults] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
-      setResults([]);
-      setNoResults(false);
-      return;
-    }
-
-    setLoading(true);
-    if (timerRef.current) clearTimeout(timerRef.current);
-
-    timerRef.current = setTimeout(async () => {
-      try {
-        const words = q.split(/\s+/).filter(w => w.length > 0);
-        let builder = supabase
-          .from('vehicles')
-          .select('id, year, make, model, sale_price, asking_price');
-
-        for (const word of words) {
-          builder = builder.or(`make.ilike.%${word}%,model.ilike.%${word}%,vin.ilike.%${word}%`);
-        }
-
-        const yearMatch = q.match(/\b(19|20)\d{2}\b/);
-        if (yearMatch) {
-          builder = builder.eq('year', parseInt(yearMatch[0]));
-        }
-
-        const { data, error } = await builder.limit(5);
-        if (error) throw error;
-        setResults(data || []);
-        setNoResults((data || []).length === 0);
-      } catch {
-        setResults([]);
-        setNoResults(false);
-      } finally {
-        setLoading(false);
-      }
-    }, 300);
-
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, [query]);
-
-  return { results, loading, noResults };
-}
-
-// ────────────────────────────────────────────────────────────
 // MAIN TREEMAP HOMEPAGE
 // ────────────────────────────────────────────────────────────
 
 // The ledger as a map: public vehicle records with a confirmed sale by make, area = count, color = their median sale
-// price, drilling to models, years and the sales themselves. `embedded` renders it under the app header as the first section of the
-// market page (no header bar of its own, a fixed height) instead of as a page of its own.
+// price, drilling to models, years and the sales themselves. `embedded` is the market page: the day stands above the map and a
+// family's sales below it. Without it (/explore) the map is the page.
 export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () => void; embedded?: boolean }) {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -2343,51 +2276,6 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
     setDrillStack(prev => prev.slice(0, toIndex + 1));
   }, []);
 
-  // Search state
-  const [searchInput, setSearchInput] = useState('');
-  const [searchFocused, setSearchFocused] = useState(false);
-  const searchContainerRef = useRef<HTMLDivElement>(null);
-  const { results: searchResults, noResults } = useSearchPreview(searchInput);
-
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = searchInput.trim();
-    if (!q) {
-      navigate('/search');
-      return;
-    }
-    void resolveMarketScopeQuery(q).then((resolved) => {
-      if (resolved) {
-        const nextUrl = buildMarketScopeUrl(resolved, searchParams.toString());
-        setSearchParams(new URLSearchParams(nextUrl.replace(/^\/\?/, '')), { preventScrollReset: true });
-        setSearchInput('');
-        setSearchFocused(false);
-      } else {
-        navigate(`/search?q=${encodeURIComponent(q)}`);
-      }
-    });
-  };
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
-        setSearchFocused(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const showDropdown = searchFocused && searchInput.trim().length >= 2 && (searchResults.length > 0 || noResults);
-
-  const formatPrice = (v: { sale_price?: number | null; asking_price?: number | null }) => {
-    const p = v.sale_price || v.asking_price;
-    if (!p) return null;
-    if (p >= 1_000_000) return `$${(p / 1_000_000).toFixed(1)}M`;
-    if (p >= 1_000) return `$${Math.round(p / 1_000)}K`;
-    return `$${p.toLocaleString()}`;
-  };
-
   // Transition animation state — zoom in/out
   const [transitioning, setTransitioning] = useState(false);
   const [zoomDir, setZoomDir] = useState<'in' | 'out'>('in');
@@ -2449,151 +2337,11 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       style={{
         display: 'flex',
         flexDirection: 'column',
-        // Embedded, the map keeps its own height and what explains it (movers, legend) flows below it in the page.
-        height: embedded ? 'auto' : '100vh',
         background: 'var(--bg)',
         color: 'var(--text)',
         fontFamily: 'var(--font-family)',
-        overflow: embedded ? 'visible' : 'hidden',
       }}
     >
-      {/* ─── HEADER BAR (the page's own; the app header stands in for it when embedded) ─── */}
-      {!embedded && <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          padding: '0 16px',
-          height: 48,
-          borderBottom: '2px solid var(--border)',
-          background: 'var(--surface)',
-          flexShrink: 0,
-        }}
-      >
-        {/* Logo / Identity */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          <div
-            style={{
-              width: 7,
-              height: 7,
-              background: 'var(--success)',
-              animation: 'livePulse 2s ease-in-out infinite',
-              flexShrink: 0,
-            }}
-          />
-          <span
-            style={{
-              fontSize: 13,
-              fontWeight: 700,
-              letterSpacing: '0.08em',
-              cursor: 'pointer',
-            }}
-            onClick={() => setDrillStack([{ label: 'ALL MAKES' }])}
-          >
-            NUKE
-          </span>
-          {!isNarrow && (
-            <span style={{ fontSize: 9, color: 'var(--text-disabled)', letterSpacing: '0.06em', fontWeight: 600 }}>
-              PROVENANCE ENGINE
-            </span>
-          )}
-        </div>
-
-        {/* Search bar */}
-        <div ref={searchContainerRef} style={{ position: 'relative', flex: 1, maxWidth: 480 }}>
-          <form onSubmit={handleSearch} style={{ display: 'flex', border: '2px solid var(--border)' }}>
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              onFocus={() => setSearchFocused(true)}
-              placeholder={isNarrow ? 'Search vehicles...' : 'Search: 1967 Porsche 911, VIN, make, model...'}
-              aria-label="Search vehicles"
-              style={{
-                flex: 1,
-                padding: '8px 12px',
-                fontSize: 11,
-                fontFamily: 'Arial, sans-serif',
-                border: 'none',
-                background: 'var(--bg)',
-                color: 'var(--text)',
-                outline: 'none',
-                minWidth: 0,
-              }}
-            />
-            <button
-              type="submit"
-              style={{
-                padding: '8px 16px',
-                fontSize: 9,
-                fontWeight: 700,
-                letterSpacing: '0.12em',
-                textTransform: 'uppercase',
-                fontFamily: 'Arial, sans-serif',
-                border: 'none',
-                borderLeft: '2px solid var(--border)',
-                background: 'var(--surface)',
-                color: 'var(--text)',
-                cursor: 'pointer',
-                flexShrink: 0,
-              }}
-            >
-              SEARCH
-            </button>
-          </form>
-          {showDropdown && (
-            <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: 'var(--surface-elevated, #fff)', border: '2px solid var(--border)', borderTop: 'none', zIndex: 10000 }}>
-              {searchResults.map((v) => (
-                <button
-                  key={v.id}
-                  onClick={() => { setSearchFocused(false); navigate(`/vehicle/${v.id}`); }}
-                  style={{
-                    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    width: '100%', padding: '8px 12px', border: 'none',
-                    borderBottom: '1px solid var(--surface)', background: 'transparent',
-                    color: 'var(--text)', cursor: 'pointer', textAlign: 'left',
-                    fontSize: 11, fontFamily: 'Arial, sans-serif',
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.background = 'var(--bg)'; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
-                >
-                  <span>{[v.year, v.make, v.model].filter(Boolean).join(' ') || 'Unknown Vehicle'}</span>
-                  {formatPrice(v) && (
-                    <span style={{ fontFamily: "'Courier New', monospace", color: 'var(--text-secondary)', fontSize: 10 }}>
-                      {formatPrice(v)}
-                    </span>
-                  )}
-                </button>
-              ))}
-              {noResults && (
-                <div style={{ padding: '8px 12px', color: 'var(--text-disabled)', fontSize: 11 }}>
-                  No vehicles found for "{searchInput.trim()}"
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Browse button */}
-        <button
-          onClick={onBrowse}
-          style={{
-            padding: '8px 16px',
-            fontSize: 9,
-            fontWeight: 700,
-            letterSpacing: '0.12em',
-            textTransform: 'uppercase',
-            border: '2px solid var(--border)',
-            background: 'transparent',
-            color: 'var(--text-secondary)',
-            cursor: 'pointer',
-            flexShrink: 0,
-          }}
-        >
-          FEED
-        </button>
-      </div>}
-
       {/* ─── TODAY: the front of the site. Good or bad day, the countdown, the day as it goes by (market_day_read).
           It sits above the map's own bar: the map is the year, this is the day. ─── */}
       {atMarketDoor && <><MarketWeekendLink /><MarketDay /></>}
@@ -3127,8 +2875,10 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
       <div
         ref={containerRef}
         style={{
-          flex: embedded ? 'none' : 1,
-          height: phoneList ? 'auto' : phoneMapH != null ? phoneMapH : embedded ? 'clamp(440px, 64vh, 820px)' : undefined,
+          // Its own height, whatever stands above it, and what explains it (movers, legend) flows below. On /explore it once took
+          // what a screen-high column had left: nothing, since the chart moved above it.
+          flex: 'none',
+          height: phoneList ? 'auto' : phoneMapH != null ? phoneMapH : 'clamp(440px, 64vh, 820px)',
           position: 'relative',
           overflow: phoneList ? 'auto' : 'hidden',
           background: 'var(--bg)',
@@ -3466,10 +3216,6 @@ export function TreemapHomePage({ onBrowse, embedded = false }: { onBrowse: () =
           .home-map-refine, .home-family-history, .home-family-comparisons { display: block; border-bottom: 2px solid var(--border); }
           .home-map-refine > summary, .home-family-history > summary, .home-family-comparisons > summary { display: list-item; min-height: 44px; padding: 15px 12px; cursor: pointer; }
           .home-map-crumb { min-height: 44px; }
-        }
-        @keyframes livePulse {
-          0%, 100% { opacity: 1; }
-          50% { opacity: 0.4; }
         }
         .home-embedded-family-chart {
           position: relative;

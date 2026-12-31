@@ -596,7 +596,8 @@ export default function BrandFamilyMap({ width, height, onPickBrand, onPickFamil
   }, [built, rest, basis, moveFor, horizonShortLabel, focusedTile, tooltipId, tap, makeMoves]);
 
   if (rows === undefined) return <div className="brand-family-map__empty"><Text role="caption">Reading the map…</Text></div>;
-  if (!built) return <div className="brand-family-map__empty"><Text role="caption">The map with families inside could not be read.</Text></div>;
+  if (!effectiveRows?.length) return <div className="brand-family-map__empty"><Text role="caption">The map with families inside could not be read.</Text></div>;
+  if (!built) return null;   // read, but its box has no room yet
   // The card and the sheet sit outside the gesture root, so its touch, wheel, click and key handling never reach them.
   return <>
     <div ref={rootEl} className="brand-family-map" onMouseLeave={() => setTooltip(null)} onKeyDown={onKeyDown}>

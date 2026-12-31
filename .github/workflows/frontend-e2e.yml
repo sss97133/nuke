@@ -12,6 +12,8 @@ on:
       - 'nuke_frontend/src/components/map/**'
       - 'nuke_frontend/src/services/vehicleFavorites.ts'
       - 'nuke_frontend/src/hooks/useSavedVehiclesOnPage.ts'
+      - 'nuke_frontend/src/pages/HomePage.tsx'
+      - 'nuke_frontend/src/pages/market/BrandFamilyMap.*'
       - 'nuke_frontend/src/pages/jobs/**'
       - 'nuke_frontend/src/pages/providers/**'
       - 'nuke_frontend/src/pages/work/**'
@@ -58,4 +60,4 @@ jobs:
         working-directory: ./nuke_frontend
         env:
           NODE_PATH: /tmp/pw/node_modules
-        run: node --test --test-reporter=spec e2e/mapFavorites.e2e.mjs
+        run: node --test --test-reporter=spec e2e/mapFavorites.e2e.mjs e2e/marketMap.e2e.mjs
