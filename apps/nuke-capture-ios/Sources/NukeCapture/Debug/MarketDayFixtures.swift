@@ -1,10 +1,10 @@
-// MarketDayFixtures.swift — one real results day (29 December 2026) replayed at three moments: before its first close,
-// half way, and finished. Public counts only: closing times, result codes and sales per make.
+// MarketDayFixtures.swift — one real results day (29 December 2026) replayed at four moments: before its first close,
+// ten minutes in, half way, and finished. Public counts only: closing times, result codes and sales per make.
 #if DEBUG
 import Foundation
 
 enum MarketDayFixtures {
-    /// `NUKE_FIXTURE_DAY`: before, open or closed.
+    /// `NUKE_FIXTURE_DAY`: before, early, open or closed.
     static func respond(_ name: String, phase: String, now: Date = Date()) -> (Int, Data)? {
         switch name {
         case "market_day_read": return (200, day(phase, now: now))
@@ -20,7 +20,8 @@ enum MarketDayFixtures {
     static func day(_ phase: String, now: Date) -> Data {
         let codes: [(TimeInterval, String)] = lots.split(separator: " ").map { (TimeInterval($0.dropLast())!, String($0.last!)) }
         let span = codes.last!.0
-        let first = phase == "before" ? now.addingTimeInterval(13_872) : phase == "open" ? now.addingTimeInterval(-span / 2)
+        let first = phase == "before" ? now.addingTimeInterval(13_872) : phase == "early" ? now.addingTimeInterval(-600)
+            : phase == "open" ? now.addingTimeInterval(-span / 2)
             : now.addingTimeInterval(-span - 3_600)
         let clock = ISO8601DateFormatter()
         var counts = [String: Int]()
@@ -43,7 +44,7 @@ enum MarketDayFixtures {
                      "weekday": now.formatted(Date.FormatStyle(timeZone: MarketDay.zone).weekday(.wide)),
                      "met": met, "unmet": unmet, "unscored": 0, "no_reserve_sold": counts["n"] ?? 0, "awaiting": 0,
                      "upcoming": counts["o"] ?? 0, "upcoming_no_reserve": counts["q"] ?? 0,
-                     "usual_share": 0.6089, "state": met + unmet == 0 ? "unknown" : "down", "houses": [], "lots": rows, "days": past] as [String: Any])
+                     "usual_share": 0.6089, "state": met + unmet == 0 ? "unknown" : met + unmet < 20 ? "early" : "down", "houses": [], "lots": rows, "days": past] as [String: Any])
     }
 
     private static func json(_ value: Any) -> Data { try! JSONSerialization.data(withJSONObject: value) }

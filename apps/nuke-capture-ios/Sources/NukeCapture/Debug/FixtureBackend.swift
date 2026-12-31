@@ -347,6 +347,8 @@ enum FixtureBackend {
         "profile_vehicle_relationships_read_v1", "profile_labor_read_v1", "profile_money_read_v1",
         // A vehicle's log book (20261120100000_vehicle_bound_statements.sql): a STABLE reader.
         "vehicle_statements", "vehicle_owner_words", "vehicle_working_concepts", "vehicle_working_concept_media",
+        // What the photographs show of a place on the car (20261231234500_vehicle_place_states.sql): a STABLE reader.
+        "vehicle_place_states",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal", "vehicle_card_foil",
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
@@ -422,7 +424,7 @@ enum FixtureBackend {
            let sample = CardListingVenueFixture(rawValue: key), let response = sample.response(path: path) {
             return response
         }
-        if scenario == "research-photo", path == "/rest/v1/vehicle_images" {
+        if scenario == "research-photo", path == "/rest/v1/vehicle_images_public" {
             return ResearchPhotoFixtures.imageRow(url)
         }
         if let rows = AgentFixtures.rows(url) { return rows }
@@ -591,7 +593,7 @@ enum FixtureBackend {
                 return dayPhotos()
             }
         }
-        if scenario == "garage-cards", path == "/rest/v1/vehicle_images" {
+        if scenario == "garage-cards", path == "/rest/v1/vehicle_images" || path == "/rest/v1/vehicle_images_public" {
             // Only the owned car has a reel; the query names its vehicle.
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let owned = items.contains { $0.name == "vehicle_id" && $0.value == "eq.\(GarageCardFixtures.owned)" }
@@ -1008,6 +1010,7 @@ enum FixtureBackend {
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
         case "vehicle_owner_words": return ok("[]")
+        case "vehicle_place_states" where PlaceFixtures.isOn: return ok(PlaceFixtures.body)
         case "card_print_credit": return CardImprintFixtures.receipt(args)
         case "vehicle_card_foil": return ok("[]")
         case "vehicle_card_face" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":

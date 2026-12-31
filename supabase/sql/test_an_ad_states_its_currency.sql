@@ -242,10 +242,57 @@ BEGIN
 END $after$;
 RESET ROLE;
 
+-- A repeat visit that finds another price files it with the page it was read from (poll-listing-feeds/removal.ts): the same ad, a
+-- second report, and one clock on the report, the ad and the visit. The live board follows a few minutes later.
+CREATE FUNCTION visited(doc jsonb, amount int, clock text) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+  SELECT jsonb_set(jsonb_set(jsonb_set(doc,'{vehicle,asking_price}',to_jsonb(amount)),
+    '{events,0}',(doc#>'{events,0}')||jsonb_build_object('current_price',amount,'currency_code','USD','metadata',(doc#>'{events,0,metadata}')||
+      jsonb_build_object('snapshot_id',page,'observation_id',report,'source_observed_at',clock,'last_checked_at',clock))),
+    '{observations}',(doc->'observations')||jsonb_build_array((doc#>'{observations,0}')||jsonb_build_object('id',report,'observed_at',clock,
+      'ingested_at',clock::timestamptz+interval '2 seconds','structured_data',jsonb_build_object('listing_asking_price',amount),
+      'extraction_metadata',jsonb_build_object('raw',jsonb_build_object('post_id','8012345678','asking_price',amount,'asking_currency','USD',
+        'source_capture',jsonb_build_object('observed_at',clock,'snapshot_id',page))))))
+  FROM (SELECT md5('page '||clock)::uuid AS page, md5('report '||clock)::uuid AS report) x $$;
+CREATE FUNCTION board_caught_up(doc jsonb) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT jsonb_set(doc,'{board}',(doc->'board')||jsonb_build_object('current_price',doc#>'{events,0,current_price}',
+    'observation_id',doc#>'{events,0,metadata,observation_id}','witnessed_at',doc#>'{events,0,metadata,source_observed_at}','folded_at',now())) $$;
+
+SET ROLE anon;
+DO $visits$
+DECLARE
+  first_visit text := '2026-02-08T10:54:02.455Z';
+  second_visit text := '2026-02-14T09:12:40.007Z';
+  lower jsonb := visited(ad_case('page'),5500,first_visit);
+  back jsonb := visited(board_caught_up(visited(ad_case('page'),5500,first_visit)),6500,second_visit);
+  told jsonb;
+BEGIN
+  told := reading(lower);
+  ASSERT told#>'{head,price}' @> '{"value":5500,"unit":"USD"}' AND told#>>'{head,priceLabel}'='Asking' AND told#>'{head,header_form}'='null'::jsonb,
+    'the new price shows at once, without a day until the board has it: '||(told->'head')::text;
+
+  told := reading(board_caught_up(lower));
+  ASSERT told#>'{head,price}' @> '{"value":5500,"unit":"USD"}' AND told#>>'{head,priceLabel}'='Asking'
+    AND (told#>>'{head,price,observed_at}')::timestamptz=first_visit::timestamptz AND told#>>'{head,header_form,status}'='seen'
+    AND (told#>>'{head,header_form,checked_at}')::timestamptz=first_visit::timestamptz
+    AND told#>>'{head,price,source,id}'=md5('report '||first_visit)::uuid::text, 'the new price with the day of the visit: '||(told->'head')::text;
+  ASSERT jsonb_array_length(told#>'{head,header_form,reports}')=2
+    AND told#>'{head,header_form,reports,0}' @> jsonb_build_object('amount',5500,'unit','USD','unit_event_id',md5('ad')::uuid)
+    AND told#>'{head,header_form,reports,1}' @> '{"amount":6500}' AND NOT (told#>'{head,header_form,reports,1}' ? 'unit'),
+    'the earlier price keeps its own day, and no currency it never stated: '||(told#>'{head,header_form,reports}')::text;
+
+  -- The seller goes back to the first amount. That is a new report, not the old one.
+  told := reading(board_caught_up(back));
+  ASSERT told#>'{head,price}' @> '{"value":6500,"unit":"USD"}' AND (told#>>'{head,price,observed_at}')::timestamptz=second_visit::timestamptz
+    AND told#>>'{head,header_form,status}'='seen'
+    AND (SELECT array_agg((r->>'amount')::int ORDER BY n)=ARRAY[6500,5500,6500] AND array_agg(r ? 'unit' ORDER BY n)=ARRAY[true,false,false]
+         FROM jsonb_array_elements(told#>'{head,header_form,reports}') WITH ORDINALITY x(r,n)), 'a price that returns: '||(told->'head')::text;
+END $visits$;
+RESET ROLE;
+
 \ir ../rollbacks/20261231235940_an_ad_states_its_currency_down.sql
 \ir ../rollbacks/20261231235940_an_ad_states_its_currency_down.sql
 DO $$ BEGIN
   ASSERT (SELECT count(*)=2 FROM as_it_was w JOIN pg_proc p USING(oid)
           WHERE to_jsonb(p)-'prosrc'=w.settings AND pg_get_functiondef(w.oid)=w.def), 'the undo restores both bodies';
 END $$;
-SELECT 'an ad states its currency: 9 ads in 2 currencies, 2 currency records, 11 records that do not speak for the price' AS result;
+SELECT 'an ad states its currency: 9 ads in 2 currencies, 2 currency records, 11 records that do not speak for the price, 2 repriced visits' AS result;

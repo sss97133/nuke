@@ -89,8 +89,6 @@ struct VehicleGalleryImage: Decodable, Identifiable {
     let vision_gate_agent_reasoning: String?  // names the medium → photo vs rendering/receipt (hero pick)
     var is_document: Bool? = nil
     var source: String? = nil
-    var photo_imported_at: String? = nil
-    var photo_listing_url: String? = nil
 
     /// The web gallery's population, applied to a vehicle_images query: the shared database
     /// predicate `vehicle_image_gallery_eligible` (gate null or approved, pending only with proven
@@ -125,9 +123,7 @@ struct VehicleGalleryImage: Decodable, Identifiable {
 
     // Legacy importers copied the import clock into taken_at. It is not a
     // camera date, even though the column's name suggests one.
-    var isImported: Bool {
-        photo_imported_at != nil || source?.lowercased().contains("import") == true
-    }
+    var isImported: Bool { source?.lowercased().contains("import") == true }
     var galleryGroup: String {
         if isImported { return "Listing photos" }
         return taken_at.map { String($0.prefix(10)) } ?? "undated"
@@ -302,7 +298,7 @@ struct PulseStrip: View {
 }
 
 /// The canonical live-signal row (public.vehicle_pulse), arbitrated server-side. The
-/// living header subscribes to it via Realtime; both web and iOS read the SAME row.
+/// living header reads it, and again on a clock while the car is live.
 struct VehiclePulse: Decodable {
     let mode: String
     let headline_label: String?
@@ -450,7 +446,6 @@ private struct VehicleActionRailButtonStyle: ButtonStyle {
 
 struct VehicleDetailView: View {
     private let openedListing: MarketLotRoute?
-    @State private var selectedReport: MarketWindow.Entry?
     let vehicleId: String
     /// TRUE (default) = wrap in own NavigationStack + show Done (sheet call sites).
     /// FALSE = pushed onto an existing stack; that stack owns the bar/back chevron.
@@ -505,9 +500,8 @@ struct VehicleDetailView: View {
     }
     @State private var sales: [Sale] = []          // real sale history (deduped), each → its listing
     @State private var salesError = false
-    @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse, Realtime)
+    @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse)
     @State private var liveListing: LiveListing?   // owner live card + possible buyers
-    @State private var pulseChannel: RealtimeChannelV2?
     @State private var bookendBefore: VehicleGalleryImage?   // earliest dated frame
     @State private var bookendAfter: VehicleGalleryImage?    // latest dated frame
     @State private var relationship: VehicleRelationship?   // ASSET window (owner-scoped)
@@ -678,7 +672,7 @@ struct VehicleDetailView: View {
             await lowerGate.run(vehicleId) { await loadProfileRead() }
         }
         .task(id: vehicleId) { if mapContext == nil { await loadValuation() } }
-        .task(id: vehicleId) { if mapContext == nil { await subscribePulse() } }
+        .task(id: vehicleId) { if mapContext == nil { await followPulse() } }
         // Below the fold: start once the header/gallery pass has landed and the gate is open, so
         // the first screen's reads aren't competing with sections nobody sees yet.
         .task(id: belowFoldKey + "|" + (saveSession.viewerId ?? "anon")) {
@@ -708,11 +702,6 @@ struct VehicleDetailView: View {
             AnalyzedEvidenceView(photo: analyzedPhoto(from: img))
         }
         // Calendar cell → that day's evidence (fetched on demand, paging-independent).
-        .sheet(item: $selectedReport) { report in
-            MarketReceipt(entry: report, recordPrice: profile?.masthead?.price,
-                          latest: report.vehicle?.laterReport(market.heldReport, vehicle: vehicle,
-                                                              now: max(market.checkedAt, ServerClock.now())))
-        }
         .sheet(item: $dayDrill) { d in
             DayDrillSheet(vehicleId: vehicleId, day: d, analyze: analyzedPhoto(from:))
         }
@@ -1054,7 +1043,7 @@ struct VehicleDetailView: View {
                         if lowerOpen { VehicleLocationSection(vehicleId: vehicleId).id("location") }
                         valuationSection.id("worth")
                         saleHistorySection.id("sales")
-                        beforeAfterSection
+                        beforeAfterSection.id("places")
                         // What the listing's commenters wrote: the stored summary the web profile's card reads.
                         VehicleCommentSummarySection(summary: commentIntel, said: ownerWords).id("comments")
                         // Money is never anonymous (owner rule; web #1001/#1007, source gate #1037:
@@ -1436,54 +1425,52 @@ struct VehicleDetailView: View {
                                      now: max(market.checkedAt, ServerClock.now()), current: market.lot)
     }
 
-    /// The listing names exactly what the bid covers, including multi-car lots.
+    /// The listing names exactly what the bid covers, including multi-car lots. A tap opens it at its house.
     /// Keep the vehicle identity and the price on the live strip independent.
     private func auctionTitle(_ report: MarketWindow.Entry) -> some View {
         let title = report.auctionCaption(vehicleTitle: vehicle?.title)
-        return Button { selectedReport = report } label: {
-            HStack(spacing: NukeSpace.md) {
-                Text(title).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: NukeSpace.sm)
-                Image(systemName: "info.circle").foregroundStyle(.tint)
-            }
-            .padding(.vertical, 6)
-            .frame(minHeight: NukeSize.minTap)
-            .contentShape(Rectangle())
+        return listingLink(report) {
+            Text(title).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: NukeSpace.sm)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, NukeSpace.lg)
         .accessibilityIdentifier("vehicle.openedAuction")
         .accessibilityLabel("Auction listing, \(title)")
-        .accessibilityHint("Shows the price report you opened and its original listing")
     }
 
-    /// One dated amount with the original market evidence one tap away.
+    /// One dated amount; a tap opens the listing it stands on.
     /// No observation on this line is labeled as a guaranteed current bid.
     private func marketReading(_ report: MarketWindow.Entry, afterClose: Bool = false) -> some View {
         let reading = report.receipt ?? report.standing
-        let date = report.observedAt
-        let label = afterClose ? "Report you opened" : reading?.event_kind == "bid" ? "Bid placed" : reading == nil ? "High on file" : "High seen"
-        let stamp = date?.formatted(date: .abbreviated, time: .standard) ?? ""
-        return Button { selectedReport = report } label: {
-            HStack(spacing: NukeSpace.md) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label + " · " + stamp).font(.footnote).foregroundStyle(.secondary)
-                    Text(LiveMoney.text(report.amount, currency: report.lot.currency))
-                        .font(.nukeBigNumber).monospacedDigit()
-                }
-                Spacer(minLength: NukeSpace.sm)
-                VehicleVenueMark(name: report.venue)
-                Image(systemName: "info.circle").foregroundStyle(.tint)
+        let label = afterClose ? "Last bid seen" : reading?.event_kind == "bid" ? "Bid" : "High bid seen"
+        let stamp = report.observedAt?.formatted(date: .abbreviated, time: .shortened) ?? ""
+        return listingLink(report) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label + " · " + stamp).font(.footnote).foregroundStyle(.secondary)
+                Text(LiveMoney.text(report.amount, currency: report.lot.currency))
+                    .font(.nukeBigNumber).monospacedDigit()
             }
-            .frame(minHeight: NukeSize.minTap)
-            .contentShape(Rectangle())
+            Spacer(minLength: NukeSpace.sm)
+            VehicleVenueMark(name: report.venue)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, NukeSpace.lg)
         .padding(.top, NukeSpace.md)
         .accessibilityIdentifier(afterClose ? "vehicle.openedAuction" : "vehicle.marketReading")
-        .accessibilityHint("Shows this report and the bid on the vehicle record")
+    }
+
+    @ViewBuilder private func listingLink<Row: View>(_ report: MarketWindow.Entry, @ViewBuilder row: () -> Row) -> some View {
+        let url = WebLink.url(report.receipt?.source_url ?? report.lot.listingUrl)
+        let line = HStack(spacing: NukeSpace.md) {
+            row()
+            if url != nil { Image(systemName: "arrow.up.right").imageScale(.small).foregroundStyle(.tint) }
+        }
+        .padding(.vertical, 6)
+        .frame(minHeight: NukeSize.minTap)
+        .contentShape(Rectangle())
+        Group {
+            if let url { Link(destination: url) { line }.buttonStyle(.plain).accessibilityHint("Opens the original listing") }
+            else { line }
+        }
+        .padding(.horizontal, NukeSpace.lg)
     }
 
     /// Fields the read evaluates, so the spec table states each datum once. The read decides them
@@ -2171,8 +2158,9 @@ struct VehicleDetailView: View {
     }
 
     @ViewBuilder private var beforeAfterSection: some View {
-        if let b = bookendBefore, let a = bookendAfter {
-            BeforeAfterPair(before: b, after: a) { selectedPhoto = $0 }
+        if lowerOpen {
+            VehicleBeforeAfterSection(vehicleId: vehicleId, viewerId: saveSession.viewerId,
+                                      picked: [bookendBefore, bookendAfter].compactMap { $0 }) { selectedPhoto = $0 }
         }
     }
 
@@ -2912,9 +2900,7 @@ struct VehicleDetailView: View {
     }
 
     // ─── LIVE PULSE ─────────────────────────────────────────────────────────────
-    // Hydrate from the canonical row, then subscribe to its Realtime changes. The header
-    // re-headlines off the SAME server-arbitrated row the web reads (WEB_PARITY) — the
-    // client never reconciles sources. Reconnect re-hydrates (postgres_changes has no replay).
+    // The header re-headlines off the server-arbitrated row; the client never reconciles sources.
     private func loadLiveListing() async {
         guard isOwner else {
             liveListing = nil
@@ -2934,17 +2920,14 @@ struct VehicleDetailView: View {
         await applyPulse(rows?.first)
     }
 
-    private func subscribePulse() async {
+    /// Read once; again every fifteen seconds only while this car is live at auction. A Realtime listener on every open car had the
+    /// database decode its whole write log for it (scripts/ci/live-listeners.test.mjs).
+    @MainActor private func followPulse() async {
         await loadPulse()
-        let channel = SupabaseService.client.channel("vp-\(vehicleId)")
-        await MainActor.run { self.pulseChannel = channel }
-        let stream = channel.postgresChange(AnyAction.self, schema: "public",
-                                            table: "vehicle_pulse", filter: "vehicle_id=eq.\(vehicleId)")
-        await channel.subscribe()
-        for await _ in stream { await loadPulse() }   // already-arbitrated truth; refetch the row
-        // The view left (its task was cancelled): close the channel, or every vehicle ever opened
-        // keeps one subscribed on the socket.
-        await SupabaseService.client.removeChannel(channel)
+        while !Task.isCancelled, pulse?.is_live == true {
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled { await loadPulse() }
+        }
     }
 
     @MainActor private func applyPulse(_ p: VehiclePulse?) {

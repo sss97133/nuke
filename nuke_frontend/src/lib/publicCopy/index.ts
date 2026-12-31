@@ -62,7 +62,7 @@ const SOURCE_NAMES: Record<string, string> = {
   barrettjackson: 'Barrett-Jackson', mecum: 'Mecum',
   ebay_motors: 'eBay Motors', ebay: 'eBay', 'ebay-motors': 'eBay Motors',
   pcarmarket: 'PCarMarket', purplewave: 'Purple Wave', hemmings: 'Hemmings', hagerty: 'Hagerty',
-  carscom: 'Cars.com', autotrader: 'Autotrader', craigslist: 'Craigslist', facebook: 'Facebook Marketplace',
+  carscom: 'Cars.com', autotrader: 'Autotrader', craigslist: 'Craigslist', facebook: 'Facebook Marketplace', facebook_marketplace: 'Facebook Marketplace',
   nzero: 'Nuke', nuke: 'Nuke',
 };
 

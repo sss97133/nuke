@@ -202,7 +202,7 @@ enum CardArtReads {
         let fetch: () async throws -> [CardArtGate.Frame] = {
             guard SupabaseService.currentUserId == viewer else { throw CancellationError() }
             return try await VehicleGalleryImage.eligible(SupabaseService.client
-                .from(VehicleImageLoader.source(signedIn: viewer != nil))
+                .from(VehicleImageLoader.source)
                 .select(CardArtGate.Frame.columns)
                 .eq("vehicle_id", value: vehicleId))
                 .not("is_sensitive", operator: .is, value: "true")

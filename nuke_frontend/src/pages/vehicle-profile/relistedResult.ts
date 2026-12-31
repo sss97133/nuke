@@ -240,3 +240,20 @@ export function classifiedAsk(
       (removed && clock(first.at) >= clock(form.checked_at))) return null;
   return { removed, reports, checked: form.checked_at, url: form.url, post: form.post_id };
 }
+
+/** What became of the ad behind an asking price, on any site (ad_ask_v1): it is up, it has not been seen for longer than its site's ads
+ *  last, or it has ended. One ad and one clock; the amount stays the header's. */
+export function adAsk(read: ProfileRead | ProfileDocument | undefined | null, vehicle: { id: string } | null | undefined) {
+  if (!read || !vehicle || read.vehicle_id !== vehicle.id || !uuid(vehicle.id)) return null;
+  const headers = read.sections.filter(section => section.kind === 'masthead');
+  if (headers.length !== 1) return null;
+  const { header_form: form, price, priceLabel, listing } = headers[0];
+  if (!record(form) || form.kind !== 'classified_ask' || form.method !== 'ad_ask_v1' || form.vehicle_id !== vehicle.id ||
+      !uuid(form.event_id) || listing || price?.source?.method !== 'ask' || typeof form.site !== 'string' ||
+      typeof form.checked_at !== 'string' || !(clock(form.checked_at) <= clock(read.read_at))) return null;
+  const state = form.status;
+  // The label and the state say one thing.
+  if ((state !== 'seen' && state !== 'unseen' && state !== 'ended') || !priceLabel?.startsWith(state === 'seen' ? 'Asking' : 'Last ask')) return null;
+  return { state, site: form.site, checked: form.checked_at, amount: price.value,
+    url: typeof form.url === 'string' && /^https:\/\/[^\s\\]+$/.test(form.url) ? form.url : null };
+}

@@ -31,7 +31,23 @@ chooses no `header_form`. `open-lot-same-on-page-and-board` in `done_checks` com
 An ask's currency (since `20261231235940`): the amount of a classified ad has the currency its own record states
 (`vehicle_events.currency_code` of this car's newest ad on this site at exactly this amount), or none, and then the label
 says so. No rule gives a whole site a currency: the feeds follow cities in other countries too. In an ad's price history
-the record speaks for the quote filed under it, never for an older one.
+the record speaks for the quote filed under it, never for an older one. A Craigslist ad gets its amount and its currency
+from its own page, when it is first read and on every repeat visit (`poll-listing-feeds/removal.ts`, about every six days).
+
+An ask and its ad (since `20261231235957`, the price itself since `20261231235958`): an ad of the car that is up states its asking
+price. Of several, the one first seen last does, which is also the live board's choice (a seller posting the car again).
+`vehicle_price_facts` gives that ad's amount, day, site and link together; the amount on the car's own row counts only while no ad is
+up, and stays on file as what was asked before. A sale and an open lot come first. An ad last seen before the car's last auction ended
+does not lead, and a car somebody on Nuke holds keeps that person's price.
+
+The header says "Asking" while an ad at exactly that amount is up, and "Last ask" once it has ended or has not been seen for longer
+than its site's ads last. `vehicle_ask_ads(cars)` holds the rule: the live board's own lifetime (`classified_ask_live_until`,
+`classified_ask_sources.live_hours`) on the ad's own clocks, where a visit the site refused is no sighting. The header's `header_form`
+(`classified_ask`, method `ad_ask_v1`) names the ad, its state (`seen`, `unseen`, `ended`) and the day behind it. A header without a
+price says what the newest ad on file asked last. A price that no ad on file states has no ad to name: it is "Last ask" once it is
+older than 168 hours (`ask_is_up`). For every other reader `vehicle_price_facts.price_live` says the same: true while the offer is up,
+false when it is not, null when only the person who holds the car can say.
+A Craigslist ad with dated reports keeps its own form (`craigslist_ask_v1`), which is tried first.
 
 ## Rules
 

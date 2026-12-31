@@ -85,7 +85,7 @@ struct MainTabView: View {
                 return
             }
             #if DEBUG
-            if FixtureBackend.isActive { return }   // UI tests run on a fake host; no Realtime there
+            if FixtureBackend.isActive { return }   // UI tests run on a fake host; nothing is on its way there
             #endif
             // Resume this account's previously scanned pages even if the scanner stays closed.
             PaperworkQueue.shared.kick()

@@ -50,7 +50,8 @@ Deno.test("a Craigslist capture comes out of the funnel whole: attributes, post 
 
 Deno.test("a Craigslist answer is the legacy keys plus the capture keys, nothing else", () => {
   const out = normalizeExtractedData(viaHttp(extractFromHtml(page("classic-vin-manual-truck.html"), URL1)), URL1);
-  equal(Object.keys(out), [...LEGACY_KEYS, "post_id", "posted_at", "updated_at", "attributes", "place"]);
+  equal(Object.keys(out), [...LEGACY_KEYS, "post_id", "posted_at", "updated_at", "attributes", "asking_currency", "place"]);
+  equal([out.asking_price, out.asking_currency], [1234, "USD"]);
 });
 
 Deno.test("a Craigslist post's place comes out of the funnel, without a street line", () => {

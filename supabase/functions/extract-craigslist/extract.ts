@@ -2,7 +2,7 @@
 // Craigslist is server-rendered: JSON-LD for title, price, place and photos; the attribute block for the rest.
 // index.ts fetches the page through archiveFetch (which archives it to listing_page_snapshots) and calls this.
 
-import { type CraigslistSellerClass, type CraigslistAttributes, type CraigslistPlace, parseCapture, stripTags } from '../_shared/craigslistAttributes.ts';
+import { type CraigslistSellerClass, type CraigslistAttributes, type CraigslistPlace, isCurrencyCode, parseCapture, stripTags } from '../_shared/craigslistAttributes.ts';
 import { toMiles } from '../_shared/odometer.ts';
 
 export interface CraigslistExtracted {
@@ -12,6 +12,8 @@ export interface CraigslistExtracted {
   make: string | null;
   model: string | null;
   price: number | null;
+  /** The ISO code the page states for that price (JSON-LD offers.priceCurrency). Null when it states none. */
+  price_currency: string | null;
   mileage: number | null;
   location: string | null;
   exterior_color: string | null;
@@ -216,6 +218,8 @@ export function extractFromHtml(html: string, url: string): CraigslistExtracted 
 
   const price = jsonLd?.offers?.price ? Math.round(parseFloat(jsonLd.offers.price))
     : title && post_id && posted_at && description ? postHeadingPrice(html, url, title) : null;
+  // The code stands beside one amount and speaks for no other: a price read from the heading has none.
+  const price_currency = jsonLd?.offers?.price && isCurrencyCode(jsonLd.offers.priceCurrency) ? jsonLd.offers.priceCurrency : null;
 
   // Extract images from JSON-LD
   const image_urls: string[] = extractGallery(
@@ -230,6 +234,7 @@ export function extractFromHtml(html: string, url: string): CraigslistExtracted 
     make,
     model,
     price,
+    price_currency,
     mileage: milesFromBox(attributes.odometer, description),
     location,
     exterior_color: attributes.paint_color,

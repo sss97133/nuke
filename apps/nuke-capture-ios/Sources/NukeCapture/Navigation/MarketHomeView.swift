@@ -2,11 +2,17 @@
 // can both stay open while someone switches between the two tabs.
 import SwiftUI
 
-struct ProfileButton: View {
+/// The Bend, top left on Market and Garage, opens the person's own page. It floats: no ring and no plate behind it.
+struct ProfileButton: ToolbarContent {
     let open: () -> Void
-    var body: some View {
-        Button(action: open) { Label("Profile", systemImage: "person.crop.circle") }
-            .accessibilityIdentifier("nuke.profile")
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button(action: open) { NukeMarble(size: 34) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Profile")
+                .accessibilityIdentifier("nuke.profile")
+        }
+        .sharedBackgroundVisibility(.hidden)
     }
 }
 
@@ -44,7 +50,7 @@ struct MarketHomeView: View {
                 .navigationTitle("Market")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) { ProfileButton(open: profile) }
+                    ProfileButton(open: profile)
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("For sale") { path.append(Page.asking) }
                             .accessibilityLabel("Classified asking prices")
@@ -68,9 +74,6 @@ struct MarketHomeView: View {
                                   openAuctions: { path.append(Page.auctions) })
                         .navigationTitle("Activity")
                         .navigationBarTitleDisplayMode(.inline)
-                }
-                .navigationDestination(for: MarketReports.self) { reports in
-                    MarketReportsView(reports: reports)
                 }
                 .navigationDestination(for: MarketWeekend.Request.self) { request in
                     MarketWeekendView(request: request)

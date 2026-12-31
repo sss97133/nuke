@@ -3,8 +3,8 @@ import React, { act } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { classifiedAsk } from './relistedResult';
-import { priceForProfile, type PriceFacts } from './hooks/useVehiclePriceFacts';
+import { adAsk, classifiedAsk } from './relistedResult';
+import { priceForProfile, priceKindLabel, type PriceFacts } from './hooks/useVehiclePriceFacts';
 import type { ProfileRead } from './profileDocument';
 const fixture = vi.hoisted(() => ({ vehicle: {} as Record<string, unknown>, pulse: null as Record<string, unknown> | null, read: null as ProfileRead | null,
   auctionRows: [] as any[], eventRows: [] as any[], locationRows: [] as any[], request: vi.fn(), gallery: vi.fn(), mobile: false, publicViewer: false, evidence: {} as Record<string, unknown> }));
@@ -296,6 +296,60 @@ it('rejects a different subject, stale price, borrowed date, wrong report or amb
   head.header_form = form;
   expect(classifiedAsk(fixture.read, { ...subject, listing_url: form.url.toLowerCase() })).toBeNull();
   expect(classifiedAsk(fixture.read, subject)?.removed).toBe(true);
+});
+
+it.each(['seen', 'unseen', 'ended'] as const)('says what became of the ad behind the asking price (%s)', async status => {
+  const car = 'a0b14222-7d82-4a46-9eb3-4629c8b88111', url = 'https://www.facebook.com/marketplace/item/1235567922480417';
+  const past = status !== 'seen', checked_at = '2026-09-12T19:00:00.123456+00:00';
+  priceSource(car, url);
+  const head = fixture.read!.sections[0];
+  if (head.kind !== 'masthead') throw Error('missing fixture');
+  head.priceLabel = past ? 'Last ask' : 'Asking';
+  head.price = { value: 4900, unit: 'USD', observed_at: status === 'ended' ? null : checked_at, trust: 0.5,
+    source: { kind: 'listing', method: 'ask', url, label: 'FACEBOOK MARKETPLACE' },
+    qualification: past ? { role: 'Last observed ask', limitation: 'The ad has not been seen since. Sale outcome unknown.' } : null };
+  const form = { kind: 'classified_ask', method: 'ad_ask_v1', vehicle_id: car, event_id: 'a0b14222-7d82-4a46-9eb3-4629c8b88114',
+    site: 'facebook_marketplace', url, checked_at, status };
+  head.header_form = form;
+  expect(adAsk(fixture.read, { id: car })).toEqual({ state: status, site: 'facebook_marketplace', url, checked: checked_at, amount: 4900 });
+  expect(classifiedAsk(fixture.read, { id: car, listing_url: url })).toBeNull();
+
+  await render();
+  expect(host.querySelector('.vp-header-sticky')?.textContent).toContain((past ? 'Last ask' : 'Asking') + '$4,900');
+  const button = host.querySelector<HTMLButtonElement>('.vp-profile-activity')!;
+  expect(button.textContent).toContain(status === 'ended' ? 'Ad gone by Sep 12' : 'Ad seen · Sep 12');
+  await act(async () => button.click());
+  const ad = document.body.querySelector('.vp-ask-history')!;
+  expect(ad.querySelector('strong')?.textContent).toBe('Facebook Marketplace');
+  expect(ad.querySelector('a')?.href).toBe(url);
+  expect(ad.querySelector('time')?.getAttribute('dateTime')).toBe(checked_at);
+  expect(ad.textContent?.includes('Sale outcome unknown')).toBe(past);
+  await act(async () => button.click());
+  await openPrice();
+  expect(document.body.textContent?.includes('The ad has not been seen since.')).toBe(past);
+
+  // The rest of the page calls it the same: a last ask is no current price.
+  const fact = { vehicle_id: car, price_kind: 'ask', price_amount: 4900, platform: 'facebook_marketplace' } as PriceFacts;
+  expect(priceKindLabel(priceForProfile(fact, fixture.read))).toBe(past ? 'Last ask' : 'Asking');
+  expect(priceForProfile({ ...fact, price_amount: 5000 }, fixture.read)?.ask_past).toBeUndefined();
+  expect(priceForProfile({ ...fact, price_kind: 'sold' }, fixture.read)?.ask_past).toBeUndefined();
+  // The header's word holds without an ad to name, and for its own car only.
+  head.header_form = null;
+  expect(priceKindLabel(priceForProfile(fact, fixture.read))).toBe(past ? 'Last ask' : 'Asking');
+  expect(priceForProfile({ ...fact, vehicle_id: 'a0b14222-7d82-4a46-9eb3-4629c8b88199' }, fixture.read)?.ask_past).toBeUndefined();
+
+  // Another car, another rule, a state we do not know or that the label contradicts, a day still ahead, two headers: nothing is said.
+  expect(adAsk(fixture.read, { id: 'a0b14222-7d82-4a46-9eb3-4629c8b88199' })).toBeNull();
+  for (const change of [{ vehicle_id: 'other' }, { method: 'other' }, { event_id: 'x' }, { status: 'sold' }, { status: past ? 'seen' : 'ended' },
+    { checked_at: 'invalid' }, { checked_at: '2028-01-02T18:00:00Z' }, { site: null }]) {
+    head.header_form = { ...form, ...change };
+    expect(adAsk(fixture.read, { id: car })).toBeNull();
+  }
+  head.header_form = { ...form, url: 'javascript:alert(1)' };
+  expect(adAsk(fixture.read, { id: car })?.url).toBeNull();
+  head.header_form = form;
+  fixture.read!.sections.push(head);
+  expect(adAsk(fixture.read, { id: car })).toBeNull();
 });
 
 const auction = (source_url = 'https://bringatrailer.com/listing/x', extra = {}) => ({ vehicle_id: 'v-1', source_url,

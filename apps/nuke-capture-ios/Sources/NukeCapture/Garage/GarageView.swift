@@ -102,9 +102,7 @@ struct GarageView: View {
         .contentMargins(.top, 4, for: .scrollContent)
         .navigationTitle("Garage")
         .toolbar {
-            if let profile {
-                ToolbarItem(placement: .topBarLeading) { ProfileButton(open: profile) }
-            }
+            if let profile { ProfileButton(open: profile) }
             ToolbarItem(placement: .primaryAction) {
                 Button { addingCar = true } label: { Label("Add a car", systemImage: "plus") }
                     .accessibilityIdentifier("garage.addCar")

@@ -6,9 +6,9 @@ struct MarketFront: View {
     let day: MarketDay
     let dates: [MarketDay.Slot]
     @Binding var dateID: String?
-    let explain: () -> Void
     @State private var width: CGFloat = 361
     @State private var column: Int?
+    @State private var rule = false
 
     static func ink(_ state: String?) -> Color {
         switch state {
@@ -19,21 +19,24 @@ struct MarketFront: View {
     }
 
     private var today: MarketDay.Slot? { dates.last }
-    /// The day the headline is about: the one tapped, else the newest with a result. Before a day's first close
-    /// that is the last finished day, so the page never opens on an empty verdict.
+    /// The day the headline is about: the one tapped, else the newest that has its word. Until today has one, the
+    /// last finished day leads and today is one line under it. There is always something to see in the market.
     private var shown: MarketDay.Slot? {
-        dates.first { $0.id == dateID } ?? dates.last { $0.result != nil } ?? today
+        dates.first { $0.id == dateID } ?? dates.last { $0.result?.word != nil } ?? today
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             headline
-            if dateID == nil || dateID == today?.id {
+            if shown?.id == today?.id {
                 goingBy
-            } else if let result = shown?.result {
-                // The reader keeps a past day's totals, not its lots: the same squares, without a clock.
-                MarketTally(result: result)
-                MarketKey(counts: [.met: result.met, .unmet: result.unmet])
+            } else {
+                if let result = shown?.result {
+                    // The reader keeps a past day's totals, not its lots: the same squares, without a clock.
+                    MarketTally(result: result)
+                    MarketKey(counts: [.met: result.met, .unmet: result.unmet])
+                }
+                if dateID == nil { soFar }
             }
             MarketDayRow(dates: dates, selected: shown?.id, dateID: $dateID)
         }
@@ -45,21 +48,26 @@ struct MarketFront: View {
 
     private var headline: some View {
         HStack(alignment: .top) {
-            Button(action: explain) {
+            Button { rule.toggle() } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(shown?.result?.word ?? "No results.")
+                    Text(Self.word(shown, today: today, day: day))
                         .font(.system(.largeTitle, design: .rounded, weight: .bold))
                         .foregroundStyle(Self.ink(shown?.result?.state))
                     Text(MarketFront.sentence(shown, today: today, day: day))
                         .font(.subheadline).foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
+                    if rule {
+                        Text("Green: more reserves met than usual for that weekday and those houses. Red: fewer.")
+                            .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
-            .accessibilityHint("Shows how the day is measured")
+            .accessibilityHint("Says what green and red mean")
             .accessibilityIdentifier("market.verdict")
             Spacer(minLength: NukeSpace.sm)
             if dateID != nil {
@@ -70,36 +78,62 @@ struct MarketFront: View {
         }
     }
 
+    /// The answer in a word. A day with too few results for one says what is true of it instead.
+    static func word(_ slot: MarketDay.Slot?, today: MarketDay.Slot?, day: MarketDay) -> String {
+        if let word = slot?.result?.word { return word }
+        if slot?.id == today?.id, day.open > 0 { return "\(day.open.formatted()) open." }
+        return slot?.result == nil ? "No results." : "Quiet."
+    }
+
+    /// Today in a line: the clock to its first close, then what has closed and what is still to come.
+    static func progress(_ day: MarketDay, name: String, first: Date, now: Date) -> String {
+        let closed = day.met + day.unmet
+        if closed > 0 { return "\(name): \(day.met) of \(closed) reserves met, \(day.open) open" }
+        let wait = first.timeIntervalSince(now)
+        return wait > 0 ? "\(name): \(day.open) cars, first close in \(left(wait))" : "\(name): waiting for the first result"
+    }
+
     /// Both shares in one unit. The counts stand in the key, beside their squares.
     static func sentence(_ slot: MarketDay.Slot?, today: MarketDay.Slot?, day: MarketDay) -> String {
         guard let slot else { return "" }
         let name = slot.name(asOf: today)
-        guard let result = slot.result, let share = result.share else { return "\(name): no reserve auctions closed." }
+        guard let result = slot.result, let share = result.share else {
+            return slot.id == day.day && day.open > 0 ? "\(name): none closed yet." : "\(name): no reserve auctions closed."
+        }
         func percent(_ value: Double) -> String { value.formatted(.percent.precision(.fractionLength(0))) }
         guard slot.id == day.day else {
             let against = result.comparison.map { ", " + $0.lowercased() } ?? ""
             return "\(name): \(percent(share)) of reserves met\(against)."
         }
-        let left = (day.upcoming ?? 0) + (day.upcoming_no_reserve ?? 0)
         let usual = day.usual_share.map { ", usually \(percent($0))" } ?? ""
-        return "\(name)\(left > 0 ? " so far" : ""): \(percent(share)) of reserves met\(usual)."
+        return "\(name)\(day.open > 0 ? " so far" : ""): \(percent(share)) of reserves met\(usual)."
+    }
+
+    /// Today before it has its word. A tap opens its cars at their closing times.
+    @ViewBuilder private var soFar: some View {
+        if let today, let first = day.lots?.elements.map(\.ends).min() {
+            Button { dateID = today.id } label: {
+                HStack(spacing: NukeSpace.sm) {
+                    TimelineView(.periodic(from: .now, by: 1)) { clock in
+                        Text(Self.progress(day, name: today.name(asOf: today), first: first, now: ServerClock.now(clock.date)))
+                            .font(.subheadline.weight(.semibold)).monospacedDigit()
+                            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows today's cars at their closing times")
+            .accessibilityIdentifier("market.today")
+        }
     }
 
     /// Today, one square per lot at its closing time.
     @ViewBuilder private var goingBy: some View {
         let lots = day.lots?.elements ?? []
         if let track = MarketDayTrack(lots, limit: max(12, Int(width / MarketSquares.step))) {
-            if shown?.id != today?.id, let today {
-                // The headline is still about the last finished day, so these squares say whose they are.
-                TimelineView(.periodic(from: .now, by: 1)) { clock in
-                    let now = ServerClock.now(clock.date)
-                    let wait = track.first.timeIntervalSince(now)
-                    Text(wait > 0 ? "\(today.name(asOf: today)): first close in \(Self.left(wait))"
-                         : "\(today.name(asOf: today)): waiting for the first result")
-                        .font(.subheadline.weight(.semibold)).monospacedDigit()
-                }
-                .accessibilityIdentifier("market.firstClose")
-            }
             MarketDayStrip(track: track, usual: day.usual_share, ink: Self.ink(day.state), column: $column)
             HStack {
                 Text(track.first, style: .time)

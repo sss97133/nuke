@@ -31,6 +31,7 @@ struct AccountWayPage: View {
     @State private var agents: MyAgents?
     @State private var photosFor: StartCarView.Car?
     @State private var openCar: String?
+    @State private var asking: AccountWay.Held?
     @State private var takingBack: String?
     @State private var refused: JobRefusal?
 
@@ -94,10 +95,17 @@ struct AccountWayPage: View {
                 Spacer(minLength: 0)
                 if one.state == "waiting" {
                     Text("Waiting").font(.footnote).foregroundStyle(.secondary)
-                    Button("Take back") { Task { await takeBack(one) } }
+                    Button("Take back") { asking = one }
                         .buttonStyle(NukeQuietButtonStyle(inset: NukeSpace.md))
                         .disabled(takingBack != nil)
                         .accessibilityIdentifier("account.takeBack.\(one.id)")
+                        .confirmationDialog("Take back \(one.name ?? "this name")?",
+                                            isPresented: Binding(get: { asking?.id == one.id }, set: { if !$0 { asking = nil } }),
+                                            titleVisibility: .visible) {
+                            Button("Take back", role: .destructive) { Task { await takeBack(one) } }
+                        } message: {
+                            Text("The name leaves your account. You can enter it again.")
+                        }
                 } else if let word = one.word {
                     Text(word).font(.footnote).foregroundStyle(.secondary)
                 }

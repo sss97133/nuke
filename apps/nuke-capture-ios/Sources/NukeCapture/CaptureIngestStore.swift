@@ -1,11 +1,12 @@
 // CaptureIngestStore.swift — feeds the live ingest status bar.
 //
-// Seeds from the table (rows created since the session started), then follows Realtime
-// postgres_changes on public.capture_upload_status filtered to the signed-in user. Column names and
-// decoding live in CaptureIngestStatus.swift. Read-only: nothing here writes to the database.
+// Seeds from the table (rows created since the session started), then asks again on a clock for what changed:
+// every few seconds while photos are on their way, once a minute otherwise. Not a Realtime listener: while one is open, the
+// database decodes its whole write log for it, about 330 s of its time an hour (scripts/ci/live-listeners.test.mjs).
+// Column names and decoding live in CaptureIngestStatus.swift. Read-only: nothing here writes to the database.
 //
 // (The capture_session_summary RPC returns totals, not per-photo rows, so the list seeds from the table.)
-// If the table or the Realtime publication is missing, every call fails quietly: the rows
+// If the table is missing, every call fails quietly: the rows
 // stay empty and the bar stays hidden. Do not log request errors here. They can include account or image identifiers.
 
 import Foundation
@@ -34,11 +35,18 @@ final class CaptureIngestStore: ObservableObject {
     @Published private(set) var deliveries = CaptureDeliveryReviews()
     private let client: SupabaseClient
     private let currentUser: () -> String?
+    /// Is this phone sending photos right now?
+    private let sending: @MainActor () -> Bool
+    private let wait: @MainActor (TimeInterval) async -> Void
 
     init(client: SupabaseClient = SupabaseService.client,
-         currentUser: @escaping () -> String? = { SupabaseService.currentUserId }) {
+         currentUser: @escaping () -> String? = { SupabaseService.currentUserId },
+         sending: @escaping @MainActor () -> Bool = { SyncEngine.shared.isSyncing || BackgroundUploader.shared.inFlightCount > 0 },
+         wait: @escaping @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) {
         self.client = client
         self.currentUser = currentUser
+        self.sending = sending
+        self.wait = wait
     }
 
     // A separate store for the on-demand sheet. Historical rows never restart the Live Activity.
@@ -95,32 +103,46 @@ final class CaptureIngestStore: ObservableObject {
         self.userId = userId
         if rows.isEmpty { since = Date().addingTimeInterval(-Self.sessionWindow) }
         await seed()
-        let channel = SupabaseService.client.channel("capture-ingest-\(userId)")
-        let stream = channel.postgresChange(AnyAction.self, schema: "public",
-                                            table: CaptureColumns.table,
-                                            filter: "\(CaptureColumns.userId)=eq.\(userId)")
-        await channel.subscribe()
-        for await action in stream {
-            if Task.isCancelled || self.userId != userId || SupabaseService.currentUserId != userId { break }
-            apply(action)
+        // Looks at the phone's own state every few seconds, so an upload that starts is followed at once, and asks the server when it is time.
+        var waited: TimeInterval = 0
+        while !Task.isCancelled, self.userId == userId, currentUser() == userId {
+            await wait(Self.closePause)
+            waited += Self.closePause
+            guard !Task.isCancelled, waited >= Self.pause(rows: rows, sending: sending(), now: Date()) else { continue }
+            waited = 0
+            await seed(changed: true)
         }
-        await SupabaseService.client.removeChannel(channel)
     }
 
-    /// Re-read after the app returns to the foreground (postgres_changes has no replay).
+    static let closePause: TimeInterval = 4
+    /// How long to leave the server alone: 4 s while the phone sends or a row moved in the last minute, 15 s while photos
+    /// wait for their reading, a minute when nothing is on its way.
+    static func pause(rows: [CaptureUploadRow], sending: Bool, now: Date) -> TimeInterval {
+        if sending { return closePause }
+        guard !WorkLiveProgress.liveRows(rows, now: now).isEmpty else { return 60 }
+        let moved = rows.compactMap(\.updatedAt).max() ?? .distantPast
+        return now.timeIntervalSince(moved) < 60 ? closePause : 15
+    }
+
+    /// Re-read after the app returns to the foreground.
     func refresh() async { await seed() }
 
     // MARK: Seeding
 
-    private func seed(recent: Bool = false) async {
+    private func seed(recent: Bool = false, changed: Bool = false) async {
         guard let userId else { return }
         let sinceISO = CaptureParse.isoString(since)
         var fetched: [CaptureUploadRow]?
         do {
-            let response = try await client
+            var query = client
                 .from(CaptureColumns.table).select()
                 .eq(CaptureColumns.userId, value: userId)
                 .gte(CaptureColumns.createdAt, value: sinceISO)
+            // Only what moved since the newest row here. Ten seconds over: a write that began earlier can land later.
+            if changed, let newest = rows.compactMap(\.updatedAt).max() {
+                query = query.gte(CaptureColumns.updatedAt, value: CaptureParse.isoString(newest.addingTimeInterval(-10)))
+            }
+            let response = try await query
                 .order(recent ? CaptureColumns.createdAt : CaptureColumns.updatedAt, ascending: false)
                 .limit(Self.seedLimit)
                 .execute()
@@ -145,39 +167,12 @@ final class CaptureIngestStore: ObservableObject {
         await lookUpPhotos()
     }
 
-    // MARK: Realtime
-
-    private func apply(_ action: AnyAction) {
-        switch action {
-        case .insert(let a): applyRecord(a.record)
-        case .update(let a): applyRecord(a.record)
-        case .delete(let a):
-            let old = Self.foundation(a.oldRecord)
-            if let id = CaptureParse.string(CaptureParse.first(CaptureColumns.rowId, in: old)) {
-                rows.removeAll { $0.id == id }
-            }
-        }
-    }
-
-    private func applyRecord(_ record: [String: AnyJSON]) {
-        guard let row = CaptureUploadRow(json: Self.foundation(record)) else { return }
-        merge(row)
-        Task { await lookUpVehicleNames() }
-        Task { await lookUpPhotos() }
-    }
-
-    /// AnyJSON → loose Foundation objects, so the tolerant reader in CaptureIngestStatus.swift sees it.
-    private static func foundation(_ record: [String: AnyJSON]) -> [String: Any] {
-        guard let data = try? JSONEncoder().encode(record),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
-        return object
-    }
-
-    /// Newest write wins; rows from before this session are ignored.
+    /// Newest write wins; rows from before this session are ignored, and one that says nothing new changes nothing.
     private func merge(_ row: CaptureUploadRow) {
         if let t = row.createdAt ?? row.updatedAt, t < since { return }
         if let i = rows.firstIndex(where: { $0.id == row.id }) {
             if let old = rows[i].updatedAt, let new = row.updatedAt, new < old { return }
+            if rows[i] == row { return }
             rows[i] = row
         } else {
             rows.append(row)

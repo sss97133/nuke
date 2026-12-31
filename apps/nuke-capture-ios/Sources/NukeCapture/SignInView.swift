@@ -40,9 +40,8 @@ struct SignInView: View {
             VStack(spacing: 12) {
                 Spacer()
 
-                Text("NUKE")
-                    .font(.system(size: 40, weight: .heavy))
-                    .kerning(4)
+                NukeMarble(size: 120)
+                    .accessibilityAddTraits(.isHeader)
 
                 Spacer()
 
