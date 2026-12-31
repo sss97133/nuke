@@ -12,6 +12,7 @@ import {
   soldUsd,
   vehicleSaleAnswer,
 } from './lib/vehicleReport';
+import { soldAnswer, withSoldAnswer } from './lib/vehicleSoldPrice';
 
 const VEH = 'a90c008a-3379-41d8-9eb2-b4eda365d74c';
 const OTHER = '11111111-1111-4111-8111-111111111111';
@@ -239,5 +240,55 @@ describe('parseVehicleSales', () => {
     ];
     expect(parseVehicleSales(rows)?.map((s) => s.price)).toEqual([27500, 10000]);
     expect(parseVehicleSales(null)).toBeNull();
+  });
+});
+
+describe('sales as the page header reads them', () => {
+  const row = (sale_price: number | null) => ({ ...VEHICLE, sale_price });
+  const fact = (f: object) => [{ vehicle_id: VEH, outcome: 'sold', sold_amount: null, sold_on: null, sold_amount_from: null, ...f }];
+  const page = (raw: number | null, facts: unknown, sold: unknown[], trust: unknown = null) => {
+    const answer = soldAnswer(row(raw), facts, trust);
+    const report = parseVehicleReport(withSoldAnswer(row(raw), answer), sold, null, null, null, answer)!;
+    return { report, page: buildVehicleReport(withSoldAnswer(row(raw), answer), sold, null, null, null, answer)! };
+  };
+  const all = (p: { body: string; head?: string; description: string }) => p.body + p.head + p.description;
+
+  it('leaves the refused amount out everywhere, and says that one is held back', () => {
+    const sold = { ...SOLD, final_price: 577500, sold_at: '2026-03-05T00:00:00Z', source_platform: 'gooding' };
+    for (const trust of [{ sale_price: 577500, untrusted: true }, null]) {
+      const { page: p } = page(577500, fact({}), [sold], trust);
+      expect(all(p)).not.toContain('577,500');
+      expect(p.body).toContain('does not pass Nuke');
+      expect(p.body).not.toContain('is on the ledger yet');
+    }
+  });
+
+  it('keeps another sale of a vehicle whose own amount is refused', () => {
+    const { report, page: p } = page(577500, fact({}), [{ ...SOLD, id: 'bad', final_price: 577500 }, { ...SOLD, id: 'good', final_price: 318500 }], { sale_price: 577500, untrusted: true });
+    expect(report.sales?.map((s) => s.id)).toEqual(['good']);
+    expect(all(p)).not.toContain('577,500');
+  });
+
+  it('answers with the sale the header shows, and lists both sales', () => {
+    const older = { ...SOLD, id: 'older', final_price: 18000, sold_at: '2021-04-02T00:00:00Z' };
+    const { page: p } = page(18000, fact({ sold_amount: 18000, sold_on: '2021-04-02', sold_amount_from: 'sale_price' }), [SOLD, older]);
+    expect(p.description).toContain('Last recorded sale $18,000 on 2021-04-02');
+    expect(p.body).toContain('<li>$27,500 · 2026-10-02');
+    expect(p.body).toContain('<li>$18,000 · 2021-04-02');
+  });
+
+  it('names the currency of a sale abroad, with dollars only where a rate is stored', () => {
+    const gbp = { ...SOLD, final_price: 100000, currency_code: 'GBP' };
+    const withRate = page(130000, fact({ sold_amount: 130000, sold_on: '2026-10-02', sold_amount_from: 'sale_price' }), [{ ...gbp, fx_to_usd: 1.3 }]).page;
+    expect(withRate.description).toContain('GBP 100,000 (about $130,000)');
+    const noRate = page(100000, fact({ sold_amount: 100000, sold_on: '2026-10-02', sold_amount_from: 'sale_price' }), [gbp]).page;
+    expect(noRate.body).toContain('GBP 100,000');
+    expect(all(noRate)).not.toContain('$100,000');
+  });
+
+  it('gives no amount for a vehicle that did not sell', () => {
+    const { page: p } = page(22000, fact({ outcome: 'reserve_not_met' }), []);
+    expect(all(p)).not.toContain('22,000');
+    expect(p.body).toContain('No recorded sold event');
   });
 });

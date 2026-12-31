@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { publicVehicleRow } from '../../../src/lib/redactContact.js';
+import { soldAnswer, withSoldAnswer } from '../../../src/lib/vehicleSoldPrice.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -39,13 +40,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const url = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT}`;
 
-  const response = await fetch(url, {
-    headers: {
-      apikey: SUPABASE_SERVICE_ROLE_KEY,
-      Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-      Accept: 'application/json',
-    },
-  });
+  const headers = {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    Accept: 'application/json',
+  };
+  const [response, facts] = await Promise.all([
+    fetch(url, { headers }),
+    // The page header's reader; without its answer the vehicle is given out with no sale price.
+    fetch(`${SUPABASE_URL}/rest/v1/rpc/vehicle_price_facts`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_vehicle_ids: [vehicleId] }),
+      signal: AbortSignal.timeout(2500),
+    }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
 
   if (!response.ok) {
     return res.status(502).json({ error: 'Upstream error' });
@@ -60,9 +69,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  const vehicle = publicVehicleRow(rows[0]);
+  const answer = soldAnswer(rows[0], facts);
+  const vehicle = withSoldAnswer(publicVehicleRow(rows[0]), answer);
 
-  res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+  res.setHeader('Cache-Control', answer ? 'public, s-maxage=300, stale-while-revalidate=600' : 'public, s-maxage=30');
   return res.status(200).json({
     data: vehicle,
     meta: {

@@ -1,12 +1,15 @@
 // Prerendered /vehicle/:id face. Identity comes from the public vehicles row.
 // Recorded sale amounts come only from vehicle_events sold rows that pass the
 // same filters as get_make_model_terminal (sold, verified, not duplicate, USD
-// or fx_to_usd). vehicles.sale_price and nuke_estimate never appear as prices.
+// or fx_to_usd), and an amount vehicle_price_facts refuses for this vehicle is
+// left out of them too. vehicles.sale_price and nuke_estimate never appear as
+// prices. A sale in another currency is written in that currency.
 // The one asking price shown is the listing event's buy_now_price — a fixed
 // price the seller named — labelled as asking; a bid is never shown as asking.
 // Empty fields and failed reads are omitted rather than invented.
 
 import type { FacePage } from './discoveryFace';
+import { sameAmount, type SoldAnswer } from './vehicleSoldPrice';
 import {
   SITE,
   escapeHtml,
@@ -35,8 +38,11 @@ const REJECTED_VERIFICATION = new Set(['unverified', 'contradicted']);
 
 export type VehicleSale = {
   id: string | null;
-  price: number;
-  currency: 'USD';
+  /** US dollars; null for a sale in another currency with no stored rate. */
+  price: number | null;
+  /** What was paid, in the currency of the sale. */
+  amount: number;
+  currency: string;
   sold_date: string | null;
   platform: string | null;
   source_url: string | null;
@@ -72,6 +78,10 @@ export type VehicleReport = {
   path: string;
   url: string;
   sales: VehicleSale[] | null;
+  /** The sale the page header shows, when its reader gives one. */
+  headline: VehicleSale | null;
+  /** Sold events left out because the reader refuses their amount. */
+  withheld: number;
   listing: VehicleListing | null;
   images: string[];
   cohort: CohortReport | null;
@@ -89,6 +99,12 @@ export function soldUsd(row: J): number | null {
   return Math.round(price * fx);
 }
 
+const saleMoney = (s: VehicleSale): string => {
+  if (s.currency === 'USD') return money(s.amount);
+  const native = `${s.currency} ${Math.round(s.amount).toLocaleString('en-US')}`;
+  return s.price != null ? `${native} (about ${money(s.price)})` : native;
+};
+
 export function isSafeHttpUrl(url: string): boolean {
   try {
     const u = new URL(url);
@@ -105,14 +121,15 @@ export function parseSoldEvent(row: unknown): VehicleSale | null {
   const verification = str(r.price_verification)?.toLowerCase();
   if (verification && REJECTED_VERIFICATION.has(verification)) return null;
   if (str(r.sale_truth_role)?.toLowerCase() === 'duplicate') return null;
-  const price = soldUsd(r);
-  if (price == null) return null;
+  const amount = num(r.final_price);
+  if (amount == null || amount <= 0) return null;
   const sold_date = dayOf(str(r.sold_at) ?? str(r.ended_at));
   const source = str(r.source_url);
   return {
     id: str(r.id),
-    price,
-    currency: 'USD',
+    price: soldUsd(r),
+    amount,
+    currency: (str(r.currency_code) ?? 'USD').toUpperCase(),
     sold_date,
     platform: str(r.source_platform),
     source_url: source && isSafeHttpUrl(source) ? source : null,
@@ -259,11 +276,21 @@ export function parseVehicleReport(
   terminal: unknown,
   listingRows: unknown[] | null = null,
   imageRows: unknown[] | null = null,
+  answer: SoldAnswer | null = null,
 ): VehicleReport | null {
   const identity = parseVehicleIdentity(vehicle);
   if (!identity) return null;
   const path = `/vehicle/${identity.id}`;
-  const sales = parseVehicleSales(salesRows);
+  const isAmount = (s: VehicleSale, a: number) => sameAmount(s.amount, a) || (s.price != null && sameAmount(s.price, a));
+  const refused = (s: VehicleSale | null) => s != null && (answer?.refused ?? []).some((a) => isAmount(s, a));
+  const kept = salesRows?.filter((row) => !refused(parseSoldEvent(row))) ?? null;
+  const sales = parseVehicleSales(kept);
+  const withheld = salesRows && kept ? salesRows.length - kept.length : 0;
+  // The header's sale, told as its own event tells it (currency, day, source) when that event is among them.
+  const said = answer?.amount ?? null;
+  const headline: VehicleSale | null = said == null ? sales?.[0] ?? null
+    : sales?.find((s) => isAmount(s, said) && (!answer?.on || s.sold_date === answer.on)) ?? sales?.find((s) => isAmount(s, said))
+      ?? { id: null, price: said, amount: said, currency: 'USD', sold_date: answer?.on ?? null, platform: answer?.platform ?? null, source_url: null };
   const listing = parseVehicleListing(listingRows);
   const images = parseGallery(identity.primary_image_url, imageRows);
   const canCohort = identity.year != null && identity.make && identity.model;
@@ -271,24 +298,26 @@ export function parseVehicleReport(
     ? parseCohortTerminal(identity.make as string, identity.model as string, identity.year as number, terminal)
     : null;
   const comps = cohort ? recentComps(cohort.comps).filter((c) => c.vehicle_id !== identity.id) : [];
-  return { identity, path, url: `${SITE}${path}`, sales, listing, images, cohort, comps };
+  return { identity, path, url: `${SITE}${path}`, sales, headline, withheld, listing, images, cohort, comps };
 }
 
 export function vehicleSaleAnswer(report: VehicleReport): string {
-  const { identity, sales } = report;
+  const { identity, sales, headline: last } = report;
   if (sales == null) {
     return `The recorded sale history for this ${identity.label} could not be read at this moment. This page does not use the vehicles.sale_price field, which can be a high bid on an unsold lot.`;
   }
-  if (!sales.length) {
+  if (!last && report.withheld) {
+    return `Nuke holds a recorded amount for this ${identity.label} that does not pass its price checks, so no sale price is given here.`;
+  }
+  if (!last) {
     return `Nuke does not yet have a recorded sold event for this ${identity.label}. A sale amount appears when a sold, verified vehicle_events row is on the ledger. Asking prices and unsold high bids are not sales.`;
   }
-  const last = sales[0];
-  let s = `This ${identity.label} has a recorded sale of ${money(last.price)} on Nuke`;
+  let s = `This ${identity.label} has a recorded sale of ${saleMoney(last)} on Nuke`;
   if (last.sold_date) s += ` on ${last.sold_date}`;
   if (last.platform) s += ` (${last.platform})`;
   s += '.';
   if (sales.length > 1) s += ` ${sales.length.toLocaleString('en-US')} sold events for this vehicle are listed below.`;
-  s += ' Amounts are sold prices in USD; unverified, contradicted, and duplicate events and unsold high bids are excluded.';
+  s += ' Amounts are sold prices, in US dollars unless another currency is named; unverified, contradicted, and duplicate events and unsold high bids are excluded.';
   return s;
 }
 
@@ -400,11 +429,14 @@ function renderSales(report: VehicleReport): string {
   if (report.sales == null) {
     return `<section><h2>Recorded sales of this vehicle</h2><p>The sold-event history could not be read at this moment, so no sale amount is shown. This page does not fall back to vehicles.sale_price.</p></section>`;
   }
+  if (!report.sales.length && report.withheld) {
+    return `<section><h2>Recorded sales of this vehicle</h2><p>A recorded amount for this vehicle does not pass Nuke's price checks and is not shown.</p></section>`;
+  }
   if (!report.sales.length) {
     return `<section><h2>Recorded sales of this vehicle</h2><p>No recorded sold event for this vehicle is on the ledger yet.</p></section>`;
   }
   const items = report.sales.map((s) => {
-    const parts: string[] = [escapeHtml(money(s.price))];
+    const parts: string[] = [escapeHtml(saleMoney(s))];
     if (s.sold_date) parts.push(escapeHtml(s.sold_date));
     if (s.platform) parts.push(escapeHtml(s.platform));
     const link = s.source_url ? ` — <a href="${escapeHtml(s.source_url)}">source</a>` : '';
@@ -448,6 +480,7 @@ export function fixtureMoney(report: VehicleReport): number[] {
   const out: number[] = [];
   const add = (n: number | null | undefined) => { if (n != null) out.push(Math.round(n)); };
   for (const s of report.sales ?? []) add(s.price);
+  add(report.headline?.price);
   if (report.listing) add(report.listing.asking_price);
   if (report.cohort) add(report.cohort.price.median);
   for (const c of report.comps) add(c.sale_price);
@@ -460,17 +493,18 @@ export function buildVehicleReport(
   terminal: unknown = null,
   listingRows: unknown[] | null = null,
   imageRows: unknown[] | null = null,
+  answer: SoldAnswer | null = null,
 ): FacePage | null {
-  const report = parseVehicleReport(vehicle, salesRows, terminal, listingRows, imageRows);
+  const report = parseVehicleReport(vehicle, salesRows, terminal, listingRows, imageRows, answer);
   if (!report) return null;
   const { identity } = report;
-  const last = report.sales?.[0];
+  const last = report.sales ? report.headline : null;
   const asking = report.listing?.asking_price != null
     ? `Asking price ${money(report.listing.asking_price)}${listingPlatformLabel(report.listing.platform) ? ` on ${listingPlatformLabel(report.listing.platform)}` : ''}. `
     : '';
   const title = `${identity.label} | Nuke`;
   const description = last
-    ? `${identity.label} on Nuke. Last recorded sale ${money(last.price)}${last.sold_date ? ` on ${last.sold_date}` : ''}.`
+    ? `${identity.label} on Nuke. Last recorded sale ${saleMoney(last)}${last.sold_date ? ` on ${last.sold_date}` : ''}.`
     : `${identity.label} on Nuke. ${asking}Recorded sale amounts appear when a sold, verified event is on the ledger.`;
   const saleQ = `What did this ${identity.label} sell for?`;
   const worthQ = `What is a ${identity.year && identity.make && identity.model ? `${identity.year} ${identity.make} ${identity.model}` : identity.label} worth?`;
