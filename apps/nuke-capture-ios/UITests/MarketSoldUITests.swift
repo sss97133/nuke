@@ -8,7 +8,8 @@ final class MarketSoldUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func open(_ mode: String? = nil) -> XCUIApplication {
+    /// The page opens on today; most of these tests are about a longer period.
+    private func open(_ mode: String? = nil, at name: String = "1W") -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor", "-exploreMode", "YES", "-explore.signals.upload", "NO"]
         app.launchEnvironment = ["NUKE_FIXTURE_SCENARIO": "live-two-houses", "NUKE_FIXTURE_WEEK": "1", "NUKE_FIXTURE_DAY": "closed"]
@@ -17,6 +18,11 @@ final class MarketSoldUITests: XCTestCase {
         waitForForegroundAndElement(app, app.buttons["market.sales"])
         app.buttons["market.sales"].firstMatch.tap()
         XCTAssertTrue(any(app, "sold.total").waitForExistence(timeout: 12))
+        XCTAssertTrue(period(app, "Today").isSelected)
+        guard name != "Today" else { return app }
+        let today = settled(app, from: 0)
+        period(app, name).tap()
+        settled(app, from: today)
         return app
     }
 
@@ -66,17 +72,49 @@ final class MarketSoldUITests: XCTestCase {
         return now
     }
 
+    func testTodayIsCutByTheHourAndByWhatHasNoTime() {
+        let app = open(at: "Today")
+        let day = settled(app, from: 0)
+        XCTAssertTrue(any(app, "sold.total").label.contains("Dec 30"), any(app, "sold.total").label)
+        keep(app, "sold-today")
+        // The hour from 18:00 UTC, whatever that is on this phone's clock.
+        any(app, "sold.bars").coordinate(withNormalizedOffset: .init(dx: 18.5 / 24, dy: 0.4)).tap()
+        let hour = settled(app, from: day)
+        XCTAssertEqual(hour, 4)
+        XCTAssertFalse(box(app, "Packard").exists, "it sold at a hall that gives no time")
+        keep(app, "sold-today-hour")
+        app.buttons["sold.untimed"].tap()
+        XCTAssertEqual(settled(app, from: hour), 3)
+        XCTAssertTrue(box(app, "Packard").exists)
+        XCTAssertTrue(any(app, "sold.total").label.contains("no time given"), any(app, "sold.total").label)
+        keep(app, "sold-today-untimed")
+        app.buttons["sold.whole"].tap()
+        XCTAssertEqual(settled(app, from: 3), day)
+        box(app, "Porsche").tap()
+        XCTAssertLessThan(settled(app, from: day, of: "Porsche"), day)
+        XCTAssertTrue(period(app, "Today").isSelected)
+    }
+
+    func testBeforeTheFirstSaleTodaySaysWhichDayItShows() {
+        let app = open("early", at: "Today")
+        XCTAssertGreaterThan(settled(app, from: 0), 0)
+        let label = any(app, "sold.total").label
+        XCTAssertTrue(label.contains("Dec 29") && label.contains("Nothing has sold yet today"), label)
+        keep(app, "sold-today-early")
+    }
+
     func testEveryPeriodChangesTheTotalAndTheMapTogether() {
-        let app = open()
-        XCTAssertTrue(period(app, "1W").isSelected)
-        XCTAssertTrue(any(app, "sold.total").label.contains("23") && any(app, "sold.total").label.contains("29"), any(app, "sold.total").label)
+        let app = open(at: "Today")
         var seen = settled(app, from: 0), all = [seen]
-        XCTAssertFalse(box(app, "Packard").exists)
-        keep(app, "sold-1w")
-        for name in ["1M", "3M", "1Y", "5Y", "ALL"] {
+        XCTAssertTrue(box(app, "Packard").exists)
+        for name in ["1W", "1M", "3M", "1Y", "5Y", "ALL"] {
             period(app, name).tap()
             seen = settled(app, from: seen)
             XCTAssertTrue(period(app, name).isSelected)
+            if name == "1W" {
+                XCTAssertTrue(any(app, "sold.total").label.contains("23") && any(app, "sold.total").label.contains("29"), any(app, "sold.total").label)
+                XCTAssertFalse(box(app, "Packard").exists, "none sold that week")
+            }
             XCTAssertGreaterThan(seen, all.last!)
             all.append(seen)
             keep(app, "sold-" + name.lowercased())
