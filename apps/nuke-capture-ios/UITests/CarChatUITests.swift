@@ -42,6 +42,22 @@ final class CarChatUITests: XCTestCase {
         XCTAssertTrue(any("chat.file", app).waitForExistence(timeout: 10)); XCTAssertTrue(any("chat.keep-working", app).exists); sleep(2); keep("Finished work with its sheet", app)
     }
 
+    /// The agent found photos: take out the wrong one, put the rest on the car with one tap, and it goes on from there.
+    func testPhotosTheAgentFoundGoOnTheCar() {
+        let app = launch("photos")
+        let waiting = any("vehicle.chat.00000000-0000-4000-8000-0000000ca704", app); reach(waiting, app); keep("A chat that waits", app); waiting.tap()
+        let put = any("chat.photos.put", app); XCTAssertTrue(put.waitForExistence(timeout: 20), app.debugDescription)
+        // Of five, one is withheld and one has no picture to show: neither counts.
+        XCTAssertTrue(text("2 more could not be shown", app).waitForExistence(timeout: 15), app.debugDescription); XCTAssertEqual(put.label, "Put 3 on this car")
+        XCTAssertTrue(any("chat.photo.1", app).isSelected); XCTAssertFalse(any("chat.photo.3", app).exists); XCTAssertTrue(any("chat.photos.again", app).exists); keep("Photos to look at", app)
+        any("chat.photo.1", app).tap(); XCTAssertFalse(any("chat.photo.1", app).isSelected); XCTAssertEqual(put.label, "Put 2 on this car"); sleep(1); keep("One taken out", app)
+        XCTAssertTrue(put.isEnabled); put.tap()
+        XCTAssertTrue(text("2 of the 3 are this car's, and on it now", app).waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(text("2 13/16 by 2 5/8", app).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(any("chat.photos.put", app).exists, "an answered question has no buttons left"); keep("Put on the car", app)
+        any("chat.photo.0", app).tap(); XCTAssertTrue(app.buttons["Close"].firstMatch.waitForExistence(timeout: 10), "an answered one opens whole"); keep("Opened", app)
+    }
+
     /// A chat held elsewhere opens as it was, and writing in it goes on in a new one that names it.
     func testAChatFromAnotherDoorGoesOnHere() {
         let app = launch("1")

@@ -101,7 +101,7 @@ final class RemoteImageCache {
         #if DEBUG
         if FixtureBackend.isActive && (FixtureBackend.scenario == "browse-finds" || FixtureBackend.scenario == "source-inspection" ||
             (FixtureBackend.scenario == "garage-cards" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_GARAGE_ACTIVITY"] != nil) ||
-            (FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage) || AgentFixtures.isOn) {
+            (FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage) || AgentFixtures.isOn || CarChatFixtures.hasPhotos) {
             cfg.protocolClasses = [FixtureURLProtocol.self]
         }
         #endif

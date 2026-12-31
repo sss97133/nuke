@@ -103,6 +103,8 @@ export function nuke(env, person, store) {
         const rows = await rpc('person_photo_search', { p_user: person, p_words: words, p_from: from, p_to: to, p_around: around, p_vehicle: on === 'this car' ? car : null, p_loose: on === 'no car', p_limit: limit, p_offset: offset });
         return { rows, total: rows[0]?.total ?? 0, notHere: await notHere(from, to).catch(() => null) };
       },
+      // Those of these photos that can be shown to them, with the car each is on now.
+      photos: async (ids) => rpc('person_photo_search', { p_user: person, p_ids: ids, p_limit: ids.length }),
       small: async (address) => picture(await load(address), null, 480),
       // The person's own chats about this car, and theirs alone.
       chats: async ({ words, chat, seq }) => {

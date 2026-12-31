@@ -426,6 +426,7 @@ enum FixtureBackend {
             return ResearchPhotoFixtures.imageRow(url)
         }
         if let rows = AgentFixtures.rows(url) { return rows }
+        if let rows = CarChatFixtures.photoRows(url) { return rows }
         if scenario.hasPrefix("zip-area-"), path == "/functions/v1/map-vehicles" { return zipAreaPage(request) }
         if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
             guard let data = FixtureURLProtocol.body(of: request),
@@ -1496,6 +1497,10 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
         }
         if let (bytes, mime) = WorkingConceptFixtures.asset(request.url) {
             deliver(status: 200, data: bytes, contentType: mime)
+            return
+        }
+        if let png = CarChatFixtures.picture(request.url) {
+            deliver(status: 200, data: png, contentType: "image/png")
             return
         }
         if let pdf = CarChatFixtures.file(request.url) {

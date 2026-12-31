@@ -109,8 +109,9 @@ test('photos: what a session asks for, and what it is told of each', async () =>
   const known = { ...all[0], near: [{ id: id(3), minutes: -72, car: '1966 Ford Mustang', words: 'A connector.' }, { id: id(4), minutes: 2, car: null, words: 'A tape.' }], cars_near: { '1966 Ford Mustang': 1, 'on no car': 30 }, sorter: { car: '1977 Chevrolet Blazer', band: 'likely' } };
   let give = { rows: all, total: 14, notHere: 1424 };
   const nuke = { find: async (q) => { asked.push(q); return give; }, small: async (address) => { fetched.push(address); if (address === 'gone') throw new Error('404'); return 'AAAA'; },
-    photo: async (x) => (x === id(1) ? { data: 'BBBB', taken_at: all[0].taken_at, known } : x === id(2) ? { data: 'BBBB', taken_at: '2026-10-15', known: null } : null) };
-  const t = await serveTools({ car: CAR, folder, nuke, on: {} });
+    photo: async (x) => (x === id(1) ? { data: 'BBBB', taken_at: all[0].taken_at, known } : x === id(2) ? { data: 'BBBB', taken_at: '2026-10-15', known: null } : null),
+    photos: async (ids) => [{ ...all[0], id: id(6), taken_at: null }, ...all].filter((p) => ids.includes(p.id)) };
+  const put = []; const t = await serveTools({ car: CAR, folder, nuke, on: { ask: (q) => put.push(q) } });
   const call = async (name, a = {}) => (await (await fetch(t.url, { method: 'POST', headers: { Authorization: `Bearer ${t.token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: a } }) })).json()).result; const words = (r) => r.content[0].text;
   const some = words(await call('find_photos', { words: ' measuring, "tape" ', from: '2026-10-01', to: '2026-10-31', on: 'no car' }));
   assert.deepEqual(asked.pop(), { words: ['measuring', 'tape'], from: '2026-10-01', to: '2026-11-01', around: null, on: 'no car', limit: 20, offset: 0 }, 'the last day counts whole');
@@ -126,6 +127,13 @@ test('photos: what a session asks for, and what it is told of each', async () =>
   const one = (await call('car_photo', { image_id: id(1) })).content; assert.equal(one[0].type, 'image');
   assert.match(one[1].text, /^2026-10-15T13:46:00\+00:00, on no car, .*cutout\.\nTaken around it:\n-72 min, on the 1966 Ford Mustang: A connector\. \(40000000-0000-4000-8000-000000000003\)\n\+2 min, on no car: A tape\. .*\nThe photos of those days: 1 on the 1966 Ford Mustang, 30 on no car\.\nThe program that sorts photos guesses the 1977 Chevrolet Blazer \(likely\)\.$/);
   assert.equal((await call('car_photo', { image_id: id(2) })).content[1].text, '2026-10-15, this car'); const none = await call('car_photo', { image_id: id(5) }); assert.equal(none.isError, true); assert.match(words(none), /nor one of theirs that can be shown/);
+  // a question with photos: only those a tap can put on the car, in the order they were given, each once
+  await call('ask', { question: 'Are these the truck\'s?', why: 'The same red firewall.', photos: [id(6), ` ${id(1).toUpperCase()}`, id(6)] });
+  assert.deepEqual(put.pop(), { question: 'Are these the truck\'s?', choices: [], why: 'The same red firewall.', photos: [{ id: id(6), taken_at: null }, { id: id(1), taken_at: all[0].taken_at }] });
+  const refused = await call('ask', { question: 'These?', photos: [id(1), id(2), id(3), id(5)] }); assert.equal(refused.isError, true);
+  assert.equal(words(refused), `Not asked: ${id(2)} is on this car already; ${id(3)} is on the 1966 Ford Mustang, and a tap cannot move it: propose that; ${id(5)} cannot be shown.`);
+  for (const photos of [['1 or true'], Array.from({ length: 13 }, (_, i) => `40000000-0000-4000-8000-0000000000${10 + i}`)]) assert.equal((await call('ask', { question: 'These?', photos })).isError, true);
+  assert.equal(put.length, 0, 'what was refused is not asked'); await call('ask', { question: 'M6?', photos: [] }); assert.ok(!('photos' in put.pop()));
   await t.close();
 });
 

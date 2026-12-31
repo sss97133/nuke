@@ -84,7 +84,7 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
   }
   const hears = (s) => ({
     doing: (words) => { s.told = words; s.doing = words; changed(s); },
-    ask: (q) => { s.asked += 1; const id = add(s, 'question', q.question, { choices: q.choices, ...(q.why ? { why: q.why } : {}) }, turnId(s.session, 'ask', q.question, iso(), s.asked)); s.memory.open[id] = q.question; keep(s); },
+    ask: (q) => { s.asked += 1; const id = add(s, 'question', q.question, { choices: q.choices, ...(q.why ? { why: q.why } : {}), ...(q.photos ? { photos: q.photos, car: s.car } : {}) }, turnId(s.session, 'ask', q.question, iso(), s.asked)); s.memory.open[id] = q.question; if (q.photos) s.memory.shown = { ...s.memory.shown, [id]: q.photos.map((p) => p.id) }; keep(s); },
     file: async (f) => { const id = turnId(s.session, 'file', f.name, iso()); const path = await nuke.keep(s.id, id, f); add(s, 'file', f.title, { path, name: f.name, type: f.type, size: f.size }, id); },
     nothingLeft: () => { s.memory.nothingLeft = true; keep(s); },
   });
@@ -112,6 +112,13 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
       end: (e) => { if (s.proc !== proc) return; s.proc = null; if (s.stopping && s.busy) finished(s, { ok: true, tokens: 0 }); else if (s.busy && !closing) broke(s, e.err || `the session ended with code ${e.code}`); s.busy = false; s.stopping = false; s.braked = false; },
     } });
     s.proc = proc;
+  }
+  // Where the photos of a question are when it is answered: a tap has put them on the car, typed words have not.
+  async function placed(s, question) {
+    const ids = s.memory.shown?.[question]; if (!ids) return null;
+    const known = await nuke.forCar(s.car).photos(ids).catch(() => null); if (!known) return null;
+    const on = new Set(known.filter((p) => p.vehicle_id === s.car).map((p) => p.id));
+    return { on: ids.filter((i) => on.has(i)), off: ids.filter((i) => !on.has(i)) };
   }
   async function say(s, words, { ids = [], alone = false } = {}) {
     if (!s.proc) await wake(s);
@@ -144,7 +151,7 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
     const fresh = row.waiting.filter((m) => !s.given.has(m.id));
     if (fresh.length) {
       if (!s.proc) await wake(s);
-      const words = fresh.map((m, i) => personSays({ body: m.body, question: s.memory.open[m.detail?.answers], earlier: i === 0 && row.continues && !s.memory.started ? { ...row.continues, here: s.earlier } : null }));
+      const words = await Promise.all(fresh.map(async (m, i) => personSays({ body: m.body, question: s.memory.open[m.detail?.answers], photos: await placed(s, m.detail?.answers), earlier: i === 0 && row.continues && !s.memory.started ? { ...row.continues, here: s.earlier } : null })));
       await say(s, words, { ids: fresh.map((m) => m.id) });
       for (const m of fresh) { s.given.add(m.id); delete s.memory.open[m.detail?.answers]; }
       // what they write without tapping a question answers it too, when it is the only one
