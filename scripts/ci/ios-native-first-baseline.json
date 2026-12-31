@@ -4,7 +4,7 @@
   "rules": {
     "no-color-hex": 13,
     "no-rgb-literal": 16,
-    "no-fixed-font-size": 57,
+    "no-fixed-font-size": 56,
     "no-custom-shadow": 5,
     "no-custom-blur": 1,
     "glass-only-on-controls": 0,

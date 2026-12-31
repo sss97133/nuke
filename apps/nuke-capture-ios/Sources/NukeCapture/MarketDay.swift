@@ -64,12 +64,12 @@ struct MarketDay: Decodable {
         var share: Double? { count > 0 ? Double(met) / Double(count) : nil }
 
         /// The one-word answer, in the website's words. The reader's state decides it; a screen never does.
+        /// Under twenty results the reader says "early": that day has no word yet, and the screen says what it has.
         var word: String? {
             switch state {
             case "up", "up_slight": return "Green."
             case "down", "down_slight": return "Red."
             case "normal": return "Flat."
-            case "early": return "Too early."
             default: return nil
             }
         }
@@ -89,6 +89,8 @@ struct MarketDay: Decodable {
     }
 
     var today: ResultDay { ResultDay(day, met, unmet, state) }
+    /// Cars still to close today, with a reserve or without.
+    var open: Int { (upcoming ?? 0) + (upcoming_no_reserve ?? 0) }
 
     // SQL omits dates without comparable outcomes. Preserve those holes in the calendar.
     struct Slot: Identifiable {
@@ -277,32 +279,6 @@ struct MarketTape: Decodable {
         return (adjusted, applied)
     }
 
-    /// New *reports*, not necessarily new bids. A reopened screen or a retry after a long gap
-    /// starts with an ordinary reading. Only the displayed, matched entries can carry this cue.
-    func newReports(since previous: Self?, kind: String = "bid") -> Set<String> {
-        guard let previous, let start = ProfileClock.date(previous.as_of), let end = ProfileClock.date(as_of),
-              end > start, end.timeIntervalSince(start) <= 75 else { return [] }
-        let known = Set(previous.bids.elements.map(\.id))
-        return Set(bids.elements.compactMap { row -> String? in
-            guard row.event_kind == kind, !known.contains(row.id), let date = ProfileClock.date(row.ingested_at),
-                  start < date, date <= end else { return nil }
-            return row.id
-        })
-    }
-
-    /// Keep a report reachable across a few checks, but never manufacture a
-    /// "new" marker from a first load, a replay or a gap in observations.
-    func recentReports(since previous: Self?, retaining marked: Set<String>) -> Set<String> {
-        guard let previous, let start = ProfileClock.date(previous.as_of), let end = ProfileClock.date(as_of),
-              end >= start, end.timeIntervalSince(start) <= 75 else { return [] }
-        var result = newReports(since: previous).union(newReports(since: previous, kind: "bid_snapshot"))
-        for row in bids.elements where marked.contains(row.id) {
-            guard let date = ProfileClock.date(row.ingested_at), date <= end, end.timeIntervalSince(date) < 120 else { continue }
-            result.insert(row.id)
-        }
-        return result
-    }
-
     static func decode(_ data: Data) throws -> Self {
         let tape = try JSONDecoder().decode(Self.self, from: data)
         guard tape.receipt_version == 2, tape.minutes == 30, ProfileClock.date(tape.as_of) != nil else {
@@ -381,16 +357,6 @@ struct MarketLotRoute: Hashable {
         return report
     }
 
-    /// The auction sheet can show both readings. Only compare amounts from
-    /// the same auction, with a later source clock and an open, public lot.
-    func laterReport(_ latest: MarketWindow.Entry?, vehicle: VehicleHeaderRow?, now: Date) -> MarketWindow.Entry? {
-        guard let latest, let next = latest.vehicle, let end = latest.lot.endsAtDate, end > now,
-              matches(latest.lot), latest.amount != entry.amount || end != ends,
-              observation(vehicle: vehicle, now: now) != nil,
-              let before = entry.observedAt, let after = latest.observedAt, after > before else { return nil }
-        return next.observation(vehicle: vehicle, now: now)
-    }
-
     /// A link back to the exact report while a close is unresolved. A clock
     /// crossing zero says nothing about a result. Never use this for live state.
     func closingReport(vehicle: VehicleHeaderRow?, now: Date) -> MarketWindow.Entry? {
@@ -456,15 +422,13 @@ struct MarketWindow {
             return amount - priorBid.amount
         }
 
+        /// The listing's own title where it says more than the car's; otherwise the house it stands at.
         func auctionCaption(vehicleTitle: String?) -> String {
             if let title = NukeDisplay.text(lot.title).map(LiveAuction.decodeEntities),
                title.caseInsensitiveCompare(vehicleTitle ?? "") != .orderedSame {
                 return title
             }
-            if bidChange != nil, let priorBid {
-                return "Previous reported bid · " + LiveMoney.text(priorBid.amount, currency: lot.currency)
-            }
-            return "Auction report"
+            return "Listing on " + venue
         }
 
         var isHigh: Bool { receipt?.event_kind == "bid_snapshot" }
@@ -472,11 +436,6 @@ struct MarketWindow {
         var observedChange: Double? {
             guard isHigh, let receipt, let priorHigh, priorHigh.amount != receipt.amount else { return nil }
             return receipt.amount - priorHigh.amount
-        }
-
-        var reportDelay: TimeInterval? {
-            guard let date = ProfileClock.date(receipt?.ingested_at), date >= time else { return nil }
-            return date.timeIntervalSince(time)
         }
 
         var vehicle: MarketLotRoute? { MarketLotRoute(selection: self) }
@@ -577,15 +536,6 @@ struct MarketWindow {
         }
     }
 
-    struct Recorded: Identifiable {
-        let entry: Entry
-        let date: Date
-        var id: String { entry.id }
-    }
-
-    /// The exact rows in the source-time charts, in the order Nuke recorded
-    /// them. No raw backlog, older highs, or scheduled closes enter this list.
-    let recorded: [Recorded]
     let bids: Track
     let highs: Track
     let recentHighs: [MarketTape.Receipt]
@@ -684,14 +634,6 @@ struct MarketWindow {
         let observations = Self.observedHighs(tape: tape, prior: priorReadings, lots: lots, now: now)
         highs = Track(.highs, observations.entries, now: now)
         recentHighs = observations.recent
-        recorded = (events + observations.entries).compactMap { row -> Recorded? in
-            guard let date = ProfileClock.date(row.receipt?.ingested_at) else { return nil }
-            return Recorded(entry: row, date: date)
-        }.sorted { lhs, rhs in
-            if lhs.date != rhs.date { return lhs.date > rhs.date }
-            if lhs.entry.time != rhs.entry.time { return lhs.entry.time > rhs.entry.time }
-            return lhs.id < rhs.id
-        }
     }
 
     /// The latest standing high per open lot, at the time the source was read.

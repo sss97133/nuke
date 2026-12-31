@@ -26,19 +26,19 @@ final class MarketDayUITests: XCTestCase {
 
     func testOverviewUsesOneSpacePerAuctionAndAllStillOpensEveryBid() {
         let app = open(week: true, nextBid: true)
-        let first = app.buttons["market.evidence.test-porsche-bid"].firstMatch
-        let later = app.buttons["market.evidence.test-porsche-later"].firstMatch
-        XCTAssertTrue(later.waitForExistence(timeout: 10))
-        XCTAssertFalse(first.exists)
+        let bids = app.buttons.matching(identifier: "market.lot.00000000-0000-4000-9000-000000000002")
+        XCTAssertTrue(bids.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(bids.count, 1)
+        XCTAssertTrue(bids.firstMatch.label.contains("$64,000"), bids.firstMatch.label)
         let all = app.buttons["market.more"].firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 6))
         XCTAssertTrue(all.label.contains("2"))
         all.tap()
-        XCTAssertTrue(first.waitForExistence(timeout: 8))
-        XCTAssertTrue(later.exists)
+        XCTAssertTrue(app.navigationBars["Activity"].waitForExistence(timeout: 8))
+        XCTAssertEqual(bids.count, 2)
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(all.waitForExistence(timeout: 8))
-        XCTAssertFalse(first.exists)
+        XCTAssertEqual(bids.count, 1)
     }
 
     func testTheSelectedClosingHourFollowsIntoTheMakeMap() {
@@ -84,9 +84,6 @@ final class MarketDayUITests: XCTestCase {
         XCTAssertTrue(lot.label.contains("£41,500"), lot.label)
         XCTAssertTrue(app.buttons["market.closing"].isSelected)
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
-        app.buttons["market.evidence.00000000-0000-4000-9000-000000000001"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["market.original"].firstMatch.waitForExistence(timeout: 10))
-        app.buttons["Done"].firstMatch.tap()
         lot.tap()
         let back = app.buttons["BackButton"].firstMatch
         XCTAssertTrue(back.waitForExistence(timeout: 15))
@@ -126,7 +123,7 @@ final class MarketDayUITests: XCTestCase {
         XCTAssertFalse(weekend.exists)
         XCTAssertFalse(app.buttons["market.closing"].exists)
         XCTAssertFalse(app.buttons["market.byMake"].exists)
-        XCTAssertFalse(app.buttons["market.evidence.test-porsche-bid"].exists)
+        XCTAssertFalse(app.buttons["market.lot.00000000-0000-4000-9000-000000000002"].exists)
         app.buttons["market.allHouses"].firstMatch.tap()
         XCTAssertTrue(app.buttons["market.closing"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["market.byMake"].exists)
@@ -134,59 +131,20 @@ final class MarketDayUITests: XCTestCase {
         XCTAssertTrue(weekend.exists)
     }
 
-    func testObservedHighHasItsOwnClockAndDoesNotInflateIndividualBids() {
+    /// A house that only shows its standing high is read again hours later. A higher price there is no bid of the last
+    /// half hour: it updates the car's price and is not counted.
+    func testAStandingHighUpdatesThePriceAndIsNotCountedAsABid() {
         let app = open(week: true, highs: true)
-        let high = app.buttons["market.evidence.test-jaguar-high"].firstMatch
-        let bid = app.buttons["market.evidence.test-porsche-bid"].firstMatch
-        XCTAssertTrue(high.waitForExistence(timeout: 10))
-        XCTAssertTrue(bid.exists)
-        let bars = app.descendants(matching: .any)
-        XCTAssertTrue(bars["market.bars.activity"].firstMatch.exists)
-        app.buttons["market.highs"].firstMatch.tap()
-        XCTAssertTrue(bars["market.bars.highs"].firstMatch.exists)
-        XCTAssertFalse(bars["market.bars.activity"].firstMatch.exists)
-        XCTAssertTrue(high.exists)
-        XCTAssertFalse(bid.exists)
-        let lot = app.buttons["market.lot.00000000-0000-4000-9000-000000000001"].firstMatch
-        XCTAssertTrue(lot.label.contains("+£500"), lot.label)
-        high.tap()
-        XCTAssertTrue(app.navigationBars["Observed high"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["High observed"].exists)
-        for label in ["Previous high, £41,000", "Recorded high, £41,500", "Bids at reading, 56"] {
-            XCTAssertTrue(app.staticTexts[label].exists, label)
-        }
-        XCTAssertFalse(app.staticTexts["Bid placed"].exists)
-        app.buttons["Done"].firstMatch.tap()
-        app.buttons["market.bids"].firstMatch.tap()
-        XCTAssertTrue(bid.waitForExistence(timeout: 6))
-        XCTAssertFalse(high.exists)
-    }
-
-    func testReportsOpenTheExactHighAndReturnToTheSameBidSelection() {
-        let app = open(week: true, highs: true)
-        let reports = app.buttons["market.received"].firstMatch
-        XCTAssertTrue(reports.waitForExistence(timeout: 10))
-        app.buttons["market.bids"].firstMatch.tap()
-        let high = app.buttons["market.evidence.test-jaguar-high"].firstMatch
-        XCTAssertFalse(high.exists)
-        reports.tap()
-        XCTAssertTrue(high.waitForExistence(timeout: 6))
+        let bids = app.buttons["market.bids"].firstMatch
+        XCTAssertTrue(bids.waitForExistence(timeout: 10))
+        XCTAssertEqual(bids.label, "bid in 30 min")
+        XCTAssertEqual(bids.value as? String, "1")
+        XCTAssertFalse(app.buttons["market.highs"].exists)
         let jaguar = app.buttons["market.lot.00000000-0000-4000-9000-000000000001"].firstMatch
-        XCTAssertTrue(jaguar.label.contains("Recorded"), jaguar.label)
-        XCTAssertTrue(jaguar.label.contains("+£500"), jaguar.label)
-        high.tap()
-        XCTAssertTrue(app.navigationBars["Observed high"].waitForExistence(timeout: 8))
-        app.buttons["Done"].firstMatch.tap()
-        jaguar.tap()
-        let back = app.buttons["BackButton"].firstMatch
-        XCTAssertTrue(back.waitForExistence(timeout: 12))
-        back.tap()
-        XCTAssertTrue(high.waitForExistence(timeout: 6))
-        back.tap()
-        XCTAssertTrue(reports.waitForExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["market.bids"].firstMatch.isSelected)
-        XCTAssertFalse(high.exists)
-        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
+        XCTAssertFalse(jaguar.exists)
+        app.buttons["market.closing"].firstMatch.tap()
+        XCTAssertTrue(jaguar.waitForExistence(timeout: 6))
+        XCTAssertTrue(jaguar.label.contains("£41,500"), jaguar.label)
     }
 
     func testReturningFromAnotherAppPreservesCarsAndColdLaunchOpensMarket() {
@@ -283,7 +241,7 @@ final class MarketDayUITests: XCTestCase {
         let venue = app.buttons["market.house.pcarmarket"].firstMatch
         XCTAssertTrue(venue.waitForExistence(timeout: 8))
         XCTAssertTrue(venue.isSelected)
-        XCTAssertTrue(app.buttons["market.evidence.test-porsche-bid"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["market.lot.00000000-0000-4000-9000-000000000002"].firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["market.bids"].firstMatch.isSelected)
         XCTAssertTrue(latest.exists)
         latest.tap()

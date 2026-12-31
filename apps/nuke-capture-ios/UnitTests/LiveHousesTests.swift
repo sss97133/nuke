@@ -57,12 +57,12 @@ final class LiveHousesTests: XCTestCase {
         let tape = try MarketTape.decode(JSONSerialization.data(withJSONObject:
             ["receipt_version": 2, "minutes": 30, "as_of": "2026-12-24T18:00:00Z", "bids": [bid]]))
         let window = MarketWindow(bat: b.auctions, houses: [], tape: tape, now: now)
-        XCTAssertEqual(window.recorded.count, 1)
-        XCTAssertEqual(window.recorded.first?.entry.lot.currency, "GBP")
+        XCTAssertEqual(window.bids.rows.count, 1)
+        XCTAssertEqual(window.bids.rows.first?.lot.currency, "GBP")
         for bad in [NSNull(), [url: "XXX"], [url: "???"], ["missing": "USD"], ["GBP"]] as [Any] {
             let only = try board(bad)
             XCTAssertTrue(only.auctions.allSatisfy { $0.currency.isEmpty && $0.band == nil })
-            XCTAssertTrue(MarketWindow(bat: only.auctions, houses: [], tape: tape, now: now).recorded.isEmpty)
+            XCTAssertTrue(MarketWindow(bat: only.auctions, houses: [], tape: tape, now: now).bids.rows.isEmpty)
         }
     }
 

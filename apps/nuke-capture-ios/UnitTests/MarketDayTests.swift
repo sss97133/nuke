@@ -79,7 +79,29 @@ final class MarketDayTests: XCTestCase {
         let finished = before.calendar.last { $0.result != nil }
         XCTAssertEqual(line(before, finished), "Tuesday: 53% of reserves met, below usual.")
         XCTAssertEqual(line(before, before.calendar[0]), "Mon, Nov 30: 71% of reserves met, above usual.")
-        XCTAssertEqual(line(before, before.calendar.last), "Wednesday: no reserve auctions closed.")
+        XCTAssertEqual(line(before, before.calendar.last), "Wednesday: none closed yet.")
+    }
+
+    /// The server gives a day its word at twenty results. Until then the screen says what the day has, never that it is early.
+    func testAYoungDayHasNoWordAndSaysWhatIsOpen() throws {
+        let now = ProfileClock.date("2026-12-30T21:00:00Z")!
+        let day = try MarketDay.decode(MarketDayFixtures.day("early", now: now))
+        let today = day.calendar.last
+        XCTAssertEqual(day.state, "early")
+        XCTAssertNil(day.today.word)
+        XCTAssertEqual(MarketFront.word(today, today: today, day: day), "\(day.open) open.")
+        let first = try XCTUnwrap(day.lots?.elements.first?.ends)
+        XCTAssertEqual(MarketFront.progress(day, name: "Wednesday", first: first, now: now),
+                       "Wednesday: 4 of 5 reserves met, \(day.open) open")
+        // Christmas Day had 13 results: it has no word either, and it is over.
+        let quiet = day.calendar.first { $0.result?.state == "early" }
+        XCTAssertEqual(MarketFront.word(quiet, today: today, day: day), "Quiet.")
+        let before = try MarketDay.decode(MarketDayFixtures.day("before", now: now))
+        let opens = try XCTUnwrap(before.lots?.elements.first?.ends)
+        XCTAssertEqual(MarketFront.progress(before, name: "Wednesday", first: opens, now: now),
+                       "Wednesday: \(before.open) cars, first close in 3:51:12")
+        XCTAssertEqual(MarketFront.progress(before, name: "Wednesday", first: opens, now: opens.addingTimeInterval(9)),
+                       "Wednesday: waiting for the first result")
     }
 
     func testAReadingWithAnUnknownLotCodeKeepsTheOthers() throws {
@@ -90,7 +112,7 @@ final class MarketDayTests: XCTestCase {
         """#
         let day = try MarketDay.decode(Data(wire.utf8))
         XCTAssertEqual(day.lots?.elements.map(\.result), [.met, .open])
-        XCTAssertEqual(day.today.word, "Too early.")
+        XCTAssertNil(day.today.word)
     }
 
     private func receipt(_ changes: [String: Any] = [:]) -> [String: Any] {
@@ -155,38 +177,12 @@ final class MarketDayTests: XCTestCase {
         XCTAssertTrue(try window([receipt()], advance: 361).bids.rows.isEmpty, "Do not keep a closed lot in the open tape")
     }
 
-    func testArrivalIsComparedBetweenChecksButBinnedByBidTime() throws {
-        func tape(_ clock: String, _ rows: [[String: Any]]) throws -> MarketTape {
-            let wire: [String: Any] = ["receipt_version": 2, "minutes": 30, "as_of": "2026-12-27T" + clock + "Z", "bids": rows]
-            return try MarketTape.decode(JSONSerialization.data(withJSONObject: wire))
-        }
-        let prior = try tape("20:37:05", [receipt(["id": "known"])])
-        let now = try tape("20:37:20", [
-            receipt(), receipt(), receipt(["id": "known"]),
-            receipt(["id": "late-source", "ingested_at": "2026-12-27T20:37:05Z"]),
-            receipt(["id": "future", "ingested_at": "2026-12-27T20:37:21Z"]),
-            receipt(["id": "snapshot", "event_kind": "bid_snapshot"])
-        ])
-        XCTAssertEqual(now.newReports(since: prior), ["test-1"])
-        XCTAssertTrue(now.newReports(since: nil).isEmpty)
-        XCTAssertTrue(now.newReports(since: now).isEmpty)
-        XCTAssertTrue(prior.newReports(since: now).isEmpty)
-        XCTAssertTrue(try now.newReports(since: tape("20:31:00", [])).isEmpty)
-        let added = now.recentReports(since: prior, retaining: [])
-        XCTAssertEqual(added, ["test-1", "snapshot"])
-        XCTAssertTrue(now.recentReports(since: nil, retaining: added).isEmpty)
-        let next = try tape("20:38:30", [receipt(), receipt(["id": "snapshot", "event_kind": "bid_snapshot"])])
-        XCTAssertEqual(next.recentReports(since: now, retaining: added), added)
-        XCTAssertTrue(try tape("20:39:10", [receipt()]).recentReports(since: next, retaining: added).isEmpty)
-        XCTAssertTrue(next.recentReports(since: prior, retaining: added).isEmpty)
-        XCTAssertTrue(prior.recentReports(since: next, retaining: added).isEmpty)
+    func testABidStandsAtItsOwnTimeAndNotAtItsArrival() throws {
         let visible = try window([receipt()])
-        XCTAssertEqual(visible.bids.rows.first?.reportDelay, 706)
         XCTAssertEqual(visible.bids.bins[17], 1)
-        XCTAssertNil(visible.closing.rows.first?.reportDelay)
     }
 
-    func testReportsOpenTheMatchedArrivalsEvenWhenTheNewestBidIsDifferent() throws {
+    func testBidsAreOrderedByTheirOwnTimeAndOnlyFromTheSameAuction() throws {
         let board = try window([
             receipt(["id": "earlier", "bid_at": "2026-12-27T20:12:00Z", "ingested_at": "2026-12-27T20:37:40Z"]),
             receipt(["id": "latest", "bid_at": "2026-12-27T20:35:00Z", "ingested_at": "2026-12-27T20:35:10Z"]),
@@ -195,15 +191,6 @@ final class MarketDayTests: XCTestCase {
             receipt(["id": "relist", "source_url": "https://pcarmarket.com/auction/other/"])
         ])
         XCTAssertEqual(board.bids.rows.map(\.id), ["latest", "tied", "earlier"])
-        let first = try XCTUnwrap(MarketReports(window: board, checked: now, house: nil, marked: []))
-        XCTAssertEqual(first.label, "Reports")
-        XCTAssertEqual(first.other.map(\.id), ["tied", "earlier", "latest"])
-        let marked: Set<String> = ["earlier", "tied", "expired", "relist"]
-        let page = try XCTUnwrap(MarketReports(window: board, checked: now, house: "pcarmarket", marked: marked))
-        XCTAssertEqual(page.label, "2 new reports")
-        XCTAssertEqual(page.added.map(\.id), ["tied", "earlier"])
-        XCTAssertEqual(page.other.map(\.id), ["latest"])
-        XCTAssertNil(MarketReports(window: board, checked: now, house: "bringatrailer", marked: marked))
     }
 
     func testSourceNotesDoNotTurnCoverageGapsIntoBidCounts() throws {
@@ -570,13 +557,7 @@ extension MarketDayTests {
         XCTAssertEqual(route.reading(vehicle: header, price: nil, now: now, current: live)?.amount, 106000)
         XCTAssertNil(route.closingReport(vehicle: header, now: now.addingTimeInterval(181)))
         XCTAssertNil(route.closingReport(vehicle: header, now: now.addingTimeInterval(-61)))
-        XCTAssertEqual(route.laterReport(update, vehicle: header, now: now)?.amount, 109500)
-        XCTAssertEqual(route.laterReport(update, vehicle: header, now: now)?.observedAt, now.addingTimeInterval(-5))
-        XCTAssertNil(route.laterReport(route.entry, vehicle: header, now: now))
-        XCTAssertNil(route.laterReport(update, vehicle: header, now: now.addingTimeInterval(115)))
-        XCTAssertNil(route.laterReport(update, vehicle: header, now: now.addingTimeInterval(-6)))
         header.is_public = false
-        XCTAssertNil(route.laterReport(update, vehicle: header, now: now))
         XCTAssertNil(route.closingReport(vehicle: header, now: now))
     }
 
