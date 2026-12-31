@@ -5,7 +5,7 @@ import { writeObservation } from '../_shared/observationWriter.ts';
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { parseSsrPage, plausibleAuctionInstant } from "./ssrPage.ts";
+import { parseSsrPage, plausibleAuctionInstant, vinByLabel } from "./ssrPage.ts";
 import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
 import { deletedVinHolder, heldVinObservation, liveTarget, lotTarget, reportDeletedTarget, reportHeldVin, urlBlocker, vinBlocker } from '../_shared/vinHolder.ts';
 import { softWrite } from '../_shared/writeResult.ts';
@@ -38,6 +38,8 @@ interface PCarMarketListing {
   auctionOutcome?: 'sold' | 'reserve_not_met' | null;
   /** The page says the lot is still open (stats band "Current bid"): never settle it, whatever its end clock reads. */
   auctionLive?: boolean;
+  /** True: read from the page's Car Details block. False: a PCarMarket page without one (a watch, a wheel set). Unset: not their page. */
+  carDetails?: boolean;
   /** The address the page gives itself: /auction/, /results/ or /marketplace/. */
   pageUrl?: string;
   description?: string;
@@ -67,21 +69,6 @@ interface PCarMarketListing {
 }
 
 // Validate VIN - reject obvious placeholders
-function isValidVin(vin: string): boolean {
-  if (!vin || vin.length < 6 || vin.length > 17) return false;
-
-  // Reject all-same-digit VINs like "000000" or "111111"
-  if (/^(.)\1+$/.test(vin)) return false;
-
-  // Reject sequential patterns like "123456"
-  if (/^(0123456|1234567|12345678|123456789)/.test(vin)) return false;
-
-  // Reject obviously invalid patterns
-  if (/^(test|none|na|unknown|n\/a)/i.test(vin)) return false;
-
-  return true;
-}
-
 function normalizeUrl(raw: string): string {
   try {
     const u = new URL(raw);
@@ -277,6 +264,7 @@ function parsePCarMarketIdentityFromUrl(url: string): { year: number; make: stri
 async function scrapePCarMarketListing(url: string, providedHtml?: string): Promise<PCarMarketListing | null> {
   try {
     let html: string;
+    let llm: any = null;
 
     // Use provided HTML if available (for pre-scraped content)
     if (providedHtml) {
@@ -298,7 +286,6 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
               schema: {
                 type: 'object',
                 properties: {
-                  vin: { type: 'string', description: 'Vehicle VIN or chassis number' },
                   mileage: { type: 'number', description: 'Current mileage/odometer reading' },
                   price: { type: 'number', description: 'Final sale price or current high bid in dollars' },
                   sold: { type: 'boolean', description: 'Whether the auction has sold' },
@@ -330,7 +317,8 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
             const llmExtract = firecrawlResult.data.extract;
             if (llmExtract) {
               console.log(`[pcarmarket] LLM extracted: mileage=${llmExtract.mileage}, price=${llmExtract.price}, sold=${llmExtract.sold}`);
-              html = JSON.stringify({ llmExtract, html });
+              // Beside the page, not around it: wrapped in JSON, parseSsrPage found no block and the old reader took the page.
+              llm = llmExtract;
             }
             console.log(`[pcarmarket] Firecrawl returned ${html.length} chars`);
             firecrawlWorked = true;
@@ -369,6 +357,7 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
       return {
         url: normalizeUrl(url),
         title: ssr.title,
+        carDetails: true,
         year: ssr.year,
         make: ssr.make,
         model: ssr.model,
@@ -403,7 +392,9 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
     const listing: PCarMarketListing = {
       url: normalizeUrl(url),
       title: '',
-      images: []
+      images: [],
+      carDetails: /og:url/.test(html) ? false : undefined,
+      vin: vinByLabel(html),
     };
 
     // Extract slug from URL first
@@ -553,11 +544,6 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
         listing.model = jsonData.vehicle.model?.trim();
       }
 
-      // VIN (accept 6-17 chars for classic cars, validate to avoid placeholders)
-      if (jsonData.vin && jsonData.vin.length >= 6 && isValidVin(jsonData.vin)) {
-        listing.vin = jsonData.vin.toUpperCase();
-      }
-
       // Mileage
       listing.mileage = jsonData.mileage_body || jsonData.mileage_engine || null;
 
@@ -674,20 +660,6 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
       listing.images?.push(match[1]);
     }
 
-    // Extract VIN (6-17 character alphanumeric for classic + modern)
-    // Look for VIN in context to avoid false positives
-    const vinPatterns = [
-      /(?:vin|chassis)[:\s#]*([A-HJ-NPR-Z0-9]{6,17})\b/i,
-      /"vin"\s*:\s*"([A-HJ-NPR-Z0-9]{6,17})"/i,
-    ];
-    for (const pattern of vinPatterns) {
-      const vinMatch = html.match(pattern);
-      if (vinMatch && isValidVin(vinMatch[1])) {
-        listing.vin = vinMatch[1];
-        break;
-      }
-    }
-
     // Extract sale price (look for "Final bid: $X" or "High bid: $X")
     const finalBidMatch = html.match(/Final bid:\s*\$?([\d,]+)/i);
     const highBidMatch = html.match(/High bid:\s*\$?([\d,]+)/i);
@@ -736,49 +708,38 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
     }
 
     // Check if we have LLM extracted data (from Firecrawl) to fill in gaps
-    // The html variable may be JSON-wrapped with { llmExtract, html } format
-    try {
-      if (html.startsWith('{"llmExtract"')) {
-        const wrapped = JSON.parse(html);
-        const llm = wrapped.llmExtract;
-        if (llm) {
-          console.log('[pcarmarket] Applying LLM extraction fallbacks');
-          if (!listing.mileage && llm.mileage && typeof llm.mileage === 'number') {
-            listing.mileage = llm.mileage;
-            console.log(`[pcarmarket] LLM filled mileage: ${llm.mileage}`);
-          }
-          if (!listing.salePrice && llm.price && typeof llm.price === 'number') {
-            listing.salePrice = llm.price;
-            console.log(`[pcarmarket] LLM filled price: ${llm.price}`);
-          }
-          if (!listing.auctionOutcome && llm.sold === true) {
-            listing.auctionOutcome = 'sold';
-          }
-          if (!listing.bidCount && llm.bid_count) {
-            listing.bidCount = llm.bid_count;
-          }
-          if (!listing.sellerUsername && llm.seller) {
-            listing.sellerUsername = llm.seller;
-          }
-          if (!listing.vin && llm.vin && llm.vin.length >= 6 && isValidVin(llm.vin)) {
-            listing.vin = llm.vin.toUpperCase();
-          }
-          if (!listing.color && llm.exterior_color) {
-            listing.color = llm.exterior_color;
-          }
-          if (!listing.interiorColor && llm.interior_color) {
-            listing.interiorColor = llm.interior_color;
-          }
-          if (!listing.engine && llm.engine) {
-            listing.engine = llm.engine;
-          }
-          if (!listing.transmission && llm.transmission) {
-            listing.transmission = llm.transmission;
-          }
-        }
+    // Not its VIN: the number is the page's own, next to its label (vinByLabel), or none.
+    if (llm) {
+      console.log('[pcarmarket] Applying LLM extraction fallbacks');
+      if (!listing.mileage && llm.mileage && typeof llm.mileage === 'number') {
+        listing.mileage = llm.mileage;
+        console.log(`[pcarmarket] LLM filled mileage: ${llm.mileage}`);
       }
-    } catch (e) {
-      // Not JSON-wrapped, ignore
+      if (!listing.salePrice && llm.price && typeof llm.price === 'number') {
+        listing.salePrice = llm.price;
+        console.log(`[pcarmarket] LLM filled price: ${llm.price}`);
+      }
+      if (!listing.auctionOutcome && llm.sold === true) {
+        listing.auctionOutcome = 'sold';
+      }
+      if (!listing.bidCount && llm.bid_count) {
+        listing.bidCount = llm.bid_count;
+      }
+      if (!listing.sellerUsername && llm.seller) {
+        listing.sellerUsername = llm.seller;
+      }
+      if (!listing.color && llm.exterior_color) {
+        listing.color = llm.exterior_color;
+      }
+      if (!listing.interiorColor && llm.interior_color) {
+        listing.interiorColor = llm.interior_color;
+      }
+      if (!listing.engine && llm.engine) {
+        listing.engine = llm.engine;
+      }
+      if (!listing.transmission && llm.transmission) {
+        listing.transmission = llm.transmission;
+      }
     }
 
     return listing;
@@ -917,6 +878,13 @@ Deno.serve(async (req: Request) => {
       await reportDeletedTarget(supabase, { url: listing.url, raised_by: 'import-pcarmarket-listing', vehicle_id: target.deleted });
       return new Response(JSON.stringify({ success: false, refused: 'lot_on_deleted_vehicle', vehicle_id: target.deleted }),
         { status: 409, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+    // A page without a Car Details block makes no new car: its year and make are words of the address, and watches, wheels and
+    // bicycles became cars that way. The queue skips "No vehicle data found"; a page that is not PCarMarket's own is tried again.
+    if (!vehicleId && !listing.carDetails) {
+      const error = listing.carDetails === false ? 'No vehicle data found: the page has no Car Details block' : 'The lot page could not be read';
+      return new Response(JSON.stringify({ success: false, refused: 'no_car_details', error }),
+        { status: 422, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
     let heldVin: { vin: string; heldBy: string } | null = null;
     let pairedWith: string | null = null;

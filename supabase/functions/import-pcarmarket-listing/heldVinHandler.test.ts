@@ -291,3 +291,41 @@ test('an offer page when the stored identity cannot be read: no crash, and nothi
   const lost = Object.entries(before).filter(([k, x]) => x != null && v[k] == null).map(([k]) => k);
   assertEquals([lost, v.sale_status, v.high_bid, v.auction_end_date, v.origin_metadata], [[], 'ended', 32000, '2026-12-20T19:40:00.000Z', boardMeta]);
 });
+
+test('a page with no Car Details block makes no car, whatever its address says', async () => {
+  const lot = 'https://www.pcarmarket.com/auction/2022-rolex-submariner-126613';
+  const post = async (page: string) => {
+    db = fakeVehicleDb([]);
+    const res = await handler(new Request(`${base}/functions/v1/import-pcarmarket-listing`, { method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url: lot, html: page }) }));
+    const body = await res.json();
+    return [res.status, body.refused, /^No vehicle data found/.test(body.error), db.vehicles.length, episodes()];
+  };
+  assertEquals(await post('<title>2022 Rolex Submariner | PCARMARKET</title><meta property="og:url" content="https://www.pcarmarket.com/auction/x"/><h2>Details</h2>'), [422, 'no_car_details', true, 0, []]);
+  // A bot check is not a watch: it is tried again.
+  assertEquals(await post('<title>Just a moment...</title>'), [422, 'no_car_details', false, 0, []]);
+});
+
+test('a car we have still lands from a page without the block, and takes no VIN from its script', async () => {
+  db = fakeVehicleDb([car(LIVE, { discovery_url: url, vin: null })]);
+  const r = await read('<title>1996 Porsche 911 Turbo | PCARMARKET</title><meta property="og:url" content="' + url + '"/><script>{"vin":"PVPK12BVMYVGHX"}</script>');
+  assertEquals([r.status, r.body.vehicle_id, db.vehicles.length, db.vehicles[0].vin], [200, LIVE, 1, null], JSON.stringify(r.body));
+});
+
+test('a page fetched through Firecrawl is read from its Car Details block, not from the extraction beside it', async () => {
+  const asked = globalThis.fetch;
+  Deno.env.set('FIRECRAWL_API_KEY', 'fixture');
+  let scrapes = 0;
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const to = String(input instanceof Request ? input.url : input);
+    if (to.endsWith('/rpc/firecrawl_allowance_for_url')) return Promise.resolve(Response.json(100));
+    if (!to.startsWith('https://api.firecrawl.dev/')) return asked(input, init);
+    scrapes++;
+    return Promise.resolve(Response.json({ success: true, data: { rawHtml: html, html, markdown: 'x', metadata: { statusCode: 200 }, extract: { vin: 'PVPK12BVMYVGHX', mileage: 5 } } }));
+  }) as typeof fetch;
+  try {
+    db = fakeVehicleDb([]);
+    const r = await readByUrl();
+    assertEquals([r.status, scrapes, db.vehicles.length, db.vehicles[0]?.vin, db.vehicles[0]?.mileage], [200, 1, 1, VIN, 37300], JSON.stringify(r.body));
+  } finally { globalThis.fetch = asked; Deno.env.delete('FIRECRAWL_API_KEY'); }
+});
