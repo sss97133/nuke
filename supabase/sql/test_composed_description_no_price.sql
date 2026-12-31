@@ -5,7 +5,7 @@
 DO $$ BEGIN IF current_database() NOT LIKE 'dm_refinement_%' THEN RAISE EXCEPTION 'disposable database only'; END IF; END $$;
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), k text, year int, make text, model text, sale_status text,
   sale_price numeric, sale_date date, asking_price numeric, city text, state text, image_count int, description text, description_source text,
-  description_generated_at timestamptz, provenance_metadata jsonb, owner_id uuid, user_id uuid, uploaded_by uuid, deleted_at timestamptz, merged_into_vehicle_id uuid);
+  description_generated_at timestamptz, provenance_metadata jsonb, owner_id uuid, user_id uuid, uploaded_by uuid, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles(id));
 CREATE TABLE public.financial_documents (owner_id uuid);
 SET check_function_bodies = on;
 \set part `sed -n '/^CREATE OR REPLACE FUNCTION public.refresh_template_descriptions/,/^\$\$;/p' supabase/migrations/20261103180000_refresh_composed_descriptions.sql`
