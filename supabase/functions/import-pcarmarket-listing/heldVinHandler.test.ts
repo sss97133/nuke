@@ -291,3 +291,19 @@ test('an offer page when the stored identity cannot be read: no crash, and nothi
   const lost = Object.entries(before).filter(([k, x]) => x != null && v[k] == null).map(([k]) => k);
   assertEquals([lost, v.sale_status, v.high_bid, v.auction_end_date, v.origin_metadata], [[], 'ended', 32000, '2026-12-20T19:40:00.000Z', boardMeta]);
 });
+
+// Three open lots read 2026-12-31: the car that has the lot's episode was at auction before, and its row still shows that amount.
+for (const [earlier, bid, bids] of [[79250, 10000, 3], [18000, 6750, 3], [18255, null, 0]] as [number, number | null, number][]) {
+  test(`an open lot states its own bid (${bid ?? 'none placed'}), not the ${earlier} its car took before`, async () => {
+    const OTHER = '33333333-3333-4333-8333-333333333333';
+    const held: any = { id: 'e1', vehicle_id: OTHER, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+    db = fakeVehicleDb([board(), car(OTHER, { high_bid: earlier, sale_status: 'not_sold' })], { events: [held] });
+    // A "Current bid" amount on a lot that counts no bid is not a bid.
+    const shown = band('Current bid', '$' + (bid ?? 1000).toLocaleString('en-US')) + `<p class="l">Bids</p><p class="n">${bids}</p>`;
+    const r = await read(openHtml.replace('<h2>', () => shown + '<h2>'));
+    const lot = episodes().find((w) => w.table === 'auction_events')!.values;
+    assertEquals([r.status, held.event_status, held.current_price ?? null], [200, 'active', bid], JSON.stringify(r.body));
+    assertEquals([lot.vehicle_id, lot.outcome, lot.high_bid ?? null, lot.winning_bid ?? null], [OTHER, 'live', bid, null]);
+    assertEquals([db.vehicles[0].high_bid, db.vehicles[1].high_bid], [27000, earlier]);
+  });
+}

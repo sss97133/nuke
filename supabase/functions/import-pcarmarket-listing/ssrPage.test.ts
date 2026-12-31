@@ -48,6 +48,13 @@ Deno.test("Current bid is an open lot: its Ending clock is read past the calenda
   const l = parseSsrPage(html)!;
   if (!l.auctionLive || l.auctionOutcome !== "ended_unknown" || l.salePrice !== undefined) throw new Error(JSON.stringify(l));
   if (l.auctionEndDate !== "2019-03-15T20:02:00.000Z") throw new Error(String(l.auctionEndDate));
+  if (l.currentBid !== 127000) throw new Error(String(l.currentBid));
+});
+
+Deno.test("only an open lot has a current bid", () => {
+  for (const label of ["Sold", "Final bid", "Bid to"]) {
+    if (parseSsrPage(page(label))!.currentBid !== undefined) throw new Error(label);
+  }
 });
 
 Deno.test("an end clock PCARMARKET cannot have is refused, not clamped", () => {
