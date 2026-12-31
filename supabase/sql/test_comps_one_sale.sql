@@ -34,6 +34,7 @@ INSERT INTO raw_cands VALUES
  (7,u(72),null,'USD',200,'2024-01-01','https://example.com/lot/7','in'),
  -- one address on two cars, and rows without an address
  (8,u(81),null,'USD',100,'2024-01-01','https://example.com/lot/8','in'),
+ (8,u(82),null,'USD',100,'2023-06-01','https://example.com/lot/80','in'),
  (9,u(91),null,'USD',100,'2024-01-01','https://example.com/lot/8','in'),
  (9,u(92),null,'USD',100,'2024-06-01','https://example.com/lot/88','in'),
  (10,u(101),null,'USD',100,'2024-01-01',null,'in'),
