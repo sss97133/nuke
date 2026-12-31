@@ -397,6 +397,8 @@ struct IslandBrowse: View {
     @State private var live = IslandLive.shared
     @State private var area = ""
     @State private var search = ""
+    /// How many pieces the words found in the shops, or nil until they answer.
+    @State private var pieces: Int?
     @State private var next: [String:GuideEvent] = [:]
 
     private struct Shelf: Identifiable { let id: String; let places: [IslandPlace] }
@@ -423,16 +425,17 @@ struct IslandBrowse: View {
                 let places = all.filter { (area.isEmpty || $0.area == area) && (term.isEmpty || $0.matches(term)) }
                 if kind == .restaurant && area.isEmpty && term.isEmpty { TablesOpen() }
                 if kind == .shop && term.isEmpty { ShopWindows(shops:places) }
+                if kind == .shop && !term.isEmpty { PieceMatches(term:term,found:$pieces) }
                 ForEach(shelves(places)) { shelf in
                     if !shelf.id.isEmpty { PartHead(shelf.id + " · \(shelf.places.count)") }
                     ForEach(shelf.places) { place in
                         PaperRow(id:"place." + place.id) { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id],under:shelf.id) }
                     }
                 }
-                if places.isEmpty { ContentUnavailableView.search(text:term) }
+                if places.isEmpty && (kind != .shop || pieces == 0) { ContentUnavailableView.search(text:term) }
             }
         }
-        .searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search " + kind.title.lowercased())
+        .searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:kind == .shop ? "Shop or piece":"Search " + kind.title.lowercased())
         .navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible,for:.navigationBar)
         .toolbar {

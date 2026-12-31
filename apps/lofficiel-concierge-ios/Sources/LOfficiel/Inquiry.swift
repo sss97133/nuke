@@ -12,13 +12,14 @@ struct InquiryForm: View {
     let slug: String
     let page: Int
     var productID: String? = nil
+    var priceText: String? = nil
 
     @State private var message = ""
     @State private var sending = false
     @State private var sent = false
     @State private var sendFailed = false
 
-    private var canSend: Bool { !sending && !message.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var canSend: Bool { !sending && (subjectKind == "product" || !message.trimmingCharacters(in: .whitespaces).isEmpty) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -32,7 +33,7 @@ struct InquiryForm: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 60)
             } else {
-                field("Your request", text: $message, axis: .vertical)
+                field(subjectKind == "product" ? "Size, colour, anything else" : "Your request", text: $message, axis: .vertical)
                 // The app's one revenue action must never fail silently
                 // (audit major #1: the catch was only a haptic).
                 if sendFailed {
@@ -67,6 +68,12 @@ struct InquiryForm: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.roomHairline, lineWidth: 1))
         }
     }
+    /// A piece can be asked for without a word: the request says which one, and the price that was shown.
+    private var words: String {
+        let line = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard subjectKind == "product" else { return line }
+        return ["I would like " + subject + (priceText.map { ", " + $0 } ?? ""), line].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
     private func send() {
         sending = true
         Task {
@@ -78,7 +85,7 @@ struct InquiryForm: View {
                     kind: subjectKind, subject: subject,
                     context: IslandRequest.inquiryContext(kind: subjectKind, subject: subject,
                                                           slug: slug, page: page, productID: productID),
-                    message: message)
+                    message: words)
                 if r.status == "unsent" { throw URLError(.cannotConnectToHost) }
                 sent = true; sendFailed = false
             } catch { sendFailed = true }

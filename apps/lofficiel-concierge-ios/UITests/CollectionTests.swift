@@ -1,0 +1,131 @@
+import XCTest
+
+/// A guest finds a piece without knowing its shop, collects it, sees what it all comes to, and asks the house for it.
+/// The shelves are the live ones. The house is closed in these tests, so nothing can be sent.
+final class CollectionTests: XCTestCase {
+    private let app = XCUIApplication()
+
+    private func launch(_ screen: String) {
+        continueAfterFailure = false
+        app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-31"
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-31"
+        app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = screen
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+    }
+    private func capture(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+    private func all(_ prefix: String) -> XCUIElementQuery {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix))
+    }
+    private func search(_ words: String) {
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText(words)
+        XCTAssertTrue(all("piece.card.").firstMatch.waitForExistence(timeout: 20), words)
+    }
+    private func reach(_ element: XCUIElement) {
+        for _ in 0..<9 where !element.isHittable { app.swipeUp() }
+        XCTAssertTrue(element.isHittable, element.debugDescription)
+    }
+
+    func testFromAWordToOneRequest() {
+        launch("search")
+        search("caftan")
+        app.swipeUp()
+        capture("pieces found")
+        let saves = all("piece.save.")
+        for n in 0..<2 {
+            reach(saves.element(boundBy: n))
+            saves.element(boundBy: n).tap()
+            XCTAssertTrue(saves.element(boundBy: n).label.hasPrefix("Remove"), saves.element(boundBy: n).label)
+        }
+        // The piece's own page knows that it is collected.
+        let card = all("piece.card.").element(boundBy: 0)
+        reach(card)
+        card.tap()
+        let collect = app.buttons["piece.collect"].firstMatch
+        XCTAssertTrue(collect.waitForExistence(timeout: 8))
+        XCTAssertEqual(collect.label, "In your collection")
+        sleep(3)
+        capture("a piece")
+        app.swipeDown(velocity: .fast)
+        if collect.exists { app.swipeDown(velocity: .fast) }
+        XCTAssertTrue(collect.waitForNonExistence(timeout: 6))
+
+        app.navigationBars.buttons.firstMatch.tap()
+        let plans = app.tabBars.buttons["Plans"].firstMatch
+        XCTAssertTrue(plans.waitForExistence(timeout: 6))
+        plans.tap()
+        let row = app.buttons["plans.collection"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        reach(row)
+        XCTAssertTrue(row.label.contains("2 pieces"), row.label)
+        capture("plans")
+        row.tap()
+
+        let total = app.staticTexts["collection.total"].firstMatch
+        XCTAssertTrue(total.waitForExistence(timeout: 8))
+        let priced = NSPredicate(format: "label CONTAINS '€'")
+        expectation(for: priced, evaluatedWith: total)
+        waitForExpectations(timeout: 15)
+        sleep(2)
+        capture("the collection")
+
+        app.buttons["collection.request"].firstMatch.tap()
+        let send = app.buttons["collection.send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 8))
+        XCTAssertEqual(send.label, "Save on this phone")
+        // A piece can be left out, and the house is asked for the rest.
+        let pieces = app.switches
+        XCTAssertEqual(pieces.count, 2)
+        capture("the request")
+        send.tap()
+        let result = app.staticTexts["request.result"].firstMatch
+        XCTAssertTrue(result.waitForExistence(timeout: 8))
+        XCTAssertEqual(result.label, "Not sent yet")
+        capture("kept on the phone")
+        app.buttons["request.remove"].firstMatch.tap()
+    }
+
+    func testAShopsShelfCollects() {
+        launch("shopping")
+        let window = all("window.").firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 20))
+        window.tap()
+        let save = all("piece.save.").firstMatch
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        sleep(3)
+        save.tap()
+        XCTAssertTrue(save.label.hasPrefix("Remove"), save.label)
+        capture("a shop's shelf")
+        save.tap()
+        XCTAssertTrue(save.label.hasPrefix("Add"), save.label)
+    }
+
+    func testAnEmptyCollectionLeadsToTheShops() {
+        launch("plans")
+        let row = app.buttons["plans.collection"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        reach(row)
+        capture("plans, nothing collected")
+        row.tap()
+        XCTAssertTrue(app.navigationBars["Shopping"].waitForExistence(timeout: 6))
+    }
+
+    func testWordsNobodySells() {
+        launch("search")
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("zzqx")
+        XCTAssertTrue(app.staticTexts["No Results for “zzqx”"].waitForExistence(timeout: 20))
+        XCTAssertEqual(all("piece.card.").count, 0)
+    }
+}

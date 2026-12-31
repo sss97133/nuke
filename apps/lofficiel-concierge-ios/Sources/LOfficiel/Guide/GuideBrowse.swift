@@ -11,6 +11,7 @@ struct GuideSearch: View {
     @State private var archive: MagazineService.Archive?
     @State private var archiveTerm = ""
     @State private var attempt = 0
+    @State private var pieces: Int?
 
     private struct Lookup: Equatable {
         let term: String
@@ -59,6 +60,7 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
+                if !term.isEmpty { PieceMatches(term:term,found:$pieces) }
                 if !cars.isEmpty {
                     Eyebrow("Rental cars").padding(.vertical,14)
                     Divider()
@@ -144,13 +146,13 @@ struct GuideSearch: View {
                         ProgressView("Searching the magazine…").padding(.vertical,18)
                     }
                 }
-                if matches.isEmpty && issues.isEmpty && places.isEmpty && directory.isEmpty && cars.isEmpty &&
+                if matches.isEmpty && issues.isEmpty && places.isEmpty && directory.isEmpty && cars.isEmpty && (term.isEmpty || pieces == 0) &&
                     (!searchPrint || (result?.pages.isEmpty == true && result?.incomplete == false && !store.shelfError)) {
-                    if term.isEmpty { Text("Search the programme, places, brands and magazine pages.").foregroundStyle(.secondary) }
+                    if term.isEmpty { Text("Search the programme, places, shops and magazine pages.").foregroundStyle(.secondary) }
                     else { ContentUnavailableView.search(text:term) }
                 }
             }.padding(.horizontal,Edition.margin)
-        }.background(Color.roomBackground).searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Brand, artist, place or issue")
+        }.background(Color.roomBackground).searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Piece, brand, place or issue")
             .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.immediately)
             .task(id:lookup) {
@@ -346,6 +348,8 @@ struct GuidePlans: View {
                     PlanIdeas(from:picks.from,ideas:picks.ideas)
                         .id(picks.from.id).padding(.horizontal,Edition.margin).padding(.top,16).padding(.bottom,9)
                 }
+                Divider().padding(.horizontal,Edition.margin)
+                CollectionRow(open:{ store.follow(.collection) },browse:{ store.follow(.browse(.shop)) })
                 Divider().padding(.horizontal,Edition.margin)
                 Button { store.sheet = .consult } label: {
                     HStack {

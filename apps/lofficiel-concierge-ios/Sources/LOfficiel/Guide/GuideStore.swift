@@ -22,6 +22,8 @@ enum GuidePage: Hashable {
     case browse(IslandKind)
     case place(IslandPlace)
     case tables, yachts, cars
+    /// The pieces the guest has saved, and what they come to.
+    case collection
     /// Free villas for a stay: the guest's own, or one around a place.
     case villas(VillaStay)
     case yacht(IslandVessel)
@@ -250,6 +252,8 @@ final class GuideStore {
         case "villas": follow(.villas(villaStay))
         case "yachts": follow(.yachts)
         case "cars": follow(.cars)
+        case "collection": tab = .plans; follow(.collection)
+        case "shopping": follow(.browse(.shop))
         case "detail": if let focus { follow(.event(focus.id)) }
         default: break
         }
