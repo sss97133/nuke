@@ -24,6 +24,7 @@ import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
 import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
+import { recordRevision } from '../_shared/revision.ts';
 import { requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { type HagertySale, type HagertyStatus, hagertyResult, resultColumns, statedFields } from './result.ts';
@@ -994,6 +995,9 @@ Deno.serve(async (req) => {
           const holder = await resolveVinRefusal(supabase, error!, extracted);
           if (!holder) throw new Error(`Failed to insert vehicle: ${insertMsg}`);
           console.log(`[hagerty] VIN already on vehicle ${holder}; resolved to it without writing to it`);
+          // The pair is kept for relinking; poll-listing-feeds does not ask for a filed pair again.
+          await recordRevision(supabase, { url: extracted.url, missing: ['vehicle_link'], reason: 'duplicate_key', next_action: 'relink', raised_by: 'extract-hagerty-listing',
+            detail: { reason: 'vin_on_another_vehicle', vin: extracted.vin, vin_held_by_vehicle_id: holder } });
           vinDuplicate = true;
           matchedBy = 'vin';
           extracted.vehicle_id = holder;

@@ -925,9 +925,10 @@ async function pollFirecrawlHtmlFeed(
         supabase.from("vehicles").select("listing_url").in("listing_url", chunk),
         supabase
           .from("import_queue")
-          .select(nativeDealer || nativeCc ? "listing_url, status, vehicle_id, attempts, max_attempts, next_attempt_at, failure_category, error_message, processed_at, raw_data" : "listing_url, status, vehicle_id, attempts, max_attempts, next_attempt_at, failure_category, processed_at")
+          .select(nativeDealer || nativeCc ? "listing_url, status, vehicle_id, attempts, max_attempts, next_attempt_at, failure_category, error_message, processed_at, raw_data" : "listing_url, status, vehicle_id, attempts, max_attempts, next_attempt_at, failure_category, processed_at, vin_held_by:revision_detail->>vin_held_by_vehicle_id")
           .in("listing_url", chunk)
-          .in("status", ["complete", "skipped", "failed"]),
+          // A lot in revision is known too. Without its row it read as new and was asked for again every day.
+          .in("status", nativeDealer || nativeCc ? ["complete", "skipped", "failed"] : ["complete", "skipped", "failed", "revision"]),
       ]);
       return { known, ledgered };
     }));

@@ -46,7 +46,7 @@ async function read(lot: Record<string, unknown>, cars: Record<string, unknown>[
   return { status: res.status, body, text: JSON.stringify(body), filed: db.revisions().map((r) => [r.p_vehicle_id, r.p_detail.vin_held_by_vehicle_id, r.p_next_action, r.p_detail.reason]) };
 }
 const test = (name: string, fn: () => Promise<void>) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
-const FILED = [[null, HOLDER, 'relink', 'different_car']];
+const FILED = [[null, HOLDER, 'relink', 'different_car']], PAIR = [[null, HOLDER, 'relink', 'vin_on_another_vehicle']];
 
 test('two 1932 Fords with one number are two cars: refused and filed', async () => {
   const r = await read({ year: '1932', make: 'Ford', model: 'Highboy Roadster', vin: 'NCS93689' }, [{ year: 1932, make: 'Ford', model: '3 Window Coupe Custom', vin: 'NCS93689' }]);
@@ -54,9 +54,9 @@ test('two 1932 Fords with one number are two cars: refused and filed', async () 
   assertMatch(r.text, /identity refused/);
 });
 
-test('the same car listed again is resolved to its vehicle, and nothing is written to it', async () => {
+test('the same car listed again is resolved to its vehicle, nothing is written to it, and the pair is filed', async () => {
   const r = await read({ year: '1967', make: 'Chevrolet', model: 'Chevelle Malibu', vin: '136177B176' }, [{ year: 1967, make: 'Chevrolet', model: 'Chevelle Malibu', vin: '136177B176' }]);
-  assertEquals([r.status, r.filed], [200, []], r.text);
+  assertEquals([r.status, r.filed], [200, PAIR], r.text);
   assertMatch(r.text, new RegExp(HOLDER));
 });
 
@@ -80,7 +80,7 @@ test('the guard trigger names a deleted car: the lot is not put on it', async ()
 test('a 17-character VIN still resolves to the car that holds it, whatever the page calls it', async () => {
   const vin = '1G1YY12S645100001';
   const r = await read({ year: '2004', make: 'Chevrolet', model: 'Corvette Z06', vin }, [{ year: 2005, make: 'Chevrolet', model: 'C5', vin }]);
-  assertEquals([r.status, r.filed], [200, []], r.text);
+  assertEquals([r.status, r.filed], [200, PAIR], r.text);
   assertMatch(r.text, new RegExp(HOLDER));
 });
 

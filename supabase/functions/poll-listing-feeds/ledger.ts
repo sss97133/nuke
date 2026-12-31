@@ -123,6 +123,8 @@ export interface LedgerKnown {
   next_attempt_at?: string | null;
   failure_category?: string | null;
   processed_at?: string | null;
+  /** The other vehicle that has the lot's number, when the pair is filed (revision_detail). */
+  vin_held_by?: string | null;
 }
 
 export type LedgerOutcome =
@@ -204,6 +206,9 @@ export function ledgerDecision(
 ): "none" | "settled" | "retry" | "backoff" {
   if (!row) return "none";
   if (row.status === "complete" || row.status === "skipped") return "settled";
+  // In revision (the daily landing check raises it): a filed pair waits for a relink, which another read of the page cannot
+  // give, and used-up attempts stay used up. Anything else is asked again as before.
+  if (row.status === "revision") return row.vin_held_by || Number(row.attempts ?? 0) >= maxAttemptsOf(row) ? "settled" : "none";
   if (row.status !== "failed") return "none";
   if (Number(row.attempts ?? 0) >= maxAttemptsOf(row)) return "settled";
   const next = row.next_attempt_at ? Date.parse(row.next_attempt_at) : NaN;
