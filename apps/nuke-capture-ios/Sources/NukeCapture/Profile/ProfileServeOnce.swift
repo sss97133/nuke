@@ -58,7 +58,7 @@ struct ProfilePhotoRecordView: View {
                         Text(sync.map { $0.filed_total.formatted() } ?? "unknown").monospacedDigit()
                     }
                 }
-                NavigationLink { AnalyzedPhotosView(userId: userId) } label: {
+                NavigationLink { AnalyzedPhotosView(userId: userId, analyzedTotal: sync?.analyzed_total) } label: {
                     LabeledContent("Analyzed") {
                         Text(sync.map { $0.analyzed_total.formatted() } ?? "unknown").monospacedDigit()
                     }

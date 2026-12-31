@@ -19,9 +19,10 @@
 import SwiftUI
 
 /// get_user_analyzed_photos named params (mixed types → a struct, not [String:String]).
-private struct AnalyzedPhotosParams: Encodable {
+struct AnalyzedPhotosParams: Encodable {
     let p_user_id: String
     let p_limit: Int
+    let p_offset: Int
 }
 
 // ─── The analyzed-photo row (1:1 with the RPC element shape) ──────────────────
@@ -41,6 +42,36 @@ struct AnalyzedPhoto: Decodable, Identifiable {
     let components: [String]?
     let analyzed_at: String?
     let analyzed_by: String?
+}
+
+/// The pages read so far. The offset counts the rows the server sent; a photo already shown (the list moved between
+/// two reads) is not shown twice.
+struct AnalyzedPhotoPages {
+    static let size = 500
+    /// The next page is read when one of the last photos comes on screen: twenty rows before the end.
+    static let lookahead = 60
+
+    private(set) var photos: [AnalyzedPhoto] = []
+    private(set) var offset = 0
+    private(set) var more = true
+    private var seen: Set<UUID> = []
+    private var nearEnd: Set<UUID> = []
+
+    /// Returns whether the page brought a photo that was not here yet.
+    @discardableResult
+    mutating func append(_ page: [AnalyzedPhoto], size: Int = Self.size) -> Bool {
+        offset += page.count
+        more = page.count == size
+        let new = page.filter { seen.insert($0.id).inserted }
+        photos += new
+        nearEnd = Set(photos.suffix(Self.lookahead).map(\.id))
+        return !new.isEmpty
+    }
+
+    func wantsMore(at id: UUID) -> Bool { more && nearEnd.contains(id) }
+
+    /// The server's total while pages are left, the photos themselves once all are here. Nil when neither is known.
+    func total(_ reported: Int?) -> Int? { more ? reported.map { max($0, photos.count) } : photos.count }
 }
 
 // ─── The deep-analysis verdict (1:1 with get_image_deep_analysis) ─────────────
@@ -82,11 +113,14 @@ struct ImageDeepAnalysis: Decodable {
 // ─── The grid (contact sheet) ────────────────────────────────────────────────
 
 /// Loads the owner's analyzed photos and lays them out as a square 3-up contact
-/// sheet. Same init shape ProfileTab calls: AnalyzedPhotosView(userId:).
+/// sheet, a page at a time as the person scrolls. `analyzedTotal` is the count on the row that opened it.
 struct AnalyzedPhotosView: View {
     let userId: String
+    var analyzedTotal: Int? = nil
 
-    @State private var photos: [AnalyzedPhoto] = []
+    @State private var pages = AnalyzedPhotoPages()
+    @State private var loadingMore = false
+    @State private var moreFailed = false
     @State private var loaded = false
     @State private var loadError: String?
     @State private var failureText: String?
@@ -98,9 +132,9 @@ struct AnalyzedPhotosView: View {
     var body: some View {
         ScrollView {
             // Subheader: the count this screen is the evidence for.
-            if loaded && !photos.isEmpty {
+            if loaded, !pages.photos.isEmpty, let total = pages.total(analyzedTotal) {
                 HStack {
-                    Text("\(photos.count) analyzed")
+                    Text("\(total.formatted()) analyzed")
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
@@ -133,7 +167,7 @@ struct AnalyzedPhotosView: View {
                         .buttonStyle(.borderedProminent)
                 }
                 .padding(.top, 32)
-            } else if photos.isEmpty {
+            } else if pages.photos.isEmpty {
                 ContentUnavailableView(
                     "No analyzed photos yet",
                     systemImage: "sparkles",
@@ -142,20 +176,29 @@ struct AnalyzedPhotosView: View {
                 .padding(.top, 32)
             } else {
                 LazyVGrid(columns: columns, spacing: 2) {
-                    ForEach(photos) { photo in
+                    ForEach(pages.photos) { photo in
                         Button { selected = photo } label: {
                             AnalyzedGridCell(url: NukeImage.thumb(photo.thumb ?? photo.url, width: 200))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Open analyzed photo")
+                        .onAppear { if !moreFailed, pages.wantsMore(at: photo.id) { Task { await loadMore() } } }
                     }
                 }
                 .padding(.horizontal, 2)
+
+                if moreFailed {
+                    Button("Retry") { Task { await loadMore() } }
+                        .buttonStyle(.borderedProminent)
+                        .padding(.vertical, 16)
+                } else if pages.more {
+                    ProgressView().padding(.vertical, 16)
+                }
             }
         }
         .navigationTitle("Analyzed")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
+        .task { if pages.photos.isEmpty { await load() } }   // coming back keeps the pages and the place
         .fullScreenCover(item: $selected) { photo in
             AnalyzedEvidenceView(photo: photo)
         }
@@ -169,21 +212,39 @@ struct AnalyzedPhotosView: View {
         }
         loadError = nil   // clear so a successful retry leaves the error branch
         do {
-            // SETOF rows → decode the array directly (NOT array-of-array).
-            // p_limit raised past the default 120 so the grid count matches the
-            // ANALYZED headline (get_user_analyzed_count) — one concept, one number.
-            let rows: [AnalyzedPhoto] = try await SupabaseService.client
-                .rpc("get_user_analyzed_photos",
-                     params: AnalyzedPhotosParams(p_user_id: userId, p_limit: 500))
-                .execute()
-                .value
-            photos = rows
+            var first = AnalyzedPhotoPages()
+            first.append(try await read(offset: 0))
+            pages = first
+            moreFailed = false
         } catch {
             loadError = "Couldn't load analyzed photos"
             failureText = ReadFailure.text(error)
             NSLog("NukeCapture analyzed photos failed: %@", String(describing: error))
         }
         loaded = true   // flip regardless — stops the infinite spinner
+    }
+
+    private func loadMore() async {
+        guard pages.more, !loadingMore else { return }
+        loadingMore = true
+        moreFailed = false
+        defer { loadingMore = false }
+        do {
+            // A page can hold only photos already shown; read on until one is new or the list ends.
+            while pages.more, !pages.append(try await read(offset: pages.offset)) {}
+        } catch {
+            moreFailed = true
+            NSLog("NukeCapture analyzed photos page failed: %@", String(describing: error))
+        }
+    }
+
+    /// SETOF rows → decode the array directly (NOT array-of-array).
+    private func read(offset: Int) async throws -> [AnalyzedPhoto] {
+        try await SupabaseService.client
+            .rpc("get_user_analyzed_photos",
+                 params: AnalyzedPhotosParams(p_user_id: userId, p_limit: AnalyzedPhotoPages.size, p_offset: offset))
+            .execute()
+            .value
     }
 
 }
