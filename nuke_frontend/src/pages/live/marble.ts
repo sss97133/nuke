@@ -80,8 +80,6 @@ export class Marble {
     for (let k = 0; k < 6; k++) this.V[k] += this.side * f * 1.3 * Math.sin((k + 1) * Math.PI * (.2 + .6 * size)) / (1 + k * .42);
     this.hit = Math.min(1.15, this.hit + .35 + f * .4); if (hot) this.heat = Math.min(1.12, this.heat + .5); this.pace = Math.min(1, this.pace + .16);
   }
-  /** Give the graphics context back; a page may hold only so many. */
-  end() { this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
   frame(dt: number) {
     for (let n = Math.max(1, Math.ceil(dt / .008)), h = dt / n; n--;) { this.ph += h; for (let k = 0; k < 6; k++) { this.V[k] += h * (-W[k] * W[k] * this.M[k] - 2 * G[k] * this.V[k]); this.M[k] += h * this.V[k]; } }
     this.hit *= Math.exp(-dt * 2.4); this.heat += (.22 - this.heat) * (1 - Math.exp(-dt * .5)); this.pace *= Math.exp(-dt * .12);
