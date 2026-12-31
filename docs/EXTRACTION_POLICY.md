@@ -61,7 +61,7 @@ VERIFIED_SOURCES_ONLY=1 ./scripts/verified-extraction-run.sh 6
 - niche-builder-extractor, backfill-broadarrow-full
 - smart-queue-worker.sh when it routes to extract-vehicle-data-ai / extract-cars-and-bids-core / import-pcarmarket-listing
 
-For batch processing import_queue, use **Playwright** (autonomous-playwright-extractor, playwright-single-worker, run-playwright-queue) so no Firecrawl credits are spent.
+For batch processing import_queue, use **Playwright** (autonomous-playwright-extractor, playwright-single-worker, run-playwright-queue) so no Firecrawl credits are spent. playwright-single-worker and playwright-parallel-sources refuse to start without `--overwrite-sale-prices`: they put the first "SOLD $" amount of a page over a car's recorded sale price.
 
 ## Firecrawl for C&B, PCarMarket, Hemmings (controlled use)
 
