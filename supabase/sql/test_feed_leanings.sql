@@ -1,5 +1,6 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_feed_leanings -f this-file.sql
--- Contract for 20270101001500_feed_leanings.sql: a person's pauses become one leaning per decade, measured against their
+-- Contract for 20270101001500_feed_leanings.sql and for 20270101002500_feed_leanings_out.sql, which took it back out the same
+-- day (its header says why; the functions are not live). A person's pauses become one leaning per decade, measured against their
 -- own usual look and pulled toward neutral; several pauses on a car are one look, a pause counts at most a minute, a group
 -- needs five cars; a moment sees only what came before it; a person gets their own rows, a visitor none.
 -- guardrail-allow(center-key-fk): feed_signals.vehicle_id: synthetic fixture table in a disposable test database
@@ -105,8 +106,13 @@ RESET ROLE;
 \quit 3
 \endif
 
--- the undo takes both away and leaves the signals
+-- 20270101002500 takes both away again and leaves the signals; the first migration brings them back, its own undo takes them too
 SELECT count(*) AS kept FROM public.feed_signals \gset
+\ir ../migrations/20270101002500_feed_leanings_out.sql
+SELECT pg_temp.ok('both functions are out and no signal is', to_regprocedure('public.my_feed_leanings()') IS NULL
+  AND to_regprocedure('public.feed_leanings(uuid,timestamptz)') IS NULL AND (SELECT count(*) FROM public.feed_signals) = :kept);
+\ir ../migrations/20270101001500_feed_leanings.sql
+SELECT pg_temp.ok('they can come back', (SELECT count(*) = 2 FROM public.feed_leanings(pg_temp.i(1))));
 \ir ../rollbacks/20270101001500_feed_leanings_down.sql
 SELECT pg_temp.ok('the undo takes both functions and no signal', to_regprocedure('public.my_feed_leanings()') IS NULL
   AND to_regprocedure('public.feed_leanings(uuid,timestamptz)') IS NULL AND (SELECT count(*) FROM public.feed_signals) = :kept);
