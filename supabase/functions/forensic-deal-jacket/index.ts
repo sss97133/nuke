@@ -525,6 +525,26 @@ async function extractWithXAI(imageUrl: string, apiKey: string): Promise<any> {
 
 // ─── MAIN HANDLER ─────────────────────────────────────────────────────────────
 
+/**
+ * The whole paper is about to be written on its photo, names and amounts included, and a photo is as open as its car. So a photo somebody sent in is closed
+ * to strangers first, by the one writer of that flag, and nothing is stored when it refuses. A picture that stands on a public page, by the address it was found
+ * at or by the listing it came from, stays as it is; the database tells which (is_external does not: a photo sent in by its link carries it too). No answer: it closes.
+ */
+async function closePaperPhoto(supabase: any, imageId: string, photo: { source: string | null; source_url: string | null; image_url: string | null }) {
+  const { data: onPage } = await supabase.rpc("is_public_page", { p_url: photo.source_url });
+  if (onPage === true) return;
+  const { data: origin } = await supabase.rpc("classify_image_origin", { p_source: photo.source, p_url: photo.image_url });
+  if (origin === "listing") return;
+  const { error } = await supabase.rpc("set_image_sensitivity", {
+    p_image_ids: [imageId],
+    p_sensitive: true,
+    p_sensitive_type: "document",
+    p_reason: "forensic-deal-jacket: a dealer's paper, read whole",
+    p_actor_user_id: null,
+  });
+  if (error) throw new Error(`the photo of the paper could not be closed: ${error.message}`);
+}
+
 Deno.serve(async (req) => {
   // Writes are never anonymous: service key, signed-in user, or nothing (P0.2, 2026-09-27).
   const denied = await requireWriteAuth(req);
@@ -679,17 +699,19 @@ Deno.serve(async (req) => {
 
       // Store if requested
       if (store_results && imgId !== "manual") {
-        const { data: currentImg } = await supabase
+        const { data: currentImg, error: notRead } = await supabase
           .from("vehicle_images")
-          .select("ai_extractions")
+          .select("ai_extractions, source, source_url, image_url")
           .eq("id", imgId)
           .single();
+        if (notRead) throw new Error(`the photo of the paper could not be read: ${notRead.message}`);
+        await closePaperPhoto(supabase, imgId, currentImg);
 
         const existingExtractions = (currentImg?.ai_extractions || []).filter(
           (e: any) => e.type !== "forensic_deal_jacket"
         );
 
-        await supabase
+        const { error: notStored } = await supabase
           .from("vehicle_images")
           .update({
             category: "documentation",
@@ -708,6 +730,7 @@ Deno.serve(async (req) => {
             ai_last_scanned: new Date().toISOString(),
           })
           .eq("id", imgId);
+        if (notStored) throw new Error(`the reading was not stored with its photo: ${notStored.message}`);
 
         if (vId) {
           const { data: vehicle } = await supabase
@@ -717,18 +740,8 @@ Deno.serve(async (req) => {
             .single();
 
           const meta = vehicle?.origin_metadata || {};
-          meta.deal_jacket_forensics = {
-            image_id: imgId,
-            analyzed_at: new Date().toISOString(),
-            stock_number: extraction?.deal_header?.stock_number,
-            sold_date: extraction?.deal_header?.sold_date,
-            sale_price: extraction?.sale?.sale_price,
-            total_cost: extraction?.profit?.total_cost,
-            reported_profit: extraction?.profit?.final_gross_profit,
-            adjusted_profit: forensicSummary.true_profit_estimate,
-            expense_count: reconItems.length,
-            red_flag_count: forensicSummary.red_flags.length,
-          };
+          // Anyone may read the car, not the paper: the reading stays with the photo, just written above.
+          meta.deal_jacket_forensics = { image_id: imgId, analyzed_at: new Date().toISOString() };
 
           await supabase.from("vehicles").update({ origin_metadata: meta }).eq("id", vId);
         }
@@ -862,17 +875,19 @@ Deno.serve(async (req) => {
         // ── Store results ──
         if (store_results && img.id !== "manual") {
           // Append to ai_extractions array
-          const { data: currentImg } = await supabase
+          const { data: currentImg, error: notRead } = await supabase
             .from("vehicle_images")
-            .select("ai_extractions")
+            .select("ai_extractions, source, source_url, image_url")
             .eq("id", img.id)
             .single();
+          if (notRead) throw new Error(`the photo of the paper could not be read: ${notRead.message}`);
+          await closePaperPhoto(supabase, img.id, currentImg);
 
           const existingExtractions = (currentImg?.ai_extractions || []).filter(
             (e: any) => e.type !== "forensic_deal_jacket"
           );
 
-          await supabase
+          const { error: notStored } = await supabase
             .from("vehicle_images")
             .update({
               category: "documentation", // fix miscategorization
@@ -894,8 +909,9 @@ Deno.serve(async (req) => {
               ai_last_scanned: new Date().toISOString(),
             })
             .eq("id", img.id);
+          if (notStored) throw new Error(`the reading was not stored with its photo: ${notStored.message}`);
 
-          // Also store on vehicle origin_metadata
+          // The car keeps which photo was read and when. Anyone may read the car, not the paper: the reading stays with the photo, just written above.
           if (img.vehicle_id) {
             const { data: vehicle } = await supabase
               .from("vehicles")
@@ -904,24 +920,7 @@ Deno.serve(async (req) => {
               .single();
 
             const meta = vehicle?.origin_metadata || {};
-            meta.deal_jacket_forensics = {
-              image_id: img.id,
-              analyzed_at: new Date().toISOString(),
-              stock_number: extraction?.deal_header?.stock_number,
-              sold_date: extraction?.deal_header?.sold_date,
-              sale_price: extraction?.sale?.sale_price,
-              total_cost: extraction?.profit?.total_cost,
-              reported_profit: extraction?.profit?.final_gross_profit,
-              adjusted_profit: forensicSummary.true_profit_estimate,
-              expense_count: reconItems.length,
-              verified_expenses: forensicSummary.expense_breakdown.verified,
-              suspicious_expenses:
-                forensicSummary.expense_breakdown.suspicious +
-                forensicSummary.expense_breakdown.unverified,
-              red_flag_count: forensicSummary.red_flags.length,
-              validation_items_needed:
-                forensicSummary.validation_needed.length,
-            };
+            meta.deal_jacket_forensics = { image_id: img.id, analyzed_at: new Date().toISOString() };
 
             await supabase
               .from("vehicles")

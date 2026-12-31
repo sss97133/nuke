@@ -75,7 +75,6 @@ async function resolveVehicle(data: any): Promise<{ vehicleId: string | null; cr
         vin: vin.length >= 11 ? vin : null,
         color: data.color || data.exterior_color || null,
         source: "deal_jacket_ocr",
-        sale_price: data.sale_price || null,
       })
       .select("id")
       .single();
@@ -88,7 +87,7 @@ async function resolveVehicle(data: any): Promise<{ vehicleId: string | null; cr
   return { vehicleId: null, created: false, confidence: 0 };
 }
 
-async function enrichVehicle(vehicleId: string, data: any, docType: string) {
+async function enrichVehicle(vehicleId: string, data: any, docType: string, dealDocumentId: string | null) {
   const updates: Record<string, any> = {};
 
   const vin = normalizeVin(data.vin) ?? "";
@@ -100,9 +99,9 @@ async function enrichVehicle(vehicleId: string, data: any, docType: string) {
   const mileage = data.odometer || data.mileage || data.odometer_reading;
   if (mileage) updates.mileage = Number(mileage);
   if (data.color) updates.color = data.color;
-  if (data.sale_price) updates.sale_price = Number(data.sale_price);
 
-  // Store extraction source in origin_metadata
+  // Anyone may read the car, not the paper: the car keeps which document was read and when. The price, the names and the stock number stay in the
+  // observations generateObservations files under the paper's own source, and that source's label decides who reads them.
   const { data: existing } = await supabase
     .from("vehicles")
     .select("origin_metadata")
@@ -113,10 +112,7 @@ async function enrichVehicle(vehicleId: string, data: any, docType: string) {
   if (!meta.deal_jacket_ocr) meta.deal_jacket_ocr = {};
   meta.deal_jacket_ocr[docType] = {
     extracted_at: new Date().toISOString(),
-    ...(data.sale_price && { sale_price: data.sale_price }),
-    ...(data.buyer_name && { buyer_name: data.buyer_name }),
-    ...(data.seller_name && { seller_name: data.seller_name }),
-    ...(data.stock_number && { stock_number: data.stock_number }),
+    ...(dealDocumentId && { deal_document_id: dealDocumentId }),
   };
   updates.origin_metadata = meta;
 
@@ -524,7 +520,7 @@ Deno.serve(async (req) => {
     const vehicleId = vehicleResult.vehicleId;
 
     if (vehicleId && !vehicleResult.created) {
-      await enrichVehicle(vehicleId, data, document_type);
+      await enrichVehicle(vehicleId, data, document_type, deal_document_id ?? null);
     }
 
     // Link deal_documents.vehicle_id if we have a vehicle_detail match
