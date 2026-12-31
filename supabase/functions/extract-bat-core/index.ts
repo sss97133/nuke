@@ -71,6 +71,7 @@ import { staleClosedSnapshot } from "./staleSnapshot.ts";
 import { fileBoardRecord, liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
 import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { auctionClose, planEndRows, writtenBeforeItsEnd, wrongCurrency, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
+import { soldClosingBid } from "./closingBid.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
 import { loadDescriptionInput, descriptionInputFingerprint, descriptionPreview } from "../discover-description-data/descriptionInput.ts";
 import { handoffBatLiveCollection } from "./liveStream.ts";
@@ -1390,7 +1391,6 @@ Deno.serve(async (req) => {
       if (auction.sold) {
         essentials.sale_price = auction.saleAmount ?? pageMoney.saleAmount ?? essentials.sale_price;
         essentials.buyer_username = auction.buyer ?? essentials.buyer_username;
-        essentials.high_bid = auction.highBid ?? essentials.high_bid ?? essentials.sale_price;
         essentials.reserve_status = auction.soldAfterReserveNotMet
           ? "reserve_not_met"
           : (essentials.reserve_status === "reserve_not_met" ? "reserve_met" : essentials.reserve_status);
@@ -1416,6 +1416,7 @@ Deno.serve(async (req) => {
     }
     // buyer only on a sold lot
     const saleNow = Number(essentials.sale_price) > 0;
+    if (saleNow) essentials.high_bid = soldClosingBid(auction, Number(essentials.sale_price));
     if (!saleNow) essentials.buyer_username = null;
     // a 17-character VIN must pass its check digit; a failing one is kept as a receipt, never written
     const vinRejected = vinCheckDigitOk(essentials.vin) === false ? String(essentials.vin) : null;
@@ -1932,12 +1933,8 @@ Deno.serve(async (req) => {
           updatePayload.sale_price = extractedSalePrice;
         }
 
-        // When sold, high_bid is the closing bid — equal to the price unless the seller accepted a
-        // post-auction offer (then the record's price beats the bid; v4).
-        const soldHighBid = hasExtractedBid ? extractedHighBid : extractedSalePrice;
-        if (!existingHighBid || existingHighBid !== soldHighBid) {
-          updatePayload.high_bid = soldHighBid;
-        }
+        // When sold, high_bid is the closing bid (soldClosingBid); not on record leaves the car's own value.
+        if (hasExtractedBid && existingHighBid !== extractedHighBid) updatePayload.high_bid = extractedHighBid;
 
         // Make the vehicle row consistent (some UIs fall back to vehicles.* if vehicle_events is blocked by RLS).
         updatePayload.sale_status = "sold";

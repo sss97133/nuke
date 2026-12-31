@@ -274,6 +274,37 @@ DO $$ DECLARE r record; BEGIN
   PERFORM pg_temp.ok('the daily count reads it', r.left_n = 7 AND r.of_n = 7);
 END $$;
 
+-- The last bid of a sold lot (20261231161900_bat_last_bid_on_sold_lot.sql).
+CREATE FUNCTION pg_temp.bids(n integer) RETURNS text LANGUAGE sql STABLE AS $$
+  SELECT concat_ws('|', sale_price, high_bid) FROM vehicles WHERE id = pg_temp.u(n) $$;
+CREATE FUNCTION pg_temp.sold(n integer, p_car_bid integer, p_reserve text, p_event_bid numeric, p_price numeric, p_raw jsonb) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
+  INSERT INTO vehicles (id, sale_price, sale_date, sale_status, auction_outcome, reserve_status, high_bid, listing_url)
+  VALUES (pg_temp.u(n), p_price, '2025-01-21', 'sold', 'sold', p_reserve, p_car_bid, 'https://bringatrailer.com/listing/bid-' || n);
+  INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, high_bid, winning_bid, raw_data, auction_end_date)
+  VALUES (pg_temp.e(n), pg_temp.u(n), 'bat', 'https://bringatrailer.com/listing/bid-' || n, 'sold', p_event_bid, p_price, p_raw, '2025-01-21 20:37Z'); END $$;
+SELECT pg_temp.sold(40, 8400, 'reserve_not_met', 10500, 10500, '{"reserve_result":{"amount":8400}}');
+SELECT pg_temp.sold(41, 6000, 'reserve_met', 500000, 6000, '{}');
+SELECT pg_temp.ok('before: a sale after the close raises the last bid to the price', pg_temp.bids(40) = '10500|10500');
+SELECT pg_temp.ok('before: another lot''s bid lands on the car', pg_temp.bids(41) = '6000|500000');
+\ir ../migrations/20261231161900_bat_last_bid_on_sold_lot.sql
+\ir ../migrations/20261231161900_bat_last_bid_on_sold_lot.sql
+SELECT pg_temp.sold(42, 8400, 'reserve_not_met', 10500, 10500, '{"reserve_result":{"amount":8400}}');
+SELECT pg_temp.ok('a sale after the close keeps what the auction closed at', pg_temp.bids(42) = '10500|8400');
+SELECT pg_temp.sold(43, NULL, 'reserve_not_met', 10500, 10500, '{"reserve_result":{"amount":8400}}');
+SELECT pg_temp.ok('and fills it from the lot row when the car has none', pg_temp.bids(43) = '10500|8400');
+SELECT pg_temp.sold(44, 8400, 'reserve_not_met', 10500, 10500, '{}');
+SELECT pg_temp.ok('closing amount not on record: the car''s last bid stays', pg_temp.bids(44) = '10500|8400');
+SELECT pg_temp.sold(45, 6000, 'reserve_met', 500000, 6000, '{}');
+SELECT pg_temp.ok('another lot''s bid on the row never reaches the car', pg_temp.bids(45) = '6000|6000');
+SELECT pg_temp.sold(46, 58000, 'reserve_met', 58000, 65500, '{}');
+SELECT pg_temp.ok('an earlier lot''s bid is raised to the price of the lot that sold', pg_temp.bids(46) = '65500|65500');
+INSERT INTO vehicles (id, sale_status, high_bid, listing_url) VALUES (pg_temp.u(47), 'ended', 350000, 'https://bringatrailer.com/listing/bid-47');
+INSERT INTO auction_events (id, vehicle_id, source, source_url, outcome, high_bid, raw_data, auction_end_date)
+  VALUES (pg_temp.e(47), pg_temp.u(47), 'bat', 'https://bringatrailer.com/listing/bid-47', 'reserve_not_met', 430000, '{}', '2025-01-21 20:37Z');
+SELECT pg_temp.ok('an unsold lot still raises the last bid to its close', (SELECT high_bid = 430000 AND sale_price IS NULL FROM vehicles WHERE id = pg_temp.u(47)));
+\ir ../rollbacks/20261231161900_bat_last_bid_on_sold_lot_down.sql
+SELECT pg_temp.ok('its rollback is the body before it', pg_get_functiondef('public.project_bat_result_to_vehicle(uuid,boolean,text)'::regprocedure) NOT LIKE '%v_closed%');
+
 \ir ../rollbacks/20261231134500_keep_cited_sale_down.sql
 UPDATE vehicles SET sale_price = 6 WHERE id = pg_temp.u(7);
 SELECT pg_temp.ok('the rollback opens it again and keeps the log', pg_temp.car(7) = '6|2024-01-05|sold' AND (SELECT count(*) > 0 FROM cited_sale_refusals));
