@@ -31,7 +31,7 @@ AS $function$
     else null end
 $function$;
 COMMENT ON FUNCTION public.image_stage_legacy_version(text, jsonb) IS NULL;
-UPDATE public.image_pipeline_stages SET daily_cap = NULL, live_min_reserved = 0 WHERE stage = 'classifier' AND daily_cap = 10000 AND live_min_reserved = 9800;
+UPDATE public.image_pipeline_stages SET daily_cap = NULL, live_min_reserved = 0 WHERE stage = 'classifier' AND daily_cap = 10000 AND live_min_reserved = 9960;
 UPDATE public.platform_config SET config_value = jsonb_set(config_value, '{max_open}', '300') WHERE config_key = 'image_stage_reconciler' AND config_value -> 'max_open' = '500';
 UPDATE public.done_checks SET closed_at = now(), closed_reason = 'The migration that added it was rolled back.'
  WHERE key = 'failed-first-readings-read-again' AND closed_at IS NULL;

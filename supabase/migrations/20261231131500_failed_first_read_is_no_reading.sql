@@ -11,12 +11,13 @@
 -- 1. image_stage_legacy_version(text, jsonb): a classification whose description is a failure
 --    (photo_classifier_description_is_failed) names no version. image_stage_gaps then answers 'missing', and the queue's own walk
 --    and enqueue_first_read take the photo. A photo closed by policy stays closed. No photo row is written here.
--- 2. image_pipeline_stages, row classifier: daily_cap 10000 with live_min_reserved 9800, so at most 200 old photos a day are read.
---    The reader runs on the owner's Claude plan, and a backlog without a bound has used that plan up before. New photos do not
---    count against it: the reader itself starts at most 360 an hour, and takes one new and one old in turn.
--- 3. platform_config 'image_stage_reconciler'.max_open, 300 to 500: the day's 200 old photos get places of their own in the queue.
+-- 2. image_pipeline_stages, row classifier: daily_cap 10000 with live_min_reserved 9960, so at most 40 old photos a day are read.
+--    The reader runs on the owner's Claude plan, and a backlog without a bound has used that plan up before: the number
+--    starts small, and a later migration raises it. New photos do not count against it: the reader itself starts at most 360
+--    an hour, and takes one new and one old in turn. A photo put forward by name (enqueue_first_read) goes before the walk's.
+-- 3. platform_config 'image_stage_reconciler'.max_open, 300 to 500: old photos get places of their own in the queue, also the named ones.
 --    A new photo that finds the queue full goes to the metered reader (trigger_photo_pipeline_orchestrator), and an hour has
---    brought more than a hundred new photos. With this, new photos keep the 300 places they have today.
+--    brought more than a hundred new photos. With this, new photos keep at least the 300 places they have today.
 -- 4. done_checks 'failed-first-readings-read-again' counts what is left, once a day.
 --
 -- Tables touched: image_pipeline_stages (one row), platform_config (one row), done_checks (one row).
@@ -71,12 +72,12 @@ COMMENT ON FUNCTION public.image_stage_legacy_version(text, jsonb) IS
   'Names the finished output a photo''s own metadata holds for a stage, or NULL when there is none. A classification whose description is a failure (photo_classifier_description_is_failed) is none: the photo is still due its first reading. A read, not a receipt. 20261113110000, 20261231131500.';
 
 -- a number a person has set since stays
-UPDATE public.image_pipeline_stages SET daily_cap = 10000, live_min_reserved = 9800 WHERE stage = 'classifier' AND daily_cap IS NULL;
+UPDATE public.image_pipeline_stages SET daily_cap = 10000, live_min_reserved = 9960 WHERE stage = 'classifier' AND daily_cap IS NULL;
 UPDATE public.platform_config SET config_value = jsonb_set(config_value, '{max_open}', '500') WHERE config_key = 'image_stage_reconciler' AND config_value -> 'max_open' = '300';
 
 INSERT INTO public.done_checks (key, expectation, count_sql, said_done_in) VALUES (
   'failed-first-readings-read-again',
-  'Every photo whose first reading failed, and was counted as done, has been read again. At most 200 a day (image_pipeline_stages, classifier).',
+  'Every photo whose first reading failed, and was counted as done, has been read again. How many a day: image_pipeline_stages, classifier.',
   $sql$SELECT count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM public.image_descriptions g WHERE g.image_id = d.image_id AND g.description_type = 'classifier_v2' AND NOT g.is_superseded)) AS left_n, count(*) AS of_n
         FROM public.image_descriptions d JOIN public.vehicle_images v ON v.id = d.image_id
         WHERE d.description_type = 'classifier_v2_retired' AND public.photo_classifier_description_is_failed(d.description)

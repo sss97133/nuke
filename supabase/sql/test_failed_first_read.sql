@@ -94,10 +94,10 @@ SELECT pg_temp.ok(NOT has_function_privilege('anon', 'public.image_stage_legacy_
   AND NOT has_function_privilege('authenticated', 'public.image_stage_legacy_version(text,jsonb)', 'execute')
   AND has_function_privilege('service_role', 'public.image_stage_legacy_version(text,jsonb)', 'execute'), 'after: still for the service role only');
 
--- ===== the bound: 200 old photos a day, and new ones are not held
-SELECT pg_temp.ok((SELECT daily_cap = 10000 AND live_min_reserved = 9800 AND backfill_daily_cap = 200 FROM image_pipeline_stages WHERE stage = 'classifier')
-  AND NOT EXISTS (SELECT 1 FROM image_pipeline_stages WHERE stage <> 'classifier' AND daily_cap = 10000), 'bound: the classifier row alone, 200 for old photos');
-SELECT pg_temp.ok((SELECT pg_temp.room() - backfill_daily_cap = 300 FROM image_pipeline_stages WHERE stage = 'classifier'), 'room: a day''s old photos leave new ones the 300 places they had');
+-- ===== the bound: 40 old photos a day, and new ones are not held
+SELECT pg_temp.ok((SELECT daily_cap = 10000 AND live_min_reserved = 9960 AND backfill_daily_cap = 40 FROM image_pipeline_stages WHERE stage = 'classifier')
+  AND NOT EXISTS (SELECT 1 FROM image_pipeline_stages WHERE stage <> 'classifier' AND daily_cap = 10000), 'bound: the classifier row alone, 40 for old photos');
+SELECT pg_temp.ok((SELECT pg_temp.room() - 200 = 300 AND backfill_daily_cap <= 200 FROM image_pipeline_stages WHERE stage = 'classifier'), 'room: up to 200 old photos in the queue leave new ones the 300 places they had');
 UPDATE image_pipeline_stages SET daily_cap = 12, live_min_reserved = 10 WHERE stage = 'classifier';   -- two old photos a day, for the test
 SELECT pg_temp.walk();
 SELECT pg_temp.ok(pg_temp.queued() = ARRAY[6001, 6002], 'walk: the oldest two of five are queued, and none that may not be read');
@@ -123,6 +123,15 @@ UPDATE image_stage_work SET not_before = now() WHERE not_before > now();
 CREATE TEMP TABLE day2 AS SELECT * FROM pg_temp.hand_out(20);
 SELECT pg_temp.ok((SELECT array_agg(photo || '/' || lane) FROM day2) = ARRAY['6003/backfill'], 'claim: the next day it is read');
 
+-- ===== more photos put forward by name than a day takes: they go first, and the walk adds no other
+UPDATE image_stage_work SET claimed_at = claimed_at - interval '1 day' WHERE claimed_at IS NOT NULL;
+SELECT pg_temp.mk(6030 + k, usr => pg_temp.her(), age => interval '31 days', meta => pg_temp.failed()) FROM generate_series(1, 3) k;   -- older, so first in the walk's own order
+SELECT pg_temp.ok((SELECT sum(public.enqueue_first_read(pg_temp.img(n))) FROM unnest(ARRAY[6004, 6005, 6031]) n) = 3, 'three are put forward, a day takes two');
+SELECT pg_temp.walk();
+SELECT pg_temp.ok(pg_temp.queued() = ARRAY[6004, 6005, 6031], 'walk: adds no other while the named ones fill the day');
+CREATE TEMP TABLE day3 AS SELECT * FROM pg_temp.hand_out(20);
+SELECT pg_temp.ok((SELECT array_agg(photo || '/' || lane ORDER BY photo) FROM day3) = ARRAY['6004/backfill', '6005/backfill'] AND pg_temp.queued() = ARRAY[6031], 'claim: the first two named today, the third waits for the next day');
+
 -- ===== what is left is counted from the rows
 INSERT INTO image_descriptions (id, image_id, description, description_type, source, source_version)
   SELECT gen_random_uuid(), pg_temp.img(n), 'Classification failed: Gemini API error: 429', 'classifier_v2_retired', 'photo-pipeline-classifier', 'legacy' FROM unnest(ARRAY[6001, 6002, 6003, 6007, 6008, 6009, 6010]) n;
@@ -138,7 +147,7 @@ UPDATE image_pipeline_stages SET daily_cap = 5000, live_min_reserved = 4900 WHER
 SELECT pg_temp.room(400);
 \ir ../migrations/20261231131500_failed_first_read_is_no_reading.sql
 SELECT pg_temp.ok((SELECT daily_cap = 5000 AND live_min_reserved = 4900 FROM image_pipeline_stages WHERE stage = 'classifier') AND pg_temp.room() = 400 AND (SELECT count(*) FROM done_checks) = 1, 'replay: changes nothing a person set');
-UPDATE image_pipeline_stages SET daily_cap = 10000, live_min_reserved = 9800 WHERE stage = 'classifier';
+UPDATE image_pipeline_stages SET daily_cap = 10000, live_min_reserved = 9960 WHERE stage = 'classifier';
 SELECT pg_temp.room(500);
 \ir ../rollbacks/20261231131500_failed_first_read_is_no_reading_down.sql
 SELECT pg_temp.ok((SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.image_stage_legacy_version(text,jsonb)'::regprocedure) = '14983fe5d168ca3606b4907c47de9da1'
