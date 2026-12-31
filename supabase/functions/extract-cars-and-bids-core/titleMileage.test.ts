@@ -10,3 +10,9 @@ Deno.test("C&B title: speed or mpg is not mileage", () => {
   assertEquals(mileageFromCabTitle("Electric runabout, 75 miles per hour top speed"), null);
   assertEquals(mileageFromCabTitle(null), null);
 });
+
+Deno.test("C&B title: a mileage in thousands is read whole", () => {
+  assertEquals(mileageFromCabTitle("1994 Ford Explorer XLT 4x4 - 90k Miles Shown, 4.0L V6"), 90000);
+  assertEquals(mileageFromCabTitle("14k-Mile 2002 BMW M3"), 14000);
+  assertEquals(mileageFromCabTitle("Electric runabout, 300-Mile range"), null);
+});

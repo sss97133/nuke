@@ -105,3 +105,11 @@ test('C&B capture quality refusal remains before archival or model writes',async
   }),/response_limit_reached/);
   assert.equal(calls,0);
 });
+
+test('a mileage given as text keeps its comma groups and its k',()=>{
+  const at=source.indexOf('function milesFromText(raw)');
+  assert(at>0);
+  const read=runInNewContext('('+source.slice(at,source.indexOf('\n}\n',at)+2)+')',{});
+  assert.deepEqual(['90k Miles Shown','90,200 Miles','90,200 (TMU)','12.5k','1,204,000','178','650 Miles; new engine','TMU'].map((t)=>read(t)),
+    [90000,90200,90200,12500,1204000,178,650,null]);
+});

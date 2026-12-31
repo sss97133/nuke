@@ -155,6 +155,13 @@ function buildCanonicalUrl(id, title) {
     : `https://carsandbids.com/auctions/${id}`;
 }
 
+// "90,200 Miles", "90k Miles Shown": the comma and the k belong to the number.
+function milesFromText(raw) {
+  const m = String(raw).match(/(\d{1,3}(?:,\d{3})+|\d+(?:\.\d)?(?=\s*k\b)|\d+)\s*(k\b)?/i);
+  if (!m) return null;
+  return Math.round(parseFloat(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1)) || null;
+}
+
 function parseLocationString(raw) {
   if (!raw || typeof raw !== "string") {
     return { raw: null, clean: null, city: null, state: null, zip: null, confidence: 0 };
@@ -1082,7 +1089,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
     typeof l.mileage === "number" && l.mileage > 0
       ? l.mileage
       : l.mileage_text
-      ? parseInt(String(l.mileage_text).split(/[(\n,;]/)[0].replace(/[^0-9]/g, ""), 10) || null
+      ? milesFromText(l.mileage_text)
       : null;
   const mileage = rawMileage && rawMileage > 0 && rawMileage <= 2000000 ? rawMileage : null;
 

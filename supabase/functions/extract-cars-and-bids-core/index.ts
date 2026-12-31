@@ -225,7 +225,8 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
         case 'model': if (!result.model) result.model = value; break;
         case 'mileage': {
           if (!result.mileage) {
-            const m = parseInt(value.replace(/[^0-9]/g, ''), 10);
+            const k = value.match(/^\D*(\d{1,3}(?:\.\d)?)\s?k\b/i);
+            const m = k ? Math.round(parseFloat(k[1]) * 1000) : parseInt(value.replace(/[^0-9]/g, ''), 10);
             if (m > 0) result.mileage = m;
           }
           break;
