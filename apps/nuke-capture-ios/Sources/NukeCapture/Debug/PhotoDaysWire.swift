@@ -3,10 +3,11 @@
 // Photo days reads the library on the phone and sends nothing. Two windows check that against every request the fixture
 // session sees (FixtureURLProtocol.startLoading calls `observe`):
 //   1. While the screen is up: no request at all, except the app's own return-to-foreground reads (MainTabView's
-//      scenePhase .active pass: the inbox badge, the reactor icon, the capture status), and those only while the app is
-//      away or within `foregroundGrace` of coming back. A Photos prompt or the limited picker sends the app away and back
-//      while the screen is up; measured 12-18, that pass sent exactly the three rpcs listed in `foregroundPass`. They
-//      still go through window 2.
+//      scenePhase .active pass: the inbox badge, the reactor icon, the capture status; and the profile's list of what is
+//      connected to the account, when the screen was opened from there), and those only while the app is away or within
+//      `foregroundGrace` of coming back. A Photos prompt or the limited picker sends the app away and back while the
+//      screen is up; measured 12-18, that pass sent exactly the first three rpcs listed in `foregroundPass`, and 12-31 the
+//      profile's one beside them. They still go through window 2.
 //   2. From launch to the end of the process, so it covers the Photos grant wherever it happens: no request may carry a
 //      library photo's capture time together with its place, or a coordinate pair, in the forms the app writes them
 //      (ISO and epoch times; SyncEngine.coarse() as Swift and JSONEncoder print it, and 4-5 decimal coordinates).
@@ -77,10 +78,12 @@ enum PhotoDaysWire {
         path.split(separator: "/").last.map(String.init) ?? path
     }
 
-    /// MainTabView's `.onChange(of: scenePhase)` .active reads, by whole request path (no prefix or substring match).
+    /// The `.onChange(of: scenePhase)` .active reads of MainTabView, and the profile's (the last), by whole request path (no
+    /// prefix or substring match).
     static let foregroundPass: Set<String> = [
         "/rest/v1/rpc/get_unread_notification_count", "/rest/v1/rpc/my_signature_queue",
         "/rest/v1/rpc/get_my_reaction_state", "/rest/v1/\(CaptureColumns.table)",
+        "/rest/v1/rpc/my_account_paths",
     ]
     static let foregroundGrace: TimeInterval = 3
 
