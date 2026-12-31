@@ -171,6 +171,20 @@ final class VehicleLowerGateTests: XCTestCase {
         XCTAssertTrue(query.first { $0.name == "select" }?.value?.contains("vehicles!inner(id)") == true)
     }
 
+    /// What past owners say comes from the reader the web page asks, in the server's order and words (the people are made up).
+    func testOwnersWordsComeFromTheirReaderAndSayNothingTwice() async throws {
+        let body = #"""
+        [{"claim_id":"a","who":"Past owner","years":"2015–2024","words":"I owned it from 2015 to 2024.","author":"person1",
+          "said_at":"2026-12-21T18:00:00+00:00","url":"https://example.org/lot/1","comment_text":"Hello all. I owned it from 2015 to 2024."},
+         {"claim_id":"b","who":"Commenter's family","years":null,"words":"It came to us with the estate.","author":null,
+          "said_at":null,"url":null,"comment_text":" It came to us with the estate. "}]
+        """#
+        let said = try await OwnerWords.load(vehicleId: "car", client: commentClient(200, body))
+        XCTAssertEqual(CommentServer.requests.withLock { $0.map(\.path) }, ["/rest/v1/rpc/vehicle_owner_words"])
+        XCTAssertEqual(said.map(\.heading), ["Past owner, 2015–2024", "Commenter's family"])
+        XCTAssertEqual(said.map(\.whole), ["Hello all. I owned it from 2015 to 2024.", nil])
+    }
+
     /// The shapes stored by the older writers (made-up text): each must still decode, never blank the page.
     func testEveryStoredShapeOfTheCommentRowDecodes() throws {
         let rows = #"""
