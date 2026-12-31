@@ -15,7 +15,7 @@ import { useVehiclePriceFacts, priceKindLabel } from './hooks/useVehiclePriceFac
 import { useFieldProvenance, formatProvenanceValue, provenanceCoverageUnavailable } from './hooks/useFieldProvenance';
 import FieldProvenanceDrawer, { SourceBadge } from './FieldProvenanceDrawer';
 import { PrefetchLink } from '../../components/PrefetchLink';
-import { readProfileSourcePage, sourceValueText, physicalRecordedValue, PHYSICAL_READING_ROLES,
+import { readProfileSourcePage, sameReadings, sourceValueText, physicalRecordedValue, PHYSICAL_READING_ROLES,
   type PhysicalReadingField, type StructuredClaim } from './profileSourceClaims';
 import { useEndedBidCurrency } from './hooks/useEndedBidCurrency';
 import { currentBidEvidenceAmount, endedBidEvidence, isEndedBatBid } from './auctionEvidenceDisplay';
@@ -231,16 +231,13 @@ export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: bo
     {(current.claimStatus ?? current.status) === 'loading' ? <p role="status">Reading structured evidence…</p>
       : (current.claimStatus ?? current.status) === 'failed' ? <p role="status">Structured evidence could not be read. Missing information has not been established.</p>
       : current.claims.length === 0 ? <p>No admitted core claims returned. Retained descriptions and records may still contain unprocessed evidence.</p>
-      : <dl>{current.claims.map(claim => {
+      : <dl>{sameReadings(current.claims).map(same => {
+        const source = (claim: StructuredClaim) => {
         let external: string | null = null;
         let imageSource: string | null = null;
         try { const url = new URL(claim.source_url || ''); if (url.protocol === 'https:' || url.protocol === 'http:') external = url.href; } catch { /* Retain the internal evidence link. */ }
         try { const url = new URL(claim.image_url || ''); if (url.protocol === 'https:' || url.protocol === 'http:') imageSource = url.href; } catch { /* Keep the observation citation. */ }
-        return <div key={`${claim.property_id}:${claim.observation_id}`} className="vp-structured-claims__row">
-          <dt>{claim.label || claim.property_key.replaceAll('_', ' ')}</dt>
-          <dd>
-            {sourceValueText(claim.value)}{claim.unit ? ` ${claim.unit}` : ''}
-            <div className="vp-structured-claims__source">
+        return <div key={claim.observation_id} className="vp-structured-claims__source">
               <PrefetchLink to={`/vehicle/${vehicleId}/observation/${claim.observation_id}`}>Evidence</PrefetchLink>
               {external && <> · <a href={external} target="_blank" rel="noopener noreferrer">Original source</a></>}
               {imageSource && imageSource !== external && <> · <a href={imageSource} target="_blank" rel="noopener noreferrer">Image witness</a></>}
@@ -255,8 +252,14 @@ export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: bo
                   {sourceValueText(a.value)} · <PrefetchLink to={`/vehicle/${vehicleId}/observation/${a.observation_id}`}>Evidence</PrefetchLink>
                 </li>)}</ul>
               </details> : null}
-            </div>
-          </dd>
+            </div>;
+        };
+        const first = same[0], photos = new Set(same.map(claim => claim.image_id)).size;
+        const value = `${sourceValueText(first.value)}${first.unit ? ` ${first.unit}` : ''}`;
+        return <div key={`${first.property_id}:${first.observation_id}`} className="vp-structured-claims__row">
+          <dt>{first.label || first.property_key.replaceAll('_', ' ')}</dt>
+          {same.length === 1 ? <dd>{value}{source(first)}</dd>
+            : <dd><details><summary>{value} · {photos}{current.nextAfter ? '+' : ''} {photos === 1 ? 'photo' : 'photos'}</summary>{same.map(source)}</details></dd>}
         </div>;
       })}</dl>}
     {current.unresolved?.some(p => p.reason === 'source_reader_refused_input_limit') && <p role="status">Some image evidence exceeds the current reader limit and remains unresolved.</p>}

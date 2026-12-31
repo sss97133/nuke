@@ -18,14 +18,14 @@ CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT coales
 GRANT USAGE ON SCHEMA auth TO PUBLIC;
 CREATE TABLE public.vehicles(id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, user_id uuid, owner_id uuid, uploaded_by uuid);
 CREATE FUNCTION public.vehicle_user_has_access(uuid, uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT false $$;
-CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY, vehicle_id uuid, image_url text, taken_at timestamptz, is_sensitive boolean, hidden boolean NOT NULL DEFAULT false);
+CREATE TABLE public.vehicle_images(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles, image_url text, taken_at timestamptz, is_sensitive boolean, hidden boolean NOT NULL DEFAULT false);
 CREATE FUNCTION public.vehicle_image_gallery_eligible(i public.vehicle_images) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT NOT i.hidden $$;
 CREATE TABLE public.condition_taxonomy(descriptor_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), canonical_key text NOT NULL UNIQUE, display_label text NOT NULL);
 CREATE TABLE public.subject_taxonomy(subject_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), subject_key text NOT NULL UNIQUE, display_name text NOT NULL);
 INSERT INTO public.condition_taxonomy(canonical_key, display_label) VALUES ('exterior.metal.perforation', 'Rust-Through/Perforation'), ('exterior.metal.pitting', 'Metal Pitting'),
   ('exterior.body.panel_replaced', 'Body Panel Replaced'), ('exterior.flag.scratch', 'Scratch');
 INSERT INTO public.subject_taxonomy(subject_key, display_name) VALUES ('exterior.rocker', 'Rocker Panel'), ('interior.floor', 'Floor'), ('exterior.pillar.front', 'Front Pillar');
-CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid, structured_data jsonb, is_superseded boolean, descriptor_id uuid REFERENCES public.condition_taxonomy);
+CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles, structured_data jsonb, is_superseded boolean, descriptor_id uuid REFERENCES public.condition_taxonomy);
 CREATE FUNCTION public.photo_part_key_system(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT CASE WHEN p LIKE 'exterior.%' THEN 'body' ELSE 'interior' END $$;
 CREATE FUNCTION pg_temp.fx(k text, n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT (lpad(k, 8, '0') || '-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
 -- where the car stands it is seven hours earlier than in the stored time; car 4 has no reading, and asking for its days is an error
