@@ -13,6 +13,7 @@ import { usePageTitle } from '../hooks/usePageTitle';
 import './MarketPages.css';
 import { supabase } from '../lib/supabase';
 import { useFeedSearchParams } from '../feed/hooks/useFeedSearchParams';
+import { shownEstimate } from '../feed/utils/shownEstimate';
 import { useFeedQuery } from '../feed/hooks/useFeedQuery';
 import { AuctionClockProvider } from '../feed/components/AuctionClockProvider';
 import { MarketResultsBar } from './MarketResultsBar';
@@ -177,6 +178,7 @@ export default function MarketSegmentDetailPage() {
 
   // Keep the URL sort and segment membership in the existing feed contract.
   const feedQuery = useFeedQuery({ filters, sortBy, sortDirection, searchText }, !!segment && !segError, segment?.segment_id);
+  const { estimateShown, shownSort } = shownEstimate(feedQuery.data?.pages, sortBy);
   const vehicles = useMemo(() => feedQuery.data?.pages.flatMap((p) => p.items) ?? [], [feedQuery.data]);
 
   const renderCard = useCallback(
@@ -246,7 +248,8 @@ export default function MarketSegmentDetailPage() {
 
         {/* Toolbar */}
         <FeedToolbar
-          sort={sortBy}
+          sort={shownSort}
+          estimateShown={estimateShown}
           direction={sortDirection}
           viewMode={viewMode}
           cardsPerRow={cardsPerRow}
@@ -288,6 +291,7 @@ export default function MarketSegmentDetailPage() {
                 viewMode={viewMode}
                 cardsPerRow={cardsPerRow}
                 showScores={showScores}
+                estimateShown={estimateShown}
                 hasNextPage={!feedQuery.isError && (feedQuery.hasNextPage ?? false)}
                 isFetchingNextPage={feedQuery.isFetchingNextPage}
                 fetchNextPage={() => feedQuery.fetchNextPage()}

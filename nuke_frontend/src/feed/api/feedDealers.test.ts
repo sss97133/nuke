@@ -9,12 +9,13 @@ import { admitCards } from '../../../../supabase/functions/feed-query/admission'
 // seq-scan the whole vehicle_valuation_feed view for every page; 2026-12-03).
 const DEALER = '00000000-0000-4000-8000-00000000d0d0';
 const OTHER = '00000000-0000-4000-8000-00000000a0a0';
-function handler(pages: any[][], missing: string[] = []) {
+function handler(pages: any[][], missing: string[] = [], estimateShown = false) {
   const reads: Array<{ table: string; clauses: any[] }> = [];
   let serve!: (request: Request) => Promise<Response>;
   let feedRead = 0;
   const db = {
     rpc(name: string, args: { p_vehicle_ids: string[] }) {
+      if (name === 'estimate_shown') return { data: estimateShown, error: null };
       reads.push({ table: name, clauses: [args.p_vehicle_ids] });
       return { data: args.p_vehicle_ids.map(vehicle_id => ({ vehicle_id, image_url: 'https://fixture.test/' + vehicle_id })), error: null };
     },
@@ -129,3 +130,14 @@ it('reports incomplete reads when every candidate is ineligible and no public cu
   expect(response.status).toBe(503);
   expect(await response.text()).not.toContain(hidden[0].vehicle_id);
 });
+
+it.each([[false, null, 'feed_rank_score'], [true, 87, 'deal_score']] as const)(
+  'gives the estimate, its deal label and the Deals order only while estimate_shown is %s', async (shown, score, order) => {
+    const h = handler([[{ ...row(1, null), nuke_estimate: 5000, nuke_estimate_confidence: 40, deal_score: 87, deal_score_label: 'plus_3', heat_score: 12 }]], [], shown);
+    const body = await (await h.request({ sort: 'deal_score', direction: 'desc', limit: 5 })).json();
+    expect(body.estimate_shown).toBe(shown);
+    expect(body.items[0]).toMatchObject({ deal_score: score, deal_score_label: shown ? 'plus_3' : null,
+      nuke_estimate: shown ? 5000 : null, nuke_estimate_confidence: shown ? 40 : null, heat_score: 12, display_price: 1000 });
+    const feed = h.reads.find(r => r.table === 'vehicle_valuation_feed')!;
+    expect(feed.clauses.find(c => c[0] === 'order')?.[1]).toBe(order);
+  });

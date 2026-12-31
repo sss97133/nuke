@@ -13,6 +13,7 @@ import { useMarketSegments, type SegmentIndexRow } from '../hooks/useMarketSegme
 import { usePageTitle } from '../hooks/usePageTitle';
 import './MarketPages.css';
 import { useFeedSearchParams } from '../feed/hooks/useFeedSearchParams';
+import { shownEstimate } from '../feed/utils/shownEstimate';
 import { useFeedQuery } from '../feed/hooks/useFeedQuery';
 import { AuctionClockProvider } from '../feed/components/AuctionClockProvider';
 import { MarketResultsBar } from './MarketResultsBar';
@@ -84,6 +85,7 @@ export default function MarketDashboard() {
     sortDirection,
     searchText,
   });
+  const { estimateShown, shownSort } = shownEstimate(feedQuery.data?.pages, sortBy);
 
   const vehicles = useMemo(
     () => feedQuery.data?.pages.flatMap((p) => p.items) ?? [],
@@ -191,7 +193,8 @@ export default function MarketDashboard() {
 
         {/* Toolbar — sort, view mode, density */}
         <FeedToolbar
-          sort={sortBy}
+          sort={shownSort}
+          estimateShown={estimateShown}
           direction={sortDirection}
           viewMode={viewMode}
           cardsPerRow={cardsPerRow}
@@ -237,11 +240,12 @@ export default function MarketDashboard() {
                 viewMode={viewMode}
                 cardsPerRow={cardsPerRow}
                 showScores={showScores}
+                estimateShown={estimateShown}
                 hasNextPage={!feedQuery.isError && (feedQuery.hasNextPage ?? false)}
                 isFetchingNextPage={feedQuery.isFetchingNextPage}
                 fetchNextPage={() => feedQuery.fetchNextPage()}
                 renderCard={renderCard}
-                sort={sortBy}
+                sort={shownSort}
                 sortDirection={sortDirection}
                 onSortChange={setSortBy}
                 onDirectionChange={setSortDirection}

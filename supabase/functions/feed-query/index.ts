@@ -234,9 +234,14 @@ Deno.serve(async (req) => {
     }
 
     const limit = Math.min(Math.max(body.limit ?? 50, 1), 200);
-    const sortKey = body.sort && SORT_MAP[body.sort] ? body.sort : "feed_rank";
+    // The model estimate and the deal labels computed from it are given only while pricing_config says so.
+    const { data: shown } = await supabase.rpc("estimate_shown");
+    const estimateShown = shown === true;
+    const askedSort = body.sort && SORT_MAP[body.sort] ? body.sort : "feed_rank";
+    const withheldSort = !estimateShown && askedSort === "deal_score";
+    const sortKey = withheldSort ? "feed_rank" : askedSort;
     const sortDef = SORT_MAP[sortKey];
-    const direction = body.direction === "asc" || body.direction === "desc"
+    const direction = !withheldSort && (body.direction === "asc" || body.direction === "desc")
       ? body.direction
       : sortDef.defaultDir;
     const ascending = direction === "asc";
@@ -631,10 +636,10 @@ Deno.serve(async (req) => {
         sale_status: row.sale_status,
         is_for_sale: row.is_for_sale ?? false,
 
-        nuke_estimate: row.nuke_estimate,
-        nuke_estimate_confidence: row.nuke_estimate_confidence,
-        deal_score: row.deal_score,
-        deal_score_label: row.deal_score_label,
+        nuke_estimate: estimateShown ? row.nuke_estimate : null,
+        nuke_estimate_confidence: estimateShown ? row.nuke_estimate_confidence : null,
+        deal_score: estimateShown ? row.deal_score : null,
+        deal_score_label: estimateShown ? row.deal_score_label : null,
         heat_score: row.heat_score,
         heat_score_label: row.heat_score_label,
         is_record_price: row.is_record_price ?? false,
@@ -725,6 +730,7 @@ Deno.serve(async (req) => {
       next_cursor,
       total_estimate: stats.total_vehicles,
       stats,
+      estimate_shown: estimateShown,
     }, 200, { "Cache-Control": cacheControl });
   } catch (e: any) {
     console.error("[feed-query] Unhandled error:", e);

@@ -46,6 +46,7 @@ describe('feed display controls', () => {
     expect(props.onHeroPanelToggle).toHaveBeenLastCalledWith(null);
     await render({ sort: 'popular' }); await click('Rank ↓');
     expect(props.onDirectionChange).toHaveBeenCalledWith('asc');
+    await render({ estimateShown: true });
     await click('Deals'); expect(props.onSortChange).toHaveBeenCalledWith('deal_score');
     expect(props.onHeroPanelToggle).toHaveBeenLastCalledWith('deal_score');
   });
@@ -57,11 +58,15 @@ describe('feed display controls', () => {
     expect([...host.querySelectorAll('button')].find(el => el.textContent === 'Hide scores')?.getAttribute('aria-pressed')).toBe('true');
   });
   it.each([false, true])('only offers backed sorts even with interests=%s', async hasInterests => {
-    await render({ hasInterests, sort: 'finds' });
+    await render({ hasInterests, sort: 'finds', estimateShown: true });
     const offered = [...host.querySelectorAll('[aria-label="Sort vehicles"] button')].map(el => el.textContent);
     expect(offered).toEqual(['Rank', 'Newest', 'Oldest', 'Deals', 'Heat', 'Price ↓', 'Price ↑', 'Year', 'Mileage']);
     expect(host.querySelector('[aria-label="Sort vehicles"] [aria-pressed="true"]')).toBeNull();
     expect(props.onSortChange).not.toHaveBeenCalled();
+  });
+  it('does not offer Deals while the model estimate is withheld', async () => {
+    await render({ estimateShown: undefined });
+    expect(host.querySelector('[aria-label="Sort vehicles"]')?.textContent).not.toContain('Deals');
   });
 
 });

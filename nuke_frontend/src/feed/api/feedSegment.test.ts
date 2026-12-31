@@ -9,7 +9,7 @@ import { expect, it } from 'vitest';
 function handler(segment: any, failure?: string) {
   const reads: Array<{ table: string; clauses: any[] }> = [];
   let serve!: (request: Request) => Promise<Response>;
-  const db = { from(table: string) {
+  const db = { rpc: () => ({ data: false, error: null }), from(table: string) {
     const read = { table, clauses: [] as any[] };
     const result = () => {
       reads.push(read);

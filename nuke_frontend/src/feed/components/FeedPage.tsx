@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useFeedSearchParams } from '../hooks/useFeedSearchParams';
+import { shownEstimate } from '../utils/shownEstimate';
 import { useFeedQuery } from '../hooks/useFeedQuery';
 import { useFeedScrollRestore } from '../hooks/useFeedScrollRestore';
 import { AuctionClockProvider } from './AuctionClockProvider';
@@ -205,6 +206,7 @@ export default function FeedPage() {
     imageFit === 'auto' ? (cardsPerRow >= 8 ? 'contain' : 'cover') : imageFit;
 
   const feedQuery = useFeedQuery({ filters, sortBy, sortDirection, searchText });
+  const { estimateShown, shownSort } = shownEstimate(feedQuery.data?.pages, sortBy);
 
   const rawVehicles = useMemo(
     () => feedQuery.data?.pages.flatMap((p) => p.items) ?? [],
@@ -341,7 +343,8 @@ export default function FeedPage() {
 
         {/* Toolbar — full width, with FOR YOU sort when interests exist */}
         <FeedToolbar
-          sort={sortBy}
+          sort={shownSort}
+          estimateShown={estimateShown}
           direction={sortDirection}
           viewMode={viewMode}
           cardsPerRow={cardsPerRow}
@@ -362,7 +365,7 @@ export default function FeedPage() {
 
         {/* Hero panel — dimension visualization between toolbar and feed */}
         <HeroPanel
-          dimension={activeHeroPanel}
+          dimension={activeHeroPanel === 'deal_score' && !estimateShown ? null : activeHeroPanel}
           vehicles={vehicles}
           onFilter={handleHeroFilter}
           onClose={() => setActiveHeroPanel(null)}
@@ -429,6 +432,7 @@ export default function FeedPage() {
                 viewMode={viewMode}
                 cardsPerRow={cardsPerRow}
                 showScores={showScores}
+                estimateShown={estimateShown}
                 hasNextPage={feedQuery.hasNextPage ?? false}
                 isFetchingNextPage={feedQuery.isFetchingNextPage}
                 fetchNextPage={() => feedQuery.fetchNextPage()}
@@ -436,7 +440,7 @@ export default function FeedPage() {
                 renderStatCard={renderStatCard}
                 statCardInterval={5}
                 statCardHeight={signalCardHeight}
-                sort={sortBy}
+                sort={shownSort}
                 sortDirection={sortDirection}
                 onSortChange={setSortBy}
                 onDirectionChange={setSortDirection}
