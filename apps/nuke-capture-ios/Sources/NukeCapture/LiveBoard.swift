@@ -23,8 +23,21 @@ struct LiveAuction: Decodable, Identifiable, Hashable {
     private(set) var bidCount: Int? = nil
     /// What the lot opens at while nobody has bid. Never a bid.
     private(set) var openingPrice: Double? = nil
+    /// When the house's reader last read this lot. Nil when no read is on record, on an older board and on a
+    /// Bring a Trailer lot.
+    private(set) var readAt: Date? = nil
     /// Only when the board says so: a count of zero, or the 0 Bring a Trailer's board carries before the first bid.
     var hasNoBids: Bool { (currentBid ?? 0) <= 0 && (bidCount == 0 || (house == nil && currentBid == 0)) }
+    /// The row's line when it has no bid to print. The board withholds the bid and the count once its last read
+    /// is older than the house allows, and somebody may have bid since: say when it was checked, not that nobody has.
+    func noBidLine(now: Date) -> String {
+        let reserve = noReserve ? "no reserve" : nil
+        if let checked = bidChecked(now: now) { return [checked, reserve].compactMap { $0 }.joined(separator: " · ") }
+        return ["No bids yet", openingPrice.map { "opens at " + LiveMoney.text($0, currency: currency) }, reserve]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+    /// When a withheld bid was last checked; nil for a lot nobody has bid on and where no read is on record.
+    func bidChecked(now: Date) -> String? { hasNoBids ? nil : readAt.map { "Bid checked " + ExploreAnalytics.ago($0, now: now) } }
     private(set) var endsAt: String?
     let updatedAt: String?
     let listedAt: String?
@@ -102,6 +115,7 @@ struct LiveAuction: Decodable, Identifiable, Hashable {
             // Sent after the first 14 slots since 20261230051500. An older board ends before them.
             if !c.isAtEnd { bidCount = int() }
             if !c.isAtEnd { openingPrice = num() }
+            if !c.isAtEnd { readAt = ProfileClock.date(str()) }
             band = nil
             endsAtDate = ProfileClock.date(endsAt)
             listedAtDate = ProfileClock.date(listedAt)
@@ -2002,38 +2016,41 @@ struct LiveBoardView: View {
                                                        amount: LiveMoney.text($0, currency: lot.currency)) },
                         vehicleId: lot.vehicleUUID?.uuidString,
                         live: CardFoilLive.strength(endsAt: lot.endsAtDate, now: ServerClock.now(now))) {
-            HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
-                if bid == nil {
-                    Text(["No bids yet", lot.openingPrice.map { "opens at " + LiveMoney.text($0, currency: lot.currency) },
-                          lot.noReserve ? "no reserve" : nil].compactMap { $0 }.joined(separator: " · "))
-                        .font(.subheadline).foregroundStyle(.secondary)
+            let line = bid == nil ? lot.noBidLine(now: ServerClock.now(now)) : nil
+            // One row when it fits. Else the line takes its own, and at the largest type so do the house and the clock.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
+                    noBidText(line)
+                    houseText(lot)
+                    Spacer(minLength: 0)
+                    clock(lot)
                 }
-                if selection?.houseCounts.count ?? 0 > 1 || lot.house != nil {
-                    Text(lot.houseName ?? LiveHouses.name("bringatrailer"))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        .accessibilityIdentifier("live-lot-house")
-                }
-                Spacer(minLength: 0)
-                if let ends = lot.endsAtDate {
-                    TimelineView(ExploreClockSchedule(ends: ends)) { ctx in
-                        let instant = ServerClock.now(ctx.date)
-                        let soon = ends.timeIntervalSince(instant) < 3600
-                        Text(Self.countdown(ends, now: instant))
-                            .font(.caption.weight(.semibold)).monospacedDigit()
-                            .foregroundStyle(soon ? Color.red : Color.secondary)
+                VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                    // An empty ideal width: this row wraps, and only the house and the clock decide the fit.
+                    noBidText(line).frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    HStack(alignment: .firstTextBaseline, spacing: NukeSpace.sm) {
+                        houseText(lot)
+                        Spacer(minLength: 0)
+                        clock(lot)
                     }
+                }
+                VStack(alignment: .leading, spacing: NukeSpace.xs) {
+                    noBidText(line)
+                    houseText(lot)
+                    clock(lot)
                 }
             }
             // Transparent context in place of the verdict: the bid beside what comparable
             // cars actually sold for, with the sample size. Shown only with enough comps.
             if let band = lot.band, band.comps >= Self.minComps, band.p10 > 0, band.p90 > 0 {
                 Text("Similar cars sold \(Self.bidNumber(band.p10, compact: true))–\(Self.bidNumber(band.p90, compact: true)) · median \(Self.bidNumber(band.p50, compact: true)) · \(band.comps.formatted()) sales")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let est {
                 Button { reading = lot } label: {
                     Text("Est. finish \(Self.bidNumber(est.estimate, compact: true)) (\(Self.bidNumber(est.low, compact: true))–\(Self.bidNumber(est.high, compact: true)))")
                         .font(.caption.weight(.semibold))
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Finish estimate for \(lot.headline)")
@@ -2044,6 +2061,33 @@ struct LiveBoardView: View {
             }
         }
         .task(id: lot.id) { prefetch(after: lot) }
+    }
+
+    @ViewBuilder private func noBidText(_ line: String?) -> some View {
+        if let line {
+            // Wraps, never cut: the age is at its end.
+            Text(line).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private func houseText(_ lot: LiveAuction) -> some View {
+        if selection?.houseCounts.count ?? 0 > 1 || lot.house != nil {
+            Text(lot.houseName ?? LiveHouses.name("bringatrailer"))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .accessibilityIdentifier("live-lot-house")
+        }
+    }
+
+    @ViewBuilder private func clock(_ lot: LiveAuction) -> some View {
+        if let ends = lot.endsAtDate {
+            TimelineView(ExploreClockSchedule(ends: ends)) { ctx in
+                let instant = ServerClock.now(ctx.date)
+                let soon = ends.timeIntervalSince(instant) < 3600
+                Text(Self.countdown(ends, now: instant))
+                    .font(.caption.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(soon ? Color.red : Color.secondary)
+            }
+        }
     }
 
     /// Warm the next few heroes so they are decoded before they scroll in.

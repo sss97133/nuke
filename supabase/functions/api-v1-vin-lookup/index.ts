@@ -13,7 +13,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { maskOwnerMoney } from "../_shared/ownerMoney.ts";
 import { requestedVin } from "./vinRequest.ts";
 import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
-import { jsonForReader, textForReader, vehicleReader } from "../_shared/vehicleReader.ts";
+import { jsonForReader, ownClosedRows, textForReader, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -121,11 +121,20 @@ Deno.serve(reportUsage(async (req) => {
       return jsonResponse({ error: "Vehicle not found for VIN", vin }, 404);
     }
 
+    const observationsIn = (db: any) =>
+      db
+        .from("vehicle_observations")
+        .select("id, kind, structured_data, confidence, confidence_score, observed_at, source_url")
+        .eq("vehicle_id", vehicle.id)
+        .eq("is_superseded", false)
+        .order("observed_at", { ascending: false });
+
     // Run parallel queries for FULL intelligence
     const [
       valuationResult,
       listingCountResult,
       observationsResult,
+      own,
       imagesResult,
       commentDiscoveriesResult,
       descriptionDiscoveriesResult,
@@ -145,12 +154,10 @@ Deno.serve(reportUsage(async (req) => {
         .eq("vehicle_id", vehicle.id),
 
       // All observations — the full intelligence layer
-      reader.db
-        .from("vehicle_observations")
-        .select("kind, structured_data, confidence, confidence_score, observed_at, source_url")
-        .eq("vehicle_id", vehicle.id)
-        .eq("is_superseded", false)
-        .order("observed_at", { ascending: false }),
+      observationsIn(reader.db),
+
+      // What the caller sent about a car that is not theirs, beside what everyone reads
+      ownClosedRows<any>(supabase, reader, auth, observationsIn),
 
       // First 5 images
       reader.db
@@ -187,16 +194,22 @@ Deno.serve(reportUsage(async (req) => {
         .eq("vehicle_id", vehicle.id),
     ]);
 
+    // Without everyone's rows the count and the newest of each kind would look right and be wrong.
+    if (observationsResult.error) throw new Error(`reading the car's observations failed: ${observationsResult.error.message}`);
+
     // Build observations index by kind
     const observations: Record<string, any> = {};
-    for (const obs of (observationsResult.data || [])) {
+    const all: any[] = [...own, ...(observationsResult.data || [])]
+      .sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at));
+    for (const obs of all) {
       if (!observations[obs.kind]) {
         observations[obs.kind] = obs;
       }
     }
 
-    // Only what is returned is masked: the first observation of each kind and the two extractions.
-    const kinds = Object.keys(observations);
+    // Only what is returned is masked: the first observation of each kind and the two extractions. The caller's own words are not.
+    const theirs = new Set(own.map((r) => r.id));
+    const kinds = Object.keys(observations).filter((k) => !theirs.has(observations[k].id));
     const [insights, extracted, ...masked] = await jsonForReader(supabase, reader, [
       commentDiscoveriesResult.data?.raw_extraction ?? null,
       descriptionDiscoveriesResult.data?.raw_extraction ?? null,
@@ -213,7 +226,7 @@ Deno.serve(reportUsage(async (req) => {
         valuation: (await readEstimateCurrent(supabase, vehicle.id)) ?? valuationResult.data ?? null,
         counts: {
           listings: listingCountResult.count || 0,
-          observations: (observationsResult.data || []).length,
+          observations: all.length,
           images: imageCountResult.count || 0,
           comments: commentDiscoveriesResult.data?.comment_count || 0,
         },
