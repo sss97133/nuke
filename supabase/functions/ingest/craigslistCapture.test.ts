@@ -367,6 +367,47 @@ Deno.test("a delayed re-read reaches the listing change cursor without changing 
     [capture.source_capture.observed_at, capture.updated_at, capture.posted_at]);
 });
 
+const landedRow = async (over: Record<string, unknown>, args: Record<string, unknown> = {}, w = world({ existingEventSeen: "2026-01-03T19:00:00.000Z", row: { asking_price: 6500 } })) => {
+  const capture = { ...classic(), ...over, source_capture: { snapshot_id: "33333333-3333-4333-8333-333333333333", observed_at: "2026-01-04T01:02:03.000Z" } };
+  const landing = await landCraigslistCapture({ supabase: w.client, writeObservation }, { vehicleId: VEHICLE, listingUrl: URL1, capture, written: WRITTEN, ...args });
+  return { landing, calls: w.calls, row: op(writes(w.calls, "vehicle_events", "update")[0], "update")?.[0] as Record<string, any> };
+};
+
+Deno.test("the amount lands with the currency its page states, and names that page", async () => {
+  const said = await landedRow({ asking_price: 5900, asking_currency: "USD" });
+  equal([said.row.current_price, said.row.currency_code, said.row.currency_source],
+    [5900, "USD", "craigslist offers.priceCurrency, page 33333333-3333-4333-8333-333333333333"]);
+  // the observation keeps the statement beside the amount it belongs to
+  const kept = (op(writes(said.calls, "vehicle_observations", "insert")[0], "insert") as any[])[0].extraction_metadata.raw;
+  equal([kept.asking_price, kept.asking_currency], [5900, "USD"]);
+  // a page that states an amount and no currency: the last one belonged to another amount
+  const silent = await landedRow({ asking_price: 5900 });
+  equal([silent.row.current_price, silent.row.currency_code, silent.row.currency_source], [5900, null, null]);
+  // a page without an amount says nothing about either
+  const none = await landedRow({});
+  equal(["current_price" in none.row, "currency_code" in none.row, "currency_source" in none.row], [false, false, false]);
+});
+
+Deno.test("the stated currency travels from the page to the ledger and back, and only as a code", () => {
+  const extracted = extractFromHtml(page("classic-vin-manual-truck.html"), URL1);
+  const picked = pickCapture(JSON.parse(JSON.stringify(extracted)))!;
+  equal([picked.asking_price, picked.asking_currency], [1234, "USD"]);
+  equal(pickCapture(ledgerFields(picked))?.asking_currency, "USD");
+  equal(pickCapture({ ...extracted, price_currency: "US$" })?.asking_currency, undefined);
+  // a currency without its amount is not a statement about a price
+  equal(pickCapture({ ...extracted, price: null })?.asking_currency, undefined);
+});
+
+Deno.test("an ad that does not speak for the car keeps its price on its own record", async () => {
+  const other = await landedRow({ asking_price: 5900, asking_currency: "USD" }, { speaksForCar: false });
+  equal([other.row.current_price, other.landing.price], [5900, undefined]);
+  for (const call of writes(other.calls, "vehicles", "update")) {
+    const row = op(call, "update")?.[0] as Record<string, unknown>;
+    assert(!("asking_price" in row || "price" in row), "the older ad's price reached the car");
+  }
+  equal((await landedRow({ asking_price: 5900 }, { speaksForCar: true })).landing.price, "changed");
+});
+
 Deno.test("an older capture cannot roll back the current vehicle price or put the vehicle back on sale", async () => {
   const w = world({ existingEventSeen: "2026-01-05T00:00:00.000Z", row: { asking_price: 5900 } });
   const capture = { ...classic(), asking_price: 6500, source_capture: {

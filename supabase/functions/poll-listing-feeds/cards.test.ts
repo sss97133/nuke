@@ -9,9 +9,9 @@ const li = (token: string, title: string, price: string | null, hood: string | n
     <div class="details">${price ? `<div class="price">${price}</div>` : ""}${hood ? `<div class="location">\n ${hood}\n</div>` : ""}</div>
   </a>
 </li>`;
-const ldItem = (name: string, price: string, lat = 33.82, lng = -118.26, img = "https://images.craigslist.org/00303_ahRAdKB440H_0t20CI_600x450.jpg") => ({
+const ldItem = (name: string, price: string, lat = 33.82, lng = -118.26, img = "https://images.craigslist.org/00303_ahRAdKB440H_0t20CI_600x450.jpg", priceCurrency: unknown = "USD") => ({
   "@type": "ListItem",
-  item: { name, image: [img], offers: { price, availableAtOrFrom: { geo: { latitude: lat, longitude: lng },
+  item: { name, image: [img], offers: { price, priceCurrency, availableAtOrFrom: { geo: { latitude: lat, longitude: lng },
     address: { addressLocality: "Carson", addressRegion: "CA" } } } },
 });
 function page(lis: string[], items: unknown[]) {
@@ -31,10 +31,15 @@ Deno.test("parse: card fields, JSON-LD paired by unique title and agreeing price
   const cards = parseCraigslistCards(html);
   assertEquals(cards.length, 4);
   assertEquals(cards[0], { token: T1, url: `https://www.craigslist.org/view/d/carson-car/${T1}`, title: "1965 el camino", price: 14000,
-    hood: "carson", locality: "Carson", region: "CA", latitude: 33.82, longitude: -118.26,
+    currency: "USD", hood: "carson", locality: "Carson", region: "CA", latitude: 33.82, longitude: -118.26,
     image: "https://images.craigslist.org/00303_ahRAdKB440H_0t20CI_600x450.jpg" });
   assertEquals(cards[1].title, "1971 Chevrolet C10 & trailer");
   assertEquals([cards[1].image, cards[2].image, cards[3].image], [null, null, null]);
+  // The currency comes with the pairing: an item that is not this card's says nothing about this card's price.
+  assertEquals([cards[1].currency, cards[2].currency, cards[3].currency], [null, null, null]);
+  const stated = (currency: unknown, price = "14000") => parseCraigslistCards(page([li(T1, "1965 el camino", price === "0" ? null : "$14,000", null)],
+    [ldItem("1965 el camino", price, undefined, undefined, undefined, currency)]))[0].currency;
+  assertEquals([stated("CAD"), stated("$"), stated(null), stated("USD", "0")], ["CAD", null, null, null]);
   assertEquals(cards[3].hood, "lomita");
 });
 
@@ -109,6 +114,30 @@ Deno.test("run: lands unheld cards, skips detail-held and ledger-skipped, stamps
   assertEquals(stamped[0].metadata.last_checked_at, new Date(fetched).toISOString());
   const state = writes.find((w) => w.table === "system_state").upsert.value;
   assertEquals([state.cursor_id, state.landed_total, state.runs], [P, 1, 1]);
+});
+
+Deno.test("run: a price lands and is stamped with the currency its page states", async () => {
+  const P = "55555555-5555-5555-5555-555555555555";
+  const html = page([li(T1, "1965 Chevrolet El Camino", "$14,000", null), li(T2, "1971 Chevrolet C10", "$9,500", null),
+    li(T3, "1972 Ford Bronco", "$28,000", null), li(T4, "1999 Honda Civic", "$3,000", null)],
+    [ldItem("1965 Chevrolet El Camino", "14000"), ldItem("1971 Chevrolet C10", "9500", undefined, undefined, undefined, "CAD")]);
+  const held = (id: string, token: string, current_price: number) => ({ id, vehicle_id: `v-${id}`, source_listing_id: `card:${token}`,
+    source_url: `https://www.craigslist.org/view/d/carson-car/${token}`, current_price, checked: new Date(Date.now() - 20 * 3_600_000).toISOString(), source_platform: "craigslist" });
+  const ingested: any[] = [], stamped: any[] = [];
+  await runCraigslistCards({
+    supabase: fakeClient({ system_state: [], import_queue: [],
+      vehicle_events: [held("same", T2, 9500), held("new", T3, 30000), held("quiet", T4, 3000)],
+      listing_page_snapshots: [{ id: P, listing_url: "https://x.craigslist.org/search/cta", fetched_at: new Date(Date.now() - 60_000).toISOString(), html }] }, []),
+    gate: async () => ({ open: true }),
+    ingest: async (input) => { ingested.push(input); return { status: "created", vehicle_id: "v1", card_landing: { event: "inserted", place: "none" } }; },
+    writeEvent: (async (_sb: unknown, row: any) => { stamped.push(row); return { action: "updated", id: "e" }; }) as any,
+  }, { enabled: true });
+  assertEquals(ingested.map((i) => [i.price, i.craigslist_card.currency]), [[14000, "USD"]]);
+  const by = (token: string) => stamped.find((s) => s.source_listing_id === `card:${token}`);
+  assertEquals([by(T2).current_price, by(T2).currency_code, by(T2).currency_source], [9500, "CAD", `craigslist offers.priceCurrency, page ${P}`]);
+  // a new amount the page states no currency for drops the old amount's; the same amount keeps what was stated for it
+  assertEquals([by(T3).current_price, by(T3).currency_code, by(T3).currency_source], [28000, null, null]);
+  assertEquals([by(T4).current_price, "currency_code" in by(T4)], [3000, false]);
 });
 
 Deno.test("run: gated above the IO ceiling, disabled when off", async () => {

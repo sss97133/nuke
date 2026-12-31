@@ -12,6 +12,7 @@
  */
 import { vehicleEventWriterFor, type VehicleEventWriteResult } from "../_shared/vehicleEventWrite.ts";
 import type { ObservationInput, WriteResult } from "../_shared/observationWriter.ts";
+import { isCurrencyCode, statedCurrency } from "../_shared/craigslistAttributes.ts";
 
 const writeVehicleEventByKey = vehicleEventWriterFor("ingest:craigslist-card");
 
@@ -23,6 +24,8 @@ export interface CraigslistCardInput {
   title: string;
   hood?: string | null;
   place?: { locality: string | null; region: string | null; latitude: number | null; longitude: number | null } | null;
+  /** The ISO code the search page states for the card's price. Absent when it states none. */
+  currency?: string;
   sighting_live_hours: number;
   /** Held Craigslist vehicles the card lander found with the same year, make, model word, price and state: a likely
    * cross-post. Such a card lands as an unresolved listing observation (no vehicle), never as a new vehicle. */
@@ -62,6 +65,7 @@ export function validCard(url: string | null | undefined, raw: unknown): Craigsl
     observed_at: new Date(at).toISOString(), title: c.title.trim().slice(0, 300),
     hood: typeof c.hood === "string" && c.hood.trim() ? c.hood.trim().slice(0, 120) : null,
     place: place && (place.region || place.latitude !== null) ? place : null, sighting_live_hours: hours,
+    ...(isCurrencyCode(c.currency) ? { currency: c.currency } : {}),
     ...(twins ? { twins } : {}),
   };
 }
@@ -87,7 +91,7 @@ export async function landCraigslistCard(
       source_url: a.listingUrl,
       event_type: "listing",
       event_status: "unknown",
-      ...(a.price != null && a.price > 0 ? { current_price: a.price } : {}),
+      ...(a.price != null && a.price > 0 ? { current_price: a.price, ...statedCurrency(c.currency, c.snapshot_id) } : {}),
       metadata: {
         source: "craigslist_search_card",
         card_snapshot_id: c.snapshot_id,
