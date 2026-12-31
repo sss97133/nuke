@@ -192,6 +192,23 @@ final class LiveHousesTests: XCTestCase {
         XCTAssertEqual(try line(""), "No bids yet", "an older board")
     }
 
+    /// The car's own page prints the reserve beside the bid, so it takes the time alone, and only for a withheld bid.
+    func testTheCarsPageSaysWhenAWithheldBidWasChecked() throws {
+        func checked(_ tail: String) throws -> String? {
+            let row = #"["id",2002,"Jeep","Wagoneer",null,"2026-12-25T00:00:00+00:00",null,null,null,true,null,"Wagoneer","ebay-motors","USD"\#(tail)]"#
+            let decoder = JSONDecoder(); decoder.userInfo[.houseRows] = true
+            return try decoder.decode(LiveAuction.self, from: Data(row.utf8)).bidChecked(now: now)
+        }
+        XCTAssertEqual(try checked(#",null,null,"2026-12-22T17:00:00Z""#), "Bid checked 2d ago")
+        XCTAssertNil(try checked(#",0,5000,"2026-12-24T17:00:00Z""#), "nobody has bid")
+        XCTAssertNil(try checked(",null,5000,null"), "no read on record")
+    }
+
+    func testASaleSaysWhenItsAmountIncludesThePremium() {
+        XCTAssertEqual(SaleAmount.premium("gross_incl_premium"), "includes buyer's premium")
+        XCTAssertNil(SaleAmount.premium("hammer")); XCTAssertNil(SaleAmount.premium(nil))
+    }
+
     /// 1,100 Bring a Trailer lots alone, then with 1,900 more: the decode off the main thread, and the work the
     /// Live board does on it when a read lands or a filter changes.
     func testTimings() throws {

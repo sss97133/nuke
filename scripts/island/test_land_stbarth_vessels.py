@@ -19,6 +19,40 @@ class Polls(unittest.TestCase):
         self.assertEqual((positions[0]['source'], positions[0]['credit']), ('station', 'Credit S'))
         self.assertEqual((positions[0]['lat'], positions[0]['lon']), (17.90, -62.86))
 
+    def test_position_clock_and_consistent_radio_reference_survive_independently(self):
+        def read(**changes):
+            fields = dict(position_at='2026-12-23T09:30:00Z', heading=141, length=119, beam=19,
+                          to_bow=39, to_stern=80, to_port=9, to_starboard=10)
+            fields.update(changes)
+            return poll_rows(dict(features=[self.feature(**fields)]), 'doc')[1][0]
+
+        fix = read()
+        self.assertEqual(fix['position_at'], '2026-12-23T09:30:00Z')
+        self.assertEqual([fix[k] for k in ('to_bow', 'to_stern', 'to_port', 'to_starboard')], [39, 80, 9, 10])
+        self.assertEqual(read(to_starboard=0, to_port=19)['to_starboard'], 0)
+        for t in (None, '', 'not a time', '2026-12-23T23:59:30', '2026-12-24T00:00:20Z'):
+            self.assertNotIn('position_at', read(position_at=t))
+            self.assertEqual(read(position_at=t)['to_bow'], 39)
+        for changes in (dict(to_bow=0, to_port=0, to_stern=119, to_starboard=19), dict(to_bow=None),
+                        dict(to_bow=-1, to_stern=120), dict(to_bow=511, length=591), dict(to_port=63, beam=73),
+                        dict(to_starboard=10.5), dict(beam=9), dict(length=118)):
+            self.assertNotIn('to_bow', read(**changes))
+            self.assertEqual(read(**changes)['position_at'], fix['position_at'])
+
+    def test_other_type_requires_the_reviewed_pair_and_retains_the_broadcast_code(self):
+        same = dict(name='PURE', imo=1009120, mmsi=248393000, type=90)
+        features = [self.feature(**dict(same, **edits)) for edits in (
+            {}, {'imo': None}, {'mmsi': 306411177}, {'imo': 1010129}, {'mmsi': 1}, {'seen': None})]
+        features.append(self.feature(name='PURE', type=37, mmsi=306411177))
+        features.append(self.feature(name='NYMPHEAS', imo=9800350, mmsi=319288500, type=None))
+        # Supply tender and cruise liner with actual IMO numbers in the same bay.
+        features.append(self.feature(type=99, imo=9779082, mmsi=319313600))
+        features.append(self.feature(type=60, imo=9171292, mmsi=248953000))
+        vessels, fixes = poll_rows(dict(features=features), 'raw')
+        self.assertEqual([(v['mmsi'], v['ais_type']) for v in vessels],
+                         [(248393000, 90), (306411177, 37), (319288500, None)])
+        self.assertEqual([p['mmsi'] for p in fixes], [v['mmsi'] for v in vessels])
+
     def test_a_heading_lands_and_the_not_available_code_does_not(self):
         body = dict(features=[self.feature(heading=274), self.feature(mmsi=2, heading=511), self.feature(mmsi=3)])
         self.assertEqual([p['heading'] for p in poll_rows(body, 'doc')[1]], [274, None, None])

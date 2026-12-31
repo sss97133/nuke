@@ -26,7 +26,8 @@ const nameFile = join(home, 'name'); if (!existsSync(nameFile)) writeFileSync(na
 const code = () => createHash('sha1').update(readdirSync(here).filter((f) => f.endsWith('.mjs')).sort().map((f) => readFileSync(join(here, f))).join('\n')).digest('hex');
 
 const mine = nuke(process.env, person, home); const chats = chatsHere({ store: home }); const started = code(); let stop = false; let index = null; let indexed = 0; let active = 0; let failed = 0; let looked = Date.now(); let bringing = null;
-const runner = createRunner({ person, name: readFileSync(nameFile, 'utf8'), home, repo: join(here, '..', '..'), nuke: mine, earlier: chats.text, log });
+const runner = createRunner({ person, name: readFileSync(nameFile, 'utf8'), home, repo: join(here, '..', '..'), nuke: mine, log,
+  earlier: async (c) => { const text = await chats.text(c).catch(() => []); return text?.length ? text : mine.said(c); } });
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { stop = true; });
 
 // The text of one chat, in parts, beside the rounds so that nobody waits for it. A chat only grows, so what is there already is not sent again.

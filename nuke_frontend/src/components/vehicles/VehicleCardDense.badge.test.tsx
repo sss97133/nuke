@@ -53,6 +53,13 @@ describe('VehicleCardDense price badge', () => {
     expect(text).toMatch(/BID\s*\$967,000/);
     expect(text).not.toMatch(/SOLD/);
   });
+  it('prints a live lot\'s bid in its own currency, and the bare word when nobody has bid', async () => {
+    const live = { sale_status: 'auction_live', auction_end_date: new Date(Date.now() + 86_400_000).toISOString() };
+    expect(await render({ ...live, current_bid: 41000, origin_metadata: { currency: 'GBP' } })).toMatch(/BID\s*£41,000/);
+    const quiet = await render(live);
+    expect(quiet).toMatch(/BID/);
+    expect(quiet).not.toMatch(/[$£]\d/);
+  });
   it('shows no badge when there is no money to show', async () => {
     const text = await render({});
     expect(text).not.toMatch(/\$\d/);

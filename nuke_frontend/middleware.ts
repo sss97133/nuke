@@ -32,7 +32,6 @@ import { isPublicMarketSource } from './src/lib/publicMarketSources';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
 import { buildVehicleReport } from './src/lib/vehicleReport';
-import { publicVehicleRow } from './src/lib/redactContact';
 
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
@@ -48,7 +47,7 @@ const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const VEHICLE_SELECT = [
   'id', 'vin', 'year', 'make', 'model', 'trim', 'series', 'body_style',
   'engine_type', 'transmission', 'drivetrain', 'color', 'interior_color',
-  'mileage', 'sale_price', 'description', 'primary_image_url', 'image_count',
+  'mileage', 'sale_price', 'primary_image_url', 'image_count',
   'city', 'state', 'listing_location', 'status', 'data_quality_score', 'listing_url',
   'nuke_estimate', 'created_at', 'updated_at',
 ].join(',');
@@ -101,10 +100,21 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows[0] ? publicVehicleRow(rows[0]) : null };
+    return { ok: true, value: rows[0] ?? null };
   } catch {
     return { ok: false, status: null };
   }
+}
+
+/** The same row for a JSON client, with the car's description as the database hands it to a signed-out visitor. */
+async function fetchVehicleJson(vehicleId: string): Promise<Read<Record<string, unknown> | null>> {
+  const [vehicle, words] = await Promise.all([
+    fetchVehicle(vehicleId),
+    anonRowsRead(`rpc/vehicle_descriptions_read?p_vehicle_ids={${vehicleId}}`),
+  ]);
+  if (!vehicle.ok || !vehicle.value) return vehicle;
+  if (!words.ok) return words;
+  return { ok: true, value: { ...vehicle.value, description: words.value[0]?.description ?? null } };
 }
 
 
@@ -775,7 +785,7 @@ export default async function middleware(request: Request): Promise<Response | u
         status: 500, headers: { 'Content-Type': 'application/json' },
       });
     }
-    const read = await fetchVehicle(apiVehicleId);
+    const read = await fetchVehicleJson(apiVehicleId);
     if (!read.ok) return upstreamUnavailable(read.status);
     const vehicle = read.value;
     if (!vehicle) {
@@ -846,9 +856,9 @@ export default async function middleware(request: Request): Promise<Response | u
   // Check if we can fetch from Supabase
   if (!SUPABASE_URL || !SUPABASE_KEY) return undefined;
 
-  const read = await fetchVehicle(vehicleId);
   const accept = request.headers.get('Accept') || '';
   const wantsJson = accept.includes('application/json') && !accept.includes('text/html');
+  const read = await (wantsJson ? fetchVehicleJson(vehicleId) : fetchVehicle(vehicleId));
   // A JSON client is told the data store is down; a page request falls through to the app shell, which reads for itself.
   if (!read.ok) return wantsJson ? upstreamUnavailable(read.status) : undefined;
   const vehicle = read.value;

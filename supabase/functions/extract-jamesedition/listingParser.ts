@@ -32,6 +32,23 @@ function parsePrice(text: string | null): number | null {
   return isNaN(val) || val < 100 ? null : val;
 }
 
+// The advert prints its price on the line right under its title, before the section headings: "$33,599" or "Price On Request".
+// Every other amount on the page is something else: a fee in the seller's text, a neighbouring advert, a finance example.
+function parseAdvertPrice(md: string): { amount: number | null; text: string | null } {
+  const advert = md.split(/^##\s/m, 1)[0];
+  const heading = /^#\s+.+$/m.exec(advert);
+  if (!heading) return { amount: null, text: null };
+  const [line, note] = advert.slice(heading.index + heading[0].length)
+    .split('\n').map(l => l.trim()).filter(Boolean);
+  if (/^price (?:up)?on request$/i.test(line ?? '')) return { amount: null, text: line };
+  if (!/^(?:[$€£¥]|[A-Z]{3}\s)\s*\d[\d,.]*(?:\s*[A-Z]{3})?$/.test(line ?? '')) return { amount: null, text: null };
+  return {
+    // asking_price is in dollars; an amount in another currency stays in the text.
+    amount: line.startsWith('$') ? parsePrice(line) : null,
+    text: /^this price is converted from /i.test(note ?? '') ? `${line} (${note})` : line,
+  };
+}
+
 function parseMileage(text: string | null): { value: number; unit: string } | null {
   if (!text) return null;
   const m = text.match(/([\d,]+)\s*(mi|km|miles|kilometers)/i);
@@ -74,6 +91,8 @@ export interface JamesEditionListing {
   model: string | null;
   vin: string | null;
   asking_price: number | null;
+  /** The price line as printed, also when it is no amount: "Price On Request". */
+  price_text: string | null;
   mileage: number | null;
   exterior_color: string | null;
   interior_color: string | null;
@@ -96,9 +115,7 @@ export function parseListingMarkdown(md: string, url: string): JamesEditionListi
   const titleMatch = md.split(/^##\s/m, 1)[0].match(/^#\s+(.+)$/m);
   const title = titleMatch?.[1]?.trim() || null;
 
-  // Price: "$XXX,XXX" near the top
-  const priceMatch = md.match(/\$\s*([\d,]+(?:\.\d{2})?)/);
-  const asking_price = priceMatch ? parsePrice(priceMatch[0]) : null;
+  const { amount: asking_price, text: price_text } = parseAdvertPrice(md);
 
   const detailsSection = extractBetween(md, '## Car Details', '## ');
   const identity_issues: string[] = [];
@@ -176,7 +193,7 @@ export function parseListingMarkdown(md: string, url: string): JamesEditionListi
   const listing_id = idMatch?.[1] || null;
 
   return {
-    url, title, year, make, model, vin, asking_price,
+    url, title, year, make, model, vin, asking_price, price_text,
     mileage, exterior_color, interior_color, engine,
     transmission, drivetrain, body_style, condition,
     drive_side, location, description, seller_name,

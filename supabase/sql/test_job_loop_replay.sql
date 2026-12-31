@@ -479,6 +479,9 @@ SELECT t_assert(
                            'public.facility_reservation_confirmations'::regclass, 'public.facility_reservation_cancellations'::regclass)
           AND attnum > 0 AND NOT attisdropped),
   'the booking history explains the elapsed window and all reservation fields');
+ALTER TABLE public.organization_images ADD COLUMN IF NOT EXISTS is_sensitive boolean, ADD COLUMN IF NOT EXISTS sensitivity_type text;
+\echo REPLAY 20261231101500_org_image_work_order_group.sql
+\ir ../migrations/20261231101500_org_image_work_order_group.sql
 -- Plan check and final state.
 \set replay_problems `scripts/ci/job-loop-replay-check.sh | tr '\n' ' '`
 SELECT t_assert(btrim(:'replay_problems') = '', 'replay plan covers the build in filename order: ' || COALESCE(NULLIF(btrim(:'replay_problems'), ''), 'ok'));
