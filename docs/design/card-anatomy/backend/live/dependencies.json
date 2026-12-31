@@ -1,0 +1,169 @@
+{
+ "foreign_keys_into_card_tables": [
+  {
+   "def": "FOREIGN KEY (design_key, frame_key) REFERENCES card_design_imprints(design_key, frame_key)",
+   "to_table": "card_design_imprints",
+   "constraint": "card_print_editions_design_key_frame_key_fkey",
+   "from_table": "card_print_editions",
+   "from_schema": "private"
+  },
+  {
+   "def": "FOREIGN KEY (dress_tier) REFERENCES card_dress_tiers(tier_key)",
+   "to_table": "card_dress_tiers",
+   "constraint": "vehicle_card_cohort_dress_tier_fkey",
+   "from_table": "vehicle_card_cohort",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (parallel_tier) REFERENCES card_foil_parallels(tier)",
+   "to_table": "card_foil_parallels",
+   "constraint": "card_dress_tiers_parallel_tier_fkey",
+   "from_table": "card_dress_tiers",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (tier) REFERENCES card_foil_parallels(tier)",
+   "to_table": "card_foil_parallels",
+   "constraint": "card_production_rarity_scale_tier_fkey",
+   "from_table": "card_production_rarity_scale",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (parallel_tier) REFERENCES card_foil_parallels(tier)",
+   "to_table": "card_foil_parallels",
+   "constraint": "vehicle_card_cohort_parallel_tier_fkey",
+   "from_table": "vehicle_card_cohort",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (set_key) REFERENCES card_foil_sets(key)",
+   "to_table": "card_foil_sets",
+   "constraint": "film_cartoon_idioms_set_key_fkey",
+   "from_table": "film_cartoon_idioms",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (rule_frame_key, zone_key) REFERENCES card_frame_zones(frame_key, zone_key)",
+   "to_table": "card_frame_zones",
+   "constraint": "research_card_panels_rule_frame_key_zone_key_fkey",
+   "from_table": "research_card_panels",
+   "from_schema": "private"
+  },
+  {
+   "def": "FOREIGN KEY (frame_key) REFERENCES card_frames(key)",
+   "to_table": "card_frames",
+   "constraint": "research_card_panels_frame_key_fkey",
+   "from_table": "research_card_panels",
+   "from_schema": "private"
+  },
+  {
+   "def": "FOREIGN KEY (frame_key) REFERENCES card_frames(key)",
+   "to_table": "card_frames",
+   "constraint": "card_design_imprints_frame_key_fkey",
+   "from_table": "card_design_imprints",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (frame_key) REFERENCES card_frames(key)",
+   "to_table": "card_frames",
+   "constraint": "vehicle_card_cohort_frame_key_fkey",
+   "from_table": "vehicle_card_cohort",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (market_quantiles) REFERENCES card_market_price_quantiles(as_of)",
+   "to_table": "card_market_price_quantiles",
+   "constraint": "vehicle_card_cohort_market_quantiles_fkey",
+   "from_table": "vehicle_card_cohort",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (price_bucket) REFERENCES card_price_points(bucket_key)",
+   "to_table": "card_price_points",
+   "constraint": "vehicle_card_cohort_price_bucket_fkey",
+   "from_table": "vehicle_card_cohort",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (label_role) REFERENCES card_type_roles(role_key)",
+   "to_table": "card_type_roles",
+   "constraint": "card_zone_doctrine_label_role_fkey",
+   "from_table": "card_zone_doctrine",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (value_role) REFERENCES card_type_roles(role_key)",
+   "to_table": "card_type_roles",
+   "constraint": "card_zone_doctrine_value_role_fkey",
+   "from_table": "card_zone_doctrine",
+   "from_schema": "public"
+  },
+  {
+   "def": "FOREIGN KEY (datum_key) REFERENCES card_zone_datums(datum_key)",
+   "to_table": "card_zone_datums",
+   "constraint": "research_card_panels_datum_key_fkey",
+   "from_table": "research_card_panels",
+   "from_schema": "private"
+  },
+  {
+   "def": "FOREIGN KEY (zone_key) REFERENCES card_zone_doctrine(zone_key)",
+   "to_table": "card_zone_doctrine",
+   "constraint": "card_zone_datums_zone_key_fkey",
+   "from_table": "card_zone_datums",
+   "from_schema": "public"
+  }
+ ],
+ "views_reading_card_tables": [
+  {
+   "kind": "v",
+   "view": "card_production_demand",
+   "reads": "vehicle_card_cohort",
+   "view_schema": "public"
+  }
+ ],
+ "sql_body_functions_depending_on_card_tables": [
+  {
+   "reads": "card_design_imprints",
+   "function": "card_print_credit",
+   "function_schema": "public"
+  },
+  {
+   "reads": "card_production_rarity_scale",
+   "function": "vehicle_card_production_evidence",
+   "function_schema": "public"
+  },
+  {
+   "reads": "vehicle_card_cohort",
+   "function": "card_cohorts_with_current_production",
+   "function_schema": "public"
+  }
+ ],
+ "card_county_stats_folded_at_stats": {
+  "n_distinct": 24,
+  "max_most_common_val": "2026-12-31T02:09:00.995712+00:00"
+ },
+ "triggers_on_private_card_tables": [
+  {
+   "def": "CREATE TRIGGER validate_card_print_copy BEFORE INSERT ON private.card_print_copies FOR EACH ROW EXECUTE FUNCTION private.validate_card_print_copy()",
+   "table": "card_print_copies",
+   "schema": "private",
+   "enabled": "O",
+   "trigger": "validate_card_print_copy",
+   "function": "private.validate_card_print_copy"
+  }
+ ],
+ "read_ast": "2026-12-30 23:02:42.718842",
+ "what": "Foreign keys into card tables, views reading them, SQL-body functions depending on them (pg_depend), the trigger on a private card table.",
+ "provenance": {
+  "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+  "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+  "how": "Each query began with \"set statement_timeout = '15s';\". Values were copied by program from the logged tool result (see _tools/extract.py and _tools/build.py); nothing was retyped.",
+  "queries": [
+   {
+    "raw_file": "_raw/019_dependencies.json",
+    "tool_result_logged_at_ast": "2026-12-30 23:02:42 AST",
+    "sql": "set statement_timeout = '15s';\n-- label: dependencies\nselect\n (select jsonb_agg(jsonb_build_object('from_schema', n.nspname, 'from_table', c.relname, 'constraint', con.conname, 'def', pg_get_constraintdef(con.oid), 'to_table', rc.relname) order by rc.relname, n.nspname, c.relname, con.conname)\n    from pg_constraint con\n    join pg_class c on c.oid = con.conrelid join pg_namespace n on n.oid = c.relnamespace\n    join pg_class rc on rc.oid = con.confrelid join pg_namespace rn on rn.oid = rc.relnamespace\n   where con.contype = 'f' and rn.nspname = 'public' and (left(rc.relname, 5) = 'card_' or left(rc.relname, 13) = 'vehicle_card_')) as foreign_keys_into_card_tables,\n (select jsonb_agg(distinct jsonb_build_object('view_schema', dn.nspname, 'view', dc.relname, 'kind', dc.relkind::text, 'reads', rc.relname))\n    from pg_depend d\n    join pg_rewrite rw on rw.oid = d.objid and d.classid = 'pg_rewrite'::regclass\n    join pg_class dc on dc.oid = rw.ev_class join pg_namespace dn on dn.oid = dc.relnamespace\n    join pg_class rc on rc.oid = d.refobjid and d.refclassid = 'pg_class'::regclass\n    join pg_namespace rn on rn.oid = rc.relnamespace\n   where rn.nspname = 'public' and (left(rc.relname, 5) = 'card_' or left(rc.relname, 13) = 'vehicle_card_') and dc.oid <> rc.oid) as views_reading_card_tables,\n (select jsonb_agg(distinct jsonb_build_object('function_schema', pn.nspname, 'function', p.proname, 'reads', rc.relname))\n    from pg_depend d\n    join pg_proc p on p.oid = d.objid and d.classid = 'pg_proc'::regclass\n    join pg_namespace pn on pn.oid = p.pronamespace\n    join pg_class rc on rc.oid = d.refobjid and d.refclassid = 'pg_class'::regclass\n    join pg_namespace rn on rn.oid = rc.relnamespace\n   where rn.nspname = 'public' and (left(rc.relname, 5) = 'card_' or left(rc.relname, 13) = 'vehicle_card_')) as sql_body_functions_depending_on_card_tables,\n (select jsonb_build_object('max_most_common_val', (select max(v) from unnest(s.most_common_vals::text::timestamptz[]) v), 'n_distinct', s.n_distinct)\n    from pg_stats s where s.schemaname = 'public' and s.tablename = 'card_county_stats' and s.attname = 'folded_at') as card_county_stats_folded_at_stats,\n (select jsonb_agg(jsonb_build_object('schema', n.nspname, 'table', c.relname, 'trigger', t.tgname, 'def', pg_get_triggerdef(t.oid, true), 'function', pn.nspname || '.' || p.proname, 'enabled', t.tgenabled::text) order by c.relname, t.tgname)\n    from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace\n    join pg_proc p on p.oid = t.tgfoid join pg_namespace pn on pn.oid = p.pronamespace\n   where not t.tgisinternal and n.nspname = 'private' and c.relname ilike '%card%') as triggers_on_private_card_tables,\n (now() at time zone 'America/Puerto_Rico')::text as read_ast;"
+   }
+  ]
+ }
+}

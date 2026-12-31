@@ -1,0 +1,19 @@
+{
+ "table": "public.card_number_state",
+ "read_ast": "2026-12-30 23:01:31.671544",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "id",
+ "row_count": 1,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/015_rows_c.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "id": true,
+   "numbered": 1767878,
+   "last_run_at": "2026-12-31T02:58:00.338452+00:00",
+   "caught_up_at": "2026-12-09T03:35:00.236639+00:00",
+   "watermark_at": "2026-12-31T02:57:54.606725+00:00",
+   "watermark_id": "a143c06d-5986-402c-9108-9793504b6435"
+  }
+ ]
+}

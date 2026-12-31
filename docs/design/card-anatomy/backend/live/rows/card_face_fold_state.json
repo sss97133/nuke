@@ -1,0 +1,23 @@
+{
+ "table": "public.card_face_fold_state",
+ "read_ast": "2026-12-30 23:01:31.671544",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "id",
+ "row_count": 1,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/015_rows_c.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "id": true,
+   "folded": 2059639,
+   "asks_at": "2026-12-30T03:07:00.370013+00:00",
+   "dropped": 35125,
+   "last_due": 2232,
+   "events_at": "2026-12-30T13:07:00.303036+00:00",
+   "filled_at": "2026-12-03T15:31:00.233045+00:00",
+   "fill_cursor": "2026-10-15T12:08:09.188919+00:00",
+   "last_run_at": "2026-12-31T02:43:00.281519+00:00",
+   "last_run_ms": 25213
+  }
+ ]
+}

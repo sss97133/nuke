@@ -1,0 +1,246 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1146 907" width="1146" height="907" role="img" aria-label="Our card: the tech frame: labelled zones" font-family="Inter, Arial, Helvetica, sans-serif"><style>.m{font-family:'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace}</style>
+<rect width="1146" height="907" fill="#ffffff"/>
+<text x="46" y="34" font-size="18" font-weight="700" fill="#191919">Our card: the tech frame</text>
+<text x="46" y="54" font-size="11.5" fill="#666666">public.card_frame_layers, frame_key tech (16 rows) and * (3 rows), read 2026-12-30 23:01 AST. The legend's second line is the row's driven_by.</text>
+<line x1="46" y1="85" x2="46" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="46" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">0</text>
+<line x1="86" y1="88" x2="86" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="126" y1="85" x2="126" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="126" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">10</text>
+<line x1="166" y1="88" x2="166" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="206" y1="85" x2="206" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="206" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">20</text>
+<line x1="246" y1="88" x2="246" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="286" y1="85" x2="286" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="286" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">30</text>
+<line x1="326" y1="88" x2="326" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="366" y1="85" x2="366" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="366" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">40</text>
+<line x1="406" y1="88" x2="406" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="446" y1="85" x2="446" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="446" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">50</text>
+<line x1="486" y1="88" x2="486" y2="92" stroke="#666666" stroke-width="1"/>
+<line x1="526" y1="85" x2="526" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="526" y="82" font-size="9" fill="#666666" text-anchor="middle" class="m">60</text>
+<line x1="39" y1="92" x2="46" y2="92" stroke="#666666" stroke-width="1"/>
+<text x="36" y="95" font-size="9" fill="#666666" text-anchor="end" class="m">0</text>
+<line x1="42" y1="132" x2="46" y2="132" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="172" x2="46" y2="172" stroke="#666666" stroke-width="1"/>
+<text x="36" y="175" font-size="9" fill="#666666" text-anchor="end" class="m">10</text>
+<line x1="42" y1="212" x2="46" y2="212" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="252" x2="46" y2="252" stroke="#666666" stroke-width="1"/>
+<text x="36" y="255" font-size="9" fill="#666666" text-anchor="end" class="m">20</text>
+<line x1="42" y1="292" x2="46" y2="292" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="332" x2="46" y2="332" stroke="#666666" stroke-width="1"/>
+<text x="36" y="335" font-size="9" fill="#666666" text-anchor="end" class="m">30</text>
+<line x1="42" y1="372" x2="46" y2="372" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="412" x2="46" y2="412" stroke="#666666" stroke-width="1"/>
+<text x="36" y="415" font-size="9" fill="#666666" text-anchor="end" class="m">40</text>
+<line x1="42" y1="452" x2="46" y2="452" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="492" x2="46" y2="492" stroke="#666666" stroke-width="1"/>
+<text x="36" y="495" font-size="9" fill="#666666" text-anchor="end" class="m">50</text>
+<line x1="42" y1="532" x2="46" y2="532" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="572" x2="46" y2="572" stroke="#666666" stroke-width="1"/>
+<text x="36" y="575" font-size="9" fill="#666666" text-anchor="end" class="m">60</text>
+<line x1="42" y1="612" x2="46" y2="612" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="652" x2="46" y2="652" stroke="#666666" stroke-width="1"/>
+<text x="36" y="655" font-size="9" fill="#666666" text-anchor="end" class="m">70</text>
+<line x1="42" y1="692" x2="46" y2="692" stroke="#666666" stroke-width="1"/>
+<line x1="39" y1="732" x2="46" y2="732" stroke="#666666" stroke-width="1"/>
+<text x="36" y="735" font-size="9" fill="#666666" text-anchor="end" class="m">80</text>
+<line x1="42" y1="772" x2="46" y2="772" stroke="#666666" stroke-width="1"/>
+<rect x="46" y="92" width="504" height="704" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="46" y="92" width="504" height="704" fill="#257de0" fill-opacity="0" stroke="#257de0" stroke-width="1.5"/>
+<rect x="46" y="92" width="504" height="704" fill="#257de0" fill-opacity="0" stroke="#257de0" stroke-width="1.5"/>
+<rect x="46" y="92" width="504" height="400" fill="#00b894" fill-opacity="0" stroke="#00b894" stroke-width="1.5"/>
+<rect x="46" y="92" width="504" height="400" fill="#f2a600" fill-opacity="0" stroke="#f2a600" stroke-width="1.5"/>
+<rect x="46" y="396" width="504" height="96" fill="#ee7fac" fill-opacity="0.08" stroke="#ee7fac" stroke-width="1.5"/>
+<rect x="54" y="100" width="488" height="688" fill="#f47230" fill-opacity="0" stroke="#f47230" stroke-width="1.5"/>
+<rect x="54" y="100" width="488" height="688" fill="#f2a600" fill-opacity="0" stroke="#f2a600" stroke-width="1.5"/>
+<rect x="66.4" y="112.4" width="463.2" height="663.2" fill="#ee7fac" fill-opacity="0" stroke="#ee7fac" stroke-width="1.5"/>
+<rect x="66.8" y="112.8" width="80" height="68.8" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="154" y="123.2" width="272" height="36.8" fill="#f47230" fill-opacity="0.08" stroke="#f47230" stroke-width="1.5"/>
+<rect x="73.2" y="440.8" width="449.6" height="83.2" fill="#f47230" fill-opacity="0.08" stroke="#f47230" stroke-width="1.5"/>
+<rect x="73.2" y="528.8" width="449.6" height="28.8" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="73.2" y="562.4" width="449.6" height="96" fill="#f47230" fill-opacity="0.08" stroke="#f47230" stroke-width="1.5"/>
+<rect x="73.2" y="664.8" width="449.6" height="70.4" fill="#f47230" fill-opacity="0.08" stroke="#f47230" stroke-width="1.5"/>
+<rect x="86" y="743.2" width="20" height="20" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="111.6" y="741.6" width="208" height="25.6" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="366" y="741.6" width="144" height="25.6" fill="#008a17" fill-opacity="0.08" stroke="#008a17" stroke-width="1.5"/>
+<rect x="46" y="770.4" width="504" height="25.6" fill="#6a4ce2" fill-opacity="0.08" stroke="#6a4ce2" stroke-width="1.5"/>
+<rect x="46" y="92" width="504" height="704" fill="#f2a600" fill-opacity="0" stroke="#f2a600" stroke-width="1.5"/>
+<rect x="47" y="93" width="15" height="15" fill="#191919"/>
+<text x="54.5" y="104" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<rect x="64" y="93" width="15" height="15" fill="#191919"/>
+<text x="71.5" y="104" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<rect x="81" y="93" width="15" height="15" fill="#191919"/>
+<text x="88.5" y="104" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<rect x="98" y="93" width="15" height="15" fill="#191919"/>
+<text x="105.5" y="104" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<rect x="47" y="397" width="15" height="15" fill="#191919"/>
+<text x="54.5" y="408" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<rect x="123" y="101" width="15" height="15" fill="#191919"/>
+<text x="130.5" y="112" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<rect x="140" y="101" width="15" height="15" fill="#191919"/>
+<text x="147.5" y="112" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<rect x="67.4" y="113.4" width="15" height="15" fill="#191919"/>
+<text x="74.9" y="124.4" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<rect x="84.8" y="113.8" width="15" height="15" fill="#191919"/>
+<text x="92.3" y="124.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<rect x="155" y="124.2" width="15" height="15" fill="#191919"/>
+<text x="162.5" y="135.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
+<rect x="74.2" y="441.8" width="15" height="15" fill="#191919"/>
+<text x="81.7" y="452.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">11</text>
+<rect x="74.2" y="529.8" width="15" height="15" fill="#191919"/>
+<text x="81.7" y="540.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">12</text>
+<rect x="74.2" y="563.4" width="15" height="15" fill="#191919"/>
+<text x="81.7" y="574.4" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">13</text>
+<rect x="74.2" y="665.8" width="15" height="15" fill="#191919"/>
+<text x="81.7" y="676.8" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">14</text>
+<rect x="87" y="744.2" width="15" height="15" fill="#191919"/>
+<text x="94.5" y="755.2" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">15</text>
+<rect x="112.6" y="742.6" width="15" height="15" fill="#191919"/>
+<text x="120.1" y="753.6" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">16</text>
+<rect x="367" y="742.6" width="15" height="15" fill="#191919"/>
+<text x="374.5" y="753.6" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">17</text>
+<rect x="47" y="771.4" width="15" height="15" fill="#191919"/>
+<text x="54.5" y="782.4" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">18</text>
+<rect x="166" y="93" width="15" height="15" fill="#191919"/>
+<text x="173.5" y="104" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">19</text>
+<text x="46" y="818" font-size="10.5" fill="#666666">63 × 88 mm. Boxes are x, y, width, height in millimetres from the top-left corner.</text>
+<rect x="586" y="82" width="11" height="11" fill="#257de0"/>
+<text x="604" y="92" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">STOCK AND BORDER  ·  2</text>
+<line x1="586" y1="98" x2="1126" y2="98" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="103" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="114" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+<text x="610" y="114" font-size="12" font-weight="600" fill="#191919">Board</text>
+<text x="876" y="114" font-size="10.5" fill="#666666" class="m">board</text>
+<text x="1126" y="114" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 0  63 × 88</text>
+<text x="610" y="128" font-size="10.5" fill="#666666">fixed</text>
+<rect x="586" y="134" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="145" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+<text x="610" y="145" font-size="12" font-weight="600" fill="#191919">Ground</text>
+<text x="876" y="145" font-size="10.5" fill="#666666" class="m">ground</text>
+<text x="1126" y="145" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 0  63 × 88</text>
+<text x="610" y="159" font-size="10.5" fill="#666666">card_foil_sets.pattern (vehicle_card_foil.set_key, by era)</text>
+<rect x="586" y="174" width="11" height="11" fill="#f47230"/>
+<text x="604" y="184" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">FRAME PLATE, PANEL  ·  5</text>
+<line x1="586" y1="190" x2="1126" y2="190" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="195" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="206" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<text x="610" y="206" font-size="12" font-weight="600" fill="#191919">Frame</text>
+<text x="876" y="206" font-size="10.5" fill="#666666" class="m">frame</text>
+<text x="1126" y="206" font-size="10.5" fill="#191919" text-anchor="end" class="m">1, 1  61 × 86</text>
+<text x="610" y="220" font-size="10.5" fill="#666666">silver</text>
+<rect x="586" y="226" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="237" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
+<text x="610" y="237" font-size="12" font-weight="600" fill="#191919">State plate</text>
+<text x="876" y="237" font-size="10.5" fill="#666666" class="m">state_plate</text>
+<text x="1126" y="237" font-size="10.5" fill="#191919" text-anchor="end" class="m">13.5, 3.9  34 × 4.6</text>
+<text x="610" y="251" font-size="10.5" fill="#666666">card_state_marks; the feed clock; card_zone_palettes state</text>
+<rect x="586" y="257" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="268" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">11</text>
+<text x="610" y="268" font-size="12" font-weight="600" fill="#191919">Name plate v2</text>
+<text x="876" y="268" font-size="10.5" fill="#666666" class="m">name_plate_v2</text>
+<text x="1126" y="268" font-size="10.5" fill="#191919" text-anchor="end" class="m">3.4, 43.6  56.2 × 10.4</text>
+<text x="610" y="282" font-size="10.5" fill="#666666">model line; year; make wordmark</text>
+<rect x="586" y="288" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="299" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">13</text>
+<text x="610" y="299" font-size="12" font-weight="600" fill="#191919">Market panel</text>
+<text x="876" y="299" font-size="10.5" fill="#666666" class="m">market_panel</text>
+<text x="1126" y="299" font-size="10.5" fill="#191919" text-anchor="end" class="m">3.4, 58.8  56.2 × 12</text>
+<text x="610" y="313" font-size="10.5" fill="#666666">feed price; market_pulse_live band; live_finish_estimates; the board's bid curve</text>
+<rect x="586" y="319" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="330" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">14</text>
+<text x="610" y="330" font-size="12" font-weight="600" fill="#191919">Engagement row</text>
+<text x="876" y="330" font-size="10.5" fill="#666666" class="m">engagement_row</text>
+<text x="1126" y="330" font-size="10.5" fill="#191919" text-anchor="end" class="m">3.4, 71.6  56.2 × 8.8</text>
+<text x="610" y="344" font-size="10.5" fill="#666666">card_lot_engagement</text>
+<rect x="586" y="359" width="11" height="11" fill="#00b894"/>
+<text x="604" y="369" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">ART WINDOW  ·  1</text>
+<line x1="586" y1="375" x2="1126" y2="375" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="380" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="391" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+<text x="610" y="391" font-size="12" font-weight="600" fill="#191919">Art v2</text>
+<text x="876" y="391" font-size="10.5" fill="#666666" class="m">art_v2</text>
+<text x="1126" y="391" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 0  63 × 50</text>
+<text x="610" y="405" font-size="10.5" fill="#666666">vehicle_card_images</text>
+<rect x="586" y="420" width="11" height="11" fill="#f2a600"/>
+<text x="604" y="430" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">FOIL AND TEXTURE  ·  3</text>
+<line x1="586" y1="436" x2="1126" y2="436" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="441" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="452" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+<text x="610" y="452" font-size="12" font-weight="600" fill="#191919">Art foil v2</text>
+<text x="876" y="452" font-size="10.5" fill="#666666" class="m">art_foil_v2</text>
+<text x="1126" y="452" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 0  63 × 50</text>
+<text x="610" y="466" font-size="10.5" fill="#666666">vehicle_card_foil (set pattern, ink, cut, parallel); CardFoil.metal</text>
+<rect x="586" y="472" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="483" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<text x="610" y="483" font-size="12" font-weight="600" fill="#191919">Frame foil</text>
+<text x="876" y="483" font-size="10.5" fill="#666666" class="m">frame_foil</text>
+<text x="1126" y="483" font-size="10.5" fill="#191919" text-anchor="end" class="m">1, 1  61 × 86</text>
+<text x="610" y="497" font-size="10.5" fill="#666666">vehicle_card_foil (set pattern, ink, cut, parallel); CardFoil.metal</text>
+<rect x="586" y="503" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="514" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">19</text>
+<text x="610" y="514" font-size="12" font-weight="600" fill="#191919">Varnish</text>
+<text x="876" y="514" font-size="10.5" fill="#666666" class="m">varnish</text>
+<text x="1126" y="514" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 0  63 × 88</text>
+<text x="610" y="528" font-size="10.5" fill="#666666">fixed</text>
+<rect x="586" y="543" width="11" height="11" fill="#ee7fac"/>
+<text x="604" y="553" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">RULES AND KEYLINES  ·  2</text>
+<line x1="586" y1="559" x2="1126" y2="559" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="564" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="575" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<text x="610" y="575" font-size="12" font-weight="600" fill="#191919">Fade v2</text>
+<text x="876" y="575" font-size="10.5" fill="#666666" class="m">fade_v2</text>
+<text x="1126" y="575" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 38  63 × 12</text>
+<text x="610" y="589" font-size="10.5" fill="#666666">fixed</text>
+<rect x="586" y="595" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="606" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<text x="610" y="606" font-size="12" font-weight="600" fill="#191919">Ink keyline</text>
+<text x="876" y="606" font-size="10.5" fill="#666666" class="m">ink_keyline</text>
+<text x="1126" y="606" font-size="10.5" fill="#191919" text-anchor="end" class="m">2.5, 2.5  57.9 × 82.9</text>
+<text x="610" y="620" font-size="10.5" fill="#666666">vehicle_card_foil.ink</text>
+<rect x="586" y="635" width="11" height="11" fill="#008a17"/>
+<text x="604" y="645" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">TYPE  ·  3</text>
+<line x1="586" y1="651" x2="1126" y2="651" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="656" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="667" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">12</text>
+<text x="610" y="667" font-size="12" font-weight="600" fill="#191919">Spec row</text>
+<text x="876" y="667" font-size="10.5" fill="#666666" class="m">spec_row</text>
+<text x="1126" y="667" font-size="10.5" fill="#191919" text-anchor="end" class="m">3.4, 54.6  56.2 × 3.6</text>
+<text x="610" y="681" font-size="10.5" fill="#666666">vehicle_card_face.stats</text>
+<rect x="586" y="687" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="698" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">16</text>
+<text x="610" y="698" font-size="12" font-weight="600" fill="#191919">Set line</text>
+<text x="876" y="698" font-size="10.5" fill="#666666" class="m">set_line</text>
+<text x="1126" y="698" font-size="10.5" fill="#191919" text-anchor="end" class="m">8.2, 81.2  26 × 3.2</text>
+<text x="610" y="712" font-size="10.5" fill="#666666">vehicle_card_numbers; vehicle_card_scarcity</text>
+<rect x="586" y="718" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="729" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">17</text>
+<text x="610" y="729" font-size="12" font-weight="600" fill="#191919">Ink name</text>
+<text x="876" y="729" font-size="10.5" fill="#666666" class="m">ink_name</text>
+<text x="1126" y="729" font-size="10.5" fill="#191919" text-anchor="end" class="m">40, 81.2  18 × 3.2</text>
+<text x="610" y="743" font-size="10.5" fill="#666666">vehicle_card_foil.ink_name</text>
+<rect x="586" y="758" width="11" height="11" fill="#6a4ce2"/>
+<text x="604" y="768" font-size="11" font-weight="700" fill="#666666" letter-spacing="0.4">MARKS AND SYMBOLS  ·  3</text>
+<line x1="586" y1="774" x2="1126" y2="774" stroke="#d9d9d9" stroke-width="1"/>
+<rect x="586" y="779" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="790" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<text x="610" y="790" font-size="12" font-weight="600" fill="#191919">Level</text>
+<text x="876" y="790" font-size="10.5" fill="#666666" class="m">level</text>
+<text x="1126" y="790" font-size="10.5" fill="#191919" text-anchor="end" class="m">2.6, 2.6  10 × 8.6</text>
+<text x="610" y="804" font-size="10.5" fill="#666666">vehicle_card_face.headline_*</text>
+<rect x="586" y="810" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="821" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">15</text>
+<text x="610" y="821" font-size="12" font-weight="600" fill="#191919">Set mark</text>
+<text x="876" y="821" font-size="10.5" fill="#666666" class="m">set_mark</text>
+<text x="1126" y="821" font-size="10.5" fill="#191919" text-anchor="end" class="m">5, 81.4  2.5 × 2.5</text>
+<text x="610" y="835" font-size="10.5" fill="#666666">card_foil_sets.name; vehicle_card_foil.tier</text>
+<rect x="586" y="841" width="15" height="15" fill="#191919"/>
+<text x="593.5" y="852" font-size="9.5" font-weight="700" fill="#ffffff" text-anchor="middle">18</text>
+<text x="610" y="852" font-size="12" font-weight="600" fill="#191919">Publisher imprint</text>
+<text x="876" y="852" font-size="10.5" fill="#666666" class="m">publisher_imprint</text>
+<text x="1126" y="852" font-size="10.5" fill="#191919" text-anchor="end" class="m">0, 84.8  63 × 3.2</text>
+<text x="610" y="866" font-size="10.5" fill="#666666">card_print_credit</text>
+</svg>
