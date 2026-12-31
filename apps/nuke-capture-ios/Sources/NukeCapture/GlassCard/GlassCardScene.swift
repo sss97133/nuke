@@ -92,7 +92,7 @@ final class GlassCardScene: @unchecked Sendable {
     private let lit: [MTLTexture]
 
     /// How far each level stands off the one under it, mm: the length of the shade it throws.
-    private static let stand: [Float] = [0, 3.2, 2.2, 1.1]
+    static let stand: [Float] = [0, 3.2, 2.2, 1.1]
 
     /// Works out the part of `face` inside `window` (card mm) at `scale` pixels a millimetre. With `pieces`, only those pieces, cut
     /// out of the card with the sheet they lie on. Takes some tens of milliseconds: call it off the main thread.
@@ -141,7 +141,7 @@ final class GlassCardScene: @unchecked Sendable {
             var f = frame
             f.level = Int32(level)
             if level > 0, let outline {
-                Self.pass(queue, [near], depth: depth, clear: MTLClearColor(red: 9, green: 0, blue: 0, alpha: 0)) { e in
+                Self.pass(queue, [near], depth: depth, clear: MTLClearColorMake(9, 0, 0, 0)) { e in
                     e.setRenderPipelineState(engine.edge)
                     e.setDepthStencilState(engine.nearest)
                     e.setVertexBytes(&f, length: MemoryLayout<GlassCardFrame>.stride, index: 0)
@@ -264,17 +264,24 @@ final class GlassCardScene: @unchecked Sendable {
             p = q
         }
         func curve(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) {
-            let o = p, sag = max(abs(o.x - 2 * a.x + b.x) + abs(o.y - 2 * a.y + b.y), abs(a.x - 2 * b.x + c.x) + abs(a.y - 2 * b.y + c.y))
+            let o = p
+            let one: CGFloat = abs(o.x - 2 * a.x + b.x) + abs(o.y - 2 * a.y + b.y)
+            let two: CGFloat = abs(a.x - 2 * b.x + c.x) + abs(a.y - 2 * b.y + c.y)
+            let sag = max(one, two)
             var n = Int((sag * 0.75 / 0.004).squareRoot()) + 1
             if turn > 0 {
                 let u = a == o ? b : a, v = b == c ? a : b
-                let from = atan2(u.y - o.y, u.x - o.x), to = atan2(c.y - v.y, c.x - v.x)
-                n = max(n, Int(abs(remainder(to - from, 2 * .pi)) / turn) + 1)
+                let from: CGFloat = atan2(u.y - o.y, u.x - o.x), to: CGFloat = atan2(c.y - v.y, c.x - v.x)
+                let bend = Double(to - from).remainder(dividingBy: 2 * Double.pi)
+                n = max(n, Int(abs(bend) / turn) + 1)
             }
             n = min(n, 64)
             for i in 1 ... n {
-                let t = CGFloat(i) / CGFloat(n), k = 1 - t, e0 = k * k * k, e1 = 3 * k * k * t, e2 = 3 * k * t * t, e3 = t * t * t
-                line(CGPoint(x: e0 * o.x + e1 * a.x + e2 * b.x + e3 * c.x, y: e0 * o.y + e1 * a.y + e2 * b.y + e3 * c.y))
+                let t = CGFloat(i) / CGFloat(n), k = 1 - t
+                let e0: CGFloat = k * k * k, e1: CGFloat = 3 * k * k * t, e2: CGFloat = 3 * k * t * t, e3: CGFloat = t * t * t
+                let x: CGFloat = e0 * o.x + e1 * a.x + e2 * b.x + e3 * c.x
+                let y: CGFloat = e0 * o.y + e1 * a.y + e2 * b.y + e3 * c.y
+                line(CGPoint(x: x, y: y))
             }
         }
         path.applyWithBlock { e in
@@ -307,7 +314,11 @@ final class GlassCardScene: @unchecked Sendable {
     private static func rain(_ engine: GlassCardEngine, _ values: [Float]) -> MTLTexture? {
         let n = values.count / 3
         guard n > 1, let t = engine.texture(.rgba16Float, n, 1, target: false) else { return nil }
-        let halves = (0 ..< n).flatMap { i in [Float16(values[i * 3]), Float16(values[i * 3 + 1]), Float16(values[i * 3 + 2]), Float16(1)] }
+        var halves: [Float16] = []
+        for i in 0 ..< n {
+            for c in 0 ..< 3 { halves.append(Float16(values[i * 3 + c])) }
+            halves.append(1)
+        }
         t.replace(region: MTLRegionMake2D(0, 0, n, 1), mipmapLevel: 0, withBytes: halves, bytesPerRow: n * 8)
         return t
     }

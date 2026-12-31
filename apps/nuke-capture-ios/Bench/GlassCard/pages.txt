@@ -4,5 +4,7 @@ card-lean|BENCH=card TILT=7,-3|4|0
 zoom-head|BENCH=card WIN=0,0,24,16|4|0
 zoom-shell|BENCH=card WIN=20,20,22,30|4|0
 zoom-foot|BENCH=card WIN=20,72,43,16|4|0
+screen|BENCH=screen|6|0
+closeup|BENCH=closeup PIECE=kind|4|0
 pieces|BENCH=pieces|7|0
 spin|BENCH=spin|4|6

@@ -402,8 +402,9 @@ struct AccountView: View {
 
                 Section {
                     NavigationLink("Card finishes") { FoilGalleryView() }
+                    NavigationLink("Liquid Glass card") { GlassCardScreen().glassCardsFollowPhone() }
                 } footer: {
-                    Text("Every foil a vehicle card can wear, and the fact that earns it.")
+                    Text("Every foil a vehicle card can wear, and the fact that earns it. The glass card and each of its pieces.")
                 }
 
                 // ── Sign Out — separated from Delete Account ──────────────────

@@ -64,6 +64,14 @@ struct GlassCardFace: Sendable {
     let letters: [Letter]
     let pieces: [Piece]
 
+    /// The part of the card to show for one piece alone: its box, with room for the shade it throws.
+    func window(of piece: Piece) -> CGRect {
+        let own = regions.filter { $0.piece == piece.id }
+        if let sheet = own.first, sheet.level == 0 { return piece.frame }
+        let room = 0.5 + 0.7 * CGFloat(own.map { GlassCardScene.stand[$0.level] }.max() ?? 0)
+        return piece.frame.insetBy(dx: -room, dy: -room)
+    }
+
     /// The bundled face, read once. Reading takes a few hundredths of a second, so it runs off the main thread.
     static func named(_ key: String) async -> GlassCardFace? { await Store.shared.face(key) }
 

@@ -3,6 +3,12 @@
 import MetalKit
 import SwiftUI
 
+extension EnvironmentValues {
+    /// How the glass cards below lean, degrees: x right side away, y top side away. Only the lit glass reads it, so a moving
+    /// phone redraws the light and nothing else.
+    @Entry var glassCardTilt = GlassCardView.rest
+}
+
 /// A card face, or some of its pieces, as glass. The smooth plates also carry Apple's own glass in their own outlines, so they
 /// bend what is under them and catch the light the way the system's controls do.
 struct GlassCardView: View {
@@ -11,31 +17,35 @@ struct GlassCardView: View {
     var pieces: Set<String>? = nil
     /// The part of the card in view, card mm. nil: all of it.
     var window: CGRect? = nil
-    /// How the card leans, degrees: x right side away, y top side away.
-    var tilt: SIMD2<Float> = GlassCardView.rest
     var systemGlass = true
 
     /// The lean a card in the hand rests at.
-    static let rest = SIMD2<Float>(-1.6, 8.2)
+    nonisolated static let rest = SIMD2<Float>(-1.6, 8.2)
 
     @Environment(\.displayScale) private var displayScale
-    @State private var scene: GlassCardScene?
+    @State private var ready: Ready?
 
     private var view: CGRect { window ?? CGRect(origin: .zero, size: face.size) }
 
     var body: some View {
         GeometryReader { g in
-            let u = g.size.width / view.width
             ZStack(alignment: .topLeading) {
-                GlassCardSurface(scene: scene, tilt: tilt)
-                if systemGlass { GlassCardPlates(face: face, pieces: pieces, window: view, u: u) }
-                GlassCardLetters(letters: face.letters.filter { t in pieces.map { $0.contains(t.piece) } ?? true }, window: view, u: u)
+                if let ready {    // glass, plates and ink always show the same window, also while a new one is being worked out
+                    let u = g.size.width / ready.window.width
+                    GlassCardSurface(scene: ready.scene)
+                    if systemGlass { GlassCardPlates(face: face, pieces: pieces, window: ready.window, u: u) }
+                    GlassCardLetters(letters: face.letters.filter { t in pieces.map { $0.contains(t.piece) } ?? true }, window: ready.window, u: u)
+                }
             }
+            .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
             .task(id: Size(width: g.size.width, scale: displayScale, window: view)) {
-                let card = face, only = pieces, part = view, scale = u * displayScale
+                let card = face, only = pieces, part = view, scale = g.size.width / view.width * displayScale
                 guard scale > 0 else { return }
-                scene = await Task.detached(priority: .userInitiated) { GlassCardScene(face: card, pieces: only, window: part, scale: scale) }.value
+                let scene = await Task.detached(priority: .userInitiated) { GlassCardScene(face: card, pieces: only, window: part, scale: scale) }.value
+                guard !Task.isCancelled, let scene else { return }
+                ready = Ready(scene: scene, window: part)
             }
+            .onDisappear { ready = nil }    // a card off screen gives its memory back
         }
         .aspectRatio(view.width / view.height, contentMode: .fit)
         .accessibilityElement(children: .ignore)
@@ -49,12 +59,13 @@ struct GlassCardView: View {
     }
 
     private struct Size: Equatable { let width: CGFloat, scale: CGFloat, window: CGRect }
+    private struct Ready { let scene: GlassCardScene, window: CGRect }
 }
 
 /// The lit glass itself: a Metal layer that draws only when the light or the card changes.
 private struct GlassCardSurface: UIViewRepresentable {
-    let scene: GlassCardScene?
-    let tilt: SIMD2<Float>
+    let scene: GlassCardScene
+    @Environment(\.glassCardTilt) private var tilt
 
     func makeUIView(context: Context) -> GlassCardMetalView { GlassCardMetalView() }
     func updateUIView(_ view: GlassCardMetalView, context: Context) { view.show(scene, tilt: tilt) }
@@ -67,7 +78,7 @@ final class GlassCardMetalView: MTKView, MTKViewDelegate {
     init() {
         super.init(frame: .zero, device: GlassCardEngine.shared?.device)
         colorPixelFormat = .rgba16Float
-        clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        clearColor = MTLClearColorMake(0, 0, 0, 0)
         isPaused = true
         enableSetNeedsDisplay = true
         autoResizeDrawable = false
@@ -85,9 +96,9 @@ final class GlassCardMetalView: MTKView, MTKViewDelegate {
 
     @available(*, unavailable) required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func show(_ next: GlassCardScene?, tilt lean: SIMD2<Float>) {
+    func show(_ next: GlassCardScene, tilt lean: SIMD2<Float>) {
         guard next !== card || lean != tilt else { return }
-        if let next, next !== card { drawableSize = CGSize(width: next.width, height: next.height) }
+        if next !== card { drawableSize = CGSize(width: next.width, height: next.height) }
         card = next
         tilt = lean
         setNeedsDisplay()

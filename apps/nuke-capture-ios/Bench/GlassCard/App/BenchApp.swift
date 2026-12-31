@@ -25,7 +25,8 @@ struct BenchRoot: View {
                 case "spin":
                     TimelineView(.animation) { t in
                         let s = t.date.timeIntervalSinceReferenceDate * 1.1
-                        GlassCardView(face: face, window: window, tilt: SIMD2(Float(-1.6 + 11 * sin(s)), Float(3 + 9 * cos(s * 0.77))), systemGlass: system)
+                        GlassCardView(face: face, window: window, systemGlass: system)
+                            .environment(\.glassCardTilt, SIMD2(Float(-1.6 + 11 * sin(s)), Float(3 + 9 * cos(s * 0.77))))
                     }
                     .padding(.horizontal, 16)
                 case "pieces":
@@ -33,7 +34,7 @@ struct BenchRoot: View {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
                             ForEach(face.pieces) { p in
                                 VStack(spacing: 6) {
-                                    GlassCardView(face: face, pieces: [p.id], window: p.frame.insetBy(dx: -0.8, dy: -0.8), tilt: tilt, systemGlass: system)
+                                    GlassCardView(face: face, pieces: [p.id], window: face.window(of: p), systemGlass: system)
                                     Text("\(p.zone)  \(p.name)").font(.caption)
                                 }
                             }
@@ -41,11 +42,16 @@ struct BenchRoot: View {
                         .padding(16)
                     }
                     .defaultScrollAnchor(Env.s("AT", "top") == "bottom" ? .bottom : .top)
+                case "screen":
+                    NavigationStack { GlassCardScreen() }
+                case "closeup":
+                    NavigationStack { GlassCardCloseUp(face: face, piece: face.pieces.first { $0.id == Env.s("PIECE", "") }) }
                 default:
-                    GlassCardView(face: face, window: window, tilt: tilt, systemGlass: system).padding(.horizontal, 16)
+                    GlassCardView(face: face, window: window, systemGlass: system).padding(.horizontal, 16)
                 }
             }
         }
+        .environment(\.glassCardTilt, tilt)
         .task {
             let t = CACurrentMediaTime()
             face = await GlassCardFace.named(Env.s("FACE", "dark-metal"))
