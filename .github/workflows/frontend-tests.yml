@@ -966,7 +966,7 @@ jobs:
       - name: Verify McCormick lots and the fields their pages state
         run: deno test --node-modules-dir=none --allow-env supabase/functions/ingest/mccormick.test.ts supabase/functions/_shared/mccormickStated.test.ts supabase/functions/extract-bonhams/statedLot.test.ts supabase/functions/_shared/observationWriter.writer.test.ts
       - name: Verify permitted Facebook capture, revisits, retry and custody acknowledgements
-        run: deno test --no-config --no-remote --no-npm --no-lock --allow-read --allow-env supabase/functions/extract-facebook-marketplace/capture.test.ts supabase/functions/extract-facebook-marketplace/listingFacts.test.ts supabase/functions/extract-facebook-marketplace/integrate.test.ts supabase/functions/feed-query/activity.test.ts supabase/functions/extract-facebook-marketplace/observationEnvelope.test.ts
+        run: deno test --no-config --no-remote --no-npm --no-lock --allow-read --allow-env supabase/functions/extract-facebook-marketplace/capture.test.ts supabase/functions/extract-facebook-marketplace/listingFacts.test.ts supabase/functions/extract-facebook-marketplace/integrate.test.ts supabase/functions/feed-query/activity.test.ts supabase/functions/feed-query/keyset.test.ts supabase/functions/extract-facebook-marketplace/observationEnvelope.test.ts
       - name: Verify the shared BaT Chassis/VIN reader (short chassis, I/O/Q and separators land; the check digit still refuses)
         run: deno test supabase/functions/_shared/batChassis.test.ts
       - name: Verify the shared BaT "Private Party or Dealer" reader (private, dealer, absent and odd wording)

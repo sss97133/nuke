@@ -1,0 +1,74 @@
+import { cursorAt, fromPlace, placeAfter, placeOf } from "./keyset.ts";
+
+type Row = { vehicle_id: string; heat: number | null };
+
+function equal(actual: unknown, expected: unknown) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(JSON.stringify({ actual, expected }));
+}
+
+/** The few PostgREST calls a page makes, over rows in memory, with Postgres's order: NULL first when descending. */
+function table(rows: Row[]) {
+  const orders: [keyof Row, boolean][] = [];
+  const q = {
+    is: (c: keyof Row, _: null) => { rows = rows.filter((r) => r[c] === null); return q; },
+    not: (c: keyof Row, _op: string, _: null) => { rows = rows.filter((r) => r[c] !== null); return q; },
+    gt: (c: keyof Row, v: string) => { rows = rows.filter((r) => String(r[c]) > v); return q; },
+    or: (f: string) => {
+      const m = /^heat\.(gt|lt)\.([^,]+),and\(heat\.eq\.([^,]+),vehicle_id\.gt\.([^)]+)\)$/.exec(f)!;
+      rows = rows.filter((r) => (m[1] === "gt" ? r.heat! > +m[2] : r.heat! < +m[2]) || (r.heat === +m[3] && r.vehicle_id > m[4]));
+      return q;
+    },
+    order: (c: keyof Row, o: { ascending: boolean }) => { orders.push([c, o.ascending]); return q; },
+    limit: (n: number) => [...rows].sort((a, b) => {
+      for (const [c, up] of orders) {
+        const [x, y] = [a[c] ?? Infinity, b[c] ?? Infinity];
+        if (x !== y) return (x < y ? -1 : 1) * (up ? 1 : -1);
+      }
+      return 0;
+    }).slice(0, n),
+  };
+  return q;
+}
+
+/** The whole list, page by page, each page started from the cursor of the one before. */
+function readAll(rows: Row[], ascending: boolean, limit: number): string[][] {
+  const pages: string[][] = [];
+  let cursor: string | undefined;
+  do {
+    const kept: Row[] = [];
+    let place: ReturnType<typeof placeAfter> = placeOf(cursor);
+    while (place && kept.length <= limit) {
+      const want = limit + 1 - kept.length;
+      const got: Row[] = fromPlace(table(rows), "heat", ascending, place).limit(want);
+      kept.push(...got);
+      place = placeAfter(place, got.at(-1), "heat", got.length === want);
+    }
+    const page = kept.slice(0, limit);
+    pages.push(page.map((r) => r.vehicle_id));
+    cursor = kept.length > limit ? cursorAt(page.at(-1)!.heat, page.at(-1)!.vehicle_id) : undefined;
+  } while (cursor && pages.length < 20);
+  return pages;
+}
+
+const rows: Row[] = [
+  { vehicle_id: "a", heat: null }, { vehicle_id: "b", heat: 10 }, { vehicle_id: "c", heat: 90 },
+  { vehicle_id: "d", heat: null }, { vehicle_id: "e", heat: 90 }, { vehicle_id: "f", heat: 0 }, { vehicle_id: "g", heat: null },
+];
+
+Deno.test("cars without a value come last in both directions, and no page repeats or loses one", () => {
+  for (const limit of [1, 2, 3, 4, 7, 50]) {
+    equal(readAll(rows, false, limit).flat(), ["c", "e", "b", "f", "a", "d", "g"]);
+    equal(readAll(rows, true, limit).flat(), ["f", "b", "c", "e", "a", "d", "g"]);
+  }
+});
+
+Deno.test("a list with no value at all, and one with a value on every row, are both read to the end", () => {
+  equal(readAll(rows.filter((r) => r.heat === null), false, 2), [["a", "d"], ["g"]]);
+  equal(readAll(rows.filter((r) => r.heat !== null), false, 2), [["c", "e"], ["b", "f"]]);
+});
+
+Deno.test("cursors given out before this change are still read", () => {
+  equal(placeOf("90::e"), { tail: false, after: ["90", "e"] });
+  equal(placeOf(undefined), { tail: false, after: null });
+  equal(placeOf("null::d"), { tail: true, after: ["null", "d"] });
+});
