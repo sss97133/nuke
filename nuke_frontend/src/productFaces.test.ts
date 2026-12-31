@@ -16,6 +16,7 @@ import {
   mcpAdvisorFace,
   productFace,
   valuationFace,
+  worthItFace,
 } from './lib/productFaces';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -140,5 +141,15 @@ describe('product faces', () => {
     expect(card.protocol).toBe('2025-03-26');
     expect(card.authentication.required).toBe(false);
     expect(toolsSrc).toContain('Confidence is capped at 0.6');
+  });
+
+  it('/worth-it previews without any figure and names its reader', () => {
+    const page = worthItFace();
+    expect(page.path).toBe('/worth-it');
+    expect(page.title).toBe('Was it worth it? | Nuke');
+    expect(page.body).toContain('worth_it_cars');
+    expect(moneyAmounts(`${page.title}\n${page.description}\n${page.body}`)).toEqual([]);
+    expect(page.description).not.toMatch(/\d/);
+    expect(productFace('/worth-it/')).toEqual(page);
   });
 });

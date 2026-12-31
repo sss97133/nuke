@@ -194,10 +194,28 @@ export function mcpAdvisorFace(): FacePage {
   return { title, description, path, type: 'website', body, head: ldScript(faqPage(url, 'Nuke Asset Advisor MCP', description, faqs)) };
 }
 
+// /worth-it: what a link preview and a crawler read before the app draws the cars from worth_it_cars. No figures here:
+// the counts and amounts come only from the reader, on the page.
+export function worthItFace(): FacePage {
+  const path = '/worth-it';
+  const title = 'Was it worth it? | Nuke';
+  const description =
+    'Cars bought on Bring a Trailer, worked on, and sold there again. What the owners paid, what they said they spent, and what each car sold for, with both listings linked.';
+  const body =
+    `<main><article>` +
+    `<nav><a href="${SITE}/">Nuke</a> · <a href="${SITE}/valuation">Recorded sale prices</a></nav>` +
+    `<h1>Was it worth it?</h1>` +
+    `<p>${escapeHtml(description)}</p>` +
+    `<p>Paid and sold for are winning bids, without the buyer's fee (<a href="${BAT_POLICY}">BaT policy</a>). The spend is the seller's own figure from the second listing. The page reads the <code>worth_it_cars</code> reader.</p>` +
+    `</article></main>`;
+  return { title, description, path, type: 'article', body };
+}
+
 export function productFace(pathname: string): FacePage | null {
   const path = pathname.length > 1 ? pathname.replace(/\/$/, '') : pathname;
   if (path === '/valuation') return valuationFace();
   if (path === '/developers') return developersFace();
   if (path === '/mcp-advisor') return mcpAdvisorFace();
+  if (path === '/worth-it') return worthItFace();
   return null;
 }
