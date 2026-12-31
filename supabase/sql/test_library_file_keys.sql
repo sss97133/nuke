@@ -13,7 +13,7 @@ SELECT name, uid, sha, h, app, phone, fixture_library(23) || jsonb_build_object(
    'content_sha256',sha,'library_object_md5',h,'storage_path',app,
    'exif_data',jsonb_build_object('uuid',md5(name||'Mac')::uuid),
    'image_url','https://example.invalid/'||app, 'source_identifier',md5(name||'Mac')::uuid) AS payload
-FROM unnest(ARRAY['mac','phone','held','stale','split','invalid','wrong','simultaneous','reversed','legacy','separate','foreign']) name
+FROM unnest(ARRAY['mac','phone','held','stale','split','invalid','wrong','simultaneous','reversed','legacy','separate','foreign','cleaned','cleaned_first']) name
 CROSS JOIN LATERAL (SELECT (fixture_library(23)->>'user_id')::uuid uid,
   repeat(md5('sha'||name),2) sha, md5('md5'||name) h) x
 CROSS JOIN LATERAL (SELECT 'users/'||uid||CASE WHEN name IN ('mac','reversed') THEN '/iphoto-intake/'||sha||'.png'
@@ -146,3 +146,24 @@ SELECT * FROM dblink_get_result('second') AS t(id uuid);
 SELECT t_assert(one_file('reversed'),'concurrent phone waits for library and retains its own appearance');
 SELECT dblink_disconnect('first');
 SELECT dblink_disconnect('second');
+
+-- Files whose place was blanked in the store (20261231142300_photo_file_place) still pair by the fingerprint they landed with:
+-- cleaned between the phone's receipt and the library's import, and cleaned before the phone's receipt was assessed.
+\ir fixtures/photo_file_place_around.sql
+\ir ../migrations/20261231142300_photo_file_place.sql
+INSERT INTO auth.users SELECT DISTINCT uid FROM file_keys;
+CREATE FUNCTION clean_files(test_name text) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO photo_file_place_cuts(bucket_id,object_name,original_sha256,clean_sha256,user_id,original_etag,clean_md5,byte_size,cuts)
+  SELECT o.bucket_id,o.name,f.sha,encode(sha256(convert_to(o.name,'UTF8')),'hex'),f.uid,o.metadata->>'eTag',md5(o.name),12345,'[{"at":1,"was":"AA=="}]'
+    FROM file_keys f JOIN storage.objects o ON o.name IN (f.app,f.phone) WHERE f.name=test_name;
+  UPDATE storage.objects o SET metadata=o.metadata||jsonb_build_object('eTag','"'||md5(o.name)||'"')
+    FROM file_keys f WHERE f.name=test_name AND o.name IN (f.app,f.phone);
+$$;
+SELECT deliver('cleaned');
+SELECT clean_files('cleaned');
+SELECT t_assert((import_file('cleaned')->>'library_object_paired')::boolean,'both files cleaned after the phone, before the library');
+SELECT t_assert(one_file('cleaned'),'still one file');
+SELECT clean_files('cleaned_first');
+SELECT deliver('cleaned_first');
+SELECT t_assert((import_file('cleaned_first')->>'library_object_paired')::boolean,'cleaned before the phone was assessed');
+SELECT t_assert(one_file('cleaned_first'),'one file, under the fingerprint it landed with');

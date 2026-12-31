@@ -3735,6 +3735,13 @@ derived chain from handle to vehicle to dates. A public layer, when built, is a 
 first and last recorded dates, counts by `sale_confirmation`; never an identity or a handle. Opening the chain itself would be a new
 product decision, done by dropping the read guard.
 
+**What people say stands beside it (2026-12-31).** The owner, 2026-10-07: comments already hold people who say they had a car at a
+certain date; find them, block that time out, pursue it. A person no sale names gets a period of their own, `basis = 'stated'`, with
+the days between which they got it and let it go, the claim it comes from and no sale date; a seller no sale shows buying the car gets
+the start they state. Words never move a recorded sale: where the two do not fit, the sale stands and the car is flagged
+(`ownership_fold_flags`: `stated_starts_differ`, `stated_start_before_sale`, `sold_within_stated`). The same guard keeps these rows private;
+the car page counts them apart (`vehicle_graph_edges`, `owners.stated_n`).
+
 **A sold lot is a recorded sale, not a completed transfer.** A scraper observes the hammer and nothing after it, so the claim
 stored is the narrow one. Status of an auction-seeded `ownership_transfers` row, by evidence:
 

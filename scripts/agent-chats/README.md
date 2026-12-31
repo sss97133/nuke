@@ -15,6 +15,7 @@ also finds the chats they already had about their cars in Claude Code and Codex 
 | `brief.mjs` | what a session is told |
 | `chats-here.mjs`, `index.mjs`, `land-list.mjs` | the chats already on this computer, by car |
 | `secrets.mjs` | takes keys out of any text before it leaves this computer |
+| `changes.mjs` | puts what a chat proposed for a car into that car's records: `land` a list, `rehearse`, `enter`, `take-back` |
 
 ## Install and stop
 ```sh

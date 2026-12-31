@@ -1,4 +1,4 @@
-import { batPageMoney, type Corrections, correctSaleWhole, moneyText, stateSaleCurrency } from "./pageCurrency.ts";
+import { batPageMoney, type Corrections, correctSaleWhole, moneyText, saleCorrections, stateSaleCurrency } from "./pageCurrency.ts";
 
 const same = (got: unknown, want: unknown) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
@@ -81,4 +81,30 @@ Deno.test("the amount is on the car already: only a different currency is correc
   same(run("EUR", null), [{ sale_price_currency: { value: "EUR", expected: null } }, {}]);
   same(run("USD", "EUR"), [{ sale_price_currency: { value: "USD", expected: "EUR" } }, {}]);
   for (const [page, label] of [["USD", null], ["EUR", "EUR"], [null, "EUR"], [null, null]]) same(run(page, label), [{}, {}]);
+});
+
+// The way to the rule, with what the importer hands over: sale_price is in the update only when it differs from the car's.
+const held = (over: Record<string, any> = {}) => ({ sale_price: 42000, sale_price_currency: null, sale_date: "2026-11-10", sale_status: "sold", auction_outcome: "sold", high_bid: 42000, ...over });
+const wants = (over: Record<string, any> = {}): Record<string, any> => ({ sale_status: "sold", auction_outcome: "sold", sale_date: "2026-11-10", ...over });
+
+Deno.test("a sterling lot read again on a car that holds its amount without a currency corrects the currency alone", () => {
+  const update = wants();
+  same(saleCorrections(held(), update, { price: 42000, currency: "GBP", latest: true }), { supersede: { sale_price_currency: { value: "GBP", expected: null } }, currencyUnknown: false });
+  same(update, {});
+});
+
+Deno.test("a dollar lot read again unchanged corrects nothing", () => {
+  const update = wants();
+  same([saleCorrections(held(), update, { price: 42000, currency: "USD", latest: true }), update], [{ supersede: {}, currencyUnknown: false }, {}]);
+});
+
+Deno.test("an older lot of the car corrects nothing, also at the same amount", () => {
+  const update = {};   // the importer writes no sale field for an older lot
+  same([saleCorrections(held(), update, { price: 42000, currency: "GBP", latest: false }), update], [{ supersede: {}, currencyUnknown: false }, {}]);
+});
+
+Deno.test("a changed amount goes with its currency, and is reported when the page states none", () => {
+  const run = (currency: string | null) => { const update = wants({ sale_price: 43000 }); return [saleCorrections(held(), update, { price: 43000, currency, latest: true }), update]; };
+  same(run("GBP"), [{ supersede: { sale_price: { value: "43000", expected: "42000" }, sale_price_currency: { value: "GBP" } }, currencyUnknown: false }, {}]);
+  same(run(null), [{ supersede: { sale_price: { value: "43000", expected: "42000" } }, currencyUnknown: true }, {}]);
 });

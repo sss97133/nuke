@@ -99,12 +99,12 @@ export function ServiceVehicleCardRich({
   const loadServiceStats = async () => {
     try {
       // Get timeline events for this vehicle from this org
-      const { data: events, error: eventsError } = await supabase
-        .from('timeline_events')
+      const { data, error: eventsError } = await supabase
+        .rpc('vehicle_timeline_rows', { p_vehicle_id: vehicleId })
         .select('id, event_date, title, metadata, duration_hours, labor_hours, cost_amount')
-        .eq('vehicle_id', vehicleId)
         .eq('organization_id', organizationId)
         .order('event_date', { ascending: false });
+      const events = data as { id: string; event_date: string; title: string | null; metadata: any; duration_hours: number | null; labor_hours: number | null; cost_amount: number | null }[] | null;
 
       if (eventsError) throw eventsError;
 

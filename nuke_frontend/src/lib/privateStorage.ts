@@ -12,15 +12,29 @@ export function privateStoragePath(url: string): { bucket: string; path: string 
   return { bucket: m[1], path: decodeURIComponent(m[2]) };
 }
 
-export async function signPrivateStorageUrl(url: string, ttlSeconds = 3600,
-  transform?: { width: number; height: number; resize: 'contain'; quality: number }): Promise<string> {
-  const target = privateStoragePath(url);
-  if (!target) return url;
+type PageSize = { width: number; height: number; resize: 'contain'; quality: number };
+
+async function signed({ bucket, path }: { bucket: string; path: string }, ttlSeconds: number, transform?: PageSize): Promise<string | null> {
   try {
-    const { data, error } = await supabase.storage.from(target.bucket).createSignedUrl(target.path, ttlSeconds,
-      transform ? { transform } : undefined);
-    return !error && data?.signedUrl ? data.signedUrl : url;
+    const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, ttlSeconds, transform ? { transform } : undefined);
+    return (!error && data?.signedUrl) || null;
   } catch {
-    return url;
+    return null;
   }
+}
+
+export async function signPrivateStorageUrl(url: string, ttlSeconds = 3600, transform?: PageSize): Promise<string> {
+  const target = privateStoragePath(url);
+  return (target && await signed(target, ttlSeconds, transform)) || url;
+}
+
+/** Opens a file of a private bucket in its own tab; false when the store refuses this viewer. The tab opens within the click, before
+ *  the address is signed, because a browser stops one that opens later. */
+export async function openPrivatePaper(target: { bucket: string; path: string }): Promise<boolean> {
+  const tab = window.open('about:blank', '_blank');
+  if (tab) tab.opener = null;
+  const address = await signed(target, 600);
+  if (!address) { tab?.close(); return false; }
+  if (tab) tab.location.replace(address); else window.location.assign(address);
+  return true;
 }

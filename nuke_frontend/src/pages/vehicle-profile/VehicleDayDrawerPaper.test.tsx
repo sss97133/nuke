@@ -29,7 +29,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 const photo = () => ({ id: 'synthetic-photo', image_url: 'https://photos.test/synthetic.jpg', vehicle_id: vehicleId,
   is_primary: true, source: 'manual', vehicle_zone: 'ext_front', taken_at: `${photoDay}T12:00:00Z` });
 const vehicle = () => ({ id: vehicleId, is_public: true, year: 1973, make: 'Pontiac', model: 'Synthetic' });
-const pagePath = '00000000-0000-0000-0000-000000000099/financial/' + 'a'.repeat(64) + '.heic';
+let pagePath: string;
 // What get_vehicle_day_documents returns: the same shape for every viewer, money, payer and the page null unless tied.
 const dayDocuments = () => ({ date: paperDay, tied, documents: [{
   receipt_id: 'synthetic-receipt', document_id: 'synthetic-document', vendor: supplier, vendor_address: tied ? '1 Shop St' : null,
@@ -71,6 +71,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => cache.set(key, value), removeItem: (key: string) => cache.delete(key) });
   vehicleId = `00000000-0000-0000-0000-${String(++serial).padStart(12, '0')}`;
   requests = []; tied = false; documentDays = 1; supplier = 'Synthetic Machine Shop';
+  pagePath = '00000000-0000-0000-0000-000000000099/financial/' + 'a'.repeat(64) + '.heic';
   fixture.client = createClient('https://timeline-paper.test', 'synthetic-anon', {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: `synthetic-paper-${serial}` },
     global: { fetch: async (input, init) => {
@@ -220,6 +221,19 @@ it('a tied viewer opens the page through a signed render URL from the private bu
   expect(signRequests()[0].body).toEqual({ expiresIn: 600, transform: { width: 1800, height: 1800, resize: 'contain', quality: 80 } });
   expect(opened).toHaveLength(1);
   expect(String(opened[0].imageUrl)).toContain(`/render/image/sign/user-documents/${pagePath}?token=synthetic`);
+});
+it('a page that is a PDF opens as it is in its own tab, because the picture renderer draws none', async () => {
+  tied = true; pagePath = '00000000-0000-0000-0000-000000000099/papers/1/order.pdf';
+  const opened: unknown[] = [], tab = { opener: window as unknown, location: { replace: vi.fn() }, close: vi.fn() };
+  window.addEventListener('nuke:vehicle-photo-open', (e) => opened.push((e as CustomEvent).detail));
+  vi.spyOn(window, 'open').mockImplementation(() => tab as unknown as Window);
+  await showDay(paperDay);
+  const button = [...host.querySelectorAll<HTMLButtonElement>('[data-day-drawer] button')].find(b => b.textContent?.includes('OPEN THE PAGE'));
+  await act(async () => button!.click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+  expect(signRequests().map(r => [r.url.pathname, r.body])).toEqual([[`/storage/v1/object/sign/user-documents/${pagePath}`, { expiresIn: 600 }]]);
+  expect(String(tab.location.replace.mock.calls[0][0])).toContain(`user-documents/${pagePath}?token=synthetic`);
+  expect(opened).toHaveLength(0);
 });
 it('the date illuminates the install proofs on the timeline, and a proof line opens its day', async () => {
   await showDay(paperDay);

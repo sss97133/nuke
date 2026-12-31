@@ -72,7 +72,9 @@ async function album(t) {
       };
       return q;
     },
-    async rpc(name, { p_payload: p }) {
+    async rpc(name, args) {
+      if (name === 'photo_copy_matches') return { data: f.blanked?.[args.p_stored_sha256] === args.p_original_sha256, error: null };
+      const { p_payload: p } = args;
       assert.equal(name, 'ingest_image_identity_first');
       f.calls.push(p);
       if (f.refuse) return { error: { message: 'unavailable' } };
@@ -296,6 +298,10 @@ test('legacy paths need matching bytes and inactive or ambiguous leaves cannot c
   f.objects.set(row.storage_path, blue);
   await f.run();
   assert.ok(f.logs.at(-1).includes('1 held'));
+  f.blanked = { [sha(blue)]: sha(red) }; // the same file, stored without its place
+  await f.run();
+  assert.ok(f.logs.at(-1).includes('1 confirmed'));
+  f.blanked = undefined;
   f.objects.set(row.storage_path, red);
   await f.run();
   assert.ok(f.logs.at(-1).includes('1 confirmed'));
@@ -306,7 +312,7 @@ test('legacy paths need matching bytes and inactive or ambiguous leaves cannot c
   f.rows.push({ ...row, id: 'conflict' });
   await f.run();
   assert.ok(f.logs.at(-1).includes('1 held'));
-  assert.deepEqual([f.uploads, f.downloads, f.calls.length], [1, 2, 1]);
+  assert.deepEqual([f.uploads, f.downloads, f.calls.length], [1, 3, 1]);
 });
 
 test('a placeholder matching the digest still cannot authorize a sync or GPS update', async t => {
