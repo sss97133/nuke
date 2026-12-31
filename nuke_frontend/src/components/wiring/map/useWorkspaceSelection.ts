@@ -64,6 +64,18 @@ export function useSiteFiles(vehicleId: string | undefined): SiteFiles {
   return site;
 }
 
+/** The design files are redrawn now and then; the rows change in between. What has stepped back in the rows is not drawn: a plug that is
+ *  no longer live, a wire inside a loom, and a loom none of whose wires is left. */
+export function liveSite(site: SiteFiles, map: WiringMapData): SiteFiles {
+  if (!map.nodes.length || !map.wires.length) return site;
+  const plugs = new Set(map.nodes.map(n => n.code)), wires = new Set(map.wires.map(w => w.code));
+  return {
+    ...site,
+    ends: Object.fromEntries(Object.entries(site.ends).filter(([code]) => plugs.has(code))),
+    segs: site.segs.map(s => ({ ...s, w: s.w.filter(w => wires.has(w)) })).filter(s => s.w.length),
+  };
+}
+
 export interface PinRow { node: string; cav: string; wires: string[]; terminal: string | null; seal: string | null; tool: string | null }
 
 export interface WsIndex {
@@ -216,8 +228,8 @@ export function partNo(pn: string | null | undefined): string {
 }
 
 // 3D completion: an end counts once, at the WEAKEST shape source among its models (a chain is as strong as its weakest
-// record), so an assumed shape never counts as a sourced one. The part-model index writes the split itself
-// (ends_by_shape_basis); it is computed here the same way only when the index doesn't carry it.
+// record), so an assumed shape never counts as a sourced one. Counted over the ends on the page, the way the part-model
+// index counts its own (ends_by_shape_basis): that split still holds ends which have stepped back since.
 export const SHAPE_ORDER = ['maker drawing', 'datasheet dims', 'scaled from photo', 'twin object', 'not sourced'];
 export const modelsOf = (idx: PartModelIndex, code: string): string[] =>
   idx.ends?.[code]?.models ?? Object.entries(idx.parts).filter(([, p]) => (p.endpoints ?? []).includes(code)).map(([id]) => id);
@@ -236,7 +248,6 @@ export function coverage(site: SiteFiles) {
       if (idx.ends?.[code]?.complete) complete.push(code);
       bySource[weakestBasis(idx, models)] += 1;
     });
-    if (idx.ends_by_shape_basis) SHAPE_ORDER.forEach(s => { bySource[s] = Number(idx.ends_by_shape_basis?.[s] ?? 0); });
   }
   return { total, modelled, complete, bySource };
 }

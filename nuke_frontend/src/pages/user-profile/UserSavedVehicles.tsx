@@ -54,7 +54,7 @@ const UserSavedVehicles: React.FC<UserSavedVehiclesProps> = ({ userId, isOwnProf
       .from('vehicles')
       .select(`
         ${VEHICLE_CARD_COLUMNS},
-        vehicle_images(image_url, is_primary)
+        vehicle_images:vehicle_images_public(image_url, is_primary)
       `)
       .in('id', ids);
     if (vehicleError) throw vehicleError;

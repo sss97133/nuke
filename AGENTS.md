@@ -319,8 +319,11 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     (`v_photo_album_cars`).
   - What people say in auction comments about having had the car (from `20261231085500`): `land_comment_ownership_claims(comment
     ids)` is the only writer of `ownership_claim_v1` rows. It takes comments, not claims: it reads each one itself and files,
-    supersedes, withdraws or moves what it says. The job `comment-ownership-walk` calls it. After a change of its rules
-    (`evidence_claim_patterns`), set the walk back with the statement at the top of that migration; do not file such a row yourself.
+    supersedes, withdraws or moves what it says. The job `comment-ownership-walk` calls it; do not file such a row yourself. A
+    changed rule (`evidence_claim_patterns`) makes the claims it stands under due again by itself.
+    The 25 million comments are read once, by the job `contact-points-fill`, which asks each comment every question there is and
+    hands it on (`contact_points_fill_tick`, from `20261231121500`). A new question for all comments goes in there, not into a
+    second walk over the table.
   - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
     whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
     `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its
@@ -350,8 +353,8 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
   site reads (`vehicle_images`, `vehicles`, `vehicle_events`) is not done at "tests pass". Before it merges, grep every
   consumer: PostgREST filters and computed-column functions that take the whole row (`vehicle_image_gallery_eligible`;
   a whole-row reference needs every column, so column grants break it), `select=*`, joins, and policies on other
-  tables. After it deploys, run `node scripts/ci/logged-out-live.mjs` (it also runs after every deploy and every 30
-  minutes and opens an issue, "Live site broken for logged-out visitors"); say "live" only with its output.
+  tables. After it deploys, run `node scripts/ci/logged-out-live.mjs` (it also runs after every deploy
+  and opens an issue, "Live site broken for logged-out visitors"); say "live" only with its output.
   2026-10-19: #2293 limited anon to column grants and every logged-out gallery failed for hours while every check was
   green (fixed in #2320, #2322; the live check is #2323).
 - **Never** hand-apply a migration or function deploy, and never change compute, plan or disk.
@@ -451,8 +454,8 @@ the migration changes and which tables it touches; that is the heads-up. For eve
 human approval step and no waiting for Skylar. His checkpoint is the live product, plus the two exceptions
 above.
 
-Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys production on every
-push to `main`. `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
+Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys the site when a push changes a file it
+is built from (its `paths`). `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
 those paths change. After a merge, verify the live surface and say which stage was reached:
 implemented, tested, merged, deployed or runtime-verified. Green means every job the workflows define
 ran and passed: "nothing pending" with jobs missing is a broken workflow, not a pass (2026-10-13,

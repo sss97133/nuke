@@ -27,6 +27,8 @@ export function useAnalysisSignals(vehicleId: string | undefined) {
       .select('id, widget_slug, score, label, severity, reasons, evidence, recommendations, confidence, computed_at')
       .eq('vehicle_id', vehicleId)
       .is('dismissed_until', null)
+      // Every signal says until when it holds (4 hours to a week). Past that it is an old opinion, not the car's state.
+      .gt('stale_at', new Date().toISOString())
       .order('severity', { ascending: true })
       .order('computed_at', { ascending: false })
       .then(({ data }) => {

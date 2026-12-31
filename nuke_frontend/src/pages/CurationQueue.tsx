@@ -73,7 +73,7 @@ export default function CurationQueue() {
           confidence,
           estimated_cost_cents,
           vehicle_id,
-          vehicles!inner(year, make, model, vehicle_images(image_url))
+          vehicles!inner(year, make, model, vehicle_images:vehicle_images_public(image_url))
         `)
         .is('user_validated', null)
         .limit(50);

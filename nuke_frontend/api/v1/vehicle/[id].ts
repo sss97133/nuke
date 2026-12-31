@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { SOLD_CONTEXT, soldAnswer, withSoldAnswer } from '../../../src/lib/vehicleSoldPrice.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -37,17 +38,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(500).json({ error: 'Server misconfigured' });
   }
 
-  const url = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT}`;
+  const url = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT},${SOLD_CONTEXT.select}&${SOLD_CONTEXT.filter}`;
 
+  const headers = {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    Accept: 'application/json',
+  };
   // The description comes from the reader a signed-out visitor uses, with the key a visitor has.
-  const [response, words] = await Promise.all([
-    fetch(url, {
-      headers: {
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
-        Accept: 'application/json',
-      },
-    }),
+  const [response, words, facts] = await Promise.all([
+    fetch(url, { headers }),
     fetch(`${SUPABASE_URL}/rest/v1/rpc/vehicle_descriptions_read?p_vehicle_ids={${vehicleId}}`, {
       headers: {
         apikey: SUPABASE_ANON,
@@ -55,6 +55,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         ...(SUPABASE_ANON.startsWith('eyJ') ? { Authorization: `Bearer ${SUPABASE_ANON}` } : {}),
       },
     }),
+    // The page header's reader; without its answer the vehicle is given out with no sale price.
+    fetch(`${SUPABASE_URL}/rest/v1/rpc/vehicle_price_facts`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_vehicle_ids: [vehicleId] }),
+      signal: AbortSignal.timeout(2500),
+    }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
   ]);
 
   if (!response.ok || !words.ok) {
@@ -70,9 +77,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  const vehicle = { ...rows[0], description: (await words.json())[0]?.description ?? null };
+  const answer = soldAnswer(rows[0], facts, rows[0].trust, rows[0].sold);
+  const vehicle = withSoldAnswer({ ...rows[0], description: (await words.json())[0]?.description ?? null }, answer);
 
-  res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
+  res.setHeader('Cache-Control', answer ? 'public, s-maxage=300, stale-while-revalidate=600' : 'public, s-maxage=30');
   return res.status(200).json({
     data: vehicle,
     meta: {

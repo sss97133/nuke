@@ -156,7 +156,7 @@ const ImagePageContent: React.FC = () => {
         setVehicle(vehRes.data as VehicleSummary);
 
         const imgRes = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select(`
               id, vehicle_id, image_url, thumbnail_url, medium_url,
               created_at, taken_at, source,
@@ -192,7 +192,7 @@ const ImagePageContent: React.FC = () => {
           // Inspect one explicit edge. Do not replace the cited original silently,
           // or link a private/reattributed image under this vehicle's identity.
           imgRes.data.is_superseded && imgRes.data.superseded_by && imgRes.data.superseded_by !== imageId
-            ? supabase.from('vehicle_images').select('id,vehicle_id')
+            ? supabase.from(VEHICLE_IMAGES_READ).select('id,vehicle_id')
               .eq('id', imgRes.data.superseded_by).eq('vehicle_id', vehicleId)
               .abortSignal(controller.signal).maybeSingle()
             : Promise.resolve({ data: null, error: null }),

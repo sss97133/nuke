@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 744" width="900" height="744" role="img" aria-label="Our card: the creature frame: layers back to front" font-family="Inter, Arial, Helvetica, sans-serif"><style>.m{font-family:'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace}</style>
+<rect width="900" height="744" fill="#ffffff"/>
+<text x="30" y="34" font-size="18" font-weight="700" fill="#191919">Our card: the creature frame: layers, back to front</text>
+<text x="30" y="54" font-size="11.5" fill="#666666">public.card_frame_layers, frame_key creature (19 rows) and * (3 rows), read 2026-12-30 23:01 AST. The legend's second line is the row's driven_by.</text>
+<rect x="30" y="74" width="11" height="11" fill="#257de0"/>
+<text x="47" y="84" font-size="11.5" font-weight="700" fill="#191919">1. Stock and border  ·  2</text>
+<rect x="30" y="92" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="30" y="92" width="189" height="264" fill="#257de0" fill-opacity="0" stroke="#257de0" stroke-width="1"/>
+<text x="33" y="102" font-size="8.5" font-weight="700" fill="#191919">1</text>
+<rect x="37.8" y="99.8" width="173.4" height="248.4" fill="#257de0" fill-opacity="0.28" stroke="#257de0" stroke-width="1"/>
+<text x="40.8" y="109.8" font-size="8.5" font-weight="700" fill="#191919">3</text>
+<rect x="247" y="74" width="11" height="11" fill="#f47230"/>
+<text x="264" y="84" font-size="11.5" font-weight="700" fill="#191919">2. Frame plate, panel  ·  6</text>
+<rect x="247" y="92" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="247" y="92" width="189" height="264" fill="#f47230" fill-opacity="0" stroke="#f47230" stroke-width="1"/>
+<text x="250" y="102" font-size="8.5" font-weight="700" fill="#191919">2</text>
+<rect x="260.2" y="101.9" width="90" height="7.5" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<rect x="263.1" y="123" width="156.9" height="95.7" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<text x="266.1" y="133.1" font-size="8.5" font-weight="700" fill="#191919">8</text>
+<rect x="277" y="219.5" width="129" height="9.3" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<rect x="263.8" y="284.6" width="155.4" height="21.6" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<text x="266.8" y="294.6" font-size="8.5" font-weight="700" fill="#191919">16</text>
+<rect x="265" y="308.6" width="153" height="23.4" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<text x="268" y="318.6" font-size="8.5" font-weight="700" fill="#191919">17</text>
+<rect x="464" y="74" width="11" height="11" fill="#00b894"/>
+<text x="481" y="84" font-size="11.5" font-weight="700" fill="#191919">3. Art window  ·  1</text>
+<rect x="464" y="92" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="482.6" y="125.6" width="151.8" height="90.6" fill="#00b894" fill-opacity="0.28" stroke="#00b894" stroke-width="1"/>
+<text x="485.6" y="135.6" font-size="8.5" font-weight="700" fill="#191919">9</text>
+<rect x="681" y="74" width="11" height="11" fill="#f2a600"/>
+<text x="698" y="84" font-size="11.5" font-weight="700" fill="#191919">4. Foil and texture  ·  2</text>
+<rect x="681" y="92" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="699.6" y="125.6" width="151.8" height="90.6" fill="#f2a600" fill-opacity="0.28" stroke="#f2a600" stroke-width="1"/>
+<text x="702.6" y="135.6" font-size="8.5" font-weight="700" fill="#191919">10</text>
+<rect x="681" y="92" width="189" height="264" fill="#f2a600" fill-opacity="0" stroke="#f2a600" stroke-width="1"/>
+<text x="684" y="102" font-size="8.5" font-weight="700" fill="#191919">22</text>
+<rect x="30" y="400" width="11" height="11" fill="#ee7fac"/>
+<text x="47" y="410" font-size="11.5" font-weight="700" fill="#191919">5. Rules and keylines  ·  1</text>
+<rect x="30" y="418" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="49.2" y="584.8" width="150.6" height="1" fill="#ee7fac" fill-opacity="0.28" stroke="#ee7fac" stroke-width="1"/>
+<rect x="247" y="400" width="11" height="11" fill="#008a17"/>
+<text x="264" y="410" font-size="11.5" font-weight="700" fill="#191919">6. Type  ·  6</text>
+<rect x="247" y="418" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="262" y="434.8" width="100.5" height="13.8" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<text x="265" y="444.8" font-size="8.5" font-weight="700" fill="#191919">5</text>
+<rect x="360.4" y="433" width="46.2" height="15.6" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<text x="363.4" y="443" font-size="8.5" font-weight="700" fill="#191919">6</text>
+<rect x="263.8" y="557.8" width="155.4" height="25.8" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<text x="266.8" y="567.8" font-size="8.5" font-weight="700" fill="#191919">13</text>
+<rect x="263.8" y="586" width="155.4" height="22.8" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<text x="266.8" y="596" font-size="8.5" font-weight="700" fill="#191919">15</text>
+<rect x="265" y="661.6" width="84" height="9.6" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<rect x="349" y="661.6" width="58.8" height="9.6" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<rect x="464" y="400" width="11" height="11" fill="#6a4ce2"/>
+<text x="481" y="410" font-size="11.5" font-weight="700" fill="#191919">7. Marks and symbols  ·  4</text>
+<rect x="464" y="418" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="626" y="433.3" width="15" height="15" fill="#6a4ce2" fill-opacity="0.28" stroke="#6a4ce2" stroke-width="1"/>
+<rect x="480.8" y="563.5" width="9.6" height="9.6" fill="#6a4ce2" fill-opacity="0.28" stroke="#6a4ce2" stroke-width="1"/>
+<rect x="626.9" y="662.2" width="8.1" height="8.1" fill="#6a4ce2" fill-opacity="0.28" stroke="#6a4ce2" stroke-width="1"/>
+<rect x="464" y="672.4" width="189" height="9.6" fill="#6a4ce2" fill-opacity="0.28" stroke="#6a4ce2" stroke-width="1"/>
+</svg>

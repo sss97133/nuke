@@ -3,11 +3,12 @@
 // notifications inbox (user_notifications under its own-row policy, get_unread_notification_count, mark_notification_read
 // — the same store NotificationCenter and the iOS Work tab use). Nothing here sends e-mail, SMS or push.
 import { supabase } from '../../lib/supabase';
-import { signKindTitle } from '../../pages/jobs/jobsReaders';
+import { plural } from '../../kit/format';
+import { askedFirst, signKindTitle, type WhoseCarQuestions } from '../../pages/jobs/jobsReaders';
 
 export type ActivityItem = {
   key: string;
-  group: 'sign' | 'contact' | 'thread' | 'notification';
+  group: 'sign' | 'question' | 'contact' | 'thread' | 'notification';
   title: string;
   detail: string | null;
   href: string | null;
@@ -50,6 +51,9 @@ export function activityFrom(queue: J | null, contacts: J | null, unread: number
     items.push({ key: `sign:${str(i.kind)}:${str(i.ref_id)}`, group: 'sign', title: signKindTitle(str(i.kind) ?? 'sign'),
       detail: str(i.display_title) ?? str(obj(i.vehicle_label)?.text), href: wo ? `/jobs/${encodeURIComponent(wo)}` : '/work' });
   }
+  // Listed, not counted: a question about the person's own record waits for nobody.
+  const questions = queue?.questions as WhoseCarQuestions | undefined;
+  if (questions && askedFirst(questions)) items.push({ key: 'question:whose_car', group: 'question', title: 'Whose car was it?', detail: `${plural(questions.cars, 'car')} to answer`, href: '/work' });
   const incoming = arr(contacts?.incoming).map(obj).filter((c): c is J => !!c);
   const pending = incoming.filter(c => str(c.status) === 'pending');
   for (const c of pending.slice(0, 3)) {

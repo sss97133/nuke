@@ -5,6 +5,9 @@
 // StartTime, ActualEndTime, SalePrice, HighestBid, BidCount, CurrencyCode, ReserveStatus}. Pure; tested in
 // sbxListing.test.ts.
 
+import { decodeHtmlEntities } from "../_shared/normalizeVehicle.ts";
+import { redactContact } from "../extract-ebay-motors/deletedMembers.ts";
+
 export interface SbxListing {
   listingId: number; url: string; title: string | null; year: number | null; make: string | null; model: string | null;
   vin: string | null; mileageMiles: number | null; description: string | null; images: string[];
@@ -20,6 +23,42 @@ export function flightPayload(html: string): string {
     try { out += JSON.parse(`"${m[1]}"`); } catch { /* skip a chunk that is not a JSON string */ }
   }
   return out;
+}
+
+/**
+ * The text a field points at. The payload keeps a long text in its own row, `1e:Tbbb,<0xbbb UTF-8 bytes>`, and the field
+ * holds "$1e". A text row has no newline after it, so the rows are walked by length instead of searched for. Null when
+ * the capture lacks the row.
+ */
+export function textRow(p: string, ref: string): string | null {
+  const want = ref.slice(1);
+  const head = /([0-9a-f]+):(?:T([0-9a-f]+),)?/y;
+  for (let at = 0; at < p.length;) {
+    head.lastIndex = at;
+    const m = head.exec(p);
+    if (!m?.[2]) { const nl = p.indexOf("\n", at); if (nl < 0) return null; at = nl + 1; continue; }
+    const start = head.lastIndex;
+    let end = start, left = parseInt(m[2], 16);
+    while (left > 0 && end < p.length) {
+      const c = p.codePointAt(end)!;
+      left -= c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      end += c < 0x10000 ? 1 : 2;
+    }
+    if (m[1] === want) return left === 0 ? p.slice(start, end) : null;
+    at = end;
+  }
+  return null;
+}
+
+const MARK: Record<string, string> = { uml: "\u0308", acute: "\u0301", grave: "\u0300", circ: "\u0302", tilde: "\u0303", cedil: "\u0327", ring: "\u030A" };
+/** The words of a description: tags out, entities decoded, phone numbers and e-mail addresses masked as every reader masks
+ *  them (the VIN is not a phone number). */
+export function plainText(html: string, vin: string | null): string {
+  const named = html.replace(/<[^>]+>/g, " ")
+    .replace(/&([A-Za-z])(uml|acute|grave|circ|tilde|cedil|ring);/g, (_, letter, mark) => (letter + MARK[mark]).normalize("NFC"))
+    .replace(/&sup2;/g, "²").replace(/&sup3;/g, "³").replace(/&shy;/g, "");
+  const text = decodeHtmlEntities(named)!.replace(/\s+/g, " ").trim();
+  return vin ? text.split(vin).map(redactContact).join(vin) : redactContact(text);
 }
 
 /** The JSON object that encloses position idx in text, or null. */
@@ -81,7 +120,8 @@ export function parseSbxListing(html: string, url: string, now = new Date()): Sb
   const images = Array.isArray(obj.Images)
     ? [...new Set((obj.Images as { Path?: string }[]).map((i) => i?.Path).filter((x): x is string => typeof x === "string" && /^[\w./-]+$/.test(x))
       .map((x) => `https://i.sbxcars.com/${x}`))].slice(0, 60) : [];
-  const desc = typeof obj.Description === "string" ? obj.Description.replace(/<[^>]+>/g, " ").replace(/&#8217;/g, "’").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim().slice(0, 5000) : null;
+  const words = typeof obj.Description === "string" && /^\$[0-9a-f]+$/.test(obj.Description) ? textRow(p, obj.Description) : obj.Description;
+  const desc = typeof words === "string" ? plainText(words, vin) : null;
   const y = Number(obj.Year);
   return {
     listingId: id, url: `https://sbxcars.com/listing/${id}/${typeof obj.Slug === "string" ? obj.Slug : ""}`.replace(/\/$/, ""),

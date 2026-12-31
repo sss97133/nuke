@@ -6,6 +6,7 @@
  */
 
 import { supabase } from '../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
 export interface UniversalSearchResult {
   id: string;
@@ -134,7 +135,7 @@ class UniversalSearchService {
       if (vehicles?.length) {
         const vehicleIds = vehicles.map(v => v.id);
         const { data: images } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('vehicle_id, image_url, is_primary')
           .in('vehicle_id', vehicleIds)
           .order('is_primary', { ascending: false });

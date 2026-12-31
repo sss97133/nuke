@@ -1,0 +1,41 @@
+{
+ "table": "public.card_density_steps",
+ "read_ast": "2026-12-30 23:01:15.43219",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "step_key",
+ "row_count": 3,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/013_rows_a.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "rule": "About 290 pt wide and up (real size is 380 pt): every zone.",
+   "run_id": "card-density-20261204",
+   "step_key": "full",
+   "created_at": "2026-12-04T14:13:48.454761+00:00",
+   "min_pt_per_mm": 4.6,
+   "compact_analysis": false,
+   "max_density_rank": 9,
+   "proven_min_pt_per_mm": null
+  },
+  {
+   "rule": "About 227 to 290 pt: the spec row and the set's words drop; the rarity mark stays.",
+   "run_id": "card-density-20261204",
+   "step_key": "mid",
+   "created_at": "2026-12-04T14:13:48.454761+00:00",
+   "min_pt_per_mm": 3.6,
+   "compact_analysis": false,
+   "max_density_rank": 5,
+   "proven_min_pt_per_mm": null
+  },
+  {
+   "rule": "Under about 227 pt (the Duo cover screen draws 180 pt): photo, state, name, price with its band bar, venue mark.",
+   "run_id": "card-density-20261204",
+   "step_key": "thumb",
+   "created_at": "2026-12-04T14:13:48.454761+00:00",
+   "min_pt_per_mm": 0,
+   "compact_analysis": true,
+   "max_density_rank": 2,
+   "proven_min_pt_per_mm": 2.86
+  }
+ ]
+}

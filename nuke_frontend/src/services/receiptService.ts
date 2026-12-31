@@ -3,6 +3,7 @@
  */
 
 import { supabase } from '../lib/supabase';
+import { storeOwnPaper } from '../lib/ownStorage';
 import type { UniversalReceiptResult } from './types/receiptTypes';
 
 export interface SaveReceiptResult {
@@ -12,73 +13,14 @@ export interface SaveReceiptResult {
 }
 
 export class ReceiptService {
-  /**
-   * Upload receipt file to Supabase Storage (tool-data bucket)
-   */
+  /** Files the receipt in the person's own private folder; the address its row keeps, or null when the store refuses it. */
   static async uploadReceiptFile(userId: string, file: File): Promise<string | null> {
-    console.log(`📤 Uploading ${file.name} to tool-data bucket (${(file.size / 1024).toFixed(1)}KB)...`);
-    
     try {
-      // Try proper S3 upload first
-      const timestamp = Date.now();
-      const cleanFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const filePath = `${userId}/receipts/${timestamp}_${cleanFileName}`;
-      
-      const { data, error } = await supabase.storage
-        .from('tool-data')
-        .upload(filePath, file, {
-          cacheControl: '3600',
-          upsert: false
-        });
-
-      if (error) {
-        console.error('❌ S3 upload failed:', error);
-        console.warn('⚠️ Falling back to base64 storage...');
-        
-        // Fallback to base64 if RLS policies aren't configured yet
-        return await this.uploadAsBase64(file);
-      }
-
-      if (data) {
-        // Get public URL
-        const { data: urlData } = supabase.storage
-          .from('tool-data')
-          .getPublicUrl(filePath);
-        
-        console.log('✅ File uploaded successfully to S3');
-        console.log('📍 File path:', filePath);
-        console.log('🔗 Public URL:', urlData.publicUrl);
-        
-        return urlData.publicUrl;
-      }
-      
-      return null;
+      return await storeOwnPaper(userId, file);
     } catch (error) {
-      console.error('Error uploading file:', error);
-      console.warn('⚠️ Falling back to base64 storage...');
-      
-      // Fallback to base64
-      return await this.uploadAsBase64(file);
+      console.error('Receipt upload refused:', error);
+      return null;
     }
-  }
-
-  /**
-   * Fallback method: Convert file to base64 and store as data URL
-   * Only used if RLS policies aren't configured
-   */
-  private static async uploadAsBase64(file: File): Promise<string> {
-    console.log('⚠️ Using base64 fallback (database storage)');
-    console.log('💡 Configure RLS policies to enable proper S3 uploads');
-    
-    return new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const base64 = reader.result as string;
-        console.log('✅ File converted to base64 data URL');
-        resolve(base64);
-      };
-      reader.readAsDataURL(file);
-    });
   }
 
   /**

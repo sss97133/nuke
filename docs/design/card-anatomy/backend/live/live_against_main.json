@@ -1,0 +1,1462 @@
+{
+ "repo_commit": "2f3c49a7102269718cc067559d28fb061944f43a",
+ "method": "for each live function: CREATE FUNCTION statements found by regex in supabase/migrations/*.sql; body = text between the dollar quotes after AS; compared by md5 with live pg_proc.prosrc; plus a verbatim substring search of the live prosrc in every migration file naming the function. Newest = last file in file-name order.",
+ "functions": {
+  "private.card_production_revision": {
+   "schema": "private",
+   "name": "card_production_revision",
+   "live_md5_prosrc": "d41d8cd98f00b204e9800998ecf8427e",
+   "live_md5_functiondef": "0ce67875b3a66ea65c9f854acb0a80c9",
+   "live_prosrc_chars": 0,
+   "sql_standard_body": true,
+   "migration_files_naming_it": 4,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261205024121_card_production_scope.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261205024121_card_production_scope.sql",
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": null,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "not comparable by body: SQL-standard body (prosrc empty, stored parsed); defined in supabase/migrations/20261205024121_card_production_scope.sql",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "private.my_research_activity": {
+   "schema": "private",
+   "name": "my_research_activity",
+   "live_md5_prosrc": "d41d8cd98f00b204e9800998ecf8427e",
+   "live_md5_functiondef": "473166acb01905f2ad1cd1648a188125",
+   "live_prosrc_chars": 0,
+   "sql_standard_body": true,
+   "migration_files_naming_it": 4,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261204233158_personal_research_activity.sql",
+    "supabase/migrations/20261205023128_personal_research_card_panel.sql",
+    "supabase/migrations/20261205031102_personal_research_photo_opens.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261205031102_personal_research_photo_opens.sql",
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": null,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "not comparable by body: SQL-standard body (prosrc empty, stored parsed); defined in supabase/migrations/20261205031102_personal_research_photo_opens.sql",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "private.record_my_research_batch": {
+   "schema": "private",
+   "name": "record_my_research_batch",
+   "live_md5_prosrc": "a9cc6ab243e0e3f6b91d7df6895d3c92",
+   "live_md5_functiondef": "aff3043cf106701181b9494ad59f424c",
+   "live_prosrc_chars": 4346,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 2,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261205023128_personal_research_card_panel.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261205023128_personal_research_card_panel.sql",
+   "newest_definition_body_md5": "a9cc6ab243e0e3f6b91d7df6895d3c92",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261205023128_personal_research_card_panel.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "private.validate_card_print_copy": {
+   "schema": "private",
+   "name": "validate_card_print_copy",
+   "live_md5_prosrc": "156f645512df85db601968b6d5fcca89",
+   "live_md5_functiondef": "02bb36d76024dc585bdbb315e1c2d010",
+   "live_prosrc_chars": 578,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261205023812_card_print_imprints.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261205023812_card_print_imprints.sql",
+   "newest_definition_body_md5": "156f645512df85db601968b6d5fcca89",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261205023812_card_print_imprints.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.assay_card_face_live_folds": {
+   "schema": "public",
+   "name": "assay_card_face_live_folds",
+   "live_md5_prosrc": "5fda1e35d12475f63e5c401d165c7e88",
+   "live_md5_functiondef": "1c23c675c6ec8cf55d42bb1418b77a54",
+   "live_prosrc_chars": 2136,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 3,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261209170000_face_fold_live_first.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261209170000_face_fold_live_first.sql",
+   "newest_definition_body_md5": "1fece5e03b21d53cd3b989ede4f6cb2d",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261213045100_card_face_fold_changed_live_join.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261213045100_card_face_fold_changed_live_join.sql"
+   ]
+  },
+  "public.browse_source_read": {
+   "schema": "public",
+   "name": "browse_source_read",
+   "live_md5_prosrc": "8cdd0bb67ef2e12c1ed65a839db8723a",
+   "live_md5_functiondef": "c7983bff577cf1739d41e09afa7c421a",
+   "live_prosrc_chars": 19020,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 2,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261021193000_source_holdings_fold.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261021193000_source_holdings_fold.sql",
+   "newest_definition_body_md5": "8cdd0bb67ef2e12c1ed65a839db8723a",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261021193000_source_holdings_fold.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_cabinet_board_keep": {
+   "schema": "public",
+   "name": "card_cabinet_board_keep",
+   "live_md5_prosrc": "1ae142fda1ffd8dfa93c312c3e75bbef",
+   "live_md5_functiondef": "f869dfd1105edbc372e2d71d23da0473",
+   "live_prosrc_chars": 1232,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 2,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261230041500_card_cabinets_kept_board.sql",
+    "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql",
+   "newest_definition_body_md5": "1ae142fda1ffd8dfa93c312c3e75bbef",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_cabinets": {
+   "schema": "public",
+   "name": "card_cabinets",
+   "live_md5_prosrc": "62e06c0fbbc150698ddeb5a20842491f",
+   "live_md5_functiondef": "3050b4479f0a02bd5ba0ebf093da6901",
+   "live_prosrc_chars": 470,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 6,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261204203500_card_cabinets_and_county.sql",
+    "supabase/migrations/20261224100000_auction_events_and_comments_follow_vehicle_visibility.sql",
+    "supabase/migrations/20261230041500_card_cabinets_kept_board.sql",
+    "supabase/migrations/20261230060000_card_cabinet_board_every_15_minutes.sql",
+    "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql",
+   "newest_definition_body_md5": "62e06c0fbbc150698ddeb5a20842491f",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_cabinets_count": {
+   "schema": "public",
+   "name": "card_cabinets_count",
+   "live_md5_prosrc": "dc3b5e9c47da832dd94d15ceb92edf2d",
+   "live_md5_functiondef": "503763048796452bd2cde3db4521404f",
+   "live_prosrc_chars": 2152,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 3,
+   "migration_files_defining_it": [],
+   "newest_defining_file": null,
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "NO DEFINITION ON MAIN: no migration file creates this function",
+   "live_md5_prosrc_literal_in": [
+    "supabase/migrations/20261224100000_auction_events_and_comments_follow_vehicle_visibility.sql"
+   ],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_claims_run": {
+   "schema": "public",
+   "name": "card_claims_run",
+   "live_md5_prosrc": "e61ba3268832abe949cc0a09dd87b51c",
+   "live_md5_functiondef": "a2c64ce372e5743ca282befe22568047",
+   "live_prosrc_chars": 11725,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 6,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261203045300_vehicle_card_claims.sql",
+    "supabase/migrations/20261203065700_card_claims_recheck_and_figure_rules.sql",
+    "supabase/migrations/20261203081900_card_claims_ebay_item_text.sql",
+    "supabase/migrations/20261203093100_card_claims_ebay_condition.sql",
+    "supabase/migrations/20261203101300_card_claims_skip_bare_used.sql",
+    "supabase/migrations/20261203124500_card_claims_ebay_specifics.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261203124500_card_claims_ebay_specifics.sql",
+   "newest_definition_body_md5": "3d48ee02e69e67d5af9ce12ede256a15",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_cohort": {
+   "schema": "public",
+   "name": "card_cohort",
+   "live_md5_prosrc": "b0835175eaedcea3607af3661bb41053",
+   "live_md5_functiondef": "e7a9d2df53a6a7250207d8177ecbadd1",
+   "live_prosrc_chars": 1078,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 4,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261204143000_card_cohort_dress_cabinet_fold.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261204143000_card_cohort_dress_cabinet_fold.sql",
+   "newest_definition_body_md5": "f122954da03312eca19f8d4e76871371",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+    "supabase/migrations/20261230135500_car_rows_follow_the_car.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+    "supabase/migrations/20261230135500_car_rows_follow_the_car.sql"
+   ]
+  },
+  "public.card_cohort_fold_run": {
+   "schema": "public",
+   "name": "card_cohort_fold_run",
+   "live_md5_prosrc": "15909cf0f56fe274f056cdc0af843d0a",
+   "live_md5_functiondef": "cdeff5cee276777e462826e319e35fb4",
+   "live_prosrc_chars": 15242,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 7,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261204143000_card_cohort_dress_cabinet_fold.sql",
+    "supabase/migrations/20261204152000_card_cohort_open_lot_watchers.sql",
+    "supabase/migrations/20261204161000_card_cohort_watchers_change.sql",
+    "supabase/migrations/20261204203500_card_cabinets_and_county.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261204203500_card_cabinets_and_county.sql",
+   "newest_definition_body_md5": "a18aad322263fd8366a0a542c0bec2ce",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+    "supabase/migrations/20261209024000_card_zone_gate_inputs.sql",
+    "supabase/migrations/20261230135500_car_rows_follow_the_car.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+    "supabase/migrations/20261209024000_card_zone_gate_inputs.sql",
+    "supabase/migrations/20261230135500_car_rows_follow_the_car.sql"
+   ]
+  },
+  "public.card_cohorts_with_current_production": {
+   "schema": "public",
+   "name": "card_cohorts_with_current_production",
+   "live_md5_prosrc": "d41d8cd98f00b204e9800998ecf8427e",
+   "live_md5_functiondef": "83cbc0798a1133448548812669874f6f",
+   "live_prosrc_chars": 0,
+   "sql_standard_body": true,
+   "migration_files_naming_it": 2,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+    "supabase/migrations/20261213120620_restore_card_cohort_row.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261213120620_restore_card_cohort_row.sql",
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": null,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "not comparable by body: SQL-standard body (prosrc empty, stored parsed); defined in supabase/migrations/20261213120620_restore_card_cohort_row.sql",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [
+    "supabase/migrations/20261213120620_restore_card_cohort_row.sql"
+   ],
+   "in_place_patch_files": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_county": {
+   "schema": "public",
+   "name": "card_county",
+   "live_md5_prosrc": "5e8614e35320be717111308b0059585e",
+   "live_md5_functiondef": "d2960aba05c3a54f52accab17256887c",
+   "live_prosrc_chars": 1573,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 2,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261204203500_card_cabinets_and_county.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261204203500_card_cabinets_and_county.sql",
+   "newest_definition_body_md5": "5e8614e35320be717111308b0059585e",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261204203500_card_cabinets_and_county.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261209000100_card_county_home_counts_gb15.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261209000100_card_county_home_counts_gb15.sql"
+   ]
+  },
+  "public.card_county_fold_run": {
+   "schema": "public",
+   "name": "card_county_fold_run",
+   "live_md5_prosrc": "60f005287356b3dd51da22df02252378",
+   "live_md5_functiondef": "d04112de0554fd8de7cac5ffe910f087",
+   "live_prosrc_chars": 9710,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 7,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261204203500_card_cabinets_and_county.sql",
+    "supabase/migrations/20261208220500_card_county_home_gb15.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261208220500_card_county_home_gb15.sql",
+   "newest_definition_body_md5": "f1c7786906494e7c61014b66b36be0c4",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261208173214_card_county_fold_scoped_sales_gb15.sql",
+    "supabase/migrations/20261208220700_card_county_fold_loop_sales_gb15.sql",
+    "supabase/migrations/20261209000100_card_county_home_counts_gb15.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261208220700_card_county_fold_loop_sales_gb15.sql",
+    "supabase/migrations/20261209000100_card_county_home_counts_gb15.sql"
+   ]
+  },
+  "public.card_county_home_refresh": {
+   "schema": "public",
+   "name": "card_county_home_refresh",
+   "live_md5_prosrc": "6e325e2451e0c8a16b8bd01fe39bd9ec",
+   "live_md5_functiondef": "07e4d5aae29d111c9f2a6351adee73c1",
+   "live_prosrc_chars": 5395,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 4,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261208220500_card_county_home_gb15.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261208220500_card_county_home_gb15.sql",
+   "newest_definition_body_md5": "53f967492bc383500edc4612bd63b0c6",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261208220700_card_county_fold_loop_sales_gb15.sql",
+    "supabase/migrations/20261209000100_card_county_home_counts_gb15.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261208220700_card_county_fold_loop_sales_gb15.sql",
+    "supabase/migrations/20261209000100_card_county_home_counts_gb15.sql"
+   ]
+  },
+  "public.card_face_fold_forget": {
+   "schema": "public",
+   "name": "card_face_fold_forget",
+   "live_md5_prosrc": "5dfbc037980ef3192cda0ad7c4f88404",
+   "live_md5_functiondef": "e67c68cb7561c01c6d9c9c8ed3ec91e3",
+   "live_prosrc_chars": 313,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 2,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261203120500_card_face_fold.sql",
+    "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql",
+   "newest_definition_body_md5": "5dfbc037980ef3192cda0ad7c4f88404",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261230070000_card_cabinets_read_six_rows.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_face_fold_run": {
+   "schema": "public",
+   "name": "card_face_fold_run",
+   "live_md5_prosrc": "df959b12923df81069b13e7658621f71",
+   "live_md5_functiondef": "1238065e4b27814081292936c6b803f0",
+   "live_prosrc_chars": 16058,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 10,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261203120500_card_face_fold.sql",
+    "supabase/migrations/20261203124500_card_claims_ebay_specifics.sql",
+    "supabase/migrations/20261209170000_face_fold_live_first.sql",
+    "supabase/migrations/20261209180000_face_fold_write_cap_and_minutes.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261209180000_face_fold_write_cap_and_minutes.sql",
+   "newest_definition_body_md5": "c181f3652b00cd382630b0a4810856d5",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261213045100_card_face_fold_changed_live_join.sql",
+    "supabase/migrations/20261213067300_card_face_fold_changed_live_hash.sql",
+    "supabase/migrations/20261230135500_car_rows_follow_the_car.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261213045100_card_face_fold_changed_live_join.sql",
+    "supabase/migrations/20261213067300_card_face_fold_changed_live_hash.sql",
+    "supabase/migrations/20261230135500_car_rows_follow_the_car.sql"
+   ]
+  },
+  "public.card_frame_layers_zone_check": {
+   "schema": "public",
+   "name": "card_frame_layers_zone_check",
+   "live_md5_prosrc": "a88ab463bd6f6a1a51923ae7842f9731",
+   "live_md5_functiondef": "0f652fe2521c84c9b6ca63bc86522623",
+   "live_prosrc_chars": 591,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261203124600_card_frame_layers.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261203124600_card_frame_layers.sql",
+   "newest_definition_body_md5": "a88ab463bd6f6a1a51923ae7842f9731",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261203124600_card_frame_layers.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_frame_repeats": {
+   "schema": "public",
+   "name": "card_frame_repeats",
+   "live_md5_prosrc": "beaa07246caa9ae3837db00f3524ba78",
+   "live_md5_functiondef": "1efafcf6075d7f7a9f7fba4f7b06464a",
+   "live_prosrc_chars": 474,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261204131500_card_zone_doctrine_and_lot_engagement.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261204131500_card_zone_doctrine_and_lot_engagement.sql",
+   "newest_definition_body_md5": "beaa07246caa9ae3837db00f3524ba78",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261204131500_card_zone_doctrine_and_lot_engagement.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_listing_engine_phrase": {
+   "schema": "public",
+   "name": "card_listing_engine_phrase",
+   "live_md5_prosrc": "9a2ebfe042a22919ed8b82b914aea084",
+   "live_md5_functiondef": "9f2bbb44d1f5d5af6104a1a0e117646a",
+   "live_prosrc_chars": 1142,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 13,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261203045300_vehicle_card_claims.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261203045300_vehicle_card_claims.sql",
+   "newest_definition_body_md5": "1a1895339a104b150b1563e2e4688178",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql",
+    "supabase/migrations/20261230235850_card_headline_cylinders.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql",
+    "supabase/migrations/20261230235850_card_headline_cylinders.sql"
+   ]
+  },
+  "public.card_listing_horsepower": {
+   "schema": "public",
+   "name": "card_listing_horsepower",
+   "live_md5_prosrc": "8e8aa1af1ae8ff76ca40ff09e7de1130",
+   "live_md5_functiondef": "18aa84ad002b19a65c32cd8cd9fb902a",
+   "live_prosrc_chars": 1778,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 7,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261209130000_figure_zone_listing_horsepower.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261209130000_figure_zone_listing_horsepower.sql",
+   "newest_definition_body_md5": "b82db73b28517d430b05c954bf62b7a1",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224030000_vehicle_description_reads_by_id.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224030000_vehicle_description_reads_by_id.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql"
+   ]
+  },
+  "public.card_listing_specs": {
+   "schema": "public",
+   "name": "card_listing_specs",
+   "live_md5_prosrc": "80605e6af74010668ed0f5be6c727aa0",
+   "live_md5_functiondef": "245965df1cd8287d63c4c23b21f29033",
+   "live_prosrc_chars": 8452,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 7,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261209140000_specs_zone_listing_specs.sql",
+    "supabase/migrations/20261209160000_specs_parser_cvt_cast.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261209160000_specs_parser_cvt_cast.sql",
+   "newest_definition_body_md5": "20a6b93fcbe77c37236b8593b2127e68",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224030000_vehicle_description_reads_by_id.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224030000_vehicle_description_reads_by_id.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql"
+   ]
+  },
+  "public.card_lot_engagement": {
+   "schema": "public",
+   "name": "card_lot_engagement",
+   "live_md5_prosrc": "b0fd19070fa221fee54a6a9d7bd959f2",
+   "live_md5_functiondef": "d8f63ce6322a26813f16aa43556c5c81",
+   "live_prosrc_chars": 348,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 9,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261204131500_card_zone_doctrine_and_lot_engagement.sql",
+    "supabase/migrations/20261204141500_card_lot_engagement_live_listing.sql",
+    "supabase/migrations/20261209030000_card_lot_engagement_any_lot.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql",
+    "supabase/migrations/20261228152207_card_lot_engagement_scope.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261228152207_card_lot_engagement_scope.sql",
+   "newest_definition_body_md5": "b0fd19070fa221fee54a6a9d7bd959f2",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261228152207_card_lot_engagement_scope.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [
+    "supabase/migrations/20261228152207_card_lot_engagement_scope.sql"
+   ],
+   "in_place_patch_files": [
+    "supabase/migrations/20261209024000_card_zone_gate_inputs.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_lot_engagement_read": {
+   "schema": "public",
+   "name": "card_lot_engagement_read",
+   "live_md5_prosrc": "6a58958029d1b8772e6480c131307b9b",
+   "live_md5_functiondef": "3a7f811b1d8c4600fcefc2c57ad6d804",
+   "live_prosrc_chars": 6065,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261228152207_card_lot_engagement_scope.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261228152207_card_lot_engagement_scope.sql",
+   "newest_definition_body_md5": "6a58958029d1b8772e6480c131307b9b",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261228152207_card_lot_engagement_scope.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [
+    "supabase/migrations/20261228152207_card_lot_engagement_scope.sql"
+   ],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_numbers_run": {
+   "schema": "public",
+   "name": "card_numbers_run",
+   "live_md5_prosrc": "90ae0816cdcfbdb32739cd52c9d2e54e",
+   "live_md5_functiondef": "6823938c0b1c3c83ed05f9ca36168213",
+   "live_prosrc_chars": 2286,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 4,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261202233000_card_frame_zones.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261202233000_card_frame_zones.sql",
+   "newest_definition_body_md5": "68568c5c64cbf5a058ac04b88335151e",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261230013500_vehicle_label_contact.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261230013500_vehicle_label_contact.sql"
+   ]
+  },
+  "public.card_print_credit": {
+   "schema": "public",
+   "name": "card_print_credit",
+   "live_md5_prosrc": "d41d8cd98f00b204e9800998ecf8427e",
+   "live_md5_functiondef": "60cd9089327e693f7dbdaa20fe6f6f0b",
+   "live_prosrc_chars": 0,
+   "sql_standard_body": true,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261205023812_card_print_imprints.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261205023812_card_print_imprints.sql",
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": null,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "not comparable by body: SQL-standard body (prosrc empty, stored parsed); defined in supabase/migrations/20261205023812_card_print_imprints.sql",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_zone_coverage": {
+   "schema": "public",
+   "name": "card_zone_coverage",
+   "live_md5_prosrc": "f29cf462c68b27bf42b5ed4f03ce3739",
+   "live_md5_functiondef": "a7955508184297bcba51dea1b616dde8",
+   "live_prosrc_chars": 816,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261209012000_card_zone_gates.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261209012000_card_zone_gates.sql",
+   "newest_definition_body_md5": "f29cf462c68b27bf42b5ed4f03ce3739",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261209012000_card_zone_gates.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.card_zone_readiness": {
+   "schema": "public",
+   "name": "card_zone_readiness",
+   "live_md5_prosrc": "fce28bfffe663a602ed74da67a56ccfa",
+   "live_md5_functiondef": "5692823ba8b1b2ea3e24fb1d0fbaa877",
+   "live_prosrc_chars": 12346,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 6,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261209012000_card_zone_gates.sql",
+    "supabase/migrations/20261209024000_card_zone_gate_inputs.sql",
+    "supabase/migrations/20261209130000_figure_zone_listing_horsepower.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261209130000_figure_zone_listing_horsepower.sql",
+   "newest_definition_body_md5": "5390d573419a861d4a9a89d1c554c23a",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261209024000_card_zone_gate_inputs.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.classified_ask_finds": {
+   "schema": "public",
+   "name": "classified_ask_finds",
+   "live_md5_prosrc": "d348bbebf8159fc64d5107820f459757",
+   "live_md5_functiondef": "6eb70f27df96c6f1271a628524548dbd",
+   "live_prosrc_chars": 80505,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 23,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261213132631_classified_ask_finds.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261213132631_classified_ask_finds.sql",
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [
+    "supabase/migrations/20261230130422_classified_mileage_samples.sql"
+   ],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261213132631_classified_ask_finds.sql",
+    "supabase/migrations/20261213143307_classified_private_seller_scope.sql",
+    "supabase/migrations/20261213172200_classified_project_terms.sql",
+    "supabase/migrations/20261213181627_classified_frame_disclosures.sql",
+    "supabase/migrations/20261215222300_classified_parts_only.sql",
+    "supabase/migrations/20261215233600_classified_project_read.sql",
+    "supabase/migrations/20261216014600_classified_project_leads.sql",
+    "supabase/migrations/20261216030400_classified_transmission_evidence.sql",
+    "supabase/migrations/20261216054800_classified_display_names.sql",
+    "supabase/migrations/20261216075000_classified_missing_drivetrain.sql",
+    "supabase/migrations/20261216082700_classified_frame_disclosures.sql",
+    "supabase/migrations/20261223235900_classified_ask_finds_fast_paths.sql",
+    "supabase/migrations/20261224010000_observation_text_reads_by_id.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql",
+    "supabase/migrations/20261225002000_classified_ask_finds_short_page.sql",
+    "supabase/migrations/20261225004500_classified_ask_finds_scope_estimate.sql",
+    "supabase/migrations/20261227212339_classified_verified_marketplace_portrait.sql",
+    "supabase/migrations/20261227225839_classified_ebay_observed_cover.sql",
+    "supabase/migrations/20261228155842_classified_marketplace_first_seen.sql",
+    "supabase/migrations/20261230130422_classified_mileage_samples.sql",
+    "supabase/migrations/20261230135500_car_rows_follow_the_car.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261213143307_classified_private_seller_scope.sql",
+    "supabase/migrations/20261213172200_classified_project_terms.sql",
+    "supabase/migrations/20261213181627_classified_frame_disclosures.sql",
+    "supabase/migrations/20261215222300_classified_parts_only.sql",
+    "supabase/migrations/20261215233600_classified_project_read.sql",
+    "supabase/migrations/20261216014600_classified_project_leads.sql",
+    "supabase/migrations/20261216030400_classified_transmission_evidence.sql",
+    "supabase/migrations/20261216054800_classified_display_names.sql",
+    "supabase/migrations/20261216075000_classified_missing_drivetrain.sql",
+    "supabase/migrations/20261216082700_classified_frame_disclosures.sql",
+    "supabase/migrations/20261223235900_classified_ask_finds_fast_paths.sql",
+    "supabase/migrations/20261224010000_observation_text_reads_by_id.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql",
+    "supabase/migrations/20261225002000_classified_ask_finds_short_page.sql",
+    "supabase/migrations/20261225004500_classified_ask_finds_scope_estimate.sql",
+    "supabase/migrations/20261227212339_classified_verified_marketplace_portrait.sql",
+    "supabase/migrations/20261227225839_classified_ebay_observed_cover.sql",
+    "supabase/migrations/20261228155842_classified_marketplace_first_seen.sql",
+    "supabase/migrations/20261230130422_classified_mileage_samples.sql",
+    "supabase/migrations/20261230135500_car_rows_follow_the_car.sql"
+   ]
+  },
+  "public.get_day_card_context": {
+   "schema": "public",
+   "name": "get_day_card_context",
+   "live_md5_prosrc": "e544c8393b9d3dc69ca728a669935629",
+   "live_md5_functiondef": "e9f99d4b130150e9f28b41e304304fa9",
+   "live_prosrc_chars": 2294,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 5,
+   "migration_files_defining_it": [
+    "supabase/migrations/20260523080700_get_day_card_context_rpc.sql",
+    "supabase/migrations/20260530_get_day_card_context_exclude_comms.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20260530_get_day_card_context_exclude_comms.sql",
+   "newest_definition_body_md5": "c01e9a9fcc2d9617b66cbf11444bdd23",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261230163512_vehicle_day_readers.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261230163512_vehicle_day_readers.sql"
+   ]
+  },
+  "public.ingestion_scorecard_misc_v1": {
+   "schema": "public",
+   "name": "ingestion_scorecard_misc_v1",
+   "live_md5_prosrc": "19272ab9303f7a337adc19e18b1f1b81",
+   "live_md5_functiondef": "87747cd4594d5f463ab67630afcbad4f",
+   "live_prosrc_chars": 1379,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261209300000_ingestion_scorecard_v1.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261209300000_ingestion_scorecard_v1.sql",
+   "newest_definition_body_md5": "19272ab9303f7a337adc19e18b1f1b81",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261209300000_ingestion_scorecard_v1.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.ingestion_scorecard_window_v1": {
+   "schema": "public",
+   "name": "ingestion_scorecard_window_v1",
+   "live_md5_prosrc": "81fcceb58932fa324e528d4167a46abb",
+   "live_md5_functiondef": "29fc93a86c46f32b4c324f343fc32285",
+   "live_prosrc_chars": 1363,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261209300000_ingestion_scorecard_v1.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261209300000_ingestion_scorecard_v1.sql",
+   "newest_definition_body_md5": "81fcceb58932fa324e528d4167a46abb",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261209300000_ingestion_scorecard_v1.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.jaccard_distance": {
+   "schema": "public",
+   "name": "jaccard_distance",
+   "live_md5_prosrc": "81e4fcb158c75b909f25ef676a882d63",
+   "live_md5_functiondef": "39e3706cc63926d2de59e8a43c4c7412",
+   "live_prosrc_chars": 16,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 0,
+   "migration_files_defining_it": [],
+   "newest_defining_file": null,
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "NO DEFINITION ON MAIN: no migration file creates this function",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.log_vehicle_card_claims_removal": {
+   "schema": "public",
+   "name": "log_vehicle_card_claims_removal",
+   "live_md5_prosrc": "5f7432456a0093f12b385427c7988b5a",
+   "live_md5_functiondef": "902ae73ad1c69796215191cacd2238cd",
+   "live_prosrc_chars": 235,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 0,
+   "migration_files_defining_it": [],
+   "newest_defining_file": null,
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "NO DEFINITION ON MAIN: no migration file creates this function",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.receipt_item_product_card": {
+   "schema": "public",
+   "name": "receipt_item_product_card",
+   "live_md5_prosrc": "af5f53d1ef08d6c0ebda8d97d9001e01",
+   "live_md5_functiondef": "ad3005a039f718ecc9fea3f23d06e654",
+   "live_prosrc_chars": 2715,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 11,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261113150000_receipt_catalog_enrichment.sql",
+    "supabase/migrations/20261113152000_receipt_catalog_optional_stock_image.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261113152000_receipt_catalog_optional_stock_image.sql",
+   "newest_definition_body_md5": "af5f53d1ef08d6c0ebda8d97d9001e01",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261113152000_receipt_catalog_optional_stock_image.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261111161505_component_evidence_intake_and_fold.sql",
+    "supabase/migrations/20261113150000_receipt_catalog_enrichment.sql",
+    "supabase/migrations/20261113151000_receipt_catalog_primary_identity.sql",
+    "supabase/migrations/20261116052000_component_evidence_hand_apply_record.sql",
+    "supabase/migrations/20261124220000_labor_reassembly_part_names.sql",
+    "supabase/migrations/20261125153000_vehicle_labor_appraisal_fold.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261116052000_component_evidence_hand_apply_record.sql",
+    "supabase/migrations/20261124220000_labor_reassembly_part_names.sql",
+    "supabase/migrations/20261125153000_vehicle_labor_appraisal_fold.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql"
+   ]
+  },
+  "public.sync_card_county_vehicle_home_attrs": {
+   "schema": "public",
+   "name": "sync_card_county_vehicle_home_attrs",
+   "live_md5_prosrc": "478c1e6ce70c6a2e09df732546bbfc6d",
+   "live_md5_functiondef": "31a0b6a5add4224701a2091c4ef5c00a",
+   "live_prosrc_chars": 540,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 0,
+   "migration_files_defining_it": [],
+   "newest_defining_file": null,
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "NO DEFINITION ON MAIN: no migration file creates this function",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.vehicle_card_face": {
+   "schema": "public",
+   "name": "vehicle_card_face",
+   "live_md5_prosrc": "e4f121d786609f14d2a9659d6382aa9b",
+   "live_md5_functiondef": "127ad0121057b536ba265ff97a0615ea",
+   "live_prosrc_chars": 2644,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 13,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261202214000_card_frames.sql",
+    "supabase/migrations/20261202233000_card_frame_zones.sql",
+    "supabase/migrations/20261203045300_vehicle_card_claims.sql",
+    "supabase/migrations/20261203081900_card_claims_ebay_item_text.sql",
+    "supabase/migrations/20261203120500_card_face_fold.sql",
+    "supabase/migrations/20261203124500_card_claims_ebay_specifics.sql",
+    "supabase/migrations/20261204143000_card_cohort_dress_cabinet_fold.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261204143000_card_cohort_dress_cabinet_fold.sql",
+   "newest_definition_body_md5": "a42c6ab2b94a68112e1c99206d4e6389",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+    "supabase/migrations/20261230235850_card_headline_cylinders.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+    "supabase/migrations/20261230235850_card_headline_cylinders.sql"
+   ]
+  },
+  "public.vehicle_card_face_fold_compute": {
+   "schema": "public",
+   "name": "vehicle_card_face_fold_compute",
+   "live_md5_prosrc": "9d58324017c797606350eb239171a000",
+   "live_md5_functiondef": "ce0cfa3a4267217d4ff15ca6acf18b4f",
+   "live_prosrc_chars": 11328,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 7,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261224025900_card_readers_main_level.sql",
+   "newest_definition_body_md5": "7bb55bfc4077913250069741d8fc35af",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224030000_vehicle_description_reads_by_id.sql",
+    "supabase/migrations/20261224235820_card_fold_and_facets_main_level.sql",
+    "supabase/migrations/20261230235850_card_headline_cylinders.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261224030000_vehicle_description_reads_by_id.sql",
+    "supabase/migrations/20261224235820_card_fold_and_facets_main_level.sql",
+    "supabase/migrations/20261230235850_card_headline_cylinders.sql"
+   ]
+  },
+  "public.vehicle_card_face_live": {
+   "schema": "public",
+   "name": "vehicle_card_face_live",
+   "live_md5_prosrc": "94a45c214db6367a11af68da8b1fcb33",
+   "live_md5_functiondef": "dd96936cfe0078e4d06e4ddd0a347587",
+   "live_prosrc_chars": 10492,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 14,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261203120500_card_face_fold.sql",
+    "supabase/migrations/20261203124500_card_claims_ebay_specifics.sql",
+    "supabase/migrations/20261209130000_figure_zone_listing_horsepower.sql",
+    "supabase/migrations/20261209140000_specs_zone_listing_specs.sql",
+    "supabase/migrations/20261209150000_face_live_materialize_specs.sql",
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261224235830_record_more_live_app_readers.sql",
+   "newest_definition_body_md5": "1f907555fca11ac0bd71c40e79eced36",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261224025900_card_readers_main_level.sql",
+    "supabase/migrations/20261224030000_vehicle_description_reads_by_id.sql",
+    "supabase/migrations/20261224235830_record_more_live_app_readers.sql",
+    "supabase/migrations/20261230235850_card_headline_cylinders.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261230235850_card_headline_cylinders.sql"
+   ]
+  },
+  "public.vehicle_card_foil": {
+   "schema": "public",
+   "name": "vehicle_card_foil",
+   "live_md5_prosrc": "51e92e75e9e242e3cf148d44a3b561e6",
+   "live_md5_functiondef": "a8f17d5615e8bd34dc5136050f717f0c",
+   "live_prosrc_chars": 2735,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 6,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261202150000_card_foil_rules.sql",
+    "supabase/migrations/20261204143000_card_cohort_dress_cabinet_fold.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261204143000_card_cohort_dress_cabinet_fold.sql",
+   "newest_definition_body_md5": "e8b427c46e9d50ee0ef4bb5d3e867150",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql"
+   ]
+  },
+  "public.vehicle_card_images": {
+   "schema": "public",
+   "name": "vehicle_card_images",
+   "live_md5_prosrc": "25776b67d93d83189d17e6a2352d86dc",
+   "live_md5_functiondef": "500d8ff62af11574374df9bd167e6da5",
+   "live_prosrc_chars": 2689,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 9,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261014040500_vehicle_card_images.sql",
+    "supabase/migrations/20261021030500_vehicle_card_images_gate_for_everyone.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261021030500_vehicle_card_images_gate_for_everyone.sql",
+   "newest_definition_body_md5": "fc8d6c1c4e0214aca173232464224f99",
+   "live_equals_newest_definition": false,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "LIVE BODY IN NO FILE ON MAIN (function is defined on main with a different body)",
+   "live_md5_prosrc_literal_in": [
+    "supabase/migrations/20261213071000_org_image_eligibility.sql"
+   ],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261126034500_org_link_reads_tied_linker.sql",
+    "supabase/migrations/20261213071000_org_image_eligibility.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261126034500_org_link_reads_tied_linker.sql",
+    "supabase/migrations/20261213071000_org_image_eligibility.sql"
+   ]
+  },
+  "public.vehicle_card_production_evidence": {
+   "schema": "public",
+   "name": "vehicle_card_production_evidence",
+   "live_md5_prosrc": "d41d8cd98f00b204e9800998ecf8427e",
+   "live_md5_functiondef": "2a032388908070bc21d9083decb1f4e3",
+   "live_prosrc_chars": 0,
+   "sql_standard_body": true,
+   "migration_files_naming_it": 6,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261205024121_card_production_scope.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261205024121_card_production_scope.sql",
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": null,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "not comparable by body: SQL-standard body (prosrc empty, stored parsed); defined in supabase/migrations/20261205024121_card_production_scope.sql",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql"
+   ]
+  },
+  "public.vehicle_card_scarcity": {
+   "schema": "public",
+   "name": "vehicle_card_scarcity",
+   "live_md5_prosrc": "d41d8cd98f00b204e9800998ecf8427e",
+   "live_md5_functiondef": "20099d006963dfe3706e1e083c4cde2a",
+   "live_prosrc_chars": 0,
+   "sql_standard_body": true,
+   "migration_files_naming_it": 17,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261202140000_vehicle_card_scarcity.sql",
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+   "newest_definition_body_md5": null,
+   "live_equals_newest_definition": null,
+   "live_body_verbatim_in": [],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "not comparable by body: SQL-standard body (prosrc empty, stored parsed); defined in supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261205024718_card_cohort_scoped_production.sql",
+    "supabase/migrations/20261209024000_card_zone_gate_inputs.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261209024000_card_zone_gate_inputs.sql"
+   ]
+  },
+  "public.vehicle_label_contact_repair": {
+   "schema": "public",
+   "name": "vehicle_label_contact_repair",
+   "live_md5_prosrc": "ce21eb1ef0df910a0c7603dd2256c35e",
+   "live_md5_functiondef": "3cb3c1cb260f5a848acadf8021af1544",
+   "live_prosrc_chars": 5175,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 1,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261230013500_vehicle_label_contact.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261230013500_vehicle_label_contact.sql",
+   "newest_definition_body_md5": "ce21eb1ef0df910a0c7603dd2256c35e",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261230013500_vehicle_label_contact.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261230013500_vehicle_label_contact.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": []
+  },
+  "public.work_order_part_product_card": {
+   "schema": "public",
+   "name": "work_order_part_product_card",
+   "live_md5_prosrc": "5a3e3564fd9443c1e81136061e221416",
+   "live_md5_functiondef": "574680a47746fa8bdf299ca19ae5b8cf",
+   "live_prosrc_chars": 621,
+   "sql_standard_body": false,
+   "migration_files_naming_it": 3,
+   "migration_files_defining_it": [
+    "supabase/migrations/20261020074500_work_order_part_product_matches.sql"
+   ],
+   "newest_defining_file": "supabase/migrations/20261020074500_work_order_part_product_matches.sql",
+   "newest_definition_body_md5": "5a3e3564fd9443c1e81136061e221416",
+   "live_equals_newest_definition": true,
+   "live_body_verbatim_in": [
+    "supabase/migrations/20261020074500_work_order_part_product_matches.sql"
+   ],
+   "live_body_whitespace_equal_in": [],
+   "verdict": "live body = newest definition on main",
+   "live_md5_prosrc_literal_in": [],
+   "live_md5_functiondef_literal_in": [],
+   "in_place_patch_files": [
+    "supabase/migrations/20261020074500_work_order_part_product_matches.sql",
+    "supabase/migrations/20261022013000_work_order_part_listing_approvals.sql"
+   ],
+   "in_place_patch_files_after_newest_definition": [
+    "supabase/migrations/20261022013000_work_order_part_listing_approvals.sql"
+   ]
+  }
+ },
+ "what": "Each live function body compared with supabase/migrations on main.",
+ "repository_drift_ledger": {
+  "file": "scripts/ci/function-drift-accepted.tsv",
+  "written_at_commit": "aa2089db6f10235c8ed1f8553be461f396d8ad9b",
+  "rows_for_card_functions": {
+   "assay_card_face_live_folds": [
+    {
+     "line": 43,
+     "signature": "assay_card_face_live_folds(p_max_missing integer, p_stale_after interval, p_max_stale integer, p_raise boolean)",
+     "md5_live_12": "5fda1e35d124",
+     "md5_latest_migration_body_12": "1fece5e03b21"
+    }
+   ],
+   "card_claims_run": [
+    {
+     "line": 189,
+     "signature": "card_claims_run(p_batch integer)",
+     "md5_live_12": "e61ba3268832",
+     "md5_latest_migration_body_12": "3d48ee02e69e"
+    }
+   ],
+   "card_cohort": [
+    {
+     "line": 190,
+     "signature": "card_cohort(p_vehicle_ids uuid[])",
+     "md5_live_12": "b0835175eaed",
+     "md5_latest_migration_body_12": "f122954da033"
+    }
+   ],
+   "card_cohort_fold_run": [
+    {
+     "line": 191,
+     "signature": "card_cohort_fold_run(p_asks integer)",
+     "md5_live_12": "15909cf0f56f",
+     "md5_latest_migration_body_12": "a18aad322263"
+    }
+   ],
+   "card_cohorts_with_current_production": [
+    {
+     "line": 192,
+     "signature": "card_cohorts_with_current_production(p_vehicle_ids uuid[])",
+     "md5_live_12": "d41d8cd98f00",
+     "md5_latest_migration_body_12": "83e2989ddf91"
+    }
+   ],
+   "card_county_fold_run": [
+    {
+     "line": 193,
+     "signature": "card_county_fold_run(p_budget_ms integer)",
+     "md5_live_12": "60f005287356",
+     "md5_latest_migration_body_12": "f1c778690649"
+    }
+   ],
+   "card_county_home_refresh": [
+    {
+     "line": 194,
+     "signature": "card_county_home_refresh(p_limit integer, p_use_ccb boolean)",
+     "md5_live_12": "6e325e2451e0",
+     "md5_latest_migration_body_12": "-"
+    }
+   ],
+   "card_face_fold_run": [
+    {
+     "line": 195,
+     "signature": "card_face_fold_run(p_batch integer, p_sweep integer, p_fill integer)",
+     "md5_live_12": "df959b12923d",
+     "md5_latest_migration_body_12": "c181f3652b00"
+    }
+   ],
+   "card_listing_horsepower": [
+    {
+     "line": 196,
+     "signature": "card_listing_horsepower(p_text text)",
+     "md5_live_12": "8e8aa1af1ae8",
+     "md5_latest_migration_body_12": "b82db73b2851"
+    }
+   ],
+   "card_listing_specs": [
+    {
+     "line": 197,
+     "signature": "card_listing_specs(p_text text)",
+     "md5_live_12": "80605e6af740",
+     "md5_latest_migration_body_12": "20a6b93fcbe7"
+    }
+   ],
+   "card_numbers_run": [
+    {
+     "line": 198,
+     "signature": "card_numbers_run(p_batch integer)",
+     "md5_live_12": "90ae0816cdcf",
+     "md5_latest_migration_body_12": "68568c5c64cb"
+    }
+   ],
+   "card_print_credit": [
+    {
+     "line": 199,
+     "signature": "card_print_credit(p_design_key text, p_frame_key text, p_vehicle_id uuid, p_copy_id uuid)",
+     "md5_live_12": "d41d8cd98f00",
+     "md5_latest_migration_body_12": "-"
+    }
+   ],
+   "card_zone_readiness": [
+    {
+     "line": 200,
+     "signature": "card_zone_readiness(p_vehicle_ids uuid[])",
+     "md5_live_12": "fce28bfffe66",
+     "md5_latest_migration_body_12": "5390d573419a"
+    }
+   ],
+   "log_vehicle_card_claims_removal": [
+    {
+     "line": 728,
+     "signature": "log_vehicle_card_claims_removal()",
+     "md5_live_12": "5f7432456a00",
+     "md5_latest_migration_body_12": "-"
+    }
+   ],
+   "sync_card_county_vehicle_home_attrs": [
+    {
+     "line": 1145,
+     "signature": "sync_card_county_vehicle_home_attrs()",
+     "md5_live_12": "478c1e6ce70c",
+     "md5_latest_migration_body_12": "-"
+    }
+   ],
+   "vehicle_card_face": [
+    {
+     "line": 1282,
+     "signature": "vehicle_card_face(p_vehicle_ids uuid[])",
+     "md5_live_12": "e4f121d78660",
+     "md5_latest_migration_body_12": "a42c6ab2b94a"
+    }
+   ],
+   "vehicle_card_face_fold_compute": [
+    {
+     "line": 1283,
+     "signature": "vehicle_card_face_fold_compute(p_vehicle_ids uuid[])",
+     "md5_live_12": "f74a924916fb",
+     "md5_latest_migration_body_12": "-"
+    }
+   ],
+   "vehicle_card_foil": [
+    {
+     "line": 1284,
+     "signature": "vehicle_card_foil(p_vehicle_ids uuid[])",
+     "md5_live_12": "51e92e75e9e2",
+     "md5_latest_migration_body_12": "e8b427c46e9d"
+    }
+   ],
+   "vehicle_card_images": [
+    {
+     "line": 1285,
+     "signature": "vehicle_card_images(p_vehicle_ids uuid[])",
+     "md5_live_12": "25776b67d93d",
+     "md5_latest_migration_body_12": "fc8d6c1c4e02"
+    }
+   ],
+   "vehicle_card_production_evidence": [
+    {
+     "line": 1286,
+     "signature": "vehicle_card_production_evidence(p_vehicle_ids uuid[])",
+     "md5_live_12": "d41d8cd98f00",
+     "md5_latest_migration_body_12": "-"
+    }
+   ],
+   "vehicle_card_scarcity": [
+    {
+     "line": 1287,
+     "signature": "vehicle_card_scarcity(p_vehicle_ids uuid[])",
+     "md5_live_12": "d41d8cd98f00",
+     "md5_latest_migration_body_12": "83e2989ddf91"
+    }
+   ]
+  }
+ }
+}

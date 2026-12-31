@@ -3,6 +3,7 @@ import { generateContributionEventDescription } from '../../services/intelligent
 import { supabase } from '../../lib/supabase';
 import type { UserContribution } from '../../types/profile';
 import TechnicianDayReceipt from './TechnicianDayReceipt';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface ContributionTimelineProps {
   contributions: UserContribution[];
@@ -167,7 +168,7 @@ const ContributionTimeline: React.FC<ContributionTimelineProps> = ({ contributio
           if (data) {
             // Also get lead image
             const { data: images } = await supabase
-              .from('vehicle_images')
+              .from(VEHICLE_IMAGES_READ)
               .select('image_url')
               .eq('vehicle_id', vehicleId)
               .order('created_at', { ascending: true })

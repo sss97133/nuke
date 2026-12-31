@@ -31,7 +31,7 @@ import {
   initAdvisorHandlers,
   isAdvisorSurface,
 } from "./advisor/mod.ts";
-import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
+import { WITHHELD_ESTIMATE, WITHHELD_NOTE } from "./withheldEstimate.ts";
 
 // =============================================================================
 // NUKE MCP CONNECTOR — Full-Resolution Vehicle Digital Twin Access
@@ -392,7 +392,7 @@ const TOOLS: ToolDef[] = [
     name: "search_vehicles_advanced",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Advanced Vehicle Search" },
     description:
-      "Full-text search with filters, pagination, and inline valuations. Filter by make, model, year range. Results include VIN, price, mileage, Nuke Estimate when available. " +
+      "Full-text search with filters and pagination. Filter by make, model, year range. Results include VIN, price and mileage. " +
       "Returns paginated results — tell the user the total count and whether more exist. For location/body_style filtering, use browse_inventory instead.",
     inputSchema: {
       type: "object",
@@ -540,8 +540,7 @@ const TOOLS: ToolDef[] = [
     name: "get_valuation",
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Get Cached Vehicle Valuation" },
     description:
-      "Look up a cached Nuke Estimate (valuation) by vehicle_id or VIN. Returns estimated value, confidence, range, deal score, heat score, and price tier. " +
-      "Quote all price figures exactly as returned. Do not round or approximate.",
+      "The stored model estimate for a vehicle. It is withheld for now, so valuation is null; use get_comps for recorded sales of comparable vehicles.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1354,7 +1353,7 @@ const TOOLS: ToolDef[] = [
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, title: "Get Auction Briefing" },
     description:
       "Get a complete auction briefing for a vehicle in one call. Returns identity, live auction data (bids/views/watchers), " +
-      "Nuke Estimate valuation, seller profile and analytics, comparable sales, market history, comment sentiment, " +
+      "seller profile and analytics, comparable sales, market history, comment sentiment, " +
       "condition scoring from images, and description analysis. Replaces 15+ individual tool calls. " +
       "Accepts vehicle_id or listing_url (e.g. BaT URL).",
     inputSchema: {
@@ -1515,7 +1514,7 @@ async function handleSearchVehicles(args: Record<string, unknown>): Promise<Tool
 
   let query = supabase
     .from("vehicles")
-    .select("id, year, make, model, trim, sale_price, mileage, primary_image_url, listing_url, nuke_estimate, location, auction_source")
+    .select("id, year, make, model, trim, sale_price, mileage, primary_image_url, listing_url, location, auction_source")
     .limit(limit);
 
   if (tsq) {
@@ -1524,7 +1523,7 @@ async function handleSearchVehicles(args: Record<string, unknown>): Promise<Tool
 
   const { data, error } = await query;
   if (error) return toolErr(error.message);
-  return toolOk({ results: data || [], count: data?.length ?? 0 });
+  return toolOk({ results: (data || []).map((v: object) => ({ ...v, nuke_estimate: null })), count: data?.length ?? 0 });
 }
 
 async function handleSearchVehiclesAdvanced(args: Record<string, unknown>): Promise<ToolResult> {
@@ -1549,7 +1548,7 @@ async function handleSearchVehiclesAdvanced(args: Record<string, unknown>): Prom
     .select(
       "id, vin, year, make, model, trim, color, interior_color, sale_price, asking_price, " +
       "mileage, transmission, engine_type, body_style, status, primary_image_url, " +
-      "listing_url, nuke_estimate, nuke_estimate_confidence, deal_score, location, " +
+      "listing_url, location, " +
       "city, state, country, created_at",
       { count: "estimated" }
     ));
@@ -1665,7 +1664,7 @@ async function handleBrowseInventory(args: Record<string, unknown>): Promise<Too
     .from("vehicles")
     .select(
       "id, vin, year, make, model, trim, body_style, " +
-      "sale_price, asking_price, nuke_estimate, deal_score, " +
+      "sale_price, asking_price, " +
       "mileage, exterior_color:color, transmission, engine_type, " +
       "status, city, state, location, country, " +
       "primary_image_url, listing_url, " +
@@ -1739,7 +1738,7 @@ async function handleBrowseInventory(args: Record<string, unknown>): Promise<Too
       year_range: args.year_from || args.year_to ? `${args.year_from || "any"}-${args.year_to || "any"}` : null,
       price_range: args.price_min || args.price_max ? `$${args.price_min || 0}-$${args.price_max || "any"}` : null,
     },
-    vehicles: data || [],
+    vehicles: (data || []).map((v: object) => ({ ...v, nuke_estimate: null, deal_score: null })),
     _note: "Results contain only confirmed data. Null fields mean 'not recorded'. Location data may be sparse — not all vehicles have city/state populated.",
   });
 }
@@ -1769,25 +1768,24 @@ async function handleVehicle(args: Record<string, unknown>): Promise<ToolResult>
   return toolOk(populated);
 }
 
-// A vehicle's price as agents should read it: one answer with its kind (sold, bid, ask, estimate)
+// A vehicle's price as agents should read it: one answer with its kind (sold, bid, ask)
 // and each fact kept apart with its date. A sale is only a sale when vehicle_sale_basis() says so,
 // so an ask or a bid is never reported as sold (vehicle_price_facts, 2026-09-28).
 async function priceFacts(supabase: ReturnType<typeof sb>, vid: string) {
   const { data } = await supabase.rpc("vehicle_price_facts", { p_vehicle_ids: [vid] });
   const r = Array.isArray(data) ? data[0] : null;
   if (!r) return null;
+  const modeled = r.price_kind === "estimate"; // the only price is the withheld model estimate
   return {
-    kind: r.price_kind,
-    amount: r.price_amount,
-    as_of: r.price_as_of,
+    kind: modeled ? null : r.price_kind,
+    amount: modeled ? null : r.price_amount,
+    as_of: modeled ? null : r.price_as_of,
     live: r.price_live,
     outcome: r.outcome,
     sold: r.sold_basis ? { amount: r.sold_amount, on: r.sold_on, basis: r.sold_basis, from: r.sold_amount_from } : null,
     ask: r.ask_amount != null ? { amount: r.ask_amount, as_of: r.ask_as_of } : null,
     bid: r.bid_amount != null ? { amount: r.bid_amount, on: r.bid_on, from: r.bid_from } : null,
-    estimate: r.estimate_amount != null
-      ? { amount: r.estimate_amount, confidence: r.estimate_confidence, as_of: r.estimate_as_of }
-      : null,
+    estimate: null, // withheldEstimate.ts
     source_url: r.source_url,
   };
 }
@@ -1803,7 +1801,7 @@ async function handleGetVehicle(args: Record<string, unknown>): Promise<ToolResu
       "transmission, drivetrain, exterior_color:color, interior_color, mileage, " +
       "canonical_platform, " +
       "status, auction_status, reserve_status, " +
-      "nuke_estimate, nuke_estimate_confidence, deal_score, heat_score, " +
+      "heat_score, " +
       "primary_image_url, image_count, observation_count, " +
       "description, location, city, state, country, " +
       "data_quality_score, listing_url, bat_auction_url, " +
@@ -1821,7 +1819,7 @@ async function handleGetVehicle(args: Record<string, unknown>): Promise<ToolResu
     .select("id", { count: "exact", head: true })
     .eq("vehicle_id", vid);
 
-  return toolOk({ ...vehicle, price: await priceFacts(supabase, vid), event_count: eventCount ?? 0 });
+  return toolOk({ ...vehicle, ...WITHHELD_ESTIMATE, price: await priceFacts(supabase, vid), event_count: eventCount ?? 0 });
 }
 
 async function handleQueryVehicleDeep(args: Record<string, unknown>): Promise<ToolResult> {
@@ -1890,7 +1888,8 @@ async function handleQueryVehicleDeep(args: Record<string, unknown>): Promise<To
       supabase
         .from("analysis_signals")
         .select("widget_slug, score, severity, recommendations, updated_at")
-        .eq("vehicle_id", vid),
+        .eq("vehicle_id", vid)
+        .gt("stale_at", new Date().toISOString()), // past its own expiry a signal is an old opinion
     );
   }
 
@@ -1954,9 +1953,9 @@ async function handleQueryVehicleDeep(args: Record<string, unknown>): Promise<To
     documents_on_hand: vehicle.documents_on_hand || null,
     price,
     valuation: {
-      nuke_estimate: vehicle.nuke_estimate,
-      confidence: vehicle.nuke_estimate_confidence,
-      deal_score: vehicle.deal_score,
+      nuke_estimate: null,
+      confidence: null,
+      deal_score: null,
       heat_score: vehicle.heat_score,
     },
     status: {
@@ -2282,12 +2281,8 @@ async function handleQueryObservations(args: Record<string, unknown>): Promise<T
 
 // ── Market Intelligence ─────────────────────────────────────────────────────
 
-async function handleGetValuation(args: Record<string, unknown>): Promise<ToolResult> {
-  const params = new URLSearchParams();
-  if (args.vehicle_id) params.set("vehicle_id", String(args.vehicle_id));
-  if (args.vin) params.set("vin", String(args.vin));
-  const data = await callEdgeApi("valuations", `?${params}`);
-  return toolOk(data);
+function handleGetValuation(args: Record<string, unknown>): Promise<ToolResult> {
+  return Promise.resolve(toolOk({ vehicle_id: args.vehicle_id ?? null, vin: args.vin ?? null, valuation: null, note: WITHHELD_NOTE }));
 }
 
 async function handleComputeValuation(args: Record<string, unknown>): Promise<ToolResult> {
@@ -5087,7 +5082,7 @@ async function handlePrepareListing(
         "drivetrain, body_style, mileage, condition_rating, title_status, " +
         "description, highlights, equipment, modifications, known_flaws, recent_service_history, " +
         "documents_on_hand, city, state, location, " +
-        "nuke_estimate, nuke_estimate_confidence, deal_score, heat_score, " +
+        "heat_score, " +
         "sale_price, asking_price, primary_image_url, listing_url",
     )
     .eq("id", vehicleId)
@@ -5104,16 +5099,6 @@ async function handlePrepareListing(
     .order("display_order", { ascending: true, nullsFirst: false })
     .order("photo_quality_score", { ascending: false, nullsFirst: true })
     .limit(100);
-
-  const { data: valuation } = await supabase
-    .from("nuke_estimates")
-    .select(
-      "estimated_value, value_low, value_high, confidence_score, deal_score, heat_score, price_tier",
-    )
-    .eq("vehicle_id", vehicleId)
-    .order("calculated_at", { ascending: false })
-    .limit(1)
-    .single();
 
   return toolOk({
     platform,
@@ -5156,7 +5141,7 @@ async function handlePrepareListing(
         caption: p.caption,
       })),
     },
-    valuation: (await readEstimateCurrent(supabase, vehicleId)) ?? valuation ?? null,
+    valuation: null, // withheldEstimate.ts
     _note:
       "This is a preview package. Full AI description generation and platform-specific formatting available in prepare_listing v2.",
   });
@@ -5852,7 +5837,6 @@ async function handleGetAuctionBriefing(args: Record<string, unknown>): Promise<
     commentDiscRes,
     descDiscRes,
     obsRes,
-    valuationRes,
   ] = await Promise.all([
     // 1. Vehicle identity + specs + valuation
     supabase.from("vehicles").select("*").eq("id", vid).single(),
@@ -5904,13 +5888,6 @@ async function handleGetAuctionBriefing(args: Record<string, unknown>): Promise<
       .eq("vehicle_id", vid)
       .order("observed_at", { ascending: false })
       .limit(20),
-
-    // 10. Cached valuation
-    supabase.from("vehicle_valuations")
-      .select("estimated_value, confidence, value_range_low, value_range_high, deal_score, heat_score, price_tier, methodology")
-      .eq("vehicle_id", vid)
-      .order("computed_at", { ascending: false })
-      .limit(1),
   ]);
 
   const vehicle = vehicleRes.data;
@@ -6003,12 +5980,12 @@ async function handleGetAuctionBriefing(args: Record<string, unknown>): Promise<
     } : null,
 
     valuation: {
-      nuke_estimate: vehicle.nuke_estimate,
-      confidence: vehicle.nuke_estimate_confidence,
-      deal_score: vehicle.deal_score,
+      nuke_estimate: null,
+      confidence: null,
+      deal_score: null,
       heat_score: vehicle.heat_score,
-      price_tier: vehicle.price_tier,
-      cached_valuation: valuationRes.data?.[0] || null,
+      price_tier: null,
+      cached_valuation: null,
     },
 
     seller: sellerAnalytics ? {
