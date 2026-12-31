@@ -40,6 +40,8 @@ interface PCarMarketListing {
   auctionLive?: boolean;
   /** True: read from the page's Car Details block. False: a PCarMarket page without one (a watch, a wheel set). Unset: not their page. */
   carDetails?: boolean;
+  /** The open lot's own current bid; salePrice stays the result. */
+  currentBid?: number;
   /** The address the page gives itself: /auction/, /results/ or /marketplace/. */
   pageUrl?: string;
   description?: string;
@@ -364,6 +366,7 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
         vin: ssr.vin,
         mileage: ssr.mileage,
         salePrice: ssr.salePrice,
+        currentBid: ssr.currentBid,
         currency: ssr.currency,
         auctionEndDate: ssr.auctionEndDate,
         saleDate: ssr.auctionOutcome === 'sold' ? ssr.auctionEndDate : undefined,
@@ -1126,6 +1129,7 @@ Deno.serve(async (req: Request) => {
       const endedAlready = !listing.auctionLive && !!listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now();
       const eventStatus = listing.auctionOutcome === 'sold' ? 'sold'
         : endedAlready ? (listing.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : 'ended') : 'active';
+      const lotBid = listing.salePrice || listing.currentBid || null;
       const vehicleEventData: Record<string, any> = {
         vehicle_id: episodeVehicleId,
         source_platform: 'pcarmarket',
@@ -1135,7 +1139,10 @@ Deno.serve(async (req: Request) => {
         event_status: eventStatus,
         extraction_method: 'ssr_parse',
         extractor_version: 'import-pcarmarket-listing:2',
-        current_price: listing.salePrice || null,
+        current_price: lotBid,
+        // The same amount in both: vehicle_work_now_read shows high_bid first, and a row reused for a car's next lot kept the
+        // earlier lot's (79,250 on an open lot at 10,000). A sold lot has final_price instead.
+        ...(lotBid || eventStatus === 'active' ? { high_bid: eventStatus === 'sold' ? null : lotBid } : {}),
         // both this and metadata.currency, or neither: a page that states none leaves a stored label alone
         ...(listing.currency ? { currency_code: listing.currency, currency_source: "pcarmarket lot page: item record" } : {}),
         bid_count: listing.bidCount || null,
@@ -1337,7 +1344,8 @@ Deno.serve(async (req: Request) => {
         vehicle_id: episodeVehicleId, source: 'pcarmarket', source_url: listing.url, source_listing_id: listing.auctionId || listing.slug || null,
         auction_end_date: listing.auctionEndDate ?? null,
         outcome: listing.auctionOutcome === 'sold' ? 'sold' : listing.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : (listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now() ? 'pending' : 'live'),
-        high_bid: listing.salePrice ?? null, winning_bid: listing.auctionOutcome === 'sold' ? listing.salePrice ?? null : null,
+        // The open lot states its own bid here: a reader that finds none falls back to the car's, which can be an earlier auction's.
+        high_bid: listing.salePrice ?? listing.currentBid ?? null, winning_bid: listing.auctionOutcome === 'sold' ? listing.salePrice ?? null : null,
         total_bids: listing.bidCount ?? null, winning_bidder: listing.auctionOutcome === 'sold' ? listing.buyerUsername ?? null : null,
         high_bidder: bids.find((b) => b.kind === 'bid')?.user ?? null,
         seller_location: listing.location ?? null, page_views: listing.viewCount ?? null, scraped_at: new Date().toISOString(),
