@@ -152,6 +152,8 @@ test('the one-turn call: no tools, settings or servers; the pictures go inside t
   for (const f of ['-p', '--safe-mode', '--strict-mcp-config', '--no-session-persistence']) assert.ok(a.includes(f), f);
   for (const [flag, value] of [['--tools', ''], ['--setting-sources', ''], ['--system-prompt', 'look'], ['--model', 'claude-sonnet-5-5']]) assert.equal(a[a.indexOf(flag) + 1], value, flag);
   assert.ok(!a.includes('--allowedTools') && !a.includes('--bare'), '--bare never reads the subscription login');
+  const other = directArgs('look', 'claude-opus-5-6');
+  assert.deepEqual([other[other.indexOf('--model') + 1], other.length], ['claude-opus-5-6', a.length], 'another model on request, nothing else');
   const line = directInput([{ text: 'frame-1.jpg' }, { jpeg: 'AAAA' }, { text: 'which?' }]);
   assert.equal(line.split('\n').length, 2, 'one message on one line');
   assert.deepEqual(JSON.parse(line).message.content, [{ type: 'text', text: 'frame-1.jpg' },
