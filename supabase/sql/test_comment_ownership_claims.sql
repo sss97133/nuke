@@ -561,6 +561,32 @@ SELECT current_setting('looks.tick') \gexec
 SELECT pg_temp.ok('refused, and nothing of it stays, when somebody has changed a rule or the other job''s run since', pg_temp.bodies_and_rules() = (SELECT before FROM looks) AND to_regprocedure('public.may_state_ownership(text, boolean)') IS NULL);
 DROP FUNCTION pg_temp.bodies_and_rules(), pg_temp.around(), pg_temp.f(), pg_temp.listed(), pg_temp.with_claims(), pg_temp.landed_at(integer);
 
+-- 12b. 20261231170500: the job that reads all comments hands one over while the walk runs. Two sessions, as in production.
+\ir ../migrations/20261231121500_comments_read_once.sql
+\setenv PGDATABASE :DBNAME
+-- a bid: no walk ever has it in hand
+SELECT c.id AS a_bid FROM public.auction_comments c WHERE c.comment_type = 'bid' ORDER BY c.id LIMIT 1 \gset
+\set hand_one 'SET lock_timeout = ''300ms''; INSERT INTO public.comment_walk_waiting (reader, comment_id, waits_for) VALUES (''ownership'', ''' :a_bid ''', ''to be read'') ON CONFLICT DO NOTHING'
+\setenv HAND_ONE :hand_one
+BEGIN;
+SELECT public.comment_ownership_walk(5000, 1000);
+\set before `"$DB_CONTRACT_PSQL" -X -q -v ON_ERROR_STOP=1 -c "$HAND_ONE" 2>&1 | grep -c "lock timeout"`
+ROLLBACK;
+SELECT pg_temp.ok('without it the hand-over waits for the walk and gives up', :'before' = '1');
+\ir ../migrations/20261231170500_comment_walk_shares_its_row.sql
+\ir ../migrations/20261231170500_comment_walk_shares_its_row.sql
+BEGIN;
+SELECT public.comment_ownership_walk(5000, 1000);
+\set after `"$DB_CONTRACT_PSQL" -X -q -v ON_ERROR_STOP=1 -c "$HAND_ONE" 2>&1 && echo handed`
+\set second `"$DB_CONTRACT_PSQL" -X -q -A -t -c "SELECT public.comment_ownership_walk(5000, 1000)" 2>&1`
+ROLLBACK;
+SELECT pg_temp.ok('with it the comment is handed over while the walk runs', :'after' = 'handed' AND (SELECT count(*) = 1 FROM public.comment_walk_waiting x WHERE x.comment_id = :'a_bid'));
+SELECT pg_temp.ok('and a second walk still keeps out', :'second' = '{"busy": true}');
+DELETE FROM public.comment_walk_waiting x WHERE x.comment_id = :'a_bid';
+\ir ../rollbacks/20261231170500_comment_walk_shares_its_row_down.sql
+SELECT pg_temp.ok('its undo gives back the body', (SELECT md5(p.prosrc) = 'd44118c4ccf529beb2d06460307c978e' FROM pg_proc p WHERE p.proname = 'comment_ownership_walk'));
+\ir ../rollbacks/20261231121500_comments_read_once_down.sql
+
 -- 13. The undo, what it leaves, and the file once more.
 CREATE TEMP TABLE standing AS SELECT pg_temp.everything() AS body, (SELECT count(*) FROM public.vehicle_observations) AS n;
 DROP FUNCTION pg_temp.w();
