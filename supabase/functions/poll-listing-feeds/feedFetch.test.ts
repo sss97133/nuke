@@ -148,10 +148,11 @@ Deno.test("a site that refuses the page holds its feed back, and only a refusal 
   const now = Date.parse("2026-12-31T08:00:00Z");
   const due = (last_error: string, minutes: number, error_count = 1) => selectIntakeFeeds([{ source_slug: "classiccars",
     last_polled_at: new Date(now - minutes * 60_000).toISOString(), poll_interval_minutes: 60, last_error, error_count }], 5, intakeThrottle({}), now).length;
-  for (const status of [401, 403, 451]) equal(failureCategoryFor(siteRefusal(status)!), "blocked");
-  equal(failureCategoryFor(siteRefusal(429)!), "rate_limited");
-  equal([siteRefusal(403)].flatMap((e) => [due(e!, 61), due(e!, 361), due(e!, 361, 2), due(e!, 1441, 9)]).join(), "0,1,0,1");
+  for (const status of [401, 403, 451]) equal(failureCategoryFor(siteRefusal({ statusCode: status, error: null })!), "blocked");
+  equal(failureCategoryFor(siteRefusal({ statusCode: 429, error: null })!), "rate_limited");
+  equal([siteRefusal({ statusCode: 403, error: null })].flatMap((e) => [due(e!, 61), due(e!, 361), due(e!, 361, 2), due(e!, 1441, 9)]).join(), "0,1,0,1");
   // What was recorded before: the allowance's wording won, and the feed was due again an hour after a 403.
   equal(due("fetch_failed: direct-first: HTTP 403 | firecrawl: firecrawl_allowance_exhausted | direct: HTTP 403", 61), 1);
-  for (const status of [200, 404, 500, null, undefined]) equal(siteRefusal(status), null);
+  for (const statusCode of [200, 404, 500, null]) equal(siteRefusal({ statusCode, error: "Blocked by site" }), null); // a page that was only too short
+  equal(failureCategoryFor(siteRefusal({ statusCode: 200, error: "Blocked by site: block page" })!), "blocked");
 });

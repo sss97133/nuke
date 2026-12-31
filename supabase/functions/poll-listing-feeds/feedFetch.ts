@@ -14,8 +14,9 @@ export interface CraigslistArchiveResult {
 }
 
 /** What a feed records when the site refused its page: worded so failureCategoryFor reads blocked (6 to 24 h apart), or rate limited on a 429. */
-export function siteRefusal(status: number | null | undefined): string | null {
-  return status != null && [401, 403, 429, 451].includes(status) ? `blocked by site: HTTP ${status} on the plain request` : null;
+export function siteRefusal(page: { statusCode: number | null; error: string | null }): string | null {
+  if (page.statusCode != null && [401, 403, 429, 451].includes(page.statusCode)) return `blocked by site: HTTP ${page.statusCode} on the plain request`;
+  return page.error === "Blocked by site: block page" ? "blocked by site: block page on the plain request" : null;
 }
 
 /** A zero URL count alone says nothing. Require the source's explicit empty

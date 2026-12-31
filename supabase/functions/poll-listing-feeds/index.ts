@@ -578,7 +578,7 @@ async function pollArticleHopFeed(supabase: any, feed: any, budget: IntakeBudget
  * listing URLs, ingest unknown ones (capped), and write honest bookkeeping
  * to the feed row. Never throws; every failure lands in last_error.
  */
-async function pollFirecrawlHtmlFeed(
+export async function pollFirecrawlHtmlFeed(
   supabase: any,
   feed: any,
   budget: IntakeBudget,
@@ -727,7 +727,6 @@ async function pollFirecrawlHtmlFeed(
     let html: string | null = null;
     let markdown: string | null = null;
     const fetchErrors: string[] = [];
-    let refusal: string | null = null;
 
     if (feed.source_slug === "craigslist") {
       const direct = await fetchCraigslistFeed(feed.feed_url, archiveFetch);
@@ -745,7 +744,7 @@ async function pollFirecrawlHtmlFeed(
       // Server-rendered sources (KSL, ClassicCars) carry their listing
       // links in plain HTML — fetching them through Firecrawl works but spends
       // credits for nothing. prefer_direct_fetch=true tries the free direct
-      // fetch first; Firecrawl below remains the fallback either way.
+      // fetch first; Firecrawl below remains the fallback for a page that did not load.
       if (feed.search_criteria?.prefer_direct_fetch === true) {
         try {
           const direct = await archiveFetch(feed.feed_url, {
@@ -753,12 +752,15 @@ async function pollFirecrawlHtmlFeed(
             skipCache: true,
             useFirecrawl: false,
             includeMarkdown: false,
+            directFetchOptions: { stopOnRefusal: true },
             callerName: "poll-listing-feeds",
           });
           html = direct.html;
           if (!html && direct.error)
             fetchErrors.push(`direct-first: ${direct.error}`);
-          if (!html) refusal = siteRefusal(direct.statusCode);
+          // A refusal is final: not asked again, and not by the paid route. KSL alone has an allowance of its own for that (below).
+          const refusal = html || feed.source_slug === "ksl" ? null : siteRefusal(direct);
+          if (refusal) return await failFeed(refusal);
         } catch (err: any) {
           fetchErrors.push(`direct-first: ${err?.message || String(err)}`);
         }
@@ -803,10 +805,6 @@ async function pollFirecrawlHtmlFeed(
       } else {
         fetchErrors.push("firecrawl: FIRECRAWL_API_KEY missing");
       }
-
-      // The site said no and no paid read answered: stop here. Not a second plain request, and not the allowance's wording,
-      // which counts as a deferral and lets the feed ask again at its next interval. KSL's own deferral is handled below.
-      if (!html && !markdown && refusal && !kslDeferred) return await failFeed(refusal);
 
       if (!html && !markdown) {
         try {
