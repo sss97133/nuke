@@ -263,8 +263,9 @@ export async function writeObservation(
       })
     : Promise.resolve(null);
 
+  const refused: string[] = [];
   const evidencePromise = isVehicleSubject && vehicleId
-    ? writeFieldEvidence(supabase, vehicleId, source, { ...derivedFields, ...evidenceOnly }, extractionMethod).catch((e: any) => {
+    ? writeFieldEvidence(supabase, vehicleId, source, { ...derivedFields, ...evidenceOnly }, extractionMethod, refused).catch((e: any) => {
         errors.push(`field-evidence: ${e?.message || e}`);
         return [];
       })
@@ -291,6 +292,8 @@ export async function writeObservation(
 
   if (evidenceResult) {
     result.evidenceIds = evidenceResult;
+    // Part of the evidence landed: the answer still names what did not. Callers read an empty errors list as "all of it is stored".
+    errors.push(...refused.map((r) => `field-evidence: ${r}`));
   }
 
   return result;
@@ -587,6 +590,7 @@ export async function writeFieldEvidence(
   source: ObservationSource,
   fields: Record<string, any>,
   extractionMethod: string,
+  refused: string[] = [],   // filled with each value the table refused: "description refused, 54000"
 ): Promise<string[]> {
   const rows = Object.entries(fields)
     .filter(([_, v]) => v !== null && v !== undefined && String(v).trim() !== "")
@@ -620,6 +624,7 @@ export async function writeFieldEvidence(
     const one = await put([row]);
     if (!one.error) { taken++; ids.push(...(one.data || []).map((r: any) => r.id)); continue; }
     if (!VALUE_REFUSED.test(one.error.code ?? "")) throw new Error(`field_evidence upsert failed: ${one.error.message}`);
+    refused.push(`${row.field_name} refused, ${one.error.code}`);
     await recordRefusedEvidence(supabase, row, source.url, one.error);
   }
   // A caller that sent one value (a VIN that has to file its pair) must hear that it is not there.

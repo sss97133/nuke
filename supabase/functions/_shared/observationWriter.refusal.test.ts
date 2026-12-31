@@ -1,5 +1,5 @@
 // One value field_evidence cannot take costs that value, not the rows beside it, and leaves a row a check can count.
-import { EVIDENCE_REFUSED, writeFieldEvidence } from "./observationWriter.ts";
+import { EVIDENCE_REFUSED, writeFieldEvidence, writeObservation } from "./observationWriter.ts";
 
 function assert(cond: unknown, msg: string) { if (!cond) throw new Error(msg); }
 
@@ -86,4 +86,35 @@ Deno.test("a database that is not answering is no refused value", async () => {
   const why = await refusal(write(t.client, { year: 1967, vin: "124379N618377" }));
   assert(why?.includes("statement timeout"), `got ${why}`);
   assert(t.requests() === 1 && t.kept.length === 0, "no row-by-row retry, nothing recorded");
+});
+
+/** The same client with the writer's other tables answering: a registered source, an observation that lands, a car with these fields. */
+function whole(t: ReturnType<typeof db>, car: Record<string, unknown>) {
+  const other = (table: string) => {
+    let inserted = false;
+    const b: any = new Proxy({}, {
+      get(_t, m) {
+        if (m === "then") {
+          const data = table === "observation_sources" ? { id: "src-1", base_trust_score: 0.5, supported_observations: ["listing"] }
+            : table === "vehicles" ? car : table === "vehicle_observations" && inserted ? { id: "obs-1" } : null;
+          return (res: any, rej: any) => Promise.resolve({ data, error: null }).then(res, rej);
+        }
+        return () => { if (m === "insert") inserted = true; return b; };
+      },
+    });
+    return b;
+  };
+  return { from: (table: string) => table === "field_evidence" || table === "bat_quarantine" ? t.client.from(table) : other(table), rpc: () => other("rpc") };
+}
+
+Deno.test("the reader's answer names the refused field beside the ids that landed", async () => {
+  const observe = (t: ReturnType<typeof db>, description: string) => writeObservation(whole(t, { id: "car-1", year: 1967, vin: "124379N618377", description }), {
+    writer: "test", vehicleId: "car-1", source: { platform: "house", url: URL, trustScore: 0.8 },
+    fields: { year: 1967, description, vin: "124379N618377" }, observationKind: "listing", extractionMethod: "dom_parse",
+  });
+  const lost = await observe(db(tooLong), LONG);
+  assert(lost.observationId === "obs-1" && lost.evidenceIds.length === 2, `landed: ${JSON.stringify(lost)}`);
+  assert(lost.errors.join() === "field-evidence: description refused, 54000", `errors: ${JSON.stringify(lost.errors)}`);
+  const full = await observe(db(tooLong), "short");
+  assert(full.evidenceIds.length === 3 && full.errors.length === 0, `a whole write has no errors: ${JSON.stringify(full.errors)}`);
 });
