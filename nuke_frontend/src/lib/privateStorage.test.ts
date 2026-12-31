@@ -1,9 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const createSignedUrl = vi.fn();
 vi.mock('./supabase', () => ({ supabase: { storage: { from: () => ({ createSignedUrl }) } } }));
 
-import { privateStoragePath, signPrivateStorageUrl } from './privateStorage';
+import { openPrivatePaper, privateStoragePath, signPrivateStorageUrl } from './privateStorage';
 
 const base = 'https://qkgaybvrernstplzjaam.supabase.co/storage/v1/object';
 
@@ -39,5 +39,39 @@ describe('signPrivateStorageUrl', () => {
     expect(createSignedUrl).toHaveBeenLastCalledWith('u/receipt.heic', 60, { transform });
     createSignedUrl.mockResolvedValueOnce({ data: null, error: { message: 'not allowed' } });
     await expect(signPrivateStorageUrl(raw, 60, transform)).resolves.toBe(raw);
+  });
+});
+
+describe('openPrivatePaper', () => {
+  const target = { bucket: 'user-documents', path: 'u/papers/1/invoice.pdf' };
+  const steps: string[] = [];
+  const page = (tab: boolean) => {
+    steps.length = 0;
+    const here = { opener: 'us' as unknown, location: { replace: (a: string) => steps.push(`tab ${a}`) }, close: () => steps.push('closed') };
+    vi.stubGlobal('window', { open: () => { steps.push('opened'); return tab ? here : null; }, location: { assign: (a: string) => steps.push(`here ${a}`) } });
+    return here;
+  };
+  const answers = (answer: unknown) => createSignedUrl.mockImplementationOnce(async () => { steps.push('signed'); return answer; });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens the tab within the click and gives it the address once that is signed', async () => {
+    const tab = page(true);
+    answers({ data: { signedUrl: 'https://signed.invalid/1' }, error: null });
+    await expect(openPrivatePaper(target)).resolves.toBe(true);
+    expect(steps).toEqual(['opened', 'signed', 'tab https://signed.invalid/1']);
+    expect(createSignedUrl).toHaveBeenLastCalledWith('u/papers/1/invoice.pdf', 600, undefined);
+    expect(tab.opener).toBeNull();
+  });
+  it('closes the tab again when the store refuses this viewer', async () => {
+    page(true);
+    answers({ data: null, error: { message: 'not allowed' } });
+    await expect(openPrivatePaper(target)).resolves.toBe(false);
+    expect(steps).toEqual(['opened', 'signed', 'closed']);
+  });
+  it('opens in this tab where the browser allows no other', async () => {
+    page(false);
+    answers({ data: { signedUrl: 'https://signed.invalid/2' }, error: null });
+    await expect(openPrivatePaper(target)).resolves.toBe(true);
+    expect(steps).toEqual(['opened', 'signed', 'here https://signed.invalid/2']);
   });
 });

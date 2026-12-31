@@ -1,3 +1,4 @@
+import { type KeptFile, originalOf } from "../_shared/photoOriginal.ts";
 import { captureTrustedJPEGInputs, captureVisionInputs, runCapturedVision, runPinnedVision, visionInputSHA256, VISION_INPUT_LIMITS,
   type VisionInputSource } from "./inputCustody.ts";
 
@@ -328,4 +329,33 @@ Deno.test("original verification and renderer share one total byte budget", asyn
   equal(result.inputs.length, 0);
   equal(result.bytes_read, heic.length);
   equal(result.unavailable[0].code, "input_total_bytes_exhausted");
+});
+
+Deno.test("a file stored without its place is the photo it was; any other changed file is refused", async () => {
+  const original = await visionInputSHA256(png), stored = png.slice();
+  stored.set([0, 0, 0], 40);
+  const cut = { at: 40, was: btoa(String.fromCharCode(...png.slice(40, 43))) }, clean = await visionInputSHA256(stored);
+  const twice = stored.slice();
+  twice[60] = 0;
+  const cleanTwice = await visionInputSHA256(twice);
+  const records: Record<string, KeptFile> = {
+    [clean]: { original_sha256: original, cuts: [cut] },
+    [cleanTwice]: { original_sha256: clean, cuts: [{ at: 60, was: btoa(String.fromCharCode(png[60])) }] },
+  };
+  const fromRecord = (b: Uint8Array, s: string, o: string) => originalOf(b, s, o, (sha) => Promise.resolve(records[sha] ?? null));
+  for (const bytes of [stored, twice]) {
+    const { inputs: [input] } = await captureVisionInputs([source("photo", { expected_source_sha256: original })],
+      { fetch: async () => response(bytes), original: fromRecord });
+    equal([input.receipt.input_sha256, input.receipt.source_sha256, input.receipt.source_bytes_qualified], [original, original, true]);
+    equal(Array.from(new Uint8Array(await (await fetch(input.data_uri)).arrayBuffer())), Array.from(png));
+  }
+  // no record; a record of another photo; a record whose bytes do not give the original
+  records[await visionInputSHA256(jpeg)] = { original_sha256: "a".repeat(64), cuts: [cut] };
+  const wrong = png.slice();
+  wrong[41] ^= 1; wrong[60] ^= 1;
+  records[await visionInputSHA256(wrong)] = { original_sha256: original, cuts: [cut] };
+  for (const [bytes, mime] of [[png.slice(0, 50), "image/png"], [jpeg, "image/jpeg"], [wrong, "image/png"]] as const) {
+    const refused = await captureVisionInputs([source("photo", { expected_source_sha256: original })], { fetch: async () => response(bytes, mime), original: fromRecord });
+    equal(refused.unavailable.map((u) => u.code), ["input_sha256_mismatch"]);
+  }
 });

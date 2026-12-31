@@ -85,3 +85,30 @@ export function correctSaleWhole(
   if (currency) corrections.sale_price_currency = { value: currency };
   return !!currency;
 }
+
+const SALE_FIELDS = ["sale_price", "sale_status", "auction_outcome", "reserve_status", "high_bid", "sale_date", "auction_end_date", "bat_buyer"];
+
+/**
+ * What a re-read lot corrects on a car that exists. `update` is what the importer wants to write; the sale fields the car
+ * already holds leave it for `supersede`. The importer puts sale_price in `update` only when it differs, so whether the car
+ * holds the page's own amount is asked of the car, not of `update`.
+ */
+export function saleCorrections(
+  existing: Record<string, any> | null,
+  update: Record<string, any>,
+  page: { price: number | null; currency: string | null; latest: boolean },
+): { supersede: Corrections; currencyUnknown: boolean } {
+  stateSaleCurrency(update, page.currency);
+  const supersede: Corrections = {};
+  for (const f of SALE_FIELDS) {
+    if (!(f in update)) continue;
+    const cur = existing?.[f];
+    if (cur === null || cur === undefined || String(cur).trim() === "") continue; // gap-fill
+    const next = update[f];
+    if (String(cur) === String(next ?? "")) { delete update[f]; continue; } // no-op
+    supersede[f] = { value: next === null || next === undefined ? null : String(next), expected: String(cur) };
+    delete update[f];
+  }
+  const sameAmount = page.latest && page.price !== null && page.price > 0 && existing?.sale_price === page.price;
+  return { supersede, currencyUnknown: !correctSaleWhole(supersede, update, page.currency, sameAmount ? existing! : undefined) };
+}
