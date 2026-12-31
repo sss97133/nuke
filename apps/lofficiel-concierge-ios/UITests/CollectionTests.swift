@@ -41,6 +41,9 @@ final class CollectionTests: XCTestCase {
         // The keyboard covers the foot of the page; the search key puts it away.
         app.keyboards.buttons["Search"].firstMatch.tap()
         capture("pieces found")
+        let more = app.buttons["pieces.more"].firstMatch
+        reach(more)
+        more.tap()
         let saves = all("piece.save.")
         for n in 0..<3 {
             reach(saves.element(boundBy: n))

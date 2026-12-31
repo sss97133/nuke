@@ -66,58 +66,73 @@ struct OpenPiece: Identifiable {
 
 // ─── Found by words, in every shop ───────────────────────────────────────────
 
-/// The pieces a guest's words find across the island's shops. Draws nothing until there is one.
-struct PieceMatches: View {
-    let term: String
+/// The pieces a guest's words find across the island's shops.
+///
+/// The page that is searched owns this and runs it, not the row that draws it: a row with nothing to
+/// draw yet takes no space in a lazy list, which may then drop it, and its search with it.
+@MainActor @Observable final class PieceSearch {
+    struct Lookup: Equatable { let term: String; let attempt: Int }
+    private(set) var pieces: [ShelfPiece] = []
     /// How many were found, or nil while nobody knows yet.
-    @Binding var found: Int?
+    private(set) var found: Int?
+    private(set) var failed = false
+    var all = false
+    var attempt = 0
+
+    func run(_ term: String) async {
+        pieces = []; all = false; failed = false; found = nil
+        guard term.count >= 3 else { found = 0; return }
+        do {
+            try await Task.sleep(for: .milliseconds(350))
+            let rows = try await ShelfPiece.search(term)
+            try Task.checkCancellation()
+            pieces = rows; found = rows.first?.found ?? 0
+        } catch { if !Task.isCancelled { failed = true; found = 0 } }
+    }
+}
+
+extension View {
+    /// Keeps a piece search on the words being typed.
+    func searchesPieces(_ search: PieceSearch, term: String) -> some View {
+        task(id: PieceSearch.Lookup(term: term, attempt: search.attempt)) { await search.run(term) }
+    }
+}
+
+/// What the search found: one row first, so what follows it on the page stays in sight.
+struct PieceMatches: View {
+    let search: PieceSearch
     @ObservedObject private var closet = Closet.shared
-    @State private var pieces: [ShelfPiece] = []
-    @State private var failed = false
-    @State private var all = false
-    @State private var attempt = 0
     @State private var opened: OpenPiece?
 
-    private struct Lookup: Equatable { let term: String; let attempt: Int }
-
     var body: some View {
+        let pieces = search.pieces
         VStack(alignment: .leading, spacing: 0) {
             if !pieces.isEmpty {
                 Eyebrow("Pieces in the shops").padding(.top, 14).accessibilityAddTraits(.isHeader)
                 Text(count).font(.footnote).foregroundStyle(.secondary).padding(.top, 4).padding(.bottom, 12)
                     .accessibilityIdentifier("pieces.count")
                 LazyVGrid(columns: PieceCard.columns, alignment: .leading, spacing: 18) {
-                    ForEach(all ? pieces : Array(pieces.prefix(4))) { piece in
+                    ForEach(search.all ? pieces : Array(pieces.prefix(2))) { piece in
                         PieceCard(picture: piece.image.flatMap(URL.init(string:)), shop: piece.shop, name: piece.name,
                                   price: piece.product.priceText, saved: closet.holds(piece.product), id: piece.product.id,
                                   open: { opened = OpenPiece(orgId: piece.org_id.uuidString.lowercased(), shop: piece.shop ?? "", product: piece.product) },
                                   toggle: { closet.toggle(piece.product, boutique: piece.shop ?? "", shopID: piece.org_id.uuidString) })
                     }
                 }
-                if !all && pieces.count > 4 { wayOn("Show more pieces", id: "pieces.more") { all = true } }
+                if !search.all && pieces.count > 2 { wayOn("Show more pieces", id: "pieces.more") { search.all = true } }
                 Divider().padding(.top, 14)
-            } else if failed {
+            } else if search.failed {
                 Text("The shops couldn’t be searched.").font(.subheadline).padding(.top, 14)
-                wayOn("Try again", id: "pieces.retry") { attempt += 1 }
+                wayOn("Try again", id: "pieces.retry") { search.attempt += 1 }
             }
-        }
-        .task(id: Lookup(term: term, attempt: attempt)) {
-            pieces = []; all = false; failed = false; found = nil
-            guard term.count >= 3 else { found = 0; return }
-            do {
-                try await Task.sleep(for: .milliseconds(350))
-                let rows = try await ShelfPiece.search(term)
-                try Task.checkCancellation()
-                pieces = rows; found = rows.first?.found ?? 0
-            } catch { if !Task.isCancelled { failed = true; found = 0 } }
         }
         .sheet(item: $opened) { BoutiqueProductDetail(orgId: $0.orgId, product: $0.product, boutique: $0.shop).presentationDetents([.large]).closesOnMove() }
     }
 
     private var count: String {
-        let n = found ?? pieces.count
+        let n = search.found ?? search.pieces.count
         if n == 1 { return "1 piece" }
-        return n > pieces.count ? "\(n.formatted()) pieces. The first \(pieces.count), from each shop in turn." : "\(n) pieces"
+        return n > search.pieces.count ? "\(n.formatted()) pieces. The first \(search.pieces.count), from each shop in turn." : "\(n) pieces"
     }
 }
 

@@ -11,7 +11,7 @@ struct GuideSearch: View {
     @State private var archive: MagazineService.Archive?
     @State private var archiveTerm = ""
     @State private var attempt = 0
-    @State private var pieces: Int?
+    @State private var pieces = PieceSearch()
 
     private struct Lookup: Equatable {
         let term: String
@@ -94,7 +94,7 @@ struct GuideSearch: View {
                         Divider()
                     }
                 }
-                if !term.isEmpty { PieceMatches(term:term,found:$pieces) }
+                if !term.isEmpty { PieceMatches(search:pieces) }
                 if !issues.isEmpty {
                     Eyebrow("Issues").padding(.vertical,14)
                     ForEach(issues) { issue in
@@ -146,7 +146,7 @@ struct GuideSearch: View {
                         ProgressView("Searching the magazine…").padding(.vertical,18)
                     }
                 }
-                if matches.isEmpty && issues.isEmpty && places.isEmpty && directory.isEmpty && cars.isEmpty && (term.isEmpty || pieces == 0) &&
+                if matches.isEmpty && issues.isEmpty && places.isEmpty && directory.isEmpty && cars.isEmpty && (term.isEmpty || pieces.found == 0) &&
                     (!searchPrint || (result?.pages.isEmpty == true && result?.incomplete == false && !store.shelfError)) {
                     if term.isEmpty { Text("Search the programme, places, shops and magazine pages.").foregroundStyle(.secondary) }
                     else { ContentUnavailableView.search(text:term) }
@@ -155,6 +155,7 @@ struct GuideSearch: View {
         }.background(Color.roomBackground).searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Piece, brand, place or issue")
             .navigationTitle("Search").navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.immediately)
+            .searchesPieces(pieces,term:term)
             .task(id:lookup) {
                 guard searchPrint else { archive = nil; return }
                 let saved = MagazineService.BrandIndex.bundled?.find(term,allowed:lookup.checked ? lookup.shelf : nil)

@@ -1864,7 +1864,7 @@ final class GuideProofTests: XCTestCase {
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout:4))
         field.tap()
-        field.typeText("Chloe")
+        field.typeText("Chloe\n")   // The keyboard closes, as it does for a guest who reads the results.
         let menu = app.buttons["archive.filter"].firstMatch
         XCTAssertTrue(menu.wait(for:\.isHittable,toEqual:true,timeout:17))
         menu.tap()
