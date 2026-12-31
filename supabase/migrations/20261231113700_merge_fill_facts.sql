@@ -7,7 +7,7 @@
 -- An evidence row moves only for a fact that was empty. One that differs from the kept car's value stays on the merged-away car:
 -- apply_field_consensus_safe (cron field-consensus-sweep) weighs a car's evidence rows for transmission, drivetrain, engine_type and
 -- body_style and writes the winner over an existing value; 14 times in the three days before this. A moved row must not cause that.
--- Undo of the migration: supabase/rollbacks/20261231113000_merge_fill_facts_down.sql. Undo of a fill: undo_fill_facts_for_merged_pair.
+-- Undo of the migration: supabase/rollbacks/20261231113700_merge_fill_facts_down.sql. Undo of a fill: undo_fill_facts_for_merged_pair.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
 SET LOCAL statement_timeout = '30s';

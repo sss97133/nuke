@@ -1,4 +1,4 @@
--- Isolated PostgreSQL 17 contract for 20261231113000_merge_fill_facts.sql. Synthetic rows only; never production.
+-- Isolated PostgreSQL 17 contract for 20261231113700_merge_fill_facts.sql. Synthetic rows only; never production.
 --   createdb dm_refinement_merge_fill_facts
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_merge_fill_facts -f supabase/sql/test_merge_fill_facts.sql   (from the repo root)
 \set ON_ERROR_STOP on
@@ -15,7 +15,7 @@ CREATE TABLE public.vehicle_merge_proposals (id uuid PRIMARY KEY, primary_vehicl
 -- a trigger that tidies on write, as the live table has
 CREATE FUNCTION public.tidy() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.color := initcap(NEW.color); RETURN NEW; END $$;
 CREATE TRIGGER tidy BEFORE UPDATE OF color ON public.vehicles FOR EACH ROW EXECUTE FUNCTION public.tidy();
-\ir ../migrations/20261231113000_merge_fill_facts.sql
+\ir ../migrations/20261231113700_merge_fill_facts.sql
 \set k '''00000000-0000-0000-0000-00000000000a'''
 \set g '''00000000-0000-0000-0000-00000000000b'''
 \set p '''00000000-0000-0000-0000-0000000000c1'''
@@ -104,5 +104,5 @@ SELECT pg_temp.ok('undo of both: as before', pg_temp.as_before());
 -- only the service role runs these, and the reverse refuses while a fill stands
 SELECT pg_temp.ok('no public execute', NOT has_function_privilege('anon', 'public.merge_fill_facts(uuid,uuid)', 'execute') AND NOT has_function_privilege('authenticated', 'public.fill_facts_for_merged_pair(uuid,text)', 'execute')
   AND has_function_privilege('service_role', 'public.undo_fill_facts_for_merged_pair(uuid,text)', 'execute'));
-\ir ../rollbacks/20261231113000_merge_fill_facts_down.sql
+\ir ../rollbacks/20261231113700_merge_fill_facts_down.sql
 SELECT pg_temp.ok('reverse removes the three functions', to_regprocedure('public.merge_fill_facts(uuid,uuid)') IS NULL AND to_regprocedure('public.fill_facts_for_merged_pair(uuid,text)') IS NULL);

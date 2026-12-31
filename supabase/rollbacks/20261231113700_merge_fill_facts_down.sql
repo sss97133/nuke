@@ -1,4 +1,4 @@
--- Reverse of supabase/migrations/20261231113000_merge_fill_facts.sql. It removes the functions, not the facts they filled: run
+-- Reverse of supabase/migrations/20261231113700_merge_fill_facts.sql. It removes the functions, not the facts they filled: run
 -- undo_fill_facts_for_merged_pair for each merge whose journal has 'facts' first, while the function exists.
 BEGIN;
 SET LOCAL lock_timeout = '3s';
