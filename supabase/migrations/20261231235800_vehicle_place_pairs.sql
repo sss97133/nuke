@@ -1,7 +1,8 @@
 -- Before and after, for a place on a car whose part was replaced: one photograph of the damage beside one of the new part in the same spot.
 --
 -- WHY   vehicle_place_states says when a place was rusted through and when a new panel went in, and lists the photographs. The pair a buyer asks to see was
---       not there: the app's "The build" section shows the car's oldest and newest photograph, whatever they show.
+--       not there. The app has a section for it, "The build", empty until the owner picks both photographs: choosing them by date alone had once paired an
+--       interior with a VIN plate.
 -- SHAPE One more key per place, pair: {before: {image_id, image_url, day, state}, after: {the same, part: {item_id, description, bought_on}}}, or null.
 --       Everything else the reader returns stays as it was.
 -- RULES before: the last photograph of the damage on the day the job began. That is the first of the days that lead into the new part with never more than a
