@@ -17,7 +17,7 @@ SET lock_timeout = '5s';
 SET statement_timeout = '60s';
 
 CREATE OR REPLACE FUNCTION public.marketplace_listings_from_events(p_since interval DEFAULT interval '12 hours', p_limit int DEFAULT 500)
-RETURNS int LANGUAGE plpgsql SET search_path TO '' AS $fn$
+RETURNS int LANGUAGE plpgsql SET search_path TO 'public', 'pg_temp' AS $fn$  -- a trigger of the table names its functions without a schema
 DECLARE v_n int;
 BEGIN
   INSERT INTO public.marketplace_listings (facebook_id, url, vehicle_id, price, current_price, parsed_year, parsed_make, parsed_model,
