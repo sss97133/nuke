@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
+import { storeOwnPaper } from '../../lib/ownStorage';
+import { PaperLink } from '../common/PaperLink';
 
 interface ReceiptManagerProps {
   vehicleId: string;
@@ -85,29 +87,11 @@ export default function ReceiptManager({ vehicleId, canEdit }: ReceiptManagerPro
 
     setUploading(true);
     try {
-      let imageUrl = null;
-
-      // Upload image if provided
-      if (formData.image_file) {
-        const fileExt = formData.image_file.name.split('.').pop();
-        const fileName = `${vehicleId}/receipts/${Date.now()}.${fileExt}`;
-
-        const { data: uploadData, error: uploadError } = await supabase.storage
-          .from('vehicle-images')
-          .upload(fileName, formData.image_file);
-
-        if (uploadError) throw uploadError;
-        if (uploadData) {
-          const { data: urlData } = supabase.storage
-            .from('vehicle-images')
-            .getPublicUrl(uploadData.path);
-          imageUrl = urlData.publicUrl;
-        }
-      }
-
-      // Save to canonical receipts, then run the gated linker (tie + type gates).
       const { data: auth } = await supabase.auth.getUser();
       if (!auth?.user) throw new Error('Not signed in');
+      const imageUrl = formData.image_file ? await storeOwnPaper(auth.user.id, formData.image_file) : null;
+
+      // Save to canonical receipts, then run the gated linker (tie + type gates).
       const { data: inserted, error } = await supabase
         .from('receipts')
         .insert({
@@ -352,12 +336,7 @@ export default function ReceiptManager({ vehicleId, canEdit }: ReceiptManagerPro
                   <p className="text-small text-muted">{new Date(receipt.receipt_date).toLocaleDateString()}</p>
                 </div>
                 {receipt.image_url && (
-                  <button
-                    onClick={() => window.open(receipt.image_url, '_blank')}
-                    className="button button-small"
-                  >
-                    View Receipt
-                  </button>
+                  <PaperLink url={receipt.image_url} className="button button-small">View Receipt</PaperLink>
                 )}
               </div>
             ))}

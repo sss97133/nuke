@@ -17,6 +17,7 @@ import { CatalogProductReference, type ReceiptCatalogProduct } from './CatalogPr
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { openPrivatePaper } from '../../lib/privateStorage';
 import { useAuthContext } from '../../contexts/AuthContext';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { isPhotoRow, type PhotoSpan } from './vehicleDays';
@@ -299,10 +300,11 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, photoDay, auc
   const openPage = async (doc: DayDocument) => {
     if (!doc.page) return;
     setPageNote(null);
-    const url = await signDocumentPage(doc.page);
+    // The picture renderer draws no PDF: that one opens as it is, in its own tab.
+    const opened = /\.pdf$/i.test(doc.page.path) ? await openPrivatePaper(doc.page) : await signDocumentPage(doc.page);
     if (activeDocumentKey.current !== documentKey) return;
-    if (url) openVehiclePhotoByUrl(url);
-    else setPageNote('The page could not be signed for this viewer.');
+    if (!opened) setPageNote('The page could not be signed for this viewer.');
+    else if (typeof opened === 'string') openVehiclePhotoByUrl(opened);
   };
   const isEmpty = !loading && !photosUnavailable && photos.length === 0 && workEvents.length === 0 && otherEvents.length === 0 && auctionItems.length === 0 && auctionMoments.length === 0 && documentCount <= 0;
 
