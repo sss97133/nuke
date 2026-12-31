@@ -6,6 +6,7 @@
 -- guardrail-allow(center-key-fk): vehicle_images.vehicle_id: synthetic fixture table in a disposable test database
 -- guardrail-allow(center-key-fk): vehicle_observations.vehicle_id: synthetic fixture table in a disposable test database
 -- guardrail-allow(center-key-fk): observation_witnesses.image_id: synthetic fixture table in a disposable test database
+-- guardrail-allow(center-key-fk): observation_witnesses.observation_id: synthetic fixture table in a disposable test database
 -- guardrail-allow(center-key-fk): evidence_judgment_requests.vehicle_id: synthetic fixture table in a disposable test database
 -- guardrail-allow(center-key-fk): image_observations.image_id: synthetic fixture table in a disposable test database
 -- guardrail-allow(center-key-fk): monitored_auctions.vehicle_id: synthetic fixture table in a disposable test database
