@@ -21,8 +21,7 @@ import { discoveryUrlIlikePattern, resolveExistingVehicleId } from '../_shared/r
 import { writeVehicleEventByKey, type VehicleEventRow } from '../_shared/vehicleEventWrite.ts';
 import { identityConflict, REVISION_DIFFERENT_CAR } from '../_shared/identityMatch.ts';
 import { recordRevision } from '../_shared/revision.ts';
-import { mustWrite } from '../_shared/writeResult.ts';
-import { canonicalDupontUrl, DUPONT_ORIGIN, dupontHammer, type DupontLot, dupontPhase, type DupontPhase, openDupontLots, parseDupontLot } from '../_shared/dupontLot.ts';
+import { canonicalDupontUrl, DUPONT_ORIGIN, dupontPrice, type DupontLot, dupontPhase, type DupontPhase, openDupontLots, parseDupontLot } from '../_shared/dupontLot.ts';
 
 export const PLATFORM = 'dupontregistry';
 const WRITER = 'extract-dupont-live', VERSION = '1.0.0', READ_GAP_MS = 2000, MAX_LOTS = 25;
@@ -45,7 +44,7 @@ async function readPage(url: string) {
 export function eventRow(lot: DupontLot, phase: DupontPhase, o: { vehicleId: string; runId: string; now: Date; snapshotId: string | null }): VehicleEventRow {
   const nowIso = o.now.toISOString();
   const done = phase === 'sold' || phase === 'unsold';
-  const { hammer, withheld } = phase === 'sold' ? dupontHammer(lot) : { hammer: null, withheld: null };
+  const { price, hammer, withheld } = phase === 'sold' ? dupontPrice(lot) : { price: null, hammer: null, withheld: null };
   return {
     vehicle_id: o.vehicleId, source_platform: PLATFORM, event_type: 'auction', source_url: lot.url, source_listing_id: normalizeListingUrlKey(lot.url)!,
     event_status: phase, started_at: lot.startsAt, ended_at: lot.endsAt, sold_at: phase === 'sold' ? lot.soldAt ?? lot.endsAt : null,
@@ -55,11 +54,15 @@ export function eventRow(lot: DupontLot, phase: DupontPhase, o: { vehicleId: str
       sale_outcome: phase === 'sold' ? 'sold' : 'no_sale', sale_outcome_source_url: lot.url, sale_outcome_run_id: o.runId, sale_outcome_observed_at: nowIso,
       sale_outcome_evidence: `lot page auction object: status=closed vehicleSold=${lot.sold} vehicleUnsold=${lot.unsold} acceptedOffer=${lot.acceptedOffer}`,
     } : {}),
-    // The winning bid, as the other houses' rows carry it; the printed price with the premium is kept beside it in metadata.
+    // The price is the figure the page prints, premium included; the winning bid stands beside it as the hammer.
+    ...(price != null ? {
+      final_price: price, price_basis: 'gross_incl_premium', price_basis_run_id: o.runId, price_kind: 'sale',
+      price_kind_source: `${WRITER}:${VERSION}: closed, vehicleSold, page prints "Sold For ... Including Buyer's Premium"`,
+      gross_price: price, gross_price_source: 'printed sold price on the lot page', gross_price_confidence: 'reported',
+    } : {}),
     ...(hammer != null ? {
-      final_price: hammer, hammer_price: hammer, hammer_price_confidence: 'reported', price_basis: 'hammer', price_basis_run_id: o.runId, price_kind: 'sale',
-      hammer_price_source: 'lot page auction.highestBid.amount; the printed sold price is this bid plus the stated premium',
-      price_kind_source: `${WRITER}:${VERSION}: closed, vehicleSold, highest bid plus premium equals the printed price`,
+      hammer_price: hammer, hammer_price_confidence: 'reported',
+      hammer_price_source: 'lot page auction.highestBid.amount; with the stated premium it is the printed price',
     } : {}),
     ...(phase === 'unsold' && lot.highBid != null ? {
       high_bid: lot.highBid, high_bid_currency: 'USD', price_kind: 'high_bid_unsold', price_kind_source: `${WRITER}:${VERSION}: closed, vehicleUnsold, highest bid`,
@@ -68,7 +71,7 @@ export function eventRow(lot: DupontLot, phase: DupontPhase, o: { vehicleId: str
     metadata: {
       auction_id: lot.auctionId, lot_title: lot.title, house_status: lot.status, house_end_time: lot.endsAt, seller_type: lot.sellerType,
       comments_count: lot.commentsCount, watchers: lot.watchers, views: lot.views, source_snapshot_id: o.snapshotId, source_observed_at: nowIso,
-      ...(phase === 'sold' ? { price_with_premium: lot.printedPrice, buyers_premium_pct: lot.premiumPct, price_withheld_reason: withheld } : {}),
+      ...(phase === 'sold' ? { buyers_premium_pct: lot.premiumPct, price_withheld_reason: withheld } : {}),
     },
   };
 }
@@ -104,7 +107,14 @@ export async function landLot(sb: Sb, lot: DupontLot, o: { runId: string; now: D
   if (w.action === 'skipped') return { ...base, action: 'skipped', vehicle_id: car.id, note: w.reason };
   const want = phase === 'sold' ? 'sold' : phase === 'unsold' ? 'not_sold' : null;
   if (ownAddress && want && car.sale_status !== want) {
-    mustWrite('vehicles sale_status', await sb.from('vehicles').update({ sale_status: want, updated_at: o.now.toISOString() }).eq('id', car.id));
+    // Through the cited corrector, with the lot page as its source; `expected` leaves a status changed meanwhile alone.
+    const { data, error: statusError } = await sb.rpc('correct_vehicle_sale_provenance_batch', {
+      p_rows: [{ vehicle_id: car.id, corrections: { sale_status: { value: want, expected: car.sale_status } },
+        source: { type: 'listing_page', ref: lot.url, snapshot_id: o.snapshotId, observed_at: o.now.toISOString(), extractor: `${WRITER}:${VERSION}`, run_id: o.runId } }],
+      p_asserted_by: `${WRITER}:${VERSION}`, p_reason: 'duPont REGISTRY Live lot page states the result',
+    });
+    if (statusError) throw new Error(`record written, sale_status not: ${statusError.message}`);
+    return { ...base, action: w.action, vehicle_id: car.id, price, note: `sale_status ${car.sale_status} -> ${want}: ${JSON.stringify(data).slice(0, 200)}` };
   }
   return { ...base, action: w.action, vehicle_id: car.id, price };
 }
