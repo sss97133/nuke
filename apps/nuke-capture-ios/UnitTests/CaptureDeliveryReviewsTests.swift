@@ -248,6 +248,42 @@ final class CaptureDeliveryReviewsTests: XCTestCase {
         XCTAssertTrue(store.photos.isEmpty)
         XCTAssertEqual(store.deliveries.count, 0)
     }
+
+    // 2026-12-31: a Realtime listener had the database decode its write log for as long as the app was open.
+    func testFollowsUploadsByAskingAgainOnlyForWhatMoved() async {
+        let account = owner.uuidString.lowercased(), id = UUID().uuidString.lowercased(), now = Date()
+        func stamp(_ ago: TimeInterval) -> String { CaptureParse.isoString(now.addingTimeInterval(-ago)) }
+        let first: [String: Any] = ["image_id": id, "user_id": account, "stage": "uploaded", "created_at": stamp(40), "updated_at": stamp(20)]
+        var later = first
+        later["stage"] = "attached"; later["updated_at"] = stamp(5)
+        var signedIn = true, waits: [TimeInterval] = []
+        let store = CaptureIngestStore(client: fixtureClient(), currentUser: { signedIn ? account : nil }, sending: { false },
+                                       wait: { waits.append($0); signedIn = waits.count < 8 })
+        DeliveryHTTP.install([.init(200, [first]), .init(200, []), .init(200, [later]), .init(200, [])])
+        await store.run(userId: account)
+        let asked = DeliveryHTTP.requests.filter { $0.url.lastPathComponent == "capture_upload_status" }.map { $0.url.query ?? "" }
+        // the photo was moving: asked again after four seconds, for what moved. Then it was filed: left alone for the rest of the minute.
+        XCTAssertEqual(asked.count, 2)
+        XCTAssertEqual(asked.map { $0.contains("updated_at=gte.") }, [false, true])
+        XCTAssertTrue(asked.allSatisfy { $0.contains("user_id=eq.\(account)") && $0.contains("created_at=gte.") })
+        XCTAssertEqual(store.rows.map(\.stage), [.attached])
+        XCTAssertEqual(waits, Array(repeating: 4, count: 8))
+    }
+
+    func testPauseIsShortWhilePhotosMoveAndAMinuteWhenNothingIsOnItsWay() {
+        let now = Date()
+        func pause(_ stage: String? = nil, ago: TimeInterval = 5, sending: Bool = false) -> TimeInterval {
+            let rows = stage.map { [CaptureUploadRow(json: ["image_id": UUID().uuidString, "stage": $0,
+                                                            "updated_at": CaptureParse.isoString(now.addingTimeInterval(-ago))])!] } ?? []
+            return CaptureIngestStore.pause(rows: rows, sending: sending, now: now)
+        }
+        XCTAssertEqual(pause(), 60)
+        XCTAssertEqual(pause(sending: true), 4)
+        XCTAssertEqual(pause("classifying"), 4)
+        XCTAssertEqual(pause("uploaded", ago: 600), 15)
+        XCTAssertEqual(pause("classified"), 60)
+        XCTAssertEqual(pause("uploaded", ago: 7200), 60)
+    }
 }
 
 /// Synthetic SDK responses only. Every request is intercepted, including an unexpected path.
