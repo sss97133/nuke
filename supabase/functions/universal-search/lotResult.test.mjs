@@ -37,6 +37,8 @@ test('an earlier sale is not the lot\'s number; a later one is shown with its da
   assert.deepEqual(show(row, fact, [lot, sale]), [undefined, undefined, 63000, '2026-11-04', 'USD']);
   assert.deepEqual(show(row, { ...fact, bid_amount: null, bid_on: null }, [lot, sale]).slice(2, 4), [63000, '2026-11-04']);
   assert.equal(show(row, fact, [lot, sale, { ...lot, ended_at: '2026-12-20T00:00:00Z' }])[0], 'RESERVE NOT MET');
+  // Some houses give an unsold lot's day only in sold_at.
+  assert.equal(laterSale(row, [lot, sale, { ...lot, event_status: 'bid-goes-on', source_url: 'https://house.test/lot/9', ended_at: null, sold_at: '2026-12-20T00:00:00Z' }]), undefined);
 });
 test('an ask, a duplicate, mismatched, suspect, undated, unpriced or future sale is not a later sale', () => {
   for (const bad of [{ sale_truth_role: 'ask' }, { sale_truth_role: 'duplicate' }, { sold_at: '2999-01-01T00:00:00Z' }, { duplicate_of_event_id: 'x' }, { identity_check: 'mismatch' }, { source_suspect: ['x'] }, { sold_at: null }, { final_price: null }])

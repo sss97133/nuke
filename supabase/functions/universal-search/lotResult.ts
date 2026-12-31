@@ -37,7 +37,7 @@ const address = (e: PastLot): string => String(e.source_url ?? '').replace(/\/+$
 export function laterSale(row: CarRow, events: PastLot[]): LaterSale | undefined {
   const lots = usable(events);
   const missed = lots.filter((e) => lotOutcome(e) && lotOutcome(e) !== 'sold');
-  const missedOn = missed.map((e) => day(e.ended_at)).sort().pop() || day(row.auction_end_date ?? null);
+  const missedOn = missed.map((e) => day(e.ended_at ?? e.sold_at)).sort().pop() || day(row.auction_end_date ?? null);
   const today = new Date().toISOString().slice(0, 10);
   const sold = lots.filter((e) => lotOutcome(e) === 'sold' && money(e.final_price) && e.sold_at && day(e.sold_at) <= today);
   const on = sold.map((e) => day(e.sold_at)).sort().pop();
