@@ -79,6 +79,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { retainFetchedCapture, type CaptureAcknowledgement } from "../_shared/archiveFetch.ts";
 import { saveBatPageSnapshot } from "./batPageRetention.ts";
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
+import { mileageClaimFrom } from "../_shared/odometerText.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
@@ -641,12 +642,7 @@ function extractEssentials(html: string): {
       }
       // BaT's qualifier on the reading: "10k Miles Shown, TMU" = the odometer shows 10k and the true total is
       // unknown; "Miles Shown" = the reading, not verified. A plain "Miles" line carries no qualifier.
-      if (!mileage_claim && t.length <= 80 && /\b(?:miles?|kilometers?|km|TMU)\b/i.test(t) &&
-          /\b(?:TMU|true mileage unknown|shown|indicated)\b/i.test(t)) {
-        const tmu = /\bTMU\b|true mileage unknown/i.test(t);
-        const shown = /\b(?:shown|indicated)\b/i.test(t);
-        mileage_claim = tmu ? (shown ? "shown, TMU" : "TMU") : "shown";
-      }
+      if (!mileage_claim && t.length <= 80 && /\b(?:miles?|kilometers?|km|TMU)\b/i.test(t)) mileage_claim = mileageClaimFrom(t);
       if (!transmission) {
         const looksLikeTransmission =
           t.length <= 80 &&
