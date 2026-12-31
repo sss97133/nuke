@@ -10,6 +10,7 @@
 \ir ../migrations/20261231001600_live_board_make_names.sql
 
 -- Production's column grants on the values, and the shared bid record.
+-- guardrail-allow(center-key-fk): external_auction_bids.vehicle_id: a stand-in for the installed table; the fixture's vehicles is a view, which no key can reference
 ALTER TABLE public.hammer_predictions ADD COLUMN IF NOT EXISTS current_bid numeric;
 REVOKE ALL ON public.hammer_predictions FROM anon, authenticated;
 GRANT SELECT (vehicle_id, model_version, predicted_at, predicted_low, predicted_hammer, predicted_high, price_tier, comp_count)
