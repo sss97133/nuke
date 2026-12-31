@@ -289,6 +289,11 @@ export function fixture(options = {}) {
       if (name.endsWith('/urlNormalization.ts')) return { extractCraigslistCanonicalUrls: () => [] };
       if (name.endsWith('/archiveFetch.ts')) return { archiveFetch: options.archive ?? (() => { throw new Error('unexpected acquisition'); }),
         isGarbageHtml: options.isGarbageHtml ?? (() => false), isAwsWafChallengeHtml: options.isAwsWafChallengeHtml ?? (() => false) };
+      // Not stopped unless a test says so, and only ever for a page on hagerty.com. Throws before it returns, so the feed cannot catch it.
+      if (name.endsWith('/hagertyDoor.ts')) return { hagertyArchivePage: (_db, url) => {
+        if (new URL(url).hostname !== 'www.hagerty.com') throw new Error(`Hagerty asked for ${url}`);
+        return Promise.resolve(options.hagerty?.() ?? { page: { html: null, error: 'no page in this test' }, stop: null });
+      } };
       if (name.endsWith('/firecrawl.ts')) return { firecrawlScrape: () => { throw new Error('unexpected paid provider'); } };
       throw new Error(`Unexpected feed import ${name}`);
     },
@@ -459,6 +464,19 @@ test('dedicated Craigslist poll reads the selected ad inside the same cap and re
     assert.equal(f.calls.some(c => c.path === '/rest/v1/import_queue' && c.body?.status === 'complete'), false);
   }
 });
+
+for (const [name, answer, deferred, error] of [
+  ['a stop is a deferral: no error on the feed and no other route', { page: null, stop: 'Hagerty refused 2026-12-31T00:00:00.000Z' }, 'allowance_deferred', undefined],
+  ['a failed read is an error, and still takes no other route', { page: { html: null, error: 'HTTP 503' }, stop: null }, undefined, 'fetch_failed: direct: HTTP 503'],
+]) {
+  test(`the Hagerty feed: ${name}`, async () => {
+    const f = fixture({ feed: { ...emptySearchFeed, source_slug: 'hagerty', feed_url: 'https://www.hagerty.com/marketplace/search',
+      search_criteria: { fetch_strategy: 'firecrawl_html', prefer_direct_fetch: true } }, hagerty: () => answer });
+    const row = (await f.request()).body.results[0];
+    assert.equal(row.deferred_reason ?? undefined, deferred);
+    assert.equal(row.error ?? undefined, error);
+  });
+}
 
 test('the empty search bypass does not apply to another source strategy', async () => {
   const f = fixture({ feed: { ...emptySearchFeed, source_slug: 'other', search_criteria: {
