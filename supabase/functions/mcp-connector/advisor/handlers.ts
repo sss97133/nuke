@@ -54,6 +54,8 @@ export type AdvisorDb = any;
 
 export interface AdvisorDeps {
   sb: () => AdvisorDb;
+  /** The same database with the publishable key, as a logged-out visitor reads it. Without it the public scope reads no observations. */
+  visitor?: () => AdvisorDb;
   /**
    * The public scope (advisor/public.ts): set for a caller who is not the service key or an active admin. sb() is
    * then the public-only client; comps keep only public vehicles; evaluate_listing reads Bring a Trailer only, runs

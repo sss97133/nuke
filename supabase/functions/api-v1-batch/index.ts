@@ -10,6 +10,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { accountId } from "../_shared/submitter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -305,6 +306,7 @@ async function insertObservations(
 ) {
   const obsRecords = observations.map(obs => ({
     vehicle_id: vehicleId,
+    submitted_by_user_id: accountId(userId), // the key's person; an agent's own key and the service key are nobody
     source_id: obs.source_id,
     kind: obs.kind,
     observed_at: obs.observed_at || new Date().toISOString(),
