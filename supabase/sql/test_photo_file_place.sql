@@ -268,7 +268,8 @@ RESET ROLE;
 SELECT t_assert((SELECT user_id IS NULL AND on_public_car AND NOT is_upload AND state = 'waiting' FROM photo_file_place_work WHERE image_id = t_id(70))
   AND (SELECT user_id IS NULL FROM photo_file_place_cuts WHERE object_name = 'f/70.jpg') AND (SELECT user_id = :'u' FROM photo_file_place_cuts WHERE object_name = 'f/75.jpg'),
   'nobody is claimed; a file two rows share is kept for the one that names an account');
-SELECT t_assert((SELECT count(*) = 3 FROM vehicle_images WHERE id IN (t_id(70), t_id(75), t_id(76)) AND latitude = 12.5 AND longitude = -45.26), 'the place goes on each of its rows');
+SELECT t_assert((SELECT array_agg(t_no(id)) = '{76}' FROM vehicle_images WHERE id IN (t_id(70), t_id(75), t_id(76)) AND (latitude IS NOT NULL OR longitude IS NOT NULL))
+  AND (SELECT latitude = 12.5 AND longitude = -45.26 FROM photo_file_place_cuts WHERE object_name = 'f/70.jpg'), 'a row that names nobody gets no place; it stays with the way back');
 UPDATE photo_file_place_work SET due_at = CASE WHEN user_id IS NULL THEN now() - interval '1 minute' ELSE now() + interval '1 day' END;
 SELECT t_assert((SELECT array_agg(object_name) FROM photo_file_place_next(20)) = '{f/70.jpg,f/75.jpg}', 'they are handed out like the others');
 SET ROLE authenticated;

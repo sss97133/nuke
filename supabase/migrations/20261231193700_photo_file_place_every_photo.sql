@@ -2,8 +2,7 @@
 -- photo_file_place (20261231142300) takes every photo whose file our store holds, and knows a file again when the store wrote it in parts.
 --
 -- 1. photo_file_place_line_up_photos(ids) puts photos in line by their id, also one whose row names no account or is marked external. It claims nobody:
---    without an account only the service role reads the way back. The place a file named goes on the photo's own row as before, and that row's rules
---    say who reads it.
+--    without an account only the service role reads the way back, and the place a file named stays there with it. A row that names no account gets none.
 -- 2. The store's fingerprint of a file it wrote in parts is not the md5 of its bytes. photo_file_place_cuts.clean_etag holds the fingerprint the store
 --    gave the new file. photo_file_place_settle writes it, once; it takes a file as done only on the store's word or on the hash of the file read back.
 --    photo_first_etag asks it.
@@ -66,27 +65,6 @@ RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $fn$
      WHERE b.step < 8
   )
   SELECT etag FROM back ORDER BY step DESC LIMIT 1
-$fn$;
-
--- Puts the place a file named on that file's rows that have none: its owner's, and one that names nobody. Never on a row whose own hash says it is
--- another photo.
--- guardrail-allow(testimony-write): photo_file_place_to_rows: fills latitude and longitude only where both are empty, from the photo's own file, as iphoto-intake does; keep and settle call it, no role may call it alone
-CREATE OR REPLACE FUNCTION public.photo_file_place_to_rows(p_bucket text, p_name text)
-RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $fn$
-  WITH said AS (
-    SELECT c.user_id, c.original_sha256, c.latitude, c.longitude FROM public.photo_file_place_cuts c
-     WHERE c.bucket_id = p_bucket AND c.object_name = p_name AND c.latitude IS NOT NULL AND c.longitude IS NOT NULL
-     ORDER BY c.recorded_at DESC LIMIT 1
-  ), put AS (
-    UPDATE public.vehicle_images i SET latitude = s.latitude, longitude = s.longitude
-      FROM said s, public.photo_file_place_work w
-     WHERE w.bucket_id = p_bucket AND w.object_name = p_name AND i.id = w.image_id AND (i.user_id IS NULL OR i.user_id = s.user_id)
-       AND i.latitude IS NULL AND i.longitude IS NULL
-       AND (i.file_hash IS NULL OR i.file_hash !~ '^[0-9a-f]{64}$' OR i.file_hash = s.original_sha256)
-       AND NOT public.vehicle_image_holds_wrong_bytes(i.id)
-    RETURNING 1
-  )
-  SELECT count(*)::integer FROM put
 $fn$;
 
 -- As in 20261231142300; the record takes the account of a row that names one, when any row of the file does.
