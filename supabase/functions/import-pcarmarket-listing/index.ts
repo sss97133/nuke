@@ -10,7 +10,7 @@ import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_
 import { deletedVinHolder, heldVinObservation, liveTarget, lotTarget, reportDeletedTarget, reportHeldVin, urlBlocker, vinBlocker } from '../_shared/vinHolder.ts';
 import { softWrite } from '../_shared/writeResult.ts';
 import { recordRevision } from '../_shared/revision.ts';
-import { openLotFields, resultNotStated } from './openLot.ts';
+import { filePairVin, openLotFields, resultNotStated } from './openLot.ts';
 import { recordSellerTypes, sellerTypeRow } from '../_shared/sellerType.ts';
 import { parseLocation } from "../_shared/parseLocation.ts";
 import { batchFromTargets, discoverTargets, readEnded, readResultsPage, revisePcm } from "./targets.ts";
@@ -908,6 +908,7 @@ Deno.serve(async (req: Request) => {
       if (blocker && !blocker.deleted) {
         heldVin = { vin: String(update.vin), heldBy: blocker.id };
         pairedWith = blocker.id;
+        await filePairVin(supabase, { vehicleId, vin: heldVin.vin, url: listing.url });
         delete update.vin;
       }
       const urlHolder = update.discovery_url ? await urlBlocker(supabase, vehicleId, String(update.discovery_url)) : null;
@@ -993,7 +994,7 @@ Deno.serve(async (req: Request) => {
         vehicleId,
         source: { platform: "pcarmarket", url: listing.url, trustScore: 0.8 },
         fields: obsFields,
-        ...heldVinObservation(heldVin?.vin),
+        ...(pairedWith ? { testimonyOnly: ['vin'] } : heldVinObservation(heldVin?.vin)),   // a pair's VIN was filed on its own above
         observationKind: "listing",
         extractionMethod: "dom_parse",
       }).catch((e: any) => console.warn(`[pcarmarket] observationWriter error for ${vehicleId}: ${e?.message}`));
