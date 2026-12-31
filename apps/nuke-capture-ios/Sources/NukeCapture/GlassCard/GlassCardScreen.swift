@@ -75,7 +75,6 @@ struct GlassCardCloseUp: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Spacer(minLength: 0)
             GeometryReader { g in
                 GlassCardView(face: face, pieces: piece.map { [$0.id] }, window: near ?? whole)
                     .transformEnvironment(\.glassCardTilt) { if let turned { $0 = turned } }
@@ -93,9 +92,13 @@ struct GlassCardCloseUp: View {
                     }
             }
             .aspectRatio(whole.width / whole.height, contentMode: .fit)
-            Spacer(minLength: 0)
-            if let piece { GlassCardFacts(piece: piece) }
-            Text("Drag to turn it. Double-tap to look closer.").font(.footnote).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // The words take the room they need first, at any text size, and the card what is left.
+            VStack(alignment: .leading, spacing: 16) {
+                if let piece { GlassCardFacts(piece: piece) }
+                Text("Drag to turn it. Double-tap to look closer.").font(.footnote).foregroundStyle(.secondary)
+            }
+            .layoutPriority(1)
         }
         .padding()
         .glassCardsFollowPhone()    // a pushed page does not get the environment of the page that opened it

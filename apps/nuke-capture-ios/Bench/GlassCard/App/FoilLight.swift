@@ -12,4 +12,5 @@ import SwiftUI
     }
     func attach() {}
     func detach() {}
+    func level() {}
 }

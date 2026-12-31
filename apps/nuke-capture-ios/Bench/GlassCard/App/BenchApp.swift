@@ -81,6 +81,7 @@ struct BenchRoot: View {
             }
         }
         .environment(\.glassCardTilt, tilt)
+        .dynamicTypeSize(Env.s("TYPE", "") == "largest" ? .accessibility5 : .large)
         .task {
             let t = CACurrentMediaTime()
             face = await GlassCardFace.named(Env.s("FACE", "dark-metal"))
@@ -89,9 +90,9 @@ struct BenchRoot: View {
             let whole = CGRect(origin: .zero, size: face.size)
             await Task.detached {
                 for i in 0 ..< 3 {
-                    let a = CACurrentMediaTime(), made = GlassCardScene(face: face, window: whole, scale: 17.19) != nil, b = CACurrentMediaTime()
+                    let a = CACurrentMediaTime(), made = GlassCardScene(face: face, window: whole, scale: 17.19), b = CACurrentMediaTime()
                     let after = GlassCardEngine.shared?.queue.makeCommandBuffer(); after?.commit(); await after?.completed()
-                    print("BENCH worked out \(i): \(made), \(Int((b - a) * 1000)) ms on the processor, \(Int((CACurrentMediaTime() - a) * 1000)) ms in all")
+                    print("BENCH worked out \(i): \((made?.weight ?? 0) >> 20) MB, \(Int((b - a) * 1000)) ms on the processor, \(Int((CACurrentMediaTime() - a) * 1000)) ms in all")
                 }
             }.value
         }
