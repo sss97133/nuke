@@ -23,7 +23,7 @@ const parsed = (file, none) => { try { return JSON.parse(readFileSync(file, 'utf
 // home: the runner's own folder. home/<chat>/work is where a session works; home/cars/<car> holds what every session about that car is given:
 // notes.md (rulings, where things are), reference/ (papers), and papers.json (paths in the repository to copy). home/python, when it is there,
 // is the Python the sessions use. earlier(chat) gives the text of a chat that is on this computer.
-export function createRunner({ person, name, home, repo, nuke, earlier = async () => null, start = startSession, serve = serveTools, now = Date.now, limits = LIMITS, log = () => {} }) {
+export function createRunner({ person, name, home, repo, nuke, earlier = async () => null, start = startSession, serve = serveTools, now = Date.now, limits = LIMITS, model, log = () => {} }) {
   const chats = new Map(); let plan = null; let closing = false;
   const planNow = () => (plan && (!plan.resetsAt || Date.parse(plan.resetsAt) > now()) ? plan : null);
   const iso = () => new Date(now()).toISOString();
@@ -105,7 +105,7 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
     s.tools ??= await serve({ car: s.car, folder: s.folder, nuke: nuke.forCar(s.car), on: hears(s) });
     const brief = briefFor({ car: await nuke.car(s.car), notes: read(join(given, 'notes.md')) });
     const python = existsSync(join(home, 'python', 'bin', 'python3')) ? join(home, 'python') : undefined;
-    const proc = start({ argv: args({ session: s.session, started: s.memory.started === true, brief, tools: s.tools, python }), folder: s.folder, env: environment(process.env, { python }), session: s.session, on: {
+    const proc = start({ argv: args({ session: s.session, started: s.memory.started === true, brief, tools: s.tools, python, model }), folder: s.folder, env: environment(process.env, { python }), session: s.session, on: {
       turns: (list) => { heard(s); s.busy = true; for (const t of list) { if (t.kind === 'step') { s.steps += 1; if (!s.told) s.doing = t.body; } s.out.push({ ...t, said_at: iso() }); } changed(s); },
       plan: (p) => { plan = p; if (p.used !== null && s.alone && s.busy && !s.stopping && over(s, p)) { s.braked = true; s.stopping = true; s.proc.stop(); } },
       done: (d) => finished(s, d),

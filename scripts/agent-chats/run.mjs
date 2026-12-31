@@ -25,11 +25,11 @@ writeFileSync(lock, String(process.pid));
 const nameFile = join(home, 'name'); if (!existsSync(nameFile)) writeFileSync(nameFile, spawnSync('scutil', ['--get', 'ComputerName']).stdout?.toString().trim().slice(0, 60) || 'Mac');
 const code = () => createHash('sha1').update(readdirSync(here).filter((f) => f.endsWith('.mjs')).sort().map((f) => readFileSync(join(here, f))).join('\n')).digest('hex');
 
-const mine = nuke(process.env, person, home); const chats = chatsHere({ store: home }); const started = code(); let stop = false; let index = null; let indexed = 0; let active = 0; let failed = 0; let looked = Date.now();
+const mine = nuke(process.env, person, home); const chats = chatsHere({ store: home }); const started = code(); let stop = false; let index = null; let indexed = 0; let active = 0; let failed = 0; let looked = Date.now(); let bringing = null;
 const runner = createRunner({ person, name: readFileSync(nameFile, 'utf8'), home, repo: join(here, '..', '..'), nuke: mine, earlier: chats.text, log });
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { stop = true; });
 
-// The whole text of one chat, in parts. The database counts it as here from the first part on, so a text that broke off is remembered and
+// The whole text of one chat, in parts, beside the rounds so that nobody waits for it. The database counts it as here from the first part on, so a text that broke off is remembered and
 // sent again; parts that are there already land once.
 const half = join(home, 'half-brought.json');
 async function bring(t) {
@@ -47,11 +47,11 @@ log(`here as "${readFileSync(nameFile, 'utf8')}"`); if (existsSync(half)) await 
 while (!stop) {
   try {
     const beat = await runner.tick(); failed = 0; if (beat.chats.length || runner.busy()) active = Date.now();
-    if (beat.texts.length) await bring(beat.texts[0]);
+    if (beat.texts.length && !bringing) bringing = bring(beat.texts[0]).catch((e) => log(`${beat.texts[0].external_id} not brought: ${e.message}`)).finally(() => { bringing = null; });
     if (!index && Date.now() - indexed > 15 * 60_000) lookForChats();
   } catch (e) { failed += 1; if (failed < 4 || failed % 20 === 0) log(`round failed ${failed} times: ${e.message}`); }
   // new code is taken up when nothing is at work: launchd starts this program again
   if (Date.now() - looked > 60_000) { looked = Date.now(); let now = started; try { now = code(); } catch { /* the checkout is being replaced */ } if (now !== started && !runner.busy()) { log('new code'); break; } }
   await wait(failed ? Math.min(6000 * failed, 60_000) : Date.now() - active < 120_000 ? 2000 : 6000);
 }
-log('closing'); index?.kill(); await runner.close(); rmSync(lock, { force: true }); process.exit(0);
+log('closing'); index?.kill(); await runner.close(); await bringing; rmSync(lock, { force: true }); process.exit(0);
