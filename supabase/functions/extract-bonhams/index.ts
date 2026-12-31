@@ -1873,14 +1873,15 @@ if (import.meta.main) Deno.serve(async (req) => {
 
             // Check existing
             const listingUrlKey = normalizeListingUrlKey(lot.url);
-            const { data: existing } = await supabase
+            const { data: existingRow } = await supabase
               .from("vehicles")
-              .select("id")
+              .select(`id,${EXISTING_COLUMNS}`)
               .eq("discovery_url", lot.url)
               .maybeSingle();
+            const existing = existingRow as Record<string, any> | null;
 
             if (existing) {
-              mustWrite("vehicles update (catalog lot)", await supabase.from("vehicles").update(updateFields(vehicleData, {}, true)).eq("id", existing.id));
+              mustWrite("vehicles update (catalog lot)", await supabase.from("vehicles").update(updateFields(vehicleData, existing, true)).eq("id", existing.id));
               updated++;
               lotResults.push({ lot: lot.lotNumber, url: lot.url, vehicle_id: existing.id, action: "updated" });
             } else {
