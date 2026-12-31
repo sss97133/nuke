@@ -210,3 +210,12 @@ Deno.test("a VIN a deleted vehicle has is testimony and evidence, never a vehicl
     eq([input!.fields.vin, !!input!.testimonyOnly?.includes("vin"), input!.evidenceOnly?.vin], ["TESTVIN", !!heldVin, heldVin ?? undefined]);
   }
 });
+
+Deno.test("an ordinary read keeps the qualifier beside the figure; a receipt already written keeps its own fields", async () => {
+  let input!: ObservationInput;
+  const page = () => ({ ...capture(), mileageText: "70,100 Miles Shown" });
+  await loadCabObservation(reader(() => persisted(input)), page(), async (_s, value) => { input = value; return success(); });
+  eq(input.fields.mileage_claim, "shown");
+  const kept = persisted(input); delete kept.structured_data.mileage_claim;
+  await loadCabObservation(reader(() => kept), { ...page(), keepVehicleUrls: true, existingReceipt: "receipt-1" }, () => { throw new Error("no write"); });
+});
