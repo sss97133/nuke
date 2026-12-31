@@ -1132,6 +1132,7 @@ enum FixtureBackend {
              ],
              "coverage":{"returned":2,"total":2,"limit":250,"kinds":["work_session"]}}
             """#)
+        case "my_signature_queue" where scenario == WhoseCarFixtures.scenario: return ok(WhoseCarFixtures.queue())
         case "my_signature_queue" where scenario == "inbox-terms" || scenario == "inbox-revised":
             return ok(ReviewFixtures.queue(previousVersion: scenario == "inbox-revised"))
         case "my_signature_queue" where scenario == "signature-missing-job":
@@ -1216,6 +1217,7 @@ enum FixtureBackend {
         switch name {
         case "disconnect_assistant": return AgentFixtures.disconnect(args)
         case "set_photo_reading": return AgentFixtures.setPhotoReading(args)
+        case "answer_whose_car" where scenario == WhoseCarFixtures.scenario: return ok(WhoseCarFixtures.answer(args) ?? "null")
         case "record_my_research_signals" where ResearchActivityFixtures.capturesPanels:
             return ResearchActivityFixtures.receive(args)
         case let marketName where ["market_pulse_live", "classified_ask_board"].contains(marketName)
