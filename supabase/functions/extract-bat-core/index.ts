@@ -67,7 +67,7 @@ import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChass
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
-import { liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
+import { fileBoardRecord, liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
 import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { auctionClose, planEndRows, writtenBeforeItsEnd, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
@@ -1526,6 +1526,9 @@ Deno.serve(async (req) => {
           || (state?.last_frame_received_at && Date.parse(state.last_frame_received_at) > Date.parse(sourceFetchedAt || ""));
       });
     }
+    const boardRecordFiled = identityResolution.redirectedFrom
+      ? await fileBoardRecord(supabase, { boardId: identityResolution.redirectedFrom, vin: String(essentials.vin), url: listingUrlCanonical })
+      : false;
     const createdIds: string[] = [];
     const updatedIds: string[] = [];
 
@@ -3117,6 +3120,7 @@ Deno.serve(async (req) => {
         vehicle_resolution: identityResolution.redirectedFrom ? {
           basis: 'exact_source_vin_over_native_inventory_locator',
           inventory_locator_id: identityResolution.redirectedFrom,
+          inventory_locator_filed: boardRecordFiled,
           canonical_vehicle_id: vehicleId,
         } : null,
         issues: terminalCapture.status === "failed" || terminalCapture.status === "unavailable" ? ["terminal_evidence_" + terminalCapture.reason] : [],

@@ -360,6 +360,7 @@ export async function auctions(supabase: any, client: BrowseClient, o: AuctionOp
     // Changes to already admitted lots precede initial provenance baselines; within each group retain ending-soonest order.
     const ordered = [...seen].sort(([ka], [kb]) => Number(Boolean(rows.get(kb)?.[0]?.origin_metadata?.auction_observation_id ?? episodes.get(kb)?.[0]?.metadata?.auction_observation_id))
       - Number(Boolean(rows.get(ka)?.[0]?.origin_metadata?.auction_observation_id ?? episodes.get(ka)?.[0]?.metadata?.auction_observation_id)));
+    const confirmed: string[] = [];                   // held lots this read found exactly as stored
     for (const [k, s] of ordered) {
       const own = (rows.get(k) ?? []).filter((v) => v.platform_source === HOUSE);
       const linked = episodes.get(k) ?? [];
@@ -370,7 +371,7 @@ export async function auctions(supabase: any, client: BrowseClient, o: AuctionOp
         if (linked.length > 1 || (episode && episode.vehicle_id !== own[0].id)) { a.held_elsewhere++; continue; }
         const changed = Boolean(liveRow(own[0], s, nowIso)) || Boolean(episode && episodeChanged(episode, s));
         const row = changed ? await project(own[0], s, episode) : null;
-        if (row) live.push(row); else if (!changed) a.unchanged++;
+        if (row) live.push(row); else if (!changed) { a.unchanged++; confirmed.push(own[0].id); }
       } else if (episode && own.length === 0) {
         a.held_elsewhere++;
         if (episodeClosed(episode)) { a.held_terminal++; continue; }
@@ -448,6 +449,12 @@ export async function auctions(supabase: any, client: BrowseClient, o: AuctionOp
 
     // 4. ended: only on a complete pass, only past the end time, never an outcome
     if (a.complete && !o.dryRun) await endAbsent(supabase, present, rep, now, o.maxEnded ?? 200);
+    // An unchanged lot is not rewritten, so its row's clock is its last change. The board reads this pass's clock for the
+    // lots it confirmed (migration 20261230233700); a lot written just now carries its own.
+    if (a.complete && !o.dryRun) {
+      const { error } = await supabase.from("live_board_houses").update({ last_full_read_at: nowIso, last_full_read_lots: confirmed }).eq("house", HOUSE);
+      if (error) rep.errors.push(`pass clock: ${error.message}`.slice(0, 300));
+    }
 
     // Drain old held-state debt using only slots left after current source reads.
     // Re-query current ownership/clocks: a newer projection or terminal lot wins.
