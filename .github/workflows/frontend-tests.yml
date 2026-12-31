@@ -31,6 +31,7 @@ jobs:
           deno test --node-modules-dir=none --allow-env --allow-read
           supabase/functions/ingest-observation/financialDelegation.test.ts
           supabase/functions/deal-jacket-pipeline/handler.test.ts
+          supabase/functions/forensic-deal-jacket/handler.test.ts
           supabase/functions/ingest-observation/handler.test.ts
           supabase/functions/ingest-observation/reportedLaborHours.test.ts
           supabase/functions/mcp-connector/accountingTools.test.ts
@@ -835,6 +836,8 @@ jobs:
           deno test --no-check --allow-env supabase/functions/ingest/collectingCarsHandler.test.ts
       - name: Verify a signed-in person's notes land on their own keyed row through ingest, never as the car's public description
         run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/ingest/personsNoteHandler.test.ts
+      - name: Verify a read document leaves a pointer on the car, not its price or names
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/link-document-entities/handler.test.ts
       - name: Verify the capture document route lands pages and receipts only through the existing writers
         run: deno test --no-check supabase/functions/receipt-photo-ocr/core.test.ts
       - name: Verify ECR replay qualifies retained source claims without inventing ownership or physical vehicles

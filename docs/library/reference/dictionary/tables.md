@@ -390,7 +390,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `bat_buyer` | text | YES |  | BaT username of buyer (for transaction chain: consigned by X, sold to Y) |
 | `profile_origin` | text | YES |  | Source of vehicle profile creation: bat_import, dropbox_import, manual_entry, url_scraper, api_import, automated_import_legacy. MUST be set explicitly in application code - do not rely on trigger fallback. |
 | `origin_organization_id` | uuid | YES |  | Organization that this vehicle profile originated from (if applicable) |
-| `origin_metadata` | jsonb | YES | '{}' | Additional metadata about origin: {bat_seller, dropbox_folder, import_date, etc} |
+| `origin_metadata` | jsonb | YES | '{}' | Additional metadata about origin: {bat_seller, dropbox_folder, import_date, etc}. Anyone reads it on a public car, so an import record of a paper (`deal_jacket_*`) holds only which paper was read and when |
 | `series` | text | YES |  |  |
 | `series_source` | text | YES |  |  |
 | `series_confidence` | integer | YES |  |  |
