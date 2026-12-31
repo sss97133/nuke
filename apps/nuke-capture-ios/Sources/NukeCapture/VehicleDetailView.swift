@@ -160,8 +160,8 @@ private struct MapSourceComment: Decodable, Identifiable {
     let comment_type: String?
 }
 
-// SALE HISTORY — real sale events from vehicle_timeline_events (same table the build-days
-// RPC reads; no new RPC). Deduped by (date|price|listing) because multiple ingest paths
+// SALE HISTORY — one row per recorded sale, from vehicle_sale_history (every house, not only
+// the two whose writers land timeline rows). Deduped by (date|price|listing) because multiple ingest paths
 // write the SAME sale, which the profile otherwise reads as "sold twice" — a rendering
 // artifact, never a real resale. Each row drills to its source listing.
 private struct SaleEventRow: Decodable {
@@ -174,13 +174,25 @@ private struct SaleEventRow: Decodable {
         let final_price: Double?; let sale_price: Double?; let high_bid: Double?
         let platform: String?; let source_url: String?; let listing_url: String?
         let lot_number: String?; let bid_count: Int?
+        // final_price is US dollars on record. A foreign sale carries the house's own amount and its
+        // currency; an amount whose currency nobody recorded carries neither.
+        let native_price: Double?; let currency: String?; let price_currency_unrecorded: Double?
         var price: Double? { final_price ?? sale_price ?? high_bid }
         var url: String? { listing_url ?? source_url }
     }
 }
+/// What a sale made, in the money it was made in, spelled as the auction calendar spells it. Dollars stand there only
+/// where dollars are on record: "$17,500", "EUR 72,000 · $84,240", "EUR 72,000", "17,500 (currency unrecorded)".
+enum SaleAmount {
+    static func text(usd: Double?, native: Double?, currency: String?, unrecorded: Double?) -> String {
+        let made = [AuctionCalendar.money(native, currency: currency, house: ""), AuctionCalendar.money(usd, currency: "USD", house: "")].compactMap { $0 }
+        return made.isEmpty ? AuctionCalendar.money(unrecorded, currency: nil, house: "") ?? "Sold" : made.joined(separator: " · ")
+    }
+}
 private struct Sale: Identifiable {
-    let id: String                   // "date|int price|url" — the dedup key
+    let id: String                   // "date|int amount|url" — the dedup key
     let date: String?; let price: Double?; let platform: String?
+    let native: Double?; let currency: String?; let unrecorded: Double?
     let url: String?; let lot: String?; let bids: Int?
 }
 
@@ -2103,7 +2115,7 @@ struct VehicleDetailView: View {
     @ViewBuilder private func saleRow(_ s: Sale) -> some View {
         let body = HStack(alignment: .firstTextBaseline, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(s.price.map { money0($0) } ?? "Sold")
+                Text(SaleAmount.text(usd: s.price, native: s.native, currency: s.currency, unrecorded: s.unrecorded))
                     .font(.system(.body, design: .monospaced).weight(.semibold))
                 HStack(spacing: 6) {
                     if let p = s.platform {
@@ -2853,12 +2865,12 @@ struct VehicleDetailView: View {
 
     /// Real sale events, deduped so duplicate ingest rows of the SAME sale don't read as
     /// "sold twice" (a rendering artifact — the cohort has zero genuine resales). Reads
-    /// vehicle_timeline_events directly (RLS off; same table the build-days RPC uses).
+    /// vehicle_sale_history (security_invoker: the row policies of both sale tables decide).
     private func loadSaleHistory() async {
         salesError = false
         do {
             let rows: [SaleEventRow] = try await SupabaseService.client
-                .from("vehicle_timeline_events")
+                .from("vehicle_sale_history")
                 .select("id,event_type,event_date,title,metadata")
                 .eq("vehicle_id", value: vehicleId)
                 .in("event_type", values: ["auction_sold", "listing_sold", "sale", "sold"])
@@ -2866,13 +2878,15 @@ struct VehicleDetailView: View {
                 .execute().value
             var seen = Set<String>(); var out: [Sale] = []
             for r in rows {
-                let price = r.metadata?.price; let url = r.metadata?.url
-                let key = "\(r.event_date ?? "")|\(price.map { String(Int($0)) } ?? "")|\(url ?? "")"
+                let m = r.metadata; let price = m?.price; let url = m?.url
+                let amount = m?.native_price ?? price ?? m?.price_currency_unrecorded
+                let key = "\(r.event_date ?? "")|\(amount.map { String(Int($0)) } ?? "")|\(url ?? "")"
                 guard !seen.contains(key) else { continue }   // collapse duplicate ingest rows
                 seen.insert(key)
                 out.append(Sale(id: key, date: r.event_date, price: price,
-                                platform: r.metadata?.platform, url: url,
-                                lot: r.metadata?.lot_number, bids: r.metadata?.bid_count))
+                                platform: m?.platform, native: m?.native_price, currency: m?.currency,
+                                unrecorded: m?.price_currency_unrecorded, url: url,
+                                lot: m?.lot_number, bids: m?.bid_count))
             }
             sales = out
         } catch {
