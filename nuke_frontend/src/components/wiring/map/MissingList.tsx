@@ -1,22 +1,25 @@
 // map/MissingList.tsx — "What's still missing", the first thing under the MAP tab's status line (brief 2026-09-30,
 // step 2), grouped by system. Each item is counted the way the status line counts it: a connection point with no 3D
 // model, one whose model isn't complete (the part-model index says in words what it lacks), and a wire with an open end
-// (fewer than two of its ends on a connection point on file). An item names the thing and what closes it; a click
+// (fewer than two of its ends on a connection point on file). A wire the database's check finds against a rule, or can't
+// settle, stands here too, in the check's own words. An item names the thing and what closes it; a click
 // selects it in the workspace. Results for everyone; the owner also reads the index's own note on the selected item.
 
 import React, { useMemo, useState } from 'react';
 import type { Colorway } from '../connector-inspector/colorways';
 import { frame, rule } from '../connector-inspector/colorways';
 import { SECTIONS, type MapWire, type WiringMapData } from './useWiringMap';
+import { findingsOf } from './wireChecks';
 import { mask, modelsOf, publicName, type PartModelIndex, type SiteFiles, type WsIndex } from './useWorkspaceSelection';
 
-type Kind = 'model' | 'partial' | 'end';
+type Kind = 'wrong' | 'model' | 'partial' | 'end' | 'unsettled';
 interface MissingItem { sel: string; kind: Kind; code: string; name: string; closes: string; notes: string[]; section: string | null }
 
-const KINDS: Kind[] = ['model', 'partial', 'end'];
-const KIND_WORD: Record<Kind, string> = { model: 'No 3D model', partial: '3D model not complete', end: 'Open end' };
+const KINDS: Kind[] = ['wrong', 'model', 'partial', 'end', 'unsettled'];
+const KIND_WORD: Record<Kind, string> = { wrong: 'Against a rule', model: 'No 3D model', partial: '3D model not complete', end: 'Open end', unsettled: 'Not settled' };
 const tallyWord = (k: Kind, n: number) =>
-  k === 'model' ? `${n} without a 3D model` : k === 'partial' ? `${n} with a model not complete` : `${n} wire${n === 1 ? '' : 's'} with an open end`;
+  k === 'model' ? `${n} without a 3D model` : k === 'partial' ? `${n} with a model not complete`
+    : `${n} wire${n === 1 ? '' : 's'} ${k === 'wrong' ? 'against a rule' : k === 'end' ? 'with an open end' : 'with a point not settled'}`;
 
 // the index's note on what an end lacks, read as the gap that closes it (first match wins; "as KNOCK-1" reads KNOCK-1's)
 const GAPS: [RegExp, string][] = [
@@ -57,8 +60,12 @@ export function missingOf(map: WiringMapData, ix: WsIndex, site: SiteFiles): Mis
     }
   });
   map.wires.forEach(w => {
-    const closes = openEndOf(w, ix);
-    if (closes) out.push({ sel: 'w:' + w.code, kind: 'end', code: '#' + w.code, name: w.name, closes, notes: [], section: w.section });
+    // one line per wire: a rule broken first, then an open end, then what the check can't settle
+    const wrong = findingsOf(w, map.checks.rules, 'fail'), end = openEndOf(w, ix), held = findingsOf(w, map.checks.rules, 'hold');
+    const kind = wrong.length ? 'wrong' : end ? 'end' : held.length ? 'unsettled' : null;
+    if (!kind) return;
+    const closes = kind === 'end' ? end! : (kind === 'wrong' ? wrong : held).map(f => `${f.rule.name} — ${mask(f.note)}`).join('; ');
+    out.push({ sel: 'w:' + w.code, kind, code: '#' + w.code, name: w.name, closes, notes: [], section: w.section });
   });
   return out;
 }
@@ -133,7 +140,7 @@ export function MissingList({ cw, map, ix, site, sel, isOwner, narrow, full, onS
                     <span style={{ fontFamily: cw.fontMono, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.code}</span>
                     <span title={i.name} style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.name}</span>
                     <span style={{ gridColumn: narrow ? '1 / -1' : undefined, minWidth: 0, overflowWrap: 'anywhere' }}>
-                      <b style={{ color: cw.warn }}>{KIND_WORD[i.kind]}:</b> {i.closes}
+                      <b style={{ color: i.kind === 'wrong' ? cw.danger : cw.warn }}>{KIND_WORD[i.kind]}:</b> {i.closes}
                     </span>
                     {on && isOwner && i.notes.length > 0 && (
                       <span style={{ gridColumn: '1 / -1', fontSize: 12.5, color: cw.inkMuted, overflowWrap: 'anywhere' }}>
