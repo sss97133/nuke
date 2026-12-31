@@ -52,6 +52,7 @@ export interface Report {
   from_held?: number;
   private_held?: "selected" | "none" | "unavailable";
   linked_vin_conflicts?: number; // existing item link preserved, seller fields held for identity review
+  renewed?: number;  // revisit: past its stored end, still open under the same number with a later one
   rotated?: number;  // acknowledged scheduling-only updates, never a quote or a removal
   errors: string[];
 }
@@ -668,10 +669,11 @@ function revisitQuote(row: any, raw: EbayItem) {
   return { amount, own, before, comparable, moved: comparable && before !== own.amount };
 }
 
-/** Bind even a 404 to the item we asked for. Ignore www, a title slug and tracking parameters. */
+/** Bind even a 404 to the item we asked for. Ignore www, a title slug and tracking parameters.
+ *  getItem answers with itemWebUrl on api.ebay.com (https://api.ebay.com/itm/<slug>/<key>, seen 2026-12-31). */
 function matchesItemUrl(source: string, key: string, item: string): boolean {
   const url = new URL(source);
-  if (url.username || url.password || url.protocol !== "https:" || !["www.ebay.com", "ebay.com", "m.ebay.com"].includes(url.host)
+  if (url.username || url.password || url.protocol !== "https:" || !["www.ebay.com", "ebay.com", "m.ebay.com", "api.ebay.com"].includes(url.host)
     || url.pathname.match(/^\/itm\/(?:[^/]+\/)?(\d+)\/?$/)?.[1] !== key) return false;
   return url.searchParams.getAll("var").every(v => v === item.split("|")[2]);
 }
@@ -686,6 +688,7 @@ function revisitKey(row: any): string | null {
 export async function revisit(supabase: any, client: BrowseClient, o: { max?: number; concurrency?: number } = {}): Promise<Report> {
   const rep = emptyReport("revisit");
   rep.rotated = 0;
+  rep.renewed = 0;
   const max = o.max ?? 150;
   try {
     const q = await client.remainingToday();
@@ -722,6 +725,7 @@ export async function revisit(supabase: any, client: BrowseClient, o: { max?: nu
         if (raw === null || (raw.itemEndDate && Date.parse(raw.itemEndDate) <= Date.now())) {
           const patch = endedRow({ vehicle_id: row.vehicle_id, source_listing_id: key, source_url: row.source_url },
             { status: raw === null ? 404 : 200, observed_at: now, snapshot_id: null });
+          if (raw) patch.ended_at = new Date(raw.itemEndDate!).toISOString(); // eBay's own end, not the day we looked
           const w = await writeVehicleEventByKey(supabase, { ...patch, source_platform: PLATFORM }, policy);
           if (w.action === "error") rep.errors.push(`ended ${key}: ${w.error}`);
           else if (w.action === "updated") rep.landed++;
@@ -770,6 +774,7 @@ export async function revisit(supabase: any, client: BrowseClient, o: { max?: nu
           },
         }, { ...policy, preserveEventStatus: true });
         if (w.action === "error") throw new Error(w.error);
+        if (w.action === "updated" && raw.itemEndDate && meta.listing_ends_at && Date.parse(meta.listing_ends_at) <= Date.parse(now)) rep.renewed = (rep.renewed ?? 0) + 1;
         if (w.action !== "updated" || w.id !== row.id || !moved) return;
         mustWrite(`price log ${key}`, await supabase.from("vehicle_price_history").insert({
           vehicle_id: row.vehicle_id, price_type: "asking", value: amount, source: PLATFORM, as_of: now, confidence: 70,

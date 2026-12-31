@@ -56,6 +56,7 @@ interface FullExtraction {
     reported_profit: number;
     true_profit_estimate: number;
     validation_needed: ValidationItem[];
+    expense_breakdown?: { verified?: number; suspicious?: number; unverified?: number };
   };
 }
 
@@ -131,6 +132,31 @@ const trustLabel = (level: string) => {
   }
 };
 
+/** The car keeps only which photo was read and when. The figures come from the reading, which is as readable as that photo. */
+function summaryOf(pointer: { image_id: string; analyzed_at: string }, extraction: FullExtraction): DealJacketForensics {
+  const { result, forensic_summary: found } = extraction;
+  const doubtful = (extraction.trust_analysis?.expense_trust || []).filter(e => e.trust.level === 'suspicious' || e.trust.level === 'unverified');
+  return {
+    ...pointer,
+    analyzed_by: '',
+    stock_number: result.deal_header?.stock_number,
+    sold_date: result.deal_header?.sold_date,
+    buyer: result.deal_header?.buyer_name,
+    sale_price: result.sale?.sale_price,
+    purchase_cost: result.acquisition?.purchase_cost,
+    total_recon: result.reconditioning?.total,
+    total_cost: result.profit?.total_cost,
+    reported_profit: found?.reported_profit,
+    true_profit_estimate: found?.true_profit_estimate,
+    expense_count: result.reconditioning?.line_items?.length ?? 0,
+    verified_expenses: found?.expense_breakdown?.verified ?? 0,
+    suspicious_expenses: doubtful.length,
+    suspicious_amount: doubtful.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
+    red_flag_count: found?.red_flags?.length ?? 0,
+    trade_in: result.trade_in?.make ? result.trade_in : undefined,
+  };
+}
+
 export default function VehicleDealJacketForensicsCard({ vehicleId }: { vehicleId: string }) {
   const [summary, setSummary] = useState<DealJacketForensics | null>(null);
   const [fullExtraction, setFullExtraction] = useState<FullExtraction | null>(null);
@@ -144,7 +170,7 @@ export default function VehicleDealJacketForensicsCard({ vehicleId }: { vehicleI
       try {
         setLoading(true);
 
-        // Get summary from vehicle origin_metadata
+        // The car says which photo was read
         const { data: vehicle } = await supabase
           .from('vehicles')
           .select('origin_metadata')
@@ -153,28 +179,26 @@ export default function VehicleDealJacketForensicsCard({ vehicleId }: { vehicleI
 
         if (cancelled) return;
 
-        const forensics = vehicle?.origin_metadata?.deal_jacket_forensics;
-        if (!forensics) {
-          setSummary(null);
-          setLoading(false);
-          return;
-        }
-        setSummary(forensics);
+        const pointer = vehicle?.origin_metadata?.deal_jacket_forensics;
+        setSummary(null);
+        setFullExtraction(null);
+        if (!pointer?.image_id) return;
 
-        // Get full extraction from vehicle_images
-        if (forensics.image_id) {
-          const { data: img } = await supabase
-            .from('vehicle_images')
-            .select('ai_extractions')
-            .eq('id', forensics.image_id)
-            .single();
+        // The reading stays with the photo
+        const { data: img } = await supabase
+          .from('vehicle_images')
+          .select('ai_extractions')
+          .eq('id', pointer.image_id)
+          .maybeSingle();
 
-          if (cancelled) return;
+        if (cancelled) return;
 
-          const extraction = img?.ai_extractions?.find(
-            (e: any) => e.type === 'forensic_deal_jacket'
-          );
-          if (extraction) setFullExtraction(extraction);
+        const extraction = img?.ai_extractions?.find(
+          (e: any) => e.type === 'forensic_deal_jacket'
+        );
+        if (extraction?.result) {
+          setFullExtraction(extraction);
+          setSummary(summaryOf(pointer, extraction));
         }
       } catch (e) {
         console.error('Failed to load deal jacket forensics:', e);

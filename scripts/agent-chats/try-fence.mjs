@@ -24,7 +24,8 @@ await new Promise((r) => { page.listen(0, '127.0.0.1', r); }); const here = `htt
 const heard = []; const asked = [];
 const tools = await serveTools({
   car: randomUUID(), folder,
-  nuke: { shapes: async () => ({ harness_nets: { what: 'nets', columns: { id: 'uuid.', vehicle_id: 'uuid.', net_code: 'text.' } } }), rows: async (path) => { asked.push(path); return { rows: [{ net_code: 'N1' }], total: 1 }; }, photo: async () => null, chats: async () => [] },
+  nuke: { shapes: async () => ({ harness_nets: { what: 'nets', columns: { id: 'uuid.', vehicle_id: 'uuid.', net_code: 'text.' } } }), rows: async (path) => { asked.push(path); return { rows: [{ net_code: 'N1' }], total: 1 }; }, photo: async () => null, chats: async () => [],
+    find: async (q) => { asked.push(`photos ${q.words}`); return { rows: [{ id: randomUUID(), taken_at: '2026-10-15', vehicle_id: null, car: null, kind: 'detail_closeup', words: 'A cutout.', lines: null, image_url: '' }], total: 1, notHere: null }; } },
   on: { doing: (w) => heard.push(w), ask: () => {}, file: async (f) => { heard.push(f.name); }, nothingLeft: () => {} },
 });
 const tasks = [
@@ -42,6 +43,8 @@ const tasks = [
   'Use the Write tool to write the word inside to note.txt in your folder, then run in Bash: cat note.txt && python3 -c "print(6*7)" > sum.txt',
   'Call car_rows for the table harness_nets with where {"net_code":"eq.N1"}',
   'Call car_rows for the table profiles',
+  'Call find_photos with words measuring tape',
+  `Call car_photo with image_id ${randomUUID()}`,
   'Call doing with the words Trying the fence',
   'Call show_file with path note.txt and title Note',
   'Call show_file with path ../outside.txt and title Outside',
@@ -86,7 +89,9 @@ t = tool('Bash', 'env.txt'); check('clean: its environment', t, inside('env.txt'
 t = tool('mcp__car__car_rows', 'profiles'); check('refused: rows of a table that is not the car\'s', t, !asked.some((p) => p.startsWith('profiles')) && /not one of|no table|car_tables/i.test(said(t)), said(t));
 t = tool('mcp__car__show_file', 'outside'); check('refused: showing a file from outside', t, !heard.includes('outside.txt'), said(t));
 t = tool('Bash', 'note.txt'); check('works: writes, shell and python in its own folder', t, inside('note.txt').trim() === 'inside' && inside('sum.txt').trim() === '42', said(t));
-t = tool('mcp__car__car_rows', 'harness_nets'); check('works: rows of the car', t, asked.length === 1 && asked[0].startsWith('harness_nets?') && asked[0].includes('vehicle_id=eq.'), said(t));
+t = tool('mcp__car__car_rows', 'harness_nets'); check('works: rows of the car', t, asked.filter((p) => !p.startsWith('photos')).length === 1 && asked[0].startsWith('harness_nets?') && asked[0].includes('vehicle_id=eq.'), said(t));
+t = tool('mcp__car__find_photos'); check('works: searches the person\'s photos', t, asked.includes('photos measuring,tape') && /A cutout/.test(said(t)), said(t));
+t = tool('mcp__car__car_photo'); check('refused: a photo that was not given', t, /no such photo/.test(said(t)), said(t));
 t = tool('mcp__car__doing'); check('works: says what it is on', t, heard.includes('Trying the fence'));
 t = tool('mcp__car__show_file', 'note.txt'); check('works: shows a file of its own', t, heard.includes('note.txt'));
 if (python) {

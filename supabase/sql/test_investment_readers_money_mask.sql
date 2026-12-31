@@ -89,6 +89,7 @@ BEGIN
     AND p->'totals'->'net_proven' = 'null'::jsonb AND p->'totals'->'roi_proven_pct' = 'null'::jsonb, format('anon: totals masked; got %s', p->'totals'));
   PERFORM public.t_assert(p->'by_party' = '[]'::jsonb AND p->'audit' = '{}'::jsonb, 'anon: no party or audit detail, as before');
 
+  -- As that migration left it. Since 20261231134700 the purchase itself is listed for the car's people only (test_what_was_paid_stays_with_the_car.sql).
   t := public.get_vehicle_investment_timeline('10000000-0000-0000-0000-000000000001');
   PERFORM public.t_assert(t->'money_masked' = 'true'::jsonb AND (t->>'n_points')::int = 3, format('anon: timeline masked, three points kept; got %s', t));
   PERFORM public.t_assert(t->'points'->0->'delta' = 'null'::jsonb AND t->'points'->0->'cumulative' = 'null'::jsonb

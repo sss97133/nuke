@@ -54,3 +54,61 @@ export function moneyText(amount: number, currency: string | null): string {
 export function stateSaleCurrency(row: Record<string, any>, currency: string | null): void {
   if (currency && currency !== "USD" && Number(row.sale_price) > 0) row.sale_price_currency = currency;
 }
+
+export type Corrections = Record<string, { value: string | null; expected?: string | null }>;
+
+/**
+ * A sale is one fact: when the corrections carry sale_price, its currency (USD included), day and status go in the same
+ * correction, not in the plain update that follows. `held` is given when the car already holds the page's amount: then only a
+ * different currency is corrected. False when a corrected price has no stated currency: nothing is assumed, the caller logs
+ * the lot.
+ */
+export function correctSaleWhole(
+  corrections: Corrections,
+  update: Record<string, any>,
+  currency: string | null,
+  held?: { sale_price_currency?: string | null },
+): boolean {
+  if (!corrections.sale_price?.value) {
+    if (!held) return true;
+    delete update.sale_price_currency;
+    const label = held.sale_price_currency ?? null;
+    if (currency && currency !== (label ?? "USD").toUpperCase()) corrections.sale_price_currency = { value: currency, expected: label };
+    return true;
+  }
+  for (const f of ["sale_date", "sale_status", "auction_outcome"]) {
+    if (update[f] == null) continue;
+    corrections[f] = { value: String(update[f]), expected: null }; // still here, so the car holds none
+    delete update[f];
+  }
+  delete update.sale_price_currency;
+  if (currency) corrections.sale_price_currency = { value: currency };
+  return !!currency;
+}
+
+const SALE_FIELDS = ["sale_price", "sale_status", "auction_outcome", "reserve_status", "high_bid", "sale_date", "auction_end_date", "bat_buyer"];
+
+/**
+ * What a re-read lot corrects on a car that exists. `update` is what the importer wants to write; the sale fields the car
+ * already holds leave it for `supersede`. The importer puts sale_price in `update` only when it differs, so whether the car
+ * holds the page's own amount is asked of the car, not of `update`.
+ */
+export function saleCorrections(
+  existing: Record<string, any> | null,
+  update: Record<string, any>,
+  page: { price: number | null; currency: string | null; latest: boolean },
+): { supersede: Corrections; currencyUnknown: boolean } {
+  stateSaleCurrency(update, page.currency);
+  const supersede: Corrections = {};
+  for (const f of SALE_FIELDS) {
+    if (!(f in update)) continue;
+    const cur = existing?.[f];
+    if (cur === null || cur === undefined || String(cur).trim() === "") continue; // gap-fill
+    const next = update[f];
+    if (String(cur) === String(next ?? "")) { delete update[f]; continue; } // no-op
+    supersede[f] = { value: next === null || next === undefined ? null : String(next), expected: String(cur) };
+    delete update[f];
+  }
+  const sameAmount = page.latest && page.price !== null && page.price > 0 && existing?.sale_price === page.price;
+  return { supersede, currencyUnknown: !correctSaleWhole(supersede, update, page.currency, sameAmount ? existing! : undefined) };
+}

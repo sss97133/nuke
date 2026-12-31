@@ -32,7 +32,9 @@ import crypto from "crypto";
 import fs from "fs";
 import { createClient } from "@supabase/supabase-js";
 import { writeObservation } from "../supabase/functions/_shared/observationWriter.ts";
+import { lotSaleForCar } from "../supabase/functions/_shared/lotSale.ts";
 import { buildCabAuctionCommentRows } from "../supabase/functions/_shared/batAuctionRecord.ts";
+import { milesFromCabText } from "../supabase/functions/extract-cars-and-bids-core/titleMileage.ts";
 import { requireCabCapture } from "./inspect-cab-snapshot.mjs";
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -954,6 +956,21 @@ async function createCabApiClient() {
   };
 }
 
+// A lot that ended writes its sale onto a car that already exists as one piece or not at all (lotSaleForCar). A live lot
+// keeps its status: the car is on auction now.
+async function keepCarSale(payload, vehicleId, { sold, ended, usd, day, urls }) {
+  if (!ended && !sold) return;
+  const { data: car, error } = await supabase.from("vehicles")
+    .select("sale_price, sale_date, sale_status, provenance_metadata, listing_url, discovery_url").eq("id", vehicleId).maybeSingle();
+  if (error) throw new Error(`Car sale lookup failed for ${vehicleId}: ${describePgError(error)}`);
+  const sale = lotSaleForCar(car, {
+    sold, amount: usd, day, status: payload.sale_status, sameLot: urls.includes(car?.listing_url) || urls.includes(car?.discovery_url),
+  });
+  if (!sale.sale_status) for (const f of ["auction_outcome", "sold_price", "winning_bid"]) delete payload[f];
+  for (const f of ["sale_price", "sale_date", "sale_status"]) delete payload[f];
+  Object.assign(payload, sale);
+}
+
 /**
  * Full Gold-Standard Extraction for a single Cars & Bids auction ID via
  * /v2/autos/auctions/{id} + /v1/autos/auctions/{id}/comments
@@ -1082,7 +1099,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
     typeof l.mileage === "number" && l.mileage > 0
       ? l.mileage
       : l.mileage_text
-      ? parseInt(String(l.mileage_text).split(/[(\n,;]/)[0].replace(/[^0-9]/g, ""), 10) || null
+      ? milesFromCabText(l.mileage_text)
       : null;
   const mileage = rawMileage && rawMileage > 0 && rawMileage <= 2000000 ? rawMileage : null;
 
@@ -1316,6 +1333,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
       no_reserve: !!d.no_reserve,
       lot_number: d.id,
       sub_title: l.sub_title || null,
+      mileage_text: l.mileage_text || null,
       highlighted_points: l.highlighted_points || null,
       dougs_take: sections.doug || null,
       highlights: sections.highlights || null,
@@ -1359,6 +1377,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
   });
 
   if (vehicleId) {
+    await keepCarSale(vehiclePayload, vehicleId, { sold: isSold, ended: isEnded, day: endDateIso, usd: currentBidAmount, urls: [canonicalUrl, lowerUrl] });
     let { error: uErr } = await supabase
       .from("vehicles")
       .update(vehiclePayload)
