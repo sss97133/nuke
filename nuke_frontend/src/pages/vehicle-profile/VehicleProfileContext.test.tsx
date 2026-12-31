@@ -438,6 +438,18 @@ it('keeps a completed no-hero decision authoritative when current fallback photo
   expect(current.leadImageUrl).toBeNull();
 });
 
+it.each([
+  ['leads with the listing\'s picture when the car has no photographs of its own', 'https://images.example/lot.jpg', [], true],
+  ['does not lead with it when the car\'s photographs were turned down', 'https://images.example/lot.jpg', [{ id: 'turned-down' }], false],
+  ['leaves a picture we store to its own row', 'https://project.supabase.co/storage/v1/object/public/vehicle-photos/lot.jpg', [], false],
+])('%s', async (_name, primary_image_url, rows, leads) => {
+  reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a) ? json({ ...profile(a, { primary_image_url }), images: [] })
+    : endpoint(request, 'vehicle_images', a) ? json(request.url.searchParams.get('select') === 'id' ? rows : []) : undefined;
+  await render();
+  expect(current.vehicleImages).toEqual([]);
+  expect(current.leadImageUrl).toBe(leads ? primary_image_url : null);
+});
+
 it('keeps a current DB gallery preferred without starting a fallback metadata read', async () => {
   reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a) ? json(profile(a,
     { discovery_url: fallbackUrl(a), profile_origin: 'url_scraper' }))

@@ -14,22 +14,29 @@ type Props = {
   extra: React.ReactNode;
 };
 
+// The vehicle may still describe a previous sale. If the reader supplies
+// a separate event day, only date the sale when both days agree.
+// undefined: this source does not speak about the day. null: it cannot be dated.
+export function recordedSaleDay(claim: Claim<number>): { on: string; exact: boolean } | null | undefined {
+  const eventDate = sourceEventDate(claim.source);
+  if (claim.source.kind !== 'listing' ||
+      (eventDate === undefined && !/^https:\/\/carsandbids\.com\/auctions\/[a-zA-Z0-9]+\/[a-zA-Z0-9-]+\/?$/.test(claim.source.url ?? ''))) return undefined;
+  const on = claim.priceEvent?.kind === 'sold' ? claim.priceEvent.on : null;
+  return on && (eventDate === undefined || eventDate?.on === on) && day(on) !== 'unknown date'
+    ? { on, exact: eventDate?.precision !== 'unrecorded' } : null;
+}
+
 export function HeaderPriceClaim({ vehicleId, ...props }: Props) {
   const { claim } = props;
   if (claim.priceEvent?.kind === 'bid' && claim.source.kind === 'listing'
       && /^https:\/\/bringatrailer\.com\/listing\/[a-z0-9-]+\/?$/.test(claim.source.url ?? '')) {
     return <EndedPrice vehicleId={vehicleId} {...props} />;
   }
-  // The vehicle may still describe a previous sale. If the reader supplies
-  // a separate event day, only date the headline when both days agree.
-  const eventDate = sourceEventDate(claim.source);
   const noCurrency = props.label === 'Last recorded sale · currency unrecorded';
-  if ((props.label === 'Last recorded sale' || noCurrency) && claim.source.kind === 'listing' &&
-      (eventDate !== undefined || /^https:\/\/carsandbids\.com\/auctions\/[a-zA-Z0-9]+\/[a-zA-Z0-9-]+\/?$/.test(claim.source.url ?? ''))) {
-    const on = claim.priceEvent?.kind === 'sold' ? claim.priceEvent.on : null;
-    const dated = on && (eventDate === undefined || eventDate?.on === on) && day(on) !== 'unknown date';
-    const prefix = eventDate?.precision === 'unrecorded' ? 'Sale record · ' : 'Sold ';
-    const label = (dated ? prefix + day(on) : 'Recorded sale') + (noCurrency ? ' · currency unrecorded' : '');
+  const sale = props.label === 'Last recorded sale' || noCurrency ? recordedSaleDay(claim) : undefined;
+  if (sale !== undefined) {
+    const label = (sale ? (sale.exact ? 'Sold ' : 'Sale record · ') + day(sale.on) : 'Recorded sale')
+      + (noCurrency ? ' · currency unrecorded' : '');
     return <ClaimView {...props} label={label} role="measure" />;
   }
   return <ClaimView {...props} role="measure" />;

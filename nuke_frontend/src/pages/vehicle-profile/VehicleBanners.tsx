@@ -23,7 +23,7 @@ const VehicleBanners: React.FC<VehicleBannersProps> = ({
   onMergeComplete,
   externalAuctionInHeader = false,
 }) => {
-  const { vehicle, session, permissions, auctionPulse, auctionCurrency, isVerifiedOwner } = useVehicleProfile();
+  const { vehicle, session, permissions, auctionPulse, auctionCurrency, isVerifiedOwner, leadImageUrl } = useVehicleProfile();
   const chassis = useListingChassis(vehicle);
   const record = useProfileRead(vehicle?.vin === null ? vehicle.id : undefined);
   const prototype = listingPrototype(vehicle, record.isError ? null : record.data);
@@ -103,6 +103,7 @@ const VehicleBanners: React.FC<VehicleBannersProps> = ({
         vehicle={vehicle}
         chassisNote={prototype ? <ListingPrototype claim={prototype} /> : chassis && <ListingChassis claim={chassis} />}
         donorOnly={Boolean(prototype)}
+        pictured={Boolean(leadImageUrl)}
         session={session}
         permissions={permissions}
       />}

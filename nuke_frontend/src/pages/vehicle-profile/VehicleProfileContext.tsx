@@ -22,7 +22,7 @@ import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
 import { auctionSourceUrlVariants, auctionReaderRevision, buildAuctionPulseFromExternalListings, buildAuctionPulseFromReadResult, isAuctionSettled, type AuctionPulseReads } from './buildAuctionPulse';
 import { loadVehicleImpl, selectBestHeroImage, type RpcLoadResult, type TimelineReadState } from './loadVehicleData';
 import { isPromoGraphic } from './imageFilterUtils';
-import { resolveVehicleImages } from './resolveVehicleImages';
+import { listingPhoto, resolveVehicleImages } from './resolveVehicleImages';
 import { isVerifiedOwnerOf } from './ownerStatus';
 import { withTimeout } from '../../lib/withTimeout';
 import { resolveCurrencyCode } from '../../utils/currency';
@@ -338,8 +338,9 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
     setVehicleImages(result.urls);
     try {
       const heroResult = await selectBestHeroImage(vehicle.id, supabase, result.leadUrl);
+      const lead = heroResult?.url || (result.urls.length === 0 ? await listingPhoto(vehicle) : null);
       if (!isCurrent()) return;
-      setLeadImageUrl(heroResult?.url || null);
+      setLeadImageUrl(lead);
       setHeroMeta(heroResult?.meta || null);
       heroResolvedRef.current = true;
     } catch {
