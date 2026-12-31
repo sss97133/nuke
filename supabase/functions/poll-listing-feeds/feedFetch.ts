@@ -13,6 +13,11 @@ export interface CraigslistArchiveResult {
   statusCode: number | null;
 }
 
+/** What a feed records when the site refused its page: worded so failureCategoryFor reads blocked (6 to 24 h apart), or rate limited on a 429. */
+export function siteRefusal(status: number | null | undefined): string | null {
+  return status != null && [401, 403, 429, 451].includes(status) ? `blocked by site: HTTP ${status} on the plain request` : null;
+}
+
 /** A zero URL count alone says nothing. Require the source's explicit empty
  * search data and its static result container before clearing a feed error. */
 function isConfirmedEmptySearch(url: string, result: CraigslistArchiveResult): boolean {

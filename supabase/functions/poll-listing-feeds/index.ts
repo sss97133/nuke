@@ -41,7 +41,7 @@ import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
 import { readGatewayBrowserCapture } from "../_shared/gatewayCapture.ts";
 import { fetchMecumFeedUrls } from "../_shared/mecumSearch.ts";
-import { fetchCraigslistFeed } from "./feedFetch.ts";
+import { fetchCraigslistFeed, siteRefusal } from "./feedFetch.ts";
 import { extractCraigslistCanonicalUrls } from "../_shared/urlNormalization.ts";
 import { isGarbageMake } from "../_shared/normalizeVehicle.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
@@ -727,6 +727,7 @@ async function pollFirecrawlHtmlFeed(
     let html: string | null = null;
     let markdown: string | null = null;
     const fetchErrors: string[] = [];
+    let refusal: string | null = null;
 
     if (feed.source_slug === "craigslist") {
       const direct = await fetchCraigslistFeed(feed.feed_url, archiveFetch);
@@ -757,6 +758,7 @@ async function pollFirecrawlHtmlFeed(
           html = direct.html;
           if (!html && direct.error)
             fetchErrors.push(`direct-first: ${direct.error}`);
+          if (!html) refusal = siteRefusal(direct.statusCode);
         } catch (err: any) {
           fetchErrors.push(`direct-first: ${err?.message || String(err)}`);
         }
@@ -801,6 +803,10 @@ async function pollFirecrawlHtmlFeed(
       } else {
         fetchErrors.push("firecrawl: FIRECRAWL_API_KEY missing");
       }
+
+      // The site said no and no paid read answered: stop here. Not a second plain request, and not the allowance's wording,
+      // which counts as a deferral and lets the feed ask again at its next interval. KSL's own deferral is handled below.
+      if (!html && !markdown && refusal && !kslDeferred) return await failFeed(refusal);
 
       if (!html && !markdown) {
         try {
