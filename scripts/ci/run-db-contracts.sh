@@ -128,8 +128,11 @@ start_server() {  # start_server <k>: worker k's own server; where it answers go
   fi
   # No autovacuum. It locks a table while a contract is changing it (a deadlock stopped an unrelated pull request on 2026-12-30) and
   # changes plans halfway through; a database here lives for seconds and needs none.
+  # No just-in-time compiling, as in production; the image has it on. A contract's tables carry no statistics, so the planner overrates
+  # them and compiles queries over ten rows: 15 contracts took 1,052 s in run 52897595000 and 15 s on a server without it (2026-12-31).
   read -r host port <"$d/address"
-  "${psql[@]}" -qAt -h "$host" -p "$port" -d postgres -c 'ALTER SYSTEM SET autovacuum = off' -c 'SELECT pg_reload_conf()' >/dev/null
+  "${psql[@]}" -qAt -h "$host" -p "$port" -d postgres -c 'ALTER SYSTEM SET autovacuum = off' -c 'ALTER SYSTEM SET jit = off' \
+    -c 'SELECT pg_reload_conf()' >/dev/null
 }
 use_server() {  # use_server <k>: later commands in this shell go to worker k's server
   read -r PGHOST PGPORT <"$work/server.$1/address"
