@@ -6,9 +6,10 @@ DECLARE
   v_def text := pg_get_functiondef('public.market_pulse_live()'::regprocedure);
   c_old constant text := '||jsonb_build_object(''bid_units'',coalesce((SELECT jsonb_object_agg(lot_url,unit) FROM active_units),''{}''::jsonb))';
   c_new constant text := c_old || E'\n'
-    '  -- Why a lot''s value has no top, by its address. The value may be filed under the board''s id or under the car''s.\n'
+    '  -- Lots whose title says they are not the ordinary car, by address: what ordinary ones bring and what differs. The value may be filed under the board''s id or under the car''s.\n'
     '  -- A value stored before titles were read is read here, from the title in the row.\n'
-    '  ||jsonb_build_object(''band_notes'',coalesce((SELECT jsonb_object_agg(rtrim(r.a->>10,''/''),''no top: ''||array_to_string(told.says,'', ''))\n'
+    '  ||jsonb_build_object(''band_notes'',coalesce((SELECT jsonb_object_agg(rtrim(r.a->>10,''/''),jsonb_build_object(\n'
+    '       ''basis'',''ordinary cars'',''reason'',array_to_string(told.says,'', ''),''middle'',r.a->13))\n'
     '     FROM rows r CROSS JOIN LATERAL (\n'
     '       SELECT coalesce(h.title_says,ARRAY(SELECT jsonb_array_elements_text(\n'
     '         public.nuke_build_class_rule(0,0,NULL,NULL::integer,coalesce(r.a->>11,''''))->''title_says''))) says FROM public.hammer_predictions h\n'

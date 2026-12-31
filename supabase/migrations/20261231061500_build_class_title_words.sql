@@ -9,8 +9,10 @@
 --   nuke_build_class_rule(receipts, sessions, text, year, title)  the same answer as without a title, plus title_says
 --   nuke_build_class_titles(titles)   title_says for many titles in one call, in order; read by live-bands.mjs
 --   hammer_predictions.title_says     what the lot's title said when it was valued
---   market_pulse_live() band_notes    by lot address: 'no top: engine swap'. The value's three numbers stay in the row,
---                                     because both apps drop the whole value when one of them is missing.
+--   market_pulse_live() band_notes    by lot address: {"basis": "ordinary cars", "reason": "engine swap", "middle": 24500}.
+--                                     What ordinary ones bring and what differs; no range and no verdict, because the
+--                                     value is not this car's. The row keeps its three numbers: both apps drop the whole
+--                                     value when one of them is missing.
 --                                     A value stored before this column is read from the row's title, about 0.15 ms each.
 -- The four-argument rule is not touched, so no stored build class or class price changes. The board's live body is edited
 -- in place: the term must be there exactly once, or the migration stops. Safe to re-run.
@@ -59,7 +61,7 @@ COMMENT ON FUNCTION public.nuke_build_class_titles(text[]) IS
 
 ALTER TABLE public.hammer_predictions ADD COLUMN IF NOT EXISTS title_says text[];
 COMMENT ON COLUMN public.hammer_predictions.title_says IS
-  'What the lot''s title said when it was valued (nuke_build_class_rule title_says). Empty: read, none of these. NULL: valued before titles were read; the board then reads the title itself. When it names something, predicted_high is not used as a top; the middle still judges the size of a bid.';
+  'What the lot''s title said when it was valued (nuke_build_class_rule title_says). Empty: read, none of these. NULL: valued before titles were read; the board then reads the title itself. When it names something, the value is what ordinary cars bring, not this one: no top, no range, no verdict; the middle still judges the size of a bid.';
 GRANT SELECT (title_says) ON public.hammer_predictions TO anon, authenticated;
 
 DO $mig$
@@ -67,9 +69,10 @@ DECLARE
   v_def text := pg_get_functiondef('public.market_pulse_live()'::regprocedure);
   c_old constant text := '||jsonb_build_object(''bid_units'',coalesce((SELECT jsonb_object_agg(lot_url,unit) FROM active_units),''{}''::jsonb))';
   c_new constant text := c_old || E'\n'
-    '  -- Why a lot''s value has no top, by its address. The value may be filed under the board''s id or under the car''s.\n'
+    '  -- Lots whose title says they are not the ordinary car, by address: what ordinary ones bring and what differs. The value may be filed under the board''s id or under the car''s.\n'
     '  -- A value stored before titles were read is read here, from the title in the row.\n'
-    '  ||jsonb_build_object(''band_notes'',coalesce((SELECT jsonb_object_agg(rtrim(r.a->>10,''/''),''no top: ''||array_to_string(told.says,'', ''))\n'
+    '  ||jsonb_build_object(''band_notes'',coalesce((SELECT jsonb_object_agg(rtrim(r.a->>10,''/''),jsonb_build_object(\n'
+    '       ''basis'',''ordinary cars'',''reason'',array_to_string(told.says,'', ''),''middle'',r.a->13))\n'
     '     FROM rows r CROSS JOIN LATERAL (\n'
     '       SELECT coalesce(h.title_says,ARRAY(SELECT jsonb_array_elements_text(\n'
     '         public.nuke_build_class_rule(0,0,NULL,NULL::integer,coalesce(r.a->>11,''''))->''title_says''))) says FROM public.hammer_predictions h\n'

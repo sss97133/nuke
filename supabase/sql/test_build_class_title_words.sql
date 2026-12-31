@@ -2,7 +2,7 @@
 --   psql -X -v ON_ERROR_STOP=1 -d dm_refinement_title_words -f supabase/sql/test_build_class_title_words.sql
 -- Contract for 20261231061500_build_class_title_words.sql on the BaT board fixture, over the body live before it: titles
 -- that name a race car, replica, style build or engine swap are read, look-alikes are not; the rule's own answer is
--- unchanged; the board says why a top is set aside and keeps the value's numbers; a visitor can read it; a second run
+-- unchanged; the board says what ordinary cars bring and what differs, and keeps the value's numbers in the row; a visitor can read it; a second run
 -- changes nothing; the undo restores the body.
 \set ON_ERROR_STOP on
 \ir test_live_board_make_names.sql
@@ -84,10 +84,10 @@ SELECT public.refresh_market_pulse_live_snapshot();
 GRANT SELECT (vehicle_id, model_version, predicted_at, predicted_low, predicted_hammer, predicted_high, price_tier, comp_count) ON public.hammer_predictions TO anon;
 DO $$ DECLARE j jsonb := public.market_pulse_live(); BEGIN
   ASSERT (SELECT count(*) FROM public.hammer_predictions) = 10, 'the fixture has the five lots';
-  ASSERT j->'band_notes' = '{"https://bringatrailer.com/listing/current-1": "no top: engine swap",
-    "https://bringatrailer.com/listing/current-16": "no top: engine swap",
-    "https://bringatrailer.com/listing/relisted-200": "no top: race car, engine swap",
-    "https://bringatrailer.com/listing/relisted-217": "no top: style build"}', 'notes: ' || (j->'band_notes');
+  ASSERT j->'band_notes' = '{"https://bringatrailer.com/listing/current-1": {"basis": "ordinary cars", "reason": "engine swap", "middle": 200},
+    "https://bringatrailer.com/listing/current-16": {"basis": "ordinary cars", "reason": "engine swap", "middle": 200},
+    "https://bringatrailer.com/listing/relisted-200": {"basis": "ordinary cars", "reason": "race car, engine swap", "middle": 200},
+    "https://bringatrailer.com/listing/relisted-217": {"basis": "ordinary cars", "reason": "style build", "middle": 200}}', 'notes: ' || (j->'band_notes');
   ASSERT (SELECT jsonb_agg(v ORDER BY n) FROM jsonb_array_elements(j->'auctions') a, jsonb_array_elements(a) WITH ORDINALITY x(v, n)
     WHERE rtrim(a->>10, '/') = 'https://bringatrailer.com/listing/current-1' AND n BETWEEN 13 AND 17) = '[100, 200, 300, "b", 9]', 'the value keeps its numbers';
   ASSERT has_column_privilege('anon', 'public.hammer_predictions', 'title_says', 'SELECT')
