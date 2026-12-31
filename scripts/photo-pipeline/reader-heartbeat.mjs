@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 // subscription-frame-classifier-actions: the same frame reader on GitHub Actions (photo-keys.yml, job stages), so the two
 // hosts keep two rows (20261125171000) and the watch holds each to its own rule.
 export const READERS = ['subscription-document-reader', 'subscription-frame-classifier', 'fact-doubt-cycle', 'reconcile-receipt-work', 'answer-receipt-parts',
-  'subscription-frame-classifier-actions'];
+  'work-day-words', 'subscription-frame-classifier-actions'];
 // record_reader_heartbeat refuses a reading over 20 kB of jsonb text, which is longer than compact JSON (a space after
 // every ':' and ','); 12 kB compact stays under it.
 export const MAX_READING_BYTES = 12000;

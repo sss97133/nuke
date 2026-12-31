@@ -161,6 +161,10 @@ run_reader reconcile-receipt-work "$MAIN/scripts/receipt-work/reconcile-receipt-
 #    no vendor, price or dates). Capped per fire (RECEIPT_ANSWERS, default 6) and per day (claim_evidence_judgments hands out
 #    no more than evidence_judgment_daily_caps allows); answers land through answer_evidence_judgment.
 READER_PATH_FIRST="$HOME/.local/bin" run_reader answer-receipt-parts "$MAIN/scripts/receipt-work/answer-receipt-parts.mjs" --limit "${RECEIPT_ANSWERS:-6}"
+# 7. the words of work days (scripts/daily-receipt/synthesize-day.mjs): a day whose photographs were read after its title and
+#    description were written gets new ones, from those rows. work_session_words_due names the days, and work_session_words_land
+#    refuses words that go against the rows. At most 20 days in 24 hours (the due reader hands out no more).
+READER_PATH_FIRST="$HOME/.local/bin" run_reader work-day-words "$MAIN/scripts/daily-receipt/synthesize-day.mjs" --due "${DAY_WORDS:-2}"
 LAST_CLEAN="$FRAME_CLEAN"
 # fast fires run only after a full fire whose first reads ended clean; a full fire that holds them says so
 if [ "$LAST_CLEAN" -eq 1 ]; then rm -f "$FAST_HOLD"; else
