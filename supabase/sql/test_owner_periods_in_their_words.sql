@@ -274,6 +274,16 @@ SELECT public.fold_vehicle_ownership_periods_tick(60000, 7) AS t3 \gset
 SELECT pg_temp.ok('the second walk takes one page when there is no time, goes on while a third of the time lasts, and finds nothing to write', :one_page = 7
   AND (:'t3'::jsonb ->> 'pass')::int = 2 AND (:'t3'::jsonb ->> 'walked')::int > 7 AND (:'t3'::jsonb ->> 'rows')::int = 0);
 SELECT pg_temp.ok('from then on it is one page a run, however much time there is', (public.fold_vehicle_ownership_periods_tick(60000, 7) ->> 'walked')::int = 7);
+SELECT after_id AS place FROM public.listing_place_writer_cursors WHERE writer = 'fold_vehicle_ownership_periods' \gset
+-- a lot that ends now, on a car that takes its time
+BEGIN;
+SELECT pg_temp.lot(329, 329, 'w329', 'sold', (now() - interval '1 hour')::text, 369, 370);
+CREATE FUNCTION pg_temp.slow() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(0.05); RETURN NULL; END $$;
+CREATE TRIGGER t_slow AFTER INSERT ON public.vehicle_ownerships FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.slow();
+SELECT public.fold_vehicle_ownership_periods_tick(40, 7) AS t4 \gset
+SELECT pg_temp.ok('and none when what comes first has used up the time: that is kept, and the walk stays where it was', (:'t4'::jsonb ->> 'ended')::int = 1 AND (:'t4'::jsonb ->> 'rows')::int > 0
+  AND (:'t4'::jsonb ->> 'walked')::int = 0 AND (SELECT after_id = :'place'::uuid FROM public.listing_place_writer_cursors WHERE writer = 'fold_vehicle_ownership_periods'));
+ROLLBACK;
 
 -- 6. Who to ask ---------------------------------------------------------------------------------------------------------------------------------------
 INSERT INTO public.mv_model_family_names VALUES ('ford', 'mustang', pg_temp.u(6, 1), 'Mustang'), ('ford', 'bronco', pg_temp.u(6, 2), 'Bronco');

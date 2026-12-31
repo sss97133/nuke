@@ -46,7 +46,7 @@ DECLARE r record;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public.fold_vehicle_ownership_periods(uuid, integer, boolean, uuid[])', ARRAY['efa75719135911ad5cb93c4a0d89b7ad', 'c246e468f5d0ed83c2fbcdf23bf19ae6']),
-      ('public.fold_vehicle_ownership_periods_tick(integer, integer)', ARRAY['cee79a0341d3e8c01b520f649a0dcb7e', '0e7afdc1414ed276182903769a95cc6a']),
+      ('public.fold_vehicle_ownership_periods_tick(integer, integer)', ARRAY['cee79a0341d3e8c01b520f649a0dcb7e', '7f0f256693145559b174514b5bf70d9a']),
       ('public.vehicle_graph_edges(uuid)', ARRAY['5327cedb65c4ee644e212fd6a368e05c', '97866656bb6340f0aa940296cb5cc266'])) AS x (f, known) LOOP
     IF NOT coalesce((SELECT md5(p.prosrc) = ANY (r.known) FROM pg_proc p WHERE p.oid = to_regprocedure(r.f)), false) THEN
       RAISE EXCEPTION '%: the live body is not the one this was built from; build it again on that one', r.f;
@@ -411,6 +411,8 @@ BEGIN
   INSERT INTO public.listing_place_writer_cursors (writer, pass, updated_at) VALUES (c_writer, 0, now()) ON CONFLICT (writer) DO NOTHING;
   SELECT * INTO v_at FROM public.listing_place_writer_cursors c WHERE c.writer = c_writer FOR UPDATE;
   LOOP
+    -- What comes first can take a slow hour's whole time. Then it is kept, and the walk waits for the next run, instead of both being cut off at ten seconds.
+    EXIT WHEN p_ms > 0 AND clock_timestamp() > c_from + make_interval(secs => p_ms / 1000.0);
     v_page := clock_timestamp();
     r := public.fold_vehicle_ownership_periods(v_at.after_id, p_n, true);
     IF (r ->> 'done')::boolean THEN
