@@ -1,6 +1,6 @@
 -- Contract: 20261231142300_photo_file_place. A photo whose file lands goes in line; files are handed out uploads first and
 -- within the daily bytes; the way back, and a place the row lacks, are kept before a file may count as done; "clean" needs
--- the store's own word; only the owner reads the way back.
+-- the store's own word and no earlier version left; the file keeps its owner; only the owner reads the way back.
 -- The taught functions are tested on their real bodies in test_wrong_byte_image_holds, test_library_file_keys (the Mac
 -- intake and the phone's receipt) and test_receipt_file_content_key. Disposable PG17 only, invented rows only.
 \set ON_ERROR_STOP on
@@ -60,11 +60,13 @@ SELECT 'vehicle-photos', 'f/' || n || '.jpg', :'u', jsonb_build_object('size', 1
 SELECT t_assert((SELECT count(*) FROM photo_file_place_work) = 0 AND (SELECT count(*) FROM cron.job) = 2
   AND (SELECT failure_is_signal FROM job_registry WHERE jobname = 'photo-file-place-watch')
   AND NOT (SELECT failure_is_signal FROM job_registry WHERE jobname = 'photo-file-place'), 'applied twice: two registered jobs, an empty line');
+SELECT t_assert((SELECT config_value = '{"enabled": false, "daily_bytes": 5000000000}' FROM platform_config WHERE config_key = 'photo_file_place'), 'it starts switched off');
+UPDATE platform_config SET config_value = config_value || '{"enabled": true}' WHERE config_key = 'photo_file_place';
 
 -- who may do what
-SELECT t_assert((SELECT count(*) = 10 AND bool_and(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE'))
+SELECT t_assert((SELECT count(*) = 11 AND bool_and(NOT has_function_privilege('anon', p.oid, 'EXECUTE') AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE'))
   FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND (p.proname LIKE 'photo\_file\_%' OR p.proname IN ('photo_copy_matches', 'photo_first_etag'))),
-  'none of the ten functions answers a visitor or a signed-in account');
+  'none of the eleven functions answers a visitor or a signed-in account');
 SELECT t_assert(NOT has_table_privilege('anon', 'photo_file_place_cuts', 'SELECT') AND NOT has_table_privilege('anon', 'photo_file_place_work', 'SELECT')
   AND NOT has_table_privilege('authenticated', 'photo_file_place_work', 'SELECT') AND has_table_privilege('authenticated', 'photo_file_place_cuts', 'SELECT')
   AND NOT has_table_privilege('service_role', 'photo_file_place_cuts', 'INSERT, UPDATE, DELETE, TRUNCATE')
@@ -202,6 +204,49 @@ SELECT t_assert(photo_first_etag('vehicle-photos', 'f/5.jpg', '"' || md5('d5') |
   AND photo_first_etag('vehicle-photos', 'f/4.jpg', '"' || md5('c5') || '"') = '"' || md5('c5') || '"'
   AND photo_first_etag('vehicle-photos', 'f/5.jpg', NULL) IS NULL, 'the fingerprint a file landed with');
 
+-- The store keeps what is replaced: a file is its current version, and it is done only when nothing earlier is left.
+UPDATE storage.objects SET owner = :'u', version = 'first' WHERE name = 'f/11.jpg';
+SELECT photo_file_place_keep('vehicle-photos', 'f/11.jpg', t_read(11));
+UPDATE storage.objects SET archived_at = now() - interval '1 minute' WHERE name = 'f/11.jpg';
+INSERT INTO storage.objects (bucket_id, name, version, archived_at, is_delete_marker, metadata) VALUES
+  ('vehicle-photos', 'f/11.jpg', 'marker', now() - interval '2 minutes', true, NULL),
+  ('vehicle-photos', 'f/11.jpg', 'older', now() - interval '3 minutes', false, '{"size": 7, "eTag": "\"o\""}'),
+  ('vehicle-images', 'f/11.jpg', 'elsewhere', now(), false, '{"size": 7, "eTag": "\"o\""}'),
+  ('vehicle-photos', 'f/11.jpg', 'second', NULL, false, jsonb_build_object('size', 11000, 'eTag', '"' || md5('c11') || '"', 'mimetype', 'image/jpeg', 'cacheControl', '3600'));
+UPDATE photo_file_place_work SET due_at = CASE WHEN image_id = t_id(11) THEN now() - interval '1 minute' ELSE now() + interval '1 day' END;
+CREATE TEMP TABLE versions AS SELECT * FROM photo_file_place_next(20);
+SELECT t_assert((SELECT count(*) = 1 AND bool_and(byte_size = 11000 AND etag = '"' || md5('c11') || '"') FROM versions), 'four versions: handed out once, as the current one, and not taken as done');
+SELECT t_assert(t_refused($q$SELECT photo_file_place_keep('vehicle-photos', 'f/11.jpg', t_read(11))$q$, '%no longer the one%'), 'a version that was replaced is not the stored file');
+SELECT t_assert((SELECT owner = :'u' AND owner_id = :'u' FROM storage.objects WHERE version = 'second'), 'a run that stopped after the replacement: its owner is back');
+UPDATE storage.objects SET owner = NULL, owner_id = NULL WHERE version = 'second';
+SET ROLE service_role;
+SELECT t_assert(photo_file_place_replaced('vehicle-photos', 'f/11.jpg') = '{older,first}', 'the earlier versions, oldest first, without markers or another bucket''s');
+RESET ROLE;
+SELECT t_assert((SELECT owner = :'u' AND owner_id = :'u' FROM storage.objects WHERE version = 'second') AND (SELECT owner_id IS NULL FROM storage.objects WHERE version = 'older'),
+  'and the owner is put back, on the current one only');
+SELECT t_assert(NOT photo_file_place_settle('vehicle-photos', 'f/11.jpg', 'clean') AND NOT photo_file_place_settle('vehicle-photos', 'f/11.jpg', 'no_place')
+  AND photo_file_place_settle('vehicle-photos', 'f/11.jpg', 'waiting', 'stopped'), 'not done while the store keeps an earlier version');
+SELECT t_assert((SELECT state = 'waiting' FROM photo_file_place_work WHERE image_id = t_id(11)), 'it stays in line');
+DELETE FROM storage.objects WHERE bucket_id = 'vehicle-photos' AND version IN ('older', 'first');   -- the store moved them away
+UPDATE storage.objects SET owner = NULL, owner_id = NULL WHERE version = 'second';
+SELECT t_assert(photo_file_place_settle('vehicle-photos', 'f/11.jpg', 'clean'), 'done when nothing earlier is left');
+SELECT t_assert((SELECT owner_id = :'u' FROM storage.objects WHERE version = 'second'), 'with its owner');
+
+-- exactly the owner it had: none stays none, and somebody else's later upload is theirs
+UPDATE storage.objects SET owner_id = NULL WHERE name = 'f/4.jpg';
+SELECT photo_file_place_keep('vehicle-photos', 'f/4.jpg', t_read(4));
+SELECT t_assert(photo_file_place_replaced('vehicle-photos', 'f/4.jpg') IS NULL AND (SELECT owner IS NULL AND owner_id IS NULL FROM storage.objects WHERE name = 'f/4.jpg'), 'a file without an owner stays without one');
+UPDATE storage.objects SET owner_id = :'v' WHERE version = 'second';
+SELECT photo_file_place_replaced('vehicle-photos', 'f/11.jpg');
+SELECT t_assert((SELECT owner_id = :'v' FROM storage.objects WHERE version = 'second'), 'an owner that is there is not changed');
+
+-- a file that was deleted is not there, whatever the store still keeps of it
+UPDATE storage.objects SET archived_at = now() WHERE version = 'second';
+INSERT INTO storage.objects (bucket_id, name, version, is_delete_marker) VALUES ('vehicle-photos', 'f/11.jpg', 'gone', true);
+UPDATE photo_file_place_work SET state = 'waiting', due_at = now() - interval '1 minute' WHERE image_id = t_id(11);
+SELECT t_assert((SELECT count(*) = 1 AND bool_and(byte_size IS NULL) FROM photo_file_place_next(20)), 'a deleted file has no size');
+SELECT t_assert((SELECT owner_id IS NULL FROM storage.objects WHERE version = 'gone'), 'and its marker gets no owner');
+
 -- a taught function this file was not written for stops the whole migration
 CREATE OR REPLACE FUNCTION public.receipt_file_content_key(text) RETURNS text LANGUAGE plpgsql AS $$ BEGIN RETURN 'something else'; END $$;
 DELETE FROM platform_config;
@@ -218,5 +263,5 @@ UPDATE photo_file_place_work SET due_at = now() - interval '1 minute' WHERE imag
 \ir ../rollbacks/20261231142300_photo_file_place_down.sql
 INSERT INTO vehicle_images (id, user_id, image_url) VALUES (t_id(60), :'u', t_url(60));
 SELECT t_assert(NOT EXISTS (SELECT FROM cron.job) AND NOT EXISTS (SELECT FROM photo_file_place_work WHERE image_id = t_id(60)) AND (SELECT count(*) FROM photo_file_place_next(20)) = 0
-  AND (SELECT count(*) FROM photo_file_place_cuts) = 3 AND photo_copy_matches(t_sha('c5'), t_sha('o5')), 'undo stops the line and keeps the way back');
+  AND (SELECT count(*) FROM photo_file_place_cuts) = 5 AND photo_copy_matches(t_sha('c5'), t_sha('o5')), 'undo stops the line and keeps the way back');
 SELECT 'test_photo_file_place: ok' AS result;

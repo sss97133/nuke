@@ -1,8 +1,8 @@
 -- Undo of 20261231142300_photo_file_place: nothing goes in line and no file is handed out any more.
 --
 -- Kept on purpose, because files without their place are in the store: photo_file_place_cuts (the only way back to the
--- original files), photo_copy_matches, photo_first_etag and the readers that ask them, and photo_file_place_settle, which
--- the way back reports to. If the original files have to return, do that first, one file at a time: derive-image-exif,
+-- original files), photo_copy_matches, photo_first_etag and the readers that ask them, and photo_file_place_replaced and
+-- photo_file_place_settle, which the way back calls. If the original files have to return, do that first, one file at a time: derive-image-exif,
 -- mode "place", put_back with write.
 BEGIN;
 SET LOCAL lock_timeout = '3s';

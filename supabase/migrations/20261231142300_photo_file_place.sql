@@ -14,9 +14,11 @@
 -- photo_file_place_look_back put in line. Cron photo-file-place-watch fails when an upload was not dealt with in a day.
 --
 -- One file: read it; keep what will be blanked, and put its place on a row that has none (photo_file_place_keep); replace the
--- file; take it as done only when the store holds the new one (photo_file_place_settle).
+-- file; give the new one the owner the old one had, and move the versions the store keeps of the old one to the private
+-- bucket masters, under photo-files/ (photo_file_place_replaced names them); take the file as done only when the store holds
+-- the new one and no earlier version (photo_file_place_settle).
 --
--- What stays: the file's length, its picture, and the row's file_hash, which is the original's because the phone matches on
+-- What stays: the file's length, its picture, its owner, and the row's file_hash, which is the original's because the phone matches on
 -- it. A reader that compares a stored file with its original asks photo_copy_matches (hashes) or photo_first_etag
 -- (fingerprints). Taught here: hold_wrong_byte_images, ingest_image_identity_first, capture_upload_appearance and
 -- receipt_file_content_key. Outside the database: check-image-vehicle-match and uploadLibraryBytes.
@@ -65,6 +67,8 @@ CREATE TABLE IF NOT EXISTS public.photo_file_place_cuts (
   clean_md5 text NOT NULL CHECK (clean_md5 ~ '^[0-9a-f]{32}$'),
   byte_size bigint NOT NULL CHECK (byte_size > 0),
   cuts jsonb NOT NULL CHECK (jsonb_typeof(cuts) = 'array' AND jsonb_array_length(cuts) > 0),
+  original_owner uuid,
+  original_owner_id text,
   latitude numeric(10,8),
   longitude numeric(11,8),
   recorded_at timestamptz NOT NULL DEFAULT now(),
@@ -76,6 +80,7 @@ COMMENT ON TABLE public.photo_file_place_cuts IS
   'The way back: for each stored file whose place was blanked, the old bytes and where they stood, so the original can be made again bit for bit. Read by its owner only. Written by photo_file_place_keep before the file is replaced; rows are never changed.';
 COMMENT ON COLUMN public.photo_file_place_cuts.cuts IS '[{"at": offset in the file, "was": the old bytes, base64}]';
 COMMENT ON COLUMN public.photo_file_place_cuts.original_etag IS 'storage.objects metadata eTag of the file that was read, as it stood';
+COMMENT ON COLUMN public.photo_file_place_cuts.original_owner_id IS 'storage.objects owner_id (and owner) of the file that was read; the file that replaces it gets the same, empty when it was empty';
 
 ALTER TABLE public.photo_file_place_work ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.photo_file_place_cuts ENABLE ROW LEVEL SECURITY;
@@ -196,17 +201,19 @@ CREATE OR REPLACE FUNCTION public.photo_file_place_keep(p_bucket text, p_name te
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_owner uuid;
+  held record;
 BEGIN
   SELECT w.user_id INTO v_owner FROM public.photo_file_place_work w
    WHERE w.bucket_id = p_bucket AND w.object_name = p_name ORDER BY w.added_at, w.image_id LIMIT 1;
   IF v_owner IS NULL THEN RAISE EXCEPTION 'this file is not in line'; END IF;
-  PERFORM FROM storage.objects o
-    WHERE o.bucket_id = p_bucket AND o.name = p_name AND o.metadata->>'eTag' = p_read->>'original_etag';
+  SELECT o.owner, o.owner_id INTO held FROM storage.objects o
+    WHERE o.bucket_id = p_bucket AND o.name = p_name AND o.archived_at IS NULL AND o.metadata->>'eTag' = p_read->>'original_etag';
   IF NOT FOUND THEN RAISE EXCEPTION 'the stored file is no longer the one that was read'; END IF;
   INSERT INTO public.photo_file_place_cuts (bucket_id, object_name, original_sha256, clean_sha256, user_id, original_etag,
-         clean_md5, byte_size, cuts, latitude, longitude)
+         clean_md5, byte_size, cuts, original_owner, original_owner_id, latitude, longitude)
   VALUES (p_bucket, p_name, p_read->>'original_sha256', p_read->>'clean_sha256', v_owner, p_read->>'original_etag',
-          p_read->>'clean_md5', (p_read->>'byte_size')::bigint, p_read->'cuts', (p_read->>'latitude')::numeric, (p_read->>'longitude')::numeric)
+          p_read->>'clean_md5', (p_read->>'byte_size')::bigint, p_read->'cuts', held.owner, held.owner_id,
+          (p_read->>'latitude')::numeric, (p_read->>'longitude')::numeric)
   ON CONFLICT (bucket_id, object_name, original_sha256, clean_sha256) DO NOTHING;
   PERFORM FROM public.photo_file_place_cuts c
     WHERE c.bucket_id = p_bucket AND c.object_name = p_name AND c.original_sha256 = p_read->>'original_sha256'
@@ -215,14 +222,33 @@ BEGIN
   PERFORM public.photo_file_place_to_rows(p_bucket, p_name);
 END $fn$;
 
+-- After a file was replaced: the new one gets the owner the old one had. Returns the earlier versions the store still keeps
+-- of it, for the caller to move to the private bucket; null when there is none.
+CREATE OR REPLACE FUNCTION public.photo_file_place_replaced(p_bucket text, p_name text)
+RETURNS text[] LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $fn$
+  WITH had AS (
+    SELECT c.original_owner, c.original_owner_id FROM public.photo_file_place_cuts c
+     WHERE c.bucket_id = p_bucket AND c.object_name = p_name ORDER BY c.recorded_at DESC LIMIT 1
+  ), owned AS (
+    UPDATE storage.objects o SET owner = h.original_owner, owner_id = h.original_owner_id FROM had h
+     WHERE o.bucket_id = p_bucket AND o.name = p_name AND o.archived_at IS NULL AND o.is_delete_marker IS NOT TRUE
+       AND o.owner IS NULL AND o.owner_id IS NULL AND h.original_owner_id IS NOT NULL
+  )
+  SELECT array_agg(o.version ORDER BY o.archived_at) FROM storage.objects o
+   WHERE o.bucket_id = p_bucket AND o.name = p_name AND o.archived_at IS NOT NULL AND o.is_delete_marker IS NOT TRUE
+$fn$;
+
 -- What became of a file. "clean" is taken only when the store holds the new file: by its fingerprint, or by the hash of the
--- file read back. Returns false when it does not, and changes nothing.
+-- file read back. Neither "clean" nor "no_place" is taken while the store keeps an earlier version. Returns false when it is
+-- not taken, and changes nothing but the owner.
 CREATE OR REPLACE FUNCTION public.photo_file_place_settle(
   p_bucket text, p_name text, p_state text, p_reason text DEFAULT NULL, p_bytes bigint DEFAULT NULL, p_sha256 text DEFAULT NULL)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $fn$
 DECLARE
   v_state text := p_state;
 BEGIN
+  IF p_state IN ('clean', 'no_place') AND public.photo_file_place_replaced(p_bucket, p_name) IS NOT NULL THEN RETURN false; END IF;
+  -- from here on the store holds one version of the file
   IF p_state IN ('clean', 'no_place') AND EXISTS (
     SELECT FROM public.photo_file_place_cuts c
       JOIN storage.objects o ON o.bucket_id = c.bucket_id AND o.name = c.object_name
@@ -254,7 +280,7 @@ BEGIN
   SELECT c.config_value INTO v_config FROM public.platform_config c WHERE c.config_key = 'photo_file_place';
   IF (v_config->>'enabled')::boolean IS NOT TRUE THEN RETURN; END IF;
 
-  -- a file that already is the one on record needs no reading
+  -- a file that already is the one on record needs no reading, unless an earlier version is left
   FOR r IN
     SELECT DISTINCT w.bucket_id AS bucket, w.object_name AS name
       FROM public.photo_file_place_work w
@@ -286,7 +312,7 @@ BEGIN
   ), sized AS (
     SELECT f.*, o.metadata AS held, coalesce((o.metadata->>'size')::bigint, 0) AS size,
            sum(coalesce((o.metadata->>'size')::bigint, 0)) OVER (ORDER BY f.upload DESC, f.shown DESC, f.at_spot DESC, f.due, f.bucket, f.name) AS upto
-      FROM files f LEFT JOIN storage.objects o ON o.bucket_id = f.bucket AND o.name = f.name
+      FROM files f LEFT JOIN storage.objects o ON o.bucket_id = f.bucket AND o.name = f.name AND o.archived_at IS NULL
   ), took AS (
     -- one run reads about 40 MB; the first file always goes, however large
     UPDATE public.photo_file_place_work w
@@ -323,12 +349,12 @@ END $fn$;
 
 REVOKE ALL ON FUNCTION public.photo_file_address(text), public.photo_copy_matches(text, text), public.photo_first_etag(text, text, text),
   public.photo_file_place_line_up(), public.photo_file_place_look_back(uuid, timestamptz, uuid, integer), public.photo_file_place_to_rows(text, text),
-  public.photo_file_place_keep(text, text, jsonb), public.photo_file_place_settle(text, text, text, text, bigint, text),
-  public.photo_file_place_next(integer), public.photo_file_place_watch() FROM PUBLIC, anon, authenticated;
+  public.photo_file_place_keep(text, text, jsonb), public.photo_file_place_replaced(text, text),
+  public.photo_file_place_settle(text, text, text, text, bigint, text), public.photo_file_place_next(integer), public.photo_file_place_watch() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.photo_copy_matches(text, text), public.photo_first_etag(text, text, text),
   public.photo_file_place_look_back(uuid, timestamptz, uuid, integer), public.photo_file_place_keep(text, text, jsonb),
-  public.photo_file_place_settle(text, text, text, text, bigint, text), public.photo_file_place_next(integer),
-  public.photo_file_place_watch() TO service_role;
+  public.photo_file_place_replaced(text, text), public.photo_file_place_settle(text, text, text, text, bigint, text),
+  public.photo_file_place_next(integer), public.photo_file_place_watch() TO service_role;
 
 -- The readers that compare a stored file with its original ask the two functions above. Only the comparison changes.
 DO $teach$
@@ -353,8 +379,8 @@ BEGIN
 END $teach$;
 
 INSERT INTO public.platform_config (config_key, config_value, description)
-VALUES ('photo_file_place', '{"enabled": true, "daily_bytes": 5000000000}',
-  'derive-image-exif, mode place: enabled false hands out nothing; daily_bytes holds the stored photos read in a day (UTC), uploads go first and outside it')
+VALUES ('photo_file_place', '{"enabled": false, "daily_bytes": 5000000000}',
+  'derive-image-exif, mode place: enabled false hands out nothing (it starts that way, for a first hand-checked run); daily_bytes holds the stored photos read in a day (UTC), uploads go first and outside it')
 ON CONFLICT (config_key) DO NOTHING;
 
 DO $job$

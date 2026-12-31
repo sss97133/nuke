@@ -32,7 +32,8 @@
 // taken_at, a clock or GPS. A live run needs granted_by. Revert: capture_exif_complete_revert_v1(user, run_id).
 //
 // Mode "place" (20261231142300): the stored file goes on without the place it was taken; the row keeps it. The service key
-// only. POST { mode: "place", limit? (<= 20) } examines the files the database hands out (placeRun.ts, place.ts).
+// only. POST { mode: "place", limit? (<= 20) } examines the files the database hands out (placeRun.ts, place.ts); a version
+// the store kept of a replaced file moves to the private bucket masters.
 // POST { mode: "place", put_back: { bucket_id, object_name }, write? (default false) } proves the way back for one file
 // and, with write, puts the original back.
 
@@ -226,6 +227,15 @@ async function place(admin: any, body: Record<string, any>) {
       const res = await fetch(address(f), { method: "PUT", headers, body: bytes as BodyInit });
       await res.body?.cancel();
       if (!res.ok) throw new Error(`the store answered ${res.status} to the replacement`);
+    },
+    async setAside(f, version) {
+      const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/storage/v1/object/move`, {
+        method: "POST", headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ bucketId: f.bucket_id, sourceKey: f.object_name, sourceVersionId: version, destinationBucket: "masters",
+          destinationKey: `photo-files/${f.bucket_id}/${f.object_name}/${version}` }),
+      });
+      await res.body?.cancel();
+      if (!res.ok) throw new Error(`the store answered ${res.status} to the move of an earlier version`);
     },
   };
   if (!body.put_back) return { mode: "place", files: await placeRun(deps, Math.min(Math.max(Number(body.limit) || 10, 1), 20)) };

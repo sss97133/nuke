@@ -8,9 +8,12 @@ function ok(cond: unknown, msg: string) { if (!cond) throw new Error(msg); }
 const md5 = (b: Uint8Array) => createHash("md5").update(b).digest("hex");
 const PLACE = () => jpeg(app1(tiff(true, [gps()])));
 
-/** One file in a pretend store. `stop` makes one step fail; `parts` stores the new file without a plain fingerprint. */
-function pretend(bytes: Uint8Array, opt: { stop?: string; parts?: boolean; rowPlace?: boolean; size?: number | null; loseWrite?: boolean } = {}) {
-  let stored = bytes.slice(), etag = `"${md5(bytes)}"`;
+/** One file in a pretend store. `stop` makes one step fail; `parts` stores the new file without a plain fingerprint;
+ *  `earlier` are versions the store already keeps of it, and with `versions` it keeps what is replaced as well. */
+interface Pretend { stop?: string; parts?: boolean; rowPlace?: boolean; size?: number | null; loseWrite?: boolean; versions?: boolean; earlier?: string[] }
+function pretend(bytes: Uint8Array, opt: Pretend = {}) {
+  let stored = bytes.slice(), etag = `"${md5(bytes)}"`, owner: string | null = "person", writes = 0;
+  const earlier = opt.earlier ?? [];
   const steps: string[] = [], settled: Record<string, unknown>[] = [];
   // deno-lint-ignore no-explicit-any
   let kept: any = null;
@@ -24,7 +27,9 @@ function pretend(bytes: Uint8Array, opt: { stop?: string; parts?: boolean; rowPl
       steps.push(step === "settle" ? `settle ${args.p_state}` : step);
       if (opt.stop === step) throw new Error("stopped");
       if (step === "keep") kept = structuredClone(args.p_read);
+      if (step === "replaced") { if (kept) owner ??= "person"; return earlier.length ? earlier.slice() : null; }
       if (step === "settle") {
+        if ((args.p_state === "clean" || args.p_state === "no_place") && earlier.length) return false;
         if (args.p_state === "clean" && !(kept && (etag === `"${kept.clean_md5}"` || kept.clean_sha256 === args.p_sha256))) return false;
         settled.push(args);
         return true;
@@ -36,16 +41,24 @@ function pretend(bytes: Uint8Array, opt: { stop?: string; parts?: boolean; rowPl
     async put(_f, b) {
       steps.push("put");
       if (opt.stop === "put") throw new Error("the store answered 500 to the replacement");
-      if (!opt.loseWrite) { stored = b.slice(); etag = opt.parts ? '"x-2"' : `"${md5(b)}"`; }
+      if (opt.loseWrite) return;
+      if (opt.versions) earlier.push(`v${writes++}`);
+      stored = b.slice(); etag = opt.parts ? '"x-2"' : `"${md5(b)}"`; owner = null;   // a service key has no person behind it
+    },
+    // deno-lint-ignore require-await
+    async setAside(_f, version) {
+      steps.push(`aside ${version}`);
+      if (opt.stop === "aside") throw new Error("the store answered 500 to the move of an earlier version");
+      earlier.splice(earlier.indexOf(version), 1);
     },
   };
-  return { deps, file, steps, settled, stored: () => stored, kept: () => kept };
+  return { deps, file, steps, settled, earlier, opt, stored: () => stored, kept: () => kept, owner: () => owner };
 }
 
 Deno.test("read, keep, replace, confirm: in that order", async () => {
   const original = PLACE(), p = pretend(original);
   ok(JSON.stringify(await placeRun(p.deps, 10)) === '{"clean":1}', "clean");
-  ok(p.steps.join() === "get,keep,put,settle clean", p.steps.join());
+  ok(p.steps.join() === "get,keep,put,replaced,settle clean" && p.owner() === "person", p.steps.join());
   const k = p.kept();
   ok(k.original_sha256 === await sha256(original) && k.clean_sha256 === await sha256(p.stored()) && k.clean_md5 === md5(p.stored()), "hashes");
   ok(k.latitude === 12.5 && k.original_etag === p.file.etag && k.byte_size === original.length, "record");
@@ -63,7 +76,7 @@ Deno.test("no record, no replacement; a refused replacement is tried again later
 Deno.test("a file stored in parts is read back; one the store did not take is not called clean", async () => {
   const p = pretend(PLACE(), { parts: true });
   ok(JSON.stringify(await placeRun(p.deps, 1)) === '{"clean":1}', "clean after reading back");
-  ok(p.steps.join() === "get,keep,put,settle clean,get,settle clean", p.steps.join());
+  ok(p.steps.join() === "get,keep,put,replaced,settle clean,get,settle clean", p.steps.join());
   const q = pretend(PLACE(), { loseWrite: true });
   ok(JSON.stringify(await placeRun(q.deps, 1)) === '{"failed":1}' && q.settled.at(-1)!.p_state === "waiting", q.steps.join());
 });
@@ -72,11 +85,11 @@ Deno.test("nothing to take out: the head settles a large file, a row with a plac
   const none = jpeg(app1(tiff(true, [[0x010f, 2, "Invented"]])));
   const large = new Uint8Array(300_000); large.set(none);
   const p = pretend(large, { rowPlace: false });
-  ok(JSON.stringify(await placeRun(p.deps, 1)) === '{"no_place":1}' && p.steps.join() === "get head,settle no_place", p.steps.join());
+  ok(JSON.stringify(await placeRun(p.deps, 1)) === '{"no_place":1}' && p.steps.join() === "get head,replaced,settle no_place", p.steps.join());
   ok(p.settled[0].p_bytes === 262144, "only the head is counted");
   const q = pretend(large, { rowPlace: true });
   await placeRun(q.deps, 1);
-  ok(q.steps.join() === "get,settle no_place", q.steps.join());
+  ok(q.steps.join() === "get,replaced,settle no_place", q.steps.join());
   // the head of this one holds a place: read whole and taken out
   const place = new Uint8Array(300_000); place.set(PLACE());
   const r = pretend(place, { rowPlace: false });
@@ -96,6 +109,23 @@ Deno.test("a missing file, a short or old read and a layout that is refused are 
   ok(JSON.stringify(await placeRun(odd.deps, 1)) === '{"left_alone":1}' && odd.settled[0].p_reason === "video inside" && !odd.steps.includes("put"), odd.steps.join());
 });
 
+Deno.test("what the store kept of a file is moved before the file counts as done; a move that failed is finished later", async () => {
+  const p = pretend(PLACE(), { versions: true, earlier: ["older"] });
+  ok(JSON.stringify(await placeRun(p.deps, 1)) === '{"clean":1}', p.steps.join());
+  ok(p.steps.join() === "get,keep,put,replaced,aside older,aside v0,settle clean" && !p.earlier.length, p.steps.join());
+  const q = pretend(PLACE(), { versions: true, stop: "aside" });
+  ok(JSON.stringify(await placeRun(q.deps, 1)) === '{"failed":1}' && q.settled.at(-1)!.p_state === "waiting" && q.earlier.length === 1, q.steps.join());
+  ok(q.owner() === "person", "the owner is back at once, before anything is moved");
+  // the next run finds the new file
+  q.opt.stop = undefined; q.steps.length = 0; q.file.etag = `"${md5(q.stored())}"`;
+  ok(JSON.stringify(await placeRun(q.deps, 1)) === '{"no_place":1}' && !q.earlier.length, q.steps.join());
+  ok(q.steps.join() === "get,replaced,aside v0,settle no_place", q.steps.join());
+  // the store says something is left although nothing was named: not done
+  const r = pretend(jpeg(), { earlier: ["older"] });
+  r.deps.setAside = () => Promise.resolve();
+  ok(JSON.stringify(await placeRun(r.deps, 1)) === '{"failed":1}', "not done while something is left");
+});
+
 Deno.test("the way back: proven without writing, written only when asked, never from another file", async () => {
   const original = PLACE(), p = pretend(original);
   await placeRun(p.deps, 1);
@@ -103,6 +133,7 @@ Deno.test("the way back: proven without writing, written only when asked, never 
   ok(dry.original_again && !dry.written && await sha256(p.stored()) === p.kept().clean_sha256, "proven, nothing written");
   const wet = await giveBack(p.deps, p.file, p.kept(), true);
   ok(wet.written && await sha256(p.stored()) === await sha256(original) && p.settled.at(-1)!.p_state === "put_back", "the original is back");
+  ok(p.owner() === "person", "and its owner");
   const twice = await giveBack(p.deps, p.file, p.kept(), true);
   ok(!twice.stored_file_is_the_clean_one && !twice.written, "not from a file that is not the clean one");
 });
