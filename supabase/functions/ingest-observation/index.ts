@@ -30,7 +30,8 @@ import { ingestWireResistanceReference, WIRE_RESISTANCE_MODE, WIRE_RESISTANCE_ME
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.3";
 import { normalizeVin } from "../_shared/urlNormalization.ts";
 import { FINANCIAL_EVIDENCE_MODE, financialActor, ingestFinancialEvidence } from "./financialEvidence.ts";
-import { requireWriteAuth, authenticateWriter } from "../_shared/writeGuard.ts";
+import { requireWriteAuth, authenticateWriter, writeAuthResponse } from "../_shared/writeGuard.ts";
+import { submitterOf } from "../_shared/submitter.ts";
 import { checkRateLimit, getClientIp } from "../_shared/rateLimit.ts";
 import { validateObservationProperty, isSupportedImagePropertyKey, isImageReadingKey, isPhysicalReadingKey, cachedImagePropertySourceId } from "./imageProperties.ts";
 import { prepareComponentEvidence, componentReadingSelector, COMPONENT_PRESENCE_PROPERTY, COMPONENT_READING_METHOD,
@@ -98,6 +99,8 @@ interface ObservationInput {
     url?: string;
   };
   observer_raw?: Record<string, unknown>;
+  /** Whose row this is, said by a writer that holds the service key. Anyone else's row is their own (_shared/submitter.ts). */
+  submitted_by_user_id?: string;
   extractor_id?: string;
   extraction_metadata?: Record<string, unknown>;
   /** LLM provenance — which model produced this observation */
@@ -259,13 +262,19 @@ async function deriveArchivedSale(supabase: any, selectors: ObservationInput) {
 
 /**
  * What the duplicate check compares: the input without what its carrier began to add on 2026-12-15. The connector already
- * sent {via, user_id} and now names the agent; the events API sent nothing. So the same observation sent again, by the
- * person's other agent or after that day, is a replay.
+ * sent {via, user_id} and now names the agent; the events API sent nothing. So the same observation sent again by the
+ * person's other agent is a replay. Whose row it is always counts: the same words from two people are two rows, and nobody
+ * is answered with somebody else's.
  */
-function withoutCarrier(input: ObservationInput): ObservationInput {
-  const { agent: _agent, ...observer } = input.observer_raw ?? {};
-  if (observer.via === "api-v1-events") return { ...input, observer_raw: undefined };
-  return observer.via === "mcp-connector" ? { ...input, observer_raw: observer } : input;
+function comparedInput(input: ObservationInput, submitter: string | null): ObservationInput {
+  let compared: unknown = input.observer_raw;
+  const { agent: _agent, ...carried } = input.observer_raw ?? {};
+  if (carried.via === "api-v1-events") compared = undefined;
+  else if (carried.via === "mcp-connector") compared = carried;
+  if (submitter) {
+    compared = { ...(compared && typeof compared === "object" ? compared : { observer: compared }), user_id: submitter };
+  }
+  return { ...input, observer_raw: compared as ObservationInput["observer_raw"] };
 }
 
 // deno-lint-ignore no-explicit-any
@@ -1004,23 +1013,21 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
       }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
 
-    // Writes are never anonymous — except the share-page verdict argued above.
-    const denied = await requireWriteAuth(req, {
-      allowAnonymous: () => allowShareVerdict(supabase, req, input),
-    });
-    if (denied) return denied;
+    // Writes are never anonymous — except the share-page verdict argued above. One verdict says whether the call may write and whose the
+    // row is: it lands with its sender or not at all, because filed as nobody's it would be open to everyone.
+    const sender = await authenticateWriter(req, { allowAnonymous: () => allowShareVerdict(supabase, req, input) });
+    if (!sender.ok) return writeAuthResponse(sender, corsHeaders);
 
-    // Who filed a fact and with which agent is read from observer_raw via, user_id and agent (agent_usage_tick). The
-    // connector and the events API state them and call with the service key; anyone signed in may call here, and from
-    // them it would be a claim about somebody else's account.
+    // Whose row it is, and with which agent they filed it, is read from submitted_by_user_id and from observer_raw via,
+    // user_id and agent (agent_usage_tick). The connector and the events API state them and call with the service key;
+    // anyone signed in may call here, and from them it would be a claim about somebody else's account.
     const observer = input.observer_raw;
-    if (observer && typeof observer === "object" && ("via" in observer || "agent" in observer)) {
-      const writer = await authenticateWriter(req);
-      if (!writer.ok || writer.caller.kind !== "service_role") {
-        const { via: _via, agent: _agent, ...own } = observer;
-        input.observer_raw = own;
-      }
+    if (sender.caller.kind !== "service_role" && observer && typeof observer === "object" &&
+        ["via", "agent", "user_id", "submitted_by_user_id"].some((claim) => claim in observer)) {
+      const { via: _via, agent: _agent, user_id: _user, submitted_by_user_id: _sender, ...own } = observer;
+      input.observer_raw = own;
     }
+    const submitter = submitterOf(sender.caller, input);
 
     if (input.source_comment_id !== undefined &&
         (typeof input.source_comment_id !== "string" ||
@@ -1173,7 +1180,7 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
     // Bug fix 2026-05-24: previously two observations with same source/kind but different
     // vehicle_id collapsed into one row; cross-vehicle reuse of an observation_id was
     // returned to callers. See ISSUES.md "[MEDIUM] ingest-observation dedup ignores vehicle_id".
-    const contentHash = await observationContentHash(withoutCarrier(input));
+    const contentHash = await observationContentHash(comparedInput(input, submitter));
 
     // Check for duplicate
     const protectedColumns = "id,vehicle_id,ingested_at,structured_data,source_snapshot_id,kind,is_superseded,source_id,extraction_method,extractor_id,raw_source_ref,source_identifier,source_url,observed_at,observed_at_basis,source_event_time_precision,source_event_at,subject_type,subject_id";
@@ -1387,6 +1394,8 @@ Deno.serve(async function handleObservation(req, internal?: unknown) {
         confidence_score: confidenceScore,
         confidence_factors: confidenceFactors,
         observer_raw: input.observer_raw,
+        // In this write, never a later one: row security closes the row by it.
+        ...(submitter ? { submitted_by_user_id: submitter } : {}),
         extractor_id: input.extractor_id,
         extraction_metadata: input.extraction_metadata,
         // Scheduling is operational state, not part of the source testimony.

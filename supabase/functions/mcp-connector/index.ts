@@ -21,6 +21,7 @@ import { noteUsage, openUsage, reportUsage, type UsageNote } from "../_shared/ap
 import { serviceInvoker } from "./advisor/instant_ingest.ts";
 import { hintedVehicle, type VehicleHint } from "./hintedVehicle.ts";
 import { findVinHolder } from "../_shared/vinHolder.ts";
+import { publicClient } from "../_shared/vehicleReader.ts";
 import { callerRelayHeaders, scopedObservation, scopedPhotoIngest } from "./callerRelay.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import {
@@ -6395,6 +6396,7 @@ async function handleJsonRpc(body: JsonRpcRequest, chatgptSurface = false, calle
 // same Supabase + edge proxy deps the full connector uses.
 initAdvisorHandlers({
   sb: () => getSupabase(),
+  visitor: publicClient,
   callEdgeApi,
   // T6: evaluate_listing lands a missing BaT lot through extract-bat-core (service role, ~10 s budget).
   invokeFunction: serviceInvoker(SUPABASE_URL, SERVICE_ROLE_KEY),
