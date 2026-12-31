@@ -8,7 +8,7 @@
 **Client:** the client (contact in the DB). **Builder:** NUKE LTD, Boulder City NV. **Wiring sub:** Desert Performance (same address).
 **Build value:** four client invoices Oct 2023 → Mar 2025 (Inv. 1–4; amounts in the DB). This is a paid client build, not a project.
 
-**Last updated:** 2026-11-26 (source and calculation-status correction; historical decisions retained).
+**Last updated:** 2026-12-31 (item 0al: the live rows lead, and which rows below have changed since).
 
 ---
 
@@ -18,14 +18,14 @@ These are settled. Do not re-propose alternatives unless Skylar reopens.
 
 | Decision | Locked | Source |
 |---|---|---|
-| Wire spec: **Tefzel only** (no TXL, no marine substitute for 4 AWG) | 2026-05-11 | Skylar verbal: "ONLY TEFZEL" |
+| Wire spec: **Tefzel only** (no TXL, no marine substitute for 4 AWG); since 2026-10-26 the battery cables are the one exception (0al) | 2026-05-11 | Skylar verbal: "ONLY TEFZEL" |
 | ~~12–22 AWG: M22759/32~~ → **12–20 AWG: M22759/32; 22 AWG: M22759/16-22** (MoTeC's spec; /32-22 at 1.09 mm OD is under the 1.20 mm GT150 seal minimum, so sealed plugs wouldn't seal). Owner approved with the pick-up plan 2026-09-26 | 2026-05-11 → 2026-09-26 | `K5_wire_spec_and_costs.md` Job 3; canon ch.16 §1.5 reversal; receipt `2026-09-26_dave-sheet-alignment-22awg-m22759-16-dossiers.md` |
 | 4–10 AWG: M22759/16 | 2026-05-11 | M22759/32 maxes at 12 AWG; LS3-Marine spec |
 | Supplier: ProWire USA (primary), RaceSpec (reference pricing) | 2026-04-05 | `K5_wire_spec_and_costs.md` |
 | ECU: MoTeC M130 (34+26 Superseal) | locked | `motec_m1_hardware_techspec.pdf` |
-| PDM: MoTeC PDM30 | locked | confirmed throughout docs |
+| PDM: MoTeC PDM30 in the cab, and since 2026-09-30 a sealed PDM32 in the engine bay (0al) | locked | confirmed throughout docs |
 | Engine: GM LS3 6.2L Gen-IV | locked | `Marine_LS3_6.2L_Specs.pdf` |
-| Intake: Holley 300-131 | locked | install doc IMG_9324 |
+| Intake: ~~Holley 300-131~~ → **Holley 300-129**, the number cast into the manifold on the engine | locked; number corrected 2026-12-31 | photo `c1062a55-66b9-4d23-bace-0a036f75c462`; was read off install doc IMG_9324; receipt `2026-12-31_loads-ends-grounds-sizes.md` |
 | ~~Throttle body: 90mm DBW (GM 12605109)~~ → **Throttle body: DBW GM 12699160** (Skylar ref "for 22-23 Silverado 2500"), mounted where the carb would be. Cut list #4c–#4f pin letters came from 12605109 — re-derive against the 12699160 connector before terminating | 2026-09-24 | Skylar, Gemini thread T75; receipt `2026-09-24_gemini-thread-distillation.md` §2d |
 | Coil bracket: DEL-Stributor, central mount, 8× D510C | locked | `K5_coil_mapping.md`, cut list note |
 | Brake booster: Bosch iBooster **Gen 1**, Tesla Model S 1037123-00-B from salvage, with the Tulay Gen-1 harness planned, not bought (corrected 2026-09-29 from "Gen 2": order record obs:a7276b88 and the part label in the owner's photo 40e5e5f9 both read 1037123-00-B, which openinverter lists as Model S/X Gen 1; the registry pin table `catalog/pin_tables/IBOOSTER.yaml` was already Gen 1) | locked | `chapters/appendix-d-k5-build.md`; receipt `receipts/2026-09-29_substrate-correction-ibooster-gen1.md` |
@@ -51,10 +51,10 @@ These are settled. Do not re-propose alternatives unless Skylar reopens.
 | **Dave's vocabulary is the deliverable standard.** TPS not ETB, oil PSI not OPS, coolant temp not CLT, crank/cam sensor not CKP/CMP. His Excel pinout (`~/Downloads/M130 ECU Overland Bronco.xlsx`) is the format oracle; deliverables are clean spreadsheets, not schematic art. | 2026-06-18 | Dave via Skylar 2026-06-18 |
 | **Accessory drive = Holley Mid-Mount.** Non-A/C mid-mount installed now; the Holley mid-mount A/C bracket is in a box in the truck (kit mix-up being resolved). Per Skylar: no effect on parts ordering or schematics. Supersedes the 2026-06-09 as-built reading "CVF Racing, no compressor" (from 2026-01-31 photos). A/C compressor = Sanden SD7 | 2026-09-24 | Skylar, Claude session 2026-09-24; Gemini thread T3/T14 |
 | **One D38999 61-pin bulkhead only** — "we aren't gonna run two 61 pin outs." Removes the 2nd-bulkhead option from the row-43 overflow; remaining paths = engine-only firewall (row 50) / rail consolidation / grommet | 2026-09-24 | Skylar, Gemini thread T75 |
-| **Owner scope calls:** turn-signal wiring stays in the column; **winch is low priority** ("a lot less important than all the rest"); PDM replaces relays — no relay/bypass designs; a second PDM is the owner's stated direction ("rule of thumb in motec is to run multiple pdm"), model/split not chosen | 2026-09-24 | Skylar, Gemini thread T75, T81, T80, T90 |
+| **Owner scope calls:** turn-signal wiring stays in the column; **winch is low priority** ("a lot less important than all the rest"); PDM replaces relays — no relay/bypass designs (~~all loads~~ → since 2026-10-26 a relay beside the load where a box output does not do, 0al); a second PDM is the owner's stated direction ("rule of thumb in motec is to run multiple pdm"), model/split not chosen | 2026-09-24 | Skylar, Gemini thread T75, T81, T80, T90 |
 | **A/C hard parts ORDERED 2026-09-24** — 9 eBay items, $••• (Sanden 7176 SD7B10, 76-77 K5 evaporator core, 75-80 K5 condenser 52132SGMC, Bold accumulator, GPD 1411597 U-tube, 4 Seasons 38904 orifice tube, 4 Seasons 35587 blower motor, 6.5 ft #6/#8/#10 beadlock hose kit, 6PK1710 belt). Order numbers, item IDs, and on-arrival checks (condenser type vs the parallel-flow lock, blower wheel, belt vs Holley's 6PK1715) in the receipt | 2026-09-24 | eBay order confirmation; receipt `2026-09-24_gemini-thread-distillation.md` §1 |
-| **Grounds run in the loom** — no body/chassis ground studs. Each zone's returns ride the harness to a ground bank: GND-BANK-ENG (the ground star beside the batteries: battery negatives, block G1, frame G2, engine-bay returns), GND-BANK-CAB (insulated bus by the PDM30, back to the star on GND_RET_CAB 2 AWG), GND-SPLICE-REAR (insulated bus, back to the cab bank on GND_RET_REAR 10 AWG) | 2026-09-27 | Skylar: "dave runs his grounds in the looms ... would be dumb to be grounding to body all the time"; receipt `2026-09-27_owner-reply-grounds-isolator-batteries-dakota.md` |
-| **Batteries: Odyssey = running, Optima YellowTop = accessories** (amplifier); YellowTop charged by a Victron Orion-Tr Smart 12/12-30 DC-DC (agent add). **Isolator = Blue Sea 7700 ML-RBS on the Odyssey positive** (agent pick, replaceable) with the 2145 dash switch; its yellow state output feeds M130 UDIG7 (the MoTeC shutdown contact). Cartek XR rejected: motorsport-only per its instructions p.3 | 2026-09-27 | Skylar (batteries, "pick the isolator"); wiring_decisions k5-battery-decided (T1), k5-battery-isolator-decided (T3) |
+| ~~Grounds run in the loom~~ → **changed 2026-10-26: ground points at the loads (0al).** Before that: no body/chassis ground studs. Each zone's returns ride the harness to a ground bank: GND-BANK-ENG (the ground star beside the batteries: battery negatives, block G1, frame G2, engine-bay returns), GND-BANK-CAB (insulated bus by the PDM30, back to the star on GND_RET_CAB 2 AWG), GND-SPLICE-REAR (insulated bus, back to the cab bank on GND_RET_REAR 10 AWG) | 2026-09-27 | Skylar: "dave runs his grounds in the looms ... would be dumb to be grounding to body all the time"; receipt `2026-09-27_owner-reply-grounds-isolator-batteries-dakota.md` |
+| ~~Two batteries~~ → **changed 2026-10-26: one battery, no amplifier (0al).** Before that: Odyssey = running, Optima YellowTop = accessories (amplifier); YellowTop charged by a Victron Orion-Tr Smart 12/12-30 DC-DC (agent add). **Isolator = Blue Sea 7700 ML-RBS on the Odyssey positive** (agent pick, replaceable) with the 2145 dash switch; its yellow state output feeds M130 UDIG7 (the MoTeC shutdown contact). Cartek XR rejected: motorsport-only per its instructions p.3 | 2026-09-27 | Skylar (batteries, "pick the isolator"); wiring_decisions k5-battery-decided (T1), k5-battery-isolator-decided (T3) |
 
 ## 2. DESIGN PRINCIPLES (Skylar's stated rules — apply to every decision)
 
@@ -127,6 +127,8 @@ Several of my earlier "open questions" were already answered by the library — 
 
 0ak. **THE TCM-4610 DRAWING CLOSES THE TRANSMISSION KIT; 115 CONCEPT WIRES RELINKED (2026-09-30; receipts `receipts/2026-09-30_pcs-tcm4610-drawing-closes-the-kit.md`, `receipts/2026-09-30_concept-wires-relinked-to-live-nodes.md`).** The owner forwarded Zero Gravity's reply with PCS drawing A-TCM4610 rev 009 (kept locally under reference_documents). The kit brings out ONE +12V BATTERY lead (18 AWG RED: TCM 20 + case 1/4 + OBD2 16), ONE SWITCHED +12V lead (16 AWG YEL: TCM 19 + case 9/12) and ONE CHASSIS GND lead (16 AWG BLK: TCM 9 + case 2/5 + OBD2 4/5); case 6 is empty. So TRANS_BATT, TRANS_GND, TRANS_BRK and TRANS_BATT_FH retire, FUSE-TRANS_BATT and PCS-HARNESS-4610-CASE leave the map, and PCS_BATT's fuse goes 5 A provisional → 7.5 A (it now carries the solenoid supply). Every PCS wire names its kit lead; PCS_TPS lands in the C6 plug cavity B. The drawing disagrees with itself in three places (DIG IN 2-5 cavities, the CAN2 cross-reference, C6 C on S3), recorded in the receipt; page 1's cavity list rules. Separately, the 115 April concept wires that pointed at retired nodes now point at their live successors: live ends on retired nodes 166 → 0 (probe 2026-09-30 16:40Z).
 
+0al. **THE LIVE ROWS LEAD; LOADS, WIRE ENDS, GROUNDS AND CABLE SIZES OF THE WHOLE TRUCK (2026-12-31; receipt `receipts/2026-12-31_loads-ends-grounds-sizes.md`).** The design is what the live rows say. A chat's changes go in with `scripts/agent-chats/changes.mjs`: landed as a list, rehearsed, entered in one step and, if need be, taken back in one step; each row names the chat that made it. `calc-data/k5_registry.json` and what is built from it (WIRES, SHEETS, WIRE_CHECKS, the position and route files of 2026-09-29) are the older list, and `load_map_rows.py` stops instead of loading it over the rows. After the step: 456 live wires, 233 plugs, 1,077 wire ends, 62 outputs on a PDM30 and a PDM32. The owner's calls of 2026-10-26 replace the rows marked in §1: one battery; 2 AWG and 1/0 battery cable, everything else Tefzel; switches are 22 AWG signals, and a box output or a relay beside the load does the switching; ground points at the loads; fifteen named runs; the radio drives four speakers and there is no amplifier; a rear power point. Open, the owner's: power windows, power locks, tailgate motor. Not done yet: the rule checks R8–R14 have not been run on the new wires (the page counts them as UNCHECKED), and the 3D twin still shows the layout of 2026-09-29.
+
 **All Dakota sub-decisions resolved 2026-05-14:**
 
 ~~5. #116 Dakota tach~~ → M130:A31 (OUT_HB3 spare half-bridge). Trade-off: M1 GPR firmware config required at tune.
@@ -151,7 +153,7 @@ From `K5_DIMENSIONAL_SUBSTRATE.md` and gaps surfaced in this session:
 - Firewall actual top-down shape (treated as flat line; has brake booster bulge, MC area, A/C box)
 - Inner fender well curves (treated as flat rectangle)
 - LS3 sensor boss positions on engine (crank rear, cam front, oil pressure on galley)
-- Holley 300-131 head bolt pattern (so intake position is derivable, not guessed)
+- Holley 300-129 head bolt pattern (so intake position is derivable, not guessed)
 
 ## 5. FAILED APPROACHES (do not repeat)
 
