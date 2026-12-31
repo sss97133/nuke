@@ -54,6 +54,19 @@ it('shows the kept episode, not a duplicate of it still marked active with the s
  expect(container.textContent).toContain('SOLD'); expect(container.textContent).toContain('$14,000');
  expect(container.textContent).not.toContain('ACTIVE');
 });
+it.each([
+ ['unsold', { sale_outcome: 'sold', final_price: 12600 }, 'SOLD'],
+ ['ended', { sale_outcome: 'sold', final_price: 12600 }, 'SOLD'],
+ ['unsold', { sale_outcome: 'sold', final_price: null }, 'UNSOLD'],
+ ['ended', { sale_outcome: 'sold', final_price: 0 }, 'ENDED'],
+ ['unsold', { sale_outcome: 'bid_to', final_price: 12600 }, 'UNSOLD'],
+ ['active', { sale_outcome: 'sold', final_price: 12600 }, 'ACTIVE'],
+ ['unsold', { sale_outcome: 'sold', final_price: 12600, metadata: { currency: 'USD', no_sale_corrections: [{}] } }, 'UNSOLD'],
+])('status %s with %o reads %s', async (event_status, changes, badge) => {
+ fixture.rows = [listing({ metadata: { currency: 'USD' }, event_status, ...changes })]; await render();
+ expect(Array.from(container.querySelectorAll('div'), node => node.textContent)).toContain(badge);
+ expect(container.textContent!.includes('Sold For')).toBe(badge === 'SOLD');
+});
 it('keeps a duplicate-marked row when the episode it points at is not in the list, or is a duplicate too', async () => {
  const alone = listing({ event_status: 'sold', final_price: 14000, metadata: { currency: 'USD' }, duplicate_of_event_id: 'on-another-car' });
  fixture.rows = [alone]; await render(); expect(container.textContent).toContain('$14,000');

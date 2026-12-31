@@ -111,7 +111,9 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
         ...r,
         source_platform: String(r?.source_platform || '').trim(),
         source_url: String(r?.source_url || '').trim(),
-        event_status: String(r?.event_status || '').trim(),
+        // A recorded sale with its price outranks a bare "unsold" or "ended"; a cited no-sale correction does not give way.
+        event_status: /^(unsold|ended)$/i.test(r?.event_status) && r?.sale_outcome === 'sold' && Number(r?.final_price) > 0
+          && !r?.metadata?.no_sale_corrections ? 'sold' : String(r?.event_status || '').trim(),
       }))
       .filter((r: any) => r.source_platform && r.source_url);
     // A row marked as a duplicate is left out only when the episode it duplicates is in this list itself.
