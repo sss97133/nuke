@@ -104,3 +104,25 @@ test('a read for the result leaves the car, its photos and its people alone, and
   await read(FERRARI, {});
   assertEquals(writes.some((w) => w === 'POST vehicle_images'), true, 'a full import still does its work');
 });
+
+test('a sale keeps its date when a later page has no figure', async () => {
+  start();
+  await read(FERRARI);
+  for (const later of [CORVETTE, NO_BLOCK]) {
+    await read(later);
+    assertEquals([event.event_status, event.final_price, event.sold_at, car.sale_price, car.sale_date], ['sold', 219350, FERRARI.endDateTime, 219350, '2026-12-22']);
+  }
+});
+
+test('a car with an earlier sale: the new price brings its own day, or none when it was sold after the auction', async () => {
+  for (const [lot, price, day] of [[FERRARI, 219350, '2026-12-22'], [NOVA, 35500, null]] as const) {
+    start();
+    Object.assign(car, { sale_price: 90000, sale_date: '2021-05-04' });
+    await read(lot);
+    assertEquals([car.sale_price, car.sale_date], [price, day]);
+  }
+  start();
+  Object.assign(car, { sale_price: 90000, sale_date: '2021-05-04' });
+  await read(CORVETTE);
+  assertEquals([car.sale_price, car.sale_date], [90000, '2021-05-04'], 'a lot that did not sell leaves the earlier sale as it is');
+});

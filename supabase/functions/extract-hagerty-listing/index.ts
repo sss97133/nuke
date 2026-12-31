@@ -914,8 +914,10 @@ Deno.serve(async (req) => {
       const saleStatus = { sold: 'sold', active: 'available', unsold: 'not_sold', ended: 'ended', unknown: 'ended' }[extracted.status];
 
       const resultOnly = result_only === true && !!existingId; // a lot no car holds yet is imported in full
+      const soldAt = extracted.sale && !extracted.sale.after_end && extracted.auction_end ? new Date(extracted.auction_end).toISOString() : null;
       const resultFields = {
-        ...(extracted.sale_price !== null ? { sale_price: extracted.sale_price } : {}),
+        // The price and its day together: an earlier sale's date never stands beside this price. A deal made after the auction has no day.
+        ...(extracted.sale_price !== null ? { sale_price: extracted.sale_price, sale_date: soldAt?.slice(0, 10) ?? null } : {}),
         high_bid: extracted.current_bid,
         ...(keepSale ? {} : { sale_status: saleStatus }),
       };
@@ -971,6 +973,7 @@ Deno.serve(async (req) => {
             body_style: extracted.body_style,
             description: extracted.description,
             sale_price: extracted.sale_price,
+            sale_date: soldAt?.slice(0, 10) ?? null,
             high_bid: extracted.current_bid,
             listing_source: 'hagerty_extract',
             profile_origin: 'hagerty_import',
@@ -1093,22 +1096,20 @@ Deno.serve(async (req) => {
           source_url: extracted.url,
           source_listing_id: eventKey,
           ...(keepSale ? {} : {
-            event_status: extracted.status, final_price: extracted.sale?.total ?? null,
+            event_status: extracted.status, final_price: extracted.sale?.total ?? null, sold_at: soldAt,
             ...resultColumns(extracted.status, extracted.sale, extracted.current_bid, extracted.url, new Date().toISOString()),
           }),
           ended_at: extracted.auction_end || null,  // Keep full ISO timestamp for countdown timer
           bid_count: extracted.bid_count,
           comment_count: extracted.comment_count,
           view_count: extracted.view_count,
-          // A deal made after the auction has no date on the page: ended_at says when the auction closed.
-          sold_at: extracted.status === 'sold' && !extracted.sale?.after_end && extracted.auction_end ? extracted.auction_end : null,
           metadata: {
             lot_number: extracted.lot_number,
             seller_username: extracted.seller_username,
             seller_slug: extracted.seller_slug,
             seller_verified: extracted.seller_verified,
             ...(keepSale ? {} : { buyer_username: extracted.buyer_username }),
-            ...(extracted.sale?.after_end ? { sold_after_auction: true } : {}),
+            ...(!keepSale && extracted.sale?.after_end ? { sold_after_auction: true } : {}),
             has_reserve: extracted.has_reserve,
             reserve_met: extracted.reserve_met,
             hagerty_valuation: extracted.hagerty_valuation,
