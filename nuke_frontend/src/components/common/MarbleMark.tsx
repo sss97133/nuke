@@ -24,6 +24,6 @@ export function MarbleMark({ size, label = 'Nuke' }: { size: number; label?: str
   // the glass fills 80% of its canvas, so the canvas is drawn larger than the mark and pulled in
   const full = Math.round(size * 1.25), pull = -Math.round((full - size) / 2);
   return still
-    ? <img data-mark src="/nuke.png" alt={label} width={size} height={size} style={{ display: 'inline-block', verticalAlign: 'middle' }} />
+    ? <img data-mark src="/nuke.png" alt={label} width={size} height={size} />
     : <canvas ref={cv} role="img" aria-label={label} width={full * 2} height={full * 2} style={{ width: full, height: full, margin: pull, display: 'inline-block', verticalAlign: 'middle' }} />;
 }
