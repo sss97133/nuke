@@ -36,6 +36,9 @@ CREATE TABLE public.vehicle_price_history (id uuid PRIMARY KEY DEFAULT gen_rando
   price_type text NOT NULL CHECK (price_type = ANY (ARRAY['msrp', 'purchase', 'current', 'asking', 'sale'])), value numeric NOT NULL, source text NOT NULL DEFAULT 'vehicles', as_of timestamptz NOT NULL DEFAULT now(),
   confidence integer NOT NULL DEFAULT 80, created_at timestamptz NOT NULL DEFAULT now(), is_estimate boolean DEFAULT false, is_approximate boolean DEFAULT false, logged_by uuid, proof_type text, proof_url text,
   seller_name text, buyer_name text, notes text, is_outlier boolean NOT NULL DEFAULT false, outlier_reason text);
+CREATE TABLE public.projection_outcomes (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), projection_type text NOT NULL, projected_value numeric NOT NULL,
+  projected_at timestamptz NOT NULL DEFAULT now(), model_metadata jsonb, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE public.make_model_terminal_snapshot (subject_id uuid PRIMARY KEY, payload jsonb, computed_at timestamptz, compute_ms integer, attempted_at timestamptz NOT NULL DEFAULT now(), last_error text);
 CREATE TABLE public.sale_correction_context (txid bigint NOT NULL, vehicle_id uuid NOT NULL, run_id text, source_ref text, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE public.private_row_probes (
   rank integer NOT NULL, relation text NOT NULL, row_key text NOT NULL DEFAULT 'id', subject_kind text NOT NULL CHECK (subject_kind IN ('image', 'vehicle', 'user', 'flag', 'visibility', 'withheld_column', 'private_column')),

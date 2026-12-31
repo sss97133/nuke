@@ -12,6 +12,9 @@
 --   vehicle_events         the event made from such a price goes to superseded_rows with it (correct_vehicle_event_link, 'archive').
 --   vehicle_price_history  so do the copies a trigger or a script made of the car's price there (types sale and current), and in field_evidence those filed
 --                          under another kind. Purchase rows of the history stay: that table's own rule closes them to strangers.
+--   projection_outcomes    and an estimate of the car that is that very price again: the log of a calculator that found no other sale to go by.
+--   make_model_terminal_snapshot  holds a model page as it was last put together, for up to three days. A page that names a car whose price goes is dropped, so the
+--                          next reader and the hourly job put it together from the rows as they are.
 --   Everything taken off is kept whole in superseded_rows, which only the service role reads. correct_vehicle_sale_provenance_batch is not used for it: that
 --   writer keeps the old amount on the car's own row, and here the amount has to leave the row.
 -- WHO READS IT AFTERWARDS. The car's own people (vehicle_viewer_tied) and the service role. The whole reading, on a closed photo, is read by the people the photo
@@ -21,6 +24,7 @@
 --   writes there, when the reading says more than the car and somebody sent the photo in.
 -- NOT DONE BY THIS FILE. No car changes when it is applied. retire_paper_figures is called for named cars, first as a dry run, which is its default, and before
 --   one of the four writers runs on them again: they replace the import record it reads.
+--   The other writers of a car's sale price (auction imports, a form a person fills in, link_books_to_vehicles) have rules of their own and are not touched.
 -- COST. A reader of field_evidence asks for the closed kinds once a query; the car's people are asked only for a row of such a kind that does not describe the car.
 -- UNDO: supabase/rollbacks/20261231064500_paper_figures_stay_with_the_car_down.sql. What was taken off cars is put back from superseded_rows, by hand.
 SET lock_timeout = '3s';
@@ -133,7 +137,7 @@ DECLARE
   c_kept    constant text[] := ARRAY['price', 'sale_price', 'sale_price_usd', 'sale_price_currency', 'sale_price_fx_rate', 'sale_price_fx_date', 'sale_price_fx_source', 'sale_price_fx_provider', 'canonical_sold_price', 'canonical_outcome', 'canonical_platform', 'current_value'];
   c_dry     constant boolean := p_dry_run IS DISTINCT FROM false;
   v_id uuid; v_car public.vehicles; v_events jsonb; v_have jsonb; v_record jsonb; v_stated numeric[]; v_open numeric[]; v_closed numeric[];
-  v_price boolean; v_sale boolean; v_worth boolean; v_history int; v_copies int; v_unread int; v_says jsonb; v_left jsonb; v_code text; v_name text; v_where text;
+  v_price boolean; v_sale boolean; v_worth boolean; v_history int; v_copies int; v_estimates int; v_unread int; v_pages uuid[]; v_says jsonb; v_left jsonb; v_code text; v_name text; v_where text;
   v_out jsonb := '[]'; v_missing jsonb := '[]'; v_closed_cars jsonb := '[]'; v_refused jsonb := '[]'; v_still jsonb := '[]'; v_blind jsonb := '[]';
 BEGIN
   IF coalesce(cardinality(p_vehicle_ids), 0) NOT BETWEEN 1 AND 50 THEN RAISE EXCEPTION 'retire_paper_figures: between 1 and 50 cars a call'; END IF;
@@ -196,6 +200,9 @@ BEGIN
                      AND NOT public.is_public_page(f.supporting_signals #>> '{0,url}') AND viewer_text.amount_said(f.proposed_value) = ANY (v_closed) RETURNING f.*)
       INSERT INTO public.superseded_rows (source_table, row_id, row_data, asserted_by, source, reason) SELECT 'field_evidence', g.id, to_jsonb(g), p_asserted_by, p_source, p_reason FROM gone g;
       GET DIAGNOSTICS v_copies = ROW_COUNT;
+      WITH gone AS (DELETE FROM public.projection_outcomes o WHERE o.vehicle_id = v_id AND o.projected_value = ANY (v_closed) RETURNING o.*)
+      INSERT INTO public.superseded_rows (source_table, row_id, row_data, asserted_by, source, reason) SELECT 'projection_outcomes', g.id, to_jsonb(g), p_asserted_by, p_source, p_reason FROM gone g;
+      GET DIAGNOSTICS v_estimates = ROW_COUNT;
 
       IF v_price OR v_sale OR v_worth OR v_record IS NOT NULL THEN
         INSERT INTO public.superseded_rows (source_table, row_id, row_data, asserted_by, source, reason)
@@ -221,9 +228,9 @@ BEGIN
         RAISE EXCEPTION USING ERRCODE = 'PF001', MESSAGE = 'retire_paper_figures: a trigger put the figure back';
       END IF;
 
-      IF v_price OR v_sale OR v_worth OR v_record IS NOT NULL OR v_events <> '[]' OR v_history + v_copies > 0 THEN
+      IF v_price OR v_sale OR v_worth OR v_record IS NOT NULL OR v_events <> '[]' OR v_history + v_copies + v_estimates > 0 THEN
         v_says := jsonb_build_object('vehicle_id', v_id, 'price', v_price, 'sale_price', v_sale, 'current_value', v_worth, 'events', jsonb_array_length(v_events), 'history', v_history, 'evidence', v_copies,
-                                     'records', coalesce((SELECT jsonb_agg(k ORDER BY k) FROM jsonb_object_keys(v_record) k), '[]'));
+                                     'estimates', v_estimates, 'records', coalesce((SELECT jsonb_agg(k ORDER BY k) FROM jsonb_object_keys(v_record) k), '[]'));
         -- The price a car is shown with and its outcome are worked out again by a trigger. Another amount in its place goes to a person too.
         SELECT v_says || jsonb_build_object('outcome', v.canonical_outcome, 'shown', CASE WHEN v.canonical_sold_price IS NOT DISTINCT FROM v_car.canonical_sold_price THEN 'same'
                  WHEN v.canonical_sold_price IS NULL THEN 'cleared' ELSE 'another amount' END) INTO v_says FROM public.vehicles v WHERE v.id = v_id;
@@ -252,12 +259,17 @@ BEGIN
     IF v_left IS NOT NULL THEN v_still := v_still || jsonb_build_object('vehicle_id', v_id, 'where', v_left); END IF;
     IF v_unread > 0 THEN v_blind := v_blind || jsonb_build_object('vehicle_id', v_id, 'prices', v_unread); END IF;
   END LOOP;
-  RETURN jsonb_build_object('dry_run', c_dry, 'cars', jsonb_array_length(v_out), 'changed', v_out, 'refused', v_refused, 'still_there', v_still, 'unread', v_blind, 'not_public', v_closed_cars, 'missing', v_missing);
+  -- The stored model pages that name a changed car: a copy put together from the rows, so nothing of it is kept.
+  SELECT coalesce(array_agg(s.subject_id), '{}') INTO v_pages FROM public.make_model_terminal_snapshot s
+   WHERE v_out <> '[]' AND EXISTS (SELECT 1 FROM jsonb_path_query(s.payload, '$.price_points.points[*].vehicle_id') p WHERE p #>> '{}' IN (SELECT c ->> 'vehicle_id' FROM jsonb_array_elements(v_out) c));
+  IF NOT c_dry THEN DELETE FROM public.make_model_terminal_snapshot s WHERE s.subject_id = ANY (v_pages); END IF;
+  RETURN jsonb_build_object('dry_run', c_dry, 'cars', jsonb_array_length(v_out), 'changed', v_out, 'model_pages', cardinality(v_pages), 'refused', v_refused, 'still_there', v_still, 'unread', v_blind,
+                            'not_public', v_closed_cars, 'missing', v_missing);
 END $f$;
 REVOKE ALL ON FUNCTION public.retire_paper_figures(uuid[], jsonb, text, text, boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.retire_paper_figures(uuid[], jsonb, text, text, boolean) TO service_role;
 COMMENT ON FUNCTION public.retire_paper_figures(uuid[], jsonb, text, text, boolean) IS
-  'Takes off the named public cars what was copied there out of a paper somebody sent in: price, sale_price and current_value when only such a paper states them, the event such a price was filed as, its copies in the price history and in field_evidence, and everything in the import records deal_jacket_* but the paper''s id and the day it was read. What it takes off stays whole in superseded_rows. A figure a public page states too is left. Dry run unless p_dry_run is false. Answers with counts and names, never an amount: changed (with the outcome and whether the shown price is the same, cleared or another amount), refused (a car that could not be changed is left as it was, the others go on), still_there (where such a figure still stands and is not this function''s to take), unread (prices of a paper that are no plain number; its records stay), not_public and missing. Estimates of similar cars are not marked stale. Service role only.';
+  'Takes off the named public cars what was copied there out of a paper somebody sent in: price, sale_price and current_value when only such a paper states them, the event such a price was filed as, its copies in the price history, in field_evidence and in projection_outcomes, and everything in the import records deal_jacket_* but the paper''s id and the day it was read. What it takes off stays whole in superseded_rows; the stored model pages that name a changed car (make_model_terminal_snapshot) are dropped and put together again. A figure a public page states too is left. Dry run unless p_dry_run is false. Answers with counts and names, never an amount: changed (with the outcome and whether the shown price is the same, cleared or another amount), model_pages (how many stored pages were dropped), refused (a car that could not be changed is left as it was, the others go on), still_there (where such a figure still stands and is not this function''s to take), unread (prices of a paper that are no plain number; its records stay), not_public and missing. Estimates of similar cars are not marked stale. Service role only.';
 
 -- The table's rules changed, and get_field_provenance repeats them: the hash its copy is recorded with moves from the rules without the new one to the live ones.
 -- A copy somebody else left behind stays as it is and goes on ringing.

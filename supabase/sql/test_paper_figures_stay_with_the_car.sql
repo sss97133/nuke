@@ -262,7 +262,15 @@ SELECT public.t_assert(public.t_says(x.who, x.q) LIKE x.expect, x.who || ' ' || 
 CREATE FUNCTION public.t_state(p_car uuid DEFAULT NULL) RETURNS text LANGUAGE sql AS $$
   SELECT md5(concat_ws('#', (SELECT string_agg(v::text, '|' ORDER BY v.id) FROM vehicles v WHERE v.id = coalesce(p_car, v.id)), (SELECT string_agg(e::text, '|' ORDER BY e.id) FROM vehicle_events e WHERE e.vehicle_id = coalesce(p_car, e.vehicle_id)),
     (SELECT string_agg(f::text, '|' ORDER BY f.id) FROM field_evidence f WHERE f.vehicle_id = coalesce(p_car, f.vehicle_id)), (SELECT string_agg(h::text, '|' ORDER BY h.id) FROM vehicle_price_history h WHERE h.vehicle_id = coalesce(p_car, h.vehicle_id)),
+    (SELECT string_agg(o::text, '|' ORDER BY o.id) FROM projection_outcomes o WHERE p_car IS NULL OR o.vehicle_id = p_car), (SELECT string_agg(m::text, '|' ORDER BY m.subject_id) FROM make_model_terminal_snapshot m WHERE p_car IS NULL),
     (SELECT count(*) FROM superseded_rows s WHERE p_car IS NULL OR s.row_id = p_car OR s.row_data ->> 'vehicle_id' = p_car::text))) $$;
+-- Two estimates of c1, one the paper's price again; one of c2, whose price a public page states; one of no car. Five stored model pages: two name c1, one a car that keeps all, one no car, one is empty.
+INSERT INTO public.projection_outcomes (id, vehicle_id, projection_type, projected_value) VALUES ('90000000-0000-0000-0000-000000000001', c(1), 'nuke_estimate', 12500), ('90000000-0000-0000-0000-000000000002', c(1), 'nuke_estimate', 13900),
+  ('90000000-0000-0000-0000-000000000003', c(2), 'nuke_estimate', 22000), ('90000000-0000-0000-0000-000000000004', NULL, 'nuke_estimate', 12500);
+INSERT INTO public.make_model_terminal_snapshot (subject_id, payload) SELECT c(x.n), x.payload FROM (VALUES
+  (51, jsonb_build_object('price_points', jsonb_build_object('points', jsonb_build_array(jsonb_build_object('vehicle_id', c(9)), jsonb_build_object('vehicle_id', c(1), 'price', 12500))))),
+  (52, jsonb_build_object('price_points', jsonb_build_object('points', jsonb_build_array(jsonb_build_object('vehicle_id', c(9)))), 'about', c(1))), (53, '{"price_points": null}'), (54, NULL),
+  (55, jsonb_build_object('price_points', jsonb_build_object('points', jsonb_build_array(jsonb_build_object('vehicle_id', c(1)), jsonb_build_object('vehicle_id', c(6))))))) x (n, payload);
 CREATE TABLE public.t_said (what text PRIMARY KEY, said jsonb);
 CREATE TABLE public.t_was AS SELECT public.t_state() AS state;
 INSERT INTO public.t_said SELECT 'dry', public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(1, 21) n) || ARRAY[public.c(99), public.c(1), NULL], '{"ref": "rule"}', 'why')::text$q$)::jsonb;
@@ -274,10 +282,10 @@ SELECT public.t_assert(said ->> 'dry_run' = 'true' AND said -> 'missing' = to_js
 SELECT public.t_assert(count(*) > 0 AND bool_and(jsonb_typeof(c -> k) = 'boolean'), 'yes or no for each of the three prices') FROM public.t_said, jsonb_array_elements(said -> 'changed') c, unnest(ARRAY['price', 'sale_price', 'current_value']) k WHERE what = 'dry';
 CREATE FUNCTION public.t_brief(p jsonb) RETURNS text LANGUAGE sql AS $$
   SELECT coalesce(string_agg(right(c ->> 'vehicle_id', 2) || CASE WHEN (c ->> 'price')::boolean THEN ' price' ELSE '' END || CASE WHEN (c ->> 'sale_price')::boolean THEN ' sale_price' ELSE '' END || CASE WHEN (c ->> 'current_value')::boolean THEN ' worth' ELSE '' END
-    || CASE WHEN (c ->> 'events')::int > 0 THEN ' events' || (c ->> 'events') ELSE '' END || CASE WHEN (c ->> 'history')::int > 0 THEN ' history' || (c ->> 'history') ELSE '' END || CASE WHEN (c ->> 'evidence')::int > 0 THEN ' evidence' || (c ->> 'evidence') ELSE '' END
+    || CASE WHEN (c ->> 'events')::int > 0 THEN ' events' || (c ->> 'events') ELSE '' END || CASE WHEN (c ->> 'history')::int > 0 THEN ' history' || (c ->> 'history') ELSE '' END || CASE WHEN (c ->> 'evidence')::int > 0 THEN ' evidence' || (c ->> 'evidence') ELSE '' END || CASE WHEN (c ->> 'estimates')::int > 0 THEN ' estimates' || (c ->> 'estimates') ELSE '' END
     || CASE WHEN c -> 'records' <> '[]' THEN ' ' || (SELECT string_agg(replace(r, 'deal_jacket_', ''), '+') FROM jsonb_array_elements_text(c -> 'records') r) ELSE '' END, ', ' ORDER BY c ->> 'vehicle_id'), 'nothing')
   FROM jsonb_array_elements(p -> 'changed') c $$;
-SELECT public.t_assert(public.t_brief(said) = '01 price sale_price events1 history1 forensics, 02 events1, 03 events1, 04 worth history2 data+decomposed+ocr, 05 worth events1, 06 price, 07 sale_price, 08 history1, '
+SELECT public.t_assert(public.t_brief(said) = '01 price sale_price events1 history1 estimates1 forensics, 02 events1, 03 events1, 04 worth history2 data+decomposed+ocr, 05 worth events1, 06 price, 07 sale_price, 08 history1, '
   || '11 price sale_price events1, 12 forensics, 13 sale_price, 14 price, 15 sale_price, 16 data, 18 price sale_price worth history1, 19 sale_price evidence1 data, 21 data+ocr', 'what it would do: ' || public.t_brief(said)) FROM public.t_said WHERE what = 'dry';
 SELECT public.t_assert(said -> 'refused' = jsonb_build_array(jsonb_build_object('vehicle_id', c(17), 'because', '23503 reported_spend_statements_since_event_id_fkey correct_vehicle_event_link')), 'the car it could not change, and why: ' || (said ->> 'refused')) FROM public.t_said WHERE what = 'dry';
 SELECT public.t_assert(said -> 'still_there' = jsonb_build_array(jsonb_build_object('vehicle_id', c(1), 'where', ARRAY['vehicle_price_history']), jsonb_build_object('vehicle_id', c(7), 'where', ARRAY['notes', 'purchase_price']),
@@ -292,11 +300,13 @@ CREATE FUNCTION public.t_back() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 CREATE TRIGGER zz_back BEFORE UPDATE ON public.vehicles FOR EACH ROW EXECUTE FUNCTION public.t_back();
 CREATE TABLE public.t_each AS SELECT n, public.t_state(public.c(n)) AS state FROM generate_series(1, 21) n;
 INSERT INTO public.t_said SELECT 'back', public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY[public.c(1), public.c(4), public.c(5), public.c(6), public.c(7), public.c(8), public.c(11)], '{"ref": "rule"}', 'why', 'test', false)::text$q$)::jsonb;
-SELECT public.t_assert(public.t_brief(said) = '01 price sale_price events1 history1 forensics, 08 history1' AND said -> 'refused' = (SELECT jsonb_agg(jsonb_build_object('vehicle_id', c(n), 'because', CASE n WHEN 4 THEN 'P0001 t_back' ELSE 'a trigger put the figure back' END) ORDER BY n)
+SELECT public.t_assert(public.t_brief(said) = '01 price sale_price events1 history1 estimates1 forensics, 08 history1' AND said -> 'refused' = (SELECT jsonb_agg(jsonb_build_object('vehicle_id', c(n), 'because', CASE n WHEN 4 THEN 'P0001 t_back' ELSE 'a trigger put the figure back' END) ORDER BY n)
   FROM unnest(ARRAY[4, 5, 6, 7, 11]) n), 'two go on, five are refused: ' || said::text) FROM public.t_said WHERE what = 'back';
 SELECT public.t_assert(string_agg(e.n::text, ' ' ORDER BY e.n) = '1 8', 'only those two changed: ' || string_agg(e.n::text, ' ' ORDER BY e.n)) FROM public.t_each e WHERE e.state <> public.t_state(public.c(e.n));
 ROLLBACK;
 SELECT public.t_assert((SELECT state FROM public.t_was) = public.t_state(), 'all as before');
+
+SELECT public.t_assert(said -> 'model_pages' = '2', 'the stored model pages that name such a car: ' || (said ->> 'model_pages')) FROM public.t_said WHERE what = 'dry';
 
 CREATE FUNCTION public.t_shown(p jsonb) RETURNS text LANGUAGE sql AS $$
   SELECT string_agg(right(c ->> 'vehicle_id', 2) || ' ' || (c ->> 'shown') || ' ' || coalesce(c ->> 'outcome', '-'), ', ' ORDER BY c ->> 'vehicle_id') FROM jsonb_array_elements(p -> 'changed') c $$;
@@ -320,10 +330,12 @@ SELECT public.t_assert(v.origin_metadata = x.expect::jsonb, right(v.id::text, 2)
 SELECT public.t_assert(string_agg(right(e.id::text, 2), ' ' ORDER BY e.id) = '04 09 12 22 31 41 42 43', 'the events that stay: one without a price, one of another source, five with a public page, one that is held: ' || string_agg(right(e.id::text, 2), ' ' ORDER BY e.id)) FROM public.vehicle_events e;
 SELECT public.t_assert(string_agg(right(h.id::text, 2), ' ' ORDER BY h.id) = '02 03 06 07 09 10 11 12 13 14 15 17', 'the price history that stays, and clearing a price adds no line to it: ' || string_agg(right(h.id::text, 2), ' ' ORDER BY h.id)) FROM public.vehicle_price_history h;
 SELECT public.t_reads('visitor', c(19), 'asking_price=4200, mileage=4150'), public.t_reads('visitor', c(9), 'asking_price=4150, sale_price=31000'), public.t_reads('visitor', c(1), 'color=blue, make=Ford, sale_price=13000, vin=U15EXAMPLE0000001');
+SELECT public.t_assert(string_agg(right(o.id::text, 1), ' ' ORDER BY o.id) = '2 3 4', 'the estimates that stay: ' || string_agg(right(o.id::text, 1), ' ' ORDER BY o.id)) FROM public.projection_outcomes o;
+SELECT public.t_assert(string_agg(right(m.subject_id::text, 2), ' ' ORDER BY m.subject_id) = '52 53 54', 'the stored model pages that stay: ' || string_agg(right(m.subject_id::text, 2), ' ' ORDER BY m.subject_id)) FROM public.make_model_terminal_snapshot m;
 -- Everything that left is kept whole, and nothing is kept of a car that lost nothing.
-SELECT public.t_assert(string_agg(x.source_table || ' ' || x.n, ', ' ORDER BY x.source_table) = 'field_evidence 1, vehicle_events 5, vehicle_price_history 5, vehicles 14' AND bool_and(x.said), 'what is kept: ' || string_agg(x.source_table || ' ' || x.n, ', ' ORDER BY x.source_table))
+SELECT public.t_assert(string_agg(x.source_table || ' ' || x.n, ', ' ORDER BY x.source_table) = 'field_evidence 1, projection_outcomes 1, vehicle_events 5, vehicle_price_history 5, vehicles 14' AND bool_and(x.said), 'what is kept: ' || string_agg(x.source_table || ' ' || x.n, ', ' ORDER BY x.source_table))
   FROM (SELECT s.source_table, count(*) AS n, bool_and(s.asserted_by = 'test' AND s.source = '{"ref": "rule"}' AND s.reason = 'why') AS said FROM public.superseded_rows s GROUP BY 1) x;
-SELECT public.t_assert(bool_and(s.row_data ->> 'id' = s.row_id::text AND s.row_data ? CASE s.source_table WHEN 'field_evidence' THEN 'proposed_value' WHEN 'vehicle_price_history' THEN 'value' ELSE 'metadata' END)
+SELECT public.t_assert(bool_and(s.row_data ->> 'id' = s.row_id::text AND s.row_data ? CASE s.source_table WHEN 'field_evidence' THEN 'proposed_value' WHEN 'vehicle_price_history' THEN 'value' WHEN 'projection_outcomes' THEN 'projected_value' ELSE 'metadata' END)
   AND bool_or(s.row_id = 'e0000000-0000-0000-0000-000000000001' AND s.row_data -> 'metadata' = '{"k": 1}') AND bool_or(s.row_data ->> 'proposed_value' = '$4,150'), 'the rows themselves are kept whole') FROM public.superseded_rows s WHERE s.source_table <> 'vehicles';
 SELECT public.t_assert(bool_and((SELECT count(*) = 13 AND bool_and(k.key = 'origin_metadata' OR k.value IS NOT DISTINCT FROM b.row -> k.key) FROM jsonb_each(s.row_data) k)), 'the fourteen cars'' own twelve values are kept as they were')
   FROM public.superseded_rows s JOIN public.t_before b ON b.id = s.row_id WHERE s.source_table = 'vehicles';
@@ -342,6 +354,14 @@ SELECT public.t_assert(public.t_line(74) ~ '^[1-9][0-9]* looked at, 0 read$' AND
 -- A second run finds nothing to do.
 DELETE FROM public.t_was; INSERT INTO public.t_was SELECT public.t_state();
 SELECT public.t_assert(public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(1, 21) n), '{"ref": "rule"}', 'why', 'test', false) ->> 'cars'$q$) = '0' AND (SELECT state FROM public.t_was) = public.t_state(), 'a second run changes nothing');
+-- An estimate that comes back is a change of its own, and drops the pages put together since.
+BEGIN;
+INSERT INTO public.projection_outcomes (vehicle_id, projection_type, projected_value) VALUES (c(1), 'nuke_estimate', 12500);
+INSERT INTO public.make_model_terminal_snapshot (subject_id, payload) VALUES (c(56), jsonb_build_object('price_points', jsonb_build_object('points', jsonb_build_array(jsonb_build_object('vehicle_id', c(1))))));
+SELECT public.t_assert(public.t_brief(x.said) = '01 estimates1' AND x.said -> 'model_pages' = '1', 'only the estimate goes: ' || x.said::text)
+  FROM (SELECT public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY[public.c(1), public.c(6)], '{"ref": "rule"}', 'why', 'test', false)::text$q$)::jsonb) x (said);
+SELECT public.t_assert((SELECT count(*) FROM public.projection_outcomes) = 3 AND (SELECT count(*) FROM public.make_model_terminal_snapshot) = 3, 'and that page');
+ROLLBACK;
 -- Ten more cars. c22 a page's reading states the price, with no event beside it; c23 such a reading is withdrawn, a copy lies in our own storage and an e-mail names a page; c24 prices no one can
 -- read; c25 not public, c26 deleted; c27 sold, with another amount in an ad; c28 the figure on an event no page is named for and as a dealer typed it; c29 the same number as a weight, a lot, a count and
 -- in the owner's books, and on another car's event; c30 a small one that is asked too, and a number in the notes; c31 one that can be read beside one that cannot.
@@ -371,7 +391,7 @@ INSERT INTO public.t_said SELECT 'ten dry', public.t_says('service', $q$SELECT p
 SELECT public.t_assert(bool_and(n.state = public.t_state(n.id)), 'a dry run over the ten writes nothing') FROM public.t_ten n;
 INSERT INTO public.t_said SELECT 'ten', public.t_says('service', $q$SELECT public.retire_paper_figures(ARRAY(SELECT public.c(n) FROM generate_series(22, 31) n), '{"ref": "rule"}', 'why', 'test', false)::text$q$)::jsonb;
 SELECT public.t_assert(count(DISTINCT said - 'dry_run') = 1, 'and says what the run does') FROM public.t_said WHERE what LIKE 'ten%';
-SELECT public.t_assert(public.t_brief(said) = '23 price sale_price evidence1, 27 sale_price, 28 price, 29 price, 30 price, 31 price' AND said -> 'refused' = '[]', 'the ten: ' || said::text) FROM public.t_said WHERE what = 'ten';
+SELECT public.t_assert(public.t_brief(said) = '23 price sale_price evidence1, 27 sale_price, 28 price, 29 price, 30 price, 31 price' AND said -> 'refused' = '[]' AND said -> 'model_pages' = '0', 'the ten: ' || said::text) FROM public.t_said WHERE what = 'ten';
 SELECT public.t_assert(public.t_shown(said) = '23 cleared unknown, 27 another amount sold, 28 cleared unknown, 29 cleared unknown, 30 same for_sale, 31 cleared unknown', 'what they are shown with afterwards: ' || public.t_shown(said)) FROM public.t_said WHERE what = 'ten';
 SELECT public.t_assert(said -> 'still_there' = jsonb_build_array(jsonb_build_object('vehicle_id', c(28), 'where', ARRAY['vehicle_events', 'vehicle_price_history']), jsonb_build_object('vehicle_id', c(29), 'where', ARRAY['vehicle_price_history']),
     jsonb_build_object('vehicle_id', c(30), 'where', ARRAY['asking_price', 'canonical_sold_price'])) AND said -> 'unread' = jsonb_build_array(jsonb_build_object('vehicle_id', c(24), 'prices', 2), jsonb_build_object('vehicle_id', c(31), 'prices', 1))

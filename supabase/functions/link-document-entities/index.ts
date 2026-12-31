@@ -461,7 +461,6 @@ async function emitBehaviorSignals(orgIds: string[], docType: string, data: any,
         signal_data: {
           document_type: docType,
           vehicle_id: vehicleId,
-          sale_price: data.sale_price,
           date: data.sale_date || data.sold_date || data.date,
           source: "deal_jacket_ocr",
         },
