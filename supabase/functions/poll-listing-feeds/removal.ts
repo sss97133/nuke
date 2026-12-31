@@ -118,6 +118,7 @@ export async function sweepCraigslistRemovals(deps: SweepDeps, max = 5, minAgeMs
       if (Date.now() - startedAt > maxMs) { out.stopped = "sweep_time"; break; }
       const askedAt = Date.now();
       const probe = await deps.probe(row.source_url);
+      const answeredAt = Date.now();
       out.checked++;
       const verdict = classifyProbe(probe.status, probe.notice ?? null);
       if (verdict === "blocked") {
@@ -164,7 +165,8 @@ export async function sweepCraigslistRemovals(deps: SweepDeps, max = 5, minAgeMs
         }, { sourceObservedAt: probe.observed_at });
       if (result.action === "error") out.errors.push(result.error);
       else if (verdict === "ended") out.ended++; else out.live++;
-      await deps.sleep(spacingMs);
+      // The site gets its pause after each answer. What was written meanwhile is part of it.
+      await deps.sleep(Math.max(0, spacingMs - (Date.now() - answeredAt)));
     }
   } catch (e) {
     out.errors.push(e instanceof Error ? e.message : String(e));

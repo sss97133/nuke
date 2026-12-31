@@ -229,6 +229,16 @@ Deno.test("a visit that runs out of time before landing writes nothing, so the n
   assertEquals([cut.stopped, n.landed.length, late.written], ["worker_deadline", 0, []]);
 });
 
+Deno.test("the site gets its two seconds after each answer, and a landing is written inside them", async () => {
+  const slept: number[] = [];
+  const quick = market();
+  await visit(quick, adPage(), { sleep: async (ms: number) => { slept.push(ms); } });
+  const slow = market(), l = lander(slow);
+  await visit(slow, adPage("999.00"), { sleep: async (ms: number) => { slept.push(ms); },
+    land: async (args: any) => { await new Promise((r) => setTimeout(r, 120)); return await l.land(args); } });
+  assertEquals([slept.length, slept[0] > 1900 && slept[0] <= 2000, slept[1] > 1700 && slept[1] <= 1881], [2, true, true]);
+});
+
 Deno.test("a page identical to one stored earlier keeps the visit's own clock", async () => {
   const m = market({ storedAt: "2026-12-24T08:00:01.000+00:00" });
   const before = Date.now();
