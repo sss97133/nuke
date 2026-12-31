@@ -7,6 +7,8 @@ import { archiveFetch, type ArchiveFetchOptions, isAwsWafChallengeHtml } from ".
 
 export const HAGERTY = "hagerty-marketplace"; // live_auction_sources.slug, live_board_houses.house and vehicles.platform_source
 const REFUSED = "Hagerty refused ";
+/** What a reader answers in a stop: "allowance_deferred" is read as "not now" (poll-listing-feeds/ledger.ts), so no attempt is counted. */
+export const HAGERTY_DEFERRED = `allowance_deferred: ${REFUSED}`;
 const STOP_MS = 24 * 3_600_000;
 
 export interface HagertyPage { html: string | null; error?: string | null; statusCode?: number | null }
@@ -56,7 +58,12 @@ export async function askHagerty<P extends HagertyPage>(
   return { page: null, stop: refusal };
 }
 
-/** A Hagerty page, archived: one request under our own name, never a paid one. For the feed and the lot importer. */
+/** True for an address on hagerty.com itself, by host, never by text in the address. */
+export function isHagertyUrl(url: string): boolean {
+  try { return /(^|\.)hagerty\.com$/i.test(new URL(url).hostname); } catch { return false; }
+}
+
+/** A Hagerty page, archived: one request under our own name, never a paid one. For every reader but the board. */
 export async function hagertyArchivePage(
   db: any, // deno-lint-ignore-line no-explicit-any
   url: string,
