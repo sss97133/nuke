@@ -15,7 +15,7 @@ const row = { sale_price: 29200, sale_status: 'not_sold', auction_outcome: 'rese
 const fact = { vehicle_id: 'a', price_kind: 'bid', price_amount: '26000', price_live: false, sold_amount: null, sold_on: null, bid_amount: '26000', bid_on: '2025-08-15' };
 const lot = { vehicle_id: 'a', event_type: 'auction', event_status: 'reserve_not_met', final_price: '29200', current_price: '26000', currency_code: 'USD',
   duplicate_of_event_id: null, identity_check: null, source_suspect: null, sale_outcome: null, sale_truth_role: null };
-// vehicle_later_sales decides whether there is a later sale; its own contract test proves the rule.
+// vehicle_later_sales decides whether there is a later sale; these tests cover only what the card shows of its answer.
 const later = { vehicle_id: 'a', amount: '63000', currency_code: 'USD', sold_on: '2026-11-04', source_url: 'https://house.test/lot/2', house: 'house' };
 const show = (r, f, lots, l) => { const m = { ...r, ...lotResult(r, f, lots, asLaterSale(l)) }; return [m.lot_result, m.high_bid, m.sale_price, m.sold_on, m.currency]; };
 
@@ -35,7 +35,7 @@ test('a later sale takes the place of the bid, with its day and currency', () =>
   assert.deepEqual(show(row, fact, [lot], later), [undefined, undefined, 63000, '2026-11-04', 'USD']);
   assert.deepEqual(show(row, undefined, [], { ...later, currency_code: 'GBP' }).slice(2), [63000, '2026-11-04', 'GBP']);
 });
-test('a later sale known by its month shows no day; without a recorded currency it shows no amount', () => {
+test('a later sale whose day is not recorded shows no day; without a recorded currency it shows no amount', () => {
   assert.deepEqual(show(row, fact, [lot], { ...later, sold_on: null }).slice(2), [63000, undefined, 'USD']);
   assert.deepEqual(show(row, fact, [lot], { ...later, currency_code: null }), [undefined, undefined, undefined, '2026-11-04', undefined]);
 });

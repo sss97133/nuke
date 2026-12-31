@@ -10,7 +10,7 @@ export interface PastLot {
   currency_code: string | null; duplicate_of_event_id: string | null; identity_check: string | null; source_suspect: string[] | null; sale_truth_role: string | null;
 }
 export interface CarRow { sale_status?: string | null; auction_outcome?: string | null }
-/** A sale after the unsold lot. `on` is null when the source gives only the month. */
+/** A sale after the unsold lot. `on` is null unless the source names the day of the sale. */
 export interface LaterSale { price: number; on: string | null; currency?: string }
 
 const UNSOLD = ['not_sold', 'unsold', 'bid_to', 'reserve_not_met', 'no_sale'];
@@ -36,7 +36,7 @@ export function lotResult(row: CarRow, fact: PriceFact | undefined, events: Past
   const lots = usable(events);
   const sold = (price: number, on: string | null, unit?: string) =>
     ({ sale_price: price, sold_on: on ?? undefined, currency: unit, sale_status: 'sold', auction_outcome: 'sold', sale_confirmed: true });
-  // A price whose currency nobody recorded is not printed as dollars: the card says SOLD and the day.
+  // A price whose currency nobody recorded is not printed as dollars: the card says SOLD, with the day when it is known.
   if (later) return { ...sold(later.price, later.on, later.currency), ...(!later.currency && { sale_price: undefined }) };
   if (fact?.price_kind === 'sold' && money(fact.sold_amount) && fact.sold_on) {
     return sold(money(fact.sold_amount)!, day(fact.sold_on), currency(lots.find((e) => lotOutcome(e) === 'sold' && money(e.final_price) === money(fact.sold_amount))));
