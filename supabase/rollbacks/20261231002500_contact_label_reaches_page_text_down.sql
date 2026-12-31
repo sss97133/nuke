@@ -11,7 +11,7 @@ LANGUAGE sql AS $f$
   ('public.text_for_viewer(public.vehicle_observations)', $a$public.text_redact_contact(o.content_text)$a$, $b$viewer_text.public_words(o.content_text, 'vehicle_observations', o.id)$b$),
   ('viewer_text.observation_text_for_viewer(uuid)', $a$RETURN v_masked;$a$, $b$RETURN viewer_text.public_words(v_text, 'vehicle_observations', p_observation_id);$b$),
   ('public.popup_vehicle_intel(uuid)', $a$public.text_redact_contact(a.content_text)$a$, $b$viewer_text.public_words(a.content_text, 'auction_comments', a.source_comment_id)$b$),
-  ('public.popup_vehicle_intel(uuid)', $a$public.jsonb_redact_contact(a.structured_data)$a$, $b$viewer_text.public_words(a.structured_data, 'auction_comments', a.source_comment_id)$b$),
+  ('public.popup_vehicle_intel(uuid)', $a$public.jsonb_redact_contact(a.structured_data)$a$, $b$viewer_text.public_words(a.structured_data, 'vehicle_observations', a.id)$b$),
   ('public.vehicle_descriptions_read(uuid[])', $a$public.jsonb_redact_contact(jsonb_build_object('description', v.description))$a$,
    $b$viewer_text.public_words(jsonb_build_object('description', v.description), 'vehicles', v.id)$b$),
   ('public.search_vehicles_fulltext(text,integer,boolean)', $a$public.jsonb_redact_contact(jsonb_build_object('description', h.description))$a$,
@@ -45,6 +45,20 @@ LANGUAGE sql AS $f$
            AND CASE WHEN public.may_hold_contact(v.description) THEN viewer_text.is_page('vehicles', v.id) ELSE false END$b$),
   ('public.contact_points_landing(uuid,text)', $a$s.category NOT IN ('owner', 'documentation', 'agent', 'internal')$a$, $b$s.category::text = ANY (viewer_text.page_categories())$b$)
 $f$;
+-- A reader written since may call what this file drops. PostgreSQL keeps no record of a call inside a function's text, so the drop would pass and that reader would fail at its next call:
+-- the file stops here instead, before its first change, and names it.
+DO $guard$
+DECLARE v_callers text;
+BEGIN
+  SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text) INTO v_callers
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+   WHERE n.nspname !~ '^pg_' AND p.prosrc ~ 'viewer_text\.(public_words|is_page|page_categories|contact_types_closed)\M'
+     AND NOT (n.nspname = 'viewer_text' AND p.proname IN ('public_words', 'is_page', 'page_categories', 'contact_types_closed', 'contact_withheld'))
+     AND p.oid <> ALL (ARRAY(SELECT c.reader::regprocedure::oid FROM pg_temp.contact_label_patches() c));
+  IF v_callers IS NOT NULL THEN
+    RAISE EXCEPTION 'contact_label_reaches_page_text: not undone, because % would fail without it; take that back first', v_callers;
+  END IF;
+END $guard$;
 DO $readers$
 DECLARE
   r record;
@@ -64,8 +78,10 @@ BEGIN
   END LOOP;
 END $readers$;
 
-UPDATE public.private_row_probes SET sample_filter = regexp_replace(sample_filter, ' AND \(\(SELECT count\(\*\) FROM public\.observation_properties p WHERE [^<]* < 2 OR NOT viewer_text\.is_page\([^()]*\)\)', '')
- WHERE position('viewer_text.is_page' IN sample_filter) > 0;
+UPDATE public.private_row_probes SET sample_filter = regexp_replace(regexp_replace(sample_filter,
+         'FROM \(SELECT \* FROM (public\.contact_withheld_rows w WHERE .* ORDER BY random\(\)) LIMIT 200\) w WHERE \(/\* contact_label_v1 \*/.*/\* contact_label_v1 \*/\) LIMIT ', 'FROM \1 LIMIT '),
+         ' AND \(/\* contact_label_v1 \*/.*/\* contact_label_v1 \*/\)', '')
+ WHERE position('contact_label_v1' IN sample_filter) > 0;
 
 CREATE OR REPLACE FUNCTION viewer_text.contact_withheld(p_relation text, p_row_id uuid) RETURNS boolean
 LANGUAGE plpgsql STABLE PARALLEL SAFE SECURITY DEFINER SET search_path TO '' AS $function$
