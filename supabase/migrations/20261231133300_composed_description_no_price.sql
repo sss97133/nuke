@@ -6,7 +6,7 @@
 -- Only the two price branches go; identity, place and photo count stay as they were (20261103180000).
 -- What changes when this lands: refresh-template-descriptions (:19 and :49) recomposes the rows it already owns, that is
 -- composed_from_record rows of owners with financial documents, and keeps each original in provenance_metadata.
--- No row is written here. Revert: supabase/rollbacks/20261231121500_composed_description_no_price_down.sql
+-- No row is written here. Revert: supabase/rollbacks/20261231133300_composed_description_no_price_down.sql
 BEGIN;
 SET LOCAL statement_timeout = '30s';
 SET LOCAL lock_timeout = '3s';

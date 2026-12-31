@@ -1,4 +1,4 @@
--- PG17, empty disposable dm_refinement_* database only. Proves 20261231121500_composed_description_no_price.sql: the composed text
+-- PG17, empty disposable dm_refinement_* database only. Proves 20261231133300_composed_description_no_price.sql: the composed text
 -- never holds a price (sold, asking, or one left in the old text), keeps identity, place and photo count, and the refresh
 -- job rewrites an old template row once, keeping its original.
 \set ON_ERROR_STOP on
@@ -10,7 +10,7 @@ CREATE TABLE public.financial_documents (owner_id uuid);
 SET check_function_bodies = on;
 \set part `sed -n '/^CREATE OR REPLACE FUNCTION public.refresh_template_descriptions/,/^\$\$;/p' supabase/migrations/20261103180000_refresh_composed_descriptions.sql`
 :part
-\ir ../migrations/20261231121500_composed_description_no_price.sql
+\ir ../migrations/20261231133300_composed_description_no_price.sql
 
 INSERT INTO financial_documents VALUES ('00000000-0000-0000-0000-0000000000a1');
 INSERT INTO vehicles (k, year, make, model, sale_status, sale_price, sale_date, asking_price, city, state, image_count, description, owner_id) VALUES
