@@ -34,7 +34,6 @@ import { createClient } from "@supabase/supabase-js";
 import { writeObservation } from "../supabase/functions/_shared/observationWriter.ts";
 import { buildCabAuctionCommentRows } from "../supabase/functions/_shared/batAuctionRecord.ts";
 import { milesFromCabText } from "../supabase/functions/extract-cars-and-bids-core/titleMileage.ts";
-import { mileageClaimFrom } from "../supabase/functions/_shared/odometerText.ts";
 import { requireCabCapture } from "./inspect-cab-snapshot.mjs";
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -1411,7 +1410,6 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
     seller_is_certified: d.seller?.is_certified_seller ?? null,
     history_report_vendor: l.history_report?.vendor || null,
     questions_count: stats.questions ?? null,
-    mileage_claim: mileageClaimFrom(l.mileage_text),
   });
   for (const k of Object.keys(observationFields)) if (observationFields[k] === null) delete observationFields[k];
   const obsResult = await writeObservation(supabase, { writer: "cab-api-sync",
