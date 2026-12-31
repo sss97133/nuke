@@ -199,7 +199,7 @@ Rows above are the 23 full sheets. On the 54 difference sheets that carry it: BW
 Ink on the plate. On a full picture the plate goes and the words take a keyline ([zones 2011 to 2026 10](../reference/modern-2011-2026/zone-inventory.md)). No ridges under the lettering ([fabrication 1.2](../reference/fabrication.md)).
 
 <details>
-<summary>As drawn piece by piece: 149 pieces</summary>
+<summary>As drawn piece by piece: 154 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -352,6 +352,11 @@ Ink on the plate. On a full picture the plate goes and the words take a keyline 
 | F37, The three-colour card, 2026 | Move name | 20.2, 54, 14.6 x 3.6 | the largest words in the box | - |
 | F37, The three-colour card, 2026 | Move number | 54.8, 54, 5.6 x 3.4 | what the move counts for | - |
 | F37, The three-colour card, 2026 | Move effect | 4.8, 57.9, 54.2 x 5.2 | two lines at most | - |
+| F38, The dark metal full picture, 2026 | Move name | 20.3, 51.2, 13.9 x 3.3 | set in a condensed face, on the middle line | - |
+| F38, The dark metal full picture, 2026 | Move effect | 4.9, 55, 53.6 x 7 | one column, ragged right | - |
+| F38, The dark metal full picture, 2026 | Second move name | 20.3, 64.5, 13.9 x 3.3 | set in a condensed face, on the middle line | - |
+| F38, The dark metal full picture, 2026 | Second move number | 52.9, 64.3, 5.9 x 3 | right edge | - |
+| F38, The dark metal full picture, 2026 | Second move effect | 4.9, 68.2, 53.6 x 2.5 | one column, ragged right | - |
 
 </details>
 

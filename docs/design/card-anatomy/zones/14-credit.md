@@ -109,7 +109,7 @@ Rows above are the 23 full sheets. On the 57 difference sheets that carry it: BW
 Ink on a plate, with an outline when it stands on a picture ([zones 2011 to 2026 9](../reference/modern-2011-2026/zone-inventory.md)).
 
 <details>
-<summary>As drawn piece by piece: 42 pieces</summary>
+<summary>As drawn piece by piece: 43 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -155,6 +155,7 @@ Ink on a plate, with an outline when it stands on a picture ([zones 2011 to 2026
 | F35, The pearl full picture, 2026 | Picture credit | 3.7, 80.6, 11.4 x 1.6 | who drew it | - |
 | F36, The painted full picture, 2026 | Picture credit | 3.7, 80.6, 11.4 x 1.6 | who drew it | - |
 | F37, The three-colour card, 2026 | Picture credit | 3.5, 80.9, 12.2 x 1.7 | who drew it | - |
+| F38, The dark metal full picture, 2026 | Picture credit | 3.7, 80.6, 11.4 x 1.6 | who drew it | - |
 
 </details>
 

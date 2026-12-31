@@ -119,7 +119,7 @@ Rows above are the 23 full sheets. On the 35 difference sheets that carry it: BW
 A printed disc with a lit edge and a flat sign. On a textured card the sign stays smooth and rings run round it, 0.40 to 0.42 mm apart ([fabrication 1.2](../reference/fabrication.md)).
 
 <details>
-<summary>As drawn piece by piece: 40 pieces</summary>
+<summary>As drawn piece by piece: 41 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -163,6 +163,7 @@ A printed disc with a lit edge and a flat sign. On a textured card the sign stay
 | F35, The pearl full picture, 2026 | Kind mark | 55, 2.6, 5.2 x 5.2 | the type | printed disc: rim, body and a pale sheen |
 | F36, The painted full picture, 2026 | Kind mark | 55, 2.6, 5.2 x 5.2 | the type | printed disc: rim, body and a pale sheen |
 | F37, The three-colour card, 2026 | Kind mark | 55.2, 2.4, 5.3 x 5.3 | a flat disc: colour and white, no shading | flat disc, white sign |
+| F38, The dark metal full picture, 2026 | Kind mark | 55, 2.6, 5.2 x 5.2 | the type | printed disc: rim, body and a pale sheen |
 
 </details>
 

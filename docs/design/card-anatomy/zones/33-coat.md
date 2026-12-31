@@ -25,7 +25,7 @@ A coat cannot be seen on a flat scan, so no study counts it.
 A clear coat over the whole sheet, cured by ultraviolet light, before stamping and cutting ([finishes 1.2](../reference/finishes.md)).
 
 <details>
-<summary>As drawn piece by piece: 39 rows, one per card</summary>
+<summary>As drawn piece by piece: 40 rows, one per card</summary>
 
 | Card | Coat |
 |---|---|
@@ -68,6 +68,7 @@ A clear coat over the whole sheet, cured by ultraviolet light, before stamping a
 | F35, The pearl full picture, 2026 | gloss |
 | F36, The painted full picture, 2026 | gloss that follows the ridges |
 | F37, The three-colour card, 2026 | gloss |
+| F38, The dark metal full picture, 2026 | gloss |
 
 </details>
 

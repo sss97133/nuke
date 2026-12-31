@@ -114,7 +114,7 @@ Rows above are the 23 full sheets. On the 59 difference sheets that carry it: BW
 Ink, about 1 mm tall ([type sizes 5.2](../reference/anniversary-set/type-sizes.md)).
 
 <details>
-<summary>As drawn piece by piece: 38 pieces</summary>
+<summary>As drawn piece by piece: 39 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -156,6 +156,7 @@ Ink, about 1 mm tall ([type sizes 5.2](../reference/anniversary-set/type-sizes.m
 | F35, The pearl full picture, 2026 | Collector number | 10.4, 83.5, 6.8 x 1.7 | place in the set | - |
 | F36, The painted full picture, 2026 | Collector number | 10.4, 83.5, 6.8 x 1.7 | place in the set | - |
 | F37, The three-colour card, 2026 | Print code | 11.9, 83, 5.8 x 2.4 | one letter of three in place of a number: which of the three colours is the ground | - |
+| F38, The dark metal full picture, 2026 | Collector number | 10.4, 83.5, 6.8 x 1.7 | place in the set | - |
 
 </details>
 

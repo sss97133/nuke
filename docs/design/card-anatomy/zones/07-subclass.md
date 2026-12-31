@@ -74,7 +74,7 @@ Rows above are the 23 full sheets. On the 20 difference sheets that carry it: BW
 Drawn lettering, not a typeface: a slanted logo with a gradient and an outline. The table below says how each was built.
 
 <details>
-<summary>As drawn piece by piece: 19 pieces</summary>
+<summary>As drawn piece by piece: 20 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -97,6 +97,7 @@ Drawn lettering, not a typeface: a slanted logo with a gradient and an outline. 
 | F31, The twin class, 2026 | Class mark | 21, 3, 8.4 x 4.4 | our own mark in chrome, a coloured line and a black one | printed chrome over white |
 | F34, The full-picture twin class, 2026 | Class mark | 21, 3, 8.4 x 4.5 | our own mark in chrome, a coloured line, a black one and a white edge | printed chrome, smooth |
 | F35, The pearl full picture, 2026 | Class mark | 21, 3, 8.4 x 4.5 | the same class mark, its black line turned teal | printed chrome with a teal line |
+| F38, The dark metal full picture, 2026 | Class mark | 21, 3, 8.4 x 4.5 | the same class mark in chrome with a teal line | printed chrome with a teal line |
 
 </details>
 

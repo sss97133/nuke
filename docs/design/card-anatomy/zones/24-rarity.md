@@ -114,7 +114,7 @@ Rows above are the 23 full sheets. On the 58 difference sheets that carry it: BW
 Ink. On the highest classes the whole strip is recoloured ([rarity and marks 3.6](../reference/rarity-and-marks.md)).
 
 <details>
-<summary>As drawn piece by piece: 39 pieces</summary>
+<summary>As drawn piece by piece: 40 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -157,6 +157,7 @@ Ink. On the highest classes the whole strip is recoloured ([rarity and marks 3.6
 | F35, The pearl full picture, 2026 | Rarity mark | 17.3, 82.9, 2.3 x 2.3 | one large star in the card's own colour | - |
 | F36, The painted full picture, 2026 | Rarity mark | 17.3, 83.3, 2 x 1.9 | a star: rare | gold ink, white edge |
 | F37, The three-colour card, 2026 | Three-colour sign | 17.8, 82.6, 2.9 x 2.8 | three discs that overlap: red, green and blue | three flat discs |
+| F38, The dark metal full picture, 2026 | Rarity mark | 17.5, 82.9, 2.5 x 2.3 | one large star in the card's own colour | - |
 
 </details>
 

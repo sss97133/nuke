@@ -134,7 +134,7 @@ Rows above are the 23 full sheets. On the 58 difference sheets that carry it: BW
 Solid ink on a smooth pad. No ridge runs under lettering on a textured card; the lines of the ground stop at its edge ([fabrication 1.2](../reference/fabrication.md)). On the Prime cards of 2010 the name itself carries foil ([finishes 2.3](../reference/finishes.md)).
 
 <details>
-<summary>As drawn piece by piece: 51 pieces</summary>
+<summary>As drawn piece by piece: 52 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -189,6 +189,7 @@ Solid ink on a smooth pad. No ridge runs under lettering on a textured card; the
 | F35, The pearl full picture, 2026 | Name | 12.2, 3.5, 9.6 x 3.4 | the subject, with a white edge all round | teal ink on a white edge |
 | F36, The painted full picture, 2026 | Name | 12.2, 3.5, 9.6 x 3.4 | the subject, with a white edge all round | black ink on a white edge |
 | F37, The three-colour card, 2026 | Name | 12, 3.2, 10.4 x 3.6 | in the colour of the frame, white-edged | - |
+| F38, The dark metal full picture, 2026 | Name | 12.2, 3.5, 9.6 x 3.4 | the subject, with a white edge all round | purple ink on a white edge |
 
 </details>
 

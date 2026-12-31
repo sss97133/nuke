@@ -143,7 +143,7 @@ Rows above are the 23 full sheets. On the 59 difference sheets that carry it: BW
 The picture is inked over the film. White is printed first wherever the film must not show: under the subject on an ordinary holo, nowhere on a card that is foil all over ([finishes 1.4](../reference/finishes.md), [finishes 2.3](../reference/finishes.md)). The window has its own printed frame, lit from one corner.
 
 <details>
-<summary>As drawn piece by piece: 79 pieces</summary>
+<summary>As drawn piece by piece: 83 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -223,9 +223,13 @@ The picture is inked over the film. White is printed first wherever the film mus
 | F34, The full-picture twin class, 2026 | Picture ground | 2.4, 2.4, 58.2 x 83.3 | fine coloured line work on black; the film shines only through the lines | black ink hides the film; the coloured lines are clear ink over film and stay smooth |
 | F34, The full-picture twin class, 2026 | Subject | 2.4, 12, 58.2 x 47 | whole figure in the middle of the card | clear inks over film; every drawn part has its own ridge direction |
 | F35, The pearl full picture, 2026 | Picture ground | 2.4, 2.4, 58.2 x 83.3 | soft folds of pearl colour | thin pearl inks over film |
+| F35, The pearl full picture, 2026 | Glass ball | 8.9, 21.9, 45.9 x 45.9 | a large empty glass ball behind the subject: a coloured rim above left, clear below | clear ink over film, ridges that follow the ball |
 | F35, The pearl full picture, 2026 | Subject | 2.4, 12, 58.2 x 50 | the figure in liquid chrome: every form runs through the same six colours | six pearl colours as clear ink over film; every form has its own ridges |
 | F36, The painted full picture, 2026 | Picture | 2.4, 2.4, 58.2 x 83.3 | one painted scene from edge to edge; the words are laid straight on it | thin clear inks over film; level ridges in sky and sea, bent ones on every leaf and on the shell |
 | F37, The three-colour card, 2026 | Subject | 0, 9, 63 x 52 | the second colour, shaded with dots of the first; a white line on its lit side | one flat clear colour; the shading is dots of the ground colour |
+| F38, The dark metal full picture, 2026 | Picture ground | 2.4, 2.4, 58.2 x 83.3 | night blue in long streaks, black in the middle, red and orange at the foot | dark inks over film: it barely shines in the black, more in the blue and red |
+| F38, The dark metal full picture, 2026 | Glass ball | 9.8, 21.6, 44.7 x 44.7 | a large empty glass ball behind the subject: a coloured rim above left, clear below | clear ink over film, ridges that follow the ball |
+| F38, The dark metal full picture, 2026 | Subject | 2.4, 12, 58.2 x 50 | the figure in liquid metal: purple in the shade, orange along every lit edge | purple and orange as clear ink over film; every form has its own ridges |
 
 </details>
 

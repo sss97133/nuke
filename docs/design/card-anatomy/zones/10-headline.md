@@ -113,7 +113,7 @@ Rows above are the 23 full sheets. On the 32 difference sheets that carry it: BW
 Solid ink, as the name.
 
 <details>
-<summary>As drawn piece by piece: 57 pieces</summary>
+<summary>As drawn piece by piece: 59 pieces</summary>
 
 | Card | Piece | Box (mm) | What it is for | Made as |
 |---|---|---|---|---|
@@ -174,6 +174,8 @@ Solid ink, as the name.
 | F36, The painted full picture, 2026 | Headline number | 49.4, 3.3, 5.3 x 4.3 | the one number read across a table | - |
 | F37, The three-colour card, 2026 | Headline label | 47.5, 5.6, 2.2 x 1.7 | says what the number counts | - |
 | F37, The three-colour card, 2026 | Headline number | 49.6, 3.2, 5.7 x 4.1 | the number read across a table | - |
+| F38, The dark metal full picture, 2026 | Headline label | 44.8, 5.8, 2.2 x 1.6 | says what the number counts | - |
+| F38, The dark metal full picture, 2026 | Headline number | 47, 3.3, 7.8 x 4.3 | the one number read across a table | - |
 
 </details>
 
