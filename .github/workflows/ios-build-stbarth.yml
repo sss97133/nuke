@@ -73,7 +73,10 @@ jobs:
           while read -r t; do
             [ $((i % 2)) -eq ${{ matrix.half }} ] && select+=("-only-testing:LOfficiel-UITests/$t")
             i=$((i + 1))
-          done < <(for f in UITests/*.swift; do grep -oE 'func test[A-Za-z0-9_]+' "$f" | sed "s#func #$(basename "$f" .swift)/#"; done)
+          # By the class a test is in, not its file: Xcode skips a name it does not know without a word, and four tests in a second
+          # class of GuideProofTests.swift never ran here until 2026-12-31.
+          done < <(awk '/class [A-Za-z0-9_]+ *: *XCTestCase/ { sub(/.*class /, ""); sub(/[^A-Za-z0-9_].*/, ""); c = $0 }
+                        /func test[A-Za-z0-9_]+/ { sub(/.*func /, ""); sub(/[^A-Za-z0-9_].*/, ""); print c "/" $0 }' UITests/*.swift)
           echo "▸ ${#select[@]} of $i tests"
           xcodebuild test \
             -project LOfficiel-iOS.xcodeproj \
