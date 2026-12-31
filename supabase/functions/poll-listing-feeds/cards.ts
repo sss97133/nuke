@@ -292,13 +292,13 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
 
     // What we hold for these share URLs: episodes by URL, and the detail intake's ledger (a post it skipped stays skipped).
     const tl = now();
-    const byUrl = new Map<string, Array<{ id: string; vehicle_id: string | null; source_listing_id: string | null; current_price: number | null; checked: string | null }>>();
+    const byUrl = new Map<string, Array<{ id: string; vehicle_id: string | null; source_listing_id: string | null; current_price: number | null; checked: string | null; updated_at: string | null }>>();
     const ledgerSkipped = new Set<string>();
     const urls = [...new Set(cards.map((c) => c.url))];
     for (let i = 0; i < urls.length; i += 40) {
       const chunk = urls.slice(i, i + 40);
       const [ev, q] = await Promise.all([
-        sb.from("vehicle_events").select("id, vehicle_id, source_listing_id, source_url, current_price, checked:metadata->>last_checked_at")
+        sb.from("vehicle_events").select("id, vehicle_id, source_listing_id, source_url, current_price, updated_at, checked:metadata->>last_checked_at")
           .eq("source_platform", "craigslist").in("source_url", chunk),
         sb.from("import_queue").select("listing_url, status").in("listing_url", chunk).in("status", ["skipped", "complete"]),
       ]);
@@ -370,11 +370,15 @@ export async function runCraigslistCards(deps: CardDeps, rawConfig: unknown, ove
     const ts = now();
     await pool(stamps, cfg.concurrency, async ({ card: c, held }) => {
       try {
+        const repriced = c.price != null && Number(held.current_price) !== c.price;
         const r: any = await (deps.writeEvent ?? writeVehicleEventByKey)(sb, {
           vehicle_id: held.vehicle_id, source_platform: "craigslist", source_listing_id: `card:${c.token}`, source_url: c.url,
           event_type: "listing", ...(c.price != null ? { current_price: c.price } : {}),
+          // The live board follows updated_at (classified_asks_live_refold_stage) and drops a card when its sighting's life is
+          // over, so a card that is still up has to move it: at once for a new price, else once in half that life.
+          ...(repriced || !(Date.parse(held.updated_at ?? "") > now() - cfg.live_hours * 1_800_000) ? { updated_at: new Date(now()).toISOString() } : {}),
           // The same amount keeps the unit an earlier page stated for it.
-          ...(c.currency || (c.price != null && Number(held.current_price) !== c.price) ? statedCurrency(c.currency, page.id) : {}),
+          ...(c.currency || repriced ? statedCurrency(c.currency, page.id) : {}),
           metadata: { last_checked_at: observedAt, last_checked_via: "craigslist_search_card", card_snapshot_id: page.id, sighting_live_hours: cfg.live_hours },
         } as any, { preserveEventStatus: true, sourceObservedAt: observedAt });
         if (r?.action === "error") rep.errors.push(`stamp ${c.token}: ${String(r.error).slice(0, 120)}`);

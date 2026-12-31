@@ -161,7 +161,8 @@ export async function sweepCraigslistRemovals(deps: SweepDeps, max = 5, minAgeMs
           // (no preserveEventStatus): 'unknown' episodes otherwise had no path to 'active' at all.
           ...base, source_platform: "craigslist", event_type: "listing", event_status: "active", updated_at: probe.observed_at,
           ...(ad?.capture.asking_currency && !repriced ? statedCurrency(ad.capture.asking_currency, ad.capture.source_capture!.snapshot_id) : {}),
-          metadata: { last_checked_at: probe.observed_at, source_observed_at: probe.observed_at },
+          // The page answered: a refusal noted by an earlier visit (403, above) no longer describes this clock.
+          metadata: { last_checked_at: probe.observed_at, last_check_status: 200, source_observed_at: probe.observed_at },
         }, { sourceObservedAt: probe.observed_at });
       if (result.action === "error") out.errors.push(result.error);
       else if (verdict === "ended") out.ended++; else out.live++;

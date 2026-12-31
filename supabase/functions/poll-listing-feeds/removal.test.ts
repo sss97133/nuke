@@ -193,6 +193,14 @@ Deno.test("another price lands before the visit is stamped, with this page as it
   assertEquals([(await visit(blank, adPage(), b)).repriced, b.landed.length], [1, 1]);
 });
 
+Deno.test("a refusal is noted on the ad, and the next good visit clears it", async () => {
+  const m = market(), l = lander(m);
+  await visit(m, null, { probe: async () => ({ status: 403, observed_at: "2026-12-30T08:00:00.000Z", snapshot_id: null }) });
+  assertEquals([m.event.metadata.last_check_status, m.event.metadata.last_checked_at], [403, "2026-12-30T08:00:00.000Z"]);
+  await visit(m, adPage(), l);
+  assertEquals([m.event.metadata.last_check_status, m.event.metadata.last_checked_at], [200, m.event.metadata.source_observed_at]);
+});
+
 Deno.test("only the ad the live board shows speaks for the car", async () => {
   for (const [shown, speaks] of [[EVENT, true], [null, true], ["66666666-6666-4666-8666-666666666666", false]] as const) {
     const m = market({ shown }), l = lander(m);
