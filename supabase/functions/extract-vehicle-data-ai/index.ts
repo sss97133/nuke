@@ -16,6 +16,7 @@ import { pageTableVin, declaredAskFor, extractPageFacts, factsPreamble, htmlToTe
 import { resolveListing } from './priceKinds.ts'
 import { askForJson } from './llmJson.ts'
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { hagertyArchivePage, isHagertyUrl } from '../_shared/hagertyDoor.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -179,7 +180,17 @@ Deno.serve(async (req) => {
     let rawHtml = html || ''
     let rawText = textContent || ''
 
-    if (!rawText && !rawHtml) {
+    if (!rawText && !rawHtml && isHagertyUrl(url)) {
+      // Hagerty has one door: our own name, and no request for 24 hours after a refusal by any reader.
+      const db = createClient(Deno.env.get('SUPABASE_URL')!, projectSecretKey()!)
+      const { page, stop } = await hagertyArchivePage(db, url, { callerName: 'extract-vehicle-data-ai', maxAgeSec: 3600 })
+      if (stop) {
+        return new Response(JSON.stringify({ success: false, deferred: true, error: `allowance_deferred: ${stop}` }), {
+          status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        })
+      }
+      rawHtml = page?.html ?? ''
+    } else if (!rawText && !rawHtml) {
       console.log(`[extract-vehicle-data-ai] No content provided, fetching URL: ${url}`)
       try {
         const fetchRes = await fetch(url, {

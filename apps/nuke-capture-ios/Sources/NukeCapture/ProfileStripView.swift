@@ -802,7 +802,7 @@ struct ProfileHeaderBlock: View {
         let sourceLabel = desc.source.label ?? desc.source.kind.displayName
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("RECORDED DESCRIPTION")
+                Text("DESCRIPTION")
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)
@@ -816,16 +816,13 @@ struct ProfileHeaderBlock: View {
                 .foregroundStyle(.primary)
                 .lineLimit(descriptionExpanded ? nil : 5)
             if trimmed.count > 240 {
-                Button(descriptionExpanded ? "Show less" : "Read full description (\(desc.length.formatted()) chars)") {
+                Button(descriptionExpanded ? "Show less" : "Show more") {
                     descriptionExpanded.toggle()
                 }
                 .font(.caption2.monospaced())
             }
-            let attrParts = [
-                sourceLabel,
-                desc.source.method,
-                ProfileClock.day(desc.observed_at).map { "observed \($0)" }
-            ].compactMap { $0 }.filter { !$0.isEmpty }
+            // Where it comes from and when; how it was read is the source's own page to say.
+            let attrParts = [sourceLabel, ProfileClock.day(desc.observed_at)].compactMap { $0 }.filter { !$0.isEmpty }
             Text(attrParts.joined(separator: " · "))
                 .font(.system(.caption2, design: .monospaced))
                 .foregroundStyle(.tertiary)
@@ -900,9 +897,9 @@ struct ProfileHeaderBlock: View {
                 }
                 if let extraRows { extraRows }
             }
-            // The denominator, always last and always present: a strip without coverage does not exist.
-            if let strip {
-                Text(strip.coverage.sentence)
+            // The denominator, always last.
+            if let sentence = strip?.coverage.sentence {
+                Text(sentence)
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .padding(.top, 8)
@@ -1024,8 +1021,8 @@ struct ProfileTimelineCard: View {
                             .padding(.top, 6)
                     }
                 }
-                if showsCoverage {
-                    Text(timeline.coverage.sentence)
+                if showsCoverage, let sentence = timeline.coverage.sentence {
+                    Text(sentence)
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 8)

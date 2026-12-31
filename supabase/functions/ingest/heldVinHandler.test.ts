@@ -101,3 +101,14 @@ test('the state of the vehicle a listing maps to cannot be read: an error, never
   const { status, body } = await ingest({ vin: undefined });
   assertEquals([status, body.status, db.vehicles.length], [500, 'error', 1], JSON.stringify(body));
 });
+
+test('a Facebook save of a car that exists sends no empty auction status; a sold one still ends it', async () => {
+  const save = { _source: 'facebook_saved', url: 'https://www.facebook.com/marketplace/item/1234567890123456/' };
+  for (const [over, status] of [[{}, 'active'], [{ sold: true }, 'ended']] as const) {
+    db = fakeVehicleDb([car(LIVE, { vin: VIN, auction_status: 'active' })]);
+    const { body } = await ingest({ ...save, ...over });
+    const sent = db.writes.filter((w) => w.table === 'vehicles').map((w) => w.values as Record<string, unknown>);
+    assertEquals([body.vehicle_id, db.vehicles[0].auction_status], [LIVE, status], JSON.stringify(body));
+    assert(sent.some((v) => v.source === 'facebook-saved') && !sent.some((v) => v.auction_status === null), JSON.stringify(sent));
+  }
+});

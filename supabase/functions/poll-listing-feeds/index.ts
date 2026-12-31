@@ -35,6 +35,7 @@ import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";
+import { hagertyArchivePage } from "../_shared/hagertyDoor.ts";
 import { DEALERS, dealerParserVersion, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
 import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
@@ -733,8 +734,14 @@ async function pollFirecrawlHtmlFeed(
       html = direct.html;
       // A configured parser still has to prove it works, even on a source-empty page.
       confirmedEmptySearch = direct.confirmedEmpty === true && !feed.search_criteria?.listing_url_regex;
+    } else if (feed.source_slug === "hagerty") {
+      // One door for every Hagerty reader: no paid route, and after a refusal no request for 24 hours, by any of them.
+      const { page, stop } = await hagertyArchivePage(supabase, feed.feed_url, { skipCache: true, callerName: "poll-listing-feeds" })
+        .catch((e) => ({ page: { html: null, error: String(e?.message ?? e) }, stop: null }));
+      html = page?.html ?? null;
+      if (!html) fetchErrors.push(stop ? ALLOWANCE_EXHAUSTED : `direct: ${page?.error ?? "empty payload"}`); // a stop is a deferral
     } else {
-      // Server-rendered sources (KSL, Hagerty, ClassicCars) carry their listing
+      // Server-rendered sources (KSL, ClassicCars) carry their listing
       // links in plain HTML — fetching them through Firecrawl works but spends
       // credits for nothing. prefer_direct_fetch=true tries the free direct
       // fetch first; Firecrawl below remains the fallback either way.
