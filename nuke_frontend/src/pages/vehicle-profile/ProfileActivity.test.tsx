@@ -109,6 +109,33 @@ it('says an open lot is open for bids when no activity carries a date, and when 
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
 
+it('names the newest thing on file: the ad\'s last sighting or what was recorded after it', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers(); vi.setSystemTime(now);
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const ad = { state: 'unseen' as const, site: 'ebay_motors', url: 'https://www.ebay.com/itm/1', checked: '2026-10-12T18:00:00Z', amount: 4900 };
+  const show = (over: object, day?: string) => act(async () => root.render(<ProfileActivity vehicleId="v" ad={{ ...ad, ...over }} pulse={null}
+    events={day ? [{ vehicle_id: 'v', event_date: day, event_type: 'photo' }] : []} open onToggle={() => {}} onClose={() => {}} boundaryRef={{ current: host }} />));
+  const slot = () => host.querySelector('button')!;
+  try {
+    await show({});
+    expect(slot().textContent).toContain('Ad seen · Oct 12');
+    expect(slot().textContent).not.toContain('2026');
+    expect(slot().dataset.tone).toBe('recorded');
+    expect(document.body.querySelector('.vp-ask-history')?.textContent).toContain('eBay MotorsAd last seen on Oct 12, 2026');
+    expect(document.body.textContent).not.toContain('No dated activity');
+    await show({ state: 'ended', checked: '2025-11-18T18:00:00Z' });
+    expect(slot().textContent).toContain('Ad gone by Nov 18, 2025');
+    expect(slot().dataset.tone).toBe('older');
+    // the same day as the sighting is not later than it
+    await show({}, '2026-10-12');
+    expect(slot().textContent).toContain('Ad seen · Oct 12');
+    await show({}, '2026-10-28');
+    expect(slot().textContent).toContain('Active 2d ago');
+    expect(document.body.querySelector('.vp-ask-history a')?.getAttribute('href')).toBe(ad.url);
+  } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
+});
+
 it.each([
   ['last_comment_at', 'Auction post', 'Recorded auction post'],
   ['last_bid_at', 'Bid', 'Recorded auction bid'],

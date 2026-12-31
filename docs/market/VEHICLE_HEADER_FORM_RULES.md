@@ -34,6 +34,14 @@ says so. No rule gives a whole site a currency: the feeds follow cities in other
 the record speaks for the quote filed under it, never for an older one. A Craigslist ad gets its amount and its currency
 from its own page, when it is first read and on every repeat visit (`poll-listing-feeds/removal.ts`, about every six days).
 
+An ask and its ad (since `20261231235957`): the header says "Asking" while an ad of the car at exactly that amount is up, and
+"Last ask" once it has ended or has not been seen for longer than its site's ads last. `vehicle_ask_ads(cars)` holds the rule:
+the live board's own lifetime (`classified_ask_live_until`, `classified_ask_sources.live_hours`) on the ad's own clocks, where a
+visit the site refused is no sighting. The header's `header_form` (`classified_ask`, method `ad_ask_v1`) names the ad, its state
+(`seen`, `unseen`, `ended`) and the day behind it. The amount is never changed. A header whose amount no ad on file states, or
+whose car has a live ad at another amount, stays as it was: which of two prices is the car's is `vehicle_price_facts`' question.
+A Craigslist ad with dated reports keeps its own form (`craigslist_ask_v1`), which is tried first.
+
 ## Rules
 
 | Evidence situation | Existing header's form | Supported interpretation |

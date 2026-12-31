@@ -72,6 +72,13 @@ it('does not let an unqualified positive label resolve a reported concern', asyn
   expect(host.querySelector('[style*="vp-danger"]')).toBeNull();
 });
 
+it.each([[undefined, true], [true, false]])('measures the price against the estimate only while it is being asked (gone %s)', async (ask_past, priced) => {
+  fixture.context.vehicle = { id: 'offline-subject', nuke_estimate: 20000 };
+  fixture.price = { vehicle_id: 'offline-subject', price_kind: 'ask', price_amount: 15000, ask_past };
+  await mount(null);
+  expect(host.textContent?.includes('Priced 25% below model estimate ($20,000)')).toBe(priced);
+});
+
 it('leaves the empty briefing absent', async () => {
   await mount(null); expect(host.textContent).toBe('');
 });
