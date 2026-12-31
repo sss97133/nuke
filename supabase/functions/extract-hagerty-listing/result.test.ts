@@ -38,18 +38,24 @@ Deno.env.set('SUPABASE_URL', base);
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', key);
 Deno.env.set('SUPABASE_SECRET_KEYS', JSON.stringify({ default: key }));
 const url = 'https://www.hagerty.com/marketplace/auction/1964-Chevrolet-Chevy-II/AbCdEfGhIjKlMnOpQrStUv';
-let page: any, car: any, event: any, writes: string[] = [], carFilter = '';
+let page: any, car: any, event: any, writes: string[] = [], carFilter = '', photos: any[] = [], photoFault = '';
 globalThis.fetch = (async (input: any, init?: any) => {
   const req = new Request(input, init), at = new URL(req.url), table = at.pathname.replace('/rest/v1/', '');
   if (at.hostname === 'www.hagerty.com') {
     const auction = { ...page, id: 'AbCdEfGhIjKlMnOpQrStUv', startDateTime: '2026-12-15T19:00:00.000Z', winner: { id: 'w', displayName: 'LastBidder' }, profile: { id: 's', displayName: 'Seller' },
-      auctionItems: [{ year: '1964', make: 'Chevrolet', model: 'Chevy II', images: [{ url: 'https://fixture.imgix.net/1.jpg' }] }] };
+      auctionItems: [{ year: '1964', make: 'Chevrolet', model: 'Chevy II', images: (page.photos ?? ['1']).map((n: string) => ({ url: `https://fixture.imgix.net/${n}.jpg` })) }] };
     return new Response(`<html><body>${'<p>Lot page</p>'.repeat(300)}<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { auction } } })}</script></body></html>`, { headers: { 'content-type': 'text/html' } });
   }
   const one = req.headers.get('accept')?.includes('vnd.pgrst.object');
   if (table === 'live_auction_sources') return Response.json({ id: CAR, last_sync_error: null });
   if (req.method !== 'GET') writes.push(`${req.method} ${table}`);
   const body = req.method === 'GET' || req.method === 'DELETE' ? null : JSON.parse(await req.text() || 'null');
+  if (table === 'vehicle_images') {
+    const asked = req.method === 'POST' ? 'insert' : at.searchParams.has('is_primary') ? 'primary' : 'held';
+    if (asked === photoFault) return Response.json({ code: '42501', message: `${asked} refused` }, { status: 403 });
+    if (asked === 'insert') { photos.push(...body); return Response.json(body.map((_: unknown, i: number) => ({ id: `p${i}` })), { status: 201 }); }
+    return Response.json(asked === 'primary' ? photos.filter((x) => x.is_primary) : photos);
+  }
   const store: any = { vehicles: () => car, vehicle_events: () => event }[table as string]?.();
   if (table === 'vehicles' && req.method === 'PATCH') carFilter = at.search;
   if (table === 'vehicle_events' && req.method === 'POST') { event = { id: 'e1', ...(Array.isArray(body) ? body[0] : body) }; return Response.json([event], { status: 201 }); }
@@ -72,7 +78,7 @@ async function read(auction: any, extra: Record<string, unknown> = { result_only
   await new Promise((r) => setTimeout(r, 20)); // the observation is written beside the answer
   return JSON.parse(text).extracted.status;
 }
-const start = () => { car = { id: CAR, make: 'Corrected make', sale_status: 'auction_live', auction_status: 'active', sale_price: null, source_listing_key: 'hagerty:AbCdEfGhIjKlMnOpQrStUv' }; event = undefined; };
+const start = () => { car = { id: CAR, make: 'Corrected make', sale_status: 'auction_live', auction_status: 'active', sale_price: null, source_listing_key: 'hagerty:AbCdEfGhIjKlMnOpQrStUv' }; event = undefined; photos = []; photoFault = ''; };
 const test = (name: string, fn: () => Promise<void>) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
 const stored = () => [car.sale_status, car.sale_price, event.event_status, event.final_price, event.sale_outcome];
 
@@ -125,4 +131,38 @@ test('a car with an earlier sale: the new price brings its own day, or none when
   Object.assign(car, { sale_price: 90000, sale_date: '2021-05-04' });
   await read(CORVETTE);
   assertEquals([car.sale_price, car.sale_date], [90000, '2021-05-04'], 'a lot that did not sell leaves the earlier sale as it is');
+});
+
+const held = () => photos.map((x) => [x.image_url.split('/').pop(), x.is_primary]);
+
+test('a second full import adds only the photos the car does not hold', async () => {
+  start();
+  await read({ ...FERRARI, photos: ['1', '2'] }, {});
+  assertEquals(held(), [['1.jpg', true], ['2.jpg', false]]);
+  await read({ ...FERRARI, photos: ['1', '2'] }, {});
+  assertEquals(held(), [['1.jpg', true], ['2.jpg', false]]);
+  await read({ ...FERRARI, photos: ['3', '1', '2'] }, {});
+  assertEquals(held(), [['1.jpg', true], ['2.jpg', false], ['3.jpg', false]], 'a new first photo does not take the mark');
+  assertEquals(writes.filter((w) => /vehicle_images/.test(w)), ['POST vehicle_images']);
+});
+
+test("the owner's primary photo keeps the mark", async () => {
+  start();
+  photos = [{ image_url: 'https://fixture.example/own.jpg', is_primary: true }];
+  await read({ ...FERRARI, photos: ['1'] }, {});
+  assertEquals(held(), [['own.jpg', true], ['1.jpg', false]]);
+});
+
+test('a refused photo insert, or a photo list that cannot be read, is an error in the answer', async () => {
+  for (const [fault, stored] of [['insert', 0], ['held', 0], ['primary', 1]] as const) {
+    start();
+    photoFault = fault;
+    page = { ...FERRARI, photos: ['1'] };
+    const res = await handler(new Request(`${base}/functions/v1/extract-hagerty-listing`, { method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url, save_to_db: true }) }));
+    const text = await res.text();
+    assertEquals([res.status, text.includes(`${fault} refused`)], [500, true], text.slice(0, 400));
+    assertEquals([photos.length, photos.some((x) => x.is_primary)], [stored, false]);
+    await new Promise((r) => setTimeout(r, 20));
+  }
 });

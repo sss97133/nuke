@@ -22,6 +22,7 @@ import { findHagertyVehicleId, hagertyListingKey } from '../_shared/listingKey.t
 import { resolveVinRefusal, vinDuplicateRefusal } from './vinDuplicate.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
+import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
 import { requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
@@ -1042,6 +1043,11 @@ Deno.serve(async (req) => {
       // Save images - must satisfy vehicle_images_attribution_check
       // Constraint now allows platform-specific sources
       if (extracted.image_urls.length > 0 && targetVehicleId && !vinDuplicate && !resultOnly) {
+        // A new primary clears the mark on the car's other photos (trigger), so the first photo takes it only when no photo has it.
+        const { data: primary, error: primaryError } = await supabase.from('vehicle_images').select('id')
+          .eq('vehicle_id', targetVehicleId).eq('is_primary', true).limit(1);
+        if (primaryError) dbErrors.push(`images: primary photo not read: ${primaryError.message}`);
+        const noPrimary = !primaryError && !primary?.length;
         const imageRecords = extracted.image_urls.slice(0, 100).map((img_url, i) => ({
           vehicle_id: targetVehicleId,
           image_url: img_url,
@@ -1053,7 +1059,7 @@ Deno.serve(async (req) => {
           redaction_level: 'none',
           position: i,
           display_order: i,
-          is_primary: i === 0,
+          is_primary: i === 0 && noPrimary,
           exif_data: {
             source_url: extracted.url,
             discovery_url: extracted.url,
@@ -1061,26 +1067,15 @@ Deno.serve(async (req) => {
           },
         }));
 
-        // Delete existing hagerty/external_import images for this vehicle to avoid duplicates
-        // Includes 'external_import' for backwards compatibility during migration
-        const { error: deleteError } = await supabase
-          .from('vehicle_images')
-          .delete()
-          .eq('vehicle_id', targetVehicleId)
-          .in('source', ['hagerty', 'external_import']);
-        if (deleteError) console.error('Failed to delete existing images:', deleteError?.message || deleteError);
-
-        const { data: insertedImages, error: imgError } = await supabase
-          .from('vehicle_images')
-          .insert(imageRecords)
-          .select('id');
+        // Adds what the car does not hold yet and leaves the rest: a second import used to store every photo again.
+        const { data: insertedImages, error: imgError, skipped } = await insertMissingVehicleImages(supabase, targetVehicleId, imageRecords, { select: 'id' });
 
         if (imgError) {
           console.error('[hagerty] Image save error:', JSON.stringify(imgError));
           dbErrors.push(`images: ${imgError.message || JSON.stringify(imgError)}`);
         } else {
           imagesSaved = insertedImages?.length || 0;
-          console.log(`[hagerty] Saved ${imagesSaved} images for vehicle ${targetVehicleId}`);
+          console.log(`[hagerty] Saved ${imagesSaved} images for vehicle ${targetVehicleId}, ${skipped} already held`);
         }
       }
 
