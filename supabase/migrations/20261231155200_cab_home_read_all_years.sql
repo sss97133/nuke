@@ -13,7 +13,9 @@
 -- Spending: every scrape asks firecrawl_allowance('cars_and_bids') first (firecrawl.ts, meterAllowance). In
 --   account-capacity mode that answer was always 1. It is now 0 once the last logged balance is at or under
 --   account_floor_cars_and_bids (100, the min_balance the close-read and targets jobs already send), and the feed defers.
--- Undo: set slug_year_min 1964, slug_year_max 1991 and poll_interval_minutes 1440 on the feed; delete the floor row.
+-- Undo: set slug_year_min 1964, slug_year_max 1991 and poll_interval_minutes 1440 on the feed; delete the floor row;
+--   put back the body of firecrawl_allowance from 20261209165700_cnb_account_capacity.sql (without the floor, a missing row
+--   still means 100).
 
 BEGIN;
 SET LOCAL statement_timeout = '10s';
