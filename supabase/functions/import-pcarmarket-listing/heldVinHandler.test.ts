@@ -292,6 +292,45 @@ test('an offer page when the stored identity cannot be read: no crash, and nothi
   assertEquals([lost, v.sale_status, v.high_bid, v.auction_end_date, v.origin_metadata], [[], 'ended', 32000, '2026-12-20T19:40:00.000Z', boardMeta]);
 });
 
+test('a page with no Car Details block makes no car, whatever its address says', async () => {
+  const lot = 'https://www.pcarmarket.com/auction/2022-rolex-submariner-126613';
+  const post = async (page: string) => {
+    db = fakeVehicleDb([]);
+    const res = await handler(new Request(`${base}/functions/v1/import-pcarmarket-listing`, { method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url: lot, html: page }) }));
+    const body = await res.json();
+    return [res.status, body.refused, /^No vehicle data found/.test(body.error), db.vehicles.length, episodes()];
+  };
+  assertEquals(await post('<title>2022 Rolex Submariner | PCARMARKET</title><meta property="og:url" content="https://www.pcarmarket.com/auction/x"/><h2>Details</h2>'), [422, 'no_car_details', true, 0, []]);
+  // A bot check is not a watch: it is tried again.
+  assertEquals(await post('<title>Just a moment...</title>'), [422, 'no_car_details', false, 0, []]);
+});
+
+test('a car we have still lands from a page without the block, and takes no VIN from its script', async () => {
+  db = fakeVehicleDb([car(LIVE, { discovery_url: url, vin: null })]);
+  const r = await read('<title>1996 Porsche 911 Turbo | PCARMARKET</title><meta property="og:url" content="' + url + '"/><script>{"vin":"PVPK12BVMYVGHX"}</script>');
+  assertEquals([r.status, r.body.vehicle_id, db.vehicles.length, db.vehicles[0].vin], [200, LIVE, 1, null], JSON.stringify(r.body));
+});
+
+test('a page fetched through Firecrawl keeps its price, and no model is asked for the car', async () => {
+  const asked = globalThis.fetch;
+  Deno.env.set('FIRECRAWL_API_KEY', 'fixture');
+  const scrapes: any[] = [];
+  const sold = html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000'));
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const to = String(input instanceof Request ? input.url : input);
+    if (to.endsWith('/rpc/firecrawl_allowance_for_url')) return Promise.resolve(Response.json(100));
+    if (!to.startsWith('https://api.firecrawl.dev/')) return asked(input, init);
+    scrapes.push(JSON.parse(String(init?.body)));
+    return Promise.resolve(Response.json({ success: true, data: { rawHtml: sold, html: sold, markdown: 'x', metadata: { statusCode: 200 }, extract: { vin: 'PVPK12BVMYVGHX', mileage: 5 } } }));
+  }) as typeof fetch;
+  try {
+    db = fakeVehicleDb([]);
+    const r = await readByUrl();
+    assertEquals([r.status, scrapes.length, scrapes[0]?.formats, scrapes[0]?.extract ?? null, db.vehicles.length, db.vehicles[0]?.vin, db.vehicles[0]?.mileage, db.vehicles[0]?.sale_price], [200, 1, ['rawHtml', 'markdown'], null, 1, VIN, 37300, 127000], JSON.stringify(r.body));
+  } finally { globalThis.fetch = asked; Deno.env.delete('FIRECRAWL_API_KEY'); }
+});
+
 // Three open lots read 2026-12-31: the car that has the lot's episode was at auction before, and its row still shows that amount.
 for (const [earlier, bid, bids] of [[79250, 10000, 3], [18000, 6750, 3], [18255, null, 0]] as [number, number | null, number][]) {
   test(`an open lot states its own bid (${bid ?? 'none placed'}), not the ${earlier} its car took before`, async () => {
@@ -316,3 +355,51 @@ for (const [label, status, high, final] of [['Sold', 'sold', null, 30000], ['Bid
     assertEquals([r.status, held.event_status, held.current_price, held.high_bid, held.final_price ?? null], [200, status, 30000, high, final], JSON.stringify(r.body));
   });
 }
+
+test('a page without the block changes no price and no outcome, whatever a model or its script says', async () => {
+  const asked = globalThis.fetch;
+  Deno.env.set('FIRECRAWL_API_KEY', 'fixture');
+  const bare = '<title>1996 Porsche 911 Turbo | PCARMARKET</title><meta property="og:url" content="' + url + '"/><p>Final bid: $50,000</p><p>12 bids</p>';
+  const said = { price: 50000, sold: true, bid_count: 12, mileage: 5, seller: 'someone', exterior_color: 'Red' };
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const to = String(input instanceof Request ? input.url : input);
+    if (to.endsWith('/rpc/firecrawl_allowance_for_url')) return Promise.resolve(Response.json(100));
+    if (to.startsWith('https://api.firecrawl.dev/')) return Promise.resolve(Response.json({ success: true, data: { rawHtml: bare, html: bare, markdown: 'x', metadata: { statusCode: 200 }, extract: said } }));
+    return asked(input, init);
+  }) as typeof fetch;
+  try {
+    for (const held of [{ sale_status: 'auction_live', high_bid: 27000 }, { sale_status: 'sold', sale_price: 61000, high_bid: 61000, auction_outcome: 'sold' }, { sale_status: null }]) {
+      pages = {};
+      const before = car(LIVE, { discovery_url: url, listing_url: url, vin: VIN, mileage: 37300, bid_count: 7, color: null, ...held }) as any;
+      const event = { id: 'e1', vehicle_id: LIVE, source_platform: 'pcarmarket', source_url: url, event_status: 'active', current_price: 27000 };
+      db = fakeVehicleDb([{ ...before }], { events: [{ ...event }] });
+      const r = await readByUrl();
+      const v = db.vehicles[0];
+      assertEquals([r.status, r.body.vehicle_id, r.body.result_not_stated, episodes()], [200, LIVE, true, []], JSON.stringify(r.body));
+      for (const k of ['sale_price', 'high_bid', 'sale_status', 'auction_outcome', 'bid_count', 'mileage', 'vin', 'color']) assertEquals(v[k] ?? null, before[k] ?? null, k);
+    }
+  } finally { globalThis.fetch = asked; Deno.env.delete('FIRECRAWL_API_KEY'); }
+});
+
+const soldPage = html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000'));
+const noMiles = (page: string) => page.replace(/<div><dt>Mileage Shown<\/dt><dd>[^<]*<\/dd><\/div>/, '');
+const told = { mileage: 37300, trim: 'Turbo', color: 'Black', transmission: 'Manual', engine_type: '3.6L', description: 'Its own words.' };
+
+test('a stated result: what the page leaves out stays on the row, and so do the board keys of the same lot', async () => {
+  assertEquals(noMiles(soldPage) === soldPage, false);
+  db = fakeVehicleDb([board({ ...told, bid_count: 7, origin_metadata: { ...boardMeta, basta_item_id: 'item_1' } })]);
+  const r = await read(noMiles(soldPage));
+  const v = db.vehicles[0], m = v.origin_metadata;
+  assertEquals([r.status, v.sale_status, v.sale_price, v.high_bid], [200, 'sold', 127000, 127000], JSON.stringify(r.body));
+  assertEquals([v.mileage, v.trim, v.engine_type, v.description, v.bid_count], [37300, 'Turbo', '3.6L', 'Its own words.', 7]);
+  assertEquals([m.basta_item_id, m.last_sync, m.currency, m.sold_status, m.pcarmarket_url], ['item_1', boardMeta.last_sync, 'USD', 'sold', url]);
+});
+
+test("a car's next lot: the car keeps its facts, the earlier lot's bid count and keys go", async () => {
+  const earlier = 'https://www.pcarmarket.com/auction/an-earlier-lot';
+  db = fakeVehicleDb([car(LIVE, { ...told, vin: VIN, listing_url: earlier, discovery_url: earlier, sale_status: 'not_sold', bid_count: 66, origin_metadata: { basta_item_id: 'item_0' } })]);
+  const r = await read(noMiles(soldPage));
+  const v = db.vehicles[0];
+  assertEquals([r.status, db.vehicles.length, v.sale_status, v.mileage, v.description], [200, 1, 'sold', 37300, 'Its own words.'], JSON.stringify(r.body));
+  assertEquals([v.bid_count === 66, v.origin_metadata.basta_item_id], [false, undefined]);
+});
