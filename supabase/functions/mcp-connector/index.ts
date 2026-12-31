@@ -1563,7 +1563,7 @@ async function handleSearchVehiclesAdvanced(args: Record<string, unknown>): Prom
     // Newest record first, not last touched. limit(0) makes this the planner's estimate only; no row is read.
     default: {
       const { count: expected } = await matching(supabase.from("vehicles").select("id", { count: "planned", head: true })).limit(0);
-      query = (query as any).order("created_at", newestOrder(expected, words.length > 0)).order("id", { ascending: false });
+      query = (query as any).order("created_at", newestOrder(expected)).order("id", { ascending: false });
     }
   }
 
