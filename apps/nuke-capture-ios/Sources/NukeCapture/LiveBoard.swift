@@ -32,12 +32,12 @@ struct LiveAuction: Decodable, Identifiable, Hashable {
     /// is older than the house allows, and somebody may have bid since: say when it was checked, not that nobody has.
     func noBidLine(now: Date) -> String {
         let reserve = noReserve ? "no reserve" : nil
-        if !hasNoBids, let readAt {
-            return ["Bid checked " + ExploreAnalytics.ago(readAt, now: now), reserve].compactMap { $0 }.joined(separator: " · ")
-        }
+        if let checked = bidChecked(now: now) { return [checked, reserve].compactMap { $0 }.joined(separator: " · ") }
         return ["No bids yet", openingPrice.map { "opens at " + LiveMoney.text($0, currency: currency) }, reserve]
             .compactMap { $0 }.joined(separator: " · ")
     }
+    /// When a withheld bid was last checked; nil for a lot nobody has bid on and where no read is on record.
+    func bidChecked(now: Date) -> String? { hasNoBids ? nil : readAt.map { "Bid checked " + ExploreAnalytics.ago($0, now: now) } }
     private(set) var endsAt: String?
     let updatedAt: String?
     let listedAt: String?
