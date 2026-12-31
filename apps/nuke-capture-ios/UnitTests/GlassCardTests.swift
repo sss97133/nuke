@@ -26,7 +26,7 @@ final class GlassCardTests: XCTestCase {
             if r.fill != .picture { XCTAssertGreaterThan(r.runInk.count, 1, name) }
             XCTAssertTrue((r.rows.flatMap { [$0.x, $0.y, $0.z, $0.w] } + r.run.flatMap { [$0.x, $0.y, $0.z] }).allSatisfy(\.isFinite), name)
         }
-        for t in f.letters { XCTAssertFalse(t.outline.isEmpty, t.piece); XCTAssertTrue(t.ink != nil || t.run != nil, t.piece) }
+        for t in f.letters { XCTAssertFalse(t.outlines.isEmpty || t.outlines.contains(where: \.isEmpty), t.piece); XCTAssertTrue(t.ink != nil || t.run != nil, t.piece) }
     }
 
     func testEveryPieceHasSomethingToShowInItsOwnBox() async throws {

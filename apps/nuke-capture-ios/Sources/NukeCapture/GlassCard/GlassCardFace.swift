@@ -52,7 +52,8 @@ struct GlassCardFace: Sendable {
     struct Letter: Sendable {
         struct Run: Sendable { let gradient: Gradient, from: CGPoint, to: CGPoint }
         let piece: String
-        let outline: Path
+        /// A few letters each: late in one outline of a whole line, some 700 curves on, SwiftUI's canvas drops pixels.
+        let outlines: [Path]
         let ink: Color?
         let run: Run?
         let edge: Color?
@@ -110,7 +111,8 @@ extension GlassCardFace {
         }
         struct Pane: Decodable { let piece, d: String }
         struct Letter: Decodable {
-            let piece, d: String
+            let piece: String
+            let d: [String]
             let ink, edge: String?
             let edgeWidth: CGFloat?
             let fillAt: [CGFloat]?, runAt: [CGFloat]?, runInk: [String]?
@@ -145,7 +147,7 @@ extension GlassCardFace {
                 run = Letter.Run(gradient: Gradient(stops: zip(at, ink).map { Gradient.Stop(color: Self.color($1), location: $0) }),
                                  from: CGPoint(x: a[0] - half.x, y: a[1] - half.y), to: CGPoint(x: a[0] + half.x, y: a[1] + half.y))
             }
-            return Letter(piece: t.piece, outline: SVGPathData.path(t.d), ink: t.ink.map(Self.color), run: run,
+            return Letter(piece: t.piece, outlines: t.d.map(SVGPathData.path), ink: t.ink.map(Self.color), run: run,
                           edge: t.edge.map(Self.color), edgeWidth: t.edgeWidth ?? 0)
         }
     }

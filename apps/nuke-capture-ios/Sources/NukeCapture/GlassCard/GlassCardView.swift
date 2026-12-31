@@ -162,11 +162,14 @@ private struct GlassCardLetters: View {
             c.scaleBy(x: u, y: u)
             c.translateBy(x: -window.minX, y: -window.minY)
             for t in letters {
-                if let edge = t.edge { c.stroke(t.outline, with: .color(edge), style: StrokeStyle(lineWidth: t.edgeWidth * 2, lineCap: .round, lineJoin: .round)) }
+                if let edge = t.edge {
+                    let pen = StrokeStyle(lineWidth: t.edgeWidth * 2, lineCap: .round, lineJoin: .round)
+                    for o in t.outlines { c.stroke(o, with: .color(edge), style: pen) }
+                }
                 if let run = t.run {
-                    c.fill(t.outline, with: .linearGradient(run.gradient, startPoint: run.from, endPoint: run.to))
+                    for o in t.outlines { c.fill(o, with: .linearGradient(run.gradient, startPoint: run.from, endPoint: run.to)) }
                 } else if let ink = t.ink {
-                    c.fill(t.outline, with: .color(ink))
+                    for o in t.outlines { c.fill(o, with: .color(ink)) }
                 }
             }
         }
