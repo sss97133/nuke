@@ -30,13 +30,19 @@
 // Reads camera make/model/software/lens and Apple's ContentIdentifier, BurstUUID and RunTime (camera.ts) and hands
 // them to capture_exif_complete_v1, which adds only absent keys to exif_data, marks the row examined and never writes
 // taken_at, a clock or GPS. A live run needs granted_by. Revert: capture_exif_complete_revert_v1(user, run_id).
+//
+// Mode "place" (20261231142300): the stored file goes on without the place it was taken; the row keeps it. The service key
+// only. POST { mode: "place", limit? (<= 20) } examines the files the database hands out (placeRun.ts, place.ts).
+// POST { mode: "place", put_back: { bucket_id, object_name }, write? (default false) } proves the way back for one file
+// and, with write, puts the original back.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
-import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
+import { isServiceCaller, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectPublishableKey, projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { parseExif, exifDateToIso } from "./exif.ts";
 import { completeFields, readCamera } from "./camera.ts";
+import { giveBack, type PlaceDeps, placeRun, type StoredFile } from "./placeRun.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -65,6 +71,11 @@ Deno.serve(async (req) => {
       || (!!internal && internal === projectSecretKey());
 
     const body = await req.json().catch(() => ({}));
+    // No person is named here: the files come from the database's own line. Before the session check, which wants one.
+    if (body.mode === "place") {
+      if (!await isServiceCaller(req)) return json({ error: "service key only" }, 403);
+      return json(await place(createClient(Deno.env.get("SUPABASE_URL")!, projectSecretKey()!), body));
+    }
     const userId = userData?.user?.id ?? (isServiceRole ? body.user_id : undefined);
     if (!userId) return json({ error: "Invalid session" }, 401);
 
@@ -191,6 +202,43 @@ async function complete(admin: any, userId: string, body: Record<string, unknown
   return { mode: "complete", dry_run: dryRun, run_id: runId, selected: picked?.length ?? 0, privacy_held: held.size, containers,
            unread, next_after_id: nextAfterId, result,
            credential: "none (pure function)" };
+}
+
+// deno-lint-ignore no-explicit-any
+async function place(admin: any, body: Record<string, any>) {
+  const key = projectSecretKey()!;
+  const address = (f: StoredFile) =>
+    `${Deno.env.get("SUPABASE_URL")}/storage/v1/object/${[f.bucket_id, ...f.object_name.split("/")].map(encodeURIComponent).join("/")}`;
+  const auth = { apikey: key, Authorization: `Bearer ${key}` };
+  const deps: PlaceDeps = {
+    async rpc(name, args) {
+      const { data, error } = await admin.rpc(name, args);
+      if (error) throw new Error(error.message);
+      return data;
+    },
+    async get(f, head) {
+      const res = await fetch(address(f), { headers: { ...auth, ...(head ? { Range: `bytes=0-${head - 1}` } : {}) } });
+      if (!res.ok) { await res.body?.cancel(); throw new Error(`the store answered ${res.status} to the read`); }
+      return new Uint8Array(await res.arrayBuffer());
+    },
+    async put(f, bytes) {
+      const headers = { ...auth, "content-type": f.content_type ?? "application/octet-stream", "cache-control": f.cache_control ?? "no-cache" };
+      const res = await fetch(address(f), { method: "PUT", headers, body: bytes as BodyInit });
+      await res.body?.cancel();
+      if (!res.ok) throw new Error(`the store answered ${res.status} to the replacement`);
+    },
+  };
+  if (!body.put_back) return { mode: "place", files: await placeRun(deps, Math.min(Math.max(Number(body.limit) || 10, 1), 20)) };
+  const { bucket_id, object_name } = body.put_back;
+  const { data: kept, error } = await admin.from("photo_file_place_cuts").select("original_sha256, clean_sha256, cuts, byte_size")
+    .eq("bucket_id", bucket_id).eq("object_name", object_name).order("recorded_at", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!kept) return { mode: "place", put_back: null, reason: "no record of this file" };
+  const { data: held } = await admin.storage.from(bucket_id).info(object_name);
+  const file: StoredFile = { bucket_id, object_name, byte_size: kept.byte_size, etag: null, row_has_place: true,
+    content_type: held?.contentType ?? null, cache_control: held?.cacheControl ?? null };
+  if (body.write === true && !file.content_type) return { mode: "place", put_back: null, reason: "the store does not name the file's type" };
+  return { mode: "place", put_back: await giveBack(deps, file, kept, body.write === true) };
 }
 
 function roleOf(authHeader: string | null): string | null {
