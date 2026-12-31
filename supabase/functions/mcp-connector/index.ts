@@ -20,6 +20,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { noteUsage, openUsage, reportUsage, type UsageNote } from "../_shared/apiUsage.ts";
 import { serviceInvoker } from "./advisor/instant_ingest.ts";
 import { hintedVehicle, type VehicleHint } from "./hintedVehicle.ts";
+import { newestOrder, wordsBeyondFilters } from "./newestSearch.ts";
 import { findVinHolder } from "../_shared/vinHolder.ts";
 import { publicClient } from "../_shared/vehicleReader.ts";
 import { callerRelayHeaders, scopedObservation, scopedPhotoIngest } from "./callerRelay.ts";
@@ -1532,7 +1533,18 @@ async function handleSearchVehiclesAdvanced(args: Record<string, unknown>): Prom
   const page = Math.max(Number(args.page) || 1, 1);
   const offset = (page - 1) * limit;
 
-  let query = supabase
+  // The words and filters, applied alike to the estimate and to the search.
+  const words = wordsBeyondFilters(args.q, args.make, args.model);
+  const matching = (query: any) => {
+    if (words.length) query = query.textSearch("search_vector", words.join(" & "), { type: "plain", config: "english" });
+    if (args.make) query = query.ilike("make", String(args.make));
+    if (args.model) query = query.ilike("model", `%${args.model}%`);
+    if (args.year_from) query = query.gte("year", Number(args.year_from));
+    if (args.year_to) query = query.lte("year", Number(args.year_to));
+    return query;
+  };
+
+  let query = matching(supabase
     .from("vehicles")
     .select(
       "id, vin, year, make, model, trim, color, interior_color, sale_price, asking_price, " +
@@ -1540,20 +1552,7 @@ async function handleSearchVehiclesAdvanced(args: Record<string, unknown>): Prom
       "listing_url, nuke_estimate, nuke_estimate_confidence, deal_score, location, " +
       "city, state, country, created_at",
       { count: "estimated" }
-    );
-
-  // Full-text search (only when q is provided — avoid searching for "undefined")
-  if (args.q) {
-    const tokens = String(args.q).trim().split(/\s+/).filter(Boolean);
-    const tsq = tokens.map((t) => t.replace(/[^a-zA-Z0-9]/g, "")).filter(Boolean).join(" & ");
-    if (tsq) query = query.textSearch("search_vector", tsq, { type: "plain", config: "english" });
-  }
-
-  // Structured filters — applied as SQL WHERE clauses
-  if (args.make) query = (query as any).ilike("make", String(args.make));
-  if (args.model) query = (query as any).ilike("model", `%${args.model}%`);
-  if (args.year_from) query = (query as any).gte("year", Number(args.year_from));
-  if (args.year_to) query = (query as any).lte("year", Number(args.year_to));
+    ));
 
   // Sort
   switch (String(args.sort)) {
@@ -1561,9 +1560,11 @@ async function handleSearchVehiclesAdvanced(args: Record<string, unknown>): Prom
     case "price_asc": query = (query as any).order("sale_price", { ascending: true, nullsFirst: false }); break;
     case "year_desc": query = (query as any).order("year", { ascending: false, nullsFirst: false }); break;
     case "year_asc": query = (query as any).order("year", { ascending: true, nullsFirst: false }); break;
-    // Newest record first, not last touched. nullsFirst false keeps the text search on its own index: without it, a text that
-    // matches nothing walks every row of idx_vehicles_created_at_id and times out.
-    default: query = (query as any).order("created_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }); break;
+    // Newest record first, not last touched. limit(0) makes this the planner's estimate only; no row is read.
+    default: {
+      const { count: expected } = await matching(supabase.from("vehicles").select("id", { count: "planned", head: true })).limit(0);
+      query = (query as any).order("created_at", newestOrder(expected, words.length > 0)).order("id", { ascending: false });
+    }
   }
 
   query = (query as any).range(offset, offset + limit - 1);
