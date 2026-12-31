@@ -11,6 +11,7 @@ import { candidatePage, preservePrimaryPage, MAX_SEARCH_OFFSET, type VehicleSour
 import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts';
 import { parseBoundsQuery } from './boundsQuery.ts';
 import { listingUrlKeys } from './listingUrl.ts';
+import { liveBids } from './liveBid.ts';
 
 // Only a user's session JWT can name a user. A signed-out visitor sends the publishable key (not a JWT) or the legacy
 // anon JWT; asking Auth about those always fails and costs a round trip on every signed-out search. The payload is read
@@ -384,6 +385,23 @@ Deno.serve(async (req) => {
       }
     };
 
+    // A live lot carries its own bid, currency and close (liveBid.ts). A failed read leaves the card at BID with no number.
+    const markLiveBids = async (found: SearchResult[]) => {
+      const ids = [...new Set(found.filter((r) => r.metadata?.sale_status === 'auction_live').map((r) => r.id))].slice(0, 100);
+      if (!ids.length) return;
+      const [events, cars, houses] = await Promise.all([
+        supabase.from('vehicle_events').select('vehicle_id, event_type, bid_count, source_platform, current_price, currency_code, ended_at, sold_at, final_price, duplicate_of_event_id, identity_check, source_suspect, updated_at')
+          .in('vehicle_id', ids).in('event_status', ['active', 'live']),
+        supabase.from('vehicles').select('id, auction_end_date').in('id', ids),
+        supabase.from('live_board_houses').select('house, bid_max_age, last_full_read_at, last_full_read_lots').not('bid_max_age', 'is', null),
+      ]);
+      const failed = events.error || cars.error || houses.error;
+      if (failed) return console.error('Live bid read failed:', failed.message);
+      const bids = liveBids(events.data as any[], new Map((cars.data || []).map((c: any) => [c.id, c.auction_end_date])), houses.data as any[]);
+      for (const r of found) if (r.metadata?.sale_status === 'auction_live') Object.assign(r.metadata, bids.get(r.id));
+    };
+    const markPrices = (found: SearchResult[]) => Promise.all([markSales(found), markLiveBids(found)]);
+
     // Build a rich metadata object from a vehicle row.
     // image_count and observation_count are denormalized columns on vehicles,
     // kept in sync by triggers on vehicle_images and vehicle_observations.
@@ -510,7 +528,7 @@ Deno.serve(async (req) => {
         }
       }
 
-      await markSales(results);
+      await markPrices(results);
       return new Response(JSON.stringify({
         success: true,
         results,
@@ -560,7 +578,7 @@ Deno.serve(async (req) => {
           });
         }
       }
-      await markSales(results);
+      await markPrices(results);
       return new Response(JSON.stringify({
         success: true,
         results,
@@ -625,7 +643,7 @@ Deno.serve(async (req) => {
             },
           };
         });
-        await markSales(regionResults);
+        await markPrices(regionResults);
         const nextOffset = hasMore && offset + served <= REGION_MAX_OFFSET ? offset + served : null;
         return new Response(JSON.stringify({
           success: true,
@@ -688,7 +706,7 @@ Deno.serve(async (req) => {
       // returns undefined — included for parity with the text path.
       const cohortCard = offset === 0 ? await buildCohortCard(supabase, trimmedQuery) : undefined;
 
-      await markSales(results);
+      await markPrices(results);
       return new Response(JSON.stringify({
         success: true,
         results,
@@ -1299,7 +1317,7 @@ Deno.serve(async (req) => {
 
     // Keep every displayed primary candidate already consumed by next_offset.
     const dedupedResults = preservePrimaryPage(results, primaryVehicleIds, sanitizedLimit);
-    await markSales(dedupedResults);
+    await markPrices(dedupedResults);
 
     // A single match is normal for a vintage VIN. Local suggestions can
     // also accompany an empty server page, so offer help without denying a match.
