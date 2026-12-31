@@ -1,5 +1,5 @@
 // Keyset pages over one column, rows without a value last in either direction. Postgres puts NULL first when it sorts
-// descending, so Heat and price (high to low) opened on cars with no value, and since a NULL cannot be a cursor the list ended after
+// descending, so price (high to low) opened on cars with no price, and since a NULL cannot be a cursor the list ended after
 // that one page. Rows with a value are read first, then the rows without one by id. Splitting the read keeps the column's
 // own index usable, which ORDER BY ... NULLS LAST would not.
 
@@ -8,8 +8,12 @@ export type Place = { tail: boolean; after: [string, string] | null };
 
 const NO_VALUE = "null";
 
-/** The columns read this way. Deals keeps its order until it is settled whether its score is shown at all (#6035). */
-export const VALUES_FIRST = new Set(["heat_score", "display_price", "mileage"]);
+/**
+ * The columns read this way. Heat and mileage have no index, so each read walks the whole view (1.5 to 5.2 s, 2026-12-31) and
+ * this order needs a second read to fill a page: they join once the view has one. Deals keeps its order until it is settled
+ * whether its score is shown at all (#6035).
+ */
+export const VALUES_FIRST = new Set(["display_price"]);
 
 export function placeOf(cursor: string | undefined): Place {
   const [key, id] = (cursor ?? "").split("::");
