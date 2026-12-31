@@ -17,6 +17,8 @@ export interface SsrListing {
   sellerType?: string;
   auctionEndDate?: string;
   salePrice?: number; // sold price when outcome is sold, otherwise the final high bid
+  /** An open lot's "Current bid", once a bid is placed: never a result. */
+  currentBid?: number;
   /** ISO code of the prices and bids, from this lot's own item record; absent when the page does not state one. */
   currency?: string;
   auctionOutcome: "sold" | "reserve_not_met" | "ended_unknown";
@@ -125,6 +127,7 @@ export function parseSsrPage(html: string): SsrListing | null {
     bids.push({ user: decode(m[1]).trim(), at: m[2], amount, kind });
   }
 
+  const bidCount = stat("Bids");
   const canonicalUrl = html.match(/property="og:url" content="([^"]+)"/)?.[1];
   return {
     title,
@@ -141,10 +144,11 @@ export function parseSsrPage(html: string): SsrListing | null {
     sellerType: dl.get("Seller Type"),
     auctionEndDate: endedDate && !Number.isNaN(endedDate.getTime()) ? plausibleAuctionInstant(endedDate.toISOString()) : undefined,
     salePrice: soldPrice ?? finalBid,
+    currentBid: live && (bidCount || bids.some((b) => b.kind === "bid")) ? num(band.get("Current bid")) : undefined,
     currency: lotCurrency(html, canonicalUrl),
     auctionOutcome: soldPrice ? "sold" : finalBid ? "reserve_not_met" : "ended_unknown",
     auctionLive: live,
-    bidCount: stat("Bids"),
+    bidCount,
     viewCount: num(html.match(/([0-9,]+) views/)?.[1]),
     description: para ? text(para.replace(/<\/p>/g, "\n")).slice(0, 8000) : undefined,
     images,
