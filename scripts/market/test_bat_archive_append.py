@@ -35,6 +35,7 @@ class AppendTest(unittest.TestCase):
         interpreter.write_text(f"""#!/bin/bash
 if [[ "$1" == "-" ]]; then exec "{sys.executable}" -; fi
 if [[ "$1" == "-c" ]]; then exit "${{DEPS:-0}}"; fi
+if [[ "${{1##*/}}" == "report-append-run.py" ]]; then echo "exit $2" >> "$LOG.report"; cat >> "$LOG.report"; exit 0; fi
 echo "${{1##*/}}" >> "$LOG"
 if [[ "${{1##*/}}" == "check-archive-days.py" ]]; then exit "${{SHORT:-0}}"; fi
 """)
@@ -85,6 +86,7 @@ fi
         self.assertEqual(retry.returncode, 0, retry.stderr)
         self.assertEqual(inode, self.lock.stat().st_ino)
         self.assertEqual(self.calls.read_text().splitlines()[-3:], ["live-finish.py", "live-finish-33.py", "check-archive-days.py"])
+        self.assertTrue(Path(f"{self.calls}.report").read_text().rstrip().endswith("done"))
 
     def test_feed_is_read_back_to_the_newest_stored_close(self):
         (Path(self.env["NUKE_DATA"]) / "bat-archive.duckdb").write_text("stored")
@@ -114,6 +116,49 @@ fi
         self.assertIn("FAILED: days are missing from the archive", short.stdout)
         self.assertNotIn("] done", short.stdout)
         self.assertEqual(self.calls.read_text().splitlines()[-2:], ["live-finish-33.py", "check-archive-days.py"])
+        report = Path(f"{self.calls}.report").read_text()
+        self.assertTrue(report.startswith("exit 1\n"), report)
+        self.assertIn("FAILED: days are missing from the archive", report)
+
+    def test_run_is_reported_and_the_last_good_date_is_kept(self):
+        import http.server
+        import threading
+        rows, posted = [{"reading": {"last_good_at": "2026-11-20T20:20:00Z"}}], []
+
+        class Database(http.server.BaseHTTPRequestHandler):
+            def answer(self, code, body):
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self):
+                self.answer(200 if rows is not None else 500, rows)
+
+            def do_POST(self):
+                posted.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.answer(200, {})
+
+            def log_message(self, *_):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Database)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        env = {**os.environ, "VITE_SUPABASE_URL": f"http://127.0.0.1:{server.server_port}", "SUPABASE_SERVICE_ROLE_KEY": "k"}
+        run = lambda code, text: subprocess.run([sys.executable, str(SCRIPT.with_name("report-append-run.py")), str(code), "61"], input=text,
+                                                env=env, capture_output=True, text=True, timeout=20)
+        failed = run(1, "feed: ok\nSHORT DAY 2026-11-25: archive 0 of 192\nclosing\n[z] FAILED: days are missing\n")
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        self.assertEqual(posted[0], {"p_jobname": "bat-archive-append", "p_elapsed_ms": 61000, "p_reading": {
+            "ok": False, "exit": 1, "last_good_at": "2026-11-20T20:20:00Z",
+            "message": "SHORT DAY 2026-11-25: archive 0 of 192; [z] FAILED: days are missing"}})
+        run(0, "feed: ok\n[z] done\n")
+        self.assertEqual((posted[1]["p_reading"]["ok"], posted[1]["p_reading"]["message"]), (True, "[z] done"))
+        self.assertGreater(posted[1]["p_reading"]["last_good_at"], "2026-12-30")
+        rows = None   # the row before cannot be read: say nothing rather than lose the date
+        self.assertEqual(run(1, "x").returncode, 1)
+        self.assertEqual(len(posted), 2)
 
     def test_feed_stops_at_the_moment_or_fails(self):
         home = Path(self.env["HOME"])
