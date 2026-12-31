@@ -30,10 +30,15 @@ LANGUAGE sql STABLE SET search_path TO '' AS $f$
     -- One end day for a lot: ended_at, and where a house's row leaves it empty, sold_at (Mecum's bid-goes-on lots).
     SELECT e.vehicle_id, coalesce(e.sale_outcome::text, e.event_status) = 'sold' AS is_sold, e.final_price, e.currency_code,
            e.source_platform, rtrim(e.source_url, '/') AS source_url,
-           coalesce(e.metadata->>'sold_at_precision', e.sold_at_precision) = 'month_placeholder' AS month_only,
+           e.sold_at_precision AS mark, d.said, d.said IN ('day', 'date', 'timestamp', 'exact') OR d.unmarked AS day_known,
            (e.sold_at AT TIME ZONE 'UTC')::date AS sold_on,
            (coalesce(e.ended_at, e.sold_at) AT TIME ZONE 'UTC')::date AS end_day
     FROM public.vehicle_events e JOIN car ON car.id = e.vehicle_id
+    -- Which rows name the day of sale: the definition of vehicle_sold_event_source. A corrected clock carries its own precision.
+    CROSS JOIN LATERAL (
+      SELECT CASE WHEN c.corrected THEN e.metadata->>'sold_at_precision' ELSE e.sold_at_precision END AS said,
+             NOT c.corrected AND e.sold_at_precision IS NULL AS unmarked
+      FROM (SELECT (e.metadata ?| ARRAY['sold_at_precision', 'sold_at_method']) IS TRUE AS corrected) c) d
     WHERE e.event_type = 'auction' AND e.duplicate_of_event_id IS NULL
       AND e.identity_check IS DISTINCT FROM 'mismatch' AND coalesce(cardinality(e.source_suspect), 0) = 0
       AND e.sale_truth_role IS DISTINCT FROM 'duplicate' AND e.sale_truth_role IS DISTINCT FROM 'ask'
@@ -41,25 +46,31 @@ LANGUAGE sql STABLE SET search_path TO '' AS $f$
     SELECT l.*, dense_rank() OVER (PARTITION BY l.vehicle_id ORDER BY l.sold_on DESC) AS nth FROM lots l
     WHERE l.is_sold AND l.final_price > 0 AND l.sold_on <= current_date
   ), last AS (
-    SELECT s.vehicle_id, min(s.final_price) AS amount, min(s.sold_on) AS sold_on, bool_or(s.month_only) IS TRUE AS month_only,
+    SELECT s.vehicle_id, min(s.final_price) AS amount, min(s.sold_on) AS sold_on, bool_and(s.day_known) IS TRUE AS day_known,
+           bool_or(s.day_known IS NOT TRUE AND (s.mark = 'month_placeholder' OR s.mark IS NULL AND s.said ~ '^month')) IS TRUE AS month_only,
+           bool_or(s.day_known IS NOT TRUE AND s.mark IS NULL AND s.said ~ '^year') IS TRUE AS year_only,
            CASE WHEN min(s.currency_code) ~ '^[A-Z]{3}$' THEN min(s.currency_code) END AS unit,
            min(s.source_url) FILTER (WHERE s.source_url ~* '^https://') AS url, min(s.source_platform) AS house
     FROM sold s WHERE s.nth = 1 GROUP BY s.vehicle_id
     -- Two prices for the newest day: neither is chosen here.
     HAVING count(DISTINCT s.final_price) = 1 AND count(DISTINCT s.currency_code) <= 1
   )
-  SELECT l.vehicle_id, l.amount, l.unit, CASE WHEN NOT l.month_only THEN l.sold_on END, l.url, l.house
+  SELECT l.vehicle_id, l.amount, l.unit,
+         -- No day where the source gives only the month or, as Barrett-Jackson's rows do (event_start), the auction's first day.
+         CASE WHEN l.day_known THEN l.sold_on END, l.url, l.house
   FROM last l JOIN car ON car.id = l.vehicle_id
   CROSS JOIN LATERAL (
     SELECT coalesce(max(m.end_day), car.own_day) AS missed_on FROM lots m WHERE m.vehicle_id = l.vehicle_id AND m.is_sold IS FALSE) u
-  -- A second lot, not the same one told twice: more than three days later (for a sale known by its month, a later month) and
-  -- at another address.
-  WHERE CASE WHEN l.month_only THEN date_trunc('month', l.sold_on) > date_trunc('month', u.missed_on) ELSE l.sold_on > u.missed_on + 3 END
+  -- A second lot, not the same one told twice: more than three days later (for a sale known by its month or year, a later
+  -- one) and at another address.
+  WHERE CASE WHEN l.year_only THEN date_trunc('year', l.sold_on) > date_trunc('year', u.missed_on)
+             WHEN l.month_only THEN date_trunc('month', l.sold_on) > date_trunc('month', u.missed_on)
+             ELSE l.sold_on > u.missed_on + 3 END
     AND NOT EXISTS (SELECT FROM lots m WHERE m.vehicle_id = l.vehicle_id AND m.is_sold IS FALSE AND m.source_url = l.url)
     AND NOT public.vehicle_sale_price_untrusted(l.vehicle_id, l.amount)
 $f$;
 COMMENT ON FUNCTION public.vehicle_later_sales(uuid[]) IS
-  'The later-sale rule, once, for every reader (the profile header through vehicle_recorded_sale_claim, search cards directly): per public car whose own row says its lot did not sell, the newest lot recorded as sold after it. No row when nothing qualifies. sold_on is NULL when the source gives only the month; currency_code is NULL when nobody recorded it, and then the amount is not dollars.';
+  'The later-sale rule, once, for every reader (the profile header through vehicle_recorded_sale_claim, search cards directly): per public car whose own row says its lot did not sell, the newest lot recorded as sold after it. No row when nothing qualifies. sold_on is NULL when the source gives only the month, or only the first day of the auction (event_start), and returns by itself once the row''s day is corrected; currency_code is NULL when nobody recorded it, and then the amount is not dollars.';
 REVOKE ALL ON FUNCTION public.vehicle_later_sales(uuid[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.vehicle_later_sales(uuid[]) TO anon, authenticated, service_role;
 
@@ -68,7 +79,8 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path TO '' AS $f$
   SELECT jsonb_build_object(
     'price', jsonb_build_object('value', l.amount, 'unit', coalesce(l.currency_code, ''), 'trust', 0.9,
       'observed_at', l.sold_on::timestamp AT TIME ZONE 'UTC',
-      'source', coalesce(public.vehicle_sold_event_source(p_vehicle_id, l.amount) || '{"kind": "listing", "method": "sold"}'::jsonb,
+      'source', coalesce(public.vehicle_sold_event_source(p_vehicle_id, l.amount)
+          - CASE WHEN l.sold_on IS NULL THEN 'sold_at' ELSE '' END || '{"kind": "listing", "method": "sold"}'::jsonb,
         jsonb_build_object('kind', 'listing', 'method', 'sold', 'url', l.source_url, 'label', upper(translate(l.house, '-_', '  '))))),
     'priceLabel', CASE WHEN l.currency_code IS NULL THEN 'Last recorded sale · currency unrecorded' ELSE 'Last recorded sale' END)
   FROM public.vehicle_later_sales(ARRAY[p_vehicle_id]) l
