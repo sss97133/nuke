@@ -17,6 +17,7 @@
  * listing's vehicle (bind.ts); otherwise on a vehicle of its own, with the cited listing's blip, until the listing lands.
  */
 
+import { fillOnlyIdentity, IDENTITY_FIELDS } from "../_shared/identityMatch.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { normalizeListingUrlKey } from "../_shared/listingUrl.ts";
@@ -159,10 +160,12 @@ async function upsertPostVehicle(supabase: Supabase, o: { url: string; platform:
     // The kept car of a merge can be another house's: where a car came from and its status stay as they are, only an empty one is filled.
     const ORIGIN = ["status", "source", "discovery_source", "profile_origin"] as const;
     delete vehicleRow.discovery_url;   // it has the post's address, or a row merged into it does: sent again, the unique key refuses the whole update
-    const { data: held, error: heldError } = await supabase.from("vehicles").select(ORIGIN.join(",")).eq("id", vehicleId).maybeSingle();
+    const { data: held, error: heldError } = await supabase.from("vehicles").select([...ORIGIN, "year", "make", "model", "vin"].join(",")).eq("id", vehicleId).maybeSingle();
     if (heldError) console.warn(`[barnfinds] vehicle read ${vehicleId}: ${heldError.message}`);
     for (const k of ORIGIN) if (!held || held[k]) delete vehicleRow[k];
-    const { result, heldBy } = await writeWithoutHeldVin(supabase, vehicleRow, (row) => supabase.from("vehicles").update(row).eq("id", vehicleId));
+    // The headline fills an empty year, make, model or VIN and replaces none. When the car could not be read, none is sent.
+    const update = held ? fillOnlyIdentity(vehicleRow, held) : Object.fromEntries(Object.entries(vehicleRow).filter(([k]) => !(IDENTITY_FIELDS as readonly string[]).includes(k)));
+    const { result, heldBy } = await writeWithoutHeldVin(supabase, update, (row) => supabase.from("vehicles").update(row).eq("id", vehicleId));
     if (result.error) console.warn(`[barnfinds] vehicle update ${vehicleId}: ${result.error.message}`);
     if (heldBy) await reportHeldVin(supabase, { url, raised_by: "extract-barn-finds-listing", vin: String(vehicleRow.vin), heldBy, vehicle_id: vehicleId });
     return { id: vehicleId, heldBy };
