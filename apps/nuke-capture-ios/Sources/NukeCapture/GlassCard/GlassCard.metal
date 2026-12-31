@@ -5,8 +5,7 @@
 // gloss coat, and smooth plates and lettering on top. Each of those layers is here as glass. The numbers come from the card
 // itself (docs/design/card-anatomy/reference/fabrication.md): lines 0.40 to 0.42 mm apart on the picture parts.
 //
-// Two stages. Once for a size: glassCardOwner finds which part each pixel belongs to and
-// glassCardEdge how far it is from that part's outline, glassCardBake turns outline,
+// Two stages. Once for a size: glassCardRim and glassCardEdge find how far each point is from its part's outline, glassCardBake turns outline,
 // form and lines into a slope, glassCardCast keeps what each level throws as coloured shade. For every new tilt: glassCardLight
 // runs once for each of the four levels (sheet; frame, ball and signs; subject; plates and marks) and bends the picture that the
 // level before it left; glassCardShow puts it on the screen. All lengths are card millimetres, x right, y down.
@@ -169,7 +168,8 @@ float3 regionAt(CTX int id, float2 p, float4 g, Rays r) {
     if (k > 1.5) return T * .55 + top * 1.1;
     float2 b = s * r5.x * .34 + lean * r5.x; float3 u = float3(below(C p + b * .90, r).x, below(C p + b, r).y, below(C p + b * 1.10, r).z);
     float glow = clamp(dot(s, r.l.xy) * 1.9, 0., 1.);                       // light that came in on the lit side and gathers on the far one
-    float3 c = T * mix(filmAt(C s * -.55, g.z, r, 1.1), u * 1.9 + .10, r5.y) + T * glow * .55; c = mix(c, T * .93, r5.z); return c + top * 1.2;
+    float3 thin = pow(max(T, float3(.004, .004, .004)), float3(1., 1., 1.) * (1. - .62 * r5.y));   // the more a part lets through, the less it colours
+    float3 c = mix(T * filmAt(C s * -.55, g.z, r, 1.1), thin * (u * 1.9 + .06), r5.y) + T * glow * .55; c = mix(c, T * .93, r5.z); return c + top * 1.2;
 }
 // Bright light keeps its colour first and turns white late. top: how bright the screen can go, 1 on an ordinary one.
 float3 tone(float3 c, float top) { float m = max(c.x, max(c.y, c.z)), k = top - .28; if (m <= k) return c; float t = k + .28 * (1. - exp(-(m - k) / .28)); return mix(c * t / m, float3(t, t, t), clamp((m - top) * .16, 0., .85)); }
@@ -179,32 +179,24 @@ using namespace glasscard;
 
 vertex float4 glassCardQuad(uint v [[vertex_id]]) { return float4(v == 1 ? 3. : -1., v == 2 ? 3. : -1., 0., 1.); }
 
-// ------------------------------------------------------------------------------- once for a size: which part owns each pixel
-// Parts are drawn in painter's order: a fan over a part's outline flips the stencil, so it is set exactly where a pixel's centre
-// lies inside, and the part's number is written there. The fat map also takes the pixels within half a pixel of the outline.
-struct GlassCardPart { float4 box; float2 anchor; float id; float reach; uint first; };      // first: where its outline starts in the list
-static float4 onCard(constant GlassCardFrame& F, float2 p) { float2 q = UV(p); return float4(q.x * 2. - 1., 1. - q.y * 2., 0., 1.); }
-vertex float4 glassCardFan(uint v [[vertex_id]], uint i [[instance_id]], constant GlassCardFrame& F [[buffer(0)]], const device float4* seg [[buffer(1)]], constant GlassCardPart& P [[buffer(2)]]) {
-    float4 s = seg[P.first + i]; return onCard(F, v == 0 ? P.anchor : v == 1 ? s.xy : s.zw);
-}
-vertex float4 glassCardBox(uint v [[vertex_id]], constant GlassCardFrame& F [[buffer(0)]], constant GlassCardPart& P [[buffer(2)]]) { return onCard(F, float2((v & 1) ? P.box.z : P.box.x, (v & 2) ? P.box.w : P.box.y)); }
-fragment float4 glassCardOwner(constant GlassCardPart& P [[buffer(2)]]) { return float4(P.id / 255., 0., 0., 1.); }
-
-// A strip around every straight piece of an outline, as wide as the part's reach.
-struct GlassCardEdgeIn { float4 at [[position]]; float2 p; float4 s [[flat]]; };
+// ------------------------------------------------------------------------------------ once for a size: distance to the outline
+// A strip around every straight piece of the outlines. GlassCardScene.swift has filled the owner map (which part lies at each
+// pixel's centre); glassCardRim adds the pixels within half a pixel of an outline, the highest part winning, and glassCardEdge
+// keeps the nearest piece of a pixel's own outline: its distance, and the way from it to the pixel.
+struct GlassCardStrip { uint first; float reach; };                          // first: where the level starts in the list. reach: 0 takes each part's own
+struct GlassCardEdgeIn { float4 at [[position]]; float2 p; float4 s [[flat]]; float2 part [[flat]]; };      // part: its number and reach
 struct GlassCardEdgeOut { float4 c [[color(0)]]; float d [[depth(any)]]; };
-vertex GlassCardEdgeIn glassCardEdgeVertex(uint v [[vertex_id]], uint i [[instance_id]], constant GlassCardFrame& F [[buffer(0)]], const device float4* seg [[buffer(1)]], constant GlassCardPart& P [[buffer(2)]]) {
-    float4 s = seg[P.first + i]; float2 c = float2(float(v & 1) * 2. - 1., float(v >> 1) * 2. - 1.), t = s.zw - s.xy; t /= max(length(t), 1e-6);
-    GlassCardEdgeIn o; o.p = (c.x < 0. ? s.xy : s.zw) + t * c.x * P.reach + float2(-t.y, t.x) * c.y * P.reach; o.s = s; o.at = onCard(F, o.p); return o;
+vertex GlassCardEdgeIn glassCardEdgeVertex(uint v [[vertex_id]], uint i [[instance_id]], constant GlassCardFrame& F [[buffer(0)]], const device float4* seg [[buffer(1)]], const device float2* part [[buffer(2)]], constant GlassCardStrip& S [[buffer(3)]]) {
+    float4 s = seg[S.first + i]; float2 k = part[S.first + i]; if (S.reach > 0.) k.y = S.reach;
+    float2 c = float2(float(v & 1) * 2. - 1., float(v >> 1) * 2. - 1.), t = s.zw - s.xy; t /= max(length(t), 1e-6);
+    GlassCardEdgeIn o; o.p = (c.x < 0. ? s.xy : s.zw) + t * c.x * k.y + float2(-t.y, t.x) * c.y * k.y; o.s = s; o.part = k;
+    float2 q = UV(o.p); o.at = float4(q.x * 2. - 1., 1. - q.y * 2., 0., 1.); return o;
 }
 static float2 fromEdge(GlassCardEdgeIn in) { float2 t = in.s.zw - in.s.xy, w = in.p - in.s.xy; return w - t * clamp(dot(w, t) / dot(t, t), 0., 1.); }
-fragment float4 glassCardRim(GlassCardEdgeIn in [[stage_in]], constant GlassCardPart& P [[buffer(2)]]) { if (length(fromEdge(in)) > P.reach) discard_fragment(); return float4(P.id / 255., 0., 0., 1.); }
-
-// ------------------------------------------------------------------------------------ once for a size: distance to the outline
-// The nearest piece of the outline wins the depth test: its distance, and the way from it to the pixel.
-fragment GlassCardEdgeOut glassCardEdge(GlassCardEdgeIn in [[stage_in]], constant GlassCardPart& P [[buffer(2)]], texture2d<float> fat [[texture(0)]]) {
-    if (abs(fat.read(uint2(in.at.xy)).x * 255. - P.id) > .5) discard_fragment();
-    float2 q = fromEdge(in); float d = length(q); if (d > P.reach) discard_fragment();
+fragment float4 glassCardRim(GlassCardEdgeIn in [[stage_in]]) { if (length(fromEdge(in)) > in.part.y) discard_fragment(); return float4(in.part.x / 255., 0., 0., 1.); }
+fragment GlassCardEdgeOut glassCardEdge(GlassCardEdgeIn in [[stage_in]], texture2d<float> fat [[texture(0)]]) {
+    if (abs(fat.read(uint2(in.at.xy)).x * 255. - in.part.x) > .5) discard_fragment();
+    float2 q = fromEdge(in); float d = length(q); if (d > in.part.y) discard_fragment();
     GlassCardEdgeOut o; o.d = d / 8.; o.c = float4(d, q / max(d, 1e-5), 1.); return o;
 }
 

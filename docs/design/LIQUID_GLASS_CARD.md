@@ -140,10 +140,10 @@ How each layer of a real card ([`fabrication.md`](card-anatomy/reference/fabrica
 | On a real card | In glass |
 |---|---|
 | Rainbow film under the whole sheet | The same film: its colour at a point comes from the angle between the lamp, the cut line there and the eye |
-| Clear inks over the film | Stained glass: each part colours the light that passes through it and throws a coloured shade on the level below |
+| Clear inks over the film | Stained glass: each part lets a set share of the picture under it through (`clear` in the face file), colours it less the more it lets through, and throws a coloured shade on the level below |
 | Pressed lines, 0.40 to 0.42 mm apart, another way in every part | Lines cut into the glass at the same spacing, each part with its own direction: waves on the frame, leaf strokes on the ground, rings on the beads |
 | A raised border | A glass frame, bevelled 0.85 mm wide and 0.42 mm high, with its waves between two polished edges |
-| Smooth name bar, tab and rule box | Polished bars that also carry Apple's own `.clear` glass, cut to their outlines |
+| Smooth name bar, tab and rule box | Polished see-through bars that also carry Apple's own `.clear` glass, cut to their outlines |
 | Type marks and rarity star | Glass beads on white rims |
 | Lettering and stamp, printed last | Solid ink, laid on last; the light does not move on it |
 

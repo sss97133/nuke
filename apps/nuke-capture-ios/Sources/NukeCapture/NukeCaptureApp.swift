@@ -108,7 +108,7 @@ struct NukeCaptureApp: App {
                     NavigationStack { FoilGalleryView() }
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "glass-card" {
                     // The glass card and each of its pieces (GlassCard/). DEBUG only.
-                    NavigationStack { GlassCardScreen().glassCardsFollowPhone() }
+                    NavigationStack { GlassCardScreen() }
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "photo-load" {
                     DebugPhotoLoadHost()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "app" {

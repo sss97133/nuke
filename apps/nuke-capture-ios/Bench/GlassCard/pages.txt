@@ -1,9 +1,10 @@
 card|BENCH=card|9|0
 card-ours|BENCH=card SYS=0|4|0
-card-lean|BENCH=card TILT=7,-3|4|0
 zoom-head|BENCH=card WIN=0,0,24,16|4|0
 zoom-foot|BENCH=card WIN=20,72,43,16|4|0
-ball|BENCH=closeup PIECE=globe|4|0
+screen|BENCH=screen|6|0
+light|BENCH=screen SCHEME=light|6|0
+closeup|BENCH=closeup PIECE=rule_box|4|0
 pieces|BENCH=pieces|7|0
 pieces-end|BENCH=pieces AT=bottom|7|0
-light|BENCH=screen SCHEME=light|6|0
+spin|BENCH=spin|4|10

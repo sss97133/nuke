@@ -402,7 +402,7 @@ struct AccountView: View {
 
                 Section {
                     NavigationLink("Card finishes") { FoilGalleryView() }
-                    NavigationLink("Liquid Glass card") { GlassCardScreen().glassCardsFollowPhone() }
+                    NavigationLink("Liquid Glass card") { GlassCardScreen() }
                 } footer: {
                     Text("Every foil a vehicle card can wear, and the fact that earns it. The glass card and each of its pieces.")
                 }

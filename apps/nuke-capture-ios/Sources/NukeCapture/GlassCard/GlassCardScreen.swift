@@ -47,6 +47,7 @@ struct GlassCardScreen: View {
                 ContentUnavailableView("This card isn't in the app", systemImage: "rectangle.portrait.slash")
             }
         }
+        .glassCardsFollowPhone()
         .navigationTitle("Liquid Glass card")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -65,7 +66,7 @@ struct GlassCardCloseUp: View {
     let face: GlassCardFace
     let piece: GlassCardFace.Piece?
 
-    @Environment(\.glassCardTilt) private var phone
+    /// Set while a finger turns the piece; otherwise the phone does.
     @State private var turned: SIMD2<Float>?
     @State private var near: CGRect?
 
@@ -76,7 +77,7 @@ struct GlassCardCloseUp: View {
             Spacer(minLength: 0)
             GeometryReader { g in
                 GlassCardView(face: face, pieces: piece.map { [$0.id] }, window: near ?? whole)
-                    .environment(\.glassCardTilt, turned ?? phone)
+                    .transformEnvironment(\.glassCardTilt) { if let turned { $0 = turned } }
                     .contentShape(.rect)
                     .gesture(DragGesture(minimumDistance: 2)
                         .onChanged { d in
@@ -96,6 +97,7 @@ struct GlassCardCloseUp: View {
             Text("Drag to turn it. Double-tap to look closer.").font(.footnote).foregroundStyle(.secondary)
         }
         .padding()
+        .glassCardsFollowPhone()    // a pushed page does not get the environment of the page that opened it
         .navigationTitle(piece?.name ?? face.title)
         .navigationBarTitleDisplayMode(.inline)
     }

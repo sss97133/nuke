@@ -1,7 +1,7 @@
 // GlassCardScene.swift — a card face worked out at one size and lit for one tilt.
 //
-// Nothing here is a picture of the card. The graphics chip finds which part owns each pixel and how far it is from that part's
-// outline, turns that into slopes once, and every new tilt only lights those slopes. GlassCard.metal holds the maths.
+// Nothing here is a picture of the card. Which part owns each pixel is worked out from the outlines, the graphics chip turns
+// the distance to each outline into slopes once, and every new tilt only lights those slopes. GlassCard.metal holds the maths.
 
 import Metal
 import QuartzCore
@@ -15,30 +15,25 @@ final class GlassCardEngine: @unchecked Sendable {
 
     let device: MTLDevice
     let queue: MTLCommandQueue
-    let fan, own, rim, edge, bake, cast, light, show: MTLRenderPipelineState
-    /// flip: turn the stencil over. take: draw where it is set and clear it. plain: draw everywhere. nearest: the closest outline wins.
-    let flip, take, plain, nearest: MTLDepthStencilState
+    let rim, edge, bake, cast, light, show: MTLRenderPipelineState
+    let nearest: MTLDepthStencilState
 
     private init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary() else { return nil }
-        func program(_ vertex: String, _ fragment: String, _ formats: [MTLPixelFormat], depth: Bool = false, writes: Bool = true) throws -> MTLRenderPipelineState {
+        func program(_ vertex: String, _ fragment: String, _ formats: [MTLPixelFormat], depth: Bool = false, highest: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
             d.vertexFunction = library.makeFunction(name: vertex)
             d.fragmentFunction = library.makeFunction(name: fragment)
             for (i, f) in formats.enumerated() {
                 d.colorAttachments[i].pixelFormat = f
-                if !writes { d.colorAttachments[i].writeMask = [] }
+                d.colorAttachments[i].isBlendingEnabled = highest
+                if highest { d.colorAttachments[i].rgbBlendOperation = .max; d.colorAttachments[i].alphaBlendOperation = .max }
             }
-            if depth {
-                d.depthAttachmentPixelFormat = .depth32Float_stencil8
-                d.stencilAttachmentPixelFormat = .depth32Float_stencil8
-            }
+            if depth { d.depthAttachmentPixelFormat = .depth32Float }
             return try device.makeRenderPipelineState(descriptor: d)
         }
         do {
-            fan = try program("glassCardFan", "glassCardOwner", [.r8Unorm], depth: true, writes: false)
-            own = try program("glassCardBox", "glassCardOwner", [.r8Unorm], depth: true)
-            rim = try program("glassCardEdgeVertex", "glassCardRim", [.r8Unorm], depth: true)
+            rim = try program("glassCardEdgeVertex", "glassCardRim", [.r8Unorm], highest: true)
             edge = try program("glassCardEdgeVertex", "glassCardEdge", [.rgba16Float], depth: true)
             bake = try program("glassCardQuad", "glassCardBake", [.rg16Float, .rgba8Unorm])
             cast = try program("glassCardQuad", "glassCardCast", [.rgba16Float])
@@ -48,26 +43,12 @@ final class GlassCardEngine: @unchecked Sendable {
             print("GlassCard: \(error)")
             return nil
         }
-        func stencil(_ compare: MTLCompareFunction, _ then: MTLStencilOperation) -> MTLDepthStencilState? {
-            let face = MTLStencilDescriptor(), d = MTLDepthStencilDescriptor()
-            face.stencilCompareFunction = compare
-            face.depthStencilPassOperation = then
-            face.readMask = 1
-            face.writeMask = 1
-            d.frontFaceStencil = face
-            d.backFaceStencil = face
-            return device.makeDepthStencilState(descriptor: d)
-        }
         let z = MTLDepthStencilDescriptor()
         z.depthCompareFunction = .less
         z.isDepthWriteEnabled = true
-        guard let flip = stencil(.always, .invert), let take = stencil(.notEqual, .zero), let plain = stencil(.always, .keep),
-              let nearest = device.makeDepthStencilState(descriptor: z) else { return nil }
+        guard let nearest = device.makeDepthStencilState(descriptor: z) else { return nil }
         self.device = device
         self.queue = queue
-        self.flip = flip
-        self.take = take
-        self.plain = plain
         self.nearest = nearest
     }
 
@@ -100,17 +81,13 @@ private struct GlassCardFrame {
     }
 }
 
-/// One part's place in the list of straight outline pieces: the same layout as GlassCardPart in GlassCard.metal.
-private struct GlassCardPart {
-    var box: SIMD4<Float>
-    var anchor: SIMD2<Float>
-    var id: Float, reach: Float
-    var first: UInt32
-}
+/// Which outlines a strip pass draws, and how wide: the same layout as GlassCardStrip in GlassCard.metal.
+private struct GlassCardStrip { var first: UInt32; var reach: Float }
 
 /// A window of a card face at one size, ready to be lit.
 final class GlassCardScene: @unchecked Sendable {
     private struct Level { let index: Int; let slope, owner, shade: MTLTexture }
+    private struct Outline { let level: Int, part: UInt8, pieces: Range<Int> }
 
     let width: Int, height: Int
     private let engine: GlassCardEngine
@@ -146,79 +123,63 @@ final class GlassCardScene: @unchecked Sendable {
               let runs = engine.device.makeBuffer(bytes: colours, length: colours.count * stride),
               let picture = Self.picture(engine, "glass-card-\(face.key)-ground"), let rain = Self.rain(engine, face.rain),
               let a = engine.texture(.rgba16Float, w, h), let b = engine.texture(.rgba16Float, w, h),
-              let near = engine.texture(.rgba16Float, w, h), let depth = engine.texture(.depth32Float_stencil8, w, h) else { return nil }
+              let near = engine.texture(.rgba16Float, w, h), let depth = engine.texture(.depth32Float, w, h) else { return nil }
         self.rows = rows
         self.runs = runs
         self.picture = picture
         self.rain = rain
         lit = [a, b]
 
-        // The outlines as straight pieces, all parts in one list.
-        var lines: [SIMD4<Float>] = [], outlines: [(level: Int, part: GlassCardPart, count: Int)] = []
+        // The outlines as straight pieces, all parts in one list, with each piece's part and how far that part reaches in from it.
+        var lines: [SIMD4<Float>] = [], marks: [SIMD2<Float>] = [], outlines: [Outline] = []
         for (i, r) in parts.enumerated() where r.level > 0 {
-            let path = r.outline.cgPath, box = path.boundingBox, first = lines.count
+            let path = r.outline.cgPath, first = lines.count
+            guard path.boundingBox.intersects(window) else { continue }
             Self.straighten(path, turn: r.form == .pillow ? 0.026 : 0) { lines.append($0) }
-            guard lines.count > first, box.intersects(window) else { continue }
-            let part = GlassCardPart(box: SIMD4(Float(box.minX), Float(box.minY), Float(box.maxX), Float(box.maxY)), anchor: SIMD2(Float(box.midX), Float(box.midY)),
-                                     id: Float(i + 1), reach: r.rows[5].w, first: UInt32(first))
-            outlines.append((r.level, part, lines.count - first))
+            marks += Array(repeating: SIMD2(Float(i + 1), r.rows[5].w), count: lines.count - first)
+            outlines.append(Outline(level: r.level, part: UInt8(i + 1), pieces: first ..< lines.count))
         }
-        guard let outline = engine.device.makeBuffer(bytes: lines.isEmpty ? [.zero] : lines, length: max(lines.count, 1) * stride),
-              let fat = engine.texture(.r8Unorm, w, h), let own = engine.texture(.r8Unorm, w, h) else { return nil }
+        let some = max(lines.count, 1)
+        guard let strips = engine.device.makeBuffer(bytes: lines.isEmpty ? [.zero] : lines, length: some * stride),
+              let owned = engine.device.makeBuffer(bytes: marks.isEmpty ? [.zero] : marks, length: some * MemoryLayout<SIMD2<Float>>.stride),
+              let fat = engine.texture(.r8Unorm, w, h) else { return nil }
 
         for level in 0 ..< 4 where level == 0 || outlines.contains(where: { $0.level == level }) {
             let mine = outlines.filter { $0.level == level }
-            guard let slope = engine.texture(.rg16Float, w, h), let owner = engine.texture(.rgba8Unorm, w, h) else { return nil }
+            guard let own = engine.texture(.r8Unorm, w, h, target: false), let slope = engine.texture(.rg16Float, w, h), let owner = engine.texture(.rgba8Unorm, w, h) else { return nil }
             let sw = 256, sh = max(1, Int((256 * window.height / window.width).rounded()))
             guard let shade = engine.texture(.rgba16Float, sw, sh, levels: 7.clamped(to: 1 ... Int(log2(Double(max(sw, sh)))) + 1)) else { return nil }
             var f = frame
             f.level = Int32(level)
-            func each(_ e: MTLRenderCommandEncoder, _ draw: (GlassCardPart, Int) -> Void) {
-                e.setVertexBytes(&f, length: MemoryLayout<GlassCardFrame>.stride, index: 0)
-                e.setVertexBuffer(outline, offset: 0, index: 1)
-                for (_, part, count) in mine { draw(part, count) }
-            }
-            func set(_ e: MTLRenderCommandEncoder, _ part: GlassCardPart) {
-                var p = part
-                e.setVertexBytes(&p, length: MemoryLayout<GlassCardPart>.stride, index: 2)
-                e.setFragmentBytes(&p, length: MemoryLayout<GlassCardPart>.stride, index: 2)
-            }
-            if level > 0 {
-                for map in [own, fat] {
-                    Self.pass(queue, [map], depth: depth, clear: MTLClearColorMake(0, 0, 0, 0)) { e in
-                        each(e) { part, count in
-                            set(e, part)
-                            e.setRenderPipelineState(engine.fan)
-                            e.setDepthStencilState(engine.flip)
-                            e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3, instanceCount: count)
-                            e.setRenderPipelineState(engine.own)
-                            e.setDepthStencilState(engine.take)
-                            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-                            guard map === fat else { return }
-                            var rim = part
-                            rim.reach = 0.5 / f.px
-                            set(e, rim)
-                            e.setRenderPipelineState(engine.rim)
-                            e.setDepthStencilState(engine.plain)
-                            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
-                        }
-                    }
+            let map = Self.owners(mine, lines, from: SIMD2(f.win.x, f.win.y), px: f.px, w, h)
+            own.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: map, bytesPerRow: w)
+            if let from = mine.first?.pieces.lowerBound, let to = mine.last?.pieces.upperBound, let blit = queue.makeBlitCommandEncoder() {
+                blit.copy(from: own, to: fat)
+                blit.endEncoding()
+                func strip(_ e: MTLRenderCommandEncoder, reach: Float) {
+                    var which = GlassCardStrip(first: UInt32(from), reach: reach)
+                    e.setVertexBytes(&f, length: MemoryLayout<GlassCardFrame>.stride, index: 0)
+                    e.setVertexBuffer(strips, offset: 0, index: 1)
+                    e.setVertexBuffer(owned, offset: 0, index: 2)
+                    e.setVertexBytes(&which, length: MemoryLayout<GlassCardStrip>.stride, index: 3)
+                    e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: to - from)
+                }
+                Self.pass(queue, [fat], keep: true) { e in
+                    e.setRenderPipelineState(engine.rim)
+                    strip(e, reach: 0.5 / f.px)
                 }
                 Self.pass(queue, [near], depth: depth, clear: MTLClearColorMake(9, 0, 0, 0)) { e in
                     e.setRenderPipelineState(engine.edge)
                     e.setDepthStencilState(engine.nearest)
                     e.setFragmentTexture(fat, index: 0)
-                    each(e) { part, count in
-                        set(e, part)
-                        e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
-                    }
+                    strip(e, reach: 0)
                 }
             }
             Self.pass(queue, [slope, owner]) { e in
                 e.setRenderPipelineState(engine.bake)
                 e.setFragmentBytes(&f, length: MemoryLayout<GlassCardFrame>.stride, index: 0)
                 e.setFragmentBuffer(rows, offset: 0, index: 1)
-                e.setFragmentTextures([fat, own, near], range: 0 ..< 3)
+                e.setFragmentTextures([level > 0 ? fat : own, own, near], range: 0 ..< 3)
                 e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
             f.px = Float(sw) / Float(window.width)
@@ -273,11 +234,11 @@ final class GlassCardScene: @unchecked Sendable {
 
     // MARK: Making the maps
 
-    private static func pass(_ queue: MTLCommandBuffer, _ targets: [MTLTexture], depth: MTLTexture? = nil, clear: MTLClearColor? = nil, _ body: (MTLRenderCommandEncoder) -> Void) {
+    private static func pass(_ queue: MTLCommandBuffer, _ targets: [MTLTexture], depth: MTLTexture? = nil, clear: MTLClearColor? = nil, keep: Bool = false, _ body: (MTLRenderCommandEncoder) -> Void) {
         let d = MTLRenderPassDescriptor()
         for (i, t) in targets.enumerated() {
             d.colorAttachments[i].texture = t
-            d.colorAttachments[i].loadAction = clear == nil ? .dontCare : .clear
+            d.colorAttachments[i].loadAction = keep ? .load : clear == nil ? .dontCare : .clear
             d.colorAttachments[i].storeAction = .store
             if let clear { d.colorAttachments[i].clearColor = clear }
         }
@@ -286,21 +247,49 @@ final class GlassCardScene: @unchecked Sendable {
             d.depthAttachment.loadAction = .clear
             d.depthAttachment.storeAction = .dontCare
             d.depthAttachment.clearDepth = 1
-            d.stencilAttachment.texture = depth
-            d.stencilAttachment.loadAction = .clear
-            d.stencilAttachment.storeAction = .dontCare
-            d.stencilAttachment.clearStencil = 0
         }
         guard let e = queue.makeRenderCommandEncoder(descriptor: d) else { return }
         body(e)
         e.endEncoding()
     }
 
+    /// Which part owns each pixel of one level, by the pixel's centre: along every row the outlines are crossed from left to
+    /// right, and what lies between two crossings is the part's. Later parts lie on top.
+    private static func owners(_ parts: [Outline], _ lines: [SIMD4<Float>], from: SIMD2<Float>, px: Float, _ w: Int, _ h: Int) -> [UInt8] {
+        var map = [UInt8](repeating: 0, count: w * h), crossings: [Int] = []
+        map.withUnsafeMutableBufferPointer { map in
+            guard let start = map.baseAddress else { return }
+            for part in parts {
+                crossings.removeAll(keepingCapacity: true)
+                for line in lines[part.pieces] {
+                    let x0 = (line.x - from.x) * px, y0 = (line.y - from.y) * px, x1 = (line.z - from.x) * px, y1 = (line.w - from.y) * px
+                    let top = max(Int((min(y0, y1) - 0.5).rounded(.up)), 0), end = min(Int((max(y0, y1) - 0.5).rounded(.up)), h)
+                    guard top < end else { continue }
+                    let lean = (x1 - x0) / (y1 - y0)
+                    for row in top ..< end {
+                        let x = x0 + (Float(row) + 0.5 - y0) * lean
+                        crossings.append(row * (w + 1) + min(max(Int((x - 0.5).rounded(.up)), 0), w))
+                    }
+                }
+                crossings.sort()
+                var i = 0
+                while i + 1 < crossings.count {
+                    let a = crossings[i], b = crossings[i + 1], row = a / (w + 1)
+                    guard b / (w + 1) == row else { i += 1; continue }    // a row crossed an odd number of times: go on with the next
+                    if b > a { (start + (a - row)).update(repeating: part.part, count: b - a) }
+                    i += 2
+                }
+            }
+        }
+        return map
+    }
+
     /// An outline as straight pieces, fine enough that a bevel along a curve shows no corners.
     private static func straighten(_ path: CGPath, turn: Double, _ add: (SIMD4<Float>) -> Void) {
         var p = CGPoint.zero, start = CGPoint.zero
         func line(_ q: CGPoint) {
-            if hypot(q.x - p.x, q.y - p.y) > 1e-5 { add(SIMD4(Float(p.x), Float(p.y), Float(q.x), Float(q.y))) }
+            guard hypot(q.x - p.x, q.y - p.y) > 1e-5 else { return }
+            add(SIMD4(Float(p.x), Float(p.y), Float(q.x), Float(q.y)))
             p = q
         }
         func curve(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) {
