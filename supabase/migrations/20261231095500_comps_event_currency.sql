@@ -7,6 +7,7 @@
 --   * An event with no such rate, no sale day for a foreign sale, or a currency stated nowhere: left out, never read as dollars.
 --     An auction row whose currency nothing states stays "as reported", as before.
 --   * An event whose price_basis is the asked basis and whose basis column is empty is read from final_price.
+--   * A price marked suspect is left out, as get_make_model_terminal_by_subject does; vehicle_event_comp_excluded() does not look at that mark.
 -- Only this overload changes. No row changes. A view that later replaces the vehicle_events half takes over its filters and these
 -- rules with it: then the half here goes, so that the rule is kept in one place.
 SET lock_timeout = '3s';
@@ -110,6 +111,7 @@ BEGIN
     WHERE ve.event_status = 'sold'
       AND ve.price_verification IS DISTINCT FROM 'unverified' AND ve.price_verification IS DISTINCT FROM 'contradicted'
       AND amt.price > 0
+      AND NOT ('final_price' = ANY (coalesce(ve.source_suspect, '{}'::text[])))  -- an estimate stored as the price, or a price the page contradicts
       AND NOT coalesce(ve.sale_outcome is not null and ve.sale_outcome <> 'sold', false)
       AND (ve.source_suspect is null OR NOT public.vehicle_event_comp_excluded(ve.id, ve.source_suspect))
       AND NOT public.vehicle_event_low_trust(ve.id)  -- writer_source_trust: low unless corroborated
