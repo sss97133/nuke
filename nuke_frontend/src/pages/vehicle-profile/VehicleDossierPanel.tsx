@@ -25,6 +25,7 @@ import { relistedResult } from './relistedResult';
 import { day, formatMeasure } from '../../kit/format';
 import { ItemList, Row, Rows, valueText } from '../../kit';
 import { priceEvidenceDay } from './priceEvidenceDay';
+import { mileageInWords } from './mileageClaim';
 import { ListingChassis, listingChassis, type ChassisClaim } from './ListingChassis';
 import type { FacetItem, TokenItems } from '../../kit/types';
 import { FIELD_TOKEN } from './hooks/facetImageCitations';
@@ -75,7 +76,9 @@ export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: bo
   chassis?: ChassisClaim | null;
   onInspect?: (field: string, label: string, value: string) => void;
   /** The header's token line items (masthead.token_items), passed from the page's one profile read. */
-  tokenItems?: TokenItems | null }> = ({ vehicleId, chassis, isReplica, onInspect, canReview = false, tokenItems = null }) => {
+  tokenItems?: TokenItems | null;
+  /** The listing's own words on its odometer figure. */
+  evidence?: FieldEvidenceMap }> = ({ vehicleId, chassis, isReplica, onInspect, canReview = false, tokenItems = null, evidence = {} }) => {
   const [read, setRead] = useState<StructuredRead>(
     { id: vehicleId, status: 'loading', claims: [] });
   const generation = React.useRef(0);
@@ -196,12 +199,13 @@ export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: bo
               </tr>;
             }
             const derived = current.bindings?.filter(b => b.origin_column === key && (b.value !== a.value || b.unit !== a.unit || b.record_columns_disagree));
+            const said = key === 'mileage' ? mileageInWords(evidence, a.value) : null;
             return <tr key={key} data-record-field={key}>
               <th scope="row">{STRUCTURED_RECORD_LABELS[key]}</th>
               <td>{key in PHYSICAL_READING_ROLES ? <PhysicalRecordedValue vehicleId={vehicleId}
                 field={key as PhysicalReadingField} label={STRUCTURED_RECORD_LABELS[key]}
-                fallback={a.value === null ? '' : `${String(a.value)}${a.unit ? ` ${a.unit}` : ''}`}
-                fallbackNote={key === 'mileage' && a.value !== null && !a.unit ? 'Unit not established' : undefined} onInspect={onInspect} />
+                fallback={said ?? (a.value === null ? '' : `${String(a.value)}${a.unit ? ` ${a.unit}` : ''}`)}
+                fallbackNote={key === 'mileage' && a.value !== null && !a.unit && !said ? 'Unit not established' : undefined} onInspect={onInspect} />
                 : <button type="button" className="vp-structured-record__value" disabled={!onInspect}
                 onClick={() => onInspect?.(key, STRUCTURED_RECORD_LABELS[key], a.value === null ? '' : `${String(a.value)}${a.unit ? ` ${a.unit}` : ''}`)}>
                 {a.value_status === 'unrecorded' ? 'Inspect evidence' : typeof a.value === 'string' && !a.value.trim() ? 'Inspect evidence' : `${String(a.value)}${a.unit ? ` ${a.unit}` : ''}`}
@@ -842,7 +846,7 @@ const VehicleDossierPanel: React.FC = () => {
       {/* Info Panel */}
       <div className="vp-dossier-panel">
         <StructuredProfileData vehicleId={vehicle.id} chassis={vinRead.error ? null : listingChassis(vehicle, vinRead.data)}
-          canReview={!!session?.user} isReplica={vehicle.is_replica} tokenItems={tokenItems} onInspect={(field, label, value) => openPopup(
+          canReview={!!session?.user} isReplica={vehicle.is_replica} tokenItems={tokenItems} evidence={evidence} onInspect={(field, label, value) => openPopup(
           <React.Suspense fallback={<p role="status">Reading source…</p>}>
             <FieldEvidencePopup vehicleId={vehicle.id} field={field} label={label} value={value}
               listingSubject={field === 'vin' ? vehicle : undefined} presentation="citations" />
@@ -935,9 +939,8 @@ const VehicleDossierPanel: React.FC = () => {
                     : fmtVal(field, priceFacts.price_amount)) + (on ? ` · ${on}` : '') : '';
                   fieldLabel = priceKind === 'Sold' ? 'SALE PRICE' : (priceKind || '').toUpperCase();
                 }
-                // the listing's own qualifier on the reading, e.g. BaT "10k Miles Shown, TMU" -> "10,000 mi · shown, TMU"
-                const mileageClaim = field === 'mileage' ? evidence['mileage_claim']?.primary?.field_value : null;
-                if (mileageClaim && displayValue) displayValue = `${displayValue} · ${mileageClaim}`;
+                // the listing's own qualifier on the reading, e.g. BaT "10k Miles Shown, TMU"
+                if (field === 'mileage' && displayValue) displayValue = mileageInWords(evidence, vehicle.mileage) ?? displayValue;
                 if (!displayValue) return null;
                 // sale_price is only the layout slot. Its claims and photos cannot cite a bid.
                 const bidListing = field === 'sale_price' ? endedBatListing : null;
