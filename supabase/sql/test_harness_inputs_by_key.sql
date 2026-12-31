@@ -70,20 +70,26 @@ SELECT :'refused' = 'true' AS ok \gset
 DO $$ BEGIN RAISE EXCEPTION 'A body it was not written on was let through'; END $$;
 \endif
 
--- What one read costs a visitor: rows read from each table, in tables full. The planner gets no hash or merge join and keeps no copy in memory, so that a join it may not serve by a key shows.
+-- What one read costs a visitor: rows read from each table, in tables full. The planner gets no hash or merge join and keeps no copy in memory,
+-- and a look by key costs it nothing (in a table this small it would otherwise read the whole of it by choice), so that a join it may not serve by a key shows.
+-- Rows read in full count on the table, rows read through an index count on that index.
+CREATE FUNCTION public.by_key_rows(p_rel text) RETURNS bigint LANGUAGE sql VOLATILE AS $$
+ SELECT pg_stat_get_xact_tuples_returned(c.oid)+pg_stat_get_xact_tuples_fetched(c.oid)+coalesce((SELECT sum(pg_stat_get_xact_tuples_fetched(i.indexrelid)) FROM pg_index i WHERE i.indrelid=c.oid),0)::bigint
+ FROM pg_class c WHERE c.oid=('public.'||p_rel)::regclass
+$$;
 CREATE FUNCTION public.by_key_cost(p_car uuid) RETURNS TABLE(rel text, times numeric) LANGUAGE plpgsql AS $$
 DECLARE names text[]:=ARRAY['vehicle_custom_circuits','wire_termination_specs','harness_segments','harness_endpoints']; a bigint[]; b bigint[];
 BEGIN
- SELECT array_agg(pg_stat_get_xact_tuples_returned(('public.'||n)::regclass)+pg_stat_get_xact_tuples_fetched(('public.'||n)::regclass) ORDER BY o) INTO a FROM unnest(names) WITH ORDINALITY u(n,o);
+ SELECT array_agg(public.by_key_rows(n) ORDER BY o) INTO a FROM unnest(names) WITH ORDINALITY u(n,o);
  PERFORM public.harness_model_inputs(p_car);
- SELECT array_agg(pg_stat_get_xact_tuples_returned(('public.'||n)::regclass)+pg_stat_get_xact_tuples_fetched(('public.'||n)::regclass) ORDER BY o) INTO b FROM unnest(names) WITH ORDINALITY u(n,o);
+ SELECT array_agg(public.by_key_rows(n) ORDER BY o) INTO b FROM unnest(names) WITH ORDINALITY u(n,o);
  RETURN QUERY SELECT n, round((b[o]-a[o])::numeric/greatest(1,(SELECT c.reltuples FROM pg_class c WHERE c.oid=('public.'||n)::regclass))::numeric,1) FROM unnest(names) WITH ORDINALITY u(n,o);
 END $$;
-GRANT EXECUTE ON FUNCTION public.by_key_cost(uuid) TO anon;
+GRANT EXECUTE ON FUNCTION public.by_key_cost(uuid), public.by_key_rows(text) TO anon;
 
 -- The body that ran before (it is the undo) reads whole tables again for every wire; the new one reads each a few times over.
 :undo
-SET enable_hashjoin=off; SET enable_mergejoin=off; SET enable_material=off; SET enable_memoize=off;
+SET enable_hashjoin=off; SET enable_mergejoin=off; SET enable_material=off; SET enable_memoize=off; SET random_page_cost=0; SET cpu_index_tuple_cost=0;
 SET ROLE anon;
 DO $$ BEGIN
  IF (SELECT max(times) FROM public.by_key_cost(md5('by key car')::uuid)) < 40 THEN RAISE EXCEPTION 'The fixture does not show what this repairs'; END IF;
@@ -98,7 +104,7 @@ BEGIN
   IF r.times > 8 THEN RAISE EXCEPTION 'One visitor reads % % times over', r.rel, r.times; END IF;
  END LOOP;
 END $$;
-RESET ROLE; RESET enable_hashjoin; RESET enable_mergejoin; RESET enable_material; RESET enable_memoize;
+RESET ROLE; RESET enable_hashjoin; RESET enable_mergejoin; RESET enable_material; RESET enable_memoize; RESET random_page_cost; RESET cpu_index_tuple_cost;
 
 -- The same answer to the byte, for the owner of the tables and for a visitor, for every car, the private one too.
 CREATE FUNCTION public.by_key_same() RETURNS void LANGUAGE plpgsql AS $$
