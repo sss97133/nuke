@@ -1214,7 +1214,12 @@ final class GuideProofTests: XCTestCase {
         XCTAssertTrue(date.firstMatch.waitForExistence(timeout:4))
         XCTAssertEqual(date.count,1)
         XCTAssertFalse(app.buttons["Change map style"].firstMatch.exists)
-        app.buttons["Fit all locations"].firstMatch.press(forDuration:0.9)
+        // A slow simulator can miss the first hold; a tap there only fits the map, so holding again is safe.
+        let styles = app.buttons["Street map"].firstMatch
+        for _ in 0..<3 where !styles.exists {
+            app.buttons["Fit all locations"].firstMatch.press(forDuration:1.5)
+            _ = styles.waitForExistence(timeout:4)
+        }
         capture("Map style on hold")
         tap("Street map")
     }
@@ -1546,13 +1551,12 @@ final class GuideProofTests: XCTestCase {
         capture("James Perse complete cover")
         let frankie = app.buttons["issue.lofficiel-stbarth-07"].firstMatch
         let moda = app.buttons["issue.lofficiel-stbarth-10"].firstMatch
-        for _ in 0..<8 where !frankie.isHittable || frankie.frame.maxY > app.frame.height - 100 {
-            app.swipeUp(velocity:.slow)
-        }
         let head = app.buttons["All issues"].firstMatch
         XCTAssertTrue(head.waitForExistence(timeout:4))
-        if frankie.frame.minY < head.frame.maxY {
-            app.swipeDown(velocity:.slow)
+        // A swipe coasts, and on some screens it carried the row past the top. Drag less than the room a row leaves, then hold.
+        let from = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.7))
+        for _ in 0..<16 where !frankie.exists || !moda.exists || max(frankie.frame.maxY,moda.frame.maxY) >= magazine.frame.minY {
+            from.press(forDuration:0.05,thenDragTo:from.withOffset(CGVector(dx:0,dy:-180)),withVelocity:.default,thenHoldForDuration:0.2)
         }
         XCTAssertTrue(frankie.isHittable && moda.isHittable)
         XCTAssertGreaterThanOrEqual(frankie.frame.minY,head.frame.maxY)
