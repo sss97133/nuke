@@ -56,6 +56,15 @@ struct BenchRoot: View {
             let t = CACurrentMediaTime()
             face = await GlassCardFace.named(Env.s("FACE", "dark-metal"))
             print("BENCH face \(face?.regions.count ?? -1) parts, \(face?.letters.count ?? -1) letterings in \(CACurrentMediaTime() - t) s; engine \(GlassCardEngine.shared != nil)")
+            guard page == "card", let face else { return }
+            let whole = CGRect(origin: .zero, size: face.size)
+            await Task.detached {
+                for i in 0 ..< 3 {
+                    let a = CACurrentMediaTime(), made = GlassCardScene(face: face, window: whole, scale: 17.19) != nil, b = CACurrentMediaTime()
+                    let after = GlassCardEngine.shared?.queue.makeCommandBuffer(); after?.commit(); await after?.completed()
+                    print("BENCH worked out \(i): \(made), \(Int((b - a) * 1000)) ms on the processor, \(Int((CACurrentMediaTime() - a) * 1000)) ms in all")
+                }
+            }.value
         }
     }
 }

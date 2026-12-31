@@ -40,8 +40,12 @@ struct GlassCardFace: Sendable {
         /// The lines stop this far from the outline.
         let seam: Float?
         let bevel: [Float]
-        /// Apple's own glass is laid over this part.
-        let system: Bool
+    }
+
+    /// Where a pane of Apple's own glass lies over a smooth plate.
+    struct Pane: Sendable {
+        let piece: String
+        let outline: Path
     }
 
     /// Solid ink, laid on last: the light does not move on it.
@@ -61,6 +65,7 @@ struct GlassCardFace: Sendable {
     /// The film's colours by angle, 256 steps of red, green, blue in linear light.
     let rain: [Float]
     let regions: [Region]
+    let panes: [Pane]
     let letters: [Letter]
     let pieces: [Piece]
 
@@ -102,8 +107,8 @@ extension GlassCardFace {
             let form: GlassCardFace.Region.Form?, formAt: [Float]?
             let clear, seam: Float?
             let bevel: [Float]?
-            let system: Bool?
         }
+        struct Pane: Decodable { let piece, d: String }
         struct Letter: Decodable {
             let piece, d: String
             let ink, edge: String?
@@ -114,6 +119,7 @@ extension GlassCardFace {
         let size: [CGFloat]
         let rain: [Float]
         let regions: [Region]
+        let panes: [Pane]
         let letters: [Letter]
         let pieces: [Piece]
     }
@@ -129,8 +135,9 @@ extension GlassCardFace {
             Region(piece: r.piece, key: r.key, level: r.level, kind: r.kind, outline: SVGPathData.path(r.d),
                    fill: r.fill, fillAt: r.fillAt ?? [], runAt: r.runAt ?? [], runInk: (r.runInk ?? []).map(Self.linear),
                    ridge: r.ridge ?? .smooth, ridgeAt: r.ridgeAt ?? [], form: r.form ?? .flat, formAt: r.formAt ?? [],
-                   clear: r.clear ?? 0, seam: r.seam, bevel: r.bevel ?? [], system: r.system ?? false)
+                   clear: r.clear ?? 0, seam: r.seam, bevel: r.bevel ?? [])
         }
+        panes = f.panes.map { Pane(piece: $0.piece, outline: SVGPathData.path($0.d)) }
         letters = f.letters.map { t in
             var run: Letter.Run?
             if let a = t.fillAt, a.count == 4, let at = t.runAt, let ink = t.runInk {

@@ -23,6 +23,7 @@ struct GlassCardView: View {
     nonisolated static let rest = SIMD2<Float>(-1.6, 8.2)
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceTransparency) private var solid
     @State private var ready: Ready?
 
     private var view: CGRect { window ?? CGRect(origin: .zero, size: face.size) }
@@ -33,7 +34,7 @@ struct GlassCardView: View {
                 if let ready {    // glass, plates and ink always show the same window, also while a new one is being worked out
                     let u = g.size.width / ready.window.width
                     GlassCardSurface(scene: ready.scene)
-                    if systemGlass { GlassCardPlates(face: face, pieces: pieces, window: ready.window, u: u) }
+                    if systemGlass, !solid { GlassCardPlates(face: face, pieces: pieces, window: ready.window, u: u) }
                     GlassCardLetters(letters: face.letters.filter { t in pieces.map { $0.contains(t.piece) } ?? true }, window: ready.window, u: u)
                 }
             }
@@ -121,14 +122,14 @@ private struct GlassCardPlates: View {
     let u: CGFloat
 
     var body: some View {
-        let plates = face.regions.filter { r in r.system && (pieces.map { $0.contains(r.piece) } ?? true) }
+        let panes = face.panes.filter { p in pieces.map { $0.contains(p.piece) } ?? true }
         GlassEffectContainer(spacing: 0) {
             ZStack(alignment: .topLeading) {
-                ForEach(Array(plates.enumerated()), id: \.offset) { _, plate in
-                    let box = plate.outline.boundingRect
+                ForEach(panes, id: \.piece) { pane in
+                    let box = pane.outline.boundingRect
                     Color.clear
                         .frame(width: box.width * u, height: box.height * u)
-                        .glassEffect(.clear, in: GlassCardOutline(path: plate.outline, box: box)) // native-first-allow: the glass card is card artwork in Apple's glass (owner, 2026-12-31)
+                        .glassEffect(.clear, in: GlassCardOutline(path: pane.outline, box: box)) // native-first-allow: the glass card is card artwork in Apple's glass (owner, 2026-12-31)
                         .offset(x: (box.minX - window.minX) * u, y: (box.minY - window.minY) * u)
                 }
             }
