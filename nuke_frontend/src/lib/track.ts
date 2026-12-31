@@ -101,17 +101,15 @@ function init() {
     if (document.visibilityState === 'hidden') void flush(true);
   });
 
-  // Client errors are funnel killers — capture a bounded sample
-  window.addEventListener('error', (e) => {
-    if (errorCount >= MAX_ERRORS_PER_SESSION) return;
-    errorCount++;
-    track('client_error', { message: String(e.message || '').slice(0, 300), source: String(e.filename || '').slice(0, 200) });
-  });
-  window.addEventListener('unhandledrejection', (e) => {
-    if (errorCount >= MAX_ERRORS_PER_SESSION) return;
-    errorCount++;
-    track('client_error', { message: String((e as PromiseRejectionEvent).reason?.message || (e as PromiseRejectionEvent).reason || '').slice(0, 300), kind: 'unhandledrejection' });
-  });
+  window.addEventListener('error', (e) => trackError({ message: e.message, source: String(e.filename || '').slice(0, 200) }));
+  window.addEventListener('unhandledrejection', (e) => trackError({ message: e.reason?.message || e.reason, kind: 'unhandledrejection' }));
+}
+
+/** Client errors are funnel killers — capture a bounded sample. An error a boundary catches never reaches `window`. */
+export function trackError({ message, ...props }: { message?: unknown } & Record<string, unknown>): void {
+  if (errorCount >= MAX_ERRORS_PER_SESSION) return;
+  errorCount++;
+  track('client_error', { message: String(message || '').slice(0, 300), ...props });
 }
 
 export function track(event: string, props: Record<string, unknown> = {}): void {

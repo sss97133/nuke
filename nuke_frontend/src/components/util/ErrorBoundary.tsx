@@ -1,4 +1,6 @@
 import React from 'react';
+import { reloadForMissingScript } from '../../lib/missingPageFiles';
+import { trackError } from '../../lib/track';
 
 interface ErrorBoundaryState { hasError: boolean; message?: string }
 
@@ -8,40 +10,17 @@ export default class ErrorBoundary extends React.Component<React.PropsWithChildr
     this.state = { hasError: false };
   }
 
-  private static readonly CHUNK_LOAD_ERROR_RE =
-    /(Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk .* failed)/i;
-
-  static maybeReloadForChunkError(error: any) {
-    const msg =
-      typeof error === 'string'
-        ? error
-        : error?.message ?? String(error);
-
-    if (!ErrorBoundary.CHUNK_LOAD_ERROR_RE.test(msg)) return;
-
-    const key = '__nuke_chunk_reload__';
-    try {
-      if (sessionStorage.getItem(key) === '1') return;
-      sessionStorage.setItem(key, '1');
-    } catch {
-      // If sessionStorage is unavailable, still try a single reload.
-    }
-
-    // Give the browser a tick to flush logs/network before reloading.
-    setTimeout(() => window.location.reload(), 50);
-  }
-
   static getDerivedStateFromError(error: any) {
     return { hasError: true, message: error?.message || 'Something went wrong' };
   }
 
   componentDidCatch(error: any, info: any) {
-     
     console.error('ErrorBoundary caught:', error, info);
+    trackError({ kind: 'error_screen', message: error?.message });
 
     // React catches dynamic import failures inside Suspense/routes before they reach `window`,
-    // so recover here as well (one-time reload) to break out of deploy drift.
-    ErrorBoundary.maybeReloadForChunkError(error);
+    // so recover here as well to break out of deploy drift.
+    reloadForMissingScript(error);
   }
 
   render() {
