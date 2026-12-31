@@ -69,7 +69,8 @@ BEGIN
   -- Sales first, then the car: a candidate with no sale never costs a read of its vehicles row.
   auction_sales AS MATERIALIZED (
     SELECT ae.vehicle_id, (CASE p_basis WHEN 'hammer' THEN ae.hammer_price WHEN 'gross_incl_premium' THEN ae.gross_price WHEN 'net_to_owner' THEN ae.net_to_owner END) AS price,
-      ae.source_url, ae.source, ae.auction_end_date, ae.currency_code
+      ae.source_url, ae.source, ae.auction_end_date,
+      public.event_sale_currency(ae.currency_code, NULL, CASE ae.source WHEN 'bringatrailer' THEN 'bat' ELSE ae.source END, ae.source_url) AS currency_code
     FROM comp_ids ci JOIN public.auction_events_canonical ae ON ae.vehicle_id = ci.id
     WHERE (CASE p_basis WHEN 'hammer' THEN ae.hammer_price WHEN 'gross_incl_premium' THEN ae.gross_price WHEN 'net_to_owner' THEN ae.net_to_owner END) > 0
       AND ae.outcome = 'sold' AND NOT public.auction_event_typed_not_sold(ae.vehicle_id, ae.source_url)
@@ -95,13 +96,16 @@ BEGIN
       AND (p_year IS NULL OR v.year BETWEEN p_year - LEAST(GREATEST(COALESCE(p_year_range, 5), 0), 50) AND p_year + LEAST(GREATEST(COALESCE(p_year_range, 5), 0), 50))
   ),
   vehicle_sales AS MATERIALIZED (
-    SELECT ve.vehicle_id, ve.id AS event_id, (CASE p_basis WHEN 'hammer' THEN ve.hammer_price WHEN 'gross_incl_premium' THEN ve.gross_price WHEN 'net_to_owner' THEN ve.net_to_owner END) AS price,
+    SELECT ve.vehicle_id, ve.id AS event_id, amt.price,
       ve.source_url, ve.source_suspect, ve.source_platform, ve.sold_at, ve.ended_at,
       public.event_sale_currency(ve.currency_code, ve.metadata, ve.source_platform, ve.source_url) AS currency_code
     FROM comp_ids ci JOIN public.vehicle_events ve ON ve.vehicle_id = ci.id
+      -- the amount on the asked basis; an event that says its final_price is on that basis has it there
+      CROSS JOIN LATERAL (SELECT coalesce(CASE p_basis WHEN 'hammer' THEN ve.hammer_price WHEN 'gross_incl_premium' THEN ve.gross_price WHEN 'net_to_owner' THEN ve.net_to_owner END,
+                                          CASE WHEN ve.price_basis = p_basis THEN ve.final_price END) AS price) amt
     WHERE ve.event_status = 'sold'
       AND ve.price_verification IS DISTINCT FROM 'unverified' AND ve.price_verification IS DISTINCT FROM 'contradicted'
-      AND (CASE p_basis WHEN 'hammer' THEN ve.hammer_price WHEN 'gross_incl_premium' THEN ve.gross_price WHEN 'net_to_owner' THEN ve.net_to_owner END) > 0
+      AND amt.price > 0
       AND NOT coalesce(ve.sale_outcome is not null and ve.sale_outcome <> 'sold', false)
       AND (ve.source_suspect is null OR NOT public.vehicle_event_comp_excluded(ve.id, ve.source_suspect))
       AND NOT public.vehicle_event_low_trust(ve.id)  -- writer_source_trust: low unless corroborated
