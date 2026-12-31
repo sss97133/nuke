@@ -40,7 +40,8 @@ retired rows that come back. Everything derived from these rows (wire pieces, ne
 ## What the plan says now
 
 - **Loads.** Every load sits on an output inside that output's limit and every switch has an input. Limit = 1.25 × the load, at most 0.85 of what the
-  thinnest wire carries (MoTeC PDM manual pp. 6, 24, 42, 48). The engine computer moves from cab output 24, set to 1 A, to output 2, set to 12 A; the radio
+  thinnest wire carries (MoTeC PDM manual pp. 6, 24, 42, 48); 17 wires do not meet that yet, see Checks. The engine computer
+  moves from cab output 24, set to 1 A, to output 2, set to 12 A; the radio
   and the door locks move from 8 A outputs to 20 A ones; the headlamps move to the engine box; the coils are two banks on two outputs. The engine box is the
   sealed PDM32 in place of the PDM15.
 - **Relays only where a box output cannot do the job.** Four pairs that turn a motor both ways (both door windows, tailgate window, door locks) and eight
@@ -113,6 +114,9 @@ Replaced by one of these: `k5-body-firewall-crossing-decided`, `k5-second-pdm-de
   of after: failed checks 2 → 0, wires with an end on no piece 33 → 6, pieces with a loose link 15 → 4, pieces without a planned length 26 → 94.
 - The wiring page was opened with the rows of after: every wire has both ends on a connection point.
 - Entered and taken back on a private copy of the truck's rows: the way back restores every row; two port plugs keep the point they were missing.
+- **17 wires sit behind more current than they carry.** Every fed wire was held against the maker's table afterwards (p. 48, engine space at 100 °C):
+  eight coil leads (18 AWG, 9 A, limit 10 A), eight injector leads (20 AWG, 6 A; three outputs of 4 A together feed one rail) and the start lead at the
+  box (16 AWG, 12 A, limit 20 A). They are entered as designed; a second, small list with its own receipt changes them.
 - **What falls:** ends keyed to a numbered hole 308 → 258, routed pieces 443 → 408, planned lengths 637 → 472, ends with a cited page of their own 88 → 77: new
   wires start without them. The rule checks R8 to R14 were run on the older list; 459 of the 461 wires carry no result of them until they run on the rows.
 - No name, price, address or order number stands in a value or a source that becomes public.
