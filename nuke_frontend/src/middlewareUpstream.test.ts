@@ -115,6 +115,20 @@ describe('middleware when the data store cannot be read', () => {
       }
     });
 
+    it.each([
+      ['the reader converted it', 624000, { currency_code: 'CHF', fx_to_usd: null }, 624000],
+      ['nobody stored its dollars, and its event has the rate', 577500, { currency_code: 'CHF', fx_to_usd: 1.2 }, 693000],
+      ['nobody knows its dollars', 577500, { currency_code: 'CHF', fx_to_usd: null }, null],
+      ['its event does not say the currency', 577500, { currency_code: null, fx_to_usd: null }, 577500],
+      ['another event has the same amount in dollars', 577500, { currency_code: 'CHF', fx_to_usd: 1.2 }, 577500, { currency_code: 'USD' }],
+    ])('of a sale abroad when %s', async (_when, sold_amount, event, given, other?: object) => {
+      upstream((url) => json(url.includes('rpc/vehicle_price_facts') ? [{ vehicle_id: VEH, outcome: 'sold', sold_amount, sold_amount_from: 'sale_price' }]
+        : url.includes('/rpc/') ? []
+          : [{ ...RAW, trust: { untrusted: false, sale_price: 577500 }, sold: [event, ...(other ? [other] : [])].map((e) => ({ final_price: 577500, ...e })) }]));
+      const { data } = await (await call(`/api/v1/vehicle/${VEH}`))!.json();
+      expect(data).toEqual({ ...ROW, sale_price: given, description: null });
+    });
+
     it('keeps an answer without a price for a short time only when the reader failed', async () => {
       answers(() => refused(500));
       expect((await call(`/api/v1/vehicle/${VEH}`))!.headers.get('Cache-Control')).toBe('public, s-maxage=30');

@@ -247,7 +247,7 @@ describe('sales as the page header reads them', () => {
   const row = (sale_price: number | null) => ({ ...VEHICLE, sale_price });
   const fact = (f: object) => [{ vehicle_id: VEH, outcome: 'sold', sold_amount: null, sold_on: null, sold_amount_from: null, ...f }];
   const page = (raw: number | null, facts: unknown, sold: unknown[], trust: unknown = null) => {
-    const answer = soldAnswer(row(raw), facts, trust);
+    const answer = soldAnswer(row(raw), facts, trust, sold);
     const report = parseVehicleReport(withSoldAnswer(row(raw), answer), sold, null, null, null, answer)!;
     return { report, page: buildVehicleReport(withSoldAnswer(row(raw), answer), sold, null, null, null, answer)! };
   };
@@ -279,8 +279,13 @@ describe('sales as the page header reads them', () => {
 
   it('names the currency of a sale abroad, with dollars only where a rate is stored', () => {
     const gbp = { ...SOLD, final_price: 100000, currency_code: 'GBP' };
-    const withRate = page(130000, fact({ sold_amount: 130000, sold_on: '2026-10-02', sold_amount_from: 'sale_price' }), [{ ...gbp, fx_to_usd: 1.3 }]).page;
-    expect(withRate.description).toContain('GBP 100,000 (about $130,000)');
+    // The event's own rate differs by a day, or is missing: the header's dollars are the ones on the page.
+    for (const fx_to_usd of [1.3, 1.301, null]) {
+      const withRate = page(100000, fact({ sold_amount: 130000, sold_on: '2026-10-02', sold_amount_from: 'sale_price' }), [{ ...gbp, fx_to_usd }]).page;
+      expect(withRate.description).toContain('GBP 100,000 (about $130,000)');
+      expect(withRate.body).toContain('<li>GBP 100,000 (about $130,000) · 2026-10-02');
+      expect(all(withRate)).not.toContain('130,100');
+    }
     const noRate = page(100000, fact({ sold_amount: 100000, sold_on: '2026-10-02', sold_amount_from: 'sale_price' }), [gbp]).page;
     expect(noRate.body).toContain('GBP 100,000');
     expect(all(noRate)).not.toContain('$100,000');

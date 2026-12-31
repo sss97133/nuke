@@ -32,7 +32,7 @@ import { isPublicMarketSource } from './src/lib/publicMarketSources';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
 import { buildVehicleReport } from './src/lib/vehicleReport';
-import { soldAnswer, withSoldAnswer, type SoldAnswer } from './src/lib/vehicleSoldPrice';
+import { SOLD_CONTEXT, soldAnswer, withSoldAnswer, type SoldAnswer } from './src/lib/vehicleSoldPrice';
 
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
@@ -88,8 +88,9 @@ function upstreamUnavailable(status: number | null): Response {
 }
 
 /** The public vehicle row (value null when no public vehicle has that id), or why the read failed. */
-async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unknown> | null>> {
-  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT}`;
+async function fetchVehicle(vehicleId: string, beside = { select: '', filter: '' }): Promise<Read<Record<string, unknown> | null>> {
+  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT}`
+    + (beside.select && `,${beside.select}&${beside.filter}`);
   try {
     const resp = await fetch(apiUrl, {
       headers: {
@@ -107,10 +108,13 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
   }
 }
 
-/** The same row for a JSON client, with the car's description as the database hands it to a signed-out visitor. */
+/**
+ * The same row for a JSON client, with the car's description as the database hands it to a signed-out visitor, and beside it
+ * what soldAnswer needs; withSoldAnswer takes that off again.
+ */
 async function fetchVehicleJson(vehicleId: string): Promise<Read<Record<string, unknown> | null>> {
   const [vehicle, words] = await Promise.all([
-    fetchVehicle(vehicleId),
+    fetchVehicle(vehicleId, SOLD_CONTEXT),
     anonRowsRead(`rpc/vehicle_descriptions_read?p_vehicle_ids={${vehicleId}}`),
   ]);
   if (!vehicle.ok || !vehicle.value) return vehicle;
@@ -806,7 +810,7 @@ export default async function middleware(request: Request): Promise<Response | u
         { status: 404, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } },
       );
     }
-    const answer = soldAnswer(vehicle, facts);
+    const answer = soldAnswer(vehicle, facts, vehicle.trust, vehicle.sold);
     return new Response(
       JSON.stringify({
         data: withSoldAnswer(vehicle, answer),
@@ -880,7 +884,7 @@ export default async function middleware(request: Request): Promise<Response | u
 
   // ── Accept: application/json → return raw JSON ──
   if (wantsJson) {
-    const answer = soldAnswer(vehicle, await fetchPriceFacts(vehicleId));
+    const answer = soldAnswer(vehicle, await fetchPriceFacts(vehicleId), vehicle.trust, vehicle.sold);
     return new Response(
       JSON.stringify({
         data: withSoldAnswer(vehicle, answer),
@@ -917,7 +921,8 @@ export default async function middleware(request: Request): Promise<Response | u
       ? readPublicYear(make, model, year)
       : Promise.resolve(null),
   ]);
-  const answer = soldAnswer(vehicle, facts, eventsRead.ok ? eventsRead.value.trust : null);
+  const events = eventsRead.ok ? eventsRead.value : null;
+  const answer = soldAnswer(vehicle, facts, events?.trust, events?.sold);
   const pageHtml = injectVehicleData(
     html,
     withSoldAnswer(vehicle, answer),

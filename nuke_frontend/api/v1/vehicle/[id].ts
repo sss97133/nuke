@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { soldAnswer, withSoldAnswer } from '../../../src/lib/vehicleSoldPrice.js';
+import { SOLD_CONTEXT, soldAnswer, withSoldAnswer } from '../../../src/lib/vehicleSoldPrice.js';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -38,7 +38,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(500).json({ error: 'Server misconfigured' });
   }
 
-  const url = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT}`;
+  const url = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT},${SOLD_CONTEXT.select}&${SOLD_CONTEXT.filter}`;
 
   const headers = {
     apikey: SUPABASE_SERVICE_ROLE_KEY,
@@ -77,7 +77,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
   }
 
-  const answer = soldAnswer(rows[0], facts);
+  const answer = soldAnswer(rows[0], facts, rows[0].trust, rows[0].sold);
   const vehicle = withSoldAnswer({ ...rows[0], description: (await words.json())[0]?.description ?? null }, answer);
 
   res.setHeader('Cache-Control', answer ? 'public, s-maxage=300, stale-while-revalidate=600' : 'public, s-maxage=30');

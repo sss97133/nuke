@@ -288,9 +288,17 @@ export function parseVehicleReport(
   const withheld = salesRows && kept ? salesRows.length - kept.length : 0;
   // The header's sale, told as its own event tells it (currency, day, source) when that event is among them.
   const said = answer?.amount ?? null;
-  const headline: VehicleSale | null = said == null ? sales?.[0] ?? null
-    : sales?.find((s) => isAmount(s, said) && (!answer?.on || s.sold_date === answer.on)) ?? sales?.find((s) => isAmount(s, said))
-      ?? { id: null, price: said, amount: said, currency: 'USD', sold_date: answer?.on ?? null, platform: answer?.platform ?? null, source_url: null };
+  const native = answer?.native ?? null;
+  const isHeader = (s: VehicleSale) => (native
+    ? s.currency === native.currency && sameAmount(s.amount, native.amount)
+    : said != null && isAmount(s, said));
+  const event = said == null && !native ? sales?.[0]
+    : sales?.find((s) => isHeader(s) && (!answer?.on || s.sold_date === answer.on)) ?? sales?.find(isHeader);
+  // One amount in dollars on the page: the header's, which was converted on the day of the sale.
+  const headline: VehicleSale | null = event ? { ...event, price: native ? said : event.price }
+    : said == null ? null
+      : { id: null, price: said, amount: said, currency: 'USD', sold_date: answer?.on ?? null, platform: answer?.platform ?? null, source_url: null };
+  if (event && headline && sales) sales[sales.indexOf(event)] = headline;
   const listing = parseVehicleListing(listingRows);
   const images = parseGallery(identity.primary_image_url, imageRows);
   const canCohort = identity.year != null && identity.make && identity.model;
