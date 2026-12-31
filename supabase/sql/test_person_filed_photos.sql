@@ -20,6 +20,7 @@ CREATE TABLE public.user_image_counts (
   n_all integer NOT NULL DEFAULT 0, n_owned integer NOT NULL DEFAULT 0, n_capture integer NOT NULL DEFAULT 0,
   n_capture_analyzed integer NOT NULL DEFAULT 0, n_capture_pending integer NOT NULL DEFAULT 0,
   n_capture_filed integer NOT NULL DEFAULT 0, n_capture_taken integer NOT NULL DEFAULT 0, recorded_at timestamptz DEFAULT now());
+-- guardrail-allow(center-key-fk): user_image_deep_reads.image_id: disposable fixture, shaped as production, where it has no key
 CREATE TABLE public.user_image_deep_reads (image_id uuid PRIMARY KEY, user_id uuid NOT NULL, updated_at timestamptz);
 INSERT INTO public.user_image_counts (user_id, n_all) SELECT user_id, count(*) FROM public.vehicle_images WHERE user_id IS NOT NULL GROUP BY 1;
 \ir revert_20261231002600_analyzed_count_matches_list.sql
@@ -66,7 +67,7 @@ END $$;
 \ir ../migrations/20261231005430_person_filed_photos.sql
 CREATE FUNCTION public.t_list_is_exact() RETURNS boolean LANGUAGE sql AS $$
   SELECT NOT EXISTS (SELECT 1 FROM (SELECT id, user_id, vehicle_id, coalesce(taken_at, created_at), is_superseded IS NOT TRUE AND is_duplicate IS NOT TRUE FROM public.vehicle_images
-           WHERE user_id IS NOT NULL AND vehicle_id IS NOT NULL) p(image_id, user_id, vehicle_id, observed_at, counts) FULL JOIN public.person_filed_photos f USING (image_id, user_id, vehicle_id, counts)
+           WHERE user_id IS NOT NULL AND vehicle_id IN (SELECT v.id FROM public.vehicles v)) p(image_id, user_id, vehicle_id, observed_at, counts) FULL JOIN public.person_filed_photos f USING (image_id, user_id, vehicle_id, counts)
            WHERE p.observed_at IS DISTINCT FROM f.observed_at OR f.image_id IS NULL) $$;
 SELECT public.t_same('no list');
 DO $$ BEGIN
@@ -142,10 +143,11 @@ BEGIN
   UPDATE public.person_filed_photos SET counts = false WHERE image_id IN (SELECT image_id FROM public.person_filed_photos WHERE user_id = v_big AND counts AND vehicle_id IN (SELECT id FROM public.vehicles) LIMIT 3);
   ASSERT (SELECT count(*) FROM public._profile_vehicle_evidence_v1(v_big) WHERE signal = 'contribution_photo') = v_n - 3, 'photos come from the list';
   DELETE FROM public.person_filed_photos WHERE image_id IN (SELECT image_id FROM public.person_filed_photos WHERE user_id = v_big LIMIT 2);
-  INSERT INTO public.person_filed_photos SELECT gen_random_uuid(), v_big, vehicle_id, observed_at, true FROM public.person_filed_photos WHERE user_id = v_big LIMIT 4;
+  INSERT INTO public.vehicle_images (id, user_id) SELECT ('eeeeeeee-0000-4000-8000-00000000e00' || g)::uuid, v_big FROM generate_series(1, 4) g;  -- filed to no car
+  INSERT INTO public.person_filed_photos SELECT ('eeeeeeee-0000-4000-8000-00000000e00' || g)::uuid, v_big, (SELECT min(vehicle_id::text)::uuid FROM public.person_filed_photos WHERE user_id = v_big), now(), true FROM generate_series(1, 4) g;
   UPDATE public.person_filed_photos_builds SET checked_at = now() - interval '21 hours' WHERE user_id = v_big;
   SELECT checked_at INTO v_then FROM public.person_filed_photos_builds WHERE user_id = v_big;
-  ASSERT public.person_filed_photos_check() BETWEEN 7 AND 9, 'repaired: three marked, two missing, four that are no photo';
+  ASSERT public.person_filed_photos_check() BETWEEN 7 AND 9, 'repaired: three marked, two missing, four filed to no car';
   ASSERT public.t_list_is_exact() AND (SELECT repaired BETWEEN 7 AND 9 AND checked_at > v_then AND built_at < checked_at FROM public.person_filed_photos_builds WHERE user_id = v_big), 'and it says so';
 END $$;
 SELECT public.t_same('repaired');
@@ -215,6 +217,66 @@ SELECT public.t_same('missed during a comparison');
 SELECT public.person_filed_photos_check();
 DO $$ BEGIN ASSERT public.t_list_is_exact() AND NOT EXISTS (SELECT 1 FROM public.person_filed_photos_missed), 'whole again'; END $$;
 
+-- A photo deleted during a comparison: the key takes it off the list at once, the delete then waits for the comparison, and neither stops the other.
+SELECT dblink_connect('w', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user)), dblink_connect('r', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user));
+SELECT dblink_exec('r', 'BEGIN');
+UPDATE public.person_filed_photos_builds SET checked_at = now() - interval '21 hours' WHERE user_id = (SELECT id FROM public.t_big);
+SELECT dblink_exec('w', 'BEGIN');
+SELECT * FROM dblink('w', format('SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(''person_filed_photos:%s'', 0))', (SELECT id FROM public.t_big))) AS t(x int);
+SELECT dblink_send_query('r', 'DELETE FROM public.vehicle_images WHERE id = ''eeeeeeee-0000-4000-8000-00000000f002''');
+SELECT pg_sleep(0.3);
+DO $$ BEGIN ASSERT dblink_is_busy('r') = 1, 'the delete waits'; END $$;
+SELECT * FROM dblink('w', 'SELECT public.person_filed_photos_check()') AS t(repaired int);
+SELECT dblink_exec('w', 'COMMIT');
+SELECT * FROM dblink_get_result('r') AS t(done text);
+SELECT * FROM dblink_get_result('r') AS t(done text);
+SELECT dblink_exec('r', 'COMMIT');
+SELECT dblink_disconnect('w'), dblink_disconnect('r');
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM public.vehicle_images WHERE id = 'eeeeeeee-0000-4000-8000-00000000f002'), 'the photo is gone';
+  ASSERT public.t_list_is_exact() AND NOT EXISTS (SELECT 1 FROM public.person_filed_photos_missed), 'the list is right and missed nothing';
+END $$;
+
+-- A delete that does not wait: a photo goes while a comparison is under way, with 100 ms of patience. The list does not hold it up.
+INSERT INTO public.vehicle_images (id, user_id, vehicle_id, taken_at) SELECT 'eeeeeeee-0000-4000-8000-00000000f003', id, 'eeeeeeee-0000-4000-8000-000000000001', now() FROM public.t_big;
+SELECT dblink_connect('w', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user)), dblink_connect('r', format('dbname=%s host=%s port=%s user=%s', current_database(), split_part(current_setting('unix_socket_directories'), ',', 1), current_setting('port'), current_user));
+UPDATE public.person_filed_photos_builds SET checked_at = now() - interval '21 hours' WHERE user_id = (SELECT id FROM public.t_big);
+SELECT dblink_exec('w', 'BEGIN');
+SELECT * FROM dblink('w', 'SELECT public.person_filed_photos_check()') AS t(repaired int);
+SELECT dblink_exec('r', 'SET lock_timeout = ''100ms'''), dblink_exec('r', 'SET client_min_messages = error');
+SELECT dblink_exec('r', 'DELETE FROM public.vehicle_images WHERE id = ''eeeeeeee-0000-4000-8000-00000000f003''');
+SELECT dblink_exec('w', 'COMMIT');
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM public.vehicle_images WHERE id = 'eeeeeeee-0000-4000-8000-00000000f003') AND NOT EXISTS (SELECT 1 FROM public.person_filed_photos WHERE image_id = 'eeeeeeee-0000-4000-8000-00000000f003'), 'gone from both';
+END $$;
+SELECT public.t_same('deleted during a comparison');
+
+-- Two uploads to one car at once, by one person and by two: the second does not wait for the first.
+SELECT public.person_filed_photos_check();  -- the delete above was noted
+SELECT dblink_exec('w', 'BEGIN'), dblink_exec('r', 'BEGIN');
+SELECT dblink_exec('w', format('INSERT INTO public.vehicle_images (id, user_id, vehicle_id, taken_at) VALUES (''eeeeeeee-0000-4000-8000-00000000f004'', %L, ''eeeeeeee-0000-4000-8000-000000000001'', now())', (SELECT id FROM public.t_big)));
+SELECT dblink_exec('r', format('INSERT INTO public.vehicle_images (id, user_id, vehicle_id, taken_at) VALUES (''eeeeeeee-0000-4000-8000-00000000f005'', %L, ''eeeeeeee-0000-4000-8000-000000000001'', now())', (SELECT id FROM public.t_big)));
+SELECT dblink_exec('r', 'INSERT INTO public.vehicle_images (id, user_id, vehicle_id, taken_at) VALUES (''eeeeeeee-0000-4000-8000-00000000f006'', ''cccccccc-cccc-4ccc-8ccc-cccccccccccc'', ''eeeeeeee-0000-4000-8000-000000000001'', now())');
+SELECT dblink_exec('r', 'COMMIT'), dblink_exec('w', 'COMMIT');
+SELECT dblink_disconnect('w'), dblink_disconnect('r');
+DO $$ BEGIN
+  ASSERT (SELECT count(*) FROM public.person_filed_photos WHERE image_id::text LIKE 'eeeeeeee-0000-4000-8000-00000000f00_') >= 3
+     AND NOT EXISTS (SELECT 1 FROM public.person_filed_photos_missed), 'all three on the list, none missed';
+  ASSERT public.t_list_is_exact(), 'exact after both';
+END $$;
+
+-- A key that fails: a photo of a car that is not there, as old rows of vehicle_images can have. The upload stands, and the next comparison leaves it out.
+SET client_min_messages = error;
+INSERT INTO public.vehicle_images (id, user_id, vehicle_id, taken_at) SELECT 'eeeeeeee-0000-4000-8000-00000000f007', id, 'eeeeeeee-0000-4000-8000-0000000000ff', now() FROM public.t_big;
+RESET client_min_messages;
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.vehicle_images WHERE id = 'eeeeeeee-0000-4000-8000-00000000f007') AND (SELECT array_agg(reason) FROM public.person_filed_photos_missed) = ARRAY['23503'], 'the upload stands, the key is the reason';
+END $$;
+SELECT public.t_same('a photo of no car');
+SELECT public.person_filed_photos_check();
+DO $$ BEGIN ASSERT public.t_list_is_exact() AND NOT EXISTS (SELECT 1 FROM public.person_filed_photos_missed), 'left out, and the list is whole'; END $$;
+SELECT public.t_same('a photo of no car, compared');
+
 -- 500 filed photos in one statement, and one.
 DO $$
 DECLARE v_big uuid := (SELECT id FROM public.t_big); v_t timestamptz; v_ms numeric[] := '{}'; v_n int;
@@ -243,6 +305,11 @@ BEGIN
   v_ms := round(extract(epoch FROM clock_timestamp() - v_t)::numeric * 1000, 1);
   ASSERT public.t_list_is_exact() AND v_ms < 5000, 'all 200 are on the list';
   RAISE NOTICE 'TIMES 200 one-photo statements in one transaction % ms', v_ms;
+END $$;
+
+-- Keyed: nothing on the list without its photo and its car.
+DO $$ BEGIN
+  ASSERT (SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.person_filed_photos'::regclass AND contype = 'f' AND convalidated AND confdeltype = 'c') = 2, 'two keys';
 END $$;
 
 -- Who may read it.

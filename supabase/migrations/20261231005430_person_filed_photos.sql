@@ -11,8 +11,7 @@
 -- What changes
 --   person_filed_photos           one row per photo a person filed to a car: when it was taken, and whether it counts (not a copy, not replaced).
 --   track_user_image_counts       already runs once per write to vehicle_images and sees the rows before and after. It now keeps the list too, so
---                                 a photo filed, refiled, unfiled, marked a copy or deleted is in the list when the write commits. No new trigger,
---                                 so no lock on vehicle_images.
+--                                 a photo filed, refiled, unfiled, marked a copy or deleted is in the list when the write commits. No new trigger.
 --   person_filed_photos_check     builds a person's list, then compares it with the photos once a day and repairs it. Job person-filed-photos.
 --   person_filed_photos_builds    when each person's list was last compared, and how many rows were wrong.
 --   person_filed_photos_missed    a write the list could not take. The upload stands, and the readers use the photos until the next comparison.
@@ -41,6 +40,8 @@ BEGIN
   END LOOP;
 END $guard$;
 
+-- guardrail-allow(center-key-fk): person_filed_photos.image_id: keyed to vehicle_images (id) by the KEYS part below, with short lock waits
+-- guardrail-allow(center-key-fk): person_filed_photos.vehicle_id: keyed to vehicles (id) by the KEYS part below, with short lock waits
 CREATE TABLE IF NOT EXISTS public.person_filed_photos (
   image_id uuid PRIMARY KEY,
   user_id uuid NOT NULL,
@@ -49,6 +50,8 @@ CREATE TABLE IF NOT EXISTS public.person_filed_photos (
   counts boolean NOT NULL
 );
 CREATE INDEX IF NOT EXISTS person_filed_photos_user_car ON public.person_filed_photos (user_id, vehicle_id) INCLUDE (image_id, observed_at, counts);
+-- For the key: a car that goes is looked up here. The photo's side of it is the primary key.
+CREATE INDEX IF NOT EXISTS person_filed_photos_car ON public.person_filed_photos (vehicle_id);
 COMMENT ON TABLE public.person_filed_photos IS 'One row per photo a person filed to a car, kept by track_user_image_counts as vehicle_images changes and compared daily by person_filed_photos_check. Source: vehicle_images (user_id and vehicle_id set). Rebuildable.';
 COMMENT ON COLUMN public.person_filed_photos.image_id IS 'vehicle_images.id.';
 COMMENT ON COLUMN public.person_filed_photos.user_id IS 'vehicle_images.user_id.';
@@ -76,6 +79,37 @@ CREATE TABLE IF NOT EXISTS public.person_filed_photos_missed (
 CREATE INDEX IF NOT EXISTS person_filed_photos_missed_user ON public.person_filed_photos_missed (user_id);
 COMMENT ON TABLE public.person_filed_photos_missed IS 'A write to vehicle_images that the person''s list could not take. While a person has a row here the readers use vehicle_images; the next comparison clears it. Normally empty.';
 COMMENT ON COLUMN public.person_filed_photos_missed.reason IS 'SQLSTATE of the error, for example 55P03: the write waited for a comparison longer than its own lock_timeout.';
+
+-- KEYS. Each needs the other table still for a moment, and every write to it waits meanwhile: at most 2 s a try, then 2 s for them to pass, 20 tries, one key a
+-- transaction. The list is empty here, so nothing is read.
+SET statement_timeout = '100s';
+DO $key$
+BEGIN
+  FOR i IN 1..20 LOOP
+    EXIT WHEN EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'person_filed_photos_image_id_fkey');
+    BEGIN
+      PERFORM set_config('lock_timeout', '2s', true);
+      ALTER TABLE public.person_filed_photos ADD CONSTRAINT person_filed_photos_image_id_fkey FOREIGN KEY (image_id) REFERENCES public.vehicle_images (id) ON DELETE CASCADE;
+    EXCEPTION WHEN lock_not_available THEN
+      IF i = 20 THEN RAISE; END IF;
+      PERFORM pg_sleep(2);
+    END;
+  END LOOP;
+END $key$;
+DO $key$
+BEGIN
+  FOR i IN 1..20 LOOP
+    EXIT WHEN EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'person_filed_photos_vehicle_id_fkey');
+    BEGIN
+      PERFORM set_config('lock_timeout', '2s', true);
+      ALTER TABLE public.person_filed_photos ADD CONSTRAINT person_filed_photos_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles (id) ON DELETE CASCADE;
+    EXCEPTION WHEN lock_not_available THEN
+      IF i = 20 THEN RAISE; END IF;
+      PERFORM pg_sleep(2);
+    END;
+  END LOOP;
+END $key$;
+SET statement_timeout = '30s';
 
 ALTER TABLE public.person_filed_photos_missed ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.person_filed_photos ENABLE ROW LEVEL SECURITY;
@@ -296,6 +330,8 @@ BEGIN
     SELECT vi.id, vi.vehicle_id, coalesce(vi.taken_at, vi.created_at) AS observed_at,
            vi.is_superseded IS NOT TRUE AND vi.is_duplicate IS NOT TRUE AS counts
     FROM public.vehicle_images vi WHERE vi.user_id = v_user AND vi.vehicle_id IS NOT NULL
+      -- vehicle_images' own key to vehicles was never checked against its old rows; a photo of no car is in no answer.
+      AND EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = vi.vehicle_id)
   ), gone AS (
     DELETE FROM public.person_filed_photos f
     WHERE f.user_id = v_user AND NOT EXISTS (SELECT 1 FROM photo p WHERE p.id = f.image_id)
@@ -303,9 +339,11 @@ BEGIN
   ), put AS (
     INSERT INTO public.person_filed_photos AS f (image_id, user_id, vehicle_id, observed_at, counts)
     SELECT p.id, v_user, p.vehicle_id, p.observed_at, p.counts FROM photo p
+    -- Rows that are right are not touched: a delete under way holds its own, and waits for this comparison.
+    WHERE NOT EXISTS (SELECT 1 FROM public.person_filed_photos f WHERE f.image_id = p.id
+      AND (f.user_id, f.vehicle_id, f.observed_at, f.counts) IS NOT DISTINCT FROM (v_user, p.vehicle_id, p.observed_at, p.counts))
     ON CONFLICT (image_id) DO UPDATE SET user_id = excluded.user_id, vehicle_id = excluded.vehicle_id,
       observed_at = excluded.observed_at, counts = excluded.counts
-    WHERE (f.user_id, f.vehicle_id, f.observed_at, f.counts) IS DISTINCT FROM (excluded.user_id, excluded.vehicle_id, excluded.observed_at, excluded.counts)
     RETURNING 1
   )
   SELECT (SELECT count(*) FROM photo), (SELECT count(*) FROM gone) + (SELECT count(*) FROM put) INTO v_photos, v_repaired;
