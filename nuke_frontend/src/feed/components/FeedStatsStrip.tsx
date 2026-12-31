@@ -87,6 +87,8 @@ function Stat({
         padding: '2px 6px',
         margin: '-2px 0',
         cursor: isClickable ? 'pointer' : 'default',
+        whiteSpace: 'nowrap',
+        flexShrink: 0,
         transition: 'border-color 180ms cubic-bezier(0.16, 1, 0.3, 1)',
         borderBottom: hovered && isClickable && !active ? '2px solid var(--text-disabled)' : undefined,
       }}
@@ -155,9 +157,12 @@ export function FeedStatsStrip({
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: '8px',
-        padding: '0 12px',
-        height: '36px',
+        // A phone is narrower than the row: a number moves to a second line whole instead of breaking inside a fixed height.
+        flexWrap: 'wrap',
+        gap: '4px 8px',
+        padding: '4px min(12px, 2vw)',
+        minHeight: '36px',
+        boxSizing: 'border-box',
         borderBottom: '2px solid var(--border)',
         background: 'var(--surface)',
         overflowX: 'auto',
