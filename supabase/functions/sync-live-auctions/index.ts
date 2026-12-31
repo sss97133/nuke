@@ -48,8 +48,9 @@ import {
   type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses, releaseUnread, vouchingBoards,
 } from "./boards.ts";
 import { type AmLotDoc, amOpenTimedSales, amSales, amTimedLot, BROAD_ARROW_BID } from "./boards.ts";
-import { HAGERTY } from "../_shared/hagertyDoor.ts";
+import { HAGERTY, hagertySource } from "../_shared/hagertyDoor.ts";
 import { syncHagerty } from "./hagertyBoard.ts";
+import { readHagertyLot, readHagertyResults } from "./hagertyResults.ts";
 import {
   type CcClosedLot, type CcSoldDoc, ccBidObservation, ccResultObservations, type ObservationPost,
 } from "./boards.ts";
@@ -1600,6 +1601,15 @@ Deno.serve(async (req) => {
             if (bids.errors.length) console.warn(`[sync-live-auctions] PCarMarket bid reads: ${bids.errors.slice(0, 3).join("; ")}`);
           } else if (board) {
             board = { ...board, moved: moved.length };
+          }
+          if (normalizedPlatform === HAGERTY && !syncResult.error && !bsErr && !skipVehicleSync && board) {
+            try {
+              const results = await readHagertyResults(supabase, (await hagertySource(supabase)).id, readHagertyLot, { deadline: functionStartTime + 25_000 });
+              if (results.errors.length) console.warn(`[sync-live-auctions] Hagerty results: ${results.errors.join("; ")}`);
+              board = { ...board, results };
+            } catch (e) {   // a result not read never costs the board its sync
+              board = { ...board, results: { error: (e instanceof Error ? e.message : String(e)).slice(0, 300) } };
+            }
           }
           if (normalizedPlatform === "collecting-cars" && !syncResult.error && board) {
             const days = Math.min(30, Math.max(1, Number(body.cc_results_days) || 2));

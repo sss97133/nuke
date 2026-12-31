@@ -1,0 +1,106 @@
+// Four Hagerty lots read after their close (stored pages of 2026-12-18 to 12-23), reduced to the fields that state the result, then
+// the real importer over an in-memory car and its event: what a read after the close may change, and what it may never undo.
+// deno-lint-ignore-file no-explicit-any
+import { assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { hagertyResult, resultColumns } from './result.ts';
+
+const usd = (amount: number) => ({ __typename: 'MonetaryValue', currency: 'USD', amount });
+const closed = (hasBeenSold: boolean, bid: number, salePrice: number, total: number, fee = 0, rate = 0, after: boolean | null = null) => ({
+  status: 'ENDED', hasBeenSold, currentHighestBid: usd(bid), endDateTime: '2026-12-22T19:50:00.000Z',
+  salePriceInfo: { buyerPremiumFeeRate: rate, buyerPremiumCalculatedFee: usd(fee), salePrice: usd(salePrice), totalSalePrice: usd(total), soldAfterEndTime: after },
+});
+const FERRARI = closed(true, 20500000, 20500000, 21935000, 1435000, 7);
+const NOVA = closed(false, 3425000, 3500000, 3550000, 0, 0, true);
+const CORVETTE = closed(false, 13500000, 0, 0);
+const { salePriceInfo: _none, ...NO_BLOCK } = CORVETTE;
+const READ = '2026-12-31T12:00:00.000Z', LOT = 'https://www.hagerty.com/marketplace/auction/x/1';
+const columns = (a: any) => {
+  const { status, sale } = hagertyResult(a);
+  return resultColumns(status, sale, a.currentHighestBid.amount / 100, LOT, READ);
+};
+
+Deno.test('the result: sold on the figure, "not sold" only from the block without one, anything else unknown', () => {
+  const statuses = [FERRARI, NOVA, CORVETTE, NO_BLOCK, { ...NO_BLOCK, hasBeenSold: true }, { ...CORVETTE, hasBeenSold: true }, { status: 'ACTIVE' }, {}]
+    .map((a) => hagertyResult(a).status);
+  assertEquals(statuses, ['sold', 'sold', 'unsold', 'ended', 'ended', 'ended', 'active', 'unknown']);
+});
+
+Deno.test('each amount under its own name, as the page states it', () => {
+  const pick = (a: any) => { const c: any = columns(a); return [c.gross_price, c.hammer_price, c.buyer_premium_amount, c.buyer_premium_rate, c.current_price, c.price_basis, c.currency_code, c.sale_outcome]; };
+  assertEquals(pick(FERRARI), [219350, 205000, 14350, 0.07, 205000, 'gross_incl_premium', 'USD', 'sold']);
+  assertEquals(pick(NOVA), [35500, 35000, 0, 0, 34250, 'gross_incl_premium', 'USD', 'sold'], 'the $500 the page does not explain stays as stated');
+  assertEquals(pick(CORVETTE), [undefined, undefined, undefined, undefined, 135000, undefined, undefined, 'bid_to'], 'a zero is no price');
+  assertEquals(columns(NO_BLOCK), {});
+});
+
+const base = 'https://fixture.supabase.test', key = 'sb_secret_hagerty_result_fixture', CAR = '11111111-1111-4111-8111-111111111111';
+Deno.env.set('SUPABASE_URL', base);
+Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', key);
+Deno.env.set('SUPABASE_SECRET_KEYS', JSON.stringify({ default: key }));
+const url = 'https://www.hagerty.com/marketplace/auction/1964-Chevrolet-Chevy-II/AbCdEfGhIjKlMnOpQrStUv';
+let page: any, car: any, event: any, writes: string[] = [], carFilter = '';
+globalThis.fetch = (async (input: any, init?: any) => {
+  const req = new Request(input, init), at = new URL(req.url), table = at.pathname.replace('/rest/v1/', '');
+  if (at.hostname === 'www.hagerty.com') {
+    const auction = { ...page, id: 'AbCdEfGhIjKlMnOpQrStUv', startDateTime: '2026-12-15T19:00:00.000Z', winner: { id: 'w', displayName: 'LastBidder' }, profile: { id: 's', displayName: 'Seller' },
+      auctionItems: [{ year: '1964', make: 'Chevrolet', model: 'Chevy II', images: [{ url: 'https://fixture.imgix.net/1.jpg' }] }] };
+    return new Response(`<html><body>${'<p>Lot page</p>'.repeat(300)}<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { auction } } })}</script></body></html>`, { headers: { 'content-type': 'text/html' } });
+  }
+  const one = req.headers.get('accept')?.includes('vnd.pgrst.object');
+  if (table === 'live_auction_sources') return Response.json({ id: CAR, last_sync_error: null });
+  if (req.method !== 'GET') writes.push(`${req.method} ${table}`);
+  const body = req.method === 'GET' || req.method === 'DELETE' ? null : JSON.parse(await req.text() || 'null');
+  const store: any = { vehicles: () => car, vehicle_events: () => event }[table as string]?.();
+  if (table === 'vehicles' && req.method === 'PATCH') carFilter = at.search;
+  if (table === 'vehicle_events' && req.method === 'POST') { event = { id: 'e1', ...(Array.isArray(body) ? body[0] : body) }; return Response.json([event], { status: 201 }); }
+  if (store && req.method === 'PATCH') Object.assign(store, body);
+  const rows = store ? [store] : [];
+  return Response.json(one ? rows[0] ?? null : rows);
+}) as typeof fetch;
+let handler!: (req: Request) => Response | Promise<Response>;
+const serve = Deno.serve;
+(Deno as any).serve = (h: any) => { handler = h; return {}; };
+await import('./index.ts');
+(Deno as any).serve = serve;
+
+async function read(auction: any, extra: Record<string, unknown> = { result_only: true }) {
+  page = auction; writes = []; carFilter = '';
+  const res = await handler(new Request(`${base}/functions/v1/extract-hagerty-listing`, { method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, apikey: key, 'Content-Type': 'application/json' }, body: JSON.stringify({ url, save_to_db: true, ...extra }) }));
+  const text = await res.text();
+  assertEquals(res.status, 200, text);
+  await new Promise((r) => setTimeout(r, 20)); // the observation is written beside the answer
+  return JSON.parse(text).extracted.status;
+}
+const start = () => { car = { id: CAR, make: 'Corrected make', sale_status: 'auction_live', auction_status: 'active', sale_price: null, source_listing_key: 'hagerty:AbCdEfGhIjKlMnOpQrStUv' }; event = undefined; };
+const test = (name: string, fn: () => Promise<void>) => Deno.test({ name, fn, sanitizeOps: false, sanitizeResources: false });
+const stored = () => [car.sale_status, car.sale_price, event.event_status, event.final_price, event.sale_outcome];
+
+test('the second read turns "not sold" into sold; a later one without the figure undoes nothing', async () => {
+  start();
+  assertEquals(await read(CORVETTE), 'unsold');
+  assertEquals(stored(), ['not_sold', null, 'unsold', null, 'bid_to']);
+  assertEquals(await read(NOVA), 'sold');
+  const sold = ['sold', 35500, 'sold', 35500, 'sold'];
+  assertEquals(stored(), sold);
+  assertEquals([event.sold_at ?? null, event.metadata.sold_after_auction, event.metadata.buyer_username], [null, true, null], 'no date and no buyer the page does not state');
+  for (const later of [CORVETTE, NO_BLOCK, { status: 'ENDED' }, { status: 'ACTIVE' }]) {
+    await read(later);
+    assertEquals(stored(), sold);
+    await read(later, {}); // nor does a full import
+    assertEquals(stored(), sold);
+  }
+  assertEquals([event.gross_price, event.hammer_price], [35500, 35000]);
+});
+
+test('a read for the result leaves the car, its photos and its people alone, and never lands on a newer auction', async () => {
+  start();
+  await read(FERRARI);
+  assertEquals([car.make, car.sale_price, car.auction_status, event.sold_at], ['Corrected make', 219350, 'ended', FERRARI.endDateTime]);
+  assertEquals(writes.filter((w) => /vehicle_images|external_identities/.test(w)), []);
+  const or = new URLSearchParams(carFilter).getAll('or');
+  assertEquals(or, ['(auction_end_date.is.null,auction_end_date.lte.2026-12-22T20:50:00.000Z)', '(sale_date.is.null,sale_date.lte.2026-12-22)']);
+  start();
+  await read(FERRARI, {});
+  assertEquals(writes.some((w) => w === 'POST vehicle_images'), true, 'a full import still does its work');
+});
