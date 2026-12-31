@@ -10,6 +10,8 @@
  * No window.__vehicleProfileRpcData. If images exist in the DB, we show them.
  */
 import { fetchVehicleImages } from '../../lib/fetchVehicleImages';
+import { supabase } from '../../lib/supabase';
+import { isPromoGraphic, normalizeUrl } from './imageFilterUtils';
 
 export interface ResolvedImages {
   /** Display-ready image URLs in order */
@@ -77,4 +79,16 @@ export async function resolveVehicleImages(vehicleId: string): Promise<ResolvedI
     console.error('resolveVehicleImages failed:', err);
     return empty;
   }
+}
+
+/**
+ * The listing's own picture, at its publisher's address, for a car whose photographs were never brought in: this reader
+ * finds no row for the car, so none was turned down either. A picture we store is never offered here. It has its row,
+ * and the gallery's rules decide on it.
+ */
+export async function listingPhoto(vehicle: { id: string; primary_image_url?: string | null }): Promise<string | null> {
+  const url = normalizeUrl(vehicle.primary_image_url);
+  if (!/^https:\/\//i.test(url) || url.includes('/storage/v1/') || isPromoGraphic(url)) return null;
+  const { data, error } = await supabase.from('vehicle_images').select('id').eq('vehicle_id', vehicle.id).limit(1);
+  return !error && data?.length === 0 ? url : null;
 }
