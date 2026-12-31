@@ -363,10 +363,10 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
         .eq('vehicle_id', vehicleId)
         .order('session_start', { ascending: false });
       const [tlResult, wsResult] = await withTimeout(Promise.all([
+        // Every line the viewer may read, as the first read gives them. The table itself leaves out a line whose
+        // picture is not theirs to open; this reader keeps the line and leaves out the picture's address.
         supabase
-          .from('timeline_events')
-          .select('*')
-          .eq('vehicle_id', vehicleId)
+          .rpc('vehicle_timeline_rows', { p_vehicle_id: vehicleId })
           .order('event_date', { ascending: false })
           .limit(200),
         supabase
