@@ -10,7 +10,7 @@ CREATE TABLE public.vehicles (
   sale_price_currency text, current_value numeric, asking_price numeric, primary_image_url text, image_count int,
   created_at timestamptz, sale_status text, auction_status text, mileage int, canonical_body_style text, bat_view_count int,
   view_count int, is_public boolean, deleted_at timestamptz, listing_kind text, canonical_vehicle_type text, search_vector tsvector);
-CREATE TABLE public.vehicle_identity_candidates (vehicle_id uuid, alias_norms text[], confidence numeric, retired_at timestamptz);
+CREATE TABLE public.vehicle_identity_candidates (vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, alias_norms text[], confidence numeric, retired_at timestamptz);
 CREATE FUNCTION public.vic_norm(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT nullif(regexp_replace(lower(coalesce(p, '')), '[^a-z0-9]', '', 'g'), '') $$;
 CREATE FUNCTION public.is_auto_vehicle(k text, m text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT k IS DISTINCT FROM 'BOAT' $$;
 CREATE FUNCTION public.vehicle_sale_price_untrusted(i uuid, p numeric) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT false $$;
