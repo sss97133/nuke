@@ -16,6 +16,7 @@ import { supabase } from '../../lib/supabase';
 import type { DailyReceipt, DaySessionInfo } from './hooks/useBuildLog';
 import DayCard from './DayCard';
 import DayAuction from './DayAuction';
+import { PlacesOnDay, usePlacesOnDay } from './PlaceStates';
 import { auctionDiscussionUrl } from './auctionDiscussion';
 import { canonicalVehicleTitle } from './canonicalDisplayName';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
@@ -85,6 +86,10 @@ const DayPage: React.FC = () => {
   const detail = current ? detailRow : null;
   const observations = current ? observationRows : [];
   const error = current ? readError : null;
+  const places = usePlacesOnDay(vehicleId, date, current && !readError);
+  // A reading that already stands above as a place of the car is not printed again as a bare row.
+  const told = new Set(places.flatMap(one => one.day.observation_ids));
+  const rest = observations.filter(row => !told.has(row.id));
 
   useEffect(() => {
     if (!vehicleId || !date) return;
@@ -293,6 +298,8 @@ const DayPage: React.FC = () => {
         </div>
       )}
 
+      <PlacesOnDay rows={places} vehicleId={vehicleId} />
+
       {detail && (
         <DayCard
           session={session}
@@ -308,7 +315,7 @@ const DayPage: React.FC = () => {
       {/* All vehicle_observations witnessed on this date — every row is a
           drill-down target. Click expands inline; structured_data and source_url
           surface here directly so the chain doesn't dead-end in a popup. */}
-      {observations.length > 0 && (
+      {rest.length > 0 && (
         <section style={{ marginTop: 24 }}>
           <h2
             style={{
@@ -322,9 +329,9 @@ const DayPage: React.FC = () => {
               fontFamily: 'Arial, sans-serif',
             }}
           >
-            Observations on this day · {observations.length} returned
+            {told.size > 0 ? 'Other observations' : 'Observations'} on this day · {rest.length} returned
           </h2>
-          <ObservationsList key={subject} observations={observations} vehicleId={vehicleId} />
+          <ObservationsList key={subject} observations={rest} vehicleId={vehicleId} />
         </section>
       )}
     </div>

@@ -104,3 +104,15 @@ export function readProfileSourcePage(input: unknown, vehicleId: string): Source
   return { claims, nextAfter: page.has_more ? page.next_after as string : null, unresolved };
 }
 export const sourceValueText = (value: SourceValue) => Array.isArray(value) ? value.join(', ') : String(value);
+/** Undisputed readings of one property with one value, each from its own photograph, stand together; every other claim
+ *  stands alone. Nothing is left out: a group holds its claims whole, at the place of the first. */
+export function sameReadings(claims: StructuredClaim[]): StructuredClaim[][] {
+  const groups = new Map<string, StructuredClaim[]>();
+  for (const claim of claims) {
+    const key = claim.measurement_scope === 'one_image_reading' && claim.evidence_state === 'interpreted'
+      ? `${claim.property_id}:${JSON.stringify(claim.value)}:${claim.unit ?? ''}` : claim.observation_id;
+    const group = groups.get(key);
+    if (group) group.push(claim); else groups.set(key, [claim]);
+  }
+  return [...groups.values()];
+}

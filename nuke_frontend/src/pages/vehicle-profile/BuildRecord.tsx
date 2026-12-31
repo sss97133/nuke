@@ -1,5 +1,6 @@
 import React from 'react';
-import type { BuildWindow, PartEvidence, PartEvidenceLine, BuildLine, BuildReconstruction, BuildSystem } from './hooks/useBuildReconstruction';
+import type { BuildWindow, CarPlace, PartEvidence, PartEvidenceLine, BuildLine, BuildReconstruction, BuildSystem } from './hooks/useBuildReconstruction';
+import { PlaceRows, placeFacts } from './PlaceStates';
 import { receiptSupplierLabel } from './receiptSupplierLabel';
 import { openVehiclePhoto } from './VehiclePhotoLightbox';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
@@ -46,13 +47,15 @@ function Lines({ lines, amounts }: { lines: BuildLine[]; amounts: boolean }) {
   </li>)}</ul>;
 }
 
-export function SystemRow({ system, amounts, open = false, anchor = false }: { system: BuildSystem; amounts: boolean; open?: boolean; anchor?: boolean }) {
+export function SystemRow({ system, amounts, open = false, anchor = false, places }: { system: BuildSystem; amounts: boolean; open?: boolean; anchor?: boolean; places?: CarPlace[] | null }) {
+  const here = places?.filter(place => place.system_key === system.system_key) ?? [];
   const lines = system.lines ?? [];
   const work = lines.filter(isWork); const parts = lines.filter(line => !isWork(line));
   const shops = system.paper.shops.map(receiptSupplierLabel).filter(Boolean).join(', ');
   const facts = [
     system.paper.lines > 0 ? `${shops || 'Shop'}: ${count(system.paper.lines, 'work line')}${system.paper.hours != null ? `, ${hours(system.paper.hours)} on paper` : ', hours not printed'}` : null,
     system.part_lines > 0 ? count(system.part_lines, 'part') : null,
+    ...placeFacts(here),
     system.reference.hours != null ? `${hours(system.reference.hours)} reference fitting time` : null,
     system.photos?.images ? count(system.photos.images, 'photo') : null,
     system.stages?.length ? `${system.stages.map(stage => (PHASE[stage.phase] ?? stage.phase).toLowerCase()).join(', ')} photographed` : null,
@@ -67,6 +70,7 @@ export function SystemRow({ system, amounts, open = false, anchor = false }: { s
       {index > 0 && '; '}{witness.kind === 'photograph'
         ? <button type="button" className="vp-build-seen vp-build-seen--inline" onClick={() => openVehiclePhoto(witness.id)}>{witness.phrase}{witness.day ? `, ${dayOf(witness.day)}` : ''}</button>
         : <>{witness.phrase}{witness.day ? `, ${dayOf(witness.day)}` : ''}</>}</React.Fragment>)}.</p>}
+    {here.length > 0 && <PlaceRows places={here} />}
     {!!system.photos?.sample?.length && <><h5>As photographed · {count(system.photos.images, 'photo')}{system.photos.last_day ? `, ${span(system.photos.first_day, system.photos.last_day)}` : ''}</h5>
       <div className="vp-build-photos">{system.photos.sample.map(photo => <button type="button" key={photo.image_id} onClick={() => openVehiclePhoto(photo.image_id)}
         aria-label={`Open ${name(system.system_key)} photo`}><img src={optimizeImageUrl(photo.image_url, 'thumbnail') || photo.image_url} alt="" loading="lazy" /></button>)}</div></>}
@@ -93,7 +97,7 @@ export function SystemRow({ system, amounts, open = false, anchor = false }: { s
 }
 
 /** Renders the database's own fold of the receipt lines. Paper hours and reference hours are shown side by side, never summed. */
-export function BuildRecord({ record, evidence }: { record: BuildReconstruction; evidence?: PartEvidence | null }) {
+export function BuildRecord({ record, evidence, places }: { record: BuildReconstruction; evidence?: PartEvidence | null; places?: CarPlace[] | null }) {
   const seen = React.useMemo(() => evidence ? new Map(evidence.lines.map(line => [line.item_id, line])) : null, [evidence]);
   // A link to #build-<system> opens that system's row and brings it into view, so a letter or comment can cite one system.
   React.useEffect(() => {
@@ -128,7 +132,7 @@ export function BuildRecord({ record, evidence }: { record: BuildReconstruction;
         const text = windowText(record.systems.find(system => system.system_key === key)?.window);
         return text ? `${name(key)} (${text.charAt(0).toLowerCase()}${text.slice(1)})` : `${name(key)} (known from photographs)`;
       }).join(', ')}.</>}</p>
-    <div className="vp-build-systems">{main.map(system => <SystemRow key={system.system_key} system={system} amounts={record.amounts_visible} anchor />)}</div>
+    <div className="vp-build-systems">{main.map(system => <SystemRow key={system.system_key} system={system} amounts={record.amounts_visible} places={places} anchor />)}</div>
     {minor.length > 0 && <div className="vp-build-systems vp-build-systems--minor">{minor.map(system => <SystemRow key={system.system_key} system={system} amounts={record.amounts_visible} anchor />)}</div>}
   </section></SeenContext.Provider>;
 }

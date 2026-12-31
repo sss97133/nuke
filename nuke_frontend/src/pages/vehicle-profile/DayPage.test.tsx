@@ -52,7 +52,7 @@ async function mount() { await act(async () => root.render(<MemoryRouter><DayPag
 
 it('gates both day readers on the visible parent and asks for every hour the day can hold anywhere', async () => {
   await mount();
-  expect(fixture.calls.map(c => c.table)).toEqual(['vehicles', 'get_daily_work_receipt', 'vehicle_observations']);
+  expect(fixture.calls.map(c => c.table)).toEqual(['vehicles', 'get_daily_work_receipt', 'vehicle_observations', 'vehicle_place_states']);
   expect(fixture.calls[1].params).toEqual({ p_vehicle_id: PARENT, p_date: DATE });
   expect(fixture.calls[2].filters).toContainEqual(['eq', 'vehicle_id', PARENT]);
   expect(fixture.calls[2].filters).toContainEqual(['gte', 'observed_at', '2026-04-02T12:00:00.000Z']);
@@ -60,6 +60,28 @@ it('gates both day readers on the visible parent and asks for every hour the day
   expect(fixture.calls[2].limit).toBe(1000);
   expect(fixture.calls.every(c => c.signal instanceof AbortSignal)).toBe(true);
   expect(host.textContent).toContain('2 PHOTOS · 3 PART ITEMS');
+});
+
+it('shows what happened to a place that day with its photographs, and does not print those readings again below', async () => {
+  const day = (value: string, ids: string[]) => ({ day: value, photos: ids.length, sample: ids.map(id => ({ image_id: id, image_url: `https://x/${id}.jpg` })), observation_ids: ids.map(id => `reading-${id}`) });
+  const places = (vehicle_id: string) => ({ version: 1, vehicle_id, places: [{ place_key: 'exterior.rocker', place: 'Rocker Panel', side: 'passenger', system_key: 'body', replaced_on: DATE, states: [
+    { state_key: 'exterior.metal.perforation', state: 'Rust-Through/Perforation', fitted: false, first_day: '2026-04-01', last_day: DATE, photos: 2, days: [day('2026-04-01', ['p1']), day(DATE, ['p2'])] },
+    { state_key: 'exterior.body.panel_replaced', state: 'Body Panel Replaced', fitted: true, first_day: '2026-04-05', last_day: '2026-04-05', photos: 1, days: [day('2026-04-05', ['p3'])] }] }] });
+  let answer: any = places(PARENT);
+  fixture.read.mockImplementation(call => call.table === 'vehicles' ? parent(call) : { data: call.table === 'get_daily_work_receipt' ? receipt()
+    : call.table === 'vehicle_place_states' ? answer : [observation({ id: 'reading-p2' }), observation({ id: 'another' })], error: null });
+  await mount();
+  const seen = host.querySelector('[aria-label="Seen on the car this day"]')!;
+  expect(seen.textContent).toBe('Rocker panel, passenger side: rust-through 1 photo');
+  expect([...seen.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual([`/vehicle/${PARENT}?photo=p2`]);
+  expect(host.textContent).toContain('Other observations on this day · 1 returned');
+  expect(host.textContent).toContain('2 OBSERVATIONS RETURNED');
+  // another car's answer, or none, changes nothing
+  for (const other of [places('offline-other'), null]) {
+    await act(async () => root.unmount()); root = createRoot(host); answer = other; await mount();
+    expect(host.querySelector('[aria-label="Seen on the car this day"]')).toBeNull();
+    expect(host.textContent).toContain('Observations on this day · 2 returned');
+  }
 });
 
 it.each([{ data: null, error: null }, { data: null, error: { message: 'offline sensitive SQL' } }, { data: { id: 'offline-other' }, error: null }])(
