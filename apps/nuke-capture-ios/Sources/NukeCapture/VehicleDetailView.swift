@@ -1054,7 +1054,7 @@ struct VehicleDetailView: View {
                         if lowerOpen { VehicleLocationSection(vehicleId: vehicleId).id("location") }
                         valuationSection.id("worth")
                         saleHistorySection.id("sales")
-                        beforeAfterSection
+                        beforeAfterSection.id("places")
                         // What the listing's commenters wrote: the stored summary the web profile's card reads.
                         VehicleCommentSummarySection(summary: commentIntel, said: ownerWords).id("comments")
                         // Money is never anonymous (owner rule; web #1001/#1007, source gate #1037:
@@ -2171,8 +2171,9 @@ struct VehicleDetailView: View {
     }
 
     @ViewBuilder private var beforeAfterSection: some View {
-        if let b = bookendBefore, let a = bookendAfter {
-            BeforeAfterPair(before: b, after: a) { selectedPhoto = $0 }
+        if lowerOpen {
+            VehicleBeforeAfterSection(vehicleId: vehicleId, viewerId: saveSession.viewerId,
+                                      picked: [bookendBefore, bookendAfter].compactMap { $0 }) { selectedPhoto = $0 }
         }
     }
 
