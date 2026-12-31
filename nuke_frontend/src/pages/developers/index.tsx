@@ -2306,6 +2306,10 @@ function SignalSection() {
         Answers "is this a good deal?" Combines comparable sales, listing price vs market, heat score,
         and auction sentiment into a single 0–100 deal score with confidence-weighted breakdown.
       </p>
+      <p style={s.p}>
+        The model estimate is withheld for now, so every field worked out from it answers null and
+        withheld_reason says why. heat_score is given as before.
+      </p>
 
       <div style={s.endpoint}>
         <div style={s.endpointHeader}>

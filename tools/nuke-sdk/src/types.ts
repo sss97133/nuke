@@ -622,6 +622,8 @@ export interface SignalScore {
   is_stale: boolean | null;
   /** True if the score was computed on-demand (no pre-existing estimate) */
   computed_on_demand?: boolean;
+  /** Why the estimate and the fields worked out from it are null. Heat is always given. */
+  withheld_reason?: string | null;
 }
 
 export interface SignalScoreParams {

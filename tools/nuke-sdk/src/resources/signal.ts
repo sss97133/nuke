@@ -49,8 +49,10 @@ export class Signal {
    * Accepts a vehicle UUID string directly for convenience, or a params object
    * with `vehicle_id` or `vin`.
    *
-   * @throws {NukeAPIError} 404 if no valuation exists for this vehicle yet.
-   *   In that case, call `nuke.valuations.get()` first to trigger computation.
+   * The model estimate is withheld for now: the deal score and every field worked out from it
+   * are null, and `withheld_reason` says why. The heat score is given.
+   *
+   * @throws {NukeAPIError} 404 if the vehicle is not found.
    *
    * @example
    * ```typescript
