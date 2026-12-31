@@ -13,7 +13,7 @@
 --                                     What ordinary ones bring and what differs; no range and no verdict, because the
 --                                     value is not this car's. The row keeps its three numbers: both apps drop the whole
 --                                     value when one of them is missing.
---                                     A value stored before this column is read from the row's title, about 0.15 ms each.
+--                                     A value stored before this column is read from the row's title, about 0.05 ms each.
 -- The four-argument rule is not touched, so no stored build class or class price changes. The board's live body is edited
 -- in place: the term must be there exactly once, or the migration stops. Safe to re-run.
 -- Contract: supabase/sql/test_build_class_title_words.sql
