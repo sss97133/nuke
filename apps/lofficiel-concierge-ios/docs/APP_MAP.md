@@ -238,6 +238,7 @@ privatized events ... i have no clue how to investigate whats happening at eden 
   night with the same count. That page has a stay of its own (`VillaStay` at a place), so looking there leaves the guest's
   dates as they were.
 - **Practical** (`v_island_service`): emergency numbers, doctors, taxis, banks and the rest, each checked in a second source.
+  Their line is shown whole in the list, never cut short.
   The groups stand by how soon a guest needs them, not by name; a group the app doesn't know yet comes last.
 - **A beach from above** (`Guide/FromAbove.swift`): no list has a photograph of a beach, so its page, row and tile show
   Apple's map imagery of it, on the page from over the sea towards the island. A published photograph replaces it.
