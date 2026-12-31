@@ -122,7 +122,7 @@ private struct GlassCardPlates: View {
     let u: CGFloat
 
     var body: some View {
-        let panes = face.panes.filter { p in pieces.map { $0.contains(p.piece) } ?? true }
+        let panes = face.panes.filter { p in (pieces.map { $0.contains(p.piece) } ?? true) && p.outline.boundingRect.intersects(window) }
         GlassEffectContainer(spacing: 0) {
             ZStack(alignment: .topLeading) {
                 ForEach(panes, id: \.piece) { pane in
@@ -134,6 +134,7 @@ private struct GlassCardPlates: View {
                 }
             }
             .frame(width: window.width * u, height: window.height * u, alignment: .topLeading)
+            .clipped()    // a closer look shows part of a plate: its glass ends where the picture does
         }
         .allowsHitTesting(false)
     }
