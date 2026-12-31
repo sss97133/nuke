@@ -109,6 +109,23 @@ test('a Facebook save of a car that exists sends no empty auction status; a sold
     const { body } = await ingest({ ...save, ...over });
     const sent = db.writes.filter((w) => w.table === 'vehicles').map((w) => w.values as Record<string, unknown>);
     assertEquals([body.vehicle_id, db.vehicles[0].auction_status], [LIVE, status], JSON.stringify(body));
-    assert(sent.some((v) => v.source === 'facebook-saved') && !sent.some((v) => v.auction_status === null), JSON.stringify(sent));
+    assert(sent.some((v) => 'is_for_sale' in v) && !sent.some((v) => v.auction_status === null), JSON.stringify(sent));
   }
+});
+
+test('a Facebook save keeps where a held car came from and its status, fills what is empty, and sets all three on a new car', async () => {
+  const save = { _source: 'facebook_saved', url: 'https://www.facebook.com/marketplace/item/1234567890123456/' };
+  const origin = () => { const v = db.vehicles[0]; return [v.status, v.source, v.discovery_source]; };
+  for (const sold of [false, true]) {
+    db = fakeVehicleDb([car(LIVE, { vin: VIN, status: 'active', source: 'bat_import', discovery_source: 'bringatrailer' })]);
+    const r = await ingest({ ...save, sold });
+    assertEquals([r.body.vehicle_id, origin()], [LIVE, ['active', 'bat_import', 'bringatrailer']], JSON.stringify(r.body));
+    assertEquals([db.vehicles[0].is_for_sale, db.writes.some((w) => w.table === 'vehicle_observations')], [!sold, true]);
+  }
+  db = fakeVehicleDb([car(LIVE, { vin: VIN, status: 'active', source: null, discovery_source: 'bringatrailer' })]);
+  await ingest(save);
+  assertEquals(origin(), ['active', 'facebook-saved', 'bringatrailer']);
+  db = fakeVehicleDb([]);
+  await ingest(save);
+  assertEquals(origin(), ['discovered', 'facebook-saved', 'facebook-saved']);
 });
