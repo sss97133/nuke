@@ -11,6 +11,7 @@ vi.mock('../../lib/supabase', () => ({ supabase: {
   from: (...args: any[]) => (fixture.client.from as any)(...args),
   rpc: (...args: any[]) => (fixture.client.rpc as any)(...args),
 } }));
+vi.mock('./hooks/useFieldEvidence', () => ({ useFieldEvidence: () => ({ evidence: {} }) }));
 vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicle: fixture.vehicle, auctionPulse: null }) }));
 vi.mock('../stacks/VehicleCohort', () => ({ VehiclePerformance: () => null }));
 vi.mock('../../hooks/useIsMobile', () => ({ useIsMobile: () => false }));

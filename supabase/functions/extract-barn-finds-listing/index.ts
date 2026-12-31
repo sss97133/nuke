@@ -156,6 +156,12 @@ async function upsertPostVehicle(supabase: Supabase, o: { url: string; platform:
   Object.assign(vehicleRow, gateResult.cleaned);
 
   if (vehicleId) {
+    // The kept car of a merge can be another house's: where a car came from and its status stay as they are, only an empty one is filled.
+    const ORIGIN = ["status", "source", "discovery_source", "profile_origin"] as const;
+    delete vehicleRow.discovery_url;   // it has the post's address, or a row merged into it does: sent again, the unique key refuses the whole update
+    const { data: held, error: heldError } = await supabase.from("vehicles").select(ORIGIN.join(",")).eq("id", vehicleId).maybeSingle();
+    if (heldError) console.warn(`[barnfinds] vehicle read ${vehicleId}: ${heldError.message}`);
+    for (const k of ORIGIN) if (!held || held[k]) delete vehicleRow[k];
     const { result, heldBy } = await writeWithoutHeldVin(supabase, vehicleRow, (row) => supabase.from("vehicles").update(row).eq("id", vehicleId));
     if (result.error) console.warn(`[barnfinds] vehicle update ${vehicleId}: ${result.error.message}`);
     if (heldBy) await reportHeldVin(supabase, { url, raised_by: "extract-barn-finds-listing", vin: String(vehicleRow.vin), heldBy, vehicle_id: vehicleId });

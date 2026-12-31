@@ -3,6 +3,7 @@
 // index.ts fetches the page through archiveFetch (which archives it to listing_page_snapshots) and calls this.
 
 import { type CraigslistSellerClass, type CraigslistAttributes, type CraigslistPlace, parseCapture, stripTags } from '../_shared/craigslistAttributes.ts';
+import { toMiles } from '../_shared/odometer.ts';
 
 export interface CraigslistExtracted {
   url: string;
@@ -155,6 +156,25 @@ function postHeadingPrice(html: string, url: string, title: string): number | nu
   return Number(match[2].replace(/,/g, ""));
 }
 
+/**
+ * The odometer box has no unit, and sellers also type "178" for 178k. The text settles both, on the box's own digits only:
+ * "178k miles" makes it 178,000; "301,000 km" makes it kilometres. A text that gives the box's number as miles keeps it.
+ */
+function milesFromBox(box: number | null, text: string | null): number | null {
+  if (box === null || box < 1 || !text) return box;
+  const says = (number: string, unit: string) =>
+    text.match(new RegExp(String.raw`(?<![\d.,$])${number}\s*(?:(?:original|actual|highway)\s+)?${unit}`, "i"));
+  const miles = String.raw`mi(?:les?)?\b`, km = String.raw`(?:kms?|kilomet(?:er|re)s?)\b(?!\s*(?:\/|per\b|an\b))`;
+  const inK = String.raw`${box}(?:\s?k|,(\d{3}))`;
+  const full = box < 1000 ? String(box)
+    : String.raw`(?:${Math.floor(box / 1000)},?${String(box % 1000).padStart(3, "0")}${box % 1000 ? "" : String.raw`|${box / 1000}\s?k`})`;
+  if (says(full, miles)) return box;
+  if (box > 999) return says(full, km) ? toMiles({ value: box, unit: "km" }) : box;
+  const m = says(inK, miles), k = m ? null : says(inK, km);
+  if (k) return toMiles({ value: box * 1000 + Number(k[1] ?? 0), unit: "km" });
+  return m ? box * 1000 + Number(m[1] ?? 0) : box;
+}
+
 export function extractFromHtml(html: string, url: string): CraigslistExtracted {
   // Parse JSON-LD structured data
   const jsonLd = extractJsonLd(html);
@@ -210,7 +230,7 @@ export function extractFromHtml(html: string, url: string): CraigslistExtracted 
     make,
     model,
     price,
-    mileage: attributes.odometer,
+    mileage: milesFromBox(attributes.odometer, description),
     location,
     exterior_color: attributes.paint_color,
     transmission: attributes.transmission,
