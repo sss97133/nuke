@@ -7,7 +7,7 @@ import { classifiedAsk } from './relistedResult';
 import { priceForProfile, type PriceFacts } from './hooks/useVehiclePriceFacts';
 import type { ProfileRead } from './profileDocument';
 const fixture = vi.hoisted(() => ({ vehicle: {} as Record<string, unknown>, pulse: null as Record<string, unknown> | null, read: null as ProfileRead | null,
-  auctionRows: [] as any[], eventRows: [] as any[], locationRows: [] as any[], request: vi.fn(), gallery: vi.fn(), mobile: false, publicViewer: false }));
+  auctionRows: [] as any[], eventRows: [] as any[], locationRows: [] as any[], request: vi.fn(), gallery: vi.fn(), mobile: false, publicViewer: false, evidence: {} as Record<string, unknown> }));
 vi.mock('../../lib/supabase', () => ({ supabase: { from: (table: string) => {
   let vehicleId: string;
   const query: any = { select: () => query, eq: (_key: string, id: string) => { vehicleId = id; return query; },
@@ -15,6 +15,7 @@ vi.mock('../../lib/supabase', () => ({ supabase: { from: (table: string) => {
   return query;
 }, rpc: (name: string) => Promise.resolve({ data: name === 'vehicle_facet_items' ? fixture.locationRows : null, error: null }) } }));
 vi.mock('./VehicleProfileContext', () => ({ useVehicleProfile: () => ({ vehicle: fixture.vehicle, auctionPulse: fixture.pulse, setGalleryFilter: fixture.gallery, galleryFilter: (fixture as any).filter ?? null }) }));
+vi.mock('./hooks/useFieldEvidence', () => ({ useFieldEvidence: () => ({ evidence: fixture.evidence }) }));
 vi.mock('./profileDocument', async (original) => {
   const real = await original<typeof import('./profileDocument')>();
   // The real document mapping over the fixture read, without a QueryClient: the fetch is the only thing mocked.
@@ -82,6 +83,15 @@ afterEach(async () => { await act(async () => root.unmount()); client.clear(); h
 const render = async () => { await act(async () => root.render(<QueryClientProvider client={client}><ProfileHeader priceLotId="lot-1" /></QueryClientProvider>));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); };
 const renderLoaded = render;
+
+it('says beside the odometer figure that its listing calls the true mileage unknown', async () => {
+  await render();
+  expect(host.textContent).toContain('10,000 mi'); expect(host.textContent).not.toContain('unknown');
+  fixture.evidence = { mileage: { sources: [{ field_value: '10000', source_type: 'bat' }] },
+    mileage_claim: { sources: [{ field_value: 'shown, TMU', source_type: 'bat' }] } };
+  try { await render(); expect(host.textContent).toContain('10,000 mi shown, true mileage unknown'); expect(host.textContent).not.toContain('TMU'); }
+  finally { fixture.evidence = {}; }
+});
 
 it('shows the original listing title and its source when the make or model opens', async () => {
   const title = 'Original-Owner 1966 Ford Mustang';

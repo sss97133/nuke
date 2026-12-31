@@ -34,6 +34,7 @@ import { createClient } from "@supabase/supabase-js";
 import { writeObservation } from "../supabase/functions/_shared/observationWriter.ts";
 import { lotSaleForCar } from "../supabase/functions/_shared/lotSale.ts";
 import { buildCabAuctionCommentRows } from "../supabase/functions/_shared/batAuctionRecord.ts";
+import { milesFromCabText } from "../supabase/functions/extract-cars-and-bids-core/titleMileage.ts";
 import { requireCabCapture } from "./inspect-cab-snapshot.mjs";
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -1098,7 +1099,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
     typeof l.mileage === "number" && l.mileage > 0
       ? l.mileage
       : l.mileage_text
-      ? parseInt(String(l.mileage_text).split(/[(\n,;]/)[0].replace(/[^0-9]/g, ""), 10) || null
+      ? milesFromCabText(l.mileage_text)
       : null;
   const mileage = rawMileage && rawMileage > 0 && rawMileage <= 2000000 ? rawMileage : null;
 
@@ -1332,6 +1333,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
       no_reserve: !!d.no_reserve,
       lot_number: d.id,
       sub_title: l.sub_title || null,
+      mileage_text: l.mileage_text || null,
       highlighted_points: l.highlighted_points || null,
       dougs_take: sections.doug || null,
       highlights: sections.highlights || null,

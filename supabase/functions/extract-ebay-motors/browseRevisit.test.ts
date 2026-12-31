@@ -381,3 +381,39 @@ Deno.test("own VIN and no other holder stay eligible, weak claims and archived r
     assertEquals(t.evidence.map((r) => r.field_name), opts.vin ? ["year"] : ["year", "vin"]);
   }
 });
+
+// What the ads the pass reads first look like in vehicle_events (450 rows read 2026-12-31): label ebay-browse-api, plain www
+// address, an end weeks past, still active. Only the number is invented.
+const ended = "2026-10-27T13:48:16.000Z";
+const stored = (m: Row = {}, r: Row = {}): Options => ({
+  row: { source_url: `https://www.ebay.com/itm/${key}`, updated_at: "2026-10-21T16:15:57.853Z", ...r },
+  metadata: { source: "ebay-browse-api", listing_ends_at: ended, source_observed_at: "2026-10-24T11:15:17.821Z", ...m } });
+
+Deno.test("an ad eBay answers with a past end, on its api.ebay.com address, is ended on eBay's own day", async () => {
+  // the shape getItem returned on 2026-12-31 for an ad two months past its end: HTTP 200, itemWebUrl on api.ebay.com
+  const web = `https://api.ebay.com/itm/1998-Ford-F-150-/${key}`;
+  const gone = await run({ ...quote, itemWebUrl: web, itemEndDate: ended }, stored());
+  assertEquals([gone.rep.ok, gone.rep.landed, gone.writes.length], [true, 1, 1]);
+  assertEquals([gone.writes[0].event_status, gone.writes[0].ended_at, gone.writes[0].metadata.removal.basis], ["ended", ended, "revisit"]);
+  const other = await run({ ...quote, itemWebUrl: "https://api.ebay.com/itm/truck/999999999999", itemEndDate: ended }, stored());
+  assertEquals([other.rep.ok, other.writes.length], [false, 0]);
+  // the same number with a later end was renewed: it stays open and takes the new end
+  const renewed = await run({ ...quote, itemWebUrl: web, itemEndDate: future }, stored());
+  assertEquals([gone.rep.renewed, renewed.rep.renewed], [0, 1]);
+  assertEquals([renewed.rep.ok, renewed.rep.landed, renewed.writes[0].event_status, renewed.writes[0].metadata.listing_ends_at],
+    [true, 0, undefined, future]);
+});
+
+Deno.test("an answer without an end neither fails nor ends the ad, and the ad does not come first again the next day", async () => {
+  const stuck = listing(stored());
+  const other = listing(stored({ item_id: "v1|123456789013|0" }, { id: "2", vehicle_id: "vehicle-2", source_listing_id: "123456789013",
+    source_url: "https://www.ebay.com/itm/123456789013", updated_at: "2026-10-21T16:26:08.321Z" }));
+  const { db } = database([stuck, other]), calls: string[] = [];
+  const client = { calls: 0, remainingToday: async () => ({ remaining: 100 }),
+    async getItem(id: string) { calls.push(id); return { ...quote, itemId: id, legacyItemId: id.split("|")[1], itemEndDate: undefined }; } } as unknown as BrowseClient;
+  const rep = await revisit(db, client, { max: 1 });
+  assertEquals([stuck.event_status, stuck.ended_at, rep.landed, rep.rotated], ["active", null, 0, 1]);
+  assertEquals(rep.errors, [`${key}: scheduled end passed without a new end`]);
+  await revisit(db, client, { max: 1 });
+  assertEquals(calls, [itemId, "v1|123456789013|0"]);
+});

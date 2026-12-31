@@ -4,6 +4,8 @@ import { PrefetchLink } from '../../components/PrefetchLink';
 import ProfileIdentity from './ProfileIdentity';
 import { HeaderPriceClaim } from './HeaderPriceClaim';
 import { cancelledListing } from './cancelledListing';
+import { mileageInWords } from './mileageClaim';
+import { useFieldEvidence } from './hooks/useFieldEvidence';
 import { classifiedAsk, pairedResult, relistedResult } from './relistedResult';
 import { EngineIdentity } from '../../components/common/MakeIdentity';
 import { ZipOutlineContent } from '../../components/map/ZipOutlineContent';
@@ -210,6 +212,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
   const isPublicViewer = useIsPublicViewer();
   const { vehicle, auctionPulse, auctionCurrency, galleryFilter, setGalleryFilter, timelineEvents, timelineReadState } = useVehicleProfile();
   const contributionDays = useContributionDays(vehicle?.id);
+  const { evidence } = useFieldEvidence(vehicle?.id);
   const hasLiveStack = hasLiveAuction(auctionPulse);
   const listing = useMemo<ListingDisplayContext | undefined>(() => vehicle ? {
     listingTitle: vehicle.listing_title,
@@ -440,7 +443,7 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
     setGalleryFilter?.(filter);
   };
   const configuration = strip && <div className="vp-header-facets" role="group" aria-label="Explore this vehicle">
-    {strip.odometer && <ClaimView label="Odometer" role="label" claim={strip.odometer} format={value => `${Number(value).toLocaleString('en-US')} mi`} />}
+    {strip.odometer && <ClaimView label="Odometer" role="label" claim={strip.odometer} format={value => mileageInWords(evidence, value) ?? `${Number(value).toLocaleString('en-US')} mi`} />}
     {strip.facets.filter(f => f.dimension !== 'body_style' && f.dimension !== 'location').map(f => {
       const label = f.dimension === 'transmission' ? masthead.transmissionModel || f.label : f.label;
       if (f.dimension === 'engine') return <button key={f.dimension} type="button" className="k-facet" aria-haspopup="dialog"

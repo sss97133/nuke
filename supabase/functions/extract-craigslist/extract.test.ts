@@ -72,6 +72,23 @@ Deno.test("an odometer box filled in thousands takes the miles the text states",
   equal(read("96,213", "96k miles")[0], 96213);
 });
 
+Deno.test("an odometer box is kilometres only when the text gives its number in kilometres", () => {
+  const read = (box: string, text: string) => {
+    const x = extractFromHtml(page("classic-vin-manual-truck.html").replace("96,213", box).replace("SAMPLE POSTING TEXT.", text), URL1);
+    return [x.mileage, x.attributes.odometer];
+  };
+  equal(read("301000", "It has 301,000 km on it. Which is about 180,000 miles."), [187033, 301000]);
+  equal(read("17000", "low mileage only 17000 kilometers original"), [10563, 17000]);
+  equal(read("60000", "Car has 60K KM."), [37282, 60000]);
+  equal(read("301", "301k kms, diesel"), [187033, 301]);
+  // miles for the same number, another number in kilometres, a speed, a range, or no unit: the box stays as miles
+  equal(read("60000", "60k miles, not 60k km")[0], 60000);
+  equal(read("84000", "135,000 km (about 84k miles)")[0], 84000);
+  equal(read("84000", "135,000 km")[0], 84000);
+  equal(read("200", "does 200 km/h, 200 km range")[0], 200);
+  equal(read("96,213", "Runs well")[0], 96213);
+});
+
 // ---- the queue payload ---------------------------------------------------------------------------------------
 
 Deno.test("the queue row's raw_data carries the attribute block, the post id and the clocks", () => {
