@@ -17,6 +17,8 @@ export interface FeedToolbarProps {
   hasInterests?: boolean;
   /** Currently open hero panel dimension (for highlight state) */
   activeHeroPanel?: HeroDimension | null;
+  /** False while the model estimate is withheld: the Deals sort is not offered. */
+  estimateShown?: boolean;
   onSortChange: (sort: SortBy) => void;
   onDirectionChange: (dir: SortDirection) => void;
   onViewModeChange: (mode: ViewMode) => void;
@@ -49,7 +51,7 @@ const SORT_HERO_MAP: Partial<Record<SortBy, HeroDimension>> = {
 };
 
 export function FeedToolbar({
-  sort, direction, viewMode, cardsPerRow, fontSize, showScores, imageFit, activeHeroPanel,
+  sort, direction, viewMode, cardsPerRow, fontSize, showScores, imageFit, activeHeroPanel, estimateShown = false,
   onSortChange, onDirectionChange, onViewModeChange, onCardsPerRowChange, onFontSizeChange,
   onToggleScores, onImageFitChange, onHeroPanelToggle,
 }: FeedToolbarProps) {
@@ -71,7 +73,7 @@ export function FeedToolbar({
     <div className="feed-toolbar">
       {viewMode !== 'technical' && <div className="feed-toolbar__sort" role="group" aria-label="Sort vehicles">
         <span className="feed-toolbar__label">Sort</span>
-        {SORT_OPTIONS.map(opt => {
+        {SORT_OPTIONS.filter((opt) => estimateShown || opt.value !== 'deal_score').map(opt => {
           const active = sort === opt.value;
           const hero = SORT_HERO_MAP[opt.value];
           const expanded = hero != null && activeHeroPanel === hero;

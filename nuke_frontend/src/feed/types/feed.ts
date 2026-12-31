@@ -205,6 +205,8 @@ export interface FeedQueryResponse {
   next_cursor: string | null;
   total_estimate: number;
   stats: FeedStats;
+  /** Whether the model estimate and the deal labels computed from it are given. */
+  estimate_shown?: boolean;
 }
 
 export interface FeedStats {

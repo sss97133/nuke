@@ -15,6 +15,8 @@ export interface FeedLayoutProps {
   viewMode: FeedViewConfig['viewMode'];
   cardsPerRow: number;
   showScores?: boolean;
+  /** False while the model estimate is withheld: the table has no DEAL column. */
+  estimateShown?: boolean;
   hasNextPage?: boolean;
   isFetchingNextPage?: boolean;
   fetchNextPage?: () => void;
@@ -43,6 +45,7 @@ const ROW_HEIGHTS: Record<string, number> = {
 
 const TABLE_GRID = '42px 44px 80px minmax(100px, 1fr) 62px 76px 62px 46px 52px 52px 62px';
 const TABLE_GRID_SCORES = '42px 44px 80px minmax(100px, 1fr) 62px 76px 62px 46px 52px 52px 62px 46px';
+const DEAL_COLUMN = '46px 52px 52px';
 
 /** Column-to-sort mapping for table header clicks */
 const COLUMN_SORT_MAP: Record<string, SortBy> = {
@@ -65,6 +68,7 @@ export function FeedLayout({
   viewMode,
   cardsPerRow,
   showScores = false,
+  estimateShown = false,
   hasNextPage = false,
   isFetchingNextPage = false,
   fetchNextPage,
@@ -77,7 +81,8 @@ export function FeedLayout({
   onSortChange,
   onDirectionChange,
 }: FeedLayoutProps) {
-  const tableGrid = showScores ? TABLE_GRID_SCORES : TABLE_GRID;
+  const fullGrid = showScores ? TABLE_GRID_SCORES : TABLE_GRID;
+  const tableGrid = estimateShown ? fullGrid : fullGrid.replace(DEAL_COLUMN, '46px 0px 52px');
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
   const cols = viewMode === 'grid' ? cardsPerRow : 1;
@@ -157,6 +162,7 @@ export function FeedLayout({
         >
           <span />
           {(['YEAR', 'MAKE', 'MODEL', 'MILES', 'PRICE', 'BODY', 'TRANS', 'DEAL', 'HEAT', 'TIME'] as const).map((col) => {
+            if (col === 'DEAL' && !estimateShown) return <span key={col} />;
             const sortKey = COLUMN_SORT_MAP[col];
             const isSortable = !!sortKey && !!onSortChange;
             const togglePair = COLUMN_TOGGLE_MAP[col];
