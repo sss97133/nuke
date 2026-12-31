@@ -1,8 +1,8 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_private_paper_moves -f this-file.sql
--- Proves 20261231160500_private_paper_moves.sql: the new address is worked out from the paper's own row; no row follows before the same file is at the new place; then every
+-- Proves 20261231160500_private_paper_moves.sql and the path it runs with (20261231183100_private_paper_move_path.sql): the new address is worked out from the paper's own row; no row follows before the same file is at the new place; then every
 -- row that names the paper follows in one step and its timeline row loses the copy; a duplicate reading stays one and a live one stays live; a public paper, one without an
 -- owner, one another person's row names too and one that has no file are refused; a paper in a private bucket or outside the store stays; a file that left before it was planned is
--- found again by its receipts' key; the way back restores every row; only the service role may call it or read the record; the file runs twice; the undo refuses while a paper is moved.
+-- found again by its receipts' key; the way back restores every row; only the service role may call it or read the record; the file runs twice; the undo refuses while a paper is moved. A trigger of the timeline table names its table without a schema, as in production.
 -- Every name, address and id here is invented. The two receipt triggers are the production ones (20261124206000).
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -31,6 +31,14 @@ CREATE TABLE public.documents (id uuid PRIMARY KEY, file_url text NOT NULL, uplo
 CREATE TABLE public.organization_ownership_verifications (id uuid PRIMARY KEY, organization_id uuid NOT NULL, user_id uuid NOT NULL, status text NOT NULL, document_url text NOT NULL,
   updated_at timestamptz DEFAULT now());
 CREATE TABLE public.timeline_events (id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), title text NOT NULL, metadata jsonb DEFAULT '{}');
+-- as in production (detect_timeline_conflicts): a trigger of this table names its table without a schema and has no path of its own
+CREATE TABLE public.timeline_event_conflicts (primary_event_id uuid, conflicting_event_id uuid);
+CREATE FUNCTION public.detect_timeline_conflicts() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO timeline_event_conflicts SELECT NEW.id, te.id FROM timeline_events te WHERE te.vehicle_id = NEW.vehicle_id AND te.id <> NEW.id AND false;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER detect_timeline_conflicts_trigger AFTER INSERT OR UPDATE ON public.timeline_events FOR EACH ROW EXECUTE FUNCTION public.detect_timeline_conflicts();
 CREATE TABLE public.receipts (id uuid PRIMARY KEY, user_id uuid, vendor_name text, file_name text, file_url text, total numeric, total_amount numeric, is_superseded boolean DEFAULT false,
   superseded_at timestamptz, superseded_reason text, duplicate_of uuid, duplicate_reason text, duplicate_run_id text, content_key text, created_at timestamptz DEFAULT now());
 CREATE TABLE public.receipt_items (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), receipt_id uuid REFERENCES public.receipts(id));
@@ -102,6 +110,8 @@ INSERT INTO public.organization_ownership_verifications (id, organization_id, us
 
 \ir ../migrations/20261231160500_private_paper_moves.sql
 \ir ../migrations/20261231160500_private_paper_moves.sql
+\ir ../migrations/20261231183100_private_paper_move_path.sql
+\ir ../migrations/20261231183100_private_paper_move_path.sql
 
 CREATE TABLE public.t_seen (what text PRIMARY KEY, j jsonb);
 CREATE FUNCTION public.t_move(p_paper text, p_step text) RETURNS jsonb LANGUAGE sql AS $$ SELECT public.private_paper_move(public.t_id(p_paper), p_step) $$;
