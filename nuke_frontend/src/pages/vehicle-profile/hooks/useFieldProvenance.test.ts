@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ query: null as any, rpc: vi.fn(), from: vi.fn(), viewer: null as string | null, authLoading: false, cachedData: null as any, isError: false }));
 vi.mock('../../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: fixture.viewer ? { id: fixture.viewer } : null, loading: fixture.authLoading }) }));
 vi.mock('@tanstack/react-query', () => ({ useQuery: (query: any) => { fixture.query = query; return { ...query, data: fixture.cachedData, isError: fixture.isError }; } }));
 vi.mock('../../../lib/supabase', () => ({ supabase: { rpc: fixture.rpc, from: fixture.from } }));
-import { bindEngineCanonical, ENGINE_PROPERTY_IDS, useFieldProvenance, type FieldProvenance } from './useFieldProvenance';
+import { bindEngineCanonical, ENGINE_PROPERTY_IDS, OPENING_FIELDS, useFieldProvenance, type FieldProvenance } from './useFieldProvenance';
+import { PHYSICAL_READING_ROLES } from '../profileSourceClaims';
 const vehicleId = 'local-public';
 const field = 'engine_displacement_l';
 const report = { id: 'local-winner', value: '2.5' };
@@ -36,19 +37,56 @@ describe('existing canonical owner qualified by readable report', () => {
   it('does not read the view after denial, refusal or for a legacy field', async () => {
     for (const [key, data] of [[field, null], [field, { ...provenance, coverage: { status: 'refused_input_limit' } }], ['engine_size', provenance]] as const) {
       fixture.from.mockClear();
-      fixture.rpc.mockReturnValue({ abortSignal: () => Promise.resolve({ data, error: null }) });
+      fixture.rpc.mockReturnValue({ abortSignal: () => Promise.resolve({ data: { [key]: data }, error: null }) });
       useFieldProvenance(vehicleId, key);
       expect(await fixture.query.queryFn({ signal: new AbortController().signal })).toBe(data);
       expect(fixture.from).not.toHaveBeenCalled();
     }
   });
   it('keeps readable source reports when the canonical read fails', async () => {
-    fixture.rpc.mockReturnValue({ abortSignal: () => Promise.resolve({ data: provenance, error: null }) });
+    fixture.rpc.mockReturnValue({ abortSignal: () => Promise.resolve({ data: { [field]: provenance }, error: null }) });
     const query: any = { select: () => query, eq: () => query, limit: () => query, abortSignal: () => Promise.resolve({ data: null, error: new Error('unavailable') }) };
     fixture.from.mockReturnValue(query);
     useFieldProvenance(vehicleId, field);
     const data = await fixture.query.queryFn({ signal: new AbortController().signal });
     expect(data.canonical.status).toBe('unavailable');
     expect(data.observations).toEqual(provenance.observations);
+  });
+});
+
+describe('the fields a page opens with, in one call', () => {
+  const ask = (name: string, viewer: string | null = null, car = vehicleId): Promise<FieldProvenance | null> => {
+    fixture.viewer = viewer;
+    useFieldProvenance(car, name);
+    return fixture.query.queryFn({ signal: new AbortController().signal });
+  };
+  beforeEach(() => {
+    fixture.rpc.mockReset();
+    fixture.rpc.mockImplementation((_reader: string, asked: { p_vehicle_id: string; p_fields: string[] }) => ({ abortSignal: () => Promise.resolve({
+      data: Object.fromEntries(asked.p_fields.map(name => [name, { field: name, vehicle_id: asked.p_vehicle_id, observations: [] }])), error: null }) }));
+  });
+  it('asks for all of them once and hands each its own answer', async () => {
+    const read = await Promise.all(OPENING_FIELDS.map(name => ask(name)));
+    expect(read.map(answer => answer!.field)).toEqual(OPENING_FIELDS);
+    expect(fixture.rpc.mock.calls).toEqual([['get_field_provenance_many', { p_vehicle_id: vehicleId, p_fields: OPENING_FIELDS }]]);
+  });
+  it('covers every field the record table reads a photo for', () => {
+    expect(OPENING_FIELDS).toEqual(expect.arrayContaining(Object.keys(PHYSICAL_READING_ROLES)));
+  });
+  it('asks for a field opened by a tap alone, and again the next time', async () => {
+    await ask('interior_color'); await ask('interior_color');
+    expect(fixture.rpc.mock.calls.map(call => call[1].p_fields)).toEqual([['interior_color'], ['interior_color']]);
+  });
+  it('never hands one viewer or car the answer of another', async () => {
+    const read = await Promise.all([ask('vin'), ask('vin', 'owner'), ask('vin', null, 'other-car')]);
+    expect(fixture.rpc).toHaveBeenCalledTimes(3);
+    expect(read.map(answer => answer!.vehicle_id)).toEqual([vehicleId, vehicleId, 'other-car']);
+  });
+  it('fails every field that waited for a refused call, and does not keep the refusal', async () => {
+    fixture.rpc.mockReturnValueOnce({ abortSignal: () => Promise.resolve({ data: null, error: new Error('refused') }) });
+    const read = await Promise.allSettled([ask('vin'), ask('mileage')]);
+    expect(read.map(answer => answer.status)).toEqual(['rejected', 'rejected']);
+    expect((await ask('vin'))!.field).toBe('vin');
+    expect(fixture.rpc).toHaveBeenCalledTimes(2);
   });
 });
