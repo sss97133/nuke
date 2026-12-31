@@ -134,6 +134,13 @@ BEGIN
   RETURN jsonb_build_object('cleared', v_cleared, 'left', v_kept, 'evidence_returned', v_back);
 END $f$;
 
+COMMENT ON FUNCTION public.merge_fill_facts(uuid, uuid) IS
+  'Fills empty facts of a kept car from the car merged into it, each with the field_evidence row that states it; that row moves too. A differing value is returned, never written. Not called by any merge yet.';
+COMMENT ON FUNCTION public.fill_facts_for_merged_pair(uuid, text) IS
+  'Runs merge_fill_facts for a merge already done and keeps the result in its journal (facts, survivor_filled). Undo the fill (undo_fill_facts_for_merged_pair) BEFORE unmerge_vehicle on that pair: unmerge_vehicle does not know mileage or the moved evidence row yet.';
+COMMENT ON FUNCTION public.undo_fill_facts_for_merged_pair(uuid, text) IS
+  'Takes back exactly what fill_facts_for_merged_pair filled and moved, and leaves the merge. A value changed since then stays. Run it before unmerge_vehicle on that pair.';
+
 REVOKE ALL ON FUNCTION public.merge_fill_facts(uuid, uuid), public.fill_facts_for_merged_pair(uuid, text),
   public.undo_fill_facts_for_merged_pair(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.merge_fill_facts(uuid, uuid), public.fill_facts_for_merged_pair(uuid, text),
