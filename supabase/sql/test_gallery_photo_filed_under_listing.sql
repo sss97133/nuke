@@ -23,7 +23,7 @@ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(
 CREATE TYPE public.vision_gate_status AS ENUM ('pending','approved','rejected_personal','rejected_misattributed','review_needed');
 CREATE TYPE public.content_approval_status AS ENUM ('pending','approved','auto_approved','rejected');
 CREATE TYPE public.content_redaction_level AS ENUM ('none','partial','full');
-CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, listing_url text, deleted_at timestamptz, merged_into_vehicle_id uuid);
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, listing_url text, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES public.vehicles(id));
 CREATE TABLE public.vehicle_events (id int PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), source_platform text, source_listing_id text);
 CREATE SCHEMA storage;
 CREATE TABLE storage.objects (bucket_id text, name text, owner uuid, owner_id text, UNIQUE (bucket_id, name));
