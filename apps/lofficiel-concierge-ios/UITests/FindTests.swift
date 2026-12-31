@@ -6,12 +6,31 @@ import XCTest
 final class FindTests: XCTestCase {
     private let app = XCUIApplication()
 
+    /// A phone started a moment ago reaches no server at all for its first minutes. These tests read the island's lists, so
+    /// they wait until it does.
+    override class func setUp() {
+        super.setUp()
+        let request = URLRequest(url: URL(string: "https://qkgaybvrernstplzjaam.supabase.co/rest/v1/")!,
+                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        let end = Date.now.addingTimeInterval(360)
+        var reached = false
+        while !reached, Date.now < end {
+            let answered = DispatchSemaphore(value: 0)
+            URLSession.shared.dataTask(with: request) { _, response, _ in
+                reached = response != nil
+                answered.signal()
+            }.resume()
+            answered.wait()
+            if !reached { Thread.sleep(forTimeInterval: 2) }
+        }
+    }
+
     /// `live` runs the app as a guest has it: the lists are read from the server, not from what the phone kept.
-    private func launch(_ screen: String = "search", live: Bool = false) {
+    private func launch(_ screen: String = "search", live: Bool = false, today: String = "2026-12-24") {
         continueAfterFailure = false
         if !live { app.launchEnvironment["LOFFICIEL_GUIDE_TEST"] = "1" }
-        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = "2026-12-24"
-        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = "2026-12-24"
+        app.launchEnvironment["LOFFICIEL_GUIDE_TODAY"] = today
+        app.launchEnvironment["LOFFICIEL_GUIDE_DATE"] = today
         app.launchEnvironment["LOFFICIEL_DEBUG_SCREEN"] = screen
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -23,6 +42,7 @@ final class FindTests: XCTestCase {
         add(shot)
     }
     private func reach(_ element: XCUIElement) {
+        app.alongTheStrip(to: element)
         for _ in 0..<12 where !element.isHittable { app.swipeUp() }
         XCTAssertTrue(element.isHittable, element.debugDescription)
     }
@@ -102,7 +122,7 @@ final class FindTests: XCTestCase {
         capture("shop windows")
         let name = window.label
         window.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 45))
         XCTAssertTrue(app.staticTexts[name].firstMatch.exists, name)
         sleep(3)
         capture("the shelf behind the window")
@@ -111,7 +131,7 @@ final class FindTests: XCTestCase {
     /// A shop opens on its pieces, and a piece on the request for it.
     func testAShopOpensItsPieces() {
         openShelf(of: "Vilebrequin", titled: "Shop")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 45))
         sleep(4)
         capture("shop")
         let piece = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'trunks' OR label CONTAINS[c] 'swim'")).firstMatch
@@ -162,10 +182,11 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Tables tonight"].waitForExistence(timeout: 5))
     }
 
-    func testABeachTakesNoRequest() throws {
-        launch()
+    func testABeachTakesNoRequest() {
+        // The beaches are read from the database, so without the network a new phone has none and the test would never run.
+        launch(live: true)
         let beaches = app.buttons["kind.beach"].firstMatch
-        try XCTSkipUnless(beaches.waitForExistence(timeout: 6), "No beach in the app's lists")
+        XCTAssertTrue(beaches.waitForExistence(timeout: 30), "No beach was read")
         reach(beaches)
         beaches.tap()
         XCTAssertTrue(app.navigationBars["Beaches"].waitForExistence(timeout: 5))
@@ -175,6 +196,43 @@ final class FindTests: XCTestCase {
         XCTAssertFalse(app.buttons["request.commit"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["place.coming"].firstMatch.exists)
         capture("beach page")
+    }
+
+    /// A beach is seen in a photo that names its author, or from above when nobody has a free one, with what is near it and
+    /// the villas free behind it. The count in that row is the list's count.
+    func testABeachLeadsOn() throws {
+        // The beaches are read from the database, so without the network a new phone has none and the test would never run.
+        launch(live: true)
+        let beaches = app.buttons["kind.beach"].firstMatch
+        XCTAssertTrue(beaches.waitForExistence(timeout: 30), "No beach was read")
+        reach(beaches)
+        beaches.tap()
+        let flamands = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'place.beach:' AND label CONTAINS 'Flamands'")).firstMatch
+        XCTAssertTrue(flamands.waitForExistence(timeout: 5))
+        reach(flamands)
+        flamands.tap()
+        XCTAssertTrue(title().waitForExistence(timeout: 5))
+        let photo = app.descendants(matching: .any)["place.photos"].firstMatch
+        XCTAssertTrue(photo.exists || app.descendants(matching: .any)["place.above"].firstMatch.exists)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'wikimedia'")).count, 0, "The credit is a server, not a person")
+        if photo.exists { XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Photo' AND label CONTAINS 'CC BY'")).firstMatch.exists) }
+        sleep(6)
+        capture("a beach")
+        let near = buttons("place.near.").firstMatch
+        reach(near)
+        capture("near the beach")
+        for _ in 0..<4 { app.swipeDown() }
+        let villas = app.buttons["place.villas"].firstMatch
+        try XCTSkipUnless(villas.waitForExistence(timeout: 15), "No villa calendar could be read")
+        reach(villas)
+        let said = try XCTUnwrap(villas.label.split(separator: ",").compactMap { Int($0.split(separator: " ").first ?? "") }.first, villas.label)
+        villas.tap()
+        XCTAssertTrue(app.navigationBars["Villas"].waitForExistence(timeout: 5))
+        let free = app.staticTexts["villas.free"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        XCTAssertTrue(free.label.hasPrefix("\(said) villa"), "\(said) on the beach's page, here: \(free.label)")
+        XCTAssertTrue(app.staticTexts["villas.stay"].firstMatch.label.contains("Flamands"))
+        capture("villas behind the beach")
     }
 
     /// The number, the bars and the rows are one count, and the page a row opens is about the chosen night.
@@ -200,10 +258,12 @@ final class FindTests: XCTestCase {
         XCTAssertTrue((bars.value as? String ?? "").contains("\(count()) villas free"), bars.value as? String ?? "")
 
         // Sliding goes on from there, and a longer stay never has more villas.
+        let tapped = stay.label
         bars.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: bars.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)))
         let slid = stay.label, one = count()
         XCTAssertTrue(slid.hasPrefix("The night of "), slid)
+        XCTAssertNotEqual(slid, tapped, "The slide moved nothing")
         app.segmentedControls["villas.nights"].buttons["7"].tap()
         XCTAssertLessThanOrEqual(count(), one)
         XCTAssertGreaterThan(count(), 0, stay.label)
@@ -278,6 +338,151 @@ final class FindTests: XCTestCase {
         capture("back on the map")
     }
 
+    /// A car is found by its week: the list counts those free, its own page prints the same price for the same week, and a week
+    /// that isn't on sale says so. The request carries the car's first day and is not sent.
+    func testCarsForAWeek() throws {
+        launch()
+        let row = app.buttons["kind.cars"].firstMatch
+        try XCTSkipUnless(row.waitForExistence(timeout: 20), "No agency's weeks could be read")
+        reach(row)
+        row.tap()
+        let free = app.staticTexts["cars.free"].firstMatch, week = app.staticTexts["cars.week"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cars.row.' AND label CONTAINS '€'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue((Int(free.label.prefix { $0.isNumber }) ?? 0) > 0, free.label)
+        capture("cars free for a week")
+        func euros(_ text: String) -> Double? {
+            text.range(of: #"€[0-9,.]+"#, options: .regularExpression).flatMap { Double(text[$0].filter { $0.isNumber || $0 == "." }) }
+        }
+        let prices = rows.allElementsBoundByIndex.prefix(5).compactMap { euros($0.label) }
+        XCTAssertFalse(prices.isEmpty)
+        XCTAssertEqual(prices, prices.sorted(), "the lowest price comes first")
+
+        let span = week.label
+        rows.firstMatch.tap()
+        let price = app.staticTexts["car.price"].firstMatch
+        XCTAssertTrue(price.waitForExistence(timeout: 8))
+        XCTAssertEqual(euros(price.label), prices.first, price.label)
+        XCTAssertEqual(app.staticTexts["car.week"].firstMatch.label, span)
+        capture("one car and its weeks")
+        app.buttons["request.commit"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["request.days"].firstMatch.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.descendants(matching: .any)["request.guests"].firstMatch.exists)
+        capture("asking for a car, not sent")
+        app.buttons["request.close"].firstMatch.tap()
+
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(free.waitForExistence(timeout: 8))
+        let bars = app.descendants(matching: .any)["cars.weeks"].firstMatch
+        bars.coordinate(withNormalizedOffset: CGVector(dx: 0.04, dy: 0.5)).tap()
+        capture("the first week the agencies publish")
+        // The list opened on the first week with a free car. When that is a later week, one tap leads back to it.
+        if week.label != span {
+            XCTAssertTrue(free.label.hasPrefix("No cars"), free.label)
+            if app.staticTexts["cars.shut"].firstMatch.exists {
+                // The house can still ask for a car in a week the agencies don't sell online.
+                let shut = buttons("cars.row.").firstMatch
+                reach(shut)
+                shut.tap()
+                XCTAssertTrue(price.waitForExistence(timeout: 8))
+                XCTAssertEqual(price.label, "Closed online")
+                XCTAssertTrue(app.buttons["request.commit"].firstMatch.exists)
+                capture("a car in a week that is closed online")
+                app.navigationBars.buttons.firstMatch.tap()
+                let next = app.buttons["cars.next"].firstMatch
+                for _ in 0..<6 where !(next.exists && next.isHittable) { app.swipeDown() }
+                next.tap()
+                XCTAssertEqual(week.label, span)
+            }
+        }
+    }
+
+    /// A search finds every car by the list's own name, each with its first free week, and a found car is a result.
+    func testASearchFindsRentalCars() throws {
+        launch()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        field.tap()
+        field.typeText("rental cars")
+        let found = buttons("search.car.")
+        try XCTSkipUnless(found.firstMatch.waitForExistence(timeout: 20), "No agency's weeks could be read")
+        XCTAssertGreaterThan(found.count, 1)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No Results'")).firstMatch.exists)
+        capture("a search for rental cars")
+    }
+
+    /// A car is picked up on the first day, so on a Sunday the week that began on Saturday is over for the list.
+    func testAWeekThatHasBegunIsNotForHire() throws {
+        let island = TimeZone(identifier: "America/St_Barthelemy")!
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = island
+        // The Sunday of the week after next: its Saturday is among the weeks the agencies publish.
+        let saturday = calendar.nextDate(after: Date().addingTimeInterval(7 * 86_400), matching: DateComponents(weekday: 7), matchingPolicy: .nextTime)!
+        let sunday = calendar.date(byAdding: .day, value: 1, to: saturday)!
+        let key = DateFormatter()
+        key.calendar = calendar; key.timeZone = island; key.locale = Locale(identifier: "en_US_POSIX"); key.dateFormat = "yyyy-MM-dd"
+        launch("cars", today: key.string(from: sunday))
+        let week = app.staticTexts["cars.week"].firstMatch
+        try XCTSkipUnless(week.waitForExistence(timeout: 25), "No agency's weeks could be read")
+        key.dateFormat = "d MMM"
+        XCTAssertFalse(week.label.contains(key.string(from: saturday) + " –"), week.label)
+        XCTAssertTrue(week.label.hasPrefix("Sat " + key.string(from: calendar.date(byAdding: .day, value: 7, to: saturday)!)), week.label)
+        capture("rental cars on a Sunday")
+    }
+
+    /// The lowest price comes first when asked, it is the first price on that villa's page for the night, and a budget leaves
+    /// out what costs more.
+    func testWhatANightCosts() throws {
+        launch()
+        let row = app.buttons["kind.villas"].firstMatch
+        try XCTSkipUnless(row.waitForExistence(timeout: 15), "No villa calendar could be read")
+        reach(row)
+        row.tap()
+        let free = app.staticTexts["villas.free"].firstMatch, stay = app.staticTexts["villas.stay"].firstMatch
+        XCTAssertTrue(free.waitForExistence(timeout: 15))
+        app.descendants(matching: .any)["villas.arrival"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        let priced = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'villas.row.' AND label CONTAINS ' a night'"))
+        try XCTSkipUnless(priced.firstMatch.waitForExistence(timeout: 10), "No villa price could be read")
+        capture("villas with their price")
+        func dollars(_ text: String) -> Int? {
+            text.range(of: #"\$[0-9,]+"#, options: .regularExpression).flatMap { Int(text[$0].filter(\.isNumber)) }
+        }
+        func narrow(_ words: String...) {
+            app.buttons["villas.filter"].firstMatch.tap()
+            for word in words {
+                let choice = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", word)).firstMatch
+                XCTAssertTrue(choice.waitForExistence(timeout: 4), word)
+                choice.tap()
+            }
+        }
+        narrow("Lowest price first")
+        XCTAssertTrue(app.staticTexts["LOWEST PRICE FIRST"].firstMatch.waitForExistence(timeout: 4) || priced.firstMatch.exists)
+        let prices = priced.allElementsBoundByIndex.prefix(5).compactMap { dollars($0.label) }
+        XCTAssertGreaterThan(prices.count, 1)
+        XCTAssertEqual(prices, prices.sorted())
+        capture("lowest price first")
+
+        reach(priced.firstMatch)
+        priced.firstMatch.tap()
+        let rates = app.descendants(matching: .any)["dossier.rates"].firstMatch
+        XCTAssertTrue(rates.waitForExistence(timeout: 45))
+        reach(rates)
+        let first = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'rate.'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertEqual(dollars(first.label), prices.first, first.label)
+        capture("the same price on its page")
+        app.buttons["dossier.close"].firstMatch.tap()
+
+        XCTAssertTrue(free.waitForExistence(timeout: 5))
+        let every = Int(free.label.prefix { $0.isNumber }) ?? 0
+        narrow("Price a night", "Up to $2,000")
+        XCTAssertTrue(stay.label.contains("up to $2,000 a night"), stay.label)
+        XCTAssertLessThan(Int(free.label.prefix { $0.isNumber }) ?? 0, every)
+        for each in priced.allElementsBoundByIndex.prefix(5) { XCTAssertLessThanOrEqual(dollars(each.label) ?? .max, 2000, each.label) }
+        capture("villas up to 2,000 dollars")
+    }
+
     /// The middle of a free villa's dot in part of the screen, found in the picture as a guest finds it.
     private func greenDot(in area: CGRect) -> CGPoint? {
         guard let cg = UIImage(data: XCUIScreen.main.screenshot().pngRepresentation)?.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -321,5 +526,15 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Yachts"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Search"].waitForExistence(timeout: 5))
+    }
+}
+
+extension XCUIApplication {
+    /// The kinds run sideways under the guide's cover. In very large type they are rows further down.
+    func alongTheStrip(to element: XCUIElement) {
+        let strip = scrollViews["kinds.strip"].firstMatch
+        guard element.exists, element.identifier.hasPrefix("kind."), strip.exists else { return }
+        // Asking whether something far off the screen can be tapped is itself a failure, so this goes by where it stands.
+        for _ in 0..<8 where element.frame.midX > frame.maxX - 30 { strip.swipeLeft() }
     }
 }

@@ -322,6 +322,25 @@ Deno.test("1.7: a vehicle holding this listing URL is found before a VIN held by
   equal(second.vehicleId, "veh-url");
 });
 
+Deno.test("a link title glued on behind the URL is never stored, and the address as given is still looked up", async () => {
+  const glued = `${URL_1} "1978 Chevrolet C10 (Real Deal)"`;
+  const created = stubClient({ insert: { data: { id: "veh-new" }, error: null } });
+  const first = await writeVehicle(created.client, { normalized: extraction(), url: glued }, stubLog().log);
+  assert(first.ok, "created");
+  equal(inserts(created.calls)[0].payload!.listing_url, URL_1);
+  equal(inserts(created.calls)[0].payload!.discovery_url, URL_1);
+  const asked = created.calls.map((c) => c.filters.listing_url).filter(Boolean);
+  equal([...new Set(asked)], [URL_1, glued]);
+  const clean = stubClient({ insert: { data: { id: "veh-new" }, error: null } });
+  await writeVehicle(clean.client, { normalized: extraction(), url: URL_1 }, stubLog().log);
+  equal([...new Set(clean.calls.map((c) => c.filters.listing_url).filter(Boolean))], [URL_1]);
+});
+
+Deno.test("a car stored under a glued URL and found by its VIN is this listing, not another one", () => {
+  equal(isOtherListing({ listing_url: `${URL_1} "1978 Chevrolet C10"` }, URL_1), false);
+  equal(isOtherListing({ listing_url: `${URL_1}-other "1978 Chevrolet C10"` }, URL_1), true);
+});
+
 Deno.test("with nothing to fill there is no update call and the log says Gap-filled 0", async () => {
   const full = { id: "veh-9", year: 1978, make: "Chevrolet", model: "C10", mileage: 61000, color: "Blue", description: "kept", asking_price: 28500,
     listing_url: URL_1, source: "hemmings", discovery_source: "hemmings", profile_origin: "ai_extraction", extractor_version: "x" };

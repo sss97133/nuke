@@ -777,6 +777,7 @@ enum FixtureBackend {
                 default: break
                 }
             }
+            if let slice = MarketSliceFixtures.respond(name, args) { return slice }
             // The same fixture covers market_day_read and the market reads without a _read suffix.
             if scenario == LiveBoardScaleFixtures.twoHouses, isMarketRead(name),
                let board = LiveBoardScaleFixtures.respondTwoHouses(name, args: args) { return board }
@@ -1402,7 +1403,8 @@ enum FixtureBackend {
             return ok(CardClaimsFixtures.zones)
         // No rows: the card prints its built-in copy of the five state marks (CardStateMarks.builtIn).
         case "card_state_marks": return ok("[]")
-        case "vehicle_timeline_events" where scenario == "financial-qualification":
+        case "vehicle_sale_history" where scenario == "financial-qualification",
+             "vehicle_timeline_events" where scenario == "financial-qualification":
             return ok(InvestmentEvidenceFixtures.saleEvents)
         case "receipt_vehicle_links" where scenario.hasPrefix("receipt-") || scenario == "financial-qualification":
             return ok(ReceiptDepthFixtures.links)

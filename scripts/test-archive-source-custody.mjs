@@ -105,6 +105,7 @@ const sources = new Map([
   ['proxy',compile('../supabase/functions/ingest-observation-batch/index.ts')],
   ['cached',compile('../supabase/functions/ingest-observation-batch/cachedProperties.ts')],
   ['guard',compile('../supabase/functions/_shared/writeGuard.ts')],
+  ['submitter',compile('../supabase/functions/_shared/submitter.ts')],
   ['keys',compile('../supabase/functions/_shared/supabaseKeys.ts')],
   ['vinHolder',compile('../supabase/functions/_shared/vinHolder.ts')],
   ['urlVehicle',compile('../supabase/functions/ingest-observation/urlVehicle.ts')],
@@ -278,6 +279,7 @@ function fixture(options = {}) {
         if(specifier==='../_shared/batLiveEvents.ts')return load('liveEvents');
         if(specifier==='./batAuctionRecord.ts')return load('auctionRecord');
         if(specifier==='../_shared/writeGuard.ts')return load('guard');
+        if(specifier==='../_shared/submitter.ts')return load('submitter');
         if(specifier==='./supabaseKeys.ts'||specifier==='../_shared/supabaseKeys.ts')return load('keys');
         if(specifier==='../_shared/vinHolder.ts')return load('vinHolder');
         if(specifier==='./urlVehicle.ts')return load('urlVehicle');

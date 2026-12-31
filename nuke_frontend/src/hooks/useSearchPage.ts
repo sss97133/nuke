@@ -385,7 +385,7 @@ export function useSearchPage() {
         }, () => { /* stats are decoration — never surface their failures */ });
     }
 
-    searchPromise.then(async (searchRes) => {
+    searchPromise.then((searchRes) => {
       if (!isCurrent()) return;
       const { data, error } = searchRes;
 
@@ -394,61 +394,7 @@ export function useSearchPage() {
         return;
       }
 
-      let mapped: SearchResult[] = data.results.map(mapRawResult);
-      const syncAlias = resolveSynchronousMarketAlias(q);
-      const canonicalModel = syncAlias?.model || syncAlias?.family_name || '';
-      if (
-        syncAlias?.make &&
-        canonicalModel &&
-        canonicalModel.toLowerCase() !== q.toLowerCase() &&
-        typeof (supabase as any).from === 'function'
-      ) {
-        try {
-          const { data: canonicalVehicles } = await supabase
-            .from('vehicles')
-            .select('id, year, make, model, trim, title, vin, primary_image_url, sale_price, asking_price, current_value, is_for_sale, sale_status, mileage, transmission, updated_at')
-            .eq('is_public', true)
-            .ilike('make', syncAlias.make)
-            .ilike('model', `%${canonicalModel}%`)
-            .order('sale_price', { ascending: false, nullsFirst: false })
-            .limit(60);
-          if (!isCurrent()) return;
-          if (Array.isArray(canonicalVehicles) && canonicalVehicles.length > 0) {
-            const expanded: SearchResult[] = canonicalVehicles.map((v: any) => mapRawResult({
-              id: v.id,
-              type: 'vehicle',
-              title: [v.year, v.make, v.model].filter(Boolean).join(' ') || v.title || 'Vehicle',
-              subtitle: v.trim || v.title || '',
-              image_url: v.primary_image_url || undefined,
-              relevance_score: 1,
-              metadata: {
-                year: v.year,
-                make: v.make,
-                model: v.model,
-                vin: v.vin,
-                image_url: v.primary_image_url,
-                sale_price: v.sale_price,
-                asking_price: v.asking_price,
-                current_value: v.current_value,
-                is_for_sale: v.is_for_sale,
-                sale_status: v.sale_status,
-                mileage: v.mileage,
-                transmission: v.transmission,
-                updated_at: v.updated_at,
-              },
-            }));
-            const seenIds = new Set<string>();
-            mapped = [...expanded, ...mapped].filter((r) => {
-              if (seenIds.has(r.id)) return false;
-              seenIds.add(r.id);
-              return true;
-            });
-          }
-        } catch {
-          // Keep base results if canonical expansion fails
-        }
-      }
-      if (!isCurrent()) return;
+      const mapped: SearchResult[] = data.results.map(mapRawResult);
       // Prioritize results with images — users see photos, not placeholders
       mapped.sort((a, b) => (b.image_url ? 1 : 0) - (a.image_url ? 1 : 0));
       setResults(mapped);

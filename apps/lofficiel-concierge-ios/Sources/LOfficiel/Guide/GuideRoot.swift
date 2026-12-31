@@ -33,8 +33,11 @@ struct GuideRoot: View {
                 case .browse(let kind): IslandBrowse(kind:kind)
                 case .place(let place): PlacePage(place:place)
                 case .tables: TablesTonight()
-                case .villas: VillaList()
+                case .villas(let stay): VillaList(stay:stay)
                 case .yachts: YachtIndex()
+                case .cars: CarList()
+                case .car(let car,let week): CarPage(car:car,week:week)
+                case .yacht(let vessel): VesselSheet(vessel:vessel) { store.showMap($0) }.toolbarVisibility(.visible,for:.navigationBar)
                 }
             }
         }
@@ -48,13 +51,15 @@ struct GuideRoot: View {
             case .preferences: NavigationStack { GuideChoices() }
             case .inbox: NavigationStack { RequestsTray() }
             case .shelf: NavigationStack { MagazineShelfView() }
-            case .place(let pin):
-                UnitDossier(pin:pin, onShowOnMap: { _ in
+            case .place(let pin,let night):
+                UnitDossier(pin:pin, onShowOnMap: { chosen in
+                    store.directoryPin = chosen
                     store.returnTo(.map)
-                })
+                }, night:night)
             }
         }
         .environment(store)
+        .onOpenURL { url in Task { await store.arrive(url) } }
         .onChange(of:phase) { _, value in
             if value == .background { store.activity.resetVisit() }
         }
@@ -76,6 +81,14 @@ struct GuideRoot: View {
         }
     }
 }
+
+/// A sheet or a reader closes when the guide goes somewhere beneath it: a row in it, "Show on the map" or a friend's link.
+private struct ClosesOnMove: ViewModifier {
+    @Environment(GuideStore.self) private var store: GuideStore?
+    @Environment(\.dismiss) private var dismiss
+    func body(content:Content) -> some View { content.onChange(of:store?.moves) { dismiss() } }
+}
+extension View { func closesOnMove() -> some View { modifier(ClosesOnMove()) } }
 
 struct GuideClose: View {
     @Environment(\.dismiss) private var dismiss
@@ -307,6 +320,8 @@ struct GuideDayView: View {
     @State private var offsetHigh = false
     @State private var position = ScrollPosition(edge:.top)
     @State private var showEarlier = false
+    /// How tall the strip of kinds stands between the cover and the filter line.
+    @State private var strip: CGFloat = 0
     private struct CoverStory: Identifiable {
         let issue: MagazineService.Issue
         let photo: GuideFolio.Photograph
@@ -323,7 +338,7 @@ struct GuideDayView: View {
                 singleDay(geo)
             }
         }.fullScreenCover(item:$coverStory,onDismiss:{ store.readingPhoto = false }) { story in
-            let reader = ReaderView(issue:story.issue,initialPage:story.photo.page,origin:story.photo,shelf:store.issues)
+            let reader = ReaderView(issue:story.issue,initialPage:story.photo.page,origin:story.photo,shelf:store.issues).closesOnMove()
             if reduceMotion || offsetHigh || size.isAccessibilitySize {
                 reader
             } else {
@@ -355,7 +370,11 @@ struct GuideDayView: View {
             ScrollViewReader { reader in
                 ScrollView {
                     programmeLine(onCover:false).id("top")
+                    // On its side a phone has room for the strip or for the day. The day comes first.
+                    let low = bounds.height < 600
+                    if !size.isAccessibilitySize && !low { KindStrip() }
                     programme()
+                    if !size.isAccessibilitySize && low { KindStrip().padding(.bottom,20) }
                 }
                 .refreshable { await store.refresh(force:true) }
                 .onChange(of:store.day) { reader.scrollTo("top",anchor:.top) }
@@ -386,6 +405,9 @@ struct GuideDayView: View {
                         .accessibilityAction(named:"Previous day") { moveDay(-1) }
                         .accessibilityAction(named:"Next day") { moveDay(1) }
                 } else { compact(top:0).id("top") }
+                if !size.isAccessibilitySize {
+                    KindStrip().onGeometryChange(for:CGFloat.self) { $0.size.height } action: { strip = $0 }
+                }
                 Section {
                     programme()
                 } header: {
@@ -410,8 +432,8 @@ struct GuideDayView: View {
             g.contentOffset.y + g.contentInsets.top >= height - inset - 1
         } action: { _,raised in offsetHigh = raised }
         .onChange(of:store.day) { position.scrollTo(edge:.top) }
-        .onChange(of:store.area) { if offsetHigh { position.scrollTo(y:photo ? max(0,height-inset):0) } }
-        .onChange(of:store.eveningOnly) { if offsetHigh { position.scrollTo(y:photo ? max(0,height-inset):0) } }
+        .onChange(of:store.area) { if offsetHigh { position.scrollTo(y:photo ? max(0,height + strip - inset):0) } }
+        .onChange(of:store.eveningOnly) { if offsetHigh { position.scrollTo(y:photo ? max(0,height + strip - inset):0) } }
         .background(Color.roomBackground)
     }
 
@@ -571,7 +593,10 @@ struct GuideDayView: View {
                 }
                 Text("Chosen by the artists’ public following").font(.caption).foregroundStyle(.secondary).padding(.vertical,12)
             }
-            IslandKinds().padding(.top,18)
+            if !store.specialEvents.isEmpty {
+                wayOn("All \(store.specialEvents.count) special events",id:"guide.special") { store.follow(.browse(.special)) }
+            }
+            if size.isAccessibilitySize { IslandKinds().padding(.top,18) }
             if !board.earlier.isEmpty {
                 DisclosureGroup(isExpanded:$showEarlier) {
                     GuideList(events:board.earlier.reversed())

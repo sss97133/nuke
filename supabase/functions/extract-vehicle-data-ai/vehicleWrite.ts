@@ -55,8 +55,11 @@ export const LISTING_FIELDS = new Set([
   'profile_origin', 'extractor_version',
 ])
 
+/** The page's address without a link title glued on behind it (`https://… "title"`): a URL holds no whitespace. */
+export const pageUrl = (raw: string): string => raw.trim().split(/\s+/)[0]
+
 const sameListing = (a: unknown, b: string) =>
-  typeof a === 'string' && a.trim().replace(/\/+$/, '').toLowerCase() === b.trim().replace(/\/+$/, '').toLowerCase()
+  typeof a === 'string' && pageUrl(a).replace(/\/+$/, '').toLowerCase() === pageUrl(b).replace(/\/+$/, '').toLowerCase()
 
 /** The row is another listing: it names a listing page and that page is not this one. */
 /** Price columns a relist must not write onto a vehicle whose sale is recorded. */
@@ -71,9 +74,10 @@ export function isOtherListing(row: Record<string, unknown> | null | undefined, 
 
 export async function writeVehicle(
   client: VehicleWriteClient,
-  { normalized, url, source, sourceSlug, auctionOfferNotAsk, pageVin }: VehicleWriteInput,
+  { normalized, url: givenUrl, source, sourceSlug, auctionOfferNotAsk, pageVin }: VehicleWriteInput,
   log: VehicleWriteLog = console,
 ): Promise<VehicleWriteResult> {
+  const url = givenUrl ? pageUrl(givenUrl) : givenUrl
   try {
     // Find the vehicle this listing already is, then by VIN. The URL comes first: a vehicle that holds this
     // listing_url or discovery_url IS this listing. Looking the VIN up first sent a re-run of an ACC lot to an older
@@ -81,7 +85,10 @@ export async function writeVehicle(
     // other-source vehicles were gap-filled from the ACC page). The VIN lookup only applies when no URL match exists.
     // A vehicle another writer created holds listing_url without discovery_url, and an insert for it dies on
     // idx_vehicles_listing_url_unique (23505): so the URL lookup covers both columns, and a refused insert looks again (below).
-    const findByUrl = async (): Promise<{ id: string } | null> => {
+    // A row stored before URLs were cut at the first space, and its queue row, still hold the address as given.
+    const findByUrl = async (): Promise<{ id: string } | null> =>
+      (await findByAddress(url)) ?? (givenUrl !== url ? await findByAddress(givenUrl) : null)
+    const findByAddress = async (url: string): Promise<{ id: string } | null> => {
       if (!url) return null
       const { data: byDiscovery } = await client.from('vehicles').select('id').eq('discovery_url', url).limit(1).maybeSingle()
       if (byDiscovery) return byDiscovery

@@ -25,6 +25,7 @@ import { decodeVin } from "../_shared/vin-decoder.ts";
 import { archiveFetch } from "../_shared/archiveFetch.ts";
 import { normalizeListingUrl } from "../_shared/urlNormalization.ts";
 import { requireWriteAuth, authenticateWriter } from "../_shared/writeGuard.ts";
+import { accountId } from "../_shared/submitter.ts";
 import { writeObservation } from "../_shared/observationWriter.ts";
 import { insertMissingVehicleImages } from "../_shared/vehicleImageWrite.ts";
 import { applyCraigslistImagePlan, planCraigslistImages } from "../_shared/craigslistImages.ts";
@@ -372,6 +373,8 @@ interface VehicleEnrichment {
   imageUrl?: string | null;
   imageUrls?: string[];
   description?: string | null;
+  /** 'user_input' when a person wrote the description, as the car's own page marks an edit; nothing for a page's words. */
+  descriptionSource?: string;
   mileage?: number | null;
   engine?: string | null;
   transmission?: string | null;
@@ -422,15 +425,21 @@ const PLATFORM_OBSERVATION_SOURCE_SLUG: Record<string, string> = {
  * Falls back to the always-present 'user-input' source so this never
  * silently no-ops. Mirrors the existing facebook-saved observation write
  * below (same upsert/content-hash pattern), generalized across platforms.
+ * A feed quotes a known platform's public page, so its row carries nobody's
+ * account. Under 'user-input' the words are the sender's: the row lands with
+ * their account, and the same words from two people are two rows. A signed-in
+ * person's call names no platform here (ingestOne), whatever link it brought.
  */
 async function recordConditionObservation(
   vehicleId: string,
   platform: string | null | undefined,
   condition: string,
   sourceUrl: string | null,
+  userId: string | null,
 ) {
   try {
     const slug = (platform && PLATFORM_OBSERVATION_SOURCE_SLUG[platform]) || "user-input";
+    const submitter = slug === "user-input" ? accountId(userId) : null;
     const { data: srcRow } = await supabaseAdmin
       .from("observation_sources")
       .select("id")
@@ -442,7 +451,7 @@ async function recordConditionObservation(
     }
     const contentText = `Condition: ${condition}`;
     const contentHash = await crypto.subtle
-      .digest("SHA-256", new TextEncoder().encode(`${slug}:condition:${vehicleId}:${condition}`))
+      .digest("SHA-256", new TextEncoder().encode(`${slug}:condition:${vehicleId}:${condition}${submitter ? `:${submitter}` : ""}`))
       .then((buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join(""));
     await supabaseAdmin.from("vehicle_observations").upsert({
       vehicle_id: vehicleId,
@@ -451,6 +460,7 @@ async function recordConditionObservation(
       source_id: srcRow.id,
       source_url: sourceUrl,
       source_identifier: `ingest-condition-${vehicleId}`,
+      ...(submitter ? { submitted_by_user_id: submitter } : {}),
       kind: "condition",
       content_text: contentText,
       content_hash: contentHash,
@@ -723,7 +733,10 @@ async function matchOrCreateVehicle(
 
   // Populate everything we have (real vehicles columns only — the table has
   // engine_type, not engine, and no condition_notes column)
-  if (parsed.description) vehicleData.description = parsed.description;
+  if (parsed.description) {
+    vehicleData.description = parsed.description;
+    if (parsed.descriptionSource) vehicleData.description_source = parsed.descriptionSource;
+  }
   if (parsed.mileage) vehicleData.mileage = parsed.mileage;
   if (parsed.engine) vehicleData.engine_type = parsed.engine;
   if (parsed.transmission) vehicleData.transmission = parsed.transmission;
@@ -826,7 +839,10 @@ async function enrichVehicle(vehicleId: string, data: VehicleEnrichment, platfor
   const updates: Record<string, any> = {};
   if (!existing.platform_source && platformSourceFor(platform)) updates.platform_source = platformSourceFor(platform); // C7
 
-  if (!existing.description && data.description) updates.description = data.description;
+  if (!existing.description && data.description) {
+    updates.description = data.description;
+    if (data.descriptionSource) updates.description_source = data.descriptionSource;
+  }
   if (!existing.mileage && data.mileage) updates.mileage = data.mileage;
   if (!existing.engine_type && data.engine) updates.engine_type = data.engine;
   if (!existing.transmission && data.transmission) updates.transmission = data.transmission;
@@ -1274,6 +1290,8 @@ interface IngestResult {
   issues?: string[];
   suggestions?: Record<string, string>;
   needs_review?: boolean;
+  /** Only when a person sent notes: whether their keyed note holds them now. */
+  note_kept?: boolean;
   // preview mode only: what was parsed without writing
   parsed?: { year: number | null; make: string | null; model: string | null };
   price?: number | null;
@@ -1311,7 +1329,28 @@ function normalizeLocation(loc: unknown): string | null {
   return null;
 }
 
-async function ingestOne(input: IngestInput, userId: string | null): Promise<IngestResult> {
+/**
+ * What a person writes about a car is theirs from the first row: a vehicle_notes row with their key, which row security shows to them alone.
+ * It is the note the car's edit page opens. False when no row holds it: the call led to no car, or the insert failed.
+ */
+async function keepPersonsNote(vehicleId: string | null | undefined, userId: string, note: string): Promise<boolean> {
+  if (!vehicleId) return false;
+  const box = "vehicles.notes";
+  const last = await supabaseAdmin.from("vehicle_notes").select("note").eq("vehicle_id", vehicleId).eq("user_id", userId).eq("source", box)
+    .order("created_at", { ascending: false }).limit(1).maybeSingle();
+  if (last.data?.note === note) return true;
+  const kept = await supabaseAdmin.from("vehicle_notes").insert({ vehicle_id: vehicleId, user_id: userId, source: box, note, created_by: "ingest" });
+  if (kept.error) console.error("vehicle_notes insert failed:", kept.error.message);
+  return !kept.error;
+}
+
+/** `signedIn`: the person themself is calling. Otherwise `userId`, if any, is whom a feed or our own server names. */
+async function ingestOne(input: IngestInput, userId: string | null, signedIn: boolean): Promise<IngestResult> {
+  // The listing's own words. A person's notes are never among them: the car's description is public.
+  const listingText = () => input.description || (userId ? undefined : input.notes);
+  // Whose words those are, settled before a page's own text can fill the field: a person's when they sent them, or when our own
+  // server passes on words for somebody and no page.
+  const descriptionSource = input.description && (signedIn || (userId && !input.url)) ? "user_input" : undefined;
   // Keep the accepted extractor response available if a subsequent write fails.
   // Never synthesize a landing receipt for an interrupted operation.
   let capture: CraigslistCapture | null = null;
@@ -1583,8 +1622,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Never mint a stub from a URL slug guess. Creating a vehicle requires
     // full identity (year+make+model) AND a trusted origin (recognized
     // platform or a successful extraction). No silent green.
-    if (enrichmentSkipped) {
-      // The extractor's editorial gate said this page is not a vehicle listing
+    if (enrichmentSkipped && !(userId && input.year && input.make && input.model)) {
+      // The extractor's editorial gate said this page is not a vehicle listing. A person who names the car vouches for it.
       return {
         status: "rejected",
         reason: `extractor skipped page: ${enrichmentError}`,
@@ -1595,7 +1634,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Craigslist: a blank model may be stated in the post's own text. Read it with its citation, or keep the post.
     let modelCitation: ModelCitation | null = null;
     if (platform === "craigslist" && capture && parsed.year && parsed.make && !parsed.model) {
-      modelCitation = modelFromText(input.description || input.notes, parsed.year, parsed.make);
+      modelCitation = modelFromText(listingText(), parsed.year, parsed.make);
       if (modelCitation) { parsed.model = modelCitation.value; (parsed as any).modelSource = "listing_text"; }
     }
     if ((!parsed.year || !parsed.make || !parsed.model) && platform === "craigslist" && capture) {
@@ -1603,7 +1642,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       const blip = await landCraigslistBlip(
         { supabase: supabaseAdmin, writeObservation },
         { listingUrl: listingUrl ?? input.url ?? "", capture, year: parsed.year ?? null, make: parsed.make ?? null,
-          description: input.description || input.notes, imageUrls: input.image_urls ?? (input.image_url ? [input.image_url] : null) },
+          description: listingText(), imageUrls: input.image_urls ?? (input.image_url ? [input.image_url] : null) },
       );
       return {
         status: "unresolved",
@@ -1684,7 +1723,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       vin: input.vin ?? null,
       price: input.price ?? null,
       asking_price: input.price ?? null,
-      description: input.description || input.notes || null,
+      description: listingText() || null,
       mileage: input.mileage ?? null,
       engine: input.engine ?? null,
       transmission: input.transmission ?? null,
@@ -1816,7 +1855,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
       location: input.location,
       imageUrl: input.image_url,
       imageUrls: input.image_urls,
-      description: input.description || input.notes,
+      description: listingText(),
+      descriptionSource,
       mileage: input.mileage,
       engine: input.engine,
       transmission: input.transmission,
@@ -1838,7 +1878,8 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
     // Not for Craigslist: its one-word condition travels inside the listing observation (./craigslistCapture.ts),
     // because a condition-kind observation marks a vehicle "description already read" for discover-description-data.
     if (input.condition && match.vehicleId && platform !== "craigslist") {
-      await recordConditionObservation(match.vehicleId, platform, input.condition, listingUrl);
+      // No reader here takes a condition from a page: a signed-in person sent these words themselves.
+      await recordConditionObservation(match.vehicleId, signedIn ? null : platform, input.condition, listingUrl, userId);
     }
 
     // Craigslist: land the attribute block now that the vehicle exists. Bounded, never throws, outcome reported.
@@ -1853,7 +1894,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
           sourceDescription: captureDescription,
           isNewVehicle: match.isNew,
           modelCitation,
-          description: input.description || input.notes,
+          description: listingText(),
           written: {
             mileage: input.mileage,
             title_status: input.title_status,
@@ -2027,7 +2068,7 @@ async function ingestOne(input: IngestInput, userId: string | null): Promise<Ing
             parsed_make: parsed.make?.toLowerCase() || null,
             parsed_model: parsed.model?.toLowerCase() || null,
             seller_name: input.seller_name || null,
-            description: input.notes || null,
+            description: userId ? null : input.notes || null,
             image_url: input.image_url || null,
             vehicle_id: match.vehicleId,
             status: "active",
@@ -2159,12 +2200,12 @@ Deno.serve(async (req: Request) => {
         image_url:    { type: "string",   required: false, description: "Primary image URL" },
         image_urls:   { type: "string[]", required: false, description: "Array of image URLs" },
         seller_name:  { type: "string",   required: false, description: "Seller display name" },
-        notes:        { type: "string",   required: false, description: "User notes about the vehicle" },
+        notes:        { type: "string",   required: false, description: "The person's own notes about the vehicle. With a user they stay on that account and are never shown on the car; note_kept in the response says whether they were stored" },
         tags:         { type: "string[]", required: false, example: ["project", "barn find"], description: "User-defined tags" },
         enrich:       { type: "boolean",  required: false, default: true, description: "Auto-enrich from source URL extractors" },
         preview:      { type: "boolean",  required: false, default: false, description: "Parse-only: detect platform + parse identity, write NOTHING, return status 'preview' with {parsed, price, location}. For form prefill — creation stays at the caller's explicit submit." },
         batch:        { type: "array",    required: false, description: "Array of up to 50 items (each an object with fields above)" },
-        user_id:      { type: "string",   required: false, description: "Explicit user ID (service role only)" },
+        user_id:      { type: "string",   required: false, description: "The person the call is for, on the call or on a batch item (service role only; a signed-in caller is always themselves)" },
       },
       validation: {
         description: "All submissions pass through a quality gate before DB write",
@@ -2202,14 +2243,16 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // Auth — determine the acting user
-  let userId: string | null = null;
-  const authHeader = req.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) {
-    const token = authHeader.slice(7);
-    const { data: { user } } = await supabaseAdmin.auth.getUser(token);
-    if (user) userId = user.id;
+  // Who is calling is settled once, the way the guard settles it. A call whose login cannot be read is turned away: taken for a feed's, it
+  // would put a person's notes in the car's public description.
+  const auth = await authenticateWriter(req);
+  if (!auth.ok) {
+    return new Response(JSON.stringify({ status: "error", error: "Your sign-in could not be checked. Nothing was saved, try again." }), {
+      status: 503,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
   }
+  const { caller } = auth;
 
   let body: any;
   try {
@@ -2221,15 +2264,18 @@ Deno.serve(async (req: Request) => {
     });
   }
 
-  // Allow service role to specify user_id explicitly
   if (body.cc_snapshot !== undefined || (Array.isArray(body.batch) && body.batch.some((item: any) => item?.cc_snapshot !== undefined))) {
-    const auth = await authenticateWriter(req);
-    if (!auth.ok || auth.caller.kind !== 'service_role') return new Response(JSON.stringify({ error: 'Historical replay requires a service writer' }),
+    if (caller.kind !== 'service_role') return new Response(JSON.stringify({ error: 'Historical replay requires a service writer' }),
       { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
   }
-  if (body.user_id && !userId) {
-    userId = body.user_id;
-  }
+
+  /** One item under the key of the person behind it: whoever is signed in, or whom the service key names. Their notes go on their own row. */
+  const land = async (item: IngestInput & { user_id?: string }): Promise<IngestResult> => {
+    const userId = caller.kind === "user" ? caller.userId : item.user_id || body.user_id || null;
+    const note = userId && item.preview !== true && typeof item.notes === "string" ? item.notes.trim() : "";
+    const result = await ingestOne(item, userId, caller.kind === "user");
+    return note ? { ...result, note_kept: await keepPersonsNote(result.vehicle_id, userId, note) } : result;
+  };
 
   // Batch mode
   if (body.batch && Array.isArray(body.batch)) {
@@ -2245,7 +2291,7 @@ Deno.serve(async (req: Request) => {
       // item-level preview wins) — without this, {"preview":true,"batch":[...]}
       // silently ran the FULL write path (refuter finding, 2026-07-12).
       body.batch.map((item: IngestInput) =>
-        ingestOne({ preview: body.preview === true, ...item }, userId)
+        land({ preview: body.preview === true, ...item })
       )
     );
 
@@ -2268,7 +2314,7 @@ Deno.serve(async (req: Request) => {
   }
 
   // Single mode
-  const result = await ingestOne(body as IngestInput, userId);
+  const result = await land(body);
 
   const httpStatus = result.status === "error" ? 500 : 200;
 

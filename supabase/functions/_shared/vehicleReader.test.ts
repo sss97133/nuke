@@ -1,6 +1,6 @@
 // Who may read one car through the API, and with which client. The network is a stand-in for PostgREST.
 //   deno test --no-check --allow-env supabase/functions/_shared/vehicleReader.test.ts
-import { jsonForReader, rowsForReader, textForReader, vehicleIdForVin, vehicleReader } from "./vehicleReader.ts";
+import { jsonForReader, ownClosedRows, rowsForReader, textForReader, vehicleIdForVin, vehicleReader } from "./vehicleReader.ts";
 
 const eq = (got: unknown, want: unknown, what: string) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
@@ -91,4 +91,28 @@ Deno.test("captured data is masked in one call for a stranger, whole for a tied 
   }
   eq(await jsonForReader(good, { db: good, tied: false }, [null, null]), [null, null], "nothing to mask");
   eq(await rowsForReader(good, { db: good, tied: false }, null), [], "no rows");
+});
+
+Deno.test("a caller's own closed rows: asked for by their account alone, not for an agent, a tied person or the service", OPTS, async () => {
+  type Row = { id: string };
+  const asked: string[] = [];
+  const answer = (rows: Row[], error: { message: string } | null = null) => Promise.resolve({ data: error ? null : rows, error });
+  // deno-lint-ignore no-explicit-any
+  const visitor = (open: Row[], error?: { message: string }): any => ({ from: () => ({ select: () => ({ in: (_: string, ids: string[]) => { asked.push(`open ${ids}`); return answer(open, error); } }) }) });
+  const query = (mine: Row[], error?: { message: string }) => () => ({ eq: (column: string, who: string) => { asked.push(`${column} ${who}`); return { order: () => ({ range: () => answer(mine, error) }) }; } });
+  const read = (userId: string | null, tied: boolean, mine: Row[], open: Row[] = []) => ownClosedRows<Row>({}, { db: visitor(open), tied }, { userId }, query(mine));
+
+  eq(await read(ME, false, [{ id: "a" }, { id: "b" }], [{ id: "b" }]), [{ id: "a" }], "the closed one");
+  eq(asked.splice(0), [`submitted_by_user_id ${ME}`, "open a,b"], "what was asked");
+  eq(await read(ME, false, []), [], "nothing sent");
+  eq(asked.splice(0), [`submitted_by_user_id ${ME}`], "nothing to look up");
+  for (const [who, tied] of [["agent:a1", false], ["service-role", false], [null, false], [ME, true]] as const) eq(await read(who, tied, [{ id: "a" }]), [], `${who}`);
+  eq(asked, [], "no question for them");
+  const down = { message: "down" };
+  for (const failing of [() => ownClosedRows({}, { db: visitor([]), tied: false }, { userId: ME }, query([], down)),
+    () => ownClosedRows({}, { db: visitor([], down), tied: false }, { userId: ME }, query([{ id: "a" }]))]) {
+    let threw = false;
+    try { await failing(); } catch { threw = true; }
+    eq(threw, true, "a read that fails is not an empty one");
+  }
 });

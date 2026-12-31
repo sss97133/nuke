@@ -12,7 +12,9 @@ enum InvestmentEvidenceFixtures {
     """
     static let saleEvents = """
     [{"id":"00000000-0000-4000-8000-00000000c101","event_type":"auction_sold","event_date":"2026-02-03",
-      "metadata":{"sale_price":10000,"platform":"bat","source_url":"https://example.com/fixture-sale"}}]
+      "metadata":{"sale_price":10000,"platform":"bat","source_url":"https://example.com/fixture-sale"}},
+     {"id":"00000000-0000-4000-8000-00000000c102","event_type":"auction_sold","event_date":"2024-05-11",
+      "metadata":{"final_price":84240,"native_price":72000,"currency":"EUR","platform":"Bonhams","source_url":"https://example.com/fixture-sale-2"}}]
     """
     // A positive legacy curve would falsely call the first receipt "bought".
     static let timeline = """

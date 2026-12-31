@@ -70,3 +70,15 @@ Deno.test("another writer's end row can stand in for the end but is never retire
   const theirsSold = { ...row("sold", "auction_sold", "2026-10-15", after(60_000)), data_source: "score-live-auctions" };
   assertEquals(planEndRows([theirsSold], { eventType: "auction_sold", eventDate: "2026-10-15" }).keepId, "sold");
 });
+
+Deno.test("a sale of ours labelled dollars is replaced when its page states euros", () => {
+  const sold = { ...row("usd", "auction_sold", "2026-10-15", after(3600_000)), cost_amount: 72000, cost_currency: "USD" };
+  const plan = (r: EndRow, currency: string | null) => planEndRows([r], { eventType: "auction_sold", eventDate: "2026-10-15", currency });
+  assertEquals(plan(sold, "EUR"), { keepId: null, retire: [sold] });
+  assertEquals(plan(sold, "USD"), { keepId: "usd", retire: [] });
+  assertEquals(plan(sold, null), { keepId: "usd", retire: [] });
+  // another writer's row, or one on another day, is not ours to replace; an unlabelled one contradicts nothing
+  assertEquals(plan({ ...sold, data_source: "other" }, "EUR"), { keepId: "usd", retire: [] });
+  assertEquals(plan({ ...sold, event_date: "2025-01-01" }, "EUR").retire, []);
+  assertEquals(plan({ ...sold, cost_currency: null }, "EUR"), { keepId: "usd", retire: [] });
+});

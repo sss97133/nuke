@@ -429,7 +429,7 @@ CREATE OR REPLACE MACRO mbracket(m) AS CASE WHEN m < 25000 THEN 0 WHEN m < 50000
 
 CREATE OR REPLACE TABLE comp_base AS
 SELECT l.slug, l.cohort, s.end_ts,
-       coalesce(ls.sale_record_amount, s.final_bid)::DOUBLE AS price,   -- price paid: the page's sale record beats the catalog
+       coalesce(ls.sale_record_amount, s.reported_sale_usd)::DOUBLE AS price,   -- price paid: the page's sale record, then the catalog's own "Sold for USD"
        l.year,
        CASE WHEN regexp_matches(lower(l.title), '4x4|4×4|\b4wd\b|\bawd\b|four-wheel|\bk[0-9]{1,4}\b|\bv[0-9]{2}\b')
                  OR l.drivetrain IN ('4WD', 'AWD') THEN '4wd'
@@ -446,8 +446,10 @@ SELECT l.slug, l.cohort, s.end_ts,
        greatest(l.n_images, 1) AS photos,
        greatest(length(l.description), 100) AS desc_len,
        ls.serious_bidders
-FROM lots l JOIN sales s USING (slug) LEFT JOIN lot_stats ls USING (slug)
-WHERE s.sold AND l.kind = 'car' AND l.cohort IS NOT NULL AND coalesce(ls.sale_record_amount, s.final_bid) > 0;
+-- Never the closing bid: a lot sold after a missed reserve was not bought at it, and a euro or pound lot's bid is not dollars.
+-- No recorded dollar price, no comparable.
+FROM lots l JOIN v_catalog_results s USING (slug) LEFT JOIN lot_stats ls USING (slug)
+WHERE s.sold AND l.kind = 'car' AND l.cohort IS NOT NULL AND coalesce(ls.sale_record_amount, s.reported_sale_usd) > 0;
 
 CREATE OR REPLACE MACRO comp_weight(age_s, t_drive, c_drive, t_year, c_year, t_miles, c_miles, t_trans, c_trans,
                                     t_build, c_build, t_res, c_res, t_photos, c_photos, t_desc, c_desc) AS

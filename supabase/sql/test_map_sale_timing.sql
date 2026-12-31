@@ -65,6 +65,8 @@ CREATE FUNCTION public.record_is_quarantined(text,uuid) RETURNS boolean LANGUAGE
 CREATE FUNCTION public.vehicle_event_low_trust(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
 \ir ../migrations/20261205002000_map_sale_timing.sql
 \ir ../migrations/20261205004000_map_sale_timing_scope.sql
+\ir ../migrations/20261231001100_map_sale_timing_read_ahead.sql
+\ir ../migrations/20261231001100_map_sale_timing_read_ahead.sql
 SET ROLE anon;
 DO $$ BEGIN
  IF map_sale_timing()->>'status'<>'indexing' THEN RAISE EXCEPTION 'unfinished index'; END IF;
@@ -129,7 +131,34 @@ DO $$ DECLARE r jsonb; BEGIN
  THEN RAISE EXCEPTION 'disputed amount hid the independently cited no-sale %',r; END IF;
 END $$;
 RESET ROLE;
+-- 20261231001100: the three checks run only on rows that state an outcome, and still decide them.
+CREATE TABLE fixture_answers AS SELECT 'before'::text AS step,map_sale_timing('{}','weekday',NULL,'sold_share',0,0,NULL,'result') AS r;
+CREATE OR REPLACE FUNCTION public.record_is_quarantined(text,uuid) RETURNS boolean LANGUAGE sql AS
+ $$ SELECT $1='auction_events' AND $2=md5(('a1')::text)::uuid $$;
+INSERT INTO fixture_answers SELECT 'lot quarantined',map_sale_timing('{}','weekday',NULL,'sold_share',0,0,NULL,'result');
+CREATE OR REPLACE FUNCTION public.record_is_quarantined(text,uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+CREATE OR REPLACE FUNCTION public.vehicle_event_comp_excluded(uuid,text[]) RETURNS boolean LANGUAGE sql AS $$ SELECT $1=md5('event8')::uuid $$;
+INSERT INTO fixture_answers SELECT 'event excluded',map_sale_timing('{}','weekday',NULL,'sold_share',0,0,NULL,'result');
+CREATE OR REPLACE FUNCTION public.vehicle_event_comp_excluded(uuid,text[]) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+CREATE OR REPLACE FUNCTION public.vehicle_event_low_trust(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT $1=md5('event8')::uuid $$;
+INSERT INTO fixture_answers SELECT 'event low trust',map_sale_timing('{}','weekday',NULL,'sold_share',0,0,NULL,'result');
+CREATE OR REPLACE FUNCTION public.vehicle_event_low_trust(uuid) RETURNS boolean LANGUAGE sql AS $$ SELECT false $$;
+DO $$ DECLARE n jsonb; BEGIN
+ SELECT jsonb_object_agg(step,(SELECT sum((b->>'known')::int) FROM jsonb_array_elements(r->'buckets') b)) INTO n FROM fixture_answers;
+ IF (n->>'lot quarantined')::int<>(n->>'before')::int-1 OR (n->>'event excluded')::int<>(n->>'before')::int-1
+ OR (n->>'event low trust')::int<>(n->>'before')::int-1 THEN RAISE EXCEPTION 'a check no longer decides its row %',n; END IF;
+ IF current_setting('enable_indexscan')<>'on' THEN RAISE EXCEPTION 'the planner setting leaked to the caller'; END IF;
+END $$;
 UPDATE fixture_options SET quantity=2005;
 SET ROLE anon;
 DO $$ BEGIN IF map_sale_timing()->>'status'<>'narrow_search' THEN RAISE EXCEPTION 'truncated comparison'; END IF; END $$;
 RESET ROLE;
+-- The rollback gives the earlier reader back, and on this fixture both say the same.
+UPDATE fixture_options SET quantity=13;
+CREATE TABLE fixture_new AS SELECT g,c,s,map_sale_timing('{}',g,s,'sold_share',b,0,NULL,c)-'as_of' AS r,b
+ FROM unnest(ARRAY['weekday','month']) g,unnest(ARRAY['posted','result']) c,unnest(ARRAY[NULL,'bat','classified']) s,generate_series(0,7) b;
+\ir ../rollbacks/20261231001100_map_sale_timing_read_ahead_down.sql
+DO $$ BEGIN
+ IF EXISTS(SELECT FROM fixture_new WHERE r IS DISTINCT FROM map_sale_timing('{}',g,s,'sold_share',b,0,NULL,c)-'as_of') THEN
+  RAISE EXCEPTION 'the two readers disagree'; END IF;
+END $$;

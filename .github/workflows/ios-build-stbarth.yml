@@ -63,7 +63,9 @@ jobs:
           # Start it now, so it settles while the app builds.
           xcrun simctl boot "$name" || true
 
-      # Every test method in the folder is counted off in turn between the halves, so a new test always runs.
+      # Every test method in the folder is counted off in turn between the halves, so a new test always runs. The longest takes
+      # 132 seconds here. One that needs more than 4 minutes is stopped with a record of what the app was doing: on 2026-12-30 a
+      # frozen screen held a run for 76 minutes and said nothing.
       - name: Build and test
         run: |
           set -euo pipefail
@@ -79,6 +81,7 @@ jobs:
             -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.name }}" \
             -derivedDataPath "$RUNNER_TEMP/dd" \
             -resultBundlePath "$RUNNER_TEMP/ios-tests.xcresult" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 -maximum-test-execution-time-allowance 300 \
             "${select[@]}" \
             2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|Test Case|Executed|BUILD|TEST" || true
           grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
