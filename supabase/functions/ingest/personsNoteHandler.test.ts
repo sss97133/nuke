@@ -67,6 +67,23 @@ test('the ad keeps its own words beside the note', async () => {
   assertEquals([said(vehicle_id), notes().map((n) => n[3])], [AD, [NOTE]]);
 });
 
+test('words a person gives as the car\'s description are marked as theirs; a page\'s are not', async () => {
+  const says = (id: string) => { const car = db.vehicles.find((v) => v.id === id); return [car?.description ?? null, car?.description_source ?? null]; };
+  const held = { id: CAR, year: 2002, make: 'Ford', model: 'Mustang', listing_url: URL1 };
+  for (const [who, over, mark] of [[login(ANN), {}, 'user_input'], [key, {}, null], [key, { user_id: BEN }, null], [key, { user_id: BEN, url: undefined }, 'user_input']] as const) {
+    db = fakeVehicleDb([]);
+    const { vehicle_id } = await ingest(who, { description: AD, ...over });
+    assertEquals(says(vehicle_id), [AD, mark], `a new car ${JSON.stringify(over)}`);
+    if ('url' in over) continue;
+    db = fakeVehicleDb([{ ...held }]);
+    await ingest(who, { description: AD, ...over });
+    assertEquals(says(CAR), [AD, mark], `a car without words ${JSON.stringify(over)}`);
+  }
+  db = fakeVehicleDb([{ ...held, description: 'The page said this.', description_source: 'source_imported' }]);
+  await ingest(login(ANN), { description: AD });
+  assertEquals(says(CAR), ['The page said this.', 'source_imported'], 'a car with words keeps them');
+});
+
 test('a Marketplace link: the note is not the listing row\'s text either', async () => {
   db = fakeVehicleDb([]);
   await ingest(login(ANN), { url: FB, notes: NOTE });

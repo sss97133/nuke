@@ -192,6 +192,8 @@ GET /api-v1-observations?vehicle_id={id}
 | `page` | integer | Page number |
 | `limit` | integer | Items per page (max: 100) |
 
+What you sent about a car that is not yours is read by you and the people of that car alone: those rows fill the first pages, everyone's follow. The total is exact up to 1,000 rows and an estimate above that.
+
 **Observation Kinds:**
 - `mileage` - Odometer readings
 - `service` - Service/maintenance records

@@ -2,9 +2,17 @@
 //
 // Owner, 2026-12-30: "if im clicking to see the data change im expecting to see both visualizer change". The total, the
 // bars, the map and the cars of the Sold page are all drawn from one of these, so no two of them can be about different
-// sales. market_slice() and market_slice_cars() (20261230214500) count every confirmed sale with a price, at every house.
+// sales. market_slice() and market_slice_cars() (20261230214500, 20261231071500) count every confirmed sale with a price,
+// at every house.
 import Foundation
 import Supabase
+
+/// The stretches of time the page can be about. Today is the running market day, by the hour.
+enum MarketPeriod: String, CaseIterable, Identifiable {
+    case today = "1d", w1 = "1w", m1 = "1m", m3 = "3m", y1 = "1y", y5 = "5y", all
+    var id: String { rawValue }
+    var label: String { self == .today ? "Today" : rawValue.uppercased() }
+}
 
 /// One step into the map: a make, then a family of it, then a model of that.
 struct MarketStep: Hashable {
@@ -24,9 +32,12 @@ struct MarketSlice: Equatable {
     }
 
     struct Bar: Equatable {
-        /// Calendar days, both included, at midnight UTC. Always written out in UTC (MarketSlice.day).
+        /// Calendar days, both included, at midnight UTC and always written out in UTC (MarketSlice.day). Of today: when an
+        /// hour starts and ends, written out in the phone's time.
         let first, last: Date
         let sum: Sum
+        /// False for what sold today without a time: some houses give the day and no hour.
+        var timed = true
     }
 
     /// The cars of one part in one bar.
@@ -47,11 +58,15 @@ struct MarketSlice: Equatable {
         let parts: [Part]
     }
 
-    enum Unit: String { case day, week, month, year }
+    enum Unit: String { case hour, day, week, month, year }
 
-    let range: MarketRange
+    let range: MarketPeriod
     let path: [MarketStep]
     let unit: Unit
+    /// The last day it holds.
+    let through: Date
+    /// Today: false while nothing has sold yet, when the answer is the last finished day.
+    let running: Bool
     let total: Sum
     let bars: [Bar]
     let groups: [Group]
@@ -93,14 +108,14 @@ struct MarketSlice: Equatable {
             sums[cell.bar] += cell.sum
             total += cell.sum
         }
-        return MarketSlice(range: range, path: path + [step], unit: unit, total: total,
-                           bars: zip(bars, sums).map { Bar(first: $0.first, last: $0.last, sum: $1) },
+        return MarketSlice(range: range, path: path + [step], unit: unit, through: through, running: running, total: total,
+                           bars: zip(bars, sums).map { Bar(first: $0.first, last: $0.last, sum: $1, timed: $0.timed) },
                            groups: last ? [group] : group.parts.map { Group(key: $0.key, name: $0.name, parts: [Part(key: nil, name: nil, cells: $0.cells)]) })
     }
 
     // MARK: Reading
 
-    static func fetch(_ range: MarketRange, _ path: [MarketStep]) async throws -> MarketSlice {
+    static func fetch(_ range: MarketPeriod, _ path: [MarketStep]) async throws -> MarketSlice {
         let res = try await SupabaseService.client.rpc("market_slice", params: arguments(["p_period": range.rawValue], path)).execute()
         return try await Task.detached(priority: .userInitiated) { try parse(res.data, range: range, path: path) }.value
     }
@@ -111,7 +126,7 @@ struct MarketSlice: Equatable {
 
     /// Up to 40,000 small arrays, so it is read by hand and off the main thread. Anything unexpected is an error: a page
     /// with a hole in it would not add up.
-    static func parse(_ data: Data, range: MarketRange, path: [MarketStep]) throws -> MarketSlice {
+    static func parse(_ data: Data, range: MarketPeriod, path: [MarketStep]) throws -> MarketSlice {
         struct Unreadable: Error {}
         func sum(_ cars: Any, _ dollars: Any) throws -> Sum {
             guard let n = cars as? Int, let usd = dollars as? Double, n >= 0, usd.isFinite else { throw Unreadable() }
@@ -119,12 +134,15 @@ struct MarketSlice: Equatable {
         }
         guard let json = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) as? [String: Any],
               json["v"] as? Int == 1, json["period"] as? String == range.rawValue,
-              let unit = (json["unit"] as? String).flatMap(Unit.init(rawValue:)),
+              let unit = (json["unit"] as? String).flatMap(Unit.init(rawValue:)), let through = day(json["through"]),
               let days = json["bars"] as? [[Any]], !days.isEmpty, let rows = json["groups"] as? [[Any]] else { throw Unreadable() }
         let bars = try days.map { row in
-            guard row.count == 4, let first = day(row[0]), let last = day(row[1]) else { throw Unreadable() }
+            guard row.count == 4 else { throw Unreadable() }
+            if unit == .hour, row[0] is NSNull { return Bar(first: through, last: through, sum: try sum(row[2], row[3]), timed: false) }
+            guard let first = unit == .hour ? time(row[0]) : day(row[0]), let last = unit == .hour ? time(row[1]) : day(row[1]) else { throw Unreadable() }
             return Bar(first: first, last: last, sum: try sum(row[2], row[3]))
         }
+        guard bars.contains(where: \.timed) else { throw Unreadable() }
         let groups = try rows.map { row in
             guard row.count == 3, let parts = row[2] as? [[Any]] else { throw Unreadable() }
             return Group(key: row[0] as? String, name: row[1] as? String, parts: try parts.map { part in
@@ -135,10 +153,16 @@ struct MarketSlice: Equatable {
                 })
             })
         }
-        return MarketSlice(range: range, path: path, unit: unit, total: try sum(json["n"] ?? 0, json["usd"] ?? 0), bars: bars, groups: groups)
+        return MarketSlice(range: range, path: path, unit: unit, through: through, running: json["running"] as? Bool ?? false,
+                           total: try sum(json["n"] ?? 0, json["usd"] ?? 0), bars: bars, groups: groups)
     }
 
-    // MARK: Days
+    // MARK: Days and hours
+
+    static func time(_ value: Any?) -> Date? {
+        guard let raw = value as? String else { return nil }
+        return (try? Date(raw, strategy: .iso8601)) ?? (try? Date(raw, strategy: .iso8601.time(includingFractionalSeconds: true)))
+    }
 
     static let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
@@ -158,11 +182,22 @@ struct MarketSlice: Equatable {
 
     static let style = Date.FormatStyle(calendar: calendar, timeZone: .gmt)
 
-    /// The days a total is about: "Dec 23 – 29, 2026", "Tuesday, Dec 29", "December 2026" or "2026".
-    func dates(_ bar: Int?) -> String {
+    /// The days a total is about: "Dec 23 – 29, 2026", "Tuesday, Dec 29", "December 2026" or "2026". Today with its date,
+    /// and its hours as the phone's clock shows them: "Dec 30, 2 – 3 PM".
+    func dates(_ bar: Int?, now: Date = ServerClock.now(), zone: TimeZone = .current) -> String {
+        if unit == .hour {
+            guard let bar else {
+                let day = through.formatted(Self.style.weekday(.wide).month(.abbreviated).day())
+                return !running ? day + ". Nothing has sold yet today." : isOver(now) ? day : day + " so far"
+            }
+            guard bars[bar].timed else { return through.formatted(Self.style.month(.abbreviated).day()) + ", no time given" }
+            let hours = Date.IntervalFormatStyle(timeZone: zone).month(.abbreviated).day().hour()
+            return (bars[bar].first..<bars[bar].last).formatted(Self.startsOnTheHour(zone) ? hours : hours.minute())
+        }
         guard let first = (bar.map { bars[$0] } ?? bars.first)?.first, let last = (bar.map { bars[$0] } ?? bars.last)?.last else { return "" }
         if let _ = bar {
             switch unit {
+            case .hour: break
             case .day: return first.formatted(Self.style.weekday(.wide).month(.abbreviated).day())
             case .week: break
             case .month: return first.formatted(Self.style.month(.wide).year())
@@ -171,11 +206,17 @@ struct MarketSlice: Equatable {
         }
         let interval = Date.IntervalFormatStyle(calendar: Self.calendar, timeZone: .gmt)
         switch unit {
-        case .day, .week: return (first..<last).formatted(interval.month(.abbreviated).day().year())
+        case .hour, .day, .week: return (first..<last).formatted(interval.month(.abbreviated).day().year())
         case .month: return (first..<last).formatted(interval.month(.abbreviated).year())
         case .year: return (first..<last).formatted(interval.year())
         }
     }
+
+    /// The market's day is a UTC one: in New York it ends at 7 PM, in summer at 8.
+    func isOver(_ now: Date = ServerClock.now()) -> Bool { bars.last.map { now >= $0.last } ?? true }
+
+    /// In India or Newfoundland an hour of the market's day starts at half past.
+    static func startsOnTheHour(_ zone: TimeZone = .current) -> Bool { zone.secondsFromGMT() % 3_600 == 0 }
 }
 
 /// The cars of a cut, highest price first, one page at a time.
@@ -186,6 +227,8 @@ struct MarketSold: Decodable, Equatable {
         let make, model, title, image, house: String?
         let usd: Double
         let on: String
+        /// When it sold, for a car of today whose house said so.
+        let at: String?
 
         var name: String { NukeDisplay.vehicleName(year: year, make: make, model: model.flatMap { make == nil ? nil : $0 }) ?? title ?? "Vehicle" }
         var link: VehicleHeaderRow {
@@ -197,7 +240,10 @@ struct MarketSold: Decodable, Equatable {
                 let style = MarketSlice.style.month(.abbreviated).day()
                 return day.formatted(MarketSlice.calendar.isDate(day, equalTo: now, toGranularity: .year) ? style : style.year())
             }
-            return [house, day].compactMap { $0 }.joined(separator: " · ")
+            let time = MarketSlice.time(at).map { at in
+                at.formatted(Calendar.current.isDate(at, inSameDayAs: now) ? .dateTime.hour().minute() : .dateTime.month(.abbreviated).day().hour().minute())
+            }
+            return [house, time ?? day].compactMap { $0 }.joined(separator: " · ")
         }
     }
 
@@ -219,8 +265,17 @@ struct MarketSold: Decodable, Equatable {
         cars = try c.decode(LossyArray<Car>.self, forKey: .cars).elements
     }
 
-    static func fetch(from first: Date, to last: Date, _ path: [MarketStep], offset: Int) async throws -> MarketSold {
-        let args = MarketSlice.arguments(["p_from": MarketSlice.key(first), "p_to": MarketSlice.key(last), "p_limit": "\(page)", "p_offset": "\(offset)"], path)
+    /// The cars this list is about: the days, or one hour of a day, inside a box of the map.
+    struct Cut: Hashable {
+        let first, last: Date
+        /// When the hour starts, or "-infinity" for what sold without a time.
+        var hour: String?
+        let path: [MarketStep]
+    }
+
+    static func fetch(_ cut: Cut, offset: Int) async throws -> MarketSold {
+        var args = MarketSlice.arguments(["p_from": MarketSlice.key(cut.first), "p_to": MarketSlice.key(cut.last), "p_limit": "\(page)", "p_offset": "\(offset)"], cut.path)
+        args["p_hour"] = cut.hour
         let res = try await SupabaseService.client.rpc("market_slice_cars", params: args).execute()
         return try JSONDecoder().decode(Self.self, from: res.data)
     }
@@ -230,7 +285,7 @@ struct MarketSold: Decodable, Equatable {
 @MainActor @Observable
 final class MarketSales {
     struct Choice: Hashable {
-        var range = MarketRange.w1
+        var range = MarketPeriod.today
         var path: [MarketStep] = []
     }
 
@@ -250,24 +305,25 @@ final class MarketSales {
     private(set) var next = 0
 
     struct Listed: Hashable {
-        let first, last: Date
-        let path: [MarketStep]
+        let cut: MarketSold.Cut
         var cars = 0
     }
 
-    private var kept: [Choice: MarketSlice] = [:]
-    private var readAt = Date.distantPast
-    private let read: (MarketRange, [MarketStep]) async throws -> MarketSlice
-    private let readCars: (Date, Date, [MarketStep], Int) async throws -> MarketSold
+    private var kept: [Choice: (answer: MarketSlice, at: Date)] = [:]
+    private let read: (MarketPeriod, [MarketStep]) async throws -> MarketSlice
+    private let readCars: (MarketSold.Cut, Int) async throws -> MarketSold
+    private let now: () -> Date
 
-    init(read: @escaping (MarketRange, [MarketStep]) async throws -> MarketSlice = MarketSlice.fetch,
-         readCars: @escaping (Date, Date, [MarketStep], Int) async throws -> MarketSold = { try await MarketSold.fetch(from: $0, to: $1, $2, offset: $3) }) {
+    init(read: @escaping (MarketPeriod, [MarketStep]) async throws -> MarketSlice = MarketSlice.fetch,
+         readCars: @escaping (MarketSold.Cut, Int) async throws -> MarketSold = { try await MarketSold.fetch($0, offset: $1) },
+         now: @escaping () -> Date = { Date() }) {
         self.read = read
         self.readCars = readCars
+        self.now = now
         #if DEBUG
-        // Screenshot loop: NUKE_DEBUG_LEDGER_RANGE=1w|1m|3m|1y|5y|all, NUKE_DEBUG_LEDGER_MAKE=Porsche.
+        // Screenshot loop: NUKE_DEBUG_LEDGER_RANGE=1d|1w|1m|3m|1y|5y|all, NUKE_DEBUG_LEDGER_MAKE=Porsche.
         let env = ProcessInfo.processInfo.environment
-        choice.range = env["NUKE_DEBUG_LEDGER_RANGE"].flatMap(MarketRange.init(rawValue:)) ?? .w1
+        choice.range = env["NUKE_DEBUG_LEDGER_RANGE"].flatMap(MarketPeriod.init(rawValue:)) ?? .today
         if let make = env["NUKE_DEBUG_LEDGER_MAKE"], !make.isEmpty { choice.path = [MarketStep(key: make, name: make)] }
         #endif
     }
@@ -279,14 +335,17 @@ final class MarketSales {
     var wanted: Listed? {
         guard let shown, let first = (bar.map { shown.bars[$0] } ?? shown.bars.first)?.first,
               let last = (bar.map { shown.bars[$0] } ?? shown.bars.last)?.last else { return nil }
-        return Listed(first: first, last: last, path: shown.path, cars: shown.sum(bar).cars)
+        let cars = shown.sum(bar).cars
+        guard shown.unit == .hour else { return Listed(cut: .init(first: first, last: last, path: shown.path), cars: cars) }
+        let hour = bar.map { shown.bars[$0].timed ? shown.bars[$0].first.formatted(.iso8601) : "-infinity" }
+        return Listed(cut: .init(first: shown.through, last: shown.through, hour: hour, path: shown.path), cars: cars)
     }
 
     // MARK: Choosing
 
     /// Opened from the Market page: every make, at the period used last.
     func start() { choose(path: []) }
-    func choose(_ range: MarketRange) { choice.range = range; failure = nil }
+    func choose(_ range: MarketPeriod) { choice.range = range; failure = nil }
     func choose(path: [MarketStep]) { choice.path = path; failure = nil }
     func up() { if !choice.path.isEmpty { choose(path: choice.path.dropLast()) } }
 
@@ -301,13 +360,12 @@ final class MarketSales {
     /// so the buttons never name a period the page does not show.
     func follow(_ show: (() -> Void) -> Void = { $0() }) async {
         let wanted = choice
-        if Date().timeIntervalSince(readAt) > 3_600 { kept = [:] }
-        if let known = kept[wanted] ?? inside(wanted) { show { self.show(known) } }
-        if kept[wanted] == nil {
+        if let known = kept[wanted]?.answer ?? inside(wanted) { show { self.show(known) } }
+        if !isFresh(wanted) {
             do {
                 let answer = try await read(wanted.range, wanted.path)
                 guard !Task.isCancelled, choice == wanted else { return }
-                keep(answer, wanted)
+                kept[wanted] = (answer, now())
                 failure = nil
                 show { self.show(answer) }
             } catch {
@@ -318,11 +376,22 @@ final class MarketSales {
             }
         }
         // The other short periods, so the next button answers at once.
-        for range in [MarketRange.w1, .m1, .m3, .y1] {
+        for range in [MarketPeriod.today, .w1, .m1, .m3, .y1] {
             let ahead = Choice(range: range)
             guard kept[ahead] == nil else { continue }
             guard let answer = try? await read(range, []), !Task.isCancelled else { return }
-            keep(answer, ahead)
+            kept[ahead] = (answer, now())
+        }
+    }
+
+    /// The same, and today goes on: while the page is open, what sold since the last reading comes in every minute.
+    func watch(_ show: (() -> Void) -> Void = { $0() }) async {
+        await follow(show)
+        while choice.range == .today {
+            do { try await Task.sleep(for: .seconds(ProcessInfo.processInfo.isLowPowerModeEnabled ? 120 : 60)) } catch { return }
+            // First a list that could not be read a minute ago.
+            await list()
+            await follow(show)
         }
     }
 
@@ -333,37 +402,46 @@ final class MarketSales {
         await list()
     }
 
-    private func keep(_ answer: MarketSlice, _ choice: Choice) {
-        if kept.isEmpty { readAt = Date() }
-        kept[choice] = answer
+    /// Today changes by the minute, the other periods once a night.
+    private func isFresh(_ choice: Choice) -> Bool {
+        kept[choice].map { now().timeIntervalSince($0.at) < (choice.range == .today ? 50 : 3_600) } ?? false
     }
 
     /// The make's own numbers are already in the answer for every make, a family's in the make's.
     private func inside(_ choice: Choice) -> MarketSlice? {
         guard let last = choice.path.last else { return nil }
         let above = Choice(range: choice.range, path: choice.path.dropLast())
-        return (kept[above] ?? inside(above))?.inside(last)
+        return (kept[above]?.answer ?? inside(above))?.inside(last)
     }
 
     private func show(_ answer: MarketSlice) {
         // The bars of one period are the same days for every make, so a chosen day stays chosen on the way in and out.
-        if shown?.range != answer.range || shown?.bars.first?.first != answer.bars.first?.first { bar = nil }
+        if shown?.range != answer.range || shown?.bars.last?.last != answer.bars.last?.last { bar = nil }
         shown = answer
     }
 
-    /// The cars of what is on the page, from the top.
+    /// The cars of what is on the page, from the top. When only their number changed, as many as were there before, so the
+    /// page stays where it is read.
     func list() async {
         guard let wanted, wanted != listed else { return }
         guard wanted.cars > 0 else {
             (cars, middle, listed, next, carsFailure) = ([], nil, wanted, 0, nil)
             return
         }
+        let upTo = listed?.cut == wanted.cut ? max(next, MarketSold.page) : MarketSold.page
         do {
-            let page = try await readCars(wanted.first, wanted.last, wanted.path, 0)
-            guard !Task.isCancelled, wanted == self.wanted else { return }
-            (cars, middle, listed, next, carsFailure) = (page.cars, page.middle, wanted, MarketSold.page, nil)
+            var rows: [MarketSold.Car] = [], prices: [Double]?
+            for from in stride(from: 0, to: min(upTo, wanted.cars), by: MarketSold.page) {
+                let page = try await readCars(wanted.cut, from)
+                guard !Task.isCancelled, wanted == self.wanted else { return }
+                if from == 0 { prices = page.middle }
+                let known = Set(rows.map(\.id))
+                rows += page.cars.filter { !known.contains($0.id) }
+            }
+            (cars, middle, listed, next, carsFailure) = (rows, prices, wanted, upTo, nil)
         } catch {
-            guard !Task.isCancelled, wanted == self.wanted else { return }
+            // The cars on the page are still cars of this cut: they stay, a minute behind.
+            guard !Task.isCancelled, wanted == self.wanted, wanted.cut != listed?.cut else { return }
             (cars, middle, carsFailure) = ([], nil, ReadFailure.text(error, fallback: "The cars could not be read."))
         }
     }
@@ -374,8 +452,7 @@ final class MarketSales {
     func more() async {
         guard let listed, hasMore else { return }
         let from = next
-        guard let page = try? await readCars(listed.first, listed.last, listed.path, from),
-              !Task.isCancelled, listed == self.listed, from == next else { return }
+        guard let page = try? await readCars(listed.cut, from), !Task.isCancelled, listed == self.listed, from == next else { return }
         let known = Set(cars.map(\.id))
         cars += page.cars.filter { !known.contains($0.id) }
         next = from + MarketSold.page

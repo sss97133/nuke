@@ -12,7 +12,7 @@ export function batListingClassification(html: string) {
   const categories = [...new Set([...readBatTaxonomy(html).categories, ...labels])];
   const names = categories.map(value => value.toLowerCase());
   const hasVehicleCategory = names.some(value => ["race cars", "truck & 4x4", "motorcycles"].includes(value));
-  const kind = hasVehicleCategory ? "vehicle" : names.includes("parts") ? "non_vehicle_item" : null;
+  const kind = hasVehicleCategory ? "vehicle" : names.some(value => ["parts", "go-karts"].includes(value)) ? "non_vehicle_item" : null;
   return { kind, categories, basis: "bat_category_links_v1" } as const;
 }
 

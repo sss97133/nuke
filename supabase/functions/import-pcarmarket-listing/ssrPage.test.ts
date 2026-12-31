@@ -1,5 +1,5 @@
-import { parseSsrPage, plausibleAuctionInstant } from "./ssrPage.ts";
-import { settleSlice } from "./targets.ts";
+import { parseSsrPage, plausibleAuctionInstant, vinByLabel } from "./ssrPage.ts";
+import { settleSlice, withoutRefused } from "./targets.ts";
 
 const page = (band: string, extra = "") =>
   `<title>1996 Porsche 993 Turbo — Sold | PCARMARKET</title><img src="https://assets.basta.app/a/images/1?width=1000&amp;quality=75"/><meta property="og:url" content="https://www.pcarmarket.com/results/x"/>` +
@@ -48,6 +48,13 @@ Deno.test("Current bid is an open lot: its Ending clock is read past the calenda
   const l = parseSsrPage(html)!;
   if (!l.auctionLive || l.auctionOutcome !== "ended_unknown" || l.salePrice !== undefined) throw new Error(JSON.stringify(l));
   if (l.auctionEndDate !== "2019-03-15T20:02:00.000Z") throw new Error(String(l.auctionEndDate));
+  if (l.currentBid !== 127000) throw new Error(String(l.currentBid));
+});
+
+Deno.test("only an open lot has a current bid", () => {
+  for (const label of ["Sold", "Final bid", "Bid to"]) {
+    if (parseSsrPage(page(label))!.currentBid !== undefined) throw new Error(label);
+  }
 });
 
 Deno.test("an end clock PCARMARKET cannot have is refused, not clamped", () => {
@@ -79,4 +86,34 @@ Deno.test("the currency is the one this lot's own record states", () => {
   if (code(record("other", "USD")) !== undefined) throw new Error("a neighbour's currency is not this lot's");
   if (code(record("x", "USD") + record("x", "CAD")) !== undefined) throw new Error("records that disagree");
   if (code("") !== undefined) throw new Error("nothing stated, nothing assumed");
+});
+
+Deno.test("miles are the stated number, never a digit of the remark after it", () => {
+  const cases: [string, number | undefined][] = [["48,808 (5-digit)", 48808], ["48,808 mi (5-digit odometer)", 48808], ["48,361 mi (TMU)", 48361],
+    ["250,000 mi (TMU)", 250000], ["(TMU)", undefined], ["48,808 mi, 5-digit odometer", 48808], ["5-digit odometer: 48,808", 48808], ["37,300 mi", 37300], ["", undefined]];
+  for (const [stated, miles] of cases) {
+    const got = parseSsrPage(page("Sold").replace("37,300 mi", stated))!.mileage;
+    if (got !== miles) throw new Error(`${stated}: ${got}`);
+  }
+});
+
+Deno.test("a VIN is read from the visible text next to its label, and from nowhere else", () => {
+  const cases: [string, string | undefined][] = [
+    ["<p>VIN: <b>WP0AC2995TS375612</b></p>", "WP0AC2995TS375612"], ["<dt>Chassis No.</dt><dd>9111310128</dd>", "9111310128"], ["<p>Chassis number 124379N618377.</p>", "124379N618377"],
+    [`<script>{"vin":"PVPK12BVMYVGHX"}</script>`, undefined], ["<script>var vinX7Y5CDDT4P9ZA=1</script>", undefined], [`<img alt="x" data-vin="WP0AC2995TS375612">`, undefined],
+    ["<p>Chassis FEATURES include a cage</p>", undefined], ["<p>The chassis was restored in 2011</p>", undefined], ["<p>VIN 123456789</p>", undefined], ["<p>VIN 000000</p>", undefined],
+    ["<p>Bovin WP0AC2995TS375612</p>", undefined], ["<!-- VIN WP0AC2995TS375612 -->", undefined], ["<p>VIN WP0AC2995TS375612EXTRA99</p>", undefined]];
+  for (const [html, vin] of cases) if (vinByLabel(html) !== vin) throw new Error(`${html}: ${vinByLabel(html)}`);
+});
+
+Deno.test("a lot with an open contradiction item is not read again; the others are, and a failed look-up skips none", async () => {
+  const rows = ["a-1", "b-2", "c-3"].map((x) => ({ id: x, source_url: `https://pcarmarket.com/auction/${x}` }));
+  const asked: unknown[][] = [];
+  const db = (answer: unknown) => ({ from: (t: string) => { const q: any = { select: () => q, in: (...a: unknown[]) => (asked.push([t, ...a]), q), is: (...a: unknown[]) => (asked.push(a), q), eq: (...a: unknown[]) => (asked.push(a), Promise.resolve(answer)) }; return q; } });
+  const left = async (answer: unknown) => (await withoutRefused(db(answer), rows)).map((r) => r.id).join();
+  if (await left({ data: [{ listing_url: "https://www.pcarmarket.com/auction/b-2" }] }) !== "a-1,c-3") throw new Error("refused lot kept");
+  if (JSON.stringify(asked.slice(1)) !== JSON.stringify([["outcome", null], ["revision_detail->>reason", "episode_vin_contradicts_page"]])) throw new Error(JSON.stringify(asked));
+  if (await left({ data: null, error: { message: "timeout" } }) !== "a-1,b-2,c-3") throw new Error("failed look-up");
+  const all = Array.from({ length: 20 }, (_, i) => i);
+  if (settleSlice(all, 6, 600_000, 18).slice(0, 6).join() !== settleSlice(all, 6, 600_000).join()) throw new Error("a wider slice starts elsewhere");
 });

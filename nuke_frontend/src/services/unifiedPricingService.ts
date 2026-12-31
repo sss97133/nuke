@@ -17,6 +17,7 @@
  */
 
 import { supabase } from '../lib/supabase';
+import { rowSaysSold } from '../lib/market/saleAmount';
 
 export interface UnifiedPrice {
   displayValue: number;
@@ -114,6 +115,8 @@ export class UnifiedPricingService {
       .from('vehicles')
       .select(`
         sale_price,
+        sale_status,
+        auction_outcome,
         asking_price,
         current_value,
         msrp,
@@ -140,7 +143,7 @@ export class UnifiedPricingService {
     };
     
     // 1. HIGHEST TRUTH: Actual sale price
-    const salePrice = toNumber(vehicle.sale_price);
+    const salePrice = rowSaysSold(vehicle) ? toNumber(vehicle.sale_price) : null;
     if (salePrice) {
       return {
         displayValue: salePrice,
@@ -260,6 +263,8 @@ export class UnifiedPricingService {
       .select(`
         id,
         sale_price,
+        sale_status,
+        auction_outcome,
         asking_price,
         current_value,
         msrp,
@@ -291,7 +296,7 @@ export class UnifiedPricingService {
         // Apply same truth hierarchy
         let price: UnifiedPrice | null = null;
 
-        const salePrice = toNumber(vehicle.sale_price);
+        const salePrice = rowSaysSold(vehicle) ? toNumber(vehicle.sale_price) : null;
         if (salePrice) {
           price = {
             displayValue: salePrice,

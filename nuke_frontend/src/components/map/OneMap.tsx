@@ -327,7 +327,7 @@ export default function OneMap({ focus }: { focus?: OneMapFocus } = {}) {
 
           <h3>Vehicles with location observations in this window{pick.platform || pick.make || pick.seller || pick.business ? ` · ${[pick.make, pick.platform, pick.seller && sellerRows.find((x) => x.key === pick.seller)?.handle, pick.business && businessRows.find((x) => x.id === pick.business)?.name].filter(Boolean).join(' · ')}` : ''} ({fmt(shown.length)})</h3>
           {shown.map((v) => {
-            const first = v[0]; const o = outcome(first.vehicles); const isOpen = open === first.vehicles.id;
+            const first = v[0]; const o = outcome(first.vehicles, first.source_platform); const isOpen = open === first.vehicles.id;
             return (
               <div key={first.vehicles.id} className="om-vehicle-block">
                 <button type="button" className="om-vehicle" onClick={() => setOpen(isOpen ? null : first.vehicles.id)}>
