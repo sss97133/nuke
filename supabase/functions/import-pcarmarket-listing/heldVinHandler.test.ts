@@ -312,20 +312,21 @@ test('a car we have still lands from a page without the block, and takes no VIN 
   assertEquals([r.status, r.body.vehicle_id, db.vehicles.length, db.vehicles[0].vin], [200, LIVE, 1, null], JSON.stringify(r.body));
 });
 
-test('a page fetched through Firecrawl is read from its Car Details block, not from the extraction beside it', async () => {
+test('a page fetched through Firecrawl keeps its price, and the extraction beside it sets nothing the page states', async () => {
   const asked = globalThis.fetch;
   Deno.env.set('FIRECRAWL_API_KEY', 'fixture');
   let scrapes = 0;
+  const sold = html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000'));
   globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
     const to = String(input instanceof Request ? input.url : input);
     if (to.endsWith('/rpc/firecrawl_allowance_for_url')) return Promise.resolve(Response.json(100));
     if (!to.startsWith('https://api.firecrawl.dev/')) return asked(input, init);
     scrapes++;
-    return Promise.resolve(Response.json({ success: true, data: { rawHtml: html, html, markdown: 'x', metadata: { statusCode: 200 }, extract: { vin: 'PVPK12BVMYVGHX', mileage: 5 } } }));
+    return Promise.resolve(Response.json({ success: true, data: { rawHtml: sold, html: sold, markdown: 'x', metadata: { statusCode: 200 }, extract: { vin: 'PVPK12BVMYVGHX', mileage: 5 } } }));
   }) as typeof fetch;
   try {
     db = fakeVehicleDb([]);
     const r = await readByUrl();
-    assertEquals([r.status, scrapes, db.vehicles.length, db.vehicles[0]?.vin, db.vehicles[0]?.mileage], [200, 1, 1, VIN, 37300], JSON.stringify(r.body));
+    assertEquals([r.status, scrapes, db.vehicles.length, db.vehicles[0]?.vin, db.vehicles[0]?.mileage, db.vehicles[0]?.sale_price], [200, 1, 1, VIN, 37300, 127000], JSON.stringify(r.body));
   } finally { globalThis.fetch = asked; Deno.env.delete('FIRECRAWL_API_KEY'); }
 });

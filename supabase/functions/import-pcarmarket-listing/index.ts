@@ -317,7 +317,7 @@ async function scrapePCarMarketListing(url: string, providedHtml?: string): Prom
             const llmExtract = firecrawlResult.data.extract;
             if (llmExtract) {
               console.log(`[pcarmarket] LLM extracted: mileage=${llmExtract.mileage}, price=${llmExtract.price}, sold=${llmExtract.sold}`);
-              // Beside the page, not around it: wrapped in JSON, parseSsrPage found no block and the old reader took the page.
+              // Beside the page, not around it: wrapped in JSON its quotes were escaped, and parseSsrPage lost the price, the bids and the photos.
               llm = llmExtract;
             }
             console.log(`[pcarmarket] Firecrawl returned ${html.length} chars`);
