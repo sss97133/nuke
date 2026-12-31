@@ -1,0 +1,77 @@
+{
+ "table": "public.card_frames",
+ "read_ast": "2026-12-30 23:01:15.43219",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "key",
+ "row_count": 6,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/013_rows_a.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "key": "arcane",
+   "name": "Arcane",
+   "rule": "A black border, a title bar with the name and rarity pips, the art box, a type line (Vehicle, make and model, a set mark coloured by tier), the rules box (price, clock, flavour) and a power/toughness box (horsepower/torque, when both are known).",
+   "run_id": "card-frames-20261202",
+   "school": "Fantasy TCG, 2014 creature-frame grammar",
+   "weight": 0,
+   "created_at": "2026-12-03T00:09:43.690723+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Magic:_The_Gathering"
+  },
+  {
+   "key": "battle",
+   "name": "Battle",
+   "rule": "A dark angled frame, a cost gem with the headline number, a speed-burst art window, the name in a heavy slanted banner, a skill panel for the price and clock, and the power number at the foot.",
+   "run_id": "card-frames-20261202",
+   "school": "Anime battle cards, 1990s prism-sticker and 2017 battle-card grammar",
+   "weight": 2,
+   "created_at": "2026-12-03T00:09:43.690723+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Carddass"
+  },
+  {
+   "key": "creature",
+   "name": "Creature",
+   "rule": "Name and the headline number (HP is horsepower) across the top, an inset art window with a spec strip under it, two move rows (the price, the clock or what the listing says), a stat bar, a flavour line, the set line and a rarity mark. The field takes the make's ink.",
+   "run_id": "card-frames-20261202",
+   "school": "Monster TCG, 1999 base-set grammar",
+   "weight": 2,
+   "created_at": "2026-12-03T00:09:43.690723+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Pok%C3%A9mon_Trading_Card_Game"
+  },
+  {
+   "key": "house",
+   "name": "Nuke",
+   "rule": "Header strip with the year, name and make, a 6:5 photo, one move (the price and clock), three counts, the set line.",
+   "run_id": "card-frames-20261202",
+   "school": "The house frame: the working group's skeleton B (63 x 88, 2 mm frame, 6:5 photo)",
+   "weight": 1,
+   "created_at": "2026-12-03T00:09:43.690723+00:00",
+   "retired_at": null,
+   "source_url": "https://card-layout-working-group-the-nuke-card-2v72.pages.grok.bot/"
+  },
+  {
+   "key": "stages",
+   "name": "Stages",
+   "rule": "A coloured style border, the name and level across the top, the art, and a power-stage ladder down the right edge: the price range rungs the card already has (estimate or similar sales, low to high) with the price marked on it, never a made-up scale.",
+   "run_id": "card-frames-20261202",
+   "school": "Anime battle CCG, 2000 main-personality grammar",
+   "weight": 2,
+   "created_at": "2026-12-03T00:09:43.690723+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Dragon_Ball_Z_Collectible_Card_Game"
+  },
+  {
+   "key": "tech",
+   "name": "Tech",
+   "rule": "A bevelled metallic frame with cut corners, a type tab, a wide art window, the name on a chamfered plate, the price and clock on a two-cell panel, the stats as a row of hex cells.",
+   "run_id": "card-frames-20261202",
+   "school": "Anime battle CCG, 2014 revival grammar",
+   "weight": 2,
+   "created_at": "2026-12-03T00:09:43.690723+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Dragon_Ball_Z_Collectible_Card_Game"
+  }
+ ]
+}

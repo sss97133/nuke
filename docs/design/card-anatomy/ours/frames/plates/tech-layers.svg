@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 744" width="900" height="744" role="img" aria-label="Our card: the tech frame: layers back to front" font-family="Inter, Arial, Helvetica, sans-serif"><style>.m{font-family:'JetBrains Mono','DejaVu Sans Mono',Menlo,Consolas,monospace}</style>
+<rect width="900" height="744" fill="#ffffff"/>
+<text x="30" y="34" font-size="18" font-weight="700" fill="#191919">Our card: the tech frame: layers, back to front</text>
+<text x="30" y="54" font-size="11.5" fill="#666666">public.card_frame_layers, frame_key tech (16 rows) and * (3 rows), read 2026-12-30 23:01 AST. The legend's second line is the row's driven_by.</text>
+<rect x="30" y="74" width="11" height="11" fill="#257de0"/>
+<text x="47" y="84" font-size="11.5" font-weight="700" fill="#191919">1. Stock and border  ·  2</text>
+<rect x="30" y="92" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="30" y="92" width="189" height="264" fill="#257de0" fill-opacity="0.28" stroke="#257de0" stroke-width="1"/>
+<text x="33" y="102" font-size="8.5" font-weight="700" fill="#191919">1</text>
+<rect x="30" y="92" width="189" height="264" fill="#257de0" fill-opacity="0.28" stroke="#257de0" stroke-width="1"/>
+<text x="33" y="102" font-size="8.5" font-weight="700" fill="#191919">2</text>
+<rect x="247" y="74" width="11" height="11" fill="#f47230"/>
+<text x="264" y="84" font-size="11.5" font-weight="700" fill="#191919">2. Frame plate, panel  ·  5</text>
+<rect x="247" y="92" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="250" y="95" width="183" height="258" fill="#f47230" fill-opacity="0" stroke="#f47230" stroke-width="1"/>
+<text x="253" y="105" font-size="8.5" font-weight="700" fill="#191919">6</text>
+<rect x="287.5" y="103.7" width="102" height="13.8" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<text x="290.5" y="113.7" font-size="8.5" font-weight="700" fill="#191919">10</text>
+<rect x="257.2" y="222.8" width="168.6" height="31.2" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<text x="260.2" y="232.8" font-size="8.5" font-weight="700" fill="#191919">11</text>
+<rect x="257.2" y="268.4" width="168.6" height="36" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<text x="260.2" y="278.4" font-size="8.5" font-weight="700" fill="#191919">13</text>
+<rect x="257.2" y="306.8" width="168.6" height="26.4" fill="#f47230" fill-opacity="0.28" stroke="#f47230" stroke-width="1"/>
+<text x="260.2" y="316.8" font-size="8.5" font-weight="700" fill="#191919">14</text>
+<rect x="464" y="74" width="11" height="11" fill="#00b894"/>
+<text x="481" y="84" font-size="11.5" font-weight="700" fill="#191919">3. Art window  ·  1</text>
+<rect x="464" y="92" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="464" y="92" width="189" height="150" fill="#00b894" fill-opacity="0.28" stroke="#00b894" stroke-width="1"/>
+<text x="467" y="102" font-size="8.5" font-weight="700" fill="#191919">3</text>
+<rect x="681" y="74" width="11" height="11" fill="#f2a600"/>
+<text x="698" y="84" font-size="11.5" font-weight="700" fill="#191919">4. Foil and texture  ·  3</text>
+<rect x="681" y="92" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="681" y="92" width="189" height="150" fill="#f2a600" fill-opacity="0.28" stroke="#f2a600" stroke-width="1"/>
+<text x="684" y="102" font-size="8.5" font-weight="700" fill="#191919">4</text>
+<rect x="684" y="95" width="183" height="258" fill="#f2a600" fill-opacity="0.28" stroke="#f2a600" stroke-width="1"/>
+<text x="687" y="105" font-size="8.5" font-weight="700" fill="#191919">7</text>
+<rect x="681" y="92" width="189" height="264" fill="#f2a600" fill-opacity="0" stroke="#f2a600" stroke-width="1"/>
+<text x="684" y="102" font-size="8.5" font-weight="700" fill="#191919">19</text>
+<rect x="30" y="400" width="11" height="11" fill="#ee7fac"/>
+<text x="47" y="410" font-size="11.5" font-weight="700" fill="#191919">5. Rules and keylines  ·  2</text>
+<rect x="30" y="418" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="30" y="532" width="189" height="36" fill="#ee7fac" fill-opacity="0.28" stroke="#ee7fac" stroke-width="1"/>
+<text x="33" y="542" font-size="8.5" font-weight="700" fill="#191919">5</text>
+<rect x="37.6" y="425.6" width="173.7" height="248.7" fill="#ee7fac" fill-opacity="0.28" stroke="#ee7fac" stroke-width="1"/>
+<text x="40.6" y="435.6" font-size="8.5" font-weight="700" fill="#191919">8</text>
+<rect x="247" y="400" width="11" height="11" fill="#008a17"/>
+<text x="264" y="410" font-size="11.5" font-weight="700" fill="#191919">6. Type  ·  3</text>
+<rect x="247" y="418" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="257.2" y="581.8" width="168.6" height="10.8" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<rect x="271.6" y="661.6" width="78" height="9.6" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<rect x="367" y="661.6" width="54" height="9.6" fill="#008a17" fill-opacity="0.28" stroke="#008a17" stroke-width="1"/>
+<rect x="464" y="400" width="11" height="11" fill="#6a4ce2"/>
+<text x="481" y="410" font-size="11.5" font-weight="700" fill="#191919">7. Marks and symbols  ·  3</text>
+<rect x="464" y="418" width="189" height="264" fill="#ffffff" stroke="#191919" stroke-width="1"/>
+<rect x="471.8" y="425.8" width="30" height="25.8" fill="#6a4ce2" fill-opacity="0.28" stroke="#6a4ce2" stroke-width="1"/>
+<text x="474.8" y="435.8" font-size="8.5" font-weight="700" fill="#191919">9</text>
+<rect x="479" y="662.2" width="7.5" height="7.5" fill="#6a4ce2" fill-opacity="0.28" stroke="#6a4ce2" stroke-width="1"/>
+<rect x="464" y="672.4" width="189" height="9.6" fill="#6a4ce2" fill-opacity="0.28" stroke="#6a4ce2" stroke-width="1"/>
+</svg>

@@ -1,0 +1,137 @@
+{
+ "table": "public.card_venue_inks",
+ "read_ast": "2026-12-30 23:01:25.197605",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "mark_file",
+ "row_count": 14,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/014_rows_b.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "basis": "source-logos/barrett-jackson.png",
+   "share": 1,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#C22127",
+   "mark_file": "barrett-jackson",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "apps/nuke-capture-ios/Resources/cars-and-bids-listing-mark.png",
+   "share": 0.21,
+   "run_id": "card-listing-source-marks-20261205",
+   "ink_hex": "#4AD291",
+   "mark_file": "cars-and-bids",
+   "created_at": "2026-12-05T08:25:35.346139+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/classiccars-com.png",
+   "share": 0.85,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#83090A",
+   "mark_file": "classiccars-com",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/collecting-cars.png",
+   "share": 1,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#3A82F6",
+   "mark_file": "collecting-cars",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/craigslist.png",
+   "share": 1,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#8B12CB",
+   "mark_file": "craigslist",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/ebay-motors.png",
+   "share": 1,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#FCB401",
+   "mark_file": "ebay-motors",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/facebook_marketplace.png",
+   "share": 0.74,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#0866FE",
+   "mark_file": "facebook_marketplace",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/gateway-classic-cars.png",
+   "share": 1,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#CA181E",
+   "mark_file": "gateway-classic-cars",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/gr-auto-gallery.png",
+   "share": 0.67,
+   "run_id": "card-listing-source-marks-20261205",
+   "ink_hex": "#D24446",
+   "mark_file": "gr-auto-gallery",
+   "created_at": "2026-12-05T08:25:35.346139+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/hemmings.png",
+   "share": 0.86,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#006341",
+   "mark_file": "hemmings",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/ksl.png",
+   "share": 0.86,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#0D73DA",
+   "mark_file": "ksl",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/mecum.png",
+   "share": 1,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#FEF300",
+   "mark_file": "mecum",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/pcarmarket.png",
+   "share": 0.43,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#CD2127",
+   "mark_file": "pcarmarket",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  },
+  {
+   "basis": "source-logos/streetside-classics.png",
+   "share": 1,
+   "run_id": "card-zone-doctrine-20261204",
+   "ink_hex": "#004B8C",
+   "mark_file": "streetside-classics",
+   "created_at": "2026-12-04T13:37:43.850276+00:00",
+   "retired_at": null
+  }
+ ]
+}

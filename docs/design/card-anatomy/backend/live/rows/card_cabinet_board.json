@@ -1,0 +1,59 @@
+{
+ "table": "public.card_cabinet_board",
+ "read_ast": "2026-12-30 23:01:31.671544",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "cabinet",
+ "row_count": 6,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/015_rows_c.json The lists of vehicle ids in live_ids are replaced here by their length (live_ids_count).",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "asks": 854,
+   "as_of": "2026-12-31T02:47:00.419694+00:00",
+   "cabinet": 0,
+   "tier_key": null,
+   "cabinet_label": "Not shelved yet",
+   "live_ids_count": 3131
+  },
+  {
+   "asks": 7,
+   "as_of": "2026-12-31T02:47:00.419694+00:00",
+   "cabinet": 1,
+   "tier_key": "grail",
+   "cabinet_label": "Top case",
+   "live_ids_count": 0
+  },
+  {
+   "asks": 315,
+   "as_of": "2026-12-31T02:47:00.419694+00:00",
+   "cabinet": 2,
+   "tier_key": "premium",
+   "cabinet_label": "Premium case",
+   "live_ids_count": 5
+  },
+  {
+   "asks": 4428,
+   "as_of": "2026-12-31T02:47:00.419694+00:00",
+   "cabinet": 3,
+   "tier_key": "foil",
+   "cabinet_label": "Foil case",
+   "live_ids_count": 71
+  },
+  {
+   "asks": 16960,
+   "as_of": "2026-12-31T02:47:00.419694+00:00",
+   "cabinet": 4,
+   "tier_key": "standard",
+   "cabinet_label": "Open shelf",
+   "live_ids_count": 215
+  },
+  {
+   "asks": 58367,
+   "as_of": "2026-12-31T02:47:00.419694+00:00",
+   "cabinet": 5,
+   "tier_key": "plain",
+   "cabinet_label": "Commons",
+   "live_ids_count": 225
+  }
+ ]
+}
