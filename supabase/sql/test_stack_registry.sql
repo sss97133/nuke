@@ -769,7 +769,7 @@ SELECT pg_temp.fails('a finding without its date', $$UPDATE public.stack_substra
 SELECT pg_temp.fails('a closest table that is not a name', $$UPDATE public.stack_substrates SET nearest_table = 'evidence_claims, probably' WHERE substrate = 'text fold'$$, '23514');
 SELECT pg_temp.fails('a design that is not a document of this repo', $$UPDATE public.stack_substrates SET worked_out_in = 'see the ledger' WHERE substrate = 'text fold'$$, '23514');
 SELECT string_agg(DISTINCT worked_out_in, ' ') AS documents FROM public.stack_substrates \gset
-\set gone `for f in :documents; do test -f "$f" || echo "$f"; done`
+\set gone `cd "${DB_CONTRACT_ROOT:-.}" && for f in :documents; do test -f "$f" || echo "$f"; done`
 SELECT pg_temp.ok('every document it points to is in the repo (gone: ' || :'gone' || ')', :'gone' = '' AND :'documents' LIKE '%docs/proposals/%');
 SELECT pg_temp.fails('a missing block registered without looking for it', $$INSERT INTO public.stack_substrates (substrate, note, source, registered_by) VALUES ('tire age dimension', 'n', 's', 'test')$$, '23514');
 INSERT INTO public.stack_substrates (substrate, note, source, registered_by, nearest_lacks, nearest_checked_on) VALUES ('looked for, nothing found', 'n', 's', 'test', 'Nothing close.', '2026-12-31');

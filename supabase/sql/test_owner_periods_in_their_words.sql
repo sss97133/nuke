@@ -39,7 +39,10 @@ CREATE FUNCTION public.account_own_cars(p_user uuid) RETURNS TABLE (vehicle_id u
 -- the car page's reader, as it is live, with the tables it counts
 CREATE TABLE public.observation_sources (id uuid PRIMARY KEY, slug text, display_name text);
 ALTER TABLE public.vehicle_observations ADD COLUMN source_id uuid;
-CREATE TABLE public.vehicle_timeline_events (vehicle_id uuid REFERENCES public.vehicles(id), event_type text, event_date date);
+CREATE TABLE public.vehicle_timeline_events (vehicle_id uuid REFERENCES public.vehicles(id), user_id uuid, source text, event_type text, event_date date);
+CREATE SCHEMA IF NOT EXISTS viewer_text;
+CREATE OR REPLACE FUNCTION viewer_text.timeline_row_open(p_vehicle_id uuid, p_author uuid, p_source text, p_type text, p_holds_back boolean) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT true $$;
+GRANT USAGE ON SCHEMA viewer_text TO PUBLIC;
 CREATE TABLE public.organizations (id uuid PRIMARY KEY, business_name text, name text, logo_url text, slug text, is_public boolean);
 CREATE TABLE public.organization_vehicles (vehicle_id uuid REFERENCES public.vehicles(id), organization_id uuid, hidden_from_public boolean, relationship_type text, status text, sale_date date, sale_price numeric);
 CREATE TABLE public.auction_comments (vehicle_id uuid REFERENCES public.vehicles(id), author_username text, posted_at timestamptz);

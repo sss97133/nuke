@@ -212,6 +212,7 @@ AS $function$
   ev AS (
     SELECT e.event_type, count(*) AS n, min(e.event_date) AS first_at, max(e.event_date) AS last_at
     FROM v JOIN public.vehicle_timeline_events e ON e.vehicle_id = v.id
+    WHERE (e.user_id = (SELECT auth.uid()) OR viewer_text.timeline_row_open(e.vehicle_id, e.user_id, e.source, e.event_type, false)) /* timeline_kinds_v1 */
     GROUP BY 1
   ),
   org AS (

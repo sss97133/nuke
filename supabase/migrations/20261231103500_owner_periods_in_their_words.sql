@@ -47,7 +47,7 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public.fold_vehicle_ownership_periods(uuid, integer, boolean, uuid[])', ARRAY['efa75719135911ad5cb93c4a0d89b7ad', 'c246e468f5d0ed83c2fbcdf23bf19ae6']),
       ('public.fold_vehicle_ownership_periods_tick(integer, integer)', ARRAY['cee79a0341d3e8c01b520f649a0dcb7e', '7f0f256693145559b174514b5bf70d9a']),
-      ('public.vehicle_graph_edges(uuid)', ARRAY['5327cedb65c4ee644e212fd6a368e05c', '97866656bb6340f0aa940296cb5cc266'])) AS x (f, known) LOOP
+      ('public.vehicle_graph_edges(uuid)', ARRAY['5448064f0e33cbf12c094f98ddfb45f7', '1da81d4b4bc36d43626683e242778ca5'])) AS x (f, known) LOOP
     IF NOT coalesce((SELECT md5(p.prosrc) = ANY (r.known) FROM pg_proc p WHERE p.oid = to_regprocedure(r.f)), false) THEN
       RAISE EXCEPTION '%: the live body is not the one this was built from; build it again on that one', r.f;
     END IF;
@@ -548,6 +548,7 @@ AS $function$
   ev AS (
     SELECT e.event_type, count(*) AS n, min(e.event_date) AS first_at, max(e.event_date) AS last_at
     FROM v JOIN public.vehicle_timeline_events e ON e.vehicle_id = v.id
+    WHERE (e.user_id = (SELECT auth.uid()) OR viewer_text.timeline_row_open(e.vehicle_id, e.user_id, e.source, e.event_type, false)) /* timeline_kinds_v1 */
     GROUP BY 1
   ),
   org AS (
