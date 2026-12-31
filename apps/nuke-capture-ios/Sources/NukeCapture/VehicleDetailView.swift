@@ -177,6 +177,7 @@ private struct SaleEventRow: Decodable {
         // final_price is US dollars on record. A foreign sale carries the house's own amount and its
         // currency; an amount whose currency nobody recorded carries neither.
         let native_price: Double?; let currency: String?; let price_currency_unrecorded: Double?
+        let price_basis: String?
         var price: Double? { final_price ?? sale_price ?? high_bid }
         var url: String? { listing_url ?? source_url }
     }
@@ -188,12 +189,14 @@ enum SaleAmount {
         let made = [AuctionCalendar.money(native, currency: currency, house: ""), AuctionCalendar.money(usd, currency: "USD", house: "")].compactMap { $0 }
         return made.isEmpty ? AuctionCalendar.money(unrecorded, currency: nil, house: "") ?? "Sold" : made.joined(separator: " · ")
     }
+    /// Some houses report what the buyer paid, not the last bid. Nil when the sale does not say.
+    static func premium(_ basis: String?) -> String? { basis == "gross_incl_premium" ? "includes buyer's premium" : nil }
 }
 private struct Sale: Identifiable {
     let id: String                   // "date|int amount|url" — the dedup key
     let date: String?; let price: Double?; let platform: String?
     let native: Double?; let currency: String?; let unrecorded: Double?
-    let url: String?; let lot: String?; let bids: Int?
+    let url: String?; let lot: String?; let bids: Int?; let premium: String?
 }
 
 /// The signed-in viewer's ASSET relationship to this vehicle — his ownership /
@@ -1015,6 +1018,8 @@ struct VehicleDetailView: View {
                         priceHeadline
                         buildInstrument.id("history")
                         heroActionRow
+                        // The person's own chats about this car, the running one first (nothing for anyone else).
+                        CarChatsSection(vehicleId: vehicleId, accountId: saveSession.viewerId).id("chats")
                         if VehicleScreenRules.offersBuyerStep(isOwner: isOwner, onOffer: isOnOffer) {
                             VehicleBuyerNextStep(vehicleId: vehicleId).id("buyer")
                         }
@@ -2013,8 +2018,9 @@ struct VehicleDetailView: View {
                 .overlay(alignment: .bottom) { Divider() }
         } else if let lot = market.lot {
             // An open lot the live board holds and the pulse has not arbitrated: the same banner form.
-            // The card's own words for a lot with no bid recorded (ExplorePriceRail).
-            VehicleLiveStateStrip(bidText: VehicleLiveBanner.bid(lot.currentBid, currency: lot.currency, missing: "No bids yet"),
+            // Without a bid to print it says what the board's row says: when the bid was checked, or that nobody has bid.
+            VehicleLiveStateStrip(bidText: VehicleLiveBanner.bid(lot.currentBid, currency: lot.currency,
+                                                                 missing: lot.bidChecked(now: ServerClock.now()) ?? "No bids yet"),
                                   bidKnown: NukeDisplay.money(lot.currentBid) != nil,
                                   ends: lot.endsAtDate, noReserve: lot.noReserve, venueName: market.venueName)
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -2074,7 +2080,7 @@ struct VehicleDetailView: View {
     /// with "Bids 0".
     private var bannerSaysNoBids: Bool {
         guard liveListing?.isLive != true, pulse?.is_live != true, let lot = market.lot else { return false }
-        return NukeDisplay.money(lot.currentBid) == nil
+        return NukeDisplay.money(lot.currentBid) == nil && lot.bidChecked(now: ServerClock.now()) == nil
     }
     /// The auction's measured items for the record table: the open lot's counts and estimate, else the
     /// reader-qualified form's items the banner does not say.
@@ -2131,6 +2137,7 @@ struct VehicleDetailView: View {
                             .font(.system(.caption2, design: .monospaced)).foregroundStyle(.tertiary)
                     }
                 }
+                if let premium = s.premium { Text(premium).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
             if s.url != nil {
@@ -2886,7 +2893,7 @@ struct VehicleDetailView: View {
                 out.append(Sale(id: key, date: r.event_date, price: price,
                                 platform: m?.platform, native: m?.native_price, currency: m?.currency,
                                 unrecorded: m?.price_currency_unrecorded, url: url,
-                                lot: m?.lot_number, bids: m?.bid_count))
+                                lot: m?.lot_number, bids: m?.bid_count, premium: SaleAmount.premium(m?.price_basis)))
             }
             sales = out
         } catch {

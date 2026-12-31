@@ -1480,7 +1480,7 @@ console.log(profile.counts); // { listings: 2, observations: 15, images: 24 }`}
             {[
               { field: 'valuation', type: 'object|null', desc: 'Nuke Estimate with confidence, deal score, heat score' },
               { field: 'counts.listings', type: 'number', desc: 'Number of external auction/marketplace listings' },
-              { field: 'counts.observations', type: 'number', desc: 'Total observations in the timeline' },
+              { field: 'counts.observations', type: 'number|null', desc: 'Total observations in the timeline; null when they could not be read' },
               { field: 'counts.images', type: 'number', desc: 'Number of images returned (max 5)' },
               { field: 'images', type: 'array', desc: 'First 5 images, sorted by primary flag' },
             ].map((row) => (

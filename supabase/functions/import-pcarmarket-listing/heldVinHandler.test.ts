@@ -380,3 +380,26 @@ test('a page without the block changes no price and no outcome, whatever a model
     }
   } finally { globalThis.fetch = asked; Deno.env.delete('FIRECRAWL_API_KEY'); }
 });
+
+const soldPage = html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000'));
+const noMiles = (page: string) => page.replace(/<div><dt>Mileage Shown<\/dt><dd>[^<]*<\/dd><\/div>/, '');
+const told = { mileage: 37300, trim: 'Turbo', color: 'Black', transmission: 'Manual', engine_type: '3.6L', description: 'Its own words.' };
+
+test('a stated result: what the page leaves out stays on the row, and so do the board keys of the same lot', async () => {
+  assertEquals(noMiles(soldPage) === soldPage, false);
+  db = fakeVehicleDb([board({ ...told, bid_count: 7, origin_metadata: { ...boardMeta, basta_item_id: 'item_1' } })]);
+  const r = await read(noMiles(soldPage));
+  const v = db.vehicles[0], m = v.origin_metadata;
+  assertEquals([r.status, v.sale_status, v.sale_price, v.high_bid], [200, 'sold', 127000, 127000], JSON.stringify(r.body));
+  assertEquals([v.mileage, v.trim, v.engine_type, v.description, v.bid_count], [37300, 'Turbo', '3.6L', 'Its own words.', 7]);
+  assertEquals([m.basta_item_id, m.last_sync, m.currency, m.sold_status, m.pcarmarket_url], ['item_1', boardMeta.last_sync, 'USD', 'sold', url]);
+});
+
+test("a car's next lot: the car keeps its facts, the earlier lot's bid count and keys go", async () => {
+  const earlier = 'https://www.pcarmarket.com/auction/an-earlier-lot';
+  db = fakeVehicleDb([car(LIVE, { ...told, vin: VIN, listing_url: earlier, discovery_url: earlier, sale_status: 'not_sold', bid_count: 66, origin_metadata: { basta_item_id: 'item_0' } })]);
+  const r = await read(noMiles(soldPage));
+  const v = db.vehicles[0];
+  assertEquals([r.status, db.vehicles.length, v.sale_status, v.mileage, v.description], [200, 1, 'sold', 37300, 'Its own words.'], JSON.stringify(r.body));
+  assertEquals([v.bid_count === 66, v.origin_metadata.basta_item_id], [false, undefined]);
+});
