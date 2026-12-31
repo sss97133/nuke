@@ -82,11 +82,18 @@ describe('the fields a page opens with, in one call', () => {
     expect(fixture.rpc).toHaveBeenCalledTimes(3);
     expect(read.map(answer => answer!.vehicle_id)).toEqual([vehicleId, vehicleId, 'other-car']);
   });
-  it('fails every field that waited for a refused call, and does not keep the refusal', async () => {
-    fixture.rpc.mockReturnValueOnce({ abortSignal: () => Promise.resolve({ data: null, error: new Error('refused') }) });
+  it('asks by itself for a field the one call did not reach', async () => {
+    fixture.rpc.mockReturnValueOnce({ abortSignal: () => Promise.resolve({ data: { vin: { field: 'vin' }, transmission: null }, error: null }) });
+    const read = await Promise.all([ask('vin'), ask('transmission'), ask('mileage'), ask('mileage', 'owner')]);
+    expect(read.map(answer => answer?.field)).toEqual(['vin', undefined, 'mileage', 'mileage']);
+    expect(fixture.rpc.mock.calls.map(call => call[1].p_fields)).toEqual([OPENING_FIELDS, OPENING_FIELDS, ['mileage']]);
+  });
+  it('asks for each field by itself when the one call fails, and fails only the field that is refused again', async () => {
+    const refused = { abortSignal: () => Promise.resolve({ data: null, error: new Error('refused') }) };
+    fixture.rpc.mockReturnValueOnce(refused).mockReturnValueOnce(refused);
     const read = await Promise.allSettled([ask('vin'), ask('mileage')]);
-    expect(read.map(answer => answer.status)).toEqual(['rejected', 'rejected']);
+    expect(read.map(answer => answer.status)).toEqual(['rejected', 'fulfilled']);
+    expect(fixture.rpc.mock.calls.map(call => call[1].p_fields)).toEqual([OPENING_FIELDS, ['vin'], ['mileage']]);
     expect((await ask('vin'))!.field).toBe('vin');
-    expect(fixture.rpc).toHaveBeenCalledTimes(2);
   });
 });

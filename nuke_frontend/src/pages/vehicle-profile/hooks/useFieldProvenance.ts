@@ -211,10 +211,15 @@ async function askFields(vehicleId: string, fields: string[]): Promise<FieldAnsw
 }
 
 async function readField(vehicleId: string, field: string, viewer: string): Promise<FieldProvenance | null> {
-  const fields = OPENING_FIELDS.includes(field) ? OPENING_FIELDS : [field];
-  const call = JSON.stringify([vehicleId, viewer, fields]);
-  if (!underWay.has(call)) underWay.set(call, askFields(vehicleId, fields).finally(() => underWay.delete(call)));
-  return (await underWay.get(call)!)[field] ?? null;
+  const ask = async (fields: string[]) => {
+    const call = JSON.stringify([vehicleId, viewer, fields]);
+    if (!underWay.has(call)) underWay.set(call, askFields(vehicleId, fields).finally(() => underWay.delete(call)));
+    return await underWay.get(call)!;
+  };
+  // The reader stops after three seconds. On a car with very many records a field it did not reach is asked for by itself, as is every field of
+  // a call that failed.
+  const answers: FieldAnswers = OPENING_FIELDS.includes(field) ? await ask(OPENING_FIELDS).catch(() => ({})) : {};
+  return (field in answers ? answers : await ask([field]))[field] ?? null;
 }
 
 export function useFieldProvenance(vehicleId: string, field: string) {
