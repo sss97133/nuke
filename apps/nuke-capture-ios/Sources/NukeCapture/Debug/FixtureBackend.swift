@@ -1006,6 +1006,7 @@ enum FixtureBackend {
             return ok(GarageCardFixtures.profileRead(args["p_vehicle_id"] as? String ?? ""))
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
+        case "vehicle_owner_words": return ok("[]")
         case "card_print_credit": return CardImprintFixtures.receipt(args)
         case "vehicle_card_foil": return ok("[]")
         case "vehicle_card_face" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
