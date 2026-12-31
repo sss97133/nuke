@@ -84,6 +84,10 @@
     "person_filed_photos": {
       "reason": "Which photos are filed to whom: one row per photo a person filed to a car, image_id -> vehicle_images, vehicle_id -> vehicles, with when it was taken and whether it counts (not a copy, not replaced). Copied from vehicle_images by its own write trigger. Read by _profile_vehicle_evidence_v1, the builder history on a profile, which otherwise looks each photo up in vehicle_images. Holds no reading of any photo; if it ever does, this entry no longer covers it.",
       "approved": "Not asked about this table by name. Owner (Skylar), 2026-11-25, in the lead Claude Code session, when an agent asked him to approve another photo-keyed table that stores no reading (capture_set_members, above): \"why are u asking me about one table id expect you dont have to ask approval. we need so much data expansion\". No schema_proposals row was filed."
+    },
+    "photo_file_place_work": {
+      "reason": "Whether a photo's stored file has been examined for the place it was taken: one row per photo with a stored file, image_id -> vehicle_images, with the file's address, a state and when it is due. The work list of derive-image-exif, mode place, which blanks those bytes in the file; the place stays on the row. Holds no reading of any photo. image_stage_work does not fit: its limit on open items is shared by the reading stages, and its claim leaves out sensitive photos.",
+      "approved": "Not asked about this table by name. Owner (Skylar), 2026-11-25, in the lead Claude Code session, when an agent asked him to approve another photo-keyed table that stores no reading (capture_set_members, above): \"why are u asking me about one table id expect you dont have to ask approval. we need so much data expansion\". No schema_proposals row was filed."
     }
   },
   "functions": {},
