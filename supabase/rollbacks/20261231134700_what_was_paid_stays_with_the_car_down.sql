@@ -1,8 +1,8 @@
--- Undo of 20261231134700_what_was_paid_stays_with_the_car.sql: the nine functions get their live texts of 2026-12-31 back, the two read rules go, the five working
--- relations and get_vehicle_summary answer visitors again, and the watch forgets the four lines. It opens what somebody paid for a car to every visitor again, so apply it
+-- Undo of 20261231134700_what_was_paid_stays_with_the_car.sql: the twelve functions get their live texts of 2026-12-31 back, the two read rules go, the five
+-- working relations and get_vehicle_summary answer visitors again, and the watch forgets the five lines. It opens what somebody paid for a car to every visitor again, so apply it
 -- only when the rules themselves are the problem.
--- NOT PUT BACK. What retire_purchase_copies took off a car, and the corrections kept since, stay in superseded_rows (source_table 'vehicles' and 'vehicle_price_history',
--- keyed by row_id): put a row back by hand, only for a car whose figure turns out not to be what somebody paid. The rights to write through build_cost_summary do not come
+-- NOT PUT BACK. What retire_purchase_copies took off a car, and the corrections kept since, stay in superseded_rows (source_table 'vehicles', 'nuke_estimates' and
+-- 'vehicle_price_history', keyed by row_id): put a row back by hand, only for a car whose figure turns out not to be what somebody paid. The rights to write through build_cost_summary do not come
 -- back either: it groups rows, so nothing could ever be written through it.
 SET lock_timeout = '3s';
 SET statement_timeout = '60s';
@@ -15,6 +15,9 @@ DECLARE
   c_days   constant text := 'public.get_daily_value_trends(integer)';
   c_in     constant text := 'public.get_daily_import_trends(integer)';
   c_all    constant text := 'public.calculate_portfolio_value_server()';
+  c_stats  constant text := 'public.refresh_portfolio_stats_cache()';
+  c_segm   constant text := 'public.market_segment_stats(uuid)';
+  c_curve  constant text := 'public.get_vehicle_investment_timeline(uuid)';
   c_trig   constant text := 'public.recalculate_vehicle_value_from_evidence()';
   c_page   constant text := 'public.get_vehicle_profile_data(uuid)';
   c_fix    constant text := 'public.correct_vehicle_purchase_provenance(jsonb,text,text)';
@@ -69,6 +72,18 @@ $o$],
     [c_shop, '1', $n$    ORDER BY ov.vehicle_id, coalesce(ov.cost_basis, paid.price) NULLS LAST, ov.created_at
 $n$, $o$    ORDER BY ov.vehicle_id, coalesce(ov.cost_basis, v.purchase_price) NULLS LAST, ov.created_at
 $o$],
+    [c_shop, '1', $n$          -- paid_facts_v1: to anybody else it is not missing but not theirs to read
+          CASE WHEN h.basis IS NULL AND public.vehicle_viewer_tied(h.vehicle_id) THEN 'purchase_price' END,
+          CASE WHEN h.acquired_on IS NULL AND public.vehicle_viewer_tied(h.vehicle_id) THEN 'acquisition_date' END,
+$n$, $o$          CASE WHEN h.basis IS NULL THEN 'purchase_price' END,
+          CASE WHEN h.acquired_on IS NULL THEN 'acquisition_date' END,
+$o$],
+    [c_curve, '1', $n$  IF v_owner AND v_purchase_price > 0 THEN  -- paid_facts_v1: the purchase, its day included, is for the car's own people
+$n$, $o$  IF v_purchase_price IS NOT NULL AND v_purchase_price > 0 THEN
+$o$],
+    [c_curve, '1', $n$                  'note', CASE WHEN v_owner THEN 'No purchase_price or no dated receipt to anchor a baseline.' ELSE 'What was paid for a car is for its own people.' END)),
+$n$, $o$                  'note', 'No purchase_price or no dated receipt to anchor a baseline.')),
+$o$],
     [c_days, '1', $n$      0::numeric AS cost_value,  -- paid_facts_v1: what was paid for a car is not counted
 $n$, $o$      SUM(COALESCE(purchase_price, 0)) FILTER (WHERE purchase_price > 0) AS cost_value,
 $o$],
@@ -89,6 +104,16 @@ $n$, $o$            NULLIF(current_value, 0),
 $o$],
     [c_all, '1', $n$      0::numeric as value_cost_total,  -- paid_facts_v1: what was paid for a car is not counted
 $n$, $o$      SUM(purchase_price) FILTER (WHERE purchase_price > 0) as value_cost_total,
+$o$],
+    [c_stats, '1', $n$            THEN COALESCE(NULLIF(current_value,0), 0)  -- paid_facts_v1: what was paid for a car is not counted
+$n$, $o$            THEN COALESCE(NULLIF(current_value,0), NULLIF(purchase_price,0), 0)
+$o$],
+    [c_stats, '1', $n$            NULLIF(asking_price,0), NULLIF(current_value,0), 0)
+$n$, $o$            NULLIF(asking_price,0), NULLIF(current_value,0), NULLIF(purchase_price,0), 0)
+$o$],
+    [c_segm, '2', $n$      WHERE ph.vehicle_id = v.id
+        AND ph.price_type <> 'purchase' AND ph.source <> 'expert_agent'  -- paid_facts_v1: visitors read the change, so neither what was paid nor a valuation from papers is in it
+$n$, $o$      WHERE ph.vehicle_id = v.id
 $o$],
     [c_trig, '1', $n$  photo_count INTEGER;
 BEGIN
@@ -135,7 +160,7 @@ BEGIN
       DROP POLICY IF EXISTS vehicle_valuations_paid_read ON public.vehicle_valuations;
       DROP POLICY IF EXISTS vehicle_price_history_paid_read ON public.vehicle_price_history;
       EXIT;
-    EXCEPTION WHEN lock_not_available THEN
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
       IF v_try >= 10 THEN RAISE; END IF;
       PERFORM pg_sleep(1);
     END;
@@ -151,7 +176,8 @@ DO $watch$
 BEGIN
   DELETE FROM public.private_row_probes p WHERE p.owner_lane = 'paid-facts' AND (p.relation, p.subject_kind, p.subject_column, p.reader) IN (
     ('vehicle_valuations', 'private_column', 'estimated_value', ''), ('vehicle_price_history', 'private_column', 'value', ''),
-    ('vehicles', 'private_column', 'current_value', ''), ('vehicles', 'private_column', 'provenance_metadata', ''));
+    ('vehicles', 'private_column', 'current_value', ''), ('vehicles', 'private_column', 'provenance_metadata', ''),
+    ('nuke_estimates', 'private_column', 'deal_score', ''));
   IF to_regclass('public.private_row_policy_copies') IS NOT NULL THEN
     DELETE FROM public.private_row_policy_copies c WHERE c.reader = 'get_vehicle_profile_data(uuid)' AND c.relation = 'vehicle_valuations' AND c.owner_lane = 'paid-facts';
   END IF;

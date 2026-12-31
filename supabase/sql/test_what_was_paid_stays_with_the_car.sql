@@ -3,12 +3,14 @@
 --   a valuation worked out from an owner's papers, and what it logged as a price, is read by the car's people only, in the tables, on the car page and in an account's
 --   reconciliation alike, while a valuation from public sales, an asking price and a price a person typed stay open;
 --   an account's garage, its reconciliation and a shop's priorities give what was paid, and when, to the car's people and to nobody else, whatever list names the car;
---   the three sums over all public cars count it for nothing and are otherwise as before; the trigger on timeline rows neither reads it nor writes a value of the car;
+--   the curve of what went into a car lists the purchase, its day included, for the car's people only, and says the same to a visitor whether or not a price is known;
+--   the four sums over all public cars and a segment's figures count it for nothing and are otherwise as before; the trigger on timeline rows neither reads it nor writes a value of the car;
 --   the five working relations and the summary over two of them answer the service role only;
 --   the corrector of a purchase price keeps old and new in superseded_rows, also when nobody gave a reason or a name, and leaves nothing on the car's row;
---   the writer takes the copies off a car, by what set them and when and not by their amount alone, keeps everything whole, leaves what a person typed, finds in a dry run
---   what a real run finds and leaves nothing of it, answers without an amount, and leaves a car it cannot change as it was while the others go on;
---   the four lines of the watch ring before the writer has run and are quiet after; the page's copy of the rules is recorded; the daily count sees a lost patch and a new grant;
+--   the writer takes the copies off a car: a shown value by what set it and when, not by its amount alone, the score worked out from it, and every log of either; it keeps
+--   everything whole, leaves what a person typed, finds in a dry run what a real run finds and leaves nothing of it, answers without an amount, and leaves a car it cannot
+--   change, or that somebody else is writing, as it was while the others go on;
+--   the lines of the watch ring where a copy stands open and are quiet once the writer has run; the page's copy of the rules is recorded; the daily count sees a lost patch and a new grant;
 --   nobody but the service role may call the writer, not even between two statements of the file; the undo puts the live texts, comments, rules and grants back; both run twice.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -35,18 +37,19 @@ CREATE FUNCTION public.t_be(p_who text) RETURNS void LANGUAGE plpgsql AS $$ DECL
 -- c12 paid 10,000, and two rows of its timeline name four parts: the trigger makes 10,500 of it. c13 showed 12,000 for a month when a valuation came to the same. c14 paid 12,500, corrected
 -- at the end. c15 its price was taken back, and only the closed log knows it. c16 as c12, and its owner typed that very figure. c10 has, by chance, logged what others paid or were valued at.
 -- c17 its owner once typed what they paid, and shows more today. c18 its owner typed the figure of its valuation. c19 a dealer typed it, and asks the same. c20 a trigger refuses, and says how much.
+-- c21 as c8, for its score. c22 is known by nothing but what was paid.
 INSERT INTO public.vehicles (id, is_public, deleted_at, user_id, created_by_user_id, make, model, year, purchase_price, purchase_date, purchase_location, current_value, asking_price, provenance_metadata)
 SELECT c(n), n <> 6, CASE n WHEN 5 THEN now() END, 'a1000000-0000-0000-0000-000000000001', 'a2000000-0000-0000-0000-000000000002', 'Ford', 'Example', 1970, paid, CASE n WHEN 1 THEN date '2024-03-01' END, 'Example City', worth, asks, kept::jsonb FROM (VALUES
   (1, 20000, 20000, NULL, '{"lot": "7", "purchase_provenance_corrections": [{"field": "purchase_price", "original": "18000.00", "corrected": "20000", "reason": "the wire says 20000", "asserted_by": "agent"}, {"field": "purchase_location", "original": "21000", "corrected": "Example City"}]}'),
   (2, 20000, 26000, NULL, '{"lot": "8"}'), (3, 15000, 15000, NULL, NULL), (4, 9000, 8800, 9000, '{}'), (5, 5000, 5000, NULL, NULL), (6, 6000, 6000, NULL, NULL), (7, 7000, 7100, NULL, NULL), (8, 8000, 8000, NULL, NULL),
   (9, 4000, 4000, NULL, '["a list"]'), (10, NULL, 0, NULL, NULL), (11, 20000, 20000, NULL, '{"purchase_provenance_corrections": []}'), (12, 10000, NULL, NULL, NULL),
   (13, 11000, 12000, NULL, NULL), (14, 12500, NULL, NULL, NULL), (15, NULL, NULL, NULL, NULL), (16, 10000, NULL, NULL, NULL), (17, 3000, 3300, NULL, NULL), (18, 4500, 4500, NULL, NULL), (19, 2200, 2200, 2200, NULL),
-  (20, 1700, 1700, NULL, NULL)) x (n, paid, worth, asks, kept);
+  (20, 1700, 1700, NULL, NULL), (21, 1900, 1900, NULL, NULL), (22, 900, NULL, NULL, NULL)) x (n, paid, worth, asks, kept);
 INSERT INTO public.vehicle_valuations (id, vehicle_id, estimated_value, methodology, value_justification, valuation_date) SELECT ('b0000000-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid, c(n), v, m, j, now() - make_interval(days => 40 - i) FROM (VALUES
   (1, 1, 20000, 'expert_agent_v1', 'Purchase price: $20,000'), (2, 2, 26000, 'expert_agent_v1', 'Purchase price: $20,000 + $6,000 of parts'), (3, 3, 17000, 'expert_agent_v1', 'Purchase price: $15,000'), (4, 5, 5000, 'expert_agent_v1', 'paid 5000'),
   (5, 6, 6000, 'expert_agent_v1', 'paid 6000'), (6, 7, 9900, 'market_comps_v1', 'five public sales'), (7, 7, 7100, 'expert_agent_v1', 'paid 7000'), (8, 8, 8000, 'expert_agent_v1', 'paid 8000'), (9, 9, 4000, 'expert_agent_v1', 'paid 4000'),
   (10, 10, 0, 'expert_agent_v1', 'nothing known'), (11, 4, 8800, NULL, 'no method written'), (12, 13, 12000, 'expert_agent_v1', 'paid 11000'),
-  (13, 18, 4500, 'expert_agent_v1', 'paid 4500'), (14, 19, 2200, 'expert_agent_v1', 'paid 2200'), (15, 20, 1700, 'expert_agent_v1', 'paid 1700')) x (i, n, v, m, j);
+  (13, 18, 4500, 'expert_agent_v1', 'paid 4500'), (14, 19, 2200, 'expert_agent_v1', 'paid 2200'), (15, 20, 1700, 'expert_agent_v1', 'paid 1700'), (16, 21, 1900, 'expert_agent_v1', 'paid 1900')) x (i, n, v, m, j);
 INSERT INTO public.vehicle_price_history (id, vehicle_id, price_type, value, source) SELECT ('d0000000-0000-0000-0000-' || lpad(i::text, 12, '0'))::uuid, c(n), t, v, s FROM (VALUES
   (1, 1, 'current', 20000, 'expert_agent'), (2, 1, 'current', 20000, 'db_trigger'), (3, 1, 'current', 18000, 'backfill_vehicles'), (4, 1, 'purchase', 20000, 'db_trigger'), (5, 1, 'current', 20000, 'dealer_input'), (6, 1, 'current', 21000, 'db_trigger'),
   (7, 2, 'current', 26000, 'db_trigger'), (8, 2, 'current', 20000, 'db_trigger'), (9, 2, 'asking', 20000, 'db_trigger'), (10, 3, 'current', 15000, 'db_trigger'), (11, 3, 'current', 17000, 'db_trigger'), (12, 4, 'asking', 9000, 'db_trigger'),
@@ -55,8 +58,19 @@ INSERT INTO public.vehicle_price_history (id, vehicle_id, price_type, value, sou
   (23, 5, 'current', 5000, 'db_trigger'), (24, 6, 'current', 6000, 'db_trigger'), (25, 7, 'current', 7100, 'db_trigger'), (26, 7, 'current', 9900, 'db_trigger'),
   (27, 15, 'purchase', 0, 'db_trigger'), (28, 15, 'current', 0, 'db_trigger'), (29, 15, 'current', 6500, 'admin_bulk_editor'), (30, 15, 'current', 6500, 'admin_csv_import'), (31, 15, 'sale', 9100, 'db_trigger'), (32, 15, 'current', 9100, 'db_trigger'),
   (33, 10, 'current', 0, 'db_trigger'), (34, 10, 'current', 6500, 'db_trigger'), (35, 10, 'current', 5000, 'db_trigger'), (36, 10, 'current', 12500, 'db_trigger'), (37, 9, 'current', 4000, 'db_trigger'), (38, 17, 'current', 3000, 'db_trigger'),
-  (39, 18, 'current', 4500, 'db_trigger'), (40, 19, 'current', 2200, 'dealer_input'), (41, 19, 'asking', 2200, 'db_trigger'), (42, 20, 'current', 1700, 'db_trigger')) x (i, n, t, v, s);
+  (39, 18, 'current', 4500, 'db_trigger'), (40, 19, 'current', 2200, 'dealer_input'), (41, 19, 'asking', 2200, 'db_trigger'), (42, 20, 'current', 1700, 'db_trigger'), (43, 21, 'current', 1900, 'db_trigger')) x (i, n, t, v, s);
 UPDATE public.vehicle_price_history SET created_at = now() - interval '30 days' WHERE id IN ('d0000000-0000-0000-0000-000000000018', 'd0000000-0000-0000-0000-000000000022');
+-- What was logged a week and a month ago: a purchase and the script's own rows, which no figure of a segment may count, and an asking price, which it does.
+INSERT INTO public.vehicle_price_history (vehicle_id, price_type, value, source, as_of) SELECT c(n), t, v, s, now() - make_interval(days => d) FROM (VALUES (4, 'purchase', 9000, 'db_trigger', 10), (4, 'purchase', 9000, 'db_trigger', 35),
+  (7, 'current', 3000, 'expert_agent', 10), (7, 'current', 3000, 'expert_agent', 35), (13, 'asking', 10000, 'db_trigger', 10), (13, 'asking', 9000, 'db_trigger', 35)) x (n, t, v, s, d);
+INSERT INTO public.market_segments (id, name, makes) VALUES ('5e000000-0000-0000-0000-000000000001', 'one make', ARRAY['Ford']);
+-- Public estimates and the score each gives the shown value, on the estimate and on the car. c1, c2 and c7 lose the value; c2's own row knows no score, c7 has no estimate. c3 keeps a value its owner
+-- typed and c11 one that nobody can place. c5 has an estimate without a score.
+INSERT INTO public.nuke_estimates (vehicle_id, estimated_value, value_low, value_high, confidence_score, price_tier, signal_weights, model_version, deal_score, deal_score_label)
+SELECT c(n), v, v, v, 50, 'mid', '{}', 'v1', s, l FROM (VALUES (1, 25000, 20, 'plus_2'), (2, 32500, 20, 'plus_2'), (3, 20000, 25, 'plus_3'), (5, 6000, NULL, NULL), (11, 25000, 20, 'plus_2'), (21, 2000, 5, 'plus_1')) x (n, v, s, l);
+UPDATE public.vehicles v SET deal_score = s FROM (VALUES (1, 20), (3, 25), (7, 11), (11, 20), (21, 5)) x (n, s) WHERE v.id = c(x.n);
+UPDATE public.vehicles SET auction_outcome = CASE WHEN id = c(14) THEN 'reserve_not_met' ELSE 'unknown' END;
+INSERT INTO public.receipts (vehicle_id, vendor_name, receipt_date, total_amount) VALUES (c(1), 'a parts shop', '2024-04-01', 700), (c(2), 'a parts shop', '2024-05-01', 600), (c(2), 'a parts shop', NULL, 50);
 INSERT INTO public.field_evidence (vehicle_id, field_name, proposed_value, source_type) VALUES (c(3), 'current_value', '$15,000', 'user_input_verified'), (c(2), 'current_value', '26,500', 'user_input_verified'), (c(2), 'asking_price', '26000', 'user_input_verified'),
   (c(1), 'current_value', '20000', 'expert_agent'), (c(7), 'current_value', 'about seven', 'user_input_verified'), (c(9), 'current_value', '$ 4,000', 'user_input'), (c(4), 'current_value', '20000', 'user_input_verified'), (c(16), 'current_value', '10,500', 'user_input'),
   (c(17), 'current_value', '3000', 'user_input'), (c(18), 'current_value', '$4,500', 'user_input_verified');
@@ -77,8 +91,9 @@ INSERT INTO public.discovered_vehicles (user_id, vehicle_id, relationship_type) 
 INSERT INTO public.vehicle_user_permissions (user_id, vehicle_id, role, granted_by) VALUES ('a3000000-0000-0000-0000-000000000003', c(2), 'previously_owned', 'a3000000-0000-0000-0000-000000000003'),
   ('a1000000-0000-0000-0000-000000000001', c(1), 'owner', 'ad000000-0000-0000-0000-000000000001');
 INSERT INTO public.business_ownership (business_id, owner_id) VALUES ('0a000000-0000-0000-0000-000000000003', 'a3000000-0000-0000-0000-000000000003'), ('0a000000-0000-0000-0000-000000000001', 'a1000000-0000-0000-0000-000000000001');
-INSERT INTO public.organization_vehicles (organization_id, vehicle_id, relationship_type, cost_basis, start_date) SELECT o::uuid, c(n), 'owner', basis, '2025-06-01' FROM (VALUES
-  ('0a000000-0000-0000-0000-000000000003', 1, NULL), ('0a000000-0000-0000-0000-000000000003', 2, 555), ('0a000000-0000-0000-0000-000000000001', 1, NULL)) x (o, n, basis);
+INSERT INTO public.organization_vehicles (organization_id, vehicle_id, relationship_type, cost_basis, start_date) SELECT o::uuid, c(n), 'owner', basis, day::date FROM (VALUES
+  ('0a000000-0000-0000-0000-000000000003', 1, NULL, '2025-06-01'), ('0a000000-0000-0000-0000-000000000003', 2, 555, '2025-06-01'), ('0a000000-0000-0000-0000-000000000003', 3, NULL, NULL),
+  ('0a000000-0000-0000-0000-000000000001', 1, NULL, '2025-06-01'), ('0a000000-0000-0000-0000-000000000001', 15, NULL, NULL)) x (o, n, basis, day);
 
 -- What a person reads of a car: its valuations and its logged prices, each as method or source and amount; and the valuation the car page shows.
 CREATE FUNCTION public.t_reads(p_who text, p_car uuid) RETURNS text LANGUAGE plpgsql AS $$ DECLARE v text; h text; BEGIN
@@ -105,7 +120,18 @@ CREATE FUNCTION public.t_garage(p_who text) RETURNS text LANGUAGE sql AS $$ SELE
 CREATE FUNCTION public.t_recon(p_who text) RETURNS text LANGUAGE sql AS $$ SELECT t_may(p_who, 'SELECT (SELECT string_agg(split_part(x, '' '', 2), '', '') FROM regexp_split_to_table(r.note, '' \| '') x) FROM get_user_reconciliation(NULL, ''vehicles'') r') || ' | '
   || t_may(p_who, 'SELECT string_agg(coalesce(e ->> ''purchase_on_row_unsourced'', ''-''), '', '' ORDER BY e ->> ''vehicle_id'') FROM get_user_reconciliation(NULL, ''books'') r, jsonb_array_elements(r.examples) e') $$;
 CREATE FUNCTION public.t_shop(p_who text, p_org text) RETURNS text LANGUAGE sql AS $$ SELECT t_may(p_who, format('SELECT string_agg(concat_ws('' '', right(s.vehicle_id::text, 2), s.details #>> ''{held,cost_basis}'', s.details #>> ''{held,cost_basis_source}'',
-  s.details #>> ''{held,acquired_on}'', CASE WHEN s.details -> ''missing'' ? ''purchase_price'' THEN ''unknown'' END), '', '' ORDER BY s.vehicle_id) FROM shop_priorities_read(now(), %L) s', p_org)) $$;
+  s.details #>> ''{held,acquired_on}'', CASE WHEN s.details -> ''missing'' ? ''purchase_price'' THEN ''unknown'' END,
+  CASE WHEN s.details -> ''missing'' ? ''acquisition_date'' THEN ''no day'' END), '', '' ORDER BY s.vehicle_id) FROM shop_priorities_read(now(), %L) s', p_org)) $$;
+-- The curve of what went into a car: how many points, the purchase with its day and amount or the note in its place, and every point.
+CREATE FUNCTION public.t_curve(p_who text, p_car uuid) RETURNS text LANGUAGE sql AS $$ SELECT t_may(p_who, format('SELECT CASE WHEN t IS NOT NULL THEN concat_ws('' '', t ->> ''n_points'', t #>> ''{baseline,date}'', t #>> ''{baseline,delta}'', t #>> ''{baseline,note}'')
+  || '' | '' || coalesce((SELECT string_agg(concat_ws('' '', p ->> ''kind'', p ->> ''date'', p ->> ''delta''), '', '') FROM jsonb_array_elements(t -> ''points'') p), '''') END FROM get_vehicle_investment_timeline(%L) t', p_car)) $$;
+-- A segment as a visitor asks for it: its cars, and by how much they are worth more than a week and a month ago; and the same worked out here from the rows that may count.
+CREATE FUNCTION public.t_segment() RETURNS text LANGUAGE sql AS $$ SELECT t_may('visitor', 'SELECT concat_ws('' '', s.vehicle_count, s.market_cap_usd, s.change_7d_pct, s.change_30d_pct) FROM market_segment_stats(''5e000000-0000-0000-0000-000000000001'') s') $$;
+CREATE FUNCTION public.t_segment_from(p_week numeric, p_month numeric) RETURNS text LANGUAGE sql AS $$ SELECT concat_ws(' ', count(*), sum(v.current_value)::numeric(15,2), round(-p_week / (sum(v.current_value) + p_week) * 100, 2),
+  round(-p_month / (sum(v.current_value) + p_month) * 100, 2)) FROM vehicles v WHERE v.is_public AND v.current_value > 0 $$;
+-- The stored sums, refreshed by the service role and read by a visitor.
+CREATE FUNCTION public.t_stored() RETURNS jsonb LANGUAGE plpgsql AS $$ DECLARE v jsonb; BEGIN
+  PERFORM t_be('service'); PERFORM refresh_portfolio_stats_cache(); PERFORM t_be('visitor'); SELECT to_jsonb(p) - 'updated_at' INTO v FROM portfolio_stats_cache p; PERFORM set_config('role', 'none', true); RETURN v; END $$;
 -- The three sums over all public cars, as a visitor asks for them; the clock and the day are left out.
 CREATE FUNCTION public.t_sums() RETURNS jsonb LANGUAGE sql AS $$ SELECT t_may('visitor', 'SELECT jsonb_build_object(''days'', (SELECT to_jsonb(d) - ''date'' FROM get_daily_value_trends(0) d), ''in'', (SELECT to_jsonb(d) - ''date'' FROM get_daily_import_trends(0) d),
   ''all'', calculate_portfolio_value_server() - ''calculated_at'')')::jsonb $$;
@@ -116,7 +142,8 @@ COMMENT ON FUNCTION public.correct_vehicle_purchase_provenance(jsonb, text, text
   'Sanctioned writer for vehicles.purchase_price/purchase_date/purchase_location. Cited (source.ref), expected-value guarded, audited in provenance_metadata.purchase_provenance_corrections. Service role only.';
 CREATE TABLE public.t_texts AS SELECT p.oid::regprocedure::text AS f, pg_get_functiondef(p.oid) AS d, coalesce(obj_description(p.oid), '') AS said FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
    AND p.proname IN ('get_vehicle_profile_data', 'correct_vehicle_purchase_provenance', 'get_vehicle_summary', 'get_user_garage', 'get_user_reconciliation', 'shop_priorities_read', 'get_daily_value_trends',
-                     'get_daily_import_trends', 'calculate_portfolio_value_server', 'recalculate_vehicle_value_from_evidence');
+                     'get_daily_import_trends', 'calculate_portfolio_value_server', 'recalculate_vehicle_value_from_evidence', 'refresh_portfolio_stats_cache', 'market_segment_stats',
+                     'get_vehicle_investment_timeline');
 CREATE TABLE public.t_rules AS SELECT tablename, policyname, permissive, cmd, roles::text AS roles, qual FROM pg_policies WHERE schemaname = 'public';
 
 SELECT public.t_assert(public.t_reads('visitor', c(1)) = 'expert_agent_v1 20000 | expert_agent current 20000, db_trigger current 20000, backfill_vehicles current 18000, dealer_input current 20000, db_trigger current 21000', 'before: a visitor reads what was paid: ' || public.t_reads('visitor', c(1)));
@@ -125,12 +152,20 @@ SELECT public.t_assert(public.t_may('visitor', format('SELECT x.%I::numeric::int
 SELECT public.t_assert(public.t_may('visitor', format('SELECT s.total_investment FROM public.get_vehicle_summary(%L) s', c(1))) = '700', 'before: the summary says what was spent');
 SELECT public.t_assert(public.t_garage('stranger') = '01 20000, 02 20000, 07 7000' AND public.t_garage('owner') = '01 20000', 'before: a garage gives what was paid: ' || public.t_garage('stranger') || '; ' || public.t_garage('owner'));
 SELECT public.t_assert(public.t_recon('stranger') = '20000, 7100 | 20000.00, 7000.00', 'before: and a reconciliation: ' || public.t_recon('stranger'));
-SELECT public.t_assert(public.t_shop('stranger', '0a000000-0000-0000-0000-000000000003') = '01 20000.00 vehicles.purchase_price 2024-03-01, 02 555 organization_vehicles.cost_basis 2025-06-01', 'before: and a shop: ' || public.t_shop('stranger', '0a000000-0000-0000-0000-000000000003'));
+SELECT public.t_assert(public.t_shop('stranger', '0a000000-0000-0000-0000-000000000003') = '01 20000.00 vehicles.purchase_price 2024-03-01, 02 555 organization_vehicles.cost_basis 2025-06-01, 03 15000.00 vehicles.purchase_price no day',
+  'before: and a shop: ' || public.t_shop('stranger', '0a000000-0000-0000-0000-000000000003'));
 SELECT public.t_assert(public.t_may('visitor', format('SELECT v.current_value::int || '' '' || (v.value_breakdown ->> ''purchase_price'') FROM public.vehicles v WHERE v.id = %L', c(n))) = '10500 10000.00', 'before: the trigger makes a value of it and writes it down') FROM unnest(ARRAY[12, 16]) n;
 CREATE TABLE public.t_sum AS SELECT public.t_sums() AS s, (SELECT sum(v.purchase_price) FROM public.vehicles v WHERE v.is_public) AS paid,
   (SELECT sum(v.purchase_price) FROM public.vehicles v WHERE v.is_public AND coalesce(nullif(v.sale_price, 0), nullif(v.asking_price, 0), nullif(v.current_value, 0)) IS NULL) AS only_paid;
 SELECT public.t_assert(only_paid > 0 AND (s #>> '{days,daily_cost_value}')::numeric = paid AND (s #>> '{all,value_cost_total}')::numeric = paid AND (s #>> '{days,daily_total_value}')::numeric = public.t_else() + only_paid
    AND (s #>> '{in,import_value}')::numeric = public.t_else() + only_paid AND (s #>> '{all,total_value}')::numeric = public.t_else() + only_paid, 'before: the sums count it: ' || s::text) FROM public.t_sum;
+CREATE TABLE public.t_kept AS SELECT public.t_stored() AS s;
+SELECT public.t_assert((k.s ->> 'total_value')::numeric = public.t_else() + b.only_paid, 'before: so do the stored ones: ' || k.s::text) FROM public.t_kept k, public.t_sum b;
+SELECT public.t_assert(public.t_segment() = public.t_segment_from(200 - 4100 - 2000, 200 - 4100 - 3000), 'before: a segment compares with what was paid: ' || public.t_segment() || '; ' || public.t_segment_from(200 - 4100 - 2000, 200 - 4100 - 3000));
+SELECT public.t_assert(public.t_curve('visitor', c(1)) = '2 2024-03-01 | purchase 2024-03-01, parts 2024-04-01' AND public.t_curve('visitor', c(2)) = '2 2024-05-01 | purchase 2024-05-01, parts 2024-05-01',
+  'before: the curve gives a visitor the day: ' || public.t_curve('visitor', c(1)) || '; ' || public.t_curve('visitor', c(2)));
+SELECT public.t_assert(public.t_may('visitor', format('SELECT v.deal_score || '' '' || e.deal_score || '' '' || round(e.estimated_value * (1 - e.deal_score / 100), 2) FROM public.vehicles v JOIN public.nuke_estimates e ON e.vehicle_id = v.id WHERE v.id = %L', c(1))) = '20.00 20.00 20000.00',
+  'before: an estimate and its score give the value back');
 -- compute_vehicle_value writes its own breakdown over the trigger's, as it does live.
 UPDATE public.vehicles SET value_breakdown = '{}' WHERE id IN (c(12), c(16));
 
@@ -192,7 +227,7 @@ SELECT public.t_assert(count(*) > 2, 'the writer was looked at after each step')
 SELECT public.t_assert(count(*) FILTER (WHERE may) <= 1 AND NOT bool_or(may) FILTER (WHERE n > 1), 'no step leaves the writer open') FROM public.t_steps;
 SELECT public.t_assert(NOT has_function_privilege('anon', f, 'EXECUTE') AND NOT has_function_privilege('authenticated', f, 'EXECUTE') AND has_function_privilege('service_role', f, 'EXECUTE'), 'only the service role calls the writer')
   FROM (VALUES ('public.retire_purchase_copies(uuid[],jsonb,text,text,boolean)'::regprocedure)) x (f);
-SELECT public.t_assert(p.prosecdef AND p.proconfig = ARRAY['search_path=public, pg_temp'], 'the writer works as its owner, on a fixed path') FROM pg_proc p WHERE p.proname = 'retire_purchase_copies';
+SELECT public.t_assert(p.prosecdef AND p.proconfig = ARRAY['search_path=public, pg_temp', 'lock_timeout=2s'], 'the writer works as its owner, on a fixed path, and does not wait long') FROM pg_proc p WHERE p.proname = 'retire_purchase_copies';
 
 -- The rows. A stranger with an account is a stranger; the car's people, the one who made its page and an administrator read all of it.
 SELECT public.t_assert(public.t_reads(w, c(1)) = 'no valuation | db_trigger current 20000, backfill_vehicles current 18000, dealer_input current 20000, db_trigger current 21000', w || ' reads neither the valuation nor what it logged: ' || public.t_reads(w, c(1)))
@@ -211,8 +246,16 @@ SELECT public.t_assert(public.t_garage(w) = '01 20000', w || ' reads it in the g
 SELECT public.t_assert(public.t_may('service', 'SELECT string_agg(coalesce(g.purchase_price::int::text, ''-''), '', '' ORDER BY g.vehicle_id) FROM get_user_garage(''a3000000-0000-0000-0000-000000000003'') g') = '20000, 20000, 7000', 'the service role reads any garage whole');
 SELECT public.t_assert(public.t_recon('stranger') = ', 9900 | -, -', 'a stranger''s reconciliation: the newest valuation a stranger may read, and no price: ' || public.t_recon('stranger'));
 SELECT public.t_assert(public.t_recon(w) = '20000 | 20000.00', w || ' reads both: ' || public.t_recon(w)) FROM unnest(ARRAY['creator', 'admin']) w;
-SELECT public.t_assert(public.t_shop('stranger', '0a000000-0000-0000-0000-000000000003') = '01 2025-06-01 unknown, 02 555 organization_vehicles.cost_basis 2025-06-01', 'a stranger''s shop: ' || public.t_shop('stranger', '0a000000-0000-0000-0000-000000000003'));
-SELECT public.t_assert(public.t_shop('owner', '0a000000-0000-0000-0000-000000000001') = '01 20000.00 vehicles.purchase_price 2024-03-01', 'the owner''s shop: ' || public.t_shop('owner', '0a000000-0000-0000-0000-000000000001'));
+SELECT public.t_assert(public.t_shop('stranger', '0a000000-0000-0000-0000-000000000003') = '01 2025-06-01, 02 555 organization_vehicles.cost_basis 2025-06-01, 03', 'a stranger''s shop, which calls nothing missing that is only not its own: ' || public.t_shop('stranger', '0a000000-0000-0000-0000-000000000003'));
+SELECT public.t_assert(public.t_shop('owner', '0a000000-0000-0000-0000-000000000001') = '01 20000.00 vehicles.purchase_price 2024-03-01, 15 unknown no day', 'the owner''s shop, and what is missing there: ' || public.t_shop('owner', '0a000000-0000-0000-0000-000000000001'));
+-- The curve: the purchase and its day for the car's people, and for everybody else the same words whether a price is known or not. Receipts stay.
+SELECT public.t_assert(public.t_curve(w, c(1)) = '1 What was paid for a car is for its own people. | parts 2024-04-01' AND public.t_curve(w, c(2)) = '1 What was paid for a car is for its own people. | parts 2024-05-01'
+   AND public.t_curve(w, c(10)) = '0 What was paid for a car is for its own people. | ' AND public.t_curve(w, c(6)) = 'nothing', w || ' reads no purchase in the curve: ' || public.t_curve(w, c(1)) || '; ' || public.t_curve(w, c(2)) || '; ' || public.t_curve(w, c(10)))
+  FROM unnest(ARRAY['visitor', 'stranger']) w;
+SELECT public.t_assert(public.t_curve(w, c(1)) = '2 2024-03-01 20000.00 | purchase 2024-03-01 20000.00, parts 2024-04-01 700.00' AND public.t_curve(w, c(2)) = '2 2024-05-01 20000.00 | purchase 2024-05-01 20000.00, parts 2024-05-01 600.00'
+   AND public.t_curve(w, c(10)) = '0 No purchase_price or no dated receipt to anchor a baseline. | ', w || ' reads it whole: ' || public.t_curve(w, c(1)) || '; ' || public.t_curve(w, c(10))) FROM unnest(ARRAY['owner', 'creator', 'admin']) w;
+SELECT public.t_assert(public.t_segment() = public.t_segment_from(-2000, -3000), 'a segment counts neither what was paid nor what the script logged: ' || public.t_segment() || '; ' || public.t_segment_from(-2000, -3000));
+SELECT public.t_assert((n ->> 'total_value')::numeric = public.t_else() AND n - 'total_value' = k.s - 'total_value', 'the stored sums count it for nothing, and nothing else has changed: ' || n::text) FROM (SELECT public.t_stored() AS n) x, public.t_kept k;
 -- The sums: what was paid is gone from them, and nothing else has changed.
 SELECT public.t_assert((n #>> '{days,daily_cost_value}')::numeric = 0 AND (n #>> '{days,cumulative_cost_value}')::numeric = 0 AND (n #>> '{all,value_cost_total}')::numeric = 0 AND (n #>> '{days,daily_total_value}')::numeric = public.t_else()
    AND (n #>> '{in,import_value}')::numeric = public.t_else() AND (n #>> '{all,total_value}')::numeric = public.t_else()
@@ -238,13 +281,14 @@ SELECT public.t_assert(NOT has_function_privilege(r, 'public.get_vehicle_summary
 SELECT public.t_assert(public.t_may('service', format('SELECT s.total_investment FROM public.get_vehicle_summary(%L) s', c(1))) = '700', 'the service role keeps the summary');
 
 -- The watch: the first two lines find rows and nobody reads them; the last two ring until the writer has run. The page's copy of the rules is recorded with the live hash.
-SELECT public.t_assert(public.t_line(83) = '10 looked at, 0 read' AND public.t_line(84) = '1 looked at, 0 read', 'the lines on the rows are quiet: ' || public.t_line(83) || '; ' || public.t_line(84));
-SELECT public.t_assert(public.t_line(85) = '7 looked at, 10 read' AND public.t_line(86) = '1 looked at, 2 read', 'the lines on the cars ring: ' || public.t_line(85) || '; ' || public.t_line(86));
+SELECT public.t_assert(public.t_line(83) = '10 looked at, 0 read' AND public.t_line(84) = '3 looked at, 0 read', 'the lines on the rows are quiet: ' || public.t_line(83) || '; ' || public.t_line(84));
+SELECT public.t_assert(public.t_line(85) = '8 looked at, 12 read' AND public.t_line(86) = '1 looked at, 2 read' AND public.t_line(88) = '0 looked at, 0 read', 'the lines on the cars ring, and the one on scores finds none without a value: '
+  || public.t_line(85) || '; ' || public.t_line(86) || '; ' || public.t_line(88));
 SELECT public.t_assert(count(*) = 1 AND bool_and(c.recorded_hash = h.policy_hash AND c.active AND h.policies = 2), 'the page''s copy of the rules is recorded')
   FROM public.private_row_policy_copies c, LATERAL public.private_row_policy_hash(c.relation, c.policy_filter) h WHERE c.reader = 'get_vehicle_profile_data(uuid)' AND c.relation = 'vehicle_valuations';
 CREATE FUNCTION public.t_left() RETURNS text LANGUAGE plpgsql AS $$ DECLARE a bigint; b bigint; BEGIN
   EXECUTE (SELECT d.count_sql FROM done_checks d WHERE d.key = 'paid-facts-patches-in-place') INTO a, b; RETURN a || ' of ' || b; END $$;
-SELECT public.t_assert(public.t_left() = '0 of 14', 'the daily count: ' || public.t_left());
+SELECT public.t_assert(public.t_left() = '0 of 17', 'the daily count: ' || public.t_left());
 
 -- The corrector: old and new are kept with the reason, by whom and from what, and nothing of it stays on the car. It needs neither a reason nor a name, as before.
 CREATE TABLE public.t_answer (n text PRIMARY KEY, a jsonb);
@@ -262,6 +306,7 @@ UPDATE public.vehicles SET purchase_price = 9000 WHERE id = c(4);
 DELETE FROM public.superseded_rows;
 CREATE TABLE public.t_before AS SELECT v.id, to_jsonb(v) - 'updated_at' AS row FROM public.vehicles v;
 CREATE TABLE public.t_history AS SELECT h.id, to_jsonb(h) AS row FROM public.vehicle_price_history h;
+CREATE TABLE public.t_estimates AS SELECT e.id, to_jsonb(e) AS row FROM public.nuke_estimates e;
 
 -- The writer says no without a source, a reason, a name or a number of cars it can hold.
 CREATE FUNCTION public.t_retire(p_ids uuid[], p_dry boolean DEFAULT true, p_source jsonb DEFAULT '{"ref": "contract"}', p_reason text DEFAULT 'a test of the writer', p_by text DEFAULT 'tester') RETURNS jsonb LANGUAGE plpgsql AS $$ DECLARE v jsonb; BEGIN
@@ -270,85 +315,111 @@ SELECT public.t_assert(jsonb_typeof(public.t_retire(ids, false, s::jsonb, r, b))
   (ARRAY[c(1)], '{}', 'a reason', 'me', 'no source'), (ARRAY[c(1)], '{"ref": "x"}', ' ', 'me', 'no reason'), (ARRAY[c(1)], '{"ref": "x"}', 'a reason', '', 'no name'), ('{}', '{"ref": "x"}', 'a reason', 'me', 'no car'),
   (array_fill(c(1), ARRAY[51]), '{"ref": "x"}', 'a reason', 'me', 'too many cars')) x (ids, s, r, b, what);
 
--- A trigger puts one car's value back, as some guard on the live table might; another refuses a car and says the amount in its message.
-CREATE FUNCTION public.t_put_back() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = c(8) THEN NEW.current_value := OLD.current_value; END IF; RETURN NEW; END $$;
+-- Somebody else is writing one of two cars: that one is refused after two seconds, and the other goes on.
+CREATE EXTENSION dblink;
+SELECT dblink_connect('other', format('host=%s port=%s dbname=%s user=%s', CASE WHEN current_setting('unix_socket_directories') = '' THEN 'localhost' ELSE split_part(current_setting('unix_socket_directories'), ',', 1) END,
+  current_setting('port'), current_database(), current_user));
+SELECT dblink_exec('other', 'BEGIN');
+SELECT dblink_exec('other', format('UPDATE public.vehicles SET updated_at = now() WHERE id = %L', c(1)));
+INSERT INTO public.t_answer SELECT 'locked', public.t_retire(ARRAY[c(1), c(2), c(99)]);
+SELECT dblink_exec('other', 'ROLLBACK');
+SELECT dblink_disconnect('other');
+SELECT public.t_assert(a - 'changed' = jsonb_build_object('dry_run', true, 'cars', 1, 'missing', jsonb_build_array(c(99)), 'refused', jsonb_build_array(jsonb_build_object('vehicle_id', c(1), 'because', '55P03 retire_purchase_copies')))
+   AND a #>> '{changed,0,vehicle_id}' = c(2)::text, 'a car somebody else is writing: ' || a::text) FROM public.t_answer WHERE n = 'locked';
+
+-- A trigger puts one car's value back and another's score, as some guard on the live table might; another refuses a car and says the amount in its message.
+CREATE FUNCTION public.t_put_back() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = c(8) THEN NEW.current_value := OLD.current_value; END IF;
+  IF NEW.id = c(21) THEN NEW.deal_score := OLD.deal_score; END IF; RETURN NEW; END $$;
 CREATE TRIGGER t_put_back BEFORE UPDATE OF current_value ON public.vehicles FOR EACH ROW EXECUTE FUNCTION public.t_put_back();
 CREATE FUNCTION public.t_no() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = c(20) THEN RAISE EXCEPTION 'not without the %', OLD.current_value; END IF; RETURN NEW; END $$;
 CREATE TRIGGER t_no BEFORE UPDATE OF current_value ON public.vehicles FOR EACH ROW EXECUTE FUNCTION public.t_no();
-INSERT INTO public.t_answer SELECT 'dry', public.t_retire(array_agg(c(n)) || ARRAY[c(99), NULL, c(1)]) FROM generate_series(1, 20) n WHERE n <> 14;
-SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM public.superseded_rows) AND (SELECT count(*) FROM public.vehicles v JOIN public.t_before b USING (id) WHERE to_jsonb(v) - 'updated_at' = b.row) = 20
+INSERT INTO public.t_answer SELECT 'dry', public.t_retire(array_agg(c(n)) || ARRAY[c(99), NULL, c(1)]) FROM generate_series(1, 22) n WHERE n <> 14;
+SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM public.superseded_rows) AND (SELECT count(*) FROM public.vehicles v JOIN public.t_before b USING (id) WHERE to_jsonb(v) - 'updated_at' = b.row) = 22
+   AND (SELECT count(*) FROM public.nuke_estimates e JOIN public.t_estimates b USING (id) WHERE to_jsonb(e) = b.row) = 6
    AND (SELECT count(*) FROM public.vehicle_price_history h JOIN public.t_history b USING (id) WHERE to_jsonb(h) = b.row) = (SELECT count(*) FROM public.t_history), 'a dry run leaves nothing');
 INSERT INTO public.t_answer SELECT 'null', public.t_retire(ARRAY[c(1)], NULL);
 SELECT public.t_assert((a ->> 'dry_run')::boolean AND (a ->> 'cars')::int = 1 AND NOT EXISTS (SELECT 1 FROM public.superseded_rows), 'not saying is a dry run') FROM public.t_answer WHERE n = 'null';
-INSERT INTO public.t_answer SELECT 'real', public.t_retire(array_agg(c(n)) || ARRAY[c(99), NULL, c(1)], false) FROM generate_series(1, 20) n WHERE n <> 14;
+INSERT INTO public.t_answer SELECT 'real', public.t_retire(array_agg(c(n)) || ARRAY[c(99), NULL, c(1)], false) FROM generate_series(1, 22) n WHERE n <> 14;
 SELECT public.t_assert(d.a - 'dry_run' = r.a - 'dry_run' AND (d.a ->> 'dry_run')::boolean AND NOT (r.a ->> 'dry_run')::boolean, 'a dry run finds what a real run finds: ' || d.a::text || ' against ' || r.a::text) FROM public.t_answer d, public.t_answer r WHERE d.n = 'dry' AND r.n = 'real';
 SELECT public.t_assert(a - 'dry_run' = jsonb_build_object('cars', 9, 'missing', jsonb_build_array(c(99)), 'refused', jsonb_build_array(jsonb_build_object('vehicle_id', c(8), 'because', 'a trigger put the figure back'),
-      jsonb_build_object('vehicle_id', c(20), 'because', 'P0001 t_no')),
-    'changed', (SELECT jsonb_agg(jsonb_build_object('vehicle_id', c(n), 'current_value', worth, 'corrections', kept, 'history', logged) ORDER BY n) FROM (VALUES (1, true, true, 2), (2, true, false, 2), (3, false, false, 1), (5, true, false, 1),
-      (6, true, false, 1), (7, true, false, 1), (11, false, true, 0), (12, true, false, 1), (15, false, false, 1)) x (n, worth, kept, logged))), 'the answer: ' || a::text) FROM public.t_answer WHERE n = 'real';
-SELECT public.t_assert(a::text !~ '(18000|20000|26000|15000|17000|8000|7100|4000|21500|10300|10500|12000|6500|5000|6000|3000|3300|4500|2200|1700|9100|9900)', 'no amount in the answer') FROM public.t_answer WHERE n = 'real';
+      jsonb_build_object('vehicle_id', c(20), 'because', 'P0001 t_no'), jsonb_build_object('vehicle_id', c(21), 'because', 'a trigger put the figure back')),
+    'changed', (SELECT jsonb_agg(jsonb_build_object('vehicle_id', c(n), 'current_value', worth, 'deal_score', score, 'corrections', kept, 'history', logged) ORDER BY n) FROM (VALUES (1, true, true, true, 2), (2, true, true, false, 3),
+      (3, false, false, false, 1), (5, true, false, false, 1), (6, true, false, false, 1), (7, true, true, false, 1), (11, false, false, true, 0), (12, true, false, false, 1), (15, false, false, false, 1)) x (n, worth, score, kept, logged))), 'the answer: ' || a::text) FROM public.t_answer WHERE n = 'real';
+SELECT public.t_assert(a::text !~ '(18000|20000|26000|15000|17000|8000|7100|4000|21500|10300|10500|12000|6500|5000|6000|3000|3300|4500|2200|1700|1900|9100|9900)', 'no amount in the answer') FROM public.t_answer WHERE n = 'real';
 
--- On the cars: the value a valuation or the trigger set is gone; what a person typed, what stood there before the valuation came to the same or nobody can place stays; and
+-- On the cars: the value a valuation or the trigger set is gone and its score with it; what a person typed, what stood there before the valuation came to the same or nobody can place stays; and
 -- nothing else changed.
-SELECT public.t_assert((to_jsonb(v) - 'updated_at') = b.row || CASE WHEN b.id IN (c(1), c(2), c(5), c(6), c(7), c(12)) THEN '{"current_value": null}'::jsonb ELSE '{}' END
+SELECT public.t_assert((to_jsonb(v) - 'updated_at') = b.row || CASE WHEN b.id IN (c(1), c(2), c(5), c(6), c(7), c(12)) THEN '{"current_value": null, "deal_score": null}'::jsonb ELSE '{}' END
      || CASE b.id WHEN c(1) THEN '{"provenance_metadata": {"lot": "7"}}'::jsonb WHEN c(11) THEN '{"provenance_metadata": {}}' ELSE '{}' END, 'the car afterwards: ' || v.id) FROM public.vehicles v JOIN public.t_before b USING (id);
--- In the history: what the trigger on vehicles logged of it is gone, the sum of the trigger on timeline rows included. Other prices, what stays on the car, the same figure from a
--- month before the valuation, a sum from fewer timeline rows than there are now, a dealer's own entry and the valuation's rows stay, the last closed by the rule.
+-- The estimates: the score and its words are gone where the value is, the estimate itself stays, and the score of a value that stays stands.
+SELECT public.t_assert(count(*) = 6 AND bool_and(to_jsonb(e) = b.row || CASE WHEN e.vehicle_id IN (c(1), c(2)) THEN '{"deal_score": null, "deal_score_label": null}'::jsonb ELSE '{}' END), 'the estimates afterwards') FROM public.nuke_estimates e JOIN public.t_estimates b USING (id);
+SELECT public.t_assert(public.t_may('visitor', format('SELECT concat_ws('' '', v.deal_score, e.deal_score, e.deal_score_label, e.estimated_value) FROM public.vehicles v JOIN public.nuke_estimates e ON e.vehicle_id = v.id WHERE v.id = %L', c(n))) = says, 'a visitor reads of c' || n)
+  FROM (VALUES (1, '25000.00'), (3, '25.00 25.00 plus_3 20000.00'), (11, '20.00 20.00 plus_2 25000.00')) x (n, says);
+-- In the history: what the trigger on vehicles logged of it is gone, whenever that was, the sum of the trigger on timeline rows included. Other prices, the log of a value that stays, a sum
+-- from fewer timeline rows than there are now, a dealer's own entry and the valuation's rows stay, the last closed by the rule.
 CREATE TABLE public.t_gone AS SELECT string_agg(right(b.row ->> 'vehicle_id', 2) || ' ' || (b.row ->> 'value')::numeric::int || ' ' || (b.row ->> 'source'), ', ' ORDER BY b.row ->> 'vehicle_id', (b.row ->> 'value')::numeric) AS rows
   FROM public.t_history b WHERE NOT EXISTS (SELECT 1 FROM public.vehicle_price_history h WHERE h.id = b.id);
-SELECT public.t_assert(rows = '01 18000 backfill_vehicles, 01 20000 db_trigger, 02 20000 db_trigger, 02 26000 db_trigger, 03 17000 db_trigger, 05 5000 db_trigger, 06 6000 db_trigger, 07 7100 db_trigger, 12 10500 db_trigger, 15 6500 db_trigger',
+SELECT public.t_assert(rows = '01 18000 backfill_vehicles, 01 20000 db_trigger, 02 20000 db_trigger, 02 26000 db_trigger, 02 26000 db_trigger, 03 17000 db_trigger, 05 5000 db_trigger, 06 6000 db_trigger, 07 7100 db_trigger, 12 10500 db_trigger, 15 6500 db_trigger',
    'the rows that left the history: ' || rows) FROM public.t_gone;
-SELECT public.t_assert(count(*) = 2, 'the rows of a month before stay') FROM public.vehicle_price_history h WHERE h.id IN ('d0000000-0000-0000-0000-000000000018', 'd0000000-0000-0000-0000-000000000022');
+SELECT public.t_assert(count(*) = 1, 'the log of a value that stood a month before the valuation came to the same stays with it') FROM public.vehicle_price_history h JOIN public.vehicles v ON v.id = h.vehicle_id AND v.current_value = h.value WHERE h.id = 'd0000000-0000-0000-0000-000000000018';
 SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM public.vehicle_price_history h WHERE NOT EXISTS (SELECT 1 FROM public.t_history b WHERE b.id = h.id AND b.row = to_jsonb(h))), 'nothing new was logged and nothing left was changed');
 -- Whole, with who, from what and why.
-SELECT public.t_assert(count(*) = 10 AND bool_and(s.row_data = b.row), 'the history rows are kept whole') FROM public.superseded_rows s JOIN public.t_history b ON b.id = s.row_id WHERE s.source_table = 'vehicle_price_history';
-SELECT public.t_assert(count(*) = 7 AND bool_and(s.row_data = CASE WHEN s.row_id = c(11) THEN '{}' ELSE jsonb_build_object('current_value', b.row -> 'current_value') END
+SELECT public.t_assert(count(*) = 11 AND bool_and(s.row_data = b.row), 'the history rows are kept whole') FROM public.superseded_rows s JOIN public.t_history b ON b.id = s.row_id WHERE s.source_table = 'vehicle_price_history';
+SELECT public.t_assert(count(*) = 7 AND bool_and(s.row_data = CASE WHEN s.row_id = c(11) THEN '{}' ELSE jsonb_strip_nulls(jsonb_build_object('current_value', b.row -> 'current_value', 'deal_score', b.row -> 'deal_score')) END
      || CASE WHEN s.row_id IN (c(1), c(11)) THEN jsonb_build_object('purchase_provenance_corrections', b.row #> '{provenance_metadata,purchase_provenance_corrections}') ELSE '{}' END), 'what left the cars is kept whole')
   FROM public.superseded_rows s JOIN public.t_before b ON b.id = s.row_id WHERE s.source_table = 'vehicles';
-SELECT public.t_assert(count(*) = 17 AND bool_and(asserted_by = 'tester' AND source = '{"ref": "contract"}' AND reason = 'a test of the writer'), 'with who, from what and why') FROM public.superseded_rows;
+SELECT public.t_assert(count(*) = 2 AND bool_and(s.row_data = jsonb_build_object('deal_score', b.row -> 'deal_score', 'deal_score_label', b.row -> 'deal_score_label')), 'the scores are kept with their words')
+  FROM public.superseded_rows s JOIN public.t_estimates b ON b.id = s.row_id WHERE s.source_table = 'nuke_estimates';
+SELECT public.t_assert(count(*) = 20 AND bool_and(asserted_by = 'tester' AND source = '{"ref": "contract"}' AND reason = 'a test of the writer'), 'with who, from what and why') FROM public.superseded_rows;
 SELECT public.t_assert(public.t_may(w, 'SELECT count(*) FROM public.superseded_rows') = 'refused', w || ' reads what was kept') FROM unnest(ARRAY['visitor', 'stranger', 'owner']) w;
--- A second run finds nothing more; once those triggers are gone the last two cars go too; then the watch is quiet.
-SELECT public.t_assert((a ->> 'cars')::int = 0 AND jsonb_array_length(a -> 'refused') = 2, 'a second run finds nothing: ' || a::text) FROM (SELECT public.t_retire(array_agg(c(n)), false) AS a FROM generate_series(1, 20) n WHERE n <> 14) x;
+-- A second run finds nothing more; once those triggers are gone the last three cars go too; then the watch is quiet.
+SELECT public.t_assert((a ->> 'cars')::int = 0 AND jsonb_array_length(a -> 'refused') = 3, 'a second run finds nothing: ' || a::text) FROM (SELECT public.t_retire(array_agg(c(n)), false) AS a FROM generate_series(1, 22) n WHERE n <> 14) x;
 DROP TRIGGER t_put_back ON public.vehicles;
 DROP TRIGGER t_no ON public.vehicles;
-SELECT public.t_assert(a -> 'changed' = (SELECT jsonb_agg(jsonb_build_object('vehicle_id', c(n), 'current_value', true, 'corrections', false, 'history', 1) ORDER BY n) FROM unnest(ARRAY[8, 20]) n), 'the last cars: ' || a::text)
-  FROM (SELECT public.t_retire(ARRAY[c(8), c(20)], false) AS a) x;
-SELECT public.t_assert(public.t_line(85) = '0 looked at, 0 read' AND public.t_line(86) = '0 looked at, 0 read', 'the lines on the cars are quiet: ' || public.t_line(85) || '; ' || public.t_line(86));
+SELECT public.t_assert(a -> 'changed' = (SELECT jsonb_agg(jsonb_build_object('vehicle_id', c(n), 'current_value', true, 'deal_score', n = 21, 'corrections', false, 'history', 1) ORDER BY n) FROM unnest(ARRAY[8, 20, 21]) n), 'the last cars: ' || a::text)
+  FROM (SELECT public.t_retire(ARRAY[c(8), c(20), c(21)], false) AS a) x;
+SELECT public.t_assert(public.t_line(n) = '0 looked at, 0 read', 'the lines on the cars are quiet: ' || n || ': ' || public.t_line(n)) FROM unnest(ARRAY[85, 86, 88]) n;
+-- A score that comes back to a car without a value rings; one beside an asking price does not.
+BEGIN;
+UPDATE public.nuke_estimates SET deal_score = 20 WHERE vehicle_id IN (c(1), c(2));
+UPDATE public.vehicles SET asking_price = 30000 WHERE id = c(2);
+SELECT public.t_assert(public.t_line(88) = '1 looked at, 2 read', 'the line on scores rings: ' || public.t_line(88));
+ROLLBACK;
 SELECT public.t_assert(public.t_reads('visitor', c(1)) = 'no valuation | dealer_input current 20000, db_trigger current 21000', 'what a visitor reads of the first car now: ' || public.t_reads('visitor', c(1)));
 -- A price that is corrected first: the row of the car knows the new one only, and the writer finds what logged the old one by the correction kept in superseded_rows.
 -- Another car that logged the same amount keeps it.
 INSERT INTO public.t_answer SELECT 'fix then retire', public.t_fix(jsonb_build_array(jsonb_build_object('vehicle_id', c(14), 'source', '{"ref": "paper 4"}'::jsonb, 'corrections', '{"purchase_price": {"value": "13000", "expected": "12500"}}'::jsonb)), 'me', 'the wire');
-SELECT public.t_assert(a -> 'changed' = jsonb_build_array(jsonb_build_object('vehicle_id', c(14), 'current_value', false, 'corrections', false, 'history', 1)), 'the corrected car: ' || a::text) FROM (SELECT public.t_retire(ARRAY[c(10), c(14)], false) AS a) x;
+SELECT public.t_assert(a -> 'changed' = jsonb_build_array(jsonb_build_object('vehicle_id', c(14), 'current_value', false, 'deal_score', false, 'corrections', false, 'history', 1)), 'the corrected car: ' || a::text) FROM (SELECT public.t_retire(ARRAY[c(10), c(14)], false) AS a) x;
 SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM public.vehicle_price_history h WHERE h.id = 'd0000000-0000-0000-0000-000000000019') AND (SELECT purchase_price FROM public.vehicles WHERE id = c(14)) = 13000, 'the log of the old price is gone, the new price stands');
 
 -- The daily count sees each function that loses its lines and each relation opened again to either role, one by one.
 DO $$ DECLARE r record; v_now text; BEGIN
   FOR r IN SELECT x.f, x.d FROM t_texts x WHERE x.f NOT LIKE 'get_vehicle_summary%' LOOP
     v_now := pg_get_functiondef(r.f::regprocedure); EXECUTE r.d;
-    PERFORM t_assert(t_left() = '1 of 14', 'the daily count without the lines of ' || r.f || ': ' || t_left()); EXECUTE v_now;
+    PERFORM t_assert(t_left() = '1 of 17', 'the daily count without the lines of ' || r.f || ': ' || t_left()); EXECUTE v_now;
   END LOOP;
   FOR r IN SELECT w.t, a FROM t_working w, unnest(ARRAY['anon', 'authenticated']) a LOOP
     EXECUTE format('GRANT SELECT ON public.%I TO %I', r.t, r.a);
-    PERFORM t_assert(t_left() = '1 of 14', 'the daily count with ' || r.t || ' open to ' || r.a || ': ' || t_left()); EXECUTE format('REVOKE SELECT ON public.%I FROM %I', r.t, r.a);
+    PERFORM t_assert(t_left() = '1 of 17', 'the daily count with ' || r.t || ' open to ' || r.a || ': ' || t_left()); EXECUTE format('REVOKE SELECT ON public.%I FROM %I', r.t, r.a);
   END LOOP;
-  PERFORM t_assert(t_left() = '0 of 14', 'and nothing once all of it is back: ' || t_left());
+  PERFORM t_assert(t_left() = '0 of 17', 'and nothing once all of it is back: ' || t_left());
 END $$;
 
 -- The file again: nothing doubles, every function keeps its patch once. Then the undo, twice: the live texts, rules and grants are back and the watch has forgotten the lines.
 CREATE TABLE public.t_once AS SELECT p.oid::regprocedure::text AS f, pg_get_functiondef(p.oid) AS d FROM pg_proc p WHERE p.proname = 'retire_purchase_copies' OR p.oid IN (SELECT x.f::regprocedure FROM public.t_texts x);
 \ir ../migrations/20261231134700_what_was_paid_stays_with_the_car.sql
-SELECT public.t_assert(count(*) = 11 AND bool_and(pg_get_functiondef(o.f::regprocedure) = o.d), 'a second run of the file changes no text') FROM public.t_once o;
-SELECT public.t_assert((SELECT count(*) FROM public.private_row_probes) = 4 AND (SELECT count(*) FROM public.private_row_policy_copies) = 1 AND (SELECT count(*) FROM public.done_checks) = 1, 'nor doubles a line');
-INSERT INTO public.done_check_runs (key, run_day, left_n, of_n) VALUES ('paid-facts-patches-in-place', current_date, 0, 14);
+SELECT public.t_assert(count(*) = 14 AND bool_and(pg_get_functiondef(o.f::regprocedure) = o.d), 'a second run of the file changes no text') FROM public.t_once o;
+SELECT public.t_assert((SELECT count(*) FROM public.private_row_probes) = 5 AND (SELECT count(*) FROM public.private_row_policy_copies) = 1 AND (SELECT count(*) FROM public.done_checks) = 1, 'nor doubles a line');
+INSERT INTO public.done_check_runs (key, run_day, left_n, of_n) VALUES ('paid-facts-patches-in-place', current_date, 0, 17);
 \ir ../rollbacks/20261231134700_what_was_paid_stays_with_the_car_down.sql
 \ir ../rollbacks/20261231134700_what_was_paid_stays_with_the_car_down.sql
-SELECT public.t_assert(count(*) = 10 AND bool_and(pg_get_functiondef(p.oid) = t.d AND coalesce(obj_description(p.oid), '') = t.said), 'the undo puts the live texts and comments back') FROM public.t_texts t JOIN pg_proc p ON p.oid = t.f::regprocedure;
+SELECT public.t_assert(count(*) = 13 AND bool_and(pg_get_functiondef(p.oid) = t.d AND coalesce(obj_description(p.oid), '') = t.said), 'the undo puts the live texts and comments back') FROM public.t_texts t JOIN pg_proc p ON p.oid = t.f::regprocedure;
 SELECT public.t_assert(NOT EXISTS (SELECT tablename, policyname, permissive, cmd, roles::text, qual FROM pg_policies WHERE schemaname = 'public' EXCEPT SELECT * FROM public.t_rules) AND (SELECT count(*) FROM public.t_rules) = (SELECT count(*) FROM pg_policies WHERE schemaname = 'public'), 'and the live rules');
 SELECT public.t_assert(public.t_may('visitor', format('SELECT x.%I::numeric::int FROM public.%I x WHERE x.vehicle_id = %L', w.col, w.t, c(1))) = '20000', 'and ' || w.t) FROM public.t_working w;
 SELECT public.t_assert(public.t_may('visitor', format('SELECT s.total_investment FROM public.get_vehicle_summary(%L) s', c(1))) = '700', 'and the summary');
 SELECT public.t_assert(NOT EXISTS (SELECT 1 FROM public.private_row_probes) AND NOT EXISTS (SELECT 1 FROM public.private_row_policy_copies) AND NOT EXISTS (SELECT 1 FROM public.done_checks) AND NOT EXISTS (SELECT 1 FROM public.done_check_runs)
    AND to_regprocedure('public.retire_purchase_copies(uuid[],jsonb,text,text,boolean)') IS NULL, 'the watch, the count and the writer are gone');
-SELECT public.t_assert(count(*) = 23, 'what was kept stays kept') FROM public.superseded_rows;
+SELECT public.t_assert(count(*) = 29, 'what was kept stays kept') FROM public.superseded_rows;
 \ir ../migrations/20261231134700_what_was_paid_stays_with_the_car.sql
 SELECT public.t_assert(public.t_page('visitor', c(1)) = 'no valuation' AND public.t_page('owner', c(1)) = '20000', 'and it can be applied again');
 \echo PASS paid facts

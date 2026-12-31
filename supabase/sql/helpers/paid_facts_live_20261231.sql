@@ -1,5 +1,5 @@
 -- Live texts of 2026-12-31 (pg_get_functiondef, pg_policies, pg_get_viewdef) for test_what_was_paid_stays_with_the_car.sql: the corrector of a purchase price, the trigger
--- that logs a car's prices, the trigger on timeline rows, an account's garage, a shop's priorities, the three sums over all public cars, the tie tests, the read rules of the
+-- that logs a car's prices, the trigger on timeline rows, an account's garage, a shop's priorities, the four sums over all public cars, a segment's figures, the curve of what went into a car, the tie tests, the read rules of the
 -- valuations, the price history and the working tables, and the watch's tables. Schema only; no production row is copied. The tables hold the columns these functions name,
 -- with their live types. Two functions stand here in part, word for word, because the rest reads twenty other relations and is not touched: get_vehicle_profile_data with its
 -- header, its answer to an error and the block that reads vehicle_valuations; get_user_reconciliation with its header, its reading of vehicle_valuations and its line on cars.
@@ -16,7 +16,7 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean DEFAULT tru
   uploaded_by uuid, created_by_user_id uuid, make text, model text, year integer, msrp numeric(10,2), purchase_price numeric(10,2), purchase_date date, purchase_location text, current_value numeric(10,2),
   asking_price numeric, sale_price integer, provenance_metadata jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), status text DEFAULT 'active', is_for_sale boolean DEFAULT false,
   sale_status text DEFAULT 'available', sale_date date, auction_outcome text, high_bid integer, winning_bid integer, canonical_sold_price numeric, value_score numeric DEFAULT 0, value_breakdown jsonb DEFAULT '{}',
-  "trim" text, primary_image_url text, profile_origin text, image_count integer NOT NULL DEFAULT 0, nuke_estimate numeric(12,2), nuke_estimate_confidence integer);
+  "trim" text, primary_image_url text, profile_origin text, image_count integer NOT NULL DEFAULT 0, nuke_estimate numeric(12,2), nuke_estimate_confidence integer, deal_score numeric(5,2), location text);
 CREATE TABLE public.vehicle_valuations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL REFERENCES public.vehicles (id), estimated_value numeric NOT NULL, documented_components numeric,
   confidence_score integer, components jsonb, environmental_context jsonb, value_justification text, methodology text, valuation_date timestamptz DEFAULT now(), created_at timestamptz DEFAULT now(),
   evidence_score integer NOT NULL DEFAULT 0, required_evidence jsonb NOT NULL DEFAULT '[]', source_run_id uuid);
@@ -24,6 +24,17 @@ CREATE TABLE public.vehicle_price_history (id uuid PRIMARY KEY DEFAULT gen_rando
   price_type text NOT NULL CHECK (price_type = ANY (ARRAY['msrp', 'purchase', 'current', 'asking', 'sale'])), value numeric NOT NULL, source text NOT NULL DEFAULT 'vehicles', as_of timestamptz NOT NULL DEFAULT now(),
   confidence integer NOT NULL DEFAULT 80, created_at timestamptz NOT NULL DEFAULT now(), is_estimate boolean DEFAULT false, is_approximate boolean DEFAULT false, logged_by uuid, proof_type text, proof_url text,
   seller_name text, buyer_name text, notes text, is_outlier boolean NOT NULL DEFAULT false, outlier_reason text);
+CREATE TABLE public.nuke_estimates (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL UNIQUE REFERENCES public.vehicles (id), estimated_value numeric(12,2) NOT NULL, value_low numeric(12,2) NOT NULL,
+  value_high numeric(12,2) NOT NULL, confidence_score integer NOT NULL, price_tier text NOT NULL, confidence_interval_pct numeric(5,2), signal_weights jsonb NOT NULL, deal_score numeric(5,2), deal_score_label text,
+  heat_score numeric(5,2), heat_score_label text, model_version text NOT NULL, input_count integer, calculated_at timestamptz NOT NULL DEFAULT now(), is_stale boolean, comp_method text, is_circular boolean);
+CREATE TYPE public.receipt_doc_kind AS ENUM ('parts_service', 'vehicle_transaction', 'government_fee', 'fuel', 'insurance_document', 'tax_form', 'financial_statement', 'letter_notice', 'personal_purchase', 'unknown',
+  'vehicle_sale', 'shipping', 'general_merchandise', 'quote');
+CREATE TABLE public.receipts (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), vendor_name text, transaction_date date, total_amount numeric(10,2), purchase_date date, receipt_date date,
+  total numeric, superseded_at timestamptz, document_kind public.receipt_doc_kind);
+CREATE TABLE public.market_segments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), slug text, name text, year_min integer, year_max integer, makes text[], model_keywords text[]);
+CREATE TABLE public.portfolio_stats_cache (id text PRIMARY KEY, total_vehicles integer, total_value numeric, for_sale_count integer, active_auctions integer, sales_count_today integer, sales_volume_today numeric,
+  vehicles_added_today integer, value_realized_total numeric, updated_at timestamptz, market_interest_value numeric, rnm_vehicle_count integer);
+INSERT INTO public.portfolio_stats_cache (id) VALUES ('global');
 CREATE TABLE public.vehicle_stats_cache (vehicle_id uuid PRIMARY KEY REFERENCES public.vehicles (id), total_images integer, total_ai_tags integer, total_labor_hours numeric, total_receipts_value numeric,
   last_activity_date date, confidence_score integer, systems_worked text[], updated_at timestamptz);
 CREATE TABLE public.vehicle_validation_issues (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles (id), rule_id uuid, field_name text, current_value text, error_level text,
@@ -950,6 +961,315 @@ BEGIN
 END;
 $function$;
 
+CREATE OR REPLACE FUNCTION public.jsonb_mask_keys(j jsonb, p_keys text[])
+ RETURNS jsonb
+ LANGUAGE sql
+ IMMUTABLE PARALLEL SAFE
+ SET search_path TO ''
+AS $function$
+  SELECT CASE jsonb_typeof(j)
+    WHEN 'object' THEN coalesce((
+      SELECT jsonb_object_agg(e.k, CASE WHEN e.k = ANY (p_keys) THEN 'null'::jsonb ELSE public.jsonb_mask_keys(e.v, p_keys) END)
+      FROM jsonb_each(j) AS e(k, v)), '{}'::jsonb)
+    WHEN 'array' THEN coalesce((
+      SELECT jsonb_agg(public.jsonb_mask_keys(a.e, p_keys) ORDER BY a.o)
+      FROM jsonb_array_elements(j) WITH ORDINALITY AS a(e, o)), '[]'::jsonb)
+    ELSE j END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.receipt_doc_kind_quoted(k receipt_doc_kind)
+ RETURNS boolean
+ LANGUAGE sql
+ IMMUTABLE
+AS $function$
+  -- an estimate, quote or agreement: quoted money, never spent money (it stays linked to its car; it is not excluded)
+  select coalesce(k::text = 'quote', false)
+$function$;
+
+CREATE OR REPLACE FUNCTION public.get_vehicle_investment_timeline(p_vehicle uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
+DECLARE
+  v_owner boolean;
+  v_visible boolean;
+  v_doc jsonb;
+  v_purchase_price numeric;
+  v_purchase_date date;
+  v_min_receipt_date date;
+  v_baseline_date date;
+  v_baseline_anchored boolean := false;
+  v_points jsonb := '[]'::jsonb;
+  v_baseline jsonb := NULL;
+  v_n_undated int;
+  v_undated_total numeric;
+  v_final numeric := 0;
+  v_has_baseline boolean := false;
+BEGIN
+  -- Money is the owner's (owner rule, 2026-09-28): the signed-in owner, uploader or a contributor with
+  -- access sees it; every other caller gets the same curve with its amounts masked. A private vehicle
+  -- reads as NULL for anyone its policies exclude.
+  SELECT (auth.uid() IS NOT NULL AND (auth.uid() IN (owner_id, user_id, created_by_user_id, uploaded_by)
+            OR public.vehicle_user_has_access(id, auth.uid()))),
+         coalesce(is_public, false), purchase_price, purchase_date
+  INTO v_owner, v_visible, v_purchase_price, v_purchase_date
+  FROM vehicles WHERE id = p_vehicle;
+  v_owner := COALESCE(v_owner, false);
+  IF NOT (coalesce(v_visible, false) OR v_owner) THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT min(coalesce(receipt_date, transaction_date, purchase_date))
+  INTO v_min_receipt_date
+  FROM receipts
+  WHERE vehicle_id = p_vehicle AND superseded_at IS NULL AND NOT public.receipt_doc_kind_quoted(document_kind)
+    AND coalesce(receipt_date, transaction_date, purchase_date) IS NOT NULL;
+
+  SELECT count(*), coalesce(sum(coalesce(total_amount, total)), 0)
+  INTO v_n_undated, v_undated_total
+  FROM receipts
+  WHERE vehicle_id = p_vehicle AND superseded_at IS NULL AND NOT public.receipt_doc_kind_quoted(document_kind)
+    AND coalesce(receipt_date, transaction_date, purchase_date) IS NULL;
+
+  IF v_purchase_price IS NOT NULL AND v_purchase_price > 0 THEN
+    IF v_purchase_date IS NOT NULL THEN
+      v_baseline_date := v_purchase_date; v_baseline_anchored := false;
+    ELSIF v_min_receipt_date IS NOT NULL THEN
+      v_baseline_date := v_min_receipt_date; v_baseline_anchored := true;
+    END IF;
+    IF v_baseline_date IS NOT NULL THEN
+      v_has_baseline := true; v_final := v_purchase_price;
+    END IF;
+  END IF;
+
+  WITH evt AS (
+    SELECT v_baseline_date AS d, NULL::uuid AS rid, true AS is_baseline,
+           v_purchase_price AS amt, NULL::text AS vn, v_baseline_anchored AS anchored
+    WHERE v_has_baseline
+    UNION ALL
+    SELECT coalesce(r.receipt_date, r.transaction_date, r.purchase_date) AS d,
+           r.id AS rid, false AS is_baseline,
+           coalesce(r.total_amount, r.total) AS amt, r.vendor_name AS vn, false AS anchored
+    FROM receipts r
+    WHERE r.vehicle_id = p_vehicle AND r.superseded_at IS NULL AND NOT public.receipt_doc_kind_quoted(r.document_kind)
+      AND coalesce(r.receipt_date, r.transaction_date, r.purchase_date) IS NOT NULL
+  ),
+  calc AS (
+    SELECT evt.*, row_number() OVER w AS ord, sum(amt) OVER w AS running
+    FROM evt
+    WINDOW w AS (ORDER BY d, is_baseline DESC, rid NULLS FIRST ROWS UNBOUNDED PRECEDING)
+  )
+  SELECT
+    coalesce(jsonb_agg(
+      CASE WHEN is_baseline THEN
+        jsonb_build_object('date', d, 'delta', round(amt, 2), 'cumulative', round(running, 2),
+          'kind', 'purchase', 'proven', true, 'anchored_date', anchored,
+          'source', CASE WHEN v_owner THEN
+                      CASE WHEN anchored THEN 'vehicles.purchase_price (date anchored to first receipt)'
+                           ELSE 'vehicles.purchase_price' END ELSE NULL END)
+      ELSE
+        jsonb_build_object('date', d, 'delta', round(amt, 2), 'cumulative', round(running, 2),
+          'kind', 'parts', 'proven', true,
+          'source', CASE WHEN v_owner THEN coalesce(nullif(vn, ''), 'receipts') ELSE NULL END)
+      END
+      ORDER BY ord), '[]'::jsonb),
+    v_final + coalesce(sum(amt) FILTER (WHERE NOT is_baseline), 0)
+  INTO v_points, v_final
+  FROM calc;
+
+  IF v_has_baseline THEN
+    v_baseline := jsonb_build_object('date', v_baseline_date,
+      'delta', round(v_purchase_price, 2), 'cumulative', round(v_purchase_price, 2),
+      'kind', 'purchase', 'proven', true, 'anchored_date', v_baseline_anchored,
+      'source', CASE WHEN v_owner THEN
+                  CASE WHEN v_baseline_anchored THEN 'vehicles.purchase_price (date anchored to first receipt)'
+                       ELSE 'vehicles.purchase_price' END ELSE NULL END);
+  END IF;
+
+  v_doc := jsonb_build_object('vehicle_id', p_vehicle, 'is_owner_view', v_owner,
+    'n_points', jsonb_array_length(v_points),
+    'baseline', coalesce(v_baseline, jsonb_build_object('present', false,
+                  'note', 'No purchase_price or no dated receipt to anchor a baseline.')),
+    'points', v_points,
+    'undated', jsonb_build_object('n_undated', v_n_undated, 'undated_total', round(v_undated_total, 2)),
+    'final_cumulative_dated', round(v_final, 2),
+    'total_with_undated', round(v_final + v_undated_total, 2));
+  IF NOT v_owner THEN
+    v_doc := public.jsonb_mask_keys(v_doc, ARRAY['delta', 'cumulative', 'undated_total', 'final_cumulative_dated', 'total_with_undated']);
+  END IF;
+  RETURN v_doc || jsonb_build_object('money_masked', NOT v_owner);
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.refresh_portfolio_stats_cache()
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+AS $function$
+BEGIN
+  SET LOCAL statement_timeout = '600000'; -- 10 min, overrides the 2min default
+
+  UPDATE portfolio_stats_cache SET
+    total_vehicles        = agg.total_vehicles,
+    total_value           = agg.total_value,
+    market_interest_value = agg.market_interest_value,
+    rnm_vehicle_count     = agg.rnm_vehicle_count,
+    for_sale_count        = agg.for_sale_count,
+    active_auctions       = agg.active_auctions,
+    sales_count_today     = agg.sales_count_today,
+    sales_volume_today    = agg.sales_volume_today,
+    vehicles_added_today  = agg.vehicles_added_today,
+    value_realized_total  = agg.value_realized_total,
+    updated_at            = NOW()
+  FROM (
+    SELECT
+      COUNT(*)                                                              AS total_vehicles,
+      COALESCE(SUM(
+        CASE
+          WHEN auction_outcome = 'reserve_not_met'
+            THEN COALESCE(NULLIF(current_value,0), NULLIF(purchase_price,0), 0)
+          WHEN sale_status = 'auction_live'
+            THEN COALESCE(NULLIF(high_bid,0), NULLIF(asking_price,0), 0)
+          ELSE COALESCE(
+            NULLIF(sale_price,0), NULLIF(winning_bid,0), NULLIF(high_bid,0),
+            NULLIF(asking_price,0), NULLIF(current_value,0), NULLIF(purchase_price,0), 0)
+        END
+      ) FILTER (
+        WHERE NOT (auction_outcome = 'sold'
+                   AND COALESCE(sale_price, winning_bid, high_bid, 0) < 500)
+      ), 0)                                                                 AS total_value,
+      COALESCE(SUM(high_bid) FILTER (
+        WHERE auction_outcome = 'reserve_not_met' AND high_bid > 0
+      ), 0)                                                                 AS market_interest_value,
+      COUNT(*) FILTER (
+        WHERE auction_outcome = 'reserve_not_met' AND high_bid > 0
+      )                                                                     AS rnm_vehicle_count,
+      COUNT(*) FILTER (
+        WHERE is_for_sale = true
+           OR (asking_price > 0 AND COALESCE(auction_outcome,'') != 'sold')
+      )                                                                     AS for_sale_count,
+      COUNT(*) FILTER (
+        WHERE sale_status = 'auction_live'
+      )                                                                     AS active_auctions,
+      COUNT(*) FILTER (
+        WHERE sale_date >= CURRENT_DATE AND sale_price >= 500
+      )                                                                     AS sales_count_today,
+      COALESCE(SUM(sale_price) FILTER (
+        WHERE sale_date >= CURRENT_DATE AND sale_price >= 500
+      ), 0)                                                                 AS sales_volume_today,
+      COUNT(*) FILTER (
+        WHERE created_at >= CURRENT_DATE
+      )                                                                     AS vehicles_added_today,
+      COALESCE(SUM(sale_price) FILTER (
+        WHERE sale_price > 0
+      ), 0)                                                                 AS value_realized_total
+    FROM vehicles
+    WHERE is_public = true AND status != 'pending'
+  ) agg
+  WHERE id = 'global';
+END;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.market_segment_stats(p_segment_id uuid)
+ RETURNS TABLE(vehicle_count bigint, market_cap_usd numeric, change_7d_pct numeric, change_30d_pct numeric)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+AS $function$
+DECLARE
+  v_has_vph BOOLEAN;
+BEGIN
+  -- Check if vehicle_price_history table exists
+  SELECT (to_regclass('public.vehicle_price_history') IS NOT NULL) INTO v_has_vph;
+
+  RETURN QUERY
+  WITH seg AS (
+    SELECT * FROM market_segments WHERE id = p_segment_id
+  ),
+  veh AS (
+    SELECT 
+      v.id, 
+      COALESCE(v.current_value::numeric, 0) AS current_value,
+      v.year,
+      v.make,
+      v.model,
+      v.location,
+      v.is_public
+    FROM vehicles v
+    CROSS JOIN seg s
+    WHERE COALESCE(v.is_public, true) = true
+      AND v.current_value IS NOT NULL
+      AND v.current_value > 0
+      AND (s.year_min IS NULL OR v.year >= s.year_min)
+      AND (s.year_max IS NULL OR v.year <= s.year_max)
+      AND (s.makes IS NULL OR v.make = ANY(s.makes))
+      AND (
+        s.model_keywords IS NULL OR EXISTS (
+          SELECT 1
+          FROM unnest(s.model_keywords) kw
+          WHERE v.model ILIKE ('%' || kw || '%')
+             OR COALESCE(v.trim, '') ILIKE ('%' || kw || '%')
+        )
+      )
+  ),
+  base_stats AS (
+    SELECT
+      COUNT(*)::bigint AS vehicle_count,
+      COALESCE(SUM(current_value), 0)::numeric(15,2) AS market_cap_usd
+    FROM veh
+  ),
+  -- Calculate 7-day price changes using REAL price history
+  price_changes_7d AS (
+    SELECT
+      AVG(v.current_value)::numeric AS avg_current,
+      AVG(COALESCE(ph_old.value, v.current_value))::numeric AS avg_7d_ago
+    FROM veh v
+    LEFT JOIN LATERAL (
+      SELECT ph.value
+      FROM public.vehicle_price_history ph
+      WHERE ph.vehicle_id = v.id
+        AND ph.as_of <= NOW() - INTERVAL '7 days'
+        AND ph.as_of >= NOW() - INTERVAL '14 days'  -- Look in a window
+      ORDER BY ph.as_of DESC
+      LIMIT 1
+    ) ph_old ON (v_has_vph)
+  ),
+  -- Calculate 30-day price changes using REAL price history  
+  price_changes_30d AS (
+    SELECT
+      AVG(v.current_value)::numeric AS avg_current,
+      AVG(COALESCE(ph_old.value, v.current_value))::numeric AS avg_30d_ago
+    FROM veh v
+    LEFT JOIN LATERAL (
+      SELECT ph.value
+      FROM public.vehicle_price_history ph
+      WHERE ph.vehicle_id = v.id
+        AND ph.as_of <= NOW() - INTERVAL '30 days'
+        AND ph.as_of >= NOW() - INTERVAL '45 days'  -- Look in a window
+      ORDER BY ph.as_of DESC
+      LIMIT 1
+    ) ph_old ON (v_has_vph)
+  )
+  SELECT
+    bs.vehicle_count,
+    bs.market_cap_usd,
+    -- Real 7-day change calculation
+    CASE 
+      WHEN pc7.avg_7d_ago IS NULL OR pc7.avg_7d_ago <= 0 THEN NULL
+      ELSE ROUND(((pc7.avg_current - pc7.avg_7d_ago) / pc7.avg_7d_ago * 100)::numeric, 2)
+    END AS change_7d_pct,
+    -- Real 30-day change calculation
+    CASE 
+      WHEN pc30.avg_30d_ago IS NULL OR pc30.avg_30d_ago <= 0 THEN NULL
+      ELSE ROUND(((pc30.avg_current - pc30.avg_30d_ago) / pc30.avg_30d_ago * 100)::numeric, 2)
+    END AS change_30d_pct
+  FROM base_stats bs
+  LEFT JOIN price_changes_7d pc7 ON true
+  LEFT JOIN price_changes_30d pc30 ON true;
+END;
+$function$;
+
 CREATE OR REPLACE FUNCTION public.recalculate_vehicle_value_from_evidence()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -1160,15 +1480,18 @@ CREATE POLICY "price_alerts_read" ON public.price_change_alerts AS PERMISSIVE FO
 ALTER TABLE public.superseded_rows ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.field_evidence ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Public can view field evidence" ON public.field_evidence FOR SELECT USING (true);
+ALTER TABLE public.nuke_estimates ENABLE ROW LEVEL SECURITY;
+CREATE POLICY nuke_estimates_read ON public.nuke_estimates FOR SELECT USING (EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = nuke_estimates.vehicle_id));
+CREATE POLICY nuke_estimates_service_write ON public.nuke_estimates USING (auth.role() = 'service_role'::text);
 
 -- The live grants: visitors read the tables under test, of the cars all but what was paid for them, and may call the car page, the summary and the three sums; whoever is signed in may ask
--- for a garage, a reconciliation and a shop's priorities. The corrector is the service role's.
+-- for a garage, a reconciliation and a shop's priorities. The corrector and the refresh of the stored sums are the service role's.
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
-GRANT SELECT ON public.vehicle_valuations, public.vehicle_price_history, public.vehicle_valuations_cache, public.vehicle_stats_cache, public.vehicle_validation_issues, public.price_change_alerts, public.field_evidence, public.build_cost_summary TO anon, authenticated;
-GRANT SELECT (id, is_public, deleted_at, merged_into_vehicle_id, user_id, owner_id, uploaded_by, created_by_user_id, make, model, year, msrp, current_value, asking_price, sale_price, provenance_metadata, created_at, updated_at, value_score, value_breakdown)
+GRANT SELECT ON public.vehicle_valuations, public.vehicle_price_history, public.vehicle_valuations_cache, public.vehicle_stats_cache, public.vehicle_validation_issues, public.price_change_alerts, public.field_evidence, public.build_cost_summary, public.nuke_estimates, public.portfolio_stats_cache TO anon, authenticated;
+GRANT SELECT (id, is_public, deleted_at, merged_into_vehicle_id, user_id, owner_id, uploaded_by, created_by_user_id, make, model, year, msrp, current_value, asking_price, sale_price, provenance_metadata, created_at, updated_at, value_score, value_breakdown, deal_score)
   ON public.vehicles TO anon, authenticated;
-REVOKE ALL ON FUNCTION public.correct_vehicle_purchase_provenance(jsonb, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.correct_vehicle_purchase_provenance(jsonb, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.correct_vehicle_purchase_provenance(jsonb, text, text), public.refresh_portfolio_stats_cache() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.correct_vehicle_purchase_provenance(jsonb, text, text), public.refresh_portfolio_stats_cache() TO service_role;
 REVOKE ALL ON FUNCTION public.get_user_garage(uuid), public.get_user_reconciliation(uuid, text), public.shop_priorities_read(timestamptz, uuid), public.work_order_org_member(uuid, uuid),
   public.shop_priority_default_assumptions(), public.lot_presence_read(timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.get_user_garage(uuid), public.get_user_reconciliation(uuid, text), public.shop_priorities_read(timestamptz, uuid) TO authenticated, service_role;

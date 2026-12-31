@@ -9,11 +9,15 @@
 --   vehicle_price_history        the same for what that script logged there (source expert_agent). Rows of type 'purchase' were closed already.
 -- THE FUNCTIONS
 --   get_user_garage, get_user_reconciliation, shop_priorities_read
---                                hand out purchase_price by vehicle_viewer_tied, the test of the rules above.
+--                                hand out purchase_price by vehicle_viewer_tied, the test of the rules above, and a shop's list of what is missing names it to the same people.
+--   get_vehicle_investment_timeline
+--                                lists the purchase for the car's people. 20261013170000 masked its amount for everybody else and kept its day on purpose; purchase_date is not
+--                                granted on vehicles, so the day goes too. Receipts stay as they were, dated and without an amount.
 --   recalculate_vehicle_value_from_evidence
 --                                the trigger on timeline rows neither reads purchase_price nor writes a value of the car, as compute_vehicle_value since 20261124232500.
---   get_daily_value_trends, get_daily_import_trends, calculate_portfolio_value_server
+--   get_daily_value_trends, get_daily_import_trends, calculate_portfolio_value_server, refresh_portfolio_stats_cache
 --                                sums over all public cars: purchase_price counts for nothing in them. Every other figure is as before.
+--   market_segment_stats         compares today's values with the last logged price, whatever its kind; what was paid, and what the valuation script logged, is left out of that.
 --   correct_vehicle_purchase_provenance
 --                                keeps the old and the new price in superseded_rows and no longer on the car's own row (vehicles.provenance_metadata).
 -- THE WORKING RELATIONS
@@ -21,10 +25,12 @@
 --                                answer the service role only. No page, phone screen or function of ours reads them as a visitor; nor get_vehicle_summary, which adds up the
 --                                first two and which nothing calls.
 -- THE COPIES ON A CAR
---   retire_purchase_copies       takes them off named cars: the corrections kept on the row, a current_value that such a valuation or that trigger set, and the rows of type
---                                'current' that logged either or what was paid. All of it stays whole in superseded_rows, which only the service role reads.
--- WHAT STAYS OPEN. What a person typed on the page of their car, a current value or an asking price, also where it is what they paid; the maker's list price; a price a
---   public page states, such as a winning bid, where it stands as that.
+--   retire_purchase_copies       takes them off named cars: the corrections kept on the row, a current_value that such a valuation or that trigger set, the deal score worked out
+--                                from that value (vehicles, nuke_estimates; the estimate itself stays), and the rows of type 'current' that logged either or what was paid. All of
+--                                it stays whole in superseded_rows, which only the service role reads. The stored copies behind the feed follow with the next run of their jobs.
+-- WHAT STAYS OPEN. What a person typed on the page of their car, a current value or an asking price, also where it is what they paid: field_evidence holds it as user
+--   input. The maker's list price; a price a public page states, such as a winning bid, where it stands as that. And a cost a shop wrote down itself
+--   (organization_vehicles.cost_basis) stays with the members of that shop.
 -- WHO THE CAR'S PEOPLE ARE. vehicle_viewer_tied: whoever the car's row names, who they let in, an approved owner, an administrator. The car page keeps its own, narrower
 --   test (v_insider): whoever only made the page reads the valuation in the table and not on the page.
 -- NOT DONE BY THIS FILE. No car changes when it is applied. retire_purchase_copies is called for named cars, first as a dry run, which is its default.
@@ -34,10 +40,11 @@ SET statement_timeout = '60s';
 
 DO $needs$
 BEGIN
-  IF to_regclass('public.superseded_rows') IS NULL OR to_regclass('public.field_evidence') IS NULL OR to_regclass('public.timeline_events') IS NULL OR to_regprocedure('public.vehicle_viewer_tied(uuid)') IS NULL
+  IF to_regclass('public.superseded_rows') IS NULL OR to_regclass('public.field_evidence') IS NULL OR to_regclass('public.timeline_events') IS NULL
+     OR to_regclass('public.nuke_estimates') IS NULL OR to_regprocedure('public.vehicle_viewer_tied(uuid)') IS NULL
      OR to_regclass('public.vehicle_valuations_cache') IS NULL OR to_regclass('public.vehicle_stats_cache') IS NULL OR to_regclass('public.vehicle_validation_issues') IS NULL
      OR to_regclass('public.price_change_alerts') IS NULL OR to_regclass('public.build_cost_summary') IS NULL OR to_regprocedure('public.get_vehicle_summary(uuid)') IS NULL THEN
-    RAISE EXCEPTION 'paid_facts: needs superseded_rows, field_evidence, timeline_events, vehicle_viewer_tied, the five working relations and get_vehicle_summary';
+    RAISE EXCEPTION 'paid_facts: needs superseded_rows, field_evidence, timeline_events, nuke_estimates, vehicle_viewer_tied, the five working relations and get_vehicle_summary';
   END IF;
   IF has_column_privilege('anon', 'public.vehicles', 'purchase_price', 'SELECT') OR has_column_privilege('authenticated', 'public.vehicles', 'purchase_price', 'SELECT') THEN
     RAISE EXCEPTION 'paid_facts: purchase_price itself is open to visitors; a copy would be closed while the amount stands open';
@@ -54,6 +61,9 @@ DECLARE
   c_days   constant text := 'public.get_daily_value_trends(integer)';
   c_in     constant text := 'public.get_daily_import_trends(integer)';
   c_all    constant text := 'public.calculate_portfolio_value_server()';
+  c_stats  constant text := 'public.refresh_portfolio_stats_cache()';
+  c_segm   constant text := 'public.market_segment_stats(uuid)';
+  c_curve  constant text := 'public.get_vehicle_investment_timeline(uuid)';
   c_trig   constant text := 'public.recalculate_vehicle_value_from_evidence()';
   c_page   constant text := 'public.get_vehicle_profile_data(uuid)';
   c_fix    constant text := 'public.correct_vehicle_purchase_provenance(jsonb,text,text)';
@@ -112,6 +122,19 @@ $n$],
     [c_shop, '1', $o$    ORDER BY ov.vehicle_id, coalesce(ov.cost_basis, v.purchase_price) NULLS LAST, ov.created_at
 $o$, $n$    ORDER BY ov.vehicle_id, coalesce(ov.cost_basis, paid.price) NULLS LAST, ov.created_at
 $n$],
+    [c_shop, '1', $o$          CASE WHEN h.basis IS NULL THEN 'purchase_price' END,
+          CASE WHEN h.acquired_on IS NULL THEN 'acquisition_date' END,
+$o$, $n$          -- paid_facts_v1: to anybody else it is not missing but not theirs to read
+          CASE WHEN h.basis IS NULL AND public.vehicle_viewer_tied(h.vehicle_id) THEN 'purchase_price' END,
+          CASE WHEN h.acquired_on IS NULL AND public.vehicle_viewer_tied(h.vehicle_id) THEN 'acquisition_date' END,
+$n$],
+    -- The curve of what went into a car.
+    [c_curve, '1', $o$  IF v_purchase_price IS NOT NULL AND v_purchase_price > 0 THEN
+$o$, $n$  IF v_owner AND v_purchase_price > 0 THEN  -- paid_facts_v1: the purchase, its day included, is for the car's own people
+$n$],
+    [c_curve, '1', $o$                  'note', 'No purchase_price or no dated receipt to anchor a baseline.')),
+$o$, $n$                  'note', CASE WHEN v_owner THEN 'No purchase_price or no dated receipt to anchor a baseline.' ELSE 'What was paid for a car is for its own people.' END)),
+$n$],
     -- Sums over all public cars.
     [c_days, '1', $o$      SUM(COALESCE(purchase_price, 0)) FILTER (WHERE purchase_price > 0) AS cost_value,
 $o$, $n$      0::numeric AS cost_value,  -- paid_facts_v1: what was paid for a car is not counted
@@ -133,6 +156,16 @@ $o$, $n$            NULLIF(current_value, 0),  -- paid_facts_v1: and not what wa
 $n$],
     [c_all, '1', $o$      SUM(purchase_price) FILTER (WHERE purchase_price > 0) as value_cost_total,
 $o$, $n$      0::numeric as value_cost_total,  -- paid_facts_v1: what was paid for a car is not counted
+$n$],
+    [c_stats, '1', $o$            THEN COALESCE(NULLIF(current_value,0), NULLIF(purchase_price,0), 0)
+$o$, $n$            THEN COALESCE(NULLIF(current_value,0), 0)  -- paid_facts_v1: what was paid for a car is not counted
+$n$],
+    [c_stats, '1', $o$            NULLIF(asking_price,0), NULLIF(current_value,0), NULLIF(purchase_price,0), 0)
+$o$, $n$            NULLIF(asking_price,0), NULLIF(current_value,0), 0)
+$n$],
+    [c_segm, '2', $o$      WHERE ph.vehicle_id = v.id
+$o$, $n$      WHERE ph.vehicle_id = v.id
+        AND ph.price_type <> 'purchase' AND ph.source <> 'expert_agent'  -- paid_facts_v1: visitors read the change, so neither what was paid nor a valuation from papers is in it
 $n$],
     -- The trigger on timeline rows.
     [c_trig, '1', $o$  photo_count INTEGER;
@@ -174,20 +207,21 @@ BEGIN
 END $patches$;
 
 -- The rows themselves. The methodology and the source say where a figure was worked out from; that decides who reads it, not what the row looks like.
+-- The price history comes first, as in a call that sets a value: the trigger on vehicles logs it, then the valuation is written. Both rules come in one step or neither.
 DO $policies$
 DECLARE v_try int := 0;
 BEGIN
   LOOP
     BEGIN
       v_try := v_try + 1;
-      DROP POLICY IF EXISTS vehicle_valuations_paid_read ON public.vehicle_valuations;
-      CREATE POLICY vehicle_valuations_paid_read ON public.vehicle_valuations AS RESTRICTIVE FOR SELECT TO anon, authenticated
-        USING (CASE WHEN methodology IS DISTINCT FROM 'expert_agent_v1' THEN true ELSE coalesce(public.vehicle_viewer_tied(vehicle_id), false) END);
       DROP POLICY IF EXISTS vehicle_price_history_paid_read ON public.vehicle_price_history;
       CREATE POLICY vehicle_price_history_paid_read ON public.vehicle_price_history AS RESTRICTIVE FOR SELECT TO anon, authenticated
         USING (CASE WHEN source <> 'expert_agent' THEN true ELSE coalesce(public.vehicle_viewer_tied(vehicle_id), false) END);
+      DROP POLICY IF EXISTS vehicle_valuations_paid_read ON public.vehicle_valuations;
+      CREATE POLICY vehicle_valuations_paid_read ON public.vehicle_valuations AS RESTRICTIVE FOR SELECT TO anon, authenticated
+        USING (CASE WHEN methodology IS DISTINCT FROM 'expert_agent_v1' THEN true ELSE coalesce(public.vehicle_viewer_tied(vehicle_id), false) END);
       EXIT;
-    EXCEPTION WHEN lock_not_available THEN
+    EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
       IF v_try >= 10 THEN RAISE; END IF;
       PERFORM pg_sleep(1);
     END;
@@ -217,15 +251,15 @@ BEGIN
   END IF;
 END $closed$;
 
--- Each car is one step that holds or falls alone. A dry run does the whole step and takes it back, so it finds what a real run would find. Counts and column names come
+-- Each car is one step that holds or falls alone, its lock included: a car somebody else is writing is refused after two seconds, and the others go on. A dry run does the whole step and takes it back, so it finds what a real run would find. Counts and column names come
 -- back, never an amount; why a car was refused is a code, a constraint or a function's name, because the message of an error can hold the amount.
 CREATE OR REPLACE FUNCTION public.retire_purchase_copies(p_vehicle_ids uuid[], p_source jsonb, p_reason text, p_asserted_by text DEFAULT 'agent', p_dry_run boolean DEFAULT true)
-RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $f$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp SET lock_timeout = '2s' AS $f$
 DECLARE
   c_dry constant boolean := p_dry_run IS DISTINCT FROM false;
   -- What a valuation sets, the trigger on vehicles logs in the same call; the script writes the valuation right after.
   c_same constant interval := interval '10 minutes';
-  v_id uuid; v_car public.vehicles; v_kept jsonb; v_paid numeric[]; v_sums numeric[]; v_typed numeric[]; v_worth boolean; v_history int; v_says jsonb; v_code text; v_name text; v_where text;
+  v_id uuid; v_car public.vehicles; v_kept jsonb; v_paid numeric[]; v_sums numeric[]; v_typed numeric[]; v_worth boolean; v_score boolean; v_history int; v_says jsonb; v_code text; v_name text; v_where text;
   v_out jsonb := '[]'; v_missing jsonb := '[]'; v_refused jsonb := '[]';
 BEGIN
   IF coalesce(cardinality(p_vehicle_ids), 0) NOT BETWEEN 1 AND 50 THEN RAISE EXCEPTION 'retire_purchase_copies: between 1 and 50 cars a call'; END IF;
@@ -233,10 +267,10 @@ BEGIN
     RAISE EXCEPTION 'retire_purchase_copies: a cited source (source.ref), a reason and who says so are required';
   END IF;
   FOR v_id IN SELECT DISTINCT i FROM unnest(p_vehicle_ids) i WHERE i IS NOT NULL ORDER BY 1 LOOP
-    SELECT v.* INTO v_car FROM public.vehicles v WHERE v.id = v_id FOR UPDATE;
-    IF NOT FOUND THEN v_missing := v_missing || to_jsonb(v_id); CONTINUE; END IF;
     v_says := NULL;
     BEGIN
+      SELECT v.* INTO v_car FROM public.vehicles v WHERE v.id = v_id FOR UPDATE;
+      IF NOT FOUND THEN v_missing := v_missing || to_jsonb(v_id); CONTINUE; END IF;
       v_kept := v_car.provenance_metadata -> 'purchase_provenance_corrections';
       -- Every price known to have been paid: on the car, in its closed price log, and in its corrections, those kept on the row and those kept in superseded_rows since.
       SELECT coalesce(array_agg(DISTINCT round(a, 2)), '{}') INTO v_paid FROM (
@@ -260,27 +294,39 @@ BEGIN
          WHERE w.vehicle_id = v_id AND w.methodology = 'expert_agent_v1' AND w.estimated_value > 0 AND round(w.estimated_value, 2) = v_car.current_value
            AND h.created_at BETWEEN w.created_at - c_same AND w.created_at + c_same)), false);
 
-      -- A person's own entries stay; the script's rows stay too, closed by the read rule.
+      -- In the log the amount is enough, whenever it was set: a row that repeats what was paid or such a valuation says it to everybody. A person's own entries stay, and
+      -- the log of a value that stays; the script's rows stay too, closed by the read rule.
       WITH gone AS (DELETE FROM public.vehicle_price_history h WHERE h.vehicle_id = v_id AND h.price_type = 'current' AND h.source NOT IN ('dealer_input', 'admin_bulk_editor', 'admin_csv_import', 'expert_agent')
                        AND round(h.value, 2) <> ALL (v_typed) AND (v_worth OR h.value IS DISTINCT FROM v_car.current_value)
                        AND (round(h.value, 2) = ANY (v_paid || v_sums) OR EXISTS (
-                         SELECT 1 FROM public.vehicle_valuations w WHERE w.vehicle_id = v_id AND w.methodology = 'expert_agent_v1' AND w.estimated_value > 0 AND round(w.estimated_value, 2) = round(h.value, 2)
-                            AND h.created_at BETWEEN w.created_at - c_same AND w.created_at + c_same)) RETURNING h.*)
+                         SELECT 1 FROM public.vehicle_valuations w WHERE w.vehicle_id = v_id AND w.methodology = 'expert_agent_v1' AND w.estimated_value > 0 AND round(w.estimated_value, 2) = round(h.value, 2)))
+                     RETURNING h.*)
       INSERT INTO public.superseded_rows (source_table, row_id, row_data, asserted_by, source, reason) SELECT 'vehicle_price_history', g.id, to_jsonb(g), p_asserted_by, p_source, p_reason FROM gone g;
       GET DIAGNOSTICS v_history = ROW_COUNT;
 
+      -- A score that was worked out from the shown value and a public estimate gives the value back, so it goes with it. The estimate stays.
+      v_score := false;
+      IF v_worth THEN
+        WITH gone AS (UPDATE public.nuke_estimates e SET deal_score = NULL, deal_score_label = NULL
+                        FROM (SELECT o.id, o.deal_score, o.deal_score_label FROM public.nuke_estimates o WHERE o.vehicle_id = v_id AND o.deal_score IS NOT NULL FOR UPDATE) was
+                       WHERE e.id = was.id RETURNING was.*)
+        INSERT INTO public.superseded_rows (source_table, row_id, row_data, asserted_by, source, reason)
+        SELECT 'nuke_estimates', g.id, jsonb_build_object('deal_score', g.deal_score, 'deal_score_label', g.deal_score_label), p_asserted_by, p_source, p_reason FROM gone g;
+        v_score := FOUND OR v_car.deal_score IS NOT NULL;
+      END IF;
+
       IF v_worth OR v_kept IS NOT NULL THEN
         INSERT INTO public.superseded_rows (source_table, row_id, row_data, asserted_by, source, reason)
-        VALUES ('vehicles', v_id, CASE WHEN v_worth THEN jsonb_build_object('current_value', v_car.current_value) ELSE '{}' END
+        VALUES ('vehicles', v_id, CASE WHEN v_worth THEN jsonb_strip_nulls(jsonb_build_object('current_value', v_car.current_value, 'deal_score', v_car.deal_score)) ELSE '{}' END
                                || CASE WHEN v_kept IS NOT NULL THEN jsonb_build_object('purchase_provenance_corrections', v_kept) ELSE '{}' END, p_asserted_by, p_source, p_reason);
-        UPDATE public.vehicles v SET current_value = CASE WHEN v_worth THEN NULL ELSE v.current_value END,
+        UPDATE public.vehicles v SET current_value = CASE WHEN v_worth THEN NULL ELSE v.current_value END, deal_score = CASE WHEN v_worth THEN NULL ELSE v.deal_score END,
                provenance_metadata = CASE WHEN v_kept IS NULL THEN v.provenance_metadata ELSE v.provenance_metadata - 'purchase_provenance_corrections' END WHERE v.id = v_id;
-        IF EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = v_id AND (v_worth AND v.current_value IS NOT NULL OR v_kept IS NOT NULL AND v.provenance_metadata ? 'purchase_provenance_corrections')) THEN
+        IF EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = v_id AND (v_worth AND (v.current_value IS NOT NULL OR v.deal_score IS NOT NULL) OR v_kept IS NOT NULL AND v.provenance_metadata ? 'purchase_provenance_corrections')) THEN
           RAISE EXCEPTION USING ERRCODE = 'PF001', MESSAGE = 'retire_purchase_copies: a trigger put the figure back';
         END IF;
       END IF;
       IF v_worth OR v_kept IS NOT NULL OR v_history > 0 THEN
-        v_says := jsonb_build_object('vehicle_id', v_id, 'current_value', v_worth, 'corrections', v_kept IS NOT NULL, 'history', v_history);
+        v_says := jsonb_build_object('vehicle_id', v_id, 'current_value', v_worth, 'deal_score', v_score, 'corrections', v_kept IS NOT NULL, 'history', v_history);
       END IF;
       IF c_dry THEN RAISE EXCEPTION USING ERRCODE = 'PF002', MESSAGE = 'retire_purchase_copies: a dry run takes its work back'; END IF;
     EXCEPTION
@@ -295,7 +341,7 @@ BEGIN
   RETURN jsonb_build_object('dry_run', c_dry, 'cars', jsonb_array_length(v_out), 'changed', v_out, 'refused', v_refused, 'missing', v_missing);
 END $f$;
 COMMENT ON FUNCTION public.retire_purchase_copies(uuid[], jsonb, text, text, boolean) IS
-  'Takes the copies of what somebody paid off named cars: the corrections kept in provenance_metadata, a current_value that a valuation from the owner''s papers or the trigger on timeline rows set, and the history rows of type current that logged either or what was paid. What a person typed stays. Everything is kept whole in superseded_rows. Service role only; a dry run unless told otherwise; 1 to 50 cars a call; answers without an amount.';
+  'Takes the copies of what somebody paid off named cars: the corrections kept in provenance_metadata, a current_value that a valuation from the owner''s papers or the trigger on timeline rows set, the deal score worked out from it, and the history rows of type current that logged either or what was paid. What a person typed stays. Everything is kept whole in superseded_rows. Service role only; a dry run unless told otherwise; 1 to 50 cars a call; answers without an amount.';
 REVOKE ALL ON FUNCTION public.retire_purchase_copies(uuid[], jsonb, text, text, boolean) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.retire_purchase_copies(uuid[], jsonb, text, text, boolean) TO service_role;
 
@@ -310,7 +356,7 @@ BEGIN
   ON CONFLICT (reader, relation, policy_filter) DO UPDATE SET recorded_hash = EXCLUDED.recorded_hash, recorded_at = now(), note = EXCLUDED.note, owner_lane = EXCLUDED.owner_lane, active = true;
 END $copies$;
 
--- The four-hourly watch asks as a visitor. The first two lines find rows a rule closes; the last two find nothing once the copies are off the cars.
+-- The four-hourly watch asks as a visitor. The first two lines find rows a rule closes; the others find nothing once the copies are off the cars.
 INSERT INTO public.private_row_probes (relation, subject_kind, subject_column, reader, row_key, sample_filter, sample_size, audiences, rank, owner_lane, note, active) VALUES
   ('vehicle_valuations', 'private_column', 'estimated_value', '', 'id', $q$x.methodology = 'expert_agent_v1'$q$, 10, ARRAY['anon','authenticated'], 83, 'paid-facts',
    'a valuation worked out from the papers of an owner is read by the people of the car, not by a visitor', true),
@@ -327,19 +373,24 @@ INSERT INTO public.private_row_probes (relation, subject_kind, subject_column, r
    'the value shown on a public car was not set by a valuation from the papers of its owner', true),
   ('vehicles', 'private_column', 'provenance_metadata', '', 'id',
    $q$x.id = ANY (ARRAY(SELECT v.id FROM public.vehicle_valuations w JOIN public.vehicles v ON v.id = w.vehicle_id WHERE v.provenance_metadata ? 'purchase_provenance_corrections'))$q$, 10, ARRAY['anon','authenticated'], 86, 'paid-facts',
-   'a correction of what somebody paid is not kept on the row of the car, which visitors read', true)
+   'a correction of what somebody paid is not kept on the row of the car, which visitors read', true),
+  ('nuke_estimates', 'private_column', 'deal_score', '', 'id',
+   $q$x.vehicle_id = ANY (ARRAY(SELECT v.id FROM public.vehicle_valuations w JOIN public.vehicles v ON v.id = w.vehicle_id
+         WHERE w.methodology = 'expert_agent_v1' AND v.current_value IS NULL AND v.asking_price IS NULL))$q$, 10, ARRAY['anon','authenticated'], 88, 'paid-facts',
+   'a deal score goes with the value it was worked out from: a car that shows neither a value nor an asking price has none', true)
 ON CONFLICT (relation, subject_kind, subject_column, reader) DO UPDATE
   SET row_key = EXCLUDED.row_key, sample_filter = EXCLUDED.sample_filter, sample_size = EXCLUDED.sample_size, audiences = EXCLUDED.audiences, rank = EXCLUDED.rank, owner_lane = EXCLUDED.owner_lane,
       note = EXCLUDED.note, active = EXCLUDED.active;
 
 -- A later version of one of these functions, written from an older text, would lose its line without a sound; a new grant would open a relation again.
 INSERT INTO public.done_checks (key, expectation, count_sql, stall_days, said_done_in) VALUES
-  ('paid-facts-patches-in-place', 'What was paid for a car follows the rule of the purchase price in nine functions and five working relations.',
+  ('paid-facts-patches-in-place', 'What was paid for a car follows the rule of the purchase price in twelve functions and five working relations.',
    $q$SELECT count(*) FILTER (WHERE NOT x.ok) AS left_n, count(*) AS of_n FROM (
         SELECT coalesce(position('paid_facts_v1' IN p.prosrc), 0) > 0 AS ok
           FROM (VALUES ('public.get_vehicle_profile_data(uuid)'), ('public.correct_vehicle_purchase_provenance(jsonb,text,text)'), ('public.get_user_garage(uuid)'),
                        ('public.get_user_reconciliation(uuid,text)'), ('public.shop_priorities_read(timestamp with time zone,uuid)'), ('public.get_daily_value_trends(integer)'),
-                       ('public.get_daily_import_trends(integer)'), ('public.calculate_portfolio_value_server()'), ('public.recalculate_vehicle_value_from_evidence()')) f (n)
+                       ('public.get_daily_import_trends(integer)'), ('public.calculate_portfolio_value_server()'), ('public.recalculate_vehicle_value_from_evidence()'),
+                       ('public.get_vehicle_investment_timeline(uuid)'), ('public.refresh_portfolio_stats_cache()'), ('public.market_segment_stats(uuid)')) f (n)
           LEFT JOIN pg_catalog.pg_proc p ON p.oid = to_regprocedure(f.n)
         UNION ALL SELECT NOT (has_table_privilege('anon', c.oid, 'SELECT') OR has_table_privilege('authenticated', c.oid, 'SELECT'))
           FROM pg_catalog.pg_class c WHERE c.oid IN (to_regclass('public.vehicle_valuations_cache'), to_regclass('public.vehicle_stats_cache'), to_regclass('public.vehicle_validation_issues'),
