@@ -3,7 +3,8 @@ import { Text } from '../../kit';
 import { useSecondClock } from '../../hooks/useSecondClock';
 import { Link } from 'react-router-dom';
 import { runningShare, useMarketDay, type DayState, type MarketDay as Day, type PastDay } from './useMarketDay';
-import { houseName, moneyIn, useMarketPulse, type LiveAuction } from './useMarketPulse';
+import { trackFor, trackSentence, useFinishEstimates, useFinishTrackRecord, type FinishEstimate } from './useFinishEstimates';
+import { BAT_HOUSE, houseName, moneyIn, useMarketPulse, type LiveAuction } from './useMarketPulse';
 import './MarketDay.css';
 
 // Owner, 2026-12-23: the homepage says whether it is a good or a bad day for the market, red or green, and lets a
@@ -17,7 +18,6 @@ const DEGREE: Record<DayState, string> = { up: 'Well above a usual day.', up_sli
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 const of100 = (share: number) => Math.round(share * 100);
 
-const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 const two = (n: number) => String(n).padStart(2, '0');
 /** Time left as a running clock: 3:51:12 over an hour, 4:07 under. */
 function left(ms: number): string {
@@ -35,11 +35,27 @@ function lastDay(d: Day): { p: PastDay; name: string } | null {
   return { p, name };
 }
 
-/** The lots that close next, each with its clock, its bid and the expected price the live board already carries. */
+/** Where the lot should finish. The range was written before the newest bid, so it starts at that bid when the bid is
+ *  higher: the lot can no longer close under it, and how often the range holds does not change. */
+function likely(e: Pick<FinishEstimate, 'low' | 'high'>, bid: number | null): string {
+  const usd = (n: number) => moneyIn(n, 'USD', true);
+  return bid != null && bid > e.high ? `past its likely ${usd(e.high)}` : `likely ${usd(Math.max(e.low, bid ?? 0))}–${usd(e.high)}`;
+}
+
+/** The lots that close next, each with its clock, its bid and the range it should finish in: live_finish_estimates(), the
+ *  estimates finish_track_record() grades, with that record under the list. The board's own band is the middle of similar
+ *  sales, not a finish, and it can sit under a bid already placed, so it is never shown here as a price to expect. */
 function ClosingNext({ lots, houses, now, readAt }: { lots: LiveAuction[]; houses: Set<string>; now: number; readAt: number | null }) {
   // Only lots of the houses the day's verdict counts: the board also carries classified listings with an end date.
   const next = lots.filter((a) => a.endsAt > now && houses.has(houseName(a.house))).sort((a, b) => a.endsAt - b.endsAt).slice(0, 6);
+  const finish = useFinishEstimates(next.length > 0).data;
+  const record = useFinishTrackRecord(next.length > 0).data;
   if (next.length === 0) return null;
+  // Estimates are in dollars, so a lot bid in another currency shows its bid alone.
+  const finishOf = (a: LiveAuction) => (a.currency === 'USD' ? finish?.byId.get(a.id) : undefined);
+  // The grader reads Bring a Trailer closes only: the record shown is the one for the first such lot in the list.
+  const graded = next.find((a) => a.house === BAT_HOUSE && finishOf(a));
+  const track = graded ? trackFor(record, finishOf(graded)!, graded.endsAt) : null;
   return (
     <div className="market-day__next" aria-label="Closing next">
       <div className="market-day__next-head">
@@ -50,6 +66,7 @@ function ClosingNext({ lots, houses, now, readAt }: { lots: LiveAuction[]; house
         {next.map((a) => {
           const bid = a.currentBid;
           const ms = a.endsAt - now;
+          const e = finishOf(a);
           return (
             <li key={`${a.house}:${a.id}`}>
               <Link className="market-day__lotrow" to={`/vehicle/${a.id}`}>
@@ -60,13 +77,14 @@ function ClosingNext({ lots, houses, now, readAt }: { lots: LiveAuction[]; house
                 </span>
                 <span className="market-day__lotnums">
                   <Text role="measure" className={ms < 600_000 ? 'market-day__soon' : undefined}>{left(ms)}</Text>
-                  <Text role="caption">{bid != null ? `bid ${moneyIn(bid, a.currency)}` : 'no bid yet'}{a.band ? ` · expected ${money(a.band.p50)}` : ''}</Text>
+                  <Text role="caption">{bid != null ? `bid ${moneyIn(bid, a.currency)}` : 'no bid yet'}{e ? ` · ${likely(e, bid)}` : ''}</Text>
                 </span>
               </Link>
             </li>
           );
         })}
       </ol>
+      {track && <Text role="caption" as="p" className="market-day__record">{trackSentence(track)}</Text>}
     </div>
   );
 }
