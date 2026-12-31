@@ -9,6 +9,7 @@
 -- each comment once, ties included, then what landed since; it steps aside while auctions close; its check; who may run it; the undo.
 -- And 20261231121500: each comment is read once, by the job that reads them all for phone numbers, and asked there; the walk reads what it is handed; a changed rule
 -- makes the claims it stands under due again; two rules stop reading what is not about having had the car.
+-- And 20261231204500: four rules look at what stands before the claim, for another car or somebody else's words.
 \set ON_ERROR_STOP on
 \ir test_comment_ownership_reader.sql
 CREATE EXTENSION IF NOT EXISTS dblink;
@@ -636,6 +637,44 @@ SELECT pg_temp.ok('and the next run withdraws the one about a part and quotes th
   AND EXISTS (SELECT 1 FROM public.vehicle_observations o WHERE o.source_comment_id = pg_temp.u(25, 960) AND o.is_superseded) AND EXISTS (SELECT 1 FROM public.vehicle_observations o WHERE o.source_comment_id = pg_temp.u(25, 961) AND NOT o.is_superseded AND o.content_text = 'I sold this car to Mr. Becker in 2005.'));
 \ir ../migrations/20261231173500_comment_rules_tell_other_cars.sql
 SELECT pg_temp.ok('applied again it changes nothing', pg_temp.wrong(true) IS NULL AND NOT EXISTS (SELECT 1 FROM public.comment_walk_waiting w WHERE w.waits_for = 'to be read'));
+-- 12d. 20261231204500: what stands before the claim brings in another car or quotes somebody else; and more words near it that say it is not this car, or nobody's.
+CREATE TEMP TABLE told_before AS TABLE tells;
+TRUNCATE tells;
+INSERT INTO tells VALUES
+  ('I had a ''67 coupe in high school and drove it every single day until the clutch gave out one winter morning. I sold this car to a friend when I left.', 1, 0),
+  ('My 71 Cutlass was the slow one and it never once started in the cold, not even with a fresh battery in it. I owned this car for two summers.', 1, 0),
+  ('We bought a white convertible and drove it to the lake every weekend that summer and the whole of the next one. I sold this car to pay for school.', 1, 0), ('When they ask, you can say, "I used to own this car," and smile.', 1, 0),
+  ('I owned this car in bright orange back in 1970 and wrecked it.', 1, 0), ('I sold this car on the other site: https://example.com/listing/1971-coupe/ last summer.', 1, 0), ('I owned this car and have another in the barn.', 1, 0),
+  ('I sold this car as a salesman at the dealership.', 1, 0), ('We sold this car when it was new.', 1, 0), ('Thanks for your comments as the original owner of this coupe.', 1, 0),
+  ('I worked on this program as one of the designers.', 1, 0), ('If anyone sees the build sheet, this was my car in 1970.', 1, 0), ('I am not saying this was my car, only that it looks like it.', 1, 0),
+  ('I was sure this was my car until I saw the wheels.', 1, 0), ('Who knows, maybe this is my old car!', 1, 0), ('This was my mom''s car, the only difference is that hers had tan seats.', 1, 0),
+  ('This was my uncle''s car (his was a 1977).', 1, 0), ('I owned this car from new and sold it to my neighbor in 1980. It was white then, and he had a 1965 pickup.', 1, 1),
+  ('I sold this car on this site two years ago. The listing is still up.', 1, 1), ('I owned this car until 2010. My other one is a 1965 Mustang.', 1, 1), ('This is my old car. My wife calls it "the beast".', 1, 1),
+  ('This was my car until I sold it in 2015.', 1, 1), ('I owned this car and sold it to a friend who still has it.', 1, 1), ('This was my dad''s car. He had it painted at the factory color.', 1, 1),
+  ('I worked on this car at a shop in 2001.', 1, 1), ('As the original owner of this car I read your comments with a smile.', 1, 1), ('It came with a letter from the first owner. I owned this car for ten years.', 1, 1);
+SELECT pg_temp.say(n, 7, 1, t) FROM (VALUES (970, 'I am not saying this was my car, only that it looks like it.'), (971, 'This was my car until I sold it in 2015.')) AS x (n, t);
+SELECT public.land_comment_ownership_claims(ARRAY[pg_temp.u(25, 970), pg_temp.u(25, 971)]);
+SELECT pg_temp.ok('before it, somebody who says it was not theirs is filed as a past owner', pg_temp.stands(970) = '7 owner_past' AND pg_temp.wrong(false) IS NULL);
+CREATE TEMP TABLE rules_then AS SELECT e.id, to_jsonb(e) AS body FROM public.evidence_claim_patterns e;
+TRUNCATE public.comment_walk_waiting;
+\ir ../migrations/20261231204500_comment_rules_read_before_the_claim.sql
+SELECT pg_temp.ok('none of those is a claim now, and everybody who had the car still is', pg_temp.wrong(true) IS NULL);
+DO $$ BEGIN
+  UPDATE public.evidence_claim_patterns SET refuse_before = 'x' WHERE claim_kind = 'ownership_relation' AND needs_window;
+  RAISE EXCEPTION 'FAILED: a rule that needs a date took words to look for before the claim';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'ok - a rule that needs a date cannot be given words to look for before the claim'; END $$;
+SELECT pg_temp.ok('every comment a claim was read from is due again', (SELECT count(*) FROM public.comment_walk_waiting w WHERE w.waits_for = 'to be read') = (SELECT count(DISTINCT o.source_comment_id) FROM public.vehicle_observations o WHERE o.source_identifier LIKE 'comment-ownership:%'));
+SELECT public.comment_ownership_walk(5000, 1000);
+SELECT pg_temp.ok('and the next run withdraws it and leaves the owner; nothing is deleted', coalesce(pg_temp.stands(970), '') = '' AND pg_temp.stands(971) = '7 owner_past'
+  AND EXISTS (SELECT 1 FROM public.vehicle_observations o WHERE o.source_comment_id = pg_temp.u(25, 970) AND o.is_superseded));
+\ir ../migrations/20261231204500_comment_rules_read_before_the_claim.sql
+SELECT pg_temp.ok('applied again it changes nothing', pg_temp.wrong(true) IS NULL AND NOT EXISTS (SELECT 1 FROM public.comment_walk_waiting w WHERE w.waits_for = 'to be read'));
+\ir ../rollbacks/20261231204500_comment_rules_read_before_the_claim_down.sql
+\ir ../rollbacks/20261231204500_comment_rules_read_before_the_claim_down.sql
+SELECT pg_temp.ok('its undo gives back the rules and the reader', pg_temp.wrong(false) IS NULL AND NOT EXISTS (SELECT 1 FROM public.evidence_claim_patterns e JOIN rules_then b USING (id) WHERE to_jsonb(e) <> b.body));
+TRUNCATE tells;
+INSERT INTO tells TABLE told_before;
+DROP TABLE rules_then, told_before;
 \ir ../rollbacks/20261231173500_comment_rules_tell_other_cars_down.sql
 \ir ../rollbacks/20261231173500_comment_rules_tell_other_cars_down.sql
 SELECT pg_temp.ok('its undo gives back the rules and the reader', pg_temp.wrong(false) IS NULL AND pg_temp.told('I sold this car to Mr. Becker in 2005.') = 'I sold this car to Mr.'
