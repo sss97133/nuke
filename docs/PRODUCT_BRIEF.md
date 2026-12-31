@@ -87,8 +87,9 @@ Not yet decided:
   decode. A slot that can hold one value and has two shows a conflict. It never silently overwrites.
 - Where a value came from decides who sees it, not what it looks like (Skylar, 2026-12-30). A phone number on a public
   page is a typed value with its page, its row and its car (`contact_points`), and one label on the type is to show it,
-  mask it or hide it. The reader `vehicle_contact_points` follows that label; the older masks on ad text do not yet. What a
-  user gives is theirs from the first row: land it with the user's key, so row-level security closes it there.
+  mask it or hide it. Its reader (`vehicle_contact_points`) and the database readers of an ad's text follow that label; the
+  text of auction comments and the site's search do not yet. What a user gives is theirs from the first row: land it with the
+  user's key, so row-level security closes it there.
 - For the app, this means the phone reads and displays; it does not decide. Every number on screen comes from
   a server reader and opens its source. Readers return counts by grade. The app never computes a value
   itself, and never shows `current_value` as a fact. A missing value is shown as missing.

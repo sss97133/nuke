@@ -1560,7 +1560,9 @@ async function handleSearchVehiclesAdvanced(args: Record<string, unknown>): Prom
     case "price_asc": query = (query as any).order("sale_price", { ascending: true, nullsFirst: false }); break;
     case "year_desc": query = (query as any).order("year", { ascending: false, nullsFirst: false }); break;
     case "year_asc": query = (query as any).order("year", { ascending: true, nullsFirst: false }); break;
-    default: query = (query as any).order("updated_at", { ascending: false, nullsFirst: false }); break;
+    // Newest record first, not last touched. nullsFirst false keeps the text search on its own index: without it, a text that
+    // matches nothing walks every row of idx_vehicles_created_at_id and times out.
+    default: query = (query as any).order("created_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }); break;
   }
 
   query = (query as any).range(offset, offset + limit - 1);

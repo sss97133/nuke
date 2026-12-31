@@ -1140,7 +1140,21 @@ Deno.serve(async (req: Request) => {
       if ((await liveTarget(supabase, e.vehicle_id)).id === e.vehicle_id) { lotEpisode = e; break; }
     }
     const episodeVehicleId = lotEpisode?.vehicle_id ?? vehicleId;
-    if (episodeVehicleId && !resultUnknown) {
+    // The car that has the episode must not contradict the VIN the page states: ada38e20 took a 280SE's result while on the
+    // 280SE Coupe (2026-12-30). A VIN missing on either side contradicts nothing. No second episode is made: the lot waits for a relink.
+    let episodeRefused: { reason: string; detail: string; episode_id: string | null; episode_vehicle_id: string; vehicle_id: string | null } | null = null;
+    if (episodeVehicleId && !resultUnknown && norm.vin) {
+      const { data: holder, error: holderError } = await supabase.from('vehicles').select('vin').eq('id', episodeVehicleId).maybeSingle();
+      if (holderError) throw new Error(`episode car read failed: ${holderError.message}`);
+      const detail = identityConflict({ vin: holder?.vin }, { vin: norm.vin });
+      if (detail) {
+        episodeRefused = { reason: 'episode_vin_contradicts_page', detail, episode_id: lotEpisode?.id ?? null, episode_vehicle_id: episodeVehicleId, vehicle_id: vehicleId };
+        eventWriteError = `episode_vin_contradicts_page: ${detail}; episode ${episodeRefused.episode_id} on ${episodeVehicleId}, lot on ${vehicleId}`;
+        await recordRevision(supabase, { url: listing.url, ...REVISION_DIFFERENT_CAR, missing: [REVISION_DIFFERENT_CAR.missing],
+          raised_by: 'import-pcarmarket-listing', vehicle_id: vehicleId, detail: episodeRefused });
+      }
+    }
+    if (episodeVehicleId && !resultUnknown && !episodeRefused) {
       const endedAlready = !listing.auctionLive && !!listing.auctionEndDate && new Date(listing.auctionEndDate).getTime() < Date.now();
       const eventStatus = listing.auctionOutcome === 'sold' ? 'sold'
         : endedAlready ? (listing.auctionOutcome === 'reserve_not_met' ? 'reserve_not_met' : 'ended') : 'active';
@@ -1338,7 +1352,7 @@ Deno.serve(async (req: Request) => {
     // Step 8: auction_events row, and the visible bid history as bid rows in auction_comments under bidder identities.
     // PCarMarket renders the last few bids on the page (the rest, and the comment thread, load on demand); the claimed
     // counts go in raw_data so the gap is recorded, not hidden.
-    if (episodeVehicleId && !resultUnknown) {
+    if (episodeVehicleId && !resultUnknown && !episodeRefused) {
       const bids = listing.bids ?? [];
       const ids = new Map<string, string>();
       const handles = [...new Set([...bids.map((b) => b.user), ...(listing.buyerUsername ? [listing.buyerUsername] : [])])];
@@ -1397,6 +1411,7 @@ Deno.serve(async (req: Request) => {
         success: true,
         vehicle_id: vehicleId,
         event_write_error: eventWriteError,
+        ...(episodeRefused ? { episode_refused: episodeRefused } : {}),
         ...(pairedWith ? { vin_held_by_vehicle_id: pairedWith } : {}),
         ...(resultUnknown ? { result_not_stated: true } : {}),
         ...(Object.keys(refusedClocks).length ? { refused_clocks: refusedClocks } : {}),
