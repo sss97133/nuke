@@ -161,6 +161,7 @@ the plates show without Apple's glass.
 | `GlassCard.metal` | The line recipes, the forms and the light |
 | `GlassCardScene.swift` | Works a face out once for a size, then lights it for every tilt |
 | `GlassCardView.swift`, `GlassCardScreen.swift` | The card, a piece alone, the page and the close-up |
+| `GlassCardLight.swift` | The phone's tilt, taken from the same light that moves the printed card's foil (`FoilLight`) |
 
 `Bench/GlassCard` is a small app with only these files. `.github/workflows/ios-glass-card.yml` builds it and photographs its
 pages in Apple's simulator, so a change is looked at before it reaches the phone.

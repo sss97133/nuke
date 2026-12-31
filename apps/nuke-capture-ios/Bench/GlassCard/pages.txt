@@ -8,3 +8,5 @@ closeup|BENCH=closeup PIECE=rule_box|4|0
 pieces|BENCH=pieces|7|0
 pieces-end|BENCH=pieces AT=bottom|7|0
 spin|BENCH=spin|4|10
+spin-head|BENCH=spin WIN=0,0,30,60|4|7
+spin-foot|BENCH=spin WIN=20,28,43,60|4|7
