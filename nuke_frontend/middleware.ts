@@ -831,6 +831,7 @@ export default async function middleware(request: Request): Promise<Response | u
             path: '/api/v1/vehicle/{id}',
             description: 'Returns public vehicle data by UUID.',
             example: 'https://nuke.ag/api/v1/vehicle/14123fbf-7eb6-4dd6-b0ca-bbc83db06a28',
+            fields: { sale_price: 'US dollars: the sold amount the vehicle page shows. Null when no sale is proven, when the amount is not trusted or when it could not be read. A sale abroad is converted, so this is not the amount in the currency of that sale.' },
           },
         },
         mcp: {

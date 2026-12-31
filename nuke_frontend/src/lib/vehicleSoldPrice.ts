@@ -41,7 +41,11 @@ export function soldAnswer(row: J, facts: unknown, trust: unknown = null): SoldA
   return { amount, on: text(fact.sold_on)?.slice(0, 10) ?? null, platform: text(fact.platform), refused };
 }
 
-/** The vehicle row as given out: the same fields, with sale_price as the reader answers it (null when it could not be read). */
+/**
+ * The vehicle row as given out: the same fields, with sale_price as the reader answers it (null when it could not be read).
+ * It is US dollars here, while the column vehicles.sale_price holds the amount in the currency of the sale: never pair this
+ * one with a currency code from the row or its events.
+ */
 export function withSoldAnswer<T extends J>(row: T, answer: SoldAnswer | null): T {
   return { ...row, sale_price: answer?.amount ?? null };
 }
