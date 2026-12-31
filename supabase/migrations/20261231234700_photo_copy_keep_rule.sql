@@ -22,8 +22,10 @@
 --      must_stay  part_reading       a standing observation with a part_key, whoever wrote it
 --      must_stay  owner_statement    a standing observation whose source row is the owner's own (category 'owner')
 --      must_stay  reviewed_reading   the reviewed reading trg_withdraw_reviewed_image_analysis withdraws on a mark
---      must_stay  answered_question  a photo an answered question was answered from, was chosen for, or cites
---      must_stay  open_question      the same for a pending or claimed one, and every photo it may be answered from
+--      must_stay  answered_question  every photo an answered question names: offered, chosen for it, cited or answered from.
+--                                    receipt_work_judgment_qualification drops the whole answer when one photo the question
+--                                    was asked on is no longer eligible, and the question would be asked again
+--      must_stay  open_question      the same for a pending or claimed one
 --      must_stay  cover              the vehicle's cover
 --      prefers    components_reading a standing observation that lists components_seen
 --      prefers    other_reading      any other standing observation
@@ -88,16 +90,16 @@ AS $function$
       JOIN public.vehicle_observations o ON o.id = w.observation_id
       LEFT JOIN public.observation_sources s ON s.id = o.source_id
      WHERE o.vehicle_id = p_vehicle_id AND o.is_superseded IS NOT TRUE),
-  named AS (   -- every place a question names a photo; the pool it may be answered from counts while it is open
+  named AS (   -- every place a standing question names a photo, the ones it was offered to look at included
     SELECT DISTINCT q.id, q.status,
            lower(btrim(CASE jsonb_typeof(e.v) WHEN 'object' THEN e.v ->> 'image_id' WHEN 'string' THEN e.v #>> '{}' END)) AS ref
       FROM public.evidence_judgment_requests q
      CROSS JOIN LATERAL (VALUES
+        (q.params -> 'candidate_image_ids'),
         (q.params -> 'chosen_because'),
         (q.params -> 'cited_image_ids'),
         (CASE WHEN q.status = 'answered' THEN jsonb_build_array(q.answer -> 'image_id') END),
-        (CASE WHEN q.status = 'answered' THEN q.answer -> 'image_ids' END),
-        (CASE WHEN q.status <> 'answered' THEN q.params -> 'candidate_image_ids' END)) AS l(list)
+        (CASE WHEN q.status = 'answered' THEN q.answer -> 'image_ids' END)) AS l(list)
      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(l.list) = 'array' THEN l.list ELSE '[]'::jsonb END) AS e(v)
      WHERE q.vehicle_id = p_vehicle_id AND q.status IN ('pending', 'claimed', 'answered'))
   SELECT r.id, CASE WHEN r.names_part THEN 'part_reading' ELSE 'owner_statement' END, 'vehicle_observations', r.observation_id, true

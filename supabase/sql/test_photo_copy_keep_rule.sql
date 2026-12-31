@@ -162,14 +162,18 @@ SELECT pg_temp.question(6008, 8, 'answered', '{}', jsonb_build_object('image_id'
        pg_temp.question(6011, 11, 'answered', jsonb_build_object('cited_image_ids', jsonb_build_array(pg_temp.i(112))), '{"outcome": "x"}'),
        pg_temp.question(6012, 12, 'pending', jsonb_build_object('candidate_image_ids', jsonb_build_array(pg_temp.i(122), pg_temp.i(7777)))),
        pg_temp.question(6013, 13, 'claimed', jsonb_build_object('candidate_image_ids', '[]'::jsonb, 'chosen_because', jsonb_build_array(jsonb_build_object('image_id', upper(pg_temp.i(132)::text))))),
-       pg_temp.question(6014, 14, 'pending', jsonb_build_object('cited_image_ids', jsonb_build_array(pg_temp.i(142))));
+       pg_temp.question(6014, 14, 'pending', jsonb_build_object('cited_image_ids', jsonb_build_array(pg_temp.i(142)))),
+       pg_temp.question(6020, 20, 'answered', jsonb_build_object('candidate_image_ids', jsonb_build_array(pg_temp.i(7777), pg_temp.i(202))), jsonb_build_object('image_id', pg_temp.i(7777)));
 INSERT INTO public.image_observations(id, image_id, is_active, agent_version, confidence_basis) VALUES (pg_temp.i(6015), pg_temp.i(152), true, 'reviewed_image_analysis_v1', '{"reviewed_image_analysis_v1": {}}');
 UPDATE public.vehicle_images SET is_primary = true WHERE id = pg_temp.i(162); -- ALLOW_RAW_TESTIMONY_WRITE: disposable fixture
 SELECT pg_temp.reading(6017, 172, '{"components_seen": ["hood"]}'), pg_temp.reading(6016, 171, '{"scene": "x"}'), pg_temp.reading(6025, 171, '{"scene": "y"}'), pg_temp.reading(6007, 82, '{"components_seen": ["hood"]}');
 SELECT pg_temp.run(c) FROM generate_series(8, 17) c;
+SELECT pg_temp.run(20);
 SELECT pg_temp.ok('the photo a question was answered from stays, named alone or in a list', pg_temp.marks(8) = '81>82' AND pg_temp.marks(9) = '91>92'
   AND pg_temp.why(81) LIKE '%stays: answered_question evidence_judgment_requests:' || pg_temp.i(6008));
 SELECT pg_temp.ok('so does the photo an answered question was chosen for, and one it cites', pg_temp.marks(10) = '101>102' AND pg_temp.marks(11) = '111>112');
+SELECT pg_temp.ok('and every other photo it was asked on, answered from or not: a reader drops the whole answer when one of them goes', pg_temp.marks(20) = '201>202'
+  AND pg_temp.why(201) LIKE '%stays: answered_question evidence_judgment_requests:' || pg_temp.i(6020));
 SELECT pg_temp.ok('an open question holds every photo it may be answered from, was chosen for or cites', pg_temp.marks(12) = '121>122' AND pg_temp.marks(13) = '131>132'
   AND pg_temp.marks(14) = '141>142' AND pg_temp.why(121) LIKE '%stays: open_question evidence_judgment_requests:' || pg_temp.i(6012));
 SELECT pg_temp.ok('an active reviewed reading and the cover stay', pg_temp.marks(15) = '151>152' AND pg_temp.marks(16) = '161>162'
@@ -179,17 +183,15 @@ SELECT pg_temp.ok('with nothing that must stay, the copy that lists components s
 -- 3. what no longer stands, or stands elsewhere, holds nothing: the better scored copy stays -------------------------------
 SELECT pg_temp.reading(6018, 182, '{"part_key": "body.floor"}', false), pg_temp.reading(6019, 192, '{"part_key": "body.floor"}', true, 77),
        pg_temp.reading(6022, 222, '{"components_seen": []}'), pg_temp.reading(6023, 221, '{"part_key": " "}');
-SELECT pg_temp.question(6020, 20, 'answered', jsonb_build_object('candidate_image_ids', jsonb_build_array(pg_temp.i(202))), '{"outcome": "x"}'),
-       pg_temp.question(6021, 21, 'withdrawn', jsonb_build_object('chosen_because', jsonb_build_array(jsonb_build_object('image_id', pg_temp.i(212))))),
+SELECT pg_temp.question(6021, 21, 'withdrawn', jsonb_build_object('chosen_because', jsonb_build_array(jsonb_build_object('image_id', pg_temp.i(212))))),
        pg_temp.question(6024, 21, 'cancelled', jsonb_build_object('candidate_image_ids', jsonb_build_array(pg_temp.i(212))));
 SELECT pg_temp.photo(311, '2030-05-08 10:00:00+00', 'archive', 'F.jpg', 9000, 3), pg_temp.photo(312, '2030-05-08 10:00:00+00', 'upload', 'F.jpg', 100);
 INSERT INTO public.image_observations(image_id, is_active, agent_version, confidence_basis) VALUES (pg_temp.i(312), false, 'reviewed_image_analysis_v1', '{"reviewed_image_analysis_v1": {}}'),
   (pg_temp.i(312), true, 'some_other_reader', '{"basis": 1}');
-SELECT pg_temp.run(c) FROM generate_series(18, 22) c;
-SELECT pg_temp.run(31);
+SELECT pg_temp.run(c) FROM unnest(ARRAY[18, 19, 21, 22, 31]) c;
 SELECT pg_temp.ok('a reviewed reading that was withdrawn holds nothing', pg_temp.marks(31) = '312>311');
 SELECT pg_temp.ok('a superseded reading and a reading of another car hold nothing', pg_temp.marks(18) = '182>181' AND pg_temp.marks(19) = '192>191');
-SELECT pg_temp.ok('a photo that was only offered, and a question that was taken back, hold nothing', pg_temp.marks(20) = '202>201' AND pg_temp.marks(21) = '212>211');
+SELECT pg_temp.ok('a question that was taken back holds nothing', pg_temp.marks(21) = '212>211');
 SELECT pg_temp.ok('an empty list of components and a blank part key name nothing', pg_temp.marks(22) = '222>221' AND pg_temp.why(222) LIKE '%other_reading%');
 
 -- 4. components never hold a photo in place; two photos that must stay do ---------------------------------------------------
