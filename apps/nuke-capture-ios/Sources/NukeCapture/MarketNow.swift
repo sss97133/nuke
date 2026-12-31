@@ -35,7 +35,6 @@ final class MarketReads {
     private(set) var window: MarketWindow?
     private(set) var dates: [MarketDay.Slot] = []
     private(set) var paused = false
-    private(set) var newReports = Set<String>()
 
     var failure: String? {
         [series.failure, tape.failure, day.failure, bat.failure, houses.failure].compactMap { $0 }.first
@@ -66,13 +65,7 @@ final class MarketReads {
     }
 
     private func bids() async {
-        let previous = tape.value
         await tape.read { try await MarketTape.fetch() }
-        if !Task.isCancelled {
-            if let next = tape.value, !tape.failed {
-                newReports = next.recentReports(since: previous, retaining: newReports)
-            } else { newReports = [] }
-        }
         render()
     }
 
@@ -159,7 +152,6 @@ struct MarketNowView: View {
     @State private var showDetails = false
     @State private var venue: String?
     @State private var period: MarketWindow.Period?
-    @State private var receipt: MarketWindow.Entry?
     private typealias Lane = MarketWindow.Lane
 
     init(visible: Bool, reads: MarketReads, activity: MarketActivityRoute? = nil, openAuctions: @escaping () -> Void) {
@@ -226,7 +218,6 @@ struct MarketNowView: View {
         .task(id: visible && phase == .active) {
             if visible && phase == .active { await reads.follow() }
         }
-        .sheet(item: $receipt) { MarketReceipt(entry: $0) }
         .sheet(isPresented: $showDetails) { MarketCoverage(reads: reads, venue: venue) }
         .accessibilityIdentifier(fullList ? "market.activity" : "market.now")
     }
@@ -240,7 +231,7 @@ struct MarketNowView: View {
     /// The day. It keeps its place while it is first read, so nothing moves under a tap.
     @ViewBuilder private var front: some View {
         if let day = reads.day.value, !reads.dates.isEmpty {
-            MarketFront(day: day, dates: reads.dates, dateID: $dateID, explain: { showDetails = true })
+            MarketFront(day: day, dates: reads.dates, dateID: $dateID)
         } else if !reads.day.failed {
             ProgressView().frame(maxWidth: .infinity, minHeight: 260)
         }
@@ -282,21 +273,6 @@ struct MarketNowView: View {
                 .frame(minHeight: 44)
             }.foregroundStyle(.secondary).accessibilityIdentifier("market.coverage")
             if type < .xxLarge { Spacer(minLength: 0) }
-            if let checked, let market = reads.window,
-               let reports = MarketReports(window: market, checked: checked, house: venue, marked: reads.newReports) {
-                NavigationLink(value: reports) {
-                    HStack(spacing: 3) {
-                        Text(reports.label)
-                        Image(systemName: "chevron.right").imageScale(.small)
-                    }
-                    .font(.caption.weight(.semibold))
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .accessibilityLabel(reports.label)
-                .accessibilityHint("Show the cars in the order their reports reached Nuke")
-                .accessibilityIdentifier("market.received")
-                if type < .xxLarge { Spacer(minLength: 0) }
-            }
             auctions
         }
         if let venue, reads.hasLiveList(for: venue) {
@@ -331,25 +307,22 @@ struct MarketNowView: View {
     }
 
     @ViewBuilder private func activity(_ market: MarketWindow) -> some View {
+        // Bids that a house reports one by one. A house that only shows its standing high is read again hours later,
+        // so a higher price there is no bid of the last half hour: it updates the car's price and is not counted.
         let bids = market.track(.bids, house: venue)
-        let highs = market.track(.highs, house: venue)
         let closing = market.track(.closing, house: venue)
-        let active = period == nil ? selected ?? defaultLane(bids: bids, highs: highs) : period?.lane
-        let track = active == .closing ? closing : active == .highs ? highs : bids
-        let together = active == nil
+        let active = period?.lane ?? selected ?? (bids.rows.isEmpty ? .closing : .bids)
+        let track = active == .closing ? closing : bids
         let interval = period?.range
-        let all = together ? (bids.entries(during: interval) + highs.entries(during: interval)).sorted {
-            $0.time == $1.time ? $0.id < $1.id : $0.time > $1.time
-        } : track.entries(during: interval)
+        let all = track.entries(during: interval)
         let shown = fullList ? all : MarketWindow.overview(all)
         let vertical = type >= .xxLarge
         let layout = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
             measure(bids, active: active)
-            measure(highs, active: active)
             measure(closing, active: active)
         }
-        MarketActivityChart(first: track, second: together ? highs : nil, focus: Binding(
+        MarketActivityChart(track: track, focus: Binding(
             get: { period?.range },
             set: { range in period = range.map { MarketWindow.Period(lane: active, range: $0) } }
         ))
@@ -400,41 +373,29 @@ struct MarketNowView: View {
         if all.isEmpty {
             let missingBoard = venue == "bringatrailer" ? reads.bat.value == nil : reads.houses.value == nil
             let waiting = venue != nil && missingBoard
-            let noBids = reads.tape.value == nil ? "Individual bids unavailable." : "No individual bids reported for these lots in this window."
-            let noHighs = reads.tape.value == nil ? "High readings unavailable." : "No standing highs reported for these lots in this window."
-            let empty = active == .highs ? noHighs : (active == .bids ? noBids : "No scheduled closes in this window.")
+            let noBids = reads.tape.value == nil ? "The bids could not be read." : "No bids seen in the last 30 minutes."
+            let empty = active == .bids ? noBids : "Nothing closes in the next 24 hours."
             Text(waiting ? "Waiting for this auction house." : period == nil ? empty :
-                 "No open lots match this time. Clear the time to see the latest activity.")
+                 "No open cars at this time. Clear the time to see the latest.")
                 .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 8)
         }
         ForEach(shown) { row in
-            MarketRow(row: row, newReport: row.receipt != nil && reads.newReports.contains(row.id), receipt: $receipt)
+            NavigationLink(value: row.vehicle) { MarketEntry(entry: row) }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("market.lot." + row.lot.id)
             Divider()
         }
     }
 
-    /// If both kinds of evidence are arriving, order their rows by source
-    /// time. Their counts, labels and clocks stay separate.
-    private func defaultLane(bids: MarketWindow.Track, highs: MarketWindow.Track) -> Lane? {
-        if bids.rows.isEmpty { return highs.rows.isEmpty ? .closing : .highs }
-        return highs.rows.isEmpty ? .bids : nil
-    }
-
-    private func title(for lane: Lane?) -> String {
-        switch lane {
-        case .bids: "Latest bids"
-        case .highs: "High bids seen"
-        case .closing: "Closing next"
-        case nil: "Latest activity"
-        }
-    }
+    private func title(for lane: Lane) -> String { lane == .closing ? "Closing next" : "Latest bids" }
 
     private func measure(_ track: MarketWindow.Track, active: Lane?) -> some View {
         let lane = track.lane
-        let on = lane == active || (active == nil && lane != .closing)
+        let on = lane == active
         let count = track.rows.count
+        // The houses' feeds can fall silent without a sign, so an empty half hour is a dash and never a zero.
         let missing = lane != .closing && (reads.tape.value == nil || count == 0)
-        let label = lane == .bids ? "Bids placed" : lane == .highs ? "Highs seen" : "End in 24h"
+        let label = lane == .closing ? "end in 24h" : count == 1 ? "bid in 30 min" : "bids in 30 min"
         let ink = on ? MarketActivityChart.color(lane) : Color.secondary
         let large = type >= .xxLarge
         let layout = large ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
@@ -460,84 +421,62 @@ struct MarketNowView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .accessibilityValue(missing ? (reads.tape.value == nil ? "Unavailable" : "No reports") : count.formatted())
+        .accessibilityValue(missing ? (reads.tape.value == nil ? "Unavailable" : "None seen") : count.formatted())
         .accessibilityIdentifier("market." + lane.rawValue)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
-/// A timestamp has the same horizontal position for a placed bid and a high
-/// observed at that time. The two counts have a common scale and never add.
-/// Choosing closing lots switches the entire axis to future hours.
+/// One bar a minute for the bids of the last half hour, or one an hour for the closes of the next day.
+/// The tile above says which of the two and how long, so the axis only has its two ends.
 private struct MarketActivityChart: View {
-    let first: MarketWindow.Track
-    let second: MarketWindow.Track?
+    let track: MarketWindow.Track
     @Binding var focus: DateInterval?
-    @Environment(\.dynamicTypeSize) private var type
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var distinguish
-    typealias Lane = MarketWindow.Lane
 
-    static func color(_ lane: MarketWindow.Lane) -> Color {
-        switch lane {
-        case .bids: .blue
-        case .highs: .purple
-        case .closing: .primary
-        }
-    }
+    static func color(_ lane: MarketWindow.Lane) -> Color { lane == .closing ? .primary : .blue }
 
     var body: some View {
-        let bins = first.bins
-        let other = second?.bins
-        let peak = max(1, bins.max() ?? 0, other?.max() ?? 0)
-        let occupied = bins.indices.filter { bins[$0] > 0 || (other?[$0] ?? 0) > 0 }
-        let closing = first.lane == .closing
-        let unit = closing ? "hour" : "minute"
-        let firstDate = first.lane.interval(0, now: first.anchor).start
-        let lastDate = first.lane.interval(bins.count - 1, now: first.anchor).end
-        let cursor = first.cursor(for: focus)
+        let bins = track.bins
+        let peak = max(1, bins.max() ?? 0)
+        let occupied = bins.indices.filter { bins[$0] > 0 }
+        let closing = track.lane == .closing
+        let firstDate = track.lane.interval(0, now: track.anchor).start
+        let lastDate = track.lane.interval(bins.count - 1, now: track.anchor).end
+        let cursor = track.cursor(for: focus)
         VStack(spacing: 3) {
             GeometryReader { geo in
                 let step = max(1, geo.size.width / CGFloat(bins.count))
                 Canvas { context, size in
                     let scale = size.height / CGFloat(peak)
                     if let focus {
-                        let x = step * focus.start.timeIntervalSince(firstDate) / first.lane.span
+                        let x = step * focus.start.timeIntervalSince(firstDate) / track.lane.span
                         let band = CGRect(x: x, y: 0, width: step, height: size.height)
                         context.fill(Path(band), with: .color(.primary.opacity(0.09)))
                     }
                     for i in bins.indices {
                         let x = step * CGFloat(i)
                         let fade = focus.map { range in
-                            let slot = first.lane.interval(i, now: first.anchor)
+                            let slot = track.lane.interval(i, now: track.anchor)
                             return range.start >= slot.end || range.end <= slot.start
                         } ?? false
-                        let groupWidth = max(1, step - 2)
-                        let width = other == nil ? groupWidth : max(1, (groupWidth - 1) / 2)
-                        let baseline = CGRect(x: x, y: size.height - 2, width: groupWidth, height: 2)
+                        let width = max(1, step - 2)
+                        let baseline = CGRect(x: x, y: size.height - 2, width: width, height: 2)
                         context.fill(Path(baseline), with: .color(.secondary.opacity(0.18)))
-                        for lane in 0..<(other == nil ? 1 : 2) {
-                            let n = lane == 0 ? bins[i] : other?[i] ?? 0
-                            guard n > 0 else { continue }
-                            let h = max(3, CGFloat(n) * scale)
-                            let rect = CGRect(x: x + CGFloat(lane) * (width + 1), y: size.height - h, width: width, height: h)
-                            let ink = Self.color(lane == 0 ? first.lane : .highs).opacity(fade ? 0.25 : 1)
-                            let bar = Path(roundedRect: rect, cornerRadius: 1)
-                            if distinguish && lane == 1 { context.stroke(bar, with: .color(ink), lineWidth: 1.5) }
-                            else { context.fill(bar, with: .color(ink)) }
-                        }
+                        guard bins[i] > 0 else { continue }
+                        let h = max(3, CGFloat(bins[i]) * scale)
+                        let bar = Path(roundedRect: CGRect(x: x, y: size.height - h, width: width, height: h), cornerRadius: 1)
+                        context.fill(bar, with: .color(Self.color(track.lane).opacity(fade ? 0.25 : 1)))
                     }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { location in
                     let i = min(max(0, Int(location.x / step)), bins.count - 1)
-                    focus = occupied.contains(i) && cursor != i ? first.interval(for: i) : nil
+                    focus = occupied.contains(i) && cursor != i ? track.interval(for: i) : nil
                 }
             }
             .frame(height: 52)
             HStack(spacing: 6) {
                 Text(firstDate, style: .time)
-                Spacer(minLength: 0)
-                if type < .xxLarge { Text(closing ? "Next 24 hours" : "Last 30 minutes") }
                 Spacer(minLength: 0)
                 if Calendar.current.isDate(firstDate, inSameDayAs: lastDate) {
                     Text(lastDate, style: .time)
@@ -549,134 +488,29 @@ private struct MarketActivityChart: View {
         }
         .padding(.top, 8)
         .accessibilityElement(children: .ignore)
-        .accessibilityIdentifier("market.bars." + (second == nil ? first.lane.rawValue : "activity"))
-        .accessibilityLabel(closing ? "Closes per hour" : second != nil ? "Placed bids and observed highs per minute" :
-                                first.lane == .bids ? "Placed bids per minute" : "Observed highs per minute")
-        .accessibilityValue(description(unit: unit))
+        .accessibilityIdentifier("market.bars." + track.lane.rawValue)
+        .accessibilityLabel(closing ? "Closes per hour" : "Bids per minute")
+        .accessibilityValue(description(unit: closing ? "hour" : "minute"))
         .accessibilityAdjustableAction { direction in
             let index = direction == .increment
                 ? occupied.first { $0 > (cursor ?? -1) }
                 : occupied.last { $0 < (cursor ?? bins.count) }
-            focus = first.interval(for: index)
+            focus = track.interval(for: index)
         }
     }
 
     private func description(unit: String) -> String {
         guard let focus else { return "All " + unit + "s" }
-        let start = focus.start.formatted(date: .omitted, time: .standard)
-        let count = first.entries(during: focus).count
-        guard let second else { return "\(start), \(count)" }
-        return "\(start), \(count) bids, \(second.entries(during: focus).count) highs"
-    }
-}
-
-/// Capture the reports that were tappable at this check. Navigating away
-/// pauses polling. A later check must never change the batch under a finger.
-struct MarketReports: Hashable {
-    let checked: Date
-    let house: String?
-    let name: String?
-    let added: [MarketWindow.Recorded]
-    let other: [MarketWindow.Recorded]
-    var label: String {
-        switch added.count {
-        case 0: return "Reports"
-        case 1: return "1 new report"
-        default: return "\(added.count.formatted()) new reports"
-        }
-    }
-
-    init?(window: MarketWindow, checked: Date, house: String?, marked: Set<String>) {
-        let items = window.recorded.filter { house == nil || $0.entry.house == house }
-        guard !items.isEmpty else { return nil }
-        self.checked = checked
-        self.house = house
-        name = house.map { window.names[$0] ?? LiveHouses.name($0) }
-        added = items.filter { marked.contains($0.id) }
-        other = items.filter { !marked.contains($0.id) }
-    }
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.checked == rhs.checked && lhs.house == rhs.house &&
-        lhs.added.map(\.id) == rhs.added.map(\.id) && lhs.other.map(\.id) == rhs.other.map(\.id)
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(checked)
-        hasher.combine(house)
-    }
-}
-
-struct MarketReportsView: View {
-    let reports: MarketReports
-    @State private var receipt: MarketWindow.Entry?
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                if let name = reports.name { Text(name).font(.headline) }
-                Text("As of \(reports.checked.formatted(date: .abbreviated, time: .standard))")
-                    .font(.subheadline.monospacedDigit())
-                Text("Bids and standing highs from the last 30 minutes, ordered by when Nuke recorded them.")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
-                if !reports.added.isEmpty {
-                    section(reports.label, items: reports.added, new: true)
-                }
-                if !reports.other.isEmpty {
-                    section(reports.added.isEmpty ? "Latest reports" : "Other reports", items: reports.other, new: false)
-                }
-            }
-            .padding(.horizontal)
-            .frame(maxWidth: 800)
-            .frame(maxWidth: .infinity)
-        }
-        .navigationTitle("Reports")
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $receipt) { MarketReceipt(entry: $0) }
-        .accessibilityIdentifier("market.reports")
-    }
-
-    @ViewBuilder private func section(_ title: String, items: [MarketWindow.Recorded], new: Bool) -> some View {
-        Text(title).font(.title3.bold()).padding(.top, 16).accessibilityAddTraits(.isHeader)
-        ForEach(items) { report in
-            MarketRow(row: report.entry, newReport: new, receipt: $receipt, recorded: report.date)
-            Divider()
-        }
-    }
-}
-
-private struct MarketRow: View {
-    let row: MarketWindow.Entry
-    let newReport: Bool
-    @Binding var receipt: MarketWindow.Entry?
-    var recorded: Date?
-
-    var body: some View {
-        HStack(spacing: 4) {
-            NavigationLink(value: row.vehicle) { MarketEntry(entry: row, newReport: newReport, recorded: recorded) }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("market.lot." + row.lot.id)
-            Button {
-                receipt = row
-            } label: {
-                Image(systemName: "info.circle").font(.body).frame(width: 44, height: 58).contentShape(Rectangle())
-            }
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("Auction evidence for " + row.lot.headline)
-            .accessibilityIdentifier("market.evidence." + row.id)
-        }
+        return "\(focus.start.formatted(date: .omitted, time: .standard)), \(track.entries(during: focus).count)"
     }
 }
 
 private struct MarketEntry: View {
     let entry: MarketWindow.Entry
-    let newReport: Bool
-    let recorded: Date?
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         let lot = entry.lot
-        let amount = entry.amount
         let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
             CachedAsyncImage(url: NukeImage.thumb(lot.imageUrl, width: 360), maxPixel: 440) { photo in
@@ -694,59 +528,41 @@ private struct MarketEntry: View {
                 Text(lot.headline.isEmpty ? "Auction lot" : lot.headline)
                     .font(.subheadline.weight(.semibold)).lineLimit(type.isAccessibilitySize ? nil : 4)
                     .fixedSize(horizontal: false, vertical: true)
-                let priceLayout = type >= .xxLarge || entry.bidChange != nil && lot.noReserve
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
-                    : AnyLayout(HStackLayout(spacing: 6))
-                priceLayout {
-                    if let amount, amount > 0, amount < 10_000_000_000 {
-                        Text(LiveMoney.text(amount, currency: lot.currency)).font(.headline.monospacedDigit())
-                    } else { Text("No bid shown").font(.subheadline) }
-                    if let delta = entry.bidChange {
-                        let change = (delta > 0 ? "+" : "−") + LiveMoney.text(abs(delta), currency: lot.currency)
-                        Text(change)
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(Color.accentColor)
-                            .accessibilityLabel(change + " since previous reported bid")
-                            .accessibilityIdentifier("market.bidChange." + entry.id)
-                    }
-                    if lot.noReserve {
-                        Text("No reserve").font(.caption2.weight(.semibold)).foregroundStyle(.black)
-                            .padding(.horizontal, 4).padding(.vertical, 2).background(.yellow, in: RoundedRectangle(cornerRadius: 3))
-                    }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) { price }
+                    VStack(alignment: .leading, spacing: 3) { price }
                 }
                 if entry.receipt != nil {
-                    let time = entry.time.formatted(date: .omitted, time: .shortened)
-                    let label = (entry.isHigh ? "High seen " : "Bid ") + time
-                    sourceLine(label)
+                    sourceLine("Bid " + entry.time.formatted(date: .omitted, time: .shortened))
                 } else {
                     TimelineView(ExploreClockSchedule(ends: entry.time)) { context in
                         sourceLine(LiveBoardView.countdown(entry.time, now: ServerClock.now(context.date)))
                     }
-                }
-                if let delta = entry.observedChange {
-                    let change = (delta > 0 ? "+" : "−") + LiveMoney.text(abs(delta), currency: lot.currency)
-                    Text(change + " since prior reading")
-                        .font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
-                        .accessibilityIdentifier("market.change." + entry.id)
-                }
-                if let recorded {
-                    Text("Recorded \(recorded.formatted(date: .omitted, time: .standard))")
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(newReport ? Color.accentColor : Color.secondary)
-                } else if entry.observedChange == nil, let delay = entry.reportDelay, newReport || delay >= 60 {
-                    let seconds = Int(delay.rounded())
-                    let lag = seconds < 60 ? "\(seconds)s" : "\(Int((delay / 60).rounded()))m"
-                    Text(seconds == 0 ? "Recorded in under a second" : "Recorded \(lag) later")
-                        .font(.caption.weight(newReport ? .semibold : .regular))
-                        .foregroundStyle(newReport ? Color.accentColor : Color.secondary)
-                } else if newReport {
-                    Text("New report").font(.caption.weight(.semibold)).foregroundStyle(Color.accentColor)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.vertical, 7)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var price: some View {
+        let lot = entry.lot
+        if let amount = entry.amount, amount > 0, amount < 10_000_000_000 {
+            Text(LiveMoney.text(amount, currency: lot.currency)).font(.headline.monospacedDigit())
+        } else { Text("No bid shown").font(.subheadline) }
+        if let delta = entry.bidChange {
+            let change = (delta > 0 ? "+" : "−") + LiveMoney.text(abs(delta), currency: lot.currency)
+            Text(change)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .foregroundStyle(Color.accentColor)
+                .accessibilityLabel(change + " since previous reported bid")
+                .accessibilityIdentifier("market.bidChange." + entry.id)
+        }
+        if lot.noReserve {
+            Text("No reserve").font(.caption2.weight(.semibold)).foregroundStyle(.black)
+                .padding(.horizontal, 4).padding(.vertical, 2).background(.yellow, in: RoundedRectangle(cornerRadius: 3))
+        }
     }
 
     private func sourceLine(_ label: String) -> some View {
@@ -878,97 +694,5 @@ private struct MarketCoverage: View {
 
     private func stamp(_ title: String, _ date: Date?) -> some View {
         LabeledContent(title, value: date?.formatted(date: .abbreviated, time: .standard) ?? "Unavailable")
-    }
-}
-
-struct MarketReceipt: View {
-    let entry: MarketWindow.Entry
-    var recordPrice: Claim? = nil
-    var latest: MarketWindow.Entry? = nil
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if let latest {
-                    Section {
-                        LabeledContent("High bid", value: LiveMoney.text(latest.amount, currency: latest.lot.currency))
-                            .monospacedDigit()
-                        let kind = latest.standing?.event_kind
-                        stamp(kind == "bid" ? "Bid placed" : kind == "bid_snapshot" ? "High observed" : "Lot record updated",
-                              latest.observedAt)
-                        if let end = latest.lot.endsAtDate, end != entry.lot.endsAtDate {
-                            let extended = entry.lot.endsAtDate.map { $0 < end } == true
-                            stamp(extended ? "Extended to" : "Scheduled close", end)
-                        }
-                    } header: {
-                        Text("Latest report · " + latest.venue)
-                    }
-                }
-                Section {
-                    Text(entry.lot.headline).font(.headline)
-                    if let bid = entry.receipt {
-                        if entry.isHigh {
-                            LabeledContent("Recorded high", value: LiveMoney.text(bid.amount, currency: bid.currency)).monospacedDigit()
-                            if let count = bid.bid_count { LabeledContent("Bids at reading", value: count.formatted()) }
-                            stamp("High observed", entry.time)
-                            if let prior = entry.priorHigh {
-                                LabeledContent("Previous high", value: LiveMoney.text(prior.amount, currency: prior.currency))
-                                stamp("Previous reading", ProfileClock.date(prior.bid_at))
-                            }
-                            Text("The clock shows when the high was observed. The listing may have changed before that.")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        } else {
-                            LabeledContent("Bid", value: LiveMoney.text(bid.amount, currency: bid.currency)).monospacedDigit()
-                            stamp("Bid placed", entry.time)
-                        }
-                        stamp("Received", ProfileClock.date(bid.received_at))
-                        stamp("Recorded", ProfileClock.date(bid.ingested_at))
-                        if !entry.isHigh && bid.recovered == true {
-                            Label("Recovered from bid history", systemImage: "clock.arrow.circlepath").font(.subheadline)
-                        }
-                    } else if let amount = entry.lot.currentBid, amount > 0, amount < 10_000_000_000 {
-                        LabeledContent("Recorded high", value: LiveMoney.text(amount, currency: entry.lot.currency))
-                        if let standing = entry.standing {
-                            stamp(standing.event_kind == "bid" ? "Bid placed" : "High observed", ProfileClock.date(standing.bid_at))
-                            stamp("Recorded", ProfileClock.date(standing.ingested_at))
-                        }
-                    }
-                    if let previous = entry.priorBid, entry.bidChange != nil {
-                        LabeledContent("Previous reported bid", value: LiveMoney.text(previous.amount, currency: previous.currency))
-                        stamp("Previous bid placed", ProfileClock.date(previous.bid_at))
-                    }
-                    if let updated = ProfileClock.date(entry.lot.updatedAt) {
-                        stamp("Lot record updated", updated)
-                    }
-                    stamp("Scheduled close", entry.lot.endsAtDate)
-                } header: {
-                    Text(latest == nil ? entry.venue : "Report you opened")
-                }
-                if let recordPrice, let value = recordPrice.value.number, value != entry.amount,
-                   recordPrice.source.kind == .listing, recordPrice.source.method == "bid",
-                   let key = MarketTape.Receipt.listing(entry.lot.listingUrl),
-                   key == MarketTape.Receipt.listing(recordPrice.source.url) {
-                    Section("Vehicle record") {
-                        LabeledContent("Bid on file", value: ProfileHeaderBlock.money(recordPrice))
-                        if let date = ProfileClock.date(recordPrice.observed_at) { stamp("Observed", date) }
-                        else { Text("Observation time unknown").font(.footnote).foregroundStyle(.secondary) }
-                    }
-                }
-                if let url = WebLink.url(entry.receipt?.source_url ?? entry.lot.listingUrl) {
-                    Link(destination: url) {
-                        Label("Open original listing", systemImage: "arrow.up.right.square")
-                    }.accessibilityIdentifier("market.original")
-                }
-            }
-            .navigationTitle(entry.isHigh ? "Observed high" : (entry.receipt == nil ? "Auction" : "Bid history"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents(entry.receipt == nil && entry.standing == nil && entry.priorBid == nil && recordPrice == nil ? [.medium, .large] : [.large])
-    }
-
-    @ViewBuilder private func stamp(_ title: String, _ date: Date?) -> some View {
-        if let date { LabeledContent(title, value: date.formatted(date: .abbreviated, time: .standard)) }
     }
 }

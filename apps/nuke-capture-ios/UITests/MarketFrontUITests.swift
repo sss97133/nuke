@@ -1,7 +1,7 @@
 import XCTest
 
 /// Market opens on the day: the word, the lots at their closing times and 31 days. The fixture replays one
-/// real results day before its first close, half way and finished.
+/// real results day before its first close, ten minutes in, half way and finished.
 final class MarketFrontUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -61,11 +61,39 @@ final class MarketFrontUITests: XCTestCase {
         let app = open("before")
         let verdict = app.buttons["market.verdict"]
         XCTAssertTrue(verdict.label.contains("53% of reserves met, below usual"), verdict.label)
-        let wait = any(app, "market.firstClose")
-        XCTAssertTrue(wait.waitForExistence(timeout: 4))
-        XCTAssertTrue(wait.label.contains("first close in 3:5"), wait.label)
-        XCTAssertTrue(any(app, "market.day.key").label.contains("open"))
+        let today = app.buttons["market.today"]
+        XCTAssertTrue(today.waitForExistence(timeout: 4))
+        XCTAssertTrue(today.label.contains("first close in 3:5"), today.label)
+        // The squares belong to the finished day in the headline: no row of empty ones.
+        XCTAssertTrue(any(app, "market.day.key").label.contains("72 met reserve"), any(app, "market.day.key").label)
+        XCTAssertFalse(any(app, "market.day").exists)
         keep(app, "front-before")
+    }
+
+    func testAYoungDayIsOneLineUnderTheLastFinishedOneAndOpensOnATap() {
+        let app = open("early")
+        let verdict = app.buttons["market.verdict"]
+        XCTAssertTrue(verdict.label.contains("Red."), verdict.label)
+        XCTAssertTrue(verdict.label.contains("53% of reserves met, below usual"), verdict.label)
+        let today = app.buttons["market.today"]
+        XCTAssertTrue(today.waitForExistence(timeout: 4))
+        XCTAssertTrue(today.label.contains(": 4 of 5 reserves met, 143 open"), today.label)
+        let strip = any(app, "market.day")
+        XCTAssertFalse(strip.exists)
+        keep(app, "front-early")
+
+        verdict.tap()
+        XCTAssertTrue(verdict.label.contains("more reserves met than usual"), verdict.label)
+        verdict.tap()
+
+        today.tap()
+        XCTAssertTrue(strip.waitForExistence(timeout: 4))
+        XCTAssertTrue(verdict.label.contains(" open."), verdict.label)
+        XCTAssertFalse(today.exists)
+        keep(app, "front-early-today")
+        app.buttons["market.latest"].tap()
+        XCTAssertTrue(today.waitForExistence(timeout: 4))
+        XCTAssertTrue(verdict.label.contains("Red."), verdict.label)
     }
 
     func testHalfWayTheDayIsStillOpen() {

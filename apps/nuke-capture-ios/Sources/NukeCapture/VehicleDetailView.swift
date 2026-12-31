@@ -446,7 +446,6 @@ private struct VehicleActionRailButtonStyle: ButtonStyle {
 
 struct VehicleDetailView: View {
     private let openedListing: MarketLotRoute?
-    @State private var selectedReport: MarketWindow.Entry?
     let vehicleId: String
     /// TRUE (default) = wrap in own NavigationStack + show Done (sheet call sites).
     /// FALSE = pushed onto an existing stack; that stack owns the bar/back chevron.
@@ -703,11 +702,6 @@ struct VehicleDetailView: View {
             AnalyzedEvidenceView(photo: analyzedPhoto(from: img))
         }
         // Calendar cell → that day's evidence (fetched on demand, paging-independent).
-        .sheet(item: $selectedReport) { report in
-            MarketReceipt(entry: report, recordPrice: profile?.masthead?.price,
-                          latest: report.vehicle?.laterReport(market.heldReport, vehicle: vehicle,
-                                                              now: max(market.checkedAt, ServerClock.now())))
-        }
         .sheet(item: $dayDrill) { d in
             DayDrillSheet(vehicleId: vehicleId, day: d, analyze: analyzedPhoto(from:))
         }
@@ -1431,54 +1425,52 @@ struct VehicleDetailView: View {
                                      now: max(market.checkedAt, ServerClock.now()), current: market.lot)
     }
 
-    /// The listing names exactly what the bid covers, including multi-car lots.
+    /// The listing names exactly what the bid covers, including multi-car lots. A tap opens it at its house.
     /// Keep the vehicle identity and the price on the live strip independent.
     private func auctionTitle(_ report: MarketWindow.Entry) -> some View {
         let title = report.auctionCaption(vehicleTitle: vehicle?.title)
-        return Button { selectedReport = report } label: {
-            HStack(spacing: NukeSpace.md) {
-                Text(title).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: NukeSpace.sm)
-                Image(systemName: "info.circle").foregroundStyle(.tint)
-            }
-            .padding(.vertical, 6)
-            .frame(minHeight: NukeSize.minTap)
-            .contentShape(Rectangle())
+        return listingLink(report) {
+            Text(title).font(.subheadline.weight(.medium)).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: NukeSpace.sm)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, NukeSpace.lg)
         .accessibilityIdentifier("vehicle.openedAuction")
         .accessibilityLabel("Auction listing, \(title)")
-        .accessibilityHint("Shows the price report you opened and its original listing")
     }
 
-    /// One dated amount with the original market evidence one tap away.
+    /// One dated amount; a tap opens the listing it stands on.
     /// No observation on this line is labeled as a guaranteed current bid.
     private func marketReading(_ report: MarketWindow.Entry, afterClose: Bool = false) -> some View {
         let reading = report.receipt ?? report.standing
-        let date = report.observedAt
-        let label = afterClose ? "Report you opened" : reading?.event_kind == "bid" ? "Bid placed" : reading == nil ? "High on file" : "High seen"
-        let stamp = date?.formatted(date: .abbreviated, time: .standard) ?? ""
-        return Button { selectedReport = report } label: {
-            HStack(spacing: NukeSpace.md) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label + " · " + stamp).font(.footnote).foregroundStyle(.secondary)
-                    Text(LiveMoney.text(report.amount, currency: report.lot.currency))
-                        .font(.nukeBigNumber).monospacedDigit()
-                }
-                Spacer(minLength: NukeSpace.sm)
-                VehicleVenueMark(name: report.venue)
-                Image(systemName: "info.circle").foregroundStyle(.tint)
+        let label = afterClose ? "Last bid seen" : reading?.event_kind == "bid" ? "Bid" : "High bid seen"
+        let stamp = report.observedAt?.formatted(date: .abbreviated, time: .shortened) ?? ""
+        return listingLink(report) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label + " · " + stamp).font(.footnote).foregroundStyle(.secondary)
+                Text(LiveMoney.text(report.amount, currency: report.lot.currency))
+                    .font(.nukeBigNumber).monospacedDigit()
             }
-            .frame(minHeight: NukeSize.minTap)
-            .contentShape(Rectangle())
+            Spacer(minLength: NukeSpace.sm)
+            VehicleVenueMark(name: report.venue)
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, NukeSpace.lg)
         .padding(.top, NukeSpace.md)
         .accessibilityIdentifier(afterClose ? "vehicle.openedAuction" : "vehicle.marketReading")
-        .accessibilityHint("Shows this report and the bid on the vehicle record")
+    }
+
+    @ViewBuilder private func listingLink<Row: View>(_ report: MarketWindow.Entry, @ViewBuilder row: () -> Row) -> some View {
+        let url = WebLink.url(report.receipt?.source_url ?? report.lot.listingUrl)
+        let line = HStack(spacing: NukeSpace.md) {
+            row()
+            if url != nil { Image(systemName: "arrow.up.right").imageScale(.small).foregroundStyle(.tint) }
+        }
+        .padding(.vertical, 6)
+        .frame(minHeight: NukeSize.minTap)
+        .contentShape(Rectangle())
+        Group {
+            if let url { Link(destination: url) { line }.buttonStyle(.plain).accessibilityHint("Opens the original listing") }
+            else { line }
+        }
+        .padding(.horizontal, NukeSpace.lg)
     }
 
     /// Fields the read evaluates, so the spec table states each datum once. The read decides them

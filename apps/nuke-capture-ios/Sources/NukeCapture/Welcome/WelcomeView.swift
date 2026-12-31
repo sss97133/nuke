@@ -54,7 +54,9 @@ struct WelcomeView: View {
             ZStack {
                 backdrop
                 VStack(alignment: .leading, spacing: 12) {
-                    wordmark
+                    NukeMarble(size: 56)
+                        .padding(.top, 8)
+                        .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
                     if let lot { lotStrip(lot) }
                     input
@@ -89,18 +91,6 @@ struct WelcomeView: View {
             .clipped()
             .ignoresSafeArea()
             .accessibilityHidden(true)
-    }
-
-    private var wordmark: some View {
-        Text("NUKE")
-            .font(.title3.weight(.heavy))
-            .kerning(3)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 40)
-            .nukePlate(in: Capsule(), onPhoto: true)
-            .padding(.top, 8)
-            .accessibilityAddTraits(.isHeader)
     }
 
     /// The photo's own record: where it is listed, how long is left, what it is, where the money stands.
