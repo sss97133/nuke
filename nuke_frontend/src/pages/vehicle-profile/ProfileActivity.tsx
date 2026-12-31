@@ -79,13 +79,17 @@ const local = (at: string) => new Date(at).toLocaleString('en-US', {
 const adDay = (at: string, now: number) => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric',
   year: new Date(at).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' });
 
-/** The one ad behind the header's asking price: when it was last seen, or gone. */
+/** The one ad behind the header's asking price: when it was last seen, gone, or marked sold by its seller. */
 function AdEvidence({ ad }: { ad: Ad }) {
   const site = publicSourceName(ad.site, ad.url);
+  const { sold } = ad;
   return <section className="vp-ask-history" aria-label={`Ad on ${site}`}>
     <strong>{site}</strong>
-    <p>{ad.state === 'ended' ? 'The ad was gone by' : ad.state === 'seen' ? 'Ad seen on' : 'Ad last seen on'} <time dateTime={ad.checked}>{local(ad.checked)}</time>.
-      {ad.state !== 'seen' && ' Sale outcome unknown.'}</p>
+    {sold ? <p>The seller marked it sold{sold.within && ` within ${sold.within} of listing it`}.
+      {sold.listed && <> Listed <time dateTime={sold.listed}>{local(sold.listed)}</time>.</>} Seen as sold <time dateTime={sold.by}>{local(sold.by)}</time>.
+      What it sold for is not stated.</p>
+    : <p>{ad.state === 'ended' ? 'The ad was gone by' : ad.state === 'seen' ? 'Ad seen on' : 'Ad last seen on'} <time dateTime={ad.checked}>{local(ad.checked)}</time>.
+      {ad.state !== 'seen' && ' Sale outcome unknown.'}</p>}
     {ad.url && <a className="vp-header-history" href={ad.url} target="_blank" rel="noopener noreferrer">
       {ad.state === 'ended' ? 'Original link' : `View on ${site}`} ↗
     </a>}
@@ -154,7 +158,9 @@ export default function ProfileActivity({ vehicleId, offer, ad, price, trackerCl
   // The ad's last sighting is the car's latest activity unless something was recorded after it.
   const lastAd = !activity.live && !result && !source && ad && !(recorded && Date.parse(recorded) > Date.parse(ad.checked)) ? ad : null;
   const checked = (source ?? lastAd) && adDay((source ?? lastAd)!.checked, now);
-  const adLabel = source?.removed || lastAd?.state === 'ended' ? `Ad gone by ${checked}`
+  // The price's own label says that it was marked sold; how fast is said here.
+  const adLabel = lastAd?.sold?.within ? `Ad gone within ${lastAd.sold.within} of listing`
+    : source?.removed || lastAd?.state === 'ended' ? `Ad gone by ${checked}`
     : source && source.reports.length > 1 ? `Price history · ${source.reports.length}` : `Ad seen · ${checked}`;
   const auctionOpen = activity.live || (activity.biddable && !source && !at);
   const label = activity.live ? 'Live' : source || lastAd ? adLabel : at ? `${action} ${elapsedActivity(at, now)}` : auctionOpen ? 'Open for bids'
