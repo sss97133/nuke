@@ -3,8 +3,16 @@
  * Create External Identities from ALL BaT Users
  * Includes sellers, bidders, and commenters
  *
- * Usage: dotenvx run -- node scripts/contacts/create-all-bat-identities.js
+ * Usage: dotenvx run -- node scripts/contacts/create-all-bat-identities.js --platform=bat
+ *
+ * The house must be named. On 2026-01-29 this ran over every house's comments and gave Cars & Bids and SBX commenters
+ * Bring a Trailer identities. The same user name on two houses does not make them one person.
  */
+
+if (!process.argv.includes('--platform=bat')) {
+  console.error('Refused: name the house with --platform=bat. This script makes Bring a Trailer identities and reads only that house\'s comments.');
+  process.exit(1);
+}
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -18,7 +26,7 @@ async function getAllUsers() {
 
   while (true) {
     const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/auction_comments?select=author_username,posted_at,is_seller,comment_type&author_username=not.is.null&limit=${limit}&offset=${offset}`,
+      `${SUPABASE_URL}/rest/v1/auction_comments?select=author_username,posted_at,is_seller,comment_type&platform=eq.bat&author_username=not.is.null&limit=${limit}&offset=${offset}`,
       {
         headers: {
           'apikey': SUPABASE_KEY,
