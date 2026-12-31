@@ -33,6 +33,7 @@ import fs from "fs";
 import { createClient } from "@supabase/supabase-js";
 import { writeObservation } from "../supabase/functions/_shared/observationWriter.ts";
 import { buildCabAuctionCommentRows } from "../supabase/functions/_shared/batAuctionRecord.ts";
+import { milesFromCabText } from "../supabase/functions/extract-cars-and-bids-core/titleMileage.ts";
 import { requireCabCapture } from "./inspect-cab-snapshot.mjs";
 
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
@@ -153,13 +154,6 @@ function buildCanonicalUrl(id, title) {
   return slug
     ? `https://carsandbids.com/auctions/${id}/${slug}`
     : `https://carsandbids.com/auctions/${id}`;
-}
-
-// "90,300 Miles Shown (5-digit odo)": the comma belongs to the number, and "5-digit" is not a mileage.
-function milesFromText(raw) {
-  const m = String(raw).match(/(\d{1,3}(?:,\d{3})+|\d+(?:\.\d)?(?=\s*k\b)|\d+(?![\d\s-]*digit|\d*X))\s*(k\b)?/i);
-  if (!m) return null;
-  return Math.round(parseFloat(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1)) || null;
 }
 
 function parseLocationString(raw) {
@@ -1089,7 +1083,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
     typeof l.mileage === "number" && l.mileage > 0
       ? l.mileage
       : l.mileage_text
-      ? milesFromText(l.mileage_text)
+      ? milesFromCabText(l.mileage_text)
       : null;
   const mileage = rawMileage && rawMileage > 0 && rawMileage <= 2000000 ? rawMileage : null;
 
@@ -1323,6 +1317,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
       no_reserve: !!d.no_reserve,
       lot_number: d.id,
       sub_title: l.sub_title || null,
+      mileage_text: l.mileage_text || null,
       highlighted_points: l.highlighted_points || null,
       dougs_take: sections.doug || null,
       highlights: sections.highlights || null,
