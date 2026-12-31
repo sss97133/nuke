@@ -343,6 +343,13 @@ struct MarketScrub: UIGestureRecognizerRepresentable {
             let velocity = pan.velocity(in: nil)
             return abs(velocity.x) > abs(velocity.y)
         }
+
+        /// A slide to the right along the days is a reading, not the way back: the stack's own swipe waits for this one.
+        func gestureRecognizer(_ pan: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            var next: UIResponder? = pan.view
+            while let responder = next, !(responder is UINavigationController) { next = responder.next }
+            return other === (next as? UINavigationController)?.interactiveContentPopGestureRecognizer
+        }
     }
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }

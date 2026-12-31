@@ -1,6 +1,6 @@
 import XCTest
 
-/// Market opens on the day: the word, the lots at their closing times, 31 days and every make. The fixture replays one
+/// Market opens on the day: the word, the lots at their closing times and 31 days. The fixture replays one
 /// real results day before its first close, half way and finished.
 final class MarketFrontUITests: XCTestCase {
     override func setUp() {
@@ -35,7 +35,6 @@ final class MarketFrontUITests: XCTestCase {
         XCTAssertTrue(verdict.label.contains("50% of reserves met, usually 61%"), verdict.label)
         let strip = any(app, "market.day")
         XCTAssertTrue(strip.waitForExistence(timeout: 5))
-        XCTAssertTrue(any(app, "market.makes").waitForExistence(timeout: 8))
         keep(app, "front-closed")
 
         strip.coordinate(withNormalizedOffset: .init(dx: 0.30, dy: 0.9)).tap()
@@ -56,20 +55,6 @@ final class MarketFrontUITests: XCTestCase {
         latest.tap()
         XCTAssertTrue(strip.waitForExistence(timeout: 4))
         XCTAssertTrue(verdict.label.contains("Red."))
-    }
-
-    func testAMakeOpensTheSoldMapAtThatMakeAndBackReturns() {
-        let app = open("closed")
-        let map = any(app, "market.makes")
-        XCTAssertTrue(map.waitForExistence(timeout: 8))
-        let porsche = map.buttons.matching(NSPredicate(format: "label CONTAINS 'Porsche'")).firstMatch
-        XCTAssertTrue(porsche.waitForExistence(timeout: 5), map.debugDescription)
-        porsche.tap()
-        XCTAssertTrue(any(app, "ledger.treemap").waitForExistence(timeout: 12) || app.navigationBars.firstMatch.exists)
-        XCTAssertFalse(app.buttons["ledger.back"].exists)
-        keep(app, "make-opened")
-        app.navigationBars.buttons["BackButton"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["market.verdict"].waitForExistence(timeout: 8))
     }
 
     func testBeforeTheFirstCloseTheLastFinishedDayLeadsAndTheClockRuns() {

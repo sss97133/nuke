@@ -897,7 +897,7 @@ struct ProfileView: View {
                 .order("year", ascending: false).limit(50).execute().value
             garage = metadata.map { m in
                 GarageVehicle(vehicle_id: m.id, year: m.year, make: m.make,
-                              model: m.normalized_model?.isEmpty == false ? m.normalized_model : m.model,
+                              model: VehicleIdentity.modelName(recorded: m.model, family: m.normalized_model),
                               trim_name: m.trim, image_url: m.primary_image_url, current_value: nil,
                               image_count: m.image_count ?? 0, relationship: "owner", vin: m.vin)
             }

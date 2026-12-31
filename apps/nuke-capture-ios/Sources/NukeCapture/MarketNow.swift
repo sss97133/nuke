@@ -32,19 +32,18 @@ final class MarketReads {
     let series = MarketRead<MarketSeries>()
     let bat = MarketRead<LiveBoard>()
     let houses = MarketRead<LiveHouses>()
-    let makes = MarketRead<[LedgerNode]>()
     private(set) var window: MarketWindow?
     private(set) var dates: [MarketDay.Slot] = []
     private(set) var paused = false
     private(set) var newReports = Set<String>()
 
     var failure: String? {
-        [series.failure, tape.failure, day.failure, bat.failure, houses.failure, makes.failure].compactMap { $0 }.first
+        [series.failure, tape.failure, day.failure, bat.failure, houses.failure].compactMap { $0 }.first
     }
 
     var issues: [String] {
         [series.failed ? "Market history" : nil, tape.failed ? "Bids" : nil, day.failed ? "Results" : nil, bat.failed ? "Bring a Trailer" : nil,
-         houses.failed ? "Other houses" : nil, makes.failed ? "Sold by make" : nil].compactMap { $0 }
+         houses.failed ? "Other houses" : nil].compactMap { $0 }
     }
 
     func hasLiveList(for house: String) -> Bool {
@@ -87,12 +86,6 @@ final class MarketReads {
         dates = day.value?.calendar ?? []
     }
 
-    /// Sales of all years move slowly: the map is read once, and again after half an hour.
-    private func sold(_ force: Bool) async {
-        if !force, let read = makes.checked, ServerClock.now().timeIntervalSince(read) < 1_800 { return }
-        await makes.read { try await LedgerMap.brands() }
-    }
-
     func firstBoard(_ force: Bool, fetch: (TimeInterval) async throws -> LiveBoard = { try await LiveBoard.fetch(maxAge: $0) }) async {
         let prior = window
         await bat.read { try await fetch(force ? 0 : 30) }
@@ -117,8 +110,7 @@ final class MarketReads {
         async let reserve: Void = results()
         async let first: Void = firstBoard(true)
         async let rest: Void = otherBoards(true)
-        async let map: Void = sold(true)
-        _ = await (recent, reserve, first, rest, readings, map)
+        _ = await (recent, reserve, first, rest, readings)
     }
 
     // One slow or refused board must not hold up the other board or the tape. Each loop belongs
@@ -129,8 +121,7 @@ final class MarketReads {
         async let reserve: Void = repeatRead(60) { await self.results() }
         async let first: Void = repeatRead(60) { await self.firstBoard(false) }
         async let rest: Void = repeatRead(60) { await self.otherBoards(false) }
-        async let map: Void = repeatRead(300) { await self.sold(false) }
-        _ = await (recent, reserve, first, rest, readings, map)
+        _ = await (recent, reserve, first, rest, readings)
     }
 
     private func repeatRead(_ seconds: Int, read: () async -> Void) async {
@@ -160,8 +151,6 @@ struct MarketNowView: View {
     let visible: Bool
     let reads: MarketReads
     let openAuctions: () -> Void
-    /// A make on the sold map, or the whole map.
-    let openSales: (String?) -> Void
     let fullList: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var type
@@ -173,12 +162,10 @@ struct MarketNowView: View {
     @State private var receipt: MarketWindow.Entry?
     private typealias Lane = MarketWindow.Lane
 
-    init(visible: Bool, reads: MarketReads, activity: MarketActivityRoute? = nil, openAuctions: @escaping () -> Void,
-         openSales: @escaping (String?) -> Void = { _ in }) {
+    init(visible: Bool, reads: MarketReads, activity: MarketActivityRoute? = nil, openAuctions: @escaping () -> Void) {
         self.visible = visible
         self.reads = reads
         self.openAuctions = openAuctions
-        self.openSales = openSales
         fullList = activity != nil
         _venue = State(initialValue: activity?.venue)
         _selected = State(initialValue: activity?.lane)
@@ -250,18 +237,12 @@ struct MarketNowView: View {
         else { VStack(alignment: .leading, spacing: 0, content: content) }
     }
 
-    /// The day, then every make. Each keeps its place while it is first read, so nothing moves under a tap.
+    /// The day. It keeps its place while it is first read, so nothing moves under a tap.
     @ViewBuilder private var front: some View {
         if let day = reads.day.value, !reads.dates.isEmpty {
             MarketFront(day: day, dates: reads.dates, dateID: $dateID, explain: { showDetails = true })
         } else if !reads.day.failed {
             ProgressView().frame(maxWidth: .infinity, minHeight: 260)
-        }
-        if let makes = reads.makes.value, !makes.isEmpty {
-            MarketMakes(makes: makes, openMake: { openSales($0) }, openAll: { openSales(nil) })
-            Divider()
-        } else if reads.makes.value == nil, !reads.makes.failed {
-            Color.clear.aspectRatio(1, contentMode: .fit)
         }
     }
 

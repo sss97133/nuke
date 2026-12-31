@@ -18,6 +18,14 @@ test('the blind task carries the whitelisted line words and frames only', () => 
   for (const leak of ['A Vendor', '140', '2026-01-02', 'photographed_after_window', 'printed_claims', 'context', 'a1', 'chosen_because', 'earlier reading', 'round']) assert.ok(!text.includes(leak), leak);
 });
 
+// 2026-12-30: a fan clutch on an engine on a shop stand was answered installed = yes, and the vehicle's page said it was seen on the car.
+test('installed is defined for a part on an engine that is out of the vehicle: no', () => {
+  const rule = buildTask(params, frames).rules.filter((r) => r.startsWith('installed:'));
+  assert.equal(rule.length, 1);
+  const no = rule[0].split(';').find((x) => x.trim().startsWith('"no" when'));
+  for (const said of ['loose', 'boxed', 'bench', 'another vehicle', 'engine, gearbox or axle that is itself out of the vehicle', 'stand']) assert.ok(no.includes(said), said);
+});
+
 test('the model gets each frame under its own name, then the question, and nothing it is not to know', () => {
   const parts = questionParts(params, frames.map((f, i) => ({ ...f, data: `picture-${i + 1}` })));
   assert.deepEqual(parts.slice(0, 4), [{ text: 'frame-1.jpg' }, { jpeg: 'picture-1' }, { text: 'frame-2.jpg' }, { jpeg: 'picture-2' }]);
@@ -33,6 +41,15 @@ test('closedAnswer keeps the schema keys only and turns the frame named into its
   // an id the reader wrote itself is not taken: it could be another photo's
   assert.equal(closedAnswer({ visible: 'yes', image_id: 'a1' }, frames).image_id, null);
   assert.ok(answerProblems(params, closedAnswer({ visible: 'yes', installed: 'no', frame: 'frame-9.jpg', confidence: 0.5 }, frames)).includes('image_id must be one of candidate_image_ids'));
+});
+
+// 2026-12-30: two rocker panel answers said the panel was not in the photo and "not installed". The next run dropped both.
+test('a part out of sight is not "not installed": the photo cannot tell', () => {
+  for (const visible of ['no', 'cannot_tell']) assert.equal(closedAnswer({ visible, installed: 'no', frame: null }, frames).installed, 'cannot_tell');
+  assert.equal(closedAnswer({ visible: 'yes', installed: 'no', frame: 'frame-1.jpg' }, frames).installed, 'no');
+  // the opposite claim is not smoothed over: it is still refused
+  assert.ok(answerProblems(params, closedAnswer({ visible: 'no', installed: 'yes', frame: null, confidence: 0.9 }, frames)).includes('installed = yes needs visible = yes'));
+  assert.ok(buildTask(params, frames).rules.some((r) => r.startsWith('installed:') && r.endsWith('always when visible is not "yes".')));
 });
 
 test('answerProblems mirrors the store and refuses an installed part nobody saw', () => {

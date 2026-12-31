@@ -170,6 +170,7 @@ async function confirmProposal(
         agent_tier: "interactive",
         agent_model: proposal.model,
         extraction_method: "interactive_agent",
+        submitted_by_user_id: userId,
         observer_raw: {
           extracted_by: "vehicle-agent",
           on_behalf_of: userId,

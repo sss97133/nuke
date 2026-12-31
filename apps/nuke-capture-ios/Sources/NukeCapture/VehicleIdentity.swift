@@ -1,7 +1,7 @@
 // VehicleIdentity.swift — the web's vehicle identity rule, in Swift (nuke_frontend/src/utils/vehicleIdentity.ts
 // getVehicleIdentityTokens and sanitizeIdentityToken; hooks/usePageTitle.ts getVehicleTitle).
 //
-// Primary tokens: year, make, model (normalized_model first, else model), the model sanitized of listing
+// Primary tokens: year, make, model (the car's own recorded name, see `modelName`), the model sanitized of listing
 // boilerplate and of a leading year or make. Differentiators: series and trim unless the model already
 // contains them, and the transmission only where it is high-signal (Porsche; BMW M cars) and manual or PDK;
 // at most three. The masthead shows primary + differentiators; a title trims differentiators past 55
@@ -24,6 +24,21 @@ enum VehicleIdentity {
         return tail.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// The model a car is called by: its own recorded name. The family it is filed under (`normalized_model`) groups
+    /// cars and can be another car's name: a 1967 Mustang GT500 is filed under Cobra, a 1959 pickup under Corvette.
+    /// The family speaks only when nothing is recorded, or when it says the recorded name in full ("Blazer" is filed
+    /// as "K5 Blazer"); where the recorded name starts with it, its spelling is used ("corvette" reads "Corvette").
+    /// The web's rule: canonicalDisplayName.ts, preferSpecificModel.
+    static func modelName(recorded: String?, family: String?, year: Int? = nil, make: String = "") -> String {
+        let own = sanitize(recorded, year: year, make: make), group = sanitize(family, year: year, make: make)
+        guard !group.isEmpty else { return own }
+        // A bare noun is not a name; the lookup that files the family leaves these words out too.
+        guard !own.isEmpty, !["truck", "car", "vehicle"].contains(own.lowercased()) else { return group }
+        if let tail = modelSuffix(in: own, after: group) { return tail.isEmpty ? group : group + " " + tail }
+        let words = { (name: String) in " " + name.lowercased() + " " }
+        return words(group).contains(words(own)) ? group : own
+    }
+
     static func tokens(_ s: IdentitySource) -> Tokens {
         tokens(year: s.year, make: s.make, model: s.model, normalizedModel: s.normalized_model, series: s.series,
                trim: s.trim, transmission: s.transmission, transmissionModel: s.transmission_model)
@@ -32,10 +47,7 @@ enum VehicleIdentity {
     static func tokens(year: Int?, make: String?, model: String?, normalizedModel: String?, series: String?, trim: String?,
                        transmission: String?, transmissionModel: String?, maxDifferentiators: Int = 3) -> Tokens {
         let mk = (make ?? "").trimmingCharacters(in: .whitespaces)
-        let modelSource = (normalizedModel?.isEmpty == false ? normalizedModel : model) ?? ""
-        let family = sanitize(modelSource, year: year, make: mk)
-        let recorded = sanitize(model, year: year, make: mk)
-        let modelTok = modelSuffix(in: recorded, after: family) != nil ? recorded : family
+        let modelTok = modelName(recorded: model, family: normalizedModel, year: year, make: mk)
         let seriesTok = sanitize(series, year: year, make: mk)
         let trimTok = sanitize(trim, year: year, make: mk)
         var primary: [String] = []
@@ -48,7 +60,7 @@ enum VehicleIdentity {
         if !trimTok.isEmpty, !lowerModel.contains(trimTok.lowercased()) { diff.append(trimTok) }
         let raw = ((transmissionModel?.isEmpty == false ? transmissionModel : transmission) ?? "").trimmingCharacters(in: .whitespaces)
         let display = transmissionDisplay(raw)
-        if !display.isEmpty, nicheCaresAboutTransmission(make: mk, model: modelSource), isManual(raw) || display == "PDK" {
+        if !display.isEmpty, nicheCaresAboutTransmission(make: mk, model: modelTok), isManual(raw) || display == "PDK" {
             diff.append(display)
         }
         return Tokens(primary: primary, differentiators: Array(diff.prefix(max(0, maxDifferentiators))))
