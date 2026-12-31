@@ -52,6 +52,7 @@ export interface Report {
   from_held?: number;
   private_held?: "selected" | "none" | "unavailable";
   linked_vin_conflicts?: number; // existing item link preserved, seller fields held for identity review
+  renewed?: number;  // revisit: past its stored end, still open under the same number with a later one
   rotated?: number;  // acknowledged scheduling-only updates, never a quote or a removal
   errors: string[];
 }
@@ -668,10 +669,11 @@ function revisitQuote(row: any, raw: EbayItem) {
   return { amount, own, before, comparable, moved: comparable && before !== own.amount };
 }
 
-/** Bind even a 404 to the item we asked for. Ignore www, a title slug and tracking parameters. */
+/** Bind even a 404 to the item we asked for. Ignore www, a title slug and tracking parameters.
+ *  getItem answers with itemWebUrl on api.ebay.com (https://api.ebay.com/itm/<slug>/<key>, seen 2026-12-31). */
 function matchesItemUrl(source: string, key: string, item: string): boolean {
   const url = new URL(source);
-  if (url.username || url.password || url.protocol !== "https:" || !["www.ebay.com", "ebay.com", "m.ebay.com"].includes(url.host)
+  if (url.username || url.password || url.protocol !== "https:" || !["www.ebay.com", "ebay.com", "m.ebay.com", "api.ebay.com"].includes(url.host)
     || url.pathname.match(/^\/itm\/(?:[^/]+\/)?(\d+)\/?$/)?.[1] !== key) return false;
   return url.searchParams.getAll("var").every(v => v === item.split("|")[2]);
 }
@@ -682,22 +684,31 @@ function revisitKey(row: any): string | null {
   return /^v1\|\d+\|\d+$/.test(item) && item.split("|")[1] === key && matchesItemUrl(row.source_url, key, item) ? item : null;
 }
 
-/** Daily pass over live listings: oldest-checked first. */
+/** Daily pass over live listings: those past their stored end first, then oldest-checked. */
 export async function revisit(supabase: any, client: BrowseClient, o: { max?: number; concurrency?: number } = {}): Promise<Report> {
   const rep = emptyReport("revisit");
   rep.rotated = 0;
+  rep.renewed = 0;
   const max = o.max ?? 150;
   try {
     const q = await client.remainingToday();
     rep.remaining_before = q?.remaining ?? null;
     const limit = Math.min(max, q ? q.remaining - 5 : 40);
     if (limit < 1) { rep.stopped = "quota"; return rep; }
-    const live = mustWrite("live listings read", await supabase.from("vehicle_events")
+    const open = () => supabase.from("vehicle_events")
       .select("id,vehicle_id,source_listing_id,source_url,current_price,currency_code,bid_count,metadata,updated_at,vehicle_event_metadata_digest")
       .eq("source_platform", PLATFORM).eq("event_type", "listing").eq("event_status", "active")
-      .is("sold_at", null).is("ended_at", null)
-      .order("updated_at", { ascending: true }).limit(limit));
-    await pool(live.data ?? [], o.concurrency ?? 3, async (row: any) => {
+      .is("sold_at", null).is("ended_at", null);
+    // idx_vehicle_events_ebay_browse_open_ends serves the first read; source and neq repeat its predicate. An ad eBay answers
+    // without an end keeps its old one here, so one looked at in the last week waits instead of coming first every day.
+    const due = mustWrite("past-end listings read", await open().eq("metadata->>source", "ebay-browse-search").neq("event_status", "ended")
+      .lt("metadata->>listing_ends_at", new Date().toISOString()).lt("updated_at", new Date(Date.now() - 7 * 86_400_000).toISOString())
+      .order("metadata->>listing_ends_at", { ascending: true }).limit(limit)).data ?? [];
+    const rest = due.length < limit
+      ? mustWrite("live listings read", await open().order("updated_at", { ascending: true }).limit(limit)).data ?? [] : [];
+    const held = new Set(due.map((r: any) => r.id));
+    const live = [...due, ...rest.filter((r: any) => !held.has(r.id))].slice(0, limit);
+    await pool(live, o.concurrency ?? 3, async (row: any) => {
       const key = String(row.source_listing_id);
       try {
         const itemId = revisitKey(row);
@@ -722,6 +733,7 @@ export async function revisit(supabase: any, client: BrowseClient, o: { max?: nu
         if (raw === null || (raw.itemEndDate && Date.parse(raw.itemEndDate) <= Date.now())) {
           const patch = endedRow({ vehicle_id: row.vehicle_id, source_listing_id: key, source_url: row.source_url },
             { status: raw === null ? 404 : 200, observed_at: now, snapshot_id: null });
+          if (raw) patch.ended_at = new Date(raw.itemEndDate!).toISOString(); // eBay's own end, not the day we looked
           const w = await writeVehicleEventByKey(supabase, { ...patch, source_platform: PLATFORM }, policy);
           if (w.action === "error") rep.errors.push(`ended ${key}: ${w.error}`);
           else if (w.action === "updated") rep.landed++;
@@ -770,6 +782,7 @@ export async function revisit(supabase: any, client: BrowseClient, o: { max?: nu
           },
         }, { ...policy, preserveEventStatus: true });
         if (w.action === "error") throw new Error(w.error);
+        if (w.action === "updated" && raw.itemEndDate && meta.listing_ends_at && Date.parse(meta.listing_ends_at) <= Date.parse(now)) rep.renewed = (rep.renewed ?? 0) + 1;
         if (w.action !== "updated" || w.id !== row.id || !moved) return;
         mustWrite(`price log ${key}`, await supabase.from("vehicle_price_history").insert({
           vehicle_id: row.vehicle_id, price_type: "asking", value: amount, source: PLATFORM, as_of: now, confidence: 70,

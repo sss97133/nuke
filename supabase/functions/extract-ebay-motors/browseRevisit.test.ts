@@ -30,23 +30,26 @@ function database(rows: Row[], opts: Options = {}) {
   const writes: Row[] = [], history: Row[] = [];
   let attempts = 0;
   const db = { from(table: string) {
-    const filters = new Map<string, unknown>();
-    let list = false, patch: Row | undefined;
+    const filters = new Map<string, unknown>(), more: ((r: Row) => boolean)[] = [];
+    const at = (r: Row, k: string) => k.startsWith("metadata->>") ? r.metadata?.[k.slice(11)] ?? null : r[k];
+    let list = "", patch: Row | undefined;
     const chain = {
       select() { return chain; },
       eq(k: string, v: unknown) { filters.set(k, v); return chain; },
       is(k: string, v: unknown) { return chain.eq(k, v); },
+      neq(k: string, v: unknown) { more.push(r => at(r, k) !== v); return chain; },
+      lt(k: string, v: string) { more.push(r => at(r, k) != null && at(r, k) < v); return chain; },
       order(name: string, opts: { ascending: boolean }) {
-        assertEquals([name, opts.ascending], ["updated_at", true]);
-        list = true;
+        assert(opts.ascending && ["updated_at", "metadata->>listing_ends_at"].includes(name));
+        list = name;
         return chain;
       },
       limit(n: number) {
         assertEquals(table, "vehicle_events");
         if (opts.fail === "read" && !list) return { error: { message: "read error" } };
         if (opts.absent && !list) return { data: [] };
-        const matches = rows.filter(r => Array.from(filters).every(([k, v]) => r[k] === v));
-        if (list) matches.sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at));
+        const matches = rows.filter(r => Array.from(filters).every(([k, v]) => at(r, k) === v) && more.every(f => f(r)));
+        if (list) matches.sort((a, b) => Date.parse(at(a, list)) - Date.parse(at(b, list)));
         const selected = matches.slice(0, n);
         if (!selected.length) return { data: [] };
         if (patch) {
@@ -380,4 +383,47 @@ Deno.test("own VIN and no other holder stay eligible, weak claims and archived r
     assertEquals([t.receipts, t.lookups, t.vehicleReads], [[], opts.holders ? 1 : 0, 1]);
     assertEquals(t.evidence.map((r) => r.field_name), opts.vin ? ["year"] : ["year", "vin"]);
   }
+});
+
+Deno.test("an ad eBay answers with a past end, on its api.ebay.com address, is ended on eBay's own day", async () => {
+  // the shape getItem returned on 2026-12-31 for an ad two months past its end: HTTP 200, itemWebUrl on api.ebay.com
+  const web = `https://api.ebay.com/itm/1998-Ford-F-150-/${key}`;
+  const gone = await run({ ...quote, itemWebUrl: web, itemEndDate: past }, { metadata: { listing_ends_at: past } });
+  assertEquals([gone.rep.ok, gone.rep.landed, gone.writes.length], [true, 1, 1]);
+  assertEquals([gone.writes[0].event_status, gone.writes[0].ended_at, gone.writes[0].metadata.removal.basis], ["ended", past, "revisit"]);
+  const other = await run({ ...quote, itemWebUrl: "https://api.ebay.com/itm/truck/999999999999", itemEndDate: past });
+  assertEquals([other.rep.ok, other.writes.length], [false, 0]);
+  // the same number with a later end was renewed: it stays open and takes the new end
+  const renewed = await run({ ...quote, itemWebUrl: web, itemEndDate: future }, { metadata: { listing_ends_at: past } });
+  assertEquals([gone.rep.renewed, renewed.rep.renewed], [0, 1]);
+  assertEquals([renewed.rep.ok, renewed.rep.landed, renewed.writes[0].event_status, renewed.writes[0].metadata.listing_ends_at],
+    [true, 0, undefined, future]);
+});
+
+Deno.test("ads past their stored end are revisited before the oldest-checked ones", async () => {
+  const make = (n: number, updated: string, ends: string) => {
+    const id = String(Number(key) + n);
+    return listing({ row: { id, vehicle_id: "vehicle-" + id, source_listing_id: id, source_url: "https://www.ebay.com/itm/" + id, updated_at: updated },
+      metadata: { item_id: `v1|${id}|0`, source: "ebay-browse-search", listing_ends_at: ends } });
+  };
+  const rows = [make(0, past, future), make(1, "2021-01-01T00:00:00.000Z", "2020-06-02T00:00:00.000Z"), make(2, "2022-01-01T00:00:00.000Z", "2020-06-01T00:00:00.000Z")];
+  const { db } = database(rows), calls: string[] = [];
+  const client = { calls: 0, remainingToday: async () => ({ remaining: 100 }),
+    async getItem(id: string) { calls.push(id.split("|")[1]); throw new ItemGone(id); } } as unknown as BrowseClient;
+  const rep = await revisit(db, client, { max: 3, concurrency: 1 });
+  assertEquals([calls, rep.landed], [[rows[2].id, rows[1].id, rows[0].id], 3]);
+});
+
+Deno.test("an answer without an end neither fails nor ends the ad, and the ad does not come first again the next day", async () => {
+  const stuck = listing({ metadata: { source: "ebay-browse-search", listing_ends_at: past } });
+  const other = listing({ row: { id: "2", vehicle_id: "vehicle-2", source_listing_id: "123456789013", source_url: "https://www.ebay.com/itm/123456789013" },
+    metadata: { item_id: "v1|123456789013|0", source: "ebay-browse-search", listing_ends_at: "2020-03-01T00:00:00.000Z" } });
+  const { db } = database([stuck, other]), calls: string[] = [];
+  const client = { calls: 0, remainingToday: async () => ({ remaining: 100 }),
+    async getItem(id: string) { calls.push(id); return { ...quote, itemId: id, legacyItemId: id.split("|")[1], itemEndDate: undefined }; } } as unknown as BrowseClient;
+  const rep = await revisit(db, client, { max: 1 });
+  assertEquals([stuck.event_status, stuck.ended_at, rep.landed, rep.rotated], ["active", null, 0, 1]);
+  assertEquals(rep.errors, [`${key}: scheduled end passed without a new end`]);
+  await revisit(db, client, { max: 1 });
+  assertEquals(calls, [itemId, "v1|123456789013|0"]);
 });
