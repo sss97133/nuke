@@ -97,7 +97,7 @@ BEGIN
   vehicle_sales AS MATERIALIZED (
     SELECT ve.vehicle_id, ve.id AS event_id, (CASE p_basis WHEN 'hammer' THEN ve.hammer_price WHEN 'gross_incl_premium' THEN ve.gross_price WHEN 'net_to_owner' THEN ve.net_to_owner END) AS price,
       ve.source_url, ve.source_suspect, ve.source_platform, ve.sold_at, ve.ended_at,
-      public.event_sale_currency(ve.currency_code, ve.metadata, ve.source_platform) AS currency_code
+      public.event_sale_currency(ve.currency_code, ve.metadata, ve.source_platform, ve.source_url) AS currency_code
     FROM comp_ids ci JOIN public.vehicle_events ve ON ve.vehicle_id = ci.id
     WHERE ve.event_status = 'sold'
       AND ve.price_verification IS DISTINCT FROM 'unverified' AND ve.price_verification IS DISTINCT FROM 'contradicted'
