@@ -66,3 +66,13 @@ Deno.test({ name: "the headline fills a held car's empty year, make, model and V
     assertEquals([out.body.vehicle_id, v.year, v.make, v.model, v.vin], [KEEPER, ...want], JSON.stringify(out.body));
   }
 } });
+
+Deno.test({ name: "the headline is the title of a held car only when it has none", ...options, fn: async () => {
+  for (const title of ["2002 Ford Mustang GT Premium", null]) {
+    const db = fakeVehicleDb([{ id: KEEPER, discovery_url: URL1, title }]);
+    const out = await landPost(db.client as any, URL1, HTML);
+    assertEquals(out.body.vehicle_id, KEEPER);
+    const now = db.vehicles[0].title;
+    if (title) assertEquals(now, title); else assert(typeof now === "string" && now.length > 0, String(now));
+  }
+} });
