@@ -7,6 +7,13 @@
 
 ALTER TABLE vehicles ADD year int, ADD make text, ADD model text;
 ALTER TABLE marketplace_listings ALTER id SET DEFAULT gen_random_uuid(), ALTER first_seen_at SET DEFAULT now(), ALTER last_seen_at SET DEFAULT now(), ADD parsed_make text, ADD parsed_model text;
+-- As on the live table: a trigger that names its function without the schema (trigger_compute_taste_score, which is in no migration). It fails under
+-- a caller whose search_path leaves out public: the first release of this file was refused for that.
+ALTER TABLE marketplace_listings ADD taste_score int;
+CREATE FUNCTION compute_taste_score(text, int, text, text, text) RETURNS int LANGUAGE sql AS $$ SELECT 5 $$;
+CREATE FUNCTION trigger_compute_taste_score() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  NEW.taste_score := compute_taste_score(NEW.title, NEW.parsed_year, NEW.parsed_make, NEW.parsed_model, NEW.location); RETURN NEW; END $$;
+CREATE TRIGGER trg_taste_score_on_insert BEFORE INSERT ON marketplace_listings FOR EACH ROW EXECUTE FUNCTION trigger_compute_taste_score();
 -- Which ads the next looks go to, from the file that defines it. It reads the ladder of ages from the rule row.
 CREATE TABLE classified_ask_sources (source_platform text PRIMARY KEY, look_again_hours int[]);
 INSERT INTO classified_ask_sources VALUES ('facebook_marketplace', '{4,24,72,168,336,720}');
