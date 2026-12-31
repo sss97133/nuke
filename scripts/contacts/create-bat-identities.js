@@ -6,8 +6,14 @@
  * These identities can be "claimed" when users sign up and verify
  * they own the BaT account.
  *
- * Usage: dotenvx run -- node scripts/contacts/create-bat-identities.js
+ * Usage: dotenvx run -- node scripts/contacts/create-bat-identities.js --platform=bat
+ * The house must be named; see create-all-bat-identities.js for why.
  */
+
+if (!process.argv.includes('--platform=bat')) {
+  console.error('Refused: name the house with --platform=bat. This script makes Bring a Trailer identities and reads only that house\'s comments.');
+  process.exit(1);
+}
 
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -21,7 +27,7 @@ async function getSellersDirect() {
 
   while (true) {
     const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/auction_comments?select=author_username,posted_at&is_seller=eq.true&limit=${limit}&offset=${offset}`,
+      `${SUPABASE_URL}/rest/v1/auction_comments?select=author_username,posted_at&platform=eq.bat&is_seller=eq.true&limit=${limit}&offset=${offset}`,
       {
         headers: {
           'apikey': SUPABASE_KEY,
