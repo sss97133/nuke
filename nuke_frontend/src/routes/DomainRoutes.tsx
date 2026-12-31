@@ -289,7 +289,7 @@ export const DomainRoutes = () => {
         {/* ── Hub convenience redirects → homepage tabs ─────────────────── */}
         <Route path="/garage" element={<Navigate to="/?tab=garage" replace />} />
         {/* /map is the standalone county listing map in App.tsx (no AppLayout chrome). */}
-        <Route path="/feed" element={<Navigate to="/?tab=feed" replace />} />
+        {/* /feed is the endless feed in App.tsx (no AppLayout chrome). */}
 
         {/* ── Protected routes (require sign-in) ───────────────────────── */}
         <Route element={<ProtectedRoute />}>

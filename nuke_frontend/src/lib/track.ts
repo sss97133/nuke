@@ -34,7 +34,7 @@ let referrerSent = false;
 let errorCount = 0;
 let initialized = false;
 
-function sessionKey(): string {
+export function sessionKey(): string {
   try {
     let key = localStorage.getItem(SESSION_KEY_STORAGE);
     if (!key) {
@@ -74,6 +74,9 @@ async function flush(useBeacon = false): Promise<void> {
     // Analytics must never break the app. Drop the batch.
   }
 }
+
+/** Send what is waiting now: the feed's next pick reads these rows. */
+export const flushNow = (closing = false): Promise<void> => flush(closing);
 
 function scheduleFlush() {
   if (flushTimer) return;
