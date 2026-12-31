@@ -4,6 +4,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
 import { admitCards } from '../../../../supabase/functions/feed-query/admission';
+import { cursorAt, fromPlace, placeAfter, placeOf } from '../../../../supabase/functions/feed-query/keyset';
 
 // Dealer exclusion in feed-query runs on fetched rows, never as SQL not.in (NOT x = ANY(156 ids) made the planner
 // seq-scan the whole vehicle_valuation_feed view for every page; 2026-12-03).
@@ -41,7 +42,7 @@ function handler(pages: any[][], missing: string[] = []) {
   const source = readFileSync(resolve(process.cwd(), '../supabase/functions/feed-query/index.ts'), 'utf8').replace(/^import .*$/gm, '');
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   runInNewContext(code, { Deno: { env: { get: () => '' }, serve: (fn: any) => { serve = fn; } },
-    admitCards, createClient: () => db, corsHeaders: {}, projectSecretKey: () => '', Request, Response, console: { warn() {}, error() {} } });
+    admitCards, cursorAt, fromPlace, placeAfter, placeOf, createClient: () => db, corsHeaders: {}, projectSecretKey: () => '', Request, Response, console: { warn() {}, error() {} } });
   const request = (body: any) => serve(new Request('https://fixture.test/feed-query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
   return { request, reads };
 }
@@ -128,4 +129,19 @@ it('reports incomplete reads when every candidate is ineligible and no public cu
   const response = await h.request({ sort: 'feed_rank', limit: 2 });
   expect(response.status).toBe(503);
   expect(await response.text()).not.toContain(hidden[0].vehicle_id);
+});
+
+it('fills a price page past the last priced vehicle and starts the next one among the rest', async () => {
+  const [a, b, c] = [row(1, null), { ...row(2, null), display_price: null }, { ...row(3, null), display_price: null }];
+  const h = handler([[a], [b, c]]);
+  const body = await (await h.request({ sort: 'price_high', limit: 2 })).json();
+  expect(body.items.map((i: any) => i.id)).toEqual([a.vehicle_id, b.vehicle_id]);
+  expect(body.next_cursor).toBe(`null::${b.vehicle_id}`);
+  const next = handler([[c]]);
+  const rest = await (await next.request({ sort: 'price_high', limit: 2, cursor: body.next_cursor })).json();
+  expect(rest.items.map((i: any) => i.id)).toEqual([c.vehicle_id]);
+  expect(rest.next_cursor).toBeNull();
+  const read = next.reads.find(r => r.table === 'vehicle_valuation_feed')!;
+  expect(read.clauses).toContainEqual(['is', 'display_price', null]);
+  expect(read.clauses).toContainEqual(['gt', 'vehicle_id', b.vehicle_id]);
 });
