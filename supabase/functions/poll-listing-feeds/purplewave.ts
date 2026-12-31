@@ -24,13 +24,17 @@ const time = (v: unknown) => {
   return n !== null && n > 0 && n < 10_000_000_000 ? new Date(n * 1000).toISOString() : null;
 };
 
-/** Every open lot of the publisher's passenger-vehicle category, not its general equipment inventory. */
-export function purplewaveListUrl(): string {
-  const params = new URLSearchParams({ searchType: "all", dateType: "upcoming",
-    filters: "industry_category_id:277", page: "1", perPage: String(LIST_SIZE), showHalted: "false" });
+/** Lots of the publisher's passenger-vehicle category, not its general equipment inventory. */
+function listUrl(dateType: "upcoming" | "past", sale?: string): string {
+  const params = new URLSearchParams({ searchType: "all", dateType,
+    filters: `industry_category_id:277${sale ? `;auction:${sale}` : ""}`, page: "1", perPage: String(LIST_SIZE), showHalted: "false" });
   params.sort();
   return `https://www.purplewave.com/v1/search/search?${params}`;
 }
+/** Every open lot. */
+export const purplewaveListUrl = () => listUrl("upcoming");
+/** Every lot of one sale that is over, with its result. */
+export const purplewaveResultsUrl = (sale: string) => listUrl("past", sale);
 
 /** Resolve publisher-supplied filenames against its supplied photo directory. */
 export function purplewaveImages(r: Row, item: string): string[] {
@@ -82,24 +86,35 @@ export const purplewaveBidding = (lot: PurplewaveLot) => ({ bid_count: lot.count
   ...(lot.noReserve ? { no_reserve: true } : {}) });
 
 /**
- * The house's whole open list, in one request. A lot that cannot be read is named and costs the others nothing: from 2026-12-30
- * five lots of one sale, first on the first page, stopped every read of the house. An answer without a readable lot is an error,
- * never an empty house.
+ * All lots of a list, in one request. A lot that cannot be read is named and costs the others nothing: from 2026-12-30 five lots
+ * of one sale, first on the first page, stopped every read of the house.
  */
-export async function readPurplewaveList(fetcher: typeof fetch = fetch, signal: AbortSignal = AbortSignal.timeout(15_000)) {
-  const response = await fetcher(purplewaveListUrl(), { signal,
+async function readLots(url: string, fetcher: typeof fetch, signal: AbortSignal) {
+  const response = await fetcher(url, { signal,
     headers: { Accept: "application/json", "User-Agent": "NukeListingCollector/1.0 (+https://nuke.ag)" } }); // guardrail-allow: raw-fetch (public JSON API)
   if (!response.ok) throw Error(`PurpleWave HTTP ${response.status}; no fallback`);
-  const raw = await response.json(), readAt = new Date().toISOString();
-  if (!Array.isArray(raw)) throw Error("PurpleWave response is not a lot array");
+  const body = await response.json(), readAt = new Date().toISOString();
+  // a search with one hit answers with the lot itself, not with a list of one (sale 261111)
+  const raw = Array.isArray(body) ? body : body?.item ? [body] : null;
+  if (!raw) throw Error("PurpleWave response is not a lot array");
   const lots = new Map<string, PurplewaveLot>(), unread: string[] = [];
   for (const r of raw) {
     try { const lot = purplewaveLot(r, readAt); lots.set(lot.key, lot); }
     catch { unread.push(`${String(r?.auction ?? "?").slice(0, 12)}:${String(r?.item ?? "?").slice(0, 12)}`); }
   }
-  if (!lots.size) throw Error(`PurpleWave list has no readable lot (${raw.length} returned)`);
   return { lots: [...lots.values()], unread, readAt, cut: raw.length >= LIST_SIZE };
 }
+
+/** The house's whole open list. An answer without a readable lot is an error, never an empty house. */
+export async function readPurplewaveList(fetcher: typeof fetch = fetch, signal: AbortSignal = AbortSignal.timeout(15_000)) {
+  const list = await readLots(purplewaveListUrl(), fetcher, signal);
+  if (!list.lots.length) throw Error(`PurpleWave list has no readable lot (${list.unread.length} returned)`);
+  return list;
+}
+
+/** The lots of a sale that is over; none while the house has not published its results. */
+export const readPurplewaveResults = (sale: string, fetcher: typeof fetch = fetch, signal: AbortSignal = AbortSignal.timeout(20_000)) =>
+  readLots(purplewaveResultsUrl(sale), fetcher, signal);
 
 export function purplewaveObservation(lot: ReturnType<typeof purplewaveLot>, vehicleId?: string) {
   return { source_slug: "purplewave", kind: "listing", vehicle_id: vehicleId, observed_at: lot.readAt,
