@@ -62,6 +62,11 @@ jobs:
       - name: Raw-fetch guard regression tests
         run: node --test scripts/guardrails/no-raw-fetch.test.mjs
 
+      - name: No function calls Firecrawl past the allowance and the spend log
+        run: |
+          node --test scripts/guardrails/no-direct-firecrawl.test.mjs
+          node scripts/guardrails/no-direct-firecrawl.mjs
+
       - name: Edge writers refuse anonymous callers; service-scoped writers refuse signed-in strangers
         # The same check supabase-deploy runs before deploying, here so a regression fails the pull request.
         run: |

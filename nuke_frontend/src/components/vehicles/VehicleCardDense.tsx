@@ -19,7 +19,7 @@ import { formatCurrencyAmount, formatCurrencyFromCents, resolveCurrencyCode } fr
 import VehicleHoverCard from './VehicleHoverCard';
 import BadgeHoverPreview, { useBadgeHover } from './BadgeHoverPreview';
 import { DEAL_SCORE_CONFIG, type DealScoreLabel } from '../../constants/dealScore';
-import { askAmount, rowSaysSold, saleAmount } from '../../lib/market/saleAmount';
+import { askAmount, rowSaysSold, saleAmount, unsoldLotWord } from '../../lib/market/saleAmount';
 import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 const parseMoneyNumber = (val: any): number | null => {
@@ -57,6 +57,11 @@ interface VehicleCardDenseProps {
     sale_status?: string | null;
     auction_outcome?: string | null;
     sale_confirmed?: boolean;
+    /** The day of the sale shown, when it came after an unsold lot. */
+    sold_on?: string;
+    /** The word for a last lot that did not sell, and that lot's own bid (universal-search). */
+    lot_result?: 'RESERVE NOT MET' | 'NOT SOLD';
+    high_bid?: number;
     /** Where the listing came from, when the caller has no discovery_source: a classified's price is an ask. */
     source?: string;
     auction_end_date?: string | null;
@@ -1111,6 +1116,11 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
 
   // Check if vehicle is sold (for popup clickability)
   const isSold = React.useMemo(() => rowSaysSold(vehicle), [vehicle]);
+  const unsoldWord = unsoldLotWord(vehicle);
+  // Search sends the day of a sale that came after the unsold lot on the car's row; the badge prints it.
+  const soldOn = String(vehicle.sold_on || '').slice(0, 10);
+  const soldDay = isSold && soldOn
+    ? new Date(`${soldOn}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }) : null;
 
   // STATE-BASED: What's the most relevant price to show RIGHT NOW?
   const badgeMainText = React.useMemo(() => {
@@ -1135,8 +1145,12 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     
     // If sold but beyond time window, fall through to show asset value
     
-    // Check if auction ended but didn't sell (RNM, no sale, etc.)
-    if (outcome === 'reserve_not_met' || outcome === 'ended' || outcome === 'no_sale' || externalStatus === 'ended') {
+    // The last lot did not sell: its word and its own high bid, never the car's sale price. Search sends the word.
+    if (unsoldWord) {
+      const bid = parseMoneyNumber(v.high_bid);
+      return bid ? `${unsoldWord} ${formatCurrencyValue(bid)}` : unsoldWord;
+    }
+    if (outcome === 'ended' || externalStatus === 'ended') {
       return auctionHighBidText ? `RESULT ${auctionHighBidText}`.trim() : 'ENDED';
     }
     
@@ -1165,7 +1179,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
       return `PAID ${formatCurrencyValue(ownerCost)}`;
     }
     return displayPrice; // Will be "—" if nothing found
-  }, [isActiveAuction, displayPrice, priceKind, vehicle, auctionHighBidText, shouldShowAssetValue, marketValue, ownerCost, isSold, shouldShowSoldBadge]);
+  }, [isActiveAuction, displayPrice, priceKind, vehicle, auctionHighBidText, shouldShowAssetValue, marketValue, ownerCost, isSold, shouldShowSoldBadge, unsoldWord]);
 
   const closeSpecPopover = React.useCallback(() => setSpecPopover(null), []);
 
@@ -1420,6 +1434,8 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     const raw = String(badgeMainText || '').trim();
     const up = raw.toUpperCase();
     if (up.startsWith('SOLD ')) return { label: 'SOLD', value: raw.slice(5).trim() || null };
+    const unsold = /^(RESERVE NOT MET|NOT SOLD)(?: (.+))?$/.exec(raw);
+    if (unsold) return { label: unsold[1], value: unsold[2] || null };
     if (up.startsWith('RESULT ')) return { label: 'RESULT', value: raw.slice(7).trim() || null };
     // The kind of money, from the price memo: a bid, a high bid, an ask, an estimate, what was paid, the MSRP.
     const kind = /^(HIGH BID|BID|ASKING|EST|PAID|MSRP) (.+)$/.exec(up);
@@ -1550,7 +1566,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
               listingUrl={mecumLotData.listingUrl}
             />
           ) : (
-            badgeMainText
+            soldDay ? `${badgeMainText} · ${soldDay}` : badgeMainText
           )}
         </div>
         
@@ -1782,7 +1798,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                             color:
                               badgeParts.label === 'SOLD'
                                 ? 'var(--success)'
-                                : badgeParts.label === 'RESULT'
+                                : badgeParts.label === 'RESULT' || badgeParts.label === unsoldWord
                                 ? 'var(--warning)'
                                 : 'rgba(255,255,255,0.92)',
                           }}
@@ -1794,6 +1810,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                             {badgeParts.value}
                           </div>
                         ) : null}
+                        {soldDay && <div style={{ fontSize: '8px', fontWeight: 600, opacity: 0.85, lineHeight: 1 }}>{soldDay}</div>}
                       </div>
                     ) : (
                       <div style={{ fontSize: '12px', fontWeight: 800 }}>
@@ -2449,6 +2466,8 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                       <div style={{ fontSize: gridTypography.badge, fontWeight: 900, lineHeight: 1 }}>
                         {(() => {
                           if (isActiveAuction) return auctionHighBidText || 'BID';
+                          if (unsoldWord) return badgeMainText;
+                          if (soldDay) return `${badgeMainText} · ${soldDay}`;
                           if (badgeParts.value) return badgeParts.value;
                           if (badgeParts.label) return badgeParts.label;
                           return badgeMainText;
@@ -2492,7 +2511,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                             color:
                               badgeParts.label === 'SOLD'
                                 ? 'var(--success)'
-                                : badgeParts.label === 'RESULT'
+                                : badgeParts.label === 'RESULT' || badgeParts.label === unsoldWord
                                 ? 'var(--warning)'
                                 : 'rgba(255,255,255,0.92)',
                           }}
@@ -2504,6 +2523,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                             {badgeParts.value}
                           </div>
                         ) : null}
+                        {soldDay && <div style={{ fontSize: '8px', fontWeight: 600, opacity: 0.85, lineHeight: 1 }}>{soldDay}</div>}
                       </div>
                     ) : (
                       <div style={{ fontSize: gridTypography.badge, fontWeight: 800 }}>

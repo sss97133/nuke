@@ -9,6 +9,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { ExtractionLogger, validateVin } from '../_shared/extractionHealth.ts'
 import { getLLMConfig, callLLM, type LLMProvider } from '../_shared/llmProvider.ts'
 import { writeObservation } from "../_shared/observationWriter.ts"
+import { firecrawlScrape } from "../_shared/firecrawl.ts"
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { writeVehicle, LISTING_FIELDS } from './vehicleWrite.ts'
 import { dedicatedExtractorDeferral, normalizeExtractedData } from './normalize.ts'
@@ -179,6 +180,7 @@ Deno.serve(async (req) => {
     // If no html/textContent provided, fetch the URL directly
     let rawHtml = html || ''
     let rawText = textContent || ''
+    let siteRefused = false
 
     if (!rawText && !rawHtml && isHagertyUrl(url)) {
       // Hagerty has one door: our own name, and no request for 24 hours after a refusal by any reader.
@@ -206,6 +208,7 @@ Deno.serve(async (req) => {
           rawHtml = await fetchRes.text()
           console.log(`[extract-vehicle-data-ai] Fetched ${rawHtml.length} chars from URL`)
         } else {
+          siteRefused = [401, 403, 429, 451].includes(fetchRes.status)
           console.log(`[extract-vehicle-data-ai] URL fetch failed: ${fetchRes.status}`)
         }
       } catch (fetchErr: any) {
@@ -216,32 +219,17 @@ Deno.serve(async (req) => {
     // If basic fetch returned very little content, try Firecrawl (handles JS rendering)
     // Skip Firecrawl for domains with dedicated extractors - they should handle their own fetching
     const hasDedicatedExtractor = getDedicatedExtractor(url) !== null
-    if (!rawText && rawHtml.length < 2000 && !hasDedicatedExtractor) {
-      const firecrawlKey = Deno.env.get('FIRECRAWL_API_KEY')
-      if (firecrawlKey) {
-        console.log(`[extract-vehicle-data-ai] Content too short (${rawHtml.length}), trying Firecrawl for JS rendering`)
-        try {
-          const fcRes = await fetch('https://api.firecrawl.dev/v1/scrape', {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${firecrawlKey}`,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ url, formats: ['markdown'], waitFor: 3000 }),
-            signal: AbortSignal.timeout(30000),
-          })
-          if (fcRes.ok) {
-            const fcData = await fcRes.json()
-            if (fcData.success && fcData.data?.markdown) {
-              rawText = fcData.data.markdown
-              console.log(`[extract-vehicle-data-ai] Firecrawl got ${rawText.length} chars of markdown`)
-            }
-          } else {
-            console.log(`[extract-vehicle-data-ai] Firecrawl failed: ${fcRes.status}`)
-          }
-        } catch (fcErr: any) {
-          console.log(`[extract-vehicle-data-ai] Firecrawl error: ${fcErr instanceof Error ? fcErr.message : String(fcErr)}`)
-        }
+    if (!rawText && rawHtml.length < 2000 && !hasDedicatedExtractor && !siteRefused) {
+      // Metered: asks firecrawl_allowance_for_url first (0 for a site without an allowance) and logs what it spends.
+      // For a thin page only: a site that refused us is not asked again through Firecrawl.
+      console.log(`[extract-vehicle-data-ai] Content too short (${rawHtml.length}), trying Firecrawl for JS rendering`)
+      const fc = await firecrawlScrape({ url, formats: ['markdown'], waitFor: 3000 },
+        { caller: 'extract-vehicle-data-ai', maxAttempts: 1, timeoutMs: 30000 }).catch(() => null)
+      if (fc?.success && fc.data.markdown) {
+        rawText = fc.data.markdown
+        console.log(`[extract-vehicle-data-ai] Firecrawl got ${rawText.length} chars of markdown`)
+      } else {
+        console.log(`[extract-vehicle-data-ai] Firecrawl gave nothing: ${fc?.error ?? `HTTP ${fc?.httpStatus ?? 'none'}`}`)
       }
     }
 

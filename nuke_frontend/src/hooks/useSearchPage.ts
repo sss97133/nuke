@@ -509,7 +509,7 @@ export function useSearchPage() {
       if (filters.make && !String(m.make || '').toLowerCase().includes(filters.make.trim().toLowerCase())) return false;
       // Match the card's recorded price precedence. Unknown or invalid amounts
       // cannot pass a budget by falling through a missing sale_price.
-      const rawPrice = m.sale_price || m.current_value || m.asking_price;
+      const rawPrice = m.sale_price || m.high_bid || m.current_value || m.asking_price;
       const price = rawPrice == null || String(rawPrice).trim() === '' ? NaN : Number(rawPrice);
       if (filters.priceMin) { const v = Number(filters.priceMin); if (Number.isFinite(v) && (!Number.isFinite(price) || price <= 0 || price < v)) return false; }
       if (filters.priceMax) { const v = Number(filters.priceMax); if (Number.isFinite(v) && (!Number.isFinite(price) || price <= 0 || price > v)) return false; }
