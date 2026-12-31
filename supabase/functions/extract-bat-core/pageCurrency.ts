@@ -54,3 +54,22 @@ export function moneyText(amount: number, currency: string | null): string {
 export function stateSaleCurrency(row: Record<string, any>, currency: string | null): void {
   if (currency && currency !== "USD" && Number(row.sale_price) > 0) row.sale_price_currency = currency;
 }
+
+export type Corrections = Record<string, { value: string | null; expected?: string | null }>;
+
+/**
+ * A sale is one fact: when the corrections carry sale_price, its currency (USD included), day and status go in the same
+ * correction, not in the plain update that follows. False when the page states no currency: nothing is assumed, the caller
+ * logs the lot.
+ */
+export function correctSaleWhole(corrections: Corrections, update: Record<string, any>, currency: string | null): boolean {
+  if (!corrections.sale_price?.value) return true;
+  for (const f of ["sale_date", "sale_status", "auction_outcome"]) {
+    if (update[f] == null) continue;
+    corrections[f] = { value: String(update[f]), expected: null }; // still here, so the car holds none
+    delete update[f];
+  }
+  delete update.sale_price_currency;
+  if (currency) corrections.sale_price_currency = { value: currency };
+  return !!currency;
+}

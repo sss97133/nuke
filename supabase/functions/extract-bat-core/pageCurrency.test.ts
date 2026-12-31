@@ -1,4 +1,4 @@
-import { batPageMoney, moneyText, stateSaleCurrency } from "./pageCurrency.ts";
+import { batPageMoney, type Corrections, correctSaleWhole, moneyText, stateSaleCurrency } from "./pageCurrency.ts";
 
 const same = (got: unknown, want: unknown) => {
   if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
@@ -50,4 +50,24 @@ Deno.test("a sale price in another currency carries it; dollars and an unstated 
     stateSaleCurrency(kept, unit);
     same(kept, { sale_price: price });
   }
+});
+
+Deno.test("a corrected price takes its currency, day and status into the same correction", () => {
+  const price = (): Corrections => ({ sale_price: { value: "61000", expected: "50000" } });
+  // the car held a price only: day and status would have followed in the plain update
+  let c = price(), update: Record<string, any> = { sale_price_currency: "EUR", sale_date: "2025-08-13", sale_status: "sold", color: "Red" };
+  same(correctSaleWhole(c, update, "EUR"), true);
+  same(c, { sale_price: { value: "61000", expected: "50000" }, sale_date: { value: "2025-08-13", expected: null }, sale_status: { value: "sold", expected: null },
+    sale_price_currency: { value: "EUR" } });
+  same(update, { color: "Red" });
+  // dollars are stated too: the car may still say euros
+  c = price(); same([correctSaleWhole(c, {}, "USD"), c.sale_price_currency], [true, { value: "USD" }]);
+  // a page that states none: no currency is sent, and the caller hears it
+  c = price(); update = { sale_date: "2025-08-13" }; same([correctSaleWhole(c, update, null), "sale_price_currency" in c, update], [false, false, {}]);
+});
+
+Deno.test("without a corrected price the plain update stays as it was", () => {
+  const c: Corrections = { bat_buyer: { value: "b", expected: "a" } }, update = { sale_price: 61000, sale_price_currency: "EUR", sale_date: "2025-08-13" };
+  same([correctSaleWhole(c, update, "EUR"), Object.keys(c), Object.keys(update)], [true, ["bat_buyer"], ["sale_price", "sale_price_currency", "sale_date"]]);
+  same(correctSaleWhole({ sale_price: { value: null, expected: "61000" } }, {}, null), true); // a price taken off names no currency
 });
