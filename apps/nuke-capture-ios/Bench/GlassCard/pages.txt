@@ -8,11 +8,10 @@ light|BENCH=screen SCHEME=light|6|0
 closeup|BENCH=closeup PIECE=rule_box|4|0
 closeup-tray|BENCH=closeup PIECE=tray|4|0
 closeup-tab|BENCH=closeup PIECE=stage_tab|4|0
-pieces-1|BENCH=pieces|7|0
-pieces-2|BENCH=pieces AT=0.25|7|0
-pieces-3|BENCH=pieces AT=0.5|7|0
-pieces-4|BENCH=pieces AT=0.75|7|0
-pieces-5|BENCH=pieces AT=1|7|0
+pieces-1|BENCH=pieces PIECES=0,6|7|0
+pieces-2|BENCH=pieces PIECES=6,10|7|0
+pieces-3|BENCH=pieces PIECES=16,10|7|0
+pieces-4|BENCH=pieces PIECES=26,7|7|0
 spin|BENCH=spin|4|10
 spin-head|BENCH=spin WIN=0,0,30,60|4|7
 spin-foot|BENCH=spin WIN=20,28,43,60|4|7

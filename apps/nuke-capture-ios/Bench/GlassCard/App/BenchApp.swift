@@ -25,6 +25,11 @@ struct BenchRoot: View {
     @State private var face: GlassCardFace?
     private let page = Env.s("BENCH", "card"), system = Env.s("SYS", "1") == "1"
     private var tilt: SIMD2<Float> { Env.n("TILT").map { SIMD2(Float($0[0]), Float($0[1])) } ?? GlassCardView.rest }
+    /// PIECES=6,10 shows ten pieces from the seventh on, so a few pages hold them all, each once.
+    private func some(_ all: [GlassCardFace.Piece]) -> [GlassCardFace.Piece] {
+        guard let n = Env.n("PIECES"), n.count == 2 else { return all }
+        return Array(all.dropFirst(Int(n[0])).prefix(Int(n[1])))
+    }
     private var window: CGRect? { Env.n("WIN").map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) } }
 
     var body: some View {
@@ -42,7 +47,7 @@ struct BenchRoot: View {
                 case "pieces":
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
-                            ForEach(face.pieces) { p in
+                            ForEach(some(face.pieces)) { p in
                                 VStack(spacing: 6) {
                                     GlassCardView(face: face, pieces: [p.id], window: face.window(of: p), systemGlass: system)
                                     Text("\(p.zone)  \(p.name)").font(.caption)
@@ -51,7 +56,6 @@ struct BenchRoot: View {
                         }
                         .padding(16)
                     }
-                    .defaultScrollAnchor(UnitPoint(x: 0.5, y: Env.n("AT")?.first ?? 0))
                 case "screen":
                     NavigationStack { GlassCardScreen() }
                 case "closeup":
