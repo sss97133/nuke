@@ -120,6 +120,8 @@
 .k-items { display: grid; gap: 4px; }
 .k-item { border-bottom: 1px solid var(--border); padding-bottom: 6px; }
 .k-item .k-row { border-bottom: 0; padding-bottom: 2px; flex-wrap: wrap; }
+/* A sentence that opens into the whole text it was taken from gives way to it, so nothing is said twice. */
+details[open] > summary .k-cut { display: none; }
 /* break-word, not anywhere: a name or number breaks only when one word is wider than the row */
 .k-item__value { display: inline-flex; align-items: baseline; gap: 8px; margin-left: auto; text-align: right; overflow-wrap: break-word; }
 .k-item__line { margin: 2px 0 0; }

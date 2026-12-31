@@ -243,6 +243,34 @@ SELECT pg_temp.raises($q$SELECT public.hold_wrong_byte_images('[]'::jsonb)$q$) A
 RESET ROLE;
 SELECT pg_temp.ok('as authenticated, calling the writer or reading the audit fails', :'auth_refused'::boolean AND :'audit_refused'::boolean);
 
+-- A file whose place was blanked in the store (20261231142300_photo_file_place) is still its photo. IMG_0006 is photo P's,
+-- cleaned; photo Q's row points there too, and Q's own copy from the library is cleaned as well.
+\ir fixtures/photo_file_place_around.sql
+SELECT encode(sha256('p'::bytea), 'hex') AS hp, encode(sha256('p clean'::bytea), 'hex') AS hpc,
+       encode(sha256('q'::bytea), 'hex') AS hq, encode(sha256('q clean'::bytea), 'hex') AS hqc \gset
+INSERT INTO auth.users VALUES (:'u');
+INSERT INTO public.vehicle_images (id, user_id, image_url, storage_path, file_hash, source, created_at) VALUES
+  ('00000000-0000-4000-a000-0000000000f1', :'u', :'url' || :'pfx' || 'IMG_0006.JPG', :'pfx' || 'IMG_0006.JPG', :'hp', 'capture_relay_ios', '2026-06-20'),
+  ('00000000-0000-4000-a000-0000000000f2', :'u', :'url' || :'pfx' || 'IMG_0006.JPG', :'pfx' || 'IMG_0006.JPG', :'hq', 'capture_relay_ios', '2026-06-21'),
+  ('00000000-0000-4000-a000-0000000000f3', :'u', :'url' || 'users/' || :'u' || '/photo-sync/Q.jpg', 'users/' || :'u' || '/photo-sync/Q.jpg', :'hq', 'iphoto', '2026-06-22');
+SELECT jsonb_build_array(
+  jsonb_build_object('image_id', '00000000-0000-4000-a000-0000000000f1', 'storage_path', :'pfx' || 'IMG_0006.JPG', 'object_sha256', :'hpc'),
+  jsonb_build_object('image_id', '00000000-0000-4000-a000-0000000000f2', 'storage_path', :'pfx' || 'IMG_0006.JPG', 'object_sha256', :'hpc',
+                     'canonical_id', '00000000-0000-4000-a000-0000000000f3', 'canonical_storage_path', 'users/' || :'u' || '/photo-sync/Q.jpg',
+                     'canonical_sha256', :'hqc'))::text AS cleaned \gset
+SELECT pg_temp.ok('before: by the bytes alone both rows would be held and the cleaned copy refused',
+  public.hold_wrong_byte_images(:'cleaned'::jsonb)->'tally' = '{"held": 2, "canonical_refused": 1}'::jsonb);
+\ir ../migrations/20261231142300_photo_file_place.sql
+INSERT INTO public.photo_file_place_cuts (bucket_id, object_name, original_sha256, clean_sha256, user_id, original_etag, clean_md5, byte_size, cuts) VALUES
+  ('vehicle-photos', :'pfx' || 'IMG_0006.JPG', :'hp', :'hpc', :'u', '"p"', md5('p clean'), 10, '[{"at": 1, "was": "AA=="}]'),
+  ('vehicle-photos', 'users/' || :'u' || '/photo-sync/Q.jpg', :'hq', :'hqc', :'u', '"q"', md5('q clean'), 10, '[{"at": 1, "was": "AA=="}]');
+SELECT pg_temp.ok('a cleaned photo is not held; another photo''s row on that file is; a cleaned copy can be the right one',
+  public.hold_wrong_byte_images(:'cleaned'::jsonb, true, 'cleaned')->'tally' = '{"bytes_match": 1, "held": 1, "linked": 1}'::jsonb);
+SELECT pg_temp.ok('the cleaned photo''s row is as it was, and the held row points at the right copy',
+  (SELECT vision_gate_status IS DISTINCT FROM 'rejected_misattributed' FROM public.vehicle_images WHERE id = '00000000-0000-4000-a000-0000000000f1')
+  AND (SELECT vision_gate_status = 'rejected_misattributed' AND duplicate_of = '00000000-0000-4000-a000-0000000000f3'
+         FROM public.vehicle_images WHERE id = '00000000-0000-4000-a000-0000000000f2'));
+
 -- A drifted flag_duplicate_image stops the migration and leaves it as it was.
 CREATE OR REPLACE FUNCTION public.flag_duplicate_image() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
 \set ON_ERROR_STOP off

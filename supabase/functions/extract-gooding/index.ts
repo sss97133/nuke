@@ -694,7 +694,7 @@ export async function saveToDatabase(
       vin: extracted.vin || undefined,
       ...lotSaleForCar(carSale, {
         sold: extracted.status === 'sold',
-        usd: vehicleSalePrice ?? null,
+        amount: vehicleSalePrice ?? null,
         day: saleDay,
         status: extracted.status === 'active' ? 'available' : extracted.status,
         sameLot,

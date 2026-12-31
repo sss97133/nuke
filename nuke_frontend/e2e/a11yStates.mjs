@@ -64,6 +64,8 @@ const queue = { as_of: AS_OF, viewer: viewer('self'), coverage: { returned: 1, t
   summary: { asset: { asset_id: 'asset-1', kind: 'lift', label: 'Lift A', capacity: 1 }, organization: { kind: 'organization', name: 'E2E Garage' }, requester_role: 'customer',
     requested_by: { kind: 'user', handle: 'e2ebuyer' }, capacity_free: true },
   sign: { rpc: 'confirm_facility_reservation', args_hint: { p_reservation_id: 'res-1', p_hash: 'e'.repeat(64) }, binds: ['one capacity slot'], does_not_bind: ['payment'] } }] };
+const whoseCar = { ...queue, questions: { cars: 1, sessions: 54, items: [{ kind: 'whose_car', ref_id: 'car-1', from: '2024-03-01', until: '2025-04-26', sessions: 54, missing: 'owner', photo: null,
+  vehicle_label: { text: '1969 Ford Bronco' }, on_file: [{ name: 'E2E Garage', as: 'owner' }] }] } };
 const myWork = { as_of: AS_OF, coverage: { returned: 1, total_for_viewer: 1 }, next_after: null, rows: [{ work_order_id: WO, display_title: 'E2E exhaust job', slots: ['customer'],
   vehicle_label: header.vehicle_label, stage_states: { intake: 'recorded', terms: 'partial' }, first_gap: { stage: 'terms', gap: 'no_approval_clock' } }] };
 
@@ -152,6 +154,8 @@ export const STATES = [
     act: async (page) => { await page.getByRole('button', { name: 'Review records', exact: true }).click(); } },
   { name: '/work confirm booking sheet', path: '/work', who: SHOP, readers: { my_signature_queue: queue, my_work_orders: myWork }, ready: 'Review records',
     act: async (page) => { await page.getByRole('button', { name: 'Review records', exact: true }).click(); await open('Confirm booking')(page); } },
+  { name: '/work whose car was it', path: '/work', who: SHOP, readers: { my_signature_queue: whoseCar, my_work_orders: myWork }, ready: 'Whose car was it?',
+    act: async (page) => { await page.getByRole('button', { name: 'It changed hands', exact: true }).click(); } },
   ...[0, 1, 2, 3, 4].map(i => ({ name: `/work/setup step ${i + 1}`, path: '/work/setup', who: TECH, tables: { profiles: [{ username: 'e2etech', is_public: true, profession: 'mechanic', expertise_areas: [] }] },
     readers: { my_suggested_provider_links: { items: [], coverage: { returned: 0 } }, provider_profile_read: profile('self') }, ready: 'Records that may be yours',
     act: async (page) => { await page.getByRole('navigation', { name: 'Setup steps' }).getByRole('button').nth(i).click(); } })),

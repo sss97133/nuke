@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { PaperLink } from '../../components/common/PaperLink';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { Text } from '../../kit';
 import { useAuthContext } from '../../contexts/AuthContext';
@@ -109,7 +110,7 @@ function ViewerReceiptRecords({ vehicleId }: { vehicleId: string }) {
       return <li key={line.id} data-receipt-line={line.id}>
         <Text role="label" as="h3">{workExcerpt(line.description) || line.part_number || 'Receipt line'}</Text>
         <Text role="caption" as="p">{[line.part_number, line.quantity==null ? null : `Qty ${line.quantity}`, workExcerpt(receipt.vendor_name), day(date)].filter(Boolean).join(' · ')}</Text>
-        {receipt.file_url && /^https:\/\//.test(receipt.file_url) && <a href={receipt.file_url} target="_blank" rel="noopener noreferrer">View receipt ↗</a>}
+        {receipt.file_url && /^https:\/\//.test(receipt.file_url) && <PaperLink url={receipt.file_url}>View receipt ↗</PaperLink>}
       </li>;
     })}</ul>
     {limit<matching.length && <button className="btn-base btn-sm btn-secondary" type="button" onClick={()=>setLimit(n=>n+20)}>More receipt lines</button>}

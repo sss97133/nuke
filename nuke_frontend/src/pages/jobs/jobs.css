@@ -87,6 +87,12 @@ textarea.jb-input { resize: vertical; min-height: 96px; }
 .jb-choice { display: flex; gap: 12px; flex-wrap: wrap; }
 .jb-choice label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 .jb-line { display: grid; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.jb-scope .k-section:has(> .jb-whose, > .jb-whose__saved) { padding-left: 16px; padding-right: 16px; }
+.jb-whose { display: grid; grid-template-columns: minmax(160px, 320px) minmax(0, 1fr); gap: 16px; padding: 8px 0; }
+.jb-whose__photo { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+.jb-whose__ask { display: grid; gap: 6px; align-content: start; grid-column: -2; }
+.jb-whose__ask form p { flex-basis: 100%; }
+.jb-whose__saved { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .jb-warn { color: var(--warning-dark, var(--text)); }
 .jb-done { color: var(--success, var(--text)); }
 
@@ -108,6 +114,7 @@ textarea.jb-input { resize: vertical; min-height: 96px; }
 
 @media (max-width: 600px) {
   .jb-input { font-size: 16px; }
+  .jb-whose { grid-template-columns: minmax(0, 1fr); }
   .jb-sheet-backdrop { align-items: flex-end; padding: 12px; }
   .jb-sheet { max-height: calc(100dvh - 24px); }
 }

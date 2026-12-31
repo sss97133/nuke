@@ -66,7 +66,7 @@ import { readBatPartyLine, type BatSellerType } from "../_shared/batSellerType.t
 import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChassis.ts";
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
-import { batPageMoney, type Corrections, correctSaleWhole, moneyText, stateSaleCurrency } from "./pageCurrency.ts";
+import { batPageMoney, moneyText, saleCorrections, stateSaleCurrency } from "./pageCurrency.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
 import { fileBoardRecord, liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
 import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
@@ -2108,23 +2108,12 @@ Deno.serve(async (req) => {
         }
       }
 
-      stateSaleCurrency(updatePayload, pageMoney.currency);
       // v4: a sale field that already holds a DIFFERENT value is superseded through the chokepoint
       // (correct_vehicle_sale_provenance_batch keeps the original + this page as the citation and
       // refuses a stale expectation). Gap-fills stay in the direct update with their Tetris receipts.
-      const SALE_FIELDS = ["sale_price", "sale_status", "auction_outcome", "reserve_status", "high_bid", "sale_date", "auction_end_date", "bat_buyer"];
-      const supersede: Corrections = {};
-      const sameAmount = Number(updatePayload.sale_price) > 0 && String(existing?.sale_price) === String(updatePayload.sale_price);
-      for (const f of SALE_FIELDS) {
-        if (!(f in updatePayload)) continue;
-        const cur = (existing as any)?.[f];
-        if (cur === null || cur === undefined || String(cur).trim() === "") continue; // gap-fill
-        const next = updatePayload[f];
-        if (String(cur) === String(next ?? "")) { delete updatePayload[f]; continue; } // no-op
-        supersede[f] = { value: next === null || next === undefined ? null : String(next), expected: String(cur) };
-        delete updatePayload[f];
-      }
-      if (!correctSaleWhole(supersede, updatePayload, pageMoney.currency, sameAmount ? existing : undefined)) {
+      const { supersede, currencyUnknown } = saleCorrections(existing, updatePayload,
+        { price: hasExtractedSale ? extractedSalePrice : null, currency: pageMoney.currency, latest: listingIsLatestOrEqual });
+      if (currencyUnknown) {
         console.warn(`[supersede] ${listingUrlCanonical}: sale_price corrected without a currency, the page states none`);
       }
       if (Object.keys(supersede).length > 0) {
