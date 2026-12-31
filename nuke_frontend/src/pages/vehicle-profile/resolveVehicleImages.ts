@@ -11,6 +11,7 @@
  */
 import { fetchVehicleImages } from '../../lib/fetchVehicleImages';
 import { supabase } from '../../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 import { isPromoGraphic, normalizeUrl } from './imageFilterUtils';
 
 export interface ResolvedImages {
@@ -89,6 +90,6 @@ export async function resolveVehicleImages(vehicleId: string): Promise<ResolvedI
 export async function listingPhoto(vehicle: { id: string; primary_image_url?: string | null }): Promise<string | null> {
   const url = normalizeUrl(vehicle.primary_image_url);
   if (!/^https:\/\//i.test(url) || url.includes('/storage/v1/') || isPromoGraphic(url)) return null;
-  const { data, error } = await supabase.from('vehicle_images').select('id').eq('vehicle_id', vehicle.id).limit(1);
+  const { data, error } = await supabase.from(VEHICLE_IMAGES_READ).select('id').eq('vehicle_id', vehicle.id).limit(1);
   return !error && data?.length === 0 ? url : null;
 }
