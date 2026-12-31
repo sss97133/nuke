@@ -43,7 +43,8 @@ final class GlassCardGround: @unchecked Sendable {
         let k = min(place.width / box.width, place.height / box.height)    // mm a pixel of the photo
         let corner = CGPoint(x: place.midX - box.midX * k, y: place.midY - box.midY * k)
         let there = CGRect(x: corner.x, y: corner.y, width: whole.width * k, height: whole.height * k)
-        car = cut?.outline(scale: k, corner: corner) ?? CGPath(roundedRect: there, cornerWidth: 0.8, cornerHeight: 0.8, transform: nil)
+        let round = min(0.8, there.width / 2, there.height / 2)    // a path's corner may not be more than half a side
+        car = cut?.outline(scale: k, corner: corner) ?? CGPath(roundedRect: there, cornerWidth: round, cornerHeight: round, transform: nil)
         isCut = cut != nil
         self.key = key
 
@@ -70,10 +71,11 @@ final class GlassCardGround: @unchecked Sendable {
         self.picture = picture
         self.scenery = scenery
         // A photo printed whole stands on its own colours; a car cut out stands in its own photo.
-        Self.finish(with, w, h, photo: there, fades: isCut, sharp: true, shades).withUnsafeBytes {
+        let stands = isCut ? car.boundingBoxOfPath : nil
+        Self.finish(with, w, h, photo: there, car: stands, sharp: true, shades).withUnsafeBytes {
             picture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4)
         }
-        Self.finish(without, w, h, photo: there, fades: isCut, sharp: isCut, shades).withUnsafeBytes {
+        Self.finish(without, w, h, photo: there, car: stands, sharp: isCut, shades).withUnsafeBytes {
             scenery.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * 4)
         }
     }
@@ -167,7 +169,7 @@ final class GlassCardGround: @unchecked Sendable {
 
     /// Takes the car out of the picture: every point under it gets the colours round it, the nearest first, a little beyond its outline.
     private static func fill(_ car: CGPath, in p: UnsafeMutablePointer<UInt32>, _ w: Int, _ h: Int) {
-        let step = 4, sw = (w + step - 1) / step, sh = (h + step - 1) / step, room = CGFloat(0.7)
+        let step = 4, sw = (w + step - 1) / step, sh = (h + step - 1) / step, room = CGFloat(0.3)
         let hole = UnsafeMutablePointer<UInt8>.allocate(capacity: sw * sh)
         defer { hole.deallocate() }
         hole.initialize(repeating: 0, count: sw * sh)
@@ -229,10 +231,26 @@ final class GlassCardGround: @unchecked Sendable {
 
     // MARK: The whole card's picture
 
-    /// `p` as it is printed: beyond the photo's head and foot its colours go on with no drawing in them, the change over 5 mm inside
-    /// it (`fades`), and the shades lie over it. Not `sharp`: only the colours.
-    private static func finish(_ p: UnsafePointer<UInt32>, _ w: Int, _ h: Int, photo: CGRect, fades: Bool, sharp: Bool, _ shades: [GlassCardRows.Shade]) -> [UInt32] {
-        let ground = soft(p, w, h), head = Float(photo.minY), foot = Float(photo.maxY)
+    /// How much of the photo itself is printed at `v`, along one direction of the card: none beyond its edges `from` and `to`, all of
+    /// it 5 mm inside them, or from where the car begins and ends when that is nearer. No car: all of it from edge to edge.
+    private static func share(_ v: Float, _ from: CGFloat, _ to: CGFloat, car: (from: CGFloat, to: CGFloat)?) -> Float {
+        let before = v - Float(from), after = Float(to) - v
+        guard before > 0, after > 0 else { return 0 }
+        guard let car else { return 1 }
+        let first = Float(min(max(car.from - from, 0.4), 5)), last = Float(min(max(to - car.to, 0.4), 5))
+        return min(1, before / first) * min(1, after / last)
+    }
+
+    /// `p` as it is printed: beyond the photo its colours go on with no drawing in them, the change between its edge and the `car`,
+    /// and the shades lie over it. Not `sharp`: only the colours.
+    private static func finish(_ p: UnsafePointer<UInt32>, _ w: Int, _ h: Int, photo: CGRect, car: CGRect?, sharp: Bool, _ shades: [GlassCardRows.Shade]) -> [UInt32] {
+        let ground = soft(p, w, h), wide = CGFloat(w) / px, frame: CGFloat = 2
+        // A side of the photo under the card's frame, or beyond the card, is no edge.
+        let left: CGFloat = photo.minX > frame ? photo.minX : -99, right: CGFloat = photo.maxX < wide - frame ? photo.maxX : wide + 99
+        var across: [Float]?
+        if let car, left > 0 || right < wide {
+            across = (0 ..< w).map { (x: Int) -> Float in share((Float(x) + 0.5) / Float(px), left, right, car: (from: car.minX, to: car.maxX)) }
+        }
         let inks = shades.map { SIMD4($0.start, $0.end, $0.share, 0) }, colours = shades.map { SIMD4(GlassCardFace.linear($0.ink), 0) }
         func smooth(_ v: Float) -> Float { let t = min(max(v, 0), 1); return t * t * (3 - 2 * t) }
         return [UInt32](unsafeUninitializedCapacity: w * h) { out, count in
@@ -240,8 +258,7 @@ final class GlassCardGround: @unchecked Sendable {
                 byte.withUnsafeBufferPointer { b in
                     for y in 0 ..< h {
                         let at = (Float(y) + 0.5) / Float(px)
-                        var own: Float = sharp && at > head && at < foot ? 1 : 0
-                        if fades, own > 0 { own = smooth(min(1, (at - head) / 5) * min(1, (foot - at) / 5)) }
+                        let down: Float = sharp ? share(at, photo.minY, photo.maxY, car: car.map { (from: $0.minY, to: $0.maxY) }) : 0
                         var keep: Float = 1, over = SIMD4<Float>.zero
                         for (s, ink) in zip(inks, colours) where s.x != s.y {
                             let u = smooth((at - s.x) / (s.y - s.x)) * s.z
@@ -249,13 +266,15 @@ final class GlassCardGround: @unchecked Sendable {
                             over = over * (1 - u) + ink * u
                         }
                         let from = p + y * w, to = out.baseAddress! + y * w
-                        if own > 0.999, keep > 0.999 {
+                        if down > 0.999, keep > 0.999, across == nil {
                             to.initialize(from: from, count: w)
                             continue
                         }
                         ground.row((Float(y) + 0.5) / 8 - 0.5).withUnsafeBufferPointer { row in
+                            let even = smooth(down)
                             for x in 0 ..< w {
                                 var c = Small.at(row, (Float(x) + 0.5) / 8 - 0.5)
+                                let own: Float = across.map { smooth(down * $0[x]) } ?? even
                                 if own > 0 { c += (light(from[x], l.baseAddress!) - c) * own }
                                 (to + x).initialize(to: pixel(c * keep + over, b.baseAddress!))
                             }

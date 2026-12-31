@@ -100,14 +100,18 @@ struct GlassCardRows: Decodable, Sendable {
     /// One thing the database knows about the car, with where it comes from. Some are read only on the card's panel.
     struct Fact: Decodable, Sendable {
         let datum: String, zone: String?, axis: String?, printed: Bool
+        /// Which of the datum's cases it is. "unknown": nothing is on record.
+        let which: String?
         let label: String?, words: String?, note: String?
+        /// The number behind the words, when they are one.
+        let number: Double?
         /// Where it comes from in words, and the reader or the column it was read from.
         let basis: String?, source: String?
         let moment: String?, url: String?, asOf: String?
 
         enum CodingKeys: String, CodingKey {
-            case datum, zone, axis, printed, label, words, note, basis, source, moment, url
-            case asOf = "as_of"
+            case datum, zone, axis, printed, label, words, note, number, basis, source, moment, url
+            case which = "case", asOf = "as_of"
         }
     }
 

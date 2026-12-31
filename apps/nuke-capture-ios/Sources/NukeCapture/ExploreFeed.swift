@@ -416,6 +416,8 @@ private struct BrowseFeed: View {
     @State private var browseFloor = ExploreBrowseFloor.current
     @State private var browseAnchors = ExploreBrowseAnchors()
     @State private var visibleRead: Task<Void, Never>?
+    /// The next cards being made ready; a card further on in the feed starts it anew.
+    @State private var ahead: Task<Void, Never>?
     @State private var browseJump: ExploreBrowseJump?
     private var browseMax: Int { ExploreBrowseDensity.maxColumns(width: viewport.width, floor: browseFloor) }
     private var browseColumns: Int { ExploreBrowseDensity.columns(stored: browseStored, width: viewport.width, floor: browseFloor) }
@@ -1069,7 +1071,8 @@ private struct BrowseFeed: View {
         // The glass cards of the next 12, and the photos of the next two cut out before they scroll in.
         guard browseColumns == 1, TradingCardChoice.byRule() else { return }
         VehicleCardReads.prefetch(Array(next.prefix(12)))
-        for vehicle in next.prefix(2) { Task(priority: .utility) { await VehicleCardReads.prepare(vehicle) } }
+        ahead?.cancel()
+        ahead = Task(priority: .utility) { for vehicle in next.prefix(2) { await VehicleCardReads.prepare(vehicle) } }
     }
 
     /// One optional, bounded read per load. Actions and scrolling only reuse

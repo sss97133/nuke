@@ -37,14 +37,24 @@ final class GlassCardLettering: @unchecked Sendable {
     }
 
     func has(_ style: String) -> Bool { styles[style] != nil }
-    /// Whether every letter of `word` is in the file. One that is not prints as a dash.
-    func canSet(_ word: String, in style: String) -> Bool { styles[style].map { s in word.allSatisfy { s.glyphs[String($0)] != nil } } ?? false }
+
+    /// The letters of `word` as the file holds them. One it does not hold is set by its plain form ("Š" by "S", "′" by "'"), or by a
+    /// dash when it has none.
+    private func letters(_ s: Style, _ word: String) -> [String] {
+        let plain = ["′": "'", "″": "\"", "−": "–"]
+        return word.map { one in
+            let letter = String(one)
+            if s.glyphs[letter] != nil { return letter }
+            let other = plain[letter] ?? letter.folding(options: .diacriticInsensitive, locale: nil)
+            return s.glyphs[other] == nil ? "-" : other
+        }
+    }
 
     /// How far each letter of `word` moves the pen, capitals `cap` high: its own width, the kerning with the next and `track`.
     private func steps(_ s: Style, _ word: [String], cap: CGFloat, track: CGFloat) -> [CGFloat] {
         let u = cap / s.cap
         return word.indices.map { i in
-            let own = (s.glyphs[word[i]] ?? s.glyphs["-"])?.advance ?? 0
+            let own = s.glyphs[word[i]]?.advance ?? 0
             guard i + 1 < word.count else { return own * u }
             return (own + (s.kern[word[i] + word[i + 1]] ?? 0)) * u + track
         }
@@ -52,18 +62,18 @@ final class GlassCardLettering: @unchecked Sendable {
 
     func width(_ style: String, _ word: String, cap: CGFloat, track: CGFloat = 0) -> CGFloat {
         guard let s = styles[style] else { return 0 }
-        return steps(s, word.map(String.init), cap: cap, track: track).reduce(0, +)
+        return steps(s, letters(s, word), cap: cap, track: track).reduce(0, +)
     }
 
     /// The word as outlines from `foot`, the left end of its base line: `narrow` squeezes it sideways, `slant` leans it. It comes in
     /// runs of `run` letters, or in one piece.
     func outline(_ style: String, _ word: String, cap: CGFloat, foot: CGPoint, narrow: CGFloat = 1, track: CGFloat = 0, slant: CGFloat = 0, run: Int = .max) -> [CGPath] {
         guard let s = styles[style] else { return [] }
-        let u = cap / s.cap, letters = word.map(String.init)
+        let u = cap / s.cap, word = letters(s, word)
         var out: [CGMutablePath] = [], x: CGFloat = 0
-        for (i, step) in steps(s, letters, cap: cap, track: track).enumerated() {
+        for (i, step) in steps(s, word, cap: cap, track: track).enumerated() {
             if out.isEmpty || i.isMultiple(of: run) { out.append(CGMutablePath()) }
-            if let glyph = outline(style, s, letters[i]) {
+            if let glyph = outline(style, s, word[i]) {
                 out[out.count - 1].addPath(glyph, transform: CGAffineTransform(a: u * narrow, b: 0, c: u * slant, d: -u, tx: foot.x + x * narrow, ty: foot.y))
             }
             x += step
@@ -72,11 +82,11 @@ final class GlassCardLettering: @unchecked Sendable {
     }
 
     private func outline(_ style: String, _ s: Style, _ letter: String) -> CGPath? {
-        let name = s.glyphs[letter] == nil ? "-" : letter
-        return door.withLock {
-            if let had = read[style + name] { return had }
-            let path = s.glyphs[name].map { SVGPathData.path($0.d).cgPath }
-            read[style + name] = path
+        door.withLock {
+            if let had = read[style + letter] { return had }
+            // A space has no outline, and an empty one, leaned, has no end.
+            let path = s.glyphs[letter].flatMap { $0.d.isEmpty ? nil : SVGPathData.path($0.d).cgPath }
+            read[style + letter] = path
             return path
         }
     }

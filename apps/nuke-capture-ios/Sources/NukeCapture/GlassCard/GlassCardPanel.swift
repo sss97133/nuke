@@ -3,12 +3,15 @@
 import SwiftUI
 
 extension GlassCardRows {
+    /// What is known at a layer's place: the facts of its axis, or of its zone.
+    func facts(at l: Layer) -> [Fact] { facts.filter { l.axis == nil ? $0.zone == l.zone : $0.axis == l.axis } }
+
     /// The layer a finger meant, `at` in card mm: the nearest small part within 3 mm, so a line of small print can be hit, else the
-    /// photo under it. nil: the card itself.
+    /// photo under it. nil: the card itself, or a part with nothing behind it.
     func layer(at: CGPoint) -> Layer? {
         var small: (layer: Layer, off: CGFloat, area: CGFloat)?, large: (layer: Layer, area: CGFloat)?
         for l in layers where l.zone != nil {
-            guard let f = l.frame else { continue }
+            guard let f = l.frame, !facts(at: l).isEmpty else { continue }
             let dx: CGFloat = max(f.minX - at.x, 0, at.x - f.maxX), dy: CGFloat = max(f.minY - at.y, 0, at.y - f.maxY)
             let off = hypot(dx, dy), area = f.width * f.height
             if area > 1100 {    // a fifth of the card: the photo. The board and the frame are no place of their own
@@ -48,7 +51,7 @@ struct GlassCardPanel: View {
 
     /// The place's facts, the one that was tapped first.
     private var facts: [GlassCardRows.Fact] {
-        let l = place.layer, mine = card.facts.filter { l.axis == nil ? $0.zone == l.zone : $0.axis == l.axis }
+        let l = place.layer, mine = card.facts(at: l)
         return mine.filter { $0.datum == l.datum } + mine.filter { $0.datum != l.datum }
     }
     /// The case is the sum of the axes; any other place shows its own.
@@ -99,10 +102,12 @@ struct GlassCardPanel: View {
 private struct GlassCardFact: View {
     let fact: GlassCardRows.Fact
 
-    private var value: String {
+    private var name: String { fact.label ?? fact.datum.replacingOccurrences(of: "_", with: " ").capitalized }
+    /// nil: the label says it all ("No bids yet").
+    private var value: String? {
         if let words = fact.words { return words }
-        guard let moment = fact.moment.flatMap(GlassCardRows.date) else { return "Not on record" }
-        return moment.formatted(date: .abbreviated, time: .shortened)
+        if let moment = fact.moment.flatMap(GlassCardRows.date) { return moment.formatted(date: .abbreviated, time: .shortened) }
+        return fact.which == "unknown" ? "Not on record" : nil
     }
     private var origin: String? {
         let basis = fact.basis.map { $0.prefix(1).uppercased() + $0.dropFirst() }
@@ -113,7 +118,7 @@ private struct GlassCardFact: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            LabeledContent(fact.label ?? fact.datum.replacingOccurrences(of: "_", with: " ").capitalized, value: value)
+            if let value { LabeledContent(name, value: value) } else { Text(name) }
             if let note = fact.note { Text(note).font(.subheadline) }
             if let origin { Text(origin).font(.footnote).foregroundStyle(.secondary) }
             if let url = fact.url.flatMap(URL.init(string:)) {

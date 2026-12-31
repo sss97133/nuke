@@ -186,7 +186,7 @@ piece shown alone goes without it. Under Reduce Transparency the plates show wit
 | `GlassCardFace.swift` | A face, from its rows or its file |
 | `GlassCard.metal` | The line recipes, the forms and the light |
 | `GlassCardScene.swift` | Works a face out once for a size, then lights it for every tilt |
-| `GlassCardView.swift`, `GlassCardScreen.swift` | The card, a piece alone, the page and the close-up. Cards worked out last are kept up to 300 MB (a whole card takes about 110), so a page has its card at once when it comes back |
+| `GlassCardView.swift`, `GlassCardScreen.swift` | The card, a piece alone, the page and the close-up. Cards worked out last are kept up to 300 MB (a whole card's maps take about 85 at 370 points wide), so a page has its card at once when it comes back |
 | `GlassCardLight.swift` | The phone's tilt, taken from the same light that moves the printed card's foil (`FoilLight`). How the phone is held when a page opens is level |
 
 `Bench/GlassCard` is a small app with only these files, the outline reader in `CardEmblem.swift` and a stand-in for `FoilLight`,

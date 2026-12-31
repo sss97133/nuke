@@ -16,7 +16,8 @@ actor GlassCardPress {
 
     /// The card of one car: its rows on its photo. nil when the rows do not make a card. `address` tells one photo from another.
     func face(_ card: GlassCardRows, photo: CGImage, address: String, cut: GlassCardCut? = nil) -> GlassCardFace? {
-        guard card.v == GlassCardRows.known, card.size.count == 2, let place = card.place else { return nil }
+        // A card that was scrolled past does not hold up the one on screen.
+        guard !Task.isCancelled, card.v == GlassCardRows.known, card.size.count == 2, let place = card.place else { return nil }
         let size = CGSize(width: card.size[0], height: card.size[1]), shades = card.shades ?? [], key = "\(address) \(place) \(shades.hashValue)"
         var ground = grounds.object(forKey: key as NSString)
         if ground == nil {

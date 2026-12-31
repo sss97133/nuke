@@ -351,8 +351,8 @@ enum FixtureBackend {
         "vehicle_labor_appraisal", "vehicle_card_foil",
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
         "vehicle_labor_segment_sources",
-        // The card face (20261202214000_card_frames.sql): a STABLE reader.
-        "vehicle_card_face", "card_print_credit",
+        // The card face (20261202214000_card_frames.sql) and the glass card (20270101003200_vehicle_card_layers.sql): STABLE readers.
+        "vehicle_card_face", "vehicle_card_layers", "card_print_credit",
         // The card's engagement row (20261204141500) and cohort, cabinet and dress (20261204143000): STABLE readers.
         "card_lot_engagement", "card_cohort",
         // The feed's cabinets and the card's county (20261204203500): STABLE readers.
@@ -1013,6 +1013,8 @@ enum FixtureBackend {
         case "vehicle_card_face" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
             return ok(CardClaimsFixtures.faces(args["p_vehicle_ids"] as? [String] ?? []))
         case "vehicle_card_face": return ok("[]")
+        // No car here has a glass card, so each shows its printed one at once.
+        case "vehicle_card_layers": return ok("[]")
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "pending":
             return ok(#"{"status":"not_yet_computed","segments":[],"state":{"fresh":false,"computed":false,"error":null}}"#)
         case "vehicle_labor_appraisal" where scenario == "navigation-garage" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_LABOR_STATE"] == "stale":

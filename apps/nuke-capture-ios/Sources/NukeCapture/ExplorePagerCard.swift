@@ -296,9 +296,8 @@ struct ExplorePagerCard: View {
         self.onChoice = onChoice; self.onWhy = onWhy; self.onCohort = onCohort
         _foil = State(initialValue: CardFoilReads.cached(item.vehicleId))
         _face = State(initialValue: CardFaceReads.cached(item.vehicleId))
-        let built = VehicleCardReads.cached(item.vehicleId)
-        _glass = State(initialValue: built)
-        _glassKnown = State(initialValue: built != nil)
+        _glass = State(initialValue: VehicleCardReads.cached(item.vehicleId))
+        _glassLate = State(initialValue: VehicleCardReads.hasNone(item.vehicleId))
     }
 
     private enum PageID: Hashable {
@@ -348,19 +347,23 @@ struct ExplorePagerCard: View {
     /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
     @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.standard
     @State private var showFrames = false
-    /// The card the database built for this car (vehicle_card_layers), and whether its answer is in: a car without one keeps
-    /// the printed card.
+    /// The card the database built for this car (vehicle_card_layers), and what the phone made of it and the car's photo.
     @State private var glass: GlassCardRows?
-    @State private var glassKnown = false
-    /// The amount the listing had when that card was read; another one means another card.
-    @State private var glassAmount: Double?
-    /// The card that could not be made: its photo is gone, or its rows ask for more than this version draws.
-    @State private var unmade: String?
+    @State private var glassFace: GlassCardFace?
+    /// Nothing more to wait for: the car has no card, it cannot be made, or three seconds have gone by. The printed card is up
+    /// until a glass one is made.
+    @State private var glassLate = false
+    /// The glass did not come up on this phone.
+    @State private var glassFailed = false
+    /// What the listing said when that card was read; something else means another card.
+    @State private var glassSaid: [String]?
     /// By rule a card is glass. A frame picked by hand and the slab a car earned are printed.
     private var isGlass: Bool {
-        guard item.vehicleId != nil, showcase == nil, TradingCardChoice.byRule(pinnedFrame) else { return false }
-        return glass.map { $0.id != unmade } ?? !glassKnown
+        guard item.vehicleId != nil, showcase == nil, !glassFailed, TradingCardChoice.byRule(pinnedFrame) else { return false }
+        return glassFace != nil || !glassLate
     }
+    /// What a card prints of the listing and the feed hears of first.
+    private var said: [String] { [item.amount?.description ?? "", item.endsAt?.description ?? "", item.liveStatusUnavailable.description] }
     @Environment(\.openURL) private var openURL
     @AppStorage(ExploreSignalLog.uploadFlagKey) private var signalUpload = true
     @Environment(\.scenePhase) private var scenePhase
@@ -575,34 +578,69 @@ struct ExplorePagerCard: View {
 
     /// The glass card with the car's other photos, its place and its listing behind it, one swipe each; else the printed card.
     private func wholeCard(_ frame: TradingCardFrame, width: CGFloat) -> some View {
-        Group {
+        ZStack {    // one view for both, so the reads below go on when one card takes the other's place
             if isGlass {
                 framedPager.frame(width: width, height: width * ExploreCardSize.mm.height / ExploreCardSize.mm.width)
             } else {
                 printedCard(frame, width: width)
             }
         }
-        .task(id: [item.vehicleId?.uuidString, item.amount?.description, pinnedFrame]) { await readGlass() }
+        .task(id: [item.vehicleId?.uuidString ?? "", pinnedFrame] + said) { await readGlass() }
         .task(id: item.vehicleId) {
-            // A slow answer does not leave the card bare; the glass takes its place when it comes.
+            // A slow answer or a slow photo does not leave the card without a word; the glass takes its place when it is made.
             try? await Task.sleep(for: .seconds(3))
-            if !Task.isCancelled { glassKnown = true }
+            if !Task.isCancelled { glassLate = true }
+        }
+        .onDisappear {
+            // Off screen the photo is let go; the press keeps the last few.
+            guard glassFace != nil else { return }
+            glassFace = nil
+            glassLate = false
         }
     }
 
     private func readGlass() async {
-        guard TradingCardChoice.byRule(pinnedFrame) else { return }
-        let moved = glassAmount != nil && glassAmount != item.amount
-        let read = await VehicleCardReads.card(item.vehicleId, maxAge: moved ? 0 : VehicleCardReads.fresh)
+        guard item.vehicleId != nil, TradingCardChoice.byRule(pinnedFrame) else { return }
+        // The card read last is there at once; what has changed since is asked for after it.
+        if glassFace == nil, let last = VehicleCardReads.cached(item.vehicleId) { await make(last) }
+        let price = glass?.facts.first { $0.datum == "price" }?.number
+        let moved = (glassSaid != nil && glassSaid != said) || (glass != nil && item.amount != nil && price != item.amount)
+        await askForGlass(maxAge: moved ? 0 : VehicleCardReads.fresh)
+        // When its clock runs out a lot's card says something else.
+        guard let left = item.endsAt?.timeIntervalSince(ServerClock.now()), left > 0, left < 3600 else { return }
+        try? await Task.sleep(for: .seconds(left + 5))
+        await askForGlass(maxAge: 0)
+    }
+
+    private func askForGlass(maxAge: TimeInterval) async {
         guard !Task.isCancelled else { return }
-        // A read that fails leaves the card that is there.
-        if let read, read.id != glass?.id { glass = read }
-        glassAmount = item.amount
-        glassKnown = true
+        let listing = said
+        let read = await VehicleCardReads.card(item.vehicleId, maxAge: maxAge)
+        guard !Task.isCancelled else { return }
+        if let read {
+            glassSaid = listing
+            await make(read)
+        } else if glassFace == nil {
+            glassLate = true
+        }
+    }
+
+    /// Makes the card of these rows. The one on screen stays until it is made, and when it cannot be.
+    private func make(_ rows: GlassCardRows) async {
+        guard glassFace == nil || rows.id != glass?.id else { return }
+        if glassFace == nil { glass = rows }    // the board takes the make's ink
+        let made = await VehicleCardReads.face(rows)
+        guard !Task.isCancelled else { return }
+        if let made {
+            glass = rows
+            glassFace = made
+        } else if glassFace == nil {
+            glassLate = true
+        }
     }
 
     private var glassPage: some View {
-        VehicleGlassCard(card: glass, cover: item.image, onPlace: openPlace, onOpen: openProfile) { unmade = glass?.id }
+        VehicleGlassCard(card: glass, face: glassFace, cover: item.image, onPlace: openPlace, onOpen: openProfile) { glassFailed = true }
     }
 
     /// The places of the glass card that have a page of their own; any other opens the rows behind it.

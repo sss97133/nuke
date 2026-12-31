@@ -176,10 +176,22 @@ final class GlassCardTests: XCTestCase {
         return abs(sum) / 2 / 10_000
     }
 
+    func testAWordIsSetAsWideAsItIsMeasured() throws {
+        let lettering = try XCTUnwrap(GlassCardLettering.shared)
+        // Leaned, with a space in it; and with letters the file holds only in their plain form.
+        for (word, slant) in [("NO RESERVE", 0.16), ("Škoda 1′ 2″", 0)] {
+            let box = try XCTUnwrap(lettering.outline("name", word, cap: 1, foot: CGPoint(x: 10, y: 10), slant: slant).first).boundingBoxOfPath
+            XCTAssertEqual(box.width, lettering.width("name", word, cap: 1), accuracy: 0.3, word)
+            XCTAssertEqual(box.minX, 10, accuracy: 0.2, word)
+        }
+        XCTAssertEqual(lettering.width("name", "Škoda", cap: 1), lettering.width("name", "Skoda", cap: 1))
+    }
+
+    /// The two amounts have the same digits, so they are as wide as each other: a sign on their line keeps its size.
     func testANewBidKeepsTheGlass() throws {
         let card = try made().card
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "glass-card-rows", withExtension: "json"))
-        let moved = try JSONDecoder().decode(Made.self, from: Data(String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "$41,250", with: "$41,500").utf8)).card
+        let moved = try JSONDecoder().decode(Made.self, from: Data(String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "$41,250", with: "$41,520").utf8)).card
         let named = try JSONDecoder().decode(Made.self, from: Data(String(contentsOf: url, encoding: .utf8).replacingOccurrences(of: "Vantage AV", with: "Vantage AT").utf8)).card
         let one = try XCTUnwrap(GlassCardMaker.face(card, ground: nil, rain: [])), two = try XCTUnwrap(GlassCardMaker.face(moved, ground: nil, rain: []))
         XCTAssertEqual(one.key, two.key)

@@ -31,18 +31,28 @@ enum VehicleCardReads {
 
     static func card(_ vehicle: UUID?, maxAge: TimeInterval = fresh) async -> GlassCardRows? { await reader.row(vehicle?.uuidString, maxAge: maxAge)?.card }
     static func cached(_ vehicle: UUID?) -> GlassCardRows? { reader.cached(vehicle?.uuidString)?.card }
+    /// The car was asked for and came back without a card: its printed card is there from the first frame.
+    static func hasNone(_ vehicle: UUID?) -> Bool {
+        reader.cameBackEmpty(vehicle?.uuidString) || reader.cached(vehicle?.uuidString).map { $0.card == nil } ?? false
+    }
     static func prefetch(_ vehicles: [UUID]) { reader.prefetch(vehicles.map(\.uuidString)) }
 
     /// The photo a card is printed from, at the size it is printed.
-    static func photo(_ card: GlassCardRows) async -> (image: CGImage, address: String)? {
+    private static func photo(_ card: GlassCardRows) async -> (image: CGImage, address: String)? {
         guard let url = CardArtGate.photoURL(card.photoURL, width: 1440), let image = await RemoteImageCache.shared.image(url, maxPixel: 1440)?.cgImage else { return nil }
         return (image, url.absoluteString)
     }
 
+    /// A car's card, made: its photo read and cut out, its rows drawn on it. nil: there is no photo, or the rows make no card.
+    static func face(_ card: GlassCardRows) async -> GlassCardFace? {
+        guard let photo = await photo(card) else { return nil }
+        return await GlassCardPress.shared.face(card, photo: photo.image, address: photo.address)
+    }
+
     /// Makes a car's photo ready before its card scrolls in.
     static func prepare(_ vehicle: UUID) async {
-        guard let rows = await card(vehicle, maxAge: 900), let print = await photo(rows) else { return }
-        _ = await GlassCardPress.shared.face(rows, photo: print.image, address: print.address)
+        guard !Task.isCancelled, let rows = await card(vehicle, maxAge: 900) else { return }
+        _ = await face(rows)
     }
 }
 
@@ -50,15 +60,16 @@ enum VehicleCardReads {
 struct VehicleGlassCard: View {
     /// nil while the rows are being read.
     let card: GlassCardRows?
+    /// nil while the card is being made.
+    let face: GlassCardFace?
     /// The listing's own cover, on screen from the start.
     let cover: String?
     /// The tapped layer, for a place that has a page of its own. Returns false to open the card's panel.
     let onPlace: (GlassCardRows.Layer) -> Bool
     let onOpen: () -> Void
-    /// The rows are here and there is no card to make of them.
-    let onMissing: () -> Void
+    /// The glass cannot be worked out on this phone.
+    let onFailed: () -> Void
 
-    @State private var face: GlassCardFace?
     @State private var shown = false
     @State private var open: GlassCardPlace?
     @Environment(\.accessibilityReduceMotion) private var still
@@ -69,22 +80,24 @@ struct VehicleGlassCard: View {
         GeometryReader { g in
             let u = g.size.width / Self.size.width
             ZStack {
-                if !shown { waiting(u) }
+                // The board stays under the glass until that stands on it.
+                waiting(u)
+                    .opacity(shown ? 0 : 1)
+                    .animation(shown ? ExploreGlassMotion.curve.delay(0.3) : nil, value: shown)
                 if let face {
-                    GlassCardView(face: face) { shown = true }
+                    GlassCardView(face: face, onReady: { shown = true }, onFailed: onFailed)
                         .opacity(shown ? 1 : 0)
                         .animation(still ? nil : ExploreGlassMotion.curve, value: shown)
                 }
             }
             .contentShape(.rect(cornerRadius: 3.2 * u))
             .onTapGesture { at in
-                guard let card, let layer = card.layer(at: CGPoint(x: at.x / u, y: at.y / u)) else { return onOpen() }
+                guard shown, let card, let layer = card.layer(at: CGPoint(x: at.x / u, y: at.y / u)) else { return onOpen() }
                 tap(layer)
             }
         }
         .aspectRatio(Self.size, contentMode: .fit)
         .glassCardsFollowPhone(page: false)
-        .task(id: card?.id) { await make() }
         .onDisappear { shown = false }    // off screen the glass is let go; the board holds its place until it is back
         .sheet(item: $open) { place in
             if let card { GlassCardPanel(card: card, place: place) }
@@ -124,16 +137,5 @@ struct VehicleGlassCard: View {
                     .allowsHitTesting(false)
             }
             .clipShape(.rect(cornerRadius: 3.2 * u, style: .continuous))
-    }
-
-    private func make() async {
-        guard let card else { return }
-        guard let photo = await VehicleCardReads.photo(card) else {
-            if !Task.isCancelled { onMissing() }
-            return
-        }
-        let made = await GlassCardPress.shared.face(card, photo: photo.image, address: photo.address)
-        guard !Task.isCancelled else { return }
-        if let made { face = made } else { onMissing() }
     }
 }
