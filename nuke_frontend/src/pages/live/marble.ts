@@ -62,7 +62,9 @@ export class Marble {
     gl.bindAttribLocation(P, 0, 'a'); gl.linkProgram(P); if (!gl.getProgramParameter(P, gl.LINK_STATUS)) throw new Error('marble shader'); gl.useProgram(P);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.b.width = this.b.height = 256; gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    const x = this.b.getContext('2d')!; x.fillStyle = getComputedStyle(cv).color; x.fillRect(0, 0, 256, 256); this.upload();
+    const x = this.b.getContext('2d')!, g = x.createLinearGradient(0, 0, 0, 256);
+    for (const [at, c] of [[0, '#5b6f99'], [.45, '#1d2740'], [.62, '#0b1020'], [1, '#33456f']] as const) g.addColorStop(at, c);
+    x.fillStyle = g; x.fillRect(0, 0, 256, 256); this.upload();
   }
   private upload() { const gl = this.gl; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.b); gl.generateMipmap(gl.TEXTURE_2D); }
   /** What the glass sits on: the part of the picture under it. A picture from a site that refuses reading leaves the last one. */
