@@ -1,5 +1,6 @@
-# XcodeGen spec for the glass card bench: a small app that compiles only the glass card's own files, so a look at the
-# card in Apple's simulator takes a minute of build instead of the whole app's fourteen.
+# XcodeGen spec for the glass card bench: a small app that compiles only the glass card's own files, the outline reader in
+# CardEmblem.swift and a stand-in for the phone's tilt, so a look at the card in Apple's simulator takes a minute of build
+# instead of the whole app's fourteen.
 #   cd apps/nuke-capture-ios/Bench/GlassCard && xcodegen generate && open GlassCardBench.xcodeproj
 # The project file is generated and never committed. Nothing here ships.
 name: GlassCardBench

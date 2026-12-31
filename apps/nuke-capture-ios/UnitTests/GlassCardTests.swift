@@ -38,6 +38,8 @@ final class GlassCardTests: XCTestCase {
             XCTAssertTrue((1 ... 34).contains(p.zone), p.id)
             XCTAssertFalse(p.finish.isEmpty, p.id)
             XCTAssertTrue(f.window(of: p).contains(p.frame), p.id)
+            let own = f.regions.filter { $0.piece == p.id && $0.level > 0 }.map(\.outline) + f.letters.filter { $0.piece == p.id }.flatMap(\.outlines)
+            for o in own { XCTAssertTrue(p.frame.insetBy(dx: -0.1, dy: -0.1).contains(o.boundingRect), "\(p.id): \(o.boundingRect) outside \(p.frame)") }
         }
     }
 

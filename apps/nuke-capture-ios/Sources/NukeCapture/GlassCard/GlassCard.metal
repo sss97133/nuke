@@ -2,13 +2,15 @@
 // surface, and the light on all of it as the phone tilts.
 //
 // A real card is a sandwich: grating film, inks, a pressed texture of fine lines that runs another way in every drawn part, a
-// gloss coat, and smooth plates and lettering on top. Each of those layers is here as glass. The numbers come from the card
-// itself (docs/design/card-anatomy/reference/fabrication.md): lines 0.40 to 0.42 mm apart on the picture parts.
+// gloss coat, and smooth plates and lettering on top. All but the lettering is here as glass; GlassCardView.swift lays that on
+// last, as solid ink. The numbers come from the card itself (docs/design/card-anatomy/reference/fabrication.md): lines 0.40 to
+// 0.42 mm apart on the picture parts.
 //
-// Two stages. Once for a size: glassCardRim and glassCardEdge find how far each point is from its part's outline, glassCardBake turns outline,
-// form and lines into a slope, glassCardCast keeps what each level throws as coloured shade. For every new tilt: glassCardLight
-// runs once for each of the four levels (sheet; frame, ball and signs; subject; plates and marks) and bends the picture that the
-// level before it left; glassCardShow puts it on the screen. All lengths are card millimetres, x right, y down.
+// Two stages. Once for a size: glassCardRim widens every part by half a pixel, glassCardEdge finds how far each point is from its
+// part's outline, glassCardBake turns outline, form and lines into a slope, glassCardCast keeps what each level throws as
+// coloured shade. For every new tilt: glassCardLight runs once for each of the four levels (sheet; frame, ball and signs;
+// subject; plates and marks) and bends the picture that the level before it left; glassCardShow puts it on the screen. All
+// lengths are card millimetres, x right, y down.
 
 #include <metal_stdlib>
 using namespace metal;
@@ -61,7 +63,7 @@ float countBall(float2 p, float4 a, float4 b) {
     float z = sqrt(clamp(1. - dot(q, q), 0., 1.)), c = clamp((q.x * cos(r) + q.y * sin(r)) * cos(l) + z * sin(l), -1., 1.);
     return acos(c) * a.z / b.y;
 }
-// Leaf-shaped strokes of one size thrown out from a point, bowed lines inside each. cell: which stroke p lies in.
+// Leaf-shaped strokes of one size thrown out from a point, bowed lines inside each. strokeAt: which stroke p lies in.
 struct Stroke { float t0; float r0; float tilt; float bow; float skew; float edge; float blank; };
 Stroke strokeAt(float2 p, float4 a) {
     float W = 2.3, L = 6.2; float2 d = p - a.xy; float rr = length(d) + .001, th = atan2(d.y, d.x) / 6.2831853 + .5, k0 = floor(rr / L);
@@ -80,7 +82,7 @@ Stroke strokeAt(float2 p, float4 a) {
 }
 float countStroke(float2 p, float4 a, Stroke s) {
     float2 d = p - a.xy; float rr = length(d) + .001, th = atan2(d.y, d.x) / 6.2831853 + .5, u = th - s.t0, v = rr - s.r0; u -= floor(u + .5); u = u * 6.2831853 * rr + s.skew * v;
-    return (v + s.tilt * u + s.bow * u * u * .55) / (a.z * sqrt(1. + s.tilt * s.tilt * .55));
+    return (v + s.tilt * u + s.bow * u * u * .55) / (a.z * sqrt(1. + s.tilt * s.tilt));
 }
 // -------------------------------------------------------------------------------------- one region's numbers, seven rows of four
 // 0 kind fill ridge form | 1 fill | 2 3 ridge (3.z height, 3.w seam) | 4 form | 5 depth clear milk reach | 6 bevel width, bevel height

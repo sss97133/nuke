@@ -1,7 +1,8 @@
 // GlassCardScene.swift — a card face worked out at one size and lit for one tilt.
 //
-// Nothing here is a picture of the card. Which part owns each pixel is worked out from the outlines, the graphics chip turns
-// the distance to each outline into slopes once, and every new tilt only lights those slopes. GlassCard.metal holds the maths.
+// Only the smooth inks of the ground and the frame come from a small picture. Which part owns each pixel is worked out from the
+// outlines, the graphics chip turns the distance to each outline into slopes once, and every new tilt only lights those slopes.
+// GlassCard.metal holds the maths.
 
 import Metal
 import QuartzCore
@@ -18,12 +19,16 @@ final class GlassCardEngine: @unchecked Sendable {
     let rim, edge, bake, cast, light, show: MTLRenderPipelineState
     let nearest: MTLDepthStencilState
 
+    private struct Missing: Error { let name: String }
+
     private init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary() else { return nil }
         func program(_ vertex: String, _ fragment: String, _ formats: [MTLPixelFormat], depth: Bool = false, highest: Bool = false) throws -> MTLRenderPipelineState {
+            // Metal takes a pipeline without its fragment function and then draws nothing, so a missing one has to be said here.
+            guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: fragment) else { throw Missing(name: "\(vertex), \(fragment)") }
             let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: fragment)
+            d.vertexFunction = v
+            d.fragmentFunction = f
             for (i, f) in formats.enumerated() {
                 d.colorAttachments[i].pixelFormat = f
                 d.colorAttachments[i].isBlendingEnabled = highest
@@ -110,8 +115,9 @@ final class GlassCardScene: @unchecked Sendable {
         height = h
         let parts = face.regions.filter { r in r.level == 0 || pieces.map { $0.contains(r.piece) } ?? true }
         let sheetOnly = pieces.map { $0.allSatisfy { id in !face.regions.contains { $0.piece == id && $0.level > 0 } } } ?? true
-        frame.win = SIMD4(Float(window.minX), Float(window.minY), Float(window.width), Float(window.height))
+        // One scale for both ways: the height is what the whole rows cover, or the layers would drift apart towards the foot.
         frame.px = Float(w) / Float(window.width)
+        frame.win = SIMD4(Float(window.minX), Float(window.minY), Float(window.width), Float(h) / frame.px)
         frame.lod = log2(63 / Float(window.width))
         frame.cut = sheetOnly ? 0 : 1
 

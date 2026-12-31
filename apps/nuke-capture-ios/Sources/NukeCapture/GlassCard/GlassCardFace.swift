@@ -1,8 +1,9 @@
 // GlassCardFace.swift — one card face as drawings and numbers.
 //
-// A face is a JSON file (glass-card-<key>.json) made from the drawn pieces in docs/design/card-anatomy: every glass part in
-// painter's order with its outline, its colour run, the way its lines are cut and its form; the solid lettering that is laid
-// on last; and the pieces of the card those parts make up. Lengths are card millimetres on a 63 x 88 card.
+// A face is a JSON file (glass-card-<key>.json) and the picture of its smooth inks (glass-card-<key>-ground.png), written out from
+// our drawings of the card's pieces: every glass part in painter's order with its outline, its colour run, the way its lines are
+// cut and its form; the solid lettering that is laid on last; and the pieces of the card those parts make up, with the zone
+// numbers of docs/design/card-anatomy. Lengths are card millimetres on a 63 x 88 card.
 
 import SwiftUI
 

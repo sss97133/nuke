@@ -8,6 +8,7 @@ struct GlassCardScreen: View {
     var key = "dark-metal"
     @State private var face: GlassCardFace?
     @State private var missing = false
+    @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
         ScrollView {
@@ -15,7 +16,7 @@ struct GlassCardScreen: View {
                 let glass = Set(face.regions.map(\.piece))
                 LazyVStack(alignment: .leading, spacing: 28) {
                     link(face, nil) { GlassCardView(face: face) }
-                    Text("Lean the phone to move the light. Tap the card or a piece to turn it with your finger.")
+                    Text((still ? "" : "Lean the phone to move the light. ") + "Tap the card or a piece to turn it with your finger.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     Text("Glass").font(.title2.bold())
                     ForEach(face.pieces.filter { glass.contains($0.id) }) { p in

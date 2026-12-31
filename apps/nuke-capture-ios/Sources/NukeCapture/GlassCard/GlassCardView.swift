@@ -134,8 +134,8 @@ private struct GlassCardPlates: View {
                 }
             }
             .frame(width: window.width * u, height: window.height * u, alignment: .topLeading)
-            .clipped()    // a closer look shows part of a plate: its glass ends where the picture does
         }
+        .clipped()    // a closer look shows part of a plate: its glass ends where the picture does. Inside the container this does nothing
         .allowsHitTesting(false)
     }
 }
