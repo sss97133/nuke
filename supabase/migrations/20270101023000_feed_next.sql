@@ -8,7 +8,7 @@ SET LOCAL statement_timeout = '60s';
 
 CREATE TABLE IF NOT EXISTS public.feed_pool (
   listing_id uuid PRIMARY KEY,
-  vehicle_id uuid NOT NULL,
+  vehicle_id uuid NOT NULL REFERENCES public.vehicles (id) ON DELETE CASCADE,
   model_year int NOT NULL,
   make text NOT NULL,
   model text NOT NULL,
@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.feed_pool (
   first_seen_at timestamptz,
   words text NOT NULL
 );
+CREATE INDEX IF NOT EXISTS feed_pool_vehicle_id_idx ON public.feed_pool (vehicle_id);
 COMMENT ON TABLE public.feed_pool IS 'What the feed can show: one row per vehicle with a live ad seen in the last 14 days, and how its ask compares with ads like it. Computed from marketplace_listings and vehicles by feed_pool_refresh(); never edited by hand.';
 COMMENT ON COLUMN public.feed_pool.listing_id IS 'marketplace_listings.id of the ad.';
 COMMENT ON COLUMN public.feed_pool.vehicle_id IS 'vehicles.id the ad is keyed to.';
