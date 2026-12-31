@@ -371,11 +371,13 @@ Deno.test("what the ledger says about a URL: settled, final, backing off, or due
   equal(ledgerDecision({ status: "failed", attempts: 7, max_attempts: null }, NOW), "settled");
 });
 
-Deno.test("a lot in revision: a filed pair and used-up attempts are not asked for again, anything else is as before", () => {
+Deno.test("a lot in revision: a filed pair is not asked for again, used-up attempts once a week, anything else as before", () => {
   const url = "https://www.hagerty.com/marketplace/auction/1932-Ford-Highboy-Roadster/AbCdEfGhIjKlMnOpQrStUv";
   const plan = (row: LedgerKnown, known: string[] = []) => planIngests([url], new Set(known), new Map([[url, row]]), NOW, 20).toIngest;
   equal(plan({ status: "revision", attempts: 0, vin_held_by: "v1" }), []);
-  equal(plan({ status: "revision", attempts: 3, max_attempts: 3 }), []);
+  equal(plan({ status: "revision", attempts: 9, vin_held_by: "v1", processed_at: iso(-30 * 24 * HOUR) }), []);
+  equal(plan({ status: "revision", attempts: 3, max_attempts: 3, processed_at: iso(-6 * 24 * HOUR) }), []);
+  equal(plan({ status: "revision", attempts: 3, max_attempts: 3, processed_at: iso(-7 * 24 * HOUR) }, [url]), [url]);
   equal(plan({ status: "revision", attempts: 2, max_attempts: 3 }), [url]);
   equal(plan({ status: "revision", attempts: 0 }), [url]);
   equal(plan({ status: "revision", attempts: 0 }, [url]), []);
