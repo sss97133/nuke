@@ -562,6 +562,8 @@ export default function ProfileHeader({ priceLotId }: { priceLotId?: string }) {
             Auction canceled · Cars &amp; Bids ↗
           </a>
         </Text>}
+        {!masthead.price && !masthead.listing && masthead.priceLabel === 'Sold privately'
+          && <Text role="label" as="p" className="vp-header-listing">{masthead.priceLabel}</Text>}
         {masthead.listing && (() => {
           const listing = masthead.listing;
           const venue = LISTING_VENUES[listing.platform] ?? listing.platform;
