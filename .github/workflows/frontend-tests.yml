@@ -1294,6 +1294,6 @@ jobs:
         with:
           deno-version: v2.x
       - name: Verify the listing photo read folds per-photo reads, stops YONO at its first failure, and caps a day's writes
-        run: deno test --node-modules-dir=none supabase/functions/api-v1-vision/listing.test.ts
+        run: deno test --node-modules-dir=none supabase/functions/api-v1-vision/listing.test.ts supabase/functions/migrate-to-observations/house.test.ts
       - name: Verify /listing refuses anyone but the service key or an active admin before a read, an analyzer call or a write
         run: deno test --no-check --allow-env supabase/functions/api-v1-vision/wire.test.ts
