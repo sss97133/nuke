@@ -8,6 +8,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
+import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
 interface VehicleThumbnailProps {
   vehicleId: string;
@@ -45,7 +46,7 @@ const VehicleThumbnail: React.FC<VehicleThumbnailProps> = ({
 
         // Step 1: Try to get primary image from vehicle_images table
         const { data: images, error: imagesError } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('image_url, is_primary')
           .eq('vehicle_id', vehicleId)
           .not('is_superseded', 'is', true)

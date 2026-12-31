@@ -5,6 +5,7 @@ import { readVehicleDescription } from '../../lib/vehicleDescriptions';
 import { VehicleInquiryModal } from '../../components/organization/VehicleInquiryModal';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import type { StorefrontOrg } from '../StorefrontApp';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface Props {
   organization: StorefrontOrg;
@@ -79,7 +80,7 @@ export default function StorefrontVehicleDetail({ organization }: Props) {
 
       // Fetch images
       const { data: imgs } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('id, image_url, source_url, is_primary')
         .eq('vehicle_id', vehicleId)
         .or('image_vehicle_match_status.is.null,image_vehicle_match_status.not.in.("mismatch","unrelated")')

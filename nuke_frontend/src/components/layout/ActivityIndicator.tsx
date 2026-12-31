@@ -14,6 +14,7 @@ export const REFRESH_MS = 3 * 60 * 1000;
 
 const GROUP_TITLE: Record<ActivityItem['group'], string> = {
   sign: 'Waiting for your signature',
+  question: 'A question for you',
   contact: 'Contact requests',
   thread: 'Recent conversations',
   notification: 'Notifications',
@@ -51,7 +52,7 @@ export default function ActivityIndicator({ userId, onOpenNotifications }: { use
   if (!activity) return null;
   const count = activity.count;
   const waiting = count === 0 ? 'nothing waiting' : `item${count === 1 ? '' : 's'} waiting`;
-  const groups = (['sign', 'contact', 'thread', 'notification'] as const)
+  const groups = (['sign', 'question', 'contact', 'thread', 'notification'] as const)
     .map(g => [g, activity.items.filter(i => i.group === g)] as const).filter(([, list]) => list.length > 0);
 
   const toggle = () => { setOpen(o => !o); if (!open) refresh(); };

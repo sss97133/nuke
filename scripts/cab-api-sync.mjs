@@ -964,7 +964,7 @@ async function keepCarSale(payload, vehicleId, { sold, ended, usd, day, urls }) 
     .select("sale_price, sale_date, sale_status, provenance_metadata, listing_url, discovery_url").eq("id", vehicleId).maybeSingle();
   if (error) throw new Error(`Car sale lookup failed for ${vehicleId}: ${describePgError(error)}`);
   const sale = lotSaleForCar(car, {
-    sold, usd, day, status: payload.sale_status, sameLot: urls.includes(car?.listing_url) || urls.includes(car?.discovery_url),
+    sold, amount: usd, day, status: payload.sale_status, sameLot: urls.includes(car?.listing_url) || urls.includes(car?.discovery_url),
   });
   if (!sale.sale_status) for (const f of ["auction_outcome", "sold_price", "winning_bid"]) delete payload[f];
   for (const f of ["sale_price", "sale_date", "sale_status"]) delete payload[f];

@@ -7,11 +7,11 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { URL as NodeURL } from 'node:url';
 const fixture = vi.hoisted(() => ({ client: null as any, raw: null as any, site: null as any,
-  navigate: null as any, mounts: 0, mapReads: vi.fn(), query: '' }));
+  navigate: null as any, mounts: 0, mapReads: vi.fn(), live: vi.fn(), query: '' }));
 vi.mock('../lib/supabase', () => ({ get supabase() { return fixture.client; } }));
 vi.mock('../components/wiring/map/useWiringMap', () => ({ useWiringMap: (id: string) => { fixture.mapReads(id); return fixture.raw; } }));
 vi.mock('../components/wiring/map/useWorkspaceSelection', () => ({ publicName: (s: string) => s,
-  useSiteFiles: () => fixture.site, useWsIndex: () => ({}), relOf: () => ({}) }));
+  useSiteFiles: () => fixture.site, liveSite: (s: unknown, m: unknown) => { fixture.live(s, m); return s; }, useWsIndex: () => ({}), relOf: () => ({}) }));
 vi.mock('../components/wiring/map/ZoneModels3D', () => ({ default: ({ init, onScene }: any) => {
   const [mount] = useState(() => ++fixture.mounts);
   return <div data-testid="scene" data-mount={mount}>
@@ -55,6 +55,7 @@ it('reads the exact subject before mounting the preserved scene', async () => {
   expect(reads[0].searchParams.get('select')).toBe('id,deleted_at');
   expect(reads[0].searchParams.get('deleted_at')).toBe('is.null');
   expect(host.textContent).toContain('bay'); expect(host.textContent).toContain('engine');
+  expect(fixture.live).toHaveBeenCalledWith(fixture.site, fixture.raw);   // the files, less what has stepped back in the rows
 });
 it.each(['/share/truck', '/share/truck/11111111-1111-4111-8111-111111111111'])('never renders fixed assets for %s', async url => {
   await render(url); expect(host.querySelector('[data-testid="scene"]')).toBeNull();

@@ -9,7 +9,7 @@ import { readVehicleDescription } from '../../lib/vehicleDescriptions';
 import type React from 'react';
 import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, buildAuctionPulseFromReadResult, type AuctionPulseReads } from './buildAuctionPulse';
 import { isMismatchedVehicleImage, isPromoGraphic, normalizeUrl, scoreMoneyShot } from './imageFilterUtils';
-import { vehicleImageColumnsForViewer, vehicleImageGallerySource } from '../../lib/vehicleImageColumns';
+import { vehicleImageGallerySource } from '../../lib/vehicleImageColumns';
 import { isUsableImageSrc } from '../../lib/feedImageUtils';
 import { workSessionEvents } from './vehicleDays';
 import { createViewerScopedInflight, ViewerReadInvalidatedError } from '../../lib/viewerScopedInflight';
@@ -135,11 +135,11 @@ export async function selectBestHeroImage(
   try {
     // Coalesce concurrent loads. Keep the recent window for owner-upload recency,
     // but read explicit primaries separately: recency alone can omit the primary.
-    const projectionForViewer = () => vehicleImageColumnsForViewer('id, image_url, medium_url, large_url, photo_quality_score, zone_confidence, vehicle_zone, exif_data, taken_at, position, angle, ai_detected_angle, source, is_primary, is_document, is_duplicate, is_superseded, is_sensitive, image_vehicle_match_status, ai_processing_status, vision_gate_status, created_at, category, image_type');
+    const projection = 'id, image_url, medium_url, large_url, photo_quality_score, zone_confidence, vehicle_zone, taken_at, position, angle, ai_detected_angle, source, is_primary, is_document, is_duplicate, is_superseded, is_sensitive, image_vehicle_match_status, ai_processing_status, vision_gate_status, created_at, category, image_type' as const;
     // Apply the shared gallery gate before cutting the recent window. Retired
     // copies and placeholders must not crowd out the actual photographs.
     const forViewer = async () => {
-      const [projection, source] = await Promise.all([projectionForViewer(), vehicleImageGallerySource()]);
+      const source = await vehicleImageGallerySource();
       return () => supabase.from(source).select(projection)
         .eq('vehicle_id', vehicleId).eq('vehicle_image_gallery_eligible', true);
     };

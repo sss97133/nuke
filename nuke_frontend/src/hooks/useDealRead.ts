@@ -14,6 +14,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { fetchAllPages } from '../lib/fetchAllPages';
 import { readVehicleDescriptions } from '../lib/vehicleDescriptions';
 import {
   buildCompSet, type BatListingRow, type CompSet, type VehicleCompRow,
@@ -94,8 +95,6 @@ const ASK_COLUMNS = [
 /** an ask older than this is rot, not a live market position */
 export const ASK_WINDOW_DAYS = 90;
 
-const PAGE = 1000;
-
 async function fetchSubject(vehicleId: string): Promise<DealSubject | null> {
   const { data, error } = await supabase
     .from('vehicles')
@@ -137,18 +136,6 @@ async function fetchBounds(make: string, model: string): Promise<CohortBounds | 
     row = alias.data?.[0] as Row | undefined;
   }
   return row ? { ...row, source: 'canonical_models' } : null;
-}
-
-async function fetchAllPages<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await build(from, from + PAGE - 1);
-    if (error) throw error;
-    const rows = (data ?? []) as T[];
-    out.push(...rows);
-    if (rows.length < PAGE) break;
-  }
-  return out;
 }
 
 // The cohort's BaT lots through deal_cohort_bat_sales (migration 20261014113000): public, undeleted vehicles of the

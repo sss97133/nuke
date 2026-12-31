@@ -8,7 +8,7 @@ import { supabase } from '../lib/supabase';
 import { COLORWAYS, ColorwayContext } from '../components/wiring/connector-inspector/colorways';
 import { useScene3dURL } from '../components/wiring/map/useScene3dURL';
 import { useWiringMap } from '../components/wiring/map/useWiringMap';
-import { publicName, relOf, useSiteFiles, useWsIndex } from '../components/wiring/map/useWorkspaceSelection';
+import { liveSite, publicName, relOf, useSiteFiles, useWsIndex } from '../components/wiring/map/useWorkspaceSelection';
 import './shared-truck.css';
 
 // Fixed scene subject, not year/model eligibility. Both retained source manifests
@@ -63,7 +63,8 @@ function TruckScene({ vehicleId, retry }: { vehicleId: string; retry: () => void
   }, { replace: true });
   const { init, revision, onScene } = useScene3dURL(params, writeScene);
   const raw = useWiringMap(vehicleId);
-  const site = useSiteFiles(vehicleId);
+  const files = useSiteFiles(vehicleId);
+  const site = useMemo(() => liveSite(files, raw), [files, raw]);
   const map = useMemo(() => ({
     ...raw,
     nodes: raw.nodes.map(n => ({ ...n, name: publicName(n.name) || n.code })),

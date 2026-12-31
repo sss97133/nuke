@@ -1,345 +1,166 @@
 /**
- * UserWorkLedger — captured work-session evidence, including derived sessions.
+ * Builder history: what a person's work sessions add up to, for anyone who opens the profile.
  *
- * Substrate: work_sessions WHERE user_id = profile user (production table —
- * read it, don't rebuild it). Paginate past PostgREST's row cap and disclose
- * visibility/size limits; captured duration is not verified performed labor.
- *
- * Three bands in one bordered card:
- *   (a) headline stat row in Courier New — SESSIONS / HRS / VEHICLES / JOB COST
- *   (b) per-year hours as flat 2px-bordered horizontal bars
- *   (c) recent-10 sessions list: date / title (or work_type) / hours
- *
- * Dollars are owner-only (isOwnProfile). Self-guards: returns null at 0 rows.
+ * The numbers are the phone app's (Profile/BuilderHistory.swift): the same reader, profile_labor_read_v1, in the same
+ * words. It answers everyone with totals and years and nobody but the person with ids. The person also gets the ten
+ * newest sessions and what they recorded as cost: only the account can read those rows.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { Row, Rows, Section, ShareBar, Text, day, formatMeasure, plural } from '../../kit';
 import { workSessionDays } from '../vehicle-profile/vehicleDays';
 
-interface WorkSessionRow {
+interface LaborYear { year: number; sessions: number; minutes: number | null; vehicles: number }
+type Whose = 'own' | 'other' | 'open';
+type LaborSplit = Partial<Record<Whose, Omit<LaborYear, 'year'>>>;
+interface LaborBasis {
+  sessions: number;
+  hours: number | null;
+  vehicles: number;
+  last_day: string | null;
+  sessions_without_duration: number;
+  by_year?: LaborYear[] | null;
+  for_whom?: LaborSplit | null;
+  by_status?: Record<string, { sessions: number; minutes: number }> | null;
+}
+interface LaborRead { inferred: LaborBasis | null; owner_confirmed: LaborBasis | null; as_of: string | null; rule: string }
+
+interface OwnSession {
   id: string;
   session_date: string;
   days?: string[] | null;
-  duration_minutes: number;
-  total_job_cost: number | string | null;
-  vehicle_id: string;
+  duration_minutes: number | null;
+  vehicle_id: string | null;
   title: string | null;
   work_type: string | null;
-  status: string | null;
-  finalized_at: string | null;
-  owner_confirmed_at: string | null;
-  technician_id: string | null;
 }
 
-interface UserWorkLedgerProps {
-  userId: string;
-  isOwnProfile: boolean;
-}
+/** "1,445h"; under ten hours one decimal, "1.4h": the phone's rule (LaborCopy.hours). */
+const hours = (h: number): string => `${h < 10 ? Number(h.toFixed(1)) : Math.round(h).toLocaleString('en-US')}h`;
 
-const MONO = '"Courier New", Courier, monospace';
-const INK = '#1a1a1a';
+/** "562 sessions · 53 vehicles · 223h"; without hours where nobody timed any. */
+const workLine = (w: Omit<LaborYear, 'year'>): string =>
+  [plural(w.sessions, 'session'), plural(w.vehicles, 'vehicle'), w.minutes == null ? null : hours(w.minutes / 60)].filter(Boolean).join(' · ');
 
-const fmtHours = (minutes: number): string => {
-  const hrs = minutes / 60;
-  return hrs >= 100 ? String(Math.round(hrs)) : hrs.toFixed(1);
+/** Every year from the first to the last, so a year without work is a gap that shows. */
+const everyYear = (rows: LaborYear[]): LaborYear[] => {
+  if (rows.length === 0) return [];
+  const known = new Map(rows.map(row => [row.year, row]));
+  const first = Math.min(...known.keys());
+  return Array.from({ length: Math.max(...known.keys()) - first + 1 }, (_, i) =>
+    known.get(first + i) ?? { year: first + i, sessions: 0, minutes: null, vehicles: 0 });
 };
 
-const fmtCostK = (cost: number): string => {
-  if (cost >= 1000) return `$${(cost / 1000).toFixed(1)}K`;
-  return `$${Math.round(cost)}`;
+const WorkByYear = ({ rows }: { rows: LaborYear[] }) => {
+  const years = everyYear(rows);
+  if (years.length < 2) return null;
+  const most = Math.max(...years.map(y => y.sessions));
+  return <Rows title="By year">
+    {years.map(y => <div key={y.year} className="up-year">
+      <Text role="label">{y.year}</Text>
+      <ShareBar share={(y.sessions / most) * 100} />
+      <Text role="caption">{y.sessions === 0 ? 'nothing on record' : workLine(y)}</Text>
+    </div>)}
+  </Rows>;
 };
 
-const fmtDate = (iso: string): string => {
-  // A session's day is a bare DATE — keep it literal, no TZ math
-  const [y, m, d] = iso.split('-');
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  const mi = parseInt(m, 10) - 1;
-  return `${y}-${months[mi] || m}-${d}`;
+const WHOSE: Array<[Whose, string]> = [['own', 'Own cars'], ['other', 'Other people’s'], ['open', 'Not settled']];
+
+/** Whose cars the work was on. A visitor sees it once a day is settled; the person sees what is left too, and where to answer. */
+const ForWhom = ({ split, isOwnProfile }: { split: LaborSplit; isOwnProfile: boolean }) => {
+  const rows = WHOSE.flatMap(([whose, label]) => { const s = split[whose]; return s && s.sessions > 0 ? [{ whose, label, s }] : []; });
+  if (rows.length === 0 || (!isOwnProfile && !split.own && !split.other)) return null;
+  const most = Math.max(...rows.map(r => r.s.sessions));
+  return <Rows title="Whose cars">
+    {rows.map(({ whose, label, s }) => <div key={whose} className="up-year up-year--whose">
+      <Text role="label">{whose === 'open' && isOwnProfile ? <Link to="/work">{label}</Link> : label}</Text>
+      <ShareBar share={(s.sessions / most) * 100} />
+      <Text role="caption">{workLine(s)}</Text>
+    </div>)}
+  </Rows>;
 };
 
-/** The day a session ended where the car was, which is the day its time counts on. */
-const lastDay = (session: WorkSessionRow): string | undefined => workSessionDays(session).at(-1);
+const OwnSessions = ({ userId }: { userId: string }) => {
+  const [sessions, setSessions] = useState<OwnSession[]>([]);
+  const [cost, setCost] = useState<{ n: number; total: number } | null>(null);
+  useEffect(() => {
+    let current = true;
+    setSessions([]); setCost(null);
+    void (async () => {
+      const [recent, costs] = await Promise.all([
+        supabase.from('work_sessions').select('id, session_date, days, duration_minutes, vehicle_id, title, work_type')
+          .eq('user_id', userId).order('session_date', { ascending: false, nullsFirst: false }).order('id', { ascending: false }).limit(10),
+        supabase.from('work_sessions').select('total_job_cost').eq('user_id', userId).gt('total_job_cost', 0).limit(1000),
+      ]);
+      if (!current) return;
+      setSessions((recent.data ?? []) as OwnSession[]);
+      const amounts = ((costs.data ?? []) as Array<{ total_job_cost: number | string }>).map(row => Number(row.total_job_cost)).filter(Number.isFinite);
+      if (amounts.length > 0) setCost({ n: amounts.length, total: amounts.reduce((sum, x) => sum + x, 0) });
+    })();
+    return () => { current = false; };
+  }, [userId]);
 
-const UserWorkLedger: React.FC<UserWorkLedgerProps> = ({ userId, isOwnProfile }) => {
-  const [sessions, setSessions] = useState<WorkSessionRow[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [rowCount, setRowCount] = useState<number | null>(null);
+  return <>
+    {cost && <Row label="Recorded cost">{`${formatMeasure(cost.total, 'USD')} on ${plural(cost.n, 'session')} · only you see this`}</Row>}
+    <Rows title="Newest sessions">
+      {sessions.map(s => {
+        const name = s.title || s.work_type?.replace(/_/g, ' ') || 'work session';
+        return <Row key={s.id} label={day(workSessionDays(s).at(-1))}>
+          {s.vehicle_id ? <Link to={`/vehicle/${s.vehicle_id}`}>{name}</Link> : name}
+          {s.duration_minutes ? ` · ${hours(s.duration_minutes / 60)}` : null}
+        </Row>;
+      })}
+    </Rows>
+  </>;
+};
+
+const UserWorkLedger: React.FC<{ userId: string; isOwnProfile: boolean }> = ({ userId, isOwnProfile }) => {
+  const [read, setRead] = useState<LaborRead | null>(null);
+  const [answered, setAnswered] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!userId) return;
-    let cancelled = false;
-    setSessions([]); setLoaded(false); setFailed(false); setRowCount(null);
-
-    (async () => {
-      const captured: WorkSessionRow[] = [];
-      let count: number | null = null;
-      const fields = 'id, session_date, days, duration_minutes, vehicle_id, title, work_type, status, finalized_at, owner_confirmed_at, technician_id';
-      // A finite reader bound. Complete smaller populations; disclose larger ones.
-      for (let offset = 0; offset < 10000; offset += 500) {
-        const result = await supabase.from('work_sessions')
-          .select(isOwnProfile ? `${fields}, total_job_cost` : fields, { count: 'exact' })
-          .eq('user_id', userId)
-          .order('session_date', { ascending: false, nullsFirst: false })
-          .order('id', { ascending: false }).range(offset, offset + 499);
-        if (cancelled) return;
-        if (result.error) { setFailed(true); setLoaded(true); return; }
-        count = result.count;
-        captured.push(...(result.data || []) as WorkSessionRow[]);
-        if ((result.data || []).length < 500 || (count != null && captured.length >= count)) break;
-      }
-      setSessions(captured); setRowCount(count);
-      setLoaded(true);
+    let current = true;
+    setRead(null); setAnswered(false); setFailed(false);
+    void (async () => {
+      const { data, error } = await supabase.rpc('profile_labor_read_v1', { p_user_id: userId });
+      if (!current) return;
+      if (error) setFailed(true); else setRead(data as LaborRead | null);
+      setAnswered(true);
     })();
+    return () => { current = false; };
+  }, [userId]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [userId, isOwnProfile]);
+  if (failed) return <Text role="caption" as="p" className="up-note">Work history unavailable</Text>;
+  const inferred = read?.inferred ?? null;
+  const confirmed = read?.owner_confirmed ?? null;
+  const main = inferred ?? confirmed;
+  // Not answered yet: hold the column. Nobody's sessions: no section, never "0h".
+  if (!answered) return <div aria-hidden="true" />;
+  if (!read || !main) return null;
+  const confirmedLine = confirmed && confirmed.sessions > 0
+    ? [`${confirmed.hours == null ? '' : `${hours(confirmed.hours)} `}${isOwnProfile ? 'confirmed by you' : 'owner-confirmed'}`, plural(confirmed.sessions, 'session')].join(' · ') : null;
 
-  const agg = useMemo(() => {
-    if (sessions.length === 0) return null;
-
-    let totalMinutes = 0;
-    let totalCost = 0;
-    let knownCosts = 0;
-    let knownDurations = 0;
-    let derived = 0;
-    let finalized = 0;
-    let ownerConfirmed = 0;
-    let technicianLinked = 0;
-    const vehicles = new Set<string>();
-    const minutesByYear = new Map<number, number>();
-    let minYear = Infinity;
-    let maxYear = -Infinity;
-
-    for (const s of sessions) {
-      const mins = s.duration_minutes != null && Number.isFinite(Number(s.duration_minutes)) && Number(s.duration_minutes) >= 0 ? Number(s.duration_minutes) : 0;
-      if (s.duration_minutes != null && Number.isFinite(Number(s.duration_minutes)) && Number(s.duration_minutes) >= 0) knownDurations++;
-      totalMinutes += mins;
-      if (s.total_job_cost != null && String(s.total_job_cost).trim() !== '' && Number.isFinite(Number(s.total_job_cost))) {
-        totalCost += Number(s.total_job_cost); knownCosts++;
-      }
-      if (s.status === 'derived' || s.status === 'auto_inferred') derived++;
-      if (s.finalized_at) finalized++;
-      if (s.owner_confirmed_at) ownerConfirmed++;
-      if (s.technician_id) technicianLinked++;
-      if (s.vehicle_id) vehicles.add(s.vehicle_id);
-
-      const year = parseInt(lastDay(s)?.slice(0, 4) || '', 10);
-      if (!Number.isNaN(year)) {
-        minutesByYear.set(year, (minutesByYear.get(year) || 0) + mins);
-        if (year < minYear) minYear = year;
-        if (year > maxYear) maxYear = year;
-      }
-    }
-
-    // Every year in range gets a row, including zero-hour years — the gaps
-    // are part of the decade's story.
-    const years: Array<{ year: number; minutes: number }> = [];
-    let maxYearMinutes = 0;
-    if (minYear <= maxYear) {
-      for (let y = minYear; y <= maxYear; y++) {
-        const m = minutesByYear.get(y) || 0;
-        years.push({ year: y, minutes: m });
-        if (m > maxYearMinutes) maxYearMinutes = m;
-      }
-    }
-
-    return {
-      count: sessions.length,
-      totalMinutes,
-      totalCost,
-      knownCosts, knownDurations, derived, finalized, ownerConfirmed, technicianLinked,
-      vehicleCount: vehicles.size,
-      years,
-      maxYearMinutes,
-      recent: sessions.slice(0, 10),
-    };
-  }, [sessions]);
-
-  // Self-guard: nothing until loaded, null forever when the substrate is empty
-  if (!loaded) return null;
-  if (failed) return <p role="status">Work-session records could not load. Totals are unknown.</p>;
-  if (!agg || agg.count === 0) return null;
-
-  const stats: Array<{ value: string; label: string }> = [
-    { value: String(agg.count), label: 'SESSIONS' },
-    { value: agg.knownDurations ? fmtHours(agg.totalMinutes) : 'unknown', label: 'RECORDED HRS' },
-    { value: String(agg.vehicleCount), label: 'VEHICLES' },
-  ];
-  if (isOwnProfile && agg.totalCost > 0) {
-    stats.push({ value: fmtCostK(agg.totalCost), label: 'RECORDED COST' });
-  }
-
-  return (
-    <div
-      className="up-work-ledger"
-      style={{
-        border: `2px solid ${INK}`,
-        padding: '12px',
-        marginBottom: '8px',
-        fontFamily: 'Arial, sans-serif',
-        color: INK,
-      }}
-      data-user-id={userId}
-      data-session-count={agg.count}
-    >
-      {/* Card label */}
-      <div
-        style={{
-          fontSize: '9px',
-          fontWeight: 700,
-          letterSpacing: '0.1em',
-          marginBottom: '8px',
-          paddingBottom: '6px',
-          borderBottom: `1px solid ${INK}`,
-        }}
-      >
-        CAPTURED WORK SESSIONS
-      </div>
-
-      <p style={{ fontSize: '9px', color: '#666' }}>
-        {agg.count} of {rowCount ?? 'unknown'} visible session records · {agg.derived} derived or auto-inferred
-        {' '}· {agg.finalized} finalized · {agg.ownerConfirmed} owner-confirmed · {agg.technicianLinked} technician-linked.
-        {' '}Recorded duration does not establish hours personally performed.
-        {rowCount == null || rowCount > agg.count ? ' Totals cover only the loaded records.' : ''}
-        {agg.knownDurations < agg.count ? ` ${agg.count - agg.knownDurations} durations unknown.` : ''}
-        {isOwnProfile ? ` Costs recorded on ${agg.knownCosts} sessions; missing costs remain unknown.` : ''}
-      </p>
-
-      {/* (a) Headline stat row — Courier New */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '16px',
-          flexWrap: 'wrap',
-          marginBottom: '12px',
-        }}
-      >
-        {stats.map((s) => (
-          <div key={s.label}>
-            <div style={{ fontFamily: MONO, fontSize: '16px', fontWeight: 700, lineHeight: 1.1 }}>
-              {s.value}
-            </div>
-            <div style={{ fontSize: '8px', color: '#666', letterSpacing: '0.1em' }}>{s.label}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* (b) Per-year hours — flat 2px-bordered horizontal bars */}
-      {agg.years.length > 0 && agg.maxYearMinutes > 0 && (
-        <div style={{ marginBottom: '12px' }}>
-          <div style={{ fontSize: '8px', color: '#666', letterSpacing: '0.1em', marginBottom: '4px' }}>
-            RECORDED DURATION BY YEAR
-          </div>
-          {agg.years.map(({ year, minutes }) => {
-            const pct = Math.round((minutes / agg.maxYearMinutes) * 100);
-            const hrs = minutes / 60;
-            return (
-              <div
-                key={year}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}
-              >
-                <span
-                  style={{
-                    fontFamily: MONO,
-                    fontSize: '9px',
-                    width: '32px',
-                    flexShrink: 0,
-                    textAlign: 'right',
-                  }}
-                >
-                  {year}
-                </span>
-                <div style={{ flex: 1, position: 'relative', height: '10px' }}>
-                  {minutes > 0 && (
-                    <div
-                      style={{
-                        width: `${Math.max(pct, 2)}%`,
-                        height: '10px',
-                        background: INK,
-                        border: `2px solid ${INK}`,
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  )}
-                </div>
-                <span
-                  style={{
-                    fontFamily: MONO,
-                    fontSize: '9px',
-                    width: '44px',
-                    flexShrink: 0,
-                    textAlign: 'right',
-                    color: minutes > 0 ? INK : '#999',
-                  }}
-                >
-                  {minutes > 0 ? `${hrs >= 100 ? Math.round(hrs) : hrs.toFixed(1)}h` : '—'}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* (c) Recent 10 sessions — dense rows */}
-      {agg.recent.length > 0 && (
-        <div>
-          <div style={{ fontSize: '8px', color: '#666', letterSpacing: '0.1em', marginBottom: '4px' }}>
-            RECENT SESSIONS
-          </div>
-          {agg.recent.map((s, i) => {
-            const label = s.title || s.work_type || 'work session';
-            const hrs = (s.duration_minutes || 0) / 60;
-            return (
-              <div
-                key={s.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'baseline',
-                  gap: '8px',
-                  padding: '2px 0',
-                  borderBottom: i < agg.recent.length - 1 ? '1px solid #e5e5e5' : 'none',
-                  fontSize: '10px',
-                }}
-              >
-                <span style={{ fontFamily: MONO, fontSize: '9px', flexShrink: 0, color: '#666' }}>
-                  {lastDay(s) ? fmtDate(lastDay(s)!) : 'unknown date'}
-                </span>
-                <span
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                  title={label}
-                >
-                  {s.vehicle_id ? (
-                    <a
-                      href={`/vehicle/${s.vehicle_id}`}
-                      style={{ color: INK, textDecoration: 'none' }}
-                    >
-                      {label}
-                    </a>
-                  ) : (
-                    label
-                  )}
-                </span>
-                <span
-                  style={{ fontFamily: MONO, fontSize: '9px', flexShrink: 0, textAlign: 'right' }}
-                >
-                  {hrs > 0 ? `${hrs.toFixed(1)}h` : '—'}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
+  return <Section title="Builder history"
+    coverage={{ n: main.sessions - main.sessions_without_duration, of: main.sessions, grain: 'sessions timed', as_of: read.as_of ?? undefined }}>
+    {inferred && <>
+      {inferred.hours != null && <Text role="figure" as="div">{hours(inferred.hours)} inferred</Text>}
+      <Text role="body" as="div">{[`${plural(inferred.sessions, 'session')} on ${plural(inferred.vehicles, 'vehicle')}`,
+        inferred.last_day ? `last ${day(inferred.last_day)}` : null].filter(Boolean).join(' · ')}</Text>
+    </>}
+    {confirmedLine && <Text role={inferred ? 'caption' : 'body'} as="div">{confirmedLine}</Text>}
+    <ForWhom split={main.for_whom ?? {}} isOwnProfile={isOwnProfile} />
+    <WorkByYear rows={main.by_year ?? []} />
+    {isOwnProfile && <OwnSessions userId={userId} />}
+    <details className="up-how">
+      <summary><Text role="label">How this is computed</Text></summary>
+      <Text role="caption" as="p">{read.rule}</Text>
+      {Object.entries(main.by_status ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([status, s]) =>
+        <Row key={status} label={status.replace(/_/g, ' ')} role="caption">{`${plural(s.sessions, 'session')} · ${hours(s.minutes / 60)}`}</Row>)}
+    </details>
+  </Section>;
 };
 
 export default UserWorkLedger;

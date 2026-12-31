@@ -303,6 +303,23 @@ test('same name and byte count can require a second immutable path', async () =>
   assert.deepEqual(await send(), { ok: false, err: 'library_object_conflict' });
 });
 
+test('a stored photo whose place was blanked is still that photo; any other file at its path is not', async () => {
+  const store = objectStore(), blanked = Buffer.from('new-image without its place'), asked = [];
+  store.files.set(libraryPath, blanked);
+  const db = { rpc: async (name, args) => {
+    asked.push([name, args]);
+    return { data: args.p_stored_sha256 === createHash('sha256').update(blanked).digest('hex'), error: null };
+  } };
+  const send = (more = { db }) => uploadLibraryBytes(store, libraryPath, libraryPhoto, 'image/jpeg', more);
+  assert.deepEqual(await send(), { ok: true, storagePath: libraryPath, contentSha256: libraryDigest });
+  assert.equal(store.files.size, 1);
+  assert.deepEqual(asked, [['photo_copy_matches', { p_stored_sha256: createHash('sha256').update(blanked).digest('hex'), p_original_sha256: libraryDigest }]]);
+  // a refused question is not a yes
+  assert.deepEqual(await send({ db: { rpc: async () => ({ data: true, error: { message: 'down' } }) }, allowAlternate: false }), { ok: false, err: 'library_object_conflict' });
+  store.files.set(libraryPath, Buffer.from('another photo'));
+  assert.deepEqual(await send(), { ok: true, storagePath: digestPath, contentSha256: libraryDigest });
+});
+
 test('library does not admit a failed upload, unverifiable conflict or unexpected response', async () => {
   const store = objectStore();
   const send = () => uploadLibraryBytes(store, libraryPath, libraryPhoto, 'image/jpeg');

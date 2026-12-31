@@ -159,3 +159,34 @@ it.each([0, [{ previous_owner: 'offline owner record' }], { notes: 'offline titl
     expect(host.textContent).not.toContain('EXTRACTED TITLE');
   },
 );
+
+const said = [
+  { claim_id: 'a', who: 'Past owner', years: '2015–2024', words: 'I owned it from 2015 to 2024.', author: 'person1', said_at: '2026-12-21T18:00:00+00:00',
+    url: 'https://example.org/lot/1', comment_text: 'Hello all. I owned it from 2015 to 2024.' },
+  { claim_id: 'b', who: "Commenter's family", years: null, words: 'It came to us with the estate.', author: null, said_at: null, url: 'javascript:alert(1)', comment_text: 'It came to us with the estate.' },
+];
+it('leads the comment summary with what the people who had the car say, each with its comment', async () => {
+  fixture.context.vehicleIntel = { comment_intel: { overall_sentiment: 'positive', key_quotes: ['Reported wording'], comment_count: 9 }, owner_words: said };
+  await mount();
+  const text = host.textContent ?? '';
+  expect(host.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('People who had this car, in their words');
+  expect(text.indexOf('People who had this car')).toBeLessThan(text.indexOf('What commenters wrote'));
+  const lines = [...host.querySelectorAll('details summary')].map(line => line.textContent);
+  expect(lines).toEqual(['Past owner, 2015–2024 I owned it from 2015 to 2024.', "Commenter's family It came to us with the estate."]);
+  expect(text).toContain('@person1 · Dec 21, 2026');
+  // the sentence gives way to the whole comment when that says more, and stays when it is all there is; only a page's address becomes a link
+  expect([...host.querySelectorAll('.k-cut')].map(cut => cut.textContent)).toEqual(['I owned it from 2015 to 2024.']);
+  expect(text.match(/It came to us with the estate\./g)).toHaveLength(1);
+  expect([...host.querySelectorAll('a')].map(link => link.getAttribute('href'))).toEqual(['https://example.org/lot/1']);
+});
+
+it('shows their words on a car whose comments nobody summarised, and nothing without them', async () => {
+  fixture.context.vehicleIntel = { comment_intel: null, owner_words: said };
+  await mount();
+  expect(host.textContent).toContain('Comment summary');
+  expect(host.textContent).not.toContain('Stored interpretation');
+  await act(async () => root.unmount()); root = createRoot(host);
+  fixture.context.vehicleIntel = { comment_intel: null, owner_words: [] };
+  await mount();
+  expect(host.textContent).toBe('');
+});

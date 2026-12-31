@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 type ComponentSeen = { label: string; confidence?: number; part_number_guess?: string | null };
 
@@ -110,7 +111,7 @@ const AnalysisStreamPage: React.FC = () => {
       .filter((id) => !images[id]);
     if (need.length === 0) return;
     const { data } = await supabase
-      .from('vehicle_images')
+      .from(VEHICLE_IMAGES_READ)
       .select('id, image_url, file_name')
       .in('id', need);
     if (!data) return;

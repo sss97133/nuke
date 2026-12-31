@@ -72,7 +72,7 @@ beforeEach(() => {
       if (!['GET', 'HEAD'].includes(read.method) || !path.startsWith('/rest/v1/')) throw new Error('Synthetic transport denies non-read requests');
       const table = path.split('/').pop();
       if (table === 'vehicles') { expect(read.url.searchParams.get('id')).toBe(`eq.${vehicleId}`); return json([{ id: vehicleId }]); }
-      if (['auction_comments', 'auction_events_canonical', 'vehicle_events', 'vehicle_images'].includes(table!)) {
+      if (['auction_comments', 'auction_events_canonical', 'vehicle_events', 'vehicle_images_public'].includes(table!)) {
         expect(read.url.searchParams.get('vehicle_id')).toBe(`eq.${vehicleId}`);
         if (table === 'auction_comments') {
           expect(read.url.searchParams.get('order')).toBe('id.asc'); expect(read.url.searchParams.get('limit')).toBe('250');
@@ -192,7 +192,7 @@ it.each([
   else expect(title).toContain(control.start.length === 10 ? 'Listing day recorded' : 'Auction Opened');
   const displayed = await openDay(control.day); expect(displayed).toHaveLength(control.count);
   if (control.count) { expect(displayed).toEqual([listingPhoto]); expect(host.querySelector('[data-day-drawer]')?.textContent).toContain('LISTING ASSOCIATION INFERRED'); }
-  const queries = reads.filter(r => r.url.pathname === '/rest/v1/vehicle_images' && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url');
+  const queries = reads.filter(r => r.url.pathname === '/rest/v1/vehicle_images_public' && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url');
   expect(queries).toHaveLength(control.mode === 'listing' ? 1 : 0); // no photo was taken that day: nothing to ask for
   if (control.mode === 'capture') return;
   const params = queries[0].url.searchParams;
@@ -235,7 +235,7 @@ it.each([
     expect(drawer.textContent).toContain('LISTING ASSOCIATION INFERRED'); expect(header).not.toMatch(/12:10|SPAN|IMPORTED PHOTO/);
   }
   const drawerReads = () => reads.filter(r => r.url.pathname.endsWith('/rpc/get_daily_work_receipt')
-    || (r.url.pathname.endsWith('/vehicle_images') && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url'));
+    || (r.url.pathname.endsWith('/vehicle_images_public') && r.url.searchParams.get('select') === 'id,image_url,taken_at,source,source_url'));
   expect(drawerReads()).toHaveLength(1); const { url: { searchParams: query }, body } = drawerReads()[0];
   if (control.listing) { expect(query.get('vehicle_id')).toBe(`eq.${vehicleId}`); expect(query.get('is_duplicate')).toBe('not.is.true'); expect(query.get('limit')).toBe('600'); }
   else expect(body).toEqual({ p_vehicle_id: vehicleId, p_date: selectedDay });

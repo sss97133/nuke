@@ -1,0 +1,107 @@
+{
+ "table": "public.card_foil_sets",
+ "read_ast": "2026-12-30 23:01:25.197605",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "key",
+ "row_count": 8,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/014_rows_b.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "key": "atomic",
+   "name": "Atomic",
+   "rule": "Post-war (1946-1959): Atomic Age starbursts scattered over the card.",
+   "run_id": "card_foil_rules_20261202",
+   "pattern": 7,
+   "year_max": 1959,
+   "year_min": 1946,
+   "created_at": "2026-12-02T14:30:15.279158+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Atomic_Age_(design)"
+  },
+  {
+   "key": "brass",
+   "name": "Brass",
+   "rule": "Brass Era (to the end of the First World War): engine-turned guilloche, the jewelled finish on brass-era dashes.",
+   "run_id": "card_foil_rules_20261202",
+   "pattern": 5,
+   "year_max": 1918,
+   "year_min": null,
+   "created_at": "2026-12-02T14:30:15.279158+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Brass_Era_car"
+  },
+  {
+   "key": "deco",
+   "name": "Deco",
+   "rule": "Vintage and pre-war (1919-1945): an Art Deco sunburst, rays from one point.",
+   "run_id": "card_foil_rules_20261202",
+   "pattern": 6,
+   "year_max": 1945,
+   "year_min": 1919,
+   "created_at": "2026-12-02T14:30:15.279158+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Art_Deco"
+  },
+  {
+   "key": "prism",
+   "name": "Prism",
+   "rule": "Eighties and early nineties (1984-1995): a prism refractor of triangular facets.",
+   "run_id": "card_foil_rules_20261202",
+   "pattern": 10,
+   "year_max": 1995,
+   "year_min": 1984,
+   "created_at": "2026-12-02T14:30:15.279158+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Radwood"
+  },
+  {
+   "key": "speckle",
+   "name": "Speckle",
+   "rule": "Modern (2010 on): a fine speckle refractor.",
+   "run_id": "card_foil_rules_20261202",
+   "pattern": 12,
+   "year_max": null,
+   "year_min": 2010,
+   "created_at": "2026-12-02T14:30:15.279158+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Refractor_card"
+  },
+  {
+   "key": "stripe",
+   "name": "Stripe",
+   "rule": "Malaise era (1973-1983): tape-stripe graphics, parallel bands across the card.",
+   "run_id": "card_foil_rules_20261202",
+   "pattern": 9,
+   "year_max": 1983,
+   "year_min": 1973,
+   "created_at": "2026-12-02T14:30:15.279158+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Malaise_era"
+  },
+  {
+   "key": "wave",
+   "name": "Wave",
+   "rule": "Sixties to the muscle-car peak (1960-1972): an op-art wave refractor.",
+   "run_id": "card_foil_rules_20261202",
+   "pattern": 8,
+   "year_max": 1972,
+   "year_min": 1960,
+   "created_at": "2026-12-02T14:30:15.279158+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Muscle_car"
+  },
+  {
+   "key": "xfractor",
+   "name": "X-Fractor",
+   "rule": "Late nineties and noughties (1996-2009): the X-Fractor cross-hatch grid of 1997.",
+   "run_id": "card_foil_rules_20261202",
+   "pattern": 11,
+   "year_max": 2009,
+   "year_min": 1996,
+   "created_at": "2026-12-02T14:30:15.279158+00:00",
+   "retired_at": null,
+   "source_url": "https://en.wikipedia.org/wiki/Refractor_card"
+  }
+ ]
+}

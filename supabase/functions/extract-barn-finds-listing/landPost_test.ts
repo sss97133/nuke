@@ -53,3 +53,26 @@ Deno.test({ name: "a held car keeps where it came from and its status; only an e
     assert(kept.description, "the article still fills the empty description");
   }
 } });
+
+Deno.test({ name: "the headline fills a held car's empty year, make, model and VIN and replaces none", ...options, fn: async () => {
+  const own = { id: KEEPER, discovery_url: URL1 };
+  for (const [held, want] of [
+    [{ year: 2002, make: "Ford", model: "Mustang GT Premium", vin: "1FAFP42X62F000001" }, [2002, "Ford", "Mustang GT Premium", "1FAFP42X62F000001"]],
+    [{ year: 2002, make: "Ford", model: null, vin: null }, [2002, "Ford", "Mustang GT", VIN]],
+  ] as const) {
+    const db = fakeVehicleDb([{ ...own, ...held }]);
+    const out = await landPost(db.client as any, URL1, HTML);
+    const v = db.vehicles[0];
+    assertEquals([out.body.vehicle_id, v.year, v.make, v.model, v.vin], [KEEPER, ...want], JSON.stringify(out.body));
+  }
+} });
+
+Deno.test({ name: "the headline is the title of a held car only when it has none", ...options, fn: async () => {
+  for (const title of ["2002 Ford Mustang GT Premium", null]) {
+    const db = fakeVehicleDb([{ id: KEEPER, discovery_url: URL1, title }]);
+    const out = await landPost(db.client as any, URL1, HTML);
+    assertEquals(out.body.vehicle_id, KEEPER);
+    const now = db.vehicles[0].title;
+    if (title) assertEquals(now, title); else assert(typeof now === "string" && now.length > 0, String(now));
+  }
+} });

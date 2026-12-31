@@ -94,6 +94,53 @@ describe('middleware when the data store cannot be read', () => {
     });
   });
 
+  describe('sale_price as it is given out', () => {
+    const RAW = { ...ROW, sale_price: 577500 };
+    const answers = (facts: () => Response) => upstream((url) => (url.includes('rpc/vehicle_price_facts') ? facts() : json([RAW])));
+    const fact = (f: object) => () => json([{ vehicle_id: VEH, ...f }]);
+
+    it.each([
+      ['the reader gives the same amount', fact({ outcome: 'sold', sold_amount: 577500, sold_amount_from: 'sale_price' }), 577500],
+      ['the reader refuses it', fact({ outcome: 'sold', sold_amount: null, sold_amount_from: null }), null],
+      ['the reader falls back to a column with the refused amount', fact({ outcome: 'sold', sold_amount: 577500, sold_amount_from: 'winning_bid' }), null],
+      ['the vehicle did not sell', fact({ outcome: 'reserve_not_met', sold_amount: null, sold_amount_from: null }), null],
+      ['the reader fails', () => refused(500), null],
+      ['the reader answers something else', () => json({ message: 'maintenance' }), null],
+    ])('when %s', async (_when, facts, given) => {
+      for (const [path, accept] of [[`/api/v1/vehicle/${VEH}`, '*/*'], [`/vehicle/${VEH}`, 'application/json']]) {
+        answers(facts);
+        const { data } = await (await call(path, accept))!.json();
+        expect(Object.keys(data)).toContain('sale_price');
+        expect(data.sale_price).toBe(given);
+      }
+    });
+
+    it.each([
+      ['the reader converted it', 624000, { currency_code: 'CHF', fx_to_usd: null }, 624000],
+      ['nobody stored its dollars, and its event has the rate', 577500, { currency_code: 'CHF', fx_to_usd: 1.2 }, 693000],
+      ['nobody knows its dollars', 577500, { currency_code: 'CHF', fx_to_usd: null }, null],
+      ['its event does not say the currency', 577500, { currency_code: null, fx_to_usd: null }, 577500],
+      ['another event has the same amount in dollars', 577500, { currency_code: 'CHF', fx_to_usd: 1.2 }, 577500, { currency_code: 'USD' }],
+    ])('of a sale abroad when %s', async (_when, sold_amount, event, given, other?: object) => {
+      upstream((url) => json(url.includes('rpc/vehicle_price_facts') ? [{ vehicle_id: VEH, outcome: 'sold', sold_amount, sold_amount_from: 'sale_price' }]
+        : url.includes('/rpc/') ? []
+          : [{ ...RAW, trust: { untrusted: false, sale_price: 577500 }, sold: [event, ...(other ? [other] : [])].map((e) => ({ final_price: 577500, ...e })) }]));
+      const { data } = await (await call(`/api/v1/vehicle/${VEH}`))!.json();
+      expect(data).toEqual({ ...ROW, sale_price: given, description: null });
+    });
+
+    it('keeps an answer without a price for a short time only when the reader failed', async () => {
+      answers(() => refused(500));
+      expect((await call(`/api/v1/vehicle/${VEH}`))!.headers.get('Cache-Control')).toBe('public, s-maxage=30');
+    });
+
+    it('asks the price reader once', async () => {
+      const fetched = answers(fact({ outcome: 'unknown' }));
+      await call(`/api/v1/vehicle/${VEH}`);
+      expect(fetched.mock.calls.filter(([url]) => String(url).includes('rpc/vehicle_price_facts'))).toHaveLength(1);
+    });
+  });
+
   describe('/vehicle/:id', () => {
     it('tells a JSON client the data store is down', async () => {
       upstream(() => refused(402));
@@ -125,10 +172,11 @@ describe('middleware when the data store cannot be read', () => {
     };
     const SHELL = '<!doctype html><html><head><title>Nuke</title></head><body><div id="root"></div></body></html>';
     /** The page with the event read answered by `events`; every other read finds nothing. */
-    async function page(events: () => Response) {
+    async function page(events: () => Response, facts: () => Response = () => json([{ vehicle_id: VEH, outcome: 'sold', sold_amount: 41000, sold_on: '2024-05-01', sold_amount_from: 'sale_price' }])) {
       const urls: string[] = [];
       upstream((url) => {
         if (url === 'https://nuke.ag/') return new Response(SHELL);
+        if (url.includes('rpc/vehicle_price_facts')) return facts();
         if (url.includes('vehicle_events')) { urls.push(url); return events(); }
         if (url.includes('/rest/v1/vehicles?')) return json([ROW]);
         return json([]);
@@ -160,6 +208,13 @@ describe('middleware when the data store cannot be read', () => {
       'treats the read as failed when %s', async (_what, body) => {
         expect((await page(() => json(body))).html).toContain('could not be read at this moment');
       });
+
+    it('shows the page without any sale amount when the price reader fails', async () => {
+      const { html } = await page(() => json([{ sold: [SOLD], listing: [LISTING] }]), () => refused(500));
+      expect(html).not.toContain('41,000');
+      expect(html).toContain('could not be read at this moment');
+      expect(html).toContain('Asking price $38,500');
+    });
 
     it('reaches the events through a foreign key no later migration drops or renames', () => {
       const dir = resolve(process.cwd(), '../supabase/migrations');

@@ -1,0 +1,115 @@
+{
+ "table": "public.card_price_points",
+ "read_ast": "2026-12-30 23:01:25.197605",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "bucket_key",
+ "row_count": 13,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/014_rows_b.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "hi": 150000,
+   "lo": 100000,
+   "label": "$100–150k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k100_150",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 15000,
+   "lo": 10000,
+   "label": "$10–15k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k10_15",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 250000,
+   "lo": 150000,
+   "label": "$150–250k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k150_250",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 20000,
+   "lo": 15000,
+   "label": "$15–20k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k15_20",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 30000,
+   "lo": 20000,
+   "label": "$20–30k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k20_30",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 500000,
+   "lo": 250000,
+   "label": "$250–500k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k250_500",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 50000,
+   "lo": 30000,
+   "label": "$30–50k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k30_50",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 1000000,
+   "lo": 500000,
+   "label": "$500k–1M",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k500_1m",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 75000,
+   "lo": 50000,
+   "label": "$50–75k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k50_75",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 10000,
+   "lo": 5000,
+   "label": "$5–10k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k5_10",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 100000,
+   "lo": 75000,
+   "label": "$75–100k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "k75_100",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": null,
+   "lo": 1000000,
+   "label": "$1M+",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "m1_plus",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  },
+  {
+   "hi": 5000,
+   "lo": 0,
+   "label": "Under $5k",
+   "run_id": "card-cohort-20261204",
+   "bucket_key": "u5k",
+   "created_at": "2026-12-04T13:42:25.322429+00:00"
+  }
+ ]
+}

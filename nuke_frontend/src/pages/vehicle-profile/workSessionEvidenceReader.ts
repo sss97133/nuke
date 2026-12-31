@@ -1,4 +1,5 @@
 import { supabase } from '../../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 export interface WorkOperation {
   task: string;
@@ -45,7 +46,7 @@ export async function readWorkSessionContext(vehicleId: string, sessionId: strin
   let photosUnavailable = false;
   // Bound URL size without silently dropping the rest of a session's cited evidence.
   for (let offset = 0; offset < imageIds.length; offset += 50) {
-    const result = await supabase.from('vehicle_images').select('id,image_url,vehicle_id,work_session_id')
+    const result = await supabase.from(VEHICLE_IMAGES_READ).select('id,image_url,vehicle_id,work_session_id')
       .eq('vehicle_id', vehicleId).eq('work_session_id', sessionId)
       .eq('vehicle_image_gallery_eligible', true).in('id', imageIds.slice(offset, offset + 50));
     if (result.error || !Array.isArray(result.data)) { photosUnavailable = true; break; }
