@@ -1890,7 +1890,8 @@ async function handleQueryVehicleDeep(args: Record<string, unknown>): Promise<To
       supabase
         .from("analysis_signals")
         .select("widget_slug, score, severity, recommendations, updated_at")
-        .eq("vehicle_id", vid),
+        .eq("vehicle_id", vid)
+        .gt("stale_at", new Date().toISOString()), // past its own expiry a signal is an old opinion
     );
   }
 
