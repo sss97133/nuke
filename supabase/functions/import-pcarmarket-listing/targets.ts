@@ -9,6 +9,7 @@ import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
 import { parseSsrPage } from "./ssrPage.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { PAIR_NOT_FILED } from "./openLot.ts";
 
 export const TARGETS_TAG = "pcarmarket-targets:1";
 const PCM_SOURCE_ID = "d338952e-e559-4a2b-aa84-1aadf6a5bb71"; // scrape_sources "PCARMARKET"; claim_revision_items matches on its name
@@ -97,10 +98,20 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
   out.candidates = rows?.length ?? 0;
   const key = projectSecretKey()!;
   // Three times what one run reads, from the same start, so refused lots do not leave it short.
-  const slice = await withoutRefused(supabase, settleSlice((rows ?? []) as { id: string; source_url: string }[], max, Date.now(), max * 3));
+  const ended = await withoutRefused(supabase, settleSlice((rows ?? []) as { id: string; source_url: string }[], max, Date.now(), max * 3));
+  // Lots whose VIN pair was not filed: their result is stored, so they are no candidate above. At most half a run, longest waiting first, an hour apart.
+  const { data: noPair, error: noPairErr } = await supabase.from("import_queue").select("id, listing_url").eq("status", "revision")
+    .eq("next_action", "retry").or(`source_id.is.null,source_id.eq.${PCM_SOURCE_ID}`)   // the claim index: 8 ms; by status alone 17 s
+    .is("outcome", null).eq("revision_source", "import-pcarmarket-listing").eq("revision_detail->>reason", PAIR_NOT_FILED)
+    .or(`next_attempt_at.is.null,next_attempt_at.lte.${new Date().toISOString()}`).order("updated_at", { ascending: true }).limit(Math.ceil(max / 2));
+  if (noPairErr) out.errors.push(`lots without their pair: ${noPairErr.message}`.slice(0, 200));
+  const again = ((noPair ?? []) as { id: string; listing_url: string }[]).map((q) => ({ id: null, queue_id: q.id, source_url: q.listing_url }));
+  const slice = [...again, ...ended.filter((e) => !again.some((a) => slugOf(a.source_url) === slugOf(e.source_url))).map((e) => ({ ...e, queue_id: null }))];
   for (const ev of slice.slice(0, max)) {
     if (Date.now() > deadline) { out.stopped = "time_budget"; break; }
     const slug = slugOf(ev.source_url);
+    // Before the read: a page that is gone or refused must not keep the head of the line.
+    if (ev.queue_id) await supabase.rpc("release_revision_item", { p_id: ev.queue_id, p_next_action: "retry", p_retry_after: "1 hour" });
     try {
       const get = (u: string) => archiveFetch(u, { platform: "pcarmarket", useFirecrawl: false, skipCache: true, callerName: "import-pcarmarket-listing", directFetchOptions: { publicOnly: true, timeout: 25_000 } });
       let page = await get(`${SITE}/results/${bareSlug(slug)}`);
@@ -117,6 +128,13 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
       });
       const done = await res.json().catch(() => ({}));
       if (!res.ok || !done.success || done.event_write_error) throw new Error(`import ${res.status}: ${done.event_write_error ?? done.error ?? "failed"}`);
+      if (ev.queue_id) {
+        // Filed now: the import turned this item into the pair's own (relink). No other car has the number any more: nothing is left to file.
+        if (!done.vin_held_by_vehicle_id) await supabase.rpc("resolve_revision_item", { p_id: ev.queue_id, p_outcome: "landed_whole", p_detail: { by: PAIR_NOT_FILED } });
+        if (done.pair_not_filed) out.still_open++; else out.settled++;
+        await sleep(delayMs);
+        continue;
+      }
       const { data: after } = await supabase.from("vehicle_events").select("event_status").eq("id", ev.id).maybeSingle();
       if (after?.event_status && after.event_status !== "active") out.settled++; else out.still_open++;
     } catch (err: any) {
@@ -214,7 +232,8 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, body:
     } catch (err: any) {
       const msg = String(err?.message || err);
       await finish("failed", msg);
-      if (!/^import 409/.test(msg)) { const k = classifyFailure(msg); await recordRevision(supabase, { url: t.listing_url, missing: ["landing"], reason: k.reason, next: k.next, raisedBy: "import-pcarmarket-listing", detail: { error: msg.slice(0, 300) } }); } // a 409 identity refusal is recorded by the importer itself
+      const noPair = msg.includes(PAIR_NOT_FILED);   // everything but the pair landed: back to 'revision', where the settle lane finds it
+      if (!/^import 409/.test(msg)) { const k = noPair ? { reason: "other", next: "retry" } : classifyFailure(msg); await recordRevision(supabase, { url: t.listing_url, missing: [noPair ? "vin" : "landing"], reason: k.reason, next: k.next, raisedBy: "import-pcarmarket-listing", detail: { error: msg.slice(0, 300) } }); } // a 409 identity refusal is recorded by the importer itself
       results.failed++; streak++;
       if (results.errors.length < 5) results.errors.push(`${t.listing_url}: ${msg.slice(0, 200)}`);
       if (/\b(403|429)\b/.test(msg)) { results.stopped = "blocked_by_source"; break; }
