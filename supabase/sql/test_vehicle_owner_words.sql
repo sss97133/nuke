@@ -54,6 +54,8 @@ SELECT pg_temp.say(8, 1, 8, 'owner_current', 'seller', '2019-05-02', '2016-01-01
 SELECT pg_temp.say(9, 1, 9, 'owner_current', NULL, '2026-05-02', '2018-01-01', '2023-12-31', NULL, NULL, 'Mine for a good few years now.', '', '{"window_length_days_min": 900}');
 SELECT pg_temp.say(10, 1, 10, 'shop', 'painter', '2026-05-03', NULL, NULL, NULL, NULL, 'We painted it.');
 SELECT pg_temp.say(11, 1, 11, 'dealer', NULL, '2026-05-04', '2018-04-02', '2018-04-02', '2018-04-20', '2018-04-20', 'We had it in stock that April.');
+SELECT pg_temp.say(19, 1, 12, 'shop', 'inspector', '2026-05-01', NULL, NULL, NULL, NULL, 'I inspected this car for a friend.');
+SELECT pg_temp.say(20, 1, 13, 'shop', NULL, '2026-04-30', NULL, NULL, NULL, NULL, 'I worked on this truck!');
 -- the same person twice: the statement with the years stands for both; as a seller they have a line of their own
 SELECT pg_temp.say(12, 1, 1, 'owner_past', NULL, '2026-12-22', NULL, NULL, NULL, NULL, 'Good to see my old car.');
 SELECT pg_temp.say(13, 1, 1, 'owner_current', 'seller', '2020-02-02', NULL, NULL, NULL, NULL, 'I bought it a while ago.');
@@ -68,13 +70,15 @@ SELECT pg_temp.say(100 + n, 3, n, 'owner_past', NULL, '2026-01-01', NULL, NULL, 
 
 \ir ../migrations/20261231141500_vehicle_owner_words.sql
 \ir ../migrations/20261231141500_vehicle_owner_words.sql
+\ir ../migrations/20261231224500_owner_words_say_what_they_did.sql
+\ir ../migrations/20261231224500_owner_words_say_what_they_did.sql
 
 SET ROLE anon;
 SELECT pg_temp.is('who and when: past owners first, in each group the latest they can have had it first',
   (SELECT string_agg(concat_ws(' | ', x.who, x.years, x.author), E'\n' ORDER BY x.ord) FROM public.vehicle_owner_words(pg_temp.u(1, 1)) WITH ORDINALITY x (claim_id, who, years, words, author, said_at, url, comment_text, ord)),
   E'Past owner | 2015–2024 | person1\nPast owner | person5\nPast owner | about 2008–Jan 2011 | person4\nPast owner | until 2005 | person3\nFirst owner | from Mar 1998 | person2'
   || E'\nCommenter''s parent | from 2001 | person6\nCommenter''s family | person7\nOwner in 2026 | person9\nSeller in 2019 | since 2016 | person8\nSeller in 2020 | person1'
-  || E'\nDealer that had it | Apr 2018 | person11\nShop that worked on it | person10');
+  || E'\nDealer that had it | Apr 2018 | person11\nPainted it | person10\nInspected it | person12\nWorked on it | person13');
 SELECT pg_temp.is('the sentence, with the one that gives the date when that is another', (SELECT string_agg(words, E'\n' ORDER BY author) FROM public.vehicle_owner_words(pg_temp.u(1, 1))
   WHERE author IN ('person1', 'person4') AND who = 'Past owner'), E'I owned it from 2015 to 2024.\nMine for a while. … Bought it eighteen years ago, sold in January 2011');
 SELECT pg_temp.is('the whole comment as the contact label has it, its day, its page and its key', (SELECT concat_ws(' | ', comment_text, said_at::date, url, claim_id) FROM public.vehicle_owner_words(pg_temp.u(1, 1))
@@ -87,5 +91,8 @@ RESET ROLE;
 SELECT pg_temp.is('who may call it, and that it reads as the caller', (SELECT string_agg(r || ' ' || has_function_privilege(r, 'public.vehicle_owner_words(uuid)', 'EXECUTE'), ', ' ORDER BY r)
   FROM unnest(ARRAY['anon', 'authenticated', 'service_role']) r) || ', as its owner ' || (SELECT prosecdef FROM pg_proc WHERE oid = 'public.vehicle_owner_words(uuid)'::regprocedure),
   'anon true, authenticated true, service_role true, as its owner false');
+\ir ../rollbacks/20261231224500_owner_words_say_what_they_did_down.sql
+SELECT pg_temp.is('the undo of the labels brings the one label back', (SELECT string_agg(DISTINCT who, ', ') FROM public.vehicle_owner_words(pg_temp.u(1, 1)) WHERE author IN ('person10', 'person12', 'person13')),
+  'Shop that worked on it');
 \ir ../rollbacks/20261231141500_vehicle_owner_words_down.sql
 SELECT pg_temp.is('the undo takes it away', to_regprocedure('public.vehicle_owner_words(uuid)')::text, NULL);

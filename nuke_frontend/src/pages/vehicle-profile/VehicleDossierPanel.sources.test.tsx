@@ -55,6 +55,29 @@ it('renders disputed readings and option-code arrays with evidence links', async
   expect(host.textContent).toContain('L82, Z49'); expect(host.textContent).toContain('Disputed image reading');
   expect(host.querySelector(`a[href="/vehicle/${VEHICLE}/observation/${SECOND}"]`)).not.toBeNull();
 });
+it('puts equal readings of several photographs on one line with their count, and every one of them opens from there', async () => {
+  const id = (n: number) => `20000000-0000-4000-8000-0000000000${10 + n}`, image = (n: number) => `40000000-0000-4000-8000-0000000000${10 + n}`;
+  const read = (n: number, patch: Record<string, unknown> = {}) => claim({ observation_id: id(n), image_id: image(n), ...patch });
+  // 1, 3 and 4 say the same of two photographs; 2 another value; 5 the same value but disputed; 6 and 7 the same words of two listings
+  const listing = { property_key: 'color', label: 'Color', property_id: '30000000-0000-4000-8000-000000000002', value: 'red', evidence_state: 'reported', measurement_scope: 'attributed_source_claim', image_id: null, image_url: null };
+  const claims = [read(1), read(2, { value: 'none' }), read(3), read(4, { image_id: image(3) }), read(5, { evidence_state: 'disputed' }), read(6, listing), read(7, listing)];
+  state.rpc.mockImplementation((_name, args) => ({ abortSignal: () => Promise.resolve(response(args.p_include_typed_claims ? page(claims) : record())) }));
+  await render();
+  const section = host.querySelector('[aria-label="Structured source claims"]')!;
+  expect([...section.querySelectorAll('summary')].map(line => line.textContent)).toEqual(['surface · 2 photos']);
+  expect(section.querySelectorAll('.vp-structured-claims__row')).toHaveLength(5);
+  const group = section.querySelector('details')!;
+  expect(group.open).toBe(false);
+  expect([1, 3, 4].every(n => group.querySelector(`a[href="/vehicle/${VEHICLE}/observation/${id(n)}"]`))).toBe(true);
+  expect(claims.every(one => section.querySelector(`a[href="/vehicle/${VEHICLE}/observation/${one.observation_id}"]`))).toBe(true);
+});
+it('says that more photographs may follow while the list is not read to its end', async () => {
+  const last = '20000000-0000-4000-8000-000000000009';
+  state.rpc.mockImplementation((_name, args) => ({ abortSignal: () => Promise.resolve(response(args.p_include_typed_claims
+    ? page([claim(), claim({ observation_id: last, image_id: '40000000-0000-4000-8000-000000000009' })], last) : record())) }));
+  await render();
+  expect(host.querySelector('[aria-label="Structured source claims"] summary')?.textContent).toBe('surface · 2+ photos');
+});
 it('a failed continuation preserves source claims and retries the same cursor', async () => {
   let continuation = 0;
   state.rpc.mockImplementation((_name, args) => ({ abortSignal: () => Promise.resolve(!args.p_include_typed_claims ? response(record())

@@ -38,6 +38,7 @@ const loadShared = (path, imports = {}) => {
 const motorsParser = loadShared('_shared/motorsParser.ts');
 const dealerParser = loadShared('_shared/dealerParser.ts', { './motorsParser.ts': motorsParser });
 const dealerSitemap = loadShared('poll-listing-feeds/dealerSitemap.ts');
+const scheduledLots = loadShared('poll-listing-feeds/scheduledLots.ts');
 
 export function fixture(options = {}) {
   const feed = { id: '00000000-0000-4000-8000-000000000001', source_slug: 'bat', display_name: 'Synthetic feed',
@@ -290,7 +291,8 @@ export function fixture(options = {}) {
       if (name.endsWith('/archiveFetch.ts')) return { archiveFetch: options.archive ?? (() => { throw new Error('unexpected acquisition'); }),
         isGarbageHtml: options.isGarbageHtml ?? (() => false), isAwsWafChallengeHtml: options.isAwsWafChallengeHtml ?? (() => false) };
       // Not stopped unless a test says so, and only ever for a page on hagerty.com. Throws before it returns, so the feed cannot catch it.
-      if (name.endsWith('/hagertyDoor.ts')) return { hagertyArchivePage: (_db, url) => {
+      if (name === './scheduledLots.ts') return scheduledLots;
+      if (name.endsWith('/hagertyDoor.ts')) return { HAGERTY: 'hagerty-marketplace', hagertyArchivePage: (_db, url) => {
         if (new URL(url).hostname !== 'www.hagerty.com') throw new Error(`Hagerty asked for ${url}`);
         return Promise.resolve(options.hagerty?.() ?? { page: { html: null, error: 'no page in this test' }, stop: null });
       } };
@@ -477,6 +479,23 @@ for (const [name, answer, deferred, error] of [
     assert.equal(row.error ?? undefined, error);
   });
 }
+
+test("the Hagerty feed: the open lots its page does not show come from the board's schedule", async () => {
+  const lot = (name) => `https://www.hagerty.com/marketplace/auction/${name}/00000000-0000-4000-8000-0000000000aa`;
+  const hagerty = { ...emptySearchFeed, source_slug: 'hagerty', feed_url: 'https://www.hagerty.com/marketplace/search', search_criteria: { fetch_strategy: 'firecrawl_html',
+    prefer_direct_fetch: true, listing_url_regex: '/marketplace/(?:auction|classified)/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+', listing_url_prefix: 'https://www.hagerty.com' } };
+  const page = { page: { html: `<html><body><a href="${lot('1968-Oldsmobile-Cutlass').slice(23)}">1968 Oldsmobile Cutlass</a>${' '.repeat(500)}</body></html>` }, stop: null };
+  const f = fixture({ feed: hagerty, hagerty: () => page,
+    monitoredAuctions: ['1968-Oldsmobile-Cutlass', '1965-Ford-Mustang', '1969-Datsun-Roadster'].map(name => ({ external_auction_url: lot(name) })) });
+  const result = await f.poll();
+  assert.deepEqual(f.calls.filter(c => c.path === '/functions/v1/ingest' && c.method === 'POST').map(c => c.body.url),
+    ['1968-Oldsmobile-Cutlass', '1965-Ford-Mustang', '1969-Datsun-Roadster'].map(lot));
+  assert.deepEqual({ ...result.retained_inventory }, { scope: 'open_scheduled_lots_without_a_car', waiting: 3, not_on_page: 2 });
+  const asked = new URLSearchParams(f.calls.find(c => c.path === '/rest/v1/monitored_auctions').query);
+  for (const [name, value] of [['live_auction_sources.slug', 'eq.hagerty-marketplace'], ['is_live', 'eq.true'], ['vehicle_id', 'is.null'], ['order', 'auction_end_time.asc']]) assert.equal(asked.get(name), value);
+  assert.match(asked.get('auction_end_time'), /^gt\./);
+  assert.equal(asked.get('select').startsWith('external_auction_url,live_auction_sources!inner('), true);
+});
 
 test('the empty search bypass does not apply to another source strategy', async () => {
   const f = fixture({ feed: { ...emptySearchFeed, source_slug: 'other', search_criteria: {
