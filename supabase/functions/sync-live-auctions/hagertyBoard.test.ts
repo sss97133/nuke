@@ -1,5 +1,6 @@
-import { assert, assertEquals } from "jsr:@std/assert@1";
-import { hagertyChanged, hagertyStopped, parseHagertyBoard, syncHagerty } from "./hagertyBoard.ts";
+import { assert, assertEquals, assertRejects } from "jsr:@std/assert@1";
+import { hagertyArchivePage } from "../_shared/hagertyDoor.ts";
+import { hagertyChanged, parseHagertyBoard, syncHagerty } from "./hagertyBoard.ts";
 
 // Three lots of https://www.hagerty.com/marketplace/search as saved 2026-12-31 00:43Z: their links, documents and places.
 const PAGE = await Deno.readTextFile(new URL("./fixtures/hagerty_search_2026-12-31.html", import.meta.url));
@@ -12,6 +13,9 @@ const LAST = PAGE.replace(new RegExp(`("AuctionVehicleSearchNode:\\{\\\\"id\\\\"
 type Row = Record<string, unknown>;
 function db(opts: { error?: string | null; vehicles?: Row[]; last?: Row[]; noSource?: boolean; claimMisses?: boolean } = {}) {
   const claims: { patch: Row; where: unknown[] }[] = [];
+  const source = { id: "src", last_sync_error: opts.error ?? null };
+  // live_auction_board_sync with an error stores the text on the source row
+  const rpc = (_: string, a: Row) => { source.last_sync_error = a.p_error as string; return Promise.resolve({ data: null, error: null }); };
   const from = (table: string) => {
     let patch: Row | null = null, picked: Row[] = table === "vehicles" ? opts.vehicles ?? [] : opts.last ?? [];
     const where: unknown[] = [];
@@ -19,12 +23,12 @@ function db(opts: { error?: string | null; vehicles?: Row[]; last?: Row[]; noSou
       select: () => q, is: (c: string, v: unknown) => (where.push([c, "is", v]), q), eq: (c: string, v: unknown) => (where.push([c, v]), q),
       in: (c: string, vs: unknown[]) => { if (table === "vehicles") picked = picked.filter((r) => vs.includes(r[c])); return q; },
       update: (p: Row) => (patch = p, q),
-      single: () => Promise.resolve(opts.noSource ? { data: null, error: { message: "timeout" } } : { data: { id: "src", last_sync_error: opts.error ?? null }, error: null }),
+      single: () => Promise.resolve(opts.noSource ? { data: null, error: { message: "timeout" } } : { data: { ...source }, error: null }),
       then: (ok: (v: unknown) => unknown) => { if (patch) claims.push({ patch, where }); return Promise.resolve({ data: patch ? (opts.claimMisses ? [] : [{ id: "v" }]) : picked, error: null }).then(ok); },
     };
     return q;
   };
-  return { client: { from }, claims };
+  return { client: { from, rpc }, claims, source };
 }
 function pages(...answers: { html: string | null; error?: string; statusCode?: number }[]) {
   const asked: { url: string; options: unknown }[] = [];
@@ -67,8 +71,8 @@ Deno.test("page 2 is asked for only while page 1 is full, each once and under ou
   const two = pages({ html: PAGE, statusCode: 200 }, { html: LAST, statusCode: 200 });
   const r2 = await at(NOW, () => syncHagerty(db().client, true, two.get, keeper().keep));
   assertEquals(two.asked, [
-    { url: "https://www.hagerty.com/marketplace/search", options: { publicOnly: true } },
-    { url: "https://www.hagerty.com/marketplace/search?page=2", options: { publicOnly: true } },
+    { url: "https://www.hagerty.com/marketplace/search", options: { publicOnly: true, timeout: 10_000 } },
+    { url: "https://www.hagerty.com/marketplace/search?page=2", options: { publicOnly: true, timeout: 10_000 } },
   ]);
   assertEquals(r2.truncated, false);
 });
@@ -76,32 +80,81 @@ Deno.test("page 2 is asked for only while page 1 is full, each once and under ou
 Deno.test("two full pages, or a failed page 2, are an incomplete board: it ends nothing", async () => {
   const full = pages({ html: PAGE, statusCode: 200 }, { html: PAGE, statusCode: 200 });
   assertEquals((await at(NOW, () => syncHagerty(db().client, true, full.get, keeper().keep))).truncated, true);
-  const cut = pages({ html: PAGE, statusCode: 200 }, { html: null, error: "HTTP 500", statusCode: 500 });
+  const cut = pages({ html: PAGE, statusCode: 200 }, { html: null, error: "HTTP 500", statusCode: 500 }, { html: null, error: "HTTP 500", statusCode: 500 });
   const r = await at(NOW, () => syncHagerty(db().client, true, cut.get, keeper().keep));
   assertEquals([r.error, r.truncated, r.auctions.length, r.write_errors], [null, true, 3, ["Hagerty search page 2: HTTP 500"]]);
 });
 
-Deno.test("one refusal stops every request for 24 hours, and the stored error is the stop", async () => {
-  for (const no of [{ html: null, error: "HTTP 403", statusCode: 403 }, { html: null, error: "HTTP 429", statusCode: 429 }, { html: null, error: "Blocked by site", statusCode: 200 }]) {
-    const first = pages(no);
-    const r = await at(NOW, () => syncHagerty(db().client, true, first.get, keeper().keep));
-    assert(r.error!.startsWith("Hagerty refused 2026-12-31T00:43:00.000Z"), r.error!);
-    assertEquals([first.asked.length, r.auctions.length], [1, 0]);
-    const later = pages({ html: PAGE, statusCode: 200 });
-    const stopped = await at(NOW + 86_399_000, () => syncHagerty(db({ error: r.error }).client, true, later.get, keeper().keep));
-    assertEquals([later.asked.length, stopped.error], [0, r.error]); // the same text goes back, so the stop does not move
-    const next = pages({ html: LAST, statusCode: 200 });
-    assertEquals([(await at(NOW + 86_400_000 - 36_000_000, () => syncHagerty(db({ error: "HTTP 500" }).client, true, next.get, keeper().keep))).error, next.asked.length], [null, 1]);
-    assertEquals(hagertyStopped(r.error, NOW + 86_400_000), false);
+// The three readers as they ask: the board, and the feed and the lot importer through hagertyArchivePage.
+type Answer = { html: string | null; error?: string; statusCode?: number };
+const SEARCH = "https://www.hagerty.com/marketplace/search";
+const READERS: Record<string, (client: unknown, ...answers: Answer[]) => Promise<{ stop: string | null; asked: { url: string; options: unknown }[] }>> = {
+  board: async (client, ...answers) => {
+    const p = pages(...answers);
+    return { stop: (await syncHagerty(client, true, p.get, keeper().keep)).error, asked: p.asked };
+  },
+  feed: async (client, ...answers) => {
+    const p = pages(...answers);
+    return { stop: (await hagertyArchivePage(client, SEARCH, { skipCache: true, callerName: "poll-listing-feeds" }, p.get)).stop, asked: p.asked };
+  },
+  importer: async (client, ...answers) => {
+    const p = pages(...answers);
+    return { stop: (await hagertyArchivePage(client, JEEP_URL, { maxAgeSec: 3600, callerName: "extract-hagerty-listing" }, p.get)).stop, asked: p.asked };
+  },
+};
+const OK: Answer = { html: LAST, statusCode: 200 };
+
+for (const [name, refused] of Object.entries(READERS)) {
+  Deno.test(`a refusal at the ${name} stops all three readers for 24 hours; the 25th hour asks again`, async () => {
+    for (const no of [{ html: null, error: "HTTP 403", statusCode: 403 }, { html: null, error: "HTTP 429", statusCode: 429 }, { html: null, error: "Blocked by site", statusCode: 200 }]) {
+      const d = db();
+      const first = await at(NOW, () => refused(d.client, no, OK));
+      assertEquals(first.asked.length, 1); // no second try
+      assert(first.stop!.startsWith("Hagerty refused 2026-12-31T00:43:00.000Z"), first.stop!);
+      assertEquals(d.source.last_sync_error, first.stop);
+      for (const read of Object.values(READERS)) {
+        const later = await at(NOW + 86_399_000, () => read(d.client, OK));
+        assertEquals([later.asked.length, later.stop], [0, first.stop]); // the same text goes back, so the stop does not move
+        const next = await at(NOW + 25 * 3_600_000, () => read(d.client, OK));
+        assertEquals([next.asked.length > 0, next.stop], [true, null]);
+      }
+    }
+  });
+
+  Deno.test(`the ${name}: a timeout or a 5xx is asked once more, the same way, and is no refusal`, async () => {
+    for (const no of [{ html: null, error: "The signal has been aborted" }, { html: null, error: "HTTP 503", statusCode: 503 }]) {
+      const d = db();
+      const r = await at(NOW, () => refused(d.client, no, OK));
+      assertEquals([r.asked.length, r.stop, d.source.last_sync_error], [2, null, null]);
+      assertEquals(r.asked[0], r.asked[1]);
+      assertEquals((await at(NOW, () => refused(d.client, no, no))).asked.length, 2);
+      assertEquals(d.source.last_sync_error, null);
+      const then = await at(NOW, () => refused(db().client, no, { html: null, error: "HTTP 403", statusCode: 403 }));
+      assert(then.stop!.startsWith("Hagerty refused "));
+    }
+  });
+}
+
+Deno.test("the feed and the importer ask under our own name and never the paid route", async () => {
+  for (const name of ["feed", "importer"]) {
+    const o = (await at(NOW, () => READERS[name](db().client, OK))).asked[0].options as Row;
+    assertEquals([o.useFirecrawl, o.firecrawlOnBlock, o.directFetchOptions], [false, false, { publicOnly: true }]);
   }
-  const second = pages({ html: PAGE, statusCode: 200 }, { html: null, error: "HTTP 403", statusCode: 403 });
-  assert((await at(NOW, () => syncHagerty(db().client, true, second.get, keeper().keep))).error!.startsWith("Hagerty refused "));
+  const importer = await Deno.readTextFile(new URL("../extract-hagerty-listing/index.ts", import.meta.url));
+  assertEquals(/archiveFetch\(|fetchPage\(|firecrawlScrape\(|firecrawlOnBlock/.test(importer), false); // no way round the door
 });
 
-Deno.test("no request when the stop cannot be read", async () => {
-  const p = pages({ html: PAGE, statusCode: 200 });
-  const r = await at(NOW, () => syncHagerty(db({ noSource: true }).client, true, p.get, keeper().keep));
-  assertEquals([p.asked.length, r.error], [0, "Hagerty sync failed: source row: timeout"]);
+Deno.test("a refusal on page 2 stops, and one that lands during the read is not cleared by it", async () => {
+  const second = pages({ html: PAGE, statusCode: 200 }, { html: null, error: "HTTP 403", statusCode: 403 });
+  assert((await at(NOW, () => syncHagerty(db().client, true, second.get, keeper().keep))).error!.startsWith("Hagerty refused "));
+  const d = db(), text = `Hagerty refused ${new Date(NOW).toISOString()} (HTTP 403): no request for 24 hours`;
+  const during = () => { d.source.last_sync_error = text; return Promise.resolve({ source: "direct" as const, ...OK }); };
+  const r = await at(NOW, () => syncHagerty(d.client, true, during, keeper().keep));
+  assertEquals([r.error, r.auctions.length], [text, 0]);
+});
+
+Deno.test("no request when the stop cannot be read, and nothing is returned to store over it", async () => {
+  for (const read of Object.values(READERS)) await assertRejects(() => read(db({ noSource: true }).client, OK), Error, "Hagerty not asked");
 });
 
 Deno.test("a car held by key is claimed, a car held by URL keeps its own, an unknown lot goes on the schedule only", async () => {

@@ -3,6 +3,7 @@
  * lot's bid, count and close, so one page read covers what a lot page each would.
  */
 import { retainFetchedCapture } from "../_shared/archiveFetch.ts";
+import { askHagerty, HAGERTY, hagertySource } from "../_shared/hagertyDoor.ts";
 import { fetchPage } from "../_shared/hybridFetcher.ts";
 import { softWrite } from "../_shared/writeResult.ts";
 
@@ -55,23 +56,6 @@ export function parseHagertyBoard(html: string, now: number): { lots: HagertyLot
   return { lots, full: auctions.length === places.length, unread };
 }
 
-const HAGERTY_REFUSED = "Hagerty refused ";
-const HAGERTY_STOP_MS = 24 * 3_600_000;
-
-/** The source row's error when a page was refused. Its time is what hagertyStopped() reads, so the text is the stop. */
-export function hagertyRefusal(page: { html: string | null; error?: string; statusCode?: number }, now: number): string | null {
-  const refused = !page.html && ([401, 403, 429, 451].includes(page.statusCode ?? 0)
-    || /blocked|forbidden|captcha|challenge|auth_required|login/i.test(page.error ?? ""));
-  return refused ? `${HAGERTY_REFUSED}${new Date(now).toISOString()} (${page.error ?? `HTTP ${page.statusCode}`}): no request for 24 hours` : null;
-}
-
-/** True for 24 hours after a refusal: no page is asked for, by this route or another. */
-export function hagertyStopped(lastError: string | null | undefined, now: number): boolean {
-  if (!lastError?.startsWith(HAGERTY_REFUSED)) return false;
-  const at = Date.parse(lastError.slice(HAGERTY_REFUSED.length).split(" ")[0]);
-  return !Number.isFinite(at) || now - at < HAGERTY_STOP_MS;
-}
-
 /** Lots whose bid, count or close differs from the last read; a lot not read before counts as changed. */
 export function hagertyChanged(
   lots: HagertyLot[],
@@ -92,13 +76,12 @@ export interface HagertyAuction {
   thumbnail_url: string | null; external_id: string; schedule_only: boolean; raw_data: Record<string, unknown>;
 }
 
-export const HAGERTY = "hagerty-marketplace"; // live_auction_sources.slug, live_board_houses.house and vehicles.platform_source
 const HAGERTY_SEARCH = "https://www.hagerty.com/marketplace/search";
 const HAGERTY_PAGES = 2;
 
 /**
- * Hagerty's open auctions. One request a page under our own name, with no retry, proxy or paid route; after one refusal
- * nothing is asked for 24 hours, and the source row carries the refusal (sync-live-hagerty-check raises on it).
+ * Hagerty's open auctions. Each page goes through the shared door (_shared/hagertyDoor.ts): one refusal, here or in another
+ * Hagerty reader, and nothing is asked for 24 hours. Throws when the stop cannot be read, so that no error is stored over it.
  */
 export async function syncHagerty(
   supabase: any, // deno-lint-ignore-line no-explicit-any
@@ -106,27 +89,27 @@ export async function syncHagerty(
   get: typeof fetchPage = fetchPage,
   keep: typeof retainFetchedCapture = retainFetchedCapture,
 ): Promise<{ auctions: HagertyAuction[]; error: string | null; write_errors?: string[]; truncated?: boolean }> {
-  try {
-    const src = await supabase.from("live_auction_sources").select("id, last_sync_error").eq("slug", HAGERTY).single();
-    if (src.error) throw new Error(`source row: ${src.error.message}`); // the stop is unknown, so nothing is asked
-    if (hagertyStopped(src.data.last_sync_error, Date.now())) return { auctions: [], error: src.data.last_sync_error };
-
-    const lots = new Map<string, HagertyLot>();
-    let full = true, unread = 0, pageError: string | null = null;
-    for (let page = 1; full && page <= HAGERTY_PAGES; page++) {
-      const got = await get(page === 1 ? HAGERTY_SEARCH : `${HAGERTY_SEARCH}?page=${page}`, { publicOnly: true });
-      const refusal = hagertyRefusal(got, Date.now());
-      if (refusal) return { auctions: [], error: refusal };
-      const board = got.html ? parseHagertyBoard(got.html, Date.now()) : null;
-      if (!board) {
-        pageError = `Hagerty search page ${page}: ${got.error ?? "not in the shape read here"}`;
-        if (page === 1) return { auctions: [], error: pageError };
-        break; // page 1 stands; the board is incomplete, so it ends nothing
-      }
-      for (const lot of board.lots) lots.set(lot.id, lot);
-      full = board.full;
-      unread += board.unread;
+  const lots = new Map<string, HagertyLot>();
+  let full = true, unread = 0, pageError: string | null = null;
+  for (let page = 1; full && !pageError && page <= HAGERTY_PAGES; page++) {
+    const { page: got, stop } = await askHagerty(supabase, () =>
+      get(page === 1 ? HAGERTY_SEARCH : `${HAGERTY_SEARCH}?page=${page}`, { publicOnly: true, timeout: 10_000 }));
+    if (stop) return { auctions: [], error: stop };
+    const board = got?.html ? parseHagertyBoard(got.html, Date.now()) : null;
+    if (!board) {
+      pageError = `Hagerty search page ${page}: ${got?.error ?? "not in the shape read here"}`;
+      break; // a first page that was read stands; the board is incomplete, so it ends nothing
     }
+    for (const lot of board.lots) lots.set(lot.id, lot);
+    full = board.full;
+    unread += board.unread;
+  }
+  // Another reader may have been refused meanwhile: storing this board, or its error, would clear that stop.
+  const src = await hagertySource(supabase);
+  if (src.stop) return { auctions: [], error: src.stop };
+  if (pageError && lots.size === 0) return { auctions: [], error: pageError };
+
+  try {
     const readAt = new Date().toISOString();
     const open = [...lots.values()];
     const writeErrors: string[] = pageError ? [pageError] : [];
@@ -170,7 +153,7 @@ export async function syncHagerty(
 
     // Keep what changed since the last read, as the page's own documents: not the page.
     const last = await supabase.from("monitored_auctions").select("external_auction_id, current_bid_cents, bid_count, auction_end_time")
-      .eq("source_id", src.data.id).in("external_auction_id", open.map((l) => l.id));
+      .eq("source_id", src.id).in("external_auction_id", open.map((l) => l.id));
     if (last.error) writeErrors.push(`last read: ${last.error.message}`);
     const changed = last.error ? [] : hagertyChanged(open, last.data ?? []);
     if (changed.length) {

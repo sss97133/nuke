@@ -16,7 +16,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
-import { archiveFetch } from '../_shared/archiveFetch.ts';
+import { hagertyArchivePage } from '../_shared/hagertyDoor.ts';
 import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
 import { findHagertyVehicleId, hagertyListingKey } from '../_shared/listingKey.ts';
 import { resolveVinRefusal, vinDuplicateRefusal } from './vinDuplicate.ts';
@@ -25,7 +25,6 @@ import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
 import { requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { ALLOWANCE_EXHAUSTED, firecrawlGate } from "../_shared/firecrawlGate.ts";
 
 // ============================================================================
 // TYPES
@@ -662,53 +661,19 @@ function extractFromNextData(nextData: any, url: string): HagertyExtracted {
 // FETCH PAGE
 // ============================================================================
 
-const BROWSER_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.9',
-  'Cache-Control': 'no-cache',
-};
-
 async function fetchHagertyPage(url: string): Promise<{ html: string; source: string }> {
-  // archiveFetch, not raw fetch: it keeps the direct-first-then-Firecrawl ladder
-  // this function used to hand-roll (Hagerty SSRs its pages, so direct usually
-  // wins and is free), but it also archives every page to
-  // listing_page_snapshots and serves repeats from that archive.
-  //
-  // That cache is the point, not a side benefit. A whole-feed hagerty poll blew
-  // the platform's 150s ceiling on 2026-07-26 — ~20 listings each paying a live
-  // page fetch — so the feed could never reach the clean-end stamp that clears
-  // its last_error. Re-polls now read the archive instead of the network.
-  // "Fetch once, extract forever" (.claude/rules/extraction.md).
-  // Ask first, record after: no paid scrape without a credit in firecrawl_allowance('hagerty') (0 until an allocation row exists).
-  const gate = firecrawlGate(createClient(Deno.env.get('SUPABASE_URL')!, projectSecretKey()!), 'hagerty');
-  const result = await archiveFetch(url, {
-    firecrawlAllowed: () => gate.allow(),
-    platform: 'hagerty',
-    callerName: 'extract-hagerty-listing',
-    // A live auction's bid/price moves; a day-old snapshot would report a stale
-    // number as current. One hour keeps the re-poll cheap without going stale.
-    maxAgeSec: 3600,
-    waitForJs: 3000,
-    // Server-side direct fetches of hagerty.com are refused ("Blocked by site", every poll since 10-10); a laptop gets 200.
-    firecrawlOnBlock: true,
-  });
-
-  if (result.error === 'firecrawl_allowance_exhausted') throw new Error(ALLOWANCE_EXHAUSTED);
-  if (!result.html) {
-    if (result.source === 'firecrawl') await gate.record(1, 0, 'extract-hagerty-listing', `no page ${url}`);
-    throw new Error(`Fetch failed: ${result.error || 'No HTML returned'}`);
-  }
+  // The shared door archives the page to listing_page_snapshots and serves a repeat within the hour from there: a live
+  // auction's bid moves, so a day-old copy would report a stale number as current (a feed poll once paid ~20 live reads, 2026-07-26).
+  const db = createClient(Deno.env.get('SUPABASE_URL')!, projectSecretKey()!);
+  const { page, stop } = await hagertyArchivePage(db, url, { callerName: 'extract-hagerty-listing', maxAgeSec: 3600 });
+  // "allowance_deferred" is what the poller and extract-vehicle-data-ai read as "not now": no attempt counted, no other fetch.
+  if (stop) throw new Error(`allowance_deferred: ${stop}`);
+  if (!page?.html) throw new Error(`Fetch failed: ${page?.error || 'No HTML returned'}`);
   // The parser needs __NEXT_DATA__; a page without it is a soft failure worth
   // naming, because it means the shape changed rather than the fetch failing.
-  if (!result.html.includes('__NEXT_DATA__')) {
-    if (result.source === 'firecrawl') await gate.record(1, 0, 'extract-hagerty-listing', `no __NEXT_DATA__ ${url}`);
-    throw new Error(`Page fetched (${result.source}) but no __NEXT_DATA__ present`);
-  }
-
-  if (result.source === 'firecrawl') await gate.record(1, 1, 'extract-hagerty-listing', url);
-  console.log(`[hagerty] ${result.source}${result.cached ? ' (cached)' : ''} — ${result.html.length} bytes`);
-  return { html: result.html, source: result.source };
+  if (!page.html.includes('__NEXT_DATA__')) throw new Error(`Page fetched (${page.source}) but no __NEXT_DATA__ present`);
+  console.log(`[hagerty] ${page.source}${page.cached ? ' (cached)' : ''} — ${page.html.length} bytes`);
+  return { html: page.html, source: page.source };
 }
 
 // ============================================================================

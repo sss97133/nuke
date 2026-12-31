@@ -48,7 +48,8 @@ import {
   type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses, releaseUnread, vouchingBoards,
 } from "./boards.ts";
 import { type AmLotDoc, amOpenTimedSales, amSales, amTimedLot, BROAD_ARROW_BID } from "./boards.ts";
-import { HAGERTY, syncHagerty } from "./hagertyBoard.ts";
+import { HAGERTY } from "../_shared/hagertyDoor.ts";
+import { syncHagerty } from "./hagertyBoard.ts";
 import {
   type CcClosedLot, type CcSoldDoc, ccBidObservation, ccResultObservations, type ObservationPost,
 } from "./boards.ts";
