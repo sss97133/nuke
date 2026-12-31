@@ -752,9 +752,11 @@ struct SignatureQueue: Decodable, Equatable {
     let asOf: String?
     let coverage: Coverage?
     let unreadableItems: Int
+    /// What only the person can say, beside what waits for a signature (Work/WhoseCar.swift). Nil from a server without it.
+    let questions: WhoseCarQuestions?
 
     enum CodingKeys: String, CodingKey {
-        case items, viewer, coverage
+        case items, viewer, coverage, questions
         case asOf = "as_of"
     }
 
@@ -766,6 +768,7 @@ struct SignatureQueue: Decodable, Equatable {
         viewer = try? c.decode(JobViewer.self, forKey: .viewer)
         asOf = try? c.decode(String.self, forKey: .asOf)
         coverage = try? c.decode(Coverage.self, forKey: .coverage)
+        questions = try? c.decode(WhoseCarQuestions.self, forKey: .questions)
     }
 }
 
