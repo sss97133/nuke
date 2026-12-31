@@ -31,4 +31,6 @@ BEGIN
 END
 $undo$;
 DROP FUNCTION IF EXISTS public.vehicle_recorded_sale_claim(uuid);
+-- Search cards call this one too; without it they keep the unsold lot's word.
+DROP FUNCTION IF EXISTS public.vehicle_later_sales(uuid[]);
 COMMIT;

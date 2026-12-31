@@ -12,7 +12,7 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), is_
   sale_status text, auction_outcome text, auction_end_date date, sale_price integer, provenance_metadata jsonb);
 CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE RESTRICT,
   source_platform text, source_url text, event_type text, event_status text, ended_at timestamptz, sold_at timestamptz, sold_at_precision text, final_price numeric,
-  currency_code text, duplicate_of_event_id uuid, identity_check text, source_suspect text[], sale_truth_role text, metadata jsonb);
+  currency_code text, duplicate_of_event_id uuid, identity_check text, source_suspect text[], sale_truth_role text, sale_outcome text, metadata jsonb);
 CREATE FUNCTION public.vehicle_sold_event_source(uuid, numeric) RETURNS jsonb LANGUAGE sql STABLE AS 'SELECT NULL::jsonb';
 CREATE FUNCTION public.vehicle_sale_price_untrusted(uuid, numeric) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';
 GRANT USAGE ON SCHEMA public TO anon; GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon;
@@ -43,6 +43,7 @@ SELECT ('00000000-0000-0000-0000-00000000000' || k)::uuid, s, p, pub, m::jsonb F
 CREATE FUNCTION public.head(k int) RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT (public.vehicle_profile_read(('00000000-0000-0000-0000-00000000000' || k)::uuid)#>'{sections,0}') - 'kind'::text $$;
 SET ROLE anon;
 DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT FROM public.vehicle_later_sales((SELECT array_agg(v.id) FROM public.vehicles v))), 'a visitor may ask, and a car without lots has no later sale';
   ASSERT public.head(1) = '{"price": null, "priceLabel": "Sold privately"}', 'the words, and no price: ' || public.head(1);
   ASSERT public.head(2) = '{}' AND public.head(3) = '{}' AND public.head(4) = '{}' AND public.head(5) = '{}' AND public.head(6) = '{}' AND public.head(7) = '{}',
     'a stated price, a newer correction, a car not sold, no journal, a private car: unchanged';
@@ -55,5 +56,5 @@ RESET ROLE;
 \ir ../rollbacks/20261231005851_profile_later_sale_down.sql
 DO $$ BEGIN
   ASSERT pg_get_functiondef('public.vehicle_profile_read(uuid)'::regprocedure) = (SELECT d FROM was), 'undo restores the text';
-  ASSERT to_regprocedure('public.vehicle_recorded_sale_claim(uuid)') IS NULL, 'undone';
+  ASSERT to_regprocedure('public.vehicle_recorded_sale_claim(uuid)') IS NULL AND to_regprocedure('public.vehicle_later_sales(uuid[])') IS NULL, 'undone';
 END $$;

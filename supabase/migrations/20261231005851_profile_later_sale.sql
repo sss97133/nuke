@@ -5,8 +5,9 @@
 -- (39 of the rest are Concept Carz rows marked as an ask and dated to a month only).
 -- Of 21 looked at logged out, 12 lead with the earlier lot's high bid and 9 with no price at all.
 --
---   vehicle_recorded_sale_claim(id)  the header's price and label from the newest sold lot, or NULL.
--- It answers NULL, and the header stays as it was, when the sale is not more than three days after the last unsold lot or has
+--   vehicle_later_sales(ids)         the rule itself, once: the newest sold lot after the unsold one. Search cards read it too.
+--   vehicle_recorded_sale_claim(id)  the header's price and label from it, or NULL.
+-- There is no answer, and the header stays as it was, when the sale is not more than three days after the last unsold lot or has
 -- the same address (one auction told twice), when the newest day has two prices, and when vehicle_sale_price_untrusted refuses
 -- the price. A sale without a recorded currency says so. No row is changed. An open lot, a typed header, an asking price and a stated listing keep their place.
 --   A car sold privately after the auction, without a stated price, gets the words "Sold privately" and no amount.
@@ -15,46 +16,62 @@ BEGIN;
 SET LOCAL lock_timeout = '2s';
 SET LOCAL statement_timeout = '30s';
 
-CREATE OR REPLACE FUNCTION public.vehicle_recorded_sale_claim(p_vehicle_id uuid)
-RETURNS jsonb LANGUAGE sql STABLE SET search_path TO '' AS $f$
-  -- Newest lot of the car that a source calls sold, with a price and a day, when it is after the lot the header still shows.
+CREATE OR REPLACE FUNCTION public.vehicle_later_sales(p_vehicle_ids uuid[])
+RETURNS TABLE (vehicle_id uuid, amount numeric, currency_code text, sold_on date, source_url text, house text)
+LANGUAGE sql STABLE SET search_path TO '' AS $f$
+  -- Newest lot of each car that a source calls sold, with a price and a day, when it is after the lot its own row still shows.
   WITH car AS (
     SELECT v.id, (v.auction_end_date::timestamptz AT TIME ZONE 'UTC')::date AS own_day
     FROM public.vehicles v
-    WHERE v.id = p_vehicle_id AND v.is_public AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
+    WHERE v.id = ANY (p_vehicle_ids) AND v.is_public AND v.deleted_at IS NULL AND v.merged_into_vehicle_id IS NULL
       AND (v.sale_status IN ('not_sold', 'unsold', 'bid_to') OR v.auction_outcome IN ('reserve_not_met', 'no_sale'))
   ), lots AS (
-    SELECT e.event_status, e.final_price, e.currency_code, e.source_platform, rtrim(e.source_url, '/') AS source_url,
+    -- One definition of sold: sale_outcome decides, event_status only where it is empty.
+    -- One end day for a lot: ended_at, and where a house's row leaves it empty, sold_at (Mecum's bid-goes-on lots).
+    SELECT e.vehicle_id, coalesce(e.sale_outcome::text, e.event_status) = 'sold' AS is_sold, e.final_price, e.currency_code,
+           e.source_platform, rtrim(e.source_url, '/') AS source_url,
            coalesce(e.metadata->>'sold_at_precision', e.sold_at_precision) = 'month_placeholder' AS month_only,
-           (e.sold_at AT TIME ZONE 'UTC')::date AS sold_on, (e.ended_at AT TIME ZONE 'UTC')::date AS ended_on
+           (e.sold_at AT TIME ZONE 'UTC')::date AS sold_on,
+           (coalesce(e.ended_at, e.sold_at) AT TIME ZONE 'UTC')::date AS end_day
     FROM public.vehicle_events e JOIN car ON car.id = e.vehicle_id
     WHERE e.event_type = 'auction' AND e.duplicate_of_event_id IS NULL
       AND e.identity_check IS DISTINCT FROM 'mismatch' AND coalesce(cardinality(e.source_suspect), 0) = 0
       AND e.sale_truth_role IS DISTINCT FROM 'duplicate' AND e.sale_truth_role IS DISTINCT FROM 'ask'
   ), sold AS (
-    SELECT l.*, dense_rank() OVER (ORDER BY l.sold_on DESC) AS nth FROM lots l
-    WHERE l.event_status = 'sold' AND l.final_price > 0 AND l.sold_on <= current_date
+    SELECT l.*, dense_rank() OVER (PARTITION BY l.vehicle_id ORDER BY l.sold_on DESC) AS nth FROM lots l
+    WHERE l.is_sold AND l.final_price > 0 AND l.sold_on <= current_date
   ), last AS (
-    SELECT min(s.final_price) AS amount, min(s.sold_on) AS sold_on, bool_or(s.month_only) AS month_only,
+    SELECT s.vehicle_id, min(s.final_price) AS amount, min(s.sold_on) AS sold_on, bool_or(s.month_only) IS TRUE AS month_only,
            CASE WHEN min(s.currency_code) ~ '^[A-Z]{3}$' THEN min(s.currency_code) END AS unit,
            min(s.source_url) FILTER (WHERE s.source_url ~* '^https://') AS url, min(s.source_platform) AS house
-    FROM sold s WHERE s.nth = 1
+    FROM sold s WHERE s.nth = 1 GROUP BY s.vehicle_id
     -- Two prices for the newest day: neither is chosen here.
     HAVING count(DISTINCT s.final_price) = 1 AND count(DISTINCT s.currency_code) <= 1
   )
-  SELECT jsonb_build_object(
-    'price', jsonb_build_object('value', l.amount, 'unit', coalesce(l.unit, ''), 'trust', 0.9,
-      'observed_at', CASE WHEN l.month_only IS NOT TRUE THEN l.sold_on::timestamp AT TIME ZONE 'UTC' END,
-      'source', coalesce(public.vehicle_sold_event_source(p_vehicle_id, l.amount) || '{"kind": "listing", "method": "sold"}'::jsonb,
-        jsonb_build_object('kind', 'listing', 'method', 'sold', 'url', l.url, 'label', upper(translate(l.house, '-_', '  '))))),
-    'priceLabel', CASE WHEN l.unit IS NULL THEN 'Last recorded sale · currency unrecorded' ELSE 'Last recorded sale' END)
-  FROM last l CROSS JOIN car
-  CROSS JOIN LATERAL (SELECT coalesce(max(m.ended_on), car.own_day) AS missed_on FROM lots m WHERE m.event_status <> 'sold') u
+  SELECT l.vehicle_id, l.amount, l.unit, CASE WHEN NOT l.month_only THEN l.sold_on END, l.url, l.house
+  FROM last l JOIN car ON car.id = l.vehicle_id
+  CROSS JOIN LATERAL (
+    SELECT coalesce(max(m.end_day), car.own_day) AS missed_on FROM lots m WHERE m.vehicle_id = l.vehicle_id AND m.is_sold IS FALSE) u
   -- A second lot, not the same one told twice: more than three days later (for a sale known by its month, a later month) and
   -- at another address.
   WHERE CASE WHEN l.month_only THEN date_trunc('month', l.sold_on) > date_trunc('month', u.missed_on) ELSE l.sold_on > u.missed_on + 3 END
-    AND NOT EXISTS (SELECT FROM lots m WHERE m.event_status <> 'sold' AND m.source_url = l.url)
-    AND NOT public.vehicle_sale_price_untrusted(p_vehicle_id, l.amount)
+    AND NOT EXISTS (SELECT FROM lots m WHERE m.vehicle_id = l.vehicle_id AND m.is_sold IS FALSE AND m.source_url = l.url)
+    AND NOT public.vehicle_sale_price_untrusted(l.vehicle_id, l.amount)
+$f$;
+COMMENT ON FUNCTION public.vehicle_later_sales(uuid[]) IS
+  'The later-sale rule, once, for every reader (the profile header through vehicle_recorded_sale_claim, search cards directly): per public car whose own row says its lot did not sell, the newest lot recorded as sold after it. No row when nothing qualifies. sold_on is NULL when the source gives only the month; currency_code is NULL when nobody recorded it, and then the amount is not dollars.';
+REVOKE ALL ON FUNCTION public.vehicle_later_sales(uuid[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.vehicle_later_sales(uuid[]) TO anon, authenticated, service_role;
+
+CREATE OR REPLACE FUNCTION public.vehicle_recorded_sale_claim(p_vehicle_id uuid)
+RETURNS jsonb LANGUAGE sql STABLE SET search_path TO '' AS $f$
+  SELECT jsonb_build_object(
+    'price', jsonb_build_object('value', l.amount, 'unit', coalesce(l.currency_code, ''), 'trust', 0.9,
+      'observed_at', l.sold_on::timestamp AT TIME ZONE 'UTC',
+      'source', coalesce(public.vehicle_sold_event_source(p_vehicle_id, l.amount) || '{"kind": "listing", "method": "sold"}'::jsonb,
+        jsonb_build_object('kind', 'listing', 'method', 'sold', 'url', l.source_url, 'label', upper(translate(l.house, '-_', '  '))))),
+    'priceLabel', CASE WHEN l.currency_code IS NULL THEN 'Last recorded sale · currency unrecorded' ELSE 'Last recorded sale' END)
+  FROM public.vehicle_later_sales(ARRAY[p_vehicle_id]) l
   UNION ALL
   -- Sold after the auction, by private deal, price not stated: the word alone. It is the newest correction of the car's sale
   -- status that carries the house's own words.
