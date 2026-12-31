@@ -42,6 +42,19 @@ if [ "${1:-}" = "--queue-only" ]; then queue_urls; exit; fi
 # changes if this host lacks the cache dependencies.
 PY="${NUKE_MARKET_PYTHON:-$HOME/.local/nuke-py/bin/python3}"
 if [ -z "${NUKE_MARKET_PYTHON:-}" ] && [ ! -x "$PY" ]; then PY=python3; fi
+# However the run ends, tell the database (report-append-run.py): the watch bat-archive-append-watch raises an alarm on a
+# failed or missing run. A run killed outright says nothing, and the watch reports the silence.
+RUN_LOG="$(mktemp -t bat-archive-append)"
+exec > >(tee -a "$RUN_LOG") 2> >(tee -a "$RUN_LOG" >&2)
+report() {
+  local code=$?
+  trap - EXIT
+  sleep 1   # the last lines reach the file through tee
+  (cd "$DATA/../.." && dotenvx run -q -- "$PY" "$RUNNER/scripts/market/report-append-run.py" "$code" "$SECONDS" < "$RUN_LOG") || true
+  rm -f "$RUN_LOG"
+  exit "$code"
+}
+trap report EXIT
 LOCK="$DATA/.bat-archive-append.lock"
 if [ -d "$LOCK" ]; then
   echo "Legacy append lock directory: $LOCK. Check for an active legacy job before moving it." >&2

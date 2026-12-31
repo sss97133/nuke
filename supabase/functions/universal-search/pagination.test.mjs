@@ -19,6 +19,8 @@ const boundsModule = { exports: {} };
 new Function('exports', compile('./boundsQuery.ts'))(boundsModule.exports);
 const listingUrlModule = { exports: {} };
 new Function('exports', compile('./listingUrl.ts'))(listingUrlModule.exports);
+const liveBidModule = { exports: {} };
+new Function('exports', compile('./liveBid.ts'))(liveBidModule.exports);
 const handlerCode = compile('./index.ts');
 const row = n => ({ id: `vehicle_${String(n).padStart(5, '0')}`, year: 2020, make: 'Porsche', model: 'GT3', relevance: 0.9,
   is_public: true, deleted_at: null, listing_kind: null });
@@ -61,7 +63,7 @@ const applyPredicates = (values, q) => {
 
 function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], vin = [], vinLookup = null, vinLookupError = false, deep = [], fuzzy = [], parents = [], missingIds = [], tags = [], owned = [],
   rankedError = () => false, enrichmentError = () => false, directError = false, ilikeError = false,
-  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null, within = null } = {}) {
+  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null, within = null, events = [] } = {}) {
   const calls = [], allVehicles = new Map([...ranked, ...direct, ...ilike, ...year, ...vin, ...owned,
     ...deep.map(v => ({ ...v, id: v.vehicle_id })), ...fuzzy.map(v => ({ ...v, id: v.vehicle_id })), ...parents].map(v => [v.id, v]));
   for (const id of missingIds) allVehicles.delete(id);
@@ -69,6 +71,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
     calls.push(q);
     if (q.table === 'user_vehicle_links') return { data: owned.map(v => ({ vehicle_id: v.id })) };
     if (q.table === 'image_tags') return { data: tags };
+    if (q.table === 'vehicle_events') return { data: applyPredicates(events, q) };
     if (q.table !== 'vehicles') return { data: [] };
     if (q.ops.some(op => op[0] === 'in' && op[1] === 'listing_url')) return { data: applyPredicates([...allVehicles.values()], q) };
     const ids = q.ops.find(op => op[0] === 'in')?.[2];
@@ -126,6 +129,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
     if (name === './regionQuery.ts') return regionModule.exports;
     if (name === './boundsQuery.ts') return boundsModule.exports;
     if (name === './listingUrl.ts') return listingUrlModule.exports;
+    if (name === './liveBid.ts') return liveBidModule.exports;
     if (name === '../_shared/rateLimit.ts') return { checkRateLimit: async () => ({ allowed: true }), getClientIp: () => 'offline', rateLimitHeaders: () => ({}) };
     if (name === '../_shared/supabaseKeys.ts') return { projectSecretKey: () => 'offline-service-key' };
     throw new Error(`Unexpected dependency ${name}`);
@@ -610,4 +614,20 @@ test('one or two vehicles are real matches even when the query is a short vintag
   assert.match(empty.ai_suggestion, /Try searching/);
   const optedOut = await edgeFixture({ ranked: [] }).search({ ...request, includeAI: false });
   assert.equal(optedOut.ai_suggestion, undefined);
+});
+
+test('a live lot carries the bid of its own open event, never the car\'s older figure', async () => {
+  const close = new Date(Date.now() + 86_400_000).toISOString(), over = new Date(Date.now() - 86_400_000).toISOString();
+  const [live, quiet, ended, sold] = rows(4);
+  Object.assign(live, { sale_status: 'auction_live', auction_end_date: close, high_bid: 79250 });
+  Object.assign(quiet, { sale_status: 'auction_live', auction_end_date: close, high_bid: 79250 });
+  Object.assign(ended, { sale_status: 'ended', auction_end_date: over, high_bid: 60100 });
+  Object.assign(sold, { sale_status: 'sold', sale_price: 84900, high_bid: 84900 });
+  const event = { event_type: 'auction', event_status: 'active', source_platform: 'bat', bid_count: 3, current_price: 10000, currency_code: 'USD', ended_at: close };
+  const { results } = await edgeFixture({ ranked: [live, quiet, ended, sold], events: [{ ...event, vehicle_id: live.id },
+    { ...event, vehicle_id: quiet.id, current_price: null }, { ...event, vehicle_id: ended.id }] }).search({ query: 'porsche', limit: 10 });
+  const bid = v => { const m = results.find(r => r.id === v.id).metadata; return [m.current_bid, m.currency]; };
+  assert.deepEqual(bid(live), [10000, 'USD']);
+  for (const v of [quiet, ended, sold]) assert.deepEqual(bid(v), [undefined, undefined]);
+  assert.ok(!JSON.stringify(results).includes('79250') && !JSON.stringify(results).includes('60100'));
 });

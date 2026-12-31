@@ -358,6 +358,8 @@ function queueHandler({ controls = {}, items = [], result = {}, landed = [] } = 
       if (name.endsWith('/ledger.ts')) return intakeLedger;
       // BaT shortlink resolution has its own tests (process-import-queue/batShortlink.test.ts); null = route as before.
       if (name.endsWith('/batShortlink.ts')) return { resolveBatQueueUrl: async () => null };
+      // The text of a Hagerty stop; the stop and its refund have their own tests (_shared/hagertyDoor.test.ts).
+      if (name.endsWith('/hagertyDoor.ts')) return { HAGERTY_DEFERRED: 'allowance_deferred: Hagerty refused ' };
       throw new Error(`Unexpected queue import: ${name}`);
     },
   });

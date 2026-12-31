@@ -54,22 +54,69 @@ def true_heading(h):
     return None if h is None or not 0 <= h <= 360 else h % 360
 
 
+def load_reviewed():
+    # The AIS code is a claim made by the transmitter. Even a yacht can
+    # appear as "other" (90), 99, 89 or null. A positive identification
+    # requires the independent ship particulars and the same two IDs.
+    with open(os.path.join(os.path.dirname(__file__), 'reviewed_yacht_types.json')) as f:
+        rows = json.load(f)
+    result = {}
+    for r in rows:
+        key = (r['source_imo'], r['mmsi'])
+        if (key in result or r['ship_type'] != 'Yacht' or not 24 <= r['source_length_m'] <= 200 or
+                r['rig'] not in ('motor', 'sail') or not r['source_url'].startswith('https://')):
+            raise ValueError(f'Check yacht profile {key}')
+        result[key] = r
+    return result
+
+
+REVIEWED = load_reviewed()
+
+
+def reviewed(imo, mmsi):
+    return REVIEWED.get((imo, mmsi))
+
+
+def position_fields(p):
+    """Only fields from this fix. The last radio message may be much later than the position."""
+    out = {}
+    if p.get('position_at'):
+        try:
+            fix, heard = (datetime.datetime.fromisoformat(p[k].replace('Z', '+00:00')) for k in ('position_at', 'seen'))
+            if fix.utcoffset() is not None and heard.utcoffset() is not None and fix <= heard:
+                out['position_at'] = p['position_at']
+        except (ValueError, TypeError, AttributeError):
+            pass
+    fields = ('to_bow', 'to_stern', 'to_port', 'to_starboard')
+    a, b, c, d = (p.get(k) for k in fields)
+    # A and C both zero is the AIS convention for dimensions without a
+    # position reference. 511 and 63 can denote dimensions beyond the field.
+    if (all(type(v) is int and 0 <= v < limit for v, limit in zip((a, b, c, d), (511, 511, 63, 63)))
+            and (a or c) and a + b == p.get('length') and c + d == p.get('beam')
+            and 0 < c + d < a + b):
+        out.update({k: p[k] for k in fields})
+    return out
+
+
 def poll_rows(body, doc):
     """One raw read -> (vessels, positions). Pleasure craft only; a feature with no time or place is no fix."""
     credit = body.get('attribution') or {}
     vessels, positions = [], []
     for f in body['features']:
         p, xy = f['properties'], (f.get('geometry') or {}).get('coordinates')
-        if p.get('type') not in YACHT or not p.get('seen') or not xy:
+        if not p.get('seen') or not xy:
+            continue
+        if p.get('type') not in YACHT and not reviewed(p.get('imo'), p.get('mmsi')):
             continue
         flag = p.get('flag')
-        vessels.append(dict(mmsi=p['mmsi'], imo=p.get('imo'), name=p.get('name'), ais_type=p['type'],
+        vessels.append(dict(mmsi=p['mmsi'], imo=p.get('imo'), name=p.get('name'), ais_type=p.get('type'),
                             length_m=p.get('length'), beam_m=p.get('beam'),
                             flag=flag if flag and len(flag) == 2 else None, heard_at=p['seen'], document_id=doc))
         src = source_code(p.get('source'))
         positions.append(dict(mmsi=p['mmsi'], seen=p['seen'], lat=xy[1], lon=xy[0], speed_kn=p.get('sog'),
                               nav_status=p.get('nav_status'), destination=p.get('destination'), source=src,
-                              credit=credit.get(src), method='poll', document_id=doc, heading=true_heading(p.get('heading'))))
+                              credit=credit.get(src), method='poll', document_id=doc, heading=true_heading(p.get('heading')),
+                              **position_fields(p)))
     return vessels, positions
 
 
@@ -167,6 +214,20 @@ def parse(data, done, done_days=frozenset()):
         doc = docs.key('yacht_owners/vessel_profiles.json', 'Facts read from published yacht profile pages')
         with open(profiles) as f:
             out['profiles'] = [dict(r, document_id=doc) for r in json.load(f)]
+    # Keep the radio report and the independent profile as separate documents.
+    # The latter has a stable, replayable path in this checkout. Only write
+    # profiles for hulls in this intake. Never bind by name or by MMSI alone.
+    matches = {v['imo']: r for v in out['vessels'] if (r := reviewed(v['imo'], v['mmsi']))}
+    if matches:
+        repo = Docs(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        doc = repo.key('scripts/island/reviewed_yacht_types.json', 'Ship type in yacht particulars, by IMO and MMSI')
+        docs.by_path.update(repo.by_path)
+        supplied = {(p['vessel_key'], p['source_url']) for p in out['profiles']}
+        for imo, r in sorted(matches.items()):
+            key = f'imo:{imo}'
+            if (key, r['source_url']) not in supplied:
+                profile = {k: v for k, v in r.items() if k not in ('ship_type', 'name', 'mmsi')}
+                out['profiles'].append(dict(profile, vessel_key=key, document_id=doc))
     seasons = os.path.join(data, 'yacht_owners/vessel_seasons.json')
     if os.path.exists(seasons):
         doc = docs.key('yacht_owners/vessel_seasons.json', 'Seasons at St Barth that publications report, by hull number')

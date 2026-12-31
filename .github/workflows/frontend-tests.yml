@@ -157,6 +157,8 @@ jobs:
           node-version: '22'
       - name: Verify the reader heartbeat, the readers' stage-queue receipts and the stage ledger's static rules
         run: node --test scripts/photo-pipeline/reader-heartbeat.test.mjs scripts/photo-pipeline/stage-queue.test.mjs scripts/photo-pipeline/deep-stage.test.mjs scripts/photo-pipeline/subscription-frame-classifier.test.mjs scripts/photo-pipeline/subscription-document-reader.test.mjs scripts/photo-pipeline/subscription-reader-batch.test.mjs scripts/ci/image-stage-receipts-migration.test.mjs
+      - name: Verify the program that answers a car's chats, its fence, and the chat finder (offline)
+        run: node --test scripts/agent-chats/runner.test.mjs scripts/agent-chats/session.test.mjs scripts/agent-chats/chats-here.test.mjs
       - name: Verify subscription reading admission and conflicting retries
         run: python3 -m unittest discover -s scripts/photo-pipeline -p 'test_codex_image_analysis_ingest.py'
 
@@ -760,11 +762,11 @@ jobs:
       - name: Verify derive-image-exif reads clocks and camera fields from JPEG and HEIC heads, never a clock or GPS key
         run: deno test --node-modules-dir=none supabase/functions/derive-image-exif/exif_test.ts supabase/functions/derive-image-exif/camera_test.ts
       - name: Verify archiveFetch cache hits any successful snapshot and does not archive large lot pages as login walls
-        run: deno test --no-check --node-modules-dir=none --allow-env --allow-net --allow-read supabase/functions/_shared/archiveFetch.cache.test.ts supabase/functions/_shared/archiveFetch.nul.test.ts supabase/functions/_shared/archiveFetch.retention.test.ts supabase/functions/_shared/firecrawlGate.test.ts supabase/functions/_shared/firecrawlMeter.test.ts supabase/functions/index-reference-document/catalogStockImage.test.ts supabase/functions/_shared/batFetcher.test.ts
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-net --allow-read supabase/functions/_shared/archiveFetch.cache.test.ts supabase/functions/_shared/hagertyDoor.test.ts supabase/functions/_shared/archiveFetch.nul.test.ts supabase/functions/_shared/archiveFetch.retention.test.ts supabase/functions/_shared/firecrawlGate.test.ts supabase/functions/_shared/firecrawlMeter.test.ts supabase/functions/index-reference-document/catalogStockImage.test.ts supabase/functions/_shared/batFetcher.test.ts
       - name: Verify maximum stock image within a bounded heap
         run: deno test --node-modules-dir=none --allow-env --v8-flags=--max-old-space-size=128 --filter 'maximum allowed remote image' supabase/functions/index-reference-document/catalogStockImage.test.ts
       - name: Verify the live board readers for PCarMarket and Bonhams
-        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
+        run: deno test --node-modules-dir=none --allow-read --allow-env supabase/functions/sync-live-auctions/boards.test.ts supabase/functions/sync-live-auctions/hagertyBoard.test.ts supabase/functions/sync-live-auctions/batTitle.test.ts supabase/functions/sync-live-auctions/batEpisodeState.test.ts supabase/functions/sync-live-auctions/pcarBidCapture.test.ts supabase/functions/sync-live-auctions/ccBidCapture.test.ts supabase/functions/sync-live-auctions/ccEpisodeState.test.ts supabase/functions/sync-live-auctions/ccSnapshotTransition.test.ts supabase/functions/sync-live-auctions/ccResultState.test.ts supabase/functions/import-pcarmarket-listing/ssrPage.test.ts supabase/functions/_shared/vehicleEventWrite.test.ts
 
   discovery-contract:
     runs-on: ubuntu-latest
@@ -1138,7 +1140,7 @@ jobs:
           NODE_PATH: ${{ github.workspace }}/nuke_frontend/node_modules
 
       - name: Verify public search continuation and authenticated ownership (offline)
-        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/boundsQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs
+        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/boundsQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs supabase/functions/universal-search/liveBid.test.mjs
 
       - name: Verify ECR catalogue pagination under API caps
         run: node --test scripts/build-canonical-models.test.mjs

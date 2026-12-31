@@ -27,7 +27,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { parseListingMarkdown, parseListingUrls } from "./listingParser.ts";
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 const JAMESEDITION_SOURCE_ID = '77c149de-7866-4a7c-ad24-3423ee6c1f22';
 
 // ─── Main handler ───────────────────────────────────────────────────────────
@@ -234,10 +234,13 @@ Deno.serve(async (req: Request) => {
         for (const [k, v] of Object.entries(vehicleData)) {
           if (v != null && !skipKeys.has(k)) obsFields[k] = v;
         }
+        // The price line as printed: "Price On Request" is an answer too, and no amount. It stays on the observation row.
+        if (extracted.price_text) obsFields.price_text = extracted.price_text;
         writeObservation(supabase, { writer: "extract-jamesedition",
           vehicleId,
           source: { platform: 'jamesedition', url: extracted.url || url, trustScore: 0.6 },
           fields: obsFields,
+          testimonyOnly: ['price_text'],
           observationKind: 'listing',
           extractionMethod: 'firecrawl_markdown_parse',
         }).catch((e: any) => console.warn(`[jamesedition] observationWriter error for ${vehicleId}: ${e?.message}`));
@@ -283,7 +286,7 @@ Deno.serve(async (req: Request) => {
         existing: !!existing,
         extracted: {
           year: extracted.year, make: extracted.make, model: extracted.model,
-          price: extracted.asking_price, vin: extracted.vin,
+          price: extracted.asking_price, price_text: extracted.price_text, vin: extracted.vin,
           mileage: extracted.mileage, images: extracted.image_urls.length,
           seller: extracted.seller_name, location: extracted.location,
         },
