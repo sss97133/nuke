@@ -692,6 +692,8 @@ enum FixtureBackend {
             }
             if let response = CardProductionFixtures.reply(name, args) { return response }
             if let response = AgentFixtures.reply(name, args) { return response }
+            if ["chat_say", "chat_keep_working"].contains(name) { log.record(rpc: name, args: args) }
+            if let response = CarChatFixtures.reply(name, args) { return response }
             if scenario == "map-timing-record", name == "map_sale_timing" {
                 let selected = args["p_bucket"] as? Int == 2
                 let records = selected ? #"[{"id":"00000000-0000-4000-8000-00000000e275","title":"Fixture truck","source":"fixture","listing_url":"","group_day":"2026-11-24","outcome":"sold"}]"# : "[]"
@@ -1491,6 +1493,10 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
         }
         if let (bytes, mime) = WorkingConceptFixtures.asset(request.url) {
             deliver(status: 200, data: bytes, contentType: mime)
+            return
+        }
+        if let pdf = CarChatFixtures.file(request.url) {
+            deliver(status: 200, data: pdf, contentType: "application/pdf")
             return
         }
         let (status, data) = FixtureBackend.respond(request)

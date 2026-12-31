@@ -1015,6 +1015,8 @@ struct VehicleDetailView: View {
                         priceHeadline
                         buildInstrument.id("history")
                         heroActionRow
+                        // The person's own chats about this car, the running one first (nothing for anyone else).
+                        CarChatsSection(vehicleId: vehicleId, accountId: saveSession.viewerId).id("chats")
                         if VehicleScreenRules.offersBuyerStep(isOwner: isOwner, onOffer: isOnOffer) {
                             VehicleBuyerNextStep(vehicleId: vehicleId).id("buyer")
                         }
