@@ -46,10 +46,14 @@ struct GuideMap: View {
     @State private var camera: MapCameraPosition = .automatic
     /// The yacht last brought close, named on the map among its neighbours.
     @State private var approached: IslandVessel.ID?
-    @State private var imagery = true
+    // The local aerial mosaic has cloud over the anchorage. Open the fleet
+    // on cartography while respecting an explicit style in either direction.
+    @State private var aerialOverride: Bool?
+    private var imagery: Bool { aerialOverride ?? !showsReports }
     @AppStorage("mapYachts") private var showsYachts = true
     @State private var live = IslandLive.shared
     @State private var harbourScale = false
+    @State private var onlyVessels = false
     @State private var ground = MapGround()
     @State private var vessel: IslandVessel?
     @State private var listsYachts = false
@@ -71,6 +75,12 @@ struct GuideMap: View {
         #endif
         return live.vessels
     }
+    // Keep an unlocated vessel in the directory but never use a substitute
+    // position on the chart. These are the bounds of the bay intake.
+    private var charted: [IslandVessel] {
+        yachts.filter { $0.canMarkIsland }
+    }
+    private var atSea: Bool { onlyVessels && allowsYachts }
     private var showsReports: Bool {
         allowsYachts && (!yachts.isEmpty || live.fetchedAt["vessels"] != nil || live.failures["vessels"] != nil)
     }
@@ -109,6 +119,7 @@ struct GuideMap: View {
         return rows.first { $0.id == selection } ?? rows.first
     }
     private func fit() {
+        if atSea { fitYachts(); return }
         if origin == nil { store.directoryPin = nil; store.mapFocus = nil }
         if split == .map { resize(.both) }
         fitAll = true
@@ -329,14 +340,15 @@ struct GuideMap: View {
             layout {
                 chart(topInset:geo.safeAreaInsets.top)
                     .safeAreaInset(edge:.top,spacing:0) {
-                        Color.clear.frame(height:geo.safeAreaInsets.top+(origin == nil ? 104:56)).allowsHitTesting(false)
+                        Color.clear.frame(height:geo.safeAreaInsets.top+(atSea || origin != nil ? 56:104)).allowsHitTesting(false)
                     }
                     .overlay(alignment:.top) { top.padding(.top,geo.safeAreaInsets.top+6) }
-                    .overlay(alignment:.bottomLeading) {
+                    .safeAreaInset(edge:.bottom,alignment:.leading,spacing:0) {
                         VStack(alignment:.leading,spacing:6) {
                         HStack(spacing: 6) {
                             if showsReports { yachtChip }
-                            if showsModelHomes {
+                            if !atSea && !charted.isEmpty { allPositions }
+                            if !atSea && showsModelHomes {
                                 Button { listsVillas = true } label: {
                                     Label("Villas in 3D", systemImage: "house.fill")
                                         .font(.caption.weight(.semibold))
@@ -347,11 +359,14 @@ struct GuideMap: View {
                             }
                         }.fixedSize(horizontal: false, vertical: true)
                         credits
-                        }.padding(.leading,10).padding(.bottom,33)
+                        }.padding(.horizontal,10).padding(.vertical,showsReports ? 6:0)
+                        .padding(.bottom,showsReports ? 0:33)
                     }
-                    .frame(width:wide ? geo.size.width * 0.5:nil)
+                    .frame(width:wide && !atSea ? geo.size.width * 0.5:nil)
                     .clipped()
-                if let pin = directory {
+                if atSea {
+                    EmptyView()
+                } else if let pin = directory {
                     HStack {
                         Button {
                             if let place = store.directoryPlace, place.id == pin.id { store.follow(.place(place)) }
@@ -411,14 +426,17 @@ struct GuideMap: View {
             await counts
         }
         .onChange(of:yachts.isEmpty) { _, none in
-            if !none && footprint != nil && selection == nil && directory == nil && store.mapFocus == nil { frameDay() }
+            if !none && !atSea && footprint != nil && selection == nil && directory == nil && store.mapFocus == nil { frameDay() }
         }
         .navigationDestination(item:$anotherListing) { event in
             GuideDetail(id:event.id,source:.map,centreOnMap:{ choose(event) })
         }
-        .onChange(of:store.mapKind) { split = .both; loadKind(); frameDay() }
+        .onChange(of:store.mapKind) { onlyVessels = false; split = .both; loadKind(); frameDay() }
+        .onChange(of:showsYachts) { _, enabled in
+            if !enabled && onlyVessels { onlyVessels = false; frameDay() }
+        }
         .onChange(of:live.places.count) { if kind != nil { loadKind() } }
-        .onChange(of:store.day) { split = .both; frameDay() }
+        .onChange(of:store.day) { onlyVessels = false; split = .both; frameDay() }
         .onChange(of:store.eveningOnly) { frameDay() }
         .onChange(of:store.area) { frameDay() }
         .onChange(of:store.mapFocus) { frameDay() }
@@ -428,7 +446,7 @@ struct GuideMap: View {
             store.yachtFocus = nil
             approach(yacht)
         }
-        .onChange(of:store.edition?.revision) { frameDay() }
+        .onChange(of:store.edition?.revision) { if !atSea { frameDay() } }
     }
 
     @State private var points: [String:CGPoint] = [:]
@@ -459,10 +477,13 @@ struct GuideMap: View {
         // name. The first listing of the day is not a choice: reserving its
         // label here once folded the whole island into one number.
         let focus = kind == nil && (selection != nil || focusedVisit) ? active:nil
-        let groups = GuidePinGroup.layout(hasFrame ? visiblePlaces:places,projected:compareAll ? [:]:points,focus:focus?.place.id)
+        let groups = atSea ? [] : GuidePinGroup.layout(hasFrame ? visiblePlaces:places,projected:compareAll ? [:]:points,focus:focus?.place.id)
         // MapKit gives a tap to a hull under a venue's mark, whatever the draw
         // order. From afar, leave those hulls out; they return on the way in.
-        let clear = harbourScale ? yachts:yachts.filter { yacht in
+        // While panning, distant contacts stay as cheap dots until MapKit
+        // settles. Only load detailed plans within one viewport of the chart.
+        let visible = CGRect(origin:.zero,size:mapSize).insetBy(dx:-mapSize.width,dy:-mapSize.height)
+        let clear = (atSea || harbourScale) ? charted:charted.filter { yacht in
             guard let hull = hullPoints["\(yacht.id)"] else { return true }
             return !groups.contains { $0.covers(hull) }
         }
@@ -472,14 +493,14 @@ struct GuideMap: View {
                 ForEach(clear.sorted { ($0.id == approached ? 0:1,$0.metres) > ($1.id == approached ? 0:1,$1.metres) }) { yacht in
                     if let at = yacht.coordinate {
                         Annotation(yacht.title,coordinate:at) {
-                            if harbourScale {
+                            if harbourScale && (approached == yacht.id || hullPoints[yacht.id].map { visible.contains($0) } ?? true) {
                                 Button { vessel = yacht } label: { VesselMark(vessel:yacht,named:approached == yacht.id,ground:ground) }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(yacht.title + ", " + yacht.shape)
-                                    .accessibilityValue(yacht.signalLabel + " island time")
+                                    .accessibilityValue(yacht.positionLabel + " island time")
                                     .accessibilityIdentifier("map.vessel")
                             } else {
-                                VesselDot(vessel:yacht).onTapGesture { approach(yacht) }
+                                VesselDot(vessel:yacht).onTapGesture { approach(yacht, glide:true) }
                                     .accessibilityHidden(true)
                             }
                         }.annotationTitles(.hidden)
@@ -547,7 +568,10 @@ struct GuideMap: View {
                     project(value)
                 }
                 .onChange(of:places) { project(footprint) }
-                .onChange(of:yachts) { project(footprint) }
+                .onChange(of:yachts) {
+                    project(footprint)
+                    if onlyVessels && charted.isEmpty { onlyVessels = false; frameDay() }
+                }
                 .sheet(item:$vessel) { yacht in
                     NavigationStack { VesselSheet(vessel:yacht) { vessel = nil; approach($0) } }.presentationDetents([.medium,.large]).closesOnMove()
                 }
@@ -764,7 +788,7 @@ struct GuideMap: View {
     /// Whose signals and whose pins, on one line.
     @ViewBuilder private var credits: some View {
         let signals = showsReports ? IslandVessel.creditNames(yachts) : ""
-        let pins = directory == nil && places.contains(where:\.usesOpenStreetMap)
+        let pins = !atSea && directory == nil && places.contains(where:\.usesOpenStreetMap)
         let names = [signals.isEmpty ? nil : signals,pins ? "© OpenStreetMap" : nil].compactMap { $0 }.joined(separator:" · ")
         if !names.isEmpty {
             Group {
@@ -779,7 +803,7 @@ struct GuideMap: View {
         let count = yachts.filter { $0.modelURL != nil }.count
         return Button { listsYachts = true } label: {
             VStack(alignment:.leading,spacing:1) {
-                Label(count > 0 ? "Yachts · \(count) in 3D" : "Yacht reports", systemImage:"ferry.fill")
+                Label(yachts.isEmpty ? "Yacht reports" : "Yachts · \(yachts.count)", systemImage:"ferry.fill")
                 if yachts.isEmpty {
                     Text("See past visits").font(.caption2)
                 } else {
@@ -788,12 +812,51 @@ struct GuideMap: View {
             }
             .font(.caption.weight(.medium)).padding(.horizontal,10).padding(.vertical,6)
             .frame(minHeight: 44)
-            .background(.regularMaterial,in:RoundedRectangle(cornerRadius:14))
+            .lineLimit(1).minimumScaleFactor(0.78)
+            .glassEffect(.regular.interactive(),in:RoundedRectangle(cornerRadius:16))
         }.buttonStyle(.plain).accessibilityIdentifier("map.yachts")
+            .accessibilityValue("\(count) in 3D")
+    }
+
+    private var allPositions: some View {
+        Button {
+            onlyVessels = true
+            fitYachts()
+        } label: {
+            Image(systemName:"water.waves").font(.body.weight(.medium))
+                .frame(width:46,height:46)
+                .glassEffect(.regular.interactive(),in:Circle())
+                .contentShape(Circle())
+        }.buttonStyle(.plain)
+        .accessibilityLabel("Show all \(charted.count) yacht positions")
+        .accessibilityIdentifier("map.allYachts")
+    }
+
+    private var seaBar: some View {
+        HStack(spacing:8) {
+            GlassButton("Back to places","chevron.left") {
+                onlyVessels = false
+                approached = nil
+                frameDay()
+            }.accessibilityIdentifier("map.leaveYachts")
+            Spacer(minLength:0)
+            VStack(spacing:1) {
+                Text("Last reports · \(charted.count)").font(.subheadline.weight(.semibold))
+                Text("\(charted.filter { $0.modelURL != nil }.count) in 3D · May have moved").font(.caption2)
+            }.padding(.horizontal,16).frame(minHeight:48)
+                .lineLimit(1).minimumScaleFactor(0.78)
+                .glassEffect(.regular,in:Capsule())
+                .accessibilityElement(children:.combine)
+                .accessibilityIdentifier("map.yachtCoverage")
+            Spacer(minLength:0)
+            controls
+        }.padding(.horizontal,Edition.margin)
     }
 
     @ViewBuilder private var top: some View {
-        if let origin {
+        if atSea {
+            seaBar
+        } else if let origin {
             HStack {
                 Button { dismiss() } label: {
                     HStack(spacing:6) {
@@ -843,7 +906,7 @@ struct GuideMap: View {
 
     private var controls: some View {
         Menu {
-            Picker("Map style",selection:$imagery) {
+            Picker("Map style",selection:Binding(get:{ imagery },set:{ aerialOverride = $0 })) {
                 Label("Satellite",systemImage:"globe.americas").tag(true)
                 Label("Street map",systemImage:"map").tag(false)
             }
@@ -855,7 +918,7 @@ struct GuideMap: View {
         .buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).tint(.primary)
         .accessibilityLabel("Fit all locations")
         .accessibilityHint("Touch and hold for map styles")
-        .accessibilityAction(named:"Change map style") { imagery.toggle() }
+        .accessibilityAction(named:"Change map style") { aerialOverride = !imagery }
     }
     private func choose(_ event: GuideEvent) {
         selection = event.id
@@ -867,15 +930,31 @@ struct GuideMap: View {
         }
     }
     /// From the wide view a dot brings its anchorage close enough to choose a hull.
-    private func approach(_ yacht: IslandVessel) {
-        guard !yacht.pastVisit, let at = yacht.coordinate else { return }
+    private func approach(_ yacht: IslandVessel, glide:Bool = false) {
+        guard yacht.canMarkIsland, let at = yacht.coordinate else { return }
+        onlyVessels = true
         approached = yacht.id
-        withAnimation(reduceMotion ? nil:.smooth) {
-            camera = .region(.init(center:at,span:.init(latitudeDelta:0.013,longitudeDelta:0.013)))
+        // For a directory selection, go directly to the fix while its sheet
+        // closes. Reserve the camera move for a deliberate tap on the chart.
+        let span = max(0.002, min(0.009, yacht.metres / 19_000))
+        withAnimation(glide && !reduceMotion ? .smooth : nil) {
+            camera = .region(.init(center:at,span:.init(latitudeDelta:span,longitudeDelta:span)))
         }
     }
+    private func fitYachts() {
+        let coordinates = charted.compactMap(\.coordinate)
+        let lat = coordinates.map(\.latitude), lon = coordinates.map(\.longitude)
+        guard let n = lat.max(), let s = lat.min(), let e = lon.max(), let w = lon.min() else { return }
+        approached = nil
+        let span = MKCoordinateSpan(latitudeDelta:max(0.012, (n-s)*1.62), longitudeDelta:max(0.013,(e-w)*1.16))
+        withAnimation(reduceMotion ? nil:.smooth) {
+            camera = .region(.init(center:.init(latitude:(n+s)/2,longitude:(e+w)/2),span:span))
+        }
+    }
+
     private func frameDay() {
-        if let pin = directory {
+        if atSea { fitYachts() }
+        else if let pin = directory {
             camera = .region(.init(center:.init(latitude:pin.lat,longitude:pin.lon),span:.init(latitudeDelta:0.005,longitudeDelta:0.005)))
         } else if let id = origin == nil ? store.mapFocus : (fitAll ? nil : origin?.id), let event = mapped.first(where:{ $0.id == id }) {
             choose(event)
@@ -889,16 +968,18 @@ struct GuideMap: View {
                                   span:.init(latitudeDelta:1.1*(north-south),longitudeDelta:1.1*(east-west))))
         } else {
             selection = nil
+            // The guide frames its places. A distant report must never zoom
+            // the entire programme out into a single cluster. The waves
+            // button always fits every position, including offshore signals.
+            if places.isEmpty && !charted.isEmpty { fitYachts(); return }
             let lat = places.compactMap(\.latitude)
-            // The Gustavia anchorage is west of every venue.
-            let lon = places.compactMap(\.longitude) + (yachts.isEmpty ? []:[-62.872])
+            let lon = places.compactMap(\.longitude)
             let north = lat.max() ?? 17.925, south = lat.min() ?? 17.875
             let east = lon.max() ?? -62.79, west = lon.min() ?? -62.88
-            // The yacht note sits at the foot of the map. Raise the island so it
-            // never covers Gustavia.
-            let lift = yachts.isEmpty ? 0:-0.006
-            camera = .region(.init(center:.init(latitude:(north+south)/2+lift,longitude:(east+west)/2),
-                                  span:.init(latitudeDelta:max(0.012,2.1*(north-south)),longitudeDelta:max(0.013,1.92*(east-west)))))
+            // MapKit fits the remaining area after date, reports and credits.
+            let padding = charted.isEmpty ? 2.1:1.62
+            camera = .region(.init(center:.init(latitude:(north+south)/2,longitude:(east+west)/2),
+                                  span:.init(latitudeDelta:max(0.012,padding*(north-south)),longitudeDelta:max(0.013,1.34*(east-west)))))
         }
     }
 }

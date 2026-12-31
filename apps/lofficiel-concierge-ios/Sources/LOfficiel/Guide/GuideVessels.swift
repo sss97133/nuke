@@ -13,6 +13,9 @@ struct IslandVessel: Codable, Identifiable, Hashable {
     let name: String?
     let rig: String?
     let length_m: Double?
+    let beam_m: Double?
+    let fix_at: String?
+    let ais_reference_m: [Int]?
     let flag: String?
     /// Empty when the radio network that heard her doesn't let anyone pass her position on.
     let lat: Double?
@@ -68,15 +71,44 @@ struct IslandVessel: Codable, Identifiable, Hashable {
     let model_plan_length_m: Double?
     let model_plan_beam_m: Double?
 
-    static let columns = "vessel_id,name,rig,length_m,flag,lat,lon,first_heard,last_heard,presence,reported_owner,owner_wording,owner_source,owner_source_url,owner_source_date,support_vessel_to,position_credit,builder,built,refit,former_names,exterior_designer,interior_designer,gross_tons,guests,cabins,crew,top_speed_kn,charter_status,rate_low,rate_high,rate_currency,rate_season,toys,tenders,photos,photo_credit,profile_source,profile_source_url,profile_read_date,charter_company,charter_source_url,stories,previous_visit,pin_url,year_marks,year_ends,seasons_at_least,season_sources,heading,model_url,model_pin_url,model_plan_url,model_plan_length_m,model_plan_beam_m"
+    static let columns = "vessel_id,name,rig,length_m,beam_m,flag,lat,lon,first_heard,last_heard,presence,reported_owner,owner_wording,owner_source,owner_source_url,owner_source_date,support_vessel_to,position_credit,builder,built,refit,former_names,exterior_designer,interior_designer,gross_tons,guests,cabins,crew,top_speed_kn,charter_status,rate_low,rate_high,rate_currency,rate_season,toys,tenders,photos,photo_credit,profile_source,profile_source_url,profile_read_date,charter_company,charter_source_url,stories,previous_visit,pin_url,year_marks,year_ends,seasons_at_least,season_sources,heading,model_url,model_pin_url,model_plan_url,model_plan_length_m,model_plan_beam_m"
 
     var id: String { vessel_id.value }
     var title: String { name.map { $0.isEmpty ? "Unnamed yacht" : $0.capitalized } ?? "Unnamed yacht" }
+    // Evaluate the source expiry on every read, without converting every
+    // radio position to calendar components on every camera frame.
+    static let hubExpiry = IslandDay.date("2027-01-01") ?? .distantPast
     var coordinate: CLLocationCoordinate2D? {
-        guard let lat, let lon else { return nil }
+        if Date() >= Self.hubExpiry, position_credit?.contains("AISHub") == true { return nil }
+        guard let lat, let lon, lat.isFinite, lon.isFinite else { return nil }
         return .init(latitude: lat, longitude: lon)
     }
-    var lastHeard: Date? { LooseDate.parse(last_heard) }
+    var canMarkIsland: Bool {
+        guard presence == "heard_here" || presence == "not_heard_lately",
+              let at = coordinate, lastHeard != nil,
+              let source = position_credit, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              (17.84...17.98).contains(at.latitude), (-62.95...(-62.77)).contains(at.longitude) else { return false }
+        return true
+    }
+    // A zoom can lay out every hull repeatedly. Parse each timestamp once,
+    // while continuing to evaluate age and distribution against the current clock.
+    private static let times: NSCache<NSString, NSDate> = {
+        let cache = NSCache<NSString, NSDate>()
+        cache.countLimit = 2048
+        return cache
+    }()
+    private static func parsed(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        if let prior = times.object(forKey: value as NSString) { return prior as Date }
+        guard let time = LooseDate.parse(value) else { return nil }
+        times.setObject(time as NSDate, forKey: value as NSString)
+        return time
+    }
+    var lastHeard: Date? { Self.parsed(last_heard) }
+    var positionTime: Date? {
+        guard let at = Self.parsed(fix_at), let lastHeard, at <= lastHeard else { return nil }
+        return at
+    }
     var firstHeard: Date? { LooseDate.parse(first_heard) }
     var pastVisit: Bool { presence == "left" }
     var visitLabel: String {
@@ -91,7 +123,7 @@ struct IslandVessel: Codable, Identifiable, Hashable {
     }
     // The public "heard_here" state lasts 48 hours. It is not a live position.
     var heardLately: Bool {
-        guard presence == "heard_here", let age = AsOf.ageHours(lastHeard) else { return false }
+        guard presence == "heard_here", let age = AsOf.ageHours(positionTime ?? lastHeard) else { return false }
         return age >= 0 && age < 24
     }
     private static let signalClock: DateFormatter = {
@@ -106,7 +138,42 @@ struct IslandVessel: Codable, Identifiable, Hashable {
         return signalClock.string(from: date)
     }
     var signalLabel: String { "Last signal · " + Self.signalTime(lastHeard) }
+    var positionLabel: String {
+        guard canMarkIsland, let positionTime else { return signalLabel }
+        return "Position · " + Self.signalTime(positionTime)
+    }
+    /// Project the centre from AIS A, B, C, D in metres. MapKit coordinates
+    /// stay on the original radio point. An unverified offset is never used.
+    func centreOffset(turn: Angle, scale: Double) -> CGSize {
+        guard let d = ais_reference_m, d.count == 4,
+              d[0] > 0 || d[2] > 0, (0..<511).contains(d[0]), (0..<511).contains(d[1]),
+              (0..<63).contains(d[2]), (0..<63).contains(d[3]),
+              let length_m, let beam_m, beam_m > 0, beam_m < length_m,
+              Double(d[0]+d[1]) == length_m, Double(d[2]+d[3]) == beam_m else { return .zero }
+        let along = Double(d[0]-d[1]) * 0.5, across = Double(d[3]-d[2]) * 0.5
+        let c = cos(turn.radians), s = sin(turn.radians)
+        return CGSize(width:(along*s+across*c)*scale, height:(across*s-along*c)*scale)
+    }
     var metres: Double { length_m ?? 0 }
+
+    /// Keep a position when one of the fields for a directional mark is missing.
+    /// AIS heading is laid out relative to true north. Course is not a substitute.
+    var trueHeading: Double? {
+        guard let heading, (0..<360).contains(heading) else { return nil }
+        return heading
+    }
+    var mapDimensions: (length: Double, beam: Double, plan: String?)? {
+        if let plan = model_plan_url, let url = URL(string: plan), let hull = modelURL,
+           url.lastPathComponent.range(of: #"^(imo|mmsi)[0-9]+-plan-[a-f0-9]{12}\.png$"#, options: .regularExpression) != nil,
+           url.lastPathComponent.split(separator: "-").first == hull.lastPathComponent.split(separator: "-").first,
+           hull.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent).absoluteString == plan,
+           let length = model_plan_length_m, let beam = model_plan_beam_m,
+           length.isFinite, length > beam, beam > 0 {
+            return (length,beam,plan)
+        }
+        guard let length = length_m, let beam = beam_m, (24...200).contains(length), beam > 0, beam < length else { return nil }
+        return (length,beam,nil)
+    }
     var modelURL: URL? {
         guard let raw = model_url, let url = URL(string: raw) else { return nil }
         let file = url.lastPathComponent
@@ -250,16 +317,28 @@ struct MapFrame: Equatable {
     }
 }
 
-/// The yacht itself, from its model or cut out of its photo, and sized by length; a symbol when there is no photo to cut.
-/// Fade positions that are at least a day old or have an unknown time.
-/// Close in, a yacht with a model and a heading lies on the chart from above, at its true size and the way it points.
-/// It changes over once its true size reaches its picture's, so zooming in never makes a hull smaller.
+/// A chart symbol, distinct from a photographic cutout or a model. Centre
+/// it on the report. The transmitted point is never shifted towards shore.
+private struct HeadingMark: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x:r.midX, y:r.minY))
+        p.addLine(to: CGPoint(x:r.maxX, y:r.height * 0.225))
+        p.addLine(to: CGPoint(x:r.maxX, y:r.maxY))
+        p.addLine(to: CGPoint(x:r.minX, y:r.maxY))
+        p.addLine(to: CGPoint(x:r.minX, y:r.height * 0.225))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// A real plan where available, a scaled directional symbol otherwise.
+/// If a report cannot support rotation, keep the mark neutral.
 struct VesselMark: View {
     let vessel: IslandVessel
     var named = false
     var ground: MapGround?
     private var side: CGFloat { vessel.metres >= 60 ? 26 : vessel.metres >= 40 ? 21 : 16 }
-    private var span: CGFloat { min(84, max(34, vessel.metres * 0.72)) }
     var body: some View {
         mark.overlay(alignment: .bottom) {
             if named {
@@ -269,25 +348,40 @@ struct VesselMark: View {
             }
         }
     }
+    private var arrow: some View {
+        HeadingMark()
+            .fill(named ? Color(red:0.03,green:0.23,blue:0.39) : Color(red:0.04,green:0.39,blue:0.49))
+            .overlay(HeadingMark().stroke(.white,style:.init(lineWidth:1,lineJoin:.round)))
+    }
     @ViewBuilder private var mark: some View {
-        if let ground, let plan = vessel.model_plan_url, let heading = vessel.heading,
-           let length = vessel.model_plan_length_m, let beam = vessel.model_plan_beam_m,
-           length * ground.pointsPerMetre >= span {
-            let long = length * ground.pointsPerMetre, wide = beam * ground.pointsPerMetre
+        if let ground, let heading = vessel.trueHeading, let size = vessel.mapDimensions,
+           size.length * ground.pointsPerMetre >= 18, size.beam * ground.pointsPerMetre >= 4 {
+            let long = size.length * ground.pointsPerMetre, wide = size.beam * ground.pointsPerMetre
             let turn = Angle.degrees(heading - ground.heading)
             let c = abs(cos(turn.radians)), s = abs(sin(turn.radians))
-            CachedAsyncImage(url: NukeImage.thumb(plan, width: 260, quality: 90)) { $0.resizable() } placeholder: { Color.clear }
-                .frame(width: wide, height: long)
-                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-                .rotationEffect(turn)
-                .frame(width: max(28, long * s + wide * c), height: max(28, long * c + wide * s))
-                .opacity(vessel.heardLately ? 1 : 0.55)
-                .contentShape(Rectangle())
-        } else if let pin = vessel.model_pin_url ?? vessel.pin_url {
-            CachedAsyncImage(url: NukeImage.thumb(pin, width: 260)) { $0.resizable().scaledToFit() } placeholder: { symbol }
-                .frame(width: span, height: span * 0.62)
-                .opacity(vessel.heardLately ? 1 : 0.55)
-                .frame(minHeight: 28).contentShape(Rectangle())
+            let delta = vessel.centreOffset(turn:turn,scale:ground.pointsPerMetre)
+            Group {
+                if let plan = size.plan, long >= 36 {
+                    CachedAsyncImage(url: NukeImage.thumb(plan, width: 260, quality: 90)) {
+                        $0.resizable()
+                    } placeholder: { arrow }
+                } else {
+                    arrow
+                }
+            }
+            .frame(width: wide, height: long)
+            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+            .rotationEffect(turn)
+            .offset(delta)
+            .frame(width: max(28, long * s + wide * c + 2 * abs(delta.width)),
+                   height: max(28, long * c + wide * s + 2 * abs(delta.height)))
+            .overlay {
+                if named {
+                    Circle().fill(.black).stroke(.white, lineWidth:1).frame(width:5,height:5)
+                }
+            }
+            .opacity(vessel.heardLately ? 1 : 0.55)
+            .contentShape(Rectangle())
         } else { symbol }
     }
     private var symbol: some View {
@@ -430,7 +524,7 @@ struct VesselSheet: View {
         .pageBar(vessel.title, named: named, shares: SharedPage(vessel))
         .accessibilityIdentifier("vessel.sheet")
         .toolbar {
-            if !vessel.pastVisit, vessel.coordinate != nil {
+            if vessel.canMarkIsland {
                 ToolbarItem(placement: .primaryAction) {
                     Button { show(vessel) } label: { Image(systemName: "map") }
                         .accessibilityLabel("Show last reported position").accessibilityIdentifier("vessel.map")
@@ -451,7 +545,15 @@ struct VesselSheet: View {
             Text(vessel.visitLabel).font(.subheadline.weight(.medium)).accessibilityIdentifier("vessel.pastVisit")
         } else {
             VStack(alignment: .leading, spacing: 3) {
-                Text(vessel.signalLabel + " island time").font(.subheadline.weight(.medium))
+                Text(vessel.positionLabel + " island time").font(.subheadline.weight(.medium))
+                if vessel.positionTime != nil, vessel.positionTime != vessel.lastHeard {
+                    Text(vessel.signalLabel).font(.caption).foregroundStyle(.secondary)
+                }
+                if vessel.canMarkIsland, let fix = vessel.coordinate {
+                    Text(String(format: "%.5f° N   %.5f° W", fix.latitude, -fix.longitude)
+                         + (vessel.trueHeading.map { String(format: "   ·   %.0f° true", $0) } ?? ""))
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
                 Text("The yacht may have moved.").font(.caption).foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
@@ -601,7 +703,7 @@ struct VesselRow: View {
         FaceRow(photo: vessel.photoURLs.first, title: vessel.title, turns: vessel.modelURL != nil,
                 lines: [[vessel.length_m.map { "\(Int($0.rounded())) m" }, vessel.yard].compactMap { $0 }.joined(separator: " · "),
                         vessel.pastVisit ? vessel.visitLabel : vessel.seasonsLine ?? "",
-                        vessel.pastVisit ? "" : vessel.signalLabel,
+                        vessel.pastVisit ? "" : vessel.positionLabel,
                         vessel.reported_owner.map { "\(vessel.ownerLabel) \($0)" } ?? ""])
     }
 }
@@ -697,7 +799,7 @@ struct VesselList: View {
                 .accessibilityIdentifier(v.hasRateProfile ? "yachts.profile" : "yachts.row")
             }
             .modifier(PagedList(paged: paged))
-            .searchable(text: $query, placement: paged ? .navigationBarDrawer(displayMode: .always) : .automatic, prompt: "Yacht, former name or yard")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Yacht, former name or yard")
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !vessels.isEmpty && (modelCount > 0 || !past.isEmpty || pastError || choice == .past) {
                     Picker("Yacht models", selection: $choice) {

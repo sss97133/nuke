@@ -185,8 +185,30 @@ final class RemoteImageCache {
         // Another view may have decoded it while this one waited.
         if let hit = cached(url) { return .found(hit) }
         guard !Task.isCancelled else { return .missed }
+        guard let img = await Self.decode(data, longest: url.longest) else { return .gone }
+        decoded.setObject(img, forKey: url as NSURL, cost: cost(of: img))
+        return .found(img)
+    }
+
+    /// Decoding waits on the system's decoder. On Swift's shared threads, one per core, a few waiting pictures stopped every other
+    /// task in the app (2026-12-31: three villa photographs on a three-core phone). Here they can only hold up other pictures.
+    private static let decoder: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "ag.nuke.lofficiel.pictures"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .userInitiated
+        return queue
+    }()
+
+    private static func decode(_ data: Data, longest: Int?) async -> UIImage? {
+        await withCheckedContinuation { done in
+            decoder.addOperation { done.resume(returning: picture(data, longest: longest)) }
+        }
+    }
+
+    private static func picture(_ data: Data, longest: Int?) -> UIImage? {
         let raw: UIImage?
-        if let longest = url.longest, let source = CGImageSourceCreateWithData(data as CFData, nil) {
+        if let longest, let source = CGImageSourceCreateWithData(data as CFData, nil) {
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -197,10 +219,8 @@ final class RemoteImageCache {
         } else {
             raw = UIImage(data: data)
         }
-        guard let raw else { return .gone }
-        let img = raw.preparingForDisplay() ?? raw   // force decode off the draw path
-        decoded.setObject(img, forKey: url as NSURL, cost: cost(of: img))
-        return .found(img)
+        guard let raw else { return nil }
+        return raw.preparingForDisplay() ?? raw   // force decode off the draw path
     }
 
     /// Warm a set of URLs in the background so a page-turn lands on already-cached
