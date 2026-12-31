@@ -136,8 +136,8 @@ enum CarChatFixtures {
         guard let name = url?.lastPathComponent, name.hasPrefix("chat-photo-"), let n = Int(name.dropFirst(11).prefix(1)), n != 4 else { return nil }
         let size = CGSize(width: 360, height: n % 2 == 0 ? 480 : 300)
         return UIGraphicsImageRenderer(size: size).pngData { context in
-            UIColor(red: 0.62, green: 0.1, blue: 0.1, alpha: 1).setFill(); context.fill(CGRect(origin: .zero, size: size))
-            UIColor(white: 0.1, alpha: 1).setFill(); context.fill(CGRect(x: 110, y: size.height / 2 - 65, width: 140, height: 130))
+            UIColor.systemRed.setFill(); context.fill(CGRect(origin: .zero, size: size))
+            UIColor.black.setFill(); context.fill(CGRect(x: 110, y: size.height / 2 - 65, width: 140, height: 130))
             UIColor.systemYellow.setFill(); context.fill(CGRect(x: 40, y: size.height / 2 + 72, width: 280, height: 18))
             ("\(n)" as NSString).draw(at: CGPoint(x: 16, y: 12), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 40), .foregroundColor: UIColor.white])
         }

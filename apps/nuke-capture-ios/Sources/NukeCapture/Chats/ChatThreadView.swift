@@ -194,6 +194,8 @@ private struct ChatPhotos: View {
     private var cells: [String] { ids.filter { !failed.contains($0) && (model.photos[$0] != nil || !looked) } }
     private var shown: [String] { cells.filter { model.photos[$0] != nil } }
     private var picked: [String] { shown.filter { !out.contains($0) } }
+    /// Something is picked, and he has seen every picture he picked.
+    private var ready: Bool { !picked.isEmpty && picked.allSatisfy(seen.contains) }
     /// Only on the page of the car the question is about: from another car's page a tap would put them on the wrong one.
     private var picks: Bool { open && message.detail?.car?.lowercased() == model.vehicleId.lowercased() }
 
@@ -211,12 +213,12 @@ private struct ChatPhotos: View {
             }
             if picks, !shown.isEmpty {
                 Button { answer(picked) } label: {
-                    Text(busy ? "Putting them on the car" : "Put \(picked.count) on this car").frame(maxWidth: .infinity, minHeight: 28)
+                    Text(busy ? "Putting them on the car" : "Put \(picked.count) on this car").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent).disabled(picked.isEmpty || !picked.allSatisfy(seen.contains))
+                .buttonStyle(NukePrimaryButtonStyle()).disabled(!ready).opacity(ready ? 1 : 0.4)
                 .accessibilityIdentifier("chat.photos.put")
-                Button { answer([]) } label: { Text(shown.count == 1 ? "Not this car's" : "None of these").frame(maxWidth: .infinity, minHeight: 28) }
-                    .buttonStyle(.bordered)
+                Button { answer([]) } label: { Text(shown.count == 1 ? "Not this car's" : "None of these").frame(maxWidth: .infinity) }
+                    .buttonStyle(NukeSecondaryButtonStyle())
                     .accessibilityIdentifier("chat.photos.none")
             }
             if let trouble { Label(trouble, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary) }
