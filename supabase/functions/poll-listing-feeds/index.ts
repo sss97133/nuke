@@ -35,12 +35,13 @@ import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";
+import { hagertyArchivePage } from "../_shared/hagertyDoor.ts";
 import { DEALERS, dealerParserVersion, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
 import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
 import { readGatewayBrowserCapture } from "../_shared/gatewayCapture.ts";
 import { fetchMecumFeedUrls } from "../_shared/mecumSearch.ts";
-import { fetchCraigslistFeed } from "./feedFetch.ts";
+import { fetchCraigslistFeed, siteRefusal } from "./feedFetch.ts";
 import { extractCraigslistCanonicalUrls } from "../_shared/urlNormalization.ts";
 import { isGarbageMake } from "../_shared/normalizeVehicle.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
@@ -577,7 +578,7 @@ async function pollArticleHopFeed(supabase: any, feed: any, budget: IntakeBudget
  * listing URLs, ingest unknown ones (capped), and write honest bookkeeping
  * to the feed row. Never throws; every failure lands in last_error.
  */
-async function pollFirecrawlHtmlFeed(
+export async function pollFirecrawlHtmlFeed(
   supabase: any,
   feed: any,
   budget: IntakeBudget,
@@ -733,11 +734,17 @@ async function pollFirecrawlHtmlFeed(
       html = direct.html;
       // A configured parser still has to prove it works, even on a source-empty page.
       confirmedEmptySearch = direct.confirmedEmpty === true && !feed.search_criteria?.listing_url_regex;
+    } else if (feed.source_slug === "hagerty") {
+      // One door for every Hagerty reader: no paid route, and after a refusal no request for 24 hours, by any of them.
+      const { page, stop } = await hagertyArchivePage(supabase, feed.feed_url, { skipCache: true, callerName: "poll-listing-feeds" })
+        .catch((e) => ({ page: { html: null, error: String(e?.message ?? e) }, stop: null }));
+      html = page?.html ?? null;
+      if (!html) fetchErrors.push(stop ? ALLOWANCE_EXHAUSTED : `direct: ${page?.error ?? "empty payload"}`); // a stop is a deferral
     } else {
-      // Server-rendered sources (KSL, Hagerty, ClassicCars) carry their listing
+      // Server-rendered sources (KSL, ClassicCars) carry their listing
       // links in plain HTML — fetching them through Firecrawl works but spends
       // credits for nothing. prefer_direct_fetch=true tries the free direct
-      // fetch first; Firecrawl below remains the fallback either way.
+      // fetch first; Firecrawl below remains the fallback for a page that did not load.
       if (feed.search_criteria?.prefer_direct_fetch === true) {
         try {
           const direct = await archiveFetch(feed.feed_url, {
@@ -745,11 +752,15 @@ async function pollFirecrawlHtmlFeed(
             skipCache: true,
             useFirecrawl: false,
             includeMarkdown: false,
+            directFetchOptions: { stopOnRefusal: true },
             callerName: "poll-listing-feeds",
           });
           html = direct.html;
           if (!html && direct.error)
             fetchErrors.push(`direct-first: ${direct.error}`);
+          // A refusal is final: not asked again, and not by the paid route. KSL alone has an allowance of its own for that (below).
+          const refusal = html || feed.source_slug === "ksl" ? null : siteRefusal(direct);
+          if (refusal) return await failFeed(refusal);
         } catch (err: any) {
           fetchErrors.push(`direct-first: ${err?.message || String(err)}`);
         }
@@ -918,9 +929,10 @@ async function pollFirecrawlHtmlFeed(
         supabase.from("vehicles").select("listing_url").in("listing_url", chunk),
         supabase
           .from("import_queue")
-          .select(nativeDealer || nativeCc ? "listing_url, status, vehicle_id, attempts, max_attempts, next_attempt_at, failure_category, error_message, processed_at, raw_data" : "listing_url, status, vehicle_id, attempts, max_attempts, next_attempt_at, failure_category, processed_at")
+          .select(nativeDealer || nativeCc ? "listing_url, status, vehicle_id, attempts, max_attempts, next_attempt_at, failure_category, error_message, processed_at, raw_data" : "listing_url, status, vehicle_id, attempts, max_attempts, next_attempt_at, failure_category, processed_at, vin_held_by:revision_detail->>vin_held_by_vehicle_id")
           .in("listing_url", chunk)
-          .in("status", ["complete", "skipped", "failed"]),
+          // A lot in revision is known too. Without its row it read as new and was asked for again every day.
+          .in("status", nativeDealer || nativeCc ? ["complete", "skipped", "failed"] : ["complete", "skipped", "failed", "revision"]),
       ]);
       return { known, ledgered };
     }));

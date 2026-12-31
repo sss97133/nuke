@@ -14,6 +14,7 @@ import { OnboardingSlideshow } from '../onboarding/OnboardingSlideshow';
 import type { GalleryFilter } from '../../pages/vehicle-profile/VehicleProfileContext';
 import { isPhotoOfDay } from '../../pages/vehicle-profile/vehicleDays';
 import { isRelatedFieldImage, useVehicleImageEvidence } from '../../pages/vehicle-profile/hooks/useVehicleImageEvidence';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 /** Profile toolbar mode: maps to viewMode + groupBySource + chronologicalMode */
 export type GalleryViewMode = 'ZONES' | 'GRID' | 'FULL' | 'INFO' | 'SESSIONS' | 'CATEGORY' | 'CHRONO' | 'SOURCE';
@@ -1261,7 +1262,7 @@ const ImageGallery = ({
     try {
       // Avoid duplicates: fetch existing urls for this vehicle
       const { data: existingRows, error: existingErr } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('image_url')
         .eq('vehicle_id', vehicleId)
         .not('is_document', 'is', true)
@@ -2017,7 +2018,7 @@ const ImageGallery = ({
           } : undefined),
           // Count duplicates filtered out (for "dupes removed" display)
           reads.duplicates ??= Promise.resolve(supabase
-            .from('vehicle_images')
+            .from(VEHICLE_IMAGES_READ)
             .select('id', { count: 'exact', head: true })
             .eq('vehicle_id', vehicleId)
             .eq('is_duplicate', true)

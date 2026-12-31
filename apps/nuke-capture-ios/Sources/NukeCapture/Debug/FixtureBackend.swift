@@ -346,7 +346,7 @@ enum FixtureBackend {
         // Their _v1 suffix does not match the generic _read classifier.
         "profile_vehicle_relationships_read_v1", "profile_labor_read_v1", "profile_money_read_v1",
         // A vehicle's log book (20261120100000_vehicle_bound_statements.sql): a STABLE reader.
-        "vehicle_statements", "vehicle_working_concepts", "vehicle_working_concept_media",
+        "vehicle_statements", "vehicle_owner_words", "vehicle_working_concepts", "vehicle_working_concept_media",
         // The labor appraisal by segment (VehicleLaborAppraisalSection): a STABLE reader.
         "vehicle_labor_appraisal", "vehicle_card_foil",
         // The sources behind a labor segment (LaborSegmentSourcesBlock): a STABLE reader.
@@ -426,6 +426,7 @@ enum FixtureBackend {
             return ResearchPhotoFixtures.imageRow(url)
         }
         if let rows = AgentFixtures.rows(url) { return rows }
+        if let rows = CarChatFixtures.photoRows(url) { return rows }
         if scenario.hasPrefix("zip-area-"), path == "/functions/v1/map-vehicles" { return zipAreaPage(request) }
         if scenario == "zip-search-controls", path == "/functions/v1/map-vehicles" {
             guard let data = FixtureURLProtocol.body(of: request),
@@ -1006,6 +1007,7 @@ enum FixtureBackend {
             return ok(GarageCardFixtures.profileRead(args["p_vehicle_id"] as? String ?? ""))
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
+        case "vehicle_owner_words": return ok("[]")
         case "card_print_credit": return CardImprintFixtures.receipt(args)
         case "vehicle_card_foil": return ok("[]")
         case "vehicle_card_face" where ProcessInfo.processInfo.environment["NUKE_FIXTURE_CARD_CLAIMS"] == "1":
@@ -1496,6 +1498,10 @@ final class FixtureURLProtocol: URLProtocol, @unchecked Sendable {
         }
         if let (bytes, mime) = WorkingConceptFixtures.asset(request.url) {
             deliver(status: 200, data: bytes, contentType: mime)
+            return
+        }
+        if let png = CarChatFixtures.picture(request.url) {
+            deliver(status: 200, data: png, contentType: "image/png")
             return
         }
         if let pdf = CarChatFixtures.file(request.url) {

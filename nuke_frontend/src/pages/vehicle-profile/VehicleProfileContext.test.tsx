@@ -109,7 +109,7 @@ beforeEach(() => {
         return json({ message: 'Fixture refuses live functions' }, 403);
       }
       if (request.method !== 'GET' && request.method !== 'HEAD'
-        && !(request.method === 'POST' && ['/rest/v1/rpc/get_vehicle_profile_data', '/rest/v1/rpc/vehicle_profile_read'].includes(path))) {
+        && !(request.method === 'POST' && ['/rest/v1/rpc/get_vehicle_profile_data', '/rest/v1/rpc/vehicle_profile_read', '/rest/v1/rpc/vehicle_timeline_rows'].includes(path))) {
         return json({ code: '42501', message: 'Fixture refuses all writes and functions' }, 403);
       }
       const response = reply(request);
@@ -221,7 +221,7 @@ it('ignores an old functional photo-session append after the next vehicle has lo
   expect(current.timelineEvents.map(event => event.id)).toEqual([`${b}-event`]);
 });
 
-it.each(['timeline_events', 'image_sets'])('ignores obsolete direct %s supplementation after an RPC without timeline data', async table => {
+it.each(['rpc/vehicle_timeline_rows', 'image_sets'])('ignores obsolete direct %s supplementation after an RPC without timeline data', async table => {
   const old = deferred();
   reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a)
     ? json({ ...profile(a), timeline_events: undefined })
@@ -235,7 +235,7 @@ it('keeps a late direct timeline response out of a newer reload of the same UUID
   const old = deferred(); let reads = 0;
   reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a)
     ? json({ ...profile(a), timeline_events: ++reads === 1 ? undefined : [{ id: 'latest-event' }] })
-    : endpoint(request, 'timeline_events', a) ? old.promise : undefined;
+    : endpoint(request, 'rpc/vehicle_timeline_rows', a) ? old.promise : undefined;
   await render();
   await act(async () => current.reloadVehicle());
   await release(old, json([{ id: 'obsolete-direct-event', event_date: '2026-10-03' }]));
@@ -333,7 +333,7 @@ it.each(['denied', 'missing'])('lets a current %s fallback settle without revivi
 it('keeps the current fallback vehicle, direct timeline, hero and auction pulse useful', async () => {
   reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', b) ? json({ vehicle: null })
     : endpoint(request, 'vehicles', b) ? json({ id: b, is_public: true, model: 'Current fallback', observation_count: 19 })
-    : endpoint(request, 'timeline_events', b) ? json([{ id: 'current-direct-event', event_date: '2026-10-01' }])
+    : endpoint(request, 'rpc/vehicle_timeline_rows', b) ? json([{ id: 'current-direct-event', event_date: '2026-10-01' }])
     : endpoint(request, 'work_sessions', b) ? json([{ id: 'current-work', session_date: '2026-10-02', title: 'Inspection' }])
     : endpoint(request, 'image_sets', b) ? json([{ id: 'current-photo-session', session_start: '2026-10-03T00:00:00Z' }]) : undefined;
   await render(); await visit(b);
@@ -1132,3 +1132,21 @@ describe('the reread after a load', () => {
     expect(rereads()).toBe(1); // the reread settled it
   });
 });
+
+it.each([['a visitor', null], ['a signed-in person', { user: { id: 'person' }, access_token: 'token' }]])(
+  'opens no database channel for %s, and reads the photos again only when a signed-in person comes back after a minute', async (_who, session) => {
+    vi.mocked(fixture.client.auth.getSession).mockResolvedValue({ data: { session }, error: null } as any);
+    await render();
+    expect(current.vehicle?.id).toBe(a);
+    let state = 'visible'; vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state as DocumentVisibilityState);
+    const turn = (to: string, ms = 0) => act(async () => { state = to; document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(ms); });
+    await turn('visible', 2_000);
+    const photoReads = () => requests.filter(request => endpoint(request, 'vehicle_images', a)).length;
+    const before = photoReads();
+    await turn('hidden', 5_000); await turn('visible');
+    expect(photoReads()).toBe(before);
+    await turn('hidden', 61_000); await turn('visible');
+    expect(photoReads() > before).toBe(session !== null);
+    expect(current.loading).toBe(false);
+    expect(fixture.client.channel).not.toHaveBeenCalled();
+  });

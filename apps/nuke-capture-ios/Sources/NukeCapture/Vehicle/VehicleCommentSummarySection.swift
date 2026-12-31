@@ -118,33 +118,101 @@ extension CommentSummary {
     }
 }
 
+/// What one person who had the car says about it in a public auction comment: who and when in the server's words, then
+/// their own sentence. A claim as said, not a proven owner. Reader: `vehicle_owner_words`, the one the web page reads.
+struct OwnerWords: Decodable, Identifiable {
+    let claim_id: String
+    let who: String
+    let years: String?
+    let words: String
+    let author: String?
+    let said_at: String?
+    let url: String?
+    let comment_text: String?
+    var id: String { claim_id }
+
+    var heading: String { [who, years].compactMap { $0 }.joined(separator: ", ") }
+    /// The whole comment, when it says more than the sentence.
+    var whole: String? {
+        guard let text = comment_text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+              text != words.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return text
+    }
+
+    static func load(vehicleId: String, client: SupabaseClient = SupabaseService.client) async throws -> [OwnerWords] {
+        try await client.rpc("vehicle_owner_words", params: ["p_vehicle_id": vehicleId]).execute().value
+    }
+}
+
 struct VehicleCommentSummarySection: View {
     let summary: CommentSummary?
+    var said: [OwnerWords] = []
+
+    /// A summary with nothing to show is no summary.
+    private var shown: CommentSummary? {
+        guard let summary, !summary.quotes.isEmpty || !summary.concerns.isEmpty else { return nil }
+        return summary
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let summary, !summary.quotes.isEmpty || !summary.concerns.isEmpty {
+            if shown != nil || !said.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Label("Comment summary", systemImage: "text.bubble")
                         Spacer()
-                        if let n = summary.comment_count { Text("\(n) comments").foregroundStyle(.secondary) }
+                        if let n = shown?.comment_count { Text("\(n) comments").foregroundStyle(.secondary) }
                     }.font(.caption)
-                    Text(summary.provenance ?? "Stored interpretation. Model, date and input count were not recorded.")
-                        .font(.caption2).foregroundStyle(.secondary)
-                    if !summary.quotes.isEmpty {
-                        Text("What commenters wrote").font(.caption.weight(.semibold))
-                        ForEach(summary.quotes) { quote in
-                            if quote.author != nil { QuoteRow(quote: quote) } else { Text(quote.quote).font(.subheadline) }
-                        }
+                    if !said.isEmpty {
+                        Text("People who had this car, in their words").font(.caption.weight(.semibold))
+                        ForEach(said) { OwnerWordsRow(said: $0) }
                     }
-                    if !summary.concerns.isEmpty {
-                        Text("Concerns the model read in the comments · not verified").font(.caption.weight(.semibold))
-                        ForEach(summary.concerns, id: \.self) { Text($0).font(.subheadline) }
+                    if let summary = shown {
+                        Text(summary.provenance ?? "Stored interpretation. Model, date and input count were not recorded.")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        if !summary.quotes.isEmpty {
+                            Text("What commenters wrote").font(.caption.weight(.semibold))
+                            ForEach(summary.quotes) { quote in
+                                if quote.author != nil { QuoteRow(quote: quote) } else { Text(quote.quote).font(.subheadline) }
+                            }
+                        }
+                        if !summary.concerns.isEmpty {
+                            Text("Concerns the model read in the comments · not verified").font(.caption.weight(.semibold))
+                            ForEach(summary.concerns, id: \.self) { Text($0).font(.subheadline) }
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+            }
+        }
+    }
+}
+
+/// One person's words: tap to read the whole comment, on this screen. The sentence gives way to it, so nothing is said twice.
+private struct OwnerWordsRow: View {
+    let said: OwnerWords
+    @State private var open = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text([said.author.map { "@\($0)" }, CommentSummary.day(said.said_at)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                if let whole = said.whole { Text(whole).font(.footnote) }
+                if let raw = said.url, raw.hasPrefix("https://"), let url = URL(string: raw) {
+                    Link("Source: comment on the listing", destination: url).font(.caption2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 4)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                // The label is a button's: without a color of its own its second line takes the tint.
+                Text(said.heading).font(.caption).foregroundStyle(Color.secondary)
+                if !open || said.whole == nil {
+                    Text(said.words).font(.subheadline).multilineTextAlignment(.leading).foregroundStyle(Color.primary)
+                }
             }
         }
     }

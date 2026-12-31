@@ -38,6 +38,14 @@ struct VehicleRelationshipsRead: Decodable {
 
 struct LaborRead: Decodable {
     struct Status: Decodable { let sessions: Int?; let minutes: Int? }
+    /// The visits that ended in one year, where the car was. `minutes` is nil in a year nobody timed.
+    struct Year: Decodable, Equatable, Identifiable {
+        let year: Int
+        let sessions: Int
+        let minutes: Int?
+        let vehicles: Int
+        var id: Int { year }
+    }
     struct Basis: Decodable {
         let hours: Double?
         let minutes: Int?
@@ -47,6 +55,7 @@ struct LaborRead: Decodable {
         let last_day: String?
         let sessions_without_duration: Int?
         let by_status: [String: Status]?
+        let by_year: [Year]?
         let confidence: Double?
     }
     let owner_confirmed: Basis?
@@ -154,12 +163,11 @@ enum LaborCopy {
         return "\(hours(h)) inferred"
     }
 
-    /// "1,910 sessions · 111 vehicles · last 2026-06-20".
+    /// "1,910 sessions on 111 vehicles · last 2026-06-20": the vehicles worked on, which is another count than the collection's.
     static func inferredDetail(_ r: LaborRead) -> String? {
         guard let b = r.inferred else { return nil }
-        let parts = [b.sessions.map { NukeDisplay.count($0, "session") },
-                     b.vehicles.map { NukeDisplay.count($0, "vehicle") },
-                     b.last_day.map { "last \($0)" }].compactMap { $0 }
+        let work = [b.sessions.map { NukeDisplay.count($0, "session") }, b.vehicles.map { NukeDisplay.count($0, "vehicle") }].compactMap { $0 }
+        let parts = [work.isEmpty ? nil : work.joined(separator: " on "), b.last_day.map { "last \($0)" }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -168,6 +176,21 @@ enum LaborCopy {
         guard let b = r.owner_confirmed, let s = b.sessions, s > 0 else { return nil }
         let who = isOwn ? "confirmed by you" : "owner-confirmed"
         return [b.hours.map { "\(hours($0)) \(who)" } ?? who, NukeDisplay.count(s, "session")].joined(separator: " · ")
+    }
+
+    /// Every year from the first to the last with work on record, so a year without any is a gap that shows. Empty while the
+    /// reader brings no years.
+    static func years(_ b: LaborRead.Basis?) -> [LaborRead.Year] {
+        let known = Dictionary((b?.by_year ?? []).map { ($0.year, $0) }, uniquingKeysWith: { first, _ in first })
+        guard let first = known.keys.min(), let last = known.keys.max() else { return [] }
+        return (first...last).map { known[$0] ?? LaborRead.Year(year: $0, sessions: 0, minutes: nil, vehicles: 0) }
+    }
+
+    /// "562 sessions · 53 vehicles · 223h"; without hours in a year nobody timed.
+    static func yearLine(_ y: LaborRead.Year) -> String {
+        guard y.sessions > 0 else { return "nothing on record" }
+        return [NukeDisplay.count(y.sessions, "session"), NukeDisplay.count(y.vehicles, "vehicle"),
+                y.minutes.map { hours(Double($0) / 60) }].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -203,7 +226,7 @@ enum MoneyCopy {
 
     static func usd(_ x: Double) -> String { x.formatted(.currency(code: "USD").precision(.fractionLength(0))) }
 
-    /// "$348,650 in · $267,098 out · trusted rows"; nil when no trusted USD flow.
+    /// "$3,000 in · $1,901 out · trusted rows"; nil when no trusted USD flow.
     static func flowLine(_ s: Summary) -> String? {
         let parts = [s.inUSD.map { "\(usd($0)) in" }, s.outUSD.map { "\(usd($0)) out" }].compactMap { $0 }
         return parts.isEmpty ? nil : (parts + ["trusted rows"]).joined(separator: " · ")
@@ -291,7 +314,7 @@ struct BuilderHistorySection: View {
                     Text(detail).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if v.perYear.count > 1 { VehicleYearStrip(perYear: v.perYear) }
+                if v.perYear.count > 1 { YearStrip(perYear: v.perYear, label: "New vehicles per year of first evidence") }
             }
             .frame(maxWidth: .infinity, minHeight: NukeSize.minTap, alignment: .leading)
             .contentShape(Rectangle())
@@ -321,6 +344,10 @@ struct BuilderHistorySection: View {
                     if LaborCopy.inferredHeadline(labor) != nil, let c = LaborCopy.confirmedLine(labor, isOwn: isOwn) {
                         Text(c).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     }
+                    let years = LaborCopy.years(labor.inferred ?? labor.owner_confirmed)
+                    if years.count > 1 {
+                        YearStrip(perYear: years.map { .init(year: $0.year, n: $0.sessions) }, label: "Work sessions per year").padding(.top, 3)
+                    }
                 }
                 .padding(.vertical, 2)
             }
@@ -347,9 +374,10 @@ struct BuilderHistorySection: View {
     }
 }
 
-/// New vehicles per year of first evidence: small bars, the year under the first and last.
-struct VehicleYearStrip: View {
+/// A count for each year: small bars, the year under the first and last. `label` says what is counted.
+struct YearStrip: View {
     let perYear: [VehicleTimeline.YearCount]
+    let label: String
 
     var body: some View {
         let peak = max(perYear.map(\.n).max() ?? 1, 1)
@@ -371,7 +399,7 @@ struct VehicleYearStrip: View {
             .font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("New vehicles per year of first evidence")
+        .accessibilityLabel(label)
         .accessibilityValue(perYear.map { "\($0.year): \($0.n)" }.joined(separator: ", "))
     }
 }
@@ -385,6 +413,12 @@ struct LaborDetailView: View {
         List {
             basisSection(isOwn ? "Confirmed by you" : "Owner-confirmed", read.owner_confirmed)
             basisSection("Inferred", read.inferred)
+            let years = LaborCopy.years(read.inferred ?? read.owner_confirmed)
+            if years.count > 1 {
+                Section("By year") {
+                    ForEach(years) { y in LabeledContent(String(y.year)) { Text(LaborCopy.yearLine(y)).monospacedDigit() } }
+                }
+            }
             if let rule = read.rule {
                 Section { Text(rule).font(.caption).foregroundStyle(.secondary) } header: { Text("How this is computed") }
             }

@@ -48,10 +48,27 @@ enum NukeImage {
             return URL(string: "\(Config.supabaseURL.absoluteString)/storage/v1/render/image/public/vehicle-photos/\(path)?width=\(width)&quality=\(quality)&resize=contain")
         }
         // Bring a Trailer's CDN resizes on ?w=; a bare original is a 2048-wide, ~11 MB decode for a
-        // 64-point cell. Other CDNs pass through as-is (the render service can't transcode them).
-        if let u = URL(string: raw), let host = u.host?.lowercased(),
-           host == "bringatrailer.com" || host.hasSuffix(".bringatrailer.com"), u.query == nil {
-            return URL(string: raw + "?w=\(width)")
+        // 64-point cell. Its board stores a 470x318 server crop, so known resize keys are replaced; any other query
+        // is left alone. Other CDNs pass through as-is (the render service can't transcode them).
+        if var parts = URLComponents(string: raw), let host = parts.host?.lowercased(),
+           host == "bringatrailer.com" || host.hasSuffix(".bringatrailer.com"),
+           Set((parts.queryItems ?? []).map(\.name)).isSubset(of: ["w", "h", "crop", "resize", "fit", "quality"]) {
+            parts.queryItems = [URLQueryItem(name: "w", value: String(width))]
+            return parts.url
+        }
+        // Other houses' own sizes, checked 2026-12-30. Collecting Cars resizes on ?w= (a lead photo is 1 to 4 MB bare,
+        // about 75 KB at 600). Purple Wave keeps a 2048-wide copy under hires/ beside its 758-wide one (24 of 24 lots).
+        // Craigslist's 600x450 photo also exists at 1200x900 (35 of 35 posts).
+        if let u = URL(string: raw), u.query == nil, u.fragment == nil {
+            switch u.host?.lowercased() {
+            case "images.collectingcars.com":
+                return URL(string: raw + "?w=\(width)")
+            case "d323w7klwy72q3.cloudfront.net" where width > 758 && u.path.hasPrefix("/i/a/") && !u.path.contains("/hires/"):
+                return u.deletingLastPathComponent().appendingPathComponent("hires").appendingPathComponent(u.lastPathComponent)
+            case "images.craigslist.org" where width > 600 && raw.hasSuffix("_600x450.jpg"):
+                return URL(string: raw.dropLast("_600x450.jpg".count) + "_1200x900.jpg")
+            default: break
+            }
         }
         // Basta (the auction houses' asset CDN) sends originals up to 8,000 px wide and resizes on ?width=
         // (measured 2026-12-04: one lot photo 707 KB bare, 56 KB at width=600).
@@ -84,7 +101,7 @@ final class RemoteImageCache {
         #if DEBUG
         if FixtureBackend.isActive && (FixtureBackend.scenario == "browse-finds" || FixtureBackend.scenario == "source-inspection" ||
             (FixtureBackend.scenario == "garage-cards" && ProcessInfo.processInfo.environment["NUKE_FIXTURE_GARAGE_ACTIVITY"] != nil) ||
-            (FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage) || AgentFixtures.isOn) {
+            (FixtureBackend.scenario == "research-photo" && !ResearchPhotoFixtures.usesPublicImage) || AgentFixtures.isOn || CarChatFixtures.hasPhotos) {
             cfg.protocolClasses = [FixtureURLProtocol.self]
         }
         #endif

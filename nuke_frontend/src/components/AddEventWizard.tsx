@@ -334,9 +334,7 @@ const AddEventWizard: React.FC<AddEventWizardProps> = ({
               { user_id: currentUser?.id, role: 'photographer', weight: 1, source: 'wizard_upload' }
             ],
             creator_info: {
-              user_id: currentUser?.id,
-              email: currentUser?.email,
-              name: currentUser?.name,
+              user_id: currentUser?.id, // the account alone: a timeline row can be public, and a name or an e-mail address in it would be too
               created_via: 'metadata_wizard',
               timestamp: new Date().toISOString()
             }

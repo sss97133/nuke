@@ -13,7 +13,7 @@ Deno.env.set('FIRECRAWL_API_KEY', 'fixture');
 
 const VIN = '1ABCD12E3FG100001', DEAD = '22222222-2222-4222-8222-222222222222';
 const url = 'https://www.ebay.com/itm/123456789012';
-const html = `<h1 class="x-item-title__mainTitle"><span class="ux-textspans">2015 Chevrolet Corvette Coupe</span></h1>
+let html = `<h1 class="x-item-title__mainTitle"><span class="ux-textspans">2015 Chevrolet Corvette Coupe</span></h1>
 <p>VIN: ${VIN}</p><div class="x-price-primary"><span class="ux-textspans">US $8,500.00</span></div>
 ${Array.from({ length: 12 }, (_, i) => `<img src="https://i.ebayimg.com/images/g/fixture${i}AAA/s-l1600.jpg">`).join('')}`;
 const gone = { id: DEAD, year: 2015, make: 'Chevrolet', model: 'Corvette', status: 'inactive', deleted_at: '2026-03-10T00:00:00Z' };
@@ -55,4 +55,15 @@ test('a page whose own vehicle is deleted is refused and filed; no vehicle, even
   const r = await read();
   assertEquals([r.status, reasons()], [500, ['lot_on_deleted_vehicle']], JSON.stringify(r.body));
   assertEquals(db.writes.filter((w) => ['vehicles', 'vehicle_events', 'vehicle_observations', 'vehicle_images'].includes(w.table)), []);
+});
+
+test('a page without a price leaves the stored one: no empty price is sent to a car that exists', async () => {
+  const full = html, LIVE = '11111111-1111-4111-8111-111111111111';
+  html = html.replace(/<div class="x-price-primary">.*<\/div>/, '');
+  try {
+    db = fakeVehicleDb([{ id: LIVE, year: 2015, make: 'Chevrolet', model: 'Corvette', vin: VIN, sale_price: 21000, mileage: 30000 }]);
+    const r = await read(), sent = db.writes.filter((w) => w.table === 'vehicles').flatMap((w) => Object.keys(w.values));
+    assertEquals([r.status, r.body.vehicle_id, db.vehicles[0].sale_price, db.vehicles[0].mileage], [200, LIVE, 21000, 30000], JSON.stringify(r.body));
+    assertEquals([sent.includes('updated_at'), sent.includes('sale_price')], [true, false]);
+  } finally { html = full; }
 });

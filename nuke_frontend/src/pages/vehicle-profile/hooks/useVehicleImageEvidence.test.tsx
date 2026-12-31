@@ -6,7 +6,6 @@ import { expect, it, vi } from 'vitest';
 import { useVehicleImageEvidence } from './useVehicleImageEvidence';
 
 const fixture = vi.hoisted(() => ({ fail: true, rpc: vi.fn() }));
-vi.mock('../../../lib/vehicleImageColumns', () => ({ vehicleImageGallerySource: async () => 'vehicle_images' }));
 vi.mock('../../../lib/supabase', () => ({ supabase: {
   rpc: fixture.rpc,
   from: () => {

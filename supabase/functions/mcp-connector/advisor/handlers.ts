@@ -1,4 +1,5 @@
 // Read-only handlers for the Nuke Asset Advisor surface.
+import { WITHHELD_NOTE } from "../withheldEstimate.ts";
 import { assetIdProblem, effectiveListingStatus } from "./asset_status.ts";
 import { rankFindResults } from "./find_rank.ts";
 import {
@@ -46,7 +47,6 @@ import {
 import { rankBudgetOptions, budgetEnvelope, type SegmentStat, type MarketSignal } from "./budget.ts";
 import { cohortTrend } from "./market_position.ts";
 import { observationIsPublic } from "./public.ts";
-import { readEstimateCurrent } from "../../_shared/nukeEstimateCurrent.ts";
 
 /** Minimal PostgREST-shaped client used by advisor handlers (avoids pulling supabase-js types into Deno tests). */
 // deno-lint-ignore no-explicit-any
@@ -158,10 +158,11 @@ async function priceFacts(sb: AdvisorDb, vid: string) {
   const { data } = await sb.rpc("vehicle_price_facts", { p_vehicle_ids: [vid] });
   const r = Array.isArray(data) ? data[0] : null;
   if (!r) return null;
+  const modeled = r.price_kind === "estimate"; // the only price is the withheld model estimate
   return {
-    kind: r.price_kind,
-    amount: r.price_amount,
-    as_of: r.price_as_of,
+    kind: modeled ? null : r.price_kind,
+    amount: modeled ? null : r.price_amount,
+    as_of: modeled ? null : r.price_as_of,
     live: r.price_live,
     outcome: r.outcome,
     sold: r.sold_basis
@@ -169,9 +170,7 @@ async function priceFacts(sb: AdvisorDb, vid: string) {
       : null,
     ask: r.ask_amount != null ? { amount: r.ask_amount, as_of: r.ask_as_of } : null,
     bid: r.bid_amount != null ? { amount: r.bid_amount, on: r.bid_on, from: r.bid_from } : null,
-    estimate: r.estimate_amount != null
-      ? { amount: r.estimate_amount, confidence: r.estimate_confidence, as_of: r.estimate_as_of }
-      : null,
+    estimate: null, // ../withheldEstimate.ts
     source_url: r.source_url as string | null,
   };
 }
@@ -1021,7 +1020,7 @@ async function handleFindAsset(
 
   const sb = deps.sb();
   const selectCols =
-    "id, year, make, model, trim, vin, sale_price, mileage, primary_image_url, listing_url, bat_auction_url, nuke_estimate, location, auction_source, canonical_platform, sale_date, bat_sale_date, auction_end_date, updated_at, created_at, status, deleted_at, merged_into_vehicle_id";
+    "id, year, make, model, trim, vin, sale_price, mileage, primary_image_url, listing_url, bat_auction_url, location, auction_source, canonical_platform, sale_date, bat_sale_date, auction_end_date, updated_at, created_at, status, deleted_at, merged_into_vehicle_id";
 
   // Prefer indexed equality paths. Full-text on VIN/URL tokens times out on the live fleet.
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1410,7 +1409,6 @@ async function handleGetAsset(
       "id, vin, year, make, model, trim, series, body_style, engine_type, engine_displacement, " +
         "transmission, drivetrain, color, interior_color, mileage, " +
         "canonical_platform, status, " +
-        "nuke_estimate, nuke_estimate_confidence, " +
         "primary_image_url, image_count, observation_count, " +
         "description, location, city, state, country, " +
         "listing_url, bat_auction_url, created_at, updated_at, " +
@@ -1518,27 +1516,7 @@ async function handleGetAsset(
     );
   }
 
-  if (price?.estimate) {
-    const conf = resolveClaimConfidence(price.estimate.confidence, null);
-    claims.push(
-      recordedClaim("nuke_estimate", price.estimate.amount, {
-        confidence: conf.confidence != null ? Math.min(conf.confidence, 0.6) : null,
-        confidence_basis: conf.confidence != null ? "estimate_model" : "none",
-        citations: [
-          emptyCitation({
-            source_name: "Nuke Estimate",
-            source_url: price.source_url || listingCit.source_url,
-            observation_id: null,
-            event_time: price.estimate.as_of ? String(price.estimate.as_of) : null,
-            ingested_at: price.estimate.as_of ? String(price.estimate.as_of) : null,
-            is_superseded: false,
-          }),
-        ],
-      }),
-    );
-  } else {
-    claims.push(notRecordedClaim("nuke_estimate", { checked_sources: ["vehicle_price_facts", "nuke_estimates"] }));
-  }
+  claims.push(notRecordedClaim("nuke_estimate", { note: WITHHELD_NOTE }));
 
   // History + coverage folded in (no separate tools on this surface).
   const [{ data: events }, { count: eventCount }, { count: imageCount }] = await Promise.all([
@@ -1968,23 +1946,14 @@ async function handleValueAsset(
   const { data: vehicle } = await sb
     .from("vehicles")
     .select(
-      "id, year, make, model, mileage, nuke_estimate, nuke_estimate_confidence, listing_url, bat_auction_url, canonical_platform, sale_date, bat_sale_date, auction_end_date, updated_at, created_at",
+      "id, year, make, model, mileage, listing_url, bat_auction_url, canonical_platform, sale_date, bat_sale_date, auction_end_date, updated_at, created_at",
     )
     .eq("id", vid)
     .maybeSingle();
   if (!vehicle) return err("Asset not found", "value_asset");
 
-  // The stored estimate, the car's own price and its comparables need only the vehicle, so they are read together.
-  const [{ data: estimates }, currentEstimate, price, { comps, pool: compsPool, excluded, lookup: compsLookup }] = await Promise.all([
-    sb
-      .from("nuke_estimates")
-      .select(
-        "estimated_value, value_low, value_high, confidence_score, deal_score, heat_score, price_tier, calculated_at, methodology",
-      )
-      .eq("vehicle_id", vid)
-      .order("calculated_at", { ascending: false })
-      .limit(1),
-    readEstimateCurrent(sb, vid),
+  // The car's own price and its comparables need only the vehicle, so they are read together.
+  const [price, { comps, pool: compsPool, excluded, lookup: compsLookup }] = await Promise.all([
     priceFacts(sb, vid),
     resolveSoldComps(deps, {
       asset_id: vid,
@@ -1995,7 +1964,7 @@ async function handleValueAsset(
     }, override),
   ]);
   // deno-lint-ignore no-explicit-any
-  const est: any = currentEstimate ?? estimates?.[0] ?? null;
+  const est: any = null; // the stored model estimate is withheld (../withheldEstimate.ts); the value comes from confirmed sales
   const subjectMileage = override.subjectMileage != null
     ? override.subjectMileage
     : typeof vehicle.mileage === "number" ? vehicle.mileage as number : null;
@@ -2016,7 +1985,7 @@ async function handleValueAsset(
   const p75 = percentile(soldPrices, 0.75);
   const maxComp = soldPrices.length ? soldPrices[soldPrices.length - 1]! : null;
 
-  const storedEstimate = est?.estimated_value ?? price?.estimate?.amount ?? null;
+  const storedEstimate = est?.estimated_value ?? null;
   const storedLow = est?.value_low ?? null;
   const storedHigh = est?.value_high ?? null;
 
@@ -2049,7 +2018,7 @@ async function handleValueAsset(
   const MIN_COMPS = VALUATION_THRESHOLDS.minComps;
   const STALE_DAYS = VALUATION_THRESHOLDS.staleDays;
   // A stale stored estimate, or one outside the confirmed-comps range, never wins over the comps.
-  const storedCalcAt = est?.calculated_at ?? price?.estimate?.as_of ?? null;
+  const storedCalcAt = est?.calculated_at ?? null;
   const storedStale = valuePoint != null && (storedCalcAt == null || isStaleVerified(storedCalcAt, STALE_DAYS));
   const minComp = soldPrices.length ? soldPrices[0]! : null;
   const storedOutside = valuePoint != null && soldPrices.length >= MIN_COMPS && minComp != null && maxComp != null &&
@@ -2191,7 +2160,7 @@ async function handleValueAsset(
     estimateSource = "recent_same_asset_sale";
   }
 
-  const calculatedAt = est?.calculated_at ?? price?.estimate?.as_of ?? price?.sold?.on ?? null;
+  const calculatedAt = est?.calculated_at ?? price?.sold?.on ?? null;
   const estimateStale = estimateSource === "nuke_estimates" &&
     (isStaleVerified(calculatedAt, STALE_DAYS) || soldPrices.length < MIN_COMPS);
   if (estimateStale) flags.push(soldPrices.length < MIN_COMPS ? "thin_comp_set" : "estimate_older_than_180d");
@@ -2219,7 +2188,7 @@ async function handleValueAsset(
 
   if (valuePoint != null) {
     const conf = resolveClaimConfidence(
-      est?.confidence_score ?? price?.estimate?.confidence ?? (soldPrices.length >= 5 ? 70 : 45),
+      est?.confidence_score ?? (soldPrices.length >= 5 ? 70 : 45),
       null,
     );
     let confVal = estimateSource === "sold_comps_median" ? CONFIDENCE_CAP : Math.min(conf.confidence ?? 0.5, CONFIDENCE_CAP);
@@ -2263,7 +2232,7 @@ async function handleValueAsset(
   } else {
     claims.push(
       notRecordedClaim("estimated_value", {
-        checked_sources: ["nuke_estimates", "vehicle_price_facts", "get_comps_combined"],
+        checked_sources: ["vehicle_price_facts", "get_comps_combined"],
         ...(noEstimateReason ? { note: noEstimateReason } : {}),
       }),
     );
@@ -2497,14 +2466,14 @@ async function handleGetCoverage(
   const { data: vehicle, error } = await sb
     .from("vehicles")
     .select(
-      "id, vin, year, make, model, trim, body_style, color, interior_color, mileage, engine_type, transmission, drivetrain, description, sale_price, listing_url, bat_auction_url, image_count, observation_count, data_quality_score, nuke_estimate, canonical_platform, updated_at, created_at",
+      "id, vin, year, make, model, trim, body_style, color, interior_color, mileage, engine_type, transmission, drivetrain, description, sale_price, listing_url, bat_auction_url, image_count, observation_count, data_quality_score, canonical_platform, updated_at, created_at",
     )
     .eq("id", vid)
     .maybeSingle();
   if (error) return err(error.message, "get_coverage");
   if (!vehicle) return err("Asset not found", "get_coverage");
 
-  const [eventsCount, obsCount, imgCount, sourcesRes, estimateRes] = await Promise.all([
+  const [eventsCount, obsCount, imgCount, sourcesRes] = await Promise.all([
     sb.from("vehicle_events").select("id", { count: "exact", head: true }).eq("vehicle_id", vid),
     sb.from("vehicle_observations").select("id", { count: "exact", head: true }).eq("vehicle_id", vid),
     sb.from("vehicle_images").select("id", { count: "exact", head: true }).eq("vehicle_id", vid),
@@ -2514,15 +2483,6 @@ async function handleGetCoverage(
       .eq("vehicle_id", vid)
       .eq("is_superseded", false)
       .limit(100),
-    sb
-      .from("nuke_estimates")
-      .select(
-        "estimated_value, value_low, value_high, confidence_score, confidence_interval_pct, signal_weights, deal_score, deal_score_label, heat_score, heat_score_label, model_version, input_count, calculated_at, is_stale",
-      )
-      .eq("vehicle_id", vid)
-      .order("calculated_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
   ]);
 
   const sourceMap = await loadSources(
@@ -2546,7 +2506,6 @@ async function handleGetCoverage(
     { field: "drivetrain", value: row.drivetrain },
     { field: "description", value: row.description },
     { field: "sale_price", value: row.sale_price },
-    { field: "nuke_estimate", value: row.nuke_estimate },
   ];
 
   const listingCit = listingCitation(row);
@@ -2564,9 +2523,6 @@ async function handleGetCoverage(
   // Force not-recorded shape for empties (recordedClaim already does this)
   const recorded = claims.filter((c) => c.value !== "not recorded").length;
   const missing = claims.length - recorded;
-  // deno-lint-ignore no-explicit-any
-  const estimate: any = (await readEstimateCurrent(sb, vid)) ?? (estimateRes.error ? null : estimateRes.data ?? null);
-
   return ok(
     makeEnvelope("get_coverage", "vehicle", vid, claims, {
       summary: {
@@ -2582,37 +2538,12 @@ async function handleGetCoverage(
           "Profile-level completeness signal. Do not treat it as calibrated factual accuracy without the supporting evidence and score components.",
         sources: sourceNames,
       },
-      estimate: estimate
-        ? {
-            estimated_value: estimate.estimated_value,
-            value_low: estimate.value_low,
-            value_high: estimate.value_high,
-            confidence_score: estimate.confidence_score,
-            confidence_interval_pct: estimate.confidence_interval_pct,
-            signal_weights: estimate.signal_weights,
-            deal_score: estimate.deal_score,
-            deal_score_label: estimate.deal_score_label,
-            heat_score: estimate.heat_score,
-            heat_score_label: estimate.heat_score_label,
-            model_version: estimate.model_version,
-            input_count: estimate.input_count,
-            calculated_at: estimate.calculated_at,
-            is_stale: estimate.is_stale,
-            interpretation:
-              "Derived valuation output. Read signal_weights, input_count, model_version, calculated_at, and is_stale with the value; this is not an independently verified sale outcome.",
-          }
-        : {
-            status: "not recorded",
-            note: estimateRes.error
-              ? "The valuation ledger could not be read for this asset."
-              : "No valuation row is recorded for this asset.",
-          },
+      estimate: { status: "withheld", note: WITHHELD_NOTE },
       checked_sources: [
         "vehicles",
         "vehicle_events",
         "vehicle_observations",
         "vehicle_images",
-        "nuke_estimates",
         ...sourceNames,
       ],
     }),

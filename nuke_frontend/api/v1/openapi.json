@@ -3812,7 +3812,9 @@
                 "type": "integer"
               },
               "observations": {
-                "type": "integer"
+                "type": "integer",
+                "nullable": true,
+                "description": "Null when the observations could not be read this time."
               },
               "images": {
                 "type": "integer"

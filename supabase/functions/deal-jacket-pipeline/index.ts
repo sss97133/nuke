@@ -294,6 +294,7 @@ async function processExtraction(imageId: string, vehicleId: string | null, extr
   });
 
   const forensicResult = await forensicResp.json();
+  if (!forensicResp.ok) throw new Error(`the reading was not stored: ${forensicResult?.error ?? forensicResp.status}`);
 
   // 2. Auto-link vehicle
   let vehicleLinked = false;
@@ -362,7 +363,7 @@ async function autoLinkVehicle(imageId: string, vehicleData: any, extraction: an
       .limit(1);
     if (vinMatch?.length) {
       if (!(await moveImage(imageId, vinMatch[0].id, "vin match"))) return { vehicleId: null, linked: false, created: false };
-      await enrichVehicle(vinMatch[0].id, extraction);
+      await enrichVehicle(vinMatch[0].id, extraction, imageId);
       return { vehicleId: vinMatch[0].id, linked: true, created: false };
     }
   }
@@ -376,7 +377,7 @@ async function autoLinkVehicle(imageId: string, vehicleData: any, extraction: an
 
     if (matches?.length === 1) {
       if (!(await moveImage(imageId, matches[0].id, "unique year/make/model match"))) return { vehicleId: null, linked: false, created: false };
-      await enrichVehicle(matches[0].id, extraction);
+      await enrichVehicle(matches[0].id, extraction, imageId);
       return { vehicleId: matches[0].id, linked: true, created: false };
     }
   }
@@ -400,14 +401,13 @@ async function autoLinkVehicle(imageId: string, vehicleData: any, extraction: an
         color: vehicleData.color || null,
         source: "deal_jacket_pipeline",
         user_id: img?.user_id || null,
-        sale_price: extraction?.sale?.sale_price || null,
       })
       .select("id")
       .single();
 
     if (newVehicle) {
       if (!(await moveImage(imageId, newVehicle.id, "new vehicle from extraction"))) return { vehicleId: newVehicle.id, linked: false, created: true };
-      await enrichVehicle(newVehicle.id, extraction);
+      await enrichVehicle(newVehicle.id, extraction, imageId);
       return { vehicleId: newVehicle.id, linked: false, created: true };
     }
   }
@@ -416,15 +416,11 @@ async function autoLinkVehicle(imageId: string, vehicleData: any, extraction: an
 }
 
 // ─── ENRICH VEHICLE ─────────────────────────────────────────────────────────
-async function enrichVehicle(vehicleId: string, extraction: any) {
+async function enrichVehicle(vehicleId: string, extraction: any, imageId: string) {
   if (!extraction) return;
 
   const updates: Record<string, any> = {};
   const vehicle = extraction.vehicle || {};
-  const sale = extraction.sale || {};
-  const header = extraction.deal_header || {};
-  const acq = extraction.acquisition || {};
-  const profit = extraction.profit || {};
 
   const vin = normalizeVin(vehicle.vin);
   if (vin && vin.length >= 11) {
@@ -433,9 +429,9 @@ async function enrichVehicle(vehicleId: string, extraction: any) {
   }
   if (vehicle.odometer) updates.mileage = vehicle.odometer;
   if (vehicle.color) updates.color = vehicle.color;
-  if (sale.sale_price) updates.sale_price = sale.sale_price;
 
-  // Build origin_metadata.deal_jacket_data
+  // Anyone may read the car, not the paper: the car keeps which photo was read and when. What the deal was, its price, its cost and its names, stays
+  // with the photo (vehicle_images.ai_extractions, type forensic_deal_jacket).
   const { data: existing } = await supabase
     .from("vehicles")
     .select("origin_metadata")
@@ -443,16 +439,7 @@ async function enrichVehicle(vehicleId: string, extraction: any) {
     .single();
 
   const meta = existing?.origin_metadata || {};
-  meta.deal_jacket_data = {
-    sale_price: sale.sale_price,
-    purchase_cost: acq.purchase_cost,
-    reported_profit: profit.reported_profit,
-    sold_date: header.sold_date,
-    buyer_name: header.buyer_name,
-    stock_number: header.stock_number,
-    seller_entity: header.seller_entity,
-    extracted_at: new Date().toISOString(),
-  };
+  meta.deal_jacket_data = { image_id: imageId, extracted_at: new Date().toISOString() };
   updates.origin_metadata = meta;
 
   if (Object.keys(updates).length > 0) {

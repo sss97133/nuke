@@ -390,7 +390,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `bat_buyer` | text | YES |  | BaT username of buyer (for transaction chain: consigned by X, sold to Y) |
 | `profile_origin` | text | YES |  | Source of vehicle profile creation: bat_import, dropbox_import, manual_entry, url_scraper, api_import, automated_import_legacy. MUST be set explicitly in application code - do not rely on trigger fallback. |
 | `origin_organization_id` | uuid | YES |  | Organization that this vehicle profile originated from (if applicable) |
-| `origin_metadata` | jsonb | YES | '{}' | Additional metadata about origin: {bat_seller, dropbox_folder, import_date, etc} |
+| `origin_metadata` | jsonb | YES | '{}' | Additional metadata about origin: {bat_seller, dropbox_folder, import_date, etc}. Anyone reads it on a public car, so an import record of a paper (`deal_jacket_*`) holds only which paper was read and when |
 | `series` | text | YES |  |  |
 | `series_source` | text | YES |  |  |
 | `series_confidence` | integer | YES |  |  |
@@ -6201,7 +6201,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `vehicle_id` | uuid | YES |  |  |
 | `user_id` | uuid | YES | auth.uid() |  |
 | `event_type` | text | NO |  |  Values: `purchase`, `sale`, `registration`, `inspection`, `maintenance`, `repair` ... (32 total) |
-| `source` | text | NO |  |  |
+| `source` | text | NO |  | What wrote the row. Its label in `timeline_row_labels` says who reads it; so does the label of `event_type`. |
 | `title` | text | NO |  |  |
 | `description` | text | YES |  |  |
 | `event_date` | date | NO |  |  |
@@ -19385,7 +19385,7 @@ Tables are grouped by domain and sorted by row count within each group.
 | `vehicle_id` | uuid | NO |  |  |
 | `event_type` | character varying | NO |  |  |
 | `event_date` | timestamp without time zone | NO |  |  |
-| `source` | character varying | YES |  |  |
+| `source` | character varying | YES |  | What wrote the row. Its label in `timeline_row_labels` says who reads it; so does the label of `event_type`. |
 | `confidence_score` | double precision | YES | 1.0 |  |
 | `title` | character varying | NO |  |  |
 | `description` | text | YES |  |  |

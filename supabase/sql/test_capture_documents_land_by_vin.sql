@@ -131,6 +131,56 @@ UPDATE capture_document_pages SET landing_vehicle_id = NULL, landing_basis = NUL
 SELECT public.capture_documents_land_by_vin_tick(50) AS tick \gset
 SELECT pg_temp.assert_true((:'tick')::jsonb->>'users' = '1' AND (:'tick')::jsonb->'runs'->0->>'pages_resolved' = '1', 'the tick runs the step per user');
 
+-- One look a page (20261231194500). A person with thousands of unfiled photos, on the index the live table has: the run reads the photos its pages
+-- name and no others. Most photos belong to nobody's library, so the planner believes what it believes live: a person has few without a car.
+ALTER TABLE public.vehicle_images ADD COLUMN created_at timestamptz DEFAULT now();
+CREATE INDEX idx_vehicle_images_unorganized ON public.vehicle_images USING btree (user_id, created_at DESC) WHERE (vehicle_id IS NULL);
+INSERT INTO vehicle_images(user_id, vehicle_id, taken_at) SELECT gen_random_uuid(), gen_random_uuid(), '2023-01-01'::timestamptz + n * interval '1 minute' FROM generate_series(1, 20000) n; -- stand-in table
+ANALYZE public.vehicle_images;
+INSERT INTO vehicle_images(user_id, taken_at) SELECT 'aaaaaaaa-0000-4000-8000-00000000000a', '2023-01-01'::timestamptz + n * interval '1 minute' FROM generate_series(1, 4000) n; -- stand-in table
+CREATE FUNCTION pg_temp.photos_read() RETURNS bigint LANGUAGE sql AS $$ SELECT coalesce(seq_tup_read, 0) + coalesce(idx_tup_fetch, 0) FROM pg_stat_xact_user_tables WHERE relname = 'vehicle_images' $$;
+BEGIN;
+SELECT pg_temp.photos_read() AS counted \gset
+SELECT public.capture_documents_land_by_vin('aaaaaaaa-0000-4000-8000-00000000000a', 'dddddddd-0000-4000-8000-0000000000d4', true, 50) AS before \gset
+SELECT pg_temp.photos_read() - :counted AS photos_before \gset
+COMMIT;
+-- with the checks the live table has (20261230091500): without them this file passed here and was refused there, for a semicolon in the query's comment
+CREATE TABLE public.done_checks(key text PRIMARY KEY CHECK (key ~ '^[a-z0-9]+(-[a-z0-9]+){1,8}$'), expectation text NOT NULL CHECK (length(btrim(expectation)) BETWEEN 12 AND 200),
+  count_sql text NOT NULL CHECK (count_sql ~* '^\s*(select|with)\s' AND position(';' in count_sql) = 0), said_done_in text NOT NULL CHECK (length(btrim(said_done_in)) >= 3),
+  stall_days integer NOT NULL DEFAULT 3 CHECK (stall_days BETWEEN 0 AND 30), added_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz,
+  closed_reason text CHECK (length(btrim(closed_reason)) >= 20), CHECK ((closed_at IS NULL) = (closed_reason IS NULL)));
+\i supabase/migrations/20261231194500_waiting_pages_one_look_each.sql
+BEGIN;
+SELECT pg_temp.photos_read() AS counted \gset
+SELECT public.capture_documents_land_by_vin('aaaaaaaa-0000-4000-8000-00000000000a', 'dddddddd-0000-4000-8000-0000000000d4', true, 50) AS after \gset
+SELECT pg_temp.photos_read() - :counted AS photos_after \gset
+COMMIT;
+\echo photos read: before :photos_before, after :photos_after
+SELECT pg_temp.assert_true(:photos_before >= 4000, 'given the person to look by, a run read their whole library: the case this repairs');
+SELECT pg_temp.assert_true(:photos_after < 20, 'now it reads the photos its pages name');
+SELECT pg_temp.assert_true((:'before')::jsonb = (:'after')::jsonb AND jsonb_array_length((:'after')::jsonb->'skipped') = 4, 'and says the same: the same pages, in the same order, for the same reasons');
+
+-- The daily count: of three jobs that run, the one that costs and writes nothing. Not one that writes, not a cheap one, not what a person sent by
+-- hand, and not one that is switched off.
+CREATE SCHEMA extensions;
+CREATE TABLE extensions.pg_stat_statements_info(stats_reset timestamptz);
+INSERT INTO extensions.pg_stat_statements_info VALUES (now() - interval '1 day');
+CREATE TABLE extensions.pg_stat_statements(userid oid, toplevel boolean, query text, calls bigint, total_exec_time double precision, wal_records bigint);
+INSERT INTO extensions.pg_stat_statements SELECT r.oid, x.toplevel, x.query, x.calls, x.ms, x.written FROM pg_roles r, (VALUES
+  (true, 'SELECT public.asks_again_tick($1)', 144, 400000, 60), (true, 'SELECT  public.lands_rows_tick($1, $2)', 144, 900000, 30000), (true, 'select looks_once()', 24, 9000, 0),
+  (true, 'SELECT public.lands_rows_tick($1, $2) -- source: POST /v1/projects', 9000, 5000000, 0), (false, 'SELECT public.looks_once()', 9000, 5000000, 0)) AS x (toplevel, query, calls, ms, written) WHERE r.rolname = current_user;
+CREATE TEMP TABLE job_before AS SELECT * FROM cron.job;
+DELETE FROM cron.job;
+ALTER TABLE cron.job ADD COLUMN active boolean NOT NULL DEFAULT true;
+INSERT INTO cron.job(jobname, schedule, command, active) VALUES ('asks-again', '*/10 * * * *', E'SET statement_timeout = ''30s'';\n SELECT public.asks_again_tick(50);', true),
+  ('lands-rows', '*/10 * * * *', 'SELECT public.lands_rows_tick(1, 2) WHERE NOT public.asks_again(0)', true), ('looks-once', '7 * * * *', 'select looks_once()', true),
+  ('switched-off', '* * * * *', 'SELECT public.asks_again_tick(50)', false);
+SELECT replace(count_sql, '''postgres''::regrole', quote_literal(current_user) || '::regrole') AS count_sql FROM public.done_checks WHERE key = 'jobs-that-cost-and-write-nothing' \gset
+SELECT x.left_n, x.of_n FROM (:count_sql) x \gset
+SELECT pg_temp.assert_true(:left_n = 1 AND :of_n = 3, 'one of the three jobs that run costs time and writes nothing');
+DELETE FROM cron.job;
+INSERT INTO cron.job(jobid, jobname, schedule, command) SELECT jobid, jobname, schedule, command FROM job_before;
+
 -- grants and schedule
 SELECT pg_temp.assert_true(NOT has_function_privilege('anon', 'public.capture_documents_land_by_vin(uuid, uuid, boolean, integer)', 'EXECUTE')
   AND NOT has_function_privilege('authenticated', 'public.capture_documents_land_by_vin_tick(integer)', 'EXECUTE')
@@ -138,7 +188,9 @@ SELECT pg_temp.assert_true(NOT has_function_privilege('anon', 'public.capture_do
 SELECT pg_temp.assert_true(NOT has_table_privilege('anon', 'public.capture_document_pages_to_land', 'SELECT') AND has_table_privilege('service_role', 'public.capture_document_pages_to_land', 'SELECT'), 'the view is service side');
 SELECT pg_temp.assert_true((SELECT count(*) FROM cron.job WHERE jobname='capture-documents-land-by-vin' AND schedule='4-59/10 * * * *') = 1, 'scheduled every 10 minutes');
 
--- revert (page landing, then the indexed body, then the step itself)
+-- revert (one look a page, then page landing, then the indexed body, then the step itself)
+\i supabase/rollbacks/20261231194500_waiting_pages_one_look_each_down.sql
+SELECT pg_temp.assert_true((SELECT p.prosrc NOT LIKE '%OFFSET 0%' FROM pg_proc p WHERE p.proname = 'capture_documents_land_by_vin') AND NOT EXISTS (SELECT 1 FROM public.done_checks), 'the undo puts the query back and takes the count out');
 \i supabase/sql/revert_20261112170000_capture_documents_land_pages_by_vin.sql
 SELECT pg_temp.assert_true(to_regclass('public.capture_document_pages_to_land') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='capture_document_pages' AND column_name='landing_vehicle_id'), 'the page-landing revert restores the frame step and drops its columns');
 \i supabase/sql/revert_20261112160000_capture_documents_land_by_vin_indexed.sql

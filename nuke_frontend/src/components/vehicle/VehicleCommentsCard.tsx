@@ -5,6 +5,7 @@ import VehicleMemePanel from './VehicleMemePanel';
 import { FallbackAvatar } from '../common/AsciiAvatar';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
 import { useVehicleCommentsUnified } from '../../hooks/useVehicleCommentsUnified';
+import { useComeBack } from '../../hooks/useComeBack';
 
 interface Comment {
   id: string;
@@ -74,26 +75,8 @@ export const VehicleCommentsCard: React.FC<VehicleCommentsCardProps> = ({
   const [editingText, setEditingText] = useState<string>('');
   const [updating, setUpdating] = useState(false);
 
-  // Realtime subscription to refresh on changes
-  useEffect(() => {
-    const channel = supabase
-      .channel(`vehicle-comments-${vehicleId}`)
-      .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'auction_comments',
-        filter: `vehicle_id=eq.${vehicleId}`
-      }, () => { refetch(); })
-      .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'user_comments',
-        filter: `vehicle_id=eq.${vehicleId}`
-      }, () => { refetch(); })
-      .subscribe();
-
-    return () => { supabase.removeChannel(channel); };
-  }, [vehicleId, refetch]);
+  // Comments written while the person was away.
+  useComeBack(refetch, true);
 
   // Process raw rows into Comment objects when data changes
   useEffect(() => {

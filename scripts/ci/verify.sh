@@ -104,6 +104,8 @@ if python3 -I "$ROOT/scripts/client_evidence/test_client_evidence.py" >"$CI_TMP_
 else red "  ✗ client-evidence producer contract FAILED"; cat "$CI_TMP_DIR/ci_client_evidence_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/invalid-indexes.test.mjs" >"$CI_TMP_DIR/ci_invalid_indexes_tests.out" 2>&1; then grn "  ✓ invalid-index detector contract"
 else red "  ✗ invalid-index detector contract FAILED"; cat "$CI_TMP_DIR/ci_invalid_indexes_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/contract-files.test.mjs" >"$CI_TMP_DIR/ci_contract_files_tests.out" 2>&1; then grn "  ✓ which files a database contract reads"
+else red "  ✗ which files a database contract reads FAILED"; cat "$CI_TMP_DIR/ci_contract_files_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/function-drift-check.test.mjs" >"$CI_TMP_DIR/ci_fn_drift_tests.out" 2>&1; then grn "  ✓ function drift detector contract"
 else red "  ✗ function drift detector contract FAILED"; cat "$CI_TMP_DIR/ci_fn_drift_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/rpc-name-check.test.mjs" >"$CI_TMP_DIR/ci_rpc_name_tests.out" 2>&1; then grn "  ✓ database call name detector contract"
@@ -122,6 +124,10 @@ if node --test "$GD/no-house-in-reader.test.mjs" >"$CI_TMP_DIR/ci_house_reader_t
 else red "  ✗ one-house reader detector contract FAILED"; cat "$CI_TMP_DIR/ci_house_reader_tests.out"; fail=1; fi
 if node "$GD/no-house-in-reader.mjs" >"$CI_TMP_DIR/ci_house_reader.out" 2>&1; then grn "  ✓ no new SQL function filters to one auction house"
 else red "  ✗ a new SQL function names one auction house (scripts/guardrails/no-house-in-reader.mjs)"; cat "$CI_TMP_DIR/ci_house_reader.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/site-deploy-paths.test.mjs" >"$CI_TMP_DIR/ci_site_paths_tests.out" 2>&1; then grn "  ✓ every file the site is built from starts a site deploy"
+else red "  ✗ a file the site is built from does not start a site deploy"; cat "$CI_TMP_DIR/ci_site_paths_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/live-listeners.test.mjs" >"$CI_TMP_DIR/ci_live_listeners.out" 2>&1; then grn "  ✓ no new code listens to the database for changes"
+else red "  ✗ code listens to the database for changes and is not named in scripts/ci/live-listeners.test.mjs"; cat "$CI_TMP_DIR/ci_live_listeners.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/pr-title-check.test.mjs" >"$CI_TMP_DIR/ci_pr_title_tests.out" 2>&1; then grn "  ✓ PR title check contract"
 else red "  ✗ PR title check contract FAILED"; cat "$CI_TMP_DIR/ci_pr_title_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/merge-train.test.mjs" "$ROOT/scripts/ci/merge-when-green.test.mjs" >"$CI_TMP_DIR/ci_merge_train_tests.out" 2>&1; then grn "  ✓ merge train contract"
@@ -153,7 +159,7 @@ keys_gate(){ # label command...
   elif [ $rc = 2 ] && [ -z "${GITHUB_ACTIONS:-}" ]; then ylw "  ! $label: no base revision to compare with (fetch origin/main)"
   else red "  ✗ $label"; cat "$CI_TMP_DIR/ci_keys.out"; fail=1; fi
 }
-if node --test "$GD/no-raw-testimony-insert.test.mjs" "$GD/no-new-photo-reader.test.mjs" "$GD/cron-notice-prefix.test.mjs" "$GD/migration-needs-transaction.test.mjs" >"$CI_TMP_DIR/ci_keys_tests.out" 2>&1; then grn "  ✓ testimony-writer, vocabulary and center-key detector contracts"
+if node --test "$GD/no-raw-testimony-insert.test.mjs" "$GD/no-new-photo-reader.test.mjs" "$GD/cron-notice-prefix.test.mjs" "$GD/migration-needs-transaction.test.mjs" "$GD/migration-columns-described.test.mjs" >"$CI_TMP_DIR/ci_keys_tests.out" 2>&1; then grn "  ✓ testimony-writer, vocabulary and center-key detector contracts"
 else red "  ✗ testimony-writer, vocabulary and center-key detector contracts FAILED"; cat "$CI_TMP_DIR/ci_keys_tests.out"; fail=1; fi
 keys_gate "no added migration writes testimony outside a sanctioned writer" node "$GD/no-raw-testimony-insert.mjs" --changes
 keys_gate "no added migration ratifies vocabulary without a proposal or adds an unkeyed center column (no-new-photo-reader)" node "$GD/no-new-photo-reader.mjs"
@@ -168,6 +174,7 @@ if [ "${counts_warn:-0}" -gt 0 ]; then ylw "  • ungraded public counts: $count
 else grn "  ✓ no added public reader counts memberships without a grade (advisory)"; fi
 keys_gate "no added cron command can raise a notice mid-run without the client_min_messages prefix (cron-notice-prefix)" node "$GD/cron-notice-prefix.mjs"
 keys_gate "no added migration needs a transaction it does not open (migration-needs-transaction)" node "$GD/migration-needs-transaction.mjs"
+keys_gate "every column an added migration creates is described (migration-columns-described, from 2027-01-01)" node "$GD/migration-columns-described.mjs"
 ratchet "ghost-refs"       "$(count_ghost)"     "$(b no-dead-asset-references errors)"
 ratchet "raw-fetch"        "$(count_rawfetch)"  "$(b no-raw-fetch violations)"
 ratchet "testimony-insert" "$(count_testimony)" "$(b no-raw-testimony-insert violations)"

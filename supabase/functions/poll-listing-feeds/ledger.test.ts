@@ -371,6 +371,21 @@ Deno.test("what the ledger says about a URL: settled, final, backing off, or due
   equal(ledgerDecision({ status: "failed", attempts: 7, max_attempts: null }, NOW), "settled");
 });
 
+Deno.test("a lot in revision: a filed pair is not asked for again, used-up attempts once a week, anything else as before", () => {
+  const url = "https://www.hagerty.com/marketplace/auction/1932-Ford-Highboy-Roadster/AbCdEfGhIjKlMnOpQrStUv";
+  const plan = (row: LedgerKnown, known: string[] = []) => planIngests([url], new Set(known), new Map([[url, row]]), NOW, 20).toIngest;
+  equal(plan({ status: "revision", attempts: 0, vin_held_by: "v1" }), []);
+  equal(plan({ status: "revision", attempts: 9, vin_held_by: "v1", processed_at: iso(-30 * 24 * HOUR) }), []);
+  equal(plan({ status: "revision", attempts: 3, max_attempts: 3, processed_at: iso(-6 * 24 * HOUR) }), []);
+  equal(plan({ status: "revision", attempts: 3, max_attempts: 3, processed_at: iso(-7 * 24 * HOUR) }, [url]), [url]);
+  equal(plan({ status: "revision", attempts: 2, max_attempts: 3 }), [url]);
+  equal(plan({ status: "revision", attempts: 0 }), [url]);
+  equal(plan({ status: "revision", attempts: 0 }, [url]), []);
+  // The daily landing check turns a failed row into a revision; the attempts go on from there and end.
+  const failed = write({ status: "rejected", reason: "enrichment_failed: extract-hagerty-listing HTTP 500: No auction data found" }, HUSK, { status: "revision", attempts: 2, max_attempts: 3 });
+  equal([failed?.row.attempts, failed?.row.next_attempt_at], [3, null]);
+});
+
 Deno.test("a failed URL is recorded once: the next poll leaves it alone until it is due", () => {
   const url = "https://classiccars.com/listings/view/0000001/1970-chevrolet-chevelle-for-sale-in-anytown-xx-00000";
   const ingest = { status: "created", vehicle_id: "v1", enrichment_error: "extract-vehicle-data-ai HTTP 500: OpenAI API error: 429 - rate limit reached" };

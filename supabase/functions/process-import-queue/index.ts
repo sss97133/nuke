@@ -5,6 +5,7 @@ import { intakeThrottle, createIntakeBudget, readLandedBatch, readbackFor } from
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { mustWrite } from '../_shared/writeResult.ts';
 import { resolveBatQueueUrl } from './batShortlink.ts';
+import { HAGERTY_DEFERRED } from '../_shared/hagertyDoor.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -309,7 +310,13 @@ Deno.serve(async (req) => {
             errorMsg.includes('could not find real vehicle data') ||
             errorMsg.includes('Missing required fields');
 
-          if (isNonVehicle) {
+          if (errorMsg.includes(HAGERTY_DEFERRED)) {
+            // Hagerty was not asked: refund the attempt the claim counted, and look again in two hours.
+            mustWrite('import_queue update', await supabase.from('import_queue').update({ status: 'pending', error_message: errorMsg,
+              attempts: Math.max(0, (item.attempts ?? 0) - 1), locked_at: null, locked_by: null,
+              next_attempt_at: new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString() }).eq('id', item.id));
+            results.push({ id: item.id, status: 'deferred', url, reason: errorMsg });
+          } else if (isNonVehicle) {
             mustWrite('import_queue update', await supabase.from('import_queue').update({
               status: 'skipped',
               error_message: `Non-vehicle page: ${errorMsg.slice(0, 200)}`,

@@ -230,7 +230,7 @@ async function uploadPhoto(filePath, filename, meta) {
   const mimeType = ext === '.png' ? 'image/png' : ext === '.heic' ? 'image/heic' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
   // Personal library namespace — no vehicle yet; server pipeline resolves it
   const landed = await uploadLibraryBytes(supabase.storage.from(BUCKET),
-    `users/${USER_ID}/photo-sync/${filename}`, bytes, mimeType);
+    `users/${USER_ID}/photo-sync/${filename}`, bytes, mimeType, { db: supabase });
   if (!landed.ok) return landed;
   const { contentSha256, storagePath } = landed;
   const { data: { publicUrl } } = supabase.storage.from(BUCKET).getPublicUrl(storagePath);

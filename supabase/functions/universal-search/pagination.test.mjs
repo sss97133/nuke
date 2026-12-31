@@ -19,6 +19,10 @@ const boundsModule = { exports: {} };
 new Function('exports', compile('./boundsQuery.ts'))(boundsModule.exports);
 const listingUrlModule = { exports: {} };
 new Function('exports', compile('./listingUrl.ts'))(listingUrlModule.exports);
+const liveBidModule = { exports: {} };
+new Function('exports', compile('./liveBid.ts'))(liveBidModule.exports);
+const lotResultModule = { exports: {} };
+new Function('exports', compile('./lotResult.ts'))(lotResultModule.exports);
 const handlerCode = compile('./index.ts');
 const row = n => ({ id: `vehicle_${String(n).padStart(5, '0')}`, year: 2020, make: 'Porsche', model: 'GT3', relevance: 0.9,
   is_public: true, deleted_at: null, listing_kind: null });
@@ -41,8 +45,9 @@ const ilikeMatch = (value, pattern) => value != null && new RegExp(`^${String(pa
 const matchesExpression = (v, expression) => {
   if (expression.startsWith('and(')) return splitClauses(expression.slice(4, -1)).every(clause => matchesExpression(v, clause));
   if (expression.startsWith('or(')) return splitClauses(expression.slice(3, -1)).some(clause => matchesExpression(v, clause));
-  const [, field, operator, value] = expression.match(/^([a-z_]+)\.(is|neq|ilike)\.(.*)$/) || [];
+  const [, field, operator, value] = expression.match(/^([a-z_]+)\.(is|eq|neq|ilike)\.(.*)$/) || [];
   if (operator === 'is' && value === 'null') return v[field] == null;
+  if (operator === 'eq') return v[field] != null && String(v[field]) === value;
   if (operator === 'neq') return v[field] != null && String(v[field]) !== value;
   if (operator === 'ilike') return ilikeMatch(v[field], value);
   throw new Error(`Unexpected fixture predicate: ${expression}`);
@@ -61,7 +66,7 @@ const applyPredicates = (values, q) => {
 
 function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], vin = [], vinLookup = null, vinLookupError = false, deep = [], fuzzy = [], parents = [], missingIds = [], tags = [], owned = [],
   rankedError = () => false, enrichmentError = () => false, directError = false, ilikeError = false,
-  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null, within = null } = {}) {
+  verifiedUser = null, authThrows = false, eligibilityError = () => false, expand = {}, expandError = false, region = null, urlIds = null, within = null, events = [], facts = [], later = { data: [], error: null } } = {}) {
   const calls = [], allVehicles = new Map([...ranked, ...direct, ...ilike, ...year, ...vin, ...owned,
     ...deep.map(v => ({ ...v, id: v.vehicle_id })), ...fuzzy.map(v => ({ ...v, id: v.vehicle_id })), ...parents].map(v => [v.id, v]));
   for (const id of missingIds) allVehicles.delete(id);
@@ -69,6 +74,7 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
     calls.push(q);
     if (q.table === 'user_vehicle_links') return { data: owned.map(v => ({ vehicle_id: v.id })) };
     if (q.table === 'image_tags') return { data: tags };
+    if (q.table === 'vehicle_events') return { data: applyPredicates(events, q) };
     if (q.table !== 'vehicles') return { data: [] };
     if (q.ops.some(op => op[0] === 'in' && op[1] === 'listing_url')) return { data: applyPredicates([...allVehicles.values()], q) };
     const ids = q.ops.find(op => op[0] === 'in')?.[2];
@@ -109,6 +115,8 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
       // listing_url_vehicle_ids: absent (as before its migration) unless a fixture names its answer
       if (name === 'listing_url_vehicle_ids') return urlIds ? urlIds(args) : { data: null, error: { code: 'PGRST202', message: 'not found' } };
       if (name === 'search_vehicles_within') return within ? within(args) : { data: null, error: { code: 'PGRST202', message: 'not found' } };
+      if (name === 'vehicle_price_facts') return { data: facts.filter(f => args.p_vehicle_ids.includes(f.vehicle_id)) };
+      if (name === 'vehicle_later_sales') return later;
       if (name === 'search_vehicles_deep') return { data: deep };
       if (name === 'search_vehicles_fuzzy') return { data: fuzzy };
       if (name === 'expand_search_query') {
@@ -126,6 +134,8 @@ function edgeFixture({ ranked = rows(305), direct = [], ilike = [], year = [], v
     if (name === './regionQuery.ts') return regionModule.exports;
     if (name === './boundsQuery.ts') return boundsModule.exports;
     if (name === './listingUrl.ts') return listingUrlModule.exports;
+    if (name === './liveBid.ts') return liveBidModule.exports;
+    if (name === './lotResult.ts') return lotResultModule.exports;
     if (name === '../_shared/rateLimit.ts') return { checkRateLimit: async () => ({ allowed: true }), getClientIp: () => 'offline', rateLimitHeaders: () => ({}) };
     if (name === '../_shared/supabaseKeys.ts') return { projectSecretKey: () => 'offline-service-key' };
     throw new Error(`Unexpected dependency ${name}`);
@@ -610,4 +620,54 @@ test('one or two vehicles are real matches even when the query is a short vintag
   assert.match(empty.ai_suggestion, /Try searching/);
   const optedOut = await edgeFixture({ ranked: [] }).search({ ...request, includeAI: false });
   assert.equal(optedOut.ai_suggestion, undefined);
+});
+
+test('a live lot carries the bid of its own open event, never the car\'s older figure', async () => {
+  const close = new Date(Date.now() + 86_400_000).toISOString(), over = new Date(Date.now() - 86_400_000).toISOString();
+  const [live, quiet, ended, sold] = rows(4);
+  Object.assign(live, { sale_status: 'auction_live', auction_end_date: close, high_bid: 79250 });
+  Object.assign(quiet, { sale_status: 'auction_live', auction_end_date: close, high_bid: 79250 });
+  Object.assign(ended, { sale_status: 'ended', auction_end_date: over, high_bid: 60100 });
+  Object.assign(sold, { sale_status: 'sold', sale_price: 84900, high_bid: 84900 });
+  const event = { event_type: 'auction', event_status: 'active', source_platform: 'bat', bid_count: 3, current_price: 10000, currency_code: 'USD', ended_at: close };
+  const { results } = await edgeFixture({ ranked: [live, quiet, ended, sold], events: [{ ...event, vehicle_id: live.id },
+    { ...event, vehicle_id: quiet.id, current_price: null }, { ...event, vehicle_id: ended.id }] }).search({ query: 'porsche', limit: 10 });
+  const bid = v => { const m = results.find(r => r.id === v.id).metadata; return [m.current_bid, m.currency]; };
+  assert.deepEqual(bid(live), [10000, 'USD']);
+  for (const v of [quiet, ended, sold]) assert.deepEqual(bid(v), [undefined, undefined]);
+  assert.ok(!JSON.stringify(results).includes('79250') && !JSON.stringify(results).includes('60100'));
+});
+
+test('an unsold car carries its last lot\'s word and bid, and a sold one keeps its sale', async () => {
+  const [unsold, sold, open] = rows(3);
+  Object.assign(unsold, { sale_status: 'not_sold', auction_outcome: 'reserve_not_met', sale_price: 29200 });
+  Object.assign(sold, { sale_status: 'sold', auction_outcome: 'sold', sale_price: 84900 });
+  Object.assign(open, { sale_status: 'available', sale_price: 61000 });
+  const f = edgeFixture({ ranked: [unsold, sold, open],
+    facts: [{ vehicle_id: unsold.id, price_kind: 'bid', price_amount: 26000, price_live: false, bid_amount: 26000, bid_on: '2025-08-15' }],
+    events: [{ vehicle_id: unsold.id, event_type: 'auction', event_status: 'reserve_not_met', current_price: 26000, currency_code: 'USD', ended_at: '2025-08-15T19:00:00Z' },
+      { vehicle_id: open.id, event_type: 'auction', event_status: 'sold', final_price: 61000, sold_at: '2020-01-01T00:00:00Z' }] });
+  const { results } = await f.search({ query: 'porsche', limit: 10 });
+  const of = v => { const m = results.find(r => r.id === v.id).metadata; return [m.lot_result, m.high_bid, m.sale_price, m.sale_confirmed]; };
+  assert.deepEqual(of(unsold), ['RESERVE NOT MET', 26000, undefined, undefined]);
+  assert.deepEqual(of(sold), [undefined, undefined, 84900, undefined]);
+  assert.deepEqual(of(open), [undefined, undefined, 61000, true]);
+  assert.ok(!JSON.stringify(results).includes('29200'));
+  assert.deepEqual(f.calls.filter(c => c.rpc === 'vehicle_price_facts').map(c => c.args.p_vehicle_ids.length), [2]);
+});
+
+test('a sale after the unsold lot is shown only when vehicle_later_sales gives one, asked once for all unsold cars', async () => {
+  const cars = rows(2);
+  for (const c of cars) Object.assign(c, { sale_status: 'not_sold', auction_outcome: 'reserve_not_met', sale_price: null });
+  const shown = async later => {
+    const f = edgeFixture({ ranked: cars, later });
+    const r = (await f.search({ query: 'porsche', limit: 10 })).results;
+    const m = r.find(x => x.id === cars[0].id).metadata;
+    return [m.lot_result, m.sale_price, m.sold_on, r.find(x => x.id === cars[1].id).metadata.lot_result,
+      f.calls.filter(c => c.rpc === 'vehicle_later_sales').map(c => c.args.p_vehicle_ids.length).join()];
+  };
+  const sale = { vehicle_id: cars[0].id, amount: 63000, currency_code: 'USD', sold_on: '2026-11-04' };
+  assert.deepEqual(await shown({ data: [sale] }), [undefined, 63000, '2026-11-04', 'RESERVE NOT MET', '2']);
+  assert.deepEqual(await shown({ data: [] }), ['RESERVE NOT MET', undefined, undefined, 'RESERVE NOT MET', '2']);
+  assert.deepEqual(await shown({ data: null, error: { message: 'timeout' } }), ['RESERVE NOT MET', undefined, undefined, 'RESERVE NOT MET', '2']);
 });

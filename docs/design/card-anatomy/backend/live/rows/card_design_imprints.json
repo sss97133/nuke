@@ -1,0 +1,65 @@
+{
+ "table": "public.card_design_imprints",
+ "read_ast": "2026-12-30 23:01:15.43219",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "design_key, frame_key",
+ "row_count": 6,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/013_rows_a.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "frame_key": "arcane",
+   "design_key": "nuke-frame-2026-v1",
+   "rights_url": "https://nuke.ag/TERMS_OF_SERVICE.md",
+   "issuer_mark": "NUKE",
+   "rights_holder": "NUKE LTD",
+   "publication_year": 2026,
+   "design_source_url": "https://github.com/sss97133/nuke/commit/e8e2ae42d69ded4b4a7573c974d768ec408056a5"
+  },
+  {
+   "frame_key": "battle",
+   "design_key": "nuke-frame-2026-v1",
+   "rights_url": "https://nuke.ag/TERMS_OF_SERVICE.md",
+   "issuer_mark": "NUKE",
+   "rights_holder": "NUKE LTD",
+   "publication_year": 2026,
+   "design_source_url": "https://github.com/sss97133/nuke/commit/e8e2ae42d69ded4b4a7573c974d768ec408056a5"
+  },
+  {
+   "frame_key": "creature",
+   "design_key": "nuke-frame-2026-v1",
+   "rights_url": "https://nuke.ag/TERMS_OF_SERVICE.md",
+   "issuer_mark": "NUKE",
+   "rights_holder": "NUKE LTD",
+   "publication_year": 2026,
+   "design_source_url": "https://github.com/sss97133/nuke/commit/e8e2ae42d69ded4b4a7573c974d768ec408056a5"
+  },
+  {
+   "frame_key": "house",
+   "design_key": "nuke-frame-2026-v1",
+   "rights_url": "https://nuke.ag/TERMS_OF_SERVICE.md",
+   "issuer_mark": "NUKE",
+   "rights_holder": "NUKE LTD",
+   "publication_year": 2026,
+   "design_source_url": "https://github.com/sss97133/nuke/commit/e8e2ae42d69ded4b4a7573c974d768ec408056a5"
+  },
+  {
+   "frame_key": "stages",
+   "design_key": "nuke-frame-2026-v1",
+   "rights_url": "https://nuke.ag/TERMS_OF_SERVICE.md",
+   "issuer_mark": "NUKE",
+   "rights_holder": "NUKE LTD",
+   "publication_year": 2026,
+   "design_source_url": "https://github.com/sss97133/nuke/commit/e8e2ae42d69ded4b4a7573c974d768ec408056a5"
+  },
+  {
+   "frame_key": "tech",
+   "design_key": "nuke-frame-2026-v1",
+   "rights_url": "https://nuke.ag/TERMS_OF_SERVICE.md",
+   "issuer_mark": "NUKE",
+   "rights_holder": "NUKE LTD",
+   "publication_year": 2026,
+   "design_source_url": "https://github.com/sss97133/nuke/commit/e8e2ae42d69ded4b4a7573c974d768ec408056a5"
+  }
+ ]
+}

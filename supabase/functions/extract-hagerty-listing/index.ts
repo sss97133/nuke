@@ -16,16 +16,18 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders } from '../_shared/cors.ts';
-import { archiveFetch } from '../_shared/archiveFetch.ts';
+import { hagertyArchivePage } from '../_shared/hagertyDoor.ts';
 import { normalizeListingUrlKey } from '../_shared/listingUrl.ts';
 import { findHagertyVehicleId, hagertyListingKey } from '../_shared/listingKey.ts';
 import { resolveVinRefusal, vinDuplicateRefusal } from './vinDuplicate.ts';
 import { normalizeVehicleFields } from '../_shared/normalizeVehicle.ts';
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
+import { insertMissingVehicleImages } from '../_shared/vehicleImageWrite.ts';
 import { writeObservation } from '../_shared/observationWriter.ts';
+import { recordRevision } from '../_shared/revision.ts';
 import { requireWriteAuth } from '../_shared/writeGuard.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { ALLOWANCE_EXHAUSTED, firecrawlGate } from "../_shared/firecrawlGate.ts";
+import { type HagertySale, type HagertyStatus, hagertyResult, resultColumns, statedFields } from './result.ts';
 
 // ============================================================================
 // TYPES
@@ -55,10 +57,11 @@ interface HagertyExtracted {
   vehicle_type: string | null;
 
   // Auction data
-  status: 'active' | 'ended' | 'sold' | 'unsold' | 'unknown';
+  status: HagertyStatus;
   current_bid: number | null;
   next_min_bid: number | null;
   sale_price: number | null;
+  sale: HagertySale | null;
   bid_count: number;
   view_count: number;
   comment_count: number;
@@ -383,16 +386,7 @@ function extractFromNextData(nextData: any, url: string): HagertyExtracted {
   // Extract UUID from URL or auction data
   const listingUuid = auction.id || url.split('/').pop() || '';
 
-  // Status mapping
-  let status: HagertyExtracted['status'] = 'unknown';
-  const rawStatus = (auction.status || '').toUpperCase();
-  if (rawStatus === 'ACTIVE' || rawStatus === 'LIVE') {
-    status = 'active';
-  } else if (rawStatus === 'ENDED' || rawStatus === 'CLOSED') {
-    status = auction.soldPrice ? 'sold' : 'unsold';
-  } else if (rawStatus === 'SOLD') {
-    status = 'sold';
-  }
+  const { status, sale } = hagertyResult(auction);
 
   // Price extraction (Hagerty stores in cents)
   const currentBid = auction.currentHighestBid?.amount
@@ -401,9 +395,7 @@ function extractFromNextData(nextData: any, url: string): HagertyExtracted {
   const nextMinBid = auction.nextBidMinimumValue?.amount
     ? Math.round(auction.nextBidMinimumValue.amount / 100)
     : null;
-  const salePrice = auction.soldPrice?.amount
-    ? Math.round(auction.soldPrice.amount / 100)
-    : (status === 'sold' && currentBid ? currentBid : null);
+  const salePrice = sale ? Math.round(sale.total) : null; // the figure the page prints; the last bid is never a sale price
 
   // Vehicle specs from item
   const year = item?.year ? parseInt(item.year, 10) : null;
@@ -509,8 +501,9 @@ function extractFromNextData(nextData: any, url: string): HagertyExtracted {
   const sellerIsSpecialist = profile?.isSpecialist === true;
 
   // Buyer info (if sold)
-  const buyerId = winner?.id || null;
-  const buyerUsername = winner?.displayName || null;
+  // A deal made after the auction can be with someone else than the last bidder.
+  const buyerId = sale?.after_end ? null : winner?.id || null;
+  const buyerUsername = sale?.after_end ? null : winner?.displayName || null;
 
   // Description
   const description = item?.description ? extractPlainText(item.description) : null;
@@ -626,6 +619,7 @@ function extractFromNextData(nextData: any, url: string): HagertyExtracted {
     current_bid: currentBid,
     next_min_bid: nextMinBid,
     sale_price: salePrice,
+    sale,
     bid_count: bidCount,
     view_count: viewCount,
     comment_count: commentCount,
@@ -662,67 +656,33 @@ function extractFromNextData(nextData: any, url: string): HagertyExtracted {
 // FETCH PAGE
 // ============================================================================
 
-const BROWSER_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-  'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-  'Accept-Language': 'en-US,en;q=0.9',
-  'Cache-Control': 'no-cache',
-};
-
-async function fetchHagertyPage(url: string): Promise<{ html: string; source: string }> {
-  // archiveFetch, not raw fetch: it keeps the direct-first-then-Firecrawl ladder
-  // this function used to hand-roll (Hagerty SSRs its pages, so direct usually
-  // wins and is free), but it also archives every page to
-  // listing_page_snapshots and serves repeats from that archive.
-  //
-  // That cache is the point, not a side benefit. A whole-feed hagerty poll blew
-  // the platform's 150s ceiling on 2026-07-26 — ~20 listings each paying a live
-  // page fetch — so the feed could never reach the clean-end stamp that clears
-  // its last_error. Re-polls now read the archive instead of the network.
-  // "Fetch once, extract forever" (.claude/rules/extraction.md).
-  // Ask first, record after: no paid scrape without a credit in firecrawl_allowance('hagerty') (0 until an allocation row exists).
-  const gate = firecrawlGate(createClient(Deno.env.get('SUPABASE_URL')!, projectSecretKey()!), 'hagerty');
-  const result = await archiveFetch(url, {
-    firecrawlAllowed: () => gate.allow(),
-    platform: 'hagerty',
-    callerName: 'extract-hagerty-listing',
-    // A live auction's bid/price moves; a day-old snapshot would report a stale
-    // number as current. One hour keeps the re-poll cheap without going stale.
-    maxAgeSec: 3600,
-    waitForJs: 3000,
-    // Server-side direct fetches of hagerty.com are refused ("Blocked by site", every poll since 10-10); a laptop gets 200.
-    firecrawlOnBlock: true,
-  });
-
-  if (result.error === 'firecrawl_allowance_exhausted') throw new Error(ALLOWANCE_EXHAUSTED);
-  if (!result.html) {
-    if (result.source === 'firecrawl') await gate.record(1, 0, 'extract-hagerty-listing', `no page ${url}`);
-    throw new Error(`Fetch failed: ${result.error || 'No HTML returned'}`);
-  }
+async function fetchHagertyPage(url: string, fresh: boolean): Promise<{ html: string; source: string }> {
+  // The shared door archives the page to listing_page_snapshots and serves a repeat within the hour from there: a live
+  // auction's bid moves, so a day-old copy would report a stale number as current (a feed poll once paid ~20 live reads, 2026-07-26).
+  const db = createClient(Deno.env.get('SUPABASE_URL')!, projectSecretKey()!);
+  const { page, stop } = await hagertyArchivePage(db, url, { callerName: 'extract-hagerty-listing', maxAgeSec: 3600, skipCache: fresh });
+  // "allowance_deferred" is what the poller and extract-vehicle-data-ai read as "not now": no attempt counted, no other fetch.
+  if (stop) throw new Error(`allowance_deferred: ${stop}`);
+  if (!page?.html) throw new Error(`Fetch failed: ${page?.error || 'No HTML returned'}`);
   // The parser needs __NEXT_DATA__; a page without it is a soft failure worth
   // naming, because it means the shape changed rather than the fetch failing.
-  if (!result.html.includes('__NEXT_DATA__')) {
-    if (result.source === 'firecrawl') await gate.record(1, 0, 'extract-hagerty-listing', `no __NEXT_DATA__ ${url}`);
-    throw new Error(`Page fetched (${result.source}) but no __NEXT_DATA__ present`);
-  }
-
-  if (result.source === 'firecrawl') await gate.record(1, 1, 'extract-hagerty-listing', url);
-  console.log(`[hagerty] ${result.source}${result.cached ? ' (cached)' : ''} — ${result.html.length} bytes`);
-  return { html: result.html, source: result.source };
+  if (!page.html.includes('__NEXT_DATA__')) throw new Error(`Page fetched (${page.source}) but no __NEXT_DATA__ present`);
+  console.log(`[hagerty] ${page.source}${page.cached ? ' (cached)' : ''} — ${page.html.length} bytes`);
+  return { html: page.html, source: page.source };
 }
 
 // ============================================================================
 // MAIN EXTRACTION FUNCTION
 // ============================================================================
 
-async function extractHagertyListing(url: string): Promise<{ extracted: HagertyExtracted; fetchSource: string; html: string; nextData: any }> {
+async function extractHagertyListing(url: string, fresh = false): Promise<{ extracted: HagertyExtracted; fetchSource: string; html: string; nextData: any }> {
   // Validate URL
   if (!url.includes('hagerty.com/marketplace')) {
     throw new Error('Invalid Hagerty Marketplace URL');
   }
 
   // Fetch page
-  const { html, source } = await fetchHagertyPage(url);
+  const { html, source } = await fetchHagertyPage(url, fresh);
 
   // Extract __NEXT_DATA__
   const nextData = extractNextData(html);
@@ -868,7 +828,9 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const { url, save_to_db, vehicle_id, include_raw, extract_comments } = await req.json();
+    // result_only: the read after a lot's close. It asks for the page itself, never a stored copy, and leaves photos, people and
+    // the listing's timeline entry alone: a full import inserts the car's photo rows again each time.
+    const { url, save_to_db, vehicle_id, include_raw, extract_comments, result_only } = await req.json();
 
     if (!url) {
       return new Response(
@@ -878,7 +840,7 @@ Deno.serve(async (req) => {
     }
 
     console.log(`[hagerty] Extracting: ${url}`);
-    const { extracted, fetchSource, html, nextData } = await extractHagertyListing(url);
+    const { extracted, fetchSource, html, nextData } = await extractHagertyListing(url, result_only === true);
 
     // Normalize make/model/transmission/drivetrain
     const norm = normalizeVehicleFields(extracted);
@@ -941,7 +903,30 @@ Deno.serve(async (req) => {
         }
       }
 
-      const updateFields = {
+      // A sale once read stays: a later page that no longer states the figure writes nothing over it, here or on the event below.
+      const eventKey = normalizeListingUrlKey(extracted.url) || extracted.listing_uuid;
+      let soldBefore = false, sameLot = matchedBy === 'listing_key' || matchedBy === 'legacy_url';
+      if (existingId) {
+        const { data: known, error: knownError } = await supabase.from('vehicle_events').select('event_status')
+          .eq('vehicle_id', existingId).eq('source_platform', 'hagerty').eq('source_listing_id', eventKey).limit(1);
+        if (knownError) throw new Error(`Failed to read the stored result: ${knownError.message}`);
+        soldBefore = known?.[0]?.event_status === 'sold';
+        sameLot ||= !!known?.length;
+      }
+      const keepSale = soldBefore && extracted.status !== 'sold';
+      const saleStatus = { sold: 'sold', active: 'available', unsold: 'not_sold', ended: 'ended', unknown: 'ended' }[extracted.status];
+
+      const resultOnly = result_only === true && !!existingId; // a lot no car holds yet is imported in full
+      const soldAt = extracted.sale && !extracted.sale.after_end && extracted.auction_end ? new Date(extracted.auction_end).toISOString() : null;
+      const resultFields = {
+        // The price and its day together: an earlier sale's date never stands beside this price. A deal made after the auction has no day.
+        ...(extracted.sale_price !== null ? { sale_price: extracted.sale_price, sale_date: soldAt?.slice(0, 10) ?? null } : {}),
+        high_bid: extracted.current_bid,
+        ...(keepSale ? {} : { sale_status: saleStatus }),
+      };
+
+      // The board marks a car "ended" while its auction is still flagged active, which would land on top of this result.
+      const updateFields = resultOnly ? { ...resultFields, ...(extracted.status === 'active' ? {} : { auction_status: 'ended' }) } : {
         year: extracted.year,
         make: extracted.make,
         model: extracted.model,
@@ -954,18 +939,20 @@ Deno.serve(async (req) => {
         drivetrain: extracted.drivetrain,
         body_style: extracted.body_style,
         description: extracted.description,
-        sale_price: extracted.sale_price,
-        high_bid: extracted.current_bid,
-        sale_status: extracted.status === 'sold' ? 'sold' : (extracted.status === 'active' ? 'available' : 'ended'),
+        ...resultFields,
         ...(keyToWrite ? { source_listing_key: keyToWrite } : {}),
       };
 
       if (existingId) {
         // Update existing vehicle
-        const { error: updateError } = await supabase
-          .from('vehicles')
-          .update(updateFields)
-          .eq('id', existingId);
+        let update = supabase.from('vehicles').update(statedFields(updateFields, sameLot)).eq('id', existingId);
+        if (resultOnly && extracted.auction_end) {
+          // Days after the close the car may be on another auction, or sold on one: this older lot's result stays on its event.
+          const end = Date.parse(extracted.auction_end);
+          update = update.or(`auction_end_date.is.null,auction_end_date.lte.${new Date(end + 3_600_000).toISOString()}`)
+            .or(`sale_date.is.null,sale_date.lte.${new Date(end).toISOString().slice(0, 10)}`);
+        }
+        const { error: updateError } = await update;
 
         if (updateError) throw new Error(`Failed to update vehicle: ${updateError.message}`);
         console.log(`[hagerty] Updated vehicle: ${existingId} (matched by ${matchedBy})`);
@@ -989,6 +976,7 @@ Deno.serve(async (req) => {
             body_style: extracted.body_style,
             description: extracted.description,
             sale_price: extracted.sale_price,
+            sale_date: soldAt?.slice(0, 10) ?? null,
             high_bid: extracted.current_bid,
             listing_source: 'hagerty_extract',
             profile_origin: 'hagerty_import',
@@ -996,7 +984,7 @@ Deno.serve(async (req) => {
             discovery_source: 'hagerty',
             source_listing_key: listingKey,
             is_public: true,
-            sale_status: extracted.status === 'sold' ? 'sold' : (extracted.status === 'active' ? 'available' : 'ended'),
+            sale_status: saleStatus,
           })
           .select()
           .maybeSingle();
@@ -1007,6 +995,9 @@ Deno.serve(async (req) => {
           const holder = await resolveVinRefusal(supabase, error!, extracted);
           if (!holder) throw new Error(`Failed to insert vehicle: ${insertMsg}`);
           console.log(`[hagerty] VIN already on vehicle ${holder}; resolved to it without writing to it`);
+          // The pair is kept for relinking; poll-listing-feeds does not ask for a filed pair again.
+          await recordRevision(supabase, { url: extracted.url, missing: ['vehicle_link'], reason: 'duplicate_key', next_action: 'relink', raised_by: 'extract-hagerty-listing',
+            detail: { reason: 'vin_on_another_vehicle', vin: extracted.vin, vin_held_by_vehicle_id: holder } });
           vinDuplicate = true;
           matchedBy = 'vin';
           extracted.vehicle_id = holder;
@@ -1016,7 +1007,7 @@ Deno.serve(async (req) => {
           // vehicle exists now. Update it instead of failing.
           const raced = await findHagertyVehicleId(supabase, listingKey, { keyOnly: true });
           if (!raced) throw new Error(`Failed to insert vehicle: ${error.message}`);
-          const { error: raceUpdateError } = await supabase.from('vehicles').update(updateFields).eq('id', raced.id);
+          const { error: raceUpdateError } = await supabase.from('vehicles').update(statedFields(updateFields, true)).eq('id', raced.id);
           if (raceUpdateError) throw new Error(`Failed to update vehicle: ${raceUpdateError.message}`);
           console.log(`[hagerty] Updated vehicle after insert race: ${raced.id}`);
           matchedBy = 'listing_key';
@@ -1056,7 +1047,12 @@ Deno.serve(async (req) => {
 
       // Save images - must satisfy vehicle_images_attribution_check
       // Constraint now allows platform-specific sources
-      if (extracted.image_urls.length > 0 && targetVehicleId && !vinDuplicate) {
+      if (extracted.image_urls.length > 0 && targetVehicleId && !vinDuplicate && !resultOnly) {
+        // A new primary clears the mark on the car's other photos (trigger), so the first photo takes it only when no photo has it.
+        const { data: primary, error: primaryError } = await supabase.from('vehicle_images').select('id')
+          .eq('vehicle_id', targetVehicleId).eq('is_primary', true).limit(1);
+        if (primaryError) dbErrors.push(`images: primary photo not read: ${primaryError.message}`);
+        const noPrimary = !primaryError && !primary?.length;
         const imageRecords = extracted.image_urls.slice(0, 100).map((img_url, i) => ({
           vehicle_id: targetVehicleId,
           image_url: img_url,
@@ -1068,7 +1064,7 @@ Deno.serve(async (req) => {
           redaction_level: 'none',
           position: i,
           display_order: i,
-          is_primary: i === 0,
+          is_primary: i === 0 && noPrimary,
           exif_data: {
             source_url: extracted.url,
             discovery_url: extracted.url,
@@ -1076,33 +1072,21 @@ Deno.serve(async (req) => {
           },
         }));
 
-        // Delete existing hagerty/external_import images for this vehicle to avoid duplicates
-        // Includes 'external_import' for backwards compatibility during migration
-        const { error: deleteError } = await supabase
-          .from('vehicle_images')
-          .delete()
-          .eq('vehicle_id', targetVehicleId)
-          .in('source', ['hagerty', 'external_import']);
-        if (deleteError) console.error('Failed to delete existing images:', deleteError?.message || deleteError);
-
-        const { data: insertedImages, error: imgError } = await supabase
-          .from('vehicle_images')
-          .insert(imageRecords)
-          .select('id');
+        // Adds what the car does not hold yet and leaves the rest: a second import used to store every photo again.
+        const { data: insertedImages, error: imgError, skipped } = await insertMissingVehicleImages(supabase, targetVehicleId, imageRecords, { select: 'id' });
 
         if (imgError) {
           console.error('[hagerty] Image save error:', JSON.stringify(imgError));
           dbErrors.push(`images: ${imgError.message || JSON.stringify(imgError)}`);
         } else {
           imagesSaved = insertedImages?.length || 0;
-          console.log(`[hagerty] Saved ${imagesSaved} images for vehicle ${targetVehicleId}`);
+          console.log(`[hagerty] Saved ${imagesSaved} images for vehicle ${targetVehicleId}, ${skipped} already held`);
         }
       }
 
       // Create/update vehicle_events record
       if (targetVehicleId && !vinDuplicate) {
-        const listingUrlKey = normalizeListingUrlKey(extracted.url);
-        console.log(`[hagerty] Creating vehicle_event with source_listing_id: ${listingUrlKey}`);
+        console.log(`[hagerty] Creating vehicle_event with source_listing_id: ${eventKey}`);
 
         // Keyed read-then-write: vehicle_events' listing key is a partial unique index, so .upsert(onConflict) cannot infer it.
         const eventWrite = await writeVehicleEventByKey(supabase, {
@@ -1110,20 +1094,22 @@ Deno.serve(async (req) => {
           source_platform: 'hagerty',
           event_type: 'auction',
           source_url: extracted.url,
-          source_listing_id: listingUrlKey || extracted.listing_uuid,
-          event_status: extracted.status,
+          source_listing_id: eventKey,
+          ...(keepSale ? {} : {
+            event_status: extracted.status, final_price: extracted.sale?.total ?? null, sold_at: soldAt,
+            ...resultColumns(extracted.status, extracted.sale, extracted.current_bid, extracted.url, new Date().toISOString()),
+          }),
           ended_at: extracted.auction_end || null,  // Keep full ISO timestamp for countdown timer
-          final_price: extracted.sale_price,
           bid_count: extracted.bid_count,
           comment_count: extracted.comment_count,
           view_count: extracted.view_count,
-          sold_at: extracted.status === 'sold' && extracted.auction_end ? extracted.auction_end : null,
           metadata: {
             lot_number: extracted.lot_number,
             seller_username: extracted.seller_username,
             seller_slug: extracted.seller_slug,
             seller_verified: extracted.seller_verified,
-            buyer_username: extracted.buyer_username,
+            ...(keepSale ? {} : { buyer_username: extracted.buyer_username }),
+            ...(!keepSale && extracted.sale?.after_end ? { sold_after_auction: true } : {}),
             has_reserve: extracted.has_reserve,
             reserve_met: extracted.reserve_met,
             hagerty_valuation: extracted.hagerty_valuation,
@@ -1144,7 +1130,7 @@ Deno.serve(async (req) => {
       }
 
       // Save seller/buyer to external_identities
-      if (extracted.seller_username || extracted.buyer_username) {
+      if ((extracted.seller_username || extracted.buyer_username) && !resultOnly) {
         const nowIso = new Date().toISOString();
         const identitiesToUpsert = [];
 
@@ -1210,7 +1196,7 @@ Deno.serve(async (req) => {
         const events = [];
 
         // Listing event
-        if (extracted.auction_start) {
+        if (extracted.auction_start && !resultOnly) {
           events.push({
             vehicle_id: targetVehicleId,
             event_type: 'auction_listed',
@@ -1227,7 +1213,7 @@ Deno.serve(async (req) => {
         }
 
         // Sold event
-        if (extracted.status === 'sold' && extracted.sale_price) {
+        if (extracted.status === 'sold' && extracted.sale_price && !extracted.sale?.after_end && !soldBefore) {
           events.push({
             vehicle_id: targetVehicleId,
             event_type: 'auction_sold',

@@ -1,0 +1,271 @@
+{
+ "table": "public.card_market_price_quantiles",
+ "read_ast": "2026-12-30 23:01:25.197605",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "as_of",
+ "row_count": 26,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/014_rows_b.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "n": 376017,
+   "p50": 25850,
+   "p75": 53750,
+   "p90": 105000,
+   "p97": 230000,
+   "p99": 487000,
+   "as_of": "2026-12-04T14:07:00.43331+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 376058,
+   "p50": 25850,
+   "p75": 53750,
+   "p90": 105000,
+   "p97": 230000,
+   "p99": 488000,
+   "as_of": "2026-12-05T14:07:01.460195+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 376083,
+   "p50": 25850,
+   "p75": 53750,
+   "p90": 105000,
+   "p97": 230000,
+   "p99": 488000,
+   "as_of": "2026-12-06T14:22:00.600974+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 376103,
+   "p50": 25850,
+   "p75": 53750,
+   "p90": 105000,
+   "p97": 230000,
+   "p99": 488000,
+   "as_of": "2026-12-08T04:52:00.15876+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 376371,
+   "p50": 25850,
+   "p75": 53750,
+   "p90": 105000,
+   "p97": 230000,
+   "p99": 487000,
+   "as_of": "2026-12-09T05:07:00.285314+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 470110,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 97000,
+   "p97": 209000,
+   "p99": 434000,
+   "as_of": "2026-12-10T05:07:00.545797+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 473464,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 97500,
+   "p97": 210000,
+   "p99": 435000,
+   "as_of": "2026-12-11T05:37:00.324326+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 475872,
+   "p50": 24750,
+   "p75": 50000,
+   "p90": 97000,
+   "p97": 210000,
+   "p99": 434500,
+   "as_of": "2026-12-12T05:37:01.818963+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 471569,
+   "p50": 24750,
+   "p75": 50000,
+   "p90": 97500,
+   "p97": 210000,
+   "p99": 437000,
+   "as_of": "2026-12-13T06:07:00.904398+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 466860,
+   "p50": 24980,
+   "p75": 50000,
+   "p90": 97900,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-14T06:37:00.431313+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 465215,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-15T07:07:00.369972+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 465360,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-16T07:07:00.38964+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 465535,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-17T07:07:00.407045+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 465687,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-18T07:37:00.384061+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 465841,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-19T07:37:00.386628+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 465918,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-20T08:07:00.630922+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 465995,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-21T08:07:00.744901+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 466344,
+   "p50": 25000,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-22T08:37:00.373238+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 466716,
+   "p50": 24850,
+   "p75": 50000,
+   "p90": 98000,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-23T08:37:00.414879+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 466114,
+   "p50": 24750,
+   "p75": 50000,
+   "p90": 97900,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-24T09:07:00.425077+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 466441,
+   "p50": 24750,
+   "p75": 50000,
+   "p90": 97900,
+   "p97": 210000,
+   "p99": 440000,
+   "as_of": "2026-12-25T10:07:00.375926+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 471673,
+   "p50": 25000,
+   "p75": 50500,
+   "p90": 99000,
+   "p97": 211000,
+   "p99": 440000,
+   "as_of": "2026-12-26T10:07:00.42962+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 473436,
+   "p50": 25000,
+   "p75": 50567,
+   "p90": 99000,
+   "p97": 211111,
+   "p99": 440000,
+   "as_of": "2026-12-27T10:07:00.951477+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 473479,
+   "p50": 25000,
+   "p75": 50600,
+   "p90": 99000,
+   "p97": 211200,
+   "p99": 440000,
+   "as_of": "2026-12-28T11:07:00.461963+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 473641,
+   "p50": 25000,
+   "p75": 50600,
+   "p90": 99000,
+   "p97": 211200,
+   "p99": 440000,
+   "as_of": "2026-12-29T11:07:00.49407+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  },
+  {
+   "n": 473746,
+   "p50": 25000,
+   "p75": 50600,
+   "p90": 99000,
+   "p97": 211200,
+   "p99": 440000,
+   "as_of": "2026-12-30T12:07:00.535808+00:00",
+   "reader": "clean_vehicle_prices: is_sold and best_price > 0, every source and year"
+  }
+ ]
+}

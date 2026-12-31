@@ -191,6 +191,37 @@ export function withheldFieldWords(reason: string | null | undefined): string {
   return 'Withheld for this viewer.';
 }
 
+/** What a car page shows before anyone touches it. A database connection plans this reader the first time it runs it, which takes ten times as
+ * long as the answer, so asking for one of these asks for all of them in one call. */
+export const OPENING_FIELDS = ['vin', 'engine_configuration', 'engine_displacement_l', 'engine_size', 'transmission', 'drivetrain',
+  'mileage', 'factory_color', 'appearance'];
+
+type FieldAnswers = Record<string, FieldProvenance | null>;
+/** The calls under way: a field that one of them asks for is waited for, not asked again. */
+const underWay = new Map<string, Promise<FieldAnswers>>();
+
+async function askFields(vehicleId: string, fields: string[]): Promise<FieldAnswers> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const { data, error } = await supabase.rpc('get_field_provenance_many', { p_vehicle_id: vehicleId, p_fields: fields }).abortSignal(controller.signal);
+    if (error) throw error;
+    return (data ?? {}) as FieldAnswers;
+  } finally { clearTimeout(timeout); }
+}
+
+async function readField(vehicleId: string, field: string, viewer: string): Promise<FieldProvenance | null> {
+  const ask = async (fields: string[]) => {
+    const call = JSON.stringify([vehicleId, viewer, fields]);
+    if (!underWay.has(call)) underWay.set(call, askFields(vehicleId, fields).finally(() => underWay.delete(call)));
+    return await underWay.get(call)!;
+  };
+  // The reader stops after three seconds. On a car with very many records a field it did not reach is asked for by itself, as is every field of
+  // a call that failed.
+  const answers: FieldAnswers = OPENING_FIELDS.includes(field) ? await ask(OPENING_FIELDS).catch(() => ({})) : {};
+  return (field in answers ? answers : await ask([field]))[field] ?? null;
+}
+
 export function useFieldProvenance(vehicleId: string, field: string) {
   const { user, loading: authLoading } = useAuthContext();
   const read = useQuery({
@@ -203,9 +234,7 @@ export function useFieldProvenance(vehicleId: string, field: string) {
       signal.addEventListener('abort', abort, { once: true });
       const timeout = setTimeout(abort, 12_000);
       try {
-        const { data, error } = await supabase.rpc('get_field_provenance', { p_vehicle_id: vehicleId, p_field: field }).abortSignal(controller.signal);
-        if (error) throw error;
-        const provenance = data as FieldProvenance | null;
+        const provenance = await readField(vehicleId, field, user?.id ?? 'anonymous');
         if (!provenance || !ENGINE_PROPERTY_IDS[field] || provenanceCoverageUnavailable(provenance)) return provenance;
         if (!provenance.observations.length) return { ...provenance, canonical: { status: 'unknown' as const } };
         // The view chooses the winner. Never rank reports or fall back to a claim in the client.

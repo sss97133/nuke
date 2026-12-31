@@ -144,12 +144,10 @@ export default defineConfig({
     ],
   },
   optimizeDeps: {
+    // Only what a page imports. deck.gl stood here with no page using it, and version 10 of it does not bundle: the dev server exited on every
+    // clean install from 2026-12-31 09:39Z on.
     include: [
       'maplibre-gl',
-      'deck.gl',
-      '@deck.gl/core',
-      '@deck.gl/layers',
-      '@deck.gl/react',
       'react-map-gl/maplibre',
     ],
   },

@@ -17,6 +17,7 @@ import { CatalogProductReference, type ReceiptCatalogProduct } from './CatalogPr
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { openPrivatePaper } from '../../lib/privateStorage';
 import { useAuthContext } from '../../contexts/AuthContext';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { isPhotoRow, type PhotoSpan } from './vehicleDays';
@@ -25,6 +26,7 @@ import WorkSessionContext from './WorkSessionContext';
 import { ReceiptLineContext, receiptLineKey, useReceiptWorkContext } from './ReceiptWorkContext';
 import { receiptSupplierLabel } from './receiptSupplierLabel';
 import { auctionMomentDayTitle, auctionOpenDayTitle, fmtClock, fmtMoment, fmtUsd, isBatHosted, listingForPhoto, localDate, momentDay, type AuctionSequence } from './auctionSequence';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface DayPhoto {
   id: string;
@@ -214,7 +216,7 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, photoDay, auc
       // Candidate records for the same inferred upload-month/fallback group as the timeline;
       // the path does not identify an exact listing or publication time.
       ? supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('id, image_url, taken_at, source, source_url')
           .eq('vehicle_id', vehicleId)
           .not('is_duplicate', 'is', true)
@@ -299,10 +301,11 @@ const VehicleDayDrawer: React.FC<VehicleDayDrawerProps> = ({ date, photoDay, auc
   const openPage = async (doc: DayDocument) => {
     if (!doc.page) return;
     setPageNote(null);
-    const url = await signDocumentPage(doc.page);
+    // The picture renderer draws no PDF: that one opens as it is, in its own tab.
+    const opened = /\.pdf$/i.test(doc.page.path) ? await openPrivatePaper(doc.page) : await signDocumentPage(doc.page);
     if (activeDocumentKey.current !== documentKey) return;
-    if (url) openVehiclePhotoByUrl(url);
-    else setPageNote('The page could not be signed for this viewer.');
+    if (!opened) setPageNote('The page could not be signed for this viewer.');
+    else if (typeof opened === 'string') openVehiclePhotoByUrl(opened);
   };
   const isEmpty = !loading && !photosUnavailable && photos.length === 0 && workEvents.length === 0 && otherEvents.length === 0 && auctionItems.length === 0 && auctionMoments.length === 0 && documentCount <= 0;
 

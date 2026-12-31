@@ -27,7 +27,7 @@ import { parseLocation } from "../_shared/parseLocation.ts";
 import { adPins } from "./classifiedAnchor.ts";
 import { CabMatchConflict, inspectRepeatThread, proveCabRepeat, proveCabSeed, retainCabSeed, resolveCabMatch, verifyRepeatSeller } from "./repeatSale.ts";
 import { pinnedCabClose } from "./pinnedClose.ts";
-import { loadCabObservation } from "./cabObservation.ts";
+import { loadCabObservation, recordCabMileageClaim } from "./cabObservation.ts";
 import { isServiceCaller, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { recoverThread, type ThreadWriter } from "./retainedDiscussion.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
@@ -36,7 +36,7 @@ import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEven
 import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
 import { cabPrototype } from "./cabPrototype.ts";
 import { cabMultiWordMake, cleanCabText, extractCabFacets } from "./cabFacets.ts";
-import { mileageFromCabTitle } from "./titleMileage.ts";
+import { mileageFromCabTitle, milesFromCabText } from "./titleMileage.ts";
 import { cabHighlightsTitle } from "./highlightsTitle.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
 import { type PinnedGallery, saveCabGallery } from "./cabGallery.ts";
@@ -87,6 +87,7 @@ function canonicalUrl(raw: string): string {
 interface CabExtractedData {
   vin: string | null;
   mileage: number | null;
+  mileageText?: string; // the site's own words for it
   title: string | null;
   year: number | null;
   make: string | null;
@@ -224,10 +225,8 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
         case 'make': if (!result.make) result.make = value; break;
         case 'model': if (!result.model) result.model = value; break;
         case 'mileage': {
-          if (!result.mileage) {
-            const m = parseInt(value.replace(/[^0-9]/g, ''), 10);
-            if (m > 0) result.mileage = m;
-          }
+          result.mileageText = value;
+          result.mileage ??= milesFromCabText(value);
           break;
         }
         case 'vin': if (!result.vin && value.length >= 11) result.vin = value.toUpperCase(); break;
@@ -643,6 +642,22 @@ Deno.serve(async (req) => {
       throw new CabMatchConflict("Missing or altered C&B repeat capture");
     }
 
+    // The page's mileage figure and its qualifier only, from the named retained page: the car, its events and its photos are not touched.
+    if (body?.claim_only === true) {
+      if (!await isServiceCaller(req)) return new Response("Forbidden", { status: 403, headers: corsHeaders });
+      if (!providedVehicleId || !body.retained_snapshot_id || cacheError || !cachedSnapshot?.html ||
+          cachedSnapshot.html_sha256 !== await sha256Hex(cachedSnapshot.html)) throw new CabMatchConflict("Missing or altered C&B claim capture");
+      const page = parseCabHtml(cachedSnapshot.html, listingUrlCanonical);
+      const match = await resolveCabMatch(supabase, listingUrlCanonical, page.vin, providedVehicleId);
+      if (match.deleted || match.vinOnly || match.vehicleId !== providedVehicleId) throw new CabMatchConflict("C&B claim page belongs to another car");
+      const recorded = await recordCabMileageClaim(supabase, {
+        vehicleId: providedVehicleId, listingUrl: listingUrlCanonical, listingId: page.lotNumber,
+        capturedAt: cachedSnapshot.fetched_at, snapshotId: cachedSnapshot.id, mileageText: page.mileageText,
+      });
+      return new Response(JSON.stringify({ success: true, claim_only: true, vehicle_id: providedVehicleId, ...recorded }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
+
     let html: string;
     let markdown: string = '';
     let httpStatus: number | null;
@@ -937,6 +952,7 @@ Deno.serve(async (req) => {
         ...laterSale,
         no_reserve: extracted.noReserve,
         lot_number: extracted.lotNumber,
+        mileage_text: extracted.mileageText,
         // Content sections
         dougs_take: extracted.dougsTake,
         highlights: extracted.highlights,
@@ -1166,7 +1182,7 @@ Deno.serve(async (req) => {
       // writer or its readback fails, the same saved page is still eligible.
       observationReceipt = await loadCabObservation(supabase, {
         vehicleId: providedVehicleId!, listingUrl: listingUrlCanonical, listingId: extracted.lotNumber,
-        capturedAt: cachedSnapshot.fetched_at, vehicleData, keepVehicleUrls: true, existingReceipt: clocks.existingReceipt,
+        capturedAt: cachedSnapshot.fetched_at, vehicleData, keepVehicleUrls: true, existingReceipt: clocks.existingReceipt, mileageText: extracted.mileageText,
       });
     }
 
@@ -1241,6 +1257,7 @@ Deno.serve(async (req) => {
         capturedAt: fromCache ? (cachedSnapshot?.fetched_at ?? "") : new Date().toISOString(),
         vehicleData,
         heldVin: vinHeldBy ? String(vehicleData.vin) : null,
+        mileageText: extracted.mileageText,
       });
     }
 

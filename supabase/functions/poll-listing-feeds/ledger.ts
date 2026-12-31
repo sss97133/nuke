@@ -40,6 +40,9 @@
  *   failed, due                  ingest again, after every URL that is new. A retry never takes a slot from a new
  *                                listing, and the cap still applies. `ingest` finds the existing vehicle by its
  *                                listing_url and fills what is missing, so a retry that works turns the row `complete`.
+ *   revision, filed VIN pair     skip.
+ *   revision, attempts used up   skip, then one try a week, after every URL that is new.
+ *   revision, anything else      as with no ledger row.
  *   no ledger row                skip when vehicles.listing_url already holds the URL, otherwise ingest.
  * A ledger row decides before vehicles.listing_url does, so a husk whose URL is already on vehicles is still retried.
  * Only URLs that are on a feed page when the poll runs are retried. A URL that has scrolled off keeps its `failed`
@@ -65,6 +68,7 @@ export const HUSK_RELABEL_CATEGORY = "husk_relabel_2026-10-06";
 export const DEFAULT_MAX_ATTEMPTS = 3;
 
 const HOUR_MS = 3_600_000;
+const USED_UP_RETRY_MS = 7 * 24 * HOUR_MS;
 const SHORT_BACKOFF_CATEGORIES = new Set(["rate_limited", "timeout", "browser_crash", "readback_error"]);
 
 export interface VehicleLandedRow {
@@ -123,6 +127,8 @@ export interface LedgerKnown {
   next_attempt_at?: string | null;
   failure_category?: string | null;
   processed_at?: string | null;
+  /** The other vehicle that has the lot's number, when the pair is filed (revision_detail). */
+  vin_held_by?: string | null;
 }
 
 export type LedgerOutcome =
@@ -204,6 +210,15 @@ export function ledgerDecision(
 ): "none" | "settled" | "retry" | "backoff" {
   if (!row) return "none";
   if (row.status === "complete" || row.status === "skipped") return "settled";
+  // In revision: the daily landing check raises it, so it must not read as a new lot. A filed pair waits for a relink, which
+  // another read of the page cannot give. Used-up attempts are asked again once a week while the lot is on the feed: the way
+  // back when the fault was ours and has been fixed since. Anything else is asked again as before.
+  if (row.status === "revision") {
+    if (row.vin_held_by) return "settled";
+    if (Number(row.attempts ?? 0) < maxAttemptsOf(row)) return "none";
+    const last = row.processed_at ? Date.parse(row.processed_at) : NaN;
+    return Number.isFinite(last) && now.getTime() - last < USED_UP_RETRY_MS ? "settled" : "retry";
+  }
   if (row.status !== "failed") return "none";
   if (Number(row.attempts ?? 0) >= maxAttemptsOf(row)) return "settled";
   const next = row.next_attempt_at ? Date.parse(row.next_attempt_at) : NaN;

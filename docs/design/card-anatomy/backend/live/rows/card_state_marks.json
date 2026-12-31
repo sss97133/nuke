@@ -1,0 +1,71 @@
+{
+ "table": "public.card_state_marks",
+ "read_ast": "2026-12-30 23:01:15.43219",
+ "time_zone": "AST (UTC-4, America/Puerto_Rico); the date is 2026-12-30",
+ "order_by": "state_key",
+ "row_count": 5,
+ "how": "select to_jsonb(t) for every row, ordered by the primary key; copied by program from _raw/013_rows_a.json",
+ "database": "Supabase project qkgaybvrernstplzjaam (PostgreSQL 17.6), read with SELECT through mcp__Supabase__execute_sql",
+ "rows": [
+  {
+   "ord": 4,
+   "rule": "An auction lot whose ends_at has passed and whose result is not on the row yet.",
+   "label": "Ended",
+   "reader": "market_pulse_live (ends_at)",
+   "run_id": "card-source-state-analysis-20261204",
+   "symbol": "flag.checkered",
+   "reasoning": "The bidding is over but the result has not landed; the last bid is not a sale price.",
+   "state_key": "ended",
+   "created_at": "2026-12-04T09:17:58.505234+00:00",
+   "retired_at": null
+  },
+  {
+   "ord": 5,
+   "rule": "A classified listing with an asking price (the ask board).",
+   "label": "For sale",
+   "reader": "classified_ask_board",
+   "run_id": "card-source-state-analysis-20261204",
+   "symbol": "tag",
+   "reasoning": "An ask is the seller's number, not a market result; the card prints it as an ask beside where similar cars sold.",
+   "state_key": "for_sale",
+   "created_at": "2026-12-04T09:17:58.505234+00:00",
+   "retired_at": null
+  },
+  {
+   "ord": 3,
+   "rule": "An open auction lot (ends_at in the future).",
+   "label": "Live",
+   "reader": "market_pulse_live (ends_at)",
+   "run_id": "card-source-state-analysis-20261204",
+   "symbol": "dot.radiowaves.left.and.right",
+   "reasoning": "Bidding is open: the card's price is a bid, not a sale, and the clock is running.",
+   "state_key": "live",
+   "created_at": "2026-12-04T09:17:58.505234+00:00",
+   "retired_at": null
+  },
+  {
+   "ord": 2,
+   "rule": "An open auction lot (ends_at in the future) that the venue lists with no reserve.",
+   "label": "No reserve",
+   "reader": "market_pulse_live (no_reserve, ends_at)",
+   "run_id": "card-source-state-analysis-20261204",
+   "symbol": "bolt.fill",
+   "reasoning": "With no reserve the high bid at the close is the sale; that changes how every other figure on the card reads.",
+   "state_key": "live_no_reserve",
+   "created_at": "2026-12-04T09:17:58.505234+00:00",
+   "retired_at": null
+  },
+  {
+   "ord": 1,
+   "rule": "The feed row says its live status could not be read (liveStatusUnavailable).",
+   "label": "Status unknown",
+   "reader": "the feed row (ExploreFeedItem.liveStatusUnavailable)",
+   "run_id": "card-source-state-analysis-20261204",
+   "symbol": "questionmark.circle",
+   "reasoning": "A clock or a bid that may be stale is not printed as live; the card says it does not know.",
+   "state_key": "status_unknown",
+   "created_at": "2026-12-04T09:17:58.505234+00:00",
+   "retired_at": null
+  }
+ ]
+}

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>ag.nuke.agent-chats</string>
+
+    <!-- Answers what the owner writes to an agent on a car's page in Nuke, on his own Claude login (scripts/agent-chats/run.mjs). It runs from
+         ~/.worktrees/nuke-main, the checkout of origin/main that com.nuke.subscription-reader refreshes every ten minutes, ends itself when that
+         code has changed and nothing is at work, and is started again here. caffeinate holds the Mac awake only while it is on mains power.
+         Install: cp scripts/ag.nuke.agent-chats.plist ~/Library/LaunchAgents/ &&
+         launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ag.nuke.agent-chats.plist
+         Stop:    launchctl bootout gui/$(id -u)/ag.nuke.agent-chats -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/caffeinate</string>
+        <string>-s</string>
+        <string>/opt/homebrew/bin/dotenvx</string>
+        <string>run</string>
+        <string>-q</string>
+        <string>-f</string>
+        <string>/Users/skylar/nuke/.env</string>
+        <string>--</string>
+        <string>/opt/homebrew/bin/node</string>
+        <string>--no-warnings</string>
+        <string>/Users/skylar/.worktrees/nuke-main/scripts/agent-chats/run.mjs</string>
+        <string>0b9f107a-d124-49de-9ded-94698f63c1c4</string>
+    </array>
+
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+    <!-- time for the sessions to end and to hand in what they said -->
+    <key>ExitTimeOut</key>
+    <integer>25</integer>
+
+    <key>StandardOutPath</key>
+    <string>/Users/skylar/nuke/logs/agent-chats.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/skylar/nuke/logs/agent-chats.log</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/Users/skylar/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+</dict>
+</plist>

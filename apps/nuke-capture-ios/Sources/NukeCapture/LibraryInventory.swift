@@ -332,7 +332,7 @@ final class LibraryInventory {
                     rows = try await SupabaseService.client.from("library_inventory").select("asset_local_id")
                         .eq("user_id", value: userID).eq("drain_state", value: "pending").eq("gate_verdict", value: "at_site")
                         .lt("drain_attempts", value: Config.maxAttemptsPerAsset)
-                        .order("drain_attempts").order("creation_date", nullsFirst: false).order("asset_local_id")
+                        .order("drain_attempts").order("creation_date", ascending: false, nullsFirst: false).order("asset_local_id", ascending: false)
                         .range(from: range.lowerBound, to: range.upperBound - 1).execute().value
                 }
                 return rows.map(\.asset_local_id)

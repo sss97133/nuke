@@ -11,6 +11,7 @@ import '../styles/auction-card.css';
 import { AuctionFlow } from './market/AuctionFlow';
 import { useAuctionReceipts, fetchBoard, withTapeBids, type MarketPulse, type TapeBid, type LiveAuction as ReceiptAuction } from './market/useMarketPulse';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
+import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
 const AUCTION_PLATFORMS = [
   'bat', 'cars_and_bids', 'collecting_cars', 'broad_arrow',
@@ -177,25 +178,11 @@ export default function AuctionMarketplace() {
   useEffect(() => {
     loadAuctions();
 
+    // The 60 s poll carries every change here, a seller's own listing included. No database channel beside it: an open one costs the
+    // database about 330 s an hour, whatever it listens to (scripts/ci/live-listeners.test.mjs).
     const polling = window.setInterval(loadAuctions, 60_000);
-    let scheduled = false;
-    const scheduleReload = () => {
-      if (scheduled) return;
-      scheduled = true;
-      window.setTimeout(() => {
-        scheduled = false;
-        loadAuctions();
-      }, 2000);
-    };
 
-    // vehicle_events left the supabase_realtime publication on 2026-11-09 (decoding every episode write cost ~460 s/h of
-    // database time); the 60 s poll above carries episode changes.
-    const channel = supabase
-      .channel('live-auctions')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'vehicle_listings', filter: 'status=eq.active' }, scheduleReload)
-      .subscribe();
-
-    return () => { window.clearInterval(polling); channel.unsubscribe(); };
+    return () => window.clearInterval(polling);
   }, []);
 
   // Tick timer for countdowns
@@ -381,7 +368,7 @@ export default function AuctionMarketplace() {
       const noImage = results.filter(a => !a.vehicle.primary_image_url).map(a => a.vehicle_id);
       if (noImage.length > 0) {
         const { data: imgs } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('vehicle_id, image_url')
           .in('vehicle_id', [...new Set(noImage)])
           .not('is_document', 'is', true)

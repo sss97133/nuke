@@ -24,6 +24,10 @@ on:
       - 'nuke_frontend/src/kit/**'
       - 'nuke_frontend/src/components/layout/**'
       - 'nuke_frontend/e2e/**'
+      # a dependency that does not bundle stops the dev server these tests run on (2026-12-31)
+      - 'nuke_frontend/package.json'
+      - 'nuke_frontend/package-lock.json'
+      - 'nuke_frontend/vite.config.ts'
       - '.github/workflows/frontend-e2e.yml'
   workflow_dispatch:
 

@@ -7,6 +7,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { CollapsibleWidget } from '../../components/ui/CollapsibleWidget';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface Props {
   vehicleId: string;
@@ -32,7 +33,7 @@ const PhotoAuthenticationCard: React.FC<Props> = ({ vehicleId }) => {
     (async () => {
       // Pull image_id+source for the vehicle, then check which have attribution rows.
       const imgRes = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('id, source')
         .eq('vehicle_id', vehicleId)
         .limit(5000);

@@ -18,6 +18,7 @@ import type { JsonObject } from './jobRead';
 import './jobs.css';
 import './job-page.css';
 import { WorkPlanPreview } from './RetainedWorkPlan';
+import { WhoseCar } from './WhoseCar';
 import { fetchVehicleCardImages, type VehicleCardImage } from '../../services/vehicleCardImages';
 import { VehicleIdentity } from '../../components/common/MakeIdentity';
 
@@ -259,6 +260,7 @@ const ViewerWorkPage: React.FC = () => {
       <Text role="entity" as="h1">Work</Text>
     </div>
     <div role="alert" className="jb-live">{refusal && <Text role="body" className="jb-warn">{refusal}</Text>}</div>
+    {queue && <WhoseCar questions={queue.questions} asOf={queue.as_of} />}
     <div className="jb-actions" role="group" aria-label="Work scope">
       <button type="button" className={`btn-base btn-sm ${cohort === 'responsible' ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={cohort === 'responsible'} onClick={() => { if (cohort !== 'responsible') { setJobs(null); setJobRows([]); setCohort('responsible'); } }}>Your commitments</button>
       <button type="button" className={`btn-base btn-sm ${cohort === 'accessible' ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={cohort === 'accessible'} onClick={() => { if (cohort !== 'accessible') { setJobs(null); setJobRows([]); setCohort('accessible'); } }}>All accessible work</button>

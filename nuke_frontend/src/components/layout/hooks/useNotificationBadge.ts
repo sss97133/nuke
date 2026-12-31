@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabase';
+import { useComeBack } from '../../../hooks/useComeBack';
 
 export function useNotificationBadge(userId: string | undefined) {
   const [unreadCount, setUnreadCount] = useState(0);
@@ -9,21 +10,9 @@ export function useNotificationBadge(userId: string | undefined) {
 
     // Defer initial load to avoid blocking first paint
     const timer = setTimeout(() => loadCount(userId), 100);
-
-    const channel = supabase
-      .channel(`notification_badge:${userId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'user_notifications', filter: `user_id=eq.${userId}` },
-        () => loadCount(userId)
-      )
-      .subscribe();
-
-    return () => {
-      clearTimeout(timer);
-      supabase.removeChannel(channel);
-    };
+    return () => clearTimeout(timer);
   }, [userId]);
+  useComeBack(() => { if (userId) void loadCount(userId); }, Boolean(userId));
 
   const loadCount = async (uid: string) => {
     try {

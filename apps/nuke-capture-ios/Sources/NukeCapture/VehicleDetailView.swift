@@ -538,6 +538,7 @@ struct VehicleDetailView: View {
     @State private var showComments = false   // the comment thread lives in a summoned sheet
     // COMMENT INTEL — the stored analysis of auction comments (one comment_discoveries row): the compass and the summary
     @State private var commentIntel: CommentSummary?
+    @State private var ownerWords: [OwnerWords] = []
     @State private var commentIntelError = false
     // CONTRIBUTE — the user's job: fill what the record needs. The unverified (facade)
     // specs ARE the needs (data-driven, no hardcoded "what matters"); a signed-in user
@@ -667,7 +668,7 @@ struct VehicleDetailView: View {
             guard mapContext == nil else { return }
             if lowerGate.begin(vehicleId) {
                 // Nothing the last car's document said (its viewer included) stands for this one.
-                profile = nil; commentIntel = nil; commentIntelError = false; galleryTotal = nil
+                profile = nil; commentIntel = nil; ownerWords = []; commentIntelError = false; galleryTotal = nil
             }
             // The garage card's own copy draws the header now, so nothing below has to wait; the fresh one replaces it.
             if profile == nil, let held = VehicleProfileReads.shared.held(vehicleId) {
@@ -689,6 +690,9 @@ struct VehicleDetailView: View {
         .task(id: "\(vehicleId)|\(lowerOpen)") { if mapContext == nil, lowerOpen { await loadCommentIntel() } }
         .task(id: belowFoldKey) { if mapContext == nil, belowFoldReady, isOwner { await loadLiveListing() } }
         .task(id: galleryCountKey) { await loadGalleryCount() }
+        .onReceive(NotificationCenter.default.publisher(for: .photosPutOnCar)) { note in
+            if (note.object as? String)?.lowercased() == vehicleId.lowercased() { Task { await loadGalleryPage(reset: true) } }
+        }
         .sheet(isPresented: $showComments) {
             VehicleDiscussionSheet(vehicleId: vehicleId, onPosted: { await loadEngagement() })
         }
@@ -1052,7 +1056,7 @@ struct VehicleDetailView: View {
                         saleHistorySection.id("sales")
                         beforeAfterSection
                         // What the listing's commenters wrote: the stored summary the web profile's card reads.
-                        VehicleCommentSummarySection(summary: commentIntel).id("comments")
+                        VehicleCommentSummarySection(summary: commentIntel, said: ownerWords).id("comments")
                         // Money is never anonymous (owner rule; web #1001/#1007, source gate #1037:
                         // owner, uploader or contributor read it). The viewer is the database's
                         // verdict from vehicle_profile_read, never a client guess, and a missing
@@ -2560,6 +2564,8 @@ struct VehicleDetailView: View {
 
     private func loadCommentIntel() async {
         commentIntelError = false
+        // What past owners say stands beside the summary: without it the section is as it was.
+        async let said = try? OwnerWords.load(vehicleId: vehicleId)
         do {
             let row = try await CommentSummary.load(vehicleId: vehicleId)
             guard !Task.isCancelled else { return }
@@ -2569,6 +2575,9 @@ struct VehicleDetailView: View {
             commentIntelError = true
             NSLog("NukeCapture comment intel load failed: %@", String(describing: error))
         }
+        let words = await said ?? []
+        guard !Task.isCancelled else { return }
+        ownerWords = words
     }
 
     private func toggleFollow() async {

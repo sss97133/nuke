@@ -1,5 +1,6 @@
 // CarChatFixtures.swift: a person's chats about a car, as the database and their computer answer them, for screens and UI tests. DEBUG only.
-// NUKE_FIXTURE_CHATS: 1 (a computer answers), away (it does not), read-only (chats, but no computer ever ran). Unset: no chats at all.
+// NUKE_FIXTURE_CHATS: 1 (a computer answers), photos (it does, and one chat waits with photos to look at), away (it does not), read-only (chats, but
+// no computer ever ran). Unset: no chats at all.
 // Each read of a chat moves its agent one step on, so a test sees what a person sees: taken, working, asking, done.
 
 #if DEBUG
@@ -10,6 +11,9 @@ enum CarChatFixtures {
     static let harness = "00000000-0000-4000-8000-0000000ca701"
     static let older = "00000000-0000-4000-8000-0000000ca702"
     static let codex = "00000000-0000-4000-8000-0000000ca703"
+    static let hole = "00000000-0000-4000-8000-0000000ca704"
+    private static let car = "00000000-0000-4000-8000-00000000c001"
+    private static func photo(_ n: Int) -> String { "00000000-0000-4000-8000-0000000cab0\(n)" }
 
     private final class Chat {
         let id: String, door: String, title: String; var state: String, doing: String?, goesOn: Bool, turns: [[String: Any]] = [], at: Date, before: [String: Any]?, script: [() -> Void] = []
@@ -25,7 +29,7 @@ enum CarChatFixtures {
     private static func iso(_ date: Date) -> String { clock.string(from: date) }
     private static var computer: Any {
         switch mode {
-        case "1": return ["name": "Workshop Mac", "agent": "claude", "seen_at": iso(Date()), "answers": true, "plan_used": 0.41]
+        case "1", "photos": return ["name": "Workshop Mac", "agent": "claude", "seen_at": iso(Date()), "answers": true, "plan_used": 0.41]
         case "away": return ["name": "Workshop Mac", "agent": "claude", "seen_at": iso(Date().addingTimeInterval(-7200)), "answers": false, "plan_used": 0.41]
         default: return NSNull()
         }
@@ -64,7 +68,11 @@ enum CarChatFixtures {
             """, at: ago(24 * 60 + 2.8 - Double(round)))
         }
         let c = Chat(codex, door: "codex", title: "Check the battery cable lengths against the frame drawing", state: "elsewhere", at: ago(24 * 75))
-        return mode.isEmpty ? [] : [h, o, c]
+        let p = Chat(hole, door: "nuke-app", title: "How big is the fuse box hole", state: "waiting", at: ago(0.2))
+        p.add("person", "text", "How big is the fuse box hole", at: ago(0.4))
+        p.add("agent", "question", "Are these the fuse box hole of this car?", detail: ["choices": [String](), "why": "The same red firewall, and a tape held to a square hole. They would settle the plate's size.",
+                                                                                      "photos": (1...5).map { ["id": photo($0), "taken_at": "2026-10-15T13:4\($0):00+00:00"] }, "car": car], at: ago(0.2))
+        return mode.isEmpty ? [] : mode == "photos" ? [p, h, o, c] : [h, o, c]
     }()
 
     static func reply(_ name: String, _ args: [String: Any]) -> (Int, Data)? {
@@ -80,7 +88,7 @@ enum CarChatFixtures {
             return json(["computer": computer, "touched": mode.isEmpty ? 0 : 36, "chats": rows])
         case "chat_read":
             guard let c = chats.first(where: { $0.id == args["p_chat"] as? String }) else { return refuse("This chat is not yours") }
-            if mode == "1", !c.script.isEmpty { c.script.removeFirst()() }
+            if ["1", "photos"].contains(mode), !c.script.isEmpty { c.script.removeFirst()() }
             let after = args["p_after"] as? Int ?? 0
             return json(["id": c.id, "title": c.title, "agent": "claude", "door": c.door, "state": c.state, "doing": c.doing ?? NSNull(), "goes_on": c.goesOn, "turns": c.turns.count, "last_at": iso(c.at),
                          "text_here": c.id != codex, "continues": c.before ?? NSNull(), "computer": computer, "messages": c.turns.filter { ($0["seq"] as? Int ?? 0) > after }])
@@ -111,10 +119,28 @@ enum CarChatFixtures {
                 if first {
                     c.add("agent", "question", "Do the door speakers stay where they are?", detail: ["choices": ["They stay", "They move to the dash"], "why": "Eight wires depend on it."]); c.state = "waiting"
                 } else {
-                    c.add("agent", "text", "Noted. The eight speaker wires stay as drawn."); c.state = "resting"
+                    c.add("agent", "text", c.id == hole ? "The hole is 2 13/16 by 2 5/8 inches, read off your tape." : "Noted. The eight speaker wires stay as drawn."); c.state = "resting"
                 }
                 c.doing = nil
             }]
+    }
+
+    static var hasPhotos: Bool { mode == "photos" }
+    /// The photos of the waiting question. The fifth is withheld, and the fourth has a row but its picture does not load.
+    static func photoRows(_ url: URL?) -> (Int, Data)? {
+        guard mode == "photos", url?.path == "/rest/v1/vehicle_images", let asked = url?.query(percentEncoded: false), asked.contains(photo(1)) else { return nil }
+        let rows = (1...4).filter { asked.contains(photo($0)) }.map { ["id": photo($0), "image_url": "https://fixture.nuke.invalid/chat-photo-\($0).png", "thumbnail_url": NSNull(), "taken_at": "2026-10-15T13:4\($0):00+00:00"] as [String: Any] }
+        return (200, (try? JSONSerialization.data(withJSONObject: rows)) ?? Data())
+    }
+    static func picture(_ url: URL?) -> Data? {
+        guard let name = url?.lastPathComponent, name.hasPrefix("chat-photo-"), let n = Int(name.dropFirst(11).prefix(1)), n != 4 else { return nil }
+        let size = CGSize(width: 360, height: n % 2 == 0 ? 480 : 300)
+        return UIGraphicsImageRenderer(size: size).pngData { context in
+            UIColor.systemRed.setFill(); context.fill(CGRect(origin: .zero, size: size))
+            UIColor.black.setFill(); context.fill(CGRect(x: 110, y: size.height / 2 - 65, width: 140, height: 130))
+            UIColor.systemYellow.setFill(); context.fill(CGRect(x: 40, y: size.height / 2 + 72, width: 280, height: 18))
+            ("\(n)" as NSString).draw(at: CGPoint(x: 16, y: 12), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 40), .foregroundColor: UIColor.white])
+        }
     }
 
     /// The one file these chats hold: a sheet with a few lines, drawn here.

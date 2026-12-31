@@ -267,12 +267,13 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    connected to the data. then its as simple as labeling that".)
    - From a public page: file it as a typed value with its source, page, row and car. A phone number or email address in an
      ad or an auction comment is a row of `contact_points`, and the label on its type (`observation_properties.visibility`:
-     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`, and in the text of an ad.
-     A database reader that hands a visitor an ad's text calls `viewer_text.public_words(words, relation, row id)`, naming the
-     row the words come from: a page's follow the label, and a person's, a paper's and our own notes stay masked. `viewer_text.is_page`
-     is the one place that tells them apart. What does not follow the label yet is listed at the top of
-     `supabase/migrations/20261231002500_contact_label_reaches_page_text.sql`. Do not call such a value private or a leak, and
-     do not write another mask or hide another row for it.
+     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`, and in the words a page
+     is quoted with. A database reader that hands a visitor such words calls `viewer_text.public_words(words, relation, row id)`,
+     naming the row they come from: a page's follow the label, and a person's, a paper's and our own notes stay masked.
+     `viewer_text.is_page` is the one place that tells them apart. An API function asks through `wordsForReader`
+     (`_shared/vehicleReader.ts`), and the web server reads a description with `vehicle_descriptions_read` as a visitor. What does
+     not follow the label yet is listed at the top of `supabase/migrations/20261231002500_contact_label_reaches_page_text.sql`.
+     Do not call such a value private or a leak, and do not write another mask or hide another row for it.
    - From a user: land the row with the user's key, so row-level security closes it there. Do not sort it later by what it
      looks like.
 
@@ -316,6 +317,13 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     One writer of this store is live (from `20261230193000`): `fold_photo_evidence(person)`, called the same way. It works
     its rows out from what is stored and takes none from its caller. First step: which car each phone album stands for
     (`v_photo_album_cars`).
+  - What people say in auction comments about having had the car (from `20261231085500`): `land_comment_ownership_claims(comment
+    ids)` is the only writer of `ownership_claim_v1` rows. It takes comments, not claims: it reads each one itself and files,
+    supersedes, withdraws or moves what it says. The job `comment-ownership-walk` calls it; do not file such a row yourself. A
+    changed rule (`evidence_claim_patterns`) makes the claims it stands under due again by itself.
+    The 25 million comments are read once, by the job `contact-points-fill`, which asks each comment every question there is and
+    hands it on (`contact_points_fill_tick`, from `20261231121500`). A new question for all comments goes in there, not into a
+    second walk over the table.
   - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
     whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
     `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its
@@ -345,8 +353,8 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
   site reads (`vehicle_images`, `vehicles`, `vehicle_events`) is not done at "tests pass". Before it merges, grep every
   consumer: PostgREST filters and computed-column functions that take the whole row (`vehicle_image_gallery_eligible`;
   a whole-row reference needs every column, so column grants break it), `select=*`, joins, and policies on other
-  tables. After it deploys, run `node scripts/ci/logged-out-live.mjs` (it also runs after every deploy and every 30
-  minutes and opens an issue, "Live site broken for logged-out visitors"); say "live" only with its output.
+  tables. After it deploys, run `node scripts/ci/logged-out-live.mjs` (it also runs after every deploy
+  and opens an issue, "Live site broken for logged-out visitors"); say "live" only with its output.
   2026-10-19: #2293 limited anon to column grants and every logged-out gallery failed for hours while every check was
   green (fixed in #2320, #2322; the live check is #2323).
 - **Never** hand-apply a migration or function deploy, and never change compute, plan or disk.
@@ -446,8 +454,8 @@ the migration changes and which tables it touches; that is the heads-up. For eve
 human approval step and no waiting for Skylar. His checkpoint is the live product, plus the two exceptions
 above.
 
-Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys production on every
-push to `main`. `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
+Merging to `main` auto-deploys, and that is intended. `deploy-vercel.yml` deploys the site when a push changes a file it
+is built from (its `paths`). `supabase-deploy.yml` applies new migrations and deploys changed edge functions when
 those paths change. After a merge, verify the live surface and say which stage was reached:
 implemented, tested, merged, deployed or runtime-verified. Green means every job the workflows define
 ran and passed: "nothing pending" with jobs missing is a broken workflow, not a pass (2026-10-13,

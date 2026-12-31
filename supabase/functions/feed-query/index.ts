@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { cursorAt, fromPlace, placeAfter, placeOf } from "./keyset.ts";
 import { admitCards } from "./admission.ts";
 import { fetchActivitySegment, parseActivityRequest } from "./activity.ts";
 
@@ -443,7 +444,6 @@ Deno.serve(async (req) => {
     };
 
     // ----- Keyset pagination -----
-    const [cursorVal, cursorId] = (body.cursor ?? "").split("::");
     // deno-lint-ignore no-explicit-any
     // Look ahead one admitted row per stream. At the refill budget, stop
     // both streams at the last admitted key of the shorter scan. Never
@@ -453,16 +453,10 @@ Deno.serve(async (req) => {
     const page = async (build: () => any, column: string): Promise<{ data: any[] | null; error: any; partial?: boolean }> => {
       // deno-lint-ignore no-explicit-any
       const kept: any[] = [];
-      let after: [string, string] | null = cursorVal && cursorId ? [cursorVal, cursorId] : null;
+      let place = placeOf(body.cursor);
       for (let read = 0; read < 4; read++) {
-        let q = build().order(column, { ascending }).order("vehicle_id", { ascending: true });
-        if (after) {
-          q = q.or(
-            `${column}.${ascending ? "gt" : "lt"}.${after[0]},and(${column}.eq.${after[0]},vehicle_id.gt.${after[1]})`,
-          );
-        }
         const want = read > 0 && !kept.length ? Math.max(50, limit + 1) : limit + 1 - kept.length;
-        const res = await q.limit(want);
+        const res = await fromPlace(build(), column, ascending, place).limit(want);
         if (res.error) return { data: null, error: res.error };
         // deno-lint-ignore no-explicit-any
         const got: any[] = res.data ?? [];
@@ -478,9 +472,9 @@ Deno.serve(async (req) => {
           if (current.error || covers.error) return { data: null, error: current.error ?? covers.error };
           kept.push(...admitCards(candidates, current.data ?? [], covers.data ?? [], body.has_images !== false));
         }
-        const last = got[got.length - 1];
-        if (got.length < want || kept.length > limit || last?.[column] == null) return { data: kept, error: null };
-        after = [String(last[column]), String(last.vehicle_id)];
+        const next = kept.length > limit ? null : placeAfter(place, got[got.length - 1], column, got.length === want);
+        if (!next) return { data: kept, error: null };
+        place = next;
       }
       // A wholly rejected scan has no safe public cursor. Surface an
       // incomplete read instead of claiming there are no matches.
@@ -502,8 +496,8 @@ Deno.serve(async (req) => {
     const isOpen = (row: any): boolean =>
       row.sale_status === "auction_live" || (!!row.event_at && tsMicros(row.event_at) > nowMicros);
     // deno-lint-ignore no-explicit-any
-    const keyOf = (row: any): string =>
-      splitNewest && isOpen(row) ? row.created_at : (row[sortDef.column] ?? "");
+    const keyOf = (row: any): any =>
+      splitNewest && isOpen(row) ? row.created_at : row[sortDef.column];
 
     // ----- Execute main query -----
     let rows: any[];
@@ -681,7 +675,7 @@ Deno.serve(async (req) => {
     let next_cursor: string | null = null;
     if (hasMore && items.length > 0) {
       const lastItem = items[items.length - 1] as any;
-      next_cursor = `${keyOf(lastItem)}::${lastItem.vehicle_id}`;
+      next_cursor = cursorAt(keyOf(lastItem), lastItem.vehicle_id, sortDef.column);
     }
 
     // ----- Stats (cached module-level) -----

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabase';
+import { useComeBack } from '../../../hooks/useComeBack';
 
 export interface CashBalance {
   available_cents: number;
@@ -14,22 +15,9 @@ export function useCashBalance(userId: string | undefined) {
 
     // Defer balance load to avoid blocking first paint
     const timer = setTimeout(() => loadBalance(userId), 100);
-
-    const channel = supabase
-      .channel(`balance:${userId}`)
-      .on('postgres_changes', {
-        event: '*',
-        schema: 'public',
-        table: 'user_cash_balances',
-        filter: `user_id=eq.${userId}`
-      }, () => loadBalance(userId))
-      .subscribe();
-
-    return () => {
-      clearTimeout(timer);
-      supabase.removeChannel(channel);
-    };
+    return () => clearTimeout(timer);
   }, [userId]);
+  useComeBack(() => { if (userId) void loadBalance(userId); }, Boolean(userId));
 
   const loadBalance = async (uid: string) => {
     try {

@@ -66,11 +66,12 @@ import { readBatPartyLine, type BatSellerType } from "../_shared/batSellerType.t
 import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChassis.ts";
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
-import { batPageMoney, moneyText, stateSaleCurrency } from "./pageCurrency.ts";
+import { batPageMoney, moneyText, saleCorrections, stateSaleCurrency } from "./pageCurrency.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
 import { fileBoardRecord, liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
 import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { auctionClose, planEndRows, writtenBeforeItsEnd, wrongCurrency, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
+import { soldClosingBid } from "./closingBid.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
 import { loadDescriptionInput, descriptionInputFingerprint, descriptionPreview } from "../discover-description-data/descriptionInput.ts";
 import { handoffBatLiveCollection } from "./liveStream.ts";
@@ -79,6 +80,7 @@ import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { retainFetchedCapture, type CaptureAcknowledgement } from "../_shared/archiveFetch.ts";
 import { saveBatPageSnapshot } from "./batPageRetention.ts";
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
+import { mileageClaimFrom } from "../_shared/odometerText.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
@@ -90,7 +92,7 @@ const EXTRACTOR_VERSION = 'extract-bat-core:4.8.0';
 // source of truth means a future column addition can't silently drift and
 // produce inconsistent read-back data across the branches.
 const VEHICLE_MATCH_COLUMNS =
-  "id, year, make, model, listing_title, bat_listing_title, vin, description, description_source, discovery_url, listing_url, listing_source, listing_location, city, state, listing_kind, bat_seller, bat_buyer, bat_location, bat_lot_number, bat_views, bat_watchers, bat_bids, bat_comments, mileage, mileage_source, color, color_source, interior_color, transmission, transmission_source, drivetrain, engine_size, engine_source, body_style, sale_price, high_bid, auction_end_date, reserve_status, sale_status, sale_date, auction_outcome, winning_bid, platform_source";
+  "id, year, make, model, listing_title, bat_listing_title, vin, description, description_source, discovery_url, listing_url, listing_source, listing_location, city, state, listing_kind, bat_seller, bat_buyer, bat_location, bat_lot_number, bat_views, bat_watchers, bat_bids, bat_comments, mileage, mileage_source, color, color_source, interior_color, transmission, transmission_source, drivetrain, engine_size, engine_source, body_style, sale_price, sale_price_currency, high_bid, auction_end_date, reserve_status, sale_status, sale_date, auction_outcome, winning_bid, platform_source";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -641,12 +643,7 @@ function extractEssentials(html: string): {
       }
       // BaT's qualifier on the reading: "10k Miles Shown, TMU" = the odometer shows 10k and the true total is
       // unknown; "Miles Shown" = the reading, not verified. A plain "Miles" line carries no qualifier.
-      if (!mileage_claim && t.length <= 80 && /\b(?:miles?|kilometers?|km|TMU)\b/i.test(t) &&
-          /\b(?:TMU|true mileage unknown|shown|indicated)\b/i.test(t)) {
-        const tmu = /\bTMU\b|true mileage unknown/i.test(t);
-        const shown = /\b(?:shown|indicated)\b/i.test(t);
-        mileage_claim = tmu ? (shown ? "shown, TMU" : "TMU") : "shown";
-      }
+      if (!mileage_claim && t.length <= 80 && /\b(?:miles?|kilometers?|km|TMU)\b/i.test(t)) mileage_claim = mileageClaimFrom(t);
       if (!transmission) {
         const looksLikeTransmission =
           t.length <= 80 &&
@@ -1390,7 +1387,6 @@ Deno.serve(async (req) => {
       if (auction.sold) {
         essentials.sale_price = auction.saleAmount ?? pageMoney.saleAmount ?? essentials.sale_price;
         essentials.buyer_username = auction.buyer ?? essentials.buyer_username;
-        essentials.high_bid = auction.highBid ?? essentials.high_bid ?? essentials.sale_price;
         essentials.reserve_status = auction.soldAfterReserveNotMet
           ? "reserve_not_met"
           : (essentials.reserve_status === "reserve_not_met" ? "reserve_met" : essentials.reserve_status);
@@ -1416,6 +1412,7 @@ Deno.serve(async (req) => {
     }
     // buyer only on a sold lot
     const saleNow = Number(essentials.sale_price) > 0;
+    if (saleNow) essentials.high_bid = soldClosingBid(auction, Number(essentials.sale_price));
     if (!saleNow) essentials.buyer_username = null;
     // a 17-character VIN must pass its check digit; a failing one is kept as a receipt, never written
     const vinRejected = vinCheckDigitOk(essentials.vin) === false ? String(essentials.vin) : null;
@@ -1932,12 +1929,8 @@ Deno.serve(async (req) => {
           updatePayload.sale_price = extractedSalePrice;
         }
 
-        // When sold, high_bid is the closing bid — equal to the price unless the seller accepted a
-        // post-auction offer (then the record's price beats the bid; v4).
-        const soldHighBid = hasExtractedBid ? extractedHighBid : extractedSalePrice;
-        if (!existingHighBid || existingHighBid !== soldHighBid) {
-          updatePayload.high_bid = soldHighBid;
-        }
+        // When sold, high_bid is the closing bid (soldClosingBid); not on record leaves the car's own value.
+        if (hasExtractedBid && existingHighBid !== extractedHighBid) updatePayload.high_bid = extractedHighBid;
 
         // Make the vehicle row consistent (some UIs fall back to vehicles.* if vehicle_events is blocked by RLS).
         updatePayload.sale_status = "sold";
@@ -2108,20 +2101,13 @@ Deno.serve(async (req) => {
         }
       }
 
-      stateSaleCurrency(updatePayload, pageMoney.currency);
       // v4: a sale field that already holds a DIFFERENT value is superseded through the chokepoint
       // (correct_vehicle_sale_provenance_batch keeps the original + this page as the citation and
       // refuses a stale expectation). Gap-fills stay in the direct update with their Tetris receipts.
-      const SALE_FIELDS = ["sale_price", "sale_status", "auction_outcome", "reserve_status", "high_bid", "sale_date", "auction_end_date", "bat_buyer"];
-      const supersede: Record<string, { value: string | null; expected: string }> = {};
-      for (const f of SALE_FIELDS) {
-        if (!(f in updatePayload)) continue;
-        const cur = (existing as any)?.[f];
-        if (cur === null || cur === undefined || String(cur).trim() === "") continue; // gap-fill
-        const next = updatePayload[f];
-        if (String(cur) === String(next ?? "")) { delete updatePayload[f]; continue; } // no-op
-        supersede[f] = { value: next === null || next === undefined ? null : String(next), expected: String(cur) };
-        delete updatePayload[f];
+      const { supersede, currencyUnknown } = saleCorrections(existing, updatePayload,
+        { price: hasExtractedSale ? extractedSalePrice : null, currency: pageMoney.currency, latest: listingIsLatestOrEqual });
+      if (currencyUnknown) {
+        console.warn(`[supersede] ${listingUrlCanonical}: sale_price corrected without a currency, the page states none`);
       }
       if (Object.keys(supersede).length > 0) {
         const { data: sup, error: supErr } = await supabase.rpc("correct_vehicle_sale_provenance_batch", {
@@ -2140,7 +2126,11 @@ Deno.serve(async (req) => {
           p_asserted_by: EXTRACTOR_VERSION,
           p_reason: "BaT lot page re-read",
         });
-        if (supErr) {
+        if (supErr && /but matches vehicle_events price in/.test(supErr.message)) {
+          // the page and the car's own event name two currencies for this amount: the sale waits, the rest of the lot lands
+          console.warn(`[supersede] ${listingUrlCanonical}: sale not written, ${supErr.message}`);
+          saleSupersession = { error: supErr.message, fields: Object.keys(supersede), fallback: "none" };
+        } else if (supErr) {
           // chokepoint missing (migration 20260927010100 not applied): keep v3 behaviour, loudly
           console.warn(`[supersede] correct_vehicle_sale_provenance_batch unavailable (${supErr.message}); writing sale fields directly`);
           for (const [f, s] of Object.entries(supersede)) updatePayload[f] = s.value;

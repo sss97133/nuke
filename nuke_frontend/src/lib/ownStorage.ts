@@ -46,6 +46,17 @@ export function isSameBytesConflict(error: { message?: string; statusCode?: stri
   return String(error.statusCode) === '409' || m.includes('already exists') || m.includes('duplicate');
 }
 
+/** Files a person's own paper in their private folder and returns the address its row keeps. It opens for nobody by itself: a reader
+ *  signs it (lib/privateStorage). Throws the store's refusal. */
+export async function storeOwnPaper(uid: string, file: File, client = supabase): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  const path = paperObjectPath(uid, sha256, file.name);
+  const refused = await uploadOwnObject(PAPER_BUCKET, path, file, file.type || undefined, client);
+  if (refused) throw new Error(refused);
+  return client.storage.from(PAPER_BUCKET).getPublicUrl(path).data.publicUrl.replace('/object/public/', '/object/authenticated/');
+}
+
 /** Upload one object to the caller's own folder. Resolves to null on success (or same bytes), else the refusal. */
 export async function uploadOwnObject(bucket: string, path: string, body: Blob, contentType?: string, client = supabase): Promise<string | null> {
   const { error } = await client.storage.from(bucket).upload(path, body, { cacheControl: '3600', upsert: false, contentType });
