@@ -327,6 +327,8 @@ const ContentCard = ({ item, viewMode = 'gallery', denseMode = false }: ContentC
                     purchase_price: item.metadata?.purchase_price,
                     asking_price: item.metadata?.asking_price,
                     sale_price: item.metadata?.sale_price,
+                    sale_status: item.metadata?.sale_status,
+                    auction_outcome: item.metadata?.auction_outcome,
                     is_for_sale: item.metadata?.is_for_sale,
                   } as any;
                   const pi = sig && sig.primary_label && typeof sig.primary_value === 'number'

@@ -55,6 +55,7 @@ const StorefrontSettings = React.lazy(() => import('../components/organization/S
 const ProfileSuccessStoriesTab = React.lazy(() => import('../components/profile/ProfileSuccessStoriesTab').then(m => ({ default: m.ProfileSuccessStoriesTab })));
 const CollectionIntelligenceTab = React.lazy(() => import('../components/organization/CollectionIntelligenceTab'));
 import DeferUntilVisible from './orgs/DeferUntilVisible';
+import { withoutAskAsSale } from '../lib/market/saleAmount';
 const OrganizationOnNuke = React.lazy(() => import('./orgs/OrganizationOnNuke'));
 
 interface ProfileLite {
@@ -1396,7 +1397,7 @@ export default function OrganizationProfile() {
           const allExternalListings = { data: allExternalListingsData };
           
           // Build lookup maps for O(1) access
-          const vehiclesById = new Map((allVehicles.data || []).map(v => [v.id, v]));
+          const vehiclesById = new Map((allVehicles.data || []).map(v => [v.id, withoutAskAsSale(v)]));
           const imagesByVehicleId = new Map<string, any>();
           (allImages.data || []).forEach(img => {
             if (!imagesByVehicleId.has(img.vehicle_id)) {

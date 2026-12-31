@@ -2,6 +2,7 @@
 // owner is pleased with): location observations of public vehicles per county, folded per ZIP in the client;
 // boundaries from the static tiles in storage. Anon key only: the reads are public and must start at once.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from '../../lib/env';
+import { rowSaysSold } from '../../lib/market/saleAmount';
 
 export interface LocationRow {
   id: string; observed_at: string | null; source_type: string | null; source_platform: string | null; source_url: string | null;
@@ -129,7 +130,7 @@ export const BAND_RGBA = ['rgba(97,184,214,0.22)', 'rgba(51,148,196,0.32)', 'rgb
 /** What happened to the vehicle, in plain words, from its own row. */
 export function outcome(v: LocationRow['vehicles']): { word: string; price: number | null } {
   const sold = v.sold_price ?? v.sale_price;
-  if ((v.sale_status ?? '').toLowerCase() === 'sold' || (v.auction_outcome ?? '').toLowerCase() === 'sold' || (sold && (v.sale_status ?? '') !== 'not_sold')) return { word: 'sold', price: sold ?? null };
+  if (rowSaysSold(v)) return { word: 'sold', price: sold ?? null };
   if (['reserve_not_met', 'no_sale'].includes((v.auction_outcome ?? '').toLowerCase()) || ['not_sold', 'unsold', 'bid_to'].includes((v.sale_status ?? '').toLowerCase())) return { word: 'not sold', price: v.sale_price ?? null };
   if (v.asking_price) return { word: 'asking', price: v.asking_price };
   return { word: '', price: null };

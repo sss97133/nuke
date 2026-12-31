@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { fetchOrganizationVehicleBooks, withOrganizationVehicleBook } from '../../lib/privateMoney';
 import { fetchVehicleCardImages } from '../../services/vehicleCardImages';
+import { withoutAskAsSale } from '../../lib/market/saleAmount';
 
 interface SoldVehicle {
   id: string;
@@ -118,6 +119,8 @@ export default function SoldInventoryBrowser({ organizationId, title = 'Sold Inv
           drivetrain,
           mileage,
           sale_status,
+          auction_outcome,
+          asking_price,
           sale_price,
           sale_date,
           listing_url,
@@ -127,7 +130,7 @@ export default function SoldInventoryBrowser({ organizationId, title = 'Sold Inv
         .in('id', ids)));
       const vehicleReadError = vehicleReads.find((r) => r.error)?.error;
       if (vehicleReadError) throw vehicleReadError;
-      const data = vehicleReads.flatMap((r) => r.data || []);
+      const data = vehicleReads.flatMap((r) => (r.data || []).map(withoutAskAsSale));
 
       // Create map of vehicle_id -> orgVehicle data
       const orgVehicleMap = new Map(orgVehicles.map(ov => [ov.vehicle_id, ov]));

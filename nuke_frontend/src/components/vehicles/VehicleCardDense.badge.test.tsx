@@ -30,8 +30,25 @@ describe('VehicleCardDense price badge', () => {
     expect(text).toMatch(/ASKING\s*\$55,000/);
   });
   it('labels a recorded sale', async () => {
-    const text = await render({ sale_price: 112800 });
-    expect(text).toMatch(/SOLD\s*\$112,800/);
+    for (const said of [{ sale_status: 'sold' }, { auction_outcome: 'sold' }, { sale_status: 'available', auction_outcome: 'sold' }]) {
+      expect(await render({ sale_price: 112800, ...said })).toMatch(/SOLD\s*\$112,800/);
+    }
+  });
+  it('labels a sale price that equals the ask as the ask', async () => {
+    const text = await render({ sale_price: 39500, asking_price: 39500 });
+    expect(text).toMatch(/ASKING\s*\$39,500/);
+    expect(text).not.toMatch(/SOLD/);
+  });
+  it('prints an unexplained sale price without the word', async () => {
+    const text = await render({ sale_price: 61000 });
+    expect(text).toMatch(/\$61,000/);
+    expect(text).not.toMatch(/SOLD|ASKING/);
+  });
+  it('labels the standing bid of an open lot as a bid', async () => {
+    const text = await render({ current_bid: 967000, sale_status: 'auction_live',
+      auction_end_date: new Date(Date.now() + 86_400_000).toISOString(), origin_metadata: { currency: 'USD' } });
+    expect(text).toMatch(/BID\s*\$967,000/);
+    expect(text).not.toMatch(/SOLD/);
   });
   it('shows no badge when there is no money to show', async () => {
     const text = await render({});
