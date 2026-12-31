@@ -625,6 +625,26 @@ it('shows only the cited closing price on the tracker, keeps an unrelated live l
   expect(host.textContent).not.toContain('Vehicle history');
 });
 
+it('says a private sale in words alone, and only when there is no price', async () => {
+  const set = async (label: string | null, keep = false) => {
+    const read = mustangRead();
+    const masthead = read.sections[0];
+    if (masthead.kind !== 'masthead') throw new Error('test needs a masthead');
+    if (!keep) masthead.price = null;
+    masthead.priceLabel = label;
+    fixture.read = read;
+    await render();
+  };
+  fixture.publicViewer = true;
+  await set('Sold privately');
+  expect(host.querySelector('.vp-header-listing')?.textContent).toBe('Sold privately');
+  expect(host.querySelector('.k-masthead__result button.k-claim__value')).toBeNull();
+  await set(null);
+  expect(host.querySelector('.vp-header-listing')).toBeNull();
+  await set('Last recorded sale', true);
+  expect(host.textContent).not.toContain('Sold privately');
+});
+
 it('links a canceled appearance without inferring an amount or using a second header', async () => {
   const url = 'https://carsandbids.com/auctions/3xYp1AxQ/1966-example-coupe';
   const evidence = { source_url: url, source_listing_id: '3xYp1AxQ', source_checked_at: '2026-03-01T04:12:07Z',
