@@ -92,6 +92,14 @@ CREATE POLICY visible_copies ON private.card_print_copies FOR SELECT USING (
 );
 
 create table public.actor_capabilities(id uuid primary key default gen_random_uuid(), actor_id uuid, capability_type text, derivation text, direct_count int, corroborating_count int, against_count int, first_demonstrated date, last_demonstrated date);
+-- open work stub: two pages, one task that needs two skills, one with no state, one skill nobody in the test has
+create function public.open_requirements_read(p_after uuid, p_limit integer, p_kind text) returns jsonb language sql stable as $f$
+ select case when p_after is null then '{"next_after":"00000000-0000-0000-0000-000000000009","rows":[
+  {"requirement_id":"t1","area_band":{"state":"NV"},"capability_keys":[{"key":"welding_tig","from":"a"},{"key":"welding_tig","from":"b"},{"key":"paint"}]},
+  {"requirement_id":"t2","area_band":{"state":"CA"},"capability_keys":[{"key":"welding_tig"}]}]}'::jsonb
+ else '{"next_after":null,"rows":[
+  {"requirement_id":"t3","area_band":{"state":"nv"},"capability_keys":[{"key":"welding_tig"}]},
+  {"requirement_id":"t4","area_band":{},"capability_keys":[{"key":"glass"}]},{"requirement_id":"t5","capability_keys":[]}]}'::jsonb end $f$;
 \ir ../migrations/20261231235930_card_work_credits.sql
 \set ON_ERROR_STOP 1
 insert into profiles values('00000000-0000-0000-0000-0000000000a1','sky',true,'nv'),('00000000-0000-0000-0000-0000000000a2','shy',false,'CA');
@@ -167,3 +175,13 @@ end $$;
 reset role;
 update trade_card_rules set value=0 where rule_key='intro_state_max_people';
 do $$ begin assert (select card='ranked' from trade_standings('welding_tig') where handle='w5'),'a rule row changes the card'; raise notice 'TUNING OK'; end $$;
+set role anon;
+do $$ begin
+ assert (select array_agg(capability_type)='{welding_tig,paint}' from worker_fit('10000000-0000-0000-0000-000000000001')),'best standing first; alone in paint has no share';
+ assert (select ahead_of_share=1 and open_tasks=3 and next_step='take_open_work' from worker_fit('10000000-0000-0000-0000-000000000001') where capability_type='welding_tig'),'both pages, each task once';
+ assert (select places->0->>'state'='NV' and (places->0->>'open_tasks')::int=2 and (places->0->>'ranked_people')::int=1 from worker_fit('10000000-0000-0000-0000-000000000001') where capability_type='welding_tig'),'the state short on the skill comes first';
+ assert (select next_step='take_a_job_and_get_it_accepted' and nation_rank is null and ahead_of_share is null from worker_fit('10000000-0000-0000-0000-000000000030')),'unproven person is shown the way in';
+ assert (select count(*) from worker_fit(null))=0,'no person';
+ raise notice 'FIT OK';
+end $$;
+reset role;

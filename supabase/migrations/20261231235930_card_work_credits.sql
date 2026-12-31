@@ -5,6 +5,7 @@
 --   card_print_worker_credits(copy)        the people printed on one physical copy
 --   trade_standings(skill | actor)         one skill, one ladder: rank in the nation and in the person's state, and the
 --                                          card that earns (thresholds are rows of trade_card_rules)
+--   worker_fit(actor)                      a person's skills, best first, beside the open work that needs each one
 -- A person is named only by platform_actor_label: an evidenced account link and a public profile.
 -- Rookie is a fact about a print, never about demand: the first edition that credits a person, marked for good, with their
 -- state, the run's region and its size. Who gets famous later changes no row here.
@@ -198,5 +199,57 @@ REVOKE ALL ON FUNCTION public.trade_standings(text, uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.trade_standings(text, uuid) TO anon, authenticated, service_role;
 COMMENT ON FUNCTION public.trade_standings(text, uuid) IS
   'Standing of each person in a skill (grain: skill x actor), from the evidence folds in actor_capabilities: direct proofs less conflicts, then corroborating evidence. Followers, likes and money are not read. State is the public profile''s and shows only for a named person. card: unproven, ranked, regional_intro (scarce in the state) or top_billing, by trade_card_rules. An unproven worker is still credited on every car worked on (work_credits). Give a skill, an actor, or both.';
+
+CREATE FUNCTION public.worker_fit(p_actor_id uuid)
+RETURNS TABLE(capability_type text, card text, nation_rank integer, nation_people integer, ahead_of_share numeric,
+  open_tasks integer, places jsonb, next_step text)
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = pg_catalog, public, pg_temp
+AS $function$
+DECLARE page jsonb; after_id uuid; tasks jsonb := '[]'::jsonb;
+BEGIN
+  IF p_actor_id IS NULL THEN RETURN; END IF;
+  -- Open work comes from the public reader, so its visibility rule is not written twice. A task counts once per skill.
+  LOOP
+    page := public.open_requirements_read(after_id, 100, NULL);
+    tasks := tasks || COALESCE((SELECT jsonb_agg(DISTINCT jsonb_build_object('task', t->>'requirement_id', 'skill', k->>'key',
+        'state', NULLIF(upper(btrim(t#>>'{area_band,state}')), '')))
+      FROM jsonb_array_elements(page->'rows') t CROSS JOIN LATERAL jsonb_array_elements(t->'capability_keys') k), '[]'::jsonb);
+    after_id := (page->>'next_after')::uuid;
+    EXIT WHEN after_id IS NULL;
+  END LOOP;
+  RETURN QUERY
+  WITH mine AS (
+    SELECT s.* FROM public.trade_standings(NULL, p_actor_id) s
+  ), place AS (
+    SELECT t->>'skill' AS skill, t->>'state' AS state, count(DISTINCT t->>'task')::integer AS n
+    FROM jsonb_array_elements(tasks) t WHERE t->>'skill' IN (SELECT m.capability_type FROM mine m) GROUP BY 1, 2
+  ), peers AS (
+    SELECT m.capability_type AS skill, z.state, count(*)::integer AS n
+    FROM mine m CROSS JOIN LATERAL public.trade_standings(m.capability_type, NULL) z
+    WHERE z.nation_rank IS NOT NULL GROUP BY 1, 2
+  ), demand AS (
+    SELECT l.skill, sum(l.n)::integer AS n,
+      jsonb_agg(jsonb_build_object('state', l.state, 'open_tasks', l.n, 'ranked_people', CASE WHEN l.state IS NOT NULL THEN COALESCE(r.n, 0) END)
+        ORDER BY l.n::numeric / (1 + COALESCE(r.n, 0)) DESC, l.state) AS places
+    FROM place l LEFT JOIN peers r ON r.skill = l.skill AND r.state = l.state GROUP BY 1
+  ), fit AS (
+    SELECT m.capability_type AS skill, m.card AS c, m.nation_rank AS r, m.nation_people AS n,
+      CASE WHEN m.nation_rank IS NOT NULL AND m.nation_people > 1
+        THEN round((m.nation_people - m.nation_rank)::numeric / (m.nation_people - 1), 3) END AS share,
+      COALESCE(d.n, 0) AS open_n, COALESCE(d.places, '[]'::jsonb) AS where_open
+    FROM mine m LEFT JOIN demand d ON d.skill = m.capability_type
+  )
+  SELECT f.skill, f.c, f.r, f.n, f.share, f.open_n, f.where_open,
+    CASE WHEN f.r IS NULL AND f.open_n > 0 THEN 'take_a_job_and_get_it_accepted'
+      WHEN f.r IS NULL THEN 'get_past_work_accepted'
+      WHEN f.open_n > 0 THEN 'take_open_work'
+      ELSE 'keep_building_the_record' END
+  FROM fit f
+  ORDER BY (f.r IS NULL), f.share DESC NULLS LAST, f.open_n DESC, f.skill;
+END $function$;
+REVOKE ALL ON FUNCTION public.worker_fit(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.worker_fit(uuid) TO anon, authenticated, service_role;
+COMMENT ON FUNCTION public.worker_fit(uuid) IS
+  'Where a person is suited, best first (grain: skill the person has evidence in). ahead_of_share = share of the other nationally ranked people they stand ahead of or level with; null when unranked or alone. places = open public tasks needing the skill by state, most tasks per ranked person first. next_step is the action that improves the standing. Reads trade_standings and open_requirements_read; it never offers, assigns or books work.';
 
 COMMIT;
