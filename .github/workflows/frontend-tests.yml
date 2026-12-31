@@ -189,6 +189,14 @@ jobs:
           node --test scripts/market/live-finish-write-rule.test.mjs
           python -m unittest scripts/market/test_live_finish_episode_binding.py
           python -m unittest scripts/market/test_live_finish_33_input_timeouts.py
+      - name: Install DuckDB (pinned, checksummed)
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/duckdb.zip" https://github.com/duckdb/duckdb/releases/download/v1.5.5/duckdb_cli-linux-amd64.zip
+          echo "08c0ca117111fcede14239d0093792352befdc174218c344d232c13279643d05  $RUNNER_TEMP/duckdb.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/duckdb.zip" -d "$RUNNER_TEMP/duckdb"
+          echo "$RUNNER_TEMP/duckdb" >> "$GITHUB_PATH"
+      - name: Verify archive prices come from the recorded sale, never the closing bid
+        run: python -m unittest scripts/market/test_bat_archive_prices.py
 
   db-contracts:
     # Every supabase/sql/test_*.sql runs here, each in its own fresh database, unless a job in a workflow names it or
