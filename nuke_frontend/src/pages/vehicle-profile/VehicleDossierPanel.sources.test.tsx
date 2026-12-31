@@ -134,6 +134,17 @@ it('preserves missing units on the legacy mileage fallback', async () => {
   expect(row.textContent).toContain('123'); expect(row.textContent).toContain('Unit not established');
   expect(row.textContent).not.toContain('miles shown');
 });
+it('takes the unit and the qualifier from the listing that gave the figure', async () => {
+  const stored = record();
+  Object.assign(stored.retained_record.attributes.mileage, { value: 21000, data_type: 'integer', value_status: 'retained_record_value' });
+  state.rpc.mockImplementation((_name, args) => ({ abortSignal: () => Promise.resolve(response(args.p_include_typed_claims ? page([]) : stored)) }));
+  const evidence = { mileage: { sources: [{ field_value: '21000', source_type: 'bat' }] },
+    mileage_claim: { sources: [{ field_value: 'shown, TMU', source_type: 'bat' }] } } as any;
+  await act(async () => { root.render(<MemoryRouter><StructuredProfileData vehicleId={VEHICLE} evidence={evidence} /></MemoryRouter>); });
+  const row = host.querySelector('[data-record-field="mileage"]')!;
+  expect(row.textContent).toContain('21,000 mi shown, true mileage unknown');
+  expect(row.textContent).not.toContain('Unit not established');
+});
 
 it('shows a replica appearance source without reasserting retained trim or its derived binding', async () => {
   const stored = record();

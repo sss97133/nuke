@@ -104,6 +104,8 @@ if python3 -I "$ROOT/scripts/client_evidence/test_client_evidence.py" >"$CI_TMP_
 else red "  ✗ client-evidence producer contract FAILED"; cat "$CI_TMP_DIR/ci_client_evidence_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/invalid-indexes.test.mjs" >"$CI_TMP_DIR/ci_invalid_indexes_tests.out" 2>&1; then grn "  ✓ invalid-index detector contract"
 else red "  ✗ invalid-index detector contract FAILED"; cat "$CI_TMP_DIR/ci_invalid_indexes_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/contract-files.test.mjs" >"$CI_TMP_DIR/ci_contract_files_tests.out" 2>&1; then grn "  ✓ which files a database contract reads"
+else red "  ✗ which files a database contract reads FAILED"; cat "$CI_TMP_DIR/ci_contract_files_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/function-drift-check.test.mjs" >"$CI_TMP_DIR/ci_fn_drift_tests.out" 2>&1; then grn "  ✓ function drift detector contract"
 else red "  ✗ function drift detector contract FAILED"; cat "$CI_TMP_DIR/ci_fn_drift_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/rpc-name-check.test.mjs" >"$CI_TMP_DIR/ci_rpc_name_tests.out" 2>&1; then grn "  ✓ database call name detector contract"

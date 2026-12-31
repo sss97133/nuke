@@ -36,7 +36,7 @@ import { batchFromTargets, discoverTargets, reviseCab, recaptureCab, sameLotEven
 import { cabCapturePredatesResult, cabNoReserveBadge, cabLotPhotos, parseCabDepth } from "./cabPage.ts";
 import { cabPrototype } from "./cabPrototype.ts";
 import { cabMultiWordMake, cleanCabText, extractCabFacets } from "./cabFacets.ts";
-import { mileageFromCabTitle } from "./titleMileage.ts";
+import { mileageFromCabTitle, milesFromCabText } from "./titleMileage.ts";
 import { cabHighlightsTitle } from "./highlightsTitle.ts";
 import { recordSellerTypes, sellerTypeRow } from "../_shared/sellerType.ts";
 import { type PinnedGallery, saveCabGallery } from "./cabGallery.ts";
@@ -87,6 +87,7 @@ function canonicalUrl(raw: string): string {
 interface CabExtractedData {
   vin: string | null;
   mileage: number | null;
+  mileageText?: string; // the site's own words for it
   title: string | null;
   year: number | null;
   make: string | null;
@@ -224,10 +225,8 @@ function parseCabHtml(html: string, sourceUrl?: string): CabExtractedData {
         case 'make': if (!result.make) result.make = value; break;
         case 'model': if (!result.model) result.model = value; break;
         case 'mileage': {
-          if (!result.mileage) {
-            const m = parseInt(value.replace(/[^0-9]/g, ''), 10);
-            if (m > 0) result.mileage = m;
-          }
+          result.mileageText = value;
+          result.mileage ??= milesFromCabText(value);
           break;
         }
         case 'vin': if (!result.vin && value.length >= 11) result.vin = value.toUpperCase(); break;
@@ -937,6 +936,7 @@ Deno.serve(async (req) => {
         ...laterSale,
         no_reserve: extracted.noReserve,
         lot_number: extracted.lotNumber,
+        mileage_text: extracted.mileageText,
         // Content sections
         dougs_take: extracted.dougsTake,
         highlights: extracted.highlights,
