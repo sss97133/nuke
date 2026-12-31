@@ -15,7 +15,9 @@
 -- Revert: supabase/sql/revert_20261231004400_silverado_sierra_first_year.sql
 BEGIN;
 SET LOCAL statement_timeout = '30s';
-SET LOCAL lock_timeout = '5s';
+-- ADD COLUMN waits for every open write on vehicles (its name trigger reads this table). One such write ran 10.7 s on
+-- 2026-12-31 and stopped 20261231004200 at 5 s.
+SET LOCAL lock_timeout = '15s';
 
 DO $guard$
 DECLARE live text := (SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.normalize_vehicle_model(text,text,integer)'));

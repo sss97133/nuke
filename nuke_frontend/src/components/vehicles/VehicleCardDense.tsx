@@ -19,6 +19,7 @@ import { formatCurrencyAmount, formatCurrencyFromCents, resolveCurrencyCode } fr
 import VehicleHoverCard from './VehicleHoverCard';
 import BadgeHoverPreview, { useBadgeHover } from './BadgeHoverPreview';
 import { DEAL_SCORE_CONFIG, type DealScoreLabel } from '../../constants/dealScore';
+import { askAmount, rowSaysSold, saleAmount } from '../../lib/market/saleAmount';
 
 const parseMoneyNumber = (val: any): number | null => {
   if (val === null || val === undefined) return null;
@@ -52,6 +53,15 @@ interface VehicleCardDenseProps {
     transmission?: string;
     transmission_model?: string;
     sale_price?: number;
+    sale_status?: string | null;
+    auction_outcome?: string | null;
+    sale_confirmed?: boolean;
+    /** Where the listing came from, when the caller has no discovery_source: a classified's price is an ask. */
+    source?: string;
+    auction_end_date?: string | null;
+    /** The bid standing on an open lot. */
+    current_bid?: number;
+    origin_metadata?: Record<string, unknown> | null;
     current_value?: number;
     purchase_price?: number;
     asking_price?: number;
@@ -400,8 +410,8 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
   const { displayPrice, priceKind } = React.useMemo(() => {
     const v: any = vehicle as any;
     
-    // Extract all price fields with proper validation
-    const salePrice = parseMoneyNumber(v.sale_price);
+    const recorded = saleAmount(v); // sold, an ask, or an amount nothing explains
+    const salePrice = recorded?.kind === 'sold' ? recorded.amount : null;
     const winningBid = parseMoneyNumber(v.winning_bid);
     const highBid = parseMoneyNumber(v.high_bid);
     
@@ -420,11 +430,12 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     
     // Asking price (only if for sale)
     const saleStatus = String(v.sale_status || '').toLowerCase();
-    const askingPrice = parseMoneyNumber(v.asking_price);
+    const askingPrice = askAmount(v);
     const isForSaleStatus = saleStatus === 'for_sale' || saleStatus === 'available';
-    const asking = (askingPrice !== null && (v.is_for_sale === true || isForSaleStatus))
+    const asking = (askingPrice !== null && (v.is_for_sale === true || isForSaleStatus || recorded?.kind === 'asking'))
       ? askingPrice
       : null;
+    const unexplained = recorded && recorded.kind === null ? recorded.amount : null;
 
     // PRIORITY ORDER (pro semantics):
     // 1. Sale price (executed transaction)
@@ -433,9 +444,10 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     // 4. High bid (ended / RNM auctions)
     // 5. Current bid (legacy vehicle field fallback)
     // 6. Asking price (only if explicitly for sale)
-    // 7. Current value (Nuke mark / estimate)
-    // 8. Purchase price (context)
-    // 9. MSRP (baseline)
+    // 7. A recorded amount nothing explains, printed without a word
+    // 8. Current value (Nuke mark / estimate)
+    // 9. Purchase price (context)
+    // 10. MSRP (baseline)
     const currentValue = parseMoneyNumber(v.current_value);
     const purchasePrice = parseMoneyNumber(v.purchase_price);
     const msrp = parseMoneyNumber(v.msrp);
@@ -447,6 +459,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
       highBid ??
       currentBid ??
       asking ??
+      unexplained ??
       currentValue ??
       purchasePrice ??
       msrp ??
@@ -458,10 +471,11 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     const priceKind =
       salePrice != null ? 'SOLD' :
       liveBid != null ? 'BID' :
-      winningBid != null ? 'SOLD' :
+      winningBid != null ? (rowSaysSold(v) ? 'SOLD' : 'HIGH BID') :
       highBid != null ? 'HIGH BID' :
       currentBid != null ? 'BID' :
       asking != null ? 'ASKING' :
+      unexplained != null ? null :
       currentValue != null ? 'EST' :
       purchasePrice != null ? 'PAID' :
       msrp != null ? 'MSRP' : null;
@@ -1067,7 +1081,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
   const marketValue = React.useMemo(() => {
     const v: any = vehicle as any;
     // Priority: current_value > asking_price > purchase_price
-    return v.current_value || v.asking_price || v.purchase_price || null;
+    return v.current_value || askAmount(v) || v.purchase_price || null;
   }, [vehicle]);
 
   // Get owner cost (total investment)
@@ -1095,20 +1109,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
   }, [vehicle]);
 
   // Check if vehicle is sold (for popup clickability)
-  const isSold = React.useMemo(() => {
-    const v: any = vehicle as any;
-    const outcome = String(v.auction_outcome || '').toLowerCase();
-    const saleStatus = String(v.sale_status || '').toLowerCase();
-    const externalListing = v?.vehicle_events?.[0] ?? v?.external_listings?.[0];
-    const externalStatus = externalListing ? String(externalListing.event_status || externalListing.listing_status || '').toLowerCase() : '';
-    const hasFinalPrice = externalListing?.final_price || null;
-    const hasSoldAt = externalListing?.sold_at || null;
-
-    return outcome === 'sold' ||
-           saleStatus === 'sold' ||
-           (externalStatus === 'sold' && (hasFinalPrice || hasSoldAt)) ||
-           (typeof v.sale_price === 'number' && v.sale_price > 0 && saleStatus === 'sold');
-  }, [vehicle]);
+  const isSold = React.useMemo(() => rowSaysSold(vehicle), [vehicle]);
 
   // STATE-BASED: What's the most relevant price to show RIGHT NOW?
   const badgeMainText = React.useMemo(() => {
@@ -1122,8 +1123,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
 
     // PRIORITY 1: ACTIVE TRANSACTION STATE (what's happening NOW)
     if (isActiveAuction) {
-      // Live auction - show bid amount (badge will add "BID" label separately)
-      return auctionHighBidText || 'BID';
+      return auctionHighBidText ? `BID ${auctionHighBidText}` : 'BID';
     }
     
     // PRIORITY 2: RECENTLY COMPLETED TRANSACTION (what just happened)
@@ -1139,19 +1139,11 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
       return auctionHighBidText ? `RESULT ${auctionHighBidText}`.trim() : 'ENDED';
     }
     
-    // If we have sale_price but status is 'available', it's likely just a high bid for a timed auction
-    // Show it as a bid/result, not as sold
-    if (typeof v.sale_price === 'number' && v.sale_price > 0 && saleStatus === 'available' && !isActiveAuction) {
-      // Auction ended but status is available - likely high bid, not sold
-      // Just show the price without "SOLD" prefix
-      return auctionHighBidText || formatPrice(v.sale_price);
-    }
-    
     // PRIORITY 3: CURRENT ASSET VALUE (what it's worth NOW)
     // If auction ended > 1 day ago, show asset value instead of auction status
     if (shouldShowAssetValue) {
       if (marketValue) {
-        return `${v.current_value ? 'EST' : v.asking_price ? 'ASKING' : 'PAID'} ${formatCurrencyValue(marketValue)}`;
+        return `${v.current_value ? 'EST' : askAmount(v) ? 'ASKING' : 'PAID'} ${formatCurrencyValue(marketValue)}`;
       }
       if (ownerCost) {
         return `PAID ${formatCurrencyValue(ownerCost)}`;
@@ -1166,7 +1158,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     }
     // Fallback to market value if displayPrice is empty
     if (marketValue) {
-      return `${v.current_value ? 'EST' : v.asking_price ? 'ASKING' : 'PAID'} ${formatCurrencyValue(marketValue)}`;
+      return `${v.current_value ? 'EST' : askAmount(v) ? 'ASKING' : 'PAID'} ${formatCurrencyValue(marketValue)}`;
     }
     if (ownerCost) {
       return `PAID ${formatCurrencyValue(ownerCost)}`;
@@ -1431,7 +1423,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
     // The kind of money, from the price memo: a bid, a high bid, an ask, an estimate, what was paid, the MSRP.
     const kind = /^(HIGH BID|BID|ASKING|EST|PAID|MSRP) (.+)$/.exec(up);
     if (kind) return { label: kind[1], value: raw.slice(kind[1].length + 1).trim() || null };
-    if (up === 'ENDED') return { label: 'ENDED', value: null as string | null };
+    if (up === 'ENDED' || up === 'BID') return { label: up, value: null as string | null };
     return { label: null as string | null, value: raw || null };
   }, [badgeMainText]);
 
@@ -2012,7 +2004,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', color: 'rgba(255,255,255,0.8)' }}>
                       {vehicle.nuke_estimate && <div>Nuke Estimate: ${vehicle.nuke_estimate.toLocaleString()}</div>}
-                      {(vehicle.asking_price || vehicle.display_price) && <div>Asking: ${(vehicle.asking_price || vehicle.display_price)?.toLocaleString()}</div>}
+                      {(askAmount(vehicle) || vehicle.display_price) && <div>Asking: ${(askAmount(vehicle) || vehicle.display_price)?.toLocaleString()}</div>}
                       <div>Deal Score: {vehicle.deal_score > 0 ? '+' : ''}{vehicle.deal_score.toFixed(1)}</div>
                       {vehicle.nuke_estimate_confidence && <div>Confidence: {vehicle.nuke_estimate_confidence}%</div>}
                     </div>
@@ -2598,7 +2590,7 @@ const VehicleCardDense: React.FC<VehicleCardDenseProps> = ({
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', color: 'rgba(255,255,255,0.8)' }}>
                       {vehicle.nuke_estimate && <div>Nuke Estimate: ${vehicle.nuke_estimate.toLocaleString()}</div>}
-                      {(vehicle.asking_price || vehicle.display_price) && <div>Asking: ${(vehicle.asking_price || vehicle.display_price)?.toLocaleString()}</div>}
+                      {(askAmount(vehicle) || vehicle.display_price) && <div>Asking: ${(askAmount(vehicle) || vehicle.display_price)?.toLocaleString()}</div>}
                       <div>Deal Score: {vehicle.deal_score > 0 ? '+' : ''}{vehicle.deal_score.toFixed(1)}</div>
                       {vehicle.nuke_estimate_confidence && <div>Confidence: {vehicle.nuke_estimate_confidence}%</div>}
                     </div>

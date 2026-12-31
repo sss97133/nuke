@@ -43,6 +43,15 @@ test('closedAnswer keeps the schema keys only and turns the frame named into its
   assert.ok(answerProblems(params, closedAnswer({ visible: 'yes', installed: 'no', frame: 'frame-9.jpg', confidence: 0.5 }, frames)).includes('image_id must be one of candidate_image_ids'));
 });
 
+// 2026-12-30: two rocker panel answers said the panel was not in the photo and "not installed". The next run dropped both.
+test('a part out of sight is not "not installed": the photo cannot tell', () => {
+  for (const visible of ['no', 'cannot_tell']) assert.equal(closedAnswer({ visible, installed: 'no', frame: null }, frames).installed, 'cannot_tell');
+  assert.equal(closedAnswer({ visible: 'yes', installed: 'no', frame: 'frame-1.jpg' }, frames).installed, 'no');
+  // the opposite claim is not smoothed over: it is still refused
+  assert.ok(answerProblems(params, closedAnswer({ visible: 'no', installed: 'yes', frame: null, confidence: 0.9 }, frames)).includes('installed = yes needs visible = yes'));
+  assert.ok(buildTask(params, frames).rules.some((r) => r.startsWith('installed:') && r.endsWith('always when visible is not "yes".')));
+});
+
 test('answerProblems mirrors the store and refuses an installed part nobody saw', () => {
   assert.deepEqual(answerProblems(params, { visible: 'yes', installed: 'yes', image_id: 'a1', bbox: [1, 2, 300, 400], confidence: 0.7, quote: 'q' }), []);
   assert.deepEqual(answerProblems(params, { visible: 'cannot_tell', installed: 'cannot_tell', image_id: null, confidence: 0.2 }), []);

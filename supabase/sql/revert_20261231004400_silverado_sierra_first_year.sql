@@ -2,7 +2,7 @@
 -- Run it before the revert of 20261231004200, which drops name_from.
 BEGIN;
 SET LOCAL statement_timeout = '30s';
-SET LOCAL lock_timeout = '5s';
+SET LOCAL lock_timeout = '15s';
 CREATE OR REPLACE FUNCTION public.normalize_vehicle_model(p_make text, p_raw_model text, p_year integer DEFAULT NULL::integer)
  RETURNS TABLE(canonical_model text, canonical_series text, generation text, confidence integer)
  LANGUAGE plpgsql
