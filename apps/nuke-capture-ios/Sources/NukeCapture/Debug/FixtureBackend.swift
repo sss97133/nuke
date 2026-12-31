@@ -422,7 +422,7 @@ enum FixtureBackend {
            let sample = CardListingVenueFixture(rawValue: key), let response = sample.response(path: path) {
             return response
         }
-        if scenario == "research-photo", path == "/rest/v1/vehicle_images" {
+        if scenario == "research-photo", path == "/rest/v1/vehicle_images_public" {
             return ResearchPhotoFixtures.imageRow(url)
         }
         if let rows = AgentFixtures.rows(url) { return rows }
@@ -591,7 +591,7 @@ enum FixtureBackend {
                 return dayPhotos()
             }
         }
-        if scenario == "garage-cards", path == "/rest/v1/vehicle_images" {
+        if scenario == "garage-cards", path == "/rest/v1/vehicle_images" || path == "/rest/v1/vehicle_images_public" {
             // Only the owned car has a reel; the query names its vehicle.
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let owned = items.contains { $0.name == "vehicle_id" && $0.value == "eq.\(GarageCardFixtures.owned)" }

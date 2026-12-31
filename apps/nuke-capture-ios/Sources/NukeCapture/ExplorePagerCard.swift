@@ -39,13 +39,13 @@ enum ExploreCardReads {
     }
 
     /// The vehicle's gallery-eligible, non-sensitive photos in the web's order (primary, position, upload),
-    /// at most ExplorePhotos.cap, from the signed-in or public source the profile reads. nil when the read fails.
+    /// at most ExplorePhotos.cap, from the list the profile reads. nil when the read fails.
     static func rows(_ vehicleId: String) async -> [Row]? {
         let viewer = SupabaseService.currentUserId
         let fetch: () async throws -> [Row] = {
             guard SupabaseService.currentUserId == viewer else { throw CancellationError() }
             let rows: [Row] = try await VehicleGalleryImage.eligible(SupabaseService.client
-                .from(VehicleImageLoader.source(signedIn: viewer != nil))
+                .from(VehicleImageLoader.source)
                 .select(CardArtGate.Frame.columns + ",taken_at,is_sensitive,source")
                 .eq("vehicle_id", value: vehicleId))
                 .not("is_sensitive", operator: .is, value: "true")
