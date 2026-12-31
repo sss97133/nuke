@@ -1,8 +1,9 @@
 -- The currency a vehicle_events sale was made in, for readers that turn it into dollars. Reads only; nothing calls it yet.
 -- Order, first answer wins:
---   1. the event's currency_code
---   2. the importer's own note (metadata currency_code / currency, the field vehicle_events_currency_guard copies for new rows)
---   3. BaT: the lot's own line, quoted in bat_listing_currency_v1. No default: BaT sells in several currencies.
+--   1. BaT: the lot's own line, quoted in bat_listing_currency_v1. It goes before the row's code, because a run of 2026-10-23 stamped
+--      "bat lists prices in USD only" on every row, euro and sterling lots included. BaT has no default: it sells in several currencies.
+--   2. the row's currency_code
+--   3. the importer's own note (metadata currency_code / currency, the field vehicle_events_currency_guard copies for new rows)
 --   4. the house's cited rules for a venue or a sale code (event_currency_rules), when every rule that matches names one currency
 --   5. a house without any such rule: its only currency in platform_fee_schedule
 -- Else null: unknown, never read as USD. A house with rules never reaches step 5, so a new sale of RM Sotheby's or Broad Arrow
@@ -11,7 +12,7 @@
 SET lock_timeout = '3s';
 SET statement_timeout = '30s';
 
--- Steps 3 and 4 read tables with row security and no policy, where a visitor's read finds no row and says nothing. So these two
+-- Steps 1 and 4 read tables with row security and no policy, where a visitor's read finds no row and says nothing. So these two
 -- read them with their owner's rights and hand out the code alone: comp_eligible_vehicle_events is a security_invoker view.
 CREATE FUNCTION public.house_sale_currency(p_platform text, p_venue text, p_source_url text)
  RETURNS text
@@ -43,20 +44,21 @@ $$;
 COMMENT ON FUNCTION public.bat_sale_currency(text) IS
   'The currency BaT''s own line states for this lot (bat_listing_currency_v1), else null. BaT sells in several, so there is no default.';
 
--- No SET clause, so a reader can inline it and reach the later steps only for an event without currency_code.
+-- No SET clause, so a reader can inline it and reach the later steps only for a row the earlier ones do not answer.
 CREATE FUNCTION public.event_sale_currency(p_currency_code text, p_metadata jsonb, p_source_platform text, p_source_url text)
  RETURNS text
  LANGUAGE sql
  STABLE
 AS $$
   SELECT coalesce(
+    CASE WHEN p_source_platform IN ('bat', 'bringatrailer') THEN public.bat_sale_currency(p_source_url) END,
     nullif(upper(btrim(p_currency_code)), ''),
     substring(upper(coalesce(p_metadata->>'currency_code', p_metadata->>'currency')) from '^[A-Z]{3}$'),
-    CASE WHEN p_source_platform = 'bat' THEN public.bat_sale_currency(p_source_url)
-         ELSE public.house_sale_currency(p_source_platform, public.event_venue_text(p_metadata), p_source_url) END)
+    CASE WHEN p_source_platform NOT IN ('bat', 'bringatrailer')
+         THEN public.house_sale_currency(p_source_platform, public.event_venue_text(p_metadata), p_source_url) END)
 $$;
 COMMENT ON FUNCTION public.event_sale_currency(text, jsonb, text, text) IS
-  'Currency of a vehicle_events sale: currency_code, else the importer''s metadata currency, else BaT''s own line for the lot, or for another house its cited rule for the sale (its only currency when it has no rules), else null. A null is unknown and is never read as USD.';
+  'Currency of a sale (vehicle_events or auction_events): BaT''s own line for the lot, else currency_code, else the importer''s metadata currency, else for another house its cited rule for the sale (its only currency when it has no rules), else null. A null is unknown and is never read as USD.';
 
 GRANT EXECUTE ON FUNCTION public.house_sale_currency(text, text, text), public.bat_sale_currency(text), public.event_sale_currency(text, jsonb, text, text)
   TO anon, authenticated, service_role;
