@@ -80,13 +80,13 @@ struct GlassCardCloseUp: View {
                 GlassCardView(face: face, pieces: piece.map { [$0.id] }, window: near ?? whole)
                     .transformEnvironment(\.glassCardTilt) { if let turned { $0 = turned } }
                     .contentShape(.rect)
-                    .gesture(DragGesture(minimumDistance: 2)
-                        .onChanged { d in
-                            // As far as a hand would turn it: 28 degrees from one side to the other.
-                            let x = d.location.x / max(g.size.width, 1) * 2 - 1, y = d.location.y / max(g.size.height, 1) * 2 - 1
-                            turned = SIMD2(Float(min(max(x, -1), 1)) * 14, Float(min(max(-y, -1), 1)) * 14)
+                    .gesture(GlassCardTurn { finger in
+                        // As far as a hand would turn it: 28 degrees from one side to the other.
+                        turned = finger.map { at in
+                            let x = at.x / max(g.size.width, 1) * 2 - 1, y = at.y / max(g.size.height, 1) * 2 - 1
+                            return SIMD2(Float(min(max(x, -1), 1)) * 14, Float(min(max(-y, -1), 1)) * 14)
                         }
-                        .onEnded { _ in turned = nil })
+                    })
                     .onTapGesture(count: 2) { p in
                         guard near == nil else { near = nil; return }
                         near = Self.third(of: whole, around: CGPoint(x: p.x / max(g.size.width, 1), y: p.y / max(g.size.height, 1)))
@@ -108,6 +108,37 @@ struct GlassCardCloseUp: View {
         let w = r.width / 3, h = r.height / 3
         let x = r.minX + at.x * r.width - w / 2, y = r.minY + at.y * r.height - h / 2
         return CGRect(x: min(max(x, r.minX), r.maxX - w), y: min(max(y, r.minY), r.maxY - h), width: w, height: h)
+    }
+}
+
+/// A finger turning the card. A page can be swiped back from anywhere on it, so the stack's own swipe waits for this one, as
+/// on the market chart (`MarketScrub`): a drag to the right turns the card, and a swipe from the edge still goes back.
+private struct GlassCardTurn: UIGestureRecognizerRepresentable {
+    /// Where the finger is on the card, nil once it lifts.
+    let turn: (CGPoint?) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizer(_ pan: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            var next: UIResponder? = pan.view
+            while let responder = next, !(responder is UINavigationController) { next = responder.next }
+            return other === (next as? UINavigationController)?.interactiveContentPopGestureRecognizer
+        }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        switch pan.state {
+        case .began, .changed: turn(context.converter.location(in: .local))
+        default: turn(nil)
+        }
     }
 }
 

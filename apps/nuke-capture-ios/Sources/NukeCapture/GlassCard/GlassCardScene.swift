@@ -102,6 +102,9 @@ final class GlassCardScene: @unchecked Sendable {
     private var levels: [Level] = []
     private let lit: [MTLTexture]
 
+    /// What its maps take in memory, bytes.
+    var weight: Int { (lit + levels.flatMap { [$0.slope, $0.owner, $0.cut, $0.shade] }).reduce(0) { $0 + $1.allocatedSize } }
+
     /// How far each level stands off the one under it, mm: the length of the shade it throws.
     static let stand: [Float] = [0, 3.2, 2.2, 1.1]
 

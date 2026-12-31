@@ -22,6 +22,14 @@ struct GlassCardView: View {
     /// The lean a card in the hand rests at.
     nonisolated static let rest = SIMD2<Float>(-1.6, 8.2)
 
+    /// What was worked out last, so a card is there at once when its page comes back. The oldest go first past 300 MB (a whole
+    /// card takes about 110), and the system clears it when memory runs short.
+    private static let recent: NSCache<NSString, GlassCardScene> = {
+        let kept = NSCache<NSString, GlassCardScene>()
+        kept.totalCostLimit = 300 << 20
+        return kept
+    }()
+
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceTransparency) private var solid
     @State private var ready: Ready?
@@ -43,11 +51,16 @@ struct GlassCardView: View {
             .task(id: Size(width: g.size.width, scale: displayScale, window: view)) {
                 let card = face, only = pieces, part = view, scale = g.size.width / view.width * displayScale
                 guard scale > 0 else { return }
-                let scene = await Task.detached(priority: .userInitiated) { GlassCardScene(face: card, pieces: only, window: part, scale: scale) }.value
+                let same = "\(card.key) \(only?.sorted() ?? []) \(part) \(scale)" as NSString
+                var scene = Self.recent.object(forKey: same)
+                if scene == nil {
+                    scene = await Task.detached(priority: .userInitiated) { GlassCardScene(face: card, pieces: only, window: part, scale: scale) }.value
+                    if let scene { Self.recent.setObject(scene, forKey: same, cost: scene.weight) }
+                }
                 guard !Task.isCancelled, let scene else { return }
                 ready = Ready(scene: scene, window: part)
             }
-            .onDisappear { ready = nil }    // a card off screen gives its memory back
+            .onDisappear { ready = nil }    // off screen it stays only as long as `recent` has room for it
         }
         .aspectRatio(view.width / view.height, contentMode: .fit)
         .accessibilityElement(children: .ignore)

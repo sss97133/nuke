@@ -23,12 +23,17 @@ enum Env {
 
 struct BenchRoot: View {
     @State private var face: GlassCardFace?
+    @State private var opened: [Int] = []
     private let page = Env.s("BENCH", "card"), system = Env.s("SYS", "1") == "1"
     private var tilt: SIMD2<Float> { Env.n("TILT").map { SIMD2(Float($0[0]), Float($0[1])) } ?? GlassCardView.rest }
-    /// PIECES=6,10 shows ten pieces from the seventh on, so a few pages hold them all, each once.
+    /// PIECES=6-13,32 shows those pieces, the first being 0: a few pages then hold them all, each once and whole.
     private func some(_ all: [GlassCardFace.Piece]) -> [GlassCardFace.Piece] {
-        guard let n = Env.n("PIECES"), n.count == 2 else { return all }
-        return Array(all.dropFirst(Int(n[0])).prefix(Int(n[1])))
+        let named = Env.s("PIECES", "").split(separator: ",").flatMap { part -> [Int] in
+            let ends = part.split(separator: "-").compactMap { Int($0) }
+            guard let from = ends.first, let to = ends.last, from <= to else { return [] }
+            return Array(from ... to)
+        }
+        return named.isEmpty ? all : named.filter(all.indices.contains).map { all[$0] }
     }
     private var window: CGRect? { Env.n("WIN").map { CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) } }
 
@@ -58,6 +63,16 @@ struct BenchRoot: View {
                     }
                 case "screen":
                     NavigationStack { GlassCardScreen() }
+                case "back":    // opens the card and goes back, over and over: the page must be whole when it returns
+                    NavigationStack(path: $opened) {
+                        GlassCardScreen().navigationDestination(for: Int.self) { _ in GlassCardCloseUp(face: face, piece: nil) }
+                    }
+                    .task {
+                        while !Task.isCancelled {
+                            try? await Task.sleep(for: .seconds(1.6))
+                            opened = opened.isEmpty ? [1] : []
+                        }
+                    }
                 case "closeup":
                     NavigationStack { GlassCardCloseUp(face: face, piece: face.pieces.first { $0.id == Env.s("PIECE", "") }) }
                 default:
