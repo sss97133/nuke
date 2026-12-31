@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fixture = vi.hoisted(() => ({
   identity: { id: 'source-account', platform: 'bat', handle: 'fixture', claimed_by_user_id: null as string | null },
-  comments: [] as any[], listings: [] as any[], listingError: null as any, commentError: null as any, reads: [] as any[],
+  comments: [] as any[], listings: [] as any[], listingError: null as any, commentError: null as any, eventError: null as any, eventErrorField: '', reads: [] as any[],
 }));
 
 vi.mock('../../lib/supabase', () => ({ supabase: { from(table: string) {
@@ -13,6 +13,7 @@ vi.mock('../../lib/supabase', () => ({ supabase: { from(table: string) {
     if (table === 'profiles') return { data: { id: 'nuke-user', username: 'nuke-fixture' }, error: null };
     if (table === 'user_comments') return { data: [{ id: 'platform-comment', user_id: 'nuke-user', vehicle: null }], error: null };
     if (table === 'bat_listings') return { data: fixture.listings, count: fixture.listings.length, error: fixture.listingError };
+    if (table === 'vehicle_events' && read.filters.some(([field]) => field === fixture.eventErrorField)) return { data: null, error: fixture.eventError };
     if (table !== 'auction_comments') return { data: [], error: null };
     if (fixture.commentError) return { data: null, error: fixture.commentError };
     const rows = fixture.comments.filter(c => read.filters.every(([field, value]) => c[field] === value)
@@ -24,7 +25,7 @@ vi.mock('../../lib/supabase', () => ({ supabase: { from(table: string) {
   const query: any = {
     select(fields: string) { read.fields = fields; return query; },
     eq(field: string, value: any) { read.filters.push([field, value]); return query; },
-    in() { return query; },
+    in(field: string, value: any) { read.filters.push([field, value]); return query; },
     or(filter: string) { read.or = filter; return query; },
     is(field: string) { read.nulls.push(field); return query; },
     not(field: string) { read.nonnulls.push(field); return query; },
@@ -42,6 +43,7 @@ import { getPublicProfileByExternalIdentity } from '../profileStatsService';
 const parent = { id: 'auction', source_url: 'https://bringatrailer.com/listing/fixture/', vehicle: { id: 'public-vehicle' } };
 beforeEach(() => {
   fixture.identity = { id: 'source-account', platform: 'bat', handle: 'fixture', claimed_by_user_id: null };
+  fixture.eventErrorField = ''; fixture.eventError = { code: '57014', message: 'reader timeout' };
   fixture.commentError = null; fixture.listingError = null; fixture.listings = []; fixture.reads = [];
   fixture.comments = [
     { id: 'first', platform: 'bat', author_external_identity_id: 'source-account', external_identity_id: 'source-account', bid_amount: null, auction: parent },
@@ -85,6 +87,24 @@ describe('public source-account comments', () => {
     expect(profile?.profile.created_at).toBe('2026-09-01');
   });
 
+  it.each([['seller_external_identity_id', 'listings'], ['buyer_external_identity_id', 'auction_wins']])(
+    'keeps the page and names the list when the %s read fails', async (field, list) => {
+      fixture.eventErrorField = field;
+      const profile = await getPublicProfileByExternalIdentity('source-account');
+      expect(profile?.reads_failed).toEqual([list]);
+      expect(profile?.comments.map(c => c.id)).toEqual(['first', 'second']);
+    });
+
+  it('reports no failed read when a member has no listings or wins', async () => {
+    const profile = await getPublicProfileByExternalIdentity('source-account');
+    expect([profile?.reads_failed, profile?.listings, profile?.auction_wins]).toEqual([[], [], []]);
+  });
+
+  it('names failed bids and wins on a claimed account', async () => {
+    fixture.identity.claimed_by_user_id = 'nuke-user'; fixture.eventErrorField = 'buyer_external_identity_id';
+    expect((await getPublicProfileByExternalIdentity('source-account'))?.reads_failed).toEqual(['bids', 'auction_wins']);
+  });
+
   it('retains the existing claimed-account route and its distinct Nuke comments', async () => {
     fixture.identity.claimed_by_user_id = 'nuke-user';
     const profile = await getPublicProfileByExternalIdentity('source-account');
@@ -102,7 +122,7 @@ describe('public source-account comments', () => {
     const native = fixture.reads.find(r => r.table === 'bat_listings')!;
     expect(native.or).toContain('seller_username.eq."fixture"');
     expect(native.or).toContain('seller_external_identity_id.in.(source-account)');
-    expect(fixture.reads.some(r => r.table === 'vehicle_events' && r.filters.some(([key]) => key === 'seller_external_identity_id'))).toBe(false);
+    expect(fixture.reads.some(r => r.table === 'vehicle_events' && r.filters.some(([key]: [string, unknown]) => key === 'seller_external_identity_id'))).toBe(false);
   });
 
   it('does not present failed native listing reads as zero seller activity', async () => {

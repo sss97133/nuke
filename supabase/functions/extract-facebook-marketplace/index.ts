@@ -90,6 +90,7 @@ async function linkToVehicle(params: {
       .select("id")
       .eq("vin", vin)
       .eq("status", "active")
+      .is("deleted_at", null)
       .limit(1)
       .maybeSingle();
 
@@ -113,6 +114,7 @@ async function linkToVehicle(params: {
     .eq("year", parsed_year)
     .ilike("make", parsed_make)
     .eq("status", "active")
+    .is("deleted_at", null)
     .limit(5);
 
   if (parsed_model) {
@@ -177,8 +179,9 @@ const integrationDeps: IntegrationDeps = {
     // Facebook CDN links carry an expiry of a few days; an older sighting's links would only fail.
     if (Date.now() - Date.parse(observedAt) > 72 * 3600_000) return false;
     // run_analysis false: copying photos must not start paid image analysis.
+    // observedAt is when we saw the listing, not when it was posted, so it is not sent as the listing date.
     EdgeRuntime.waitUntil(ownFunction("backfill-images", { vehicle_id: vehicleId, image_urls: urls,
-      source: "facebook_marketplace", run_analysis: false, max_images: 20, listed_date: observedAt.slice(0, 10) }, 120_000)
+      source: "facebook_marketplace", run_analysis: false, max_images: 20 }, 120_000)
       .catch((e) => console.error(`[fb] photo copy ${vehicleId}: ${e instanceof Error ? e.message : String(e)}`)));
     return true;
   },

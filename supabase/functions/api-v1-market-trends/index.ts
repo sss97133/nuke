@@ -6,7 +6,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
 const corsHeaders = {
@@ -24,7 +24,7 @@ function jsonResponse(data: any, status = 200) {
 
 const VALID_PERIODS = ['30d', '90d', '1y', '3y'];
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
       },
     };
 
-    await logApiUsage(supabase, userId, "market-trends", "get");
+    await logApiUsage(req, supabase, userId, "market-trends", "get");
 
     return jsonResponse(response);
 
@@ -117,6 +117,6 @@ Deno.serve(async (req) => {
     const details = error instanceof Error ? error.message : (typeof error === 'object' ? JSON.stringify(error) : String(error));
     return jsonResponse({ error: "Internal server error", details }, 500);
   }
-});
+}));
 
-// authenticateRequest, logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest, logApiUsage imported from _shared/apiUsage.ts

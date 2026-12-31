@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { it, expect, vi } from 'vitest';
 import { listingTerms } from './ListingSummary';
+import { listingPrice } from './listingLabels';
 import { currentLead, rankFinds, remember } from './finds';
 import { readAskBoard, type AskRow } from './useAskBoard';
 import { sourceLink } from './useCapturedListings';
@@ -28,6 +29,21 @@ function ad(id: string, make: string, model: string, year = 1970, source = 'crai
 }
 const charger = ad('4', 'Dodge', 'Charger');
 const rows = [ad('1','Ford','F-100'),ad('2','GMC','Jimmy'),ad('3','Chevrolet','K10'),charger];
+
+it('preserves the seller’s exact fixed price on compact and expanded listings', () => {
+  const price = { asking_price: 3499.99, price_kind: 'buy_it_now' };
+  expect(listingPrice(price)).toBe('$3,499.99 Buy It Now');
+  expect(listingPrice(price, true)).toBe(listingPrice(price));
+  expect(listingPrice({ asking_price: 5700 })).toBe('$5,700 asking');
+  expect(listingPrice({ asking_price: null })).toBe('Unpriced');
+});
+
+it('does not rank inventory from which the reader withheld a price comparison', () => {
+  const parts = { ...charger, condition: 'for parts only', position: null, low_ask_until: null };
+  const whole = { ...rows[2], condition: 'parts truck' };
+  expect(currentLead(parts, now)).toBe(false);
+  expect(rankFinds([parts, whole], [], now).map(c => c.row)).toEqual([whole]);
+});
 
 it('requires a current fixed price and two adequate ordered comparisons', () => {
   expect(currentLead(charger, now)).toBe(true);
@@ -72,6 +88,37 @@ it('recognizes the era of the opened car while keeping condition warnings and ex
   expect(rankFinds(pool, open(1967), now, 3).map(p => p.row)).toContain(charger);
   expect(first(1967).odometer).toBe('rolled_over');
   expect(listingTerms(first(1967))).toContain('odometer rolled over');
+});
+
+it('does not turn a classic Charger open into a preference for a late Dodge van', () => {
+  const interest = remember([], { id:'opened', make:'Dodge', model:'Charger', year:1970 }, now);
+  const van = ad('van','Dodge','RAM 3500',1996);
+  const modern = ad('new','Dodge','Charger',2020);
+  const project = ad('dart','Dodge','Dart',1972);
+  const other = ad('gto','Pontiac','GTO',1969);
+  const pool = [van, modern, other, project];
+  const picks = rankFinds(pool, interest, now);
+  expect(picks[0].row).toBe(project);
+  expect(picks.find(p => p.row === van)?.reason).toBeNull();
+  expect(picks.find(p => p.row === modern)?.reason).toBeNull();
+  expect(rankFinds([van, modern, other], interest, now)[0].row).toBe(other);
+  const mixed = remember(interest, { id:'also', make:'Dodge', model:'Charger', year:2022 }, now);
+  expect(rankFinds(pool, mixed, now)[0].row).toBe(modern);
+  expect(rankFinds([van, charger, other], mixed, now).find(p => p.row === charger)?.reason).toBe('More Charger');
+});
+
+it('uses a nearby year when the family is missing and rewards a linked ad on ties', () => {
+  const interest = remember([], { id:'opened', make:'Dodge', model:'Charger', year:1970 }, now);
+  const sparse = ad('sparse','Chevrolet','Camaro',1969);
+  const detailed = { ...ad('detail','Pontiac','GTO',1968), observation_id:'claim' };
+  const remote = { ...ad('later','MINI','Cooper',2011,'ebay_motors'),
+    seller_type:'private seller', price_kind:'buy_it_now' } as AskRow;
+  const pool = [remote, sparse, detailed];
+  expect(rankFinds(pool, [], now)[0].row).toBe(remote);
+  const picks = rankFinds(pool, interest, now);
+  expect(picks[0].row).toBe(detailed);
+  expect(picks[0].reason).toBe('Within five model years');
+  expect(picks.map(p => p.row)).toContain(sparse);
 });
 
 it('keeps a different source in view even after a strong run of interest', () => {
@@ -172,4 +219,21 @@ it('lets the default Feed show two rows and compare the fifth car in place witho
     expect(buttons().slice(0,3).map(b => b.ariaLabel)).toEqual(first);
     expect(rpc).not.toHaveBeenCalled();
   } finally { viewer.id = 'one'; await act(() => root.unmount()); client.clear(); vi.unstubAllGlobals(); }
+});
+
+it('matches a punctuated model code to its declared family without crossing models or known keys', () => {
+  const interest = remember([], { id: 'lot', make: 'Chevrolet', model: 'C-10', year: 1971 }, now);
+  const sports = ad('sports', 'Chevrolet', 'Corvette', 1972);
+  const pickup = ad('project', 'Chevrolet', 'C10', 1966);
+  pickup.title_status = 'missing';
+  const second = { ...pickup, model: 'c/10' };
+  const top = (row: AskRow) => rankFinds([sports, row], interest, now)[0];
+  expect(top(pickup).row).toBe(pickup);
+  expect(top(second).reason).toBe('More C10');
+  expect(top(second).row.title_status).toBe('missing');
+  for (const model of ['K10', 'C20', 'C100', 'C/10 engine', 'C 1 0']) {
+    expect(top({ ...pickup, model }).row).toBe(sports);
+  }
+  expect(top({ ...pickup, position: { ...pickup.position!, family: 'C20' } }).row).toBe(sports);
+  expect(rankFinds([sports, pickup], [{ ...interest[0], family: 'other' }], now)[0].row).toBe(sports);
 });

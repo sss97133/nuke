@@ -304,3 +304,32 @@ it('hatches a family the gate leaves out, and says "not settled" when a sale is 
   await act(async () => changed.focus());
   expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('coverage changed');
 });
+
+it('starts the complete truck reads with the map and shares that flight without adding absent makes', async () => {
+  vi.resetModules();
+  const { readBrandFamilyMap } = await import('./brandFamilyRead');
+  let resolve!: (response: unknown) => void;
+  fixture.rpc.mockImplementation((name: string) => name === 'treemap_brand_family_map'
+    ? new Promise(done => { resolve = done; })
+    : Promise.resolve({ data: [], error: null }));
+  const pending = readBrandFamilyMap();
+  expect(readBrandFamilyMap()).toBe(pending);
+  expect(fixture.rpc).toHaveBeenCalledTimes(3);
+  for (const brand of ['Chevrolet', 'GMC']) {
+    expect(fixture.rpc).toHaveBeenCalledWith('treemap_brand_families', { p_brand: brand });
+  }
+  const only = row('Porsche', 1, 2000, 'f911', '911', 2000);
+  resolve({ data: [only], error: null });
+  expect(await pending).toEqual([only]);
+});
+
+it('forgets a partial map so a subsequent read recovers the complete truck family', async () => {
+  vi.resetModules();
+  const { readBrandFamilyMap } = await import('./brandFamilyRead');
+  const truck = row('GMC', 1, 1000, 'sierra', 'Sierra', 1000);
+  fixture.rpc.mockImplementation(async (name: string) => name === 'treemap_brand_family_map'
+    ? { data: [truck], error: null } : { data: null, error: { message: 'unavailable' } });
+  expect(await readBrandFamilyMap()).toBeNull();
+  fixture.rpc.mockResolvedValue({ data: [truck], error: null });
+  expect(await readBrandFamilyMap()).toEqual([{ ...truck, families: 1 }]);
+});

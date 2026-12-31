@@ -6,8 +6,8 @@ import { sourceLink, sourceName } from './useCapturedListings';
 import { ListingSummary, listingTerms } from './ListingSummary';
 import './ClassifiedArrivals.css';
 import { ASK_SORTS, ASK_TIERS, ASK_WINDOWS, type AskRow, type AskSort, type AskTier, TIER_NAMES, readAskBoard, useAskBoard } from './useAskBoard';
-import { photoList, useListingPhotos } from './useListingPhotos';
-import { type PositionRead, headline, milesLine, spreadLine, venuesLine, years } from './askPosition';
+import { type PhotoFrame, photoList, useListingPhotos } from './useListingPhotos';
+import { type PositionRead, headline, mileageComparison, placement, priceShare, spreadLine, venuePrices, years } from './askPosition';
 import { type ListingRead, readLines, requestListingRead } from './analyzeListing';
 import { arrivalsAfter, captureFreshness, freshness, listingAgeLabel, newestOf, tidyName } from './listingLabels';
 export { ageOf, arrivalsAfter, captureFreshness, freshness, listedAt, listingAgeLabel, listingFacts, newestOf, tidyName } from './listingLabels';
@@ -23,6 +23,23 @@ const WINDOW_NAMES: Record<number, string> = { 24: 'last 24 hours', 72: 'last 3 
 const SORT_NAMES: Record<AskSort, string> = { newest: 'Newest first', nearest: 'Nearest first', band: 'Band first', price: 'Cheapest first', position: 'Lowest for its family' };
 type Locating = 'off' | 'asking' | 'on' | 'refused' | 'unavailable';
 
+// These paths are for admitted board ads. The generic capture reader also uses
+// sourceLink to decide which unresolved captures to show. Keep that gate separate.
+function boardSourceLink({ source, url, event_id, vehicle_id }: AskRow) {
+  if (!event_id || !vehicle_id || typeof url !== 'string' || !url) return null;
+  switch (source) {
+    case 'classiccars':
+      return /^https:\/\/(?:www\.)?classiccars\.com\/listings\/view\/\d+(?:\/[a-zA-Z0-9-]+)?\/?$/.test(url) ? url : null;
+    case 'GR Auto Gallery':
+      return /^https:\/\/www\.grautogallery\.com\/vehicles\/[a-z]{1,3}\d{3,5}(?:-[a-z0-9]+)?\/[a-z0-9-]+\/?$/.test(url) ? url : null;
+    case 'www.gatewayclassiccars.com':
+    case 'gatewayclassiccars':
+      return /^https:\/\/www\.gatewayclassiccars\.com\/vehicles\/[a-z]{2,4}\/\d+\/[a-z0-9-]+\/?$/.test(url) ? url : null;
+    default:
+      return sourceLink(source, url);
+  }
+}
+
 // The source as a small mark, not a word: the platform's own icon, kept in the repo, with its name for screen readers.
 const SOURCE_MARKS: Record<string, string> = {
   craigslist: '/vendor/craigslist/favicon.ico', facebook_marketplace: '/vendor/facebook/favicon.ico', ksl: '/vendor/ksl/favicon.ico',
@@ -30,40 +47,45 @@ const SOURCE_MARKS: Record<string, string> = {
 // The listing's photos on its card: the board's image first, the rest a swipe (phone) or an arrow (pointer) away, and
 // how many there are. Owner, 2026-10-15, choosing between three cards: "based on one photo here… you're not pulling
 // all the pictures". The photo still opens the record; a photo that fails to load drops out of the count.
-function ListingPhotos({ urls, to, label }: { urls: string[]; to: string; label: string }) {
+function ListingPhotos({ frames, to, label }: { frames: PhotoFrame[]; to: string; label: string }) {
   const strip = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
-  const shown = urls.filter(src => !failed.has(src));
+  const shown = frames.filter(frame => !failed.has(frame.src));
+  const index = Math.max(0, Math.min(at, shown.length - 1));
+  const kind = shown[index]?.kind;
+  const origin = kind === 'vehicle' ? 'Vehicle photo' : kind === 'gallery' ? 'Vehicle gallery' : '';
+  const count = shown.length > 1 ? `${index + 1} / ${shown.length}` : '';
   const step = (by: number) => { const el = strip.current; if (el) el.scrollBy({ left: by * el.clientWidth, behavior: 'smooth' }); };
   const onScroll = () => { const el = strip.current; if (el?.clientWidth) setAt(Math.round(el.scrollLeft / el.clientWidth)); };
   return <div className="market-ask__photos">
     <PrefetchLink to={to} className="market-ask__image" aria-label={label} tabIndex={-1}>
       {shown.length ? <div className="market-ask__strip" ref={strip} onScroll={onScroll}>
-        {shown.map(src => <img key={src} src={src} width="240" height="160" loading="lazy" alt=""
+        {shown.map(({ src }) => <img key={src} src={src} width="240" height="160" loading="lazy" alt=""
           onError={() => setFailed(prev => new Set(prev).add(src))} />)}
       </div> : <span className="market-ask__blank" />}
     </PrefetchLink>
     {shown.length > 1 && <>
-      <button type="button" className="market-ask__step market-ask__step--back" aria-label="Previous photo" disabled={at <= 0}
+      <button type="button" className="market-ask__step market-ask__step--back" aria-label="Previous photo" disabled={index <= 0}
         onClick={() => step(-1)}><Text role="measure">‹</Text></button>
-      <button type="button" className="market-ask__step market-ask__step--next" aria-label="Next photo" disabled={at >= shown.length - 1}
+      <button type="button" className="market-ask__step market-ask__step--next" aria-label="Next photo" disabled={index >= shown.length - 1}
         onClick={() => step(1)}><Text role="measure">›</Text></button>
-      <Text role="caption" className="market-ask__count" aria-label={`photo ${Math.min(at + 1, shown.length)} of ${shown.length}`}>
-        {Math.min(at + 1, shown.length)} / {shown.length}</Text>
     </>}
+    {(count || origin) && <Text role="caption" className="market-ask__count"
+      aria-label={`${origin || 'Photo'} ${index + 1} of ${shown.length}`}>
+      {[origin, count].filter(Boolean).join(' · ')}</Text>}
   </div>;
 }
 const count = (n: number | undefined) => (n ?? 0).toLocaleString('en-US');
 const dollars = (v: number) => `$${Math.round(v).toLocaleString('en-US')}`;
 
 // The ask on a price line: the middle half of the population it is placed by (p25 to p75), its median, and the ask.
-function PriceStrip({ ask, p25, p50, p75 }: { ask: number; p25: number; p50: number | null; p75: number }) {
+function PriceStrip({ group, ask, p25, p50, p75 }: { group: string; ask: number; p25: number; p50: number | null; p75: number }) {
   const lo = Math.min(p25, ask), hi = Math.max(p75, ask);
   const pad = (hi - lo) * 0.08 || hi * 0.05 || 1;
   const x = (v: number) => ((v - lo + pad) / (hi - lo + 2 * pad)) * 100;
   return <svg className="market-ask__price" viewBox="0 0 100 10" preserveAspectRatio="none" role="img"
-    aria-label={`ask ${dollars(ask)}; middle half ${dollars(p25)} to ${dollars(p75)}${p50 != null ? `, median ${dollars(p50)}` : ''}`}>
+    aria-label={`${group}, ask ${dollars(ask)}, middle half ${dollars(p25)} to ${dollars(p75)}${p50 != null ? `, median ${dollars(p50)}` : ''}`}>
     <line x1="0" x2="100" y1="5" y2="5" className="market-ask__axis" />
     <rect x={x(p25)} y="2" width={Math.max(0.5, x(p75) - x(p25))} height="6" className="market-ask__band" />
     {p50 != null && <line x1={x(p50)} x2={x(p50)} y1="1" y2="9" className="market-ask__median" />}
@@ -71,8 +93,6 @@ function PriceStrip({ ask, p25, p50, p75 }: { ask: number; p25: number; p50: num
   </svg>;
 }
 
-// Where the ask lands, under its price: a word, the price line, then a line per population, the one it is placed by
-// first. Nothing when the reader has no position for the row.
 // The owner's Analyze control: a photo read of this one listing on request, shown on the card once it returns. Only an
 // admin sees it; the route refuses everyone else and caps reads a day.
 function AnalyzeControl({ vehicleId }: { vehicleId: string }) {
@@ -114,7 +134,7 @@ function SaleSample({ position }: { position: PositionRead }) {
     {group && <Text role="label" as="div">{group}</Text>}
     {dates && <Text role="caption" as="div">Known sale dates · {dates}</Text>}
     {showAge && <Text role="caption" as="div">
-      {count(recent.days_730)} of {count(n)} priced in the 730 days through {through}.
+      {count(recent.days_730)} of {count(n)} priced in the 730 days through <time dateTime={through}>{through}</time>.
       {recent.dated < n && ` ${count(n - recent.dated)} undated.`}
     </Text>}
     {n < offered && <Text role="caption" as="div">{count(offered - n)} without a usable sale price, including any unsold lots.</Text>}
@@ -125,20 +145,52 @@ function SaleSample({ position }: { position: PositionRead }) {
 }
 
 function AskPlacement({ ask, position }: { ask: number | null; position?: PositionRead | null }) {
+  if (!position) return null;
   const head = headline(position);
-  // Each population: where the ask sits, then the venues it was read on. Miles come from the sales where they say.
-  const sold = [spreadLine(position?.sold, 'sales'), venuesLine(position?.sold)];
-  const asked = [spreadLine(position?.asked, 'asks'), venuesLine(position?.asked)];
-  const lines = [...(head?.basis === 'asks' ? [...asked, ...sold] : [...sold, ...asked]),
-    milesLine(position?.sold, 'sales') ?? milesLine(position?.asked, 'asks')];
-  if (!head && !lines.some(Boolean)) return null;
-  const basis = head ? (head.basis === 'sales' ? position?.sold : position?.asked) : null;
+  const miles = mileageComparison(position.sold, 'sales', position.family)
+    ?? mileageComparison(position.asked, 'asks', position.family);
+  // Keep the board's chosen comparison first. The other group has its own
+  // denominator and can cover different years or land at the opposite end.
+  const order: ('asks' | 'sales')[] = head?.basis === 'asks' ? ['asks', 'sales'] : ['sales', 'asks'];
+  const groups = order.map(basis => {
+    const s = basis === 'asks' ? position.asked : position.sold;
+    const spread = spreadLine(s, basis);
+    if (!s || !spread) return null;
+    const leads = head?.basis === basis;
+    const share = priceShare(s);
+    const word = leads ? head.word : share != null ? placement(share) : null;
+    const span = leads ? head.span : [years(s), position.family].filter(Boolean).join(' ');
+    const group = [basis === 'asks' ? 'Asking prices' : 'Recorded sales', span].filter(Boolean).join(' · ');
+    const venues = venuePrices(s);
+    const more = venues.slice(3);
+    return <div key={basis} className="market-ask__comparison" role="group" aria-label={group}>
+      <Text role="label" as="div" className="market-ask__comparison-title">
+        <span>{group}</span>
+        {word && <span>{word}</span>}
+      </Text>
+      {leads && ask != null && s.p25 != null && s.p75 != null &&
+        <PriceStrip group={group} ask={ask} p25={s.p25} p50={s.p50} p75={s.p75} />}
+      <Text role="caption" as="div">{spread}</Text>
+      {venues.length > 0 && <Text role="caption" as="div">{venues.slice(0, 3).join(' · ')}</Text>}
+      {more.length > 0 && <details className="market-ask__venues">
+        <summary><Text role="caption">{count(more.length)} more {more.length === 1 ? 'venue' : 'venues'}</Text></summary>
+        <Text role="caption" as="div">{more.join(' · ')}</Text>
+      </details>}
+    </div>;
+  });
+  if (!miles && !groups.some(Boolean)) return null;
   return <details className="market-ask__position">
     <summary><Text role="label">Compare prices</Text></summary>
-    {head && <Text role="label" as="div">{head.word}{head.span ? ` · ${head.span}` : ''}</Text>}
-    {ask != null && basis?.p25 != null && basis.p75 != null && <PriceStrip ask={ask} p25={basis.p25} p50={basis.p50} p75={basis.p75} />}
-    {lines.filter(Boolean).map((line, i) => <Text key={i} role="caption" as="div">{line}</Text>)}
-    {position && <SaleSample position={position} />}
+    {groups}
+    {miles && <div className="market-ask__mileage" role="group" aria-label={miles.group}>
+      <Text role="label" as="div" className="market-ask__mileage-title">{miles.group}</Text>
+      <Text role="caption" as="div" className="market-ask__reading">{miles.reading}</Text>
+      {miles.dates && <Text role="caption" as="div" className="market-ask__dates">
+        <span>Mileage calculated <time dateTime={miles.dates.mileage}>{miles.dates.mileage}</time></span>
+        <span>{miles.dates.priceLabel} prices calculated <time dateTime={miles.dates.prices}>{miles.dates.prices}</time></span>
+      </Text>}
+    </div>}
+    <SaleSample position={position} />
   </details>;
 }
 
@@ -215,7 +267,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
   };
   const { isAdmin } = useAdminAccess();
   const pageIds = useMemo(() => (query.data?.pages ?? []).map(page => page.rows.map(row => row.vehicle_id)), [query.data]);
-  const photos = useListingPhotos(pageIds);
+  const { photos, retry: retryPhotos } = useListingPhotos(pageIds, history.key);
 
   // Refresh in place: the control sits top right, shows that it is reading, then says what arrived. The list keeps the
   // reader's place (the newest arrive above it), unlike a pull that jumps. Every two minutes, while the tab is shown,
@@ -341,12 +393,13 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
     </details>
     {query.isPending && <p role="status" className="k-body">Reading arrivals…</p>}
     {query.isError && <p role="status" className="k-body">Arrivals could not be read. <button type="button" className="market-control" onClick={() => void query.refetch()}><Text role="label">Retry</Text></button></p>}
+    {retryPhotos && <p role="status" className="k-body">Some photos could not be read. <button type="button" className="market-control" onClick={retryPhotos}><Text role="label">Retry photos</Text></button></p>}
     {first && !rows.length && <p role="status" className="k-body">{located && population?.with_point === 0
       ? 'No ask in this window has a recorded place yet.' : 'No ask in this window matches these lenses.'}</p>}
     {rows.length > 0 && <div className="market-asks" role="list" aria-label="Classifieds">{rows.map(row => {
-      const href = sourceLink(row.source, row.url);
+      const href = boardSourceLink(row);
       const identity = [row.year, tidyName(row.make), tidyName(row.model)].filter(Boolean).join(' ');
-      const urls = photoList(row.image, photos.get(row.vehicle_id));
+      const frames = photoList(row.image, photos.get(row.vehicle_id), row.url, row.vehicle_photo);
       const terms = listingTerms(row);
       const seen = listingAgeLabel(row, now);
       const mark = SOURCE_MARKS[row.source];
@@ -358,7 +411,7 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
             note(subject(row));
           }
         }}>
-        <ListingPhotos urls={urls} to={`/vehicle/${row.vehicle_id}`} label={identity || 'Vehicle identity unrecorded'} />
+        <ListingPhotos frames={frames} to={`/vehicle/${row.vehicle_id}`} label={identity || 'Vehicle identity unrecorded'} />
         <div className="market-ask__identity">
           <PrefetchLink className="market-ask__summary" to={`/vehicle/${row.vehicle_id}`}>
             <ListingSummary row={row} now={now} />
@@ -367,7 +420,11 @@ export default function ClassifiedArrivals({ collection, sourcePicker }: { colle
           <Text role="body" as="div">{place}{row.distance_mi != null ? `${place ? ' · ' : ''}${row.distance_mi.toLocaleString('en-US')} mi away` : ''}</Text>
           <Text role="body" as="div" className="market-ask__seen">
             {mark && <img className="market-ask__mark" src={mark} width={22} height={22} alt="" />}
-            {href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${sourceName(row.source)} listing, ${seen}`}>{sourceName(row.source)} · {seen}</a> : `${sourceName(row.source)} · ${seen}`}
+            {href ? (
+              <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${sourceName(row.source)} listing, ${seen}`}>
+                <span>{sourceName(row.source)}</span> · {seen}
+              </a>
+            ) : `${sourceName(row.source)} · ${seen}`}
             {(row.seller_type === 'private seller' || row.seller_type === 'dealer') && <span> · {row.seller_type === 'private seller' ? 'Private seller' : 'Dealer'}</span>}
           </Text>
           <AskPlacement ask={row.asking_price == null ? null : Number(row.asking_price)} position={(row as PlacedRow).position} />

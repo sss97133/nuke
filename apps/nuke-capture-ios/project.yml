@@ -55,20 +55,6 @@ targets:
       # Use the same attributed period reference catalogue as the web profile.
       - path: ../../nuke_frontend/public/stacks/makes/vehicle-identities.json
         buildPhase: resources
-      # The ten venue marks shared with the web. BaT and Cars & Bids use native-size artwork in Resources.
-      - path: ../../nuke_frontend/public/source-logos
-        includes:
-          - barrett-jackson.png
-          - classiccars-com.png
-          - craigslist.png
-          - ebay-motors.png
-          - facebook_marketplace.png
-          - gateway-classic-cars.png
-          - gr-auto-gallery.png
-          - ksl.png
-          - mecum.png
-          - streetside-classics.png
-        buildPhase: resources
     dependencies:
       - package: Supabase
         product: Supabase
@@ -96,7 +82,7 @@ targets:
         # Owner sets Team in Xcode after `xcodegen generate` (see header).
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         # App icon: the reactor (Icons/Reactor*.icon, Icon Composer / Liquid Glass; source
-        # Icons/make_reactor_icons.py). ReactorActive is primary (App Store, signed out); the
+        # Icons/make_reactor_icons.cjs). ReactorActive is primary (App Store, signed out); the
         # other three are alternates that ReactorIcon.swift picks from get_my_reaction_state().
         # actool renders every size and the light/dark/tinted 1024px images. Upload validation
         # rejects icon-less bundles (codes 90022/90713).
@@ -142,10 +128,18 @@ targets:
         # This exact string also goes in the App Privacy questionnaire answers
         # (see apps/APP_STORE_LAUNCH.md) — keep them in sync. Register: report,
         # don't teach (CONSTRAINTS.md C8).
+        # True for both kinds of account (PhotoSharing): by hand sends only picked
+        # photos; a shared library sends every path behind allowsLibrary() (dates,
+        # rough places, album names, on-device reads; pictures only of vehicles and
+        # work sites), spelled out in Capture's footer (CaptureTools.footer).
+        # iOS shows this same string for limited access; the app never adds to the
+        # library outside the DEBUG simulator seeder, so there is no add-only string.
+        # Photos > Edit selection opens Apple's picker on demand. Leave the initial
+        # and changed access choices to iOS without asking again on every launch.
+        PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         NSPhotoLibraryUsageDescription: >-
-          Photos of your work and vehicles join your record. For other photos
-          only the time and rough place are sent; the pictures stay on this
-          phone.
+          Nuke reads your photos' dates and places on this phone. Only photos you
+          pick are sent, unless you share your library.
         # ── Camera ── Paperwork scan mode only (VisionKit document camera for receipts,
         # work orders and titles). Nothing else in the app opens the camera.
         NSCameraUsageDescription: >-
@@ -214,8 +208,10 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: UnitTests
-      # The hot/cold contract shared with the web (#1088): the same JSON its vitest reads, so one file
+      # Cross-client market contracts (#1088 and weekend comparisons). Each JSON file
       # binds both clients' verdicts. A change to it runs this target too (ios-build.yml paths).
+      - path: ../../nuke_frontend/src/pages/market/__fixtures__/weekend-contract.json
+        buildPhase: resources
       - path: ../../nuke_frontend/src/pages/market/__fixtures__/heat-fixture-20261013T2300Z.json
         buildPhase: resources
     dependencies:
@@ -223,6 +219,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.capture.tests
+        GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
         # The app's PRODUCT_NAME is NukeCapture (not the target name), so the host path is explicit.
@@ -242,6 +239,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.capture.uitests
+        GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
         TEST_TARGET_NAME: NukeCapture-iOS

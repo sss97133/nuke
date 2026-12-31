@@ -22,3 +22,10 @@ Deno.test("vinExcerpt returns null when the VIN is not visible text", () => {
 Deno.test("pageText decodes basic entities", () => {
   assertEquals(pageText("<b>A&amp;B</b>&nbsp;C"), "A&B C");
 });
+
+Deno.test("vinExcerpt drops a phone number beside the VIN, even one the cut runs through, and keeps a ten-digit VIN", () => {
+  const e = vinExcerpt("<p>Call 555-010-0199. VIN 1133003138 (555) 010-0142 a.seller@example.com</p>", "1133003138")!;
+  assertEquals(/555|example/.test(e), false, e);
+  assertEquals(e.includes("1133003138"), true);
+  assertEquals(/555|010/.test(vinExcerpt("<p>Call 555-010-0199 VIN 1133003138 ok</p>", "1133003138", 24)!), false);
+});

@@ -76,7 +76,7 @@ struct CalendarDay: Decodable {
 /// Day rows after grouping (one per calendar day, newest first). Carries the
 /// day-VALUE signals (labor minutes + job cost) so the timeline heats by real
 /// work, not photo count — a selfie day and a welding day must not read alike.
-struct DayRecord: Identifiable {
+struct DayRecord: Identifiable, Equatable {
     let day: String
     var photos = 0
     var events = 0
@@ -152,6 +152,7 @@ struct ProfileTab: View {
     let ownUserId: String?
     /// Explore mode: the door back to sign-in (toolbar). nil when signed in.
     var onSignIn: (() -> Void)? = nil
+    var close: (() -> Void)? = nil
     @State private var query = ""
     @State private var results: [ProfileRow] = []
     @State private var searchError = false   // a failed handle search ≠ "no such user"
@@ -222,6 +223,12 @@ struct ProfileTab: View {
             .navigationTitle("Profile")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let close {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark", action: close)
+                            .accessibilityIdentifier("profile.close")
+                    }
+                }
                 if let onSignIn {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("Sign In", action: onSignIn)
@@ -361,6 +368,10 @@ struct ProfileView: View {
     @State private var producer: ProducerSignals?
     @State private var affiliations: [OrgAffiliationsSection.Row] = []
     @State private var affiliationsFailure: String?
+    /// What the account's AI agents used and made (my_agent_usage), own profile only. Nil until it answers, and where
+    /// the server has no such reader: either way nothing shows, never an empty or zero section.
+    @State private var agents: JobLoad<MyAgents>?
+    @State private var photoReading: PhotoReading?
     // The hero's model, rebuilt whenever the calendar lands (PhotoHistory over `days`).
     @State private var photoHistory: PhotoHistory?
     // Owner only: the newest frames on the record (get_user_profile_photos).
@@ -381,7 +392,7 @@ struct ProfileView: View {
                     ProfilePhotoRecordHero(
                         history: photoHistory, settled: profileSettled,
                         fallbackTotal: producer?.images_total,
-                        libraryCount: isOwn ? photoEvidence?.catalog.photos?.count : nil,
+                        libraryCount: isOwn ? ProfileLibraryCount.visible(photoEvidence?.catalog, access: ProfileLibraryCount.now) : nil,
                         name: displayName, handle: profile?.username.flatMap { $0.isEmpty ? nil : $0 },
                         recent: recentPhotos,
                         avatarURL: NukeImage.thumb(profile?.avatar_url, width: 120),
@@ -409,6 +420,14 @@ struct ProfileView: View {
                 }
                 .navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("profile.research")
+                // Photographed days, read from this phone's library on-device (PhotoDaysView.swift).
+                NavigationLink {
+                    PhotoDaysScreen()
+                } label: {
+                    Label("Photo days", systemImage: "square.grid.3x3")
+                }
+                .navigationLinkIndicatorVisibility(.hidden)
+                .accessibilityIdentifier("profile.photodays")
             }
 
             // LIVE NOW — the owner's own live auction, joined from listing_exports to the
@@ -438,6 +457,16 @@ struct ProfileView: View {
                         }
                     }
                     .padding(.vertical, NukeSpace.sm)
+                }
+            }
+
+            // AGENTS — connect one, see what each used and made.
+            if isOwn {
+                switch agents {
+                case .loaded(let read): AgentsSection(read: read, reading: photoReading, garage: garage, reload: loadAgents)
+                case .refused(let refusal):
+                    Section("Agents") { AgentReadFailed(refusal: refusal, retry: loadAgents) }
+                case .loading, nil: EmptyView()
                 }
             }
 
@@ -529,6 +558,12 @@ struct ProfileView: View {
                 await loadSync()
             }
         }
+        // Another account signed in: the last one's agents never show under it.
+        .onChange(of: userId) { agents = nil }
+        // Back from an assistant's own page: an agent connected there shows as connected here.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, agents != nil { Task { await loadAgents() } }
+        }
         .onChange(of: engine.isSyncing) { _, syncing in
             if !syncing && isOwn && scenePhase == .active { Task { await loadSync() } }
         }
@@ -544,10 +579,11 @@ struct ProfileView: View {
         async let latestRead: Void = loadLatest()
         async let producerRead: Void = loadProducer()
         async let affiliationsRead: Void = loadAffiliations()
-        async let photoRead: Void = runPhotoPipeline()
+        async let agentsRead: Void = loadAgents()
+        async let photoRead: Void = loadPhotoCatalog()
         async let recentRead: Void = loadRecentPhotos()
         async let liveRead: Void = loadLiveListings()
-        _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, photoRead, recentRead, liveRead)
+        _ = await (profileRead, syncRead, garageRead, latestRead, producerRead, affiliationsRead, agentsRead, photoRead, recentRead, liveRead)
     }
 
     /// Own profile: the vehicle row opens the Garage tab (or pushes the Garage screen off-tab). Nil for a visitor.
@@ -570,21 +606,33 @@ struct ProfileView: View {
         catch { if affiliations.isEmpty { affiliationsFailure = ReadFailure.text(error) } }
     }
 
-    /// Catalog refresh → ONE evidence load → optional on-device review → native album sync.
-    /// Review completion reloads evidence through `onChange(libraryIngest.running)`; the album
-    /// sync reloads only when it reports a change.
-    private func runPhotoPipeline() async {
+    /// The reader answers for the signed-in account, so it is asked only when this is that account's profile. An answer on
+    /// screen outlives a refresh that fails: after an hour away the first request can go out before the session is renewed,
+    /// and that must not turn a loaded profile into its sign-in state.
+    private func loadAgents() async {
+        guard isOwn, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { agents = nil; photoReading = nil; return }
+        async let switchRead = MyAgentReaders.photoReading()
+        let answer = await MyAgentReaders.usage(days: 30)
+        let reading = await switchRead
+        guard !Task.isCancelled, SupabaseService.currentUserId?.lowercased() == userId.lowercased() else { return }
+        // A failed refresh keeps the switch already on screen.
+        if case .loaded(let now) = reading { photoReading = now.available ? now : nil }
+        guard case .refused(let refusal) = answer else { agents = answer; return }
+        if case .loaded = agents { return }
+        switch refusal.kind {
+        case .readerPending: agents = nil
+        case .signInNeeded, .notPermitted, .signInRefused: agents = nil; signInNeeded = true
+        case .failed, .unavailable: agents = answer
+        }
+    }
+
+    /// Opening a profile or its settings only consults the on-device catalog.
+    /// The app's ingestion tasks own automatic review and sharing.
+    private func loadPhotoCatalog() async {
         guard isOwn else { return }
         await LibraryStore.shared.ensureAlbumCatalog()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, isOwn else { return }
         await loadPhotoEvidence()
-        // OCR over originals: on a charger at a nominal temperature only (LibraryIngest).
-        if LibraryIngest.mayReviewInForeground {
-            await libraryIngest.runAlbumReview(budget: 24)
-        }
-        let before = libraryIngest.albumSyncSummary
-        await libraryIngest.syncNativeAlbums()
-        if libraryIngest.albumSyncSummary != before { await loadPhotoEvidence() }
     }
 
     private var ingestionSnapshot: IngestionSnapshot {
@@ -745,8 +793,6 @@ struct ProfileView: View {
                         .padding(.horizontal, NukeSpace.md + 2).padding(.vertical, NukeSpace.md)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
-                        // Liquid Glass (owner, 2026-12-09): native .glassEffect through nukeSurface.
-                        .environment(\.nukeSurfaceStyle, .glass)
                         .nukeSurface()
                 }
                 .buttonStyle(.plain)
@@ -851,7 +897,7 @@ struct ProfileView: View {
                 .order("year", ascending: false).limit(50).execute().value
             garage = metadata.map { m in
                 GarageVehicle(vehicle_id: m.id, year: m.year, make: m.make,
-                              model: m.normalized_model?.isEmpty == false ? m.normalized_model : m.model,
+                              model: VehicleIdentity.modelName(recorded: m.model, family: m.normalized_model),
                               trim_name: m.trim, image_url: m.primary_image_url, current_value: nil,
                               image_count: m.image_count ?? 0, relationship: "owner", vin: m.vin)
             }

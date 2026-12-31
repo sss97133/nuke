@@ -124,6 +124,21 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         return item
     }
 
+    /// Rows still owed to photos whose bytes are stored.
+    func storedCount(userID: String) -> Int {
+        items.lazy.filter { $0.state == .uploaded && $0.userID == userID }.count
+    }
+
+    /// Keep the rotated item first. Only it can retry an INSERT this wake. A few more
+    /// storage acknowledgements can share a read without competing with new transfers.
+    func storedReceiptBatch(startingWith item: UploadItem, inFlight: Set<String>) -> [UploadItem] {
+        guard item.state == .uploaded, !inFlight.contains(item.assetID), items.contains(item) else { return [] }
+        let rest = items.lazy.filter {
+            $0.state == .uploaded && $0.userID == item.userID && $0.assetID != item.assetID && !inFlight.contains($0.assetID)
+        }.prefix(23)
+        return [item] + rest
+    }
+
     /// The transfer finished and the row is in: the item leaves the queue.
     @discardableResult
     mutating func complete(_ item: UploadItem, currentUserID: String?, dayKey: String, identityMethodVersion: String? = nil) -> Bool {
@@ -147,7 +162,7 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         if recovering, pending.contains(where: { $0.userID == source.userID && $0.assetID == source.assetID }) { return }
         // A changed original/method supersedes owed work, never the retained source or testimony.
         pending.removeAll { $0.userID == source.userID && $0.assetID == source.assetID && $0.key != source.key }
-        if let i = pending.firstIndex(where: { $0.key == source.key }) {
+        if let i = pending.firstIndex(where: { $0.assetID == source.assetID && $0.key == source.key }) {
             if pending[i].privacyReceipt == nil { pending[i].privacyReceipt = source.privacyReceipt }
         } else { pending.append(source) }
         identityFollowups = pending
@@ -166,8 +181,12 @@ struct UploadQueueState: Codable, Equatable, Sendable {
     }
 
     mutating func finishIdentity(_ completedKeys: Set<String>) {
+        guard !completedKeys.isEmpty else { return }
         identityFollowups?.removeAll { completedKeys.contains($0.key) }
     }
+
+    /// What queue.json holds. The follow-ups are stored one row each (IdentityFollowupStore).
+    var checkpoint: UploadQueueState { var copy = self; copy.identityFollowups = nil; return copy }
 
     /// The transfer failed. A retryable failure returns the item to the queue; a final one
     /// drops it. Returns true when the item was dropped.
@@ -189,6 +208,42 @@ struct UploadQueueState: Codable, Equatable, Sendable {
         for i in items.indices where items[i].state == .uploading && !liveTaskIDs.contains(items[i].transferID ?? items[i].assetID) {
             items[i].state = .queued
         }
+    }
+}
+
+/// The follow-ups on disk. A wake before the phone's first unlock cannot read them; until `load` succeeds nothing is
+/// removed, and work that arrives meanwhile is merged in.
+@MainActor
+final class IdentityFollowupStore {
+    private static let scope = "identity_followups"
+    private let rows: QueueRowStore
+    private var saved: [IdentityFollowupSource]?
+
+    init(rows: QueueRowStore) { self.rows = rows }
+
+    /// Merge what is on disk under what `state` already holds. Repeated calls after a success do nothing.
+    func load(into state: inout UploadQueueState) throws {
+        guard saved == nil else { return }
+        let stored: [IdentityFollowupSource] = try rows.rows(scope: Self.scope)
+        var held = state.identityFollowups ?? []
+        // Same rule as enqueueIdentity: held work for an asset replaces what was stored for it, but keeps its receipt.
+        let receipts = Dictionary(stored.map { ($0.key, $0.privacyReceipt) }, uniquingKeysWith: { first, _ in first })
+        for i in held.indices where held[i].privacyReceipt == nil { held[i].privacyReceipt = receipts[held[i].key] ?? nil }
+        let known = Set(held.map { [$0.userID, $0.assetID] })
+        state.identityFollowups = stored.filter { !known.contains([$0.userID, $0.assetID]) } + held
+        saved = stored
+    }
+
+    /// After a failed checkpoint the caller may roll its state back to before a load. Read the rows again, so none is
+    /// taken for finished work and deleted.
+    func forget() { saved = nil }
+
+    func save(_ state: inout UploadQueueState) throws {
+        if saved == nil, (state.identityFollowups ?? []).isEmpty { return }
+        try load(into: &state)
+        let now = state.identityFollowups ?? []
+        try rows.save(scope: Self.scope, rows: now, previous: saved ?? [], key: \.key)
+        saved = now
     }
 }
 
@@ -221,21 +276,42 @@ enum UploadResponseClass: Equatable {
     }
 }
 
-/// One old receipt attempt per resume, independent of fresh transfer callbacks. Overlapping
-/// wakes for the same account share the bound, even if a request takes the full timeout.
+/// One retry at a time per account, independent of fresh transfer callbacks; overlapping wakes share it.
+/// It goes on to the next stored row only while the last request settled one, so a slow or refusing server
+/// still costs one request per wake. It used to stop after one batch either way: rows that were already on
+/// the server kept the queue non-empty, and every wake booked another one.
 @MainActor
 final class StoredRowRetries {
     private var running = Set<String>()
+    private var current: Task<Void, Never>?
+    /// started, then one of drained, no_progress or cancelled; `gated` is a wake that was not allowed to try.
+    var tally = ReportTally()
 
     @discardableResult
-    func schedule(userID: String, next: () -> UploadItem?,
-                  retry: @escaping (UploadItem) async -> Void) -> Task<Void, Never>? {
-        guard !running.contains(userID), let item = next() else { return nil }
+    func schedule(userID: String, next: @escaping () -> UploadItem?,
+                  retry: @escaping (UploadItem) async -> Bool) -> Task<Void, Never>? {
+        guard !running.contains(userID), let first = next() else { return nil }
         running.insert(userID)
-        return Task(priority: .utility) {
+        tally.count("started")
+        let task = Task(priority: .utility) {
             defer { running.remove(userID) }
-            await retry(item)
+            var item: UploadItem? = first
+            var progressed = true
+            while progressed, !Task.isCancelled, let turn = item {
+                progressed = await retry(turn)
+                item = progressed && !Task.isCancelled ? next() : nil
+            }
+            tally.count(Task.isCancelled ? "cancelled" : progressed ? "drained" : "no_progress")
         }
+        current = task
+        return task
+    }
+
+    /// Returns when the running retry has ended. Cancelling the caller (a background task that expired)
+    /// cancels the retry too; an unconfirmed row keeps its place in the queue.
+    func finish() async {
+        guard let task = current else { return }
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 }
 
@@ -252,7 +328,12 @@ final class BackgroundUploader: NSObject, ObservableObject {
     private(set) var state = UploadQueueState()
     private let fm = FileManager.default
     private let stateURL: URL
+    private let followups = IdentityFollowupStore(rows: .onDisk("nuke-identity-followups.sqlite"))
     private let directory: URL
+    /// The small JPEGs owed beside landed originals (PhotoCopy.swift), in their own file.
+    private var copies = PhotoCopyQueue()
+    private let copiesURL: URL
+    private var copyTask: Task<Void, Never>?
     private var session: URLSession!
     /// Response bodies per task, for the error text (small: storage answers in a few hundred bytes).
     private var bodies: [Int: Data] = [:]
@@ -273,10 +354,16 @@ final class BackgroundUploader: NSObject, ObservableObject {
             ?? fm.temporaryDirectory
         directory = support.appendingPathComponent("capture-upload-queue", isDirectory: true)
         stateURL = directory.appendingPathComponent("queue.json")
+        copiesURL = directory.appendingPathComponent("copies.json")
         super.init()
         try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: stateURL), let decoded = try? JSONDecoder().decode(UploadQueueState.self, from: data) {
             state = decoded
+        }
+        // Builds through 224 kept the follow-ups inside queue.json: rows first, then the file without them.
+        if state.identityFollowups != nil { persist() } else { try? followups.load(into: &state) }
+        if let data = try? Data(contentsOf: copiesURL), let decoded = try? JSONDecoder().decode(PhotoCopyQueue.self, from: data) {
+            copies = decoded
         }
         let config = URLSessionConfiguration.background(withIdentifier: Config.uploadSessionID)
         config.isDiscretionary = false          // the owner wants the frame up now, not when iOS feels like it
@@ -323,6 +410,14 @@ final class BackgroundUploader: NSObject, ObservableObject {
     /// Start every queued item that has no live task. Safe to call on every pass, wake and foreground.
     func resume(retryStored: Bool = true) async {
         guard let userID = SupabaseService.currentUserId else { return }
+        try? followups.load(into: &state)
+        // Only library photos wait here (a picked one is sent directly). Turned off with photos waiting: they stay here.
+        guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID else {
+            // No answer yet is not a no: transfers already running finish, and nothing new starts.
+            // iOS is told the wake is over when the session's own events end, never from here.
+            if PhotoSharing.shared.state == .byHand { for task in await liveTasks() { task.cancel() } }
+            return
+        }
         if !recoveredIdentityUsers.contains(userID), identityRecoveryTask == nil {
             // Never put a metadata query ahead of starting an original's transfer.
             identityRecoveryTask = Task { [weak self] in
@@ -332,6 +427,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
                     // Recent landed captures only; no historical paid/discovery enrollment.
                     let sources = try await AttributionEngine.shared.recentAcknowledgedSources(userID: userID)
                     guard SupabaseService.currentUserId == userID else { return }
+                    try self.followups.load(into: &self.state)
                     for source in sources { self.state.enqueueIdentity(source, recovering: true) }
                     if self.persist() { self.recoveredIdentityUsers.insert(userID) }
                     self.requestIdentityFollowup()
@@ -376,12 +472,22 @@ final class BackgroundUploader: NSObject, ObservableObject {
             else { tasks.forEach { $0.cancel() } }
         }
         if retryStored, !Task.isCancelled, !SyncEngine.shared.isPaused, !SyncEngine.deviceTooHot {
-            storedRetries.schedule(userID: userID, next: {
-                guard let item = state.nextStoredRetry(userID: userID, inFlight: insertsInFlight),
+            storedRetries.schedule(userID: userID, next: { [weak self] in
+                guard let self, let item = state.nextStoredRetry(userID: userID, inFlight: insertsInFlight),
                       persist() else { return nil }
                 return item
-            }, retry: { [weak self] item in await self?.finishRow(item) })
+            }, retry: { [weak self] item in
+                guard let self else { return false }
+                let owed = self.state.storedCount(userID: userID)
+                await self.retryStoredRows(item)
+                let settled = owed - self.state.storedCount(userID: userID)
+                if settled > 0 { self.storedRetries.tally.count("rows_settled", by: settled) }
+                return settled > 0
+            })
+        } else if retryStored, state.storedCount(userID: userID) > 0 {
+            storedRetries.tally.count("gated")
         }
+        sendCopies()
         publish()
     }
 
@@ -417,6 +523,9 @@ final class BackgroundUploader: NSObject, ObservableObject {
         case .success:
             state.markStored(item)
             guard persist(), let stored = state.item(for: assetID) else { return }
+            // A background wake can land here before anything has asked whose library may send, and the guard refuses until
+            // someone has. A no changes nothing here: the guard holds the row, and the item waits.
+            _ = await PhotoSharing.shared.allowsLibrary()
             await finishRow(stored)
             return
         case .refusedSession:
@@ -437,6 +546,55 @@ final class BackgroundUploader: NSObject, ObservableObject {
         persist()
     }
 
+    var storedOwed: Int { SupabaseService.currentUserId.map { state.storedCount(userID: $0) } ?? 0 }
+    func takeStoredRetryTally() -> [String: Int] { storedRetries.tally.take() }
+
+    /// Resume, then wait for the stored rows to settle. A background task must call this before it reads
+    /// `queuedCount` or reports itself done: iOS suspends the app at that point, mid-settlement.
+    func resumeAndSettle() async {
+        await resume()
+        await storedRetries.finish()
+    }
+
+    private func retryStoredRows(_ first: UploadItem) async {
+        func mayContinue() -> Bool {
+            !Task.isCancelled && !SyncEngine.shared.isPaused && !SyncEngine.deviceTooHot &&
+            SupabaseService.currentUserId == first.userID
+        }
+        guard mayContinue() else { return }
+        let batch = state.storedReceiptBatch(startingWith: first, inFlight: insertsInFlight)
+        guard !batch.isEmpty else { return }
+        if batch.count > 1 {
+            do {
+                let confirmed = try await SupabaseService.confirmedStoredUploads(batch, userID: first.userID)
+                guard mayContinue() else { return }
+                for item in confirmed where !insertsInFlight.contains(item.assetID) {
+                    settleVerifiedRow(item)
+                }
+                // Sync may have flushed before the receipts arrived. Don't let a
+                // missing first row's write hold the other acknowledgements up.
+                if !confirmed.isEmpty {
+                    Task {
+                        guard SupabaseService.currentUserId == first.userID else { return }
+                        await LibraryInventory.shared.flushOutcomes()
+                    }
+                }
+                if confirmed.contains(first) { return }
+            } catch ImageLandingError.accountChanged {
+                return
+            } catch {
+                if SupabaseService.isAuthFailure(error) {
+                    if SupabaseService.currentUserId == first.userID { SyncEngine.shared.noteSessionRefused() }
+                    return
+                }
+                // A failed read proves nothing. Leave the normal single retry available.
+            }
+        }
+        guard mayContinue(), state.item(for: first.assetID) == first else { return }
+        await finishRow(first)
+        if SupabaseService.currentUserId == first.userID { await LibraryInventory.shared.flushOutcomes() }
+    }
+
     /// Re-entered on relaunch. Only this exact persisted item can consume the receipt.
     private func finishRow(_ item: UploadItem) async {
         guard item.state == .uploaded, state.item(for: item.assetID) == item,
@@ -455,14 +613,110 @@ final class BackgroundUploader: NSObject, ObservableObject {
             lastError = ImageLandingError.unconfirmed.localizedDescription
             return
         }
+        settleVerifiedRow(item)
+    }
+
+    private func settleVerifiedRow(_ item: UploadItem) {
         let before = state
         guard state.complete(item, currentUserID: SupabaseService.currentUserId, dayKey: Self.dayKey(Date()),
                              identityMethodVersion: LibraryIngest.identityMethodVersion) else { return }
         guard persist() else { state = before; publish(); return }
-        try? fm.removeItem(at: directory.appendingPathComponent(item.fileName))
+        // The staged original is the copy's source, so it stays until the copy is made.
+        if copies.owe(userID: item.userID, sha256: item.sha256, source: item.fileName), persistCopies() {
+            sendCopies()
+        } else {
+            copies.items.removeAll { $0.source == item.fileName }
+            try? fm.removeItem(at: directory.appendingPathComponent(item.fileName))
+        }
         lastError = nil
         SyncEngine.shared.uploadLanded(assetID: item.assetID, seenKey: item.seenKey, sha256: item.sha256,
                                        userID: item.userID, privacyReceipt: item.privacyReceipt)
+    }
+
+    // ─── The small copy beside a landed original (PhotoCopy.swift) ────────────
+
+    /// Make and send every copy this person is owed, one at a time, after the originals.
+    private func sendCopies() {
+        guard copyTask == nil, let userID = SupabaseService.currentUserId,
+              copies.items.contains(where: { $0.userID == userID }) else { return }
+        copyTask = Task(priority: .utility) { [weak self] in
+            guard let self else { return }
+            // A photo can land while the last copies are being sent; go round again for it.
+            while await self.drainCopies(userID: userID), self.copies.nextToMake(userID: userID) != nil,
+                  !SyncEngine.shared.isPaused, !SyncEngine.deviceTooHot, SupabaseService.currentUserId == userID {}
+            self.copyTask = nil
+            self.finishRelaunchIfIdle()
+        }
+    }
+
+    /// False when the owed list could not be saved: nothing more is tried until the next wake.
+    private func drainCopies(userID: String) async -> Bool {
+        while !SyncEngine.shared.isPaused, !SyncEngine.deviceTooHot, let item = copies.nextToMake(userID: userID),
+              let source = item.source {
+            let from = directory.appendingPathComponent(source)
+            let name = item.sha256 + "-" + UUID().uuidString + ".jpg"
+            let to = directory.appendingPathComponent(name)
+            let written = await Task.detached(priority: .utility) { () -> Bool in
+                guard let jpeg = PhotoCopy.jpeg(from: from) else { return false }
+                return (try? jpeg.write(to: to, options: .atomic)) != nil
+            }.value
+            let before = copies
+            if written { copies.made(item, file: name) } else { copies.remove(item) }
+            guard persistCopies() else {
+                copies = before
+                try? fm.removeItem(at: to)
+                return false
+            }
+            try? fm.removeItem(at: from)
+        }
+        let observed = Set(copies.items.compactMap(\.transferID))
+        let live = Set(await liveTasks().compactMap(\.taskDescription))
+        copies.requeueOrphans(live: live.union(Set(copies.items.compactMap(\.transferID)).subtracting(observed)))
+        guard !copies.ready(userID: userID).isEmpty, !SyncEngine.shared.isPaused,
+              let token = await SupabaseService.accessToken(), SupabaseService.currentUserId == userID else { return true }
+        var tasks: [URLSessionUploadTask] = []
+        for item in copies.ready(userID: userID) {
+            guard let file = item.file.map({ directory.appendingPathComponent($0) }), fm.fileExists(atPath: file.path) else {
+                copies.remove(item)
+                continue
+            }
+            var request = SupabaseService.storageUploadRequest(path: item.path, mimeType: "image/jpeg", accessToken: token)
+            request.timeoutInterval = 300
+            let task = session.uploadTask(with: request, fromFile: file)
+            let id = PhotoCopyQueue.taskPrefix + UUID().uuidString
+            task.taskDescription = id
+            copies.started(item, transferID: id)
+            tasks.append(task)
+        }
+        guard persistCopies() else {
+            tasks.forEach { $0.cancel() }
+            return false
+        }
+        tasks.forEach { $0.resume() }
+        return true
+    }
+
+    private func handleCopy(_ id: String, status: Int?, body: String, transportError: Error?) {
+        guard let item = copies.transfer(id) else { return }
+        let answer = transportError == nil ? UploadResponseClass.classify(status: status ?? 0, body: body) : .transient
+        switch answer {
+        case .success:
+            copies.remove(item)
+            item.files.forEach { try? fm.removeItem(at: directory.appendingPathComponent($0)) }
+        case .transient:
+            copies.failed(item, counts: false)
+        case .refusedSession, .rejected:
+            if copies.failed(item, counts: true) {
+                item.files.forEach { try? fm.removeItem(at: directory.appendingPathComponent($0)) }
+            }
+        }
+        persistCopies()
+    }
+
+    @discardableResult
+    private func persistCopies() -> Bool {
+        do { try JSONEncoder().encode(copies).write(to: copiesURL, options: .atomic) } catch { return false }
+        return true
     }
 
     private func liveTasks() async -> [URLSessionTask] {
@@ -472,8 +726,11 @@ final class BackgroundUploader: NSObject, ObservableObject {
     @discardableResult
     private func persist() -> Bool {
         do {
-            try JSONEncoder().encode(state).write(to: stateURL, options: .atomic)
+            // Follow-ups first: a kill between the two repeats a follow-up, never loses one.
+            try followups.save(&state)
+            try JSONEncoder().encode(state.checkpoint).write(to: stateURL, options: .atomic)
         } catch {
+            followups.forget()
             lastError = "Upload follow-up could not be saved: \(error.localizedDescription)"
             publish()
             return false
@@ -505,6 +762,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
         guard !identityRunning, !Task.isCancelled, !SyncEngine.shared.isPaused, let userID = SupabaseService.currentUserId,
               (background ? !SyncEngine.deviceTooHot : ProcessInfo.processInfo.thermalState == .nominal), !SyncEngine.lowPowerHolds,
               background || UIApplication.shared.applicationState == .active else { return false }
+        guard await PhotoSharing.shared.allowsLibrary(), SupabaseService.currentUserId == userID, !identityRunning else { return false }
         let now = Date()
         if !background, let last = lastIdentityAttempt, now.timeIntervalSince(last) >= 0,
            now.timeIntervalSince(last) < 15 { return false }
@@ -564,7 +822,7 @@ final class BackgroundUploader: NSObject, ObservableObject {
     }
 
     private func finishRelaunchIfIdle() {
-        guard let done = relaunchCompletion, insertsInFlight.isEmpty else { return }
+        guard let done = relaunchCompletion, insertsInFlight.isEmpty, copyTask == nil else { return }
         relaunchCompletion = nil
         done()
     }
@@ -587,7 +845,9 @@ extension BackgroundUploader: URLSessionDataDelegate {
         let status = (task.response as? HTTPURLResponse)?.statusCode
         Task { @MainActor in
             let body = String(data: self.bodies.removeValue(forKey: id) ?? Data(), encoding: .utf8) ?? ""
-            if let taskID { await self.handle(taskID: taskID, url: url, status: status, body: body, transportError: error) }
+            if let taskID, taskID.hasPrefix(PhotoCopyQueue.taskPrefix) {
+                self.handleCopy(taskID, status: status, body: body, transportError: error)
+            } else if let taskID { await self.handle(taskID: taskID, url: url, status: status, body: body, transportError: error) }
             self.finishRelaunchIfIdle()
         }
     }

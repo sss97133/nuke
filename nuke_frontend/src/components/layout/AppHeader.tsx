@@ -6,28 +6,18 @@ import { useSession } from './hooks/useSession';
 import { useNotificationBadge } from './hooks/useNotificationBadge';
 import { useAdminAccess } from '../../hooks/useAdminAccess';
 import HeaderSearch from '../HeaderSearchLauncher';
-import { UserArea } from './UserArea';
-import { UserDropdown } from './UserDropdown';
+import { UserArea, UserMenu } from './UserArea';
 import { useBranding } from '../../branding/BrandingContext';
 import { useOptionalTheme } from '../../contexts/ThemeContext';
 import GlobalUploadIndicator from '../UploadIndicatorLauncher';
 import ActivityLauncher from './ActivityLauncher';
+import { NAV_LINKS, SIGNED_IN_NAV_LINKS } from './headerNavigation';
+import { destinationActive } from '../../tools/registry';
 import './AppHeader.css';
 
 interface AppHeaderProps {
   onOpenNotifications: () => void;
 }
-
-const NAV_LINKS = [
-  { label: 'Market', to: '/?tab=market' },
-  { label: 'Feed', to: '/?tab=feed' },
-  { label: 'Search', to: '/search' },
-  { label: 'Garage', to: '/?tab=garage' },
-  { label: 'Journal', to: '/journal' },
-  { label: 'Stacks', to: '/stacks' },
-];
-// Signed-in only: the work console (signature queue and the viewer's jobs).
-const SIGNED_IN_NAV_LINKS = [{ label: 'Work', to: '/work' }, { label: 'Messages', to: '/messages' }];
 
 /**
  * AppHeader — One row, four zones, 42px including its separator.
@@ -62,15 +52,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     return () => document.removeEventListener('keydown', handler);
   }, []);
 
-  const isActive = (to: string) => {
-    if (to.includes('?tab=')) {
-      const tab = new URLSearchParams(to.split('?')[1]).get('tab');
-      const requestedTab = new URLSearchParams(location.search).get('tab');
-      const currentTab = requestedTab === 'feed' || requestedTab === 'garage' ? requestedTab : 'market';
-      return location.pathname === '/' && currentTab === tab;
-    }
-    return location.pathname.startsWith(to);
-  };
+  const active = (to: string) => destinationActive(to, location.pathname, location.search);
 
   return (
     <div className="header-wrapper" ref={headerRef}>
@@ -92,8 +74,8 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             <PrefetchLink
               key={to}
               to={to}
-              className={`header-nav-link${isActive(to) ? ' active' : ''}`}
-              aria-current={isActive(to) ? 'page' : undefined}
+              className={`header-nav-link${active(to) ? ' active' : ''}`}
+              aria-current={active(to) ? 'page' : undefined}
             >
               {label}
             </PrefetchLink>
@@ -135,7 +117,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
 
       {/* User dropdown (shared) */}
       {session && (
-        <UserDropdown
+        <UserMenu
           isOpen={showUserDropdown}
           onClose={() => setShowUserDropdown(false)}
           session={session}

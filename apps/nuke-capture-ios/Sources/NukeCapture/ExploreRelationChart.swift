@@ -42,7 +42,7 @@ struct ExploreRelationChart: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     if let url = item.sourceLogoURL {
-                        ExploreOriginMark(url: url, name: item.source, height: 20)
+                        NukeSourceLogo(url: url, name: item.source, height: 22)
                     } else {
                         Text(item.source).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     }
@@ -71,7 +71,7 @@ struct ExploreRelationChart: View {
                             Text(item.amountLabel + " " + ExplorePriceRail.compact(amount))
                                 .font(.caption.monospacedDigit())
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .glassEffect(.regular, in: .capsule)
+                                .nukePlate(in: Capsule())
                         }
                     if let scrub {
                         RuleMark(x: .value("Reading", scrub))

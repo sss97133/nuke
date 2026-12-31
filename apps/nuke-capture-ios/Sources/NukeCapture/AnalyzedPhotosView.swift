@@ -190,7 +190,7 @@ struct AnalyzedPhotosView: View {
 
 /// One square cell in the contact sheet. Remote thumb only — full-res lives in
 /// the evidence viewer.
-private struct AnalyzedGridCell: View {
+struct AnalyzedGridCell: View {
     let url: URL?
 
     var body: some View {
@@ -216,6 +216,9 @@ private struct AnalyzedGridCell: View {
 /// the SAME evidence surface — one analysis view, never a parallel one.
 struct AnalyzedEvidenceView: View {
     let photo: AnalyzedPhoto
+    /// Opened from an agent's page: that agent's own reads, newest first. Only they are shown; the photo's merged deep read,
+    /// which can be another reader's, is not fetched.
+    var agentReadings: [AgentReading] = []
     @Environment(\.dismiss) private var dismiss
 
     // The deep verdict (get_image_deep_analysis). Loads after the view appears;
@@ -253,7 +256,7 @@ struct AnalyzedEvidenceView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    EvidenceRail(photo: photo, deep: deep,
+                    EvidenceRail(photo: photo, agentReadings: agentReadings, deep: deep,
                                  isLoading: !deepLoaded, readFailed: deepReadFailed,
                                  onRetry: { deepRetryAttempt += 1 }, movedTo: movedTo,
                                  onReassign: photo.vehicle_id == nil ? nil : { Task { await openReassign() } })
@@ -387,6 +390,7 @@ struct AnalyzedEvidenceView: View {
     /// stays nil; the rail reports the read outcome separately.
     private func loadDeep() async {
         struct P: Encodable { let p_image_id: String }
+        guard agentReadings.isEmpty else { deepLoaded = true; return }
         let viewer = SupabaseService.currentUserId
         deep = nil
         deepLoaded = false
@@ -414,6 +418,8 @@ struct AnalyzedEvidenceView: View {
 /// scoped empty state after a successful read, never inferring analysis is pending.
 private struct EvidenceRail: View {
     let photo: AnalyzedPhoto
+    /// One agent's reads, newest first, when the photo was opened from its page.
+    var agentReadings: [AgentReading] = []
     /// The deep verdict when available; loading/failure are separate from emptiness.
     var deep: ImageDeepAnalysis? = nil
     var isLoading = false
@@ -449,7 +455,7 @@ private struct EvidenceRail: View {
     }
 
     private var hasAnyAtoms: Bool {
-        !readings.isEmpty || !componentList.isEmpty || hasDepth
+        !agentReadings.isEmpty || !readings.isEmpty || !componentList.isEmpty || hasDepth
     }
 
     var body: some View {
@@ -486,6 +492,9 @@ private struct EvidenceRail: View {
                 }
 
                 if hasAnyAtoms {
+                    ForEach(Array(agentReadings.enumerated()), id: \.element.id) { i, read in
+                        agentRead(read, next: i + 1 < agentReadings.count ? agentReadings[i + 1] : nil)
+                    }
                     ForEach(readings, id: \.field) { reading in
                         if let words = reading.field.words(for: reading.value) {
                             LabeledContent(reading.field.rawValue, value: words)
@@ -545,7 +554,7 @@ private struct EvidenceRail: View {
                         VehicleDetailView(vehicleId: vid.uuidString.lowercased())
                     } label: {
                         HStack {
-                            Text("View vehicle")
+                            Text(AgentPhoto(id: photo.id, readings: agentReadings).car ?? "View vehicle")
                             Spacer()
                             Image(systemName: "chevron.right")
                         }
@@ -559,6 +568,8 @@ private struct EvidenceRail: View {
                         }
                     }
                     .padding(.top, 4)
+                } else if !agentReadings.isEmpty {
+                    Text("Not on a car yet").font(.footnote).foregroundStyle(.white.opacity(0.6))
                 }
 
                 // The correction leaf — the operating verb at the bottom of the drill.
@@ -593,6 +604,29 @@ private struct EvidenceRail: View {
         }
         .frame(maxHeight: 280)
         .background(Color.black)
+    }
+
+    private func readBy(_ read: AgentReading?) -> String? {
+        read.flatMap { NukeDisplay.joined([$0.model, VehicleFirstScreen.age($0.at, now: Date())]) }
+    }
+
+    /// One agent's read: its sentence, its answers in the rail's words, then which model read it and when, said once
+    /// for reads that share both.
+    private func agentRead(_ read: AgentReading, next: AgentReading?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let sentence = read.sentence {
+                Text(sentence).font(.subheadline).foregroundStyle(.white).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(read.values, id: \.label) { answer in
+                LabeledContent(answer.label, value: answer.value).font(.subheadline).foregroundStyle(.white)
+            }
+            if !read.hasWords {
+                Text("No answers recorded for this read.").font(.subheadline).foregroundStyle(.white)
+            }
+            if let by = readBy(read), by != readBy(next) {
+                Text(by).font(.system(.caption2, design: .monospaced)).foregroundStyle(.white.opacity(0.45))
+            }
+        }
     }
 
     /// The deep verdict, rendered as the back side of the work order. Each block

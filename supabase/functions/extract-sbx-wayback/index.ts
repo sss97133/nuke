@@ -24,6 +24,7 @@ import { mustWrite } from "../_shared/writeResult.ts";
 import { archiveFetch } from "../_shared/archiveFetch.ts";
 import { writeVehicleEventByKey } from "../_shared/vehicleEventWrite.ts";
 import { normalizeListingUrlKey } from "../_shared/listingUrl.ts";
+import { deletedVinHolder, liveTarget, reportDeletedTarget, reportHeldVin } from "../_shared/vinHolder.ts";
 import { parseSbxListing, type SbxListing } from "./sbxListing.ts";
 
 const VERSION = "sbx-wayback:1";
@@ -50,7 +51,7 @@ const spellings = (u: string) => {
   return [`https://${rest}`, `https://www.${rest}`, `http://${rest}`, `http://www.${rest}`, `https://${rest}/`, `https://www.${rest}/`];
 };
 
-async function resolveVehicle(db: Db, l: SbxListing): Promise<string | null> {
+async function foundByListing(db: Db, l: SbxListing): Promise<string | null> {
   const key = normalizeListingUrlKey(l.url);
   // 1. The episode the earlier scraper wrote for this listing id (any slug spelling).
   const { data: ev } = await db.from("vehicle_events").select("vehicle_id, source_listing_id")
@@ -65,12 +66,17 @@ async function resolveVehicle(db: Db, l: SbxListing): Promise<string | null> {
   if ((byUrl as { id?: string } | null)?.id) return (byUrl as { id: string }).id;
   const { data: byListing } = await db.from("vehicles").select("id").in("listing_url", spellings(l.url)).order("created_at").limit(1).maybeSingle();
   if ((byListing as { id?: string } | null)?.id) return (byListing as { id: string }).id;
-  // 3. The same VIN.
-  if (l.vin && l.vin.length === 17) {
-    const { data: byVin } = await db.from("vehicles").select("id").eq("vin", l.vin).limit(1).maybeSingle();
-    if ((byVin as { id?: string } | null)?.id) return (byVin as { id: string }).id;
-  }
   return null;
+}
+
+/** The live vehicle the listing was found on, else (3.) the live holder of its VIN. A deleted row is never written to. */
+export async function resolveVehicle(db: Db, l: SbxListing): Promise<string | null> {
+  const target = await liveTarget(db, await foundByListing(db, l), l.vin?.length === 17 ? l.vin : null);
+  if (target.deleted) {
+    await reportDeletedTarget(db, { url: l.url, raised_by: "extract-sbx-wayback", vehicle_id: target.deleted });
+    throw new Error(`identity refused: vehicle ${target.deleted} is deleted`);
+  }
+  return target.id;
 }
 
 async function saveListing(db: Db, l: SbxListing, captureUrl: string): Promise<{ vehicleId: string; created: boolean; event: string }> {
@@ -88,6 +94,7 @@ async function saveListing(db: Db, l: SbxListing, captureUrl: string): Promise<{
   };
   let vehicleId = await resolveVehicle(db, l);
   let created = false;
+  let heldBy: string | null = null;
   if (vehicleId) {
     // Fill-only: only columns the vehicle does not have yet.
     const cols = Object.keys(fields).join(",");
@@ -97,7 +104,7 @@ async function saveListing(db: Db, l: SbxListing, captureUrl: string): Promise<{
     for (const [k, v] of Object.entries(fields)) if (v != null && (cur as Record<string, unknown> | null)?.[k] == null) patch[k] = v;
     if (Object.keys(patch).length) {
       const { error: uErr } = await db.from("vehicles").update(patch).eq("id", vehicleId);
-      if (uErr?.code === "23505" && patch.vin) { delete patch.vin; mustWrite("vehicles fill (no vin)", await db.from("vehicles").update(patch).eq("id", vehicleId)); }
+      if (uErr?.code === "23505" && patch.vin) { heldBy = await deletedVinHolder(db, uErr, l.vin); delete patch.vin; mustWrite("vehicles fill (no vin)", await db.from("vehicles").update(patch).eq("id", vehicleId)); }
       else if (uErr) throw new Error(`vehicle fill: ${uErr.message}`);
     }
   } else {
@@ -105,11 +112,12 @@ async function saveListing(db: Db, l: SbxListing, captureUrl: string): Promise<{
       discovery_url: l.url, discovery_source: "sbxcars", platform_source: "sbx-cars", auction_source: "sbx-cars", source: "sbx-cars",
       profile_origin: "url_scraper", status: "active", origin_metadata: { extractor: VERSION, wayback_capture: captureUrl } };
     let ins = await db.from("vehicles").insert(row).select("id").maybeSingle();
-    if (ins.error?.code === "23505" && row.vin) { delete row.vin; ins = await db.from("vehicles").insert(row).select("id").maybeSingle(); }
+    if (ins.error?.code === "23505" && row.vin) { heldBy = await deletedVinHolder(db, ins.error, l.vin); delete row.vin; ins = await db.from("vehicles").insert(row).select("id").maybeSingle(); }
     if (ins.error || !ins.data) throw new Error(`vehicle insert: ${ins.error?.message ?? "no row"}`);
     vehicleId = (ins.data as { id: string }).id;
     created = true;
   }
+  if (heldBy && l.vin) await reportHeldVin(db, { url: l.url, raised_by: "extract-sbx-wayback", vin: l.vin, heldBy, vehicle_id: vehicleId });
   // Images (external, capped), only for a vehicle that has none from this source yet.
   if (l.images.length) {
     const { count } = await db.from("vehicle_images").select("id", { count: "exact", head: true }).eq("vehicle_id", vehicleId).like("image_url", "https://i.sbxcars.com/%");

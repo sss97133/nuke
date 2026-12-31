@@ -96,6 +96,8 @@ if node --test "$GD/no-raw-fetch.test.mjs" >"$CI_TMP_DIR/ci_rawfetch_tests.out" 
 else red "  ✗ raw-fetch regression tests FAILED"; cat "$CI_TMP_DIR/ci_rawfetch_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/data/declared-source-reader.test.mjs" >"$CI_TMP_DIR/ci_declared_reader_tests.out" 2>&1; then grn "  ✓ declared-source reader mapping"
 else red "  ✗ declared-source reader mapping FAILED"; cat "$CI_TMP_DIR/ci_declared_reader_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/data/pair-answers.test.mjs" >"$CI_TMP_DIR/ci_pair_answers_tests.out" 2>&1; then grn "  ✓ pair reader asks again for a missing decision"
+else red "  ✗ pair reader asks again for a missing decision FAILED"; cat "$CI_TMP_DIR/ci_pair_answers_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/books/expense-footprints.test.mjs" >"$CI_TMP_DIR/ci_expense_footprints_tests.out" 2>&1; then grn "  ✓ expense-footprints collector contract"
 else red "  ✗ expense-footprints collector contract FAILED"; cat "$CI_TMP_DIR/ci_expense_footprints_tests.out"; fail=1; fi
 if python3 -I "$ROOT/scripts/client_evidence/test_client_evidence.py" >"$CI_TMP_DIR/ci_client_evidence_tests.out" 2>&1; then grn "  ✓ client-evidence producer contract (synthetic)"
@@ -104,6 +106,8 @@ if node --test "$ROOT/scripts/ci/invalid-indexes.test.mjs" >"$CI_TMP_DIR/ci_inva
 else red "  ✗ invalid-index detector contract FAILED"; cat "$CI_TMP_DIR/ci_invalid_indexes_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/function-drift-check.test.mjs" >"$CI_TMP_DIR/ci_fn_drift_tests.out" 2>&1; then grn "  ✓ function drift detector contract"
 else red "  ✗ function drift detector contract FAILED"; cat "$CI_TMP_DIR/ci_fn_drift_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/rpc-name-check.test.mjs" >"$CI_TMP_DIR/ci_rpc_name_tests.out" 2>&1; then grn "  ✓ database call name detector contract"
+else red "  ✗ database call name detector contract FAILED"; cat "$CI_TMP_DIR/ci_rpc_name_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/brief-learning.test.mjs" >"$CI_TMP_DIR/ci_brief_learning_tests.out" 2>&1; then grn "  ✓ product-brief learning parser contract"
 else red "  ✗ product-brief learning parser contract FAILED"; cat "$CI_TMP_DIR/ci_brief_learning_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/owner-writable-views.test.mjs" >"$CI_TMP_DIR/ci_owner_writable_views_tests.out" 2>&1; then grn "  ✓ owner-writable view detector contract"
@@ -114,10 +118,19 @@ if node --test "$GD/no-pii-exposure.test.mjs" >"$CI_TMP_DIR/ci_pii_exposure_test
 else red "  ✗ pii-exposure detector contract FAILED"; cat "$CI_TMP_DIR/ci_pii_exposure_tests.out"; fail=1; fi
 if node "$GD/no-pii-exposure.mjs" >"$CI_TMP_DIR/ci_pii_exposure.out" 2>&1; then grn "  ✓ no new migration opens personal columns to anon/authenticated"
 else red "  ✗ a migration opens personal columns to anon/authenticated (scripts/guardrails/pii-exposure-allowlist.json)"; cat "$CI_TMP_DIR/ci_pii_exposure.out"; fail=1; fi
+if node --test "$GD/no-house-in-reader.test.mjs" >"$CI_TMP_DIR/ci_house_reader_tests.out" 2>&1; then grn "  ✓ one-house reader detector contract"
+else red "  ✗ one-house reader detector contract FAILED"; cat "$CI_TMP_DIR/ci_house_reader_tests.out"; fail=1; fi
+if node "$GD/no-house-in-reader.mjs" >"$CI_TMP_DIR/ci_house_reader.out" 2>&1; then grn "  ✓ no new SQL function filters to one auction house"
+else red "  ✗ a new SQL function names one auction house (scripts/guardrails/no-house-in-reader.mjs)"; cat "$CI_TMP_DIR/ci_house_reader.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/pr-title-check.test.mjs" >"$CI_TMP_DIR/ci_pr_title_tests.out" 2>&1; then grn "  ✓ PR title check contract"
 else red "  ✗ PR title check contract FAILED"; cat "$CI_TMP_DIR/ci_pr_title_tests.out"; fail=1; fi
-if node --test "$ROOT/scripts/ci/merge-train.test.mjs" >"$CI_TMP_DIR/ci_merge_train_tests.out" 2>&1; then grn "  ✓ merge train contract"
+if node --test "$ROOT/scripts/ci/merge-train.test.mjs" "$ROOT/scripts/ci/merge-when-green.test.mjs" >"$CI_TMP_DIR/ci_merge_train_tests.out" 2>&1; then grn "  ✓ merge train contract"
 else red "  ✗ merge train contract FAILED"; cat "$CI_TMP_DIR/ci_merge_train_tests.out"; fail=1; fi
+# The repair agent's starter runs on the owner's Mac only (zsh, BSD date and stat).
+if [[ "$(uname)" == Darwin ]]; then
+  if "$ROOT/scripts/ci/merge-train-fixer.test.sh" >"$CI_TMP_DIR/ci_merge_train_fixer_tests.out" 2>&1; then grn "  ✓ merge train fixer contract"
+  else red "  ✗ merge train fixer contract FAILED"; cat "$CI_TMP_DIR/ci_merge_train_fixer_tests.out"; fail=1; fi
+fi
 # Hint only, never fails: the branch's open PR title against the pre-deploy-check.yml gate. Skipped in Actions, which runs the gate.
 if [[ -z "${GITHUB_ACTIONS:-}" ]] && command -v gh >/dev/null 2>&1; then
   title_hint="$(cd "$ROOT" && node scripts/ci/pr-title-check.mjs --warn 2>/dev/null || true)"
@@ -140,7 +153,7 @@ keys_gate(){ # label command...
   elif [ $rc = 2 ] && [ -z "${GITHUB_ACTIONS:-}" ]; then ylw "  ! $label: no base revision to compare with (fetch origin/main)"
   else red "  ✗ $label"; cat "$CI_TMP_DIR/ci_keys.out"; fail=1; fi
 }
-if node --test "$GD/no-raw-testimony-insert.test.mjs" "$GD/no-new-photo-reader.test.mjs" "$GD/cron-notice-prefix.test.mjs" >"$CI_TMP_DIR/ci_keys_tests.out" 2>&1; then grn "  ✓ testimony-writer, vocabulary and center-key detector contracts"
+if node --test "$GD/no-raw-testimony-insert.test.mjs" "$GD/no-new-photo-reader.test.mjs" "$GD/cron-notice-prefix.test.mjs" "$GD/migration-needs-transaction.test.mjs" >"$CI_TMP_DIR/ci_keys_tests.out" 2>&1; then grn "  ✓ testimony-writer, vocabulary and center-key detector contracts"
 else red "  ✗ testimony-writer, vocabulary and center-key detector contracts FAILED"; cat "$CI_TMP_DIR/ci_keys_tests.out"; fail=1; fi
 keys_gate "no added migration writes testimony outside a sanctioned writer" node "$GD/no-raw-testimony-insert.mjs" --changes
 keys_gate "no added migration ratifies vocabulary without a proposal or adds an unkeyed center column (no-new-photo-reader)" node "$GD/no-new-photo-reader.mjs"
@@ -154,6 +167,7 @@ counts_warn="$(node "$GD/no-pii-exposure.mjs" --counts 2>/dev/null | grep -c '^W
 if [ "${counts_warn:-0}" -gt 0 ]; then ylw "  • ungraded public counts: $counts_warn (advisory: no-pii-exposure.mjs --counts)"; node "$GD/no-pii-exposure.mjs" --counts 2>/dev/null | grep '^WARN' | sed 's/^/    /'
 else grn "  ✓ no added public reader counts memberships without a grade (advisory)"; fi
 keys_gate "no added cron command can raise a notice mid-run without the client_min_messages prefix (cron-notice-prefix)" node "$GD/cron-notice-prefix.mjs"
+keys_gate "no added migration needs a transaction it does not open (migration-needs-transaction)" node "$GD/migration-needs-transaction.mjs"
 ratchet "ghost-refs"       "$(count_ghost)"     "$(b no-dead-asset-references errors)"
 ratchet "raw-fetch"        "$(count_rawfetch)"  "$(b no-raw-fetch violations)"
 ratchet "testimony-insert" "$(count_testimony)" "$(b no-raw-testimony-insert violations)"
@@ -163,6 +177,8 @@ for rule in $DESIGN_RULES; do ratchet "design/$rule" "$(count_design $rule)" "$(
 # iOS visual ratchet lives in its own baseline (scripts/ci/ios-native-first-baseline.json).
 if python3 -I "$GD/ios-native-first.py" >"$CI_TMP_DIR/ci_ios_native.out" 2>&1; then grn "  ✓ iOS native-first lint (scripts/ci/ios-native-first-baseline.json)"
 else red "  ✗ iOS native-first lint REGRESSED (Color(hex), fixed font sizes, custom shadow/blur, hand-rolled tab bars)"; cat "$CI_TMP_DIR/ci_ios_native.out"; fail=1; fi
+if python3 "$ROOT/apps/nuke-capture-ios/scripts/generate_org_marks.py" --check >"$CI_TMP_DIR/ci_org_marks.out" 2>&1; then grn "  ✓ iOS logos match the organizations' logo set"
+else red "  ✗ iOS logos differ from nuke_frontend/public/org-marks"; cat "$CI_TMP_DIR/ci_org_marks.out"; fail=1; fi
 if secrets_ok; then grn "  ✓ secrets clean"; else red "  ✗ SECRET DETECTED"; cat "$CI_TMP_DIR/ci_sec.out"; fail=1; fi
 if bash "$ROOT/scripts/ci/migration-versions-unique.sh" >"$CI_TMP_DIR/ci_migration_versions.out" 2>&1; then grn "  ✓ migration versions unique"
 else red "  ✗ two migration files share a version"; cat "$CI_TMP_DIR/ci_migration_versions.out"; fail=1; fi

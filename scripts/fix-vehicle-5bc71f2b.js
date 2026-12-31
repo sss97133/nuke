@@ -197,7 +197,7 @@ async function fixVehicle() {
             user_id: IMPORT_USER_ID,
             is_primary: i === 0,
             source: 'craigslist_scrape',
-            taken_at: scrapedData.posted_date ? new Date(scrapedData.posted_date).toISOString() : new Date().toISOString(),
+            taken_at: scrapedData.posted_date ? new Date(scrapedData.posted_date).toISOString() : null,
             exif_data: {
               source_url: imageUrl,
               discovery_url: listingUrl,

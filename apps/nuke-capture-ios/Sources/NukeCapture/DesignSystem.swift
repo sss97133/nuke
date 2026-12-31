@@ -189,41 +189,22 @@ extension View {
     /// Shimmer for a loading placeholder.
     func nukeShimmer() -> some View { modifier(NukeShimmer()) }
 
-    /// The standard card surface: one corner radius, no hard edges. A soft fill by default; Liquid Glass on a
-    /// screen that sets `nukeSurfaceStyle` to `.glass`, so every card on that screen changes through this one
-    /// helper and none is restyled on its own.
+    /// The standard card surface: solid, one corner radius, no hard edges. Content is never Liquid Glass (owner,
+    /// 2026-12-30: "solid rows for content; glass only on buttons and bars"; docs/design/NATIVE_FIRST.md rule 3).
     func nukeSurface(radius: CGFloat = NukeRadius.card) -> some View {
-        modifier(NukeSurface(radius: radius))
+        background(Color(.secondarySystemGroupedBackground),
+                   in: RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
-}
 
-/// How `nukeSurface` (and so `nukeCard`) draws on a screen.
-enum NukeSurfaceStyle: Equatable { case filled, glass }
-
-private struct NukeSurfaceStyleKey: EnvironmentKey {
-    static let defaultValue = NukeSurfaceStyle.filled
-}
-
-extension EnvironmentValues {
-    var nukeSurfaceStyle: NukeSurfaceStyle {
-        get { self[NukeSurfaceStyleKey.self] }
-        set { self[NukeSurfaceStyleKey.self] = newValue }
-    }
-}
-
-private struct NukeSurface: ViewModifier {
-    @Environment(\.nukeSurfaceStyle) private var style
-    let radius: CGFloat
-
-    func body(content: Content) -> some View {
-        switch style {
-        case .filled:
-            content.background(Color(.secondarySystemGroupedBackground),
-                               in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-        case .glass:
-            // The same glass the app's other controls use, in the card's own shape. Depth is the material's:
-            // no shadow is attached.
-            content.glassEffect(.regular, in: .rect(cornerRadius: radius))
+    /// The ground under a reading, a mark or a status word that sits on a photo or a chart: Apple's standard
+    /// content material, not glass. `onPhoto` holds it dark, for text the caller draws in white.
+    func nukePlate<S: Shape>(in shape: S, onPhoto: Bool = false) -> some View {
+        background {
+            if onPhoto {
+                shape.fill(.regularMaterial).environment(\.colorScheme, .dark)
+            } else {
+                shape.fill(.regularMaterial)
+            }
         }
     }
 }
@@ -375,11 +356,14 @@ struct NukeSecondaryButtonStyle: ButtonStyle {
 /// slight press-in so it feels tactile. For actions under content (Follow, Comment) that should not
 /// outshout the photos and the price.
 struct NukeQuietButtonStyle: ButtonStyle {
+    /// Narrower where several share one line.
+    var inset: CGFloat = NukeSpace.lg
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(.subheadline, design: .rounded).weight(.semibold))
             .foregroundStyle(Color.accentColor)
-            .padding(.horizontal, NukeSpace.lg)
+            .padding(.horizontal, inset)
             .frame(minHeight: NukeSize.minTap)
             .background(Color(.tertiarySystemFill), in: Capsule())
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
@@ -413,68 +397,67 @@ struct NukePill: View {
     }
 }
 
-/// A source's hosted mark at pill height on Liquid Glass shaped to the mark's own bounds, never a
-/// circle: square marks (BaT's) carry their own ground, and cropping them into a white disc cut the
-/// mark. The glass is the mark's only surface — no white card under it and no pill around it; a
-/// selected mark (the filter sheet's source chips) reads through a tint on this same glass.
-/// VoiceOver reads the source's name. Known venue artwork ships with the app and prints on the
-/// first frame.
+/// An organization's own logo, floating straight on whatever it sits on: no plate, fill or border of its own. The
+/// artwork is the organization's set (organization_marks, bundled as OrgMark-*), so the system draws the light or the
+/// dark version by itself. A house whose only artwork is an app-icon tile prints its name, because a tile inside a
+/// control is a button inside a button (organization_mark_placements). VoiceOver reads the source's name.
 struct NukeSourceLogo: View {
     let url: URL
     let name: String
-    /// The mark's height; a printed card's line passes its own (CardKit), sheets keep 26.
+    /// The line the logo stands in. A long wordmark is drawn lower than a compact emblem, so both carry the same weight.
     var height: CGFloat = 26
-    /// Until the file loads (or when it fails) the name prints as plain text in the caller's font, not a pill.
-    var plainFallback = false
-    /// The mark is printed straight on its surface: no glass plate, pill or box behind it (a trading card's venue mark).
-    var bare = false
-    /// Selected state (a filter chip): the mark's own glass takes an accent tint.
-    var prominent = false
-    /// The mark itself is the control (a filter chip): its glass answers the touch.
-    var interactive = false
+    /// The most width it may take; a longer mark shrinks to it.
+    var maxWidth: CGFloat = 132
+    /// The surface it is printed on when that is not the screen's own (a photo, a printed card).
+    var ground: ColorScheme? = nil
 
     var body: some View {
         Group {
             if let bundled = Self.bundledMark(url: url, name: name) {
-                artwork(Image(uiImage: bundled))
+                let size = Self.size(aspect: bundled.size.width / max(bundled.size.height, 1), line: height, maxWidth: maxWidth)
+                Self.image(url).resizable().scaledToFit().frame(width: size.width, height: size.height)
+            } else if Self.isHosted(url) {
+                Text(name).lineLimit(1)
             } else {
                 CachedAsyncImage(url: url, maxPixel: 160) { image in
-                    artwork(image)
+                    image.resizable().scaledToFit().frame(height: height * 0.92)
                 } placeholder: {
-                    if plainFallback { Text(name).lineLimit(1) } else { NukePill(text: name) }
+                    Text(name).lineLimit(1)
                 }
             }
         }
+        .frame(minHeight: height)
+        .modifier(NukeLogoGround(scheme: ground))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(name))
     }
 
+    /// Equal weight by area: an emblem fills the line, a 5:1 wordmark takes about two thirds of it.
+    static func size(aspect: CGFloat, line: CGFloat, maxWidth: CGFloat) -> CGSize {
+        let ratio = max(aspect, 0.1)
+        let tall = min(line * 0.92, line * 1.5 / ratio.squareRoot(), maxWidth / ratio)
+        return CGSize(width: tall * ratio, height: tall)
+    }
+
     static func bundledMark(url: URL, name: String) -> UIImage? {
-        guard url == VehicleFirstScreen.sourceMarkURL(label: name) else { return nil }
+        if let own = VehicleFirstScreen.sourceMarkURL(label: name), own != url { return nil }
+        return isHosted(url) ? UIImage(named: asset(url)) : nil
+    }
+
+    private static func isHosted(_ url: URL) -> Bool { url.host == "nuke.ag" && url.path.hasPrefix("/source-logos/") }
+    /// One copy of eBay's file is hosted under the source's slug.
+    private static func asset(_ url: URL) -> String {
         let file = url.deletingPathExtension().lastPathComponent
-        switch file {
-        case "bat", "cars-and-bids": return UIImage(named: file + "-listing-mark")
-        default: return UIImage(named: file)
-        }
+        return "OrgMark-" + (file == "ebay_motors" ? "ebay-motors" : file)
     }
+    private static func image(_ url: URL) -> Image { Image(asset(url)) }
+}
 
-    /// The mark's glass: plain Liquid Glass, accent-tinted while the mark is the selected one.
-    private var glass: Glass {
-        var glass = Glass.regular
-        if prominent { glass = glass.tint(Color.accentColor.opacity(0.45)) }
-        if interactive { glass = glass.interactive() }
-        return glass
-    }
-
-    @ViewBuilder private func artwork(_ image: Image) -> some View {
-        if bare {
-            image.resizable().scaledToFit().frame(height: height)
-        } else {
-            image.resizable().scaledToFit()
-                .frame(height: height)
-                .padding(.horizontal, height * 0.15)
-                .glassEffect(glass, in: RoundedRectangle(cornerRadius: height * 0.23, style: .continuous))
-        }
+/// Holds a logo to its surface's own ground; nil follows the screen.
+private struct NukeLogoGround: ViewModifier {
+    let scheme: ColorScheme?
+    func body(content: Content) -> some View {
+        if let scheme { content.environment(\.colorScheme, scheme) } else { content }
     }
 }
 
@@ -505,17 +488,12 @@ extension EnvironmentValues {
     }
 }
 
-/// Whether a photo is fitted or fills. A card's art window is a window: the photo fills it edge to edge, centred, and
-/// what does not fit is cut off. Only a photo so far from the window's shape that filling would cut away more than
-/// 40% of it (an upright phone shot, a panorama) is fitted whole on the card's stock, so the car is never lost.
+/// Honor the art zone's photo_fit inside the frame's open area. An aspect ratio alone
+/// cannot establish that cropping a photo will keep the whole vehicle.
 enum NukePhotoFit {
-    /// The least share of the photo a filled window may keep.
-    static let keep: CGFloat = 0.6
-
     /// `shot` and `box` are width over height.
     static func fits(whole: Bool, shot: CGFloat, box: CGFloat) -> Bool {
-        guard whole, shot > 0, box > 0 else { return false }
-        return min(shot / box, box / shot) < keep
+        whole && shot.isFinite && box.isFinite && shot > 0 && box > 0
     }
 
     /// The part of a box a frame leaves open. An inset that would leave nothing is ignored.
@@ -542,8 +520,12 @@ struct NukePhoto: View {
     private var still: UIImage? = nil
     private var isStill = false
 
-    init(url: URL?, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel, emptyIcon: String = "car.side") {
+    private var onFailure: (@MainActor () -> Void)?
+
+    init(url: URL?, maxPixel: CGFloat = RemoteImageCache.defaultMaxPixel, emptyIcon: String = "car.side",
+         onFailure: (@MainActor () -> Void)? = nil) {
         self.url = url; self.maxPixel = maxPixel; self.emptyIcon = emptyIcon
+        self.onFailure = onFailure
         let cached = url.flatMap { RemoteImageCache.shared.cached($0, maxPixel: maxPixel) }
         _image = State(initialValue: cached)
         _loadedURL = State(initialValue: cached == nil ? nil : url)
@@ -616,7 +598,10 @@ struct NukePhoto: View {
                 let result = await RemoteImageCache.shared.image(requested, maxPixel: maxPixel)
                 guard !Task.isCancelled else { return }
                 if let result { image = result; loadedURL = requested }
-                else { failedURL = requested }
+                else {
+                    failedURL = requested
+                    onFailure?()
+                }
             }
     }
 }
@@ -904,15 +889,16 @@ extension NukeVehicleCard where Footer == EmptyView {
     }
 }
 
-/// A tile's status word on the photo, on Liquid Glass tinted with the caller's system color.
+/// A tile's status word on the photo: a solid capsule in the caller's system color.
 struct NukeCardBadgeView: View {
     let badge: NukeCardBadge
 
     var body: some View {
         Text(badge.text)
             .font(.caption2.weight(.bold))
+            .foregroundStyle(.white)
             .padding(.horizontal, NukeSpace.sm - 2).padding(.vertical, 2)
-            .glassEffect(.regular.tint(badge.tint), in: .capsule)
+            .background(badge.tint, in: .capsule)
     }
 }
 

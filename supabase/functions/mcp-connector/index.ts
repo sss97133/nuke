@@ -1,5 +1,7 @@
 import { ACCOUNTING_TOOLS, ACCOUNTING_TOOL_NAME, callAccounting } from "./accountingTools.ts";
 import { callOwnerStatement, type CallerContext, OWNER_STATEMENT_TOOLS, READ_OWNER_STATEMENTS, RECORD_OWNER_STATEMENT } from "./ownerStatements.ts";
+import { workDayRequest, refuseWorkDay, whoAnswers, yesFields } from "./workDayAnswer.ts";
+import { OWN_PHOTO_TOOLS, VIEW_MY_PHOTOS, viewMyPhotos } from "./ownPhotos.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -15,7 +17,11 @@ import {
   type WriteTier,
 } from "../_shared/scopeGrammar.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { noteUsage, openUsage, reportUsage, type UsageNote } from "../_shared/apiUsage.ts";
 import { serviceInvoker } from "./advisor/instant_ingest.ts";
+import { hintedVehicle, type VehicleHint } from "./hintedVehicle.ts";
+import { findVinHolder } from "../_shared/vinHolder.ts";
+import { publicClient } from "../_shared/vehicleReader.ts";
 import { callerRelayHeaders, scopedObservation, scopedPhotoIngest } from "./callerRelay.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import {
@@ -103,11 +109,19 @@ interface AuthResult {
   scopes?: string[];
   /** The raw opaque OAuth bearer of this request. Only the owner-statement tools use it: the database hashes it to find the speaker. */
   oauthToken?: string;
+  /** assistant_platforms.key of the agent this credential belongs to, as the limiter found it. Never an argument. */
+  agent?: string;
   error?: string;
   status?: number;
 }
 
-async function authenticate(req: Request): Promise<AuthResult> {
+/** What a request asks for, as its usage row names it: the tool, or the protocol method of a step that is not a call. */
+function askedFor(body: JsonRpcRequest): string {
+  if (body.method !== "tools/call") return String(body.method ?? "");
+  return typeof body.params?.name === "string" ? body.params.name : "call";
+}
+
+async function authenticate(req: Request, asked: string): Promise<AuthResult> {
   const authHeader = req.headers.get("Authorization");
   let apiKey = req.headers.get("X-API-Key");
   let opaqueOAuth = false;
@@ -134,7 +148,7 @@ async function authenticate(req: Request): Promise<AuthResult> {
     const sb = getSupabase();
     const { data, error } = await sb.rpc("check_api_key_rate_limit", {
       p_key_hash: keyHash,
-      p_endpoint: "mcp-connector",
+      p_endpoint: `mcp-connector:${asked}`,
     });
     if (error) {
       return { ok: false, error: "Auth service unavailable", status: 503 };
@@ -146,6 +160,7 @@ async function authenticate(req: Request): Promise<AuthResult> {
           : "Invalid API key";
       return { ok: false, error: msg, status: data?.error === "rate_limit_exceeded" ? 429 : 401 };
     }
+    openUsage(req, sb, data);
     if (opaqueOAuth && (!data.user_id || !data.key_id || !Array.isArray(data.scopes) || !data.scopes.length)) return { ok: false, error: "Invalid OAuth credential", status: 401 };
     // API-key scopes: honor a `scopes` array from the rate-limit RPC if present, else default to
     // autonomous-observations (read + write:observations). Canonical needs an explicit grant.
@@ -153,6 +168,7 @@ async function authenticate(req: Request): Promise<AuthResult> {
       ? data.scopes.map((s: unknown) => String(s))
       : ["read", "write:observations"];
     return { ok: true, userId: data.user_id || `agent:${data.agent_registration_id || "anon"}`, scopes: keyScopes,
+      ...(typeof data.agent === "string" ? { agent: data.agent } : {}),
       ...(opaqueOAuth && apiKey ? { oauthToken: apiKey } : {}) };
   }
 
@@ -272,8 +288,14 @@ interface ToolContent {
   text: string;
 }
 
+interface ImageToolContent {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
 interface ToolResult {
-  content: ToolContent[];
+  content: Array<ToolContent | ImageToolContent>;
   isError?: boolean;
 }
 
@@ -283,6 +305,12 @@ function toolOk(data: unknown): ToolResult {
 
 function toolErr(msg: string): ToolResult {
   return { content: [{ type: "text", text: JSON.stringify({ error: msg }) }], isError: true };
+}
+
+/** What a reply says about its call for the usage row. A tool that failed still answers HTTP 200. */
+function replyUsage(response: JsonRpcResponse | null): UsageNote {
+  const failed = response?.error !== undefined || (response?.result as ToolResult | undefined)?.isError === true;
+  return failed ? { outcome: "failed" } : {};
 }
 
 // =============================================================================
@@ -304,6 +332,7 @@ interface ToolDef {
 const TOOLS: ToolDef[] = [
   ...ACCOUNTING_TOOLS,
   ...OWNER_STATEMENT_TOOLS,
+  ...OWN_PHOTO_TOOLS,
   // ── Schema Discovery ──────────────────────────────────────────────────
   {
     name: "describe_platform",
@@ -754,14 +783,16 @@ const TOOLS: ToolDef[] = [
     name: "confirm_work_session",
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false, title: "Confirm, Amend or Reject Work Session" },
     description:
-      "Owner-confirmation gate for the labor ledger. Turns an inferred work_session (status auto_inferred/completed — produced by the photo→labor pipeline or the dT cluster.work_transition operator, base_trust ~0.30) into an owner-confirmed FACT. Per the value-accrual rule, labor value reaches the ledger ONLY on confirm/amend, never from inference alone. " +
-      "decision='confirm' accepts the existing inferred numbers; 'amend' applies owner-supplied labor_hours/labor_rate/parts (recomputes total_job_cost); 'reject' records that no billable labor happened (no value; the row is NOT deleted). Sets work_sessions.status + finalized_at + metadata.owner_confirmation, and logs the decision as a high-trust projection_event atom (attribute cluster.work_transition_confirmed) for the audit trail.",
+      "Record an explicit work day answer for your own account. Requires an active admin login with write:canonical. " +
+      "Use confirm for the existing values, amend with corrected numbers, or reject with an explicit reason. " +
+      "A connector records the answer on behalf of the account. This neither closes the job nor authorizes payment.",
     inputSchema: {
       type: "object",
       properties: {
-        work_session_id: { type: "string", description: "UUID of the work_sessions row to confirm" },
-        decision: { type: "string", enum: ["confirm", "amend", "reject"], description: "confirm = accept inferred values; amend = override with owner numbers; reject = no billable labor (default: confirm)" },
-        confirmed_by: { type: "string", description: "Who confirmed (default 'skylar')" },
+        work_session_id: { type: "string", description: "UUID of the work day" },
+        decision: { type: "string", enum: ["confirm", "amend", "reject"] },
+        said_at: { type: "string", format: "date-time", description: "For reject only. Original decision time, including zone. Reuse on retry." },
+        reason: { type: "string", enum: ["work", "car", "date"], description: "Required for reject only. No work, wrong car or wrong date." },
         labor_hours: { type: "number", description: "Owner-supplied labor hours (amend)" },
         labor_rate: { type: "number", description: "Owner-supplied $/hr (amend)" },
         total_labor_cost: { type: "number", description: "Override labor cost directly (else hours*rate or existing)" },
@@ -770,7 +801,7 @@ const TOOLS: ToolDef[] = [
         source_projection_event_id: { type: "string", description: "The dT cluster.work_transition atom this confirms, if any (lineage)" },
         note: { type: "string", description: "Optional owner note" },
       },
-      required: ["work_session_id"],
+      required: ["work_session_id", "decision"],
     },
   },
   {
@@ -1253,7 +1284,7 @@ const TOOLS: ToolDef[] = [
       "Ingest vehicle photos into Nuke. Accepts base64-encoded images or URLs. " +
       "Use this when a user wants to upload, catalog, or document their vehicle with photos. " +
       "Each image is uploaded to storage, AI-classified (make/model/zone), and linked to a vehicle record. " +
-      "If vehicle_id is not provided, AI will attempt to match based on image content and any hints (year/make/model). " +
+      "Without vehicle_id, photos are linked only when vehicle_hint names exactly one car: by VIN, or by year, make and model together. Otherwise they are stored unassigned. " +
       "Returns upload results with vehicle match and classification details.",
     inputSchema: {
       type: "object",
@@ -1274,7 +1305,7 @@ const TOOLS: ToolDef[] = [
             },
           },
         },
-        vehicle_id: { type: "string", description: "Vehicle UUID if known. If omitted, AI will match from image content." },
+        vehicle_id: { type: "string", description: "Vehicle UUID if known. If omitted, vehicle_hint is used." },
         vehicle_hint: {
           type: "object",
           description: "Hints to help match the vehicle if vehicle_id is not known.",
@@ -1530,7 +1561,9 @@ async function handleSearchVehiclesAdvanced(args: Record<string, unknown>): Prom
     case "price_asc": query = (query as any).order("sale_price", { ascending: true, nullsFirst: false }); break;
     case "year_desc": query = (query as any).order("year", { ascending: false, nullsFirst: false }); break;
     case "year_asc": query = (query as any).order("year", { ascending: true, nullsFirst: false }); break;
-    default: query = (query as any).order("updated_at", { ascending: false, nullsFirst: false }); break;
+    // Newest record first, not last touched. nullsFirst false keeps the text search on its own index: without it, a text that
+    // matches nothing walks every row of idx_vehicles_created_at_id and times out.
+    default: query = (query as any).order("created_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }); break;
   }
 
   query = (query as any).range(offset, offset + limit - 1);
@@ -2814,30 +2847,27 @@ async function handleSubmitAttributeValue(args: Record<string, unknown>): Promis
   });
 }
 
-// Owner-confirmation gate: turn an inferred work_session (status auto_inferred/completed,
-// base_trust ~0.30) into an owner-confirmed FACT. Per the $410-for-a-text-to-dad rule,
-// value accrues to the ledger ONLY on owner confirm/amend — never from inference alone.
-// confirm = owner accepts the existing inferred numbers; amend = owner supplies corrected
-// hours/rate/parts (recomputes cost); reject = owner says no labor happened (no value, not
-// deleted). The decision is logged as a high-trust projection_event atom for the audit trail.
-async function handleConfirmWorkSession(args: Record<string, unknown>): Promise<ToolResult> {
-  const work_session_id = String(args.work_session_id ?? "");
-  const decision = String(args.decision ?? "confirm");
-  const confirmed_by = typeof args.confirmed_by === "string" ? args.confirmed_by : "skylar";
+// An explicit answer through the connector. Keep the account, recording agent and
+// resulting work session separate. The audit event is secondary to the actual receipt.
+async function handleConfirmWorkSession(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  const request = workDayRequest(args, caller);
+  if ("error" in request) return toolErr(request.error);
+  const { person: confirmed_by, decision, reason, saidAt, operator } = request;
+  const work_session_id = typeof args.work_session_id === "string" ? args.work_session_id.toLowerCase() : "";
   if (!work_session_id) return toolErr("work_session_id is required");
-  if (!["confirm", "amend", "reject"].includes(decision)) {
-    return toolErr(`decision must be confirm | amend | reject, got '${decision}'`);
-  }
 
   const supabase = sb();
 
   const { data: ws, error: wsErr } = await supabase
     .from("work_sessions")
-    .select("id, vehicle_id, status, total_labor_cost, total_parts_cost, total_job_cost, labor_rate_per_hour, metadata, session_date")
+    .select("id, vehicle_id, user_id, refusal_id, status, updated_at, finalized_at, total_tool_depreciation, total_labor_cost, total_parts_cost, total_job_cost, labor_rate_per_hour, metadata, session_date")
     .eq("id", work_session_id)
     .maybeSingle();
   if (wsErr) return toolErr(`work_sessions lookup failed: ${wsErr.message}`);
   if (!ws) return toolErr(`work_session not found: ${work_session_id}`);
+  if (ws.finalized_at != null) return toolErr("This work day has already been closed.");
+  const who = whoAnswers(ws, decision, confirmed_by);
+  if ("error" in who) return toolErr(who.error);
 
   const now = new Date().toISOString();
   const num = (v: unknown, fallback: number | null): number | null =>
@@ -2847,44 +2877,82 @@ async function handleConfirmWorkSession(args: Record<string, unknown>): Promise<
   const labor_hours = num(args.labor_hours, null);
   const labor_rate = num(args.labor_rate, (ws.labor_rate_per_hour as number | null) ?? null);
   let total_labor_cost = num(args.total_labor_cost, (ws.total_labor_cost as number | null) ?? null);
+  if (amend && labor_hours != null && labor_rate == null) return toolErr("Corrected hours need a rate.");
   if (amend && labor_hours != null && labor_rate != null) total_labor_cost = labor_hours * labor_rate;
   const total_parts_cost = num(args.total_parts_cost, (ws.total_parts_cost as number | null) ?? null);
-  const total_job_cost = amend
-    ? (total_labor_cost ?? 0) + (total_parts_cost ?? 0)
-    : num(args.total_job_cost, (ws.total_job_cost as number | null) ?? null);
+  // A correction must reconcile to the existing breakdown, including tool
+  // depreciation. Do not silently drop an unexplained amount or round a
+  // fractional cent into an answer the person did not give.
+  let total_job_cost = ws.total_job_cost ?? null;
+  if (amend) {
+    const cents = (n: unknown) => {
+      if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n >= 100_000_000) return null;
+      const scaled = n * 100;
+      return Math.abs(scaled - Math.round(scaled)) <= Number.EPSILON * Math.max(1, scaled) * 2 ? Math.round(scaled) : null;
+    };
+    const tools = cents(ws.total_tool_depreciation);
+    const oldLabor = cents(ws.total_labor_cost);
+    const oldParts = cents(ws.total_parts_cost);
+    if (tools == null || oldLabor == null || oldParts == null || cents(ws.total_job_cost) !== tools + oldLabor + oldParts) {
+      return toolErr("Reconcile the existing labor, parts and tool amounts before amending.");
+    }
+    const labor = cents(total_labor_cost);
+    const parts = cents(total_parts_cost);
+    if (labor == null || parts == null || (labor_rate != null && cents(labor_rate) == null) ||
+        labor + parts + tools >= 10_000_000_000) {
+      return toolErr("Use whole cents within the work record limit. For fractional cents enter a labor total.");
+    }
+    total_labor_cost = labor / 100;
+    total_job_cost = (labor + parts + tools) / 100;
+  }
 
   const zones_confirmed = Array.isArray(args.zones_confirmed) ? args.zones_confirmed : null;
   const source_projection_event_id = typeof args.source_projection_event_id === "string" ? args.source_projection_event_id : null;
   const note = typeof args.note === "string" ? args.note : null;
 
-  const newStatus = decision === "reject" ? "rejected" : "confirmed";
   const prior = (ws.metadata && typeof ws.metadata === "object") ? ws.metadata as Record<string, unknown> : {};
   const metadata = {
     ...prior,
     owner_confirmation: {
-      decision, confirmed_by, confirmed_at: now,
+      decision, confirmed_by, operator, confirmed_at: now,
       prior_status: ws.status, source_projection_event_id,
       labor_hours, labor_rate, zones_confirmed, note,
     },
   };
 
-  const update: Record<string, unknown> = { status: newStatus, metadata };
-  if (decision !== "reject") {
-    update.finalized_at = now;
+  // A no goes to its one writer; a yes is written where readers look for it (workDayAnswer.ts).
+  let refusal: string | null = null;
+  if (decision === "reject") {
+    if (!reason || !saidAt) return toolErr("A refusal needs its reason and time.");
+    const answer = await refuseWorkDay((fn, a) => supabase.rpc(fn, a), work_session_id, reason, who.person, saidAt);
+    if ("error" in answer) return toolErr(answer.error);
+    refusal = answer.status;
+  } else {
+    const update: Record<string, unknown> = { status: "confirmed", metadata, ...yesFields(who.person, now) };
     if (amend) {
       update.total_labor_cost = total_labor_cost;
       update.total_parts_cost = total_parts_cost;
       update.total_job_cost = total_job_cost;
       if (labor_rate != null) update.labor_rate_per_hour = labor_rate;
     }
+    if (!ws.updated_at) return toolErr("This day has no revision. Refresh before answering.");
+    // One conditional UPDATE. The database rechecks these predicates after a
+    // concurrent refusal, reassignment, finalization or change of terms.
+    const { data: receipt, error: updErr } = await supabase.from("work_sessions").update(update)
+      .eq("id", work_session_id).eq("user_id", who.person).is("refusal_id", null).is("finalized_at", null)
+      .eq("status", ws.status).eq("updated_at", ws.updated_at)
+      .select("id, owner_confirmed_by, owner_confirmed_at").maybeSingle();
+    if (updErr) return toolErr(`work_sessions update failed: ${updErr.message}`);
+    if (receipt?.id !== work_session_id || receipt.owner_confirmed_by !== who.person || !receipt.owner_confirmed_at) {
+      return toolErr("No matching confirmation receipt. Refresh the work day before answering again.");
+    }
   }
-  const { error: updErr } = await supabase.from("work_sessions").update(update).eq("id", work_session_id);
-  if (updErr) return toolErr(`work_sessions update failed: ${updErr.message}`);
 
-  // Owner decision is authoritative testimony — log it as a high-trust projection_event atom.
+  // Keep the recording client visible in both the audit and the response.
   let confirmation_event_id: string | null = null;
-  let atomNote = "confirmation written to work_sessions";
-  try {
+  const written = decision === "reject" ? "refusal recorded in work_day_refusals" : "confirmation written to work_sessions";
+  let atomNote = written;
+  if (refusal !== "already_refused") try {
     const ownerSlug = "owner-confirmation";
     let model_id: string;
     const { data: existing } = await supabase.from("model_registry").select("id").eq("slug", ownerSlug).maybeSingle();
@@ -2913,35 +2981,42 @@ async function handleConfirmWorkSession(args: Record<string, unknown>): Promise<
     const { data: ev, error: evErr } = await supabase.from("projection_event").insert({
       request_envelope: { audience: "owner", subject_id: work_session_id, subject_kind: "cluster", attribute: "cluster.work_transition_confirmed", as_of: now },
       result_envelope: {
-        label: { decision, total_labor_cost, total_parts_cost, total_job_cost, labor_hours, labor_rate, zones_confirmed, source_projection_event_id, vehicle_id: ws.vehicle_id, session_date: ws.session_date, confirmed_by },
+        label: { decision, confirmed_by, operator, reason, said_at: saidAt,
+          ...(decision === "reject" ? {} : { total_labor_cost, total_parts_cost, total_job_cost, labor_hours, labor_rate, zones_confirmed }),
+          source_projection_event_id, vehicle_id: ws.vehicle_id, session_date: ws.session_date },
         confidence: decision === "reject" ? 0 : 1,
-        basis: { signals: ["owner_confirmation"], agent_version: `owner:${confirmed_by}`, applied_priors: ["owner_authoritative"] },
+        basis: { signals: ["connector_work_day_answer"], agent_version: operator.agent ?? operator.via, applied_priors: [] },
         envelope: { model_id, model_caller: { kind: "platform", token }, observed_at: now, submitted_at: now },
       },
       result_kind: "substrate",
       model_id,
-      model_caller: `owner:${confirmed_by}`,
+      model_caller: operator.via,
       prompt_sha256,
       observation_ids: source_projection_event_id ? [source_projection_event_id] : [],
       observed_at: now,
     }).select("id").single();
     if (evErr || !ev) throw new Error(evErr?.message ?? "no row");
     confirmation_event_id = ev.id;
-    atomNote = "confirmation written to work_sessions + logged as projection_event atom";
+    atomNote = `${written} + logged as projection_event atom`;
   } catch (e) {
-    atomNote = `work_sessions updated; confirmation atom skipped (${e instanceof Error ? e.message : String(e)})`;
+    atomNote = `${written}; its projection_event atom skipped (${e instanceof Error ? e.message : String(e)})`;
   }
 
   return toolOk({
     work_session_id,
     vehicle_id: ws.vehicle_id,
     decision,
-    new_status: newStatus,
+    new_status: decision === "reject" ? ws.status : "confirmed",
     prior_status: ws.status,
-    finalized_at: decision !== "reject" ? now : null,
+    refusal,
+    refusal_reason: decision === "reject" ? reason : null,
+    said_at: saidAt,
+    confirmed_at: decision !== "reject" ? now : null,
+    finalized_at: null,
     total_job_cost: decision !== "reject" ? total_job_cost : null,
     confirmation_event_id,
     confirmed_by,
+    operator,
     note: atomNote,
   });
 }
@@ -3817,7 +3892,7 @@ async function handleFindSubjectsNeedingAtoms(args: Record<string, unknown>): Pr
       .select("id, vehicle_id, image_url, taken_at, angle")
       .limit(Math.min(limit * 5, 500));
     if (vehicle_id_param) {
-      candidatesQ = candidatesQ.eq("vehicle_id", vehicle_id_param).order("taken_at", { ascending: false });
+      candidatesQ = candidatesQ.eq("vehicle_id", vehicle_id_param).order("taken_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
       if (recent_only) candidatesQ = candidatesQ.gte("taken_at", ninetyDaysAgo);
     }
   } else if (subject_kind === "vehicle") {
@@ -4818,12 +4893,9 @@ async function handleVerifyVehicleAccess(args: Record<string, unknown>): Promise
   const supabase = sb();
 
   // 1. Vehicle existence check (independent of caller scopes)
-  const { data: vehicle } = await supabase
-    .from("vehicles")
-    .select("id, vin")
-    .eq("vin", vin)
-    .limit(1)
-    .maybeSingle();
+  const holder = await findVinHolder(supabase, vin);
+  if (holder.kind === "error") return toolErr("The VIN could not be looked up; try again.");
+  const vehicle = holder.kind === "live" ? { id: holder.id } : null;
 
   // 2. Scope inference. The MCP connector dispatches via service-role auth
   //    in this implementation, so end-user scopes are not propagated through
@@ -5098,7 +5170,7 @@ async function handleIngestPhotos(args: Record<string, unknown>, caller?: Caller
     taken_at?: string; latitude?: number; longitude?: number; caption?: string;
   }>;
   const vehicleId = args.vehicle_id as string | undefined;
-  const vehicleHint = args.vehicle_hint as { year?: number; make?: string; model?: string; vin?: string; color?: string } | undefined;
+  const vehicleHint = args.vehicle_hint as VehicleHint | undefined;
 
   if (!images || !Array.isArray(images) || images.length === 0) {
     return toolErr("images array required with at least one image (url or base64)");
@@ -5108,23 +5180,9 @@ async function handleIngestPhotos(args: Record<string, unknown>, caller?: Caller
     return toolErr(`Too many images in one call (${images.length}). Maximum 100. Split into multiple calls.`);
   }
 
-  // If we have a vehicle hint but no ID, try to find/create the vehicle
-  let resolvedVehicleId = vehicleId || null;
-  if (!resolvedVehicleId && vehicleHint) {
-    const { year, make, model, vin } = vehicleHint;
-    // Try VIN match first
-    if (vin) {
-      const { data } = await supabase.from("vehicles").select("id").eq("vin", vin).limit(1).single();
-      if (data) resolvedVehicleId = data.id;
-    }
-    // Then YMM match
-    if (!resolvedVehicleId && year && make) {
-      let q = supabase.from("vehicles").select("id").eq("year", year).ilike("make", make);
-      if (model) q = q.ilike("model", `%${model}%`);
-      const { data } = await q.limit(1).single();
-      if (data) resolvedVehicleId = data.id;
-    }
-  }
+  // No id but a hint: the one live car it names, or none (hintedVehicle.ts). Never the first of several.
+  const hinted = !vehicleId && vehicleHint ? await hintedVehicle(supabase, vehicleHint) : null;
+  let resolvedVehicleId = vehicleId || hinted?.id || null;
 
   // Whose photos these are and where they may land: the service key as before; anyone else documents them as
   // themself, links them only to a vehicle they can edit (user_can_edit_vehicle), and never replaces a stored object.
@@ -5218,6 +5276,7 @@ async function handleIngestPhotos(args: Record<string, unknown>, caller?: Caller
     vehicle: vehicleInfo || (resolvedVehicleId ? { id: resolvedVehicleId } : null),
     vehicle_matched: !!resolvedVehicleId,
     vehicle_hint_used: !vehicleId && !!vehicleHint,
+    ...(hinted?.reason ? { vehicle_unmatched_reason: hinted.reason } : {}),
     ...(scope.vehicleRefused ? { vehicle_refused: "you cannot edit that vehicle, so the photos were stored unassigned" } : {}),
     results: results.length <= 20 ? results : results.filter(r => r.status === "error").slice(0, 10),
     _note: resolvedVehicleId
@@ -6140,6 +6199,23 @@ function handleReadOwnerStatements(args: Record<string, unknown>, caller?: Calle
   return callOwnerStatement(READ_OWNER_STATEMENTS, args, caller, ownerStatementRpc) as Promise<ToolResult>;
 }
 
+// ── The signed-in person's own photos, as images ──
+
+function handleViewMyPhotos(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  return viewMyPhotos(args, caller, {
+    rows: async (owner, ids) => {
+      const { data, error } = await sb().from("vehicle_images").select("id, image_url, file_size, file_hash")
+        .in("id", ids).eq("user_id", owner).not("is_sensitive", "is", true).not("is_superseded", "is", true);
+      if (error) throw new Error("Photos could not be read");
+      return data ?? [];
+    },
+    download: async (bucket, path) => {
+      const { data, error } = await sb().storage.from(bucket).download(path);
+      return error || !data ? null : new Uint8Array(await data.arrayBuffer());
+    },
+  }, SUPABASE_URL);
+}
+
 // =============================================================================
 // TOOL DISPATCH
 // =============================================================================
@@ -6147,6 +6223,7 @@ function handleReadOwnerStatements(args: Record<string, unknown>, caller?: Calle
 const TOOL_HANDLERS: Record<string, (args: Record<string, unknown>, caller?: CallerContext) => Promise<ToolResult>> = {
   record_owner_statement: handleRecordOwnerStatement,
   read_owner_statements: handleReadOwnerStatements,
+  view_my_photos: handleViewMyPhotos,
   describe_platform: handleDescribePlatform,
   describe_schema: handleDescribeSchema,
   get_pipeline_registry: handleGetPipelineRegistry,
@@ -6319,12 +6396,13 @@ async function handleJsonRpc(body: JsonRpcRequest, chatgptSurface = false, calle
 // same Supabase + edge proxy deps the full connector uses.
 initAdvisorHandlers({
   sb: () => getSupabase(),
+  visitor: publicClient,
   callEdgeApi,
   // T6: evaluate_listing lands a missing BaT lot through extract-bat-core (service role, ~10 s budget).
   invokeFunction: serviceInvoker(SUPABASE_URL, SERVICE_ROLE_KEY),
 });
 
-Deno.serve(async (req: Request) => {
+Deno.serve(reportUsage(async (req: Request) => {
   // CORS preflight
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
@@ -6420,7 +6498,7 @@ Deno.serve(async (req: Request) => {
     const apiKey = req.headers.get("X-API-Key");
     let advisorAuth: AuthResult | undefined;
     if (authHeader || apiKey) {
-      const auth = await authenticate(req);
+      const auth = await authenticate(req, askedFor(body));
       if (!auth.ok) {
         return new Response(
           JSON.stringify(rpcError(body.id, -32000, auth.error || "Unauthorized")),
@@ -6455,6 +6533,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const response = await handleAdvisorJsonRpc(body, { publicCaller });
+    noteUsage(req, replyUsage(response));
     if (response === null) {
       return new Response(null, { status: 202, headers: CORS });
     }
@@ -6541,7 +6620,7 @@ Deno.serve(async (req: Request) => {
       if (denied) return denied;
     } else if (authHeader || apiKey) {
       // If auth is provided, always validate it (so a bad key fails fast even on read tools).
-      const auth = await authenticate(req);
+      const auth = await authenticate(req, askedFor(body));
       if (!auth.ok) {
         return new Response(
           JSON.stringify(rpcError(body.id, -32000, auth.error || "Unauthorized")),
@@ -6569,7 +6648,7 @@ Deno.serve(async (req: Request) => {
       if (privilegedOnly && !(await isPrivilegedCaller(auth))) {
         return toolRefused(body.id, 403, `Tool '${named ? toolName : "?"}' answers only an administrator's credential for now.`);
       }
-      caller = { userId: auth.userId, scopes: auth.scopes, oauthToken: auth.oauthToken,
+      caller = { userId: auth.userId, scopes: auth.scopes, oauthToken: auth.oauthToken, ...(auth.agent ? { agent: auth.agent } : {}),
         ...(apiKey && !auth.oauthToken && auth.userId !== "service-role" ? { apiKey } : {}) };
     } else if (!isPublic) {
       // No auth + a tool that is not public → trigger OAuth flow via 401 + WWW-Authenticate.
@@ -6579,6 +6658,7 @@ Deno.serve(async (req: Request) => {
 
   // Route to MCP handler (full catalog or ChatGPT allowlist — not advisor)
   const response = await handleJsonRpc(body, isChatGptSurface(req), caller);
+  noteUsage(req, replyUsage(response));
 
   // Notifications get 202 (no body)
   if (response === null) {
@@ -6590,9 +6670,9 @@ Deno.serve(async (req: Request) => {
   if (body.method === "initialize") {
     baseHeaders["Mcp-Session-Id"] = crypto.randomUUID();
   }
-  // A person's private statements are never stored by an intermediary.
+  // A person's private statements and photos are never stored by an intermediary.
   const privateResult = body.method === "tools/call" &&
-    (body.params?.name === RECORD_OWNER_STATEMENT || body.params?.name === READ_OWNER_STATEMENTS);
+    (body.params?.name === RECORD_OWNER_STATEMENT || body.params?.name === READ_OWNER_STATEMENTS || body.params?.name === VIEW_MY_PHOTOS);
 
   // MCP Streamable HTTP: check Accept header to decide response format.
   // If client prefers text/event-stream (SSE), wrap response in SSE format.
@@ -6612,4 +6692,4 @@ Deno.serve(async (req: Request) => {
     status: 200,
     headers: { ...baseHeaders, "Content-Type": "application/json", ...(privateResult ? { "Cache-Control": "no-store" } : {}) },
   });
-});
+}));

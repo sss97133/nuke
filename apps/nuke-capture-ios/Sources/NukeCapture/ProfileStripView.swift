@@ -318,13 +318,17 @@ struct ProfileHeaderBlock: View {
     /// does not say such a value again, because its door is up there.
     var titleTokens: [VehicleFirstScreen.TitleToken] = []
 
-    @State private var drill: ClaimDrill?
-    @State private var tokenDrill: TokenDrill?
+    /// Every field opens through the vehicle's router (VehicleDetailView): the data pane beside the card on a
+    /// wide window, a pushed page on a compact one. Never a sheet.
+    @Environment(\.openVehicleField) private var openField
     @State private var descriptionExpanded = false
     @State private var identityMarks: [VehicleIdentityMark] = []
     @State private var identityArtwork: IdentityArtworkRead?
     @State private var identityVehicleId: String?
-    @State private var selectedIdentityMark: VehicleIdentityMark?
+
+    private func open(_ kind: VehicleFieldRoute.Kind) {
+        openField?(VehicleFieldRoute(vehicleId: vehicleId, kind: kind))
+    }
 
     /// Builds the ordered HUD chips (`identityMarks` up to 4 + orthogonal `SERIES`, `TRIM`, `BODY` facets)
     /// rendered in the vehicle profile header strip, matching web `VehicleBadgeBar`.
@@ -341,7 +345,27 @@ struct ProfileHeaderBlock: View {
                 mark: mark
             )
         }
-        chips.append(contentsOf: read.resolvedFacets.hudChips)
+        let stated = read.recordedFacets
+        chips.append(contentsOf: read.resolvedFacets.hudChips.map { chip in
+            var qualified = chip
+            let field = token(for: chip.kind)
+            // A strip value can be a claim even without a gap. Use its
+            // actual lead, e.g. an SUV with no dated source for the body.
+            if let field, let head = read.masthead?.tokenItems[field].first(where: \.lead),
+               let word = ItemText.valueText(head.value, unit: head.unit), head.status != "conflict" {
+                return ProfileHeaderHUDChip(id: chip.id, kind: chip.kind, prefix: chip.prefix,
+                                            label: word, subLabel: nil, rpoCode: nil, mark: nil,
+                                            status: head.status == "established" ? nil : head.status)
+            }
+            let direct: String? = switch chip.kind {
+            case .series: stated.series
+            case .trimFacet: stated.trim
+            case .bodyFacet: stated.body
+            case .identityMark: nil
+            }
+            if direct != chip.label { qualified.status = "group" }
+            return qualified
+        })
         return stating(chips, gaps: read.strip?.gaps ?? [], conflicted: conflictedTokens(read: read))
     }
 
@@ -360,11 +384,11 @@ struct ProfileHeaderBlock: View {
     static func stating(_ chips: [ProfileHeaderHUDChip], gaps: [ProfileSection.Gap],
                         conflicted: Set<String> = []) -> [ProfileHeaderHUDChip] {
         chips.compactMap { chip in
-            guard let token = token(for: chip.kind),
-                  let gap = gaps.first(where: { tokenDimension(for: $0.dimension) == token }) else { return chip }
+            guard let token = token(for: chip.kind) else { return chip }
             // A token whose items disagree is said by its table row ("Conflicting evidence"), whatever its lead:
             // the chip would print one side and the row it replaces is the warning.
             if conflicted.contains(token) { return nil }
+            guard let gap = gaps.first(where: { tokenDimension(for: $0.dimension) == token }) else { return chip }
             guard let lead = gap.lead, let value = ItemText.valueText(lead.value) else { return nil }
             let status = lead.status.flatMap { $0.isEmpty || $0 == "established" ? nil : $0 }
             return ProfileHeaderHUDChip(id: chip.id, kind: chip.kind, prefix: chip.prefix, label: value,
@@ -530,7 +554,7 @@ struct ProfileHeaderBlock: View {
     }
 
     private func openToken(_ dimension: String, title: String, claim: Claim? = nil, spec: SpecDrill? = nil) {
-        tokenDrill = TokenDrill(dimension: Self.tokenDimension(for: dimension), title: title, claim: claim, spec: spec)
+        open(.token(TokenDrill(dimension: Self.tokenDimension(for: dimension), title: title, claim: claim, spec: spec)))
     }
 
     /// True when a strip dimension opens its line items (the read carries them, or location reads them on open).
@@ -567,10 +591,9 @@ struct ProfileHeaderBlock: View {
             identityMarks = []
             identityArtwork = nil
             identityVehicleId = nil
-            selectedIdentityMark = nil
             #if DEBUG
             // Screenshot loop: NUKE_DEBUG_TOKEN=<token> opens that token's line items (DEBUG only).
-            if let token = ProcessInfo.processInfo.environment["NUKE_DEBUG_TOKEN"], !token.isEmpty, tokenDrill == nil {
+            if let token = ProcessInfo.processInfo.environment["NUKE_DEBUG_TOKEN"], !token.isEmpty {
                 let label = read.strip?.facets.first { Self.tokenDimension(for: $0.dimension) == token }?.label ?? Self.name(for: token)
                 openToken(token, title: label)
             }
@@ -584,21 +607,11 @@ struct ProfileHeaderBlock: View {
             identityVehicleId = vehicleId
             #if DEBUG
             if ProcessInfo.processInfo.environment["NUKE_DEBUG_IDENTITY_MARK"] == "1" {
-                selectedIdentityMark = identityMarks.first(where: { $0.markKind == "trim_badge" }) ?? identityMarks.first
+                if let mark = identityMarks.first(where: { $0.markKind == "trim_badge" }) ?? identityMarks.first {
+                    open(.identity(mark))
+                }
             }
             #endif
-        }
-        // The sheet rides this subview, not the page: the page already hosts provenance + comments.
-        .sheet(item: $drill) { d in ClaimSourceSheet(vehicleId: vehicleId, drill: d) }
-        .sheet(item: $selectedIdentityMark) { mark in
-            IdentityMarkSheet(mark: mark, vehicleId: vehicleId)
-        }
-        .sheet(item: $tokenDrill) { d in
-            TokenItemsSheet(vehicleId: vehicleId, drill: d, carried: read.masthead?.tokenItems[d.dimension] ?? [],
-                            identity: .init(vehicleID: vehicleId, year: read.masthead?.year,
-                                            make: read.masthead?.make,
-                                            model: read.masthead?.identity_source.normalized_model ?? read.masthead?.model),
-                            recordedModel: read.masthead?.model)
         }
     }
 
@@ -676,25 +689,26 @@ struct ProfileHeaderBlock: View {
     @ViewBuilder private func identityButtons(_ artwork: VehicleIdentityArtwork) -> some View {
         ForEach(headerHUDChips) { chip in
             if let mark = chip.mark {
-                Button { selectedIdentityMark = mark } label: {
+                Button { open(.identity(mark)) } label: {
                     identityChipLabel(eraAnswered
                                         ? Self.chipLettering(chip: chip, make: recordedMake, year: recordedYear, candidates: eraCandidates)
                                         : .text(Self.isMakeChip(chip, make: recordedMake) ? (recordedMake ?? chip.label) : chip.label),
                                       caption: nil,
                                       identityChip: chip, artwork: artwork)
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.roundedRectangle(radius: 16))
+                .buttonStyle(.plain)
                 .accessibilityLabel(Text(chip.label))
                 .accessibilityIdentifier("vehicle-identity-mark-\(mark.id)")
             } else {
                 let matched = Self.artworkMark(for: chip, marks: currentMarks)
                 Button {
                     if let matched {
-                        selectedIdentityMark = matched
+                        open(.identity(matched))
                     } else {
-                        let dimension = chip.kind == .bodyFacet ? "body_style" : "trim"
-                        openToken(dimension, title: chip.label)
+                        // A series groups models. It is not a trim.
+                        let dimension = Self.token(for: chip.kind) ?? "model"
+                        let claim = read.strip?.facets.first(where: { Self.tokenDimension(for: $0.dimension) == dimension })?.member
+                        openToken(dimension, title: chip.label, claim: claim)
                     }
                 } label: {
                     identityChipLabel(VehicleEraMarks.chipLettering(mark: matched, label: chip.label, year: recordedYear, candidates: eraCandidates),
@@ -703,9 +717,8 @@ struct ProfileHeaderBlock: View {
                                           chip.status.map { "\(prefix.capitalized) · \($0)" } ?? "Recorded \(prefix.lowercased())"
                                       })
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.roundedRectangle(radius: 16))
-                .accessibilityLabel(Text(chip.prefix.map { "\($0.capitalized) \(chip.label)" } ?? chip.label))
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text([chip.prefix?.capitalized, chip.label, chip.status].compactMap { $0 }.joined(separator: ", ")))
                 .accessibilityIdentifier("vehicle-facet-\(chip.kind.rawValue)")
             }
         }
@@ -731,6 +744,22 @@ struct ProfileHeaderBlock: View {
         return VehicleEraMarks.chipLettering(mark: chip.mark, label: chip.label, year: year, candidates: candidates)
     }
 
+    /// Which of the binding or the era lettering an identity chip draws (IdentityChipFace).
+    private func identityFace(_ chip: ProfileHeaderHUDChip?, artwork: VehicleIdentityArtwork?, makeName: String,
+                              lettering: VehicleEraLettering) -> IdentityChipFace {
+        guard let chip, let artwork else { return .lettering(lettering) }
+        let model = read.masthead?.identity_source.normalized_model ?? read.masthead?.model
+        let modelMatches = model.map {
+            ItemText.modelArtworkMatches(value: chip.label, canonical: $0, recorded: read.masthead?.model)
+        } ?? false
+        return IdentityChipFace.resolve(
+            isMakeChip: Self.isMakeChip(chip, make: recordedMake),
+            isModelWordmark: chip.mark?.markKind == "model_wordmark",
+            boundMakeNamesIt: artwork.make?.names(makeName.trimmingCharacters(in: .whitespacesAndNewlines)) == true,
+            boundModelNamesIt: modelMatches && model.map { artwork.model?.names($0) == true } == true,
+            model: model, allowsBundledMake: artwork.allowsBundledMake, lettering: lettering)
+    }
+
     /// One chip's face, at the row's single height: what the record calls the value, over the value itself (its
     /// dated mark in the chip's own ink, the make's wordmark in chrome, or the word). The chips are glass on the
     /// page, so a wordmark's ground is light or dark with the colour scheme.
@@ -740,20 +769,17 @@ struct ProfileHeaderBlock: View {
         VStack(alignment: .leading, spacing: 4) {
             if let caption { Text(caption).font(.caption).foregroundStyle(.secondary) }
             Group {
-                if let chip = identityChip, let artwork, Self.isMakeChip(chip, make: recordedMake) {
-                    MakeIdentityView(make: recordedMake ?? chip.mark?.brand ?? chip.label, year: recordedYear,
+                let makeName = recordedMake ?? identityChip?.mark?.brand ?? identityChip?.label ?? ""
+                switch identityFace(identityChip, artwork: artwork, makeName: makeName, lettering: lettering) {
+                case .boundMake:
+                    MakeIdentityView(make: makeName, year: recordedYear,
                                      height: caption == nil ? 22 : 16, maxWidth: 120,
-                                     artwork: artwork.make, allowsBundledFallback: artwork.allowsBundledMake)
-                } else if let chip = identityChip, let artwork, chip.mark?.markKind == "model_wordmark" {
-                    if let model = read.masthead?.identity_source.normalized_model ?? read.masthead?.model,
-                       ItemText.modelArtworkMatches(value: chip.label, canonical: model, recorded: read.masthead?.model) {
-                        VehicleModelIdentityView(model: model, artwork: artwork.model,
-                                                 height: caption == nil ? 22 : 16, maxWidth: 120, title: chip.label)
-                    } else {
-                        Text(chip.label)
-                    }
-                } else {
-                    VehicleEraLetteringView(lettering: lettering, year: recordedYear, height: caption == nil ? 22 : 16, maxWidth: 120)
+                                     artwork: artwork?.make, allowsBundledFallback: artwork?.allowsBundledMake ?? true)
+                case .boundModel(let model):
+                    VehicleModelIdentityView(model: model, artwork: artwork?.model,
+                                             height: caption == nil ? 22 : 16, maxWidth: 120, title: identityChip?.label)
+                case .lettering(let face):
+                    VehicleEraLetteringView(lettering: face, year: recordedYear, height: caption == nil ? 22 : 16, maxWidth: 120)
                 }
             }
             .font(.subheadline.weight(.medium))
@@ -761,8 +787,11 @@ struct ProfileHeaderBlock: View {
         }
         .frame(minHeight: Self.identityChipHeight)
         .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
-        .padding(4)
+        .padding(.horizontal, NukeSpace.lg).padding(.vertical, NukeSpace.md)
         .fixedSize(horizontal: false, vertical: true)
+        // A fact that opens its evidence: content, so a solid tile, not a glass button.
+        .nukeSurface(radius: 16)
+        .contentShape(Rectangle())
     }
 
     /// The row's one chip height: a caption line over a value line.
@@ -847,8 +876,11 @@ struct ProfileHeaderBlock: View {
                     let spec = Self.field(for: f.dimension).map { SpecDrill(label: name, value: f.label, field: $0) }
                     if opensItems(f.dimension) {
                         // A header token opens its line items; the strip's claim stays one tap inside.
-                        RootedValueView(label: name, value: f.label, status: f.member.rootStatus, decay: f.member.decayLine,
-                                        onDrill: { openToken(f.dimension, title: f.label, claim: f.member, spec: spec) })
+                        let conflict = read.masthead?.tokenItems[Self.tokenDimension(for: f.dimension)]
+                            .contains { $0.status == "conflict" } == true
+                        RootedValueView(label: name, value: conflict ? "Conflicting evidence" : f.label,
+                                        status: conflict ? .conflicting : f.member.rootStatus, decay: f.member.decayLine,
+                                        onDrill: { openToken(f.dimension, title: name, claim: f.member, spec: spec) })
                             .accessibilityIdentifier("header-token-\(Self.tokenDimension(for: f.dimension))")
                     } else {
                         claimRow(label: name, value: f.label, claim: f.member, spec: spec)
@@ -885,7 +917,7 @@ struct ProfileHeaderBlock: View {
             value: value,
             status: claim.rootStatus,
             decay: claim.decayLine,
-            onDrill: { drill = ClaimDrill(title: label, claim: claim, spec: spec) }
+            onDrill: { open(.claim(ClaimDrill(title: label, claim: claim, spec: spec))) }
         )
     }
 
@@ -893,6 +925,11 @@ struct ProfileHeaderBlock: View {
     /// default to USD when currency is unrecorded. Other sources show the bare number.
     static func money(_ claim: Claim) -> String {
         guard let n = claim.value.number else { return claim.value.text }
+        if claim.source.method == "bid" {
+            // A missing unit stays missing, including on an American venue.
+            let unit = NukeDisplay.text(claim.unit)?.uppercased() ?? ""
+            return LiveMoney.text(n, currency: LiveMoney.verifiedCode(unit))
+        }
         if claim.unit == "USD" || Self.isUSPlatform(claim.source) {
             return n.formatted(.currency(code: "USD").precision(.fractionLength(0)))
         }
@@ -1005,8 +1042,10 @@ struct ProfileTimelineCard: View {
 struct ClaimSourceSheet: View {
     let vehicleId: String
     let drill: ClaimDrill
+    /// true = a page in the vehicle's navigation (the data pane or a push), no sheet chrome.
+    var asPage = false
     @Environment(\.dismiss) private var dismiss
-    @State private var fullProvenance: SpecDrill?
+    @State private var detent: PresentationDetent = .medium
     @EnvironmentObject private var session: SessionStore
     @State private var initialAccount = SupabaseService.currentUserId
 
@@ -1021,6 +1060,7 @@ struct ClaimSourceSheet: View {
 
     private var value: String {
         let claim = drill.claim
+        if claim.source.method == "bid" { return ProfileHeaderBlock.money(claim) }
         if claim.unit == "USD", let amount = claim.value.number {
             return amount.formatted(.currency(code: "USD").precision(.fractionLength(0...2)))
         }
@@ -1028,7 +1068,8 @@ struct ClaimSourceSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        EvidenceShell(asPage: asPage, title: accountMatches ? drill.title : "Evidence",
+                      donePlacement: .confirmationAction, detent: $detent) {
             ScrollView {
                 if accountMatches {
                     VStack(alignment: .leading, spacing: 22) {
@@ -1074,7 +1115,8 @@ struct ClaimSourceSheet: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         if let spec = drill.spec, drill.claim.source.kind != .legacy {
-                            Button { fullProvenance = spec } label: {
+                            // The full trace is the next page (pushed, or the pane's next level), never a sheet on a sheet.
+                            VehicleFieldButton(route: VehicleFieldRoute(vehicleId: vehicleId, kind: .provenance(spec))) {
                                 Label("Where this came from", systemImage: "doc.text.magnifyingglass")
                             }
                             .buttonStyle(.glass)
@@ -1092,16 +1134,8 @@ struct ClaimSourceSheet: View {
                     Text("Reopen this evidence for the current account.").foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle(accountMatches ? drill.title : "Evidence")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        .onChange(of: session.viewerId) { _, _ in fullProvenance = nil; dismiss() }
-        .sheet(item: $fullProvenance) { spec in
-            if accountMatches { FieldProvenanceSheet(vehicleId: vehicleId, drill: spec) }
-        }
+        .onChange(of: session.viewerId) { _, _ in if !asPage { dismiss() } }
     }
 }
 
@@ -1172,6 +1206,8 @@ struct IdentityArtworkAsset: Decodable, Identifiable {
 struct IdentityMarkSheet: View {
     let mark: VehicleIdentityMark
     var vehicleId: String? = nil
+    /// true = a page in the vehicle's navigation (the data pane or a push), no sheet chrome.
+    var asPage = false
     @EnvironmentObject private var session: SessionStore
     @Environment(\.dismiss) private var dismiss
     @State private var items: [FacetItem] = []
@@ -1215,7 +1251,7 @@ struct IdentityMarkSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        EvidenceShell(asPage: asPage, title: "Identity", donePlacement: .confirmationAction, detent: $selectedDetent) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     identityHeader
@@ -1236,12 +1272,7 @@ struct IdentityMarkSheet: View {
                 }
                 .padding(20)
             }
-            .navigationTitle("Identity")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large], selection: $selectedDetent)
-        .presentationDragIndicator(.visible)
         .task(id: readKey) { await load() }
         .fullScreenCover(item: $zoomSelection) { selection in
             // Carry the image into presentation atomically, and remove the
@@ -1319,7 +1350,7 @@ struct IdentityMarkSheet: View {
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .padding(10).glassEffect().padding(8)
+                        .padding(10).glassEffect().padding(8) // glass-control: enlarge-photo button
                 }
             }
             .buttonStyle(.plain)

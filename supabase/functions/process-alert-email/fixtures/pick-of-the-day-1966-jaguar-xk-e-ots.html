@@ -1,0 +1,2497 @@
+<!doctype html>
+<html lang="en-US">
+
+<head><style>img.lazy{min-height:1px}</style><link href="/wp-content/plugins/w3-total-cache/pub/js/lazyload.min.js" as="script">
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<link rel="profile" href="https://gmpg.org/xfn/11">
+	
+		<!-- 1) Termly MUST be the FIRST script in <head> -->
+	<script src="https://app.termly.io/resource-blocker/07c3ab57-adbe-46f6-b0ec-e3d632eed2c8?autoBlock=on"></script>
+
+	<!-- 2) Robust Termly wiring (don’t rely on onload=...) -->
+    <script>
+    (function waitForTermly(attempts){
+    function withCM(fn, tries){
+        if (window.ConsentManager && typeof fn === 'function') { fn(); return; }
+        if ((tries||0) < 50) setTimeout(() => withCM(fn, (tries||0)+1), 100);
+    }
+
+    if (window.Termly && typeof Termly.on === 'function') {
+        console.log('[Header] Termly ready; wiring handlers');
+
+        // Initialize CM once Termly is initialized (retry until CM exists)
+        Termly.on('initialized', function(){
+        withCM(function(){
+            window.ConsentManager.initialize({ showDebug:false });
+        });
+        });
+
+        // Forward RAW Termly consent updates (retry until CM exists)
+        Termly.on('consent', function(data){
+        withCM(function(){
+            window.ConsentManager.consentUpdate(data);
+        });
+        });
+
+    } else if ((attempts||0) < 60) { // ~6s total
+        setTimeout(function(){ waitForTermly((attempts||0)+1); }, 100);
+    } else {
+        console.warn('[Header] Termly never became ready.');
+    }
+    })(0);
+    </script>
+
+    <!-- 3) Consent Manager (do NOT place any other scripts before Termly) -->
+	<script src="/wp-content/themes/seek-pro-child/js/consent-manager.js?v=24"></script>
+
+	<!-- 4) Optional: page-load marker -->
+	<script>
+	window.addEventListener('load', function () {
+	if (window.ConsentManager && typeof window.ConsentManager.loadEvent === 'function') {
+		window.ConsentManager.loadEvent('Load Complete');
+	}
+	});
+	</script>
+
+
+    <!-- Facebook Pixel Code owned/gated by consent-manager.js
+    <script type="text/plain" class="optanon-category-C0002">
+    !function(f,b,e,v,n,t,s)
+    {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+    n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+    if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+    n.queue=[];t=b.createElement(e);t.async=!0;
+    t.src=v;s=b.getElementsByTagName(e)[0];
+    s.parentNode.insertBefore(t,s)}(window,document,'script',
+    'https://connect.facebook.net/en_US/fbevents.js');
+
+    fbq('init', '813506225460849'); 
+    fbq('track', 'PageView');
+    </script>
+    <noscript>
+    <img class="lazy" height="1" width="1" 
+    src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://www.facebook.com/tr?id=813506225460849&ev=PageView
+    &noscript=1"/>
+    </noscript>
+    Facbook script gated/owned by consent-manager.js -->
+
+	<!-- Google Tag Manager 
+	<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+	new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+	j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+	'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+	})(window,document,'script','dataLayer','GTM-5RSLW6W');</script>
+	End Google Tag Manager -->
+	
+	<!-- Freestar Ad Links -->
+	<!-- PLACE THIS SECTION INSIDE OF YOUR HEAD TAGS -->
+	<!-- Below is a recommended list of pre-connections, which allow the network to establish each connection quicker, speeding up response times and improving ad performance. -->
+	<link rel="preconnect" href="https://a.pub.network/" crossorigin />
+	<link rel="preconnect" href="https://b.pub.network/" crossorigin />
+	<link rel="preconnect" href="https://c.pub.network/" crossorigin />
+	<link rel="preconnect" href="https://d.pub.network/" crossorigin />
+	<link rel="preconnect" href="https://c.amazon-adsystem.com" crossorigin />
+	<link rel="preconnect" href="https://s.amazon-adsystem.com" crossorigin />
+	<link rel="preconnect" href="https://btloader.com/" crossorigin />
+	<link rel="preconnect" href="https://api.btloader.com/" crossorigin />
+	<link rel="preconnect" href="https://cdn.confiant-integrations.net" crossorigin />
+	<link rel="stylesheet" href="https://a.pub.network/classiccars-com/cls.css">
+	
+	<!-- Freestar Ad Script -->
+	<script data-cfasync="false" type="text/javascript">
+	  var freestar = freestar || {};
+	  freestar.queue = freestar.queue || [];
+	  freestar.config = freestar.config || {};
+	  freestar.config.enabled_slots = [];
+	  freestar.initCallback = function () { (freestar.config.enabled_slots.length === 0) ? freestar.initCallbackCalled = false : freestar.newAdSlots(freestar.config.enabled_slots) }
+	</script>
+	<!--<script src="https://a.pub.network/classiccars-com/pubfig.min.js" data-cfasync="false" async></script>-->
+	
+	        <style type="text/css">
+                                .twp-site-branding .twp-logo,
+                    .twp-site-branding.twp-overlay .twp-logo,
+                    .twp-site-branding .twp-logo a,
+                    .twp-site-branding .twp-logo a:visited
+                    .twp-site-branding.twp-overlay .twp-logo a,
+                    .twp-site-branding.twp-overlay .twp-logo a:visited{
+                        color: #000;
+                    }
+            
+            /*********************FONT********************/
+            /*********************************************/
+                            html,
+                body{
+                    font-family: Poppins !important;
+                }
+            
+            /***********************COLOR*********************/
+            /*************************************************/
+                            /*-----------background---------------*/
+
+                .twp-social-share-section .twp-social-share-layout-2 .twp-share-container a{
+                    background-color: #821213;
+                }
+
+                body .twp-navigation .twp-nav-menu-section .twp-site-features .twp-trending,
+                body .twp-primary-bg,
+                body .twp-editorial-full-post-list .twp-section-title,
+                body .twp-banner-section .twp-banner-post-section,
+                body .twp-not-found .search-form .search-submit,
+                body .twp-footer-widget-section .widget .search-form .search-submit,
+                body .twp-navigation .twp-nav-menu-section:after,
+                body .twp-topbar .twp-title-with-arrow,
+                body .mc4wp-form-fields input[type=submit],
+                body .twp-close-icon span,
+                body .twp-categories-with-bg.twp-categories-with-bg-primary a,
+                body .archive .page-header .page-title:before,
+                body .search .page-header .page-title:before,
+                body .twp-title-with-dashed:before,
+                body .widget-title:before,
+                body .comment-form input[type=submit],
+                body .comments-area .comment-respond .comment-form .logged-in-as a,
+                body .twp-comments-section .comment-respond .comment-form .logged-in-as a,
+                body.archive .page-header .page-title:before,
+                body .pagination .page-numbers.current,
+                body .twp-scroll-top span:hover,
+                body .twp-editorial-full-post-list{
+                    background-color: #821213;
+                }
+                body .desktop ul.twp-nav-menu > li > a .menu-description{
+                    background-color: #821213;
+                    color: #fff !important;
+                }
+                body .twp-post-like-dislike{
+                    background: linear-gradient(90deg,  0%, #821213 17%, #821213 33%, #821213 74%, #821213 90%);
+                }
+                 /*-----------border---------------*/
+                 body .twp-article-post .single-excerpt p,
+                 body .comments-area .comment-respond .comment-form .logged-in-as a:last-child,
+                 body .twp-comments-section .comment-respond .comment-form .logged-in-as a:last-child,
+                 body .comment-form input[type=submit],
+                 body .comments-area .comment-respond .comment-form .logged-in-as a,
+                 body .twp-comments-section .comment-respond .comment-form .logged-in-as a,
+                 body .comment-form input[type=submit]:visited,
+                 body .comments-area .comment-respond .comment-form .logged-in-as a:visited,
+                 body .twp-comments-section .comment-respond .comment-form .logged-in-as a:visited,
+                 body .pagination .page-numbers.current{
+                     border-color: #821213 ;
+                 }
+                 body .twp-categories-with-bg.twp-categories-with-bg-primary a:before {
+                     border-right-color: #821213 ;
+                 }
+                 body .twp-topbar .twp-title-with-arrow:after {
+                    border-color: transparent transparent transparent #821213;
+                 }
+                 body .desktop ul.twp-nav-menu > li > a .menu-description:after {
+                    border-color: #821213 transparent transparent transparent;
+                 }
+              
+                 
+                 /*-----------Text---------------*/
+                body .comments-area .comment-list li .comment-meta,
+                body .twp-comments-section .comment-list li .comment-meta,
+                body  .desktop ul.twp-nav-menu > li a .menu-description,
+                body .twp-post-format-icon,
+                body .comments-area .comment-respond .comment-form .logged-in-as a:last-child,
+                body .twp-comments-section .comment-respond .comment-form .logged-in-as a:last-child,
+                body .twp-article-post blockquote.wp-block-quote p:before,
+                body .twp-article-post blockquote.wp-block-quote p:after {
+                    color: #821213 ;
+                }
+                /* hover */
+                body .comments-area .comment-respond .comment-form .logged-in-as a:hover:last-child,
+                body .twp-comments-section .comment-respond .comment-form .logged-in-as a:hover:last-child,
+                body .widget .search-form .search-submit:hover,
+                body .twp-featured-post-slider-section .twp-feature-post:hover:before,
+                body .posts-navigation .nav-previous a:hover{
+                    background-color: #821213 ;
+                }
+                body .twp-featured-post-slider-section a:hover,
+                body .comment-form input[type=submit]:hover,
+                body .comments-area .comment-respond .comment-form .logged-in-as a:hover,
+                body .twp-comments-section .comment-respond .comment-form .logged-in-as a:hover,
+                body a:hover,
+                body .twp-topbar .twp-breaking-news-section a:hover,
+                body .twp-topbar .twp-social-icons a:hover,
+                body .twp-navigation .twp-article-list .twp-navigation .twp-article-list a:hover,
+                body .twp-article .twp-description h4 a:hover,
+                body .twp-post-with-arrow .twp-desc h5 a:hover,
+                body .twp-author-details .author-details a:hover,
+                body .twp-article-post .entry-content .wp-block-categories a:hover,
+                body .twp-footer-widget-section a:hover,
+                body .site-footer a:hover,
+                body .twp-banner-section .twp-banner-post-section a:hover,
+                .night-mode body a:hover,
+                body .twp-latest-post-section a:hover,
+                body .twp-footer-menu-section .twp-footer-menu li a:hover,
+                body .twp-editorial-full-post-list .twp-editorial-list-post a:hover{
+                    color:  #821213 ;
+                }
+                body .slick-arrow:hover::before,
+                body .posts-navigation .nav-previous a:hover{
+                    border-color:  #821213;
+                }
+
+            
+        </style>
+<meta name='robots' content='index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1' />
+
+	<!-- This site is optimized with the Yoast SEO Premium plugin v28.8 (Yoast SEO v28.8) - https://yoast.com/product/yoast-seo-premium-wordpress/ -->
+	<title>Pick of the Day: 1966 Jaguar XK-E OTS | The ClassicCars.com Journal</title>
+	<meta name="description" content="Our Pick of the Day is a 1966 Jaguar XK-E OTS located in Philadelphia and listed for sale on ClassicCars.com by a U.S.-based broker." />
+	<link rel="canonical" href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" />
+	<meta property="og:locale" content="en_US" />
+	<meta property="og:type" content="article" />
+	<meta property="og:title" content="Pick of the Day: 1966 Jaguar XK-E OTS" />
+	<meta property="og:description" content="Our Pick of the Day is a 1966 Jaguar XK-E OTS located in Philadelphia and listed for sale on ClassicCars.com by a U.S.-based broker." />
+	<meta property="og:url" content="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" />
+	<meta property="og:site_name" content="The ClassicCars.com Journal" />
+	<meta property="article:publisher" content="https://www.facebook.com/classiccarsdotcom" />
+	<meta property="article:published_time" content="2026-12-12T09:00:00+00:00" />
+	<meta property="og:image" content="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede.webp" />
+	<meta property="og:image:width" content="1805" />
+	<meta property="og:image:height" content="1015" />
+	<meta property="og:image:type" content="image/jpeg" />
+	<meta name="author" content="Andy Reid" />
+	<meta name="twitter:card" content="summary_large_image" />
+	<meta name="twitter:creator" content="@ClassicCars_com" />
+	<meta name="twitter:site" content="@ClassicCars_com" />
+	<meta name="twitter:label1" content="Written by" />
+	<meta name="twitter:data1" content="Andy Reid" />
+	<meta name="twitter:label2" content="Est. reading time" />
+	<meta name="twitter:data2" content="5 minutes" />
+	<script type="application/ld+json" class="yoast-schema-graph">{"@context":"https:\/\/schema.org","@graph":[{"@type":"Article","@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/#article","isPartOf":{"@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/"},"author":{"name":"Andy Reid","@id":"https:\/\/journal.classiccars.com\/#\/schema\/person\/081cef6ba811dfe468232a3cd64bd08a"},"headline":"Pick of the Day: 1966 Jaguar XK-E OTS","datePublished":"2026-12-12T09:00:00+00:00","mainEntityOfPage":{"@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/"},"wordCount":723,"commentCount":8,"publisher":{"@id":"https:\/\/journal.classiccars.com\/#organization"},"image":{"@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/#primaryimage"},"thumbnailUrl":"https:\/\/ccnjournalprodsa.blob.core.windows.net\/journalprod\/2026\/12\/1966-jag-e-type-lede.webp","keywords":["1960s cars","1966","British Cars","ClassicCars.com","Concours","Jaguar","Jaguar E-Type","Jaguar XK-E","Pick of the Day","Restoration","Roadsters"],"articleSection":["Featured Vehicles","Pick of the Day"],"inLanguage":"en-US","potentialAction":[{"@type":"CommentAction","name":"Comment","target":["https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/#respond"]}]},{"@type":"WebPage","@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/","url":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/","name":"Pick of the Day: 1966 Jaguar XK-E OTS | The ClassicCars.com Journal","isPartOf":{"@id":"https:\/\/journal.classiccars.com\/#website"},"primaryImageOfPage":{"@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/#primaryimage"},"image":{"@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/#primaryimage"},"thumbnailUrl":"https:\/\/ccnjournalprodsa.blob.core.windows.net\/journalprod\/2026\/12\/1966-jag-e-type-lede.webp","datePublished":"2026-12-12T09:00:00+00:00","description":"Our Pick of the Day is a 1966 Jaguar XK-E OTS located in Philadelphia and listed for sale on ClassicCars.com by a U.S.-based broker.","breadcrumb":{"@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/#breadcrumb"},"inLanguage":"en-US","potentialAction":[{"@type":"ReadAction","target":["https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/"]}]},{"@type":"ImageObject","inLanguage":"en-US","@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/#primaryimage","url":"https:\/\/ccnjournalprodsa.blob.core.windows.net\/journalprod\/2026\/12\/1966-jag-e-type-lede.webp","contentUrl":"https:\/\/ccnjournalprodsa.blob.core.windows.net\/journalprod\/2026\/12\/1966-jag-e-type-lede.webp","width":1805,"height":1015},{"@type":"BreadcrumbList","@id":"https:\/\/journal.classiccars.com\/2026\/12\/12\/pick-of-the-day-1966-jaguar-xk-e-ots\/#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https:\/\/journal.classiccars.com\/"},{"@type":"ListItem","position":2,"name":"Pick of the Day: 1966 Jaguar XK-E OTS"}]},{"@type":"WebSite","@id":"https:\/\/journal.classiccars.com\/#website","url":"https:\/\/journal.classiccars.com\/","name":"ClassicCars.com Journal","description":"Your daily dose of steel, rubber and soul","publisher":{"@id":"https:\/\/journal.classiccars.com\/#organization"},"potentialAction":[{"@type":"SearchAction","target":{"@type":"EntryPoint","urlTemplate":"https:\/\/journal.classiccars.com\/?s={search_term_string}"},"query-input":{"@type":"PropertyValueSpecification","valueRequired":true,"valueName":"search_term_string"}}],"inLanguage":"en-US"},{"@type":"Organization","@id":"https:\/\/journal.classiccars.com\/#organization","name":"ClassicCars.com | Journal","url":"https:\/\/journal.classiccars.com\/","logo":{"@type":"ImageObject","inLanguage":"en-US","@id":"https:\/\/journal.classiccars.com\/#\/schema\/logo\/image\/","url":"https:\/\/ccnjournalprodsa.blob.core.windows.net\/journalprod\/2024\/07\/the-classiccars.com-journal-logo.png","contentUrl":"https:\/\/ccnjournalprodsa.blob.core.windows.net\/journalprod\/2024\/07\/the-classiccars.com-journal-logo.png","width":428,"height":175,"caption":"ClassicCars.com | Journal"},"image":{"@id":"https:\/\/journal.classiccars.com\/#\/schema\/logo\/image\/"},"sameAs":["https:\/\/www.facebook.com\/classiccarsdotcom","https:\/\/x.com\/ClassicCars_com"]},{"@type":"Person","@id":"https:\/\/journal.classiccars.com\/#\/schema\/person\/081cef6ba811dfe468232a3cd64bd08a","name":"Andy Reid","image":{"@type":"ImageObject","inLanguage":"en-US","@id":"https:\/\/secure.gravatar.com\/avatar\/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=96&d=identicon&r=pg","url":"https:\/\/secure.gravatar.com\/avatar\/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=96&d=identicon&r=pg","contentUrl":"https:\/\/secure.gravatar.com\/avatar\/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=96&d=identicon&r=pg","caption":"Andy Reid"},"description":"Andy Reid's first car, purchased at age 15, was a 1968 Fiat 124 coupe. His second, obtained by spending his college savings fund, was a 1966 Ferrari 330 GT 2+2. Since then, he has owned more than 150 cars—none of them normal or reasonable—as well as numerous classic motorcycles and scooters. A veteran of film, television, advertising and helping to launch a few Internet-based companies, Reid was a columnist for Classic Motorsports magazine for 12 years and has written for several other publications. He is considered an expert in European sports and luxury cars and is a respected concours judge. He lives in Canton, Connecticut.","url":"https:\/\/journal.classiccars.com\/author\/andy-reid\/"}]}</script>
+	<!-- / Yoast SEO Premium plugin. -->
+
+
+<link rel='dns-prefetch' href='//fonts.googleapis.com' />
+<link rel="alternate" type="application/rss+xml" title="The ClassicCars.com Journal &raquo; Feed" href="https://journal.classiccars.com/feed/" />
+<link rel="alternate" type="application/rss+xml" title="The ClassicCars.com Journal &raquo; Comments Feed" href="https://journal.classiccars.com/comments/feed/" />
+<link rel="alternate" type="application/rss+xml" title="The ClassicCars.com Journal &raquo; Pick of the Day: 1966 Jaguar XK-E OTS Comments Feed" href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/feed/" />
+<link rel="alternate" title="oEmbed (JSON)" type="application/json+oembed" href="https://journal.classiccars.com/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fjournal.classiccars.com%2F2026%2F12%2F12%2Fpick-of-the-day-1966-jaguar-xk-e-ots%2F" />
+<link rel="alternate" title="oEmbed (XML)" type="text/xml+oembed" href="https://journal.classiccars.com/wp-json/oembed/1.0/embed?url=https%3A%2F%2Fjournal.classiccars.com%2F2026%2F12%2F12%2Fpick-of-the-day-1966-jaguar-xk-e-ots%2F&#038;format=xml" />
+        <script type="text/javascript">
+        (function() {
+            document.addEventListener('DOMContentLoaded', function() {
+                var containers = document.querySelectorAll('.wp-lightbox-container');
+
+                for (var i = 0; i < containers.length; i++) {
+                    var container = containers[i];
+
+                    var wpElements = container.querySelectorAll('[data-wp-on], [data-wp-interactive], [data-wp-init], [data-wp-context], img, button');
+
+                    for (var j = 0; j < wpElements.length; j++) {
+                        var el = wpElements[j];
+                        var attributes = el.attributes;
+
+                        for (var k = attributes.length - 1; k >= 0; k--) {
+                            var attr = attributes[k];
+                            if (attr.name.indexOf('data-wp-') === 0) {
+                                el.removeAttribute(attr.name);
+                            }
+                        }
+                    }
+
+                    var buttons = container.querySelectorAll('button');
+                    for (var j = 0; j < buttons.length; j++) {
+                        buttons[j].remove();
+                    }
+                }
+
+                var allWpImages = document.querySelectorAll('img[data-wp-on], img[data-wp-interactive], img[data-wp-init]');
+                for (var i = 0; i < allWpImages.length; i++) {
+                    var img = allWpImages[i];
+                    var attributes = img.attributes;
+
+                    for (var j = attributes.length - 1; j >= 0; j--) {
+                        var attr = attributes[j];
+                        if (attr.name.indexOf('data-wp-') === 0) {
+                            img.removeAttribute(attr.name);
+                        }
+                    }
+                }
+
+                var standaloneButtons = document.querySelectorAll('button.lightbox-trigger, button[data-wp-on], button[data-wp-interactive]');
+                for (var i = 0; i < standaloneButtons.length; i++) {
+                    standaloneButtons[i].remove();
+                }
+            });
+
+            document.addEventListener('click', function(e) {
+                var target = e.target;
+
+                if (target.hasAttribute('data-wp-on') ||
+                    target.hasAttribute('data-wp-interactive') ||
+                    target.classList.contains('lightbox-trigger') ||
+                    target.hasAttribute('data-wp-init')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    return false;
+                }
+
+                if (target.tagName === 'FIGURE' && target.classList.contains('wp-lightbox-container')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    return false;
+                }
+
+                if (target.tagName === 'A' && target.querySelector('img[data-wp-on], img[data-wp-interactive]')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.stopImmediatePropagation();
+                    return false;
+                }
+            }, true);
+        })();
+        </script>
+        <style id="wp-img-auto-sizes-contain-inline-css">
+img:is([sizes=auto i],[sizes^="auto," i]){contain-intrinsic-size:3000px 1500px}
+/*# sourceURL=wp-img-auto-sizes-contain-inline-css */
+</style>
+<style id="wp-emoji-styles-inline-css">
+
+	img.wp-smiley, img.emoji {
+		display: inline !important;
+		border: none !important;
+		box-shadow: none !important;
+		height: 1em !important;
+		width: 1em !important;
+		margin: 0 0.07em !important;
+		vertical-align: -0.1em !important;
+		background: none !important;
+		padding: 0 !important;
+	}
+/*# sourceURL=wp-emoji-styles-inline-css */
+</style>
+<style id="wp-block-library-inline-css">
+:root{--wp-block-synced-color:#7a00df;--wp-block-synced-color--rgb:122,0,223;--wp-bound-block-color:var(--wp-block-synced-color);--wp-editor-canvas-background:#ddd;--wp-admin-theme-color:#007cba;--wp-admin-theme-color--rgb:0,124,186;--wp-admin-theme-color-darker-10:#006ba1;--wp-admin-theme-color-darker-10--rgb:0,107,160.5;--wp-admin-theme-color-darker-20:#005a87;--wp-admin-theme-color-darker-20--rgb:0,90,135;--wp-admin-border-width-focus:2px}@media (min-resolution:192dpi){:root{--wp-admin-border-width-focus:1.5px}}.wp-element-button{cursor:pointer}:root .has-very-light-gray-background-color{background-color:#eee}:root .has-very-dark-gray-background-color{background-color:#313131}:root .has-very-light-gray-color{color:#eee}:root .has-very-dark-gray-color{color:#313131}:root .has-vivid-green-cyan-to-vivid-cyan-blue-gradient-background{background:linear-gradient(135deg,#00d084,#0693e3)}:root .has-purple-crush-gradient-background{background:linear-gradient(135deg,#34e2e4,#4721fb 50%,#ab1dfe)}:root .has-hazy-dawn-gradient-background{background:linear-gradient(135deg,#faaca8,#dad0ec)}:root .has-subdued-olive-gradient-background{background:linear-gradient(135deg,#fafae1,#67a671)}:root .has-atomic-cream-gradient-background{background:linear-gradient(135deg,#fdd79a,#004a59)}:root .has-nightshade-gradient-background{background:linear-gradient(135deg,#330968,#31cdcf)}:root .has-midnight-gradient-background{background:linear-gradient(135deg,#020381,#2874fc)}:root{--wp--preset--font-size--normal:16px;--wp--preset--font-size--huge:42px}.has-regular-font-size{font-size:1em}.has-larger-font-size{font-size:2.625em}.has-normal-font-size{font-size:var(--wp--preset--font-size--normal)}.has-huge-font-size{font-size:var(--wp--preset--font-size--huge)}:root .has-text-align-center{text-align:center}:root .has-text-align-left{text-align:left}:root .has-text-align-right{text-align:right}.has-fit-text{white-space:nowrap!important}#end-resizable-editor-section{display:none}.aligncenter{clear:both}.items-justified-left{justify-content:flex-start}.items-justified-center{justify-content:center}.items-justified-right{justify-content:flex-end}.items-justified-space-between{justify-content:space-between}.screen-reader-text{word-wrap:normal!important;border:0;clip-path:inset(50%);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px;word-break:normal!important}.screen-reader-text:focus{background-color:#ddd;clip-path:none;color:#444;display:block;font-size:1em;height:auto;left:5px;line-height:normal;padding:15px 23px 14px;text-decoration:none;top:5px;width:auto;z-index:100000}html :where(.has-border-color){border-style:solid}html :where([style^=border-color],[style*=";border-color"],[style*="; border-color"]){border-style:solid}html :where([style^=border-top-color],[style*=";border-top-color"],[style*="; border-top-color"]){border-top-style:solid}html :where([style^=border-right-color],[style*=";border-right-color"],[style*="; border-right-color"]){border-right-style:solid}html :where([style^=border-bottom-color],[style*=";border-bottom-color"],[style*="; border-bottom-color"]){border-bottom-style:solid}html :where([style^=border-left-color],[style*=";border-left-color"],[style*="; border-left-color"]){border-left-style:solid}html :where([style^=border-width],[style*=";border-width"],[style*="; border-width"]){border-style:solid}html :where([style^=border-top-width],[style*=";border-top-width"],[style*="; border-top-width"]){border-top-style:solid}html :where([style^=border-right-width],[style*=";border-right-width"],[style*="; border-right-width"]){border-right-style:solid}html :where([style^=border-bottom-width],[style*=";border-bottom-width"],[style*="; border-bottom-width"]){border-bottom-style:solid}html :where([style^=border-left-width],[style*=";border-left-width"],[style*="; border-left-width"]){border-left-style:solid}html :where(img[class*=wp-image-]){height:auto;max-width:100%}:where(figure){margin:0 0 1em}html :where(.is-position-sticky){--wp-admin--admin-bar--position-offset:var(--wp-admin--admin-bar--height,0px)}@media screen and (max-width:600px){html :where(.is-position-sticky){--wp-admin--admin-bar--position-offset:0px}}
+
+/*# sourceURL=/wp-includes/css/dist/block-library/common.min.css */
+</style>
+<style id="wp-block-image-inline-css">
+.wp-block-image>a,.wp-block-image>figure>a{display:inline-block}.wp-block-image img{box-sizing:border-box;height:auto;max-width:100%;vertical-align:bottom}@media not (prefers-reduced-motion){.wp-block-image img.hide{visibility:hidden}.wp-block-image img.show{animation:show-content-image .4s}}.wp-block-image[style*=border-radius] img,.wp-block-image[style*=border-radius]>a{border-radius:inherit}.wp-block-image.has-custom-border img{box-sizing:border-box}.wp-block-image.aligncenter{text-align:center}.wp-block-image.alignfull>a,.wp-block-image.alignwide>a{width:100%}.wp-block-image.alignfull img,.wp-block-image.alignwide img{height:auto;width:100%}.wp-block-image .aligncenter,.wp-block-image .alignleft,.wp-block-image .alignright,.wp-block-image.aligncenter,.wp-block-image.alignleft,.wp-block-image.alignright{display:table}.wp-block-image .aligncenter>figcaption,.wp-block-image .alignleft>figcaption,.wp-block-image .alignright>figcaption,.wp-block-image.aligncenter>figcaption,.wp-block-image.alignleft>figcaption,.wp-block-image.alignright>figcaption{caption-side:bottom;display:table-caption}.wp-block-image .alignleft{float:left;margin:.5em 1em .5em 0}.wp-block-image .alignright{float:right;margin:.5em 0 .5em 1em}.wp-block-image .aligncenter{margin-left:auto;margin-right:auto}.wp-block-image :where(figcaption){margin-bottom:1em;margin-top:.5em}.wp-block-image.is-style-circle-mask img{border-radius:9999px}@supports ((-webkit-mask-image:none) or (mask-image:none)) or (-webkit-mask-image:none){.wp-block-image.is-style-circle-mask img{border-radius:0;-webkit-mask-image:url('data:image/svg+xml;utf8,<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><circle cx="50" cy="50" r="50"/></svg>');mask-image:url('data:image/svg+xml;utf8,<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><circle cx="50" cy="50" r="50"/></svg>');mask-mode:alpha;-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:contain;mask-size:contain}}:root :where(.wp-block-image.is-style-rounded img,.wp-block-image .is-style-rounded img){border-radius:9999px}.wp-block-image figure{margin:0}.wp-lightbox-container{display:flex;flex-direction:column;position:relative}.wp-lightbox-container img{cursor:zoom-in}.wp-lightbox-container img:hover+button{opacity:1}.wp-lightbox-container button{align-items:center;backdrop-filter:blur(16px) saturate(180%);background-color:rgba(90,90,90,.25);border:none;border-radius:4px;cursor:zoom-in;display:flex;height:20px;justify-content:center;opacity:0;padding:0;position:absolute;right:16px;text-align:center;top:16px;width:20px;z-index:100}@media not (prefers-reduced-motion){.wp-lightbox-container button{transition:opacity .2s ease}}.wp-lightbox-container button:focus-visible{outline:3px auto rgba(90,90,90,.25);outline:3px auto -webkit-focus-ring-color;outline-offset:3px}.wp-lightbox-container button:hover{cursor:pointer;opacity:1}.wp-lightbox-container button:focus{opacity:1}.wp-lightbox-container button:focus,.wp-lightbox-container button:hover,.wp-lightbox-container button:not(:hover):not(:active):not(.has-background){background-color:rgba(90,90,90,.25);border:none}.wp-lightbox-overlay{box-sizing:border-box;cursor:zoom-out;height:100vh;left:0;overflow:hidden;position:fixed;top:0;visibility:hidden;width:100%;z-index:100000}.wp-lightbox-overlay .wp-lightbox-close-button{align-items:center;cursor:pointer;display:flex;font-family:inherit;gap:8px;justify-content:center;line-height:1;min-height:40px;min-width:40px;padding:0 4px;position:absolute;right:calc(env(safe-area-inset-right) + 16px);top:calc(env(safe-area-inset-top) + 16px);z-index:5000000}.wp-lightbox-overlay .wp-lightbox-close-button:focus,.wp-lightbox-overlay .wp-lightbox-close-button:hover,.wp-lightbox-overlay .wp-lightbox-close-button:not(:hover):not(:active):not(.has-background){background:none;border:none}.wp-lightbox-overlay .wp-lightbox-close-button:has(.wp-lightbox-close-text:not([hidden])) .wp-lightbox-close-icon svg{height:1em;width:1em}.wp-lightbox-overlay .wp-lightbox-close-icon svg{display:block}.wp-lightbox-overlay .wp-lightbox-navigation-button-next,.wp-lightbox-overlay .wp-lightbox-navigation-button-prev{align-items:center;bottom:16px;cursor:pointer;display:flex;font-family:inherit;gap:4px;justify-content:center;line-height:1;min-height:40px;min-width:40px;padding:0 8px;position:absolute;z-index:2000002}.wp-lightbox-overlay .wp-lightbox-navigation-button-next[hidden],.wp-lightbox-overlay .wp-lightbox-navigation-button-prev[hidden]{display:none}@media (min-width:960px){.wp-lightbox-overlay .wp-lightbox-navigation-button-next,.wp-lightbox-overlay .wp-lightbox-navigation-button-prev{bottom:50%;transform:translateY(-50%)}}.wp-lightbox-overlay .wp-lightbox-navigation-button-next:focus,.wp-lightbox-overlay .wp-lightbox-navigation-button-next:hover,.wp-lightbox-overlay .wp-lightbox-navigation-button-next:not(:hover):not(:active):not(.has-background),.wp-lightbox-overlay .wp-lightbox-navigation-button-prev:focus,.wp-lightbox-overlay .wp-lightbox-navigation-button-prev:hover,.wp-lightbox-overlay .wp-lightbox-navigation-button-prev:not(:hover):not(:active):not(.has-background){background:none;border:none;padding:0 8px}.wp-lightbox-overlay .wp-lightbox-navigation-button-next:has(.wp-lightbox-navigation-text:not([hidden])) .wp-lightbox-navigation-icon svg,.wp-lightbox-overlay .wp-lightbox-navigation-button-prev:has(.wp-lightbox-navigation-text:not([hidden])) .wp-lightbox-navigation-icon svg{display:block;height:1.5em;width:1.5em}.wp-lightbox-overlay .wp-lightbox-navigation-button-prev{left:calc(env(safe-area-inset-left) + 16px)}.wp-lightbox-overlay .wp-lightbox-navigation-button-next{right:calc(env(safe-area-inset-right) + 16px)}.wp-lightbox-overlay .wp-lightbox-navigation-icon svg{vertical-align:middle}.wp-lightbox-overlay .lightbox-image-container{height:var(--wp--lightbox-container-height);left:50%;overflow:hidden;position:absolute;top:50%;transform:translate(-50%,-50%);transform-origin:top left;width:var(--wp--lightbox-container-width);z-index:2000001}.wp-lightbox-overlay .wp-block-image{align-items:center;box-sizing:border-box;display:flex;height:100%;justify-content:center;margin:0;position:relative;transform-origin:0 0;width:100%;z-index:3000000}.wp-lightbox-overlay .wp-block-image img{height:var(--wp--lightbox-image-height);min-height:var(--wp--lightbox-image-height);min-width:var(--wp--lightbox-image-width);width:var(--wp--lightbox-image-width)}.wp-lightbox-overlay .wp-block-image figcaption{display:none}.wp-lightbox-overlay button{background:none;border:none}.wp-lightbox-overlay .scrim{background-color:#fff;height:100%;opacity:.9;position:absolute;width:100%;z-index:2000000}.wp-lightbox-overlay.active{visibility:visible}@media not (prefers-reduced-motion){.wp-lightbox-overlay.active{animation:turn-on-visibility .25s both}.wp-lightbox-overlay.active img{animation:turn-on-visibility .35s both}.wp-lightbox-overlay.show-closing-animation:not(.active){animation:turn-off-visibility .35s both}.wp-lightbox-overlay.show-closing-animation:not(.active) img{animation:turn-off-visibility .25s both}.wp-lightbox-overlay.zoom.active{animation:none;opacity:1;visibility:visible}.wp-lightbox-overlay.zoom.active .lightbox-image-container{animation:lightbox-zoom-in .4s}.wp-lightbox-overlay.zoom.active .lightbox-image-container img{animation:none}.wp-lightbox-overlay.zoom.active .scrim{animation:turn-on-visibility .4s forwards}.wp-lightbox-overlay.zoom.show-closing-animation:not(.active){animation:none}.wp-lightbox-overlay.zoom.show-closing-animation:not(.active) .lightbox-image-container{animation:lightbox-zoom-out .4s}.wp-lightbox-overlay.zoom.show-closing-animation:not(.active) .lightbox-image-container img{animation:none}.wp-lightbox-overlay.zoom.show-closing-animation:not(.active) .scrim{animation:turn-off-visibility .4s forwards}}@keyframes show-content-image{0%{visibility:hidden}99%{visibility:hidden}to{visibility:visible}}@keyframes turn-on-visibility{0%{opacity:0}to{opacity:1}}@keyframes turn-off-visibility{0%{opacity:1;visibility:visible}99%{opacity:0;visibility:visible}to{opacity:0;visibility:hidden}}@keyframes lightbox-zoom-in{0%{transform:translate(calc((-100vw + var(--wp--lightbox-scrollbar-width))/2 + var(--wp--lightbox-initial-left-position)),calc(-50vh + var(--wp--lightbox-initial-top-position))) scale(var(--wp--lightbox-scale))}to{transform:translate(-50%,-50%) scale(1)}}@keyframes lightbox-zoom-out{0%{transform:translate(-50%,-50%) scale(1);visibility:visible}99%{visibility:visible}to{transform:translate(calc((-100vw + var(--wp--lightbox-scrollbar-width))/2 + var(--wp--lightbox-initial-left-position)),calc(-50vh + var(--wp--lightbox-initial-top-position))) scale(var(--wp--lightbox-scale));visibility:hidden}}
+/*# sourceURL=https://journal.classiccars.com/wp-includes/blocks/image/style.min.css */
+</style>
+<style id="wp-block-paragraph-inline-css">
+.is-small-text{font-size:.875em}.is-regular-text{font-size:1em}.is-large-text{font-size:2.25em}.is-larger-text{font-size:3em}.has-drop-cap:not(:focus):first-letter{float:left;font-size:8.4em;font-style:normal;font-weight:100;line-height:.68;margin:.05em .1em 0 0;text-transform:uppercase}body.rtl .has-drop-cap:not(:focus):first-letter{float:none;margin-left:.1em}p.has-drop-cap.has-background{overflow:hidden}:root :where(p.has-background){padding:1.25em 2.375em}:where(p.has-text-color:not(.has-link-color)) a{color:inherit}p.has-text-align-left[style*="writing-mode:vertical-lr"],p.has-text-align-right[style*="writing-mode:vertical-rl"]{rotate:180deg}
+/*# sourceURL=https://journal.classiccars.com/wp-includes/blocks/paragraph/style.min.css */
+</style>
+
+<style id="classic-theme-styles-inline-css">
+/*! This file is auto-generated */
+.wp-block-button__link{color:#fff;background-color:#32373c;border-radius:9999px;box-shadow:none;text-decoration:none;padding:calc(.667em + 2px) calc(1.333em + 2px);font-size:1.125em}.wp-block-file__button{background:#32373c;color:#fff;text-decoration:none}
+/*# sourceURL=/wp-includes/css/classic-themes.min.css */
+</style>
+
+<link rel='stylesheet' id='metaslider-blocks-editor-css-css' href='/wp-content/plugins/ml-slider/admin/assets/dist/css/editor-block.css?ver=3.114.0' media='all' property='stylesheet' />
+<style id="global-styles-inline-css">
+:root{--wp--preset--aspect-ratio--square: 1;--wp--preset--aspect-ratio--4-3: 4/3;--wp--preset--aspect-ratio--3-4: 3/4;--wp--preset--aspect-ratio--3-2: 3/2;--wp--preset--aspect-ratio--2-3: 2/3;--wp--preset--aspect-ratio--16-9: 16/9;--wp--preset--aspect-ratio--9-16: 9/16;--wp--preset--color--black: #000000;--wp--preset--color--cyan-bluish-gray: #abb8c3;--wp--preset--color--white: #ffffff;--wp--preset--color--pale-pink: #f78da7;--wp--preset--color--vivid-red: #cf2e2e;--wp--preset--color--luminous-vivid-orange: #ff6900;--wp--preset--color--luminous-vivid-amber: #fcb900;--wp--preset--color--light-green-cyan: #7bdcb5;--wp--preset--color--vivid-green-cyan: #00d084;--wp--preset--color--pale-cyan-blue: #8ed1fc;--wp--preset--color--vivid-cyan-blue: #0693e3;--wp--preset--color--vivid-purple: #9b51e0;--wp--preset--gradient--vivid-cyan-blue-to-vivid-purple: linear-gradient(135deg,rgb(6,147,227) 0%,rgb(155,81,224) 100%);--wp--preset--gradient--light-green-cyan-to-vivid-green-cyan: linear-gradient(135deg,rgb(122,220,180) 0%,rgb(0,208,130) 100%);--wp--preset--gradient--luminous-vivid-amber-to-luminous-vivid-orange: linear-gradient(135deg,rgb(252,185,0) 0%,rgb(255,105,0) 100%);--wp--preset--gradient--luminous-vivid-orange-to-vivid-red: linear-gradient(135deg,rgb(255,105,0) 0%,rgb(207,46,46) 100%);--wp--preset--gradient--very-light-gray-to-cyan-bluish-gray: linear-gradient(135deg,rgb(238,238,238) 0%,rgb(169,184,195) 100%);--wp--preset--gradient--cool-to-warm-spectrum: linear-gradient(135deg,rgb(74,234,220) 0%,rgb(151,120,209) 20%,rgb(207,42,186) 40%,rgb(238,44,130) 60%,rgb(251,105,98) 80%,rgb(254,248,76) 100%);--wp--preset--gradient--blush-light-purple: linear-gradient(135deg,rgb(255,206,236) 0%,rgb(152,150,240) 100%);--wp--preset--gradient--blush-bordeaux: linear-gradient(135deg,rgb(254,205,165) 0%,rgb(254,45,45) 50%,rgb(107,0,62) 100%);--wp--preset--gradient--luminous-dusk: linear-gradient(135deg,rgb(255,203,112) 0%,rgb(199,81,192) 50%,rgb(65,88,208) 100%);--wp--preset--gradient--pale-ocean: linear-gradient(135deg,rgb(255,245,203) 0%,rgb(182,227,212) 50%,rgb(51,167,181) 100%);--wp--preset--gradient--electric-grass: linear-gradient(135deg,rgb(202,248,128) 0%,rgb(113,206,126) 100%);--wp--preset--gradient--midnight: linear-gradient(135deg,rgb(2,3,129) 0%,rgb(40,116,252) 100%);--wp--preset--font-size--small: 13px;--wp--preset--font-size--medium: 20px;--wp--preset--font-size--large: 36px;--wp--preset--font-size--x-large: 42px;--wp--preset--spacing--20: 0.44rem;--wp--preset--spacing--30: 0.67rem;--wp--preset--spacing--40: 1rem;--wp--preset--spacing--50: 1.5rem;--wp--preset--spacing--60: 2.25rem;--wp--preset--spacing--70: 3.38rem;--wp--preset--spacing--80: 5.06rem;--wp--preset--shadow--natural: 6px 6px 9px rgba(0, 0, 0, 0.2);--wp--preset--shadow--deep: 12px 12px 50px rgba(0, 0, 0, 0.4);--wp--preset--shadow--sharp: 6px 6px 0px rgba(0, 0, 0, 0.2);--wp--preset--shadow--outlined: 6px 6px 0px -3px rgb(255, 255, 255), 6px 6px rgb(0, 0, 0);--wp--preset--shadow--crisp: 6px 6px 0px rgb(0, 0, 0);}.wp-block-button{--wp--preset--dimension--25: 25%;--wp--preset--dimension--50: 50%;--wp--preset--dimension--75: 75%;--wp--preset--dimension--100: 100%;}:where(body) { margin: 0; }:where(.is-layout-flex){gap: 0.5em;}:where(.is-layout-grid){gap: 0.5em;}body .is-layout-flex{display: flex;}.is-layout-flex{flex-wrap: wrap;align-items: center;}.is-layout-flex > :is(*, div){margin: 0;}body .is-layout-grid{display: grid;}.is-layout-grid > :is(*, div){margin: 0;}body{padding-top: 0px;padding-right: 0px;padding-bottom: 0px;padding-left: 0px;}:root :where(.wp-element-button, .wp-block-button__link){background-color: #32373c;border-width: 0;color: #fff;font-family: inherit;font-size: inherit;font-style: inherit;font-weight: inherit;letter-spacing: inherit;line-height: inherit;padding-top: calc(0.667em + 2px);padding-right: calc(1.333em + 2px);padding-bottom: calc(0.667em + 2px);padding-left: calc(1.333em + 2px);text-decoration: none;text-transform: inherit;}.has-black-color{color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-color{color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-color{color: var(--wp--preset--color--white) !important;}.has-pale-pink-color{color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-color{color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-color{color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-color{color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-color{color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-color{color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-color{color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-color{color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-color{color: var(--wp--preset--color--vivid-purple) !important;}.has-black-background-color{background-color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-background-color{background-color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-background-color{background-color: var(--wp--preset--color--white) !important;}.has-pale-pink-background-color{background-color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-background-color{background-color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-background-color{background-color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-background-color{background-color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-background-color{background-color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-background-color{background-color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-background-color{background-color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-background-color{background-color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-background-color{background-color: var(--wp--preset--color--vivid-purple) !important;}.has-black-border-color{border-color: var(--wp--preset--color--black) !important;}.has-cyan-bluish-gray-border-color{border-color: var(--wp--preset--color--cyan-bluish-gray) !important;}.has-white-border-color{border-color: var(--wp--preset--color--white) !important;}.has-pale-pink-border-color{border-color: var(--wp--preset--color--pale-pink) !important;}.has-vivid-red-border-color{border-color: var(--wp--preset--color--vivid-red) !important;}.has-luminous-vivid-orange-border-color{border-color: var(--wp--preset--color--luminous-vivid-orange) !important;}.has-luminous-vivid-amber-border-color{border-color: var(--wp--preset--color--luminous-vivid-amber) !important;}.has-light-green-cyan-border-color{border-color: var(--wp--preset--color--light-green-cyan) !important;}.has-vivid-green-cyan-border-color{border-color: var(--wp--preset--color--vivid-green-cyan) !important;}.has-pale-cyan-blue-border-color{border-color: var(--wp--preset--color--pale-cyan-blue) !important;}.has-vivid-cyan-blue-border-color{border-color: var(--wp--preset--color--vivid-cyan-blue) !important;}.has-vivid-purple-border-color{border-color: var(--wp--preset--color--vivid-purple) !important;}.has-vivid-cyan-blue-to-vivid-purple-gradient-background{background: var(--wp--preset--gradient--vivid-cyan-blue-to-vivid-purple) !important;}.has-light-green-cyan-to-vivid-green-cyan-gradient-background{background: var(--wp--preset--gradient--light-green-cyan-to-vivid-green-cyan) !important;}.has-luminous-vivid-amber-to-luminous-vivid-orange-gradient-background{background: var(--wp--preset--gradient--luminous-vivid-amber-to-luminous-vivid-orange) !important;}.has-luminous-vivid-orange-to-vivid-red-gradient-background{background: var(--wp--preset--gradient--luminous-vivid-orange-to-vivid-red) !important;}.has-very-light-gray-to-cyan-bluish-gray-gradient-background{background: var(--wp--preset--gradient--very-light-gray-to-cyan-bluish-gray) !important;}.has-cool-to-warm-spectrum-gradient-background{background: var(--wp--preset--gradient--cool-to-warm-spectrum) !important;}.has-blush-light-purple-gradient-background{background: var(--wp--preset--gradient--blush-light-purple) !important;}.has-blush-bordeaux-gradient-background{background: var(--wp--preset--gradient--blush-bordeaux) !important;}.has-luminous-dusk-gradient-background{background: var(--wp--preset--gradient--luminous-dusk) !important;}.has-pale-ocean-gradient-background{background: var(--wp--preset--gradient--pale-ocean) !important;}.has-electric-grass-gradient-background{background: var(--wp--preset--gradient--electric-grass) !important;}.has-midnight-gradient-background{background: var(--wp--preset--gradient--midnight) !important;}.has-small-font-size{font-size: var(--wp--preset--font-size--small) !important;}.has-medium-font-size{font-size: var(--wp--preset--font-size--medium) !important;}.has-large-font-size{font-size: var(--wp--preset--font-size--large) !important;}.has-x-large-font-size{font-size: var(--wp--preset--font-size--x-large) !important;}
+/*# sourceURL=global-styles-inline-css */
+</style>
+
+<link rel='stylesheet' id='app_service_email-css' href='/wp-content/plugins/app_service_email/public/css/app_service_email-public.css?ver=1.1.0' media='all' />
+<link rel='stylesheet' id='ml-lightgallery-css-css' href='/wp-content/plugins/ml-slider-lightbox/assets/css/lightgallery.min.css?ver=2.39.0' media='all' />
+<link rel='stylesheet' id='lightgallery-video-css-css' href='/wp-content/plugins/ml-slider-lightbox/assets/css/lg-video.css?ver=2.39.0' media='all' />
+<link rel='stylesheet' id='lightgallery-thumbnail-css-css' href='/wp-content/plugins/ml-slider-lightbox/assets/css/lg-thumbnail.css?ver=2.39.0' media='all' />
+<link rel='stylesheet' id='ml-lightbox-public-css-css' href='/wp-content/plugins/ml-slider-lightbox/assets/css/ml-lightbox-public.css?ver=1794987838' media='all' />
+<style id="ml-lightbox-public-css-inline-css">
+
+            :root {
+                --ml-lightbox-arrow-color: #ffffff !important;
+                --ml-lightbox-arrow-hover-color: #000000 !important;
+                --ml-lightbox-close-icon-color: #ffffff !important;
+                --ml-lightbox-close-icon-hover-color: #000000 !important;
+                --ml-lightbox-toolbar-icon-color: #ffffff !important;
+                --ml-lightbox-toolbar-icon-hover-color: #000000 !important;
+                --ml-lightbox-thumbnail-border-color: #ffffff !important;
+                --ml-lightbox-thumbnail-border-hover-color: #dd6923 !important;
+            }
+
+            .lg-backdrop {
+                background-color: #000000 !important;
+                opacity: 0.9 !important;
+            }
+
+            .lg-outer .lg-thumb-outer {
+                background-color: #000000 !important;
+                opacity: 0.9 !important;
+            }
+
+            .lg-outer .lg-prev,
+            .lg-outer .lg-next {
+                background-color: #000000 !important;
+                color: var(--ml-lightbox-arrow-color) !important;
+            }
+
+            .lg-outer .lg-prev:hover,
+            .lg-outer .lg-next:hover {
+                background-color: #f0f0f0 !important;
+                color: var(--ml-lightbox-arrow-hover-color) !important;
+            }
+
+            .lg-outer .lg-toolbar > .lg-icon:not(.lg-close),
+            .lg-outer .lg-counter {
+                background-color: #000000 !important;
+                color: var(--ml-lightbox-toolbar-icon-color) !important;
+            }
+
+            .lg-outer .lg-toolbar > .lg-icon:not(.lg-close):hover,
+            .lg-outer .lg-counter:hover {
+                background-color: #f0f0f0 !important;
+                color: var(--ml-lightbox-toolbar-icon-hover-color) !important;
+            }
+
+            .lg-outer .lg-close {
+                background-color: #000000 !important;
+                color: var(--ml-lightbox-close-icon-color) !important;
+            }
+
+            .lg-outer .lg-close:hover {
+                background-color: #f0f0f0 !important;
+                color: var(--ml-lightbox-close-icon-hover-color) !important;
+            }
+
+            .ml-lightbox-button,
+            .widget .ml-lightbox-enabled a.ml-lightbox-button {
+                background-color: #000000 !important;
+                color: #ffffff !important;
+            }
+
+            .ml-lightbox-button:hover,
+            .ml-lightbox-button:focus {
+                background-color: #f0f0f0 !important;
+                color: #000000 !important;
+            }
+
+            .ml-lightbox-button:has(.ml-lightbox-icon) {
+                background-color: #000000 !important;
+            }
+
+            .ml-lightbox-button:has(.ml-lightbox-icon):hover,
+            .ml-lightbox-button:has(.ml-lightbox-icon):focus {
+                background-color: #f0f0f0 !important;
+            }
+
+            .ml-lightbox-button .ml-lightbox-icon {
+                color: #ffffff !important;
+            }
+
+            .ml-lightbox-button:hover .ml-lightbox-icon,
+            .ml-lightbox-button:focus .ml-lightbox-icon {
+                color: #000000 !important;
+            }
+            .ml-lightbox-button,
+            .widget .ml-lightbox-enabled a.ml-lightbox-button {
+                top: calc(10px + var(--ml-corner-inset, 0px)) !important;
+                left: auto !important;
+                right: calc(10px + var(--ml-corner-inset, 0px)) !important;
+                bottom: auto !important;
+            }
+
+            .lg-progress-bar .lg-progress {
+                background-color: #a90707 !important;
+            }
+
+        
+                .post-type-page .ml-lightbox-button,
+                .post-type-page .ml-lightbox-overlay,
+                .post-type-page .ml-video-overlay,
+                .ml-lightbox-excluded [id*="page"] .ml-lightbox-button,
+                .ml-lightbox-excluded [id*="page"] .ml-lightbox-overlay,
+                .ml-lightbox-excluded [id*="page"] .ml-video-overlay,
+                .post-type-acf-post-type .ml-lightbox-button,
+                .post-type-acf-post-type .ml-lightbox-overlay,
+                .post-type-acf-post-type .ml-video-overlay,
+                .ml-lightbox-excluded [id*="acf-post-type"] .ml-lightbox-button,
+                .ml-lightbox-excluded [id*="acf-post-type"] .ml-lightbox-overlay,
+                .ml-lightbox-excluded [id*="acf-post-type"] .ml-video-overlay {
+                    display: none !important;
+                }
+                
+/*# sourceURL=ml-lightbox-public-css-inline-css */
+</style>
+<link rel='stylesheet' id='seek-pro-style-css' href='/wp-content/themes/seek-pro/style.css?ver=7.1.4' media='all' />
+<link rel='stylesheet' id='child-style-css' href='/wp-content/themes/seek-pro-child/style.css?ver=7.1.4' media='all' />
+<link rel='stylesheet' id='seek-google-fonts-css' href='https://fonts.googleapis.com/css?family=Poppins:300,400,500,600,700|Raleway:400,400i,600,600i,700&#038;display=swap' media='all' />
+<link rel='stylesheet' id='font-awesome-css' href='/wp-content/themes/seek-pro/assets/libraries/font-awesome/css/font-awesome.min.css?ver=7.1.4' media='all' />
+<link rel='stylesheet' id='slick-css' href='/wp-content/themes/seek-pro/assets/libraries/slick/css/slick.css?ver=7.1.4' media='all' />
+<link rel='stylesheet' id='magnific-css' href='/wp-content/themes/seek-pro/assets/libraries/magnific/css/magnific-popup.css?ver=7.1.4' media='all' />
+<link rel='stylesheet' id='seek-style-css' href='/wp-content/themes/seek-pro-child/style.css?ver=7.1.4' media='all' />
+<script id="jquery-core-js" src="https://journal.classiccars.com/wp-includes/js/jquery/jquery.min.js?ver=3.7.1"></script>
+<script id="jquery-core-js-after">
+window.metaslider_jQuery = window.jQuery;
+//# sourceURL=jquery-core-js-after
+</script>
+<script id="jquery-migrate-js" src="https://journal.classiccars.com/wp-includes/js/jquery/jquery-migrate.min.js?ver=3.4.1"></script>
+<script id="app_service_email-js" src="/wp-content/plugins/app_service_email/public/js/app_service_email-public.js?ver=1.1.0"></script>
+<link rel="https://api.w.org/" href="https://journal.classiccars.com/wp-json/" /><link rel="alternate" title="JSON" type="application/json" href="https://journal.classiccars.com/wp-json/wp/v2/posts/447551" /><link rel="EditURI" type="application/rsd+xml" title="RSD" href="https://journal.classiccars.com/xmlrpc.php?rsd" />
+<meta name="generator" content="WordPress 7.1.4" />
+<link rel='shortlink' href='https://journal.classiccars.com/?p=447551' />
+		<style type="text/css">
+					.site-title,
+			.site-description {
+				position: absolute;
+				clip: rect(1px, 1px, 1px, 1px);
+			}
+				</style>
+		<link rel="icon" href="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/08/cropped-Journal-Circle-Logo-32x32.webp" sizes="32x32" />
+<link rel="icon" href="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/08/cropped-Journal-Circle-Logo-192x192.webp" sizes="192x192" />
+<link rel="apple-touch-icon" href="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/08/cropped-Journal-Circle-Logo-180x180.webp" />
+<meta name="msapplication-TileImage" content="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/08/cropped-Journal-Circle-Logo-270x270.webp" />
+<style id="wp-custom-css">
+/* GLOBAL */
+.desktop div.twp-nav-menu > ul > li a {
+	font-size:18px !important;
+}
+
+.archive-thumbnail img {
+	margin-top: 20px;
+	margin-bottom:8px;
+}
+
+#privacy-policy h4 {
+	font-size: 18px;
+    text-transform: uppercase !important;
+    color: #821213;
+}
+
+.privacy-info {
+	background-color: #000000 !important;
+    color: #ffffff !important;
+    text-align: center !important;
+	padding:6px !important;
+	margin-top: -1px;
+    margin-bottom: -1px;
+}
+
+.priv-link {
+	color:#821213 !important;
+	padding:0 !important;
+	border:0 !important;
+}
+
+.privacy-policy {
+	background-color: #000000 !important;
+    color: #ffffff !important;
+    text-align: center !important;
+	padding:6px !important;
+	margin-top: -1px;
+    margin-bottom: -1px;
+}
+
+.twp-topbar-content-left.twp-float-left.clearfix {
+	width:100% !important;
+}
+
+/* HOMEPAGE */
+
+.twp-full-post .twp-wrapper.twp-overlay.twp-w-100::before {
+	background-color:rgb(0,0,0,0.6) !important;
+}
+
+.twp-full-post .twp-wrapper.twp-overlay.twp-w-100 .twp-post-title a, .twp-full-post .twp-wrapper.twp-overlay.twp-w-100 .twp-post-date, .twp-full-post .twp-wrapper.twp-overlay.twp-w-100 .twp-author-caption {
+	color:#ffffff !important;
+}
+
+#third-col-half {
+	display:none !important;
+}
+
+.twp-banner-post-section {
+	overflow:hidden !important;
+}
+
+.twp-post-date {
+	font-weight:400 !important;
+}
+
+/* SEARCH PAGES */
+
+.page-title::before {
+	background-color:#821213 !important;
+}
+
+@media (max-width:767px) {
+	#first-col-half {
+		display:none !important;
+	}
+	
+	#third-col-half {
+		display:block !important;
+	}
+}
+
+/* POSTS PAGES */
+
+.twp-article-post {
+	box-shadow:none !important;
+}
+
+.twp-article-post .entry-content figcaption {
+	font-weight: 400 !important;
+    font-size: 12px !important;
+    font-style: italic !important;
+    margin-top: -15px !important;
+    text-align: left !important;
+}
+
+/* ADS */
+
+.footer-sticky-ad {
+		position: fixed !important;
+}
+</style>
+	
+	<style>
+		#dark-mode-logo {
+			display:none;
+		}
+		
+		.journal-dark-logo {
+			width:480px;
+		}
+		
+		#fs-sticky-footer {
+			z-index:10 !important;
+		}
+		
+		#onetrust-consent-sdk {
+			z-index: 1000000000000 !important;
+   	 		position: relative !important;
+		}
+	</style>
+	<script>
+		jQuery(document).ready(function($){
+			if ($("html").hasClass("night-mode")) {
+					$('#light-mode-logo').css('display', 'none');
+					$('#dark-mode-logo').css('display', 'block');
+					$('.twp-site-branding.data-bg.clearfix').css('background-color', '#000000');
+			} else {
+					$('#light-mode-logo').css('display', 'block');
+					$('#dark-mode-logo').css('display', 'none');
+					$('.twp-site-branding.data-bg.clearfix').css('background-color', '#ffffff');
+			}
+			
+			$("#night-mode").click(function(){
+				if ($("html").hasClass("night-mode")) {
+					$('#light-mode-logo').css('display', 'none');
+					$('#dark-mode-logo').css('display', 'block');
+					$('.twp-site-branding.data-bg.clearfix').css('background-color', '#000000');
+				} else {
+					$('#light-mode-logo').css('display', 'block');
+					$('#dark-mode-logo').css('display', 'none');
+					$('.twp-site-branding.data-bg.clearfix').css('background-color', '#ffffff');
+				}
+			});
+			
+			/*$('.twp-ticket-pin-slider .slick-track').slick({
+			  autoplaySpeed: 8000,
+			});*/
+		});
+	</script>
+</head>
+
+<body class="wp-singular post-template-default single single-post postid-447551 single-format-standard wp-custom-logo wp-theme-seek-pro wp-child-theme-seek-pro-child ml-lightbox-included metaslider-plugin no-sidebar sticky-header right-sidebar full-width">
+	
+	<!-- Intently Script 
+	<script>
+		(function(s,m,a,r,t){
+		if(s.hasOwnProperty("$smcInstall"))return!1;s.$smcInstall=1;
+		s[r]=s[r]||[];var f=m.getElementsByTagName(a)[0],j=m.createElement(a),dl=r!='dataLayer'?'&r='+r:'';
+		j.async=true;j.src='//smct.co/tm/?t='+t+dl;f.parentNode.insertBefore(j,f);
+		})(window,document,'script','dataLayer','journal.classiccars.com');
+	</script> -->
+
+	<div id="page" class="site">
+	<a class="skip-link screen-reader-text" href="#content">Skip to content</a>
+	<header id="masthead" class="site-header">
+							<div class="twp-topbar clearfix">
+				<div class="twp-topbar-content-left twp-float-left clearfix">
+											<div class="twp-current-date twp-float-left">
+							Tuesday, Dec 15, 2026						</div>
+																													<div class="twp-title twp-title-with-arrow twp-title-primary twp-float-left">
+								Latest Articles							</div>
+																		<div class="twp-breaking-news-section">
+															<div class="twp-ticket-pin-slider clearfix"  data-slick='{"rtl": false}'>
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Pick of the Day: Big-block 1968 Ford Mustang Hardtop" href="https://journal.classiccars.com/2026/12/15/pick-of-the-day-big-block-1968-ford-mustang-hardtop/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1968-ford-mustang-front-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/15/pick-of-the-day-big-block-1968-ford-mustang-hardtop/">Pick of the Day: Big-block 1968 Ford Mustang Hardtop</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Gallet Multichron Pilot Ford Bronco is Ready for Time Off-road" href="https://journal.classiccars.com/2026/12/14/gallet-multichron-pilot-ford-bronco-is-ready-for-time-off-road/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/Gallet-Multichron-Pilot-Ford-Bronco-1-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/14/gallet-multichron-pilot-ford-bronco-is-ready-for-time-off-road/">Gallet Multichron Pilot Ford Bronco is Ready for Time Off-road</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="New Nissan Skyline to Make Grand Entrance in Spring 2027" href="https://journal.classiccars.com/2026/12/14/new-nissan-skyline-to-make-grand-entrance-in-spring-2027/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/2028-nissan-skyline-header-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/14/new-nissan-skyline-to-make-grand-entrance-in-spring-2027/">New Nissan Skyline to Make Grand Entrance in Spring 2027</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="This 1969 Shelby GT500 was Special-Ordered Gold-on-Gold" href="https://journal.classiccars.com/2026/12/14/this-1969-shelby-gt500-was-special-ordered-gold-on-gold/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1969-shelby-gt500-gold-muscle-car-campy-front-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/14/this-1969-shelby-gt500-was-special-ordered-gold-on-gold/">This 1969 Shelby GT500 was Special-Ordered Gold-on-Gold</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Photo Gallery: Can You Identify the Cars in These Old Pics?" href="https://journal.classiccars.com/2026/12/14/photo-gallery-can-you-identify-the-cars-in-these-old-pics/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/Vintage-Utah-Photo-3-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/14/photo-gallery-can-you-identify-the-cars-in-these-old-pics/">Photo Gallery: Can You Identify the Cars in These Old Pics?</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="2027 BMW M 1000 RS Limited-Edition Superbike Limited to 1,000 Units Worldwide" href="https://journal.classiccars.com/2026/12/14/2027-bmw-m-1000-rs-limited-edition-superbike-limited-to-1000-units-worldwide/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/2027-bmw-m-1000-rs-motorcycle-lead-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/14/2027-bmw-m-1000-rs-limited-edition-superbike-limited-to-1000-units-worldwide/">2027 BMW M 1000 RS Limited-Edition Superbike Limited to 1,000 Units Worldwide</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Pick of the Day: 2006 Chrysler Crossfire Limited" href="https://journal.classiccars.com/2026/12/14/pick-of-the-day-2006-chrysler-crossfire-limited/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/2006-Chrysler-Crossfire-4-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/14/pick-of-the-day-2006-chrysler-crossfire-limited/">Pick of the Day: 2006 Chrysler Crossfire Limited</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Dodge Charges Back into NASCAR Cup Series Field Under Kaulig Racing" href="https://journal.classiccars.com/2026/12/13/dodge-charges-back-into-nascar-cup-series-field-under-kaulig-racing/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/2027-dodge-charger-srt-nascar-front-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/13/dodge-charges-back-into-nascar-cup-series-field-under-kaulig-racing/">Dodge Charges Back into NASCAR Cup Series Field Under Kaulig Racing</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Have You Ever Decoded a Car’s Build Sheet?" href="https://journal.classiccars.com/2026/12/13/have-you-ever-decoded-a-cars-build-sheet/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/Build-Sheet-8-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/13/have-you-ever-decoded-a-cars-build-sheet/">Have You Ever Decoded a Car’s Build Sheet?</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Volkswagen Group Offers Employees More Than $50,000 to Resign" href="https://journal.classiccars.com/2026/12/13/volkswagen-group-offers-employees-more-than-50000-to-resign/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/Volkswagen-hannover-germany-plant-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/13/volkswagen-group-offers-employees-more-than-50000-to-resign/">Volkswagen Group Offers Employees More Than $50,000 to Resign</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Pick of the Day: 1955 Chevrolet Bel Air Sport Coupe" href="https://journal.classiccars.com/2026/12/13/pick-of-the-day-1955-chevrolet-bel-air-sport-coupe/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1955-Chevrolet-Bel-Air-1-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/13/pick-of-the-day-1955-chevrolet-bel-air-sport-coupe/">Pick of the Day: 1955 Chevrolet Bel Air Sport Coupe</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																		<div class="twp-ticket-pin">
+                                        <div class="ticket-pin-wrapper">
+                                            <div class="twp-image-section">
+                                                <a alt="Car Connections: Porsche, Ford, and Cord" href="https://journal.classiccars.com/2026/12/12/car-connections-porsche-ford-and-cord/" class="data-bg d-block" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/Porsche-911-Mintgreen-2-150x150.webp"></a>
+                                            </div>
+                                            <div class="twp-articles-title">
+                                                <a href="https://journal.classiccars.com/2026/12/12/car-connections-porsche-ford-and-cord/">Car Connections: Porsche, Ford, and Cord</a>
+                                            </div>
+										</div>
+									</div><!--/twp-ticket-pin-->
+																	</div><!--/twp-ticket-pin-slider-->
+													</div><!--/twp-breaking-news-section-->
+									</div><!--/twp-topbar-content-left-->
+											
+							</div><!--/twp-topbar-->
+						<div class="twp-site-branding data-bg clearfix " data-background="">
+			<div class="container">
+				<div class="twp-wrapper">
+					<div class="twp-logo">
+						<div id="light-mode-logo" class="twp-image-wrapper"><a href="https://journal.classiccars.com/" class="custom-logo-link" rel="home"><img width="428" height="175" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20428%20175%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2024/11/cropped-the-classiccars.com-journal-logo-673e61275f53a.png" class="custom-logo lazy" alt="The ClassicCars.com Journal" decoding="async" fetchpriority="high" /></a></div>
+						<div id="dark-mode-logo" class="twp-image-wrapper"><img class="journal-dark-logo lazy" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journaldev/2024/09/the-journal-dark-logo.jpg"></div>
+															<p class="site-title"><a href="https://journal.classiccars.com/" rel="home">The ClassicCars.com Journal</a></p>
+																				<p class="site-description">Your daily dose of steel, rubber and soul</p>
+											</div>
+				</div>
+			</div>
+			
+		</div><!-- .site-branding -->
+
+		<nav id="site-navigation" class="twp-navigation">
+			<div class="twp-nav-menu-section">
+				<div class="container">
+					<div class="twp-row twp-wrapper">
+						<div class="twp-menu-section desktop twp-d-flex">
+							<div class="twp-nav-menu"><ul id="primary-menu" class="twp-nav-menu"><li class="brand-home"><a title="Home" href="https://journal.classiccars.com"><span class='fa fa-home'></span></a></li><li id="menu-item-119230" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-119230"><a href="/">Home</a></li>
+<li id="menu-item-224804" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-224804"><a href="https://journal.classiccars.com/category/events/">News and Events</a></li>
+<li id="menu-item-108655" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-108655"><a href="https://journal.classiccars.com/category/media/">Media</a></li>
+<li id="menu-item-108664" class="car-culture-header menu-item menu-item-type-taxonomy menu-item-object-category menu-item-108664"><a href="https://journal.classiccars.com/category/car-culture/">Car Culture</a></li>
+<li id="menu-item-434220" class="menu-item menu-item-type-taxonomy menu-item-object-category current-post-ancestor current-menu-parent current-post-parent menu-item-434220"><a href="https://journal.classiccars.com/category/pick-of-the-day/">Pick of the Day</a></li>
+<li id="menu-item-317370" class="menu-item menu-item-type-taxonomy menu-item-object-category menu-item-317370"><a href="https://journal.classiccars.com/category/product-showcase/">Product Showcase</a></li>
+</ul></div>							<div class="twp-menu-icon-section">
+								<div class="twp-menu-icon twp-menu-icon-white" id="twp-menu-icon">
+									<span></span>
+								</div>
+							</div>
+						</div>
+						<div class="twp-site-features">
+															<!-- dark and light -->
+								<div class="theme-mode header-theme-mode"></div>
+																						<div class="twp-trending" id="nav-latest-news">
+									<i class="fa fa-flash"></i>
+								</div>
+																						<div class="twp-search" id="search">
+									<i class="fa fa-search"></i>
+								</div>
+													</div>
+					</div>
+				</div>
+									<div class="twp-progress-bar" id="progressbar">
+					</div>
+							</div>
+			<div class="twp-search-field-section" id="search-field">
+				<div class="container">
+					<div class="twp-search-field-wrapper">
+						<div class="twp-search-field">
+							<form role="search" method="get" class="search-form" action="https://journal.classiccars.com/">
+				<label>
+					<span class="screen-reader-text">Search for:</span>
+					<input type="search" class="search-field" placeholder="Search &hellip;" value="" name="s" />
+				</label>
+				<input type="submit" class="search-submit" value="Search" />
+			</form>						</div>
+						<div class="twp-close-icon-section">
+							<span class="twp-close-icon" id="search-close">
+								<span></span>
+								<span></span>
+							</span>
+						</div>
+					</div>
+
+				</div>
+			</div>
+			<!-- trending news section -->
+							<div class="twp-article-list" id="nav-latest-news-field">
+					<div class="container">
+														<header class="twp-article-header">
+									<h3>
+										Trending Now									</h3>
+									<div class="twp-close-icon-section">
+										<span class="twp-close-icon" id="latest-news-close">
+											<span></span>
+											<span></span>
+										</span>
+									</div>
+								</header>
+								<div class="twp-row">
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												1											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/15/pick-of-the-day-big-block-1968-ford-mustang-hardtop/">Pick of the Day: Big-block 1968 Ford Mustang Hardtop</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        2 hours ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												2											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/14/gallet-multichron-pilot-ford-bronco-is-ready-for-time-off-road/">Gallet Multichron Pilot Ford Bronco is Ready for Time Off-road</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        17 hours ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												3											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/14/new-nissan-skyline-to-make-grand-entrance-in-spring-2027/">New Nissan Skyline to Make Grand Entrance in Spring 2027</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        17 hours ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												4											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/14/this-1969-shelby-gt500-was-special-ordered-gold-on-gold/">This 1969 Shelby GT500 was Special-Ordered Gold-on-Gold</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        19 hours ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												5											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/14/photo-gallery-can-you-identify-the-cars-in-these-old-pics/">Photo Gallery: Can You Identify the Cars in These Old Pics?</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        21 hours ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												6											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/14/2027-bmw-m-1000-rs-limited-edition-superbike-limited-to-1000-units-worldwide/">2027 BMW M 1000 RS Limited-Edition Superbike Limited to 1,000 Units Worldwide</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        23 hours ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												7											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/14/pick-of-the-day-2006-chrysler-crossfire-limited/">Pick of the Day: 2006 Chrysler Crossfire Limited</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        1 day ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												8											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/13/dodge-charges-back-into-nascar-cup-series-field-under-kaulig-racing/">Dodge Charges Back into NASCAR Cup Series Field Under Kaulig Racing</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        2 days ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												9											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/13/have-you-ever-decoded-a-cars-build-sheet/">Have You Ever Decoded a Car’s Build Sheet?</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        2 days ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												10											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/13/volkswagen-group-offers-employees-more-than-50000-to-resign/">Volkswagen Group Offers Employees More Than $50,000 to Resign</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        2 days ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												11											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/13/pick-of-the-day-1955-chevrolet-bel-air-sport-coupe/">Pick of the Day: 1955 Chevrolet Bel Air Sport Coupe</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        2 days ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																											<!-- loop starts here -->
+									<div class="twp-col-4">
+										<div class="twp-article twp-article-border">
+											<div class="twp-units">
+												12											</div>
+											<div class="twp-description">
+												<h4><a href="https://journal.classiccars.com/2026/12/12/car-connections-porsche-ford-and-cord/">Car Connections: Porsche, Ford, and Cord</a></h4>
+												<div class="twp-author-meta">
+													
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        3 days ago        	</span>
+
+            												</div>
+											</div>
+
+										</div>
+									</div>
+																										</div>
+												</div>
+				</div><!--/latest-news-section-->
+							
+			<!-- main banner content -->
+		</nav><!-- #site-navigation -->
+	</header><!-- #masthead -->
+	<div id="sticky-nav-menu" style="height:1px;"></div>
+	<div class="twp-mobile-menu">
+		<div class="twp-mobile-close-icon">
+			<span class="twp-close-icon twp-close-icon-sm twp-close-icon-white twp-rotate-90" id="twp-mobile-close">
+				<span></span>
+				<span></span>
+			</span>
+		</div>
+	</div>
+	<div class="twp-body-overlay" id="overlay"></div>
+
+	<!-- breadcrums -->
+	
+
+        <div class="twp-breadcrumbs">
+            <div class="container">
+                <div role="navigation" aria-label="Breadcrumbs" class="breadcrumb-trail breadcrumbs" itemprop="breadcrumb"><ul class="trail-items" itemscope itemtype="http://schema.org/BreadcrumbList"><meta name="numberOfItems" content="5" /><meta name="itemListOrder" content="Ascending" /><li itemprop="itemListElement" itemscope itemtype="http://schema.org/ListItem" class="trail-item trail-begin"><a href="https://journal.classiccars.com/" rel="home" itemprop="item"><span itemprop="name">Home</span></a><meta itemprop="position" content="1" /></li><li itemprop="itemListElement" itemscope itemtype="http://schema.org/ListItem" class="trail-item"><a href="https://journal.classiccars.com/2026/" itemprop="item"><span itemprop="name">2026</span></a><meta itemprop="position" content="2" /></li><li itemprop="itemListElement" itemscope itemtype="http://schema.org/ListItem" class="trail-item"><a href="https://journal.classiccars.com/2026/12/" itemprop="item"><span itemprop="name">December</span></a><meta itemprop="position" content="3" /></li><li itemprop="itemListElement" itemscope itemtype="http://schema.org/ListItem" class="trail-item"><a href="https://journal.classiccars.com/2026/12/12/" itemprop="item"><span itemprop="name">12</span></a><meta itemprop="position" content="4" /></li><li itemprop="itemListElement" itemscope itemtype="http://schema.org/ListItem" class="trail-item trail-end"><a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" itemprop="item"><span itemprop="name">Pick of the Day: 1966 Jaguar XK-E OTS</span></a><meta itemprop="position" content="5" /></li></ul></div>            </div>
+        </div>
+
+
+    
+	<div id="content" class="site-content">	
+	<!-- Individual Post Styling -->
+	<style>
+		main.site-main {
+			width: 65% !important;
+			margin-left: 0.5% !important;
+			margin-right: 0.5% !important;
+			float: left !important;
+		}
+		
+		.sidebar-post {
+			width:30% !important;
+			margin-left:0.5% !important;
+			margin-right:0.5% !important;
+			margin-top:45px !important;
+			float:left !important;
+		}
+		
+		.sidebar-ad-1 {
+			width:100% !important;
+			max-width:320px !important;
+			margin:auto !important;
+			margin-bottom:30px !important;
+			display:block !important;
+		}
+		
+		.sidebar-ad-2 {
+			width:100% !important;
+			max-width:320px !important;
+			margin:auto !important;
+			margin-bottom:30px !important;
+			display:block !important;
+		}
+		
+		.sidebar-ad-3 {
+			width:100% !important;
+			max-width:320px !important;
+			margin:auto !important;
+			margin-bottom:30px !important;
+			display:block !important;
+		}
+		
+		.sidebar-ad-img {
+			width:100% !important;
+		}
+		
+		.sidebar-related-posts {
+			margin-bottom:40px !important;
+		}
+		
+		.entry-content img {
+			margin-top: 30px !important;
+    		margin-bottom: 20px !important;
+		}
+		
+		.entry-content p a {
+			color: #821213 !important;
+			font-weight: 800 !important;
+			text-decoration: underline !important;
+		}
+		
+		h1.entry-title {
+			font-size:37px !important;
+		}
+		
+		.akismet_comment_form_privacy_notice {
+			display:none !important;
+		}
+		
+		.post-featured-img {
+			margin-top:30px !important;
+			margin-bottom:20px !important;
+			width:100% !important;
+		}
+		
+		.post-tag-link {
+			background-color: #000000 !important;
+			color: #ffffff !important;
+			text-transform: uppercase !important;
+			margin-right: 5px !important;
+			padding: 5px !important;
+			font-size: 12px !important;
+			font-weight:bold !important;
+			display:inline-block !important;
+			margin-bottom:7px !important;
+		}
+		
+		.post-tags {
+			margin-top: 10px !important;
+			margin-bottom: 10px !important;
+			margin-left: 3px !important;
+		}
+		
+		.post-tag-link:hover {
+			background-color:#821213 !important;
+		}
+		
+		.twp-related-post .twp-image-section, .twp-related-post .twp-desc {
+			max-width:100% !important;
+			flex:100% !important;
+		}
+		
+		.post-author-meta {
+			overflow: hidden !important;
+			border-style: solid !important;
+			border-width: 0 !important;
+			border-color: #c9c9c9 !important;
+			padding: 10px !important;
+			box-shadow: 0 0 8px 0 #CFD8DC;
+		}
+		
+		.post-author-img {
+			width: 11% !important;
+    		float: left !important;
+		}
+		
+		.author-meta-name {
+			font-weight: bold !important;
+    		text-transform: uppercase !important;
+		}
+		
+		.author-meta-info {
+			font-size: 13px !important;
+		}
+		
+		.post-author-desc {
+			width: 81% !important;
+			float: left !important;
+			margin-left: 3% !important;
+		}
+		
+		.footer-sticky-ad {
+			display:none !important;
+		}
+		
+		.feat-image-caption {
+			font-weight: 400 !important;
+			font-size: 12px !important;
+			font-style: italic !important;
+			margin-top: -15px !important;
+			text-align: left !important;
+		}
+		
+		.post-half-img {
+			width: 49% !important;
+			float: left !important;
+			margin-left: 0.5% !important;
+			margin-right: 0.5% !important;
+			margin-bottom: 30px !important;
+		}
+		
+		@media (max-width:800px) {
+			main.site-main {
+				width:100% !important;
+				margin-left:0 !important;
+				margin-right:0 !important;
+			}
+			
+			.sidebar-post {
+				width:100% !important;
+				margin-left:0 !important;
+				margin-right:0 !important;
+			}
+		}
+	</style>
+	<script>
+		jQuery(document).ready(function($){
+			if ($("html").hasClass("night-mode")) {
+					$(".post-author-meta").css("box-shadow", "0 0 1px 0 #CFD8DC");
+			} else {
+					$(".post-author-meta").css("box-shadow", "0 0 8px 0 #CFD8DC");
+			}
+			
+			$("#night-mode").click(function(){
+				if ($("html").hasClass("night-mode")) {
+					$(".post-author-meta").css("box-shadow", "0 0 1px 0 #CFD8DC");
+				} else {
+					$(".post-author-meta").css("box-shadow", "0 0 8px 0 #CFD8DC");
+				}
+			});
+			
+			/*$('.wp-block-image.size-full a').click(function(){
+				if ($("body").hasClass("mfp-zoom-out-cur")) {
+					$('.mfp-bg').css('display','none');
+					$('.mfp-wrap').css('display','none');
+				} else {
+					$('.mfp-bg').css('display','none');
+					$('.mfp-wrap').css('display','none');
+				}
+			});*/
+		});
+	</script>
+
+	<div id="primary" class="content-area">
+		<main id="main" class="site-main">
+
+		
+
+<script>
+	jQuery(document).ready(function($){
+		$('#social-share-copy').click(function () {
+    		navigator.clipboard.writeText('https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/');
+		});
+		
+			if ($("html").hasClass("night-mode")) {
+					$("#social-sharing-light").css('display', 'none');
+					$("#social-sharing-dark").css('display', 'block');
+			} else {
+					$("#social-sharing-light").css('display', 'block');
+					$("#social-sharing-dark").css('display', 'none');
+			}
+		
+			$("#night-mode").click(function(){
+				if ($("html").hasClass("night-mode")) {
+					$("#social-sharing-light").css('display', 'none');
+					$("#social-sharing-dark").css('display', 'block');
+				} else {
+					$("#social-sharing-light").css('display', 'block');
+					$("#social-sharing-dark").css('display', 'none');
+				}
+			});	
+		});
+</script>
+
+<style>
+				.fs-iai {
+				display: none !important;
+			}
+	
+	.single-excerpt {
+		margin-bottom:25px !important;
+	}	
+	
+	.single-excerpt p {
+		border: none !important;
+    	font-size: 20px !important;
+    	padding: 0 !important;
+	}
+	
+	.hagerty-pod-ad {
+		margin-left:15px !important;
+		margin-top:50px !important;
+		display:none;
+	}
+	
+	.hagerty-pod-ad2 {
+		margin-left:15px !important;
+		margin-bottom:30px !important;
+		margin-top:20px !important;
+		display:none;
+	}
+    
+    .social-media-sharing {
+		width:100%;
+		margin-top:30px;
+		margin-bottom:20px;
+	}
+	
+	#social-sharing-dark {
+		display:none;
+		background-color:#000000;
+		padding: 10px;
+		width: 250px;
+		border-radius: 7px;
+	}
+	
+	#social-sharing-light {
+		background-color:#ffffff;	
+	}
+	
+	.social-share-icon {
+		width:40px;
+	}
+	
+	#social-share-text {
+		display:none;
+	}
+	
+	#x-social-icon .social-share-icon {
+		padding-top:2px;
+	}
+	
+	@media (max-width:800px) {
+		#social-share-text {
+			display:inline-block;
+		}
+		
+		#social-sharing-dark {
+			width: 295px;
+		}
+	}
+	
+	@media (max-width:700px) {
+		.hagerty-pod-ad {
+			margin-left:0 !important;
+			margin-top:0 !important;
+		}
+	}
+</style>
+
+<script>
+	jQuery(document).ready(function($){
+		console.log(28);
+		if (window.location.href.indexOf("pick-of-the-day") > -1) {
+			$('.hagerty-pod-ad').css('display', 'block');
+			$('.hagerty-pod-ad2').css('display', 'block');
+    	} else {
+			$('.hagerty-pod-ad').css('display', 'none');
+			$('.hagerty-pod-ad2').css('display', 'none');
+		}
+	});
+</script>
+
+<div class="hagerty-pod-ad" id="hagerty-pod-ad">
+	<a id="hagerty-top-post-ad" href="https://www.hagerty.com/insurance?utm_source=Journal&utm_medium=Banner&utm_campaign=HagertyPODBanner" target="_blank"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/01/PickOfDayHagerty-dark.jpg" alt="Hagerty Pick Of The Day Ad" class="hagerty-pod-ad-img lazy"></a>
+</div>
+
+<article id="post-447551" class="twp-article-post post-447551 post type-post status-publish format-standard has-post-thumbnail hentry category-featured-vehicles category-pick-of-the-day tag-1960s-cars tag-94873 tag-british-cars tag-classiccars-com tag-concours tag-jaguar-2 tag-jaguar-e-type tag-jaguar-xk-e tag-pick-of-the-day tag-restoration tag-roadsters">
+	<header class="entry-header">
+		<div class="twp-categories-with-bg twp-categories-with-bg-primary">
+		    <ul class="cat-links"><li>
+                             <a  href="https://journal.classiccars.com/category/featured-vehicles/" alt="View all posts in Featured Vehicles"> 
+                                 Featured Vehicles
+                             </a>
+                        </li><li>
+                             <a  href="https://journal.classiccars.com/category/pick-of-the-day/" alt="View all posts in Pick of the Day"> 
+                                 Pick of the Day
+                             </a>
+                        </li></ul>		</div>
+		<h1 class="entry-title">
+			<a href="" rel="bookmark">
+								Pick of the Day: 1966 Jaguar XK-E OTS			</a>
+		</h1>
+					<div class="single-excerpt">
+				<p>A top-notch concours-level restoration</p>
+			</div>
+				<div class="post-tags">
+			<a href='/tag/1960s-cars' class='post-tag-link'>1960s cars</a><a href='/tag/1966' class='post-tag-link'>1966</a><a href='/tag/british-cars' class='post-tag-link'>British Cars</a><a href='/tag/classiccars-com' class='post-tag-link'>ClassicCars.com</a><a href='/tag/concours' class='post-tag-link'>Concours</a><a href='/tag/jaguar-2' class='post-tag-link'>Jaguar</a><a href='/tag/jaguar-e-type' class='post-tag-link'>Jaguar E-Type</a><a href='/tag/jaguar-xk-e' class='post-tag-link'>Jaguar XK-E</a><a href='/tag/pick-of-the-day' class='post-tag-link'>Pick of the Day</a><a href='/tag/restoration' class='post-tag-link'>Restoration</a><a href='/tag/roadsters' class='post-tag-link'>Roadsters</a>		</div>
+		
+				<!-- END IF -->
+	    <div class="twp-author-meta">
+	        
+			<a href="https://journal.classiccars.com/author/andy-reid/">
+                <span class="twp-author-image"><img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2096%2096%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=96&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=192&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-96 photo lazy' height='96' width='96' decoding='async'/></span>
+                <span class="twp-author-caption">Andy Reid</span>
+			</a>
+        	        
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        3 days ago        	</span>
+
+            	        			<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comments"><i class="fa fa-comment"></i> 8</a>
+	    </div>
+	</header><!-- .entry-header -->
+	
+		
+	
+	<div class="post-thumbnail">
+				<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede.webp" data-thumb="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede.webp" class="ml-featured-lightbox"><img width="1805" height="1015" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201805%201015%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede.webp" class="attachment-post-thumbnail size-post-thumbnail wp-post-image lazy" alt="" decoding="async" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede.webp 1805w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede-650x366.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-lede-1536x864.webp 1536w" data-sizes="(max-width: 1805px) 100vw, 1805px" /></a>				<div class="twp-thumb-caption">
+									</div>
+			</div><!-- .post-thumbnail -->
+
+	
+	<p class="feat-image-caption">
+			</p>
+
+	<div class="entry-content">
+		
+<p class="wp-block-paragraph"><strong>On March 15th, 1961</strong>, Norman Dewis received a phone call from his boss at <a href="https://journal.classiccars.com/tag/jaguar-2/" target="_blank" rel="noreferrer noopener">Jaguar</a>, Willam Lyons. Lyons told him to drop everything, get to the factory, and drive a brand-new roadster that was going to be displayed at the Geneva Motor Show. Seventeen hours later, after a journey with speeds often in excess of 100 mph, the <a href="https://journal.classiccars.com/tag/jaguar-e-type/" target="_blank" rel="noreferrer noopener">E-Type</a> (known as the XK-E in North America) arrived in Geneva, where it became the star of the show. The rest is history: Jaguar sold 72,512 E-Types during its 13-year production run. Our <a href="https://journal.classiccars.com/category/pick-of-the-day/" target="_blank" rel="noopener">Pick of the Day</a> is a <a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel="noreferrer noopener">1966 Jaguar XK-E OTS</a> (Open Two-Seater) located in Philadelphia and listed for sale on <a href="https://classiccars.com/" target="_blank" rel="noopener">ClassicCars.com</a> by a U.S.-based broker.</p>
+
+
+
+<figure class="wp-block-image size-large"><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel=" noopener"><img decoding="async" width="1280" height="720" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201280%20720%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-in-motion-1280x720.webp" alt="" class="wp-image-448484 lazy" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-in-motion-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-in-motion-650x366.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-in-motion-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-in-motion-1536x864.webp 1536w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-in-motion-2048x1152.webp 2048w" data-sizes="(max-width: 1280px) 100vw, 1280px" /></a></figure>
+
+
+
+<p class="wp-block-paragraph">The 1966 E-Type is thought to be the best of all the Series 1 cars (1961–68) because it has all the cool features of the original model shown at Geneva: covered headlight, small grill opening, and toggle switches on the dash. Plus, upgrades such as a synchronized gearbox, more headroom (due to lowered floors), and a larger 4.2-liter I-6 engine make it more drivable without adversely affecting the stunning original styling.</p>
+
+
+
+<figure class="wp-block-image size-large"><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel=" noopener"><img decoding="async" width="1280" height="720" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201280%20720%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-front-34-rt-1280x720.webp" alt="" class="wp-image-448485 lazy" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-front-34-rt-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-front-34-rt-650x366.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-front-34-rt-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-front-34-rt-1536x864.webp 1536w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-front-34-rt-2048x1152.webp 2048w" data-sizes="auto, (max-width: 1280px) 100vw, 1280px" /></a></figure>
+
+
+
+<p class="wp-block-paragraph">The broker states that this specific 1966 XK-E is a numbers-matching example that received an exhaustive, open-checkbook restoration. It was refinished in its original paint color of cream over a new dark blue leather interior. Said to have covered just 49,000 miles from new, it was first prepared for preservation-class judging before being restored to its current concours-level condition. The car is accompanied by extensive documentation, including a pre-purchase inspection report, Jaguar Daimler Heritage Trust Certificate, and detailed log of the restoration work.</p>
+
+
+
+<figure class="wp-block-image size-large"><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel=" noopener"><img decoding="async" width="1280" height="720" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201280%20720%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-front-1280x720.webp" alt="" class="wp-image-448490 lazy" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-front-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-front-650x365.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-front-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-front-1536x864.webp 1536w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-e-type-front.webp 1942w" data-sizes="auto, (max-width: 1280px) 100vw, 1280px" /></a></figure>
+
+
+
+<p class="wp-block-paragraph">The cost to restore any XK-E is at least $150,000, but more likely to exceed $200,000. I know these cars well and this one appears to be a top-level restoration that is ready for any show field.</p>
+
+
+
+<figure class="wp-block-image size-large"><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel=" noopener"><img decoding="async" width="1280" height="720" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201280%20720%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rt-1280x720.webp" alt="" class="wp-image-448487 lazy" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rt-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rt-650x366.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rt-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rt-1536x864.webp 1536w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rt.webp 1834w" data-sizes="auto, (max-width: 1280px) 100vw, 1280px" /></a></figure>
+
+
+
+<p class="wp-block-paragraph">My take on a car like this is that you are basically buying the car for the cost of the restoration. That may sound like a joke, but if you do the math, you&#8217;ll quickly find out it that it isn&#8217;t. It is a fools game to pay $75K-$100K for a decent driver-grade E-Type and then have it restored for another $200K. The only way to buy any E-Type is after someone else spends the money on a high-quality restoration. Also know that not all restorations are equal. Fortunately, this one looks to be top-notch.</p>
+
+
+
+<figure class="wp-block-image size-large"><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel=" noopener"><img decoding="async" width="1280" height="720" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201280%20720%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rear-34-1280x720.webp" alt="" class="wp-image-448491 lazy" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rear-34-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rear-34-650x366.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rear-34-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rear-34-1536x864.webp 1536w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-rear-34.webp 1985w" data-sizes="auto, (max-width: 1280px) 100vw, 1280px" /></a></figure>
+
+
+
+<p class="wp-block-paragraph">The exterior seems flawless with no issues and everything done correctly. The paintwork was done using a Spies Hecker base/clear combo. John Skinner Ltd in England fabricated the new Dark Blue mohair convertible top, which features an anti-drumming device to reduce vibrations and noise. In addition, the original undercoating was sealed, and the floorboard acoustic treatment remains intact. Best of all, no rust repair was required.</p>
+
+
+
+<figure class="wp-block-image size-large"><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel=" noopener"><img decoding="async" width="1280" height="720" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201280%20720%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-dash-1280x720.webp" alt="" class="wp-image-448489 lazy" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-dash-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-dash-650x366.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-dash-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-dash-1536x864.webp 1536w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-dash-2048x1152.webp 2048w" data-sizes="auto, (max-width: 1280px) 100vw, 1280px" /></a></figure>
+
+
+
+<p class="wp-block-paragraph">The interior features original Dark Navy Blue Ambla trim and Hardura panels. New leather seats and boot trim were fitted, and John Skinner Ltd sewed the original foot pads into the new Wilton carpets. </p>
+
+
+
+<figure class="wp-block-image size-large"><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel=" noopener"><img decoding="async" width="1280" height="720" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201280%20720%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-engine-best-1280x720.webp" alt="" class="wp-image-448488 lazy" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-engine-best-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-engine-best-650x366.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-engine-best-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-engine-best-1536x864.webp 1536w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-jag-e-type-engine-best-2048x1152.webp 2048w" data-sizes="auto, (max-width: 1280px) 100vw, 1280px" /></a></figure>
+
+
+
+<p class="wp-block-paragraph">The engine and other major components were also addressed. Jaguar specialist Lippincott&#8217;s Garage performed a full valve job and replaced the main crankshaft seal. The lower engine mechanicals were inspected and declared &#8220;like new.&#8221; Quantum Mechanics refreshed the four-speed manual transmission. In addition, the suspension and differential were rebuilt.</p>
+
+
+
+<figure class="wp-block-image size-large"><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel=" noopener"><img decoding="async" width="1280" height="720" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201280%20720%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-Jag-e-type-rear-1280x720.webp" alt="" class="wp-image-448492 lazy" data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-Jag-e-type-rear-1280x720.webp 1280w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-Jag-e-type-rear-650x366.webp 650w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-Jag-e-type-rear-768x432.webp 768w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-Jag-e-type-rear-1536x864.webp 1536w, https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1966-Jag-e-type-rear.webp 2028w" data-sizes="auto, (max-width: 1280px) 100vw, 1280px" /></a></figure>
+
+
+
+<p class="wp-block-paragraph">If you are looking to purchase an E-Type, this <a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel="noreferrer noopener">1966 Jaguar XK-E OTS</a> is the one to buy. When it was shown after its comprehensive restoration, it received 99 out of 100 points in a regional JCNA (Jaguar Clubs of North America) club&#8217;s 2024 Champion Class, making it a true concours-level car. What I would do is show it a few more times in 2027, then drive it. A Series 1 E-Type is an amazing 1960s sports car that is both fun and engaging to drive. The steering is possibly the best of the era, the engine is powerful enough to propel the car to 150 mph, and the later Series 1 cars like this one are also quite comfortable. There is literally no other car from any manufacturer with this kind of history that you can get in this condition for anywhere near the asking price of only $165,000. Buying an E-Type this nice will never be a disappointment. </p>
+
+
+
+<p class="has-text-align-center wp-block-paragraph"><strong><a href="https://classiccars.com/listings/view/2122590/1966-jaguar-xke-for-sale-in-philadelphia-pennsylvania-19140" target="_blank" rel="noreferrer noopener">Click here</a></strong>&nbsp;to view this&nbsp;<strong><a href="https://journal.classiccars.com/category/pick-of-the-day/" target="_blank" rel="noopener">Pick of the Day</a></strong>&nbsp;at&nbsp;<strong><a href="https://classiccars.com/" target="_blank" rel="noopener">ClassicCars.com</a></strong></p>
+	</div><!-- .entry-content -->
+</article><!-- #post-447551 -->
+
+<div class="social-media-sharing" id="social-sharing-light">
+	<a href="https://www.facebook.com/sharer.php?u=https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" target="_blank" class="social-share-link">
+		<img alt="Facebook Sharing Light Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/facebook-icon.png" class="social-share-icon lazy">
+	</a>
+	<a href="https://www.linkedin.com/shareArticle?url=https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" target="_blank" class="social-share-link">
+		<img alt="LinkdIn Sharing Light Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/linkd-in-icon.png" class="social-share-icon lazy">
+	</a>
+	<a href="https://twitter.com/share?url=https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" target="_blank" class="social-share-link" id="x-social-icon">
+		<img alt="X Sharing Light Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/x-icon.png" class="social-share-icon lazy">
+	</a>
+	<a href="sms:?&body=Check%20Out%20This%20Post!%20https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" target="_blank" class="social-share-link" id="social-share-text">
+    	<img alt="SMS Sharing Light Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/message-icon.png" class="social-share-icon lazy" />
+	</a>
+	<a href="/cdn-cgi/l/email-protection#76490503141c1315024b351e13151d534446390302534446221e1f055344462619050250171b064d1419120f4b1e020206054c59591c19030418171a58151a1705051f15151704055815191b594446444059474459474459061f151d5b19105b021e135b12170f5b474f40405b1c17110317045b0e1d5b135b19020559" target="_blank" class="social-share-link">
+		<img alt="Email Sharing Light Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/email-icon.png" class="social-share-icon lazy">
+	</a>
+	<a class="social-share-link" id="social-share-copy">
+		<img alt="Copy Text Light Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/copy-icon.png" class="social-share-icon lazy">
+	</a>
+</div>
+
+<div class="social-media-sharing" id="social-sharing-dark">
+	<a href="https://www.facebook.com/sharer.php?u=https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" target="_blank" class="social-share-link">
+		<img alt="Facebook Sharing Dark Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/facebook-icon-d.png" class="social-share-icon lazy">
+	</a>
+	<a href="https://www.linkedin.com/shareArticle?url=https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" target="_blank" class="social-share-link">
+		<img alt="LinkdIn Sharing Dark Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/linkd-in-icon-d.png" class="social-share-icon lazy">
+	</a>
+	<a href="https://twitter.com/share?url=https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" target="_blank" class="social-share-link" id="x-social-icon">
+		<img alt="X Sharing Dark Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/x-icon-d.png" class="social-share-icon lazy">
+	</a>
+	<a href="sms:?&body=Check%20Out%20This%20Post!%20https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/" target="_blank" class="social-share-link" id="social-share-text">
+    	<img alt="SMS Sharing Dark Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/message-icon-d.png" class="social-share-icon lazy" />
+	</a>
+	<a href="/cdn-cgi/l/email-protection#417e3234232b2422357c022924222a6473710e343564737115292832647371112e323567202c317a232e25387c29353531327b6e6e2b2e34332f202d6f222d2032322822222033326f222e2c6e737173776e70736e70736e3128222a6c2e276c3529246c2520386c707877776c2b20263420336c392a6c246c2e35326e" target="_blank" class="social-share-link">
+		<img alt="Email Sharing Dark Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/email-icon-d.png" class="social-share-icon lazy">
+	</a>
+	<a class="social-share-link" id="social-share-copy">
+		<img alt="Copy Text Dark Mode" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/04/copy-icon-d.png" class="social-share-icon lazy">
+	</a>
+</div>
+
+<div class="post-tags">
+			<a href='/tag/1960s-cars' class='post-tag-link'>1960s cars</a><a href='/tag/1966' class='post-tag-link'>1966</a><a href='/tag/british-cars' class='post-tag-link'>British Cars</a><a href='/tag/classiccars-com' class='post-tag-link'>ClassicCars.com</a><a href='/tag/concours' class='post-tag-link'>Concours</a><a href='/tag/jaguar-2' class='post-tag-link'>Jaguar</a><a href='/tag/jaguar-e-type' class='post-tag-link'>Jaguar E-Type</a><a href='/tag/jaguar-xk-e' class='post-tag-link'>Jaguar XK-E</a><a href='/tag/pick-of-the-day' class='post-tag-link'>Pick of the Day</a><a href='/tag/restoration' class='post-tag-link'>Restoration</a><a href='/tag/roadsters' class='post-tag-link'>Roadsters</a></div>
+<div class="hagerty-pod-ad2" id="hagerty-pod-ad2">
+	<a id="hagerty-bottom-post-ad" href="https://www.hagerty.com/insurance?utm_source=Journal&utm_medium=Banner&utm_campaign=HagertyPODBanner" target="_blank"><img src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/01/PickOfDayHagerty-dark.jpg" alt="Hagerty Pick Of The Day Footer Ad" class="hagerty-pod-ad-img lazy"></a>
+</div>
+<div class="post-author-meta">
+	<div class="post-author-img">
+				<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2096%2096%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=96&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=192&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-96 photo lazy' height='96' width='96' decoding='async'/>	</div>
+	<div class="post-author-desc">
+		<p class="author-meta-name">
+			Andy Reid		</p>
+		<p class="author-meta-info">
+			Andy Reid's first car, purchased at age 15, was a 1968 Fiat 124 coupe. His second, obtained by spending his college savings fund, was a 1966 Ferrari 330 GT 2+2. Since then, he has owned more than 150 cars—none of them normal or reasonable—as well as numerous classic motorcycles and scooters. A veteran of film, television, advertising and helping to launch a few Internet-based companies, Reid was a columnist for Classic Motorsports magazine for 12 years and has written for several other publications. He is considered an expert in European sports and luxury cars and is a respected concours judge. He lives in Canton, Connecticut.		</p>
+	</div>
+</div>
+<div id="comments" class="comments-area twp-comments-section">
+
+			<h2 class="comments-title">
+			8 thoughts on &ldquo;<span>Pick of the Day: 1966 Jaguar XK-E OTS</span>&rdquo;		</h2><!-- .comments-title -->
+
+		
+		<ol class="comment-list">
+					<li id="comment-409866" class="comment even thread-even depth-1">
+			<article id="div-comment-409866" class="comment-body">
+				<footer class="comment-meta">
+					<div class="comment-author vcard">
+						<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/02bf6dbcd268f760bf94172bf5df69810a11dfe6587a49c39bcb3f7cb9b5e013?s=32&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/02bf6dbcd268f760bf94172bf5df69810a11dfe6587a49c39bcb3f7cb9b5e013?s=64&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-32 photo lazy' height='32' width='32' decoding='async'/>						<b class="fn">Alan</b> <span class="says">says:</span>					</div><!-- .comment-author -->
+
+					<div class="comment-metadata">
+						<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comment-409866"><time datetime="2026-12-12T13:54:14-07:00">December 12, 2026 at 1:54 PM</time></a>					</div><!-- .comment-metadata -->
+
+									</footer><!-- .comment-meta -->
+
+				<div class="comment-content">
+					<p>Beautiful example; but the tires are not the correct size. Otherwise hard to fault.</p>
+				</div><!-- .comment-content -->
+
+				<div class="reply"><a rel="nofollow" class="comment-reply-link" href="#comment-409866" data-commentid="409866" data-postid="447551" data-belowelement="div-comment-409866" data-respondelement="respond" data-replyto="Reply to Alan" aria-label="Reply to Alan">Reply</a></div>			</article><!-- .comment-body -->
+		</li><!-- #comment-## -->
+		<li id="comment-409870" class="comment odd alt thread-odd thread-alt depth-1 parent">
+			<article id="div-comment-409870" class="comment-body">
+				<footer class="comment-meta">
+					<div class="comment-author vcard">
+						<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/3f9615deb414f7bedd3b9d634220bc3bf0cff5e22a924cca8b38df08c278a8e9?s=32&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/3f9615deb414f7bedd3b9d634220bc3bf0cff5e22a924cca8b38df08c278a8e9?s=64&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-32 photo lazy' height='32' width='32' decoding='async'/>						<b class="fn">Greg Lemon</b> <span class="says">says:</span>					</div><!-- .comment-author -->
+
+					<div class="comment-metadata">
+						<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comment-409870"><time datetime="2026-12-12T14:38:03-07:00">December 12, 2026 at 2:38 PM</time></a>					</div><!-- .comment-metadata -->
+
+									</footer><!-- .comment-meta -->
+
+				<div class="comment-content">
+					<p>Can&#8217;t under those tires.  185/80 or even 205/70 (not correct but at least the profile is similar if not the width) are readily available and suit the car much better.</p>
+				</div><!-- .comment-content -->
+
+				<div class="reply"><a rel="nofollow" class="comment-reply-link" href="#comment-409870" data-commentid="409870" data-postid="447551" data-belowelement="div-comment-409870" data-respondelement="respond" data-replyto="Reply to Greg Lemon" aria-label="Reply to Greg Lemon">Reply</a></div>			</article><!-- .comment-body -->
+		<ol class="children">
+		<li id="comment-409871" class="comment even depth-2">
+			<article id="div-comment-409871" class="comment-body">
+				<footer class="comment-meta">
+					<div class="comment-author vcard">
+						<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/3f9615deb414f7bedd3b9d634220bc3bf0cff5e22a924cca8b38df08c278a8e9?s=32&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/3f9615deb414f7bedd3b9d634220bc3bf0cff5e22a924cca8b38df08c278a8e9?s=64&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-32 photo lazy' height='32' width='32' decoding='async'/>						<b class="fn">Greg Lemon</b> <span class="says">says:</span>					</div><!-- .comment-author -->
+
+					<div class="comment-metadata">
+						<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comment-409871"><time datetime="2026-12-12T14:38:49-07:00">December 12, 2026 at 2:38 PM</time></a>					</div><!-- .comment-metadata -->
+
+									</footer><!-- .comment-meta -->
+
+				<div class="comment-content">
+					<p>&#8220;understand&#8221; sorry for the typo</p>
+				</div><!-- .comment-content -->
+
+				<div class="reply"><a rel="nofollow" class="comment-reply-link" href="#comment-409871" data-commentid="409871" data-postid="447551" data-belowelement="div-comment-409871" data-respondelement="respond" data-replyto="Reply to Greg Lemon" aria-label="Reply to Greg Lemon">Reply</a></div>			</article><!-- .comment-body -->
+		</li><!-- #comment-## -->
+		<li id="comment-409872" class="comment odd alt depth-2 parent">
+			<article id="div-comment-409872" class="comment-body">
+				<footer class="comment-meta">
+					<div class="comment-author vcard">
+						<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/e9fe1792da5c6a7e567084cff8c2e431586f8ca1ede4498180990cc2186c8075?s=32&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/e9fe1792da5c6a7e567084cff8c2e431586f8ca1ede4498180990cc2186c8075?s=64&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-32 photo lazy' height='32' width='32' decoding='async'/>						<b class="fn">Kenneth R Barrett sr</b> <span class="says">says:</span>					</div><!-- .comment-author -->
+
+					<div class="comment-metadata">
+						<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comment-409872"><time datetime="2026-12-12T15:04:38-07:00">December 12, 2026 at 3:04 PM</time></a>					</div><!-- .comment-metadata -->
+
+									</footer><!-- .comment-meta -->
+
+				<div class="comment-content">
+					<p>I&#8217;ll take it. Where can I come and pick it up at? 😁🤷🤗🫣</p>
+				</div><!-- .comment-content -->
+
+				<div class="reply"><a rel="nofollow" class="comment-reply-link" href="#comment-409872" data-commentid="409872" data-postid="447551" data-belowelement="div-comment-409872" data-respondelement="respond" data-replyto="Reply to Kenneth R Barrett sr" aria-label="Reply to Kenneth R Barrett sr">Reply</a></div>			</article><!-- .comment-body -->
+		<ol class="children">
+		<li id="comment-409873" class="comment even depth-3">
+			<article id="div-comment-409873" class="comment-body">
+				<footer class="comment-meta">
+					<div class="comment-author vcard">
+						<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/e9fe1792da5c6a7e567084cff8c2e431586f8ca1ede4498180990cc2186c8075?s=32&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/e9fe1792da5c6a7e567084cff8c2e431586f8ca1ede4498180990cc2186c8075?s=64&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-32 photo lazy' height='32' width='32' decoding='async'/>						<b class="fn">Kenneth R Barrett sr</b> <span class="says">says:</span>					</div><!-- .comment-author -->
+
+					<div class="comment-metadata">
+						<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comment-409873"><time datetime="2026-12-12T15:05:12-07:00">December 12, 2026 at 3:05 PM</time></a>					</div><!-- .comment-metadata -->
+
+									</footer><!-- .comment-meta -->
+
+				<div class="comment-content">
+					<p>Just as soon as I hit the Powerball .🤷</p>
+				</div><!-- .comment-content -->
+
+				<div class="reply"><a rel="nofollow" class="comment-reply-link" href="#comment-409873" data-commentid="409873" data-postid="447551" data-belowelement="div-comment-409873" data-respondelement="respond" data-replyto="Reply to Kenneth R Barrett sr" aria-label="Reply to Kenneth R Barrett sr">Reply</a></div>			</article><!-- .comment-body -->
+		</li><!-- #comment-## -->
+		<li id="comment-409903" class="comment odd alt depth-3">
+			<article id="div-comment-409903" class="comment-body">
+				<footer class="comment-meta">
+					<div class="comment-author vcard">
+						<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/c47d54297ab398fe52b4f8f258895b3a341ef6917eed9c80aefab2b5b51b1aa3?s=32&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/c47d54297ab398fe52b4f8f258895b3a341ef6917eed9c80aefab2b5b51b1aa3?s=64&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-32 photo lazy' height='32' width='32' decoding='async'/>						<b class="fn">William Wallace</b> <span class="says">says:</span>					</div><!-- .comment-author -->
+
+					<div class="comment-metadata">
+						<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comment-409903"><time datetime="2026-12-14T15:59:53-07:00">December 14, 2026 at 3:59 PM</time></a>					</div><!-- .comment-metadata -->
+
+									</footer><!-- .comment-meta -->
+
+				<div class="comment-content">
+					<p>Blows away my &#8217;63 XKE COUPE</p>
+				</div><!-- .comment-content -->
+
+				<div class="reply"><a rel="nofollow" class="comment-reply-link" href="#comment-409903" data-commentid="409903" data-postid="447551" data-belowelement="div-comment-409903" data-respondelement="respond" data-replyto="Reply to William Wallace" aria-label="Reply to William Wallace">Reply</a></div>			</article><!-- .comment-body -->
+		</li><!-- #comment-## -->
+</ol><!-- .children -->
+</li><!-- #comment-## -->
+		<li id="comment-409889" class="comment byuser comment-author-andy-reid bypostauthor even depth-2">
+			<article id="div-comment-409889" class="comment-body">
+				<footer class="comment-meta">
+					<div class="comment-author vcard">
+						<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=32&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=64&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-32 photo lazy' height='32' width='32' decoding='async'/>						<b class="fn">Andy Reid</b> <span class="says">says:</span>					</div><!-- .comment-author -->
+
+					<div class="comment-metadata">
+						<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comment-409889"><time datetime="2026-12-13T18:21:16-07:00">December 13, 2026 at 6:21 PM</time></a>					</div><!-- .comment-metadata -->
+
+									</footer><!-- .comment-meta -->
+
+				<div class="comment-content">
+					<p>Agreed. This is so common these days that I tend to overlook it. Not sure if the correct vintage tires will handle better but from what I have experienced they definitely deliver the driving experience the car had when new.</p>
+				</div><!-- .comment-content -->
+
+				<div class="reply"><a rel="nofollow" class="comment-reply-link" href="#comment-409889" data-commentid="409889" data-postid="447551" data-belowelement="div-comment-409889" data-respondelement="respond" data-replyto="Reply to Andy Reid" aria-label="Reply to Andy Reid">Reply</a></div>			</article><!-- .comment-body -->
+		</li><!-- #comment-## -->
+</ol><!-- .children -->
+</li><!-- #comment-## -->
+		<li id="comment-409891" class="comment odd alt thread-even depth-1">
+			<article id="div-comment-409891" class="comment-body">
+				<footer class="comment-meta">
+					<div class="comment-author vcard">
+						<img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/d4fa733acf3cb8e7696224ccc3ad9b7d166dbf6d792710d6e08251616b80d3c8?s=32&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/d4fa733acf3cb8e7696224ccc3ad9b7d166dbf6d792710d6e08251616b80d3c8?s=64&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-32 photo lazy' height='32' width='32' decoding='async'/>						<b class="fn">David Hooper</b> <span class="says">says:</span>					</div><!-- .comment-author -->
+
+					<div class="comment-metadata">
+						<a href="https://journal.classiccars.com/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#comment-409891"><time datetime="2026-12-13T23:56:31-07:00">December 13, 2026 at 11:56 PM</time></a>					</div><!-- .comment-metadata -->
+
+									</footer><!-- .comment-meta -->
+
+				<div class="comment-content">
+					<p>Just my luck, my dream car at a price is can now afford. There is only one problem i can no longer drive due to back problems. All I can say is I hope whoever does buy it actually drives it.</p>
+				</div><!-- .comment-content -->
+
+				<div class="reply"><a rel="nofollow" class="comment-reply-link" href="#comment-409891" data-commentid="409891" data-postid="447551" data-belowelement="div-comment-409891" data-respondelement="respond" data-replyto="Reply to David Hooper" aria-label="Reply to David Hooper">Reply</a></div>			</article><!-- .comment-body -->
+		</li><!-- #comment-## -->
+		</ol><!-- .comment-list -->
+
+			<div id="respond" class="comment-respond">
+		<h3 id="reply-title" class="comment-reply-title">Leave a Reply <small><a rel="nofollow" id="cancel-comment-reply-link" href="/2026/12/12/pick-of-the-day-1966-jaguar-xk-e-ots/#respond" style="display:none;">Cancel reply</a></small></h3><form action="https://journal.classiccars.com/wp-comments-post.php" method="post" id="commentform" class="comment-form"><p class="comment-notes"><span id="email-notes">Your email address will not be published.</span> <span class="required-field-message">Required fields are marked <span class="required">*</span></span></p><p class="comment-form-comment"><label for="comment">Comment <span class="required">*</span></label> <textarea id="comment" name="comment" cols="45" rows="8" maxlength="65525" required></textarea></p><p class="comment-form-author"><label for="author">Name <span class="required">*</span></label> <input id="author" name="author" type="text" value="" size="30" maxlength="245" autocomplete="name" required /></p>
+<p class="comment-form-email"><label for="email">Email <span class="required">*</span></label> <input id="email" name="email" type="email" value="" size="30" maxlength="100" aria-describedby="email-notes" autocomplete="email" required /></p>
+<p class="comment-form-url"><label for="url">Website</label> <input id="url" name="url" type="url" value="" size="30" maxlength="200" autocomplete="url" /></p>
+<p class="comment-form-cookies-consent"><input id="wp-comment-cookies-consent" name="wp-comment-cookies-consent" type="checkbox" value="yes" /> <label for="wp-comment-cookies-consent">Save my name, email, and website in this browser for the next time I comment.</label></p>
+<p class="form-submit"><input name="submit" type="submit" id="submit" class="submit" value="Post Comment" /> <input type='hidden' name='comment_post_ID' value='447551' id='comment_post_ID' />
+<input type='hidden' name='comment_parent' id='comment_parent' value='0' />
+</p><p style="display: none;"><input type="hidden" id="akismet_comment_nonce" name="akismet_comment_nonce" value="c620c6752e" /></p><p style="display: none !important;" class="akismet-fields-container" data-prefix="ak_"><label>&#916;<textarea name="ak_hp_textarea" cols="45" rows="8" maxlength="100"></textarea></label><input type="hidden" id="ak_js_1" name="ak_js" value="233"/><script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script><script>
+document.getElementById( "ak_js_1" ).setAttribute( "value", ( new Date() ).getTime() );
+</script>
+</p></form>	</div><!-- #respond -->
+	<p class="akismet_comment_form_privacy_notice">This site uses Akismet to reduce spam. <a href="https://akismet.com/privacy/" target="_blank" rel="nofollow noopener">Learn how your comment data is processed.</a></p>
+</div><!-- #comments -->
+				<div class="twp-single-next-post">
+					<div class="twp-next-post">
+						<a href="https://journal.classiccars.com/2026/12/12/customizable-reo-runabout-offered-at-a-starting-price-of-21500/">
+							Next Post<i class="fa fa-chevron-right"></i>
+						</a>
+					</div>
+
+					<div class="twp-categories-with-bg twp-categories-with-bg-primary "><ul class="cat-links"><li>
+										<a href="https://journal.classiccars.com/category/events/" alt="View all posts in News and Events"> 
+											News and Events
+										</a>
+									</li></ul></div>					
+					<h2><a href="https://journal.classiccars.com/2026/12/12/customizable-reo-runabout-offered-at-a-starting-price-of-21500/">Customizable REO Runabout Offered at a Starting Price of $21,500</a></h2>
+
+					<div class="twp-author-meta"><span class="twp-post-date"><i class="fa fa-clock-o"></i>Sat Dec 12 , 2026</span></div>
+						
+					<div class="twp-caption">A simple truck that can handle complex tasks  </div>
+											<div class="twp-image-section"><a href="https://journal.classiccars.com/2026/12/12/customizable-reo-runabout-offered-at-a-starting-price-of-21500/" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/REO-runabout-confiurations-lead.webp" data-thumb="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/REO-runabout-confiurations-lead.webp" class="ml-featured-lightbox"><img width="640" height="360" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20640%20360%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/REO-runabout-confiurations-lead-1280x720.webp" class="attachment-large size-large wp-post-image lazy" alt="" /></a></div>
+									</div>
+						
+		
+		</main><!-- #main -->
+		
+		<div class="sidebar-post">
+			<!-- Tag ID: classiccars-com_siderail_right_sticky -->
+			<div align="center" data-freestar-ad="__336x600" id="classiccars-com_siderail_right_sticky">
+			  <script data-cfasync="false" type="text/javascript">
+				freestar.config.enabled_slots.push({ placementName: "classiccars-com_siderail_right_sticky", slotId: "classiccars-com_siderail_right_sticky" });
+			  </script>
+			</div>
+			<div class="sidebar-related-posts">
+				        <div class="twp-related-post-section">
+
+                                                                        <h2 class="twp-title twp-title-with-dashed">You May Like</h2>
+                                                <ul class="twp-related-post-list">
+                            									                                        <li class="twp-related-post twp-d-flex">
+                                            <div class="twp-image-section twp-image-hover">
+                                                <a href="https://journal.classiccars.com/2026/12/15/pick-of-the-day-big-block-1968-ford-mustang-hardtop/" class="data-bg" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1968-ford-mustang-front-650x366.webp"></a>
+                                            </div>
+                                            <div class="twp-desc twp-bg-light-gray">
+                                                <div class="twp-categories-with-bg twp-categories-with-bg-primary">
+                                                    <ul class="cat-links"><li>
+                             <a  href="https://journal.classiccars.com/category/featured-vehicles/" alt="View all posts in Featured Vehicles"> 
+                                 Featured Vehicles
+                             </a>
+                        </li><li>
+                             <a  href="https://journal.classiccars.com/category/pick-of-the-day/" alt="View all posts in Pick of the Day"> 
+                                 Pick of the Day
+                             </a>
+                        </li></ul>                                                </div>
+                                                <h3><a href="https://journal.classiccars.com/2026/12/15/pick-of-the-day-big-block-1968-ford-mustang-hardtop/">Pick of the Day: Big-block 1968 Ford Mustang Hardtop</a></h3>
+                                                
+                                                <div class="twp-social-share-section">
+                                                    <div class="twp-author-meta m-0">
+                                                        
+			<a href="https://journal.classiccars.com/author/coreyd/">
+                <span class="twp-author-image"><img alt='Avatar photo' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2096%2096%22%3E%3C%2Fsvg%3E" data-src='https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/08/Corey-Decker_avatar_1786554200-scaled.webp' data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/08/Corey-Decker_avatar_1786554200-scaled.webp 2x" class='avatar avatar-96 photo lazy' height='96' width='96' decoding='async'/></span>
+                <span class="twp-author-caption">Corey Decker</span>
+			</a>
+                                                                
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        2 hours ago        	</span>
+
+                                                                                                                        </div>
+                                                    
+                                                                                                    </div>
+                                            </div>
+                                        </li>
+									                                    																			<div style="padding-top:30px !important;" class='franklyad-journalclassiccars_rightrail_2'></div>
+									                                        <li class="twp-related-post twp-d-flex">
+                                            <div class="twp-image-section twp-image-hover">
+                                                <a href="https://journal.classiccars.com/2026/12/14/pick-of-the-day-2006-chrysler-crossfire-limited/" class="data-bg" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/2006-Chrysler-Crossfire-4-650x366.webp"></a>
+                                            </div>
+                                            <div class="twp-desc twp-bg-light-gray">
+                                                <div class="twp-categories-with-bg twp-categories-with-bg-primary">
+                                                    <ul class="cat-links"><li>
+                             <a  href="https://journal.classiccars.com/category/featured-vehicles/" alt="View all posts in Featured Vehicles"> 
+                                 Featured Vehicles
+                             </a>
+                        </li><li>
+                             <a  href="https://journal.classiccars.com/category/pick-of-the-day/" alt="View all posts in Pick of the Day"> 
+                                 Pick of the Day
+                             </a>
+                        </li></ul>                                                </div>
+                                                <h3><a href="https://journal.classiccars.com/2026/12/14/pick-of-the-day-2006-chrysler-crossfire-limited/">Pick of the Day: 2006 Chrysler Crossfire Limited</a></h3>
+                                                
+                                                <div class="twp-social-share-section">
+                                                    <div class="twp-author-meta m-0">
+                                                        
+			<a href="https://journal.classiccars.com/author/tyson-hugie/">
+                <span class="twp-author-image"><img alt='Avatar photo' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2096%2096%22%3E%3C%2Fsvg%3E" data-src='https://ccnjournalprodsa.blob.core.windows.net/journalprod/2024/07/cropped-cropped-Profile-96x96-1.webp' data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2024/07/cropped-cropped-Profile-96x96-1.webp 2x" class='avatar avatar-96 photo lazy' height='96' width='96' decoding='async'/></span>
+                <span class="twp-author-caption">Tyson Hugie</span>
+			</a>
+                                                                
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        1 day ago        	</span>
+
+                                                                                                                        </div>
+                                                    
+                                                                                                    </div>
+                                            </div>
+                                        </li>
+									                                    									                                        <li class="twp-related-post twp-d-flex">
+                                            <div class="twp-image-section twp-image-hover">
+                                                <a href="https://journal.classiccars.com/2026/12/13/pick-of-the-day-1955-chevrolet-bel-air-sport-coupe/" class="data-bg" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1955-Chevrolet-Bel-Air-1-650x366.webp"></a>
+                                            </div>
+                                            <div class="twp-desc twp-bg-light-gray">
+                                                <div class="twp-categories-with-bg twp-categories-with-bg-primary">
+                                                    <ul class="cat-links"><li>
+                             <a  href="https://journal.classiccars.com/category/featured-vehicles/" alt="View all posts in Featured Vehicles"> 
+                                 Featured Vehicles
+                             </a>
+                        </li><li>
+                             <a  href="https://journal.classiccars.com/category/pick-of-the-day/" alt="View all posts in Pick of the Day"> 
+                                 Pick of the Day
+                             </a>
+                        </li></ul>                                                </div>
+                                                <h3><a href="https://journal.classiccars.com/2026/12/13/pick-of-the-day-1955-chevrolet-bel-air-sport-coupe/">Pick of the Day: 1955 Chevrolet Bel Air Sport Coupe</a></h3>
+                                                
+                                                <div class="twp-social-share-section">
+                                                    <div class="twp-author-meta m-0">
+                                                        
+			<a href="https://journal.classiccars.com/author/dshiekhi/">
+                <span class="twp-author-image"><img alt='Avatar photo' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2096%2096%22%3E%3C%2Fsvg%3E" data-src='https://ccnjournalprodsa.blob.core.windows.net/journalprod/2024/07/cropped-1568169764719-234x234-1.webp' data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2024/07/cropped-1568169764719-234x234-1.webp 2x" class='avatar avatar-96 photo lazy' height='96' width='96' decoding='async'/></span>
+                <span class="twp-author-caption">Derek Shiekhi</span>
+			</a>
+                                                                
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        2 days ago        	</span>
+
+                                                                                                                        </div>
+                                                    
+                                                                                                    </div>
+                                            </div>
+                                        </li>
+									                                    									                                        <li class="twp-related-post twp-d-flex">
+                                            <div class="twp-image-section twp-image-hover">
+                                                <a href="https://journal.classiccars.com/2026/12/11/pick-of-the-day-1970-plymouth-cuda-440-6-hardtop/" class="data-bg" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1970-plymouth-cuda-front-650x366.webp"></a>
+                                            </div>
+                                            <div class="twp-desc twp-bg-light-gray">
+                                                <div class="twp-categories-with-bg twp-categories-with-bg-primary">
+                                                    <ul class="cat-links"><li>
+                             <a  href="https://journal.classiccars.com/category/featured-vehicles/" alt="View all posts in Featured Vehicles"> 
+                                 Featured Vehicles
+                             </a>
+                        </li><li>
+                             <a  href="https://journal.classiccars.com/category/pick-of-the-day/" alt="View all posts in Pick of the Day"> 
+                                 Pick of the Day
+                             </a>
+                        </li></ul>                                                </div>
+                                                <h3><a href="https://journal.classiccars.com/2026/12/11/pick-of-the-day-1970-plymouth-cuda-440-6-hardtop/">Pick of the Day: 1970 Plymouth ‘Cuda 440-6 Hardtop</a></h3>
+                                                
+                                                <div class="twp-social-share-section">
+                                                    <div class="twp-author-meta m-0">
+                                                        
+			<a href="https://journal.classiccars.com/author/diegor/">
+                <span class="twp-author-image"><img alt='Avatar photo' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2096%2096%22%3E%3C%2Fsvg%3E" data-src='https://ccnjournalprodsa.blob.core.windows.net/journalprod/2024/07/cropped-thumbnail_image0-1-117x117-1.webp' data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2024/07/cropped-thumbnail_image0-1-117x117-1.webp 2x" class='avatar avatar-96 photo lazy' height='96' width='96' decoding='async'/></span>
+                <span class="twp-author-caption">Diego Rosenberg</span>
+			</a>
+                                                                
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        4 days ago        	</span>
+
+                                                                    	        <span class="twp-comment">
+				<i class="fa fa-comment"></i>
+				<a href="https://journal.classiccars.com/2026/12/11/pick-of-the-day-1970-plymouth-cuda-440-6-hardtop/">
+					2				</a>
+	        </span>
+	                                                        </div>
+                                                    
+                                                                                                    </div>
+                                            </div>
+                                        </li>
+									                                    									                                        <li class="twp-related-post twp-d-flex">
+                                            <div class="twp-image-section twp-image-hover">
+                                                <a href="https://journal.classiccars.com/2026/12/10/pick-of-the-day-1993-chevrolet-suburban-k1500/" class="data-bg" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1993-chevrolet-suburban-front-650x366.webp"></a>
+                                            </div>
+                                            <div class="twp-desc twp-bg-light-gray">
+                                                <div class="twp-categories-with-bg twp-categories-with-bg-primary">
+                                                    <ul class="cat-links"><li>
+                             <a  href="https://journal.classiccars.com/category/featured-vehicles/" alt="View all posts in Featured Vehicles"> 
+                                 Featured Vehicles
+                             </a>
+                        </li><li>
+                             <a  href="https://journal.classiccars.com/category/pick-of-the-day/" alt="View all posts in Pick of the Day"> 
+                                 Pick of the Day
+                             </a>
+                        </li></ul>                                                </div>
+                                                <h3><a href="https://journal.classiccars.com/2026/12/10/pick-of-the-day-1993-chevrolet-suburban-k1500/">Pick of the Day: 1993 Chevrolet Suburban K1500</a></h3>
+                                                
+                                                <div class="twp-social-share-section">
+                                                    <div class="twp-author-meta m-0">
+                                                        
+			<a href="https://journal.classiccars.com/author/coreyd/">
+                <span class="twp-author-image"><img alt='Avatar photo' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2096%2096%22%3E%3C%2Fsvg%3E" data-src='https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/08/Corey-Decker_avatar_1786554200-scaled.webp' data-srcset="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/08/Corey-Decker_avatar_1786554200-scaled.webp 2x" class='avatar avatar-96 photo lazy' height='96' width='96' decoding='async'/></span>
+                <span class="twp-author-caption">Corey Decker</span>
+			</a>
+                                                                
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        5 days ago        	</span>
+
+                                                                                                                        </div>
+                                                    
+                                                                                                    </div>
+                                            </div>
+                                        </li>
+									                                    									                                        <li class="twp-related-post twp-d-flex">
+                                            <div class="twp-image-section twp-image-hover">
+                                                <a href="https://journal.classiccars.com/2026/12/09/pick-of-the-day-1929-alfa-romeo-6c-1750-ss/" class="data-bg" data-background="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2026/12/1929-alfa-6c-lede-image-650x365.webp"></a>
+                                            </div>
+                                            <div class="twp-desc twp-bg-light-gray">
+                                                <div class="twp-categories-with-bg twp-categories-with-bg-primary">
+                                                    <ul class="cat-links"><li>
+                             <a  href="https://journal.classiccars.com/category/featured-vehicles/" alt="View all posts in Featured Vehicles"> 
+                                 Featured Vehicles
+                             </a>
+                        </li><li>
+                             <a  href="https://journal.classiccars.com/category/pick-of-the-day/" alt="View all posts in Pick of the Day"> 
+                                 Pick of the Day
+                             </a>
+                        </li></ul>                                                </div>
+                                                <h3><a href="https://journal.classiccars.com/2026/12/09/pick-of-the-day-1929-alfa-romeo-6c-1750-ss/">Pick of the Day: 1929 Alfa Romeo 6C 1750 SS</a></h3>
+                                                
+                                                <div class="twp-social-share-section">
+                                                    <div class="twp-author-meta m-0">
+                                                        
+			<a href="https://journal.classiccars.com/author/andy-reid/">
+                <span class="twp-author-image"><img alt='' src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2096%2096%22%3E%3C%2Fsvg%3E" data-src='https://secure.gravatar.com/avatar/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=96&#038;d=identicon&#038;r=pg' data-srcset="https://secure.gravatar.com/avatar/5ce2ddba1ab3479d80582d7494ee5c26d7acfa9a2a347eb8c01e590dc5013caa?s=192&#038;d=identicon&#038;r=pg 2x" class='avatar avatar-96 photo lazy' height='96' width='96' decoding='async'/></span>
+                <span class="twp-author-caption">Andy Reid</span>
+			</a>
+                                                                
+        	    <span class="twp-post-date">
+        	    <i class="fa fa-clock-o"></i>
+        	        6 days ago        	</span>
+
+                                                                                                                        </div>
+                                                    
+                                                                                                    </div>
+                                            </div>
+                                        </li>
+									                                                            </ul>
+                     
+
+        </div><!--/twp-news-main-section-->
+        			</div>
+			<!-- Tag ID: classiccars-com_siderail_btf -->
+			<div align="center" data-freestar-ad="__300x250 __300x250" id="classiccars-com_siderail_btf">
+				<script data-cfasync="false" type="text/javascript">
+				freestar.config.enabled_slots.push({ placementName: "classiccars-com_siderail_btf", slotId:
+				"classiccars-com_siderail_btf" });
+				</script>
+			</div>
+		</div><!-- #sidebar -->
+		
+	</div><!-- #primary -->
+<div class="footer-sticky-ad">
+	<!-- Tag ID: classiccars-com_leaderboard_atf -->
+	<div align="center" data-freestar-ad="__240x400 __414x138" id="classiccars-com_leaderboard_atf">
+	  <script data-cfasync="false" type="text/javascript">
+		freestar.config.enabled_slots.push({ placementName: "classiccars-com_leaderboard_atf", slotId: "classiccars-com_leaderboard_atf" });
+	  </script>
+	</div>
+</div>
+
+	</div><!-- #content -->
+
+	<!-- instagram section -->
+	
+<!-- footer log and social share icons -->
+
+
+
+	<div class="twp-footer-social-section">
+		<div class="container">
+			<div class="twp-footer-social">
+					
+			</div>
+		</div>
+	</div>
+			<div class="twp-footer-menu-section">
+			<div class="container">
+				<div class="twp-footer-menu">
+					<div class="menu-properties-container"><ul id="footer-menu" class="twp-footer-menu"><li id="menu-item-201605" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-201605"><a href="https://www.classiccars.com"><span>ClassicCars.Com</span></a></li>
+<li id="menu-item-201606" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-home menu-item-201606"><a href="https://journal.classiccars.com"><span>The Journal</span></a></li>
+<li id="menu-item-226503" class="menu-item menu-item-type-custom menu-item-object-custom menu-item-226503"><a href="https://autohunter.com/"><span>AutoHunter</span></a></li>
+</ul></div>				</div>
+			</div>
+		</div>
+		
+	<div class="privacy-policy">
+		<a href="/privacy-policy/" class="privacy-policy">Privacy Policy</a>
+	</div>
+	<div class="privacy-info">
+		<a href="/your-privacy-choices/" class="privacy-policy">Your Privacy Choices <img class="lazy" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%201%201%22%3E%3C%2Fsvg%3E" data-src="https://ccnjournalprodsa.blob.core.windows.net/journalprod/2025/08/policy_icon-689a4ca0293e9.png"></a>
+	</div>
+	<footer id="colophon" class="site-footer">
+		<div class="container">
+				<div class="site-info">
+					Copyright © 2026 | journal.classiccars.com | All right reserved			    				</div><!-- .site-info -->
+		</div>
+	</footer><!-- #colophon -->
+
+	<div class="twp-scroll-top" id="scroll-top">
+		<span><i class="fa fa-chevron-up"></i></span>
+	</div>
+	
+</div><!-- #page -->
+
+<script type="speculationrules">
+{"prefetch":[{"source":"document","where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/wp-*.php","/wp-admin/*","/journalprod/*","/wp-content/*","/wp-content/plugins/*","/wp-content/themes/seek-pro-child/*","/wp-content/themes/seek-pro/*","/*\\?(.+)"]}},{"not":{"selector_matches":"a[rel~=\"nofollow\"]"}},{"not":{"selector_matches":".no-prefetch, .no-prefetch a"}}]},"eagerness":"conservative"}]}
+</script>
+        <script id="independent-analytics-script"   >
+            // Do not change this comment line otherwise Speed Optimizer won't be able to detect this script
+
+            (function () {
+                function sendRequest(url, body) {
+                    if(!window.fetch) {
+                        const xhr = new XMLHttpRequest();
+                        xhr.open("POST", url, true);
+                        xhr.setRequestHeader("Content-Type", "application/json;charset=UTF-8");
+                        xhr.send(JSON.stringify(body))
+                        return
+                    }
+
+                    fetch(url, {
+                        method: 'POST',
+                        body: JSON.stringify(body),
+                        keepalive: true,
+                        headers: {
+                            'Content-Type': 'application/json;charset=UTF-8'
+                        }
+                    }).catch(() => {});
+                }
+                const calculateParentDistance = (child, parent) => {
+                    let count = 0;
+                    let currentElement = child;
+
+                    // Traverse up the DOM tree until we reach parent or the top of the DOM
+                    while (currentElement && currentElement !== parent) {
+                        currentElement = currentElement.parentNode;
+                        count++;
+                    }
+
+                    // If parent was not found in the hierarchy, return -1
+                    if (!currentElement) {
+                        return -1; // Indicates parent is not an ancestor of element
+                    }
+
+                    return count; // Number of layers between element and parent
+                }
+                const isMatchingClass = (linkRule, href, classes, ids) => {
+                    return classes.includes(linkRule.value)
+                }
+                const isMatchingId = (linkRule, href, classes, ids) => {
+                    return ids.includes(linkRule.value)
+                }
+                const parseUrl = (href) => {
+                    try {
+                        return new URL(href)
+                    } catch (error) {
+                        return null
+                    }
+                }
+                const isMatchingDomain = (linkRule, href, classes, ids) => {
+                    const url = parseUrl(href)
+                    if(!url) {
+                        return false
+                    }
+
+                    const host = url.host
+                    const hostsToMatch = [host]
+
+                    if(host.startsWith('www.')) {
+                        hostsToMatch.push(host.substring(4))
+                    } else {
+                        hostsToMatch.push('www.' + host)
+                    }
+
+                    return hostsToMatch.includes(linkRule.value)
+                }
+                const isMatchingExtension = (linkRule, href, classes, ids) => {
+                    const url = parseUrl(href)
+                    if(!url) {
+                        return false
+                    }
+
+                    return url.pathname.endsWith('.' + linkRule.value)
+                }
+                const isMatchingSubdirectory = (linkRule, href, classes, ids) => {
+                    const url = parseUrl(href)
+                    if(!url) {
+                        return false
+                    }
+
+                    return url.pathname.startsWith('/' + linkRule.value + '/')
+                }
+                const isMatchingProtocol = (linkRule, href, classes, ids) => {
+                    const url = parseUrl(href)
+                    if(!url) {
+                        return false
+                    }
+
+                    return url.protocol === linkRule.value + ':'
+                }
+                const isMatchingExternal = (linkRule, href, classes, ids) => {
+                    const linkUrl = parseUrl(href)
+                    const siteUrl = parseUrl(document.location.href)
+                    if(!linkUrl || !siteUrl) {
+                        return false
+                    }
+
+                    const matchingProtocols = ['http:', 'https:']
+
+                    // Links to subdomains will appear to be external matches according to JavaScript,
+                    // but the PHP rules will filter those events out.
+                    return matchingProtocols.includes(linkUrl.protocol) && siteUrl.host !== linkUrl.host
+                }
+                const isMatch = (linkRule, href, classes, ids) => {
+                    switch (linkRule.type) {
+                        case 'class':
+                            return isMatchingClass(linkRule, href, classes, ids)
+                        case 'id':
+                            return isMatchingId(linkRule, href, classes, ids)
+                        case 'domain':
+                            return isMatchingDomain(linkRule, href, classes, ids)
+                        case 'extension':
+                            return isMatchingExtension(linkRule, href, classes, ids)
+                        case 'subdirectory':
+                            return isMatchingSubdirectory(linkRule, href, classes, ids)
+                        case 'protocol':
+                            return isMatchingProtocol(linkRule, href, classes, ids)
+                        case 'external':
+                            return isMatchingExternal(linkRule, href, classes, ids)
+                        default:
+                            return false;
+                    }
+                }
+                const track = (element) => {
+                    const href = element.href ?? null
+                    const classes = Array.from(element.classList)
+                    const ids = [element.id]
+                    const linkRules = [{"type":"extension","value":"pdf"},{"type":"extension","value":"zip"},{"type":"protocol","value":"mailto"},{"type":"protocol","value":"tel"}]
+                    if(linkRules.length === 0) {
+                        return
+                    }
+
+                    // For link rules that target an id, we need to allow that id to appear
+                    // in any ancestor up to the 7th ancestor. This loop looks for those matches
+                    // and counts them.
+                    linkRules.forEach((linkRule) => {
+                        if(linkRule.type !== 'id') {
+                            return;
+                        }
+
+                        const matchingAncestor = element.closest('#' + linkRule.value)
+
+                        if(!matchingAncestor || matchingAncestor.matches('html, body')) {
+                            return;
+                        }
+
+                        const depth = calculateParentDistance(element, matchingAncestor)
+
+                        if(depth < 7) {
+                            ids.push(linkRule.value)
+                        }
+                    });
+
+                    // For link rules that target a class, we need to allow that class to appear
+                    // in any ancestor up to the 7th ancestor. This loop looks for those matches
+                    // and counts them.
+                    linkRules.forEach((linkRule) => {
+                        if(linkRule.type !== 'class') {
+                            return;
+                        }
+
+                        const matchingAncestor = element.closest('.' + linkRule.value)
+
+                        if(!matchingAncestor || matchingAncestor.matches('html, body')) {
+                            return;
+                        }
+
+                        const depth = calculateParentDistance(element, matchingAncestor)
+
+                        if(depth < 7) {
+                            classes.push(linkRule.value)
+                        }
+                    });
+
+                    const hasMatch = linkRules.some((linkRule) => {
+                        return isMatch(linkRule, href, classes, ids)
+                    })
+
+                    if(!hasMatch) {
+                        return
+                    }
+
+                    const url = "/wp-content/plugins/independent-analytics/iawp-click-endpoint.php";
+                    const siteId = "";
+                    const body = {
+                        href: href,
+                        classes: classes.join(' '),
+                        ids: ids.join(' '),
+                        siteId: siteId,
+                        ...{"payload":{"resource":"singular","singular_id":447551,"page":1},"signature":"3372ce8974c079d79be17b06d64b0590"}                    };
+
+                    sendRequest(url, body)
+                }
+                let hasSearched = false;
+                function search() {
+                    if(hasSearched) {
+                        return;
+                    }
+                    hasSearched = true;
+
+                    if (document.hasOwnProperty("visibilityState") && document.visibilityState === "prerender") {
+                        return;
+                    }
+
+                                            if (navigator.webdriver || /bot|crawler|spider|crawling|semrushbot|chrome-lighthouse/i.test(navigator.userAgent)) {
+                            return;
+                        }
+                    
+                    let referrer_url = null;
+
+                    if (typeof document.referrer === 'string' && document.referrer.length > 0) {
+                        referrer_url = document.referrer;
+                    }
+
+                    const params = location.search.slice(1).split('&').reduce((acc, s) => {
+                        const [k, v] = s.split('=');
+                        return Object.assign(acc, {[k]: v});
+                    }, {});
+
+                    const url = "https://journal.classiccars.com/wp-json/iawp/search";
+                    const body = {
+                        referrer_url,
+                        utm_source: params.utm_source,
+                        utm_medium: params.utm_medium,
+                        utm_campaign: params.utm_campaign,
+                        utm_term: params.utm_term,
+                        utm_content: params.utm_content,
+                        gclid: params.gclid,
+                        fbclid: params.fbclid,
+                        oppref: params.oppref,
+                        msclkid: params.msclkid,
+                        ...{"payload":{"resource":"singular","singular_id":447551,"page":1},"signature":"3372ce8974c079d79be17b06d64b0590"}                    };
+
+                    sendRequest(url, body)
+                }
+                document.addEventListener('mousedown', function (event) {
+                                        if (navigator.webdriver || /bot|crawler|spider|crawling|semrushbot|chrome-lighthouse/i.test(navigator.userAgent)) {
+                        return;
+                    }
+                    
+                    const element = event.target.closest('a')
+
+                    if(!element) {
+                        return
+                    }
+
+                    const isPro = false
+                    if(!isPro) {
+                        return
+                    }
+
+                    // Don't track left clicks with this event. The click event is used for that.
+                    if(event.button === 0) {
+                        return
+                    }
+
+                    track(element)
+                }, true)
+                document.addEventListener('click', function (event) {
+                                        if (navigator.webdriver || /bot|crawler|spider|crawling|semrushbot|chrome-lighthouse/i.test(navigator.userAgent)) {
+                        return;
+                    }
+                    
+                    const element = event.target.closest('a, button, input[type="submit"], input[type="button"]')
+
+                    if(!element) {
+                        return
+                    }
+
+                    const isPro = false
+                    if(!isPro) {
+                        return
+                    }
+
+                    track(element)
+                }, true)
+                document.addEventListener('play', function (event) {
+                                        if (navigator.webdriver || /bot|crawler|spider|crawling|semrushbot|chrome-lighthouse/i.test(navigator.userAgent)) {
+                        return;
+                    }
+                    
+                    const element = event.target.closest('audio, video')
+
+                    if(!element) {
+                        return
+                    }
+
+                    const isPro = false
+                    if(!isPro) {
+                        return
+                    }
+
+                    track(element)
+                }, true)
+                document.addEventListener("DOMContentLoaded", function (e) {
+                    search();
+                });
+                document.addEventListener("iawpSearch", function (e) {
+                    search();
+                });
+            })();
+        </script>
+        <script id="ml-lightgallery-js-js" src="/wp-content/plugins/ml-slider-lightbox/assets/js/lightgallery.min.js?ver=2.39.0"></script>
+<script id="lightgallery-video-js" src="/wp-content/plugins/ml-slider-lightbox/assets/js/lg-video.min.js?ver=2.39.0"></script>
+<script id="lightgallery-thumbnail-js" src="/wp-content/plugins/ml-slider-lightbox/assets/js/lg-thumbnail.min.js?ver=2.39.0"></script>
+<script id="lightgallery-vimeo-thumbnail-js" src="/wp-content/plugins/ml-slider-lightbox/assets/js/lg-vimeo-thumbnail.min.js?ver=2.39.0"></script>
+<script id="ml-lightgallery-clean-js-extra">
+var mlLightboxSettings = {"slider_settings":{"267590":{"lightbox_enabled":false,"lightbox_captions":null,"lightbox_navigation":null,"lightbox_open_with":null},"267629":{"lightbox_enabled":false,"lightbox_captions":null,"lightbox_navigation":null,"lightbox_open_with":null},"316791":{"lightbox_enabled":false,"lightbox_captions":null,"lightbox_navigation":null,"lightbox_open_with":null},"318706":{"lightbox_enabled":false,"lightbox_captions":null,"lightbox_navigation":null,"lightbox_open_with":null},"371653":{"lightbox_enabled":false,"lightbox_captions":null,"lightbox_navigation":null,"lightbox_open_with":null}},"metaslider_options":{"show_arrows":true,"show_thumbnails":true,"show_lightbox_button":false,"use_icon_instead_of_button":false,"show_captions":true},"enable_on_content":"1","enable_on_widgets":"","enable_galleries":"","enable_featured_images":"1","enable_videos":"","override_enlarge_on_click":"1","override_link_to_image_file":"1","button_text":"Open in Gallery","minimum_image_width":"200","minimum_image_height":"200","page_excluded":"","manual_excluded":"","view_image_label":"View image","toolbar_strings":{"backToStart":"Back to start","jumpToSlide":"Jump to slide"},"a11y_strings":{"dialogLabel":"Image gallery","carouselLabel":"Gallery","goToSlide":"Go to slide %d","slideOf":"Slide %1$d of %2$d","video":"Video"},"lg_strings":{"closeGallery":"Close gallery","toggleMaximize":"Toggle maximize","previousSlide":"Previous slide","nextSlide":"Next slide","download":"Download","playVideo":"Play video","mediaLoadingFailed":"Oops... Failed to load content..."}};
+//# sourceURL=ml-lightgallery-clean-js-extra
+</script>
+<script id="ml-lightgallery-clean-js-before">
+var _mlLk="E8BD65E9-797F-4DB9-B91D-7D1ECDCA7252";
+//# sourceURL=ml-lightgallery-clean-js-before
+</script>
+<script id="ml-lightgallery-clean-js" src="/wp-content/plugins/ml-slider-lightbox/assets/js/ml-lightgallery-init.js?ver=1794987838"></script>
+<script id="seek-navigation-js" src="/wp-content/themes/seek-pro/js/navigation.js?ver=20151215"></script>
+<script id="jquery-slick-js" src="/wp-content/themes/seek-pro/assets/libraries/slick/js/slick.min.js?ver=7.1.4"></script>
+<script id="jquery-magnific-js" src="/wp-content/themes/seek-pro/assets/libraries/magnific/js/jquery.magnific-popup.min.js?ver=7.1.4"></script>
+<script id="color-switcher-js-extra">
+var seekVal = {"themeModeSwitcher":"day-mode"};
+//# sourceURL=color-switcher-js-extra
+</script>
+<script id="color-switcher-js" src="/wp-content/themes/seek-pro/assets/libraries/color-switcher/color-switcher.js?ver=7.1.4"></script>
+<script id="seek-skip-link-focus-fix-js" src="/wp-content/themes/seek-pro/js/skip-link-focus-fix.js?ver=20151215"></script>
+<script id="theiaStickySidebar-js" src="/wp-content/themes/seek-pro/assets/libraries/theiaStickySidebar/theia-sticky-sidebar.min.js?ver=7.1.4"></script>
+<script id="seek-script-js" src="/wp-content/themes/seek-pro/assets/twp/js/main.js?ver=7.1.4"></script>
+<script async data-wp-strategy="async" fetchpriority="low" id="comment-reply-js" src="https://journal.classiccars.com/wp-includes/js/comment-reply.min.js?ver=7.1.4"></script>
+<script defer id="akismet-frontend-js" src="/wp-content/plugins/akismet/_inc/akismet-frontend.js?ver=1789619496"></script>
+<script id="wp-emoji-settings" type="application/json">
+{"baseUrl":"https://s.w.org/images/core/emoji/17.0.2/72x72/","ext":".png","svgUrl":"https://s.w.org/images/core/emoji/17.0.2/svg/","svgExt":".svg","source":{"concatemoji":"https://journal.classiccars.com/wp-includes/js/wp-emoji-release.min.js?ver=7.1.4"}}
+</script>
+<script type="module">
+/*! This file is auto-generated */
+var e="script#wp-emoji-settings",t=document.querySelector(e);if(!(t instanceof HTMLScriptElement))throw new Error("Element missing: "+e);const r=JSON.parse(t.text),s=(window._wpemojiSettings=r,"wpEmojiSettingsSupports"),o=["flag","emoji"];function i(e){try{var t={supportTests:e,timestamp:(new Date).valueOf()};sessionStorage.setItem(s,JSON.stringify(t))}catch(e){}}function c(e,t,n){e.clearRect(0,0,e.canvas.width,e.canvas.height),e.fillText(t,0,0);t=new Uint32Array(e.getImageData(0,0,e.canvas.width,e.canvas.height).data);e.clearRect(0,0,e.canvas.width,e.canvas.height),e.fillText(n,0,0);const r=new Uint32Array(e.getImageData(0,0,e.canvas.width,e.canvas.height).data);return t.every((e,t)=>e===r[t])}function p(e,t){e.clearRect(0,0,e.canvas.width,e.canvas.height),e.fillText(t,0,0);var n=e.getImageData(16,16,1,1);for(let e=0;e<n.data.length;e++)if(0!==n.data[e])return!1;return!0}function u(e,t,n,r){switch(t){case"flag":return n(e,"\ud83c\udff3\ufe0f\u200d\u26a7\ufe0f","\ud83c\udff3\ufe0f\u200b\u26a7\ufe0f")?!1:!n(e,"\ud83c\udde8\ud83c\uddf6","\ud83c\udde8\u200b\ud83c\uddf6")&&!n(e,"\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f","\ud83c\udff4\u200b\udb40\udc67\u200b\udb40\udc62\u200b\udb40\udc65\u200b\udb40\udc6e\u200b\udb40\udc67\u200b\udb40\udc7f");case"emoji":return!r(e,"\ud83e\u1fac8")}return!1}function f(e,t,n,r){let a;const s=(a="undefined"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope?new OffscreenCanvas(300,150):document.createElement("canvas")).getContext("2d",{willReadFrequently:!0}),o=(s.textBaseline="top",s.font="600 32px Arial",{});return e.forEach(e=>{o[e]=t(s,e,n,r)}),o}function a(e){var t=document.createElement("script");t.src=e,t.defer=!0,document.head.appendChild(t)}r.supports={everything:!0,everythingExceptFlag:!0},new Promise(t=>{let n=function(){try{var e=JSON.parse(sessionStorage.getItem(s));if("object"==typeof e&&"number"==typeof e.timestamp&&(new Date).valueOf()<e.timestamp+604800&&"object"==typeof e.supportTests)return e.supportTests}catch(e){}return null}();if(!n){if("undefined"!=typeof Worker&&"undefined"!=typeof OffscreenCanvas&&"undefined"!=typeof URL&&URL.createObjectURL&&"undefined"!=typeof Blob)try{var e="postMessage("+f.toString()+"("+[JSON.stringify(o),u.toString(),c.toString(),p.toString()].join(",")+"));",r=new Blob([e],{type:"text/javascript"});const a=new Worker(URL.createObjectURL(r),{name:"wpTestEmojiSupports"});return void(a.onmessage=e=>{i(n=e.data),a.terminate(),t(n)})}catch(e){}i(n=f(o,u,c,p))}t(n)}).then(e=>{for(const n in e)r.supports[n]=e[n],r.supports.everything=r.supports.everything&&r.supports[n],"flag"!==n&&(r.supports.everythingExceptFlag=r.supports.everythingExceptFlag&&r.supports[n]);var t;r.supports.everythingExceptFlag=r.supports.everythingExceptFlag&&!r.supports.flag,r.supports.everything||((t=r.source||{}).concatemoji?a(t.concatemoji):t.wpemoji&&t.twemoji&&(a(t.twemoji),a(t.wpemoji)))});
+//# sourceURL=https://journal.classiccars.com/wp-includes/js/wp-emoji-loader.min.js
+</script>
+
+<script>function w3tc_ll_observe(ll){if(!ll||!ll.update)return;var t;new MutationObserver(function(){clearTimeout(t);t=setTimeout(function(){ll.update();},200);}).observe(document.documentElement,{childList:true,subtree:true});}window.addEventListener("LazyLoad::Initialized",function(e){setTimeout(function(){window.w3tc_lazyload=e.detail.instance;w3tc_ll_observe(window.w3tc_lazyload);},1);});window.w3tc_lazyload=1,window.lazyLoadOptions={elements_selector:".lazy",callback_loaded:function(t){var e;try{e=new CustomEvent("w3tc_lazyload_loaded",{detail:{e:t}})}catch(a){(e=document.createEvent("CustomEvent")).initCustomEvent("w3tc_lazyload_loaded",!1,!1,{e:t})}window.dispatchEvent(e)}}</script><script async src="/wp-content/plugins/w3-total-cache/pub/js/lazyload.min.js"></script></body>
+</html>
+
+<!--
+Performance optimized by W3 Total Cache. Learn more: https://www.boldgrid.com/w3-total-cache/?utm_source=w3tc&utm_medium=footer_comment&utm_campaign=free_plugin
+
+Object Caching 107/141 objects using Redis
+Page Caching using Redis 
+Content Delivery Network via Windows Azure Storage: ccnjournalprodsa.blob.core.windows.net
+Lazy Loading
+Database Caching 28/50 queries in 0.098 seconds using Redis
+
+Served from: _ @ 2026-12-15 03:51:36 by W3 Total Cache
+-->

@@ -60,7 +60,7 @@ struct ExploreGlassOverlay: View {
                     }
                     Spacer(minLength: 0)
                     HStack(alignment: .bottom, spacing: NukeSpace.sm) {
-                        if visible, let amt = item.amount { price(amt, now: now) }
+                        if visible, item.amount != nil { price(now: now) }
                         Spacer(minLength: 0)
                         if visible, let ends = item.endsAt { clock(ends: ends, now: now) }
                     }
@@ -71,7 +71,7 @@ struct ExploreGlassOverlay: View {
         }
     }
 
-    // A reading (counter, photo source): clear glass so the text stays legible on any photo without a scrim.
+    // A reading (counter, photo source): the standard material, never glass, since nothing opens.
     private func readingCapsule(_ text: String, id: String, mono: Bool) -> some View {
         Text(text)
             .font(mono ? .caption.monospacedDigit() : .caption)
@@ -79,14 +79,12 @@ struct ExploreGlassOverlay: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 220, alignment: .leading)
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .glassEffect(.clear, in: .capsule)
-            .glassEffectID(id, in: glass)
-            .glassEffectTransition(.matchedGeometry)
+            .nukePlate(in: Capsule())
     }
 
     /// The price is the one prominent control: a glass button that opens the evidence behind it. Without
-    /// evidence to open it is a reading on clear glass, never dressed as a button.
-    @ViewBuilder private func price(_ amt: Double, now: Date) -> some View {
+    /// evidence to open it is a reading on the standard material, never dressed as a button.
+    @ViewBuilder private func price(now: Date) -> some View {
         let action: (() -> Void)? = onWhy ?? {
             guard let onDrill, hasBidReading, item.kind == .live else { return nil }
             return { onDrill(ExploreCardDrill(kind: .bid, item: item)) }
@@ -97,7 +95,7 @@ struct ExploreGlassOverlay: View {
                 Haptics.drill(depth: 1)
                 action()
             } label: {
-                priceContent(amt, tappable: true, now: now)
+                priceContent(tappable: true, now: now)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(shape)
@@ -105,15 +103,13 @@ struct ExploreGlassOverlay: View {
             .glassEffectTransition(.matchedGeometry)
             .accessibilityHint(Text("Shows the evidence behind this price."))
         } else {
-            priceContent(amt, tappable: false, now: now)
+            priceContent(tappable: false, now: now)
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .glassEffect(.clear, in: rail?.hasBand == true ? AnyShape(RoundedRectangle(cornerRadius: 20, style: .continuous)) : AnyShape(Capsule()))
-                .glassEffectID("price", in: glass)
-                .glassEffectTransition(.matchedGeometry)
+                .nukePlate(in: rail?.hasBand == true ? AnyShape(RoundedRectangle(cornerRadius: 20, style: .continuous)) : AnyShape(Capsule()))
         }
     }
 
-    private func priceContent(_ amt: Double, tappable: Bool, now: Date) -> some View {
+    private func priceContent(tappable: Bool, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
                 Text(ExploreCardOverlay.priceLabel(item: item, now: now))
@@ -126,7 +122,7 @@ struct ExploreGlassOverlay: View {
             if let rail {
                 ExplorePriceRailView(item: item, rail: rail, showsLabel: false, onGlass: true)
             } else {
-                Text(LiveBoardView.bidNumber(amt)).font(.nukeBigNumber).foregroundStyle(.primary)
+                Text(item.displayedAmount).font(.nukeBigNumber).foregroundStyle(.primary)
             }
         }
         .frame(minHeight: NukeSize.minTap)
@@ -157,9 +153,7 @@ struct ExploreGlassOverlay: View {
         } else {
             label
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .glassEffect(.clear, in: .capsule)
-                .glassEffectID("clock", in: glass)
-                .glassEffectTransition(.matchedGeometry)
+                .nukePlate(in: Capsule())
         }
     }
 }
@@ -194,7 +188,7 @@ struct ExploreGlassPageKinds: View {
                     .background {
                         if kind == selected {
                             Capsule().fill(.clear)
-                                .glassEffect(.regular.interactive(), in: .capsule)
+                                .glassEffect(.regular.interactive(), in: .capsule) // glass-control: page picker
                                 .glassEffectID("lens", in: lens)
                                 .padding(3)
                         }
@@ -236,7 +230,7 @@ struct ExploreGlassToolbar<Content: View>: View {
     var body: some View {
         HStack(spacing: 0) { content() }
             .padding(.horizontal, NukeSpace.xs)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffect(.regular.interactive(), in: .capsule) // glass-control: card toolbar
     }
 }
 

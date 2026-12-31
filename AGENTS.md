@@ -7,12 +7,33 @@ other tools read it directly. It holds what is true everywhere and points to the
 Owner rule, 2026-12-01 (call): every agent works from the same product context.
 1. Read [`docs/PRODUCT_BRIEF.md`](docs/PRODUCT_BRIEF.md) first. It says what Nuke is, what the vehicle card should
    feel like, what the ledger model means for the app, and what "done" looks like on each surface.
-2. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
+2. Run `python3 scripts/discovery/purpose-book.py --review` to read the current question and the first ten
+   repairs from `v_stack_needs_open` together. If the ranking is withheld, inspect the clock and registry
+   mismatches. Follow the current question and reuse evidence while the ranking is unavailable.
+   Use `--lookup S03` for one question. In `registry_only` mode, follow the live question and retry for rankings and checks.
+   `stacks` holds the registered questions and `stack_needs` what each one sits on; a job checks every need nightly.
+   `building` names the question being built now (`stacks.status`): its needs come first. `note` carries what is
+   already known about a need, dead ends included. `completes` names the questions that one repair would finish.
+   `nearest_table` is the closest table that exists and `nearest_lacks` what keeps it from closing the need: extend
+   that table, do not build a second one. `worked_out_in` is the document that already designs it: read it first.
+   If you find something closer, update the row in your migration. A new block is refused until its row says what you
+   found when you looked (`nearest_lacks`, `nearest_checked_on`).
+   If your job can close a row, close it and name it in the PR. If a table you build is what a substrate was waiting
+   for, declare it (`stack_substrates.declared_table`) in the same migration. `v_stack_need_changes` shows what was
+   gained and lost, and when.
+   For an assigned work history documentation run, use `documentation_work` from the full review.
+   Only `open` supplies a next batch. Check open PRs for overlap. A role is not a running session.
+   After deployment read the live fields and rerun the review. Missing comments, evidence quality and
+   whether a person can confirm their work are separate checks. Leave unrelated tasks alone.
+3. Before starting any job, write one sentence on how it serves the brief: in your plan, and as the
    `Serves the brief:` line of the PR body.
-3. After finishing, write one sentence on what you learned that belongs back in the brief, as the
+4. After finishing, write one sentence on what you learned that belongs back in the brief, as the
    `Learned for the brief:` line of the PR body (or "none"). On merge, `.github/workflows/brief-learnings.yml`
    copies it to `docs/brief/learnings.md` on one rolling PR. The coordinating agent promotes those lines into
    the brief in a curation pass and merges that PR.
+
+Closing a question's last measured dependency still leaves the user action and its counterexample
+to verify through the permitted reader.
 
 ## What this is
 Nuke (nuke.ag) is a data machine for physical assets: every observation about an asset is kept with its
@@ -27,7 +48,8 @@ Nuke is pre-launch, and production is the test environment.
 **Start at the atlas.** It is computed from the live database, so it is always current:
 - `v_schema_atlas` has one row per table: live activity (written / read-only / idle), rows, size,
   description, columns described, owners, writers, triggers and links.
-- `v_job_health` does the same for scheduled jobs.
+- `v_job_health` does the same for scheduled jobs. `passed` means a fresh check of the job's output passed; `unchecked`
+  means it ran without an error and nothing has checked what it produced, so do not report it as working.
 
 For example: `scripts/data/q.sh "select * from v_schema_atlas where table_name = 'vehicles'"`.
 `docs/ledger/` is an older snapshot. Before you decide any function or table is alive or dead, check
@@ -151,6 +173,14 @@ message or a pull request.
 
 ## Reading photos
 
+For retained component sightings start with the [existing producer and runbook](scripts/photo-pipeline/README.md).
+Use the live registry and the original selector and box. Never key a partial phrase by substring.
+Carry multiple subjects on one frame separately through the fold. Reverse the query from the
+component or cohort to the observation and its original photograph. A derived row adds no
+independent witness. Test replay and withdrawal and show the actual profile action.
+Read the live eligibility, retrieval and schedule definitions before a run. Keep source inventory,
+disposition, qualified readings, cohort membership and verified reader output separate.
+
 Owner direction, 2026-11-10. A photo reading is finished when it is keyed in the model's own vocabulary
 with its photo as witness, not when it is stored. The data model asks: the questions for a photo come
 from registry rows (`observation_properties`), chosen by the vehicle, the job in hand and the view.
@@ -232,6 +262,19 @@ machine-layer delivery does not close the unfinished renderer or estimate work.
    table built for the reply. A status such as proven or contradicted exists only with a proof reference.
    An agent's own judgment is labelled as judgment and never seeded into a table. (Skylar, 2026-10-29:
    "you can only cite from the db".)
+6. **Where a value came from decides who sees it, not what it looks like.** (Skylar, 2026-12-30: "if you find a phone
+   number, rather than calling it private information it first has to be categorized as a phone number, source cited and
+   connected to the data. then its as simple as labeling that".)
+   - From a public page: file it as a typed value with its source, page, row and car. A phone number or email address in an
+     ad or an auction comment is a row of `contact_points`, and the label on its type (`observation_properties.visibility`:
+     shown, masked or hidden) decides what a visitor gets from its reader, `vehicle_contact_points`, and in the text of an ad.
+     A database reader that hands a visitor an ad's text calls `viewer_text.public_words(words, relation, row id)`, naming the
+     row the words come from: a page's follow the label, and a person's, a paper's and our own notes stay masked. `viewer_text.is_page`
+     is the one place that tells them apart. What does not follow the label yet is listed at the top of
+     `supabase/migrations/20261231002500_contact_label_reaches_page_text.sql`. Do not call such a value private or a leak, and
+     do not write another mask or hide another row for it.
+   - From a user: land the row with the user's key, so row-level security closes it there. Do not sort it later by what it
+     looks like.
 
 ## Writes and deploys
 Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
@@ -245,6 +288,12 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     while anon or authenticated can write through it; its migration,
     `supabase/migrations/20261014214500_view_write_guard.sql`, lists the cases.
   - Verify it live after the run.
+  - A new pg_cron job is registered in the same migration with `job_registry_register()`: owner, purpose and a budget
+    (runtime, runs per hour, failure rate, daily share of cron DB time) whose `budget_basis` cites what was measured.
+    `job_governor_tick` (every 5 min) flags, or with `job_governor_settings.enforce` pauses, any active job that is
+    unregistered or over budget; a paused job comes back only through `job_governor_resume()`, after
+    `job_registry_set_budget()`. Rules and evidence: `supabase/migrations/20261216203000_cron_governor_observe.sql`, `job_governor_ledger`,
+    `v_job_cost_daily`.
 - **Edge functions.** Same path; CI deploys the function folders the commit changed. A function that
   writes calls `requireWriteAuth` (`supabase/functions/_shared/writeGuard.ts`), and
   `scripts/guardrails/check-write-guard.mjs` fails the deploy otherwise. Signed in is anyone (sign-up is open), so a
@@ -264,6 +313,9 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     `decide_evidence` is called only from the owner's own aal2 session. No job can call it (it is not granted to the
     service role and its body refuses a job caller), and a delegated Sign (`owner_delegated_sign_register`) never
     stands in for it.
+    One writer of this store is live (from `20261230193000`): `fold_photo_evidence(person)`, called the same way. It works
+    its rows out from what is stored and takes none from its caller. First step: which car each phone album stands for
+    (`v_photo_album_cars`).
   - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
     whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
     `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its
@@ -354,14 +406,16 @@ scripts/ci/merge-when-green.sh <n>
 ```
 
 Not `gh pr checks --watch`: it returns at once when Actions has not registered a check yet, and reads as green
-(2026-12-02: #4285 merged untested that way). The script waits for the Actions checks to exist and settle.
+(2026-12-02: #4285 merged untested that way). The script waits for the Actions checks to exist and settle,
+and holds a green PR while the train's `HALT` file exists or the PR carries `hold` (`MERGE_THROUGH_HALT=1` for the PR that
+fixes a red deploy).
 
 Never `gh pr merge --auto`: main has no required status checks, so it merges before CI runs. A green PR
 left open is merged by the merge train (`scripts/ci/merge-train.mjs`, launchd `ag.nuke.merge-train` every
 15 minutes, log `~/nuke-logs/merge-train/train.log`; a file at `~/nuke-logs/merge-train/HALT` stops it). An
 idea not ready to merge is an issue, not a PR.
 
-The train runs every 5 minutes and merges, oldest first, every ready PR whose checks are all green (no idle wait). It re-runs CI on a PR whose
+The train runs every 5 minutes and merges, oldest first, every ready PR from a branch of this repository (never a fork) whose checks are all green (no idle wait). It re-runs CI on a PR whose
 checks are over 24 h old and behind main. Before merging an owner PR with a migration it runs its first migration file's `DO` guard
 blocks that precede its first DDL against live in a READ ONLY transaction and skips the PR while one refuses (rebuild
 it on the current definition, or let its prerequisite merge first). It merges up to 4 PRs that start
@@ -436,10 +490,11 @@ function deploy, and never change compute, plan or disk.
   (`validate` runs it against a freshly fetched latest main) and fails the PR. When the PR is
   merged, `git worktree remove ~/.worktrees/<task>`; the branch may stay. A worktree is about 500 MB,
   and on 2026-10-13 the laptop held 404 of them (382 GB) with 14 GB of disk left.
-- Before you change a file, see which open PRs already change it: `scripts/data/q.sh "select * from v_surface_contention
-  where surface = '<path>'"` (every file held by open PRs of more than one lineage; `v_agent_open_work` gives open PRs
-  per agent). It is reloaded from GitHub every 10 minutes by `.github/workflows/pr-surfaces.yml`, which also comments
-  on each PR the files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
+- Before you change a file, see which open PRs already change it:
+  `GH_TOKEN=$(gh auth token) node scripts/ci/pr-surfaces.mjs list <path>` (live from GitHub; without a path, every file
+  held by open PRs of more than one lineage). `v_surface_contention` and `v_agent_open_work` are a copy reloaded only by
+  hand and raise an error once it is over 30 minutes old. `.github/workflows/pr-surfaces.yml` comments on each PR the
+  files it shares. Work that is not pushed to a branch on GitHub is invisible to every other agent:
   push a branch and open the PR early, whatever tool you run in (Claude, Codex, Cursor, Grok, Muse).
 - For an owner-requested close-out of inactive unfinished work, use
   `scripts/agent-worktree-closeout.py`: private `snapshot`, independent `verify`,
@@ -447,9 +502,13 @@ function deploy, and never change compute, plan or disk.
   `~/nuke-logs/workspace-archive/`. Recovery commits preserve working and staging
   state; they are private backups, not reviewed changes or completed requirements.
   Keep active task/runtime paths in the required protected-path manifest.
-- `.claude/LANES.md` is retired (2026-12-02): `v_surface_contention` above is the lane list, and there is
+- `.claude/LANES.md` is retired (2026-12-02): the `list` command above is the lane list, and there is
   no pre-push messaging. Handoffs go in `.claude/handoffs/`; finished work is logged to `DONE.md` with
   `claude-log-done` (both local). Codex lanes keep their working receipts under `~/nuke-logs/<lane>/`.
+  What your work leaves undone, when one query can count it, goes into `done_checks` in the same PR (key, what will be
+  true, the query): it is counted every day and rings when it stops going down. `v_done_checks` shows what is left. Not
+  when it is about a person or shows where private data can still be read, because the migration, the pull request and the
+  ticket are public: that goes in `DONE.md`.
 - Merge policy is above: open the PR ready to merge, merge it on green, and do not open a draft or wait
   for a yes, except for the two Skylar checkpoints in Merge policy (user-data deletion and
   payment-touching production deploys). If it cannot land, write

@@ -5,24 +5,25 @@
 // live and counter seem like they should be together"; "the price ... should be showing the band not just the price.
 // we want to know if its performing well or not"; "none of the essential engagement metrics are visible"; "absolutely
 // no repeat data allowed on a card". The rules are rows (migration 20261204131500_card_zone_doctrine_and_lot_engagement:
-// card_zone_doctrine, card_zone_palettes, card_zone_datums, card_lot_engagement). The phone reads them; until the
+// card_zone_doctrine, card_zone_palettes, card_zone_datums, card_lot_engagement_read). The phone reads them; until the
 // palette rows arrive it prints the built-in copy of the same rows. Every figure is a reader's: the phone places the
 // bid against the band's three marks by comparison only and computes no number.
 
 import SwiftUI
 
-// MARK: Engagement (card_lot_engagement)
+// MARK: Engagement (card_lot_engagement_read)
 
-/// One lot's engagement: its own BaT thread folded to counts, and the venue page's views and watchers.
+/// The same event supplies the counts and the optional public discussion key. The key
+/// identifies a listing on a separate record and must never redirect a vehicle write.
 struct CardLotEngagement: Decodable, Equatable, Sendable {
     let vehicleId: UUID
-    let bids: Int
-    let bids24h: Int
-    let bidders: Int
-    let comments: Int
-    let comments24h: Int
-    let questions: Int
-    let sellerReplies: Int
+    let bids: Int?
+    let bids24h: Int?
+    let bidders: Int?
+    let comments: Int?
+    let comments24h: Int?
+    let questions: Int?
+    let sellerReplies: Int?
     let lastPostedAt: String?
     let threadReadAt: String?
     let views: Int?
@@ -31,29 +32,55 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
     let pageBasis: String?
     /// When the venue page's views and watchers were read (the reader's page_read_at).
     var pageReadAt: String? = nil
+    var discussionAuction: DiscussionAuction? = nil
+
+    struct DiscussionAuction: Decodable, Equatable, Sendable {
+        let id: UUID
+        let vehicle_id: UUID
+        let source_url: String
+        let source: String?
+        let outcome: String?
+        let auction_end_date: String?
+    }
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", bids, bids24h = "bids_24h", bidders, comments, comments24h = "comments_24h"
         case questions, sellerReplies = "seller_replies", lastPostedAt = "last_posted_at", threadReadAt = "thread_read_at"
+        case discussionAuction = "discussion_auction"
         case views, watchers, watchRate = "watch_rate", pageBasis = "page_basis", pageReadAt = "page_read_at"
     }
 
     /// The doctrine's absence rule: a lot with no thread rows and no page counts yields the row to the specs.
-    var isEmpty: Bool { bids == 0 && comments == 0 && threadReadAt == nil && watchers == nil && views == nil }
+    var isEmpty: Bool { threadReadAt == nil && watchers == nil && views == nil }
 
     /// The four cells, in the doctrine's order: bids, bidders, comments, watching. A cell whose reader has nothing
     /// prints a dash, never a zero it did not read.
     var cells: [Cell] {
         let thread = threadReadAt != nil
         return [
-            Cell(key: "bids", label: "Bids", value: thread ? bids.formatted() : "–",
-                 sub: thread && bids24h > 0 ? "+\(bids24h.formatted()) 24h" : nil),
-            Cell(key: "bidders", label: "Bidders", value: thread ? bidders.formatted() : "–", sub: nil),
-            Cell(key: "comments", label: "Comments", value: thread ? comments.formatted() : "–",
-                 sub: thread && questions > 0 ? "\(questions.formatted()) Q" : nil),
+            Cell(key: "bids", label: "Bids", value: thread ? (bids?.formatted() ?? "–") : "–",
+                 sub: thread && bids != nil ? bids24h.flatMap { $0 > 0 ? "+\($0.formatted()) 24h" : nil } : nil),
+            Cell(key: "bidders", label: "Bidders", value: thread ? (bidders?.formatted() ?? "–") : "–", sub: nil),
+            Cell(key: "comments", label: "Comments", value: thread ? (comments?.formatted() ?? "–") : "–",
+                 sub: thread && comments != nil ? questions.flatMap { $0 > 0 ? "\($0.formatted()) Q" : nil } : nil),
             Cell(key: "watchers", label: "Watching", value: watchers?.formatted() ?? "–",
                  sub: watchRate.map { Self.percent($0) + " of views" }),
         ]
+    }
+
+    /// The panel must expand the exact row that was visible, including the
+    /// separate clocks for the discussion and the page. A zero needs a read.
+    func evidence(for id: UUID?) -> String? {
+        guard id == vehicleId, !isEmpty else { return nil }
+        var lines = cells.filter { $0.value != "–" }.map { "\($0.value) \($0.label.lowercased())" }
+        if let thread = ProfileClock.date(threadReadAt) {
+            lines.append("Discussion · " + thread.formatted(date: .abbreviated, time: .shortened))
+        }
+        if let page = ProfileClock.date(pageReadAt) {
+            lines.append("Page · " + page.formatted(date: .abbreviated, time: .shortened))
+        }
+        if let basis = NukeDisplay.text(pageBasis) { lines.append(basis) }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     struct Cell: Equatable, Identifiable {
@@ -69,7 +96,7 @@ struct CardLotEngagement: Decodable, Equatable, Sendable {
 
 @MainActor
 enum CardEngagementReads {
-    private static let reader = VehicleBatchRead<CardLotEngagement>(rpc: "card_lot_engagement") { $0.vehicleId }
+    private static let reader = VehicleBatchRead<CardLotEngagement>(rpc: "card_lot_engagement_read") { $0.vehicleId }
     /// `maxAge` is how old a cached row may be: an hour for a card, seconds for a screen following a live lot.
     static func row(_ vehicleId: UUID?, maxAge: TimeInterval = 3600) async -> CardLotEngagement? {
         await reader.row(vehicleId?.uuidString, maxAge: maxAge)
@@ -89,24 +116,14 @@ struct CardZonePalette: Decodable, Equatable, Sendable {
 
 @MainActor
 enum CardZonePalettes {
-    private(set) static var table: [CardZonePalette]?
-    private static var loading: Task<[CardZonePalette], Never>?
-
-    static func load() async -> [CardZonePalette] {
-        if let table { return table }
-        if let loading { return await loading.value }
-        let t = Task { () -> [CardZonePalette] in
-            (try? await SupabaseService.client.from("card_zone_palettes")
-                .select("palette_key,case_key,fill_hex,ink_hex,accent_hex")
-                .is("retired_at", value: nil)
-                .execute().value) ?? []
-        }
-        loading = t
-        let rows = await t.value
-        loading = nil
-        if !rows.isEmpty { table = rows }
-        return table ?? builtIn
+    private static let read = CardSettingsRead<CardZonePalette> {
+        try await SupabaseService.client.from("card_zone_palettes")
+            .select("palette_key,case_key,fill_hex,ink_hex,accent_hex")
+            .is("retired_at", value: nil)
+            .execute().value
     }
+
+    static func load() async -> [CardZonePalette] { await read.rows() ?? builtIn }
 
     nonisolated static func row(_ palette: String, _ key: String, in rows: [CardZonePalette]) -> CardZonePalette? {
         rows.first { $0.palette_key == palette && $0.case_key == key }
@@ -236,24 +253,14 @@ struct CardVenueInk: Decodable, Equatable, Sendable {
 
 @MainActor
 enum CardVenueInks {
-    private(set) static var table: [CardVenueInk]?
-    private static var loading: Task<[CardVenueInk], Never>?
-
-    static func load() async -> [CardVenueInk] {
-        if let table { return table }
-        if let loading { return await loading.value }
-        let t = Task { () -> [CardVenueInk] in
-            (try? await SupabaseService.client.from("card_venue_inks")
-                .select("mark_file,ink_hex")
-                .is("retired_at", value: nil)
-                .execute().value) ?? []
-        }
-        loading = t
-        let rows = await t.value
-        loading = nil
-        if !rows.isEmpty { table = rows }
-        return table ?? builtIn
+    private static let read = CardSettingsRead<CardVenueInk> {
+        try await SupabaseService.client.from("card_venue_inks")
+            .select("mark_file,ink_hex")
+            .is("retired_at", value: nil)
+            .execute().value
     }
+
+    static func load() async -> [CardVenueInk] { await read.rows() ?? builtIn }
 
     /// The venue's ink for a feed item: its mark file (the logo URL's file name) looked up in the rows. A venue whose
     /// mark has no saturated colour has no row: nil, and the card keeps the make's ink.
@@ -294,9 +301,36 @@ struct CardDensityStep: Decodable, Equatable, Sendable {
     let compact_analysis: Bool
 }
 
-private struct CardZoneRankRow: Decodable, Sendable {
+/// card_density_steps as the phone reads it: the step, and the smallest size it has been drawn and checked at
+/// (`ExploreBrowseFloor`).
+struct CardDensityStepRow: Decodable, Equatable, Sendable {
+    let step_key: String
+    let min_pt_per_mm: Double
+    let max_density_rank: Int
+    let compact_analysis: Bool
+    let proven_min_pt_per_mm: Double?
+
+    var step: CardDensityStep {
+        .init(step_key: step_key, min_pt_per_mm: min_pt_per_mm, max_density_rank: max_density_rank,
+              compact_analysis: compact_analysis)
+    }
+
+    @MainActor static let read = CardSettingsRead<CardDensityStepRow> {
+        try await SupabaseService.client.from("card_density_steps")
+            .select("step_key,min_pt_per_mm,max_density_rank,compact_analysis,proven_min_pt_per_mm").execute().value
+    }
+}
+
+/// card_zone_doctrine as the phone reads it: a zone's density rank (`CardDensity`) and the art row's fit (`CardArtFit`).
+struct CardZoneDoctrineRow: Decodable, Equatable, Sendable {
     let zone_key: String
     let density_rank: Int
+    let photo_fit: String?
+
+    @MainActor static let read = CardSettingsRead<CardZoneDoctrineRow> {
+        try await SupabaseService.client.from("card_zone_doctrine")
+            .select("zone_key,density_rank,photo_fit").execute().value
+    }
 }
 
 @MainActor
@@ -305,25 +339,18 @@ enum CardDensity {
         var steps: [CardDensityStep]
         var ranks: [String: Int]
     }
-    private(set) static var table: Rules?
-    private static var loading: Task<Rules?, Never>?
 
     static func load() async -> Rules {
-        if let table { return table }
-        if let loading { return await loading.value ?? builtIn }
-        let t = Task { () -> Rules? in
-            async let s: [CardDensityStep]? = try? await SupabaseService.client.from("card_density_steps")
-                .select("step_key,min_pt_per_mm,max_density_rank,compact_analysis").execute().value
-            async let r: [CardZoneRankRow]? = try? await SupabaseService.client.from("card_zone_doctrine")
-                .select("zone_key,density_rank").execute().value
-            guard let steps = await s, !steps.isEmpty, let ranks = await r, !ranks.isEmpty else { return nil }
-            return Rules(steps: steps, ranks: Dictionary(ranks.map { ($0.zone_key, $0.density_rank) }, uniquingKeysWith: min))
-        }
-        loading = t
-        let rules = await t.value
-        loading = nil
-        if let rules { table = rules }
-        return table ?? builtIn
+        async let s = CardDensityStepRow.read.rows()
+        async let r = CardZoneDoctrineRow.read.rows()
+        return rules(steps: await s, zones: await r) ?? builtIn
+    }
+
+    /// Both tables or neither: steps against the wrong ranks would print the wrong zones.
+    nonisolated static func rules(steps: [CardDensityStepRow]?, zones: [CardZoneDoctrineRow]?) -> Rules? {
+        guard let steps, !steps.isEmpty, let zones, !zones.isEmpty else { return nil }
+        return Rules(steps: steps.map(\.step),
+                     ranks: Dictionary(zones.map { ($0.zone_key, $0.density_rank) }, uniquingKeysWith: min))
     }
 
     /// The step for a card `u` points to the millimetre wide: the largest step whose floor it meets.
@@ -354,7 +381,7 @@ extension CardKit {
 
 // MARK: Art (card_zone_doctrine.photo_fit)
 
-/// How the art zone lays a photo into its window: the art row's `photo_fit`. One cached read; the built-in copy
+/// How the art zone lays a photo into its window: the art row's `photo_fit`. The built-in copy
 /// (the row of migration 20261204190500) holds until the table answers or when the read fails.
 enum CardArtFit: String, Sendable {
     /// The whole photo inside the window, centred, the card stock showing in what is left over.
@@ -365,31 +392,12 @@ enum CardArtFit: String, Sendable {
     nonisolated static let builtIn: CardArtFit = .fit
 
     /// The art row's value; nil when no art row states one this build knows.
-    nonisolated static func decode(_ rows: [Row]) -> CardArtFit? {
+    nonisolated static func decode(_ rows: [CardZoneDoctrineRow]) -> CardArtFit? {
         rows.first { $0.zone_key == "art" }?.photo_fit.flatMap(CardArtFit.init(rawValue:))
     }
 
-    struct Row: Decodable, Sendable {
-        let zone_key: String
-        let photo_fit: String?
-    }
-
-    @MainActor private(set) static var table: CardArtFit?
-    @MainActor private static var loading: Task<CardArtFit?, Never>?
-
     @MainActor static func load() async -> CardArtFit {
-        if let table { return table }
-        if let loading { return await loading.value ?? builtIn }
-        let t = Task { () -> CardArtFit? in
-            let rows: [Row]? = try? await SupabaseService.client.from("card_zone_doctrine")
-                .select("zone_key,photo_fit").eq("zone_key", value: "art").execute().value
-            return decode(rows ?? [])
-        }
-        loading = t
-        let read = await t.value
-        loading = nil
-        if let read { table = read }
-        return table ?? builtIn
+        decode(await CardZoneDoctrineRow.read.rows() ?? []) ?? builtIn
     }
 }
 
@@ -412,10 +420,16 @@ struct CardCohort: Decodable, Equatable, Sendable {
     let cabinetLabel: String
     let dressTier: String
     let pointsTotal: Int?
+    struct Point: Decodable, Equatable, Sendable {
+        let key: String?
+        enum CodingKeys: String, CodingKey { case key = "case" }
+    }
+    var points: [String: Point]? = nil
+    var asOf: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case vehicleId = "vehicle_id", cohortKey = "cohort_key", cohortLabel = "cohort_label", cabinet
-        case cabinetLabel = "cabinet_label", dressTier = "dress_tier", pointsTotal = "points_total"
+        case asOf = "as_of", points, cabinetLabel = "cabinet_label", dressTier = "dress_tier", pointsTotal = "points_total"
     }
 }
 

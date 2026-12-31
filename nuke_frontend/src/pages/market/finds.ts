@@ -1,6 +1,15 @@
 import type { AskRow } from './useAskBoard';
 
 const hour = 3600_000;
+export const historyWindowMs = 7 * 24 * hour;
+export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
+export function profileFromKey(key: string) {
+  const [kind, id, lot, extra] = key.split('.');
+  return extra == null && uuid.test(id) && ((kind === 'lot' && /^[\w-]{1,250}$/.test(lot || '')) ||
+    (kind === 'ask' && uuid.test(lot))) ? '/vehicle/' + id : null;
+}
+
 const clean = (s?: string | null) => s?.trim().toLowerCase().replace(/[\s-]+/g, ' ') ?? '';
 export type Look = {
   id: string; make: string; model: string; family: string; year: number | null; at: number;
@@ -19,7 +28,7 @@ export function remember(looks: Look[], car: Subject, now: number): Look[] {
   const make = clean(car.make);
   if (!car.id || !make || make === 'unknown') return looks;
   const entry = { id: car.id, make, model: clean(car.model), family: clean(car.family), year: car.year ?? null, at: now };
-  return [entry, ...looks.filter(x => x.id !== entry.id && x.at <= now && now - x.at < 7 * 24 * hour)].slice(0, 24);
+  return [entry, ...looks.filter(x => x.id !== entry.id && x.at <= now && now - x.at < historyWindowMs)].slice(0, 24);
 }
 
 export function shownRecently(value: string | null | undefined, now: number, hours: number) {
@@ -46,6 +55,11 @@ export function currentLead(row: AskRow, now: number) {
       price < p.p25 && p.p25 <= p.p50 && p.p50 <= p.p75 && shownRecently(p.as_of, now, 168)));
 }
 
+// Some opens (including the auction tape) carry only a model label.
+// Compare complete letter/number codes across separators only when the
+// listing's own family label agrees. This affects local affinity only.
+const modelCode = (label: string) => label.replace(/^([a-z]+)[ /](\d+)$/, '$1$2');
+
 function match(row: AskRow, looks: Look[]) {
   const make = clean(row.make), model = clean(row.model), family = clean(row.position?.family_id);
   let same = 0, related = 0, era = 0, modelEra = 0;
@@ -55,7 +69,13 @@ function match(row: AskRow, looks: Look[]) {
     const close = row.year && look.year && Math.abs(look.year - row.year) <= 5;
     if (close) era += weight;
     if (make !== look.make) continue;
-    if ((family && family === look.family) || (model && model === look.model)) {
+    // A shared badge across distant years is weak evidence. Leave these
+    // offers available for discovery without boosting them for this open.
+    if (row.year && look.year && Math.abs(row.year - look.year) > 15) continue;
+    const sameModel = model && (model === look.model || (
+      modelCode(model) === modelCode(look.model) && modelCode(model) === clean(row.position?.family)
+    ));
+    if (family && look.family ? family === look.family : sameModel) {
       same += weight;
       // Use the nearest years only within a model the visitor actually opened.
       // An unrelated open in 2024 should not steer a 1967 Corvette toward a C8.
@@ -72,7 +92,7 @@ function match(row: AskRow, looks: Look[]) {
 // Give the first two places to the strongest affinity. Leave every third
 // one open to a different source or family. Never use photo volume.
 export function rankFinds(pool: AskRow[], history: Look[], now: number, take = 6) {
-  const looks = history.filter(l => l.at <= now && now - l.at < 7 * 24 * hour);
+  const looks = history.filter(l => l.at <= now && now - l.at < historyWindowMs);
   const seen = new Set(looks.map(l => l.id));
   const candidates = pool.flatMap(row => {
     if (!currentLead(row, now) || seen.has(row.vehicle_id)) return [];
@@ -82,10 +102,10 @@ export function rankFinds(pool: AskRow[], history: Look[], now: number, take = 6
     const caution = !!(title && !['clean','clean title','clear'].includes(title)) || !!row.odometer;
     const floor = row.position!.asked!.at_or_below === 0;
     const interest = 8 * Math.min(1, same) + 5 * Math.min(1, modelEra)
-      + 3 * Math.min(1, related) + (same ? 0 : Math.min(1, era));
+      + 3 * Math.min(1, related) + (same ? 0 : 3 * Math.min(1, era));
     // Favour a clear comparison over generic dealer stock on a cold start.
     const basis = (floor ? 2 : 0) + (row.seller_type === 'private seller' ? 1 : 0)
-      - (row.seller_type === 'dealer' ? 1 : 0) - (caution ? 2 : 0);
+      - (row.seller_type === 'dealer' ? 1 : 0) - (caution ? 2 : 0) - (row.source === 'craigslist' && !row.observation_id ? 1 : 0);
     const reason = same ? 'More ' + row.position!.family : related ? 'More ' + row.make : era ? 'Within five model years' : null;
     return [{ row, interest, basis, reason, family: row.position!.family_id }];
   });

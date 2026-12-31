@@ -48,6 +48,8 @@ function compile(path) {
 }
 const sources = new Map([
   ['archive',compile('../supabase/functions/_shared/archiveFetch.ts')],
+  ['retainedDrain',compile('../supabase/functions/_shared/retainedDrain.ts')],
+  ['snapshotStorageBody',compile('../supabase/functions/_shared/snapshotStorageBody.ts')],
   ['parser',compile('../supabase/functions/_shared/batParser.ts')],
   ['chassis',compile('../supabase/functions/_shared/batChassis.ts')],
   ['sellerType',compile('../supabase/functions/_shared/batSellerType.ts')],
@@ -57,6 +59,11 @@ const sources = new Map([
   ['queueRows',compile('../supabase/functions/batch-extract-snapshots/queueRows.ts')],
   ['writeRules',compile('../supabase/functions/batch-extract-snapshots/writeRules.ts')],
   ['snapshotCompare',compile('../supabase/functions/batch-extract-snapshots/snapshotCompare.ts')],
+  ['classicCars',compile('../supabase/functions/batch-extract-snapshots/classicCars.ts')],
+  ['deletedMembers',compile('../supabase/functions/extract-ebay-motors/deletedMembers.ts')],
+  ['classicCarsPage',compile('../supabase/functions/extract-classiccars/extract.ts')],
+  ['odometer',compile('../supabase/functions/_shared/odometer.ts')],
+  ['paddedSerial',compile('../supabase/functions/_shared/paddedSerial.ts')],
   ['intake',compile('../supabase/functions/ingest-observation/index.ts')],
   ['wireResistanceReference',compile('../supabase/functions/ingest-observation/wireResistanceReference.ts')],
   ['financialEvidence',compile('../supabase/functions/ingest-observation/financialEvidence.ts')],
@@ -98,7 +105,11 @@ const sources = new Map([
   ['proxy',compile('../supabase/functions/ingest-observation-batch/index.ts')],
   ['cached',compile('../supabase/functions/ingest-observation-batch/cachedProperties.ts')],
   ['guard',compile('../supabase/functions/_shared/writeGuard.ts')],
+  ['submitter',compile('../supabase/functions/_shared/submitter.ts')],
   ['keys',compile('../supabase/functions/_shared/supabaseKeys.ts')],
+  ['vinHolder',compile('../supabase/functions/_shared/vinHolder.ts')],
+  ['urlVehicle',compile('../supabase/functions/ingest-observation/urlVehicle.ts')],
+  ['revision',compile('../supabase/functions/_shared/revision.ts')],
 ]);
 
 function fixture(options = {}) {
@@ -245,7 +256,7 @@ function fixture(options = {}) {
   function load(name) {
     if(modules.has(name))return modules.get(name);
     const exports={};modules.set(name,exports);
-    runInNewContext(sources.get(name),{exports,URL,Request,Response,Headers,TextEncoder,TextDecoder,Uint8Array,Date,crypto:webcrypto,AbortSignal,atob,btoa,fetch:http,
+    runInNewContext(sources.get(name),{exports,URL,Request,Response,Headers,TextEncoder,TextDecoder,Uint8Array,Date,Blob,DecompressionStream,CompressionStream,crypto:webcrypto,AbortSignal,atob,btoa,fetch:http,
       console:{log(){},warn(){},error(){}},Deno:{env:{get:key=>env[key]},serve:callback=>{handlers.set(name,callback);}},
       require:specifier=>{
         if(specifier.startsWith('https://esm.sh/@supabase/supabase-js@'))return {createClient:(url,key,config={})=>createClient(url,key,{
@@ -259,18 +270,30 @@ function fixture(options = {}) {
         if(specifier==='./batChassis.ts')return load('chassis');
         if(specifier==='./batSellerType.ts')return load('sellerType');
         if(specifier==='../_shared/archiveFetch.ts')return load('archive');
+        if(specifier==='../_shared/retainedDrain.ts')return load('retainedDrain');
+        if(specifier==='./snapshotStorageBody.ts')return load('snapshotStorageBody');
+        if(specifier==='../_shared/snapshotStorageBody.ts')return load('snapshotStorageBody');
         if(specifier==='../_shared/batParser.ts')return load('parser');
         if(specifier==='./batLive.ts')return load('liveIntake');
         if(specifier==='./batLiveCollector.ts')return load('liveCollector');
         if(specifier==='../_shared/batLiveEvents.ts')return load('liveEvents');
         if(specifier==='./batAuctionRecord.ts')return load('auctionRecord');
         if(specifier==='../_shared/writeGuard.ts')return load('guard');
+        if(specifier==='../_shared/submitter.ts')return load('submitter');
         if(specifier==='./supabaseKeys.ts'||specifier==='../_shared/supabaseKeys.ts')return load('keys');
+        if(specifier==='../_shared/vinHolder.ts')return load('vinHolder');
+        if(specifier==='./urlVehicle.ts')return load('urlVehicle');
+        if(specifier==='./revision.ts')return load('revision');
         if(specifier==='./batSaleQueue.ts')return load('batSaleQueue');
         if(specifier==='./aiGate.ts')return load('aiGate');
         if(specifier==='./queueRows.ts')return load('queueRows');
         if(specifier==='./writeRules.ts')return load('writeRules');
         if(specifier==='./snapshotCompare.ts')return load('snapshotCompare');
+        if(specifier==='../_shared/odometer.ts')return load('odometer');
+        if(specifier==='../_shared/paddedSerial.ts')return load('paddedSerial');
+        if(specifier==='./classicCars.ts')return load('classicCars');
+        if(specifier==='../extract-ebay-motors/deletedMembers.ts')return load('deletedMembers');
+        if(specifier==='../extract-classiccars/extract.ts')return load('classicCarsPage');
         if(specifier==='../batch-extract-snapshots/batSaleQueue.ts')return load('batSaleQueue');
         if(specifier==='./apiKeyAuth.ts')return {hashApiKey:()=>assert.fail('No API-key route')};
         if(specifier==='../_shared/agentTiers.ts')return {callTier:()=>assert.fail('No paid inference'),parseJsonResponse:()=>assert.fail('No inference')};

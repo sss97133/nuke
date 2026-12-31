@@ -24,7 +24,16 @@ const categories: Record<string, readonly string[]> = {
   source_reported_fee_basis: ['unknown'], mileage_unit: ['mi', 'km'],
 };
 
-export function publicObservationData(data: Record<string, unknown> | null): Record<string, unknown> {
+// The classified reader already reports these listing fields. Emit only
+// labels we control. A title field can also contain free-form seller prose.
+const listingTitles = new Map([
+  ['clean', 'Clean'], ['salvage', 'Salvage'], ['missing', 'Missing'], ['rebuilt', 'Rebuilt'],
+  ['rebuilt, rebuildable & reconstructed', 'Rebuilt, rebuildable & reconstructed'],
+  ['lemon & manufacturer buyback', 'Lemon & manufacturer buyback'],
+]);
+const flagged = (value: unknown) => value === true || value === 'true';
+
+export function publicObservationData(data: Record<string, unknown> | null, kind?: string): Record<string, unknown> {
   const visible: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(data ?? {})) {
     if (measurements.has(key) && typeof value === 'number' && Number.isFinite(value)) {
@@ -41,6 +50,14 @@ export function publicObservationData(data: Record<string, unknown> | null): Rec
       && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value)) && Date.parse(value) <= Date.now()) {
       visible[key] = new Date(value).toISOString();
     }
+  }
+  // Only the parent observation can establish the kind. Nested values
+  // and a submitted "kind" or "reported_title" cannot opt a row in.
+  if (kind === 'listing' && data) {
+    const title = typeof data.title_status === 'string' && listingTitles.get(data.title_status.trim().toLowerCase());
+    if (title) visible.reported_title = title;
+    if (flagged(data.odometer_broken)) visible.reported_odometer = 'broken';
+    else if (flagged(data.odometer_rolled_over)) visible.reported_odometer = 'rolled over';
   }
   // Auction amounts are source claims, not verified transaction values. Project
   // only numbers and closed enums; never pass through the claim's literal text.

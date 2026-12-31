@@ -1,3 +1,4 @@
+import { listingBidUnit } from '../../lib/listingBidUnit';
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
@@ -18,7 +19,7 @@ export interface LiveAuction {
   listingUrl: string | null;
   title: string | null; // the listing's own title as its house publishes it
   house: string; // platform slug: 'bringatrailer' for the BaT board, the house's own for the others
-  currency: string; // ISO code the house records the bid in; BaT's board carries none and reads USD
+  currency: string; // Source currency or XXX when the current listing has no verified unit
   // Expected-price band from comparable BaT sales on the lot's model page (hammer_predictions, model 31;
   // scripts/market/live-bands.mjs). Null when the lot isn't priced (no confident model page or < 5 comps).
   band: { p10: number; p50: number; p90: number; tier: string; comps: number } | null;
@@ -103,7 +104,7 @@ export function houseName(house: string, short = false): string {
 /** The bid in US dollars: a dollar bid as recorded, a bid in another currency at its published rate (a.fx), or null
  *  when the lot has no bid or its currency has no rate. A converted bid is a derived value; its rate travels with it. */
 export function usdBid(a: Pick<LiveAuction, 'currentBid' | 'currency' | 'fx'>): number | null {
-  if (a.currentBid == null) return null;
+  if (a.currentBid == null || a.currency === 'XXX') return null;
   if (a.currency === 'USD') return a.currentBid;
   return a.fx && a.fx.currency === a.currency ? Math.round(a.currentBid * a.fx.rate) : null;
 }
@@ -148,7 +149,7 @@ export async function fetchFxRates(currencies: string[], on: string): Promise<Ma
 
 /** Each lot bid in another currency with the rate of the board's read date (UTC), when one is published. */
 export async function withFx(auctions: LiveAuction[], at: number): Promise<LiveAuction[]> {
-  const currencies = [...new Set(auctions.filter((a) => a.currency !== 'USD').map((a) => a.currency))].sort();
+  const currencies = [...new Set(auctions.filter((a) => a.currency !== 'USD' && a.currency !== 'XXX').map((a) => a.currency))].sort();
   if (!currencies.length) return auctions;
   const rates = await fetchFxRates(currencies, new Date(at).toISOString().slice(0, 10));
   return auctions.map((a) => (a.currency !== 'USD' && rates.has(a.currency) ? { ...a, fx: rates.get(a.currency) } : a));
@@ -159,6 +160,7 @@ export function moneyIn(n: number | null | undefined, currency: string, compact 
   if (n == null) return '—';
   const opts: Intl.NumberFormatOptions = compact && Math.abs(n) >= 10_000
     ? { notation: 'compact', maximumFractionDigits: Math.abs(n) >= 1_000_000 ? 1 : 0 } : { maximumFractionDigits: 0 };
+  if (currency === 'XXX') return new Intl.NumberFormat('en-US', opts).format(n) + ' (currency unknown)';
   try {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'symbol', ...opts }).format(n);
   } catch {
@@ -250,16 +252,48 @@ export function assertPulseColumns(columns: unknown): void {
   }
 }
 
+export function readPulseAuctions(data: { bid_units?: unknown; auctions?: unknown; columns?: unknown; synced_at?: string | null }) {
+  if (!Array.isArray(data?.auctions)) throw new Error('Missing Bring a Trailer board');
+  assertPulseColumns(data.columns);
+  const rows = data.auctions as Row[];
+  return {
+    syncedAt: data.synced_at ? Date.parse(data.synced_at) : null,
+    auctions: rows.map((r) => {
+      // Only the original payload predates per-listing currencies. An
+      // incomplete or contradictory current map cannot imply dollars.
+      const currency = 'bid_units' in data ? listingBidUnit(data.bid_units, r[10]) : 'USD';
+      return {
+        id: r[0],
+        year: r[1],
+        make: r[2] ? r[2].toUpperCase() : NO_MAKE,
+        model: r[3],
+        currentBid: r[4] == null ? null : Number(r[4]),
+        endsAt: Date.parse(r[5]),
+        updatedAt: Date.parse(r[6]),
+        listedAt: Date.parse(r[7]),
+        imageUrl: r[8],
+        noReserve: r[9] === true,
+        listingUrl: r[10],
+        title: r[11] ?? null,
+        house: BAT_HOUSE,
+        currency,
+        band: currency === 'USD' && r[13] != null && r[12] != null && r[14] != null
+          ? { p10: Number(r[12]), p50: Number(r[13]), p90: Number(r[14]), tier: String(r[15] ?? ''), comps: Number(r[16] ?? 0) }
+          : null,
+        serverHeat: currency === 'USD' ? serverHeatOf(r[17]) : null,
+      };
+    }),
+  };
+}
+
 export async function fetchPulse(): Promise<MarketPulse> {
   const { data, error } = await supabase.rpc('market_pulse_live');
   if (error) throw error;
-  if (!Array.isArray(data?.auctions)) throw new Error('Missing Bring a Trailer board');
-  assertPulseColumns(data?.columns);
-  const rows = data.auctions as Row[];
+  const board = readPulseAuctions(data);
   const wk = data?.baseline?.week_ago;
   const sh = data?.baseline?.same_hour;
   return {
-    syncedAt: data?.synced_at ? Date.parse(data.synced_at) : null,
+    ...board,
     source: data?.source ?? '',
     weekAgo: wk && wk.bids != null
       ? { at: Date.parse(wk.at), bids: Number(wk.bids), n: Number(wk.n), byMake: wk.by_make ?? null, source: wk.source ?? 'live' }
@@ -270,26 +304,6 @@ export async function fetchPulse(): Promise<MarketPulse> {
           readings: Array.isArray(sh.readings) ? sh.readings.map((r: [string, number]) => ({ day: r[0], bids: Number(r[1]) })) : [],
         }
       : null,
-    auctions: rows.map((r) => ({
-      id: r[0],
-      year: r[1],
-      make: r[2] ? r[2].toUpperCase() : NO_MAKE,
-      model: r[3],
-      currentBid: r[4] == null ? null : Number(r[4]),
-      endsAt: Date.parse(r[5]),
-      updatedAt: Date.parse(r[6]),
-      listedAt: Date.parse(r[7]),
-      imageUrl: r[8],
-      noReserve: r[9] === true,
-      listingUrl: r[10],
-      title: r[11] ?? null,
-      house: BAT_HOUSE,
-      currency: 'USD',
-      band: r[13] != null && r[12] != null && r[14] != null
-        ? { p10: Number(r[12]), p50: Number(r[13]), p90: Number(r[14]), tier: String(r[15] ?? ''), comps: Number(r[16] ?? 0) }
-        : null,
-      serverHeat: serverHeatOf(r[17]),
-    })),
     houses: [], housesFailed: false,
     curve: (data?.curve as BidCurve | undefined) ?? null,
     thresholds: data?.thresholds && data.thresholds.hot != null
@@ -350,13 +364,15 @@ export async function fetchBoard(): Promise<MarketPulse> {
     };
   }
   const bat = primary.value;
-  if (secondary.status === 'rejected') return { ...bat, housesFailed: true };
+  if (secondary.status === 'rejected') {
+    return { ...bat, auctions: await withFx(bat.auctions, bat.syncedAt ?? Date.now()), housesFailed: true };
+  }
   const others = secondary.value;
   const batHouse: HouseStatus = { house: BAT_HOUSE, lots: bat.auctions.length, readAt: bat.syncedAt, onBoard: true };
-  const priced = await withFx(others.auctions, bat.syncedAt ?? Date.now());
+  const priced = await withFx([...bat.auctions, ...others.auctions], bat.syncedAt ?? Date.now());
   return {
     ...bat,
-    auctions: [...bat.auctions, ...priced].sort((a, b) => a.endsAt - b.endsAt),
+    auctions: priced.sort((a, b) => a.endsAt - b.endsAt),
     houses: [batHouse, ...others.houses],
   };
 }
@@ -453,9 +469,10 @@ export function listingKey(auction: Pick<LiveAuction, 'id' | 'listingUrl'>): str
 
 /** A snapshot increase is not an individual bid event or evidence of source freshness. */
 export function increasedBids(previous: LiveAuction[], current: LiveAuction[]): Set<string> {
-  const before = new Map(previous.map(a => [listingKey(a), a.currentBid]));
+  const before = new Map(previous.map(a => [listingKey(a), a]));
   return new Set(current.filter(a => {
-    const key = listingKey(a), prior = key ? before.get(key) : null;
+    const key = listingKey(a), earlier = key ? before.get(key) : null;
+    const prior = earlier && earlier.currency === a.currency && a.currency !== 'XXX' ? earlier.currentBid : null;
     return prior != null && Number.isFinite(prior) && prior >= 0 && a.currentBid != null
       && Number.isFinite(a.currentBid) && a.currentBid > prior;
   }).map(a => a.id));

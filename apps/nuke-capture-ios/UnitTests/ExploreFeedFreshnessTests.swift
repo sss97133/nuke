@@ -39,6 +39,28 @@ final class ExploreFeedFreshnessTests: XCTestCase {
         XCTAssertGreaterThan(ExploreFeedPaging.refreshAskPage, ExploreFeedPaging.askPage)
     }
 
+    func testEarlierAuctionMatchesRespectScopeVisibilityAndEndTime() {
+        let lots = [item("coupe", ends: t3), item("coupe old", ends: t0),
+                    item("coupe hidden", ends: t3), item("coupe no cover", ends: t3, image: nil),
+                    item("coupe new", ends: t3), item("truck", ends: t3), item("coupe ask", .classified, ends: t3)]
+        let seen = Set(lots.map(\.id)).subtracting(["coupe new"])
+        func matches(_ filter: ExploreTuning) -> [String] {
+            ExploreFeedFreshness.earlierMatches(lots, shown: seen, tune: filter,
+                                                prefs: .init(hidden: ["coupe hidden"]), now: t1).map(\.id)
+        }
+        var tune = ExploreTuning()
+        XCTAssertTrue(matches(tune).isEmpty)
+        tune.phases = [.live]
+        XCTAssertTrue(matches(tune).isEmpty)
+        tune.make = "coupe"
+        XCTAssertEqual(matches(tune), ["coupe"])
+        tune.phases.append(.classified)
+        XCTAssertTrue(matches(tune).isEmpty)
+        tune.phases = [.live]
+        tune.ebayPrivate = true
+        XCTAssertTrue(matches(tune).isEmpty)
+    }
+
     // MARK: Order and exclusion
 
     func testSortsByIngestNewestFirstAndPutsMissingStampsLast() {
@@ -97,6 +119,64 @@ final class ExploreFeedFreshnessTests: XCTestCase {
         XCTAssertEqual(out.map(\.id), ["ask:fresh", "live:fresh", "live:back"])
         XCTAssertFalse(out.map(\.id).contains("live:seen"))
         XCTAssertFalse(out.map(\.id).contains("ask:seen"))
+    }
+
+    func testFreshBacklogAndNextPagesUseSamePictureGateWithoutRewindingOffsets() {
+        let missing = item("missing", .classified, ingested: t3, image: nil)
+        let bad = item("bad", ingested: t3, image: "http://[")
+        let good = item("car", .classified, ingested: t2)
+        for cursor in [t0, t3] {
+            let first = ExploreFeedFreshness.firstPage(live: [bad], classified: [missing, good],
+                shown: [], cursor: cursor, liveLimit: 2, askLimit: 2)
+            XCTAssertEqual(first.cards.map(\.id), ["car"])
+            XCTAssertEqual(first.askTaken, 2)
+            XCTAssertEqual(first.liveTaken, 1)
+        }
+        let next = ExploreFeedPaging.nextCards(live: [bad], classified: [missing, good],
+                                               existing: [], prefs: ExplorePreferences())
+        XCTAssertEqual(next.map(\.id), ["car"])
+        let old = item("bad")
+        let refreshed = ExploreFeedPaging.reconcileLive([old], current: [bad.id: bad])
+        XCTAssertEqual(refreshed.first?.image, old.image)
+        XCTAssertTrue(refreshed.first?.liveStatusUnavailable == true)
+    }
+
+    func testBrowsePreservesLocatorCoverWhenBaTResolvesTheLotToACanonicalVehicle() throws {
+        let cover = Config.supabaseURL.absoluteString + "/storage/v1/object/public/vehicle-data/vehicles/"
+            + UUID().uuidString + "/images/car.jpg"
+        func lot(_ listing: String) throws -> ExploreFeedItem {
+            let row: [Any] = [UUID().uuidString, 1973, "Porsche", "911", 5000, "2030-01-01T00:00:00Z",
+                              NSNull(), NSNull(), cover, false, listing, "1973 Porsche 911"]
+            return .from(try JSONDecoder().decode(LiveAuction.self, from: JSONSerialization.data(withJSONObject: row)))
+        }
+        let resolved = try lot("https://bringatrailer.com/listing/1973-porsche-911/")
+        XCTAssertNotNil(resolved.vehicleId)
+        XCTAssertEqual(resolved.image, cover)
+        XCTAssertTrue(resolved.canShowInBrowse)
+        XCTAssertFalse(try lot("https://carsandbids.com/auctions/911").canShowInBrowse)
+        XCTAssertFalse(try lot("https://bringatrailer.com/model/911/").canShowInBrowse)
+    }
+
+    func testBrowseRejectsExplicitAccessoriesAndMismatchedCoversWithoutLosingProjects() {
+        let id = UUID()
+        let root = Config.supabaseURL.absoluteString + "/storage/v1/object/public/vehicle-data/vehicles/"
+        let cover = root + id.uuidString + "/images/car.jpg"
+        func offer(_ model: String, make: String = "Porsche", image: String? = nil) -> ExploreFeedItem {
+            ExploreFeedItem(id: "ask:1", kind: .classified, title: make + " " + model, image: image ?? cover,
+                            amount: 269, amountLabel: "Asking", endsAt: nil, source: "Classified", location: nil,
+                            facts: nil, seen: nil, vehicleId: id, year: nil, make: make, model: model, link: nil)
+        }
+        XCTAssertFalse(offer("Design by Carrera Aviator Sunglasses – Made in Austria").canShowInBrowse)
+        XCTAssertFalse(offer("", make: "Parts And Automobilia").canShowInBrowse)
+        XCTAssertFalse(offer("FW41 F1 Car Engine Cover", make: "Williams").canShowInBrowse)
+        XCTAssertFalse(offer("Aviator sunglasses with case").canShowInBrowse)
+        XCTAssertTrue(offer("911 with engine cover").canShowInBrowse)
+        XCTAssertTrue(offer("911 w/ sunglasses").canShowInBrowse)
+        XCTAssertTrue(offer("911 project, no engine or transmission").canShowInBrowse)
+        XCTAssertFalse(offer("911", image: root + UUID().uuidString + "/images/car.jpg").canShowInBrowse)
+        for invalid in [" ", "unknown", "https://x/bill.pdf", "https://x/offer.html", "file:///tmp/x.jpg"] {
+            XCTAssertFalse(offer("911", image: invalid).canShowInBrowse)
+        }
     }
 
     func testFirstPageTakesTheLargerRefreshBatchInFreshnessOrder() {
@@ -166,8 +246,12 @@ final class ExploreFeedFreshnessTests: XCTestCase {
         var store = ExploreFeedImpressions(userKey: "user", records: [])
         let first = (0..<5).map { item("old:\($0)", ingested: t0) }
         let later = (0..<3).map { item("new:\($0)", ingested: t1) }
-        store.record(first, at: t0, cap: 5)
-        store.record(later, at: t1, cap: 5)
+        XCTAssertTrue(store.record(first, at: t0, cap: 5))
+        XCTAssertFalse(store.record(first, at: t1, cap: 5))
+        XCTAssertTrue(store.record(later, at: t1, cap: 5))
+        XCTAssertTrue(store.excludedIDs(includingShown: true).isEmpty)
+        XCTAssertEqual(store.excludedIDs(includingShown: false), store.shownIds)
+        XCTAssertEqual(store.ingestCursor, t1)
         XCTAssertEqual(store.records.count, 5)
         XCTAssertEqual(Set(store.records.map(\.id)), Set(["old:3", "old:4", "new:0", "new:1", "new:2"]))
         XCTAssertFalse(store.shownIds.contains("old:0"))

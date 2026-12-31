@@ -21,7 +21,18 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { AuthErrorBoundary } from './components/auth/AuthErrorBoundary';
 import { track } from './lib/track';
 import { useAuth } from './hooks/useAuth';
-const HomePage = React.lazy(() => import('./pages/HomePage'));
+import { readBrandFamilyMap } from './pages/market/brandFamilyRead';
+import { isDiscoveryHome } from './lib/search/homeRoute';
+const Discover = React.lazy(() => import('./pages/market/Discover'));
+const HomePage = React.lazy(() => {
+  // Start the map request while the rest of the homepage loads. Never prefetch
+  // the market on a direct Feed, Garage or other tab visit.
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  if (!tab || tab === 'market') {
+    void readBrandFamilyMap();
+  }
+  return import('./pages/HomePage');
+});
 const LandingPage = React.lazy(() => import('./pages/landing/LandingPage'));
 const ProductPage = React.lazy(() => import('./pages/landing/ProductPage'));
 const WorkingConceptFolio = React.lazy(() => import('./pages/vehicle-profile/WorkingConceptFolio'));
@@ -40,21 +51,35 @@ const ShareTruck3D = React.lazy(() => import('./pages/ShareTruck3D'));
 
 const LazyFallback = <div className="p-6"><LoadingSkeleton variant="card-list" count={6} ariaLabel="Loading page" /></div>;
 
-/**
- * Home route gate — HomePage (in AppLayout) for everyone. Its first tab is the
- * live market (MarketPulse, 2026-09-27); logged-out visitors get the same market,
- * with the intake form (still at /intake) as the fallback if it can't load.
- * LandingPage is kept behind ?legacy_landing=1.
- */
+const DiscoveryOpening = (
+  <div className="discovery-opening" role="status">
+    <div aria-hidden="true">NUKE</div>
+    <span className="sr-only">Opening Nuke…</span>
+  </div>
+);
+
+function PageOpening() {
+  const { pathname, search } = useLocation();
+  return pathname === '/' && isDiscoveryHome(new URLSearchParams(search)) ? DiscoveryOpening : LazyFallback;
+}
+
+/** `/` is the market visualizers. A find, a notebook, the archive, and projects keep the reader. */
 function HomeGate() {
   const { user, loading } = useAuth();
+  const params = new URLSearchParams(useLocation().search);
+  if (isDiscoveryHome(params) && (params.get('tab') || params.get('find'))) {
+    return (
+      <Suspense fallback={DiscoveryOpening}>
+        <AppLayout discovery><Discover /></AppLayout>
+      </Suspense>
+    );
+  }
   // Legacy links use /?tab=map, but no such tab exists — the map is /map
-  if (new URLSearchParams(window.location.search).get('tab') === 'map') {
+  if (params.get('tab') === 'map') {
     return <Navigate to="/map" replace />;
   }
   if (loading) return LazyFallback;
   if (!user) {
-    const params = new URLSearchParams(window.location.search);
     if (params.get('legacy_landing') === '1') {
       return <Suspense fallback={LazyFallback}><LandingPage /></Suspense>;
     }
@@ -142,7 +167,7 @@ export default function App() {
         <OldToastProvider>
           <UploadStatusProvider>
             <Router>
-              <ResearchVisitScope><ViewerWorkspace fallback={LazyFallback}>
+              <ResearchVisitScope><ViewerWorkspace fallback={<PageOpening />}>
                 <RoutedApp />
               </ViewerWorkspace></ResearchVisitScope>
             </Router>

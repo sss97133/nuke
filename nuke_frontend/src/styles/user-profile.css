@@ -70,9 +70,13 @@
   --surface-elevated: var(--up-surface);
   --text: var(--up-ink);
   --text-muted: var(--up-data-dim);
+  --text-secondary: var(--up-data-dim);
   --border: var(--up-ghost);
   color-scheme: light;
 }
+/* The page stays light in the dark theme, so its links and danger buttons keep the light theme's colours: the dark
+   ones read 2.4:1 and 1.9:1 on this white. */
+html[data-theme="dark"] .user-profile-page { --accent: #0066cc; --link: #0066cc; --error-dark: #b91c1c; }
 
 /* ─── User Header ─── */
 .up-header {
@@ -671,6 +675,70 @@
 .up-reputation .score-row__value--null {
   color: var(--up-text-faint);
 }
+
+/* ─── Agents (UserAgents.tsx) ───
+   Layout only: type comes from the kit's roles. The squares use the garage card's four heat steps. */
+.up-agents { list-style: none; margin: 0; padding: 0; }
+.up-agent { border-top: 1px solid var(--border); }
+.up-agent:last-child { border-bottom: 1px solid var(--border); }
+.up-agent__row { display: flex; align-items: center; gap: 12px; }
+.up-agent__row--connect { justify-content: space-between; padding: 10px 0; }
+.up-agent__open { all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: grid; gap: 2px; padding: 10px 0; cursor: pointer; }
+.up-agent__open:hover .k-entity { text-decoration: underline; text-underline-offset: 2px; }
+.up-agent__open:focus-visible, .up-squares:focus-visible, .up-agent__photos button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.up-agent__line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.up-agent__age { flex-shrink: 0; }
+.up-agent__status { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; color: var(--text); }
+.up-agent__status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--success); }
+.up-agent__status--limit::before { background: var(--orange); }
+.up-agent__buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.up-agent__row--connect .up-agent__buttons { justify-content: flex-end; }
+.up-agent__ranges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border-radius: var(--radius); background: var(--bg); }
+.up-agent__ranges button { all: unset; box-sizing: border-box; min-height: 32px; display: grid; place-items: center; border-radius: var(--radius-sm); cursor: pointer; }
+.up-agent__ranges button[aria-pressed="true"] { background: var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / 10%); }
+.up-agent__ranges button[aria-pressed="true"] .k-label { color: var(--text); }
+.up-agent__ranges button:focus-visible { outline: 2px solid var(--border-focus); }
+@media (pointer: coarse) { .up-agent__ranges button { min-height: 44px; } }
+.up-agent__detail { display: grid; gap: 8px; padding: 4px 0 16px; }
+.up-agent__detail > * { margin: 0; min-width: 0; }
+.up-agent__detail .k-rows { margin-top: 12px; }
+.up-agent__detail .k-row { padding: 6px 0; }
+.up-agent__detail .k-row__value > .k-caption { display: block; }
+.up-agent__link { padding: 8px 0; border-bottom: 1px solid var(--border); color: var(--link); text-decoration: none; }
+.up-agent__link :is(.k-label, .k-body) { color: var(--link); }
+.up-agent__link:hover :is(.k-label, .k-body) { text-decoration: underline; text-underline-offset: 2px; }
+.up-agent__more { padding-top: 8px; }
+.up-agent__note { margin: 8px 0 0; }
+.up-agent__panel { display: grid; justify-items: start; gap: 10px; margin: 0 0 12px; padding: 12px; border-radius: var(--radius); background: var(--bg); }
+.up-agent__panel > * { margin: 0; }
+.up-agent__panel > .up-agent__line { justify-self: stretch; align-items: center; }
+.up-agent__address { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.up-agent__steps { padding-left: 20px; list-style: decimal; overflow-wrap: anywhere; }
+.up-agent__steps li + li { margin-top: 4px; }
+.up-agent__signin { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.up-agent__signin .up-agent__line { align-items: center; }
+.up-agent__signin .up-agent__panel { margin: 8px 0 0; }
+.up-squares { display: block; height: auto; margin: 6px 0 2px; overflow: visible; }
+.up-squares[role="slider"] { cursor: pointer; }
+.up-squares[role="slider"][data-rows="1"] { padding-block: 8px; margin-block: -2px -6px; } /* one row of days is thin: a taller target, the same look */
+.up-squares:focus:not(:focus-visible) { outline: none; } /* browsers ring a pressed svg; only the keyboard needs it */
+.up-squares rect[data-level="0"] { fill: var(--heat-0); }
+.up-squares rect[data-level="1"] { fill: var(--heat-3); }
+.up-squares rect[data-level="2"] { fill: var(--heat-4); }
+.up-squares rect[data-level="3"] { fill: var(--heat-5); }
+.up-squares rect[data-level="4"] { fill: var(--heat-6); }
+.up-squares__ring { fill: none; stroke-width: 0.16; stroke: var(--text); pointer-events: none; }
+.up-squares__ring[data-ring="limit"] { stroke: var(--orange); }
+/* A photo opens under its own row: the tiles after it fill the row it was pressed in. */
+.up-agent__photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); grid-auto-flow: row dense; gap: 2px; padding-top: 4px; }
+.up-agent__photos button { all: unset; display: block; line-height: 0; cursor: pointer; }
+.up-agent__photos button img { width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; background: var(--up-ghost); }
+.up-agent__photos button[aria-expanded="true"] img { outline: 2px solid var(--text); outline-offset: -2px; }
+.up-agent__reading { grid-column: 1 / -1; margin: 0 0 6px; background: var(--bg); }
+.up-agent__reading > img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: contain; background: #000; }
+.up-agent__reading figcaption { display: grid; gap: 10px; padding: 10px 12px 12px; }
+.up-agent__reading p { margin: 0; }
+.up-agent__reading a .k-body { color: var(--link); }
 
 /* ─── Mobile ─── */
 @media (max-width: 767px) {

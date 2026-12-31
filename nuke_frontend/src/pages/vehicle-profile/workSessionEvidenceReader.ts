@@ -24,11 +24,11 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
  * Read one current session under caller RLS; expose no financial/owner-answer metadata.
  * A cited frame must still belong to this vehicle AND session and pass gallery eligibility.
  */
-export async function readWorkSessionContext(vehicleId: string, sessionId: string, date: string): Promise<WorkSessionContext> {
+export async function readWorkSessionContext(vehicleId: string, sessionId: string): Promise<WorkSessionContext> {
   const { data, error } = await supabase.from('work_sessions')
-    .select('id,vehicle_id,session_date,work_items:metadata->synthesis->work_items,synthesis_model:metadata->synthesis->>synthesis_model,synthesized_at:metadata->synthesis->>synthesized_at')
-    .eq('id', sessionId).eq('vehicle_id', vehicleId).eq('session_date', date).maybeSingle();
-  if (error || !data || data.id !== sessionId || data.vehicle_id !== vehicleId || data.session_date !== date) {
+    .select('id,vehicle_id,work_items:metadata->synthesis->work_items,synthesis_model:metadata->synthesis->>synthesis_model,synthesized_at:metadata->synthesis->>synthesized_at')
+    .eq('id', sessionId).eq('vehicle_id', vehicleId).maybeSingle();
+  if (error || !data || data.id !== sessionId || data.vehicle_id !== vehicleId) {
     throw new Error('Work context unavailable.');
   }
   const synthesis = data;

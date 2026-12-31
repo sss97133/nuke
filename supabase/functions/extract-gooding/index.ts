@@ -30,10 +30,12 @@ import { goodingUrlVariants } from "./lotUrl.ts";
 import { fillOnlyIdentity, identityConflict } from "../_shared/identityMatch.ts";
 import { mustWrite, softWrite } from "../_shared/writeResult.ts";
 import { recordRevision } from "../_shared/revision.ts";
+import { deletedVinHolder, heldVinObservation, liveTarget, reportDeletedTarget, reportHeldVin } from "../_shared/vinHolder.ts";
 import { requireAdminOrService, requireWriteAuth } from '../_shared/writeGuard.ts';
 import { writeVehicleEventByKey } from '../_shared/vehicleEventWrite.ts';
 import { goodingEventDates, type GoodingEventDates } from './eventDates.ts';
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 const EXTRACTOR_VERSION = '2.3.0';
 
@@ -596,16 +598,14 @@ export async function saveToDatabase(
     if (byVariant?.id) vehicleId = byVariant.id;
   }
 
-  // Only a successful unmatched listing lookup may continue to VIN resolution.
-  if (!vehicleId && extracted.vin && extracted.vin.length >= 5) {
-    const { data: byVin } = await supabase
-      .from('vehicles')
-      .select('id')
-      .eq('vin', extracted.vin)
-      .limit(1)
-      .maybeSingle();
-    if (byVin?.id) vehicleId = byVin.id;
+  // Only a successful unmatched listing lookup, or one that found a deleted vehicle, may continue to VIN resolution.
+  const target = await liveTarget(supabase, vehicleId, extracted.vin && extracted.vin.length >= 5 ? extracted.vin : null);
+  vehicleId = target.id;
+  if (target.deleted) {
+    await reportDeletedTarget(supabase, { url: extracted.url, raised_by: 'extract-gooding', vehicle_id: target.deleted });
+    throw new Error(`identity refused: the vehicle of lot ${listingUrlKey} is deleted`);
   }
+  let heldVin: { vin: string; heldBy: string } | null = null;
 
   let isNew = false;
 
@@ -744,7 +744,9 @@ export async function saveToDatabase(
       // the clash as a revision item: two vehicles carry one chassis (merge_proposals decides, not this writer).
       if (vehicleUpdate.vin && /VIN .* already exists|vehicles_vin_unique|duplicate key/i.test(updateError.message)) {
         const { vin: clashVin, ...withoutVin } = vehicleUpdate;
-        await recordRevision(supabase, { url: extracted.url, missing: ['identity_match'], reason: 'duplicate_key', next_action: 'relink', raised_by: 'extract-gooding', vehicle_id: vehicleId, detail: { reason: 'vin_held_by_another_vehicle', vin: clashVin, message: updateError.message.slice(0, 160) } });
+        const dead = await deletedVinHolder(supabase, updateError, clashVin as string);
+        if (dead) heldVin = { vin: clashVin as string, heldBy: dead };
+        else await recordRevision(supabase, { url: extracted.url, missing: ['identity_match'], reason: 'duplicate_key', next_action: 'relink', raised_by: 'extract-gooding', vehicle_id: vehicleId, detail: { reason: 'vin_held_by_another_vehicle', vin: clashVin, message: updateError.message.slice(0, 160) } });
         mustWrite('vehicles update without the clashing vin', await supabase.from('vehicles').update(withoutVin).eq('id', vehicleId));
       } else {
         // Any other failed update means the lot did not land: the run fails (a counted failure), it is not swallowed.
@@ -792,11 +794,17 @@ export async function saveToDatabase(
         gooding_auction_calendar: extracted.auction_calendar_position,
       };
     }
-    const insertRes = await supabase
+    let insertRes = await supabase
       .from('vehicles')
       .insert(insertPayload)
       .select('id')
       .maybeSingle();
+    const dead = insertRes.error && extracted.vin ? await deletedVinHolder(supabase, insertRes.error, extracted.vin) : null;
+    if (dead) {
+      heldVin = { vin: extracted.vin!, heldBy: dead };
+      insertPayload.vin = null;
+      insertRes = await supabase.from('vehicles').insert(insertPayload).select('id').maybeSingle();
+    }
     const newVehicle = insertRes.data;
     const insertError = insertRes.error;
 
@@ -828,6 +836,8 @@ export async function saveToDatabase(
   // An insert that returns no row (a trigger or policy dropped it) must not go on to write an episode with no vehicle.
   if (!vehicleId) throw new Error(`No vehicle row for ${extracted.url}`);
 
+  if (heldVin) await reportHeldVin(supabase, { url: extracted.url, raised_by: 'extract-gooding', ...heldVin, vehicle_id: vehicleId });
+
   // Observation write (awaited: a refold run ends right after its response)
   if (vehicleId) {
     const obsFields: Record<string, any> = {};
@@ -842,10 +852,11 @@ export async function saveToDatabase(
     if (resolvedSeries) obsFields.series = resolvedSeries;
     if (resolvedTrim) obsFields.trim = resolvedTrim;
     if (resolvedBodyStyle) obsFields.body_style = resolvedBodyStyle;
-    await writeObservation(supabase, {
+    await writeObservation(supabase, { writer: "extract-gooding",
       vehicleId,
       source: { platform: "gooding", url: extracted.url, trustScore: 0.9 },
       fields: obsFields,
+      ...heldVinObservation(heldVin?.vin),
       observationKind: extracted.sale_price ? "sale_result" : "listing",
       extractionMethod: "gatsby_json_parse",
       // The full text rides as content_text; structured_data feeds an index that refuses entries over 2.7 KB.
@@ -1313,7 +1324,7 @@ if (import.meta.main) Deno.serve(async (req) => {
           let body: string | null = snap.html ?? null;
           if (!body && snap.html_storage_path) {
             const { data: blob } = await supabase.storage.from('listing-snapshots').download(snap.html_storage_path);
-            body = blob ? await blob.text() : null;
+            body = blob ? await decodeSnapshotStorageText(blob, snap.html_storage_path) : null;
           }
           if (!body) { out.skipped_unparsed++; continue; }
           try { pageData = JSON.parse(body); } catch { out.skipped_unparsed++; continue; }
@@ -1358,7 +1369,7 @@ if (import.meta.main) Deno.serve(async (req) => {
           let text: string | null = snap?.html ?? null;
           if (!text && snap?.html_storage_path) {
             const { data: blob } = await supabase.storage.from('listing-snapshots').download(snap.html_storage_path);
-            text = blob ? await blob.text() : null;
+            text = blob ? await decodeSnapshotStorageText(blob, snap.html_storage_path) : null;
           }
           let pageData: GoodingPageData | null = null;
           try { pageData = text ? JSON.parse(text) : null; } catch { pageData = null; }

@@ -48,12 +48,12 @@ final class CardProductionEvidenceUITests: XCTestCase {
         XCTAssertTrue(street.exists)
         XCTAssertTrue(racing.exists)
         XCTAssertFalse(panel.staticTexts["Ultra · 107 built"].exists)
-        let source = panel.buttons["production-source-3cf3a927-b19e-44d8-9239-bca99527a414"]
+        let source = panel.descendants(matching: .any)["production-source-3cf3a927-b19e-44d8-9239-bca99527a414"]
         XCTAssertTrue(source.waitForExistence(timeout: 3), panel.debugDescription)
         reveal(source, in: panel)
         XCTAssertTrue(source.isHittable)
         screenshot(app, "GT reference scope and source")
-        let racingSource = panel.buttons["production-source-9a01bd81-de78-4caa-88be-36da2519b7b7"]
+        let racingSource = panel.descendants(matching: .any)["production-source-9a01bd81-de78-4caa-88be-36da2519b7b7"]
         reveal(racingSource, in: panel)
         XCTAssertTrue(racingSource.isHittable, panel.debugDescription)
         XCTAssertTrue(panel.staticTexts["SVT Cobra R only, 1993 model year (Fox body, all Vibrant Red)"].exists)
@@ -69,7 +69,7 @@ final class CardProductionEvidenceUITests: XCTestCase {
         let panel = app.descendants(matching: .any)["card-zone-panel"].firstMatch
         XCTAssertTrue(panel.staticTexts["Ultra · 107 built"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(panel.staticTexts["SVT Cobra R only, 1993 model year (Fox body, all Vibrant Red)"].exists)
-        let source = panel.buttons["production-source-9a01bd81-de78-4caa-88be-36da2519b7b7"]
+        let source = panel.descendants(matching: .any)["production-source-9a01bd81-de78-4caa-88be-36da2519b7b7"]
         XCTAssertTrue(source.waitForExistence(timeout: 3), panel.debugDescription)
         XCTAssertTrue(source.isHittable, panel.debugDescription)
         XCTAssertTrue(source.label.contains("en.wikipedia.org"))

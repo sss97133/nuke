@@ -30,6 +30,14 @@ export function vinConflictHolder(err: { code?: string | null; message?: string 
   return null;
 }
 
+/** Start of the error for a lot whose page address another live vehicle holds; its queue row carries the relink revision. */
+export const LISTING_URL_HELD = "LISTING_URL_HELD";
+
+/** A vehicles write refused because another live vehicle has the same listing_url (idx_vehicles_listing_url_unique). */
+export function listingUrlConflict(err: { code?: string | null; message?: string | null } | null | undefined): boolean {
+  return !!err && /idx_vehicles_listing_url_unique/.test(String(err.message ?? ""));
+}
+
 /** `update` without the identity fields the vehicle already has, and the fields where the lot disagrees. */
 export function fillOnlyIdentity(
   existing: Record<string, unknown> | null | undefined,

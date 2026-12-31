@@ -194,7 +194,7 @@ Deno.serve(async (req) => {
       updatedVin = true
 
       // Fire-and-forget observation write for VIN extraction
-      writeObservation(supabase, {
+      writeObservation(supabase, { writer: "extract-vin-from-vehicle",
         vehicleId: vehicle_id,
         source: { platform: "bat", url: vehicle.bat_auction_url || vehicle.discovery_url || "", trustScore: 0.75 },
         fields: { vin },

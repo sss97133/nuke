@@ -211,7 +211,7 @@ function FrameRow({ f }: { f: Frame }) {
       : <span className="cl-frame__thumb" aria-hidden="true"><Icon kind={f.state === 'private' ? 'lock' : SETTLED.has(f.state) ? 'circle' : 'dots'} /></span>}
     <Icon kind={frameIcon(f.state)} className="cl-frame__icon" />
     <span className="cl-frame__text"><Text role="body">{stageLabel(f)}</Text><Text role="caption">{liveLine(f)}</Text></span>
-    {f.vehicle_id && (f.state === 'on_vehicle' || f.state === 'unverified') && <Link className="cl-frame__open" to={`/vehicle/${f.vehicle_id}?day=${f.taken_at.slice(0, 10)}`} aria-label={`Open ${f.vehicle ?? 'the vehicle'} on this day`}><Text role="label">Open</Text></Link>}
+    {f.vehicle_id && (f.state === 'on_vehicle' || f.state === 'unverified') && <Link className="cl-frame__open" to={`/vehicle/${f.vehicle_id}?at=${encodeURIComponent(f.taken_at)}`} aria-label={`Open ${f.vehicle ?? 'the vehicle'} on this day`}><Text role="label">Open</Text></Link>}
   </div></li>;
 }
 function SkipRow({ s }: { s: Skip }) {

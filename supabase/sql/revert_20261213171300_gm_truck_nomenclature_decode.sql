@@ -5,6 +5,8 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'gm-truck-nomenclature-decode';
+DROP FUNCTION IF EXISTS public.gm_truck_nomenclature_tick_run_v1(integer, integer);  -- 20261213204100
+DROP FUNCTION IF EXISTS public.gm_truck_tick_record_v1(jsonb);                       -- 20261213204100
 DROP FUNCTION IF EXISTS public.gm_truck_nomenclature_tick_v1(integer, integer);
 DROP FUNCTION IF EXISTS public.gm_truck_decode_v1(integer, text, text, text, text);
 DROP FUNCTION IF EXISTS public.gm_truck_rules_version_v1();

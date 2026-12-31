@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock('../../lib/supabase', () => ({ supabase: { rpc: fixture.rpc } }));
 
-import { basisNote, convertedBasis, fetchHouseShare, houseWeekChange, shareOnBasis, totalSeries, type HouseShareData } from './HouseShare';
+import { basisNote, change, convertedBasis, fetchHouseShare, houseWeekChange, shareOnBasis, totalSeries, type HouseShareData } from './HouseShare';
 import type { LiveAuction } from './useMarketPulse';
 
 const DAY = 86_400_000;
@@ -56,4 +56,22 @@ describe('house history basis', () => {
     expect(b.converted).toBe(false);
     expect(totalSeries(b.data!.points, 'lots').map(p => p.v)).toEqual([200, 218]);
   });
+});
+
+it('carries each missing high into its own reading and withholds only the affected dollar comparisons', async () => {
+  const at = '2026-11-08T17:15:00Z';
+  fixture.rpc.mockResolvedValue({ data: {
+    columns: ['taken_at', 'house', 'bid_usd', 'lots', 'lots_with_bid', 'bid_usd_converted', 'lots_unconverted'],
+    points: [[at, 'a', 100, 8, 6, 125, 1], [at, 'b', 200, 17, 15, 225, 2]],
+    week_ago: { a: { at, bid_usd: 100, lots: 6, lots_with_bid: 4, bid_usd_converted: 150, lots_unconverted: 1 } },
+  }, error: null });
+  const d = await fetchHouseShare();
+  const bids = totalSeries(d.points, 'bids');
+  expect(bids).toEqual([{ t: Date.parse(at), v: 300, omitted: 3 }]);
+  expect(change([{ v: 200 }, ...bids])).toBeNull();
+  expect(change([...bids, { v: 200 }])).toBeNull();
+  expect(change([{ v: 100 }, ...bids, { v: 200 }])).toEqual({ abs: 100, pct: 100 });
+  expect(totalSeries(d.points, 'lots')).toEqual([{ t: Date.parse(at), v: 25 }]);
+  expect(houseWeekChange('a', 300, 'bids', d)).toBeNull();
+  expect(houseWeekChange('a', 12, 'lots', d)).toBe(100);
 });

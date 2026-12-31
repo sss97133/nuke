@@ -29,7 +29,9 @@ final class JobFlowUITests: XCTestCase {
 
     func testFinishedFirstPageDoesNotHideActiveJobAfterPageFailureAndRetry() {
         let app = launch("client", scenario: "work-pagination", ["NUKE_DEBUG_SCREEN": "work"])
-        XCTAssertTrue(app.navigationBars["Work"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["inbox.jobs"].firstMatch.waitForExistence(timeout: 10))
+        app.buttons["inbox.jobs"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Jobs"].waitForExistence(timeout: 10))
         let empty = app.staticTexts["work.jobs.empty"]
         revealWork(empty, in: app)
         XCTAssertTrue(empty.label.contains("loaded records"), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
@@ -51,7 +53,7 @@ final class JobFlowUITests: XCTestCase {
         revealWork(active, in: app).tap()
         XCTAssertTrue(app.navigationBars["Front brake service"].waitForExistence(timeout: 10), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
         XCTAssertTrue(text(app, contains: "1977 Chevrolet Blazer").waitForExistence(timeout: 10), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
-        let back = app.navigationBars.buttons["Work"].firstMatch
+        let back = app.navigationBars.buttons["Jobs"].firstMatch
         XCTAssertTrue(back.exists); back.tap()
         XCTAssertTrue(text(app, contains: "Front brake service · refreshed").waitForExistence(timeout: 10),
                       app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
@@ -62,13 +64,16 @@ final class JobFlowUITests: XCTestCase {
 
     func testSupportedSignatureWithoutJobDoesNotPromiseUpgradeOrSigningScreen() {
         let app = launch("client", scenario: "signature-missing-job", ["NUKE_DEBUG_SCREEN": "work"])
+        let section = app.buttons["inbox.review"].firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 10))
+        section.tap()
         let item = text(app, contains: "Fixture quote without job")
         reveal(item, in: app).tap()
         XCTAssertTrue(app.staticTexts["signature.missing-job"].waitForExistence(timeout: 10), app.debugDescription.replacingOccurrences(of: "\n", with: " | "))
         XCTAssertFalse(app.staticTexts["This needs a newer version of the app to open."].exists)
         XCTAssertFalse(app.staticTexts["You sign on the next screen, where the full terms are."].exists)
         XCTAssertFalse(app.buttons["Open the job to sign"].exists)
-        XCTAssertTrue(app.staticTexts["Close this item and refresh Work to check for an updated record."].exists)
+        XCTAssertTrue(app.staticTexts["Close this item and pull down in Review to check for an updated record."].exists)
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(item.waitForExistence(timeout: 5))
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
@@ -81,9 +86,11 @@ final class JobFlowUITests: XCTestCase {
                             file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let list = app.collectionViews.firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 10), file: file, line: line)
+        // A row with a sliver on screen is hittable, but a tap lands on its middle: that has to be on screen too.
+        let bottom = app.windows.firstMatch.frame.maxY - 40
         for upward in [true, false] {
             for _ in 0..<22 {
-                if element.exists && element.isHittable { return element }
+                if element.exists && element.isHittable && element.frame.midY < bottom { return element }
                 let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.70))
                 let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
                 (upward ? lower : upper).press(forDuration: 0.05,
@@ -96,6 +103,13 @@ final class JobFlowUITests: XCTestCase {
     }
 
     // MARK: Helpers
+
+    private func shot(_ app: XCUIApplication, _ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
 
     private func diagnose(_ app: XCUIApplication) {
         // The CI log filter retains error lines. Keep the failing UI tree visible there.
@@ -340,7 +354,9 @@ final class JobFlowUITests: XCTestCase {
         sleep(2)
         let accept = app.buttons["Accept offer"].firstMatch
         reveal(accept, in: app).tap()
-        reveal(text(app, contains: "Co-signed by Fixture Garage"), in: app)
+        let garage = text(app, contains: "Co-signed by Fixture Garage")
+        XCTAssertTrue(garage.waitForExistence(timeout: 10))
+        XCTAssertTrue(garage.frame.intersects(app.frame), "Co-signer must be visible before accepting")
         tapConfirm(app)
         dismissSheet(app)
         let args = call(app, "accept_offer")
@@ -372,6 +388,9 @@ final class JobFlowUITests: XCTestCase {
 
     func testInboxAcceptAndThreadMessage() {
         let app = launch("provider", scenario: "contact-inbox", ["NUKE_DEBUG_SCREEN": "work"])
+        let section = app.buttons["inbox.messages"].firstMatch
+        XCTAssertTrue(section.waitForExistence(timeout: 10))
+        section.tap()
         let accept = app.buttons["Accept"].firstMatch
         reveal(accept, in: app).tap()
         let accepted = call(app, "respond_contact_request")
@@ -421,5 +440,101 @@ final class JobFlowUITests: XCTestCase {
         let labels = allLabels(app, pages: 8)
         assertNothingPlanted(labels, "statement")
         XCTAssertTrue(labels.contains { $0.contains("Payments are shown to the people on this job") })
+    }
+}
+
+extension JobFlowUITests {
+    private func review(_ app: XCUIApplication, kind: String, ref: String) {
+        let review = app.buttons["inbox.review"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 10), app.debugDescription)
+        review.tap()
+        XCTAssertTrue(app.buttons["review.days"].firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+        let row = app.buttons["work.review." + kind + ref].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        row.tap()
+        let terms = app.buttons["review.terms"].firstMatch
+        XCTAssertTrue(terms.waitForExistence(timeout: 8), app.debugDescription)
+        terms.tap()
+    }
+
+    func testReviewOpensTheExactQuoteAndDoesNotSignWhileReading() {
+        let app = launch("client", scenario: "inbox-terms", ["NUKE_DEBUG_SCREEN": "work"])
+        review(app, kind: "quote_to_accept", ref: quoteId)
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10),app.debugDescription)
+        XCTAssertTrue(text(app, contains: "Fabricate exhaust").waitForExistence(timeout: 6))
+        cancel.tap()
+        XCTAssertTrue(app.buttons["review.terms"].firstMatch.waitForExistence(timeout: 8))
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(writes(app).isEmpty)
+    }
+
+    func testReviewNeverSubstitutesNewTerms() {
+        let app = launch("client", scenario: "inbox-revised", ["NUKE_DEBUG_SCREEN": "work"])
+        review(app, kind: "quote_to_accept", ref: quoteId)
+        XCTAssertTrue(app.staticTexts["review.changed"].firstMatch.waitForExistence(timeout: 8),app.debugDescription)
+        XCTAssertFalse(app.buttons["sign.confirm"].exists)
+        XCTAssertFalse(app.buttons["Accept quote"].exists)
+        XCTAssertTrue(writes(app).isEmpty)
+    }
+
+    func testReviewOpensTheSelectedCoSignedOfferAndSendsOnlyItsTerms() {
+        let app = launch("client", scenario: "inbox-terms", ["NUKE_DEBUG_SCREEN": "work"])
+        review(app, kind: "offer_to_accept", ref: cosignedOfferId)
+        XCTAssertTrue(text(app, contains: "Co-signed by Fixture Garage").waitForExistence(timeout: 10),app.debugDescription)
+        tapConfirm(app)
+        dismissSheet(app)
+        let args = call(app, "accept_offer")
+        XCTAssertEqual(args?["p_offer_id"] as? String, cosignedOfferId)
+        XCTAssertEqual(args?["p_offer_hash"] as? String, cosignedTermsHash)
+        XCTAssertEqual(writes(app).count, 1)
+    }
+
+    /// A guest who wrote to a house you answer for: named as a guest, answered from the same screen, once.
+    func testAGuestRequestIsAnsweredFromMessages() {
+        let app = launch("provider", scenario: "guest-request", ["NUKE_DEBUG_SCREEN": "work"])
+        let messages = app.buttons["inbox.messages"].firstMatch
+        XCTAssertTrue(messages.waitForExistence(timeout: 10))
+        shot(app, "guest-1-inbox")
+        messages.tap()
+        XCTAssertTrue(text(app, contains: "From Guest · Fixture House").waitForExistence(timeout: 8), app.debugDescription)
+        shot(app, "guest-2-messages")
+        text(app, contains: "Is the villa free").tap()
+        let draft = app.descendants(matching: .any)["thread.draft"].firstMatch
+        XCTAssertTrue(draft.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Guest"].firstMatch.exists)
+        XCTAssertFalse(text(app, contains: "Unnamed party").exists)
+        shot(app, "guest-3-thread")
+        draft.tap()
+        draft.typeText("Yes, all seven nights.")
+        app.buttons["thread.send"].firstMatch.tap()
+        waitForWrite(app, "post_contact_message")
+        XCTAssertTrue(app.staticTexts["Yes, all seven nights."].firstMatch.waitForExistence(timeout: 8))
+        shot(app, "guest-4-answered")
+        let sent = call(app, "post_contact_message")
+        XCTAssertEqual(sent?["p_body"] as? String, "Yes, all seven nights.")
+        XCTAssertEqual(writes(app).count, 1)
+    }
+
+    func testContactDecisionLivesBesideTheRequestInMessages() {
+        let app = launch("provider", scenario: "inbox-terms", ["NUKE_DEBUG_SCREEN": "work"])
+        let messages = app.buttons["inbox.messages"].firstMatch
+        XCTAssertTrue(messages.waitForExistence(timeout: 10))
+        messages.tap()
+        let item = text(app, contains: "Could you look at the exhaust hangers")
+        XCTAssertTrue(item.waitForExistence(timeout: 8), app.debugDescription)
+        item.tap()
+        let accept = app.buttons["thread.accept"].firstMatch
+        XCTAssertTrue(accept.waitForExistence(timeout: 8),app.debugDescription)
+        XCTAssertTrue(app.buttons["thread.decline"].exists)
+        XCTAssertFalse(app.textFields["thread.draft"].exists)
+        XCTAssertTrue(writes(app).isEmpty)
+        accept.tap()
+        waitForWrite(app, "respond_contact_request")
+        XCTAssertEqual(call(app, "respond_contact_request")?["p_id"] as? String, pendingRequestId)
+        XCTAssertTrue(app.descendants(matching: .any)["thread.draft"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(accept.exists)
+        XCTAssertFalse(app.buttons["thread.decline"].exists)
+        XCTAssertEqual(writes(app).count, 1)
     }
 }

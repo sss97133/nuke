@@ -156,6 +156,7 @@ const UserHeader: React.FC = () => {
             {auctionsWon}
           </span>
         )}
+        <FailedReads failed={comprehensiveData?.reads_failed} />
       </div>
 
       {/* Right: Actions */}
@@ -194,6 +195,14 @@ const UserHeader: React.FC = () => {
 // WORKED ON has no client-loaded list, so it links to the owned/built garage
 // below rather than inventing 88 rows.
 // ---------------------------------------------------------------------------
+
+/** Says a list could not be read, so a missing count is not taken for none. Nothing when every read worked. */
+const FAILED_READ_LABEL = { listings: 'listing', bids: 'bid', auction_wins: 'auction-win' };
+export const FailedReads: React.FC<{ failed?: Array<keyof typeof FAILED_READ_LABEL> }> = ({ failed }) => {
+  if (!failed?.length) return null;
+  const what = failed.map((f) => FAILED_READ_LABEL[f]).join(' and ');
+  return <p role="status" className="up-header__meta">{what[0].toUpperCase() + what.slice(1)} records could not load. Totals are unknown.</p>;
+};
 
 const vehLabel = (v: any): string =>
   v ? [v.year, v.make, v.model].filter(Boolean).join(' ') || 'Vehicle' : 'Vehicle';

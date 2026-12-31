@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { snapshotResponseText } from './lib/snapshot-storage-body.mjs';
 const SUPABASE_URL = process.env.VITE_SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
@@ -7,7 +8,7 @@ async function main() {
     SUPABASE_URL + "/storage/v1/object/listing-snapshots/mecum/2026/02/18/6d852161-f8cc-4901-a7e3-001f10344efd.html",
     { headers: { Authorization: "Bearer " + KEY } }
   );
-  const html = await res.text();
+  const html = await snapshotResponseText(res, "mecum/2026/02/18/6d852161-f8cc-4901-a7e3-001f10344efd.html");
 
   // Find the big JSON block that has vinSerial, transmission, etc.
   // It seems to be in __NEXT_DATA__ or a script tag

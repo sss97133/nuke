@@ -337,7 +337,7 @@
 .market-sources__venue, .market-sources__members { display: block; font-size: 10px; color: var(--text-secondary); white-space: nowrap; }
 .market-sources__more--group { margin: 6px 0 0 28px; }
 
-/* Drill-down: typographic actions, heartbeat lines, sell-through, countdown. */
+/* Drill-down: typographic actions, heartbeat lines, captured statuses, countdown. */
 .market-sources__drill-btn { border: 0; background: none; padding: 2px 0; font: 700 10px Arial, sans-serif; letter-spacing: 0.08em;
   text-transform: uppercase; color: var(--text-secondary); text-decoration: none; cursor: pointer; }
 .market-sources__drill-btn:hover, .market-sources__drill-btn:focus-visible { color: var(--text); border: 0; text-decoration: underline; }
@@ -353,11 +353,8 @@
 .market-sources__pulse-bars i.is-now { background: var(--success); }
 .market-sources__pulse-row.is-backfill .market-sources__pulse-bars i { background: var(--text-disabled); }
 .market-sources__pulse-last { font: 9px 'Courier New', monospace; color: var(--text-secondary); text-align: right; white-space: nowrap; }
-.market-sources__sellthrough { display: flex; align-items: baseline; gap: 10px; margin: 6px 0 10px; }
-.market-sources__sellthrough strong { font-size: 18px; }
-.market-sources__sellthrough-bar { flex: 0 1 220px; height: 6px; background: var(--surface); border: 1px solid var(--border); align-self: center; }
-.market-sources__sellthrough-bar i { display: block; height: 100%; background: var(--success); }
-.market-sources__sellthrough small { color: var(--text-secondary); font: 10px 'Courier New', monospace; }
+.market-sources__outcomes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 0 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.market-sources__outcomes small { color: var(--text-secondary); font-size: 12px; }
 .market-sources__event-ends { font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
 .market-sources__event-ends.is-live { color: var(--text); }
 .market-sources__event-ends.is-soon { color: var(--error); font-weight: 700; }

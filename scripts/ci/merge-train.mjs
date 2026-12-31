@@ -74,6 +74,10 @@ const OWNER = process.env.TRAIN_OWNER ?? 'sss97133';
 const OK = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
 const BAD = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']);
 const HOLD_TITLE = /do not merge|not applied|^concept\(/i;
+// Pushing a branch to this repository takes write access; opening a pull request from a fork takes a GitHub account. A
+// stranger's workflows wait for approval, so an outside app's green status could be the only check there is. An answer that
+// does not say where the branch lives counts as a fork.
+export const isFork = (p) => p.isCrossRepository !== false;
 // A commit that only brings main in (git's default message, or an agent's hand-written one after resolving a conflict:
 // "merge origin/main; keep both ...") is upkeep, not new work: it never restarts the idle clock. 2026-12-02: a fixer
 // agent's merge-from-main pushes at 06:00Z restarted the 6 h clock on 21 of 55 open PRs, so none could land until noon.
@@ -277,11 +281,12 @@ async function main() {
     for (const { number: n } of prs) {
       if (merged >= MAX) break;
       const view = () => JSON.parse(gh('pr', 'view', String(n), '--json',
-        'number,title,isDraft,labels,headRefOid,mergeable,commits,statusCheckRollup,createdAt,author'));
+        'number,title,isDraft,isCrossRepository,labels,headRefOid,mergeable,commits,statusCheckRollup,createdAt,author'));
       // GitHub recomputes mergeability lazily after main moves: UNKNOWN until asked again.
       let p = view();
       for (let i = 0; i < 6 && p.mergeable === 'UNKNOWN'; i++) { await sleep(5e3); p = view(); }
       const skip = (why, extra = {}) => log({ pr: n, skip: why, ...extra });
+      if (isFork(p)) { skip('from a fork'); continue; }
       if (p.isDraft) { skip('draft'); continue; }
       if (HOLD_TITLE.test(p.title)) { skip('title says hold'); continue; }
       const labels = p.labels.map((l) => l.name);

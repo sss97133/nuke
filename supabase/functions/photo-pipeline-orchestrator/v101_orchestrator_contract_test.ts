@@ -51,7 +51,7 @@ function reset() {
       ? row.vehicle_id !== body.p_vehicle_id ? { status: "source_image_changed" }
         : { status: "ok", field_evidence: 1, identifiers: 1 }
       : { status: "ok", identifiers: 1 }),
-    classifier_schema_manifest: () => Response.json({ message: "absent" }, { status: 404 }),
+    classifier_schema_manifest: () => { throw new Error("asked for a function that does not exist"); },
     identifier_rule_for: () => Response.json([{ rule_id: 23, rule_status: "in_range", series: "GM 13-char 1972-80", model_year_from: 1972, model_year_to: 1980 }]),
   };
   openai = () => oaOk(base);

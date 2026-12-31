@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { useToast } from '../../hooks/useToast';
-import ClaudeSubscriptionSettings from './ClaudeSubscriptionSettings';
+import AiCreditSettings from './AiCreditSettings';
 
 interface AIProvider {
   id?: string;
@@ -168,7 +168,7 @@ const AIProviderSettings: React.FC = () => {
   return (
     <div className="card">
       <div style={{ marginBottom: '16px' }}>
-        <ClaudeSubscriptionSettings />
+        <AiCreditSettings />
       </div>
       <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
@@ -210,7 +210,7 @@ const AIProviderSettings: React.FC = () => {
             <div className="text font-bold" style={{ marginBottom: '4px', fontSize: '12px' }}>No API Keys</div>
             <div className="text text-small text-muted" style={{ fontSize: '11px' }}>
               Click "+ Add Key" to configure OpenAI, Anthropic, or Google.<br/>
-              Or leave empty to use system keys automatically.
+              Without a key, the chat runs on your credit balance.
             </div>
           </div>
         )}

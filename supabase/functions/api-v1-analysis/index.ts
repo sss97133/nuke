@@ -16,7 +16,8 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { authenticateRequest } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, reportUsage } from "../_shared/apiUsage.ts";
+import { vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -32,7 +33,7 @@ function json(status: number, body: unknown) {
   });
 }
 
-// authenticateRequest imported from _shared/apiKeyAuth.ts
+// authenticateRequest imported from _shared/apiUsage.ts
 
 // ── Severity label mapping ───────────────────────────────────────────────
 
@@ -70,7 +71,7 @@ function overallHealth(signals: any[]): {
 
 // ── Main handler ──────────────────────────────────────────────────────────
 
-Deno.serve(async (req: Request) => {
+Deno.serve(reportUsage(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
@@ -97,6 +98,8 @@ Deno.serve(async (req: Request) => {
       if (action === "refresh") {
         if (!body.vehicle_id) return json(400, { error: "vehicle_id required" });
 
+        if (!(await vehicleReader(supabase, auth, body.vehicle_id))) return json(404, { error: "Vehicle not found" });
+
         // Fire to coordinator
         const resp = await fetch(
           `${supabaseUrl}/functions/v1/analysis-engine-coordinator`,
@@ -117,8 +120,20 @@ Deno.serve(async (req: Request) => {
         return json(200, { data: result });
       }
 
-      if (action === "acknowledge") {
+      // Marking a signal changes it for everyone who reads the car, so it takes a person tied to the car.
+      if (action === "acknowledge" || action === "dismiss") {
         if (!body.signal_id) return json(400, { error: "signal_id required" });
+        const { data: signal, error: signalError } = await supabase
+          .from("analysis_signals")
+          .select("vehicle_id")
+          .eq("id", body.signal_id)
+          .maybeSingle();
+        if (signalError) return json(500, { error: signalError.message });
+        const reader = signal ? await vehicleReader(supabase, auth, signal.vehicle_id) : null;
+        if (!reader?.tied) return json(404, { error: "Signal not found" });
+      }
+
+      if (action === "acknowledge") {
 
         const { error } = await supabase
           .from("analysis_signals")
@@ -130,7 +145,6 @@ Deno.serve(async (req: Request) => {
       }
 
       if (action === "dismiss") {
-        if (!body.signal_id) return json(400, { error: "signal_id required" });
         const hours = body.hours || 24;
         const dismissUntil = new Date(Date.now() + hours * 3600 * 1000).toISOString();
 
@@ -155,6 +169,9 @@ Deno.serve(async (req: Request) => {
 
       if (!vehicleId) {
         return json(400, { error: "vehicle_id query parameter required" });
+      }
+      if (!(await vehicleReader(supabase, auth, vehicleId))) {
+        return json(404, { error: "Vehicle not found" });
       }
 
       // History endpoint
@@ -244,7 +261,7 @@ Deno.serve(async (req: Request) => {
     console.error("[api-v1-analysis] Error:", err);
     return json(500, { error: err.message });
   }
-});
+}));
 
 // ── Format signal for API response ──────────────────────────────────────
 

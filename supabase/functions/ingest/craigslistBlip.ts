@@ -94,7 +94,7 @@ export async function landCraigslistBlip(
       if (place.longitude !== null && place.longitude !== undefined) fields.place_longitude = place.longitude;
     }
     fields.unresolved_reason = "model_not_stated";
-    const result = await deps.writeObservation(deps.supabase, {
+    const result = await deps.writeObservation(deps.supabase, { writer: "ingest",
       vehicleId: null,
       unresolved: true,
       source: { platform: "craigslist", url: args.listingUrl, ...(capture.post_id ? { sourceIdentifier: capture.post_id } : {}) },

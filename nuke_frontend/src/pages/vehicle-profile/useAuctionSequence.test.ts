@@ -107,7 +107,7 @@ it('bounds a stalled request and respects an already cancelled route',async()=>{
 it('withholds stale cached activity after a failed refresh',()=>{
   fixture.result={isError:true,data:{comments:fixture.rows.auction_comments,auctionEvents:fixture.rows.auction_events_canonical,vehicleEvents:fixture.rows.vehicle_events,images:[]}};
   const result=useAuctionSequence('vehicle',{listing_url:url},[]);
-  expect(result.activityUnavailable).toBe(true);expect(result.auctions).toEqual([]);expect(result.importStampedDays).toEqual([]);
+  expect(result.activityUnavailable).toBe(true);expect(result.auctions).toEqual([]);expect(result.importStamps).toEqual([]);
 });
 
 it('retains unclocked source activity as unknown position rather than unextracted testimony',()=>{

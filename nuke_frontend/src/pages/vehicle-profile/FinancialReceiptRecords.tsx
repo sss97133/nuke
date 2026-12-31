@@ -271,7 +271,8 @@ export function ReceiptRecords({ vehicleId, read, work }: { vehicleId: string; r
 export function ProfileReceiptRecords({ vehicleId }: { vehicleId: string }) {
   const read = useVehicleReceiptRecords(vehicleId);
   const work = useVisualWork(vehicleId);
-  if (!read.isLoading && !read.isError && !read.rows.length && !work.isLoading && !work.isError && !work.rows.length) return null;
+  if (!read.isLoading && !read.isError && !read.rows.length &&
+      !work.isLoading && !work.isError && !work.rows.length && !work.components?.components.length) return null;
   return <ReceiptRecords vehicleId={vehicleId} read={read} work={work} />;
 }
 

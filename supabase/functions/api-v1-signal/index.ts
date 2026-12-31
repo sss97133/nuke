@@ -16,8 +16,9 @@
 
 import { readEstimateCurrent } from "../_shared/nukeEstimateCurrent.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -145,7 +146,7 @@ async function triggerOnDemandValuation(
 
 // ── Main handler ──────────────────────────────────────────────────────────
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -176,16 +177,12 @@ Deno.serve(async (req) => {
     // Resolve vehicle_id from VIN
     let resolvedVehicleId = vehicleId;
     if (!resolvedVehicleId && vin) {
-      const { data: vehicle } = await supabase
-        .from("vehicles")
-        .select("id")
-        .eq("vin", vin.toUpperCase())
-        .maybeSingle();
-
-      if (!vehicle) {
+      resolvedVehicleId = await vehicleIdForVin(supabase, vin);
+      if (!resolvedVehicleId || !(await vehicleReader(supabase, auth, resolvedVehicleId))) {
         return jsonResponse({ error: `Vehicle not found for VIN: ${vin}` }, 404);
       }
-      resolvedVehicleId = vehicle.id;
+    } else if (!(await vehicleReader(supabase, auth, resolvedVehicleId!))) {
+      return jsonResponse({ error: "Vehicle not found" }, 404);
     }
 
     // Fetch vehicle pricing (for price_vs_market calculation)
@@ -274,6 +271,6 @@ Deno.serve(async (req) => {
     console.error("[api-v1-signal] Error:", err);
     return jsonResponse({ error: "Internal server error" }, 500);
   }
-});
+}));
 
-// authenticateRequest imported from _shared/apiKeyAuth.ts
+// authenticateRequest imported from _shared/apiUsage.ts

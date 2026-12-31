@@ -42,20 +42,70 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// 3-up grid → ~130pt cells; 2x for retina crispness.
     private lazy var thumbSize = CGSize(width: 130 * scale, height: 130 * scale)
 
+    private var readingAccess: ProfileLibraryCount.Access = .none
+    private var readGeneration = 0
+
     private override init() {
+        // Empty until access exists: a fetch on a phone that has not been asked is what asks, and nobody
+        // is asked for their library because a screen happened to load (case ledger section 23).
+        assets = PHFetchResult<PHAsset>()
+        count = 0
+        super.init()
+        readIfAllowed()
+        // A saved full catalog cannot stand in for today's selection. A selection itself can
+        // change without changing the permission, so only restore a full catalog under a full grant.
+        guard readingAccess == .full else { return }
+        let generation = readGeneration
+        Task { @MainActor [weak self] in
+            let stored = await Task.detached(priority: .utility) { try? LocalStore.shared.latestAlbumCatalog() }.value
+            if let self, self.readGeneration == generation, self.albumCatalog == nil,
+               ProfileLibraryCount.now == .full, stored?.accessScope == "full" { self.albumCatalog = stored }
+        }
+    }
+
+    /// Starts reading the library once access has been given; call it wherever access may have just changed. Never asks.
+    func readIfAllowed(reloadSelection: Bool = false) {
+        let next = ProfileLibraryCount.now
+        let previous = readingAccess
+        guard next != previous || (reloadSelection && next == .limited) else { return }
+        readGeneration += 1
+        readingAccess = next
+        if previous != .none {
+            imageManager.stopCachingImagesForAllAssets()
+            cachedRange = 0..<0
+            positionCache = nil
+            catalogSources = nil
+            albumCatalog = nil
+            lastAlbumRefresh = nil
+            catalogStale = true
+            pendingChangeRefresh?.cancel()
+        }
+        guard next != .none else {
+            PHPhotoLibrary.shared().unregisterChangeObserver(self)
+            assets = PHFetchResult<PHAsset>()
+            count = 0
+            return
+        }
         let opts = PHFetchOptions()
         opts.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
         opts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         let result = PHAsset.fetchAssets(with: opts)
         assets = result
         count = result.count
-        super.init()
-        PHPhotoLibrary.shared().register(self)
-        // The stored catalog is a JSON copy of every photo id: decode it off the main thread.
-        Task { @MainActor [weak self] in
-            let stored = await Task.detached(priority: .utility) { try? LocalStore.shared.latestAlbumCatalog() }.value
-            if let self, self.albumCatalog == nil { self.albumCatalog = stored }
+        if previous == .none { PHPhotoLibrary.shared().register(self) }
+    }
+
+    /// A catalog read under a different grant (none, then full; full, then limited) describes a library
+    /// the app no longer sees: mark it for a fresh read. Reads the status only; never asks.
+    private func markCatalogStaleIfAccessChanged() {
+        guard let scope = albumCatalog?.accessScope else { return }
+        let now: String
+        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        case .authorized: now = "full"
+        case .limited: now = "limited"
+        default: now = "unavailable"
         }
+        if scope != now { catalogStale = true }
     }
 
     func asset(at index: Int) -> PHAsset? {
@@ -66,6 +116,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// Snapshot the newest `limit` assets (newest-first, the fetch order) for the
     /// background LocalStore ingest pass. Main-actor read of the PHFetchResult.
     func newestAssets(_ limit: Int) -> [PHAsset] {
+        readIfAllowed()
         let n = min(assets.count, limit)
         guard n > 0 else { return [] }
         var out: [PHAsset] = []; out.reserveCapacity(n)
@@ -106,10 +157,26 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         return table
     }
 
+    /// Reuse the exact album fetch that produced this catalog. Never look up
+    /// a cached member from a prior permission scope or scan the camera roll.
+    func coverAsset(for album: LocalPhotoAlbum) -> PHAsset? {
+        guard readingAccess == .full, ProfileLibraryCount.now == .full,
+              albumCatalog?.accessScope == "full", !catalogStale,
+              let expected = album.photos.last,
+              let asset = catalogSources?.albums[album.id]?.lastObject,
+              asset.localIdentifier == expected.localIdentifier,
+              asset.modificationDate.map({ String($0.timeIntervalSince1970) }) == expected.sourceVersion else {
+            return nil
+        }
+        return asset
+    }
+
     /// Metadata-only human pass. No parsing album titles into vehicle IDs, no
     /// photo uploads, and no change to Photos. Limited access cannot fetch user
     /// albums; retain that coverage boundary instead of reporting an empty garage.
     func refreshAlbums(force: Bool = false) async {
+        readIfAllowed()
+        markCatalogStaleIfAccessChanged()
         if refreshingAlbums {
             if force { albumRefreshPending = true }
             // A filing pass needs the completed catalog, not a stale or absent snapshot.
@@ -127,7 +194,13 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         repeat {
             albumRefreshPending = false
             catalogStale = false
+            let generation = readGeneration
             let read = await Task.detached(priority: .utility) { Self.readAlbums() }.value
+            if generation != readGeneration || ProfileLibraryCount.now != readingAccess {
+                readIfAllowed()
+                albumRefreshPending = readingAccess != .none
+                continue
+            }
             let catalog = read.catalog
             albumCatalog = catalog
             catalogSources = read.sources
@@ -144,10 +217,15 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// Read the catalog for screens that only need it present (attribution, profile): the cached
     /// in-memory or stored catalog, kept current incrementally; a full read only when none exists.
     func ensureAlbumCatalog() async {
+        readIfAllowed()
+        markCatalogStaleIfAccessChanged()
         if albumCatalog != nil, !catalogStale { return }
-        if albumCatalog == nil {
+        if albumCatalog == nil, readingAccess == .full {
+            let generation = readGeneration
             let stored = await Task.detached(priority: .utility) { try? LocalStore.shared.latestAlbumCatalog() }.value
-            if albumCatalog == nil, let stored { albumCatalog = stored }
+            if generation == readGeneration, ProfileLibraryCount.now == .full,
+               albumCatalog == nil, stored?.accessScope == "full" { albumCatalog = stored }
+            markCatalogStaleIfAccessChanged()
         }
         // A stored snapshot has no live fetches to diff against; the next library change (or the
         // library screen's own cooldown refresh) rescans. Only no catalog at all forces a read now.
@@ -284,14 +362,18 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     /// sharp); the caller applies each. Returns the request id so the cell can
     /// cancel it the instant it scrolls off — no wasted decode on a fast flick.
     @discardableResult
-    func requestThumbnail(for asset: PHAsset, allowNetwork: Bool = false, _ completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
+    func requestThumbnail(for asset: PHAsset, single: Bool = false, allowNetwork: Bool = false, _ completion: @escaping (UIImage?) -> Void) -> PHImageRequestID {
         let options = PHImageRequestOptions()
         options.deliveryMode = gridOptions.deliveryMode
         options.resizeMode = gridOptions.resizeMode
         options.isNetworkAccessAllowed = allowNetwork
+        let size = single ? CGSize(width: 1280, height: 1280) : thumbSize
         return imageManager.requestImage(
-            for: asset, targetSize: thumbSize, contentMode: .aspectFill, options: options
-        ) { image, _ in if let image { completion(image) } }
+            for: asset, targetSize: size, contentMode: single ? .aspectFit : .aspectFill, options: options
+        ) { image, info in
+            if image == nil, info?[PHImageResultIsDegradedKey] as? Bool == true { return }
+            completion(image)
+        }
     }
 
     func cancel(_ id: PHImageRequestID) { imageManager.cancelImageRequest(id) }
@@ -320,6 +402,8 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
         Task { @MainActor in
+            guard readingAccess == ProfileLibraryCount.now else { readIfAllowed(); return }
+            guard readingAccess != .none else { return }
             if let details = changeInstance.changeDetails(for: assets) {
                 // Indices belong to the old fetch. A deletion can make the old
                 // preheat range out of bounds, and an insertion shifts its contents.

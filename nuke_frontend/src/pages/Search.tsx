@@ -13,6 +13,9 @@ import type { UrlExtraction } from '../hooks/useSearchPage';
 import { sourceVehicleProfilePath } from '../lib/sourceProfileAddress';
 import '../styles/unified-design-system.css';
 import './search-page.css';
+import { presetSlug, runningCars } from '../components/search/classified/criteria';
+
+const ClassifiedSearch = React.lazy(() => import('../components/search/classified/ClassifiedSearch'));
 
 /* ─── URL Extraction Card ─── */
 function UrlExtractionCard({ extraction, onImport }: { extraction: UrlExtraction; onImport: () => void }) {
@@ -70,6 +73,16 @@ function SearchPageInput({ initialQuery }: { initialQuery: string }) {
 }
 
 export default function Search() {
+  const [params] = useSearchParams();
+  if (params.get('band') === presetSlug) {
+    return <React.Suspense fallback={<main className="search-page"><h1>Cars for sale</h1></main>}>
+      <ClassifiedSearch />
+    </React.Suspense>;
+  }
+  return <RecordSearch />;
+}
+
+function RecordSearch() {
   const {
     query,
     cohortTarget,
@@ -107,6 +120,10 @@ export default function Search() {
       {/* Search input — always visible on search page */}
       <div style={{ marginBottom: '16px' }}>
         <SearchPageInput key={query} initialQuery={query} />
+        <Link className="search-classified-link" to={runningCars}>
+          <span>Cars for sale</span>
+          <span>Running and driving · $5,000–$7,000 →</span>
+        </Link>
       </div>
 
       {/* URL Extraction */}

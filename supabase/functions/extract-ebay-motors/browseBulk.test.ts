@@ -103,6 +103,7 @@ interface World {
   blips: { source_identifier: string; vehicle_id: null; observed_at: string; amount: string | null; extraction_method?: string; po?: string; pc?: string }[];
   gone: Set<string>; lookups: number; snapshots: { sha: string; row: any }[]; uploads: { path: string; bytes: Uint8Array }[];
   updates: any[]; priceLog: any[];
+  deleted?: string[];                                     // vehicle ids that are deleted
 }
 const world = (): World => ({ episodes: [], blips: [], gone: new Set(), lookups: 0, snapshots: [], uploads: [], updates: [], priceLog: [] });
 
@@ -121,6 +122,8 @@ function fakeSb(w: World) {
     if (table === "vehicle_events" && arg("update")) { w.updates.push(arg("update")![0]); return { data: [{ id: "ev" }], error: null }; }
     if (table === "vehicle_events" && arg("in", "source_url")) return { data: w.episodes.filter((e) => arg("in", "source_url")![1].includes(e.source_url)), error: null };
     if (table === "vehicle_events" && arg("eq", "vehicle_id")) return { data: [{ id: "ev", metadata: {} }], error: null };
+    if (table === "vehicles" && arg("in", "id")) return { data: arg("in", "id")![1].map((id: string) => ({ id, deleted_at: w.deleted?.includes(id) ? "2026-03-10T00:00:00Z" : null })), error: null };
+    if (table === "vehicles" && arg("maybeSingle")) return { data: { id: arg("eq", "id")![1], deleted_at: "2026-03-10T00:00:00Z" }, error: null };
     if (table === "vehicle_observations") return { data: w.blips.filter((b) => arg("in", "source_identifier")![1].includes(b.source_identifier)), error: null };
     return { data: [], error: null };
   };
@@ -186,6 +189,19 @@ function fakeClient(pages: Record<string, any[]>, o: { remaining?: number; years
 const memStore = () => { let s: any = { pass: null }; return { read: async () => structuredClone(s), write: async (v: any) => { s = structuredClone(v); }, get: () => s }; };
 const open = { take: async () => null };
 const gateOpen = async () => ({ open: true });
+
+Deno.test("a listing whose episode is on a deleted vehicle is skipped and filed: no landing, no price, no stamp", async () => {
+  for (const dryRun of [false, true]) {
+    const w = world(), sb = fakeSb(w), rec = recorder(w), filed: any[] = [];
+    const rpc = sb.rpc;
+    (sb as any).rpc = (name: string, a: any) => { if (name === "record_revision_item") filed.push([a.p_url, a.p_vehicle_id, a.p_detail.reason]); return rpc(name, a); };
+    w.episodes.push({ source_url: "https://www.ebay.com/itm/2001", vehicle_id: "veh-2001", current_price: 1, event_status: "active", bids: null });
+    w.deleted = ["veh-2001"];
+    await bulk(sb, fakeClient({ [FILTER]: [sum("2001")] }), { snapshotWriter: admitted, ledger: open, store: memStore(), gate: gateOpen, land: rec.land as any, dryRun });
+    assertEquals([rec.landed.length, w.updates.length, w.priceLog.length], [0, 0, 0]);
+    assertEquals(filed, dryRun ? [] : [["https://www.ebay.com/itm/2001", "veh-2001", "lot_on_deleted_vehicle"]]);
+  }
+});
 
 Deno.test("new listings land once, the page is stored once and every landing names it; the same page again only re-stamps what it shows", async () => {
   const w = world(), sb = fakeSb(w), store = memStore(), rec = recorder(w);

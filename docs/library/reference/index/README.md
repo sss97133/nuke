@@ -178,6 +178,8 @@ Updated: 2026-03-27
   `nuke_frontend/src/services/imageSetService.ts`. Migration:
   `20261008070000_native_album_source_capture.sql`; isolated assay:
   `scripts/tests/native-album-source.sql`.
+- **Car of a phone album**: `v_photo_album_cars`; writer `fold_photo_evidence(person)`. Migration:
+  `20261230193000_photo_album_cars.sql`; contract: `supabase/sql/test_photo_album_cars.sql`.
 - **Private garage correction intake/read**: `record_garage_owner_correction`,
   `get_my_garage_owner_corrections`; migration `20261008050000_garage_owner_corrections.sql`.
   Web fold: `nuke_frontend/src/hooks/garageOwnerCorrections.ts`. Contract and release
@@ -277,6 +279,9 @@ Updated: 2026-03-27
 - **Shared util**: `supabase/functions/_shared/archiveFetch.ts`
 
 ### Auction System
+
+- [Weekend comparison definitions](../encyclopedia/README.md#weekend-auction-comparisons) and the [SQL reader](../../../../supabase/migrations/20261228143303_market_weekend_recorded_days.sql) with its [database contract](../../../../supabase/sql/test_market_weekend_read.sql)
+- [Web Market](../../../../nuke_frontend/src/pages/market/MarketWeekend.tsx) and [iPhone Market](../../../../apps/nuke-capture-ios/Sources/NukeCapture/MarketWeekendView.swift) use the same [comparison test cases](../../../../nuke_frontend/src/pages/market/__fixtures__/weekend-contract.json).
 - **Sync live auctions**: `supabase/functions/sync-live-auctions/index.ts` (active cron)
 - **Score live auctions**: `supabase/functions/score-live-auctions/index.ts` (active cron)
 - **Predict hammer price**: `supabase/functions/predict-hammer-price/index.ts` (active cron) — **not in the repository** (still deployed, checked 2026-11-13)

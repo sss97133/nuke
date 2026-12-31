@@ -40,7 +40,11 @@ export async function closingBatTargets(db: any): Promise<BatLiveTarget[]> {
       if (!v || v.origin_metadata?.source !== "bat_auctions_page" || !Number.isSafeInteger(post) || post <= 0
         || batUrl(v.listing_url) !== batUrl(m.external_auction_url)) throw new Error("binding_missing");
       return [{ id: m.id, vehicle_id: m.vehicle_id, source_url: batUrl(m.external_auction_url),
-        post_id: post, last_comment_id: Number(m.stream_state?.last_comment_id || 0) }];
+        post_id: post,
+        // stream_state.last_comment_id is the newest comment by any route; recovery reads on from what it proved itself.
+        // The writer sets recovered_comment_id with the lot's first saved frame, so it is absent only before the
+        // writer's own change is live or on a lot from before it.
+        last_comment_id: Number(m.stream_state?.recovered_comment_id ?? m.stream_state?.last_comment_id ?? 0) }];
     } catch {
       // A bad locator cannot take every good lot offline. The coverage assay
       // includes this monitor and fails because it receives no heartbeat.
@@ -81,7 +85,9 @@ export async function collectBatLive(targets: BatLiveTarget[], io: BatStreamIO, 
     await io.admit(frames, []);
     for (const f of frames) {
       const target = targets.find(t => t.id === f.monitored_auction_id)!;
-      if (f.event === "comment-added") target.last_comment_id = Math.max(target.last_comment_id, Number(f.data.comment?.id || 0));
+      // Only recovery reads on from the last proven comment. A live one says nothing about those missed before it,
+      // and one saved after a refused comment must not hide the refused one.
+      if (f.event === "comment-added" && f.transport === "missed_comments" && !f.after_refused) target.last_comment_id = Math.max(target.last_comment_id, Number(f.data.comment?.id || 0));
     }
   });
   const enqueue = (target: BatLiveTarget, event: string, data: Record<string, any>, received: string, transport: BatLiveFrame["transport"]) => {

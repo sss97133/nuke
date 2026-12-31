@@ -46,7 +46,49 @@ Deno.serve(async (req) => {
 
     // Coverage misses (evaluate_listing pastes that were not in Nuke) are drained on their own: they carry a
     // platform source_id that no scheduled source drain claims (the Nov 5 2026 BaT miss sat pending for days).
-    const { data: queueItems, error: queueError } = queued_reason === 'coverage_miss'
+    // Optional ids filter (event-driven drains, e.g. process-alert-email right after it queues an
+    // email's listings): claim exactly these pending rows and nothing else. Same eligibility as
+    // claim_import_queue_batch (pending, attempts < 8, retry time reached, lock free or stale) and the same
+    // claim write, done with a conditional UPDATE per id so a row another worker holds is never taken twice.
+    // No SQL function is needed, so this is code-only.
+    const idsGiven = body.ids !== undefined && body.ids !== null;
+    let ids: string[] = [];
+    if (idsGiven) {
+      if (!Array.isArray(body.ids) || body.ids.length === 0 || body.ids.length > 50 ||
+          !body.ids.every((v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v))) {
+        return new Response(JSON.stringify({ success: false, error: 'ids must be an array of 1 to 50 import_queue uuids' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+      }
+      ids = [...new Set<string>(body.ids)];
+    }
+    const claimByIds = async () => {
+      const now = new Date();
+      const staleBefore = new Date(now.getTime() - 900_000).toISOString();
+      const { data: candidates, error: readError } = await supabase.from('import_queue')
+        .select('id, attempts, locked_at, next_attempt_at')
+        .in('id', ids).eq('status', 'pending');
+      if (readError) return { data: null, error: readError };
+      const claimed: any[] = [];
+      for (const c of candidates ?? []) {
+        if ((c.attempts ?? 0) >= 8) continue;
+        if (c.next_attempt_at && new Date(c.next_attempt_at) > now) continue;
+        if (c.locked_at && new Date(c.locked_at) >= new Date(staleBefore)) continue;
+        if (claimed.length >= Math.min(batch_size, throttle.max_ingests)) break;
+        let upd = supabase.from('import_queue')
+          .update({ status: 'processing', attempts: (c.attempts ?? 0) + 1, locked_at: now.toISOString(),
+            locked_by: workerId, last_attempt_at: now.toISOString() })
+          .eq('id', c.id).eq('status', 'pending');
+        upd = c.locked_at ? upd.eq('locked_at', c.locked_at) : upd.is('locked_at', null);
+        const { data: got, error: claimErr } = await upd.select('*');
+        if (claimErr) return { data: null, error: claimErr };
+        if (got && got.length) claimed.push(got[0]);
+      }
+      return { data: claimed, error: null };
+    };
+
+    const { data: queueItems, error: queueError } = idsGiven
+      ? await claimByIds()
+      : queued_reason === 'coverage_miss'
       ? await supabase.rpc('claim_import_queue_coverage_misses', {
         p_batch_size: Math.min(batch_size, throttle.max_ingests),
         p_max_attempts: 8,
@@ -73,7 +115,7 @@ Deno.serve(async (req) => {
         'broadarrowauctions.com': 'broadarrow', 'themarket.co.uk': 'bonhams', 'bonhams.com': 'bonhams',
         'cars.bonhams.com': 'bonhams', 'cars.ksl.com': 'ksl',
         'gatewayclassiccars.com': 'gateway_classics', 'grautogallery.com': 'gr_auto_gallery',
-        'streetsideclassics.com': 'streetside_classics', 'vanguardmotorsales.com': 'vanguard_motors' };
+        'streetsideclassics.com': 'streetside_classics', 'gmtvgarage.com': 'gmtv_garage', 'vanguardmotorsales.com': 'vanguard_motors' };
       let host = 'unknown';
       try { host = new URL(item.listing_url).hostname.replace(/^www\./, ''); } catch { /* handled below */ }
       const source = sourceAliases[host] || (host.endsWith('.craigslist.org') ? 'craigslist' : host.split('.')[0]);
@@ -229,15 +271,18 @@ Deno.serve(async (req) => {
           // wrote none, e.g. a page whose comments JSON didn't parse.
           const coreComments = Number(extractData?.comments_written ?? 0);
           if (isBat && vehicleId && !(coreComments > 0)) {
-            fetch(supabaseUrl + '/functions/v1/extract-auction-comments', {
+            // Awaited, so a failed read throws to the catch below: back to pending with backoff, failed after its attempt limit.
+            // 30 s: the slowest of 638 calls on 2026-12-24 took 28 s. The extractor call ends by 100 s, the caller waits 150 s.
+            const fallback = await fetch(supabaseUrl + '/functions/v1/extract-auction-comments', {
               method: 'POST',
               headers: {
                 'Authorization': 'Bearer ' + projectSecretKey(),
                 'Content-Type': 'application/json',
               },
               body: JSON.stringify({ auction_url: url, vehicle_id: vehicleId }),
-              signal: AbortSignal.timeout(120_000),
-            }).catch((e: any) => console.warn(`[process-import-queue] Comment extraction trigger failed for ${item.id}:`, e instanceof Error ? e.message : String(e)));
+              signal: AbortSignal.timeout(30_000),
+            });
+            if (!fallback.ok) throw new Error(`Comment extraction failed: HTTP ${fallback.status} ${(await fallback.text()).slice(0, 300)}`);
           }
 
           mustWrite('import_queue update', await supabase.from('import_queue').update({

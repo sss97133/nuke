@@ -34,6 +34,16 @@ export interface ImageObservation {
   is_inferred: boolean | null;
 }
 export interface FieldProvenance {
+  identifier_consensus?: {
+    kind: string; method: string; status: string; canonical_value: string | null;
+    citation_summary: string | null; shared_with_vehicles: number;
+    values: {
+      value: string; value_norm: string; independent_sources: number; citations: number; images: number;
+      evidence_mix: Record<string, number>; text_sources: string[] | null; rule_flags: string[] | null;
+      current_chassis_listing?: string;
+      current_chassis_rule?: string;
+    }[];
+  } | null;
   field: string;
   vehicle_id?: string;
   value: string | null;
@@ -66,6 +76,7 @@ export interface FieldProvenance {
     /** Existing reader returns at most 400 characters of observation content, not the complete source. */
     content?: string | null;
     source_observation_id?: string | null;
+    capture_group?: { id: string; captured_at: string; record_count: number } | null;
     /** Original quotation, returned by the typed retained reader. */
     source_value?: string | null;
     source_observed_at?: string | null;
@@ -80,22 +91,35 @@ export interface FieldProvenance {
 
 type ProvenanceObservation = FieldProvenance['observations'][number];
 
-/** Repeated captures of one listing page that report the same value and quotation are
- * one source claim, not corroboration (2026-10-15: one displacement claim drilled to 16
- * identical rows). Every row stays reachable; the preferred (resolved) row represents. */
-export function groupRepeatedReports<T extends ProvenanceObservation>(observations: T[], preferredId?: string | null): { report: T; repeats: T[] }[] {
-  const groups = new Map<string, { report: T; repeats: T[] }>(), out: { report: T; repeats: T[] }[] = [];
+type ReportGroup<T> = { report: T; repeats: T[]; capturedAt: string | null };
+
+/** Only get_field_provenance can identify a shared capture. On older responses
+ * keep identical page claims together without guessing how often the page was
+ * captured. Keep the resolved record first and every other record reachable. */
+export function groupRepeatedReports<T extends ProvenanceObservation>(observations: T[], preferredId?: string | null): ReportGroup<T>[] {
+  const groups = new Map<string, ReportGroup<T>>();
   for (const observation of observations) {
-    const key = observation.source_url
-      ? JSON.stringify([observation.source_url, observation.source_slug, observation.value, observation.source_value ?? null,
-        observation.source_value == null ? observation.content ?? null : null, observation.extraction_method ?? null])
-      : `observation:${observation.id}`;
+    const capture = observation.capture_group;
+    const key = capture?.id
+      ? JSON.stringify(['capture', capture.id, capture.captured_at, capture.record_count])
+      : observation.source_url
+        ? JSON.stringify(['page', observation.source_url, observation.source_slug, observation.value, observation.source_value ?? null,
+          observation.source_value == null ? observation.content ?? null : null, observation.extraction_method ?? null])
+        : `observation:${observation.id}`;
     const group = groups.get(key);
-    if (!group) { const created = { report: observation, repeats: [] as T[] }; groups.set(key, created); out.push(created); }
-    else if (observation.id === preferredId) { group.repeats.unshift(group.report); group.report = observation; }
-    else group.repeats.push(observation);
+    if (!group) {
+      groups.set(key, { report: observation, repeats: [], capturedAt: null });
+    } else if (observation.id === preferredId || (group.report.id !== preferredId && observation.id === capture?.id)) {
+      group.repeats.unshift(group.report);
+      group.report = observation;
+    } else group.repeats.push(observation);
   }
-  return out;
+  for (const group of groups.values()) {
+    const capture = group.report.capture_group;
+    if (capture?.id && group.repeats.length && capture.record_count === group.repeats.length + 1
+      && Number.isFinite(Date.parse(capture.captured_at))) group.capturedAt = capture.captured_at;
+  }
+  return Array.from(groups.values());
 }
 
 export function provenanceCoverageUnavailable(provenance: FieldProvenance | null | undefined) {

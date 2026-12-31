@@ -14,7 +14,7 @@
  */
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CoverageView, Masthead, Text, day, type Coverage } from '../../kit';
-import { resolveSourceLogo } from '../../kit/Claim';
+import { resolveSourceLogo } from '../../kit/sourceLogo';
 import { PrefetchLink } from '../../components/PrefetchLink';
 import { MakeLogo } from '../../components/common/MakeIdentity';
 import { useViewHistory } from '../../hooks/useViewHistory';

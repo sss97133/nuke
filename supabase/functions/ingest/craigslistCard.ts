@@ -160,7 +160,7 @@ export async function landCardTwin(
     if (p?.locality) fields.place_city = p.locality;
     if (p?.region) fields.place_region = p.region;
     if (p && p.latitude !== null) { fields.place_latitude = p.latitude; fields.place_longitude = p.longitude!; }
-    const r = await deps.writeObservation(deps.supabase, {
+    const r = await deps.writeObservation(deps.supabase, { writer: "ingest",
       vehicleId: null,
       unresolved: true,
       source: { platform: "craigslist", url: a.listingUrl },

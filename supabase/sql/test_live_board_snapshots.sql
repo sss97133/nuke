@@ -88,3 +88,59 @@ SELECT pg_temp.ok('readings older than 48 hours are thinned to the last of each 
    WHERE p->>1 = 'bringatrailer' AND (p->>0)::timestamptz BETWEEN date_trunc('hour', now()) - interval '61 hours' AND date_trunc('hour', now()) - interval '59 hours') = 1
   AND (SELECT (p->>2)::numeric FROM jsonb_array_elements(public.live_board_share(168)->'points') p
        WHERE p->>1 = 'bringatrailer' AND (p->>0)::timestamptz BETWEEN date_trunc('hour', now()) - interval '61 hours' AND date_trunc('hour', now()) - interval '59 hours') = 9);
+
+-- Quarter-hour aggregation uses the same FX policy independently of house.
+CREATE FUNCTION public.fx_usd_rate(text,date)
+RETURNS TABLE(rate numeric,rate_date date,source_url text) LANGUAGE sql STABLE AS $$
+ SELECT 1.25::numeric,$2,'test rate' WHERE $1='GBP'
+$$;
+\ir ../migrations/20261112013700_live_board_snapshots_converted_usd.sql
+CREATE OR REPLACE FUNCTION public.market_pulse_live() RETURNS jsonb LANGUAGE sql AS $$
+ SELECT jsonb_build_object('bid_units','{"a":"USD","b":"GBP","c":"CHF"}'::jsonb,
+  'auctions', jsonb_agg(jsonb_build_array(k,2001,'X','Y',v,NULL,NULL,NULL,NULL,false,k||'/')))
+ FROM (VALUES ('a',400),('b',200),('c',60),('d',10),('e',NULL)) t(k,v)
+$$;
+CREATE TEMP TABLE old_readings AS SELECT * FROM public.live_board_snapshots;
+\ir ../migrations/20261228170327_board_snapshot_units.sql
+\ir ../migrations/20261228170327_board_snapshot_units.sql
+SELECT pg_temp.ok('no old reading rewritten',NOT EXISTS(SELECT * FROM old_readings EXCEPT TABLE public.live_board_snapshots));
+-- Start an empty set of synthetic observations in the disposable database only.
+ALTER TABLE public.live_board_snapshots RENAME TO earlier_snapshots;
+CREATE TABLE public.live_board_snapshots (LIKE public.earlier_snapshots INCLUDING ALL);
+SELECT pg_temp.ok('a fresh quarter is recorded',public.record_live_board_snapshot()=3);
+SELECT pg_temp.ok('dollars keep their native total, published rates apply once and unknowns stay out',
+ (SELECT lots=5 AND lots_with_bid=4 AND bid_usd=400 AND bid_usd_converted=650 AND lots_unconverted=2
+    AND fx#>>'{GBP,rate}'='1.25' AND fx#>>'{GBP,lots}'='1' AND NOT fx?'CHF'
+    FROM public.live_board_snapshots WHERE house='bringatrailer'));
+SELECT pg_temp.ok('other houses still have their own rows',
+ (SELECT count(*)=2 FROM public.live_board_snapshots WHERE house<>'bringatrailer'));
+SELECT pg_temp.ok('a repeat cannot rewrite history',public.record_live_board_snapshot()=0);
+-- A visitor sees how many high bids the USD reading omits. Keep the comparison
+-- independently qualified even outside the requested window.
+INSERT INTO public.live_board_snapshots
+    (taken_at, house, bid_usd, lots, lots_with_bid, bid_usd_converted, lots_unconverted)
+  VALUES (now()-interval '7 days','bringatrailer',300,6,4,570,1),
+         (now()-interval '3 days','bringatrailer',270,3,2,270,0),
+         (now()-interval '4 days','bringatrailer',250,3,2,NULL,NULL);
+CREATE TEMP TABLE pre_coverage AS SELECT public.live_board_share(336) AS doc;
+\ir ../migrations/20261228184611_market_share_coverage.sql
+\ir ../migrations/20261228184611_market_share_coverage.sql
+SELECT pg_temp.ok('all original point columns and row order are preserved',
+ (SELECT coalesce(jsonb_agg(p-6 ORDER BY n),'[]'::jsonb)=(SELECT doc->'points' FROM pre_coverage)
+    FROM jsonb_array_elements(public.live_board_share(336)->'points') WITH ORDINALITY AS r(p,n)));
+SELECT pg_temp.ok('partial now, exact earlier coverage and unknown older coverage remain distinct',
+  public.live_board_share(336)#>>'{columns,6}'='lots_unconverted'
+  AND (SELECT array_agg(p->>6 ORDER BY (p->>0)::timestamptz)=ARRAY['1',NULL,'0','2']::text[]
+         FROM jsonb_array_elements(public.live_board_share(336)->'points') p WHERE p->>1='bringatrailer')
+  AND public.live_board_share(24)#>>'{week_ago,bringatrailer,lots_unconverted}'='1');
+-- The stand-in table above was freshly created. Reproduce the existing read grant on this disposable table only.
+GRANT SELECT ON public.live_board_snapshots TO anon;
+SET ROLE anon;
+SELECT public.live_board_share(24)#>>'{week_ago,bringatrailer,lots_unconverted}' AS anon_coverage \gset
+RESET ROLE;
+SELECT pg_temp.ok('visible from the existing public reader', :'anon_coverage'='1');
+\ir ../rollbacks/20261228184611_market_share_coverage_down.sql
+\ir ../rollbacks/20261228184611_market_share_coverage_down.sql
+SELECT pg_temp.ok('rollback restores the original column names and week fields',
+  public.live_board_share(336)=(SELECT doc FROM pre_coverage));
+\ir ../rollbacks/20261228170327_board_snapshot_units_down.sql

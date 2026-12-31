@@ -9,7 +9,7 @@ extension View {
     @ViewBuilder
     func nukeGlassCapsule(interactive: Bool = true) -> some View {
         if #available(iOS 26.0, *) {
-            self.glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule)
+            self.glassEffect(interactive ? .regular.interactive() : .regular, in: .capsule) // glass-control: filter bar buttons
         } else {
             self.background(.ultraThinMaterial, in: Capsule())
         }
@@ -36,10 +36,26 @@ struct ExploreFilterBar: View {
     let tuning: ExploreTuning
     let onOpen: () -> Void
     let onRemove: (ExploreFilterChip) -> Void
+    var onRemoveShown: (() -> Void)? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: NukeSpace.sm) {
+                if let onRemoveShown {
+                    Button(action: onRemoveShown) {
+                        HStack(spacing: 6) {
+                            Text("Earlier cards").font(.subheadline)
+                            Image(systemName: "xmark").font(.caption2.weight(.bold)).opacity(0.6)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: NukeSize.minTap)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .nukeGlassCapsule()
+                    .accessibilityLabel("Go back to unseen cards")
+                    .accessibilityIdentifier("browse.unseenOnly")
+                }
                 ForEach(tuning.chips) { chip in
                     Button {
                         onRemove(chip)
@@ -88,7 +104,9 @@ struct ExploreFilterBar: View {
 struct ExploreTuningSheet: View {
     @State private var draft: ExploreTuning
     let sample: [ExploreFeedItem]
-    let onApply: (ExploreTuning) -> Void
+    private let privateSample: Bool
+    @State private var includeShown: Bool
+    let onApply: (ExploreTuning, Bool) -> Void
     @State private var placeText = ""
     @State private var finding = false
     @State private var placeError: String?
@@ -98,9 +116,12 @@ struct ExploreTuningSheet: View {
     @State private var shareSignals = ExploreSignalLog.uploadEnabled(.standard)
     @AppStorage(ExploreGlassCardFlag.key) private var glassCard = false
 
-    init(current: ExploreTuning, sample: [ExploreFeedItem] = [], onApply: @escaping (ExploreTuning) -> Void) {
+    init(current: ExploreTuning, sample: [ExploreFeedItem] = [], includeShown: Bool,
+         onApply: @escaping (ExploreTuning, Bool) -> Void) {
+        _includeShown = State(initialValue: includeShown)
         _draft = State(initialValue: current)
         self.sample = sample
+        privateSample = current.ebayPrivate
         self.onApply = onApply
     }
 
@@ -116,36 +137,32 @@ struct ExploreTuningSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Text(draft.countLine(sample: sample))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .accessibilityLabel(Text(draft.countLine(sample: sample)))
-                    Text("Match all groups. Any choice inside a group.")
-                        .font(.footnote)
-                        .foregroundStyle(.tertiary)
-                }
-
-                Section {
-                    chipRow {
-                        ForEach(ExploreTuning.Phase.allCases, id: \.self) { phase in
-                            toggleChip(title: phase.label, selected: draft.phases.contains(phase)) {
-                                draft.togglePhase(phase)
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Listing")
-                } footer: {
-                    Text("Live auctions and classifieds for sale. This feed has no sold listings.")
-                }
-
-                Section("Make") {
-                    makeGrid
                     TextField("Model or words",
                               text: Binding(get: { draft.make ?? "" },
                                             set: { draft.make = $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }))
                         .textInputAutocapitalization(.words)
+                    if !draft.ebayPrivate {
+                        chipRow {
+                            ForEach(ExploreTuning.Phase.allCases, id: \.self) { phase in
+                                toggleChip(title: phase.label, selected: draft.phases.contains(phase)) {
+                                    draft.togglePhase(phase)
+                                }
+                            }
+                        }
+                    }
+                    Toggle("Include cards shown earlier", isOn: $includeShown)
+                        .accessibilityIdentifier("browse.includeToggle")
+                    Toggle(ExploreTuning.privateLabel, isOn: $draft.ebayPrivate)
+                        .accessibilityHint("Show only eBay classifieds that say Private Seller. Pauses listing and source filters.")
+                } footer: {
+                    if draft.ebayPrivate {
+                        Text("Only eBay ads marked Private Seller. Turn off to restore listing and source choices.")
+                    } else if !sample.isEmpty, !privateSample {
+                        Text(draft.countLine(sample: sample))
+                    }
                 }
+
+                Section("Make") { makeGrid }
 
                 Section("Era") {
                     Toggle("Limit model years", isOn: eraOn)
@@ -216,11 +233,13 @@ struct ExploreTuningSheet: View {
                     Text("Narrows classified listings. Auction lots have no location on record, so they are not narrowed by place. The count updates after Apply.")
                 }
 
-                Section("Source") {
-                    chipRow(glass: true) {
-                        ForEach(ExploreTuning.sourceChoices, id: \.self) { name in
-                            toggleChip(title: name, selected: draft.hasSource(name), logo: name) {
-                                draft.toggleSource(name)
+                if !draft.ebayPrivate {
+                    Section("Source") {
+                        chipRow {
+                            ForEach(ExploreTuning.sourceChoices, id: \.self) { name in
+                                toggleChip(title: name, selected: draft.hasSource(name), logo: name) {
+                                    draft.toggleSource(name)
+                                }
                             }
                         }
                     }
@@ -231,7 +250,7 @@ struct ExploreTuningSheet: View {
                 } header: {
                     Text("Recommendations")
                 } footer: {
-                    Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone only.")
+                    Text("Which cards you viewed, for how long, how far you swiped, what you opened and your more or less choices, saved to your account to rank Browse. No one else can read them. Off keeps them on this phone and stops suggestions based on what you open.")
                 }
 
                 if #available(iOS 26, *) {
@@ -244,9 +263,12 @@ struct ExploreTuningSheet: View {
                     }
                 }
 
-                if draft.isActive {
+                if draft.isActive || includeShown {
                     Section {
-                        Button("Reset", role: .destructive) { draft = ExploreTuning() }
+                        Button("Reset") {
+                            draft = ExploreTuning()
+                            includeShown = false
+                        }
                     }
                 }
             }
@@ -261,12 +283,13 @@ struct ExploreTuningSheet: View {
                             let viewer = SupabaseService.currentUserId
                             MapOpenHistory.standard.setEnabled(false, viewer: viewer, authenticated: viewer)
                         }
-                        onApply(draft); dismiss()
+                        onApply(draft, includeShown)
+                        dismiss()
                     }
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationContentInteraction(.scrolls)
     }
@@ -298,17 +321,9 @@ struct ExploreTuningSheet: View {
         }
     }
 
-    private func chipRow<Content: View>(glass: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+    private func chipRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            if glass {
-                // The source row's chips live in one Liquid Glass container, so their glass
-                // blends as a family instead of stacking as separate framed cards.
-                GlassEffectContainer(spacing: NukeSpace.sm) {
-                    HStack(spacing: NukeSpace.sm) { content() }
-                }
-            } else {
-                HStack(spacing: NukeSpace.sm) { content() }
-            }
+            HStack(spacing: NukeSpace.sm) { content() }
         }
         .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
     }
@@ -318,20 +333,14 @@ struct ExploreTuningSheet: View {
         return Button(action: action) {
             HStack(spacing: 6) {
                 if let logoURL {
-                    // A source chip is the mark itself: its own glass carries the selected
-                    // tint, so no pill frames it. The capsule below is only the tap target.
-                    NukeSourceLogo(url: logoURL, name: title, prominent: selected, interactive: true)
+                    NukeSourceLogo(url: logoURL, name: title, height: 24, maxWidth: 96).font(.subheadline)
                 } else {
                     Text(title).font(.subheadline)
                 }
             }
-            .padding(.horizontal, logoURL == nil ? 12 : 0)
+            .padding(.horizontal, logo == nil ? 12 : 14)
             .frame(minHeight: NukeSize.minTap)
-            .background {
-                if logoURL == nil {
-                    Capsule().fill(selected ? Color.accentColor.opacity(0.15) : Color(.tertiarySystemFill))
-                }
-            }
+            .background(selected ? Color.accentColor.opacity(0.15) : Color(.tertiarySystemFill), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

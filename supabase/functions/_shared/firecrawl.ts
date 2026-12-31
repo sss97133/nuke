@@ -10,11 +10,40 @@
  
 import { meterAllowance, meterRecord, type MeterClient } from './firecrawlMeter.ts';
 
-export const FIRECRAWL_SCRAPE_URL = 'https://api.firecrawl.dev/v1/scrape';
-// Use the current documented v2 original-byte contract. Existing HTML/extract callers stay on v1.
-const FIRECRAWL_BYTES_URL = 'https://api.firecrawl.dev/v2/scrape';
-export const FIRECRAWL_MAP_URL = 'https://api.firecrawl.dev/v1/map';
+// Firecrawl retired /v1/scrape (HTTP 410 "deprecated, use /v2/scrape", seen on KSL feeds 2026-12-18).
+// Every scrape goes to v2; v1-shaped requests are translated by toV2Body.
+export const FIRECRAWL_SCRAPE_URL = 'https://api.firecrawl.dev/v2/scrape';
+const FIRECRAWL_V2_URL = FIRECRAWL_SCRAPE_URL;
+export const FIRECRAWL_MAP_URL = 'https://api.firecrawl.dev/v2/map';
+
+/**
+ * A v1-shaped scrape request in v2 form. v2 takes an LLM extraction as a
+ * {type: "json"} format instead of the "extract" format and option, and serves
+ * cached pages unless maxAge is set; maxAge 0 keeps v1's fresh-fetch behaviour.
+ */
+export function toV2Body(request: FirecrawlScrapeRequest): Record<string, unknown> {
+  const { extract, formats, ...rest } = request;
+  const out: unknown[] = (formats ?? []).filter((f) => f !== 'extract' && f !== 'json');
+  if (extract?.schema || extract?.prompt || (formats ?? []).some((f) => f === 'extract' || f === 'json')) {
+    out.push({ type: 'json', ...(extract?.schema ? { schema: extract.schema } : {}), ...(extract?.prompt ? { prompt: extract.prompt } : {}) });
+  }
+  return { maxAge: 0, ...rest, formats: out };
+}
  
+// The v1 endpoint intermittently returned 410. Fail closed on any invalid
+// response, including a null balance (Number(null) would read it as zero).
+export async function firecrawlRemainingCredits(key: string): Promise<number> {
+  try {
+    const response = await fetch("https://api.firecrawl.dev/v2/team/credit-usage", {
+      headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15_000), redirect: "error",
+    });
+    if (!response.ok) return NaN;
+    const body = await response.json();
+    const remaining = body?.data?.remainingCredits;
+    return body?.success === true && typeof remaining === "number" && remaining >= 0 ? remaining : NaN;
+  } catch { return NaN; }
+}
+
 export type FirecrawlProxyMode = 'stealth' | 'auto' | 'basic' | string;
  
 export interface FirecrawlScrapeRequest {
@@ -71,6 +100,8 @@ export interface FirecrawlClientOptions {
   caller?: string;
   /** Test seam: an rpc client for the allowance and spend functions (default: the project's service client). */
   meterClient?: MeterClient;
+  /** Retained for callers; every scrape is now a fresh (maxAge 0) v2 scrape. */
+  freshV2?: boolean;
   apiKey?: string;
   timeoutMs?: number;
   maxAttempts?: number;
@@ -168,7 +199,7 @@ function normalizeScrapePayload(parsed: any): {
   const html = typeof parsed?.data?.rawHtml === 'string' ? parsed.data.rawHtml
     : typeof parsed?.data?.html === 'string' ? parsed.data.html : null;
   const markdown = typeof parsed?.data?.markdown === 'string' ? parsed.data.markdown : null;
-  const extract = parsed?.data?.extract ?? null;
+  const extract = parsed?.data?.extract ?? parsed?.data?.json ?? null;
   const metadata = parsed?.data?.metadata ?? null;
  
   // Some older callers assumed root-level fields; keep a small compatibility shim
@@ -202,13 +233,13 @@ async function firecrawlScrapeRaw(
       const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
  
       const originalBytes = request.formats.length === 1 && request.formats[0] === 'rawBase64';
-      const response = await fetch(originalBytes ? FIRECRAWL_BYTES_URL : FIRECRAWL_SCRAPE_URL, {
+      const response = await fetch(FIRECRAWL_V2_URL, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(request),
+        body: JSON.stringify(originalBytes ? request : toV2Body(request)),
         signal: controller.signal,
       });
  
@@ -388,8 +419,7 @@ async function firecrawlMapRaw(
           url,
           limit: options.limit,
           search: options.search,
-          ignoreSitemap: options.ignoreSitemap,
-          sitemapOnly: options.sitemapOnly,
+          sitemap: options.sitemapOnly ? 'only' : options.ignoreSitemap ? 'skip' : undefined,
           includeSubdomains: options.includeSubdomains,
           timeout: options.timeout,
           location: options.location,
@@ -401,7 +431,9 @@ async function firecrawlMapRaw(
  
       const text = await response.text().catch(() => '');
       const parsed = safeJsonParse(text);
-      const links = Array.isArray(parsed?.links) ? parsed.links.filter((l: any) => typeof l === 'string') : [];
+      // v2 lists links as {url, title, description}; v1 listed strings.
+      const links = Array.isArray(parsed?.links)
+        ? parsed.links.map((l: any) => typeof l === 'string' ? l : l?.url).filter((l: any) => typeof l === 'string') : [];
  
       const result: FirecrawlMapResult = {
         httpStatus: response.status,

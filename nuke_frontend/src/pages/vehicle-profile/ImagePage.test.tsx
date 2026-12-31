@@ -155,7 +155,7 @@ it('refuses foreign raw image and witness payloads that contradict the query fil
   fixture.read.mockImplementation(c => c.table === 'vehicle_images' && !c.single ? { data: [image({ id: 'offline-foreign-image', caption: 'offline foreign payload' })], error: null }
     : c.table === 'observation_witnesses' && c.selected === '*' ? { data: [{ image_id: 'offline-foreign-image', observation_id: 'offline-foreign-observation' }], error: null } : read(c)); await mount();
   expect(host.querySelector('aside img')).not.toBeNull(); expect(host.textContent).not.toContain('offline foreign payload');
-  expect(host.textContent).not.toContain('offline-foreign-observation'); expect(fixture.calls.some(c => c.table === 'vehicle_observations')).toBe(false);
+  expect(host.textContent).not.toContain('offline-foreign-observation'); expect(fixture.calls.some(c => c.table === 'vehicle_observations_read')).toBe(false);
 });
 it('withholds the previous image and substrate on a route change', async () => {
   await mount(); let release: (v: any) => void = () => {};
@@ -272,7 +272,7 @@ it('offers retry when only a raw relation read is unavailable', async () => {
 });
 it('reads the source registry by its viewer columns, never * or the internal ones', async () => {
   fixture.read.mockImplementation(c => c.table === 'observation_witnesses' && c.selected === '*' ? { data: [{ image_id: IMAGE, observation_id: 'offline-observation' }], error: null }
-    : c.table === 'vehicle_observations' ? { data: [{ id: 'offline-observation', source_id: 'offline-source-id' }], error: null }
+    : c.table === 'vehicle_observations_read' ? { data: [{ id: 'offline-observation', source_id: 'offline-source-id' }], error: null }
     : c.table === 'observation_sources' ? { data: [{ id: 'offline-source-id', slug: 'offline-source' }], error: null } : read(c));
   await mount();
   const reads = fixture.calls.filter(c => c.table === 'observation_sources');

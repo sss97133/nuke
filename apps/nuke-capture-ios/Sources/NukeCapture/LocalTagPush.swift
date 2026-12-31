@@ -60,6 +60,7 @@ enum LocalTagPush {
     private static let cursorKey = "LocalTagPush.cursor"
 
     static func run(perRun: Int = 4000, batchSize: Int = 200) async {
+        guard await PhotoSharing.shared.allowsLibrary() else { return }
         guard !running else { return }
         running = true
         defer { running = false }

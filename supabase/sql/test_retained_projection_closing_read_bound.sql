@@ -217,3 +217,35 @@ DO $$ BEGIN
 END $$;
 DROP TRIGGER fixture_slow_reading ON public.job_assay_readings;
 DROP TRIGGER fixture_slow_work ON public.retained_projection_backfill_cars;
+
+-- 20261208220800 moved the job to */6. Reproduce the final minute of the
+-- cycle using the same "fresh" condition as the job-owned v_job_health path.
+SELECT cron.unschedule('retained-projection-grade');
+SELECT cron.schedule('retained-projection-grade','*/6 * * * *','CALL public.retained_projection_grade_tick()');
+UPDATE public.retained_projection_grading_state SET census_skipped=1 WHERE id;
+SELECT public.retained_projection_record_assay(clock_timestamp());
+CREATE TEMP TABLE prior_read AS
+  SELECT * FROM public.job_assay_readings WHERE jobname='retained-projection-grade';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM prior_read
+      WHERE reading->>'status'='failed' AND reading->>'backfill_status'='census_skipped'
+        AND fresh_for<interval '5 minutes 30 seconds') THEN
+    RAISE EXCEPTION 'Fixture did not reproduce a missing failure before the next tick';
+  END IF;
+END $$;
+\ir ../migrations/20261221204300_retained_projection_assay_cadence.sql
+\ir ../migrations/20261221204300_retained_projection_assay_cadence.sql
+DO $$ BEGIN
+  IF EXISTS(SELECT * FROM prior_read EXCEPT SELECT * FROM public.job_assay_readings) THEN
+    RAISE EXCEPTION 'Migration renewed or rewrote an old result';
+  END IF;
+  PERFORM public.retained_projection_record_assay(clock_timestamp());
+  IF NOT EXISTS (SELECT 1 FROM public.job_assay_readings
+      WHERE jobname='retained-projection-grade' AND reading->>'status'='failed'
+        AND reading->>'backfill_status'='census_skipped' AND refresh_every=interval '6 minutes'
+        AND assayed_at > (assayed_at+interval '6 minutes 30 seconds')-fresh_for
+        AND assayed_at <= (assayed_at+interval '7 minutes')-fresh_for) THEN
+    RAISE EXCEPTION 'Failure expired before the next run or survived past the grace period';
+  END IF;
+  RAISE NOTICE 'PASS projection failure stays visible through the next scheduled tick and expires at seven minutes';
+END $$;

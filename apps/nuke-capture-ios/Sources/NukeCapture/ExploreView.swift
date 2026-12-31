@@ -1,15 +1,5 @@
-// ExploreView.swift — the consumer MARKET READ TERMINAL (the decided frame,
-// 2026-06-14: Explore is a read terminal onto a market dataset, NOT an Instagram
-// wall of newest vehicles; it's the Build-1 form of the cut Map).
-//
-// LANDING (no query): the live market pulse by metro — marketplace_metro_pulse
-//   (clean per-metro rollups: price, turnover, active, avg year). Tap a metro →
-//   its make breakdown (marketplace_velocity, the drill). Pure market data.
-// SEARCH (≥2 chars): the existing vehicles query → a list of individuals,
-//   plus a COHORT row that pushes CohortTerminalView (the reverse-DSO instrument).
-// Cells/rows PUSH via .navigationDestination — back chevron, never a dead-end.
-// Reuses VehicleHeaderRow + CohortTerminalView. anon client only (explore-without-auth).
-
+// Cars owns the trading cards, public search and a map of recorded listings.
+// A map push keeps its own location query and leaves the search and card stack intact.
 import SwiftUI
 
 /// A clean year-make-model the search resolved to — the push target for the
@@ -24,53 +14,73 @@ struct CohortTarget: Hashable {
     var label: String { "\(year) \(make) \(model)" }
 }
 
-/// One metro's market pulse (marketplace_metro_pulse) — the clean LANDING row.
-struct MarketMetro: Decodable, Hashable, Identifiable {
-    let metro: String              // "City, ST" — may be multi-word ("Colorado Springs, CO")
-    let total_listings: Int
-    let active: Int
-    let sold: Int?
-    let avg_price: Int?
-    let turnover_pct: Double?
-    let avg_year: Int?
-    let unique_sellers: Int?
+/// Only bring a term to the map when it can represent the whole question.
+/// Never strip a model, auction scope or posted date to manufacture a match.
+struct CarMapRoute: Hashable {
+    let filters: MapListingQuery
+    let zip: String?
 
-    var id: String { metro }
+    init() {
+        filters = MapListingQuery()
+        zip = nil
+    }
 
-    /// Split on the LAST ", " so multi-word cities survive — velocity stores city +
-    /// state separately and matches these verbatim (city=eq, state=eq).
-    var cityState: (city: String, state: String)? {
-        guard let comma = metro.range(of: ", ", options: .backwards) else { return nil }
-        let city = String(metro[..<comma.lowerBound]).trimmingCharacters(in: .whitespaces)
-        let state = String(metro[comma.upperBound...]).trimmingCharacters(in: .whitespaces)
-        guard !city.isEmpty, !state.isEmpty else { return nil }
-        return (city, state)
+    init?(query: String, scope: VehicleSearchScope) {
+        guard scope == .all else { return nil }
+        if let postal = CountyLocationRow.zip(query) {
+            filters = MapListingQuery()
+            zip = postal
+        } else if case .filters(let match, _) = MapListingQuery.parse(query, within: .init()),
+                  match.requestedViewPeriod == nil {
+            filters = match
+            zip = nil
+        } else {
+            return nil
+        }
     }
 }
 
-/// One make's velocity within a metro (marketplace_velocity) — the DRILL row.
-struct MarketMake: Decodable, Identifiable {
-    let make: String
-    let total_listings: Int
-    let active_count: Int
-    let sold_count: Int?
-    let avg_active_price: Double?     // null on low-volume makes
-    let avg_sold_price: Double?
-    let avg_hours_on_market: Double?
-    let turnover_pct: Double?
+struct ExploreView: View {
+    @State private var path: NavigationPath = {
+        var path = NavigationPath()
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "map" { path.append(CarMapRoute()) }
+        #endif
+        return path
+    }()
 
-    var id: String { make }
+    var body: some View {
+        NavigationStack(path: $path) {
+            CarBrowser()
+                .navigationDestination(for: CarMapRoute.self) { route in CarBrowser(map: route) }
+                .navigationDestination(for: VehicleHeaderRow.self) { row in
+                    VehicleDetailView(vehicleId: row.id.uuidString.lowercased(), embedInNavigationStack: false)
+                        .environment(\.vehicleListingContext, true)
+                }
+                .navigationDestination(for: CohortTarget.self) { target in
+                    CohortTerminalView(make: target.make, model: target.model, year: target.year)
+                }
+                .hostsVehicleFieldPages()
+                .task { ExploreDebugOrientation.apply() }
+                .task(priority: .utility) { await ListingMapResults.prepareFirstMapVisit() }
+        }
+    }
 }
 
-struct ExploreView: View {
-    @State private var query: String = {
+private struct CarBrowser: View {
+    let isMap: Bool
+    @State private var query: String
+
+    init(map: CarMapRoute? = nil) {
+        isMap = map != nil
+        var term = map?.zip ?? ""
         #if DEBUG
-        // Screenshot loop: NUKE_DEBUG_EXPLORE_QUERY="k5 blazer" lands on the search
-        // results deterministically (same NUKE_DEBUG_* convention; DEBUG only).
-        if let q = ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_QUERY"], !q.isEmpty { return q }
+        if let q = ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_QUERY"], !q.isEmpty { term = q }
         #endif
-        return ""
-    }()
+        _query = State(initialValue: term)
+        _mapListingScope = State(initialValue: map?.filters ?? MapListingQuery())
+    }
+
     /// Year / make / model chips in the search bar, and the bar's scope (All, For Sale, Sold, Auctions).
     @State private var searchTokens: [VehicleSearchToken] = []
     @State private var searchScope: VehicleSearchScope = .all
@@ -81,19 +91,12 @@ struct ExploreView: View {
     @State private var mapListingSubmission = 0
     @State private var mapSearchPresented = false
     @State private var allAreas = false
-    @State private var metros: [MarketMetro] = []
     @State private var results: [VehicleHeaderRow] = []
-    @State private var loadingFeed = false
-    @State private var feedError = false
     @State private var searchError = false   // a failed search ≠ "no matches"
-    @State private var feedFailureText: String?
     @State private var searchFailureText: String?
     @State private var searched = false
     @State private var searchRequests = ReadRequestGuard()
-    @State private var feedRetried = false   // cold-launch first call self-heals once
-    // The Worklight: report the stage, never a blank spinner; a stall reads as an
-    // honest failure with retry, never "nothing here".
-    @State private var feedStage = "Reading the market…"
+    @State private var completedScope: VehicleSearchScope?
     /// Browse rolls its bars away while the person scrolls down the cards and brings them back on the way up
     /// (ExploreFeedView reports the direction through `exploreChromeHidden`).
     @State private var chromeHidden = false
@@ -103,47 +106,11 @@ struct ExploreView: View {
     @State private var searchPresented = false
     /// Bumped by the rail's filter button; Browse opens its filter sheet on each change.
     @State private var tuneRequests = 0
-    // Landing has two lenses on the SAME market: the metro list (where) and the
-    // treemap (what, by volume). Both drill into the cohort terminal.
-    @State private var landingMode: LandingMode = {
-        #if DEBUG
-        // Screenshot loop: NUKE_DEBUG_EXPLORE_MODE=pulse roots straight on the treemap
-        // (matches the NUKE_DEBUG_* deep-link pattern; DEBUG only, never ships).
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "pulse" { return .treemap }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "live" { return .live }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "feed" { return .feed }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "listings" { return .listings }
-        if ProcessInfo.processInfo.environment["NUKE_DEBUG_EXPLORE_MODE"] == "map" { return .map }
-        #endif
-        // Land where the web Market tab lands: the open board, the one population with a
-        // recorded clock (market_pulse_live). Map, Pulse and Listings stay one tap away.
-        // Land on the passive picture feed (live lots + new classifieds); the lenses
-        // stay one tap away in the toggle.
-        return .feed
-    }()
-    enum LandingMode: Hashable { case metros, treemap, map, live, listings, feed }
-    private static let sections: [(mode: LandingMode, title: String, symbol: String)] = [
-        (.feed, "Browse", "rectangle.grid.2x2"), (.map, "Map", "map"),
-        (.treemap, "Trends", "chart.xyaxis.line"), (.live, "Auctions", "hammer"),
-        (.listings, "For sale", "tag")
-    ]
-
     @Environment(\.dynamicTypeSize) private var resultTypeSize
 
-    /// The query the door receives: the bar's chips, then the typed text.
     private var effectiveQuery: String { VehicleSearchToken.query(tokens: searchTokens, text: query) }
 
-    /// Search is active once the query (chips + text) has ≥2 chars: the landing (market pulse)
-    /// gives way to the search results list + cohort.
-    private var isSearching: Bool {
-        let term = landingMode == .map ? query.trimmingCharacters(in: .whitespaces) : effectiveQuery
-        // Keep ZIP entry on the map, including intermediate digits while typing.
-        // Vehicle searches still use the established result/cohort destinations.
-        if landingMode == .map && !allAreas { return false }
-        if landingMode == .map && !allAreas && !term.isEmpty && term.count <= 10 &&
-            term.allSatisfy({ ($0 >= "0" && $0 <= "9") || $0 == "-" }) { return false }
-        return term.count >= 2
-    }
+    private var isSearching: Bool { (!isMap || allAreas) && effectiveQuery.count >= 2 }
 
     /// The cohort the query resolves to. FIRST the strict explicit parse (a leading
     /// 4-digit year + make + model). Failing that — so "mustang" / "k5 blazer" /
@@ -282,100 +249,80 @@ struct ExploreView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if landingMode == .map {
-                    mapLanding
-                        .navigationTitle("")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .searchable(text: Binding(get: { query }, set: { text in
-                            // Dismissing system search also clears its field. Keep the term
-                            // driving the selected ZIP and results until the next edit.
-                            if mapSearchPresented { query = text }
-                        }), isPresented: $mapSearchPresented, placement: .toolbar, prompt: "State, ZIP or vehicle")
-                        .onSubmit(of: .search) { submitMapSearch() }
-                        .searchToolbarBehavior(.minimize)
-                        .searchPresentationToolbarBehavior(.avoidHidingContent)
-                        .toolbarBackgroundVisibility(.hidden, for: .navigationBar, .tabBar)
-                } else {
-                    // Every section has the same one bar: the section menu leading, search trailing (a glass
-                    // circle until tapped). No title row, no segmented row, nothing floating over the content.
-                    GeometryReader { geometry in
-                        Group {
-                            if isSearching { searchResults } else { marketLanding }
-                        }
-                        .toolbar {
-                            if !usesSideRail(geometry) || isSearching {
-                                if inSystemColumn(geometry) {
-                                    ToolbarItem(placement: .topBarTrailing) { sectionMenu(iconOnly: true) }
-                                } else {
-                                    ToolbarItem(placement: .topBarLeading) { sectionMenu() }
-                                }
-                            }
-                            // The title stays "Explore" so a pushed page's back button says where it returns; the
-                            // slot itself shows nothing (the treemap puts its path there instead).
-                            if landingMode != .treemap || isSearching {
-                                ToolbarItem(placement: .principal) {
-                                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
-                                }
-                            }
-                            DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
-                        }
-                    }
-                    .navigationTitle("Explore")
+        Group {
+            if isMap {
+                mapLanding
+                    .navigationTitle("Map")
                     .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $query, tokens: $searchTokens, isPresented: $searchPresented, placement: .toolbar,
-                                prompt: Text("Search cars: year, make or model")) { token in
-                        Label(token.text, systemImage: token.symbol)
-                    }
-                    .searchSuggestions {
-                        ForEach(VehicleSearchToken.suggestions(text: query, tokens: searchTokens, rows: results)) { token in
-                            Label(token.text, systemImage: token.symbol)
-                                .searchCompletion(token)
-                        }
-                    }
-                    .searchScopes($searchScope, activation: .onSearchPresentation) {
-                        ForEach(VehicleSearchScope.allCases) { scope in
-                            Text(scope.title).tag(scope)
-                        }
-                    }
+                    .searchable(text: Binding(get: { query }, set: { text in
+                        // Closing the system field must not clear a submitted ZIP.
+                        if mapSearchPresented { query = text }
+                    }), isPresented: $mapSearchPresented, placement: .toolbar, prompt: "State, ZIP or vehicle")
+                    .onSubmit(of: .search) { submitMapSearch() }
                     .searchToolbarBehavior(.minimize)
-                    .toolbarVisibility((chromeHidden || barInRail) && !isSearching && !searchPresented ? .hidden : .visible,
-                                       for: .navigationBar)
-                    .toolbarVisibility(chromeHidden && !isSearching ? .hidden : .visible, for: .tabBar)
-                    .onChange(of: landingMode) { _, _ in chromeHidden = false }
-                    .onChange(of: isSearching) { _, _ in chromeHidden = false }
-                }
-            }
-            .navigationDestination(for: VehicleHeaderRow.self) { v in
-                // PUSH (back chevron) — kills the Done-only dead-end.
-                VehicleDetailView(vehicleId: v.id.uuidString.lowercased(),
-                                  embedInNavigationStack: false).environment(\.vehicleListingContext, true)
-            }
-            .navigationDestination(for: CohortTarget.self) { c in
-                // PUSH the cohort instrument. Its comp rows drill back into this
-                // same stack via the VehicleHeaderRow destination above.
-                CohortTerminalView(make: c.make, model: c.model, year: c.year)
-            }
-            .navigationDestination(for: MarketMetro.self) { m in
-                // PUSH the metro's make breakdown (the C10 drill on a metro number).
-                MetroDetailView(metro: m)
-            }
-            .task(id: landingMode) { if landingMode == .metros { await loadMetros() } }
-            .task { ExploreDebugOrientation.apply() }
-            .task(priority: .utility) { await ListingMapResults.prepareFirstMapVisit() }
-            .onChange(of: query) { _, value in
-                if value.isEmpty || (landingMode == .map && CountyLocationRow.zip(value) != nil) { allAreas = false }
-            }
-            .task(id: isSearching ? effectiveQuery + "\u{1F}" + searchScope.rawValue : "") {
-                let term = effectiveQuery
-                let request = beginSearch()
-                guard isSearching else { return }
-                try? await Task.sleep(nanoseconds: 300_000_000)   // debounce
-                guard !Task.isCancelled, searchRequests.isCurrent(request) else { return }
-                await search(term, request: request)
+                    .searchPresentationToolbarBehavior(.avoidHidingContent)
+                    .toolbarBackgroundVisibility(.hidden, for: .navigationBar, .tabBar)
+            } else {
+                cards
             }
         }
+        .onChange(of: query) { _, value in
+            if value.isEmpty || (isMap && CountyLocationRow.zip(value) != nil) { allAreas = false }
+        }
+        .task(id: isSearching ? effectiveQuery + "\u{1F}" + searchScope.rawValue : "") {
+            let term = effectiveQuery
+            // A tab switch or a push must not throw away already paged results.
+            if isSearching && searchMeta?.query == term && completedScope == searchScope { return }
+            let request = beginSearch()
+            guard isSearching else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, searchRequests.isCurrent(request) else { return }
+            await search(term, request: request)
+        }
+    }
+
+    private var cards: some View {
+        GeometryReader { geometry in
+            Group {
+                if isSearching { searchResults } else { browse }
+            }
+            .toolbar {
+                if !usesSideRail(geometry) || isSearching {
+                    if inSystemColumn(geometry) {
+                        ToolbarItem(placement: .topBarTrailing) { mapLink.labelStyle(.iconOnly) }
+                    } else {
+                        ToolbarItem(placement: .topBarLeading) { mapLink.labelStyle(.titleAndIcon) }
+                    }
+                }
+                DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
+            }
+        }
+        .navigationTitle("Cars")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, tokens: $searchTokens, isPresented: $searchPresented, placement: .toolbar,
+                    prompt: Text("Year, make or model")) { token in
+            Label(token.text, systemImage: token.symbol)
+        }
+        .searchSuggestions {
+            ForEach(VehicleSearchToken.suggestions(text: query, tokens: searchTokens, rows: results)) { token in
+                Label(token.text, systemImage: token.symbol).searchCompletion(token)
+            }
+        }
+        .searchScopes($searchScope, activation: .onSearchPresentation) {
+            ForEach(VehicleSearchScope.allCases) { scope in Text(scope.title).tag(scope) }
+        }
+        .searchToolbarBehavior(.minimize)
+        .toolbarVisibility((chromeHidden || barInRail) && !isSearching && !searchPresented ? .hidden : .visible,
+                           for: .navigationBar)
+        .toolbarVisibility(chromeHidden && !isSearching ? .hidden : .visible, for: .tabBar)
+        .onChange(of: isSearching) { _, _ in chromeHidden = false }
+    }
+
+    private var mapLink: some View {
+        NavigationLink(value: CarMapRoute()) {
+            Label("Map", systemImage: "map")
+        }
+        .accessibilityIdentifier("cars.map")
     }
 
     private func submitMapSearch() {
@@ -394,9 +341,12 @@ struct ExploreView: View {
 
     private var mapLanding: some View {
         GeometryReader { geometry in
-            let rail = usesSideRail(geometry)
             ZStack(alignment: .topLeading) {
-                marketLanding.accessibilityHidden(isSearching)
+                MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas,
+                              searchAll: { allAreas = true }, listingScope: $mapListingScope,
+                              listingSubmission: mapListingSubmission)
+                    .environment(\.exploreHasSideRail, usesSideRail(geometry) && geometry.size.width > geometry.size.height)
+                    .accessibilityHidden(isSearching)
                 if isSearching {
                     VStack(alignment: .leading, spacing: 0) {
                         if let mapZIP {
@@ -411,52 +361,8 @@ struct ExploreView: View {
                     .background(.background)
                 }
             }
-            .toolbar {
-                if !rail || isSearching {
-                    if inSystemColumn(geometry) {
-                        ToolbarItem(placement: .topBarTrailing) { sectionMenu(iconOnly: true) }
-                    } else {
-                        ToolbarItem(placement: .topBarLeading) { sectionMenu() }
-                    }
-                }
-                DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
-            }
+            .toolbar { DefaultToolbarItem(kind: .search, placement: .topBarTrailing) }
         }
-    }
-
-    /// The section switcher, the same control in every section: the section's name with a chevron, opening the
-    /// five sections. Where the device gives a trailing column (iPhone landscape, iPhone Duo) the rail holds them.
-    private func sectionMenu(iconOnly: Bool = false) -> some View {
-        let current = Self.sections.first { $0.mode == landingMode }
-        let title = current?.title ?? "Explore"
-        return Menu {
-            Picker("Explore section", selection: Binding(get: { landingMode }, set: selectSection)) {
-                ForEach(Self.sections, id: \.mode) { section in
-                    Label(section.title, systemImage: section.symbol).tag(section.mode)
-                }
-            }
-        } label: {
-            if iconOnly {
-                Image(systemName: current?.symbol ?? "rectangle.grid.2x2")
-            } else {
-                HStack(spacing: 4) {
-                    Text(title).fontWeight(.semibold)
-                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
-                }
-            }
-        }
-        .menuIndicator(.hidden)
-        .accessibilityLabel("Explore section, \(title)")
-        .accessibilityIdentifier("explore.sections")
-    }
-
-    private func selectSection(_ mode: LandingMode) {
-        guard mode != landingMode else { return }
-        if landingMode == .map {
-            query = ""
-            allAreas = false
-        }
-        landingMode = mode
     }
 
     /// The system leaves a trailing column for the status items (iPhone on its side, the iPhone Duo).
@@ -473,120 +379,39 @@ struct ExploreView: View {
         .accessibilityIdentifier("explore.rail." + title)
     }
 
-    /// The rail replaces the menu on a wide landscape screen, and wherever the system leaves a trailing column
-    /// (iPhone landscape, the iPhone Duo's status column) that would otherwise stay empty.
+    // On wide screens the controls sit beside the cards. Leave the system
+    // column to the system so the map button never collides with the tab bar.
     private func usesSideRail(_ geometry: GeometryProxy) -> Bool {
-        guard !resultTypeSize.isAccessibilitySize else { return false }
-        let size = geometry.size
-        // A system column (iPhone on its side, the Duo's status column) already holds the status items, the bar's
-        // buttons and the tab bar; a rail there collided with the tab bar (owner's Duo cover, 2026-12-04). The
-        // sections join the bar's glass group in the column instead (sectionMenu, icon form).
-        if inSystemColumn(geometry) { return false }
-        // Upright, only Browse takes the rail (it carries Browse's search and filter, so the bar can go); the map keeps
-        // its bar, whose controls it lays out for an upright screen.
-        return size.width >= 600 && (size.width > size.height || landingMode == .feed)
+        !resultTypeSize.isAccessibilitySize && geometry.size.width >= 600 && !inSystemColumn(geometry)
     }
 
-    private var marketLanding: some View {
+    private var browse: some View {
         GeometryReader { geometry in
             let rail = usesSideRail(geometry)
-            // In the system's trailing column the rail costs the content nothing; elsewhere it reserves 58 pt.
-            let column = geometry.safeAreaInsets.trailing
-            let inColumn = rail && column >= 54
-            let carriesBar = rail && !inColumn && landingMode == .feed
-            ZStack(alignment: inColumn ? .bottomTrailing : .trailing) {
-                Group {
-                    switch landingMode {
-                    case .metros: metroList
-                    case .map: MarketMapView(query: $query, selectedZIP: $mapZIP, searchingArea: !allAreas,
-                                             searchAll: { allAreas = true }, listingScope: $mapListingScope,
-                                             listingSubmission: mapListingSubmission)
-                    // The one market treemap: confirmed-sale dollars, makes as glass groups with
-                    // their families inside, drilled in place (LedgerMap.swift + GlassTreemap.swift).
-                    case .treemap: LedgerMapView()
-                    case .feed: ExploreFeedView()
-                    case .live: LiveBoardView()
-                    case .listings: CapturedListingsView()
-                    }
-                }
-                // Means "a wide landscape screen" to the map's controls (RecordedZIPSearch), not "the rail is shown":
-                // the rail now also sits in a narrow screen's trailing column (iPhone Duo, 466 pt).
-                .environment(\.exploreHasSideRail, rail && geometry.size.width >= 600)
-                .environment(\.exploreSearch) { term in query = term }
-                .environment(\.exploreChromeHidden, Binding(get: { chromeHidden }, set: { hidden in
-                    guard hidden != chromeHidden else { return }
-                    withAnimation(ExploreGlassMotion.curve) { chromeHidden = hidden }
-                }))
-                .padding(.trailing, rail && !inColumn ? 58 : 0)
-                .environment(\.exploreTuneRequests, tuneRequests)
-                .onChange(of: rail) { _, now in if !now { barInRail = false } }
-
+            HStack(spacing: 0) {
+                ExploreFeedView()
+                    .environment(\.exploreHasSideRail, rail)
+                    .environment(\.exploreSearch) { term in query = term }
+                    .environment(\.exploreChromeHidden, Binding(get: { chromeHidden }, set: { hidden in
+                        guard hidden != chromeHidden else { return }
+                        withAnimation(ExploreGlassMotion.curve) { chromeHidden = hidden }
+                    }))
+                    .environment(\.exploreTuneRequests, tuneRequests)
                 if rail {
                     ScrollView(.vertical) {
                         VStack(spacing: 0) {
-                            ForEach(Self.sections, id: \.mode) { section in
-                                Button {
-                                    selectSection(section.mode)
-                                } label: {
-                                    Image(systemName: section.symbol)
-                                        .font(.body.weight(.semibold))
-                                        .frame(width: 44, height: 44)
-                                        .foregroundStyle(landingMode == section.mode ? Color.accentColor : .secondary)
-                                        .background {
-                                            if landingMode == section.mode {
-                                                Circle().fill(Color.accentColor.opacity(0.12)).padding(3)
-                                            }
-                                        }
-                                }
-                                .accessibilityLabel(section.title)
-                                .accessibilityIdentifier("explore.rail." + section.title)
-                                .accessibilityAddTraits(landingMode == section.mode ? .isSelected : [])
-                            }
-                            if carriesBar {
-                                Divider().padding(.horizontal, 10).padding(.vertical, 4)
-                                railButton("Search", "magnifyingglass") { searchPresented = true }
-                                railButton("Tune Browse", "line.3.horizontal.decrease") { tuneRequests += 1 }
-                            }
+                            mapLink.labelStyle(.iconOnly).frame(width: 44, height: 44)
+                            railButton("Search", "magnifyingglass") { searchPresented = true }
+                            railButton("Tune Browse", "line.3.horizontal.decrease") { tuneRequests += 1 }
                         }.padding(3)
                     }
                     .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
-                    .frame(width: 50, height: min(geometry.size.height, carriesBar ? 330 : 226))
-                    .onAppear { barInRail = carriesBar }
-                    .onChange(of: carriesBar) { _, now in barInRail = now }
-                    .glassEffect(.regular, in: .capsule)
-                    // Centred in the column, at its foot (the status items sit at its head).
-                    .offset(x: inColumn ? (column + 50) / 2 : 0)
-                    .padding(.trailing, inColumn ? 0 : 4)
+                    .frame(width: 50, height: min(geometry.size.height, 140))
+                    .glassEffect(.regular, in: .capsule) // glass-control: Explore side bar
+                    .padding(.horizontal, 4)
                 }
             }
-        }
-    }
-
-    // ─── The metro-list lens (the market pulse by metro) ─────────────────────────
-    @ViewBuilder private var metroList: some View {
-        if loadingFeed && metros.isEmpty {
-            // Worklight: a labeled, live stage — never a dead blank spinner.
-            NukeFeedSkeleton(message: "Checking what's for sale near you…", cards: 2)
-        } else if feedError && metros.isEmpty {
-            NukeEmptyState(icon: "wifi.exclamationmark", title: "We couldn't load the market",
-                           message: "Check your connection, then try again.",
-                           actionTitle: "Try again") { Task { await loadMetros(force: true) } }
-        } else if metros.isEmpty {
-            NukeEmptyState(icon: "binoculars", title: "No market data yet",
-                           message: "Pull down to refresh.")
-        } else {
-            List {
-                Section {
-                    ForEach(metros) { m in
-                        NavigationLink(value: m) { metroRow(m) }
-                    }
-                } header: {
-                    Text("Where cars are selling")
-                } footer: {
-                    Text("Tap a city to see which makes are for sale there.")
-                }
-            }
-            .refreshable { await loadMetros(force: true) }
+            .onChange(of: rail, initial: true) { _, now in barInRail = now }
         }
     }
 
@@ -610,6 +435,12 @@ struct ExploreView: View {
         } else {
             ScrollViewReader { proxy in
                 List {
+                    if !isMap, let route = CarMapRoute(query: effectiveQuery, scope: searchScope) {
+                        NavigationLink(value: route) {
+                            Label("Map recorded listings", systemImage: "map")
+                        }
+                        .accessibilityIdentifier("cars.showOnMap")
+                    }
                     // COHORT entry leads the results — pushes CohortTerminalView.
                     if let c = cohort {
                         Section {
@@ -617,6 +448,14 @@ struct ExploreView: View {
                                 .listRowInsets(EdgeInsets(top: NukeSpace.xs, leading: NukeSpace.lg, bottom: NukeSpace.xs, trailing: NukeSpace.lg))
                                 .listRowSeparator(.hidden)
                         }
+                    }
+                    if !searched && results.isEmpty {
+                        ProgressView("Looking for cars…")
+                            .frame(maxWidth: .infinity, minHeight: 78)
+                            .listRowSeparator(.hidden)
+                    } else if searched && results.isEmpty && actorHits.isEmpty {
+                        Text("No individual cars matched this search.").foregroundStyle(.secondary)
+                            .listRowSeparator(.hidden)
                     }
                     if !actorHits.isEmpty {
                         Section("People and organizations") {
@@ -676,41 +515,6 @@ struct ExploreView: View {
         }
     }
 
-    // ─── One metro pulse row — native, mono digits, the 5 reliable signals ──────
-    @ViewBuilder private func metroRow(_ m: MarketMetro) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(m.metro)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Spacer(minLength: 0)
-                Text(NukeDisplay.count(m.total_listings, "listing"))
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-            HStack(spacing: 14) {
-                if let p = m.avg_price { metroStat("average price", "$\(p.formatted())") }
-                if let t = m.turnover_pct {
-                    metroStat("sell through", "\(t.formatted(.number.precision(.fractionLength(1))))%")
-                }
-                metroStat("for sale now", "\(m.active)")
-                // sold is a real count from the view (0 is a fact, not a missing field) —
-                // always render it so the stat columns line up row-to-row.
-                if let s = m.sold { metroStat("sold", "\(s)") }
-                if let y = m.avg_year { metroStat("average year", "\(y)") }
-            }
-        }
-        .padding(.vertical, 3)
-    }
-
-    @ViewBuilder private func metroStat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.system(.subheadline, design: .rounded).weight(.semibold)).monospacedDigit().foregroundStyle(.primary)
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-        }
-    }
-
-    // ─── The COHORT row — a big, obvious door to how this model is selling.
     @ViewBuilder private func cohortRow(_ c: CohortTarget) -> some View {
         HStack(spacing: NukeSpace.md) {
             Image(systemName: "chart.line.uptrend.xyaxis")
@@ -727,50 +531,11 @@ struct ExploreView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
         }
         .padding(NukeSpace.lg)
         .frame(minHeight: NukeSize.minTap)
         .nukeSurface()
         .contentShape(Rectangle())
-    }
-
-    // ─── Landing load — the market pulse. The 12s timeout races the fetch so a
-    // stalled client request can never leave a dead spinner; retry-once self-heals
-    // the cold-launch first call; dirty "Unknown" metros are dropped (honest geo).
-    private func loadMetros(force: Bool = false) async {
-        guard force || metros.isEmpty else { return }
-        loadingFeed = true
-        feedError = false
-        feedStage = "Reading the market…"
-        defer { loadingFeed = false }
-        do {
-            let raw: [MarketMetro] = try await withMarketTimeout(seconds: 12) {
-                try await SupabaseService.client
-                    .from("marketplace_metro_pulse")
-                    .select("metro,total_listings,active,sold,avg_price,turnover_pct,avg_year,unique_sellers")
-                    .order("total_listings", ascending: false)
-                    .limit(50)
-                    .execute()
-                    .value
-            }
-            // Drop any dirty-geo metro so the clean landing never shows "Unknown".
-            metros = raw.filter { !$0.metro.localizedCaseInsensitiveContains("unknown") }
-            feedStage = "\(metros.count) metros · live"
-            feedRetried = false
-        } catch {
-            if !feedRetried {
-                feedRetried = true
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                await loadMetros(force: true)
-                return
-            }
-            feedError = true
-            feedFailureText = ReadFailure.text(error)
-            NSLog("NukeCapture explore market pulse failed: %@", String(describing: error))
-        }
     }
 
     // ─── Search — the web's door. universal-search owns public eligibility, the ranked
@@ -809,6 +574,7 @@ struct ExploreView: View {
             results = rows
             hitsByID = Self.hits(res)
             loadMoreError = nil
+            completedScope = scope
             searchMeta = SearchCoverage(query: term, rows: rows, meta: res.meta, milliseconds: res.search_time_ms)
             searched = true
             #if DEBUG
@@ -928,139 +694,6 @@ struct ExploreView: View {
     @State private var loadMoreError: String?
     @State private var scrollToFootTick = 0
 }
-
-// ─── Metro detail — the make breakdown behind a metro's pulse ───────────────────
-// The C10 drill: a metro number → its composition. The header renders the TAPPED
-// row's OWN pulse numbers (the two views don't reconcile — velocity make-rows sum
-// ~12-20% under pulse's total — so we never sum the make-rows into a fake total);
-// the make section is its own grain. Pure market data, no images, anon.
-struct MetroDetailView: View {
-    let metro: MarketMetro
-
-    @State private var makes: [MarketMake] = []
-    @State private var loading = true
-    @State private var loadError = false
-
-    var body: some View {
-        List {
-            // Header — the pulse the user just tapped, verbatim (no refetch).
-            Section {
-                HStack(spacing: 18) {
-                    stat("listings", "\(metro.total_listings)")
-                    stat("for sale now", "\(metro.active)")
-                    if let p = metro.avg_price { stat("average price", "$\(p.formatted())") }
-                    if let t = metro.turnover_pct {
-                        stat("sell through", "\(t.formatted(.number.precision(.fractionLength(1))))%")
-                    }
-                }
-            } footer: {
-                Text("Cars listed for sale in \(metro.metro). The makes below are counted separately, so they may not add up to the total.")
-            }
-
-            if loading {
-                Section {
-                    VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                        NukeSkeletonBlock(height: 16)
-                        NukeSkeletonBlock(height: 16).frame(maxWidth: 220)
-                        NukeSkeletonBlock(height: 16).frame(maxWidth: 160)
-                    }
-                    .accessibilityLabel("Loading makes")
-                }
-            } else if loadError {
-                Section {
-                    HStack {
-                        Label("Couldn't load the makes", systemImage: "wifi.exclamationmark")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Try again") { Task { await load() } }
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minHeight: NukeSize.minTap)
-                    }
-                }
-            } else if makes.isEmpty {
-                Section {
-                    Text("No makes to show for this city yet.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-            } else {
-                Section("Makes for sale here") {
-                    ForEach(makes) { mk in makeRow(mk) }
-                }
-            }
-        }
-        .navigationTitle(metro.metro)
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
-    }
-
-    @ViewBuilder private func makeRow(_ mk: MarketMake) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                MakeIdentityView(make: mk.make, height: 24, maxWidth: 180)
-                    .font(.system(.body, design: .rounded).weight(.semibold)).foregroundStyle(.primary)
-                Spacer(minLength: 0)
-                Text(NukeDisplay.count(mk.total_listings, "listing"))
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 14) {
-                stat("for sale", "\(mk.active_count)")
-                if let s = mk.sold_count, s > 0 { stat("sold", "\(s)") }
-                if let ap = mk.avg_active_price { stat("avg asking", "$\(Int(ap).formatted())") }
-                if let sp = mk.avg_sold_price { stat("avg sold", "$\(Int(sp).formatted())") }
-                if let h = mk.avg_hours_on_market { stat("hours listed", "\(Int(h))") }
-            }
-        }
-        .padding(.vertical, 2)
-    }
-
-    @ViewBuilder private func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(value).font(.system(.subheadline, design: .rounded).weight(.semibold)).monospacedDigit().foregroundStyle(.primary)
-            Text(label).font(.caption2).foregroundStyle(.secondary)
-        }
-    }
-
-    private func load() async {
-        loading = true
-        loadError = false
-        defer { loading = false }
-        guard let cs = metro.cityState else { loadError = true; return }
-        do {
-            makes = try await withMarketTimeout(seconds: 12) {
-                try await SupabaseService.client
-                    .from("marketplace_velocity")
-                    .select("make,total_listings,active_count,sold_count,avg_active_price,avg_sold_price,avg_hours_on_market,turnover_pct")
-                    .eq("city", value: cs.city)
-                    .eq("state", value: cs.state)
-                    .order("total_listings", ascending: false)
-                    .limit(40)
-                    .execute()
-                    .value
-            }
-        } catch {
-            loadError = true
-            NSLog("NukeCapture metro detail failed: %@", String(describing: error))
-        }
-    }
-}
-
-/// Race async work against a timeout — first to finish wins; the loser is
-/// cancelled. Converts a stalled network call into a recoverable error. Shared by
-/// the market landing (ExploreView) + the metro drill (MetroDetailView).
-fileprivate func withMarketTimeout<T: Sendable>(
-    seconds: Double, _ work: @escaping @Sendable () async throws -> T
-) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await work() }
-        group.addTask {
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            throw CancellationError()
-        }
-        defer { group.cancelAll() }
-        return try await group.next()!
-    }
-}
-
 
 extension EnvironmentValues {
     @Entry var exploreHasSideRail = false

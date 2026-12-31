@@ -1,0 +1,34 @@
+.day-auction {
+  font: 400 var(--text-body)/1.45 var(--font-family);
+  color: var(--text);
+  margin: 0 0 24px;
+  max-width: 46rem;
+}
+.day-auction header, .day-auction li > div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  flex-wrap: wrap;
+}
+.day-auction header { justify-content: space-between; align-items: center; }
+.day-auction h2 { font-size: var(--text-body); margin: 0; }
+.day-auction a { color: var(--link); display: inline-flex; align-items: center; gap: 4px; min-height: 44px; }
+.day-auction > p, .day-auction time { font-size: var(--text-caption); color: var(--text-secondary); }
+.day-auction > p { margin: 0 0 12px; }
+.day-auction ol { padding: 0; margin: 0; list-style: none; }
+.day-auction li { border-top: 1px solid var(--border); padding: 12px 0; }
+.day-auction li > div { font-size: var(--text-callout); align-items: center; }
+.day-auction time { font-variant-numeric: tabular-nums; }
+.day-auction a time { color: inherit; }
+.day-auction li p { white-space: pre-line; overflow-wrap: anywhere; margin: 4px 0; }
+.day-auction button {
+  background: var(--surface);
+  color: var(--link);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 8px 16px;
+  font: 600 var(--text-callout)/1.4 var(--font-family);
+  cursor: pointer;
+  min-height: 44px;
+}
+.day-auction button:hover { background: var(--surface-hover); }

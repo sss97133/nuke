@@ -345,7 +345,7 @@
           "Observations"
         ],
         "summary": "List observations",
-        "description": "Retrieve observations for a specific vehicle.",
+        "description": "Retrieve observations for a specific vehicle. What you sent about a car that is not yours is read by you and the people of that car alone: those rows fill the first pages, everyone's follow. The total is exact up to 1,000 rows and an estimate above that.",
         "operationId": "listObservations",
         "parameters": [
           {
@@ -1245,7 +1245,7 @@
           "Vehicle History"
         ],
         "summary": "Get vehicle observation timeline",
-        "description": "Paginated observation timeline for a vehicle by VIN. Each observation\nincludes source attribution, kind, structured data, and confidence.\n",
+        "description": "Paginated observation timeline for a vehicle by VIN. Each observation\nincludes source attribution, kind, structured data, and confidence. What you sent about a car that is not yours is read by you and the people of that car alone: those rows fill the first pages, everyone's follow. The total is exact up to 1,000 rows and an estimate above that.\n",
         "operationId": "getVehicleHistory",
         "parameters": [
           {
@@ -1990,6 +1990,31 @@
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "description": "The photo model could not be reached, so no photo in the batch was read. `code` is `vision_unavailable`; `results` lists every photo with its error. Nothing is charged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "example": "vision_unavailable"
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

@@ -57,6 +57,22 @@ final class CardZoneTests: XCTestCase {
         XCTAssertEqual(CardZoneSource.of(CardZoneTap(zone: "counts", stat: f.counts.first), face: f), .reader)
     }
 
+    func testSalesDateRequiresTheCorrectFoldAndAUsableRefresh() throws {
+        let now = try XCTUnwrap(ProfileClock.date("2026-12-13T23:00:00Z"))
+        let stamp = "2026-12-13T07:31:44.907096+00:00"
+        func clock(_ raw: String, _ measure: String = "confirmed_sale_v1") -> String {
+            let receipt = LedgerRefreshReceipt(refreshed_at: raw, populations: .init(
+                measure: measure, public_records: nil, mapped_sales: nil, by_house: nil))
+            return CardZonePresentation.salesClock(receipt, now: now)
+        }
+        let date = try XCTUnwrap(ProfileClock.date(stamp))
+        XCTAssertEqual(clock(stamp), "Sales refreshed " + date.formatted(date: .abbreviated, time: .shortened))
+        for value in [clock(stamp, "inventory"), clock("unknown"), clock("2026-12-14T01:00:00Z"),
+                      CardZonePresentation.salesClock(nil, now: now)] {
+            XCTAssertEqual(value, "Sales refresh date unknown")
+        }
+    }
+
     func testPanelDatesReadAsDays() {
         XCTAssertNotNil(CardZonePanel.day("2026-12-02T23:06:56.992+00:00"))
         XCTAssertNotNil(CardZonePanel.day("2026-12-02T23:06:56Z"))
@@ -78,9 +94,37 @@ final class CardZoneTests: XCTestCase {
 
 /// The listing's claims the card prints by name: seller, title, cylinders (card_frame_zones seller, title, cylinders).
 final class CardClaimsLineTests: XCTestCase {
+    /// A headline that is the cylinder count says it once, whichever source the count came from.
+    func testCylinderHeadlineIsNotRepeatedAsAFact() throws {
+        let ask = Data(#"{"event_id":"a","source":"craigslist","year":1992,"make":"Honda","model":"Accord","asking_price":2250}"#.utf8)
+        let item = ExploreFeedItem.from(try JSONDecoder().decode(AskRow.self, from: ask))
+        func facts(_ value: String, _ label: String, _ basis: String) throws -> [String] {
+            let face = try JSONDecoder().decode(CardFace.self, from: Data("""
+            {"vehicle_id":"01ae5121-99fb-4e47-8504-5c36c9416c35","headline_value":"\(value)","headline_label":"\(label)",
+             "headline_basis":"\(basis)","stats":[],"photos":1,"seen":1,"vin_present":false,"cylinders":4}
+            """.utf8))
+            return TradingCardPrint(item: item, face: face, foil: nil, rail: nil).facts(besides: []).map(\.label)
+        }
+        for basis in ["listing.cylinders", "vehicles.engine_type", "listing.description (stated)"] {
+            XCTAssertEqual(try facts("4", "CYL", basis), [], basis)
+        }
+        XCTAssertEqual(try facts("1992", "YR", "vehicles.year"), ["Cyl"])
+    }
+
     func testListingBasedFactsKeepTheirReportQualification() {
         XCTAssertEqual(CardFace.Stat(label: "Seller", value: "Dealer", field: "seller_type", basis: "listing").presentationLabel, "Seller report")
         XCTAssertEqual(CardFace.Stat(label: "Title", value: "Clean", field: "title_status", basis: "record").presentationLabel, "Title")
+    }
+
+    func testCornerPreservesTitleAlternativesAndPrivateSellerEvidence() {
+        let title = "Rebuilt, rebuildable & reconstructed"
+        let report = CardFace.Stat(label: "Title", value: title, field: "title_status", basis: "listing")
+        XCTAssertEqual(report.cornerReport, "Title report · " + title)
+        let role = CardFace.Stat(label: "Seller", value: "Private seller", field: "seller_type", basis: "listing")
+        XCTAssertEqual(role.cornerReport, "Seller report · Private")
+        XCTAssertEqual(role.value, "Private seller")
+        XCTAssertEqual(CardFace.zone(of: report), "title")
+        XCTAssertEqual(CardFace.zone(of: role), "seller")
     }
 
     private func face(stats: String, cylinders: String = "8", seller: String = "\"dealer\"") -> CardFace {

@@ -17,9 +17,12 @@
 -- WHEN. After the backfill job (20261126073000) has recorded done_at: rows still NULL are not in the index, and the
 -- backfill's updates stay HOT-eligible while no index names vehicle_readable. The guard refuses otherwise.
 -- HOW. Autocommit on purpose (as 20261125150000): CREATE INDEX CONCURRENTLY cannot run in a transaction and blocks no
--- writer. A build that fails leaves an INVALID index; a re-run drops it first. Merge in a quiet window.
+-- writer. A build that fails leaves an INVALID index; a re-run drops it first.
+-- LOCK WAIT. The build waits for every transaction that is older than it, and that wait holds nobody up (no reader or
+-- writer queues behind it). With 8 s it stopped at the first scheduled job it met (deploy run 52770954015, 2026-12-30);
+-- the longest jobs that hour held a transaction for 51 s. The statement as a whole keeps its 120 s.
 -- Revert: DROP INDEX CONCURRENTLY IF EXISTS public.idx_org_vehicles_org_status_readable.
-SET lock_timeout = '8s';
+SET lock_timeout = '100s';
 SET statement_timeout = '120s';
 
 SELECT EXISTS (SELECT 1 FROM public.platform_config WHERE config_key = 'org_vehicles_readable_backfill_state'

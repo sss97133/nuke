@@ -6,6 +6,7 @@ import VehicleMakeModelInput from '../components/forms/VehicleMakeModelInput';
 import SeriesSelector from '../components/forms/SeriesSelector';
 import TrimSelector from '../components/forms/TrimSelector';
 import { TimelineEventService } from '../services/timelineEventService';
+import { loadMyVehicleNote, saveMyVehicleNote, type MyVehicleNote } from '../lib/myVehicleNote';
 import '../styles/unified-design-system.css';
 
 type DetailLevel = 'basic' | 'detailed' | 'professional' | 'expert';
@@ -101,7 +102,6 @@ interface VehicleFormData {
 
   // System Fields
   is_public?: boolean;
-  notes?: string;
   status?: 'draft' | 'active' | 'archived';
 }
 
@@ -115,6 +115,9 @@ const EditVehicle: React.FC = () => {
   const [success, setSuccess] = useState(false);
   const [detailLevel, setDetailLevel] = useState<DetailLevel>('detailed');
   const [originalVehicle, setOriginalVehicle] = useState<VehicleFormData | null>(null);
+  // The person's own note, kept apart from the car's fields: null until it is read, so a failed read never saves over it.
+  const [savedNote, setSavedNote] = useState<MyVehicleNote | null>(null);
+  const [noteText, setNoteText] = useState('');
   const [formData, setFormData] = useState<VehicleFormData>({
     make: '',
     model: '',
@@ -237,12 +240,19 @@ const EditVehicle: React.FC = () => {
         registration_expiry: data.registration_expiry,
         inspection_expiry: data.inspection_expiry,
         is_public: data.is_public,
-        notes: data.notes,
         status: data.status,
       };
 
       setFormData(vehicleData);
       setOriginalVehicle(vehicleData);
+
+      try {
+        const mine = await loadMyVehicleNote(vehicleId, user.id);
+        setSavedNote(mine);
+        setNoteText(mine.note);
+      } catch {
+        setSavedNote(null);
+      }
     } catch (err: any) {
       setError(err.message || 'Error loading vehicle');
     } finally {
@@ -327,7 +337,6 @@ const EditVehicle: React.FC = () => {
       if (salePrice !== null) updates.sale_price = salePrice;
 
       if (scrapedData.trim) (updates as any).trim = scrapedData.trim;
-      if (scrapedData.description) updates.notes = scrapedData.description;
 
       // Update form with scraped data
       setFormData({ ...formData, ...updates });
@@ -380,6 +389,9 @@ const EditVehicle: React.FC = () => {
     setError(null);
 
     try {
+      // First the private note, on its own row: when it cannot be saved, nothing else is changed.
+      if (savedNote) setSavedNote(await saveMyVehicleNote(vehicleId, user.id, savedNote, noteText));
+
       // Prepare update data - handle null values properly for DB
       const updateData: any = { ...formData };
 
@@ -1320,11 +1332,12 @@ const EditVehicle: React.FC = () => {
                       <textarea
                         id="notes"
                         name="notes"
-                        value={formData.notes || ''}
-                        onChange={handleInputChange}
+                        value={noteText}
+                        onChange={(e) => setNoteText(e.target.value)}
+                        disabled={!savedNote}
                         className="form-input"
                         rows={3}
-                        placeholder="Private notes only visible to you..."
+                        placeholder={savedNote ? 'Private notes only visible to you...' : 'Your private note could not be loaded. Reload the page to try again.'}
                       />
                     </div>
                   </div>

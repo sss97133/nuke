@@ -102,7 +102,13 @@ export const ImageExpandedData: React.FC<ImageExpandedDataProps> = ({
               ? String(meta.document_category || meta.sensitive_type).replace(/_/g, ' ')
               : '';
 
-  const created = meta.taken_at || meta.created_at;
+  const sourceUrl = meta.source_url || meta.exif_data?.source_url || meta.exif_data?.discovery_url || '';
+  // The importer retains the Cars & Bids CDN URL on the image row. A copy
+  // timestamp on that row cannot establish when the camera took the picture.
+  const isCabImport = ['cars_and_bids', 'cars-and-bids', 'carsandbids'].includes(meta.source) ||
+    (meta.source === 'external_import' && (meta.exif_data?.imported_from === 'cars_and_bids' ||
+      /^https:\/\/(?:media\.|www\.)?carsandbids\.com\//i.test(sourceUrl)));
+  const created = isCabImport ? meta.created_at : meta.taken_at || meta.created_at;
   const dateStr = created
     ? (() => {
         try {
@@ -160,11 +166,10 @@ export const ImageExpandedData: React.FC<ImageExpandedDataProps> = ({
     scraper: 'Web Import',
   };
   const rawSource = meta.source || '';
-  const sourceLabel = SOURCE_LABELS[rawSource] || (rawSource ? String(rawSource).replace(/_/g, ' ') : '');
+  const sourceLabel = isCabImport ? 'Cars & Bids' : SOURCE_LABELS[rawSource] || (rawSource ? String(rawSource).replace(/_/g, ' ') : '');
   const uploaderUsername = attribution?.uploader?.username;
   const uploaderAvatar = attribution?.uploader?.avatar_url;
   const uploaderDisplayLabel = (rawSource === 'user_upload' && uploaderUsername) ? `@${uploaderUsername}` : sourceLabel;
-  const sourceUrl = meta.source_url || exif?.source_url || exif?.discovery_url || '';
 
   return (
     <div style={{ fontSize: '11px' }}>
@@ -174,14 +179,14 @@ export const ImageExpandedData: React.FC<ImageExpandedDataProps> = ({
         {(meta.file_name || meta.filename) && <Field label="Filename" value={meta.file_name || meta.filename} />}
         {meta.caption && meta.caption !== displayName && <Field label="Caption" value={meta.caption} />}
         {(meta.category || meta.image_category) && <Field label="Category" value={meta.category || meta.image_category} />}
-        {dateStr && <Field label="Date" value={dateStr} />}
+        {isCabImport && <Field label="Captured" value="Unknown" />}
+        {dateStr && <Field label={isCabImport ? 'Imported' : 'Date'} value={dateStr} />}
       </Section>
 
       {(uploaderDisplayLabel || sourceUrl || attribution) && (
         <Section title="Source">
           {uploaderDisplayLabel && (
             <div style={{ marginBottom: '6px' }}>
-              <div style={FIELD_LABEL_STYLE}>Source</div>
               <div style={{ ...FIELD_VALUE_STYLE, display: 'flex', alignItems: 'center', gap: '6px' }}>
                 {uploaderAvatar && (
                   <img

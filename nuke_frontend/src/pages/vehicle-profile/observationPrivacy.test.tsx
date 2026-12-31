@@ -72,6 +72,27 @@ afterEach(async () => {
 });
 
 describe('observation privacy boundary', () => {
+  it('only reads listing disclosures from top-level closed fields on an actual listing', () => {
+    const data = { odometer_rolled_over: 'true', mileage: 745, title_status: 'REBUILT', kind: 'listing' };
+    expect(publicObservationData(data)).toEqual({ mileage: 745 });
+    expect(publicObservationData(data, 'listing')).toEqual({
+      mileage: 745, reported_odometer: 'rolled over', reported_title: 'Rebuilt',
+    });
+    expect(publicObservationData({ ...data, odometer_broken: 'true' }, 'listing').reported_odometer).toBe('broken');
+    expect(publicObservationData({ title_status: 'missing' }, 'listing')).toEqual({ reported_title: 'Missing' });
+    expect(publicObservationData({ odometer_broken: false, odometer_rolled_over: false }, 'listing')).toEqual({});
+  });
+
+  it('never copies supplied claims, private text or links into the public labels', () => {
+    for (const value of ['constructor', '__proto__', 'salvage – Private Name', 'https://example.test/clean',
+      'TRUE', 'true Private Name', 1, null, ['true'], { value: 'clean' }]) {
+      expect(publicObservationData({
+        title_status: value, odometer_broken: value, odometer_rolled_over: value,
+        reported_title: 'Salvage', reported_odometer: 'broken', private: { title_status: 'rebuilt' },
+      }, 'listing')).toEqual({});
+    }
+  });
+
   it('retains typed measurements and controlled build states while withholding nested identity/prose', () => {
     expect(publicObservationData(example.structured_data)).toEqual({
       total_paid: 317, balance_remaining: 33, completion_pct: 75,

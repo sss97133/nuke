@@ -38,6 +38,16 @@ function UrlProbe({ onSearch }: { onSearch: (search: string) => void }) {
 }
 
 describe('HomePage facet axis & selected facet URL synchronization', () => {
+  it('does not apply the old market selection after opening a different family', () => {
+    const old = new URLSearchParams('make=Ford&range=3m&paceDay=2026-12-14&paceView=day&paceWithout=A&paceCheck=x&paceUnit=usd');
+    const stack = drillStackFromSearchParams(new URLSearchParams('make=Porsche&family=911'));
+    const next = applyDrillStackToSearchParams(old, stack);
+    expect(next.get('range')).toBe('3m');
+    expect(next.get('make')).toBe('Porsche');
+    expect(next.get('family')).toBe('911');
+    expect([...next.keys()].filter(k => k.startsWith('pace'))).toEqual([]);
+  });
+
   it('syncs activeFacetAxis and selectedFacetValue into ?axis=...&facet=... and clears them on raw or family change', () => {
     const familyStack = [
       { label: 'ALL MAKES' },

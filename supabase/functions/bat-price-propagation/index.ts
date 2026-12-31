@@ -25,6 +25,7 @@ import {
 } from "../_shared/batUpsertWithProvenance.ts";
 import { requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 const PROPAGATION_VERSION = "bat-price-propagation:1.0.0";
 
@@ -157,7 +158,7 @@ Deno.serve(async (req) => {
               const { data: blob } = await supabase.storage
                 .from("listing-snapshots")
                 .download(snapRow.html_storage_path);
-              if (blob) html = await blob.text();
+              if (blob) html = await decodeSnapshotStorageText(blob, snapRow.html_storage_path);
             } catch (_) { /* storage read failed */ }
           }
 

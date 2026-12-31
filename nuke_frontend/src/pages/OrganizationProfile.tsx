@@ -9,7 +9,6 @@ import OrganizationTimelineHeatmap from '../components/organization/Organization
 import SoldInventoryBrowser from '../components/organization/SoldInventoryBrowser';
 import OrganizationSourceTargets from '../components/organization/OrganizationSourceTargets';
 import { ServiceVehicleCardRich, type ServiceVehicleStatsRow } from '../components/organization/ServiceVehicleCardRich';
-import { extractImageMetadata } from '../utils/imageMetadata';
 import { DynamicTabBar } from '../components/organization/DynamicTabBar';
 import { OrganizationIntelligenceService, type OrganizationIntelligence, type TabConfig } from '../services/organizationIntelligenceService';
 import VehicleThumbnail from '../components/VehicleThumbnail';
@@ -56,6 +55,7 @@ const StorefrontSettings = React.lazy(() => import('../components/organization/S
 const ProfileSuccessStoriesTab = React.lazy(() => import('../components/profile/ProfileSuccessStoriesTab').then(m => ({ default: m.ProfileSuccessStoriesTab })));
 const CollectionIntelligenceTab = React.lazy(() => import('../components/organization/CollectionIntelligenceTab'));
 import DeferUntilVisible from './orgs/DeferUntilVisible';
+import { withoutAskAsSale } from '../lib/market/saleAmount';
 const OrganizationOnNuke = React.lazy(() => import('./orgs/OrganizationOnNuke'));
 
 interface ProfileLite {
@@ -672,6 +672,9 @@ export default function OrganizationProfile() {
 
     setUploadingImages(true);
     try {
+      // The EXIF parser (25 KB gzip) is fetched on upload, not with the page. If it fails to load, the upload
+      // stops here with an error instead of saving photos without their date and location.
+      const { extractImageMetadata } = await import('../utils/imageMetadata');
       const uploadedImages: string[] = [];
       let earliestDate: Date | null = null;
 
@@ -1359,7 +1362,7 @@ export default function OrganizationProfile() {
           };
 
           const [allVehiclesData, allImagesData, allNativeAuctionsData, allExternalAuctionsData, allBatAuctionsData, soldExternalListingsData, soldBatListingsData, endedVehicleListingsData, allExternalListingsData] = await Promise.all([
-            runChunked(ids => supabase.from('vehicles').select('id, year, make, model, vin, current_value, asking_price, sale_status, sale_price, sale_date, listing_location, listing_location_raw, analysis_tier, signal_score, auction_outcome').in('id', ids)),
+            runChunked(ids => supabase.from('vehicles').select('id, year, make, model, vin, current_value, asking_price, sale_status, sale_price, sale_date, listing_location, listing_location_raw, analysis_tier, signal_score, auction_outcome, is_for_sale, discovery_source, discovery_url').in('id', ids)),
             runChunked(ids => fetchVehicleCardImages(ids)),
             runChunked(ids => supabase.from('vehicle_listings').select('vehicle_id, id, status, sale_type, auction_end_time, current_high_bid_cents, bid_count, reserve_price_cents').in('vehicle_id', ids).eq('status', 'active').in('sale_type', ['auction', 'live_auction']).gt('auction_end_time', now)),
             // external_listings -> vehicle_events. external_listings is granted to
@@ -1394,7 +1397,7 @@ export default function OrganizationProfile() {
           const allExternalListings = { data: allExternalListingsData };
           
           // Build lookup maps for O(1) access
-          const vehiclesById = new Map((allVehicles.data || []).map(v => [v.id, v]));
+          const vehiclesById = new Map((allVehicles.data || []).map(v => [v.id, withoutAskAsSale(v)]));
           const imagesByVehicleId = new Map<string, any>();
           (allImages.data || []).forEach(img => {
             if (!imagesByVehicleId.has(img.vehicle_id)) {

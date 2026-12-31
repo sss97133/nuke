@@ -15,7 +15,7 @@ const TREND_ICONS: Record<string, string> = {
 };
 
 export function HeartbeatTrend({ stats }: { stats: ModelMarketStats }) {
-  const trend = stats.trend_direction ?? 'stable';
+  const trend = stats.trend_direction;
 
   return (
     <div style={{
@@ -25,14 +25,20 @@ export function HeartbeatTrend({ stats }: { stats: ModelMarketStats }) {
       padding: '8px 0',
       borderTop: '1px solid var(--border)',
     }}>
-      <HeartbeatStatCell
-        label="TREND"
-        value={`${TREND_ICONS[trend] ?? ''} ${trend.toUpperCase()}`}
-        color={trend === 'up' ? 'var(--success)' : trend === 'down' ? 'var(--error)' : undefined}
-      />
-      <HeartbeatStatCell label="P25" value={formatPrice(stats.p25_price)} />
-      <HeartbeatStatCell label="P75" value={formatPrice(stats.p75_price)} />
-      <HeartbeatStatCell label="AVG DAYS" value={stats.avg_days_on_market != null ? String(Math.round(stats.avg_days_on_market)) : '—'} />
+      <HeartbeatStatCell label="Priced records" value={stats.total_listings.toLocaleString()} />
+      <HeartbeatStatCell label="Median" value={formatPrice(stats.median_price)} />
+      <HeartbeatStatCell label="25th percentile" value={formatPrice(stats.p25)} />
+      <HeartbeatStatCell label="75th percentile" value={formatPrice(stats.p75)} />
+      {trend && (
+        <HeartbeatStatCell
+          label="Trend"
+          value={`${TREND_ICONS[trend] ?? ''} ${trend.toUpperCase()}`}
+          color={trend === 'up' ? 'var(--success)' : trend === 'down' ? 'var(--error)' : undefined}
+        />
+      )}
+      {stats.avg_days_on_market != null && (
+        <HeartbeatStatCell label="Avg. age of sold records" value={`${Math.round(stats.avg_days_on_market)} days`} />
+      )}
       {stats.rarity_level && (
         <HeartbeatStatCell label="RARITY" value={stats.rarity_level.toUpperCase()} />
       )}

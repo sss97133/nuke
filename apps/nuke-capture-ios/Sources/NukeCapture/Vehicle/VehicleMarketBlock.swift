@@ -180,16 +180,26 @@ enum VehicleScreenRules {
         return .auctioneer(ActorRoute(kind: "organization", id: id.lowercased(), name: line.auctioneer))
     }
 
-    /// What follows a read of the live board for this car. A read that failed is tried again after a wait, a
-    /// bounded number of times; a read that answered with no open lot is an answer and is not asked again; an
-    /// open lot is followed. `retries` is how many retries have already been made.
+    /// An empty board ends an ordinary read. Opening a lot at its scheduled
+    /// close is different. Allow the same bounded retries as a failed read.
     static let marketRetryWaits: [TimeInterval] = [2, 5, 10, 20, 30]
-    static func marketFollowStep(_ outcome: MarketBoardOutcome, retries: Int) -> MarketFollowStep {
+    static func marketFollowStep(_ outcome: MarketBoardOutcome, retries: Int, checkingClose: Bool = false) -> MarketFollowStep {
         switch outcome {
         case .open: return .follow
-        case .noOpenLot: return .rest
-        case .failed: return retries >= 0 && retries < marketRetryWaits.count ? .retry(after: marketRetryWaits[retries]) : .rest
+        case .noOpenLot where !checkingClose: return .rest
+        case .failed, .noOpenLot: return marketRetryWaits.indices.contains(retries) ? .retry(after: marketRetryWaits[retries]) : .rest
         }
+    }
+
+    /// Apply a later bid to the same listing before checking its end, just
+    /// as Market does. A receipt can never put a missing lot on the board.
+    static func openLot(vehicleId: String, on board: LiveBoard, opening: MarketLotRoute?,
+                        reports: [MarketTape.Receipt], now: Date) -> MarketWindow.Entry? {
+        guard let lot = board.auctions.first(where: { $0.id.caseInsensitiveCompare(vehicleId) == .orderedSame })
+        else { return nil }
+        let updated = MarketTape.reconcile([lot], reports: opening?.matches(lot) == true ? reports : [], at: now)
+        guard let open = LiveBoard.open(updated.lots, at: now).first, let end = open.endsAtDate else { return nil }
+        return .init(id: open.id, lot: open, time: end, receipt: nil, standing: updated.applied[open.id])
     }
 
     /// The roster check behind the form, as a table row: the day the auctioneer's roster was last checked and
@@ -388,7 +398,7 @@ enum VehicleMarketBlock {
     /// one, else the vehicle-keyed board's (marked as not bound to the listing).
     static func readFinish(for open: LiveAuction) async -> MarketFinish? {
         // No estimate is current for a lot with no bid: nothing to ask for.
-        guard let bid = open.currentBid, bid.isFinite, bid > 0 else { return nil }
+        guard open.currency == "USD", let bid = open.currentBid, bid.isFinite, bid > 0 else { return nil }
         async let board = FinishBoard.fetch()
         var episode: EpisodeFinish?
         if let url = open.listingUrl, EpisodeFinish.canonicalListing(url) != nil {
@@ -462,7 +472,8 @@ enum VehicleMarketBlock {
 @MainActor @Observable final class VehicleMarketRead {
     typealias Seller = VehicleMarketBlock.Seller
 
-    private(set) var heldLot: LiveAuction?
+    private(set) var heldReport: MarketWindow.Entry?
+    private var heldLot: LiveAuction? { heldReport?.lot }
     private(set) var engagement: CardLotEngagement?
     private(set) var heldFinish: MarketFinish?
     private(set) var seller: Seller?
@@ -471,6 +482,9 @@ enum VehicleMarketBlock {
     private(set) var checkedAt = ServerClock.now()
     @ObservationIgnored private var finishReadAt = Date.distantPast
     @ObservationIgnored private var vehicleId = ""
+    @ObservationIgnored private var opening: MarketLotRoute?
+    @ObservationIgnored private var refreshing = false
+    private var checkingClose: Bool { opening?.nearClose(at: ServerClock.now(), current: heldLot) == true }
 
     /// The lot, while its end is still ahead of the clock.
     var lot: LiveAuction? {
@@ -479,7 +493,7 @@ enum VehicleMarketBlock {
     }
     /// The estimate, while it is recent and was made at the bid shown.
     var finish: MarketFinish? {
-        guard let heldFinish, let lot,
+        guard let heldFinish, let lot, lot.currency == "USD",
               VehicleScreenRules.currentFinish(heldFinish.estimate, bid: lot.currentBid, now: max(checkedAt, ServerClock.now())) != nil
         else { return nil }
         return heldFinish
@@ -494,12 +508,13 @@ enum VehicleMarketBlock {
     var listedDay: String? { VehicleScreenRules.utcDay(lot?.listedAtDate) }
 
     /// Reads the car's market state, then keeps it current until the task is cancelled.
-    func follow(_ vehicleId: String) async {
+    func follow(_ vehicleId: String, opening: MarketLotRoute? = nil) async {
+        self.opening = opening?.id == UUID(uuidString: vehicleId) ? opening : nil
         var outcome = await load(vehicleId)
         // A first read that failed is not "no open lot": it is asked again after a wait, a bounded number of
         // times, until the board answers. The task is cancelled when the screen goes away, which ends this.
         var retries = 0
-        while !Task.isCancelled, case .retry(let wait) = VehicleScreenRules.marketFollowStep(outcome, retries: retries) {
+        while !Task.isCancelled, case .retry(let wait) = VehicleScreenRules.marketFollowStep(outcome, retries: retries, checkingClose: checkingClose) {
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
             retries += 1
@@ -507,16 +522,16 @@ enum VehicleMarketBlock {
             guard !Task.isCancelled else { return }
             outcome = read.outcome
             if case .open(let open) = read {
-                heldLot = open
+                heldReport = open
                 checkedAt = ServerClock.now()
-                await readFigures(for: open)
+                await readFigures(for: open.lot)
             }
         }
         await keepCurrent()
     }
 
     private enum BoardRead {
-        case failed, noOpenLot, open(LiveAuction)
+        case failed, noOpenLot, open(MarketWindow.Entry)
         var outcome: MarketBoardOutcome {
             switch self { case .failed: .failed; case .noOpenLot: .noOpenLot; case .open: .open }
         }
@@ -524,9 +539,12 @@ enum VehicleMarketBlock {
 
     /// The live board's answer for this car: its open lot, no open lot, or a read that did not answer.
     private func readBoard(maxAge: TimeInterval) async -> BoardRead {
-        guard let board = try? await LiveBoard.fetch(maxAge: maxAge) else { return .failed }
-        let id = vehicleId
-        guard let open = board.open(at: ServerClock.now()).first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame })
+        let closing = checkingClose
+        async let tape = closing ? try? await MarketTape.fetch() : nil
+        guard let board = try? await LiveBoard.fetch(maxAge: closing ? 0 : maxAge) else { return .failed }
+        let reports = await tape?.bids.elements ?? []
+        guard let open = VehicleScreenRules.openLot(vehicleId: vehicleId, on: board, opening: opening,
+                                                     reports: reports, now: ServerClock.now())
         else { return .noOpenLot }
         return .open(open)
     }
@@ -539,19 +557,17 @@ enum VehicleMarketBlock {
 
     private func load(_ id: String) async -> MarketBoardOutcome {
         vehicleId = id
-        heldLot = nil; engagement = nil; heldFinish = nil; seller = nil; loaded = false
+        heldReport = nil; engagement = nil; heldFinish = nil; seller = nil; loaded = false
         async let board = readBoard(maxAge: 30)
         async let who = VehicleMarketBlock.readSeller(vehicleId: id)
         let read = await board
         // Cancelled: nothing follows, whatever the read said.
         guard !Task.isCancelled else { return .noOpenLot }
-        var open: LiveAuction?
-        if case .open(let lot) = read { open = lot }
-        heldLot = open
+        if case .open(let report) = read { heldReport = report }
         seller = await who
         checkedAt = ServerClock.now()
         loaded = true
-        if let open { await readFigures(for: open) }
+        if let open = lot { await readFigures(for: open) }
         // The fuller selling measure takes a second or more; the row is already drawn when it lands.
         if let route = seller?.route, let selling = await VehicleMarketBlock.readSelling(route), !Task.isCancelled {
             seller?.selling = selling
@@ -587,7 +603,8 @@ enum VehicleMarketBlock {
             let now = ServerClock.now()
             if lot != nil { lastOpen = now } else if now.timeIntervalSince(lastOpen) > 600 { return }
             let untilEnd = lot?.endsAtDate.map { $0.timeIntervalSince(now) + 1 } ?? 30
-            try? await Task.sleep(for: .seconds(min(30, max(1, untilEnd))))
+            let interval: TimeInterval = checkingClose ? 15 : 30
+            try? await Task.sleep(for: .seconds(min(interval, max(1, untilEnd))))
             guard !Task.isCancelled else { return }
             await refreshLot(maxAge: 10)
         }
@@ -596,14 +613,23 @@ enum VehicleMarketBlock {
     /// Reads the board again. A board that answers without this car as an open lot closes the lot; a read that
     /// fails keeps the snapshot, whose open state is still decided by the clock when drawn.
     private func refreshLot(maxAge: TimeInterval) async {
-        let board = try? await LiveBoard.fetch(maxAge: maxAge)
+        guard !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        let read = await readBoard(maxAge: maxAge)
         guard !Task.isCancelled else { return }
         let now = ServerClock.now()
-        guard let board else { checkedAt = now; return }
-        let open = board.open(at: now).first { $0.id.caseInsensitiveCompare(vehicleId) == .orderedSame }
-        let changed = open?.currentBid != heldLot?.currentBid || open?.endsAtDate != heldLot?.endsAtDate
-        heldLot = open
-        if open == nil { heldFinish = nil }
+        let report: MarketWindow.Entry?
+        switch read {
+        case .failed: checkedAt = now; return
+        case .noOpenLot: report = nil
+        case .open(let current): report = current
+        }
+        let open = report?.lot
+        let changed = open?.currentBid != heldLot?.currentBid || open?.endsAtDate != heldLot?.endsAtDate ||
+            open?.currency != heldLot?.currency || open?.listingUrl != heldLot?.listingUrl
+        heldReport = report
+        if changed || open == nil { heldFinish = nil }
         checkedAt = now
         // A new bid or end reads the figures again; so does an estimate that has gone stale at the same bid,
         // at most every two minutes.
@@ -663,7 +689,7 @@ struct VehicleVenueMark: View {
 
     var body: some View {
         if let url = VehicleFirstScreen.sourceMarkURL(label: name) {
-            NukeSourceLogo(url: url, name: name, height: 22, plainFallback: true)
+            NukeSourceLogo(url: url, name: name, height: 22)
                 .font(.caption.weight(.semibold))
                 .accessibilityIdentifier("vehicle.market.venue")
         } else {
@@ -791,7 +817,7 @@ struct VehicleAuctionFormStrip: View {
                 if let name = line.auctioneer {
                     Group {
                         if let logo = line.logo {
-                            NukeSourceLogo(url: logo, name: name, height: 22, plainFallback: true)
+                            NukeSourceLogo(url: logo, name: name, height: 22)
                         } else {
                             Text(name).lineLimit(1).minimumScaleFactor(0.8)
                         }
@@ -889,8 +915,7 @@ struct VehicleAuctionFormRows: View {
     }
 }
 
-/// The seller's bubble: Liquid Glass, the same surface as the action bar. Their picture when a profile has one,
-/// set inside the glass so its rim shows; else their initials on the glass.
+/// The seller's bubble: their picture when a profile has one, set inside a solid rim; else their initials on it.
 struct VehicleSellerBubble: View {
     let handle: String
     var avatar: URL?
@@ -909,7 +934,7 @@ struct VehicleSellerBubble: View {
             }
         }
         .frame(width: size, height: size)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .background(.fill.tertiary, in: .circle)
         .accessibilityHidden(true)
     }
 
@@ -942,12 +967,12 @@ struct VehicleBuyerNextStep: View {
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 4)
+            .padding(.horizontal, NukeSpace.lg).padding(.vertical, NukeSpace.md)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .nukeSurface(radius: 16)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.roundedRectangle(radius: 16))
+        .buttonStyle(.plain)
         .padding(.horizontal, NukeSpace.lg)
         .padding(.vertical, NukeSpace.sm)
         .accessibilityIdentifier("vehicle.buyer.inspect")

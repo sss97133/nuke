@@ -354,3 +354,48 @@ describe('signed out: the page is cut without the photo reading, then the readin
     expect(requests()[0].searchParams.getAll('or').join(',')).toContain('ai_scan_metadata->byok_deep_analysis->>narrative_one_line.ilike');
   });
 });
+
+describe('chronological photo sequences', () => {
+  const full = { order: 'oldest', requireComplete: true } as const;
+
+  it('uses the viewer gate and a stable tie break on every page, even below the usual REST cap', async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => photo(i));
+    transport.fetch.mockImplementation(async (input: string) => {
+      const first = Number(new URL(String(input)).searchParams.get('offset'));
+      return response(rows.slice(first, first + 2), 5);
+    });
+    const onFirstPage = vi.fn();
+    const seen = await fetchVehicleImages(vehicleId, 'id,image_url', { ...full, onFirstPage });
+    expect(seen).toEqual(rows);
+    expect(onFirstPage).toHaveBeenCalledTimes(1);
+    expect(onFirstPage).toHaveBeenCalledWith({ rows: rows.slice(0, 2), coverage: { loaded: 2, total: 5 } });
+    expect(requests().map(q => q.searchParams.get('offset')).sort()).toEqual(['0','2','4']);
+    for (const q of requests()) {
+      expect(q.pathname).toBe('/rest/v1/vehicle_images_public');
+      expect(Object.fromEntries(q.searchParams)).toMatchObject({
+        vehicle_id: 'eq.' + vehicleId, vehicle_image_gallery_eligible: 'eq.true',
+        is_document: 'not.is.true', is_duplicate: 'not.is.true', is_superseded: 'not.is.true',
+        image_url: 'not.is.null', order: 'taken_at.asc.nullslast,created_at.asc.nullslast,position.asc.nullslast,id.asc',
+      });
+    }
+  });
+
+  it('cannot count an unmeasured page as the whole sequence', async () => {
+    transport.fetch.mockResolvedValueOnce(new Response(JSON.stringify([photo(1)]), {
+      headers: { 'Content-Type': 'application/json' },
+    }));
+    await expect(fetchVehicleImages(vehicleId, 'id,image_url', full)).rejects.toThrow('total');
+    await expect(fetchVehicleImages(vehicleId, 'id,image_url', { ...full, count: false })).rejects.toThrow('exact count');
+    expect(requests()).toHaveLength(1);
+  });
+
+  it('refuses a short sequence while preserving the bounded gallery contract', async () => {
+    transport.fetch.mockImplementation(async () => response([photo(1)], 3));
+    const query = { order: 'oldest' as const, maxRows: 1 };
+    const limited = fetchVehicleImages(vehicleId, 'id,image_url', query);
+    const sequence = fetchVehicleImages(vehicleId, 'id,image_url', { ...query, requireComplete: true });
+    await expect(sequence).rejects.toThrow('incomplete');
+    await expect(limited).resolves.toEqual([photo(1)]);
+    expect(requests()).toHaveLength(2);
+  });
+});

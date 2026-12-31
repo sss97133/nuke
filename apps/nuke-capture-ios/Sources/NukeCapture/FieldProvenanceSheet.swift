@@ -5,7 +5,10 @@ import UIKit
 struct FieldProvenanceSheet: View {
     let vehicleId: String
     let drill: SpecDrill
+    /// true = a page in the vehicle's navigation (the data pane or a push), no sheet chrome.
+    var asPage = false
     @Environment(\.dismiss) private var dismiss
+    @State private var sheetDetent: PresentationDetent = .medium
 
     @EnvironmentObject private var session: SessionStore
     @State private var initialAccount: String? = SupabaseService.currentUserId
@@ -14,7 +17,6 @@ struct FieldProvenanceSheet: View {
     @State private var loaded = false
     @State private var loadFailed = false
     @State private var selectedPhoto: SourcePhoto?
-    @State private var sheetDetent: PresentationDetent = .medium
 
     private struct SourcePhoto: Identifiable {
         let url: URL
@@ -26,7 +28,7 @@ struct FieldProvenanceSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        EvidenceShell(asPage: asPage, title: "Sources", detent: $sheetDetent) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     if !accountMatches {
@@ -63,20 +65,14 @@ struct FieldProvenanceSheet: View {
                 .padding(20)
             }
             .refreshable { VehicleImageLoader.invalidate(vehicleId: vehicleId); await load() }
-            .navigationTitle("Sources")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
-            }
         }
-        .presentationDetents([.medium, .large], selection: $sheetDetent)
-        .presentationDragIndicator(.visible)
         .task(id: drill.id) { await load() }
         .onChange(of: session.viewerId) { _, _ in
             prov = nil
             context = nil
             selectedPhoto = nil
-            dismiss()
+            // A page stays and says "Reopen this evidence for the current account."; a sheet closes.
+            if !asPage { dismiss() }
         }
         .fullScreenCover(item: $selectedPhoto) { photo in
             if accountMatches { FullScreenGalleryView(recordedImageURL: photo.url) }
@@ -206,6 +202,35 @@ struct FieldProvenanceSheet: View {
         .accessibilityLabel(label)
     }
 
+    @ViewBuilder private func savedRecords(_ group: FieldProvenance.GroupedObservation) -> some View {
+        let label = group.capturedAt == nil
+            ? "\(group.repeatCount) records from this page"
+            : "\(group.repeatCount) records from one capture"
+        DisclosureGroup(label) {
+            ForEach(group.records) { row in
+                VStack(alignment: .leading, spacing: 3) {
+                    let name = switch row.extraction_method {
+                    case "retained_native_fields_v1": "Listing record"
+                    case "retained_listing_property_projection_v1": "Field reading"
+                    default: "Source record"
+                    }
+                    if let link = row.recordURL(vehicleId: vehicleId) {
+                        Link(name, destination: link)
+                    } else {
+                        Text(name)
+                    }
+                    if let saved = row.ingested_at, let stamp = try? Date(saved, strategy: .iso8601) {
+                        Text("Saved \(stamp.formatted(date: .abbreviated, time: .standard))")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 4)
+            }
+        }
+        .font(.footnote)
+    }
+
     @ViewBuilder private func observationsSection(_ obs: [FieldProvenance.Observation]) -> some View {
         let grouped = FieldProvenance.groupRepeatedObservations(obs)
         VStack(alignment: .leading, spacing: 10) {
@@ -218,14 +243,6 @@ struct FieldProvenanceSheet: View {
                             Text("Reported: \(value)").font(.system(.footnote, design: .monospaced))
                         }
                         Spacer(minLength: 0)
-                        if g.repeatCount > 1 {
-                            Text("Repeated \(g.repeatCount)×")
-                                .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color(.tertiarySystemFill)))
-                                .foregroundStyle(.secondary)
-                        }
                     }
                     if let c = o.content, !c.isEmpty {
                         Text(c).font(.footnote).foregroundStyle(.primary)
@@ -235,7 +252,10 @@ struct FieldProvenanceSheet: View {
                         ForEach(observationFacets(o), id: \.self) { facet in
                             Text(facet).font(.caption).foregroundStyle(.secondary)
                         }
-                        if g.repeatCount > 1,
+                        if let captured = g.capturedAt {
+                            Text("Captured \(captured.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if g.repeatCount > 1,
                            let first = whenLabel(g.firstObservedAt),
                            let latest = whenLabel(g.latestObservedAt),
                            first != latest {
@@ -247,7 +267,9 @@ struct FieldProvenanceSheet: View {
                     if let link = WebLink.url(o.source_url) {
                         Link("View source", destination: link).font(.caption)
                     }
-                    if let learned = whenLabel(o.ingested_at) {
+                    if g.repeatCount > 1 {
+                        savedRecords(g)
+                    } else if let learned = whenLabel(o.ingested_at) {
                         Text("Learned \(learned)").font(.caption2).foregroundStyle(.secondary)
                     }
                     if let method = EvidenceWords.readingMethod(o.extraction_method) {
@@ -586,6 +608,7 @@ extension EvidenceWords {
 
     static func readingMethod(_ raw: String?) -> String? {
         switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "backfill-from-vehicles": return "Copied from a Nuke vehicle record"
         case "vin_decode": return "Decoded from the VIN"
         case "manual_entry", "manual_review": return "Entered or reviewed manually"
         case "ocr", "apple_vision_ocr": return "Read from text in a photo"

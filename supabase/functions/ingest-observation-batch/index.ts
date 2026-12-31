@@ -203,7 +203,7 @@ Deno.serve(async (req) => {
         // Optional gap-fill + evidence via observationWriter
         if (supabase && data.vehicle_id && obs.structured_data && !data.duplicate) {
           try {
-            const writeResult = await writeObservation(supabase, {
+            const writeResult = await writeObservation(supabase, { writer: "ingest-observation-batch",
               vehicleId: data.vehicle_id,
               source: {
                 platform: obs.source_slug,

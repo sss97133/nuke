@@ -1410,7 +1410,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
     questions_count: stats.questions ?? null,
   });
   for (const k of Object.keys(observationFields)) if (observationFields[k] === null) delete observationFields[k];
-  const obsResult = await writeObservation(supabase, {
+  const obsResult = await writeObservation(supabase, { writer: "cab-api-sync",
     vehicleId,
     source: { platform: "cars-and-bids", url: canonicalUrl, trustScore: 0.8, sourceIdentifier: d.id },
     fields: observationFields,

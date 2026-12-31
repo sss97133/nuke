@@ -37,6 +37,35 @@ it('shows concise rank rows, explicitly names the population, and keeps counts/m
   expect(evidence.textContent).toContain('not an overall vehicle grade');
   expect(host.querySelector('.vp-performance__change')!.textContent).toContain('+200.0%');
 });
+it('compares dated winning bids without inferring completed purchases', async () => {
+  const [later, earlier] = state.read.lots;
+  Object.assign(later, { winning_bid: 26000, auction_end_date: '2022-06-30T20:23:50Z' });
+  Object.assign(earlier, { winning_bid: 26750, auction_end_date: '2022-03-31T21:58:12Z' });
+  state.read.lot = later;
+  await mount();
+  expect(host.querySelector('.vp-performance__change')?.textContent).toBe('Winning bid -2.8% vs Mar 31, 2022');
+  expect(host.textContent).not.toMatch(/resale/i);
+  expect(host.textContent).toContain('bids alone don’t establish');
+  const links = Array.from(host.querySelectorAll<HTMLAnchorElement>('.vp-performance__bids a'));
+  expect(links.map(a => [a.querySelector('time')?.textContent, a.querySelector('strong')?.textContent, a.getAttribute('href')])).toEqual([
+    ['Mar 31, 2022', '26,750 ↗', earlier.source_url], ['Jun 30, 2022', '26,000 ↗', later.source_url],
+  ]);
+  state.read.lot = earlier;
+  await mount();
+  expect(host.querySelector('.vp-performance__change')).toBeNull();
+});
+it('does not compare a duplicate listing, a no-sale or an invalid amount', async () => {
+  const [current, previous] = state.read.lots;
+  for (const patch of [
+    { source_url: current.source_url.replace(/\/$/, '') }, { outcome: 'no_sale' }, { winning_bid: 0 },
+    { winning_bid: Infinity }, { auction_end_date: current.auction_end_date },
+  ]) {
+    state.read.lots = [current, { ...previous, ...patch }];
+    await mount();
+    expect(host.querySelector('.vp-performance__change')).toBeNull();
+    expect(host.querySelector('.vp-performance__bids')).toBeNull();
+  }
+});
 it('defaults a configuration door to the same model year and keeps label incidence out of the headline',async()=>{
   await mount({dimension:'body_style',value:'COUPE',label:'Coupe'});
   expect(host.querySelector<HTMLSelectElement>('select')!.value).toBe('vehicleYear');
@@ -46,7 +75,7 @@ it('defaults a configuration door to the same model year and keeps label inciden
   expect(evidence.textContent).toContain('100.0% (7/7)');
   expect(evidence.textContent).toContain('2000 Coupe');
   expect(host.querySelector('.vp-performance__incidence')).toBeNull();
-  const deeper = new URL(host.querySelector<HTMLAnchorElement>('details a')!.href);
+  const deeper = new URL(host.querySelector<HTMLAnchorElement>('details a[href^="/stacks/"]')!.href);
   const back = new URLSearchParams(deeper.searchParams.get('back')!);
   expect(deeper.searchParams.get('lot')).toBe('episode-0');
   expect(back.get('vehicleYear')).toBe('2000');

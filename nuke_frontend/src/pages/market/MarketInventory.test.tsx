@@ -3,10 +3,10 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-const fixture = vi.hoisted(() => ({ query: {} as any, source: vi.fn(), more: vi.fn(), board: vi.fn(), poll: vi.fn(), refresh: vi.fn(), boardQuery: {} as any, photos: vi.fn(), photoMap: new Map() as Map<string, any[]>, admin: false, analyze: vi.fn() }));
+const fixture = vi.hoisted(() => ({ query: {} as any, source: vi.fn(), more: vi.fn(), board: vi.fn(), poll: vi.fn(), refresh: vi.fn(), boardQuery: {} as any, photos: vi.fn(), retryPhotos: null as (() => void) | null, photoMap: new Map() as Map<string, any[]>, admin: false, analyze: vi.fn() }));
 vi.mock('./useCapturedListings', async original => ({ ...await original<typeof import('./useCapturedListings')>(), useCapturedListings: (source: string, enabled = true) => { if (enabled) fixture.source(source); return fixture.query; } }));
 vi.mock('./useAskBoard', async original => ({ ...await original<typeof import('./useAskBoard')>(), readAskBoard: fixture.poll, useAskBoard: (q: any, enabled = true) => { fixture.board(q, enabled); return fixture.boardQuery; } }));
-vi.mock('./useListingPhotos', async original => ({ ...await original<typeof import('./useListingPhotos')>(), useListingPhotos: (pages: string[][]) => { fixture.photos(pages); return fixture.photoMap; } }));
+vi.mock('./useListingPhotos', async original => ({ ...await original<typeof import('./useListingPhotos')>(), useListingPhotos: (pages: string[][]) => { fixture.photos(pages); return { photos: fixture.photoMap, retry: fixture.retryPhotos }; } }));
 vi.mock('../../hooks/useAdminAccess', () => ({ useAdminAccess: () => ({ isAdmin: fixture.admin, loading: false, refresh: () => {} }) }));
 vi.mock('./analyzeListing', async original => ({ ...await original<typeof import('./analyzeListing')>(), requestListingRead: fixture.analyze }));
 vi.mock('./MarketPulse', () => ({ default: ({ collection }: any) => <section>Existing BaT bid board{collection}</section> }));
@@ -19,6 +19,7 @@ beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   fixture.source.mockClear(); fixture.more.mockClear(); fixture.board.mockClear(); fixture.photos.mockClear(); fixture.analyze.mockReset(); fixture.admin = false;
+  fixture.retryPhotos = null;
   fixture.poll.mockReset(); fixture.refresh.mockReset();
   fixture.photoMap = new Map([['v1', [
     { vehicle_id: 'v1', image_url: 'https://images.craigslist.org/00b_fixtureB_600x450.jpg' },
@@ -193,12 +194,116 @@ it('a card carries every photo the capture landed: the board image first, one re
 
 it('a photo list keeps web addresses only, once each, the lead first', async () => {
   const { photoList } = await import('./useListingPhotos');
-  expect(photoList('https://a.example/1.jpg', [
-    { vehicle_id: 'v', image_url: 'https://a.example/2.jpg' }, { vehicle_id: 'v', image_url: 'https://a.example/1.jpg' },
-    { vehicle_id: 'v', image_url: 'javascript:alert(1)' }, { vehicle_id: 'v', image_url: 'https://user:pw@a.example/3.jpg' },
-    { vehicle_id: 'v', image_url: null }, { vehicle_id: 'v', image_url: 'storage/relative.jpg' },
-  ])).toEqual(['https://a.example/1.jpg', 'https://a.example/2.jpg']);
-  expect(photoList(null, undefined)).toEqual([]);
+  const rows = ['https://a.example/2.jpg', 'https://a.example/1.jpg', 'javascript:alert(1)',
+    'https://user:pw@a.example/3.jpg', null, 'storage/relative.jpg']
+    .map(image_url => ({ vehicle_id: 'v', image_url, source_url: null }));
+  expect(photoList('https://a.example/1.jpg', rows, null).map(frame => frame.src))
+    .toEqual(['https://a.example/1.jpg', 'https://a.example/2.jpg']);
+  expect(photoList(null, undefined, null)).toEqual([]);
+});
+
+it('labels a previous ad even when the current photo fails, including a lone gallery image', async () => {
+  const item = fixture.boardQuery.data.pages[0].rows[0];
+  const old = 'https://images.craigslist.org/old.jpg';
+  const current = 'https://images.craigslist.org/current.jpg';
+  fixture.photoMap.set('v1', [
+    { vehicle_id: 'v1', image_url: old, source_url: item.url + '-old' },
+    { vehicle_id: 'v1', image_url: current, source_url: item.url + '/' },
+  ]);
+  await render('collection=listings');
+  const first = container.querySelector('.market-ask')!;
+  const strip = first.querySelector<HTMLDivElement>('.market-ask__strip')!;
+  const caption = () => first.querySelector('.market-ask__count')?.textContent;
+  expect([...strip.querySelectorAll('img')].map(img => img.src)).toEqual([current, old]);
+  expect(caption()).toBe('1 / 2');
+  Object.defineProperty(strip, 'clientWidth', { value: 240 });
+  await act(async () => { strip.scrollLeft = 240; strip.dispatchEvent(new Event('scroll')); });
+  expect(caption()).toBe('Vehicle gallery · 2 / 2');
+  await act(async () => { strip.querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(caption()).toBe('Vehicle gallery');
+  expect(first.querySelector('button[aria-label="Next photo"]')).toBeNull();
+  await act(async () => { strip.querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(caption()).toBeUndefined();
+  expect(first.querySelector('.market-ask__blank')).not.toBeNull();
+});
+
+it('keeps an unadmitted Marketplace photo blank and the ad available', async () => {
+  const [covered, held] = fixture.boardQuery.data.pages[0].rows;
+  covered.source = held.source = 'facebook_marketplace';
+  covered.image = 'https://img.example/published.jpg';
+  held.url = 'https://www.facebook.com/marketplace/item/987654321';
+  fixture.photoMap.clear();
+  await render('collection=listings');
+  const [first, second] = [...container.querySelectorAll('.market-ask')];
+  expect(first.querySelector('.market-ask__image img')?.getAttribute('src')).toBe(covered.image);
+  expect(second.querySelector('.market-ask__image img')).toBeNull();
+  expect(second.querySelector('.market-ask__blank')).not.toBeNull();
+  expect(second.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(held.url);
+});
+
+it.each([
+  ['classiccars', 'https://classiccars.com/listings/view/2147946/1965-ford-mustang-for-sale'],
+  ['GR Auto Gallery', 'https://www.grautogallery.com/vehicles/bw4538/1969-pontiac-gto'],
+  ['GR Auto Gallery', 'https://www.grautogallery.com/vehicles/bin1317-s/1973-volkswagen'],
+  ['www.gatewayclassiccars.com', 'https://www.gatewayclassiccars.com/vehicles/chi/2589/1989-chrysler-new-yorker'],
+  ['gatewayclassiccars', 'https://www.gatewayclassiccars.com/vehicles/tul/974/1965-chevrolet-impala'],
+])('keeps the %s source on the exact ad, even when unpriced', async (source, url) => {
+  const [, row] = fixture.boardQuery.data.pages[0].rows;
+  Object.assign(row, { source, url });
+  await render('collection=listings');
+  const card = container.querySelectorAll('.market-ask')[1];
+  const link = card.querySelector('.market-ask__seen a');
+  expect(link?.getAttribute('href')).toBe(url);
+  expect(link?.getAttribute('rel')).toBe('noopener noreferrer');
+  const name = link?.querySelector('span')?.textContent;
+  expect(name).toBeTruthy();
+  expect(link?.textContent).toBe(name + ' · ' + link?.getAttribute('aria-label')?.split(' listing, ')[1]);
+  expect(card.querySelector('.market-ask__summary')?.getAttribute('href')).toBe('/vehicle/v2');
+  expect(card.textContent).toContain('Unpriced');
+});
+
+it.each([
+  ['classiccars', 'https://classiccars.com/listings/view/2147946/1965-ford?next=1'],
+  ['classiccars', 'https://classiccars.com/listings/view/2147946/../login'],
+  ['GR Auto Gallery', 'https://www.grautogallery.com/vehicles/help/contact'],
+  ['GR Auto Gallery', 'https://classiccars.com/listings/view/2147946/1965-ford'],
+  ['www.gatewayclassiccars.com', 'https://www.gatewayclassiccars.com/account/chi/2589/1989-chrysler'],
+])('keeps non-listing and conflicting %s destinations as plain text', async (source, url) => {
+  Object.assign(fixture.boardQuery.data.pages[0].rows[0], { source, url });
+  await render('collection=listings');
+  const card = container.querySelector('.market-ask')!;
+  expect(card.querySelector('.market-ask__seen a')).toBeNull();
+  expect(card.querySelector('.market-ask__summary')?.getAttribute('href')).toBe('/vehicle/v1');
+});
+
+it('identifies the board vehicle photo and keeps its listing and record links', async () => {
+  const row = fixture.boardQuery.data.pages[0].rows[0];
+  row.source = 'facebook_marketplace';
+  row.url = 'https://www.facebook.com/marketplace/item/987654321';
+  row.vehicle_photo = 'https://img.example/vehicle.jpg';
+  fixture.photoMap.clear();
+  await render('collection=listings');
+  const first = container.querySelector('.market-ask')!;
+  const image = first.querySelector('.market-ask__image img')!;
+  expect(image.getAttribute('src')).toBe(row.vehicle_photo);
+  expect(first.querySelector('.market-ask__count')?.textContent).toBe('Vehicle photo');
+  expect(first.querySelector('.market-ask__image')?.getAttribute('href')).toContain(row.vehicle_id);
+  expect(first.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(row.url);
+  await act(async () => { image.dispatchEvent(new Event('error')); });
+  expect(first.querySelector('.market-ask__blank')).not.toBeNull();
+  expect(first.querySelector('.market-ask__count')).toBeNull();
+});
+
+it('keeps the board cover and offers a photo retry independent of the listing query', async () => {
+  const retry = vi.fn();
+  fixture.retryPhotos = retry;
+  fixture.photoMap.clear();
+  fixture.boardQuery.data.pages[0].rows[0].image = 'https://images.craigslist.org/cover.jpg';
+  await render('collection=listings');
+  expect(container.querySelector('.market-ask__strip img')?.getAttribute('src')).toBe('https://images.craigslist.org/cover.jpg');
+  await act(async () => [...container.querySelectorAll('button')].find(b => b.textContent === 'Retry photos')!.click());
+  expect(retry).toHaveBeenCalledOnce();
+  expect(fixture.refresh).not.toHaveBeenCalled();
 });
 
 it('says where an ask lands: the word, the price line, then the counts it rests on; nothing without a position', async () => {
@@ -215,12 +320,15 @@ it('says where an ask lands: the word, the price line, then the counts it rests 
   expect(placed.querySelector('summary')?.textContent).toBe('Compare prices');
   await act(async () => placed.querySelector('summary')!.click());
   expect(placed.hasAttribute('open')).toBe(true);
-  expect(placed.querySelector(':scope > .k-label')?.textContent).toBe('top of the market · 1983–85 Blazer');
+  expect([...placed.querySelectorAll('.market-ask__comparison-title')].map(n =>
+    [...n.children].map(c => c.textContent))).toEqual([
+    ['Asking prices · 1983–85 Blazer', 'Top'], ['Recorded sales · 1983–85 Blazer', 'Top']]);
   // Placed by the other asks (ten or more exist), so they come first; the sales follow.
   expect([...placed.querySelectorAll('.k-caption')].map(n => n.textContent)).toEqual([
     'at or above 40 of 43 asks, median $11K', 'at or above 15 of 16 sales, median $12.5K', 'BaT $13K (12) · Mecum (4)',
     'fewer miles than 8 of 12 recorded sales, median 96,000 mi']);
-  expect(placed.querySelector('svg[role="img"]')?.getAttribute('aria-label')).toBe('ask $18,800; middle half $8,000 to $15,000, median $11,000');
+  expect(placed.querySelector('svg[role="img"]')?.getAttribute('aria-label'))
+    .toBe('Asking prices · 1983–85 Blazer, ask $18,800, middle half $8,000 to $15,000, median $11,000');
   expect(second.querySelector('.market-ask__position')).toBeNull();
 });
 
@@ -407,37 +515,74 @@ describe('how a feed says time', () => {
 });
 
 describe('where an ask lands', () => {
+  it('keeps mileage readings together across daily price calculations and counts ties inclusively', async () => {
+    const { mileageComparison } = await import('./askPosition');
+    const sale = { n: 9, year_from: 1971, year_to: 1981, thin: true, p25: null, p50: null, p75: null,
+      at_or_below: null, as_of: '2026-12-28T08:00:00.123456+00:00' };
+    const prior = { n: 9, p50: null, at_or_below: null };
+    const updated = { n: 10, p50: 60000, at_or_below: 10, as_of: '2026-12-30T08:00:00.123456+00:00' };
+    expect(mileageComparison({ ...sale, miles: { ...prior, updated } }, 'sales', 'Polara')).toEqual({
+      group: 'Mileage · 1971–81 Polara',
+      reading: '10 of 10 recorded sales had this mileage or less, median 60,000 mi',
+      dates: { mileage: '2026-12-30', prices: '2026-12-28', priceLabel: 'Sale' },
+    });
+    for (const [n, k] of [[9, 10], [4, 3], [10, -1], [10, 11], [10.5, 5], [12, 4.1], [12, NaN]]) {
+      expect(mileageComparison({ ...sale, miles: { n, p50: 60000, at_or_below: k } }, 'sales')).toBeNull();
+    }
+    for (const change of [{ n: 9 }, { at_or_below: 11 }, { p50: null }, { as_of: 'unknown' },
+      { as_of: '2026-12-27T23:59:59Z' }, { as_of: sale.as_of }]) {
+      expect(mileageComparison({ ...sale, miles: { ...prior, updated: { ...updated, ...change } } }, 'asks')).toBeNull();
+    }
+    expect(mileageComparison({ ...sale, miles: { ...prior, updated: { ...updated, at_or_below: 0 } } }, 'asks')?.reading).toContain(
+      'fewer miles than 10 of 10 recorded asks');
+  });
+
   it('says how the miles sit and which venues the prices come from', async () => {
-    const { milesLine, venuesLine } = await import('./askPosition');
+    const { mileageComparison, venuePrices } = await import('./askPosition');
     const pop = { n: 62, year_from: 1995, year_to: 1997, thin: false, p25: 6000, p50: 8900, p75: 12500, at_or_below: 4 };
-    expect(milesLine({ ...pop, miles: { n: 40, p50: 168000, at_or_below: 39 } }, 'sales')).toBe('more miles than 39 of 40 recorded sales, median 168,000 mi');
-    expect(milesLine({ ...pop, miles: { n: 8, p50: null, at_or_below: null } }, 'sales')).toBeNull();
-    expect(milesLine(pop, 'sales')).toBeNull();
-    expect(venuesLine({ ...pop, venues: { facebook_marketplace: { n: 30, p50: 5500 }, bat: { n: 34, p50: 14500 }, ksl: { n: 2, p50: null }, mecum: { n: 1, p50: null } } }))
-      .toBe('BaT $14.5K (34) · Facebook $5.5K (30) · KSL (2)');
-    expect(venuesLine(pop)).toBeNull();
+    expect(mileageComparison({ ...pop, miles: { n: 40, p50: 168000, at_or_below: 39 } }, 'sales')?.reading).toBe('39 of 40 recorded sales had this mileage or less, median 168,000 mi');
+    expect(mileageComparison({ ...pop, miles: { n: 8, p50: null, at_or_below: null } }, 'sales')).toBeNull();
+    expect(mileageComparison(pop, 'sales')).toBeNull();
+    expect(venuePrices({ ...pop, venues: { facebook_marketplace: { n: 30, p50: 5500 }, bat: { n: 34, p50: 14500 }, ksl: { n: 2, p50: null }, mecum: { n: 1, p50: null } } }))
+      .toEqual(['BaT $14.5K (34)', 'Facebook $5.5K (30)', 'KSL (2)', 'Mecum (1)']);
+    expect(venuePrices(pop)).toEqual([]);
   });
 
   it('places by the reader\'s share, else by asks when they are enough, else by sales, and counts a thin population without placing it', async () => {
     const { headline, placement, spreadLine } = await import('./askPosition');
-    expect(placement(0.95)).toBe('top of the market');
-    expect(placement(0.75)).toBe('upper end');
-    expect(placement(0.5)).toBe('middle of the market');
-    expect(placement(0.2)).toBe('lower end');
-    expect(placement(0.05)).toBe('bottom of the market');
+    expect(placement(0.95)).toBe('Top');
+    expect(placement(0.75)).toBe('Upper end');
+    expect(placement(0.5)).toBe('Middle');
+    expect(placement(0.2)).toBe('Lower end');
+    expect(placement(0.05)).toBe('Bottom');
     // The reader's share and basis lead when present.
     expect(headline({ family: 'Wrangler', share: 0.52, basis: 'sold',
       sold: { n: 214, year_from: 1997, year_to: 2001, thin: false, p25: 9000, p50: 13500, p75: 19000, at_or_below: 111 } }))
-      .toEqual({ word: 'middle of the market', basis: 'sales', span: '1997–01 Wrangler' });
+      .toEqual({ word: 'Middle', basis: 'sales', span: '1997–01 Wrangler' });
     const thinSold = { n: 6, year_from: 1965, year_to: 1965, thin: true, p25: null, p50: null, p75: null, at_or_below: null };
     const asked = { n: 40, year_from: 1964, year_to: 1966, thin: false, p25: 12000, p50: 18000, p75: 24000, at_or_below: 3 };
-    expect(headline({ family: 'Barracuda', sold: thinSold, asked })).toEqual({ word: 'bottom of the market', basis: 'asks', span: '1964–66 Barracuda' });
+    expect(headline({ family: 'Barracuda', sold: thinSold, asked })).toEqual({ word: 'Bottom', basis: 'asks', span: '1964–66 Barracuda' });
     expect(spreadLine(thinSold, 'sales')).toBe('only 6 recorded sales');
     expect(spreadLine({ ...thinSold, n: 1 }, 'sales')).toBe('only 1 recorded sale');
     expect(spreadLine(asked, 'asks')).toBe('under 37 of 40 asks, median $18K');
     expect(spreadLine(null, 'asks')).toBeNull();
     expect(headline({ family: 'Barracuda', sold: thinSold, asked: null })).toBeNull();
     expect(headline(null)).toBeNull();
+  });
+
+  it('uses the published primary share at a rounding boundary and validates the counts behind each rank', async () => {
+    const { headline, priceShare, spreadLine } = await import('./askPosition');
+    const asked = { n: 503, year_from: 1974, year_to: 1974, thin: false, p25: 1500, p50: 2300, p75: 3200, at_or_below: 377 };
+    expect(priceShare(asked)).toBe(377 / 503);
+    expect(headline({ family: 'Beetle', asked })?.word).toBe('Middle');
+    expect(headline({ family: 'Beetle', share: 0.75, basis: 'asked', asked })?.word).toBe('Upper end');
+    for (const invalid of [{ ...asked, n: 9, at_or_below: 8 }, { ...asked, thin: true },
+      { ...asked, at_or_below: 504 }, { ...asked, at_or_below: -1 }, { ...asked, at_or_below: 1.5 }]) {
+      expect(priceShare(invalid)).toBeNull();
+      expect(headline({ family: 'Beetle', share: 1, basis: 'asked', asked: invalid })).toBeNull();
+      expect(spreadLine(invalid, 'asks')).not.toMatch(/under|above|median/);
+    }
+    expect(spreadLine({ ...asked, at_or_below: null }, 'asks')).toBe('503 recorded asks');
   });
 });
 
@@ -464,6 +609,75 @@ it('shows all matching arrivals against the full window, separately from the pag
   expect(container.textContent).toContain('81 matching · 374 total arrivals');
   expect(container.textContent).toContain('Load more (1 of 81)');
   expect(container.textContent).toContain('Across all arrivals');
+});
+
+it('names both price groups when the same ask ranks at opposite ends in different years', async () => {
+  const row = fixture.boardQuery.data.pages[0].rows[0];
+  row.asking_price = 26000;
+  row.position = {
+    family: 'Trans Am', share: 1, basis: 'asked',
+    asked: { n: 14, year_from: 1988, year_to: 1990, thin: false, p25: 4200, p50: 5300, p75: 11500, at_or_below: 14 },
+    sold: { n: 59, offered: 99, year_from: 1989, year_to: 1989, thin: false, p25: 34227, p50: 43500, p75: 59750,
+      at_or_below: 4, as_of: '2026-12-27T08:00:00Z', recency: { dated: 59, days_730: 24 },
+      venues: { bat: { n: 34, p50: 45150 }, mecum: { n: 23, p50: 38500 },
+        'Broad Arrow': { n: 1, p50: null }, barrett_jackson: { n: 1, p50: null } } },
+  };
+  await render('collection=listings');
+  const compare = container.querySelector<HTMLDetailsElement>('.market-ask__position')!;
+  await act(async () => compare.querySelector('summary')!.click());
+  const groups = compare.querySelectorAll('.market-ask__comparison');
+  expect(groups).toHaveLength(2);
+  expect(groups[0].textContent).toContain('Asking prices · 1988–90 Trans Am');
+  expect(groups[0].textContent).toContain('Top');
+  expect(groups[0].textContent).toContain('at or above 14 of 14 asks');
+  expect(groups[0].querySelector('svg')?.getAttribute('aria-label')).toContain('Asking prices');
+  expect(groups[1].textContent).toContain('Recorded sales · 1989 Trans Am');
+  expect(groups[1].textContent).toContain('Bottom');
+  expect(groups[1].textContent).toContain('under 55 of 59 sales');
+  expect(groups[1].textContent).toContain('1 more venue');
+  const extra = groups[1].querySelector<HTMLDetailsElement>('.market-ask__venues')!;
+  expect(extra.open).toBe(false);
+  await act(async () => extra.querySelector('summary')!.click());
+  expect(extra.open).toBe(true);
+  expect(extra.textContent).toContain('Barrett-Jackson (1)');
+  expect(compare.querySelectorAll('svg')).toHaveLength(1);
+  expect(compare.textContent).not.toContain('of the market');
+  expect(compare.textContent).toContain('24 of 59 priced in the 730 days through 2026-12-27');
+});
+
+it('keeps the selected sales comparison first and withholds a band from a thin asking group', async () => {
+  fixture.boardQuery.data.pages[0].rows[0].position = {
+    family: 'Blazer', share: 0.6, basis: 'sold',
+    sold: { n: 10, year_from: 1984, year_to: 1984, thin: false, p50: 15000, at_or_below: 6 },
+    asked: { n: 4, year_from: 1979, year_to: 1989, thin: true, at_or_below: null },
+  };
+  await render('collection=listings');
+  const groups = container.querySelectorAll('.market-ask__comparison');
+  expect(groups[0].textContent).toContain('Recorded sales · 1984 Blazer');
+  expect(groups[0].textContent).toContain('Middle');
+  expect(groups[1].textContent).toContain('Asking prices · 1979–89 Blazer');
+  expect(groups[1].textContent).toContain('only 4 recorded asks');
+  expect(groups[1].textContent).not.toMatch(/Top|Upper|Middle|Lower|Bottom|median/);
+});
+
+it('names the mileage group separately and keeps each calculation date with its label', async () => {
+  fixture.boardQuery.data.pages[0].rows[0].position = {
+    family: 'Polara', share: 0.1, basis: 'asked',
+    asked: { n: 12, year_from: 1973, year_to: 1979, thin: false, p50: 6800, at_or_below: 1 },
+    sold: { n: 9, year_from: 1971, year_to: 1981, thin: true, as_of: '2026-12-27T08:00:00Z',
+      miles: { n: 9, p50: null, at_or_below: null,
+        updated: { n: 10, p50: 39711, at_or_below: 10, as_of: '2026-12-30T08:00:00Z' } } },
+  };
+  await render('collection=listings');
+  const box = container.querySelector('.market-ask__position')!;
+  expect(box.querySelectorAll('.market-ask__comparison')).toHaveLength(2);
+  const reading = box.querySelector('[role="group"][aria-label="Mileage · 1971–81 Polara"]')!;
+  expect(reading?.textContent).toContain('10 of 10 recorded sales had this mileage or less, median 39,711 mi');
+  expect(Array.from(reading.querySelectorAll('time'), t => [t.dateTime, t.parentElement?.textContent])).toEqual([
+    ['2026-12-30', 'Mileage calculated 2026-12-30'],
+    ['2026-12-27', 'Sale prices calculated 2026-12-27'],
+  ]);
+  expect(box.querySelectorAll('.market-ask__comparison')[1].textContent).toContain('only 9 recorded sales');
 });
 
 it('separates priced sales, other outcomes and conflicts, using the sale years even when asks lead', async () => {
@@ -510,6 +724,18 @@ it('keeps an eBay seller selection with the entire market scope and lets a visit
   await act(async () => control().click());
   expect(lastQuery()).toMatchObject({ privateEbay:false, hours:72, scope:{ p_make:'Ford' } });
   expect(new URLSearchParams(location.search).has('seller')).toBe(false);
+});
+
+it('keeps the original parts-only ask in inventory without a whole-car comparison', async () => {
+  const ad = fixture.boardQuery.data.pages[0].rows[0];
+  Object.assign(ad, { condition: 'for parts only', asking_price: 1000, position: null, low_ask_until: null });
+  await render('collection=listings');
+  const first = container.querySelector('.market-ask')!;
+  expect(first.textContent).toContain('$1,000');
+  expect(first.textContent).toContain('Listed for parts only');
+  expect(first.textContent).not.toMatch(/median|below/);
+  expect(first.querySelector('.market-ask__position')).toBeNull();
+  expect(first.querySelector('.market-ask__seen a')?.getAttribute('href')).toBe(ad.url);
 });
 
 it('uses one same-year asking comparison and never substitutes auction sales', async () => {

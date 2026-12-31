@@ -221,6 +221,7 @@ final class AttributionEngine: ObservableObject {
     /// an inexact identifier read falls back to a suggestion.
     @discardableResult
     func run(limit: Int = 2000, ocrBudget: Int = 200, acknowledgedSources: [IdentityFollowupSource] = []) async -> Bool {
+        guard await PhotoSharing.shared.allowsLibrary() else { return false }
         guard !isRunning else { return false }
         guard let userId = SupabaseService.currentUserId else { lastSummary = "Not signed in"; return false }
         let runAccount = review?.account

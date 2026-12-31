@@ -56,9 +56,16 @@ const SURFACES: SettingsSurface[] = [
     preload: () => import('../ClaimExternalIdentity'),
   },
   {
+    path: '/profile',
+    label: 'Agents',
+    description: 'Connect Claude, ChatGPT or another agent, and see what each one used and filed.',
+    group: 'Agents & compute',
+    preload: () => import('../UserProfile'),
+  },
+  {
     path: '/settings/ai',
     label: 'AI access',
-    description: 'Connect the compute used by your in-app agent.',
+    description: 'The API key or prepaid balance the chat in Nuke runs on.',
     group: 'Agents & compute',
     preload: () => import('./AIAccessPage'),
   },
@@ -71,7 +78,7 @@ const SURFACES: SettingsSurface[] = [
   },
   {
     path: '/settings/connected-agents',
-    label: 'Connected agents',
+    label: 'Vehicle keys',
     description: 'Issue, scope, and revoke per-vehicle API keys for external agents.',
     group: 'Agents & compute',
     preload: () => import('./ConnectedAgentsPage'),

@@ -15,6 +15,7 @@
  * No handle is ever logged or returned: reports carry counts and hashes only.
  */
 import { mustWrite } from "../_shared/writeResult.ts";
+import { decodeSnapshotStorageText, snapshotBodyIsGzip, gzipBytes } from "../_shared/snapshotStorageBody.ts";
 
 const NAME = "[A-Za-z0-9][A-Za-z0-9._*\\-]{1,63}";
 /** Where an eBay page or getItem body names a member, and whether that member is the listing's seller. */
@@ -172,18 +173,20 @@ async function rewriteStored(supabase: any, snap: any, sha: string, sold: boolea
     if (!path) continue;
     const dl = await supabase.storage.from(BUCKET).download(path);
     if (dl.error || !dl.data) throw new Error(`stored ${part} of snapshot ${snap.id}: ${dl.error?.message ?? "no body"}`);
-    const text = await dl.data.text();
+    const gz = snapshotBodyIsGzip(path, null, new Uint8Array(await dl.data.slice(0, 2).arrayBuffer()));
+    const text = await decodeSnapshotStorageText(dl.data, path);
     const { byHash } = await handleHashes(text);
     const names = [...new Set([...[...byHash].filter(([k]) => k === sha).map(([, h]) => h), ...known])];
     if (!names.length) continue;
     for (const n of names) handles.add(n);   // each hashes to the member (the page's by the filter, the known by ebay_member_spellings)
     const out = redactHandles(sold && part === "html" ? redactDescriptionContact(text) : text, names);
     if (out === text) continue;
-    const bytes = new TextEncoder().encode(out);
+    const plain = new TextEncoder().encode(out);
+    const bytes = gz ? await gzipBytes(plain) : plain;
     mustWrite(`rewrite stored ${part} of snapshot ${snap.id}`, await supabase.storage.from(BUCKET)
-      .upload(path, bytes, { contentType: dl.data.type || (part === "html" ? "text/html" : "text/markdown"), upsert: true }));
+      .upload(path, bytes, { contentType: gz ? "application/gzip" : (dl.data.type || (part === "html" ? "text/html" : "text/markdown")), upsert: true }));
     parts.push(part);
-    if (part === "html") { htmlSha = await sha256Hex(bytes); htmlLen = bytes.length; left = await handleHashes(out); }
+    if (part === "html") { htmlSha = await sha256Hex(plain); htmlLen = out.length; left = await handleHashes(out); }
     else if (!left) left = await handleHashes(out);
   }
   if (!parts.length) return { changed: false, handles: [...handles] };
@@ -282,7 +285,7 @@ export async function readStoredHandles(supabase: any, o: { after?: string | nul
           const path = s.html_storage_path ?? s.markdown_storage_path;
           const dl = await supabase.storage.from(BUCKET).download(path);
           if (dl.error || !dl.data) throw new Error(dl.error?.message ?? "no body");
-          text = await dl.data.text();
+          text = await decodeSnapshotStorageText(dl.data, path);
         }
         const h = await handleHashes(text);
         rows.push({ snapshot_id: s.id, member_handles_sha256: h.member, seller_handles_sha256: h.seller });

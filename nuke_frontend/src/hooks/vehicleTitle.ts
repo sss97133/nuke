@@ -5,6 +5,7 @@ import { canonicalVehicleTitle } from '../pages/vehicle-profile/canonicalDisplay
  * Utility to generate vehicle page title from vehicle data
  */
 export function getVehicleTitle(vehicle: {
+  id?: string | null;
   year?: number | null;
   make?: string | null;
   model?: string | null;
@@ -17,8 +18,9 @@ export function getVehicleTitle(vehicle: {
   bat_listing_title?: string | null;
   description?: string | null;
   body_style?: string | null;
+  color?: string | null;
   listing_kind?: string | null;
-} | null): string {
+} | null, read?: { vehicle_id: string; description?: { text: string } | null } | null): string {
   if (!vehicle) {
     return 'Vehicle Profile';
   }
@@ -51,11 +53,17 @@ export function getVehicleTitle(vehicle: {
     return listingTitle;
   }
 
+  // The profile can have a captured description even when the vehicle row
+  // has none. Use the same evidence for prefixed names as the visible header.
+  const captured = vehicle.id && read?.vehicle_id === vehicle.id && vehicle.year &&
+    [listingTitle, vehicle.bat_listing_title].some(label => label?.includes(' ' + vehicle.year + ' '))
+    ? read.description?.text : null;
   const title = canonicalVehicleTitle(vehicle, {
     listingTitle: listingTitle || null,
     batListingTitle: String(vehicle.bat_listing_title ?? '').trim() || null,
-    description: String(vehicle.description ?? '').trim() || null,
+    description: String(vehicle.description ?? '').trim() || captured || null,
     bodyStyle: vehicle.body_style ?? null,
+    color: vehicle.color ?? null,
   });
   if (!title) return 'Vehicle Profile';
 

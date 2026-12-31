@@ -9,13 +9,11 @@
 //      so foreground + periodic background refresh is the heartbeat. The
 //      common path is the honest one: the owner takes photos at the shop,
 //      opens the app (or iOS wakes it within hours), photos upload.
-//   4. Route: signed out on a fresh install → WelcomeView (once; its "Look around
-//      first" flips exploreMode), signed out otherwise → SignInView (the
-//      constellation; its "Look around first" path flips exploreMode),
-//      exploring → MainTabView (read-only Map + profile search), signed in + ignition pending → IgnitionView (first-run
-//      full-library scan), signed in + ignition complete → MainTabView
-//      (MAP · PROFILE · TODAY).
+//   4. On first launch the welcome presents one search and a public market entry.
+//      Visitors get Market and Cars. Account setup and the sharing choice precede
+//      the three additional signed-in destinations.
 
+import Photos
 import SwiftUI
 import BackgroundTasks
 
@@ -41,8 +39,9 @@ struct NukeCaptureApp: App {
     @ObservedObject private var ignition = IgnitionEngine.shared
     /// Flipped by IgnitionEngine when the first-run sequence completes.
     @AppStorage(IgnitionEngine.completeKey) private var ignitionComplete = false
-    /// The constellation's Explore path — the app without auth (read-only
-    /// Map + profile search). Cleared by the Profile tab's Sign In door.
+    @ObservedObject private var sharing = PhotoSharing.shared
+    @State private var openReads = OpenReads()
+    /// Read-only access to Market and Cars. Sign In from the profile clears it.
     @AppStorage("exploreMode") private var exploreMode = false
     /// The first-launch welcome has been seen (or the user signed in). See WelcomeGate.
     @AppStorage(WelcomeGate.seenKey) private var welcomeSeen = false
@@ -84,8 +83,7 @@ struct NukeCaptureApp: App {
                     // The first-launch welcome alone (UI test + screenshot loop). DEBUG only.
                     WelcomeView()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "explore" {
-                    // Explore is anon/self-contained (its own NavigationStack) — root
-                    // straight on it for the market-pulse screenshot. DEBUG only.
+                    // Standalone Cars route for map and card verification.
                     ExploreView()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "workbench" {
                     TradingCardWorkbench()
@@ -129,7 +127,7 @@ struct NukeCaptureApp: App {
                     DebugTodayDeepLink()
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "work" {
                     // The Work console over the live readers, as whoever the Keychain holds.
-                    WorkConsoleView(showCapture: MainTabView.currentPhotoGrant())
+                    InboxView()
                 } else if let dbgJob = ProcessInfo.processInfo.environment["NUKE_DEBUG_JOB_ID"], !dbgJob.isEmpty {
                     NavigationStack {
                         ScrollViewReader { proxy in
@@ -197,6 +195,15 @@ struct NukeCaptureApp: App {
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "days" {
                     // Days + the day receipt are entirely LocalStore — anon, no session.
                     LibraryDaysView()
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "photo-days" {
+                    // Photo days from the simulator's own library, anon, no session, nothing sent.
+                    // NUKE_DEBUG_SITE=lat,lon,radiusMeters stands in for one confirmed site.
+                    NavigationStack { PhotoDaysScreen(sites: DebugPhotoDaysSite.sites) }
+                } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "ignition-days" {
+                    // The first run's photo-days step over the simulator's library: no session, no site write,
+                    // and Continue does nothing (IgnitionEngine.debugShowDays).
+                    IgnitionView()
+                        .onAppear { IgnitionEngine.shared.debugShowDays(sites: DebugPhotoDaysSite.sites) }
                 } else if ProcessInfo.processInfo.environment["NUKE_DEBUG_SCREEN"] == "library" {
                     // Actual on-device sources and album passes; no injected account.
                     LibraryView()
@@ -228,6 +235,17 @@ struct NukeCaptureApp: App {
             .onOpenURL(perform: handleOpenURL)
             #if DEBUG
             .overlay(alignment: .topLeading) { if FixtureBackend.isActive { FixtureWriteLogOverlay() } }
+            .overlay(alignment: .bottomLeading) {
+                // What iOS itself says about the library, for the guest tests: an alert XCTest dismissed still changes this.
+                if FixtureBackend.isActive, ProcessInfo.processInfo.environment["NUKE_FIXTURE_GUEST"] == "1" {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        Color.clear.frame(width: 1, height: 1)
+                            .accessibilityElement()
+                            .accessibilityIdentifier("fixture.photos")
+                            .accessibilityLabel(["undecided", "restricted", "denied", "full", "limited"][safe: PHPhotoLibrary.authorizationStatus(for: .readWrite).rawValue] ?? "other")
+                    }
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if FixtureBackend.isActive && ProcessInfo.processInfo.environment["NUKE_FIXTURE_SWITCH_ACCOUNT"] == "1" {
                     Button("Switch fixture account") {
@@ -248,11 +266,13 @@ struct NukeCaptureApp: App {
             // Fixture runs (UI tests) start no sync, photo-library or background work.
             if FixtureBackend.isActive { return }
             #endif
+            let returned = openReads.shouldRead(on: phase)
             switch phase {
             case .active:
                 // Back from Settings with the grant now on? Re-arm ignition
                 // (retryAfterSettings no-ops unless phase == .denied).
-                if session.isSignedIn, !ignitionComplete {
+                if session.isSignedIn, returned { Task { await sharing.refresh() } }
+                if session.isSignedIn, !ignitionComplete, sharing.state == .library {
                     Task { await IgnitionEngine.shared.retryAfterSettings() }
                 }
                 // Retry geocoding any sites still holding SITE-serial names.
@@ -337,25 +357,40 @@ struct NukeCaptureApp: App {
         Task { await SyncEngine.shared.start() }
     }
 
+    /// `-DebugBypassAuth` walks the first run with no account, so no server answer can ever arrive for it.
+    private static var bypassesAuth: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.arguments.contains("-DebugBypassAuth")
+        #else
+        return false
+        #endif
+    }
+
     /// The normal root routing (extracted so the DEBUG deep-link can bypass it).
     @ViewBuilder private var rootView: some View {
         Group {
             if session.isSignedIn {
-                    if ignitionComplete {
+                    if sharing.state != .library, !Self.bypassesAuth {
+                        GuestRoot(sharing: sharing)
+                            #if DEBUG
+                            .task {  // the guest UI test: a person who has given full access elsewhere in the app
+                                if ProcessInfo.processInfo.environment["NUKE_FIXTURE_ASK_LIBRARY"] == "1" {
+                                    _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                                    LibraryStore.shared.readIfAllowed()
+                                }
+                            }
+                            #endif
+                    } else if ignitionComplete {
                         MainTabView()
                     } else if ignition.phase == .denied {
-                        // Photos denied is NOT a dead end: capture is one
-                        // grant, not the app. The world (Map + Profile)
-                        // stays; Today stays hidden (no grant); Photos·Off
-                        // + Settings live in the Account sheet. Granting in
-                        // Settings re-arms ignition (scenePhase below).
+                        // Denial still leaves all five tabs available. Photos explains
+                        // the current scope and permits review of Nuke records.
                         MainTabView()
                     } else {
                         IgnitionView()
                     }
                 } else if exploreMode {
-                    // Explore: the populated world, read-only. No Today tab
-                    // (no grant), Sign In one tap away in Profile.
+                    // Visitors can sign in from the Market profile button.
                     MainTabView()
                 } else if WelcomeGate.shouldShow(seen: welcomeSeen, signedIn: false, exploring: false, skip: Self.skipsWelcome) {
                     // Fresh install: say what the app is before asking for anything.
@@ -363,6 +398,12 @@ struct NukeCaptureApp: App {
                 } else {
                     SignInView()
                 }
+        }
+        // Ask on every open: the stored answer drew the first screen, and the person may have changed it elsewhere.
+        .task(id: session.viewerId) {
+            guard session.viewerId != nil else { return }
+            openReads.started()
+            await sharing.refresh()
         }
         // Signed in by any route (Apple, email, a restored session) means the welcome is done;
         // signing out later lands on SignInView, not the tour.
@@ -400,7 +441,8 @@ struct NukeCaptureApp: App {
         scheduleBackgroundRefresh()
 
         let work = Task { @MainActor in
-            let success = await SyncEngine.shared.sync()
+            let success = await SyncEngine.shared.sync(trigger: .refresh)
+            await BackgroundUploader.shared.resumeAndSettle()
             task.setTaskCompleted(success: success)
         }
 
@@ -516,8 +558,8 @@ struct NukeCaptureApp: App {
 
     private static func handleRecentUploads(_ task: BGProcessingTask) {
         let work = Task { @MainActor in
-            let clean = await SyncEngine.shared.sync()
-            await BackgroundUploader.shared.resume()
+            let clean = await SyncEngine.shared.sync(trigger: .recentUploads)
+            await BackgroundUploader.shared.resumeAndSettle()
             if !clean || BackgroundUploader.shared.queuedCount > 0 { scheduleRecentUploads() }
             task.setTaskCompleted(success: clean)
         }
@@ -631,6 +673,9 @@ private struct DebugVehicleDeepLink: View {
                 Color(.systemBackground).overlay { ProgressView() }
             }
         }
+        // NUKE_DEBUG_ORIENTATION=landscape: a large phone in landscape is the regular-width stand-in for the
+        // card | data split when no unfolded device is at hand.
+        .task { ExploreDebugOrientation.apply() }
         .task {
             let env = ProcessInfo.processInfo.environment
             if let at = env["NUKE_DEBUG_ACCESS_TOKEN"], !at.isEmpty,
@@ -815,6 +860,25 @@ private struct DebugCohortDeepLink: View {
                 Color(.systemBackground)
             }
         }
+    }
+}
+#endif
+
+#if DEBUG
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+#endif
+
+#if DEBUG
+/// NUKE_DEBUG_SITE=lat,lon,radiusMeters: one site for the photo-days screenshot loop, standing in for a site the
+/// person confirmed at ignition. Absent → no site, so the screen shows photo days by time only. DEBUG only.
+enum DebugPhotoDaysSite {
+    static var sites: [Site] {
+        guard let raw = ProcessInfo.processInfo.environment["NUKE_DEBUG_SITE"] else { return [] }
+        let p = raw.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard p.count == 3 else { return [] }
+        return [Site(name: "SITE 01", latitude: p[0], longitude: p[1], radiusMeters: p[2])]
     }
 }
 #endif

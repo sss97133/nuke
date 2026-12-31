@@ -1,4 +1,5 @@
 import { extractFromHtml } from './extract.ts';
+import { decodeSnapshotStorageText } from "../_shared/snapshotStorageBody.ts";
 
 export interface CcSnapshotPin { snapshot_id: string; expected_sha256: string }
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -47,7 +48,7 @@ export async function replayClosedCollectingCars(db: any, sourceUrl: string, val
       || path.split('/').some((p: string) => p === '.' || p === '..')) throw Error('cc_snapshot_storage_refused');
     const stored = await db.storage.from('listing-snapshots').download(path);
     if (stored.error || !stored.data || stored.data.size > 2_097_152) throw Error('cc_snapshot_storage_unavailable');
-    html = await stored.data.text();
+    html = await decodeSnapshotStorageText(stored.data, path);
   }
   if (typeof html !== 'string' || html.length < 5000 || new TextEncoder().encode(html).byteLength > 2_097_152)
     throw Error('cc_snapshot_body_unavailable');

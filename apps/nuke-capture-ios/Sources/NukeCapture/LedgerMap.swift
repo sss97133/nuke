@@ -369,6 +369,7 @@ struct LedgerVehicle: Decodable, Identifiable, Equatable {
         self.url = url
     }
 
+    var appearance: String { "\(id)|\(sale_date ?? "")|\(price)|\(source ?? "")" }
     var price: Double { (sale_price ?? 0) > 0 ? (sale_price ?? 0) : (sold_price ?? 0) }
     var name: String {
         if let t = listing_title ?? bat_listing_title, !t.isEmpty { return t }
@@ -385,7 +386,9 @@ struct LedgerRefreshReceipt: Decodable, Equatable {
     struct HouseRow: Decodable, Equatable, Identifiable {
         let house: String?
         let sales: Int
-        let amount: Double
+        // A venue without measured sales supplies no amount. Keep its
+        // recorded count and the rest of the refresh receipt intact.
+        let amount: Double?
         var id: String { house ?? "other" }
     }
     struct Populations: Decodable, Equatable {
@@ -510,6 +513,26 @@ enum LedgerMapScale {
         let raw = Double(sold) / Double(prior) - 1.0
         let rel = base.map { (1.0 + raw) / (1.0 + $0.move) - 1.0 } ?? raw
         return .move(rel: rel, raw: raw, sold: sold, prior: prior)
+    }
+
+    /// A tile's colour and note: its 12-month move. Every map that draws sales uses this one rule.
+    static func style(_ d: inout TreemapDatum, _ n: LedgerNode, base: Baseline?, allVenues: Bool) {
+        guard n.familyKey != "other", n.familyKey != "more" else { return }
+        let move = relativeMove(n, base: base, allVenues: allVenues)
+        d.tint = tileColor(move)
+        let text = moveTextShort(move)
+        if !text.isEmpty { d.note = text }
+    }
+
+    /// Every make as one tile, sized by its confirmed-sale dollars.
+    static func makes(_ nodes: [LedgerNode]) -> [TreemapDatum] {
+        let base = batBaseline(nodes)
+        return nodes.compactMap { n in
+            guard let v = n.usd ?? n.value, v > 0 else { return nil }
+            var d = TreemapDatum(id: "b:\(n.name)", label: n.name, value: v, count: n.count, wordmark: n.name)
+            style(&d, n, base: base, allVenues: true)
+            return d
+        }
     }
 
     static func pct(_ v: Double) -> String {
@@ -1551,7 +1574,6 @@ enum VehicleFacetClassifier {
                     else if y >= 1997 { series = "Modern F-Series ('97+)" }
                 }
             }
-            if series == nil { series = raw.isEmpty ? "Standard Pickup" : raw }
 
             var trim: String?
             if matches(m, #"\b(454\s*ss)\b"#) { trim = "454 SS" }
@@ -1580,7 +1602,6 @@ enum VehicleFacetClassifier {
             else if matches(m, #"\b(ranger\s*xlt|xlt)\b"#) { trim = "Ranger / XLT" }
             else if matches(m, #"\b(explorer)\b"#) { trim = "Explorer Special" }
             else if matches(m, #"\b(custom\s*cab|custom)\b"#) { trim = "Custom" }
-            else { trim = "Standard / Unspecified Trim" }
 
             var body: String?
             if matches(m, #"\b(stepside|step-side|flareside|flare-side|thriftside|utiline|fenderside)\b"#) {
@@ -1598,10 +1619,10 @@ enum VehicleFacetClassifier {
             } else if matches(m, #"\b(stake|flatbed|chassis\s*cab|cab\s*&\s*chassis|dump|tow|wrecker)\b"#) {
                 body = "Flatbed / Commercial"
             } else if matches(m, #"\b(short\s*bed|shortbed|swb)\b"#) {
-                body = "Short-Bed Regular Cab"
+                body = "Short Bed"
             } else if matches(m, #"\b(long\s*bed|longbed|lwb)\b"#) {
-                body = "Long-Bed Regular Cab"
-            } else {
+                body = "Long Bed"
+            } else if matches(m, #"\b(regular\s*cab|single\s*cab)\b"#) {
                 body = "Regular Cab Pickup"
             }
 
@@ -1610,7 +1631,7 @@ enum VehicleFacetClassifier {
 
         // 2. Ford Mustang
         if fam.contains("mustang") || m.contains("mustang") {
-            let series: String = {
+            let series: String? = {
                 if let y = year {
                     if y <= 1973 { return "1st Gen ('64½–'73)" }
                     if y <= 1978 { return "Mustang II ('74–'78)" }
@@ -1624,10 +1645,10 @@ enum VehicleFacetClassifier {
                 if matches(m, #"\b(boss)\b"#) { return "Boss Series" }
                 if matches(m, #"\b(mach\s*1)\b"#) { return "Mach 1 Series" }
                 if matches(m, #"\b(cobra|svt)\b"#) { return "SVT Cobra Series" }
-                return "Mustang Standard"
+                return nil
             }()
 
-            let trim: String = {
+            let trim: String? = {
                 if matches(m, #"\b(gt500kr|gt500)\b"#) { return "Shelby GT500" }
                 if matches(m, #"\b(gt350r|gt350h|gt350)\b"#) { return "Shelby GT350" }
                 if matches(m, #"\b(boss\s*429)\b"#) { return "Boss 429" }
@@ -1644,15 +1665,15 @@ enum VehicleFacetClassifier {
                 if matches(m, #"\b(lx\s*5\.0|5\.0\s*lx)\b"#) { return "LX 5.0" }
                 if matches(m, #"\b(svo)\b"#) { return "SVO" }
                 if matches(m, #"\b(gt)\b"#) { return "Mustang GT" }
-                return "Base / Standard"
+                return nil
             }()
 
-            let body: String = {
+            let body: String? = {
                 if matches(m, #"\b(fastback|sportsroof|2\+2|mach\s*1|boss|gt350|gt500)\b"#) { return "Fastback / SportsRoof" }
                 if matches(m, #"\b(convertible|cabriolet)\b"#) { return "Convertible" }
                 if matches(m, #"\b(notchback|coupe|hardtop)\b"#) { return "Coupe / Hardtop" }
                 if matches(m, #"\b(hatchback)\b"#) { return "Hatchback" }
-                return "Coupe / Fastback"
+                return nil
             }()
 
             return VehicleFacetClassification(series: series, trim: trim, body: body)
@@ -1660,7 +1681,7 @@ enum VehicleFacetClassifier {
 
         // 3. Chevrolet Corvette
         if fam.contains("corvette") || m.contains("corvette") {
-            let series: String = {
+            let series: String? = {
                 if matches(m, #"\bc1\b"#) || (year != nil && year! <= 1962) { return "C1 ('53–'62)" }
                 if matches(m, #"\bc2\b"#) || (year != nil && year! >= 1963 && year! <= 1967) { return "C2 Sting Ray ('63–'67)" }
                 if matches(m, #"\bc3\b"#) || (year != nil && year! >= 1968 && year! <= 1982) { return "C3 ('68–'82)" }
@@ -1669,10 +1690,10 @@ enum VehicleFacetClassifier {
                 if matches(m, #"\bc6\b"#) || (year != nil && year! >= 2005 && year! <= 2013) { return "C6 ('05–'13)" }
                 if matches(m, #"\bc7\b"#) || (year != nil && year! >= 2014 && year! <= 2019) { return "C7 ('14–'19)" }
                 if matches(m, #"\bc8\b"#) || (year != nil && year! >= 2020) { return "C8 ('20+)" }
-                return raw.isEmpty ? "Corvette" : raw
+                return nil
             }()
 
-            let trim: String = {
+            let trim: String? = {
                 if matches(m, #"\b(zr-?1)\b"#) { return "ZR-1 / ZR1" }
                 if matches(m, #"\b(z06)\b"#) { return "Z06" }
                 if matches(m, #"\b(l88)\b"#) { return "L88 427" }
@@ -1684,10 +1705,10 @@ enum VehicleFacetClassifier {
                 if matches(m, #"\b(callaway)\b"#) { return "Callaway Twin-Turbo" }
                 if matches(m, #"\b(e-ray)\b"#) { return "E-Ray" }
                 if matches(m, #"\b(sting\s*ray|stingray)\b"#) { return "Stingray" }
-                return "Standard Corvette"
+                return nil
             }()
 
-            let body: String = {
+            let body: String? = {
                 if matches(m, #"\b(split-window|split\s*window)\b"#) || (year == 1963 && matches(m, #"\bcoupe\b"#)) {
                     return "Split-Window Coupe ('63)"
                 }
@@ -1696,7 +1717,8 @@ enum VehicleFacetClassifier {
                 if matches(m, #"\b(frc|fixed\s*roof|z06)\b"#) && (year == nil || (year! >= 1999 && year! <= 2004)) {
                     return "Fixed-Roof Coupe (FRC)"
                 }
-                return "Coupe"
+                if matches(m, #"\b(coupe|coupé)\b"#) { return "Coupe" }
+                return nil
             }()
 
             return VehicleFacetClassification(series: series, trim: trim, body: body)
@@ -1704,7 +1726,7 @@ enum VehicleFacetClassifier {
 
         // 4. Porsche 911
         if fam.contains("911") || matches(m, #"\b(911|930|964|993|996|997|991|992)\b"#) {
-            let series: String = {
+            let series: String? = {
                 if matches(m, #"\b930\b"#) { return "930 Turbo ('75–'89)" }
                 if matches(m, #"\b964\b"#) || (year != nil && year! >= 1989 && year! <= 1994) { return "964 ('89–'94)" }
                 if matches(m, #"\b993\b"#) || (year != nil && year! >= 1995 && year! <= 1998) { return "993 ('95–'98)" }
@@ -1714,10 +1736,10 @@ enum VehicleFacetClassifier {
                 if matches(m, #"\b992\b"#) || (year != nil && year! >= 2020) { return "992 ('20+)" }
                 if let y = year, y <= 1973 { return "F-Body Longhood ('64–'73)" }
                 if let y = year, y >= 1974 && y <= 1988 { return "G-Body ('74–'88)" }
-                return raw.isEmpty ? "911" : raw
+                return nil
             }()
 
-            let trim: String = {
+            let trim: String? = {
                 if matches(m, #"\b(gt2\s*rs|gt2)\b"#) { return "GT2 / GT2 RS" }
                 if matches(m, #"\b(gt3\s*rs)\b"#) { return "GT3 RS" }
                 if matches(m, #"\b(gt3\s*touring|gt3)\b"#) { return "GT3 / Touring" }
@@ -1732,22 +1754,23 @@ enum VehicleFacetClassifier {
                 if matches(m, #"\b(911t|\bt\b)\b"#) && (year == nil || year! <= 1973) { return "911T" }
                 if matches(m, #"\b(sc)\b"#) { return "911 SC" }
                 if matches(m, #"\b(carrera)\b"#) { return "Carrera" }
-                return "Base 911"
+                return nil
             }()
 
-            let body: String = {
+            let body: String? = {
                 if matches(m, #"\b(targa)\b"#) { return "Targa" }
                 if matches(m, #"\b(speedster)\b"#) { return "Speedster" }
                 if matches(m, #"\b(cabriolet|convertible)\b"#) { return "Cabriolet" }
-                return "Coupe"
+                if matches(m, #"\b(coupe|coupé)\b"#) { return "Coupe" }
+                return nil
             }()
 
             return VehicleFacetClassification(series: series, trim: trim, body: body)
         }
 
-        // 5. Generic fallback for any other family
-        let seriesFallback = raw.isEmpty ? (familyLabel ?? "Standard") : raw
-        let trimFallback: String = {
+        // An absent description is not evidence of a particular body or trim.
+        // Leave unmatched dimensions open instead of echoing the whole model in both.
+        let trimFallback: String? = {
             if matches(m, #"\b(ss|super\s*sport)\b"#) { return "SS (Super Sport)" }
             if matches(m, #"\b(rs|rally\s*sport)\b"#) { return "RS (Rally Sport)" }
             if matches(m, #"\b(z/?28)\b"#) { return "Z/28" }
@@ -1762,18 +1785,20 @@ enum VehicleFacetClassifier {
             if matches(m, #"\b(competition|cs|csl)\b"#) { return "Competition / CSL" }
             if matches(m, #"\b(type\s*r|nsx-r)\b"#) { return "Type R" }
             if matches(m, #"\b(gt)\b"#) { return "GT" }
-            return raw.isEmpty ? "Standard" : raw
+            return nil
         }()
-        let bodyFallback: String = {
+        let bodyFallback: String? = {
             if matches(m, #"\b(convertible|cabriolet|roadster|spider|spyder)\b"#) { return "Convertible / Roadster" }
             if matches(m, #"\b(wagon|estate|touring|avant|shooting\s*brake)\b"#) { return "Wagon / Touring" }
-            if matches(m, #"\b(sedan|saloon|4-door)\b"#) { return "Sedan" }
+            if matches(m, #"\b(suv|sport[\s-]*utility)\b"#) { return "SUV" }
+            if matches(m, #"\b(sedan|saloon)\b"#) { return "Sedan" }
             if matches(m, #"\b(fastback|hatchback)\b"#) { return "Fastback / Hatchback" }
             if matches(m, #"\b(targa|t-top)\b"#) { return "Targa / T-Top" }
-            return "Coupe / Hardtop"
+            if matches(m, #"\b(coupe|coupé|hardtop)\b"#) { return "Coupe / Hardtop" }
+            return nil
         }()
 
-        return VehicleFacetClassification(series: seriesFallback, trim: trimFallback, body: bodyFallback)
+        return VehicleFacetClassification(series: nil, trim: trimFallback, body: bodyFallback)
     }
 
     static func buildFacetNodes(
@@ -1786,68 +1811,9 @@ enum VehicleFacetClassifier {
     ) -> [LedgerNode] {
         guard axis != .raw else { return baseModels }
 
-        let pickFacet: (VehicleFacetClassification) -> String = { c in
-            switch axis {
-            case .raw: return "Unspecified"
-            case .series: return c.series ?? "Unspecified"
-            case .trim: return c.trim ?? "Unspecified"
-            case .body: return c.body ?? "Unspecified"
-            }
-        }
-
-        if let sales = salesData, sales.count >= 10 {
-            struct Bucket {
-                var prices: [Double] = []
-                var totalUsd: Double = 0
-                var modelCounts: [String: Int] = [:]
-            }
-            var buckets: [String: Bucket] = [:]
-            for s in sales {
-                guard s.usd > 0 else { continue }
-                if !FamilyEraCohort.matches(year: s.year, eraId: eraId) { continue }
-                let cls = classify(make: make, familyLabel: familyLabel, rawModel: s.model, year: s.year)
-                let label = pickFacet(cls)
-                var b = buckets[label] ?? Bucket()
-                b.prices.append(s.usd)
-                b.totalUsd += s.usd
-                if let rawMdl = s.model {
-                    let canonical = rawMdl.components(separatedBy: " · ").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if !canonical.isEmpty {
-                        b.modelCounts[canonical, default: 0] += 1
-                    }
-                }
-                buckets[label] = b
-            }
-
-            if buckets.count > 1 {
-                return buckets.map { label, b -> LedgerNode in
-                    let sorted = b.prices.sorted()
-                    let mid = sorted.count / 2
-                    let median = sorted.isEmpty
-                        ? 0
-                        : (sorted.count % 2 == 0
-                            ? ((sorted[mid - 1] + sorted[mid]) / 2.0).rounded()
-                            : sorted[mid])
-                    let repModel = b.modelCounts.max(by: { $0.value < $1.value })?.key
-                    return LedgerNode(
-                        name: label,
-                        count: sorted.count,
-                        value: b.totalUsd,
-                        median_price: median,
-                        min_price: sorted.first,
-                        max_price: sorted.last,
-                        sold_count: sorted.count,
-                        auction_count: sorted.count,
-                        avg_bids: nil,
-                        avg_watchers: nil,
-                        usd: b.totalUsd,
-                        sold_any: sorted.count,
-                        offered: sorted.count,
-                        dated: sorted.count,
-                        facetRepresentativeModel: repModel
-                    )
-                }.sorted(by: { $0.count > $1.count })
-            }
+        if let sales = salesData {
+            let scope = LedgerSaleGroups.Scope(make: make ?? "", familyKey: "", family: familyLabel, axis: axis, era: eraId)
+            return LedgerSaleGroups(scope: scope, sales: sales).nodes
         }
 
         // Fallback: aggregate baseModels by facet classification
@@ -1865,7 +1831,7 @@ enum VehicleFacetClassifier {
         var grouped: [String: Agg] = [:]
         for n in baseModels {
             let cls = classify(make: make, familyLabel: familyLabel, rawModel: n.name)
-            let label = pickFacet(cls)
+            let label = axis.label(for: cls)
             var prev = grouped[label] ?? Agg()
             prev.count += n.count
             prev.value += n.value ?? 0
@@ -1924,6 +1890,9 @@ enum VehicleFacetClassifier {
             return true
         }
         let facets = classify(make: brand, familyLabel: family, rawModel: raw, year: year)
+        if selected.hasPrefix("unspecified ") {
+            return [FamilyFacetAxis.series, .trim, .body].contains { $0.label(for: facets).lowercased() == selected }
+        }
         if facets.series?.lowercased() == selected ||
             facets.trim?.lowercased() == selected ||
             facets.body?.lowercased() == selected {
@@ -2242,6 +2211,16 @@ enum LedgerBrowsePresentation: String, CaseIterable {
 struct LedgerMapView: View {
     @GestureState private var backSwipeTranslation: CGFloat = 0
     var onSelectVehicle: ((UUID) -> Void)? = nil
+    /// The make this page opened at. Back from it is the system's, to the page it was tapped on.
+    private let startMake: String?
+
+    init(make: String? = nil, makes: [LedgerNode] = [], onSelectVehicle: ((UUID) -> Void)? = nil) {
+        self.onSelectVehicle = onSelectVehicle
+        startMake = make
+        _selectedMake = State(initialValue: make)
+        // The rows the make was tapped on: its own total and the market's 12-month move, without a second read.
+        _brandNodesCache = State(initialValue: makes)
+    }
 
     typealias Level = LedgerBrowsePath.Level
 
@@ -2289,10 +2268,13 @@ struct LedgerMapView: View {
     /// 1 = the market fits on one screen; 1.6 = it rolls out taller and scrolls at rest. Skylar is choosing (12-03).
     @AppStorage("ledger.treemap.roll") private var treemapRoll: Double = 1
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var vehicles: [LedgerVehicle] = []
     @State private var receipt: LedgerRefreshReceipt?
     @State private var familySalesData: FamilySalesData?
+    @State private var familySalesOwner: String?
+    @State private var saleGroups: LedgerSaleGroups?
     /// The chart's reader is still running after the map has drawn (see load(), .models).
     @State private var familyExtrasPending = false
     @State private var familyIndex: FamilyIndex?
@@ -2314,8 +2296,24 @@ struct LedgerMapView: View {
     private var mapComparisonEnabled: Bool { !range.isShort }
     private var mapBasis: LedgerMapScale.MapBasis { mapComparisonEnabled ? basis : .ledger }
 
+    private var familyOwner: String {
+        [selectedMake ?? "", selectedFamilyKey ?? ""].joined(separator: "/")
+    }
+
+    private var grouping: LedgerSaleGroups.Scope? {
+        guard facetAxis != .raw, let key = selectedFamilyKey, let make = selectedMake else { return nil }
+        return .init(make: make, familyKey: key, family: selectedFamilyName, axis: facetAxis, era: selectedEra)
+    }
+
+    private var currentGroups: LedgerSaleGroups? {
+        guard let grouping, saleGroups?.scope == grouping else { return nil }
+        return saleGroups
+    }
+
     private var pathKey: String {
-        [selectedMake ?? "", selectedFamilyKey ?? "", selectedModel ?? "", selectedYear.map(String.init) ?? ""].joined(separator: "/")
+        let path = [familyOwner, selectedModel ?? "", selectedYear.map(String.init) ?? ""].joined(separator: "/")
+        guard let grouping else { return path }
+        return [path, grouping.axis.rawValue, selectedFacetLabel ?? "", grouping.era ?? ""].joined(separator: "|")
     }
 
     private var identityMarksTaskKey: String {
@@ -2332,8 +2330,17 @@ struct LedgerMapView: View {
         // One bar: the path and its measure sit in the navigation bar's title slot, the view and refine controls
         // beside search, so the map starts right under the bar and runs to the bottom edge.
         VStack(spacing: 6) {
-            // The market line over the map (web: HomePage.tsx MarketLine): the drill's scope, the range zooms it.
-            if showsMarketLine {
+            if level == .models, let key = selectedFamilyKey, key != "other", presentation != .chart {
+                groupPicker
+            }
+            // The pace line stops at the family. For a subgroup the sale
+            // dots use exactly the rows in the map, including the year filter.
+            if showsMarketLine && grouping != nil {
+                if !failed, let groups = currentGroups, verticalSizeClass != .compact, !typeSize.isAccessibilitySize {
+                    selectedSalePlot(groups)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("ledger.screen")).maxY } action: { lineBottom = $0 }
+                }
+            } else if showsMarketLine {
                 MarketLineView(brand: selectedMake, familyKey: selectedMake != nil ? selectedFamilyKey : nil,
                                scopeLabel: marketLineScopeLabel, range: $range)
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("ledger.screen")).maxY } action: { lineBottom = $0 }
@@ -2343,6 +2350,9 @@ struct LedgerMapView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 6)
             .padding(.top, 2)
+            // The system owns Back at the root. Within Sales, the same position
+            // returns to the preceding selection instead of leaving the map.
+            .navigationBarBackButtonHidden(hasParent)
             .toolbar { ledgerToolbar }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .offset(x: min(backSwipeTranslation, 100) * 0.3)
@@ -2352,21 +2362,33 @@ struct LedgerMapView: View {
         .coordinateSpace(.named("ledger.screen"))
         .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .named("ledger.screen"))
             .updating($backSwipeTranslation) { [lineBottom, showsMarketLine] value, state, _ in
-                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24,
+                guard hasParent, value.startLocation.x < 24,
                       !(showsMarketLine && value.startLocation.y < lineBottom) else { return }
                 if value.translation.width > 0 && abs(value.translation.height) < value.translation.width * 0.6 {
                     state = value.translation.width
                 }
             }
             .onEnded { value in
-                guard selectedMake != nil || presentation == .chart, value.startLocation.x < 24,
+                guard hasParent, value.startLocation.x < 24,
                       !(showsMarketLine && value.startLocation.y < lineBottom) else { return }
                 let width = value.translation.width
                 guard width > 24, abs(value.translation.height) < width * 0.6,
                       width > 72 || value.predictedEndTranslation.width > 150 else { return }
                 goBack()
             })
-        .task(id: pathKey) { await load() }
+        .task(id: pathKey) {
+            // The grouped reader can complete synchronously. Clear the
+            // previous path before reading, never from a later onChange.
+            if familySalesOwner != familyOwner {
+                familySalesData = nil
+                saleGroups = nil
+                familyIndex = nil
+                familyUpcomingSupply = nil
+            }
+            nodes = []
+            vehicles = []
+            await load()
+        }
         .task(id: pathKey) {
             let requestedPath = pathKey
             guard level == .brands, brandFamilyRows.isEmpty else { return }
@@ -2376,7 +2398,6 @@ struct LedgerMapView: View {
         }
         .onChange(of: pathKey) { _, _ in
             presentation = presentation.afterDrill()
-            nodes = []; vehicles = []; loading = true
         }
         .task(id: identityMarksTaskKey) {
             let requestedIdentity = identityMarksTaskKey
@@ -2439,7 +2460,9 @@ struct LedgerMapView: View {
     @ViewBuilder private var mainContent: some View {
         if presentation == .chart {
             ScrollView {
-                if loading || familyExtrasPending {
+                if failed {
+                    NukeLoadFailed { Task { await load() } }
+                } else if loading || familyExtrasPending {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 130)
                 } else if let sales = familySalesData, !sales.sales.isEmpty {
                     familyChartAndIndexCard
@@ -2492,6 +2515,46 @@ struct LedgerMapView: View {
     }
 
     /// The line reads the cohort the map shows (all makes, a make, a make's family); not over the chart or the sale records.
+    private func selectAxis(_ axis: FamilyFacetAxis) {
+        guard axis != facetAxis else { return }
+        facetAxis = axis
+        selectedModel = nil
+        selectedFacetLabel = nil
+        selectedYear = nil
+        yearNodesCache = []
+        lineBottom = 0
+    }
+
+    private var groupPicker: some View {
+        let selection = Binding(get: { facetAxis }, set: selectAxis)
+        return Picker("Group sales by", selection: selection) {
+            ForEach(FamilyFacetAxis.allCases) { axis in
+                Text(axis == .raw ? "Models" : axis.rawValue.capitalized).tag(axis)
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 6)
+        .accessibilityIdentifier("ledger.group")
+    }
+
+    @ViewBuilder private func selectedSalePlot(_ groups: LedgerSaleGroups) -> some View {
+        let rows = groups.sales(label: selectedFacetLabel, year: selectedYear)
+        if !rows.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text([groups.scope.make, groups.scope.family, "· USD"].compactMap { $0 }.joined(separator: " "))
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(rows.count > 600 ? "Latest 600 · log scale" : "Log scale")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                FamilySaleDots(sales: rows, color: { _ in .primary }, onSelectVehicle: onSelectVehicle)
+                    .id(pathKey)
+            }
+            .padding(.horizontal, 8)
+        }
+    }
+
     private var showsMarketLine: Bool { presentation != .chart && level != .vehicles }
 
     private var marketLineScopeLabel: String {
@@ -2508,27 +2571,34 @@ struct LedgerMapView: View {
 
     // MARK: - Header & Controls
 
+    private var hasParent: Bool {
+        if let startMake, presentation != .chart, browsePath == LedgerBrowsePath(make: startMake) { return false }
+        return selectedMake != nil || presentation == .chart || (usesZoomCanvas && !zoomPath.isEmpty)
+    }
+
+    private var backTitle: String {
+        if presentation == .chart { return "Back to map" }
+        if canvasOpenedKey == pathKey { return "Back to sales map" }
+        return "Back to " + (crumbs.dropLast().last?.label ?? "Sales")
+    }
+
     /// One glass row: back, where you are (each crumb jumps there), the view and the details sheet,
     /// then the measure line with its denominator and clock.
     @ToolbarContentBuilder private var ledgerToolbar: some ToolbarContent {
+        if hasParent {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { goBack() } label: {
+                    Image(systemName: "chevron.left").font(.body.weight(.semibold))
+                }
+                .accessibilityLabel(backTitle)
+                .accessibilityIdentifier("ledger.back")
+            }
+        }
         ToolbarItem(placement: .principal) {
             let compact = verticalSizeClass == .compact
             let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
-                HStack(spacing: 0) {
-                    if selectedMake != nil || presentation == .chart || (usesZoomCanvas && !zoomPath.isEmpty) {
-                        Button { goBack() } label: {
-                            Image(systemName: "chevron.left").font(.subheadline.weight(.semibold))
-                                .frame(width: 26, height: 28)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Back")
-                        .accessibilityHint("Returns one step in the current market selection")
-                        .accessibilityIdentifier("ledger.back")
-                    }
-                    breadcrumbsBar
-                }
+                breadcrumbsBar
                 // The longest form that fits on one line at full size; the whole line is always the spoken label.
                 let forms = headerMeasureForms
                 ViewThatFits(in: .horizontal) {
@@ -2540,9 +2610,8 @@ struct LedgerMapView: View {
                 .accessibilityLabel(forms[0])
                 .accessibilityIdentifier("ledger.measure")
             }
-            // Never wider than the room between the bar's side items: a long path ("Market › Mercedes-Benz") slid
-            // under the section menu, and taps on its back chevron went there. The path folds or truncates instead.
-            .frame(maxWidth: max(140, barWidth - 242))
+            // Leave room for one navigation control on each side.
+            .frame(maxWidth: max(140, barWidth - 158))
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
@@ -2606,6 +2675,10 @@ struct LedgerMapView: View {
                         quickSwitchPills
                     }
                     .disabled(loading)
+                    if let groups = currentGroups, let data = familySalesData {
+                        Text("Grouped by model description. \(groups.eligible.count.formatted()) sales have a model year and price of $500 or more in this period. Nuke loaded \(data.sales.count.formatted()) of \(data.n.formatted()) sales from the past five years.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     if (level == .brands || level == .families) && mapComparisonEnabled {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Sales activity, 12 months").font(.headline)
@@ -2671,6 +2744,11 @@ struct LedgerMapView: View {
         if loading { return "Reading confirmed sales…" }
         if failed { return "Confirmed sales could not be read" }
         let clock = receipt?.refreshClock() ?? ""
+        if let groups = currentGroups {
+            let count = groups.sales(label: selectedFacetLabel, year: selectedYear).count
+            let partial = familySalesData?.truncated == true ? " · partial" : ""
+            return "\(count.formatted()) loaded sales · 5y $500+\(partial)"
+        }
         if level == .vehicles {
             let cap = selectedModel != nil && vehicles.count >= 200 ? " · reader limit 200" : ""
             return "\(vehicles.count.formatted()) loaded confirmed sales\(cap)\(clock)"
@@ -2726,21 +2804,14 @@ struct LedgerMapView: View {
     }
 
     private var facetedModelNodes: [LedgerNode] {
-        VehicleFacetClassifier.buildFacetNodes(
-            axis: facetAxis,
-            make: selectedMake,
-            familyLabel: selectedFamilyName,
-            baseModels: modelNodesCache,
-            salesData: familySalesData?.sales,
-            eraId: selectedEra
-        )
+        facetAxis == .raw ? modelNodesCache : currentGroups?.nodes ?? []
     }
 
     private struct Crumb { let label: String; let active: Bool; let action: () -> Void }
 
     private var crumbs: [Crumb] {
         let zoomed = selectedMake == nil && usesZoomCanvas ? zoomPath : []
-        var out = [Crumb(label: "Market", active: selectedMake == nil && zoomed.isEmpty) {
+        var out = [Crumb(label: "Sales", active: selectedMake == nil && zoomed.isEmpty) {
             if selectedMake == nil && usesZoomCanvas { zoomTarget = "" }
             applyBrowsePath(LedgerBrowsePath()); facetAxis = .raw
         }]
@@ -2866,6 +2937,7 @@ struct LedgerMapView: View {
                         let isActive = target != nil && selectedModel?.lowercased().contains(target!.lowercased()) == true
                         pillButton("\(mark.displayLabel) \(mark.eraShortLabel)", active: isActive) {
                             if let target {
+                                facetAxis = .raw
                                 if isActive {
                                     selectedModel = nil
                                     selectedFacetLabel = nil
@@ -2891,9 +2963,7 @@ struct LedgerMapView: View {
                             ForEach(FamilyFacetAxis.allCases) { axis in
                                 let activeAxis = facetAxis == axis
                                 Button {
-                                    facetAxis = axis
-                                    selectedModel = nil
-                                    selectedFacetLabel = nil
+                                    selectAxis(axis)
                                 } label: {
                                     Text(axis.label)
                                         .font(.system(.caption2, design: .monospaced, weight: .bold))
@@ -2933,7 +3003,7 @@ struct LedgerMapView: View {
 
             // 3. Generation / Era cohort pills when inside a family or model
             let eras = availableEras
-            if selectedMake != nil, (selectedFamilyName != nil || selectedModel != nil), !eras.isEmpty {
+            if selectedMake != nil, (selectedFamilyName != nil || selectedModel != nil), !eras.isEmpty || selectedEra != nil {
                 pillRow(title: "ERAS") {
                     pillButton("All Eras", active: selectedEra == nil && selectedYear == nil) {
                         selectedEra = nil
@@ -2978,6 +3048,7 @@ struct LedgerMapView: View {
     }
 
     private var availableYearNodesWithoutEra: [(year: Int, count: Int)] {
+        if let groups = currentGroups { return groups.yearsBeforeEra(label: selectedFacetLabel) }
         if !yearNodesCache.isEmpty {
             return yearNodesCache.compactMap { n in
                 guard let y = Int(n.name), y >= 1886, y <= 2100 else { return nil }
@@ -3069,12 +3140,12 @@ struct LedgerMapView: View {
     private var familyChartAndIndexCard: some View {
         if let salesData = familySalesData, !salesData.sales.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                if let ix = familyIndex {
+                if grouping == nil, let ix = familyIndex {
                     FamilyPriceReadout(index: ix, family: selectedFamilyName ?? "family models")
                 }
 
-                let activeFilterModel = facetAxis != .raw ? (selectedFacetLabel ?? selectedModel) : selectedModel
-                let scopedSales = salesData.sales.filter { s in
+                let activeFilterModel = selectedModel
+                let scopedSales = currentGroups?.sales(label: selectedFacetLabel, year: selectedYear) ?? salesData.sales.filter { s in
                     guard s.usd >= FamilySalesData.priceFloor else { return false }
                     if let m = activeFilterModel, !VehicleFacetClassifier.matchesSaleSubModel(
                         saleModel: s.model,
@@ -3109,7 +3180,7 @@ struct LedgerMapView: View {
                 }
 
                 // Upcoming supply & live finish estimates (`FamilySalesChart.tsx` #1819)
-                if let up = familyUpcomingSupply, up.counts.total > 0 {
+                if grouping == nil, let up = familyUpcomingSupply, up.counts.total > 0 {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             Text("UPCOMING \(up.counts.total.formatted())")
@@ -3246,10 +3317,7 @@ struct LedgerMapView: View {
                     FamilyEraCohort.matches(year: Int(n.name), eraId: era)
                 }
             }
-            if level == .models, facetAxis != .raw {
-                let faceted = facetedModelNodes
-                if !faceted.isEmpty { return faceted }
-            }
+            if level == .models, facetAxis != .raw { return facetedModelNodes }
             return nodes
         }()
         if level == .families {
@@ -3285,11 +3353,8 @@ struct LedgerMapView: View {
     }
 
     private func comparisonStyle(_ d: inout TreemapDatum, _ n: LedgerNode) {
-        guard mapComparisonEnabled, n.familyKey != "other", n.familyKey != "more" else { return }
-        let move = LedgerMapScale.relativeMove(n, base: baseline, allVenues: mapBasis == .ledger)
-        d.tint = LedgerMapScale.tileColor(move)
-        let text = LedgerMapScale.moveTextShort(move)
-        if !text.isEmpty { d.note = text }
+        guard mapComparisonEnabled else { return }
+        LedgerMapScale.style(&d, n, base: baseline, allVenues: mapBasis == .ledger)
     }
 
     /// The cells of the current cohort, with the part of the parent they do not reach.
@@ -3402,18 +3467,18 @@ struct LedgerMapView: View {
         case .models:
             let fk = selectedFamilyKey ?? "-"
             let (v, c) = sum()
-            let row = familyRow(fk)
+            let row = grouping == nil ? familyRow(fk) : nil
             return TreemapDatum(id: "f:\(make)|\(fk)", label: selectedFamilyName ?? fk,
                                 value: row?.0 ?? v, count: row?.1 ?? c)
         case .years:
             let (v, c) = sum()
             if let m = selectedFacetLabel ?? selectedModel {
-                let mn = modelNodesCache.first { $0.name == m } ?? familyNodesCache.first { $0.name == m && $0.familyKey == nil }
+                let mn = grouping == nil ? (modelNodesCache.first(where: { $0.name == m }) ?? familyNodesCache.first { $0.name == m && $0.familyKey == nil }) : nil
                 return TreemapDatum(id: "m:\(make)|\(selectedFamilyKey ?? "-")|\(m)", label: m,
                                     value: (mn?.usd ?? mn?.value) ?? v, count: mn?.count ?? c)
             }
             let fk = selectedFamilyKey ?? "-"
-            let row = familyRow(fk)
+            let row = grouping == nil ? familyRow(fk) : nil
             return TreemapDatum(id: "f:\(make)|\(fk)", label: selectedFamilyName ?? fk, value: row?.0 ?? v, count: row?.1 ?? c)
         case .vehicles:
             let (v, c) = sum()
@@ -3497,14 +3562,20 @@ struct LedgerMapView: View {
 
     private var vehicleList: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
-            if selectedModel != nil, vehicles.count >= 200 {
-                Text("This reader returns at most 200 confirmed sale records. The loaded list is not a complete count of this cohort.")
+            if grouping == nil, selectedModel != nil, vehicles.count >= 200 {
+                Text("Showing the first 200 sale records. More may exist.")
                     .font(.caption).foregroundStyle(.secondary)
-            } else if selectedModel == nil, let family = familySalesData {
-                Text("Five-year family sale reader: \(family.sales.count.formatted()) of \(family.n.formatted()) records loaded\(family.truncated ? " · truncated" : ""). Year and era filters apply to these rows.")
-                    .font(.caption).foregroundStyle(.secondary)
+            } else if selectedModel == nil || grouping != nil, let family = familySalesData {
+                if family.truncated {
+                    Text("\(family.sales.count.formatted()) of \(family.n.formatted()) sales in this family loaded before filtering.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let selection = selectedFacetLabel, grouping != nil {
+                    Text(selection).font(.headline).padding(.vertical, 6)
+                }
             }
-            ForEach(vehicles) { v in
+            // The same car can sell on multiple dates.
+            ForEach(vehicles, id: \.appearance) { v in
                 Group {
                     if let onSelectVehicle {
                         Button { onSelectVehicle(v.id) } label: { vehicleRowContent(v) }
@@ -3520,7 +3591,9 @@ struct LedgerMapView: View {
     }
 
     private func vehicleRowContent(_ v: LedgerVehicle) -> some View {
-        HStack(spacing: 12) {
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             if let url = v.primary_image_url.flatMap(URL.init(string:)) {
                 CachedAsyncImage(url: url, maxPixel: 256) { img in
                     img.resizable().scaledToFill()
@@ -3529,15 +3602,11 @@ struct LedgerMapView: View {
                 }
                 .frame(width: 64, height: 48)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
-            } else {
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(Color(.secondarySystemBackground))
-                    .frame(width: 64, height: 48)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(v.name)
                     .font(.footnote.weight(.medium))
-                    .lineLimit(2)
+                    .lineLimit(large ? nil : 2)
                     .multilineTextAlignment(.leading)
                 HStack(spacing: 6) {
                     if let src = v.source, !src.isEmpty {
@@ -3546,7 +3615,7 @@ struct LedgerMapView: View {
                             .foregroundStyle(.secondary)
                     }
                     if let sd = v.sale_date, !sd.isEmpty {
-                        Text(String(sd.prefix(10)))
+                        Text(MarketLineText.day(String(sd.prefix(10)), withYear: true))
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(.secondary)
                     }
@@ -3557,10 +3626,14 @@ struct LedgerMapView: View {
                     }
                 }
             }
-            Spacer(minLength: 8)
-            Text(LedgerMap.money(v.price))
-                .font(.system(.footnote, design: .monospaced).weight(.semibold))
+            if !large { Spacer(minLength: 8) }
+            if v.price.isFinite && v.price > 0 {
+                Text(v.price, format: .currency(code: "USD").precision(.fractionLength(0)))
+                    .font(.subheadline.monospacedDigit().weight(.semibold))
+                    .fixedSize(horizontal: !large, vertical: true)
+            }
         }
+        .padding(.horizontal, 8)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
     }
@@ -3602,7 +3675,7 @@ struct LedgerMapView: View {
             if total > 0 {
                 GeometryReader { geo in
                     HStack(spacing: 1) {
-                        ForEach(rows) { r in
+                        ForEach(rows.filter { $0.sales > 0 }) { r in
                             let share = CGFloat(r.sales) / CGFloat(total)
                             Rectangle()
                                 .fill(venueColor(r.house))
@@ -3812,7 +3885,7 @@ struct LedgerMapView: View {
     private func stepBack() {
         if presentation == .chart { presentation = .map; return }
         applyBrowsePath(browsePath.steppingBack())
-        facetAxis = .raw
+        if selectedFamilyKey == nil { facetAxis = .raw }
     }
 
     private func applyBrowsePath(_ path: LedgerBrowsePath) {
@@ -3827,6 +3900,32 @@ struct LedgerMapView: View {
         familyExtrasPending = false
         defer { if requestedPath == pathKey && !Task.isCancelled { loading = false } }
         do {
+            if let scope = grouping {
+                // A five-year group must not open an all-time query for a
+                // single representative model, even when only one group exists.
+                if currentGroups == nil {
+                    let source: FamilySalesData?
+                    if familySalesOwner == familyOwner, let data = familySalesData {
+                        source = data
+                    } else {
+                        source = try await LedgerMap.familySales(brand: scope.make, familyKey: scope.familyKey)
+                    }
+                    guard requestedPath == pathKey, !Task.isCancelled else { return }
+                    guard let source else { failed = true; return }
+                    let job = Task.detached(priority: .userInitiated) { LedgerSaleGroups(scope: scope, sales: source.sales) }
+                    let index = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+                    guard requestedPath == pathKey, !Task.isCancelled else { return }
+                    familySalesData = source
+                    familySalesOwner = familyOwner
+                    saleGroups = index
+                }
+                guard let groups = currentGroups else { failed = true; return }
+                let years = groups.years(label: selectedFacetLabel)
+                yearNodesCache = years
+                nodes = level == .models ? groups.nodes : level == .years ? years : []
+                vehicles = selectedYear == nil ? [] : records(groups.sales(label: selectedFacetLabel, year: selectedYear), make: scope.make)
+                return
+            }
             switch level {
             case .brands:
                 let list = try await LedgerMap.brands()
@@ -3884,6 +3983,8 @@ struct LedgerMapView: View {
                 let (sales, index, upcoming) = await (salesTask, indexTask, upcomingTask)
                 guard requestedPath == pathKey, !Task.isCancelled else { return }
                 familyExtrasPending = false
+                saleGroups = nil
+                familySalesOwner = familyOwner
                 familySalesData = sales
                 familyIndex = index
                 familyUpcomingSupply = upcoming
@@ -3904,6 +4005,8 @@ struct LedgerMapView: View {
                     if familySalesData == nil {
                         let sales = try await LedgerMap.familySales(brand: make, familyKey: fk)
                         guard requestedPath == pathKey, !Task.isCancelled else { return }
+                        familySalesOwner = familyOwner
+                        saleGroups = nil
                         familySalesData = sales
                     }
                     if familyUpcomingSupply == nil {
@@ -3927,32 +4030,38 @@ struct LedgerMapView: View {
                     if familySalesData == nil {
                         let sales = try await LedgerMap.familySales(brand: make, familyKey: fk)
                         guard requestedPath == pathKey, !Task.isCancelled else { return }
+                        familySalesOwner = familyOwner
+                        saleGroups = nil
                         familySalesData = sales
                     }
                     let fromFamily = (familySalesData?.sales ?? []).filter { $0.year == year }
-                    vehicles = fromFamily.compactMap { s in
-                        guard let uuid = UUID(uuidString: s.vehicle_id) else { return nil }
-                        let cleanModel = s.model?.components(separatedBy: " · ").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? s.model ?? selectedFamilyName
-                        let title = [s.year.map(String.init), make, cleanModel].compactMap { $0 }.joined(separator: " ")
-                        return LedgerVehicle(
-                            id: uuid,
-                            year: s.year,
-                            make: make,
-                            model: cleanModel,
-                            title: title,
-                            price: s.usd,
-                            image: nil,
-                            mileage: nil,
-                            sale_date: s.sale_date,
-                            source: s.source,
-                            url: nil
-                        )
-                    }
+                    vehicles = records(fromFamily, make: make)
                 }
                 nodes = []
             }
         } catch {
             if requestedPath == pathKey && !Task.isCancelled { failed = true }
+        }
+    }
+
+    private func records(_ sales: [FamilySalesData.Sale], make: String) -> [LedgerVehicle] {
+        sales.compactMap { s in
+            guard let uuid = UUID(uuidString: s.vehicle_id) else { return nil }
+            let cleanModel = s.model?.components(separatedBy: " · ").first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? s.model ?? selectedFamilyName
+            let title = [s.year.map(String.init), make, cleanModel].compactMap { $0 }.joined(separator: " ")
+            return LedgerVehicle(
+                id: uuid,
+                year: s.year,
+                make: make,
+                model: cleanModel,
+                title: title,
+                price: s.usd,
+                image: nil,
+                mileage: nil,
+                sale_date: s.sale_date,
+                source: s.source,
+                url: nil
+            )
         }
     }
 

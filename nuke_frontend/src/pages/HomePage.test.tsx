@@ -8,6 +8,7 @@ vi.mock('../hooks/useAuth', () => ({ useAuth: () => ({ user: null, loading: fals
 vi.mock('../hooks/useVehiclesDashboard', () => ({ useVehiclesDashboard: () => ({}) }));
 vi.mock('../components/onboarding/OnboardingSlideshow', () => ({ OnboardingSlideshow: () => null }));
 vi.mock('./market/MarketFinds', () => ({ default: () => <section aria-label="Market finds" /> }));
+vi.mock('./market/MarketDay', () => ({ default: () => <section aria-label="Today's market" /> }));
 vi.mock('./market/MarketInventory', () => ({ default: () => {
   if (fixture.pendingPanel === 'market') throw fixture.pending;
   return <div role="region" aria-label="Market screen" />;
@@ -57,11 +58,11 @@ async function navigate(url: string) {
 function screen() { return container.querySelector('[role="region"]')?.getAttribute('aria-label'); }
 
 describe('public market navigation', () => {
-  it('opens the market on arrival even when a previous session saved Garage', async () => {
+  it('opens the market without a low-ask strip even when a previous session saved Garage', async () => {
     localStorage.setItem('nuke_hub_tab_v2', 'garage');
     await render();
     expect(screen()).toBe('Market screen');
-    expect(container.querySelector('[aria-label="Market finds"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Market finds"]')).toBeNull();
     expect(container.querySelector('a[aria-current="page"]')?.textContent).toBe('Market');
   });
   it('updates the displayed screen for header navigation and history changes', async () => {
@@ -130,7 +131,7 @@ describe('map loading belongs to its current level', () => {
     await renderTreemap('tab=market&' + scope);
     expect(fixture.client.rpc).toHaveBeenCalledWith(reader, expect.any(Object));
     expect(loadingMessages()).toHaveLength(1);
-    const all = [...container.querySelectorAll<HTMLButtonElement>('button.home-map-crumb')].find(button => button.textContent === 'ALL MAKES')!;
+    const all = [...container.querySelectorAll<HTMLButtonElement>('button.home-map-crumb')].find(button => button.textContent === 'All makes')!;
     await act(async () => all.click());
     expect(window.location.search).toBe('?tab=market');
     expect(container.querySelector('button.market-tile[aria-label="Porsche"]')).not.toBeNull();
@@ -184,6 +185,20 @@ describe('composable Truck map', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Complete truck membership could not be read');
     expect(container.querySelector('button.market-tile[aria-label="Porsche"]')).toBeNull();
   });
+  it('asks a timed-out page once more, and gives up when it times out again', async () => {
+    for (const [timeouts, calls, broken] of [[1, 5, false], [2, 5, true]] as const) {
+      installTruckRead();
+      const answer = fixture.client.rpc;
+      let left = timeouts;
+      fixture.client.rpc = vi.fn((name: string, args: any) => args?.p_members && args.p_partition === 0 && left-- > 0
+        ? Promise.resolve({ data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }) : answer(name, args));
+      await renderTreemap('tab=market&make=Chevrolet&family=pickup&family_name=Truck&truck_group=drive');
+      expect(fixture.client.rpc.mock.calls.filter(([, a]: any[]) => a?.p_members)).toHaveLength(calls);
+      expect(!!container.querySelector('[role="alert"]')).toBe(broken);
+      await act(async () => root.unmount());
+      root = createRoot(container);
+    }
+  });
   it('reads representative photos only from members of the selected drivetrain', async () => {
     installTruckRead();
     const previousFrom = fixture.client.from;
@@ -231,7 +246,7 @@ describe('phone vehicle browsing', () => {
       ] }),
       treemap_years: Promise.resolve({ error: null, data: [{ name: '1974', count: 12, value: 1_200_000 }] }),
       treemap_sales: Promise.resolve({ error: null, data: [{
-        id: '1974-sale', year: 1974, make: 'Porsche', model: '911', sold_amount: 100_000,
+        id: '1974-sale', year: 1974, make: 'Porsche', model: '911', sold_amount: 100_000, cell_count: 12, cell_median: 100_000,
       }] }),
     });
   });
@@ -251,6 +266,9 @@ describe('phone vehicle browsing', () => {
     await renderTreemap();
     expect(container.querySelector('.home-phone-browse-list')).toBeNull();
     expect(container.querySelector('select[aria-label="Choose a make"]')).toBeNull();
+    expect(container.querySelector('.home-map-toolbar [aria-label="Browse display"]')).not.toBeNull();
+    expect(container.querySelectorAll('.home-phone-display')).toHaveLength(1);
+    expect(container.querySelector('.home-map-toolbar')?.textContent).not.toContain('MAKES');
     expect(container.querySelector('button[aria-pressed="true"]')?.textContent).toBe('Map');
     await click('List');
     expect(list().getAttribute('aria-label')).toBe('Browse make choices');
@@ -290,6 +308,7 @@ describe('phone vehicle browsing', () => {
     expect(fixture.client.rpc).toHaveBeenCalledWith('treemap_years', { p_source: null, p_make: 'Porsche', p_model: '911' });
     await choose('year', '1974');
     expect(fixture.client.rpc).toHaveBeenCalledWith('treemap_sales', { p_make: 'Porsche', p_model: '911', p_year: 1974 });
+    expect(container.textContent).toContain('12 sold · 1 shown');
     const sale = container.querySelector<HTMLButtonElement>('button[aria-label="Open 1974 Porsche 911"]')!;
     expect(sale).not.toBeNull();
     await act(async () => sale.click());

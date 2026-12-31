@@ -1,0 +1,99 @@
+name: St Barth iOS build
+
+# Compiles the St Barth app and runs its screen tests on every change under apps/lofficiel-concierge-ios. Until 2026-12-30
+# the app lived on a branch of its own, and one Mac was the only place it had ever been built or tested.
+#
+# macOS 26 is required: the app targets the iOS 26 SDK, which ships only with Xcode 26.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - apps/lofficiel-concierge-ios/**
+      - .github/workflows/ios-build-stbarth.yml
+  push:
+    branches: [main]
+    paths:
+      - apps/lofficiel-concierge-ios/**
+
+concurrency:
+  group: ios-build-stbarth-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: apps/lofficiel-concierge-ios
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select latest stable Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Generate the project
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          name=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          names = [d["name"] for runtime, devs in data.items() if "iOS" in runtime for d in devs if d["name"].startswith("iPhone")]
+          pick = next((n for n in names if "Pro" in n and "Max" not in n), names[0] if names else "")
+          print(pick)')
+          [ -n "$name" ] || { echo "no iPhone simulator on this runner"; exit 1; }
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "▸ simulator: $name"
+          # Start it now, so it settles while the app builds.
+          xcrun simctl boot "$name" || true
+
+      # Every test method in the folder is counted off in turn between the halves, so a new test always runs. The longest takes
+      # 132 seconds here. One that needs more than 4 minutes is stopped with a record of what the app was doing: on 2026-12-30 a
+      # frozen screen held a run for 76 minutes and said nothing.
+      - name: Build and test
+        run: |
+          set -euo pipefail
+          select=(); i=0
+          while read -r t; do
+            [ $((i % 2)) -eq ${{ matrix.half }} ] && select+=("-only-testing:LOfficiel-UITests/$t")
+            i=$((i + 1))
+          done < <(for f in UITests/*.swift; do grep -oE 'func test[A-Za-z0-9_]+' "$f" | sed "s#func #$(basename "$f" .swift)/#"; done)
+          echo "▸ ${#select[@]} of $i tests"
+          xcodebuild test \
+            -project LOfficiel-iOS.xcodeproj \
+            -scheme LOfficiel-iOS \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.name }}" \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            -resultBundlePath "$RUNNER_TEMP/ios-tests.xcresult" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 -maximum-test-execution-time-allowance 300 \
+            "${select[@]}" \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|Test Case|Executed|BUILD|TEST" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
+
+      # The screenshots are kept from every run: this app is judged by looking at it.
+      - name: Keep the pictures and the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stbarth-ios-${{ matrix.half }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/ios-tests.xcresult
+          if-no-files-found: warn
+          retention-days: 7

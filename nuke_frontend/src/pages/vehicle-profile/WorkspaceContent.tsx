@@ -1,6 +1,9 @@
 import React, { useState, useCallback, useRef } from 'react';
 import { CollapsibleWidget } from '../../components/ui/CollapsibleWidget';
 import { useVehicleProfile } from './VehicleProfileContext';
+import type { ProfileRead } from './profileDocument';
+import { classifiedAsk } from './relistedResult';
+import { isAuctionPresentation } from './buildAuctionPulse';
 import type { GalleryReadCount } from '../../components/images/ImageGallery';
 import type { GalleryAnalysisRead } from '../../components/images/ImageGallery';
 import { useAuthContext } from '../../contexts/AuthContext';
@@ -99,6 +102,7 @@ export type WorkspaceTabId = 'evidence' | 'gallery' | 'owner';
 
 /** Props that can't come from context (callbacks into VehicleProfile modals, non-context data). */
 export interface WorkspaceContentProps {
+  profileRead?: ProfileRead | null;
   referenceLibraryRefreshKey: number;
   onAddEventClick: () => void;
   onDataPointClick: (event: React.MouseEvent, dataType: string, dataValue: string, label: string) => void;
@@ -122,6 +126,7 @@ export function galleryCount(read: { shown: number; partial: boolean; failed?: b
 }
 
 const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
+  profileRead,
   referenceLibraryRefreshKey,
   onAddEventClick,
   onDataPointClick,
@@ -133,6 +138,7 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
   // All data comes from context — no more prop drilling
   const {
     vehicle,
+    auctionPulse,
     session,
     permissions,
     isRowOwner,
@@ -176,6 +182,11 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
 
   if (!vehicle) return null;
 
+  // Share the header's validated ad and read clock. While it loads, don't
+  // flash an unversioned summary above the current seller report.
+  const offer = isAuctionPresentation(auctionPulse) ? null : classifiedAsk(profileRead, vehicle);
+  const waitingForAd = profileRead === undefined && /^https:\/\/(?:www\.)?craigslist\.org\//i.test(vehicle.listing_url ?? '');
+
   const importMeta = (vehicle as any)?.import_metadata || {};
   const evidenceUrls = Array.isArray(importMeta.evidence_urls) ? importMeta.evidence_urls : [];
   const rawSources = [
@@ -192,6 +203,14 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
         .filter((u) => u.startsWith('http'))
     )
   );
+  // Signed out, use only a public, unambiguous auction URL already on this profile.
+  const publicCarsBids = dataSources.filter(url => /^https:\/\/carsandbids\.com\/auctions\/[A-Za-z0-9]+(?:\/[-a-zA-Z0-9_]+)?\/?$/.test(url));
+  // Older discovery URLs lowercased the auction ID. Only link the case-preserving
+  // event when it also agrees with the current profile, never a folded URL alone.
+  const eventUrl = auctionPulse?.listing_url;
+  const eventLot = eventUrl?.match(/^https:\/\/carsandbids\.com\/auctions\/([A-Za-z0-9]+)(?:\/[-a-zA-Z0-9_]+)?\/?$/)?.[1];
+  const carsBidsUrl = readNow?.carsBidsUrl || (readNow?.carsBidsMedia && eventLot && publicCarsBids.length === 1 &&
+    publicCarsBids[0].split('/')[4].toLowerCase() === eventLot.toLowerCase() ? eventUrl : null);
   const sourceLabel = (url: string) => {
     try {
       const parsed = new URL(url);
@@ -221,8 +240,8 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
           {/* Read the retained seller account before tools or requests for more data.
               The description card owns its disclosure and empty-state guard. */}
           <React.Suspense fallback={null}>
-            <VehicleDescriptionCard vehicleId={vehicle.id} initialDescription={vehicle.description}
-              isEditable={canEdit} onUpdate={() => {}} />
+            <VehicleDescriptionCard key={vehicle.id} vehicleId={vehicle.id} initialDescription={vehicle.description}
+              offer={offer} waitingForAd={waitingForAd} isEditable={canEdit} onUpdate={() => {}} />
           </React.Suspense>
 
           <React.Suspense fallback={null}>
@@ -451,7 +470,7 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
 
           {/* Reference Library — component handles its own CollapsibleWidget + null guard */}
           <React.Suspense fallback={null}>
-            <VehicleReferenceLibrary vehicleId={vehicle.id} userId={session?.user?.id} year={vehicle.year} make={vehicle.make} series={(vehicle as any).series} model={vehicle.model} bodyStyle={(vehicle as any).body_style} refreshKey={referenceLibraryRefreshKey} onUploadComplete={() => { reloadVehicle(); onSetReferenceLibraryRefreshKey((v) => v + 1); }} />
+            <VehicleReferenceLibrary key={`${vehicle.id}:${vehicle.year ?? 'unknown'}`} vehicleId={vehicle.id} userId={session?.user?.id} year={vehicle.year} make={vehicle.make} series={(vehicle as any).series} model={vehicle.model} bodyStyle={(vehicle as any).body_style} refreshKey={referenceLibraryRefreshKey} onUploadComplete={() => { reloadVehicle(); onSetReferenceLibraryRefreshKey((v) => v + 1); }} />
           </React.Suspense>
 
           {/* Data Sources — only render if sources exist */}
@@ -518,6 +537,9 @@ const WorkspaceContent: React.FC<WorkspaceContentProps> = ({
             <div className="widget__header-left">
               <span className="widget__label">Images</span>
               <span className="widget__count">{galleryCountText}</span>
+              {carsBidsUrl ? <a className="gallery-auction-source" href={carsBidsUrl}
+                target="_blank" rel="noopener noreferrer" aria-label="View original Cars & Bids auction">Cars &amp; Bids ↗</a>
+                : readNow?.carsBidsMedia && <span className="widget__count">Cars &amp; Bids</span>}
               {galleryFilter && <button type="button" className="gallery-filter-clear" onClick={() => setGalleryFilter(null)}>Clear filter</button>}
             </div>
             <div className="widget__controls">

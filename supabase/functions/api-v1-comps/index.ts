@@ -17,7 +17,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { corsHeaders } from "../_shared/cors.ts";
-import { authenticateRequest } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, reportUsage } from "../_shared/apiUsage.ts";
 
 // Extend shared CORS with x-api-key header needed for this endpoint
 const headers = {
@@ -26,6 +26,8 @@ const headers = {
     "authorization, x-client-info, apikey, content-type, x-api-key",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
+
+const RPC_TIMEOUT_MS = 9000;
 
 function jsonResponse(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -60,7 +62,7 @@ function platformLabel(source: string | null): string {
   return PLATFORM_LABELS[key] || PLATFORM_LABELS[source.toLowerCase()] || source;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers });
   }
@@ -175,7 +177,10 @@ Deno.serve(async (req) => {
           apikey: supabaseKey,
         },
         body: JSON.stringify(rpcBody),
-        signal: AbortSignal.timeout(5000),
+        // The reader's own statement_timeout is 10 s; give it that budget less the edge overhead.
+        // A 5 s abort here returned HTTP 500 for every cold cohort (2026-12-17, function logs:
+        // "TimeoutError: Signal timed out").
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
       },
     );
 
@@ -251,7 +256,14 @@ Deno.serve(async (req) => {
       },
     });
   } catch (err) {
+    if (err instanceof DOMException && err.name === "TimeoutError") {
+      console.error("Comps API timeout after", RPC_TIMEOUT_MS, "ms");
+      return jsonResponse(
+        { error: "Comparable sales lookup timed out; retry, or narrow by model and year", retryable: true },
+        504,
+      );
+    }
     console.error("Comps API error:", err);
     return jsonResponse({ error: "Internal server error" }, 500);
   }
-});
+}));

@@ -182,7 +182,7 @@ enum VisionRejectUpload {
     /// Reuses the existing `app_events` table (same insert SyncEngine's pass report uses).
     @discardableResult
     static func uploadIfEnabled(log: VisionDecisionLog = .shared) async -> Int {
-        guard isEnabled else { return 0 }
+        guard isEnabled, await PhotoSharing.shared.allowsLibrary() else { return 0 }
         let items = payload(log.records())
         guard !items.isEmpty else { return 0 }
         struct Row: Encodable { let event: String; let props: Props; let user_id: String?; let path: String }

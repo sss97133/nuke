@@ -60,7 +60,7 @@ const FAKE_SUPABASE_JS = `exports.createClient = () => ({
     then: (res, rej) => Promise.resolve({ data: [], error: null }).then(res, rej) }; return b; },
 });`;
 
-async function withStandIns(frameNames, fn, { sips = true, claude = true, config = { enabled: true, user_ids: [OWNER] }, tiers = TIERS, failFirstReceipt = false, statusFrames = [], deepFrames = [], keyedFrames = [], rows = {}, standing = {}, own = {}, projections = {}, extraArgs = [], supabaseJs = false, failClaims = [], failClaimsAfter = {}, oldCli = false, queued = 0, readLastHour = 0, unclaim = [], env: extraEnv = {} } = {}) {
+async function withStandIns(frameNames, fn, { sips = true, claude = true, config = { enabled: true, user_ids: [OWNER] }, tiers = TIERS, failFirstReceipt = false, readingOn = true, statusFrames = [], deepFrames = [], keyedFrames = [], rows = {}, standing = {}, own = {}, projections = {}, extraArgs = [], supabaseJs = false, failClaims = [], failClaimsAfter = {}, oldCli = false, queued = 0, readLastHour = 0, unclaim = [], env: extraEnv = {} } = {}) {
   const calls = { claimChecks: [], receipts: [], claims: [], readings: [], status: [], receiptAttempts: 0, snapshots: [], snapshotQueries: [], standing: [], own: [], projected: [], tiers: 0, probes: [], prompts: 0 };
   const cursor = {};   // each stage hands out its photos once, at most p_limit a call, like the database
   const claimCount = {};
@@ -128,11 +128,12 @@ async function withStandIns(frameNames, fn, { sips = true, claude = true, config
         calls.probes.push(decodeURIComponent(req.url));
         return queued === 'error' ? json(503, { code: 'PGRST002' }) : json(200, Array.from({ length: queued }, (_, i) => ({ id: i + 1 })));
       }
+      if (req.url === '/rest/v1/rpc/photo_reading_on') return json(200, readingOn);
       if (req.url === '/rest/v1/rpc/claim_image_stage_work') {
         const claim = JSON.parse(data); calls.claims.push(claim);
         claimCount[claim.p_stage] = (claimCount[claim.p_stage] ?? 0) + 1;
         if (failClaims.includes(claim.p_stage) || claimCount[claim.p_stage] > (failClaimsAfter[claim.p_stage] ?? Infinity)) return json(404, { code: 'PGRST202', message: 'Could not find the function' });
-        const names = claim.p_stage === 'deep_reading' ? deepFrames : claim.p_stage === 'keyed_values' ? keyedFrames : frameNames;
+        const names = claim.p_stage === 'deep_reading' ? deepFrames : claim.p_stage === 'keyed_values' ? keyedFrames : claim.p_stage === 'photo_work' ? [] : frameNames;
         const from = cursor[claim.p_stage] ?? 0, take = names.slice(from, from + claim.p_limit); cursor[claim.p_stage] = from + take.length;
         take.forEach((n, i) => { held[`${claim.p_stage}:${from + i + 1}`] = n; });
         return json(200, take.map((n, i) => ({ work_id: from + i + 1, image_id: n, image_url: n.includes('no-url') ? '' : `http://127.0.0.1:${port}/img/${n}`, user_id: OWNER, vehicle_id: claim.p_stage === 'classifier' ? null : '00000000-0000-4000-8000-0000000000cc', lane: 'live', reason: 'missing', target_version: 1 })));
@@ -296,11 +297,11 @@ test('every model call starts lean and asks for the exact model id', async () =>
 test('a database without the new stages: both claim nothing, the fire is clean, and the heartbeat reading keeps its shape', async () => {
   await withStandIns(['a-ok.jpg'], ({ calls, summary, result }) => {
     assert.equal(result.code, 0);
-    assert.deepEqual(calls.claims.map((c) => [c.p_stage, c.p_limit]), [['classifier', 20], ['deep_reading', 2], ['keyed_values', 25]],
-      'first reads, then deep readings (default 20, claimed 2 x concurrency a call), then keyed values (default 60, claimed 25 a call)');
+    assert.deepEqual(calls.claims.map((c) => [c.p_stage, c.p_limit]), [['classifier', 20], ['photo_work', 2], ['deep_reading', 2], ['keyed_values', 25]],
+      'first reads, then work readings (default 10), then deep readings (default 20, claimed 2 x concurrency a call), then keyed values (default 60, claimed 25 a call)');
     assert.deepEqual([summary.frames, summary.accepted, summary.receipts, summary.stopped], [1, 1, 1, null], 'the existing top-level fields keep their meaning');
-    assert.deepEqual(Object.keys(summary.stages), ['deep_reading', 'keyed_values']);
-    for (const stage of ['deep_reading', 'keyed_values']) {
+    assert.deepEqual(Object.keys(summary.stages), ['photo_work', 'deep_reading', 'keyed_values']);
+    for (const stage of ['photo_work', 'deep_reading', 'keyed_values']) {
       const s = summary.stages[stage];
       assert.deepEqual([s.claimed, s.started, s.receipts, s.receipt_errors, s.claim_error, s.skipped, s.stopped], [0, 0, 0, 0, null, null, null], `${stage}: a quiet no-op`);
     }
@@ -477,4 +478,11 @@ test('a CLI that cannot start lean keeps the first reads as they were and waits 
     assert.ok(!calls.claims.some((c) => c.p_stage === 'deep_reading'), 'no deep reading is claimed that cannot be read');
     assert.ok(calls.claims.some((c) => c.p_stage === 'keyed_values'), 'keyed values need no model');
   }, { oldCli: true });
+});
+
+test('the person\'s switch off: a fire starts no first read, however many wait', async () => {
+  await withStandIns(['a-ok.jpg'], ({ calls, summary }) => {
+    assert.equal(summary.start, 0);
+    assert.deepEqual([calls.claims.length, calls.prompts, calls.receipts.length], [0, 0, 0]);
+  }, { extraArgs: ['--probe'], queued: 3, readLastHour: 12, readingOn: false });
 });

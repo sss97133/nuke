@@ -54,7 +54,6 @@ export const buildVehicleTextSearchOrFilter = (args: {
     return [
       `make.ilike.%${term}%`,
       `model.ilike.%${term}%`,
-      `description.ilike.%${term}%`,
       `notes.ilike.%${term}%`,
       `vin.ilike.%${term}%`,
       `color.ilike.%${term}%`,

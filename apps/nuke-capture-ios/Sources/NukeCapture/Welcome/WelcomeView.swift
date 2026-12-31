@@ -3,7 +3,7 @@
 //
 // Behind it is a real lot from the same public reads Explore uses (WelcomePhotos), with its own record on glass:
 // source mark, clock, title, bid. The input takes a listing link or a VIN through the search door the web uses
-// (universal-search detects both) and opens that car's page. Below: Sign in with Apple, Look around (Explore
+// (universal-search detects both) and opens that car's page. Below: Sign in with Apple, View market (browse
 // signed out) and email. No marketing copy, no scrim: Apple's glass carries the text over the photo.
 
 import AuthenticationServices
@@ -26,7 +26,7 @@ enum WelcomeLookup: Equatable {
     var message: String? {
         switch self {
         case .vehicle: return nil
-        case .notFound: return "That car isn't on Nuke yet."
+        case .notFound: return "That car isn't on Nuke yet. Sign in to add it."
         case .failed: return "Couldn't search right now. Try again."
         }
     }
@@ -98,7 +98,7 @@ struct WelcomeView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 14)
             .frame(minHeight: 40)
-            .glassEffect(.regular, in: .capsule)
+            .nukePlate(in: Capsule(), onPhoto: true)
             .padding(.top, 8)
             .accessibilityAddTraits(.isHeader)
     }
@@ -108,7 +108,7 @@ struct WelcomeView: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    if let url = lot.sourceLogoURL { NukeSourceLogo(url: url, name: lot.source) } else { NukePill(text: lot.source) }
+                    if let url = lot.sourceLogoURL { NukeSourceLogo(url: url, name: lot.source, ground: .dark) } else { NukePill(text: lot.source) }
                     if lot.kind == .live, let left = lot.timeLeft(now: context.date) {
                         Label(left, systemImage: "clock")
                             .font(.subheadline.monospacedDigit().weight(.semibold))
@@ -128,7 +128,7 @@ struct WelcomeView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassEffect(.regular, in: .rect)
+            .nukePlate(in: Rectangle(), onPhoto: true)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("welcome.lot")
@@ -167,7 +167,7 @@ struct WelcomeView: View {
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 54)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffect(.regular.interactive(), in: .capsule) // glass-control: sign-in button
             if let lookupMessage {
                 Text(lookupMessage)
                     .font(.footnote.weight(.semibold))
@@ -187,6 +187,7 @@ struct WelcomeView: View {
         looking = false
         let outcome = WelcomeLookup.outcome(response, query: text)
         lookupMessage = outcome.message
+        if outcome == .notFound { UserDefaults.standard.set(text, forKey: StartCar.pendingTextKey) }
         if case .vehicle(let id) = outcome {
             inputFocused = false
             openVehicle = WelcomeVehicle(id: id)
@@ -205,7 +206,7 @@ struct WelcomeView: View {
                     .multilineTextAlignment(.center)
                     .padding(12)
                     .frame(maxWidth: .infinity)
-                    .glassEffect(.regular.tint(.red), in: .rect)
+                    .background(.red, in: .rect)
                     .accessibilityIdentifier("welcome.error")
             }
 
@@ -233,13 +234,13 @@ struct WelcomeView: View {
                     welcomeSeen = true
                     exploreMode = true
                 } label: {
-                    Text("Look around")
+                    Text("View market")
                         .font(.headline)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 18)
                         .frame(minHeight: 48)
                 }
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular.interactive(), in: .capsule) // glass-control: sign-in button
                 .disabled(isWorking)
                 .accessibilityIdentifier("welcome.lookAround")
                 Spacer()
@@ -252,7 +253,7 @@ struct WelcomeView: View {
                         .padding(.horizontal, 18)
                         .frame(minHeight: 48)
                 }
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular.interactive(), in: .capsule) // glass-control: sign-in button
                 .disabled(isWorking)
                 .accessibilityIdentifier("welcome.email")
             }

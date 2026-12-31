@@ -8,7 +8,7 @@
 set -euo pipefail
 contract=supabase/sql/test_job_loop_replay.sql
 start=20261019005027
-pattern='(work_order|work_resource|quote|offer|job_|inspection|contact_broker|provider_|signature|facilit|account_link|actor_link|requirement|evidence_attach|invoice|completion|cosign|vouch|change_order|post_work|start_work|listing_work_plan)'
+pattern='(work_order|work_resource|quote|offers?[_.]|job_|inspection|contact_broker|provider_|signature|facilit|account_link|actor_link|requirement|evidence_attach|invoice|completion|cosign|vouch|change_order|post_work|start_work|listing_work_plan)'
 replayed=$(grep -E '^\\ir \.\./migrations/' "$contract" | sed 's#.*/##')
 for f in $(ls supabase/migrations | awk -v s="$start" '$0 >= s' | grep -E "$pattern" || true); do
   grep -qF "migrations/$f" "$contract" || echo "missing $f"

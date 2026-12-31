@@ -20,8 +20,9 @@ import { promisify } from 'node:util';
 import { mkdtempSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { inputFingerprint, receiptForResult, recordStageReceipt } from './stage-queue.mjs';
-import { DEFAULT_MODEL, claudePrint, deepChildEnv, leanClaudeArgs } from './deep-stage.mjs';
+import { inputFingerprint, photoReadingOn, receiptForResult, recordStageReceipt } from './stage-queue.mjs';
+import { previousReading } from './reader-heartbeat.mjs';
+import { DEFAULT_MODEL, claudePrint, cliStats, deepChildEnv, leanClaudeArgs } from './deep-stage.mjs';
 const run = promisify(execFile);
 
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) => a.startsWith('--') ? [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? true : all[i + 1]] : []).filter(Boolean));
@@ -86,17 +87,65 @@ async function toLand() {
   try { return await rest(`capture_document_pages_to_land?select=image_id,vehicle_id,basis,doc_type&user_id=eq.${OWNER}&order=page_at&limit=200`); }
   catch (e) { console.error(`to-land view unavailable: ${e.message}`); return []; }
 }
+// A full pass reads the scan metadata of the owner's whole library (17.5 s on average, 2026-12-24), so it runs every
+// FULL_EVERY_MS. Between two of them the pass reads what the ledger says was classified since the last full one: the
+// classifier's receipt is written after classification.v2, whatever the photo's age (index stage + observed_at). Frames
+// found and still without a page travel by id. Both are kept on the reader's heartbeat row, so they outlive a restart;
+// no row, or one without them, means a full pass. A full pass also finds what leaves no receipt: a hold lifted, a new URL.
+const FULL_EVERY_MS = 6 * 3600_000, FULL_OVERDUE_MS = 24 * 3600_000, OVERLAP_MS = 3600_000, WAITING_MAX = 200, RECENT_MAX = 1000;
+const FRAME = 'id,vehicle_id,image_url,file_name,taken_at,ai_scan_metadata->classification->v2->>document_type';
+const DOCUMENT = 'or=(ai_scan_metadata->classification->v2->>document_type.not.is.null,ai_scan_metadata->>route_result.like.receipt-photo-ocr*)';
+const previous = await previousReading({ url: URL_, key: KEY, name: 'subscription-document-reader' });
+const memory = {
+  full_pass_at: Date.parse(previous?.full_pass_at) <= Date.now() ? previous.full_pass_at : null,
+  waiting_ids: Array.isArray(previous?.waiting_ids) ? previous.waiting_ids.map(String).slice(0, WAITING_MAX) : [],
+};
+async function fullList() {
+  const typed = await rest(`vehicle_images?select=${FRAME}&user_id=eq.${OWNER}&ai_scan_metadata->classification->v2->>document_type=not.is.null&${HOLDS}&order=taken_at.desc.nullslast&limit=2000`);
+  const routed = await rest(`vehicle_images?select=id,vehicle_id,image_url,file_name,taken_at&user_id=eq.${OWNER}&ai_scan_metadata->>route_result=like.receipt-photo-ocr*&${HOLDS}&order=taken_at.desc.nullslast&limit=2000`);
+  return [...typed, ...routed];
+}
+// null when the answer may be cut short: the caller then takes a full pass
+async function recentList() {
+  const since = new Date(Date.parse(memory.full_pass_at) - OVERLAP_MS).toISOString();
+  const embedded = [`user_id=eq.${OWNER}`, DOCUMENT, ...HOLDS.split('&')].map((f) => `vehicle_images.${f}`).join('&');
+  const rows = await rest(`image_stage_receipts?select=observed_at,vehicle_images!inner(${FRAME})&stage=eq.classifier&outcome=eq.succeeded&observed_at=gte.${since}&${embedded}&order=observed_at.desc&limit=${RECENT_MAX}`);
+  if (rows.length >= RECENT_MAX) return null;
+  const waiting = memory.waiting_ids.length ? await rest(`vehicle_images?select=${FRAME}&id=in.(${memory.waiting_ids.join(',')})&user_id=eq.${OWNER}&${DOCUMENT}&${HOLDS}`) : [];
+  return [...waiting, ...rows.map((r) => r.vehicle_images)];
+}
+async function candidates() {
+  const startedAt = new Date().toISOString();
+  const age = memory.full_pass_at ? Date.now() - Date.parse(memory.full_pass_at) : Infinity;
+  if (age < FULL_EVERY_MS) {
+    // a failed routine read takes the full pass: failing here would post no heartbeat and replay the same memory
+    const found = await recentList().catch((e) => { console.error(`recent read failed, taking a full pass: ${String(e.message || e).slice(0, 160)}`); return null; });
+    if (found) return { found, full: false, startedAt };
+  }
+  try { return { found: await fullList(), full: true, startedAt }; }
+  catch (e) {
+    // A timed-out full pass costs this fire only the catch-up, and the next fire tries it again. A day without one fails.
+    const found = age >= FULL_EVERY_MS && age < FULL_OVERDUE_MS ? await recentList() : null;
+    if (!found) throw e;
+    console.error(`full pass failed, read recent work only: ${String(e.message || e).slice(0, 160)}`);
+    return { found, full: false, startedAt };
+  }
+}
 async function worklist() {
   const done = new Set((await rest(`capture_document_pages?select=image_id&user_id=eq.${OWNER}&revoked_at=is.null&limit=5000`)).map((r) => r.image_id));
   const blocked = await blockedInputs();
-  const typed = await rest(`vehicle_images?select=id,vehicle_id,image_url,file_name,taken_at,ai_scan_metadata->classification->v2->>document_type&user_id=eq.${OWNER}&ai_scan_metadata->classification->v2->>document_type=not.is.null&${HOLDS}&order=taken_at.desc.nullslast&limit=2000`);
-  const routed = await rest(`vehicle_images?select=id,vehicle_id,image_url,file_name,taken_at&user_id=eq.${OWNER}&ai_scan_metadata->>route_result=like.receipt-photo-ocr*&${HOLDS}&order=taken_at.desc.nullslast&limit=2000`);
+  const { found, full, startedAt } = await candidates();
   const byId = new Map();
-  for (const f of [...typed, ...routed]) {
+  for (const f of found) {
     if (!f.image_url || done.has(f.id)) continue;
     if (blocked.has(f.id) && blocked.get(f.id) === inputFingerprint(f.image_url, md5)) continue;  // same unreachable URL as before
     byId.set(f.id, f);
   }
+  // What this pass found is named for the next one, which drops the frames that got a page meanwhile. A full pass counts
+  // as done only when every frame it found is named; otherwise the next pass is full again.
+  const ids = [...byId.keys()];
+  if (full && ids.length <= WAITING_MAX) memory.full_pass_at = startedAt;
+  memory.waiting_ids = ids.slice(0, WAITING_MAX);
   return [...byId.values()].slice(0, limit);
 }
 
@@ -133,7 +182,7 @@ async function readFile(id, raw, ext, dir, signal) {
   let outer; try { outer = JSON.parse(stdout); } catch { throw Object.assign(new Error('no JSON in the reader output'), { invalidOutput: true }); }
   if (outer.is_error) throw Object.assign(new Error(`reader error: ${String(outer.result ?? '').slice(0, 200)}`), { apiStatus: outer.api_error_status ?? null });
   const extraction = parseResult(outer.result);
-  return { extraction, duration_ms: outer.duration_ms, usage_cost: outer.total_cost_usd };
+  return { extraction, duration_ms: outer.duration_ms, usage_cost: outer.total_cost_usd, stats: cliStats(outer, Math.round((outer.duration_ms ?? 0) / 100) / 10) };
 }
 
 async function land(f, extraction) {
@@ -176,11 +225,14 @@ async function withDeadline(work, ms) {
   try { return await Promise.race([work(ctl.signal), expired]); } finally { clearTimeout(timer); }
 }
 
-const frames = await worklist();
+// The person's switch. This reader picks its own photos, so it asks. Off, or no answer: nothing is read on their plan this
+// fire; pages read earlier still land below, which uses no model.
+const readingOn = await photoReadingOn(rpc, OWNER).catch((e) => { console.error(`photo reading switch unavailable, reading nothing: ${String(e.message || e).slice(0, 120)}`); return false; });
+const frames = readingOn ? await worklist() : [];
 console.error(`${frames.length} document frames to read for ${OWNER} (model ${model}, concurrency ${conc})${dry ? ' [dry run]' : ''}`);
 // error_classes: why frames failed, in the frame reader's fixed vocabulary (never reader text), so the heartbeat row
 // says what is wrong without anyone opening the log on the Mac.
-const out = []; const summary = { frames: frames.length, read: 0, page: 0, landed: 0, waiting_no_vehicle: 0, vehicle_document: 0, errors: 0, error_classes: {}, receipts: 0, receipt_errors: 0, stopped: null, by_type: {}, read_seconds: 0 };
+const out = []; const summary = { frames: frames.length, read: 0, page: 0, landed: 0, waiting_no_vehicle: 0, vehicle_document: 0, errors: 0, error_classes: {}, receipts: 0, receipt_errors: 0, stopped: null, by_type: {}, read_seconds: 0, ...memory };
 let stop = false;
 if (Number.isFinite(deadlineAt) && deadlineAt > 0) {
   setTimeout(() => {
@@ -223,7 +275,7 @@ if (!dry) {
       // A directory of its own for this page: the Read rule covers that directory only, and two pages are read side by side.
       const own = realpathSync(mkdtempSync(join(dir, 'page_')));
       try {
-        const { extraction, duration_ms } = await readFrame(f, own);
+        const { extraction, duration_ms, stats } = await readFrame(f, own);
         summary.read++; summary.read_seconds += Math.round((duration_ms || (Date.now() - t0)) / 1000);
         const res = await land(f, extraction);
         out.push({ image_id: f.id, vehicle_id: f.vehicle_id, document_type: extraction.document_type, ...res });
@@ -233,7 +285,7 @@ if (!dry) {
         else if (/vehicle document/.test(res.reason || '')) summary.vehicle_document++;
         if (res.error || res.http >= 400) summary.errors++;
         const t = extraction.document_type || '-'; summary.by_type[t] = (summary.by_type[t] || 0) + 1;
-        await settle(f, { orchestrator: { http: res.http, success: !res.error && res.http < 400, error_class: res.error ? 'document_route_error' : undefined }, image_type: t });
+        await settle(f, { orchestrator: { http: res.http, success: !res.error && res.http < 400, error_class: res.error ? 'document_route_error' : undefined }, image_type: t, reads: [stats] });
         console.error(`${f.id} ${t} ${res.http} ${res.landed ? 'landed ' + res.receipt_id : (res.reason || res.error || '')}`);
       } catch (e) {
         summary.errors++; out.push({ image_id: f.id, error: String(e.message || e).slice(0, 300) });
@@ -245,7 +297,7 @@ if (!dry) {
   await Promise.all(Array.from({ length: Math.max(1, conc) }, worker));
   // Held receipts: read the receipt's own paper and store the reading beside the old one (receipt_record_reread). The
   // itemise fold (cron :17) then decides again from it; nothing here writes a line.
-  const listed = stop ? [] : await rereadList();
+  const listed = stop || !readingOn ? [] : await rereadList();
   const held = localRereads ? listed : listed.filter((w) => w.source_kind === 'storage');
   Object.assign(summary, { rereads: held.length, reread_stored: 0, reread_refused: 0, reread_errors: 0, reread_skipped_local: listed.length - held.length });
   for (const w of held) {

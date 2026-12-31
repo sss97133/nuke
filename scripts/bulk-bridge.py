@@ -93,8 +93,9 @@ def main():
         else:
             cur.execute("""
                 INSERT INTO condition_taxonomy
-                    (canonical_key, domain, descriptor_type, display_label, taxonomy_version)
-                VALUES (%s, %s, 'state', %s, 'v2_2026_03')
+                    (canonical_key, domain, descriptor_type, display_label, taxonomy_version, provenance_kind, provenance_ref)
+                VALUES (%s, %s, 'state', %s, 'v2_2026_03', 'generated',
+                        'generated_by:scripts/bulk-bridge.py@3c657beeb baseline descriptor created when missing')
                 ON CONFLICT (canonical_key) DO NOTHING
                 RETURNING descriptor_id
             """, (key, domain, f"{domain.title()} Assessed Baseline"))

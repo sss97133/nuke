@@ -6,7 +6,7 @@
 import { supabase } from '../lib/supabase';
 
 // The candidate fields a duplicate review compares (a select('*') on vehicles is not granted).
-const DEDUP_COLUMNS = 'id, vin, year, make, model, trim, color, mileage, current_value, sale_price, description, notes, user_id, uploaded_by, is_public, created_at, primary_image_url';
+const DEDUP_COLUMNS = 'id, vin, year, make, model, trim, color, mileage, current_value, sale_price, notes, user_id, uploaded_by, is_public, created_at, primary_image_url';
 
 interface DuplicateMatch {
 

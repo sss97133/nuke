@@ -377,7 +377,7 @@ Deno.serve(async (req: Request) => {
     results.identity_location = parseMemberLocation(bodyHtml);
     if (results.identity_location && write_location && externalIdentityId) {
       try {
-        await writeObservation(supabase, {
+        await writeObservation(supabase, { writer: "extract-bat-profile-vehicles",
           subjectType: 'external_identity',
           subjectId: externalIdentityId,
           source: { platform: 'bat', url: profileUrl, trustScore: 0.9 },
@@ -528,7 +528,7 @@ Deno.serve(async (req: Request) => {
               if (data.model) obsFields.model = data.model;
               if (data.vin) obsFields.vin = data.vin;
               if (data.sale_price) obsFields.sale_price = data.sale_price;
-              writeObservation(supabase, {
+              writeObservation(supabase, { writer: "extract-bat-profile-vehicles",
                 vehicleId,
                 source: { platform: "bat", url: listingUrl, trustScore: 0.85 },
                 fields: obsFields,

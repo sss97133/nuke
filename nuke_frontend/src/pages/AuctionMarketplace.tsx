@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { publicFact, publicIdentity, publicSourceFavicon, publicSourceName, publicTimeLeft } from '../lib/publicCopy';
 import { useIsPublicViewer } from '../lib/publicCopy/useIsPublicViewer';
 import { resolveCurrencyCode } from '../utils/currency';
+import { openUntilMs, SALE_DAY_MS, saleDayOf, saleDayText, type SaleDayRule } from '../lib/saleDay';
 import '../styles/unified-design-system.css';
 import '../styles/auction-card.css';
 import { AuctionFlow } from './market/AuctionFlow';
@@ -13,7 +14,7 @@ import { optimizeImageUrl } from '../lib/imageOptimizer';
 
 const AUCTION_PLATFORMS = [
   'bat', 'cars_and_bids', 'collecting_cars', 'broad_arrow',
-  'rmsothebys', 'gooding', 'sbx', 'barrettjackson', 'mecum', 'ebay_motors', 'pcarmarket', 'purplewave',
+  'rm-sothebys', 'rmsothebys', 'bonhams', 'hagerty', 'gooding', 'sbx', 'barrettjackson', 'mecum', 'ebay_motors', 'pcarmarket', 'purplewave',
 ] as const;
 
 // vehicle_events has no reserve or currency columns; they live in metadata and are read by path, so the photo
@@ -36,11 +37,37 @@ const PLATFORM_LABELS: Record<string, string> = {
   collecting_cars: 'CC',
   broad_arrow: 'BA',
   rmsothebys: 'RM',
+  'rm-sothebys': 'RM',
+  bonhams: 'BONHAMS',
+  hagerty: 'HAGERTY',
   gooding: 'GOODING',
   sbx: 'SBX',
   barrettjackson: 'B-J',
   mecum: 'MECUM',
 };
+
+const PAGE_ROWS = 1000;
+/**
+ * Every row of an ordered read, 1,000 at a time: the first page alone, then three at once until one comes back short.
+ * The board stopped at 3,000 rows and dropped 1,881 of the lots inside its own 60 days (2026-12-20). A page that fails
+ * ends the list there, so what is shown has no gap in its order.
+ */
+export async function readEveryPage<T>(
+  read: (from: number, to: number) => PromiseLike<{ data: T[] | null }>, maxPages = 10,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let next = 0; next < maxPages;) {
+    const batch = Array.from({ length: Math.min(next === 0 ? 1 : 3, maxPages - next) }, (_, i) => (next + i) * PAGE_ROWS);
+    const pages = await Promise.all(batch.map((from) => read(from, from + PAGE_ROWS - 1)));
+    for (const { data } of pages) {
+      if (!data) return rows;
+      rows.push(...data);
+      if (data.length < PAGE_ROWS) return rows;
+    }
+    next += batch.length;
+  }
+  return rows;
+}
 
 const RECENT_AUCTION_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -58,6 +85,8 @@ export interface MarketplaceAuction {
   platform: string;
   source_url: string | null;
   end_time: string | null;
+  /** Set when the house gave a sale day and no hour: end_time then orders the lot but is not a closing time. */
+  sale_day?: string | null;
   current_price_cents: number | null;
   currency_code: string | null;
   bid_count: number | null;
@@ -97,7 +126,8 @@ export function mergeMarketplaceAuctions(eventAuctions: MarketplaceAuction[], bo
         vehicle: { id:a.id, year:a.year ?? 0, make:a.make, model:a.model ?? '', trim:old?.vehicle.trim ?? null, mileage:old?.vehicle.mileage ?? null, primary_image_url:a.imageUrl } };
     });
     return [...eventAuctions.filter(a => {
-      if (a.end_time && Date.parse(a.end_time) <= nowTick) return false;
+      const openUntil = openUntilMs(a.end_time, a.sale_day);
+      if (openUntil !== null && openUntil <= nowTick) return false;
       if (!owned.has(a.platform)) return true;
       // A canonical vehicle board is not an inventory census of independently captured episodes.
       // Retain freshly witnessed eBay/PW episodes even when that board has no equivalent lot.
@@ -183,20 +213,37 @@ export default function AuctionMarketplace() {
       // 1. External auctions from vehicle_events — real auction platforms only. A lot is live while its end time
       // is ahead: event_status 'active' alone also matched 2,924 BaT lots that ended without a status update
       // (2026-10-14). PostgREST returns at most 1,000 rows a request, so page by end time.
-      const events: any[] = [];
-      for (let from = 0; from < 3000; from += 1000) {
-        const { data: page } = await supabase
+      // Started here and awaited after the lots, so it adds no wait; without it every end reads as a time, as before.
+      const saleDayRules: Promise<SaleDayRule[]> = Promise.resolve(
+        supabase.from('sale_day_end_clock').select('source_platform, time_zone, day_clock'),
+      ).then(({ data }) => (data as SaleDayRule[] | null) ?? [], () => []);
+      // A house that gives only a day stores its clock at the start of that day, so its lots sell after ended_at:
+      // read the last day of those houses alongside the lots ahead.
+      const sinceIso = new Date(Date.now() - SALE_DAY_MS).toISOString();
+      const onSaleDay: Promise<any[]> = saleDayRules.then((rules) => {
+        const houses = [...new Set(rules.map((r) => r.source_platform))].filter((p) => (AUCTION_PLATFORMS as readonly string[]).includes(p));
+        return houses.length ? readEveryPage<any>((from, to) => supabase
           .from('vehicle_events')
           .select(EVENT_SELECT)
-          .in('source_platform', AUCTION_PLATFORMS.filter(p => p !== 'purplewave'))
-          .gt('ended_at', nowIso)
+          .in('source_platform', houses)
+          .gt('ended_at', sinceIso)
+          .lte('ended_at', nowIso)
           .order('ended_at', { ascending: true })
           .order('id', { ascending: true })
-          .range(from, from + 999);
-        if (!page) break;
-        events.push(...page);
-        if (page.length < 1000) break;
-      }
+          .range(from, to)) : [];
+      }).catch(() => []);
+      const events: any[] = [];
+      const untilIso = new Date(Date.now() + SIXTY_DAYS_MS).toISOString();
+      events.push(...await readEveryPage<any>((from, to) => supabase
+        .from('vehicle_events')
+        .select(EVENT_SELECT)
+        .in('source_platform', AUCTION_PLATFORMS.filter(p => p !== 'purplewave'))
+        .gt('ended_at', nowIso)
+        .lte('ended_at', untilIso)
+        .order('ended_at', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)));
+      events.unshift(...await onSaleDay);
 
       // Purple Wave preserves its moving close clock on its listing episode, not in the terminal ended_at field.
       for (let from = 0; from < 3000; from += 1000) {
@@ -210,6 +257,7 @@ export default function AuctionMarketplace() {
 
       if (events) {
         const nowMs = Date.now();
+        const dayRules = await saleDayRules;
         for (const ev of events as any[]) {
           const platform = ev.source_platform;
           const v = ev.vehicle;
@@ -226,8 +274,10 @@ export default function AuctionMarketplace() {
           const status = String(ev.event_status ?? ev.listing_status ?? '').toLowerCase();
           const isActive = status === 'active' || status === 'live';
 
-          // Skip ended auctions (end time in past and not marked active)
-          if (endMs !== null && endMs < nowMs && !isActive) continue;
+          const saleDay = endMs !== null && ev.source_platform !== 'purplewave' ? saleDayOf(dayRules, platform, endDate!.toISOString()) : null;
+
+          // Skip ended auctions (end time in past and not marked active); a day-only lot is open through its day
+          if (endMs !== null && endMs < nowMs && !isActive && !(saleDay && endMs + SALE_DAY_MS > nowMs)) continue;
           // Skip if no end time and not active
           if (endMs === null && !isActive) continue;
 
@@ -259,6 +309,7 @@ export default function AuctionMarketplace() {
             source_observed_at: ev.source_observed_at ?? null,
             source_url: ev.source_url ?? null,
             end_time: endMs !== null ? endDate!.toISOString() : null,
+            sale_day: saleDay,
             current_price_cents: Number.isFinite(priceCents) && priceCents! > 0 ? priceCents : null,
             currency_code: currCode,
             bid_count: typeof ev.bid_count === 'number' ? ev.bid_count : null,
@@ -483,7 +534,7 @@ export default function AuctionMarketplace() {
   const endingNow = useMemo(() => {
     const now = nowTick;
     return filtered.filter(a => {
-      if (!a.end_time) return false;
+      if (!a.end_time || a.sale_day) return false;
       const diff = new Date(a.end_time).getTime() - now;
       return diff > 0 && diff <= TWO_HOURS_MS;
     }).sort((a, b) => new Date(a.end_time!).getTime() - new Date(b.end_time!).getTime());
@@ -843,9 +894,12 @@ export function AuctionCard({ auction, now }: { auction: MarketplaceAuction; now
 
   const endMs = auction.end_time ? new Date(auction.end_time).getTime() : null;
   const diffMs = endMs !== null ? endMs - now : null;
-  const ended = diffMs !== null && diffMs <= 0;
-  const timeLeft = publicTimeLeft(auction.end_time, now) ?? 'No end time';
-  const timeColor = getTimeColor(diffMs);
+  const openUntil = openUntilMs(auction.end_time, auction.sale_day);
+  const ended = openUntil !== null && openUntil <= now;
+  const onDay = !ended && auction.sale_day ? auction.sale_day : null;
+  const timeLeft = onDay ? (diffMs !== null && diffMs <= 0 ? 'Sells today' : saleDayText(onDay))
+    : publicTimeLeft(auction.end_time, now) ?? 'No end time';
+  const timeColor = getTimeColor(onDay ? null : diffMs);
 
   const status = String(auction.status ?? '').toLowerCase();
   const priceLabel = !ended ? 'Current bid' : status === 'sold' ? 'Sold for' : 'High bid';

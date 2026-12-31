@@ -5,6 +5,12 @@
 -- Scope: every migration from 20261019005027 on whose name matches scripts/ci/job-loop-replay-check.sh; append new ones
 -- below in filename order (the check fails the contract when one is missing, absent or out of order).
 -- Out of scope (other lanes in the same range; their own contracts cover them):
+--   migrations/20261228202314_classified_ebay_prior_offer.sql (vehicle profile asking prices only.
+--   test_classified_ebay_prior_offer.sql replays the listing fixtures, reader change and rollback.)
+--   migrations/20261228142812_classified_ebay_search_quote.sql (public eBay asking prices on vehicle profiles,
+--   no work-order objects. Replayed in test_classified_ebay_search_quote.sql with its classified listing fixtures.)
+--   migrations/20261218041000_listing_paper_job_edges.sql (receipt classification on listing papers, no work-order
+--   objects; replayed with its paper and rule fixtures in test_listing_paper_job_edges.sql)
 --   migrations/20261205040437_dealer_listing_quoted_ask.sql (public classified dealer quotation; test_dealer_listing_quoted_ask.sql)
 --   migrations/20261211002000_concierge_request_quote_booking_edges.sql (concierge lane: island request, quote and
 --   booking foreign keys and the request subject resolver, no job-loop function)
@@ -23,6 +29,9 @@
 --   no job-loop function; test_harness_component_requirements.sql)
 --   migrations/20261203021500_job_io_cadence.sql and migrations/20261203021600_refresh_job_health_registered_assays.sql
 --   (ops lane: pg_cron schedules and refresh_job_health's assay loop, no job-loop function; "job" is a cron job)
+--   migrations/20261230005300_job_run_alarm_default.sql and migrations/20261230011500_job_health_unchecked.sql (ops lane:
+--   scheduled-job run alarms and the v_job_health status word, no job-loop function; test_job_run_alarm_default.sql,
+--   test_job_health_unchecked.sql)
 --   migrations/20261209153000_cron_job_snapshot.sql (ops lane: ops_cron_job_snapshot, a copy of cron.job before the
 --   2026-12-09 untangle, no job-loop function; "job" is a cron job)
 --   migrations/20261203141900_listing_work_plan_policy_copy_reread.sql (security lane: one guarded UPDATE of the
@@ -454,6 +463,22 @@ ALTER TABLE public.work_order_payments ADD COLUMN IF NOT EXISTS amount numeric,
 \ir ../migrations/20261121231500_correct_work_order_vehicle_writer.sql
 \echo REPLAY 20261213033608_provider_photo_evidence_grain.sql
 \ir ../migrations/20261213033608_provider_photo_evidence_grain.sql
+\echo REPLAY 20261213180900_release_photo_clock.sql
+\ir ../migrations/20261213180900_release_photo_clock.sql
+\echo REPLAY 20261224214500_work_order_activity_read_batch.sql
+\ir ../migrations/20261224214500_work_order_activity_read_batch.sql
+\echo REPLAY 20261224235000_work_order_list_row_states.sql
+\ir ../migrations/20261224235000_work_order_list_row_states.sql
+\echo REPLAY 20261230233749_facility_evidence_descriptions.sql
+\ir ../migrations/20261230233749_facility_evidence_descriptions.sql
+SELECT t_assert(
+  COALESCE(obj_description('public.facility_reservations'::regclass, 'pg_class') LIKE '%completed_window%', false)
+  AND (SELECT count(*) = 32 AND bool_and(COALESCE(col_description(attrelid, attnum), '') ~ '[^[:space:]]')
+         FROM pg_attribute
+        WHERE attrelid IN ('public.facility_reservations'::regclass, 'public.facility_asset_occupancy'::regclass,
+                           'public.facility_reservation_confirmations'::regclass, 'public.facility_reservation_cancellations'::regclass)
+          AND attnum > 0 AND NOT attisdropped),
+  'the booking history explains the elapsed window and all reservation fields');
 -- Plan check and final state.
 \set replay_problems `scripts/ci/job-loop-replay-check.sh | tr '\n' ' '`
 SELECT t_assert(btrim(:'replay_problems') = '', 'replay plan covers the build in filename order: ' || COALESCE(NULLIF(btrim(:'replay_problems'), ''), 'ok'));
@@ -465,3 +490,26 @@ SELECT t_assert(public.work_order_change_orders_live() AND prosrc LIKE '%change_
 FROM pg_proc WHERE oid = 'public.work_order_quote_is_change_order(uuid)'::regprocedure;
 SELECT t_assert((SELECT count(*) FROM regexp_matches(pg_get_functiondef('public.read_work_order_job_path(uuid)'::regprocedure),
   'work_order_(completion|accounting|execution_evidence)_overlay', 'g')) = 3, 'job path carries the completion, accounting and execution overlay lines once each');
+-- work_order_job_path_states copies the stage rules of these bodies, and skips the readers a job has no rows for.
+SELECT t_assert(string_agg(x.fn, ', ') IS NULL, 'work_order_job_path_states matches its sources. If this fails, change the copy (20261224235000) with the source, prove them equal, then change the md5 here: '
+  || COALESCE(string_agg(x.fn || ' ' || COALESCE(md5(p.prosrc), 'missing'), ', '), 'ok'))
+FROM (VALUES
+  ('read_work_order_job_path(uuid)','3f0239949820b9040ce01eb24eb20096'),
+  ('read_work_order_resources(uuid)','8668c3fa8b275da74006667f21fb33db'),
+  ('work_order_quote_state(uuid)','3b94e01297546ef9c1447f0b159b298c'),
+  ('work_order_accepted_providers(uuid)','ce22c3969e38f98c46a743def2736389'),
+  ('work_order_accepted_cosigners(uuid)','85a7c608f0692b403ecdaa4bb4f6a7d2'),
+  ('work_order_execution_evidence_overlay(uuid,jsonb)','86bbdd83e40ff8677b7c75aa6f516f91'),
+  ('work_order_execution_start_overlay(uuid,jsonb)','8ae9e33fb9729b982e94bbf370665d27'),
+  ('work_order_completion_overlay(uuid,jsonb)','cd429cda608f00c5a9471ebb3f04955f'),
+  ('work_order_accounting_overlay(uuid,jsonb)','63c1252a56c69dab6de63482663dffcf'),
+  ('work_order_retained_testimony_overlay(uuid,text,jsonb)','306db07203fe959268d737a362188cee'),
+  ('work_order_completion_basis(uuid)','fef5311491e0beedd122a15be6874db4'),
+  ('work_order_current_invoice(uuid)','dc70eac1d0d0912f2a50158dc8086614'),
+  ('work_order_invoice_reconciliation(uuid)','1871998e31ee3a00f162657beb9bcc85'),
+  ('work_order_release_evaluation(uuid)','4a95dac1a0ff327d4510abf774b78ad8')
+) x(fn, md5) LEFT JOIN pg_proc p ON p.oid = to_regprocedure('public.' || x.fn) WHERE md5(p.prosrc) IS DISTINCT FROM x.md5;
+SELECT t_assert(count(*) > 0 AND bool_and((SELECT jsonb_object_agg(key, value - ARRAY(SELECT k FROM jsonb_object_keys(value) k WHERE k NOT IN ('state','gaps','inconsistencies')))
+  FROM jsonb_each(public.read_work_order_job_path(w.id)->'stages')) = public.work_order_job_path_states(w.id)->'stages'),
+  'work_order_job_path_states gives the job path''s states, gaps and inconsistencies for every replay job')
+FROM public.work_orders w;

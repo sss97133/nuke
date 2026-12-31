@@ -32,6 +32,7 @@ function stub(held: string[]) {
         insert(rows: any) { op = 'insert'; if (table === 'vehicle_images') inserted.push(...rows); return b; },
         maybeSingle() {
           if (table === 'vehicle_events' && op === 'select') return Promise.resolve({ data: { vehicle_id: 'v-300sl' }, error: null });
+          if (table === 'vehicles' && op === 'select') return Promise.resolve({ data: { id: 'v-300sl', status: 'active', deleted_at: null }, error: null });
           return Promise.resolve({ data: null, error: null });
         },
         then(r: any) {

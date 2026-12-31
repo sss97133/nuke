@@ -51,13 +51,15 @@ const bids = [100,222,50000,51000,60000,70000,72000,75000].map((bidAmount,i)=>({
 }));
 function fixture() {
   const calls:any[]=[];
-  const db={from(table:string){
-    const data = table==="monitored_auctions" ? [{id:monitor,source_id:source,vehicle_id:vehicle,external_auction_url:url,stream_state:{}}]
-      : table==="vehicles" ? [{id:vehicle,listing_url:url,origin_metadata:{source:"bat_auctions_page",external_id:"125706455"}}] : {id:source};
-    const q:any={select(){return q;},eq(){return q;},in(){return q;},is(){return q;},single(){return Promise.resolve({data,error:null});},
-      then(resolve:any,reject:any){return Promise.resolve({data,error:null}).then(resolve,reject);}};
-    return q;
-  },rpc(_name:string,body:any){calls.push(body);return Promise.resolve({data:{recorded:body.p_frames.length,duplicates:0},error:null});}};
+  const db={rpc(name:string,body:any){
+    if(name==="bat_live_admission_bindings"){
+      assert.deepEqual(body.p_monitor_ids,[monitor]);
+      return Promise.resolve({data:[{id:monitor,vehicle_id:vehicle,is_bat:true,external_auction_url:url,
+        listing_url:url,origin_source:"bat_auctions_page",external_id:"125706455"}],error:null});
+    }
+    assert.equal(name,"ingest_bat_live_events");
+    calls.push(body);return Promise.resolve({data:{recorded:body.p_frames.length,duplicates:0},error:null});
+  }};
   return {db,calls};
 }
 Deno.test("scheduled historical bids retain every field through the actual bound canonical intake",async()=>{

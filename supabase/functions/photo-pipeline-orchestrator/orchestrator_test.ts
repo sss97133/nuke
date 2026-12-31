@@ -18,7 +18,7 @@ let intakeBody: Record<string, unknown> | null = null;
 let gpsMatch: { vehicle_id: string; confidence: number } | null = null;
 let attributeResult: Record<string, unknown> = { success: true };
 let attributeBody: Record<string, unknown> | null = null;
-let patchBodies: Record<string, unknown>[] = [], uploadClockReads = 0;
+let patchBodies: Record<string, unknown>[] = [], uploadClockReads = 0, readingOn = true;
 function reset() {
   patches = 0; calls = []; rejectWrite = false;
   classificationType = "other"; intakeSuccess = true; intakeDuplicate = false; rejectEvidence = false; intakeBody = null;
@@ -62,6 +62,7 @@ globalThis.fetch = (async (input, init) => {
       return Response.json(attributeResult);
     }
   }
+  if (url.origin === project && url.pathname === "/rest/v1/rpc/photo_reading_on") return Response.json(readingOn);
   if (url.origin !== project || url.pathname !== "/rest/v1/vehicle_images") throw new Error("unexpected image/model/observation request");
   if (options?.method === "PATCH") {
     const body = JSON.parse(String(options.body)); patchBodies.push(body);
@@ -95,10 +96,19 @@ Deno.test("missing classifier persists failure but emits no claim or fallback", 
   const receipt = (metadata.photo_pipeline as Record<string, Record<string, unknown>>).receipt;
   assert(receipt.error_class === "classifier_key_missing" && receipt.classifier_attempts === 0);
   // v101: besides vehicle_images, the handler reports its step, reads platform_config and notes the failure (v98/v99 RPCs).
-  const allowed = new Set(["/rest/v1/vehicle_images", "/rest/v1/rpc/report_capture_step", "/rest/v1/platform_config", "/rest/v1/rpc/photo_pipeline_note_failure"]);
+  const allowed = new Set(["/rest/v1/vehicle_images", "/rest/v1/rpc/photo_reading_on", "/rest/v1/rpc/report_capture_step", "/rest/v1/platform_config", "/rest/v1/rpc/photo_pipeline_note_failure"]);
   assert(calls.every(c => allowed.has(c.slice(c.indexOf(" ") + 1))));
   const seen = new Set(calls.map(c => c.slice(c.indexOf(" ") + 1)));
   assert(seen.has("/rest/v1/vehicle_images") && seen.has("/rest/v1/rpc/photo_pipeline_note_failure") && !seen.has("/functions/v1/ingest-observation"));
+});
+
+Deno.test("a person's switched-off reading starts no model and leaves the photo pending; a finished answer still lands", async () => {
+  reset(); row.user_id = "person"; readingOn = false;
+  const held = await (await handler(request())).json();
+  assert(held.skipped === "photo_reading_off" && patches === 0 && row.ai_processing_status === "pending");
+  const answered = await (await handler(request({ classification_raw: { image_type: "synthetic" } }))).json();
+  assert(answered.skipped !== "photo_reading_off" && patches > 0);
+  readingOn = true;
 });
 
 Deno.test("database rejection cannot return a successful or completed receipt", async () => {

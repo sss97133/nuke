@@ -5,6 +5,7 @@
  * Handles both "sold for" and "bid to" (unsold) price patterns.
  */
 import pg from 'pg';
+import { snapshotResponseText } from './lib/snapshot-storage-body.mjs';
 const { Client } = pg;
 
 const BATCH = 100;
@@ -18,7 +19,7 @@ async function downloadHtml(storagePath) {
       { headers: { Authorization: `Bearer ${KEY}` } }
     );
     if (!res.ok) return null;
-    return await res.text();
+    return await snapshotResponseText(res, storagePath);
   } catch { return null; }
 }
 

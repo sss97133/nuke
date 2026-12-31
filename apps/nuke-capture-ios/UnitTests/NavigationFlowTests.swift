@@ -39,6 +39,27 @@ final class NavigationFlowTests: XCTestCase {
         if case .loading = reader.listings {} else { XCTFail("old account listing must not publish") }
     }
 
+    func testInboxDoesNotReadJobsListingsIdentityOrOpportunities() async {
+        var calls: [String] = []
+        var sources = reads()
+        sources.signatures = { calls.append("review"); return .refused(self.refusal("signatures")) }
+        sources.inbox = { calls.append("messages"); return .refused(self.refusal("messages")) }
+        sources.notifications = { calls.append("updates"); return .refused(self.refusal("updates")) }
+        sources.identity = { calls.append("identity"); return .refused(self.refusal("identity")) }
+        sources.jobs = { _ in calls.append("jobs"); return .refused(self.refusal("jobs")) }
+        sources.open = { calls.append("open"); return .refused(self.refusal("open")) }
+        sources.listings = { calls.append("listings"); return .refused(self.refusal("listings")) }
+        let reader = WorkConsoleReader(reads: sources, account: { "test-account" })
+        await reader.loadInboxSections()
+        XCTAssertEqual(calls.sorted(), ["messages", "review", "updates"])
+        calls = []
+        await reader.loadOpportunities()
+        XCTAssertEqual(calls.sorted(), ["identity", "open"])
+        calls = []
+        await reader.loadJobs()
+        XCTAssertEqual(calls, ["jobs"])
+    }
+
     func testJobsPublishWhileSignatureReaderIsStillWaiting() async throws {
         let signatureStarted = expectation(description: "signature request started")
         let jobsPublished = expectation(description: "jobs published independently")
@@ -49,7 +70,11 @@ final class NavigationFlowTests: XCTestCase {
         sources.jobs = { _ in .loaded(ready) }
         let reader = WorkConsoleReader(reads: sources, account: { "test-account" })
         let observer = reader.$jobs.sink { if case .loaded = $0 { jobsPublished.fulfill() } }
-        let loading = Task { await reader.load() }
+        let loading = Task {
+            async let inbox: Void = reader.loadInboxSections()
+            async let jobs: Void = reader.loadJobs()
+            _ = await (inbox, jobs)
+        }
         await fulfillment(of: [signatureStarted, jobsPublished], timeout: 3)
         if case .loading = reader.signatures {} else { XCTFail("signature source must still be waiting") }
         gate.finish(0, with: .refused(refusal("signature finished")))
@@ -150,14 +175,14 @@ final class NavigationFlowTests: XCTestCase {
         let reader = WorkConsoleReader(reads: sources, account: { "test-account" })
         await reader.loadJobs()
         await reader.loadMoreJobs()
-        await reader.load()
+        await reader.loadJobs()
         XCTAssertEqual(cursors, [nil, "page-2", nil, "page-2"])
         if case .loaded(let page) = reader.jobs { XCTAssertEqual(page.asOf, "fresh second") }
         else { XCTFail("the refreshed loaded window must publish") }
         fewerPages = true
         await reader.loadJobs()
         fewerPages = false
-        await reader.load()
+        await reader.loadJobs()
         XCTAssertEqual(cursors, [nil, "page-2", nil, "page-2", nil, nil])
     }
 
@@ -229,13 +254,40 @@ final class NavigationFlowTests: XCTestCase {
     }
 
     func testLosingPhotoAccessLeavesAReachableTabWithoutMovingOtherTabs() {
-        XCTAssertEqual(MainTabView.availableTab(.library, signedIn: true, fullAccess: false), .profile)
-        XCTAssertEqual(MainTabView.availableTab(.today, signedIn: true, fullAccess: false), .today)
-        XCTAssertEqual(MainTabView.availableTab(.explore, signedIn: true, fullAccess: false), .explore)
-        XCTAssertEqual(MainTabView.availableTab(.library, signedIn: false, fullAccess: false), .explore)
-        XCTAssertEqual(MainTabView.availableTab(.today, signedIn: false, fullAccess: false), .explore)
+        XCTAssertEqual(MainTabView.availableTab(.photos, signedIn: true, fullAccess: false), .photos)
+        XCTAssertEqual(MainTabView.availableTab(.inbox, signedIn: true, fullAccess: false), .inbox)
+        XCTAssertEqual(MainTabView.availableTab(.market, signedIn: true, fullAccess: false), .market)
+        XCTAssertEqual(MainTabView.availableTab(.photos, signedIn: false, fullAccess: false), .market)
+        XCTAssertEqual(MainTabView.availableTab(.inbox, signedIn: false, fullAccess: false), .market)
         XCTAssertEqual(MainTabView.availableTab(.garage, signedIn: true, fullAccess: false), .garage)
-        XCTAssertEqual(MainTabView.availableTab(.garage, signedIn: false, fullAccess: false), .explore)
+        XCTAssertEqual(MainTabView.availableTab(.garage, signedIn: false, fullAccess: false), .market)
+    }
+
+    func testSceneRestoresTheSameAccountsSectionOnly() {
+        let stored = NukeNavigationModel.stored(.garage, accountScope: "user-a")
+        XCTAssertEqual(stored, "user-a|garage")
+        XCTAssertEqual(NukeNavigationModel.restored(stored, accountScope: "user-a", signedIn: true, fullAccess: false), .garage)
+        XCTAssertNil(NukeNavigationModel.restored(stored, accountScope: "user-b", signedIn: true, fullAccess: false),
+                     "another account's place is never restored")
+        XCTAssertNil(NukeNavigationModel.restored("", accountScope: "user-a", signedIn: true, fullAccess: false))
+        XCTAssertNil(NukeNavigationModel.restored("user-a|browse", accountScope: "user-a", signedIn: true, fullAccess: false),
+                     "an unknown section falls back to the default")
+        XCTAssertEqual(NukeNavigationModel.restored("user-a|library", accountScope: "user-a", signedIn: true, fullAccess: false),
+                       .photos, "Photos keeps its place but no longer hosts a grid")
+        XCTAssertEqual(NukeNavigationModel.restored("visitor|work", accountScope: "visitor", signedIn: false, fullAccess: false),
+                       .market)
+    }
+
+    func testEverySectionKeepsItsStorageKey() {
+        XCTAssertEqual(NukeDestination.sections(signedIn: false), [.market, .cars])
+        XCTAssertEqual(NukeDestination.sections(signedIn: true), [.market, .cars, .garage, .photos, .inbox])
+        XCTAssertEqual(NukeDestination(storageKey: "profile"), .market)
+        XCTAssertEqual(NukeDestination(storageKey: "explore"), .market)
+        XCTAssertEqual(NukeDestination(storageKey: "work"), .inbox)
+        for d in NukeDestination.allCases {
+            XCTAssertEqual(NukeDestination(storageKey: d.storageKey), d)
+        }
+        XCTAssertEqual(NukeDestination.allCases.map(\.title), ["Market", "Cars", "Garage", "Photos", "Inbox"])
     }
 
     func testGarageFindsAnExistingZeroPhotoProfileByVehicleNotVINWithoutClaimingOwnership() {

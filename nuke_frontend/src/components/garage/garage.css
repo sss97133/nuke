@@ -207,3 +207,7 @@
 .garage-agent-keep[aria-checked='true']::before { background: color-mix(in srgb, var(--text) 60%, transparent); }
 .garage-agent-keep[aria-checked='true']::after { transform: translateX(8px); }
 @media (prefers-reduced-motion: reduce) { .garage-agent-keep::before, .garage-agent-keep::after { transition: none; } }
+
+.garage-plan p { margin: 0 0 12px; }
+.garage-plan > a, .garage-plan-link { display: flex; align-items: center; min-height: 44px; color: var(--accent); text-decoration: underline; }
+.garage-plan-link { padding-right: 36px; overflow-wrap: anywhere; font-weight: 600; }

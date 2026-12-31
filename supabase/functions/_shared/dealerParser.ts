@@ -1,11 +1,19 @@
 import { parse } from "https://esm.sh/parse5@7.3.0";
+import { MOTORS_PARSER, parseMotorsPage } from "./motorsParser.ts";
 
 export const DEALER_PARSER = "dealer_microdata_v2";
 export const DEALERS = {
   gr_auto_gallery: { host: "www.grautogallery.com", slug: "gr-auto-gallery", event: "GR Auto Gallery", stock: /^[a-z]{1,3}\d{3,5}(?:-[a-z0-9]+)?$/ },
   streetside_classics: { host: "www.streetsideclassics.com", slug: "streetside-classics", event: "Streetside Classics", stock: /^\d+-[a-z]{2,4}$/ },
+  // Sold cars stay on this site, so its page says which kind a car is and `current` lists the ones still for sale.
+  gmtv_garage: { host: "www.gmtvgarage.com", slug: "gmtv-garage", event: "GMTV Garage", stock: /^[a-z0-9][a-z0-9-]*$/,
+    layout: "motors", current: "https://www.gmtvgarage.com/inventory/?listing_status=active" },
 } as const;
 export type DealerPlatform = keyof typeof DEALERS;
+export const isDealerPlatform = (platform: string | null | undefined): platform is DealerPlatform => !!platform && Object.hasOwn(DEALERS, platform);
+const isMotors = (platform: DealerPlatform): platform is "gmtv_garage" => "layout" in DEALERS[platform];
+/** The extraction method a dealer's rows carry. A new version makes the poller read that dealer's pages again. */
+export const dealerParserVersion = (platform: DealerPlatform): string => isMotors(platform) ? MOTORS_PARSER : DEALER_PARSER;
 export function dealerHost(url: string): DealerPlatform | null {
   try {
     const host = new URL(url).hostname.replace(/^www\./, "");
@@ -17,9 +25,17 @@ export function dealerListing(url: string) {
     const u = new URL(url);
     if (u.protocol !== "https:" || u.username || u.password || u.port || u.search || u.hash) return null;
     const platform = dealerHost(url);
+    if (platform && isMotors(platform)) {
+      // The site serves /listings/<slug>/; retained pages are keyed without the closing slash, so the identity is too.
+      const slug = u.pathname.match(/^\/listings\/([^/]+)\/?$/)?.[1];
+      if (!slug || !DEALERS[platform].stock.test(slug)) return null;
+      const url = `https://${DEALERS[platform].host}/listings/${slug}`;
+      return { platform, stock_id: slug, url, fetch_url: `${url}/` };
+    }
     const m = u.pathname.match(/^\/vehicles\/([^/]+)\/([a-z0-9-]+)\/?$/);
     if (!platform || !m || !DEALERS[platform].stock.test(m[1])) return null;
-    return { platform, stock_id: m[1], url: `https://${DEALERS[platform].host}/vehicles/${m[1]}/${m[2]}` };
+    const canonical = `https://${DEALERS[platform].host}/vehicles/${m[1]}/${m[2]}`;
+    return { platform, stock_id: m[1], url: canonical, fetch_url: canonical };
   } catch { return null; }
 }
 const attr = (n: any, k: string): string | undefined => n.attrs?.find((a: any) => a.name === k)?.value;
@@ -29,10 +45,28 @@ const unique = (values: string[] = []) => [...new Set(values.map(v => v.trim()).
 const one = (values: string[] = []): string | null => unique(values).length === 1 ? unique(values)[0] : null;
 const stockKey = (v: string) => v.replace(/[^a-z0-9]/gi, "").toLowerCase();
 
+export interface DealerFields {
+  platform: DealerPlatform; stock_id: string; url: string; year: number; make: string; model: string; vin: string | null;
+  description: string | null; price: number | null; price_currency: string | null; source_price_text: string | null;
+  source_price: string | null; source_availability: string[]; availability: string; availability_basis?: string;
+  engine: string | null; transmission: string | null; image_url: string | null; image_urls: string[];
+  source_attributes: Record<string, unknown>; mileage?: number | null; body_style?: string | null; color?: string | null;
+  interior_color?: string | null; model_basis?: string;
+}
+
 /** Native publisher assertions, not factory facts or physical-vehicle verification. */
-export function parseDealerListing(html: string, sourceUrl: string) {
-  const listing = dealerListing(sourceUrl);
-  if (!listing || new TextEncoder().encode(html).byteLength > 2_097_152) throw Error("dealer_document_invalid");
+export function parseDealerListing(html: string, sourceUrl: string): DealerFields {
+  const target = dealerListing(sourceUrl);
+  if (!target || new TextEncoder().encode(html).byteLength > 2_097_152) throw Error("dealer_document_invalid");
+  const { fetch_url: _fetch, ...listing } = target;
+  if (isMotors(listing.platform)) {
+    // "$" with no declared currency stays the source's text, as for GR. A page with no Sold badge is not yet "for sale":
+    // prepareDealerCapture settles that against the dealer's own current inventory.
+    const { images, sold, price_text, ...page } = parseMotorsPage(html, listing.url);
+    return { ...listing, ...page, price: null, price_currency: null, source_price_text: price_text, source_price: null,
+      source_availability: sold ? ["Sold"] : [], availability: sold ? "sold" : "unknown",
+      ...(sold ? { availability_basis: "sold_badge" } : {}), image_url: images[0] ?? null, image_urls: images };
+  }
   const doc = parse(html), cars: any[] = [];
   const find = (n: any) => {
     if (inert(n)) return;

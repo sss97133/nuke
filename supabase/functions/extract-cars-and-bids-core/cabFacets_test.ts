@@ -1,5 +1,39 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { cleanCabText, extractCabFacets } from "./cabFacets.ts";
+import { cabMultiWordMake, cleanCabText, extractCabFacets } from "./cabFacets.ts";
+
+Deno.test("the native make and the subject heading agree without dropping trim", () => {
+  for (const [year, make, model] of [
+    [1965, "Alfa Romeo", "Giulia Sprint GT"],
+    [2002, "Aston Martin", "DB7 Vantage"],
+    [1987, "Land Rover", "90"],
+    [2021, "Land Rover", "Range Rover Sport HSE"],
+    [2015, "Land Rover", "LR4 HSE"],
+  ] as const) {
+    const [first, last] = make.split(" ");
+    const html = `<h1>${year} ${make} ${model}</h1><div class="cnb-details-quick-facts"><dl>` +
+      `<dt>Make</dt><dd><a href="/search">${make}</a></dd><dt>Model</dt><dd class="subscribeable">` +
+      `<a href="/search">${model.split(" ")[0]}</a><button>Save</button></dd></dl></div>`;
+    assertEquals(cabMultiWordMake(html, { year, make: first, model: last + " " + model }), { make, model });
+    assertEquals(cabMultiWordMake(html, { year, make, model }), null);
+  }
+});
+
+Deno.test("a different or ambiguous make never changes the title split", () => {
+  const title = "<h1>1987 Land Rover 90</h1>";
+  const label = '<dt>Make</dt><dd><a href="/search">Land Rover</a></dd>';
+  const facts = '<div class="cnb-details-quick-facts"><dl>' + label + "</dl></div>";
+  const car = { year: 1987, make: "Land", model: "Rover 90" };
+  for (const html of [
+    title, facts, title + label, facts + title, title + facts + facts, title + title + facts,
+    title + facts + '<h1 class="other">Another car</h1>',
+    "<!-- cab-v2-api-json:" + title + facts + " -->", title + "<!--" + facts + "-->",
+    title + facts.replace("Land Rover", "Land"), title + facts.replace("Rover", "Rove"),
+    title.replace("90", "110") + facts, title + facts.replace("Make", "Model"),
+    title + facts.replace("Land Rover", "Land Rover 90"),
+  ]) assertEquals(cabMultiWordMake(html, car), null);
+  assertEquals(cabMultiWordMake(title + facts, { ...car, year: 1988 }), null);
+  assertEquals(cabMultiWordMake(title + facts, { ...car, model: null }), null);
+});
 
 Deno.test("cleanCabText strips trailing Watch UI artifact and normalizes whitespace", () => {
   assertEquals(cleanCabText("2001 Lexus LX 470Watch"), "2001 Lexus LX 470");

@@ -13,8 +13,8 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { authenticateWriter, isServiceCaller, requireWriteAuth } from "../_shared/writeGuard.ts";
-import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { authenticateWriter, extractToken, isServiceCaller, requireWriteAuth } from "../_shared/writeGuard.ts";
+import { projectPublishableKey, projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { readVehicleAssessment } from "../_shared/vehicleAssessment.ts";
 
 const corsHeaders = {
@@ -1088,7 +1088,11 @@ Deno.serve(async (req) => {
       const subject = await supabase.from('vehicles').select('id,year,make,model').eq('id', body.vehicle_id).maybeSingle();
       if (subject.error || !subject.data) return new Response(JSON.stringify({ error: 'vehicle reader unavailable' }),
         { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
-      const assessment = await readVehicleAssessment(supabase, subject.data, { claimAfter: body.claim_after,
+      // A person's facts are read with their own login, so each row's own rule decides: with the service key the reader
+      // also answers what only its sender and the car's people may read.
+      const viewer = caller.caller.kind === 'user' ? createClient(Deno.env.get("SUPABASE_URL") ?? "", projectPublishableKey() ?? "",
+        { global: { headers: { Authorization: `Bearer ${extractToken(req)}` } }, auth: { persistSession: false, autoRefreshToken: false } }) : undefined;
+      const assessment = await readVehicleAssessment(supabase, subject.data, { viewer, claimAfter: body.claim_after,
         commentAfter: body.comment_after, photoAfter: body.photo_after, appearanceAfter: body.appearance_after });
       return new Response(JSON.stringify({ action: 'assessment', read_only: true, assessment }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }

@@ -18,6 +18,7 @@
  * without EXIF, so no eBay image carries GPS (0 of 33,981 on 2026-10-20).
  */
 import { mustWrite } from "../_shared/writeResult.ts";
+import { onLiveVehicles } from "./liveEpisodes.ts";
 
 const PLATFORM = "ebay_motors";
 
@@ -245,9 +246,10 @@ export async function placeBackfill(supabase: any, o: { max?: number; after?: st
     .eq("source_platform", PLATFORM).eq("event_type", "listing").in("metadata->>source", ["ebay-browse-api", "ebay-firecrawl"])
     .not("vehicle_id", "is", null).order("id", { ascending: true }).limit(max);
   if (o.after) q = q.gt("id", o.after);
-  const evs = mustWrite("episodes read", await q).data ?? [];
-  rep.scanned = evs.length;
-  rep.next_after = evs.length ? evs[evs.length - 1].id : null;
+  const read = mustWrite("episodes read", await q).data ?? [];
+  rep.scanned = read.length;
+  rep.next_after = read.length ? read[read.length - 1].id : null;
+  const evs: any[] = (await onLiveVehicles(supabase, read)).live;
   const ids = evs.map((e: any) => e.observation_id).filter((x: unknown) => typeof x === "string");
   const obs = new Map<string, any>();
   for (let k = 0; k < ids.length; k += 100) {

@@ -7,7 +7,7 @@ interface Dependencies {
   // Existing ingest owns vehicle resolution and image writes; this adapter adds no parallel writer.
   supabase: any;
   archiveFetch: (url: string, options: ArchiveFetchOptions) => Promise<ArchiveFetchResult>;
-  matchVehicle: (data: any) => Promise<{ vehicleId: string; isNew: boolean }>;
+  matchVehicle: (data: any) => Promise<{ vehicleId: string | null; isNew: boolean }>;
 }
 
 /** Retain -> parse -> existing vehicle resolver -> sanctioned observation writer -> read back. */
@@ -54,6 +54,7 @@ export async function ingestVicari(url: string, deps: Dependencies) {
     const match = await deps.matchVehicle({ ...gate.cleaned, url: canonical,
       imageUrl: lot.image_urls[0] ?? null, imageUrls: lot.image_urls, bodyStyle: gate.cleaned.body_style });
     vehicleId = match.vehicleId;
+    if (!vehicleId) gate.issues.push("vicari_deleted_listing_identity");
   }
   const payload = {
     source_slug: "vicari", kind: "listing", observed_at: s.fetched_at,

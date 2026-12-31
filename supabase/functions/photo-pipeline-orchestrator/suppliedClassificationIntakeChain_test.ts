@@ -35,7 +35,7 @@ export async function runSuppliedClassificationChain(sourceRow: Record<string, a
     const url = new URL(typeof request === "string" ? request : request instanceof URL ? request.href : request.url);
     assertEquals(url.origin, project);
     const method = init?.method ?? "GET"; calls.push(`${method} ${url.pathname}`);
-    if (url.pathname === "/rest/v1/rpc/classifier_schema_manifest") return Response.json({});
+    if (url.pathname === "/rest/v1/rpc/classifier_schema_manifest") throw new Error("asked for a function that does not exist");
     if (url.pathname === "/rest/v1/vehicle_images") {
       if (method === "GET") return Response.json(structuredClone(row));
       if (method === "PATCH") {

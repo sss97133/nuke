@@ -14,9 +14,12 @@ const CARD_WIDTH_DEFAULT = 280;
 const CARD_WIDTH_MIN = 130;
 const CARD_WIDTH_MAX = 720;
 
-function GarageContent({ dashboard }: { dashboard: VehiclesDashboardState }) {
+type GarageProps = { dashboard: VehiclesDashboardState; publishing?: boolean };
+
+function GarageContent({ dashboard, publishing }: GarageProps) {
   const { vehicles, isLoading, error, warnings = [], viewMode, sortMode, filterMode,
     setViewMode, setSortMode, setFilterMode, refresh, unresolvedSources = [], signedIn } = dashboard;
+  const returnToPlan = '?returnUrl=' + encodeURIComponent('/?tab=garage&publish=concept');
   const [query, setQuery] = useState('');
   // A two-finger click on a card opens its actions; files dropped on a card go to that car.
   const [menu, setMenu] = useState<{ vehicle: GarageVehicle; x: number; y: number } | null>(null);
@@ -81,12 +84,22 @@ function GarageContent({ dashboard }: { dashboard: VehiclesDashboardState }) {
   const axis = useMemo(() => garageAxis(vehicles), [vehicles]);
 
   return <main className="garage-page" ref={pageRef} style={{ '--garage-card-min': `${cardWidth}px` } as React.CSSProperties}>
-    <div className="garage-heading"><div><h1>Garage</h1><p>Every car you are tied to, in the order of its recorded activity.</p></div>
+    <div className="garage-heading"><div><h1>Garage</h1>{!publishing && <p>Every car you are tied to, in the order of its recorded activity.</p>}</div>
       {signedIn && <div className="garage-heading-actions">
         <Link className="btn-base btn-secondary" to="/capture/ledger">Capture ledger</Link>
         <Button variant="secondary" type="button" disabled={isLoading} onClick={refresh}>{isLoading ? 'Reading garage…' : 'Refresh garage'}</Button>
       </div>}
     </div>
+    {publishing && !error && !isLoading && <section className="garage-notice garage-plan">
+      <h2>{signedIn ? 'Choose a vehicle for your build plan' : 'Publish a build plan'}</h2>
+      <p>Publish on a public vehicle profile as a verified owner or an active owner, co-owner or restorer.</p>
+      {signedIn ? <p>Open Working concepts on a vehicle below. Write your plan or import a Markdown brief, then review it before publishing.</p> :
+        <div className="garage-empty-actions">
+          <Link className="btn-base btn-primary" to={'/login' + returnToPlan}>Sign in to choose a vehicle</Link>
+          <Link className="btn-base btn-secondary" to={'/signup' + returnToPlan}>Create a profile</Link>
+        </div>}
+      <Link to={signedIn ? '/?tab=garage' : '/'}>{signedIn ? 'Back to garage' : 'Back to Discover'}</Link>
+    </section>}
     {signedIn && !isLoading && !error && <GarageSummary vehicles={vehicles} sortMode={sortMode} onSort={setSortMode} />}
     {signedIn && !isLoading && !error && <GarageToolbar vehicleCount={visibleVehicles.length} loadedVehicleCount={dashboard.loadedVehicleCount ?? vehicles.length} searchQuery={query} onSearchChange={setQuery} viewMode={viewMode} sortMode={sortMode} sortReversed={dashboard.sortReversed} filterMode={filterMode} onViewChange={setViewMode} onSortChange={setSortMode} onSortReverse={dashboard.setSortReversed} onFilterChange={setFilterMode} />}
     {isLoading ? <div role="status" className="garage-notice">Reading vehicle relationships…</div>
@@ -101,7 +114,7 @@ function GarageContent({ dashboard }: { dashboard: VehiclesDashboardState }) {
             {source.source_excerpt && <><p>{source.source_excerpt}</p><p>Recorded <time dateTime={source.observed_at}>{source.observed_at.slice(0, 10)}</time></p></>}
           </article>)}
         </details>}
-        {visibleVehicles.length === 0 && <section className="garage-empty"><h2>{filtered ? 'No matching vehicle records' : signedIn ? (unresolvedSources.length ? 'No identified vehicle records yet' : 'No vehicles yet') : 'Your garage'}</h2>
+        {(!publishing || signedIn) && visibleVehicles.length === 0 && <section className="garage-empty"><h2>{filtered ? 'No matching vehicle records' : signedIn ? (unresolvedSources.length ? 'No identified vehicle records yet' : 'No vehicles yet') : 'Your garage'}</h2>
           <p>{filtered ? 'No loaded records match the current vehicle search and relationship filter.' : signedIn ? (unresolvedSources.length ? 'The statements above are preserved while vehicle identity is unresolved.' : 'Add a vehicle to start building your garage.') : 'Sign in to see the vehicles you own and the records you hold for them.'}</p>
           <div className="garage-empty-actions">{filterMode !== 'ALL' && <Button variant="secondary" type="button" onClick={() => setFilterMode('ALL')}>Clear filter</Button>}
             {words.length > 0 && <Button variant="secondary" type="button" onClick={() => setQuery('')}>Clear search</Button>}
@@ -129,6 +142,9 @@ function GarageContent({ dashboard }: { dashboard: VehiclesDashboardState }) {
                 onDragOver={event => { if (!signedIn || !hasFiles(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropOn(vehicle.id); }}
                 onDragLeave={() => setDropOn(current => current === vehicle.id ? null : current)}
                 onDrop={event => { if (!signedIn || !hasFiles(event)) return; event.preventDefault(); event.stopPropagation(); setDropOn(null); addFilesToVehicle(vehicle, [...event.dataTransfer.files], dashboard.viewerId); }}>
+                {publishing && signedIn && !merge && <Link className="garage-plan-link"
+                  aria-label={'Working concepts for ' + [vehicle.year, vehicle.make, vehicle.model, vehicle.trim].filter(Boolean).join(' ')}
+                  to={'/vehicle/' + vehicle.id + '#working-concepts'}>Working concepts →</Link>}
                 <GarageVehicleCard vehicle={vehicle} viewMode={viewMode} onRefresh={refresh} axis={axis} />
                 {signedIn && !sheets[vehicle.id] && <button type="button" className="garage-card-corner" aria-label={`Open the agent for ${[vehicle.year, vehicle.make, vehicle.model].filter(Boolean).join(' ')}`}
                   title="Open this car's agent" onClick={() => setSheet({ kind: 'agent', vehicle })} />}
@@ -145,6 +161,6 @@ function GarageContent({ dashboard }: { dashboard: VehiclesDashboardState }) {
   </main>;
 }
 
-export default function GarageTab({ dashboard }: { dashboard: VehiclesDashboardState }) {
-  return <GarageContent key={dashboard.viewerId ?? 'anonymous'} dashboard={dashboard} />;
+export default function GarageTab({ dashboard, publishing }: GarageProps) {
+  return <GarageContent key={dashboard.viewerId ?? 'anonymous'} dashboard={dashboard} publishing={publishing} />;
 }

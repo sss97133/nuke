@@ -89,28 +89,16 @@ enum ExploreBrowseDensity {
 }
 
 /// The smallest size a card may be drawn at, in points per card millimetre: the least `proven_min_pt_per_mm` among
-/// card_density_steps. One cached read; the built-in copy holds until it answers or when it fails.
+/// card_density_steps, in the read the cards share; the built-in copy holds until it answers or when it fails.
+@MainActor
 enum ExploreBrowseFloor {
     /// The thumb step's measured size (migration 20261204150500: the Duo cover screen, 180 pt, 2.86 pt/mm).
     nonisolated static let builtIn: CGFloat = 2.86
-    private static var table: CGFloat?
-    private static var loading: Task<CGFloat?, Never>?
-    private struct Row: Decodable { let proven_min_pt_per_mm: Double? }
 
-    static var current: CGFloat { table ?? builtIn }
+    static var current: CGFloat { floor(of: (CardDensityStepRow.read.table ?? []).map(\.proven_min_pt_per_mm)) ?? builtIn }
 
     static func load() async -> CGFloat {
-        if let table { return table }
-        if let loading { return await loading.value ?? builtIn }
-        let t = Task { () -> CGFloat? in
-            let rows: [Row]? = try? await SupabaseService.client.from("card_density_steps")
-                .select("proven_min_pt_per_mm").execute().value
-            return floor(of: (rows ?? []).map(\.proven_min_pt_per_mm))
-        }
-        loading = t
-        let read = await t.value
-        loading = nil
-        if let read { table = read }
+        _ = await CardDensityStepRow.read.rows()
         return current
     }
 
@@ -135,6 +123,19 @@ final class ExploreBrowseAnchors {
     var origin: CGPoint = .zero
     /// The scroll's frame on the screen.
     var viewport: CGRect = .zero
+
+    /// Reuse pinch geometry after layout settles. Lazy preloading and a sliver at the edge do not
+    /// count as seeing a car, nor does a card still holding its frame from an earlier density.
+    func visibleCards(columns: Int) -> Set<String> {
+        guard !viewport.isEmpty else { return [] }
+        return Set(frames.compactMap { id, frame in
+            guard frame.columns == columns, !frame.rect.isEmpty else { return nil }
+            let onScreen = frame.rect.intersection(viewport)
+            guard !onScreen.isEmpty, onScreen.width * onScreen.height >= frame.rect.width * frame.rect.height / 2
+            else { return nil }
+            return id
+        })
+    }
 
     /// The frames drawn at `columns` that are on screen now (a card scrolled away keeps its last frame).
     private func shown(columns: Int) -> [String: CGRect] {
@@ -315,32 +316,28 @@ struct ExploreBrowseCell: View {
 
     @State private var foil: CardFoilRecipe?
     @State private var face: CardFace?
-    /// The same default the pager card reads (the graded slab), so a squeeze shows the card it was showing, smaller.
+    @State private var caseCohort: CardCohort?
+    @State private var caseRoom: CardLotEngagement?
+    private var showcase: CardShowcase? {
+        guard pinnedFrame == TradingCardChoice.rule, caseCohort != nil else { return nil }
+        return CardShowcase.select(item: item, face: face, foil: foil, cohort: caseCohort,
+                                   room: caseRoom, now: ServerClock.now())
+    }
+    private var displayFrame: TradingCardFrame? {
+        TradingCardChoice.frame(pinned: pinnedFrame, face: face, showcase: showcase != nil)
+    }
+    /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
     @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.standard
-    /// The graded card's art: the photo its gate chose, with its treatment and crop (ExplorePagerCard reads the same).
-    @State private var artChoice: (url: String, treatment: CardArtGate.Treatment, crop: CGRect)?
 
-    private var cover: URL? { NukeImage.thumb(item.image, width: 600) }
+    // Only the listing cover in a grid cell. Never substitute another
+    // listing's gallery image on a cell with no room for its source.
+    private var cover: URL? { CardArtGate.photoURL(item.image, width: 600) }
 
     var body: some View {
         Group {
-            if let frame = TradingCardChoice.frame(pinned: pinnedFrame, face: face) {
+            if let frame = displayFrame {
                 TradingCard(frame: frame, print: cardPrint) {
-                    Group {
-                        if frame == .graded {
-                            // The slab's square window never cuts a car: the gate's photo from its vehicle box, else
-                            // the cover fitted whole over its own blur (the pager card's first page, ExplorePagerCard).
-                            if let art = artChoice {
-                                CardArtPhoto(url: NukeImage.thumb(art.url, width: 600), treatment: art.treatment,
-                                             crop: art.crop, maxPixel: 600)
-                            } else {
-                                CardArtPhoto(url: cover, treatment: .fit, crop: CGRect(x: 0, y: 0, width: 1, height: 1),
-                                             maxPixel: 600)
-                            }
-                        } else {
-                            NukePhoto(url: cover, maxPixel: 600)
-                        }
-                    }
+                    NukePhoto(url: cover, maxPixel: 600)
                         .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: 0)
                 }
             } else {
@@ -351,15 +348,29 @@ struct ExploreBrowseCell: View {
         .overlay {
             Color.clear.contentShape(Rectangle()).onTapGesture { onOpen(item) }
         }
-        .task(id: item.vehicleId) { foil = await CardFoilReads.recipe(item.vehicleId) }
-        .task(id: item.vehicleId) { face = await CardFaceReads.face(item.vehicleId) }
         .task(id: item.vehicleId) {
-            guard TradingCardChoice.frame(pinned: pinnedFrame, face: face) == .graded,
-                  let vid = item.vehicleId?.uuidString.lowercased(), let frames = await CardArtReads.frames(vid),
-                  !Task.isCancelled else { return }
-            if let pick = CardArtGate.choose(frames), let url = frames[pick.index].image_url {
-                artChoice = (url, pick.treatment, pick.crop)
+            // One pass for both reads, and no write when the seeded row is already the answer: a prefetched card
+            // draws once, a card that was not prefetched redraws once (not once per read).
+            async let f = CardFoilReads.recipe(item.vehicleId)
+            async let c = CardFaceReads.face(item.vehicleId)
+            let (recipe, printed) = await (f, c)
+            guard !Task.isCancelled else { return }
+            if foil != recipe { foil = recipe }
+            if face != printed { face = printed }
+        }
+        // The same coalesced readers the printed face already uses. No per-card RPC.
+        .task(id: item.kind == .live && face?.frameKey == "tech" ? item.vehicleId : nil) {
+            guard item.kind == .live, face?.frameKey == "tech", let id = item.vehicleId else {
+                caseCohort = nil
+                caseRoom = nil
+                return
             }
+            async let group = CardCohortReads.row(id)
+            async let room = CardEngagementReads.row(id)
+            let inputs = await (group, room)
+            guard !Task.isCancelled else { return }
+            caseCohort = inputs.0
+            caseRoom = inputs.1
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(item.title))
@@ -371,7 +382,7 @@ struct ExploreBrowseCell: View {
     private var cardPrint: TradingCardPrint {
         TradingCardPrint(item: item, face: face, foil: foil,
                          rail: item.liveStatusUnavailable ? nil : ExplorePriceRail.make(item: item, estimate: finish, fresh: finishFresh),
-                         estimate: finishFresh ? finish : nil)
+                         estimate: finishFresh ? finish : nil, showcase: showcase)
     }
 }
 

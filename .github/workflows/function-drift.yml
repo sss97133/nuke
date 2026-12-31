@@ -1,0 +1,85 @@
+name: Function drift
+
+# Has anyone edited a public SQL function on production without a migration? On 2026-12-24 a hand-applied body lost one
+# backslash in ingest_bat_live_events and live BaT saves timed out for 15 hours. Every hour this reads md5(prosrc) for
+# each function (one read-only statement, about 0.2 s) and fails on drift that is new: not in
+# scripts/ci/function-drift-accepted.tsv, and not made by a migration deployed since the last run. The accepted digests
+# carry from run to run in the Actions cache; a changed .tsv starts them again. Exit 1 = drift, 2 = could not read.
+# It compares with the commit Supabase Deploy last finished, and waits while a deploy is running.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: function-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # Isolated prefix, as in live-job-loop-smoke.yml: the root install pulls heavy native deps.
+      - name: Install the Postgres client
+        run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/pgdeps" pg@8.18.0
+
+      - name: Accepted digests from the last run
+        uses: actions/cache/restore@v4
+        with:
+          path: .drift/accepted.tsv
+          key: function-drift-${{ hashFiles('scripts/ci/function-drift-accepted.tsv') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: function-drift-${{ hashFiles('scripts/ci/function-drift-accepted.tsv') }}-
+
+      - name: Compare live functions with the deployed migrations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PG_MODULE: ${{ runner.temp }}/pgdeps/node_modules/pg/lib/index.js
+        run: |
+          set -euo pipefail
+          deploys() { gh run list --repo "$GITHUB_REPOSITORY" --workflow supabase-deploy.yml "$@"; }
+          busy() { deploys -L 20 --json status --jq '[.[] | select(.status != "completed")] | length'; }
+          last() { deploys --branch main --event push --status success -L 1 --json headSha --jq '.[0].headSha'; }
+          mkdir -p .drift
+          [ -f .drift/accepted.tsv ] || cp scripts/ci/function-drift-accepted.tsv .drift/accepted.tsv
+          for _ in $(seq 30); do
+            if [ "$(busy)" != 0 ]; then sleep 30; continue; fi
+            SHA=$(last)
+            FROM=$(sed -n 's/^# commit //p' .drift/accepted.tsv)
+            git fetch -q --no-tags --depth=1 --filter=blob:none origin "$SHA" "$FROM"
+            git restore --source="$SHA" --staged --worktree -- supabase/migrations
+            rc=0
+            node scripts/ci/function-drift-check.mjs --accepted .drift/accepted.tsv --write-accepted .drift/next.tsv \
+              --commit "$SHA" > .drift/report.txt || rc=$?
+            # A deploy that started or finished during the read makes the comparison stale: read again.
+            if [ "$(busy)" != 0 ] || [ "$(last)" != "$SHA" ]; then sleep 30; continue; fi
+            cat .drift/report.txt
+            { echo '```'; cat .drift/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            if [ "$rc" = 2 ]; then echo "::error::Could not read the live functions; this is not a drift result"; exit 2; fi
+            mv .drift/next.tsv .drift/accepted.tsv
+            if [ "$rc" != 0 ]; then echo "::error::A live function changed with no migration behind it"; fi
+            echo "judged=true" >> "$GITHUB_ENV"
+            exit "$rc"
+          done
+          echo "::warning::Deploys ran for the whole window; nothing was compared"
+
+      - name: Keep the accepted digests for the next run
+        if: always() && env.judged == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .drift/accepted.tsv
+          key: function-drift-${{ hashFiles('scripts/ci/function-drift-accepted.tsv') }}-${{ github.run_id }}-${{ github.run_attempt }}

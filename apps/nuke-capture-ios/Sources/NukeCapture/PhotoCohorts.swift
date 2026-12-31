@@ -237,7 +237,8 @@ enum PhotoCohorts {
     static func read(localIdentifier: String, userId: String) async -> PhotoCohortRead? {
         struct Params: Encodable { let p_account: UUID; let p_asset: String }
         guard !Task.isCancelled, let account = UUID(uuidString: userId),
-              SupabaseService.currentUserId == userId, !localIdentifier.isEmpty else { return nil }
+              SupabaseService.currentUserId == userId, !localIdentifier.isEmpty,
+              await PhotoSharing.shared.allowsLibrary() else { return nil }
         do {
             let data = try await SupabaseService.client.rpc("library_photo_context",
                 params: Params(p_account: account, p_asset: localIdentifier)).execute().data

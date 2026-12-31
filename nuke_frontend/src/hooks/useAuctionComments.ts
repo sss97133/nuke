@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { auctionSourceUrlVariants, buildAuctionPulseFromExternalListings } from '../pages/vehicle-profile/buildAuctionPulse';
+import { auctionDiscussionUrl } from '../pages/vehicle-profile/auctionDiscussion';
 
 export interface EpisodeInteraction {
   id: string;
@@ -15,6 +16,54 @@ export interface EpisodeInteraction {
 }
 
 export const EPISODE_READ_LIMIT = 100;
+
+export type AuctionDayPost = {
+  id: string; vehicle_id: string; vehicles: { id: string; listing_url: string | null };
+  auction_event_id: string | null;
+  canonical: { id: string; vehicle_id: string; source_url: string } | null;
+  source_url: string; platform: string; posted_at: string; is_flagged: boolean | null;
+  comment_type: string | null; has_media: boolean | null; is_seller: boolean | null; comment_text: string | null;
+  bid_amount: number | string | null; bat_comment_id: number | null;
+};
+
+export type AuctionDayRequest = { vehicleId: string; date: string; url: string };
+
+
+function belongsToDay(row: AuctionDayPost, { vehicleId, date, url }: AuctionDayRequest): boolean {
+  const auction = row.canonical;
+  return !!row.id && row.vehicle_id === vehicleId && row.vehicles?.id === vehicleId
+    && (row.is_flagged === false || row.is_flagged === null) && auctionDiscussionUrl(row.source_url) === url
+    && (url.startsWith('https://bringatrailer.com/') ? ['bat', 'bringatrailer'] : ['cars_and_bids', 'carsandbids']).includes(row.platform)
+    && Number.isFinite(Date.parse(row.posted_at)) && new Date(row.posted_at).toISOString().slice(0, 10) === date
+    && (row.auction_event_id === null ? auctionDiscussionUrl(row.vehicles.listing_url) === url && auction === null
+      : !!auction && auction.id === row.auction_event_id && auction.vehicle_id === vehicleId
+        && auctionDiscussionUrl(auction.source_url) === url);
+}
+
+/** One UTC day, one public subject and one native listing, including older episodes with a canonical parent. */
+export async function readAuctionDay(props: AuctionDayRequest, signal: AbortSignal) {
+  const { date, vehicleId, url } = props;
+  const start = date + 'T00:00:00Z';
+  if (!vehicleId || auctionDiscussionUrl(url) !== url || !/^\d{4}-\d{2}-\d{2}$/.test(date)
+    || !Number.isFinite(Date.parse(start)) || new Date(start).toISOString().slice(0, 10) !== date) {
+    throw new Error('Invalid auction day');
+  }
+  const end = new Date(Date.parse(start) + 86_400_000).toISOString();
+  const { data, error } = await supabase.from('auction_comments')
+    .select('id,vehicle_id,auction_event_id,platform,source_url,posted_at,comment_type,comment_text,has_media,is_seller,bid_amount,bat_comment_id,is_flagged,vehicles!inner(id,listing_url),canonical:auction_events_canonical(id,vehicle_id,source_url)')
+    .eq('vehicle_id', vehicleId).eq('vehicles.is_public', true).is('vehicles.deleted_at', null)
+    .is('vehicles.merged_into_vehicle_id', null)
+    .or('listing_kind.is.null,listing_kind.neq.non_vehicle_item', { referencedTable: 'vehicles' })
+    .or('auction_event_id.is.null,canonical.not.is.null')
+    .not('is_flagged', 'is', true).in('source_url', auctionSourceUrlVariants(url))
+    .gte('posted_at', start).lt('posted_at', end)
+    .order('posted_at', { ascending: false }).order('id')
+    .limit(EPISODE_READ_LIMIT + 1).abortSignal(signal);
+  if (error || !Array.isArray(data)) throw new Error('Auction discussion unavailable');
+  const posts = data as unknown as AuctionDayPost[];
+  return { rows: posts.slice(0, EPISODE_READ_LIMIT).filter(row => belongsToDay(row, props)),
+    limited: posts.length > EPISODE_READ_LIMIT };
+}
 
 /** Existing public relations, one exact current listing URL, no semantic/analytical fold. */
 export async function readAuctionEpisode(vehicleId: string, expectedSourceUrl?: string | null) {

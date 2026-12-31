@@ -16,6 +16,7 @@ it('offers concrete account, compute and connection destinations without dead dr
   await act(async () => root.render(<MemoryRouter><SettingsHubPage /></MemoryRouter>));
   const links = [...container.querySelectorAll('a')];
   expect(links.find(link => link.textContent?.includes('AI access'))?.getAttribute('href')).toBe('/settings/ai');
+  expect(links.find(link => link.textContent?.startsWith('Agents'))?.getAttribute('href')).toBe('/profile');
   expect(links.find(link => link.textContent?.includes('Profile & connections'))?.getAttribute('href')).toBe('/profile?settings=connections');
   expect(links.find(link => link.textContent?.includes('Appearance'))?.getAttribute('href')).toBe('/capsule?tab=appearance');
   expect(links.some(link => link.getAttribute('href') === '/settings/webhooks')).toBe(false);

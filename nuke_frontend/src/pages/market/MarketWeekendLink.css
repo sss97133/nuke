@@ -1,0 +1,22 @@
+.market-weekend-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 60px;
+  flex: 0 0 auto;
+  padding: 12px 16px;
+  color: var(--text);
+  background: var(--surface);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border);
+}
+.market-weekend-link > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
+.market-weekend-link > svg, .market-weekend-link [data-ink] { flex: 0 0 auto; }
+:root[data-theme="dark"] .market-weekend-link [data-ink="dark"] img,
+:root:not([data-theme="dark"]) .market-weekend-link [data-ink="light"] img { filter: invert(1); }
+.market-weekend-link:is(:hover, :focus-visible) .k-measure { text-decoration: underline; }
+@media (max-width: 580px) {
+  .market-weekend-link { justify-content: space-between; gap: 10px; }
+  .market-weekend-link > span { flex-direction: column; }
+}

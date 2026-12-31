@@ -8,9 +8,10 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { FORECAST_SEGMENT, handleForecast } from "./forecast.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { jsonForReader, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -25,7 +26,7 @@ function jsonResponse(data: any, status = 200, extraHeaders: Record<string, stri
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -53,7 +54,7 @@ Deno.serve(async (req) => {
     if (vin === FORECAST_SEGMENT) {
       return await handleForecast(req, supabase, {
         headers: { ...corsHeaders, ...(auth.headers ?? {}) },
-        logUsage: (resourceId) => logApiUsage(supabase, userId, "vehicle-auction", "forecast", resourceId),
+        logUsage: (resourceId) => logApiUsage(req, supabase, userId, "vehicle-auction", "forecast", resourceId),
       });
     }
 
@@ -62,11 +63,15 @@ Deno.serve(async (req) => {
     }
 
     // Resolve VIN → vehicle
+    const vehicleId = await vehicleIdForVin(supabase, vin);
+    const reader = vehicleId ? await vehicleReader(supabase, auth, vehicleId) : null;
+    if (!vehicleId || !reader) {
+      return jsonResponse({ error: "Vehicle not found for VIN", vin }, 404);
+    }
     const { data: vehicle, error: vehicleError } = await supabase
       .from("vehicles")
       .select("id, year, make, model, vin, sale_price")
-      .ilike("vin", vin)
-      .limit(1)
+      .eq("id", vehicleId)
       .maybeSingle();
 
     if (vehicleError || !vehicle) {
@@ -117,6 +122,13 @@ Deno.serve(async (req) => {
         .maybeSingle(),
     ]);
 
+    // What a commenter or the seller wrote can hold a phone number: masked for a caller not tied to the car, in one call.
+    const recent = recentCommentsResult.data || [];
+    const [details, ...words] = await jsonForReader(supabase, reader, [
+      sentimentResult.data?.raw_extraction ?? null,
+      ...recent.map((c) => c.comment_text),
+    ]);
+
     const response = {
       data: {
         vehicle: {
@@ -130,20 +142,20 @@ Deno.serve(async (req) => {
         listings: listingsResult.data || [],
         comments: {
           total_count: commentCountResult.count || 0,
-          recent: recentCommentsResult.data || [],
+          recent: recent.map((c, i) => ({ ...c, comment_text: words[i] })),
         },
         sentiment: sentimentResult.data ? {
           overall: sentimentResult.data.overall_sentiment,
           score: sentimentResult.data.sentiment_score,
           comment_count_analyzed: sentimentResult.data.comment_count,
           fields_extracted: sentimentResult.data.total_fields,
-          details: sentimentResult.data.raw_extraction,
+          details,
           analyzed_at: sentimentResult.data.discovered_at,
         } : null,
       },
     };
 
-    await logApiUsage(supabase, userId, "vehicle-auction", "get", vehicle.id);
+    await logApiUsage(req, supabase, userId, "vehicle-auction", "get", vehicle.id);
 
     return jsonResponse(response);
 
@@ -154,6 +166,6 @@ Deno.serve(async (req) => {
       500
     );
   }
-});
+}));
 
-// authenticateRequest and logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest and logApiUsage imported from _shared/apiUsage.ts

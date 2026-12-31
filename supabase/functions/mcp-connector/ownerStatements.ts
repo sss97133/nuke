@@ -95,6 +95,8 @@ export interface CallerContext {
   oauthToken?: string;
   /** The raw X-API-Key this request presented, so a write tool can forward the caller's own key (callerRelay.ts). */
   apiKey?: string;
+  /** Which agent this credential belongs to (assistant_platforms.key), from the limiter. Never an argument. */
+  agent?: string;
 }
 
 type ToolResult = { content: Array<{ type: "text"; text: string }>; isError?: boolean };

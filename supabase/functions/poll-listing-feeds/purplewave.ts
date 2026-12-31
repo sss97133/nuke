@@ -1,6 +1,6 @@
 import { vehicleEventWriterFor } from "../_shared/vehicleEventWrite.ts";
 import type { IntakeBudget } from "./ledger.ts";
-import { purplewaveDescription } from "./purplewaveDescription.ts";
+import { purplewaveDescription, purplewaveName } from "./purplewaveDescription.ts";
 import { retainFetchedCapture } from "../_shared/archiveFetch.ts";
 
 export const PURPLEWAVE_METHOD = "purplewave_public_snapshot_v1";
@@ -61,7 +61,7 @@ export function purplewaveLot(raw: unknown, readAt: string) {
   const images = purplewaveImages(r, item);
   return { raw: r, auction, item, key: `${auction}:${item}`, url, year, make, model, end, bid, count, pageCapture: null as PageCapture | null,
     title: [year || null, make, model].filter(Boolean).join(" ") || `PurpleWave ${item}`, readAt, bidAt: time(r.winning_bid_time),
-    ...purplewaveDescription(r.new_description, r.vin), image: images[0] ?? null, images,
+    ...purplewaveDescription(r.new_description, r.vin), name: purplewaveName(r.new_description, year), image: images[0] ?? null, images,
     // Soft-close extension clocks can move. Only the publisher's terminal flags end a lot.
     closed: r.closed === 1 || r.auction_closed === 1 };
 }
@@ -91,6 +91,8 @@ export function purplewaveProjection(lot: ReturnType<typeof purplewaveLot>, row:
   return { high_bid: lot.count > 0 ? Math.floor(lot.bid) : null, auction_end_date: lot.end,
     ...(lot.description && row.description === lot.raw.new_description && row.description !== lot.description
       ? { description: lot.description } : {}),
+    // The house's own name for the lot is the first line of its description; the page has no other title.
+    ...(row.title == null && lot.name ? { title: lot.name } : {}),
     auction_status: lot.closed ? "ended" : "active", sale_status: lot.closed ? "ended" : "auction_live",
     origin_metadata: { ...(row.origin_metadata ?? {}), purplewave_observed_at: lot.readAt,
       purplewave_observation_id: observationId, current_bid: lot.bid, bid_count: lot.count, currency: "USD", currency_source: CURRENCY_SOURCE }, updated_at: lot.readAt };
@@ -157,7 +159,7 @@ export async function landPurplewaveLot(client: any, lot: ReturnType<typeof purp
       created: identity.data.status === "created", newer_state_preserved: true };
   if (!("id" in episode) || !episode.id) throw Error("PurpleWave episode projection failed");
   // Mutable discovery projection, only after the attributed observation and episode were acknowledged.
-  const vehicle = await db.from("vehicles").select("id,platform_source,listing_url,sale_status,origin_metadata,deleted_at,description").eq("id", vehicleId).maybeSingle();
+  const vehicle = await db.from("vehicles").select("id,platform_source,listing_url,sale_status,origin_metadata,deleted_at,description,title").eq("id", vehicleId).maybeSingle();
   if (vehicle.error || !vehicle.data) throw Error("PurpleWave vehicle ownership read failed");
   const patch = purplewaveProjection(lot, vehicle.data, observationId);
   if (patch) {

@@ -161,6 +161,8 @@ private struct DistPoint: Identifiable {
 
 struct CohortDistributionCard: View {
     let filters: [String: String]
+    /// This car's recorded price, drawn as the one labeled rule on the shape (the vehicle data pane). nil = none.
+    var mark: Double? = nil
 
     private enum Phase { case loading, ready, sparse }
     @State private var phase: Phase = .loading
@@ -376,6 +378,15 @@ struct CohortDistributionCard: View {
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: 1.6))
                     .foregroundStyle(Color.accentColor)
+            }
+            // THIS CAR — the one labeled position, when the vehicle's data page passes its recorded price.
+            if let mark, mark > 0, domain.contains(log10(mark)) {
+                RuleMark(x: .value("this car", log10(mark)), yStart: .value("", 0), yEnd: .value("", 1.0))
+                    .lineStyle(StrokeStyle(lineWidth: 2, dash: [3, 2]))
+                    .foregroundStyle(Color.primary)
+                    .annotation(position: .top, alignment: .center) {
+                        Text("this car").font(.caption2.weight(.semibold)).foregroundStyle(.primary)
+                    }
             }
             // Median POSITION — an unlabeled tick. Never a number.
             if let m = medianLog(primary) {

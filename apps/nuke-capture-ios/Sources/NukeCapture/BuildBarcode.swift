@@ -86,6 +86,11 @@ struct BuildBarcode: View {
     static func epochDay(_ s: String) -> Int? {
         let p = s.split(separator: "-")
         guard p.count == 3, let y0 = Int(p[0]), let m = Int(p[1]), let d = Int(p[2]) else { return nil }
+        return epochDay(year: y0, month: m, day: d)
+    }
+
+    /// The same civil arithmetic from calendar fields, for callers that already hold a local year, month and day.
+    static func epochDay(year y0: Int, month m: Int, day d: Int) -> Int {
         let y = m <= 2 ? y0 - 1 : y0
         let era = (y >= 0 ? y : y - 399) / 400
         let yoe = y - era * 400

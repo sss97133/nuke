@@ -1,4 +1,6 @@
 import React from 'react';
+import { MODEL_GROUP_NOTE } from '../../../hooks/marketSummary';
+import { Text } from '../../../kit/Text';
 import MicroPortal from './MicroPortal';
 import PortalShell from './PortalShell';
 import { useModelMarketStats } from '../../../hooks/useMarketStats';
@@ -14,6 +16,7 @@ interface ModelPortalProps {
 }
 
 export default function ModelPortal({ make, model, vehiclePrice, activePortal, onOpen }: ModelPortalProps) {
+  const groupNote = <Text as="div" role="caption">{MODEL_GROUP_NOTE}</Text>;
   const isOpen = activePortal === 'model';
   const { data, state, isLoading, error } = useModelMarketStats(make, model, isOpen);
 
@@ -26,7 +29,7 @@ export default function ModelPortal({ make, model, vehiclePrice, activePortal, o
       width={290}
     >
       <PortalShell
-        title={`${make} ${model} Intelligence`}
+        title={`${make} ${model} · Model group`}
         isLoading={isLoading}
         error={error}
         state={state}
@@ -35,26 +38,33 @@ export default function ModelPortal({ make, model, vehiclePrice, activePortal, o
             No market data for {make} {model}
           </div>
         }
+        sparseContent={data && (
+          <>
+            <MiniStat label="Priced records" value={String(data.total_listings)} />
+            {groupNote}
+          </>
+        )}
         richContent={data && (
           <div style={{ fontSize: '11px' }}>
+            {groupNote}
             {/* Price band */}
             <PriceBand
-              p25={data.p25_price}
+              p25={data.p25}
               median={data.median_price}
-              p75={data.p75_price}
+              p75={data.p75}
               vehiclePrice={vehiclePrice}
             />
 
             {/* Stats grid */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px', marginBottom: '8px' }}>
               <MiniStat label="Median" value={data.median_price > 0 ? formatCurrencyAmount(data.median_price) : '—'} />
-              <MiniStat label="Volume" value={String(data.total_listings)} />
-              <MiniStat label="Days Avg" value={data.avg_days_on_market > 0 ? String(Math.round(data.avg_days_on_market)) : '—'} />
+              <MiniStat label="Priced records" value={String(data.total_listings)} />
+              <MiniStat label="Sold record age" value={data.avg_days_on_market != null ? `${Math.round(data.avg_days_on_market)}d avg` : '—'} />
             </div>
 
             {/* Trend + heat */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-              <TrendBadge direction={data.trend_direction} />
+              {data.trend_direction && <TrendBadge direction={data.trend_direction} />}
               {data.heat_score_avg != null && <HeatGauge score={data.heat_score_avg} />}
             </div>
 
@@ -85,9 +95,9 @@ export default function ModelPortal({ make, model, vehiclePrice, activePortal, o
 
 /** P25 / median / P75 bar with vehicle marker */
 function PriceBand({ p25, median, p75, vehiclePrice }: {
-  p25: number; median: number; p75: number; vehiclePrice?: number;
+  p25: number | null; median: number; p75: number | null; vehiclePrice?: number;
 }) {
-  if (!p25 || !p75 || p75 <= p25) return null;
+  if (!p25 || !p75 || p75 <= p25 || median < p25 || median > p75) return null;
   const range = p75 - p25;
   const medianPct = ((median - p25) / range) * 100;
   const vehiclePct = vehiclePrice ? Math.max(0, Math.min(100, ((vehiclePrice - p25) / range) * 100)) : null;

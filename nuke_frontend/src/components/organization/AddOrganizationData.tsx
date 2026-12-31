@@ -279,7 +279,7 @@ export default function AddOrganizationData({ organizationId, onClose, onSaved }
             large_url: publicUrl, // TODO: Generate large variant
             thumbnail_url: publicUrl, // TODO: Generate thumbnail
             category: 'facility',
-            taken_at: metadata.dateTaken?.toISOString() || new Date().toISOString(),
+            taken_at: metadata.dateTaken?.toISOString() ?? null,
             latitude: metadata.location?.latitude,
             longitude: metadata.location?.longitude,
             location_name: locationName,

@@ -12,6 +12,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import { type ApiCaller, authenticateRequest, noteUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { GATE_LINK_COLUMNS, GATE_VEHICLE_COLUMNS, keepReadableOrTiedLinks, type LinkRow } from "./tiedLinks.ts";
 
@@ -26,95 +27,17 @@ const supabase = createClient(
   projectSecretKey()!
 );
 
-// Authenticate via API key or Bearer token
-async function authenticateRequest(req: Request): Promise<{
-  userId: string | null;
-  businessId: string | null;
-  error: string | null;
-}> {
-  // Try API key first
-  const apiKey = req.headers.get("X-API-Key") || req.headers.get("x-api-key");
-  if (apiKey) {
-    // Remove prefix if present
-    const rawKey = apiKey.replace(/^nk_live_/, "");
-
-    // Hash and lookup
-    const encoder = new TextEncoder();
-    const data = encoder.encode(rawKey);
-    const hashBuffer = await crypto.subtle.digest("SHA-256", data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    const keyHash = "sha256_" + hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
-
-    const { data: keyData } = await supabase
-      .from("api_keys")
-      .select("user_id, scopes, is_active, expires_at")
-      .eq("key_hash", keyHash)
-      .maybeSingle();
-
-    if (!keyData) {
-      return { userId: null, businessId: null, error: "Invalid API key" };
-    }
-
-    if (!keyData.is_active) {
-      return { userId: null, businessId: null, error: "API key is revoked" };
-    }
-
-    if (keyData.expires_at && new Date(keyData.expires_at) < new Date()) {
-      return { userId: null, businessId: null, error: "API key has expired" };
-    }
-
-    // Get user's business
-    const { data: businessRole } = await supabase
-      .from("organization_contributors")
-      .select("organization_id")
-      .eq("user_id", keyData.user_id)
-      .eq("status", "active")
-      .in("role", ["owner", "manager"])
-      .maybeSingle();
-
-    // Update last used
-    await supabase
-      .from("api_keys")
-      .update({ last_used_at: new Date().toISOString() })
-      .eq("key_hash", keyHash);
-
-    return {
-      userId: keyData.user_id,
-      businessId: businessRole?.organization_id || null,
-      error: null,
-    };
-  }
-
-  // Try Bearer token
-  const authHeader = req.headers.get("Authorization");
-  if (authHeader?.startsWith("Bearer ")) {
-    const token = authHeader.replace("Bearer ", "");
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser(token);
-
-    if (authError || !user) {
-      return { userId: null, businessId: null, error: "Invalid authentication" };
-    }
-
-    // Get user's business
-    const { data: businessRole } = await supabase
-      .from("organization_contributors")
-      .select("organization_id")
-      .eq("user_id", user.id)
-      .eq("status", "active")
-      .in("role", ["owner", "manager"])
-      .maybeSingle();
-
-    return {
-      userId: user.id,
-      businessId: businessRole?.organization_id || null,
-      error: null,
-    };
-  }
-
-  return { userId: null, businessId: null, error: "Authentication required" };
+/** The business this person owns or manages. The service key is nobody, so it has none. */
+async function businessOf(auth: ApiCaller): Promise<string | null> {
+  if (!auth.userId || auth.isServiceRole) return null;
+  const { data } = await supabase
+    .from("organization_contributors")
+    .select("organization_id")
+    .eq("user_id", auth.userId)
+    .eq("status", "active")
+    .in("role", ["owner", "manager"])
+    .maybeSingle();
+  return data?.organization_id || null;
 }
 
 // GET /submissions - List photo submissions
@@ -393,7 +316,7 @@ async function getSummary(businessId: string): Promise<any> {
 }
 
 // Main handler
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -407,15 +330,16 @@ Deno.serve(async (req) => {
 
   try {
     // Authenticate
-    const auth = await authenticateRequest(req);
+    const auth = await authenticateRequest(req, supabase, { endpoint: "business-data" });
     if (auth.error) {
       return new Response(
         JSON.stringify({ error: auth.error }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        { status: auth.status ?? 401, headers: { ...corsHeaders, ...auth.headers, "Content-Type": "application/json" } }
       );
     }
 
-    if (!auth.businessId) {
+    const businessId = await businessOf(auth);
+    if (!businessId) {
       return new Response(
         JSON.stringify({
           error: "No business found for this user",
@@ -437,19 +361,19 @@ Deno.serve(async (req) => {
 
     switch (endpoint) {
       case "submissions":
-        result = await getSubmissions(auth.businessId, params);
+        result = await getSubmissions(businessId, params);
         break;
 
       case "vehicles":
-        result = await getVehicles(auth.businessId, params);
+        result = await getVehicles(businessId, params);
         break;
 
       case "technicians":
-        result = await getTechnicians(auth.businessId);
+        result = await getTechnicians(businessId);
         break;
 
       case "summary":
-        result = await getSummary(auth.businessId);
+        result = await getSummary(businessId);
         break;
 
       case "api-v1-business-data":
@@ -463,7 +387,7 @@ Deno.serve(async (req) => {
             summary: "GET /summary - Dashboard summary stats",
           },
           authentication: "X-API-Key header or Bearer token",
-          business_id: auth.businessId,
+          business_id: businessId,
         };
         break;
 
@@ -477,8 +401,9 @@ Deno.serve(async (req) => {
         );
     }
 
+    noteUsage(req, { action: endpoint === "api-v1-business-data" ? "info" : endpoint });
     return new Response(JSON.stringify(result), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
+      headers: { ...corsHeaders, ...auth.headers, "Content-Type": "application/json" },
     });
   } catch (error: any) {
     console.error("Business API error:", error);
@@ -487,4 +412,4 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}));

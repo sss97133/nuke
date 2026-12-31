@@ -1,6 +1,8 @@
 // Bonhams lot titles ("1966 Ferrari 330 GT Chassis no. 8023 Engine no. 8023") split into year, make, model and chassis.
 // Tested in titleParse.test.ts.
 
+import { chassisInTitle } from "../_shared/bonhamsChassis.ts";
+
 // ─── Known multi-word makes for title parsing ─────────────────────────────────
 
 export const KNOWN_MAKES = [
@@ -62,27 +64,14 @@ export function parseTitle(title: string): ParsedTitle {
   const result: ParsedTitle = { year: null, make: null, model: null, chassis: null };
   if (!title) return result;
 
-  // Extract chassis/VIN from title
-  // Patterns: "Chassis no. XXXXX", "Chassis no XXXXX", "VIN XXXXX"
-  const chassisPatterns = [
-    /Chassis\s+no\.?\s+([A-Z0-9*][A-Z0-9*./-]*)/i,
-    /VIN[:\s]+([A-HJ-NPR-Z0-9]{17})/i,
-    /Frame\s+no\.?\s+([A-Z0-9*][A-Z0-9*./-]*)/i,
-  ];
-  for (const pat of chassisPatterns) {
-    const m = title.match(pat);
-    if (m) {
-      result.chassis = m[1].trim().replace(/[./-]+$/, "").toUpperCase();
-      break;
-    }
-  }
+  result.chassis = chassisInTitle(title);
 
   // Strip chassis/engine suffixes for cleaner parsing
   let clean = title
     .replace(/\s*Chassis\s+no\.?\s+.*/i, "")
     .replace(/\s*Engine\s+no\.?\s+.*/i, "")
     .replace(/\s*Frame\s+no\.?\s+.*/i, "")
-    .replace(/\s*VIN[:\s]+.*/i, "")
+    .replace(/\s*VIN[.:\s]+.*/i, "")
     .trim();
 
   // A headline ahead of the car ("The ex-Peter Thornton, Ian Dalglish actively and successfully campaigned,1960 Aston Martin DB4 GT", "Ex-Charles

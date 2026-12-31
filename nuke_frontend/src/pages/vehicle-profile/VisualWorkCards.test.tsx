@@ -8,8 +8,12 @@ vi.mock('./VehiclePhotoLightbox', () => ({ openVehiclePhoto: fixture.open }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuthContext: () => ({ user: fixture.user, loading: fixture.loading }) }));
 vi.mock('../../lib/supabase', () => ({ supabase: { rpc: (...args: unknown[]) => {
   const result = fixture.rpc(...args); return { abortSignal: () => result };
+}, from: () => {
+  const empty = { select: () => empty, or: () => empty, order: () => empty, range: async () => ({ data: [], error: null }) };
+  return empty;
 }, storage: { from: () => ({ getPublicUrl: (path: string) => ({ data: { publicUrl: `https://files.example/${path}` } }) }) } } }));
 import { VisualWorkCards, photoDate } from './VisualWorkCards';
+import { ProfileReceiptRecords } from './FinancialReceiptRecords';
 import { SeenContext } from './BuildRecord';
 import { isComponentEvidence, useVisualWork, type ComponentEvidence, type MasterCostLedger, type VisualWork } from './hooks/useVisualWork';
 import { hasRecordedInstallation } from './PartPage';
@@ -118,6 +122,24 @@ const componentEvidence: ComponentEvidence = {
      product: null, documented_amount: null, currency: 'USD', amounts_visible: false, installation_status: 'unestablished' }],
    unresolved: ['physical_unit_identity_unestablished', 'installation_time_unestablished', 'functional_inspection_unestablished'] }],
 };
+it('opens a component from the profile without work or receipts and hides the empty section after withdrawal', async () => {
+ const evidence = structuredClone(componentEvidence);
+ evidence.components[0].purchase_candidates = [];
+ fixture.rpc.mockImplementation(async (name: string) => ({
+   data: name === 'vehicle_build_log_public' ? { work_records: [], visual_work: [], component_evidence: evidence } : null,
+   error: null,
+ }));
+ await act(async () => root.render(<QueryClientProvider client={client}><ProfileReceiptRecords vehicleId="vehicle-a" /></QueryClientProvider>));
+ await settle();
+ const open = host.querySelector<HTMLButtonElement>('[aria-label^="Open read as visible"]');
+ expect(open).not.toBeNull();
+ await act(async () => open!.click());
+ expect(fixture.open).toHaveBeenCalledWith('battery-photo');
+ fixture.rpc.mockResolvedValue({ data: { work_records: [], visual_work: [], component_evidence: { ...evidence, components: [] } }, error: null });
+ await act(async () => client.invalidateQueries({ queryKey: ['vehicle-visual-work'] }));
+ await settle();
+ expect(host.querySelector('#build-receipts')).toBeNull();
+});
 it('opens component pixels and original receipt directly without turning the match into installation or a completion score', async () => {
  await act(async () => root.render(<VisualWorkCards rows={[]} components={componentEvidence}
    renderSource={line => <button data-source-hash={line.source_url_sha256}>Read source {line.source_id}</button>} />));

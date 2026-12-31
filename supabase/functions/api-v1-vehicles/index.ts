@@ -12,7 +12,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { maskOwnerMoney } from "../_shared/ownerMoney.ts";
 
@@ -41,7 +41,7 @@ interface VehicleInput {
   is_public?: boolean;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -380,7 +380,7 @@ Deno.serve(async (req) => {
       }
 
       // Log API usage
-      await logApiUsage(supabase, userId, "vehicles", "create", data.id);
+      await logApiUsage(req, supabase, userId, "vehicles", "create", data.id);
 
       return new Response(
         JSON.stringify({ data, message: "Vehicle created successfully" }),
@@ -441,7 +441,7 @@ Deno.serve(async (req) => {
         throw error;
       }
 
-      await logApiUsage(supabase, userId, "vehicles", "update", vehicleId);
+      await logApiUsage(req, supabase, userId, "vehicles", "update", vehicleId);
 
       return new Response(
         JSON.stringify({ data, message: "Vehicle updated successfully" }),
@@ -475,7 +475,7 @@ Deno.serve(async (req) => {
         throw error;
       }
 
-      await logApiUsage(supabase, userId, "vehicles", "delete", vehicleId);
+      await logApiUsage(req, supabase, userId, "vehicles", "delete", vehicleId);
 
       return new Response(
         JSON.stringify({ message: "Vehicle archived successfully" }),
@@ -495,6 +495,6 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}));
 
-// authenticateRequest, hashApiKey, logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest, hashApiKey, logApiUsage imported from _shared/apiUsage.ts

@@ -21,6 +21,22 @@ import { webSourceUrl, readImageWitnesses } from './hooks/useVehicleImageEvidenc
 // granted to end-user roles; select('*') would fail once the grant names columns. species_evidence is public by design
 // (the Sources board shows it through market_sources_read).
 // One string literal, not a concatenation: the client types a select only from a literal type.
+/** Every vehicle_observations column by name. Read from vehicle_observations_read, whose content_text is what the viewer may read. */
+const OBSERVATION_COLUMNS = `
+  id, vehicle_id, vehicle_match_confidence, vehicle_match_signals, observed_at, ingested_at, source_id,
+  source_url, source_identifier, observer_id, observer_raw, kind, content_text, content_hash,
+  structured_data, confidence, confidence_score, confidence_factors, is_processed, processing_metadata,
+  extractor_id, extraction_metadata, is_superseded, superseded_by, superseded_at, lineage_chain,
+  original_source_id, original_source_url, discovered_via_id, data_freshness_at_discovery,
+  submitted_by_user_id, agent_tier, extraction_method, raw_source_ref, agent_model, agent_cost_cents,
+  agent_duration_ms, extracted_by, merged_from_vehicle_id, cluster_id, observed_at_confidence, rank,
+  changeset_id, applies_to_build_id, property_id, citation_document_id, citation_page_number,
+  citation_excerpt, subject_type, subject_id, anchor_frame_id, anchor_x_mm, anchor_y_mm, anchor_z_mm,
+  anchor_extent_mm, condition_rating_0_100, citation_secure_document_id, descriptor_id, source_comment_id, source_snapshot_id,
+  source_vehicle_event_id, source_observation_id, source_vin, source_vin_taxonomy_revision_id,
+  citation_publication_id, auction_event_id, media_start_ms, media_end_ms, media_relation,
+  media_span_semantics, observed_at_basis, source_event_at, source_event_date, source_event_time_precision,
+  source_available_at, subject_organization_id, context_bound_at, analysis_deferred, component_subject_id`;
 export const OBSERVATION_SOURCE_PUBLIC_COLUMNS =
   'id, slug, display_name, category, base_url, url_patterns, base_trust_score, supported_observations, requires_auth, rate_limit_per_hour, makes_covered, years_covered, regions_covered, created_at, updated_at, business_id, tier, decay_half_life_days, veracity, consecration, market_slug, species, species_set, species_evidence';
 
@@ -238,7 +254,7 @@ const ImagePageContent: React.FC = () => {
         let discoveryRows: Row[] = [];
         let sourceRows: Row[] = [];
         if (obsIds.length > 0) {
-          const obsRes = await supabase.from('vehicle_observations').select('*').in('id', obsIds).limit(200).abortSignal(controller.signal);
+          const obsRes = await supabase.from('vehicle_observations_read').select(OBSERVATION_COLUMNS).in('id', obsIds).limit(200).abortSignal(controller.signal);
           if (obsRes.error) unavailableRelations.push('vehicle_observations', 'observation_sources');
           obsRows = (obsRes.data || []) as Row[];
 

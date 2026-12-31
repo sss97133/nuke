@@ -75,11 +75,16 @@ Standing rules the code carries:
 
 - **Images:** every public `vehicle_images` read goes through `VehicleGalleryImage.eligible(_:)`, the web
   gallery's population (`vehicle_image_gallery_eligible` plus the document, duplicate, superseded and
-  null-url exclusions of `fetchVehicleImages.ts`), and page 0 carries the exact count of that same
-  predicate. This is display eligibility, not privacy: the row policy on `vehicle_images` is the gate,
+  null-url exclusions of `fetchVehicleImages.ts`), and a separate request after the first page carries the exact count of that
+  same predicate; paging and "no photos" are decided from the pages, never from the count. This is display eligibility, not privacy: the row policy on `vehicle_images` is the gate,
   and until it checks `vision_gate_status` a reader that drops the predicate can read rejected frames.
   Thumbnails render through `NukeImage.thumb(url, width:)` (the render endpoint, or BaT's `?w=`), never
   the raw original outside the full-screen viewer.
+- **The vehicle screen's lower sections wait for its header:** `VehicleLowerGate` starts them when
+  `vehicle_profile_read` returns or fails, or after 3 s. The comment compass and the comment summary share one
+  `comment_discoveries` row (`CommentSummary.load`); a car without one shows neither.
+- **A car opened from the garage draws the document its card already read.** `VehicleProfileReads` holds
+  `vehicle_profile_read` per viewer for 10 minutes; the vehicle screen shows the held copy and always asks for a fresh one.
 - **Payments open Stripe, never compose an amount.** A job's `pay_invoice` action comes only from the server (`viewer.actions`, offered to the work order customer while a balance is due). `JobPayment.swift` passes back its `work_order_id` to `create-work-order-invoice-checkout` and opens the returned page only when it is https on stripe.com. Nothing is charged until the customer finishes on Stripe; the payment reaches the job through `stripe-webhook`. Collection only: the app shows no payout or release.
 - **Listing submissions are recorded obligations.** Work reads the account's prepared/submitted `listing_exports`
   through its existing own-row policy, showing the latest five with the exact eligible total and read clock.
@@ -90,7 +95,11 @@ Standing rules the code carries:
 - **A job's who-and-where card shows only what the server placed.** `JobProviderPlaceCard.swift` renders `work_order_provider_place_read`: the work order's organization (rating "Not rated" unless reviews are recorded, hours as written), the people on the job (accepted through Nuke apart from recorded assignment rows), and a tracker whose steps, evidence (Sign, record, status) and clocks come from the server's job path; messages are counted under a step and never fill it. A pin, Directions and Call appear only for a storefront business the server located; a personal collection, an untyped organization or a provider's self-stated band is a city-level circle labelled approximate, never a pin.
 - **A part is a product page, not a purchase.** The checklist lists a job's parts as product rows; each opens `PartProductView` (`PartProduct.swift`) over `work_order_part_read`: the line's recorded status (not a sign-off), its recorded prices as recorded (a total is never multiplied out), the part's product page (`work_order_part_products`: the seller page, the seller's photo and the match basis), the seller link and recorded retailer offers opened in Safari only when http(s) (no in-app ordering or payment), and a catalog listing matched by exact part number. A product page or catalog listing is labelled with its source and clock as a statement about the product, never as the installed part; row thumbnails are the seller's photo from `work_order_operations_read`'s `product` card. Parts have no key to an operation, so the page names only labor lines sharing the part's job code and attributes no photo to a part.
 - **A job opens Live, with Details one tap away.** `JobLiveView.swift` is the order-in-motion screen: map hero, status headline (the latest kind of event in `work_order_activity_read`, not a stage verdict), the server's tracker steps, who is doing it, and the activity feed (`JobActivity.swift`), where each row says how it is known (Signed, Recorded, Card processor, Message · not verified) and never shows a user id, an amount or message text. While open it polls at the server's `poll_after_seconds` with `p_since`, slides new events in and refreshes the detail readers. Actions stay on Details (`JobPathContent`); the fixture backend opens Details so the UI tests drive it.
-- **Notifications mirror the web's NotificationCenter.** The Work tab reads the account's latest 50 `user_notifications` rows under their own-row policy (exact count beside them), the unread count from `get_unread_notification_count`, and marks read only from a tap through `mark_notification_read` / `mark_all_notifications_read` (`Notifications/`). A row opens a job or conversation when its metadata names one (`work_order_id`, `contact_request_id`), else the web's order: `action_url`, `vehicle_id`, `organization_id`; a nuke.ag path with no screen opens on the web, and other sites are not opened. Anything that needs a Sign stays in `my_signature_queue`. The Work badge is the unread count plus the queue's stated total. There is no push (no APNs entitlement or registration).
+- **Notifications mirror the web's NotificationCenter.** Inbox reads the account's latest 50 `user_notifications` rows under their own-row policy (exact count beside them), the unread count from `get_unread_notification_count`, and marks read only from a tap through `mark_notification_read` / `mark_all_notifications_read` (`Notifications/`). A row opens a job or conversation when its metadata names one (`work_order_id`, `contact_request_id`), else the web's order: `action_url`, `vehicle_id`, `organization_id`; a nuke.ag path with no screen opens on the web, and other sites are not opened. Anything that needs a Sign stays in `my_signature_queue`. The Inbox badge counts unread updates. Review keeps the queue's coverage beside its rows. Inferred work days never add to the badge. There is no push (no APNs entitlement or registration).
+- **A guest's library stays on the phone.** Owner, 2026-12-17 (case ledger §23). `PhotoSharing.allowsLibrary()` asks the
+  server's `my_photo_sharing` and fails closed; the capture sync, its backfill, album names, on-device tags and filing all
+  check it first. A new account is "by hand": no ignition, no library permission, one page (`StartCar/`) that starts a car
+  from one line and sends only what was picked, with the place removed. A new path that sends library data checks it too.
 - **Land as taken.** Owner direction, 2026-10-29: "they should be landing as soon as the photos are taken." The
   original bytes no longer go up inside the sync pass (which died with the app's suspension: 80 of 311 frames
   landed over two opens on 2026-10-29). `SyncEngine.processAsset` stages a gated original for `BackgroundUploader`
@@ -99,7 +108,12 @@ Standing rules the code carries:
   beside the bytes is inserted then. The row is never inserted before the bytes: the analysis trigger fires on
   INSERT only, so a placeholder row would never be analyzed. The pass itself holds a UIKit background task, so
   leaving the app finishes the original in hand. Three wake-ups: the refresh task, the charging backfill task,
-  and `ag.nuke.capture.recent` (network, no charger) booked whenever a pass leaves recent work behind. Only a
+  and `ag.nuke.capture.recent` (network, no charger) booked whenever a pass leaves recent work behind. The
+  refresh and recent tasks settle every stored row the server confirms before they end
+  (`BackgroundUploader.resumeAndSettle`); a row it does not confirm stays queued. In `ios_sync_pass`,
+  `already_settled` is photos skipped by id (nothing read), `deduped` is a server answer, and `passes` counts
+  what started each pass since the last report; `stored_owed` is rows this phone has not confirmed and
+  `stored_retries` is how the retries for them ended. Only a
   photo's own failures count toward its three attempts (`SyncEngine.countsAgainstThePhoto`); a network, server or
   storage-quota failure retries free, and `Config.failedAttemptsEpoch` clears attempts an older rule counted.
   The Shortcuts door: opening `ag.nuke.capture://sync` runs a pass. Owner recipe, set up once on the phone:
@@ -114,6 +128,10 @@ Standing rules the code carries:
   least 15 seconds; the existing charging task gets 200. Missing originals, changed hashes and transient
   writer failures retain their work. Completing a source read is not a filing receipt: ambiguous sources
   remain unfiled, documents supply context only, and prior album/cloud reads never qualify as identity reads.
+- **A small JPEG goes up beside each original.** Once a photo's row is in, the phone makes a 1080 px JPEG (quality
+  0.7, no place, time or camera tags) from the staged original and stores it in the same folder as
+  `nuke-copy-1080-q70.jpg` (`PhotoCopy.swift`). Originals are HEIC, which a model cannot read; the connector's
+  `view_my_photos` sends this file instead. A copy that fails never holds up or fails its photo.
 - **Uploads are keyed by their bytes.** The storage path is `users/<uid>/capture-relay/<sha256>/<filename>`
   (`Config.storagePath`). The filename alone wraps at IMG_9999: by 2026-10-15, 586 old paths each held rows of
   different photos (1,266 rows, at least 598 showing another photo's bytes). Never key an object by a name the
@@ -250,6 +268,21 @@ Standing rules the code carries:
   stalling relations, warmest first: "only show active orgs. its annoying that evening side projects surface to top
   billing." Membership still
   decides permissions and the contributor gate (`fetchActiveOrgMemberships`).
+- **Agents: what each one used and made.** Owner direction, 2026-12-15: "user profile should be able to connect
+  subscriptions and see their usage and outputs, all the agents." The own profile's section (`Profile/AgentsSection.swift`,
+  `AgentPage.swift`, models and words in `MyAgents.swift`) renders `my_agent_usage` and `my_agent_outputs` in the server's
+  order and adds up nothing itself. Two counts stay apart in words: `usage.reads` is photo reads in the window (one photo
+  can be read twice), `outputs.photos_read` is distinct photos, all time. `usage` null means no usage row in the window and
+  is said, never printed as 0. Days use the garage card's square (`DaySquares.swift`) on one scale for all agents. Photos
+  come as ids and load only through `VehicleImageLoader.own(ids:)`: `vehicle_images` by id where `user_id` is the viewer and
+  the row is neither sensitive nor superseded. Never the gallery's gate, which is the visitors' test and holds back every
+  photo not on a car yet; an id that doesn't come back draws no tile. A photo opened here shows this agent's own reads only. A count the server hasn't made yet is left out, never read as nothing made.
+  Its first row is the photo-reading switch ("Read my photos"): `my_photo_reading` says on or off, whose plan it uses and
+  today's reads and tokens; `set_photo_reading` stops or resumes every automatic read of the person's photos and keeps the
+  queue. A photo the person asks about themselves (`analyze-image`) is not automatic and is not covered.
+  Until the server has the reader the section does not show; a first read refused with 42501 is the profile's one sign-in
+  message, and a later refusal leaves what is on screen. Fixtures: `NUKE_FIXTURE_AGENTS=1|new|down|denied|lapsed|stuck`
+  (`Debug/Fixtures/AgentFixtures.swift`, which also holds the contract's samples).
 - **Newest first.** Each sync pass leads with the last three days, newest first, ahead of the watermark window, and an
   original that lives only in iCloud goes to the backfill queue (the background job downloads it on Wi-Fi) instead of
   holding the watermark. On 2026-10-15 the owner's window sat in June; every open re-read the same 200 iCloud-only June
@@ -313,6 +346,28 @@ Standing rules the code carries:
 - **An estimate is defended or absent.** The web's `marketDefends` rule: an estimate shows only against a
   typed price (sold, bid, ask) or a live listing; an unlisted car, such as an owner's build, shows none, on
   screen and on the share card.
+- **Explore opens on the auction market.** The line follows the houses in the latest
+  `live_board_share` snapshot. Its high bids use the reader's converted USD column. A close can remove a
+  high bid. A missing house breaks the line. Compare the last seven days with the seven before them. Tap or
+  drag to inspect a measured instant. VoiceOver can step through the recorded times and read both
+  values. All historical pairs are exactly seven days apart. For the latest
+  point only, a missing exact match may use the reader's weekly reference, with a common clock across
+  the roster. Compare shows the two times and each house's absolute change on a shared scale. Choose a
+  house to scope the chart, current activity and open-lot treemap. The treemap opens the current board,
+  whose lots can differ from an earlier snapshot. Estimate counts follow the filtered lot list. Browse,
+  Map, Trends, Auctions and For sale stay available.
+- **Auction clocks stay separate.** Only individual bids from `live_bid_tape` matching an open auction's
+  vehicle, listing, currency and house appear in the last 30 minutes. Use the event time even for a bid
+  received late. Highlight newly recorded reports between nearby checks, leaving them in the minute
+  when they happened. Keep the selected time bin and its rows on the same rolling clock. A later source
+  bid or standing high on the exact listing can refresh its high and extend its close, including in the make
+  drill. Standing highs never count as individual bids. The market snapshot keeps its own reading time.
+  A source may be paused or on a schedule. Report these states from the tape.
+  A lot's update time is a record edit. The next 24 hours show scheduled closes. In the last hour the clock
+  counts down in seconds. A deadline alone establishes no result. The reserve calendar keeps the Pacific dates,
+  missing days and comparison states of `market_day_read`. While visible and active, check the tape at most
+  once per 15 seconds and the four other reads once per minute after the opening read. Low Power Mode doubles
+  the intervals. Serious or critical heat pauses automatic polling. A pull requests one refresh.
 - **Explore keeps the ledger cohort explicit.** `LedgerMapView` browses make → family → model → year → sale,
   including a family with one model. Map/List preserves scope; Chart is deliberate, and Back returns one step.
   The confirmed-sales header opens that cohort's contributors as a list. All-sales colors are neutral; Refine
@@ -347,10 +402,29 @@ Standing rules the code carries:
   Calendar and roster failures retain prior results and offer retry; no read triggers intake or inference.
 - **Coverage on every counter.** A count without its population and clock is not shown; say "unknown"
   instead of guessing (fleet-relative reporting, `docs/ledger/theory/data-machine.md`).
+- **Photo days are minute 1.** After the last site decision, ignition shows the person's photographed days before
+  anything uploads (`PhotoDays.swift` folds, `PhotoDaysView.swift` draws; Continue is the only way on to the app and
+  the backfill). The fold reads every image's creationDate and location on-device, off the main thread: a day is a
+  local calendar day with a counted photo, a stretch is photos with no gap over 90 minutes (first and last photo,
+  never hours worked), and only photos inside a confirmed site (`SiteStore.sites`, never the `Config.shopLocations`
+  fallback) count; with no site, no located photo or none at a site, every dated photo counts as a photo day.
+  Dates before 2000 or ahead of now are set aside as undated. A located photo's day and printed clock are where it
+  was taken: inside the contiguous US the longitude's hour picks Eastern, Central, Mountain or Pacific with daylight
+  time, elsewhere a fixed offset (PhotoKit hides the capture zone; the phone's zone today would move a library shot
+  elsewhere onto other days). An unlocated photo uses the phone's calendar. Years are rows of `DaySquares` (54
+  Monday-first week columns, one heat scale); a tap opens that day's own library photos. First run: the footer says
+  no photo has gone up yet, and a pinned Continue says what it starts (`PhotoDaysWords.continueNote`). Profile →
+  Photo days asks for Photos access only when opened, reads `SiteStore.storedSites()` (never `SiteStore.shared`,
+  which fetches and geocodes) and sends nothing; time-only wording never mentions sites, and with no located photo
+  both doors say how to turn on Camera location.
+  `NUKE_DEBUG_SCREEN=photo-days` (with `NUKE_DEBUG_SITE=lat,lon,radius`, `NUKE_DEBUG_PHOTO_YEAR`,
+  `NUKE_DEBUG_PHOTO_DAY=yyyy-MM-dd`) opens it over the simulator's own library; `ignition-days` shows the first run's
+  step (no session, no site write, Continue inert).
 - **No fabricated data anywhere,** including DEBUG builds and screenshots (`docs/design/CONSTRAINTS.md` C0).
   DEBUG-only deep links (`NUKE_DEBUG_*`, `NukeCaptureApp.swift`) drive the screenshot loop and are compiled
   out of Release: `NUKE_DEBUG_VEHICLE_ID=<uuid>` roots on a profile as anon, `NUKE_DEBUG_SCREEN=app|
-  profile|explore|today|work|library|garage` (`garage` roots on the signed-in account's garage cards; with
+  profile|explore|today|work|library|garage` (the standalone `explore` link opens Browse and `app` opens Market with its
+  tabs. The `garage` link opens the signed-in account's garage cards. With
   `-NukeFixtureBackend 1 -NukeFixturePersona client` and `NUKE_FIXTURE_SCENARIO=garage-cards` it reads the fixture garage), `NUKE_DEBUG_JOB_ID=<uuid>` roots on that work order's `JobView` (with `NUKE_DEBUG_SCROLL_TO=job-completion|job-invoice`) (readable signed out when the reader
   allows it; `NUKE_DEBUG_CODES=1` shows raw reader codes under the plain copy),
   `NUKE_DEBUG_VEHICLE_WORK=<uuid>` hosts a vehicle's Work card alone, `NUKE_DEBUG_STATEMENT_VEHICLE=<uuid>` its statement,
@@ -359,7 +433,7 @@ Standing rules the code carries:
   `NUKE_DEBUG_SCREEN=workbench` opens the card workbench (`TradingCardPreviews.swift`: real lots, every frame, era set, tier, the glass set emblem and the zone map); `NUKE_DEBUG_SCREEN=emblems` shows the era-set emblems (`Sources/NukeCapture/Emblems/*.svg`) in Liquid Glass over a photo. Both are also Xcode canvas previews.
   `NUKE_DEBUG_SCREEN=cards` hosts one live lot's printed trading card (`NUKE_DEBUG_CARD_FRAME=<frame>`, `NUKE_DEBUG_CARD_INDEX=<n>`, `NUKE_DEBUG_CARD_ZONEMAP=1` lays the `card_frame_layers` zone map over it),
   `NUKE_DEBUG_WORK_PLAN=<vehicle uuid>` hosts "Plan the work" for a listed vehicle (scroll anchors plan-work, plan-checklist), `NUKE_DEBUG_SCROLL_TO=worth|proof|asset|specs|events|photos|more`,
-  `NUKE_DEBUG_EXPLORE_MODE=pulse|live|listings|map`, `NUKE_DEBUG_EXPLORE_QUERY=<text>` lands on the search
+  `NUKE_DEBUG_EXPLORE_MODE=market|feed|pulse|live|listings|map`, `NUKE_DEBUG_EXPLORE_QUERY=<text>` lands on the search
   results and `NUKE_DEBUG_EXPLORE_PAGES=<n>` walks n more pages through the door, `NUKE_DEBUG_LIVE_READING=1` opens
   the first hot or cold lot's reading on the board, `NUKE_DEBUG_LEDGER_MAKE=Chevrolet` opens that make on the
   Trends treemap (`GlassTreemap.swift`), and with `NUKE_DEBUG_LEDGER_FAMILY=<family_key>`,
@@ -396,7 +470,7 @@ and say which, with the delivery stage (implemented → built → archived → u
 3. **GitHub Actions** (`.github/workflows/ios-testflight.yml`): manual trigger, needs six secrets, two
    were never set. Not a working path as of 2026-10-13.
 
-One agent owns this folder at a time; check `v_surface_contention` for open PRs on these files and push your branch early (`AGENTS.md`).
+One agent owns this folder at a time; check open PRs on these files with `scripts/ci/pr-surfaces.mjs list <path>` and push your branch early (`AGENTS.md`).
 Migrations and edge functions belong to their own rooms; this app only reads them. Shapes are decided in
 `nuke_frontend/src/kit`; change `types.ts` and this app's twin together, or not at all.
 
@@ -467,21 +541,27 @@ title/dispute qualifiers, evidence IDs and qualified account cover choices survi
 the offline cache. Business handling, consignment, representation and pending or
 disputed interests remain separate from personal ownership. A fork requires review.
 
-The own profile's **Garage** door (`Garage/`) opens the same fold (`GarageReaders.ownGarage`, shared
-with the profile list) as the web garage's cards (#3612): one list in the order of recorded activity
+The **Garage** tab and the profile list use `GarageReaders.ownGarage`. Like the web garage (#3612),
+they show a single list in the order of recorded activity
 (`get_user_garage.last_activity_at`, else the timeline's last day), newest first, under year headings, with
 undated cars last under "No dated activity". The relationship (owned, previously owned, contributed, …) is the
 first item on the card's lane, never a section, and a photographed or contributed vehicle is never shown as
 owned; the footer states the total by relationship and its clock. A card (`GarageCard.swift`) is the web's grid
-card: a 4:3 pager through the cover and reel ("n / N"; the reel is read on the first swipe, 12
-`VehicleGalleryImage.eligible` rows that are not sensitive, in the web's order), the title and the masthead price
+card with a 4:3 pager. The first swipe or a failed cover reads a reel of up to 12
+non-sensitive `VehicleGalleryImage.eligible` rows in the web's order. A failed frame tries at most two
+following frames and skips a gap only once another image decodes. This leaves the chosen cover intact.
+The card shows the title and the masthead price
 from `vehicle_profile_read` (a Claim that opens its source; never `current_value`), one lane of relationship,
 "Active 19d ago" and the strip's facets (what the width cannot hold drops off the end), a year of day squares
 (`GarageDayGrid.swift`: `get_vehicle_contribution_days_batch`, 500 ids per call, Monday rows, 53 weeks to today in
 UTC days, heat 3–6 at the garage-wide quartiles, `HeatRamp` in `DesignSystem.swift` from the web's `--heat-*`
 tokens; the day of the photo on screen is outlined; a failed read says "Timeline unavailable"), the record's span
 and non-zero counts, and the VIN (tap to copy) or "No VIN recorded". The pure rules live in `GarageTimeline.swift`
-and are unit-tested (`GarageCardTests`). A card's menu (long press) holds the car's agent (`vehicle-agent` through
+and are unit-tested (`GarageCardTests`). Stored bids are labelled separately from live bids.
+View days opens the dated history. In Activity, a picture opens the selected group. The viewer rechecks
+the IDs, car, capture clocks and current permissions on open and after backgrounding. The name beneath
+the picture opens the vehicle profile. The log book link opens existing notes.
+A card's menu (long press) holds the car's agent (`vehicle-agent` through
 `AgentChatView`, writes allowed), the log book (`vehicle_statements`; Save calls `record_vehicle_statement` with the
 web log book's parameters) and Garage details. Merging a duplicate, adding photos and pinch resize stay on the web.
 `my_unorganized_photo_count` (the web's inbox badge, capped at 1,000 and shown as

@@ -78,6 +78,10 @@
       "destination": "/api/v1/vehicle/:path*"
     },
     {
+      "source": "/api/discovery",
+      "destination": "/api/discovery"
+    },
+    {
       "source": "/api/journal",
       "destination": "/api/journal"
     },

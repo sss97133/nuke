@@ -16,6 +16,8 @@ export const RETAINED_INTERIOR_METHOD = "retained_listing_property_projection_v1
 export const RETAINED_PROPERTY_KEYS = ["interior_color", "exterior_color", ...Object.keys(RETAINED_POWERTRAIN_FIELDS), "engine_family_label", "mileage_miles", ...RETAINED_IDENTITY_KEYS];
 export const RETAINED_PROPERTY_MODES = RETAINED_PROPERTY_KEYS.map(key => `retained_listing_${key}_v1`);
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** Sources with their own custody path in this file; a profile row never admits them. */
+export const RETAINED_CUSTODY_SLUGS = ["bat", "mecum", "barrett-jackson", "mccormicks", "craigslist"];
 
 /** A selector is not testimony. The server derives every output field from a pinned row. */
 export function retainedInteriorSelector(input: Record<string, unknown>): string | null {
@@ -25,7 +27,7 @@ export function retainedInteriorSelector(input: Record<string, unknown>): string
 }
 
 export function deriveRetainedInterior(source: Record<string, any>, vehicle: Record<string, any> | null,
-  registeredSource: Record<string, any> | null, mode: string = RETAINED_INTERIOR_MODE) {
+  registeredSource: Record<string, any> | null, mode: string = RETAINED_INTERIOR_MODE, profileAdmitted = false) {
   if (!RETAINED_PROPERTY_MODES.includes(mode)) return null;
   const exterior = mode === RETAINED_EXTERIOR_MODE;
   const propertyKey = mode.slice("retained_listing_".length, -3);
@@ -76,6 +78,12 @@ export function deriveRetainedInterior(source: Record<string, any>, vehicle: Rec
     /^listing_page_snapshots:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(source.raw_source_ref ?? "") &&
     observationClockMicroseconds(source.structured_data?.source_captured_at) !== null &&
     observationClockMicroseconds(source.structured_data?.source_captured_at) === observationClockMicroseconds(source.observed_at);
+  // retained_listing_source_profiles (2026-12-20): Postgres retained_listing_profile_admits already proved this
+  // stored row matches an enabled profile (source, extraction method, URL pattern, trust, public vehicle). Only the
+  // extractor's named structured fields are projected; sources with their own custody above never take this path.
+  const profileRetained = profileAdmitted === true && source?.kind === "listing" &&
+    !RETAINED_CUSTODY_SLUGS.includes(registeredSource?.slug) &&
+    !["html_description_capture", "html_match"].includes(source?.extraction_method);
   const presentation = ["interior_color","exterior_color","drivetrain_layout"].includes(propertyKey);
   const description = source?.extraction_method === "html_description_capture";
   if (engineFamily && !description) return null;
@@ -90,25 +98,25 @@ export function deriveRetainedInterior(source: Record<string, any>, vehicle: Rec
   const value = description ? witness?.value : identity ? retainedListingIdentityValue(propertyKey, rawValue) : powertrain ? retainedPowertrainValue(propertyKey, rawValue) : rawValue;
   let url: URL;
   try { url = new URL(source?.source_url); } catch { return null; }
-  const sourceUrlMatches = mccormickNative ? true : registeredSource?.slug === "barrett-jackson" && nativeFields
+  const sourceUrlMatches = mccormickNative || profileRetained ? true : registeredSource?.slug === "barrett-jackson" && nativeFields
     ? ["barrett-jackson.com", "www.barrett-jackson.com"].includes(url.hostname) && /^\/[^/]+\/docket\/vehicle\/[^/]+\/?$/.test(url.pathname)
     : mecumRetained || nativeFields
     ? ["mecum.com", "www.mecum.com"].includes(url.hostname) && /^\/lots\/[0-9]+\/[^/]+\/?$/.test(url.pathname)
     : url.hostname === "bringatrailer.com" && /^\/listing\/[^/]+\/?$/.test(url.pathname);
   if (!UUID.test(source?.id ?? "") || !UUID.test(source?.vehicle_id ?? "") ||
       (source.kind !== "listing" && !batSaleResult && !(mecumRetained && source.kind === "sale_result")) || source.is_superseded !== false ||
-      (!description && !mecumRetained && !nativeFields && !mccormickNative && source.extraction_method !== "html_match") || source.property_id != null ||
+      (!description && !mecumRetained && !nativeFields && !mccormickNative && !profileRetained && source.extraction_method !== "html_match") || source.property_id != null ||
       source.subject_type !== "vehicle" || source.subject_id != null ||
       !vehicle || vehicle.id !== source.vehicle_id || vehicle.is_public !== true ||
       vehicle.deleted_at != null || vehicle.listing_kind === "non_vehicle_item" ||
-      !registeredSource || registeredSource.id !== source.source_id || (registeredSource.slug !== "bat" && !mecumRetained && !nativeFields && !mccormickNative) ||
+      !registeredSource || registeredSource.id !== source.source_id || (registeredSource.slug !== "bat" && !mecumRetained && !nativeFields && !mccormickNative && !profileRetained) ||
       url.protocol !== "https:" || !sourceUrlMatches || (!mccormickNative && url.search) || url.hash || url.username || url.password ||
       observationClockMicroseconds(source.ingested_at) === null ||
       (source.observed_at !== null && observationClockMicroseconds(source.observed_at) === null) ||
       (!identity && (typeof rawValue !== "string" || !rawValue.trim() || rawValue.length > 500 || /^(unknown|n\/a|unspecified)$/i.test(rawValue.trim()))) || value == null ||
       !Number.isFinite(source.confidence_score) || source.confidence_score < 0.6 || source.confidence_score > 1) return null;
   return {
-    source_slug: mccormickNative ? "mccormicks" : nativeFields ? registeredSource.slug : mecumRetained ? "mecum" : "bat", kind: odometer ? "condition" : "specification", vehicle_id: source.vehicle_id,
+    source_slug: mccormickNative ? "mccormicks" : profileRetained ? registeredSource.slug : nativeFields ? registeredSource.slug : mecumRetained ? "mecum" : "bat", kind: odometer ? "condition" : "specification", vehicle_id: source.vehicle_id,
     property_key: propertyKey, source_url: source.source_url,
     source_identifier: `${mode}:${source.id}`,
     observed_at: source.ingested_at, extraction_method: RETAINED_INTERIOR_METHOD,

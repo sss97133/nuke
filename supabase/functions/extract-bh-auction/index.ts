@@ -784,7 +784,7 @@ Deno.serve(async (req) => {
           if (extracted.engine) obsFields.engine_size = extracted.engine;
           if (extracted.transmission) obsFields.transmission = extracted.transmission;
           if (extracted.exterior_color) obsFields.color = extracted.exterior_color;
-          writeObservation(supabase, {
+          writeObservation(supabase, { writer: "extract-bh-auction",
             vehicleId,
             source: { platform: "bat", url: extracted.url, trustScore: 0.7 },
             fields: obsFields,

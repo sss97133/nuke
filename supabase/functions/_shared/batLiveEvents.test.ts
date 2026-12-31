@@ -582,3 +582,116 @@ Deno.test("transient mixed admission preserves one batch without poison fanout o
   assert.deepEqual(calls, [inputs, inputs], "a prior transient status cannot force per-lot admission");
   assert.equal(queue.pending, 0);
 });
+
+Deno.test("a live comment saved before recovery runs does not hide the older comment missed before it", () => withCollectorClock(async () => {
+  const cursor = { ...target, last_comment_id: 99 }, asked: number[] = [], saved = new Set<number>();
+  let reads = 0;
+  const comment = (id: number) => ({ id, type: "comment", content: `c${id}`, timestamp: 1791136816 + id });
+  const socket: any = { readyState: 1, close() { this.readyState = 3; this.onclose?.(); }, send(raw: string) {
+    const f = JSON.parse(raw);
+    if (f.event === "pusher:subscribe") queueMicrotask(() => this.onmessage({ data: JSON.stringify({
+      event: "pusher_internal:subscription_succeeded", channel: f.data.channel, data: {} }) }));
+    if (f.event === "pusher:ping") queueMicrotask(() => this.onmessage({ data: JSON.stringify({ event: "pusher:pong", data: {} }) }));
+  } };
+  await collectBatLive([cursor], {
+    socket: () => { queueMicrotask(() => {
+      socket.onmessage({ data: JSON.stringify({ event: "pusher:connection_established", data: {} }) });
+      socket.onmessage({ data: JSON.stringify({ event: "comment-added", channel: `post;single;${target.post_id}`,
+        data: { post_id: target.post_id, comment: comment(101) } }) });
+    }); return socket; },
+    admit: async frames => { for (const f of frames) if (f.event === "comment-added") saved.add(Number(f.data.comment.id)); },
+    missed: async t => {
+      // The first read fails, as in an outage; the next one runs after 101 is saved.
+      if (++reads === 1) { await new Promise(resolve => setTimeout(resolve, 2000)); throw new Error("source unavailable"); }
+      asked.push(t.last_comment_id);
+      return { comments: [comment(100), comment(101)].filter(c => c.id > t.last_comment_id),
+        metadata: { post_id: target.post_id, current_numeric: 100, count: 1 } };
+    },
+  }, 100000);
+  assert.equal(asked[0], 99, "recovery asks after the last recovered comment, not the last live one");
+  assert.ok(saved.has(100), "the missed comment is saved");
+  assert.equal(cursor.last_comment_id, 101, "recovered comments move the cursor");
+}));
+
+// One lot whose comment 100 the intake refuses while `refuses()` holds. Workers share the stored cursor as the writer keeps it.
+async function runRefusedComment(refuses: () => boolean, workers: number) {
+  const asked: number[] = [], saved: number[] = [], errors = new Set<string>();
+  let stored = 99, refusals = 0, requests = 0;
+  const comment = (id: number) => ({ id, type: "comment", content: `c${id}`, timestamp: 1791136816 + id });
+  for (let worker = 0; worker < workers; worker++) {
+    const socket: any = { readyState: 1, close() { this.readyState = 3; this.onclose?.(); }, send(raw: string) {
+      const f = JSON.parse(raw);
+      if (f.event === "pusher:subscribe") queueMicrotask(() => this.onmessage({ data: JSON.stringify({
+        event: "pusher_internal:subscription_succeeded", channel: f.data.channel, data: {} }) }));
+      if (f.event === "pusher:ping") queueMicrotask(() => this.onmessage({ data: JSON.stringify({ event: "pusher:pong", data: {} }) }));
+    } };
+    await collectBatLive([{ ...target, last_comment_id: stored }], {
+      socket: () => { queueMicrotask(() => socket.onmessage({ data: JSON.stringify({ event: "pusher:connection_established", data: {} }) })); return socket; },
+      admit: async (batch, heartbeats: any[]) => {
+        for (const h of heartbeats) if (h.error) errors.add(h.error);
+        if (!batch.length) return;
+        requests++;
+        if (refuses() && batch.some(f => f.data.comment?.id === 100)) { refusals++; throw new BatLiveAdmissionError("semantic", "refused"); }
+        for (const f of batch) {
+          const id = Number(f.data.comment?.id || 0);
+          if (id) saved.push(id);
+          if (id && f.transport === "missed_comments" && !f.after_refused) stored = Math.max(stored, id);
+        }
+      },
+      missed: async t => {
+        asked.push(t.last_comment_id);
+        return { comments: Array.from({ length: 70 }, (_, i) => comment(100 + i)).filter(c => c.id > t.last_comment_id),
+          metadata: { post_id: target.post_id, current_numeric: 100, count: 1 } };
+      },
+    }, 60000);
+  }
+  return { asked, saved, errors, stored, refusals, requests };
+}
+
+Deno.test("a failed older comment is asked for again after newer ones commit", () => withCollectorClock(async () => {
+  let refusing = true;
+  const first = await runRefusedComment(() => refusing, 1);
+  assert.ok(first.saved.includes(101) && first.saved.includes(169), "the newer comments commit");
+  assert.ok(!first.saved.includes(100));
+  assert.equal(first.stored, 99, "the stored cursor waits before the failed comment");
+  assert.ok(first.asked.length > 1 && first.asked.every(id => id === 99), "each recovery asks for it again");
+  assert.ok([...first.errors].some(e => e.startsWith("refused_comment:100:")), "coverage names the refused comment");
+  refusing = false;
+  const next = await runRefusedComment(() => refusing, 1);
+  assert.equal(next.saved[0], 100, "the next recovery returns and saves the older one");
+  assert.equal(next.stored, 169, "then the cursor moves past it");
+}));
+
+Deno.test("a permanently refused comment costs a bounded number of requests and never holds its lot", () => withCollectorClock(async () => {
+  const run = await runRefusedComment(() => true, 3);
+  assert.equal(run.stored, 99);
+  assert.equal(new Set(run.saved).size, 69, "every other comment of the lot is saved");
+  assert.ok(run.refusals <= run.asked.length * 7, `${run.refusals} refusals in ${run.asked.length} recoveries`);
+  assert.ok(run.requests <= run.asked.length * 16, `${run.requests} requests in ${run.asked.length} recoveries`);
+}));
+
+Deno.test("a lot refused as a whole sets nothing aside and stops narrowing", async () => {
+  let refusing = true, requests = 0;
+  const admitted: BatLiveFrame[] = [];
+  const inputs = Array.from({ length: 60 }, (_, i) => ({ ...frames[0], transport: "missed_comments" as const,
+    data: { ...frames[0].data, comment: { id: 100 + i } } }));
+  const queue = new BatLiveBuffer(async batch => {
+    requests++;
+    if (refusing) throw new BatLiveAdmissionError("semantic", "binding mismatch");
+    admitted.push(...batch);
+  });
+  inputs.forEach(f => queue.push(f));
+  await assert.rejects(() => queue.flush(), /binding mismatch/);
+  requests = 0;
+  await assert.rejects(() => queue.flush(), /binding mismatch/);
+  assert.equal(requests, 3);
+  assert.equal(queue.pending, 60);
+  refusing = false;
+  await queue.flush();
+  assert.deepEqual(admitted, inputs, "in order, unmarked");
+});
+
+Deno.test("only a frame saved past a refused comment carries the mark to the writer", async () => {
+  assert.equal((await prepareBatLiveFrame({ ...frames[0], after_refused: true }, target) as any).after_refused, true);
+  assert.equal("after_refused" in await prepareBatLiveFrame(frames[0], target), false);
+});

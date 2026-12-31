@@ -604,6 +604,8 @@ async function writeTaxonomyToDb(taxonomy) {
     answerable_from_db: t.answerable_from_db ?? false,
     data_fields: t.data_fields || [],
     question_count: 0,
+    provenance_kind: 'generated',
+    provenance_ref: 'generated_by:scripts/question-taxonomy-discovery.mjs@5b0c340e1 LLM pipeline (Gemini Flash discovery, Sonnet consolidation) over auction comment questions',
   }));
 
   for (let i = 0; i < rows.length; i += 50) {

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
+import { roleBegan } from '../../services/myOrganizationsService';
 import '../../styles/unified-design-system.css';
 
 interface Affiliation {
@@ -10,7 +11,7 @@ interface Affiliation {
   organization_type: string;
   role: string;
   status: string;
-  start_date: string;
+  start_date: string | null;
   end_date?: string;
   contribution_count: number;
   logo_url?: string;
@@ -64,7 +65,7 @@ const OrganizationAffiliations: React.FC<OrganizationAffiliationsProps> = ({ use
           )
         `)
         .eq('user_id', userId)
-        .order('start_date', { ascending: false });
+        .order('start_date', { ascending: false, nullsFirst: false });
 
       if (error) throw error;
 
@@ -330,7 +331,7 @@ const OrganizationAffiliations: React.FC<OrganizationAffiliationsProps> = ({ use
                   )}
                 </td>
                 <td style={{ padding: '12px 8px', fontSize: '12px', color: 'var(--text-secondary)' }}>
-                  {new Date(affiliation.start_date).toLocaleDateString()}
+                  {roleBegan(affiliation.start_date)}
                 </td>
                 {isOwnProfile && (
                   <td style={{ padding: '12px 8px', textAlign: 'center' }}>

@@ -36,6 +36,7 @@ import { eventStamp, receiptOccurredAt } from "../_shared/eventTime.ts";
 
 interface ReceiptRow {
   id: string;
+  user_id: string | null;
   vehicle_id: string;
   vendor_name: string | null;
   vendor_address: string | null;
@@ -176,7 +177,7 @@ Deno.serve(async (req) => {
     .from("receipts")
     .select(
       [
-        "id", "vehicle_id", "vendor_name", "vendor_address",
+        "id", "user_id", "vehicle_id", "vendor_name", "vendor_address",
         "transaction_date", "receipt_date", "purchase_date", "upload_date",
         "total", "total_amount", "subtotal", "tax", "tax_amount",
         "currency", "invoice_number", "payment_method", "card_last4",
@@ -246,6 +247,7 @@ Deno.serve(async (req) => {
           kind,
           observed_at: observedAt,
           vehicle_id: r.vehicle_id, // already attributed
+          submitted_by_user_id: r.user_id ?? undefined, // whose receipt it is: the row is theirs from the insert
           // ingest-observation deduplicates on source_identifier: a re-bridge must present a new one, or it is handed
           // the old observation back and nothing is superseded (measured 2026-11-05, 26 of 26 unchanged).
           source_identifier: rebridge.length && r.submitted_observation_id ? `receipt:${r.id}:rebridge:${r.submitted_observation_id}` : `receipt:${r.id}`,

@@ -1,4 +1,8 @@
 import { useState } from 'react';
+import { Button } from '../../../components/common/Button';
+import { MakeIdentity } from '../../../components/common/MakeIdentity';
+import { Text } from '../../../kit/Text';
+import { MODEL_GROUP_NOTE, soldShare } from '../../../hooks/marketSummary';
 import { useMakeMarketStats, useModelMarketStats } from '../../../hooks/useMarketStats';
 import { HeartbeatStatCell } from './HeartbeatStatCell';
 import { HeartbeatModelBar } from './HeartbeatModelBar';
@@ -10,160 +14,79 @@ function formatPrice(n: number): string {
   return `$${n.toLocaleString()}`;
 }
 
-function formatPct(n: number): string {
-  return `${Math.round(n * 100)}%`;
-}
-
 export interface BrandHeartbeatProps {
   make: string;
   model?: string;
 }
 
-export function BrandHeartbeat({ make, model }: BrandHeartbeatProps) {
+export function BrandHeartbeat(props: BrandHeartbeatProps) {
+  // A prior make or model must never render under a new filter while the next read is pending.
+  return <MarketGroups key={JSON.stringify([props.make, props.model])} {...props} />;
+}
+
+function MarketGroups({ make, model }: BrandHeartbeatProps) {
   const [collapsed, setCollapsed] = useState(false);
   const makeStats = useMakeMarketStats(make, true);
   const modelStats = useModelMarketStats(make, model, !!model);
+  const brand = makeStats.state !== 'empty' && !makeStats.error ? makeStats.data : null;
+  const selected = model && modelStats.state !== 'empty' && !modelStats.error ? modelStats.data : null;
 
-  // Loading skeleton
-  if (makeStats.isLoading) {
-    return (
-      <div style={{
-        height: '48px',
-        background: 'var(--surface)',
-        borderBottom: '2px solid var(--border)',
-      }} />
-    );
-  }
+  const groupName = model && `${model} · Model group`;
 
-  // No data
-  if (!makeStats.data || makeStats.state === 'empty') return null;
-
-  const d = makeStats.data;
-
-  // Guard against incomplete data
-  if (d.total_listings == null) return null;
-
-  if (collapsed) {
-    return (
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: '0 12px',
-          height: '24px',
-          background: 'var(--surface)',
-          borderBottom: '1px solid var(--border)',
-        }}
-      >
-        <span style={{
-          fontFamily: 'Arial, sans-serif',
-          fontSize: '9px',
-          fontWeight: 700,
-          textTransform: 'uppercase',
-          letterSpacing: '0.5px',
-          color: 'var(--text)',
-        }}>
-          {make} — {d.total_listings.toLocaleString()} listings
-        </span>
-        <button
-          type="button"
-          onClick={() => setCollapsed(false)}
-          style={{
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '8px',
-            fontWeight: 700,
-            textTransform: 'uppercase',
-            background: 'none',
-            border: 'none',
-            color: 'var(--text-disabled)',
-            cursor: 'pointer',
-            padding: '0 4px',
-          }}
-        >
-          EXPAND
-        </button>
-      </div>
-    );
+  if (!brand && !selected) {
+    return makeStats.isLoading || modelStats.isLoading
+      ? <div style={{ height: 48, background: 'var(--surface)' }} />
+      : null;
   }
 
   return (
-    <div style={{
-      background: 'var(--surface)',
-      borderBottom: '2px solid var(--border)',
-      padding: '10px 12px',
+    <section aria-label="Market comparisons" style={{
+      background: 'var(--surface)', borderBottom: '1px solid var(--border)', padding: '10px 12px',
     }}>
-      {/* Header */}
-      <div style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: '10px',
-      }}>
-        <span style={{
-          fontFamily: 'Arial, sans-serif',
-          fontSize: '11px',
-          fontWeight: 700,
-          textTransform: 'uppercase',
-          letterSpacing: '0.5px',
-          color: 'var(--text)',
-        }}>
-          {make}
-          {model && <span style={{ color: 'var(--text-disabled)', marginLeft: '6px' }}>{model}</span>}
-        </span>
-        <button
-          type="button"
-          onClick={() => setCollapsed(true)}
-          style={{
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '8px',
-            fontWeight: 700,
-            textTransform: 'uppercase',
-            background: 'none',
-            border: 'none',
-            color: 'var(--text-disabled)',
-            cursor: 'pointer',
-            padding: '0 4px',
-          }}
-        >
-          COLLAPSE
-        </button>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <MakeIdentity make={make} compact />
+            <Text role="body">{brand ? 'All models' : groupName}</Text>
+          </div>
+          {brand?.measured && <Text as="div" role="caption">{brand.measured}</Text>}
+          {collapsed && (
+            <Text as="div" role="caption">
+              {(brand ?? selected)?.total_listings.toLocaleString()} priced records
+            </Text>
+          )}
+        </div>
+        <Button type="button" size="sm" variant="ghost" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+          {collapsed ? 'Expand' : 'Collapse'}
+        </Button>
       </div>
-
-      {/* Stat grid */}
-      <div style={{
-        display: 'flex',
-        gap: '16px',
-        flexWrap: 'wrap',
-        marginBottom: '10px',
-      }}>
-        <HeartbeatStatCell label="LISTINGS" value={d.total_listings.toLocaleString()} />
-        <HeartbeatStatCell label="MEDIAN" value={formatPrice(d.median_price)} />
-        <HeartbeatStatCell
-          label="SELL-THROUGH"
-          value={d.sell_through_pct != null ? formatPct(d.sell_through_pct) : '—'}
-        />
-        {d.sentiment_score != null && (
-          <HeartbeatStatCell label="SENTIMENT" value={String(d.sentiment_score)} />
-        )}
-        {d.demand_high_pct != null && (
-          <HeartbeatStatCell
-            label="DEMAND"
-            value={d.demand_high_pct > 60 ? 'HIGH' : d.demand_high_pct > 30 ? 'MED' : 'LOW'}
-            color={d.demand_high_pct > 60 ? 'var(--success)' : undefined}
-          />
-        )}
-      </div>
-
-      {/* Model bar chart */}
-      {d.top_models && d.top_models.length > 0 && (
-        <HeartbeatModelBar models={d.top_models} />
+      {!collapsed && brand && (
+        <>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', margin: '10px 0' }}>
+            <HeartbeatStatCell label="Priced records" value={brand.total_listings.toLocaleString()} />
+            <HeartbeatStatCell label="Median" value={brand.median_price > 0 ? formatPrice(brand.median_price) : '—'} />
+            <HeartbeatStatCell label="Marked sold" value={soldShare(brand.sell_through_pct)} />
+            {brand.sentiment_score != null && (
+              <HeartbeatStatCell label="Sentiment" value={String(brand.sentiment_score)} />
+            )}
+            {brand.demand_high_pct != null && (
+              <HeartbeatStatCell
+                label="Demand"
+                value={brand.demand_high_pct > 60 ? 'High' : brand.demand_high_pct > 30 ? 'Medium' : 'Low'}
+                color={brand.demand_high_pct > 60 ? 'var(--success)' : undefined}
+              />
+            )}
+          </div>
+          {!!brand.top_models?.length && <HeartbeatModelBar models={brand.top_models} total={brand.total_listings} />}
+        </>
       )}
-
-      {/* Model-level trend (when drilled down to a specific model) */}
-      {modelStats.data && modelStats.state !== 'empty' && (
-        <HeartbeatTrend stats={modelStats.data} />
+      {!collapsed && selected && (
+        <div style={{ marginTop: 10 }}>
+          {brand && <Text as="div" role="body">{groupName}</Text>}
+          <Text as="div" role="caption">{MODEL_GROUP_NOTE}</Text>
+          <HeartbeatTrend stats={selected} />
+        </div>
       )}
-    </div>
+    </section>
   );
 }

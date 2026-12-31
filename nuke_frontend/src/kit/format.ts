@@ -1,4 +1,14 @@
-import { RANK_FLOOR, type Measure } from './types';
+import { RANK_FLOOR, type Measure, type Source } from './types';
+
+/** Omission preserves older readers. A withheld or invalid event day stays unknown. */
+export function sourceEventDate(source: Source): Source['eventDate'] {
+  const d = source.eventDate;
+  if (d === undefined || source.kind !== 'listing' || source.method !== 'sold' || !source.url) return undefined;
+  if (!d || (d.precision !== 'day' && d.precision !== 'unrecorded')) return null;
+  if (typeof d.on !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.on)) return null;
+  const t = Date.parse(d.on);
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === d.on ? d : null;
+}
 
 /** A date for humans: short month, day, year; 'unknown date' when the clock is missing or unparseable. A calendar day
  *  ('2024-01-08') is printed as that day. A timestamp is printed in the viewer's own time zone: a reader stamped

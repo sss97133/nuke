@@ -84,3 +84,99 @@ it('binds an ended bid to its price owner, lot and calendar day and shares the r
     vi.unstubAllGlobals();
   }
 });
+
+it('dates the specific Cars & Bids sale without claiming it is the latest transaction', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const sale = readPrice('Last recorded sale', 'sold');
+  const claim = { ...sale, source: { ...sale.source, url: 'https://carsandbids.com/auctions/3abcdefg/truck' } };
+  const props = { vehicleId: fact.vehicle_id, label: 'Last recorded sale', format: String, extra: null };
+  try {
+    await act(async () => root.render(<HeaderPriceClaim {...props} claim={claim} />));
+    expect(host.textContent).toContain('Sold Dec 7, 2026');
+    expect(host.textContent).not.toContain('Last recorded sale');
+    await act(async () => root.render(<HeaderPriceClaim {...props} claim={{ ...claim, priceEvent: undefined }} />));
+    expect(host.textContent).toContain('Recorded sale');
+    expect(host.textContent).not.toContain('Dec 7');
+  } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it('keeps the cited lot and vehicle sale days separate at the same amount', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const sale = readPrice('Last recorded sale', 'sold', '2015-01-15T00:00:00+00:00');
+  const url = 'https://www.bonhams.com/auction/22792/lot/45/example';
+  const props = { vehicleId: fact.vehicle_id, label: 'Last recorded sale', format: String, extra: null };
+  const show = async (on: string | null | undefined, base = sale, href = url,
+    venue = 'Bonhams', precision: 'day' | 'unrecorded' = 'day') => {
+    const eventDate = on == null ? on : { on, precision };
+    const source = { ...base.source, label: venue, url: href, eventDate };
+    const claim = { ...base, value: 70000, source };
+    await act(async () => root.render(<HeaderPriceClaim {...props} claim={claim} />));
+    const button = host.querySelector('button.k-claim__value') as HTMLButtonElement;
+    await act(async () => button.click());
+    const panel = document.querySelector('.k-claim__source');
+    expect(panel?.querySelector('a.k-claim__link')?.getAttribute('href')).toBe(href);
+    const text = panel?.textContent;
+    await act(async () => button.click());
+    return text;
+  };
+  try {
+    const other = await show('2015-08-14');
+    expect(host.textContent).toContain('Recorded sale');
+    expect(host.textContent).not.toContain('Last recorded sale');
+    expect(host.textContent).not.toContain('Sold Jan');
+    expect(other).toContain('Sale event date (UTC)Aug 14, 2015');
+    expect(other).toContain('Date on vehicle recordJan 15, 2015');
+    const same = await show('2015-01-15');
+    expect(host.textContent).toContain('Sold Jan 15, 2015');
+    expect(same).toContain('Sale dateJan 15, 2015');
+    expect(same?.match(/Jan 15/g)).toHaveLength(1);
+    expect(await show(null)).toContain('Sale event date (UTC)unknown date');
+    expect(host.textContent).toContain('Recorded sale');
+    expect(await show('2015-02-31')).toContain('Sale event date (UTC)unknown date');
+    expect(await show('2015-08-14', { ...sale, priceEvent: undefined, observed_at: null }))
+      .toContain('Sale event date (UTC)Aug 14, 2015');
+    expect(host.textContent).not.toContain('Sold Aug');
+    expect(await show('2015-08-14', sale, 'https://bringatrailer.com/listing/example/', 'Bring a Trailer'))
+      .toContain('Sale event date (UTC)Aug 14, 2015');
+    expect(host.textContent).toContain('Recorded sale');
+    expect(await show(null, sale, 'https://carsandbids.com/auctions/abcd/car', 'Cars & Bids'))
+      .toContain('Sale event date (UTC)unknown date');
+    expect(host.textContent).not.toContain('Sold Jan');
+    const unmarked = await show('2015-08-14', sale, url, 'Auction', 'unrecorded');
+    expect(unmarked).toContain('Event record (UTC)Aug 14, 2015');
+    expect(unmarked).toContain('Exact sale day unconfirmed.');
+    expect(unmarked).toContain('Date on vehicle recordJan 15, 2015');
+    expect(host.textContent).toContain('Recorded sale');
+    const onFile = await show('2015-01-15', sale, url, 'Auction', 'unrecorded');
+    expect(host.textContent).toContain('Sale record · Jan 15, 2015');
+    expect(onFile).toContain('Both records (UTC)Jan 15, 2015');
+    expect(onFile).toContain('Exact sale day unconfirmed.');
+    expect(onFile?.match(/Jan 15/g)).toHaveLength(1);
+    // Older readers omit the event day. Keep their original behaviour.
+    expect(await show(undefined)).toContain('Sale dateJan 15, 2015');
+    expect(host.textContent).toContain('Last recorded sale');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
+it('keeps the vehicle calendar day and currency warning for a source on a classified profile', async () => {
+  const label = 'Last recorded sale · currency unrecorded';
+  const on = '2026-12-26';
+  const clock = on + 'T00:00:00+00:00';
+  const sale = readPrice(label, 'sold', clock);
+  expect(sale.priceEvent).toEqual({ kind: 'sold', on });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    const claim = { ...sale, unit: '', source: { ...sale.source, label: 'Auction', eventDate: { on: '2026-12-27', precision: 'day' as const } } };
+    await act(async () => root.render(<HeaderPriceClaim vehicleId={fact.vehicle_id} label={label}
+      claim={claim} format={String} extra={null} />));
+    expect(host.textContent).toContain('Recorded sale · currency unrecorded');
+    expect(host.textContent).not.toContain('Sold Dec');
+    expect(readPrice(label, 'sold', '2026-12-26T06:47:57Z').priceEvent).toBeUndefined();
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});

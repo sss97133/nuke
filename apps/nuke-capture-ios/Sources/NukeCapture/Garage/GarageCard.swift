@@ -3,7 +3,7 @@
 // activity, configuration), its year of day squares, the record's span and counts, and the VIN.
 //
 // Readers (GarageTimeline.swift): the garage-wide day reader, the profile's own header read (price and
-// configuration, once the card appears) and the reel (gallery-eligible photos, on the first swipe). The price is
+// configuration, once the card appears) and the reel (gallery-eligible photos, on swipe or cover failure). The price is
 // the masthead's Claim and opens its source, as on the profile; a card never shows current_value.
 //
 // The card's menu (long press) carries Garage details, the log book (vehicle_statements read,
@@ -21,6 +21,10 @@ struct GarageCard: View {
     let axis: GarageAxis
     var live: LiveListing? = nil
     let onOpen: () -> Void
+    let onLogBook: () -> Void
+    let onTimeline: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var header: GarageCardHeader?
     @State private var reel: [GarageReelPhoto]?
@@ -28,34 +32,66 @@ struct GarageCard: View {
     @State private var foil: CardFoilRecipe?
     @State private var reelAsked = false
     @State private var page = 0
+    @State private var failedPhotos = Set<String>()
+    @State private var skippedPhotos = Set<String>()
     @State private var drill: ClaimDrill?
     @State private var vinCopied = false
 
     private var pages: [(url: String, day: String?)] {
-        GarageCardReads.pages(cover: vehicle.image_url, reel: reel ?? [])
+        GarageCardReads.pages(cover: vehicle.image_url, reel: reel ?? [], skipping: skippedPhotos)
+    }
+
+    private var missingPage: String? {
+        let frames = pages
+        guard frames.indices.contains(page), failedPhotos.contains(frames[page].url) else { return nil }
+        return frames[page].url
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            photo
-            VStack(alignment: .leading, spacing: 4) {
-                if let live {
-                    NukeLiveStrip(listing: live)
-                        .padding(.bottom, 6)
+        let stack = typeSize >= .xxxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        VStack(alignment: .leading, spacing: 6) {
+            if let live { NukeLiveStrip(listing: live) }
+            stack {
+                if !pages.isEmpty {
+                    photo.frame(width: 136, height: 102)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 head
-                lane
-                grid
-                record
-                foot
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 14)
-            // The whole card opens the profile; the price and VIN buttons keep their own taps.
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
+            if pages.isEmpty && vehicle.image_count > 0 {
+                Label("No cover photo", systemImage: "photo")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .task(id: vehicle.id) {
+                        if reel == nil { reel = await GarageCardReads.reel(vehicle.vehicle_id) }
+                    }
+            }
+            stack {
+                lane.contentShape(Rectangle()).onTapGesture(perform: onOpen)
+                Button(action: onLogBook) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "book.closed")
+                        Text("Log book")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.tint)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityLabel("Open log book")
+                .accessibilityIdentifier("garage.logbook.\(vehicle.vehicle_id)")
+            }
+            grid
+            record.contentShape(Rectangle()).onTapGesture(perform: onOpen)
+                .accessibilityHint("Opens the vehicle profile")
+            foot.frame(minHeight: 40, alignment: .leading)
         }
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: NukeRadius.card))
         .clipShape(RoundedRectangle(cornerRadius: NukeRadius.card))
         .task(id: vehicle.id) { header = await GarageCardReads.header(vehicle.id) }
@@ -74,28 +110,31 @@ struct GarageCard: View {
             .frame(maxWidth: .infinity)
             .aspectRatio(4.0 / 3.0, contentMode: .fit)
             .overlay {
-                if pages.isEmpty {
-                    // No cover was read. The stored image_count can't say whether the car has photos, so the
-                    // card says only what it knows.
-                    Text("No cover photo").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    TabView(selection: $page) {
-                        ForEach(Array(pages.enumerated()), id: \.element.url) { i, p in
-                            pagePhoto(p.url, sheet: i)
-                                .tag(i)
-                                .onTapGesture(perform: onOpen)
-                                .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(pages.count)"))
-                        }
-                        if awaitingReel {
-                            Color(.tertiarySystemFill)
-                                .overlay { ProgressView() }
-                                .tag(pages.count)
-                                .accessibilityLabel(Text("More photos"))
-                        }
+                TabView(selection: $page) {
+                    ForEach(Array(pages.enumerated()), id: \.element.url) { i, p in
+                        pagePhoto(p.url, sheet: i)
+                            .tag(i)
+                            .onTapGesture(perform: onOpen)
+                            .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(pages.count)"))
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
-                    .onChange(of: page) { _, now in if now > 0 { loadReel() } }
+                    if awaitingReel {
+                        Color(.tertiarySystemFill)
+                            .overlay { ProgressView() }
+                            .tag(pages.count)
+                            .accessibilityLabel(Text("More photos"))
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                // Complete the swipe in the two-slot control. Replacing the
+                // waiting slot mid-scroll can advance iOS from page 1 to 3.
+                // A fresh pager starts on the selected index in the new reel.
+                .id(awaitingReel)
+                .onChange(of: page) { _, now in
+                    if now > 0, reel == nil { loadReel() }
+                }
+            }
+            .task(id: missingPage) {
+                if let url = missingPage { await recover(url) }
             }
             .overlay(alignment: .bottomTrailing) {
                 if reel != nil && pages.count > 1 {
@@ -117,16 +156,41 @@ struct GarageCard: View {
     // The shared photo primitive (NukePhoto): a fixed box that sizes the page, the image filling and clipping inside it.
     // The car's foil is printed on each photo (CardFoil.swift), so it moves with the photo as the pager swipes.
     private func pagePhoto(_ url: String, sheet: Int) -> some View {
-        NukePhoto(url: NukeImage.thumb(url, width: 800), maxPixel: 1000)
-            .cardFoil(foil, sheet: sheet)
-            .contentShape(Rectangle())
+        NukePhoto(url: NukeImage.thumb(url, width: 800), maxPixel: 1000, onFailure: {
+            failedPhotos.insert(url)
+        })
+        .cardFoil(foil, sheet: sheet)
+        .contentShape(Rectangle())
+    }
+
+    /// A pager may prepare its neighbors. Do no recovery reads until a failed
+    /// frame is actually selected. A swipe or account change abandons the work.
+    private func recover(_ url: String) async {
+        guard let viewer = SupabaseService.currentUserId, vehicle.image_count > 0 else { return }
+        let rows: [GarageReelPhoto]
+        if let reel { rows = reel }
+        else if let loaded = await GarageCardReads.reel(vehicle.vehicle_id) { rows = loaded }
+        else { return }
+
+        let frames = GarageCardReads.pages(cover: vehicle.image_url, reel: rows, skipping: skippedPhotos)
+        let gap = await GarageCardReads.gap(after: url, on: frames) { candidate in
+            guard viewer == SupabaseService.currentUserId, url == missingPage,
+                  let thumb = NukeImage.thumb(candidate, width: 800) else { return false }
+            return await RemoteImageCache.shared.image(thumb, maxPixel: 1000) != nil
+        }
+        guard !gap.isEmpty, !Task.isCancelled, url == missingPage,
+              viewer == SupabaseService.currentUserId else { return }
+        reel = rows
+        skippedPhotos.formUnion(gap)
     }
 
     private func loadReel() {
         guard !reelAsked, vehicle.image_url?.isEmpty == false else { return }
         reelAsked = true
+        let viewer = SupabaseService.currentUserId
         Task {
             let rows = await GarageCardReads.reel(vehicle.vehicle_id)
+            guard !Task.isCancelled, viewer == SupabaseService.currentUserId else { return }
             if let rows {
                 reel = rows
                 // The reel may hold only the cover; never leave the pager on a page that no longer exists.
@@ -142,11 +206,11 @@ struct GarageCard: View {
     // MARK: Head, lane
 
     private var head: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        VStack(alignment: .leading, spacing: 4) {
             RecordedVehicleName(label: .init(vehicleId: vehicle.vehicle_id, year: vehicle.year, make: vehicle.make,
                                              model: vehicle.model, trim: vehicle.trim_name),
                                 title: vehicle.title.isEmpty ? "Unknown vehicle" : vehicle.title)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -155,18 +219,24 @@ struct GarageCard: View {
                 .accessibilityHint(Text("Opens the vehicle profile"))
             if let claim = header?.price {
                 let label = header?.priceLabel ?? "Recorded price"
+                let age = VehicleFirstScreen.age(claim.observed_at, now: Date())
                 Button {
                     if claim.rootStatus.isDrillable { drill = ClaimDrill(title: label, claim: claim, spec: nil) }
                 } label: {
-                    Text(ProfileHeaderBlock.money(claim))
-                        .font(.system(size: 16, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(claim.rootStatus.valueColor)
-                        .strikethrough(claim.rootStatus.strikethrough)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(NukeDisplay.joined([label, age]) ?? label).font(.caption).foregroundStyle(.secondary)
+                        Text(ProfileHeaderBlock.money(claim))
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(claim.rootStatus.valueColor)
+                            .strikethrough(claim.rootStatus.strikethrough)
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(Text("\(label), \(ProfileHeaderBlock.money(claim))"))
+                .accessibilityValue(Text(age ?? ""))
                 .accessibilityHint(Text("Shows where this price comes from"))
             }
         }
@@ -203,10 +273,25 @@ struct GarageCard: View {
             Text("Timeline unavailable")
                 .font(.caption).foregroundStyle(.secondary)
                 .padding(.vertical, 6)
-        } else {
+        } else if let timeline, !timeline.days.isEmpty {
             let lit = pages.isEmpty ? nil : pages[min(page, pages.count - 1)].day
-            GarageDayGrid(timeline: timeline, axis: axis, litDay: lit)
-                .padding(.top, 8).padding(.bottom, 4)
+            Button(action: onTimeline) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Last 53 weeks").foregroundStyle(.secondary)
+                        Spacer()
+                        Text("View days").foregroundStyle(.tint)
+                        Image(systemName: "chevron.right").foregroundStyle(.tint)
+                    }
+                    .font(.caption.weight(.medium))
+                    GarageDayGrid(timeline: timeline, axis: axis, litDay: lit)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Browse all recorded days for this vehicle")
+            .accessibilityIdentifier("garage.timeline.\(vehicle.vehicle_id)")
+            .padding(.bottom, 2)
         }
     }
 
@@ -270,7 +355,7 @@ struct GarageStatements: Decodable {
     init(statements: [Row]) { self.statements = statements }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        statements = (try? c.decodeIfPresent([Row].self, forKey: .statements)) ?? []
+        statements = try c.decode([Row].self, forKey: .statements)
     }
 
     /// The reader answers null for a vehicle the viewer cannot see; that is an empty book, not a failure.
@@ -300,6 +385,8 @@ struct GarageLogBookView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var rows: [GarageStatements.Row]?
+    @State private var composing = false
+    @State private var readFailed = false
     @State private var text = ""
     @State private var role: String
     @State private var kind = "assertion"
@@ -322,34 +409,42 @@ struct GarageLogBookView: View {
                                         make: vehicle.make, model: vehicle.model, vehicleId: vehicle.vehicle_id)
                     }
                 }
-                Section {
-                    TextField("What happened, what you know, what needs fixing", text: $text, axis: .vertical)
-                        .lineLimit(3...8)
-                        .accessibilityIdentifier("garage.log.text")
-                    Picker("Said as", selection: $role) {
-                        ForEach(Self.roles, id: \.0) { Text($0.1).tag($0.0) }
+                if composing {
+                    Section {
+                        TextField("What happened, what you know, what needs fixing", text: $text, axis: .vertical)
+                            .lineLimit(3...8)
+                            .accessibilityIdentifier("garage.log.text")
+                        Picker("Your role", selection: $role) {
+                            ForEach(Self.roles, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        Picker("Note type", selection: $kind) {
+                            ForEach(Self.kinds, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        Button(busy ? "Saving…" : "Save note") { Task { await save() } }
+                            .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("garage.log.save")
+                    } footer: {
+                        Text("Only people linked to this car can read your words. Nuke records the date and your role with the note.")
                     }
-                    Picker("It is", selection: $kind) {
-                        ForEach(Self.kinds, id: \.0) { Text($0.1).tag($0.0) }
-                    }
-                    Button(busy ? "Saving…" : "Save note") { Task { await save() } }
-                        .disabled(busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("garage.log.save")
-                } footer: {
-                    Text("Your own words about this car, kept whole with the date. A note is your claim: it never outranks a document or a photo, and only people tied to the car read it.")
+                } else {
+                    Button { composing = true } label: { Label("Add a note", systemImage: "square.and.pencil") }
+                        .accessibilityIdentifier("garage.log.add")
                 }
                 if let notice {
                     Section { Text(notice).font(.footnote).foregroundStyle(.secondary) }
                 }
-                Section("Log book") {
-                    if let rows {
+                Section {
+                    if readFailed {
+                        Text("Couldn’t load the notes for this car.").font(.footnote).foregroundStyle(.secondary)
+                        Button("Retry") { Task { await read() } }
+                    } else if let rows {
                         if rows.isEmpty {
                             Text("No notes yet").font(.footnote).foregroundStyle(.secondary)
                         }
                         ForEach(rows) { row in
                             VStack(alignment: .leading, spacing: 4) {
+                                if let words = row.words { Text(words).font(.body) }
                                 Text(row.line).font(.caption).foregroundStyle(.secondary)
-                                if let words = row.words { Text(words).font(.callout) }
                             }
                         }
                     } else {
@@ -365,13 +460,14 @@ struct GarageLogBookView: View {
     }
 
     private func read() async {
+        readFailed = false
         do {
             let data = try await SupabaseService.client.rpc("vehicle_statements", params: ["p_vehicle_id": vehicle.vehicle_id]).execute().data
             rows = try GarageStatements.decode(data).statements
         } catch {
             NSLog("NukeCapture vehicle_statements failed: %@", String(describing: error))
-            notice = "The log book could not be read."
-            rows = []
+            readFailed = true
+            rows = nil
         }
     }
 
@@ -399,6 +495,7 @@ struct GarageLogBookView: View {
             _ = try await SupabaseService.client.rpc("record_vehicle_statement", params: params).execute()
             requestId = UUID()
             text = ""
+            composing = false
             notice = "Saved to this car’s log book."
             busy = false
             await read()

@@ -139,6 +139,48 @@ it('retains ordinary public evidence when the optional profile model has no row'
  expect(fixture.calls.map(c => c.table)).toEqual(['vehicles', 'vehicle_observations']);
 });
 
+async function openListing(fields: Record<string, unknown>, kind = 'listing') {
+ fixture.auth.user = null;
+ fixture.rpcResult = { data: [], error: null };
+ fixture.read.mockImplementation(call => call.table === 'vehicles' ? parent(call)
+   : { data: observation({ kind, structured_data: fields }), error: null });
+ await mount();
+ expect(fixture.calls.map(c => c.table)).toEqual(['vehicles', 'vehicle_observations']);
+ return [...host.querySelectorAll('.evidence-field-row')].map(r => r.textContent);
+}
+
+it('keeps a broken odometer disclosure on the entered number in a listing observation', async () => {
+ const rows = await openListing({ mileage: 79000, title_status: 'clean', odometer_broken: true, odometer_rolled_over: true });
+ expect(rows.find(s => s?.includes('79,000'))).toContain('Odometer reported broken');
+ expect(rows.some(s => s?.includes('Actual mileage unknown'))).toBe(true);
+ expect(rows.some(s => s?.includes('rolled over'))).toBe(false);
+ expect(rows.some(s => s?.includes('Title in ad') && s.includes('Clean'))).toBe(true);
+});
+
+it('cites the title field separately from prose and preserves the unqualified reading', async () => {
+ const rows = await openListing({ title_status: ' Salvage ', mileage: 220000, description: 'Private seller details' });
+ expect(rows).toContain('Title in adSalvage');
+ expect(rows).toContain('Mileage220000');
+ expect(host.textContent).not.toContain('Private seller details');
+ expect(host.textContent).toContain('Nuke has not verified');
+});
+
+it('shows a rollover without inventing a missing number', async () => {
+ expect(await openListing({ odometer_rolled_over: true })).toEqual(['Odometer in adReported rolled over']);
+});
+
+it('keeps arbitrary strings, nested flags and spoofed categories out of a listing', async () => {
+ const rows = await openListing({ mileage: 18, title_status: 'salvage Owner Example', odometer_broken: 'false',
+   odometer_rolled_over: { value: true }, reported_title: 'Owner Example', title_as_listed: 'Owner Example' });
+ expect(rows).toEqual(['Mileage18']);
+ expect(host.textContent).not.toContain('Owner Example');
+});
+
+it('does not make a listing out of a different observation with the same keys', async () => {
+ expect(await openListing({ mileage: 18, title_status: 'clean', odometer_broken: true, kind: 'listing' }, 'condition'))
+   .toEqual(['Mileage18']);
+});
+
 it('bounds a stalled public RPC to three seconds and aborts it before raw fallback succeeds', async () => {
  vi.useFakeTimers(); fixture.auth.user = null; fixture.rpcResult = new Promise(() => {});
  await mount(); expect(fixture.calls).toEqual([]);

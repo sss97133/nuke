@@ -15,6 +15,7 @@ const MEMBER = "0b9f107a-0000-4000-8000-0000000000f9";
 const VEHICLE = "0b9f107a-0000-4000-8000-0000000000c1";
 const SOURCE = "0b9f107a-0000-4000-8000-0000000000d1";
 const OBSERVATION = "0b9f107a-0000-4000-8000-0000000000e1";
+const USAGE = "0b9f107a-0000-4000-8000-0000000000b1";
 const LISTING_URL = "https://lasvegas.craigslist.org/cto/d/example/0000000001.html";
 const PHOTOS = [1, 2, 3].map((n) => ({ id: `0b9f107a-0000-4000-8000-00000000010${n}`, image_url: `https://images.example/${n}.jpg` }));
 
@@ -62,6 +63,8 @@ interface World {
   used?: number;
   /** the sidecar's answer to one photo; absent: the sidecar is down (404, as last documented) */
   yono?: (imageUrl: string) => unknown;
+  /** the sidecar's /classify answer to one photo; absent: its host is switched off (Modal's own 404) */
+  classify?: (imageUrl: string) => Response;
 }
 
 const yonoAnswer = (imageUrl: string) => ({
@@ -80,6 +83,9 @@ async function call(request: Request, world: World = {}) {
     const body = raw ? JSON.parse(raw) : undefined;
     seen.push({ method: req.method, url, body, authorization: req.headers.get("authorization") });
     const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+    if (url.origin === "https://yono.test" && url.pathname === "/classify") {
+      return world.classify ? world.classify(body.image_url) : new Response("modal-http: invalid function call", { status: 404 });
+    }
     if (url.origin === "https://yono.test" && url.pathname === "/analyze") {
       return world.yono ? json(world.yono(body.image_url)) : new Response("Not Found", { status: 404 });
     }
@@ -98,6 +104,8 @@ async function call(request: Request, world: World = {}) {
       case "/rest/v1/rpc/has_active_api_access": return json(false);
       case "/rest/v1/user_ai_providers": return json([]);
       case "/rest/v1/rpc/rate_limit_increment": return json(1);
+      case "/rest/v1/rpc/check_api_key_rate_limit": return json({ allowed: true, remaining: 9, user_id: MEMBER, scopes: ["read"], usage_id: USAGE, agent: "api" });
+      case "/rest/v1/rpc/finish_api_usage": return json(true);
       case "/functions/v1/ingest-observation": return json({ success: true, observation_id: OBSERVATION, duplicate: false });
       default: throw new Error(`unexpected request ${req.method} ${url.pathname}`);
     }
@@ -206,4 +214,94 @@ Deno.test("the other routes still answer through authenticateRequest: an anonymo
   assertEquals(res.status, 401);
   assertEquals(body.error, "Invalid or missing authentication");
   assertEquals(seen.map((s) => s.url.pathname), ["/rest/v1/rpc/rate_limit_increment"]);
+});
+
+// /batch. 200 means photos were read; a host that is switched off is a 503 the caller can act on.
+const batch = (urls: (string | undefined)[]) =>
+  new Request("https://fn.test/api-v1-vision/batch", {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${SECRET}` },
+    body: JSON.stringify({ images: urls.map((image_url) => ({ image_url })) }),
+  });
+const classified = () => Response.json({ make: "Ford", family: "american", confidence: 0.9, top5: [["Ford", 0.9]], is_vehicle: true, ms: 12 });
+const URLS = PHOTOS.map((p) => p.image_url);
+
+Deno.test("/batch with the model's host off: 503, every photo listed as not read, none called a success", WIRE, async () => {
+  const { res, body, seen } = await call(batch(URLS));
+  assertEquals(res.status, 503);
+  assertEquals([body.code, body.count, body.errors], ["vision_unavailable", 3, 3]);
+  // The SDK shows `error`, so it carries the sentence a person reads.
+  assert(body.error.includes("no photo in this batch was read"));
+  // deno-lint-ignore no-explicit-any
+  assert(body.results.every((r: any) => r.error === "Not read: the photo model is unavailable" && !("make" in r)));
+  assertEquals(sidecar(seen).length, 3);
+});
+
+Deno.test("/batch with the host up: 200, and one photo the model could not read is that photo's error", WIRE, async () => {
+  const { res, body } = await call(batch(URLS), {
+    classify: (u) => (u === URLS[1] ? Response.json({ detail: "Failed to classify" }, { status: 422 }) : classified()),
+  });
+  assertEquals(res.status, 200);
+  assertEquals([body.code, body.error, body.count, body.errors], [undefined, undefined, 3, 1]);
+  // deno-lint-ignore no-explicit-any
+  assertEquals(body.results.map((r: any) => r.make ?? r.error), ["Ford", "Classification failed", "Ford"]);
+});
+
+Deno.test("/batch with the host up and no readable photo: still 200, the photos failed, not the service", WIRE, async () => {
+  const { res, body } = await call(batch(URLS), { classify: () => Response.json({ detail: "Failed to classify" }, { status: 422 }) });
+  assertEquals([res.status, body.errors, body.code], [200, 3, undefined]);
+});
+
+Deno.test("/batch where the host drops out partway: 200, the photos it read are kept and the rest say why", WIRE, async () => {
+  const { res, body } = await call(batch(URLS), {
+    classify: (u) => (u === URLS[0] ? classified() : new Response("upstream", { status: 503 })),
+  });
+  assertEquals([res.status, body.errors], [200, 2]);
+  assertEquals(body.results[0].make, "Ford");
+  assertEquals(body.results[2].error, "Not read: the photo model is unavailable");
+});
+
+Deno.test("/batch with a photo that has no address beside one the host could not read: 503, the host is what failed", WIRE, async () => {
+  const { res, body } = await call(batch([undefined, URLS[0]]));
+  assertEquals([res.status, body.results[0].error], [503, "Missing image_url"]);
+});
+
+// What a call made with a key leaves on its usage row: how many photos were asked for, how many were read, and by what.
+const keyed = (path: string, body?: unknown) =>
+  new Request(`https://fn.test/api-v1-vision${path}`, {
+    method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json", "X-API-Key": "nk_live_testkey" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+async function reported(path: string, body: unknown, world: World = {}) {
+  const { res, seen } = await call(keyed(path, body), world);
+  const rows = to(seen, "/rest/v1/rpc/finish_api_usage").map((s) => s.body as Record<string, unknown>);
+  assertEquals(rows.length, 1, "a call is reported once");
+  assertEquals(rows[0].p_usage_id, USAGE);
+  return [res.status, rows[0].p_outcome, rows[0].p_action, rows[0].p_unit, rows[0].p_units, rows[0].p_units_done, rows[0].p_model];
+}
+const images = (urls: (string | undefined)[]) => ({ images: urls.map((image_url) => ({ image_url })) });
+
+Deno.test("usage: a batch counts the photos asked and the photos read", WIRE, async () => {
+  assertEquals(await reported("/batch", images(URLS), { classify: (u) => (u === URLS[1] ? Response.json({}, { status: 422 }) : classified()) }),
+    [200, "done", "batch", "photo", 3, 2, "yono"]);
+  // An entry with no address asked for nothing.
+  assertEquals(await reported("/batch", images([undefined, URLS[0]]), { classify: classified }), [200, "done", "batch", "photo", 1, 1, "yono"]);
+});
+
+Deno.test("usage: with the host off a batch is a failed one, and no photo of it counts as read", WIRE, async () => {
+  assertEquals(await reported("/batch", images(URLS)), [503, "failed", "batch", "photo", 3, 0, null]);
+  assertEquals(await reported("/batch", images(URLS), { classify: () => Response.json({}, { status: 422 }) }), [200, "done", "batch", "photo", 3, 0, null]);
+  assertEquals(await reported("/batch", images([undefined])), [200, "failed", "batch", null, null, null, null]);
+  assertEquals(await reported("/batch", { images: [] }), [400, "failed", "batch", null, null, null, null]);
+});
+
+Deno.test("usage: one photo classified or analyzed, or neither while the host is off", WIRE, async () => {
+  assertEquals(await reported("/classify", { image_url: URLS[0] }, { classify: classified }), [200, "done", "classify", "photo", null, null, "yono"]);
+  assertEquals(await reported("/classify", { image_url: URLS[0] }), [503, "failed", "classify", "photo", null, null, null]);
+  assertEquals(await reported("/analyze", { image_url: URLS[0] }, { classify: classified, yono: yonoAnswer }), [200, "done", "analyze", "photo", null, null, "yono"]);
+  assertEquals(await reported("/analyze", { image_url: URLS[0] }), [503, "failed", "analyze", "photo", null, null, null]);
+});
+
+Deno.test("usage: the info page is a call, and an unknown path never reaches the row", WIRE, async () => {
+  assertEquals(await reported("", undefined), [200, "done", "info", null, null, null, null]);
+  assertEquals(await reported("/whatever-a-caller-typed", {}), [404, "failed", null, null, null, null, null]);
 });

@@ -92,6 +92,30 @@ final class CardEngagementTests: XCTestCase {
         try JSONDecoder().decode(CardLotEngagement.self, from: Data(json.utf8))
     }
 
+    func testMixedLotBatchPreservesUnknownsAndPageEvidence() throws {
+        let json = """
+        [{"vehicle_id":"\(UUID())","thread_read_at":"2026-12-04T11:05:00Z","bids":0,"comments":3},
+         {"vehicle_id":"\(UUID())","bids":null,"bids_24h":null,"bidders":null,"comments":null,
+          "comments_24h":null,"questions":null,"seller_replies":null,"thread_read_at":null,
+          "views":626,"watchers":122,"page_read_at":"2026-12-04T11:00:00Z"},
+         {"vehicle_id":"\(UUID())","thread_read_at":"2026-12-04T11:05:00Z","comments":2,"questions":1},
+         {"vehicle_id":"\(UUID())"}]
+        """
+        let rows = try JSONDecoder().decode([CardLotEngagement].self, from: Data(json.utf8))
+        XCTAssertEqual(rows.count, 4)
+        XCTAssertEqual(rows[0].cells.map(\.value), ["0", "–", "3", "–"])
+        let page = rows[1]
+        XCTAssertNil(page.bids)
+        XCTAssertEqual(page.cells.map(\.value), ["–", "–", "–", "122"])
+        let evidence = try XCTUnwrap(page.evidence(for: page.vehicleId))
+        XCTAssertTrue(evidence.contains("122 watching"))
+        XCTAssertFalse(evidence.contains("Discussion"))
+        XCTAssertEqual(VehicleMarketBlock.itemRows(page, stateSaysNoBids: true).map(\.key), ["views", "watchers"])
+        XCTAssertEqual(rows[2].cells.map(\.value), ["–", "–", "2", "–"])
+        XCTAssertEqual(rows[2].cells[2].sub, "1 Q")
+        XCTAssertTrue(rows[3].isEmpty)
+    }
+
     func testCellsInTheDoctrinesOrder() throws {
         let e = try decode("""
         {"vehicle_id":"8b715b1b-dd83-4a18-8e90-91edeafe71c3","bids":14,"bids_24h":3,"bidders":9,"comments":38,

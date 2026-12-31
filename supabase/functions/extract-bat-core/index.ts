@@ -2,6 +2,13 @@
 /**
  * extract-bat-core
  *
+ * Version: 4.8.0 — a lot sold after its reserve was not met keeps the auction's own result beside the sale, and a
+ *   reserve-not-met capture from inside the deal window is read again instead of replayed (2026-12-30)
+ * Version: 4.7.1 — compare gallery hashes only with external BaT links (2026-12-21)
+ * Version: 4.7.0 — stored BaT pages are gzip (.html.gz, storage_encoding gzip), read through the shared
+ *   snapshot storage reader (2026-12-16)
+ * Version: 4.6.0 — every direct BaT fetch keeps its full page as a listing-snapshots storage object; the snapshot row
+ *   carries html_storage_path, html_sha256 and content_length, html stays NULL (2026-12-16)
  * Version: 4.5.13 — a unique clash on a fill-if-empty field skips only the field its constraint names (listing_url was retried forever as discovery_url) (2026-12-01)
  * Version: 4.5.9 — read every publisher category; a Parts + Race Cars bundle remains a vehicle.
  *   Re-extraction corrects the same canonical lot and records the category decision in its fetch receipt.
@@ -32,7 +39,7 @@
  *
  * Free-mode BaT core extractor:
  * - Fetch HTML directly (no Firecrawl)
- * - Save a fetch receipt to listing_page_snapshots (html column stays NULL)
+ * - Keep the fetched page in the listing-snapshots bucket; listing_page_snapshots gets the pointer (html stays NULL)
  * - Extract clean title/year/make/model (avoid SEO chrome like "for sale on BaT Auctions")
  * - Extract BaT Essentials (seller/location/lot + key specs)
  * - Extract description + images
@@ -41,6 +48,7 @@
  * Comments/bids are handled separately by extract-auction-comments and stored in auction_comments.
  */
 
+import { indexBatGallery } from "./galleryHashes.ts";
 import { uniqueConflictFields } from "./uniqueConflict.ts";
 import { fullDescriptionText, shouldReplaceDescription } from "./descriptionText.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -58,20 +66,23 @@ import { readBatPartyLine, type BatSellerType } from "../_shared/batSellerType.t
 import { chassisFromListItemText, isIdentityGradeVin } from "../_shared/batChassis.ts";
 import { authenticateWriter, requireAdminOrService, requireWriteAuth } from "../_shared/writeGuard.ts";
 import { sourceReadClock } from "./sourceReadClock.ts";
+import { batPageMoney, moneyText, stateSaleCurrency } from "./pageCurrency.ts";
 import { staleClosedSnapshot } from "./staleSnapshot.ts";
-import { resolveBatVehicleIdentity } from "./vehicleIdentity.ts";
-import { auctionClose, planEndRows, writtenBeforeItsEnd, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
+import { fileBoardRecord, liveBatVehicle, resolveBatVehicleIdentity, withholdTakenVin } from "./vehicleIdentity.ts";
+import { deletedVinHolder, findVinHolder, heldVinObservation, reportHeldVin, writeWithoutHeldVin } from "../_shared/vinHolder.ts";
+import { auctionClose, planEndRows, writtenBeforeItsEnd, wrongCurrency, END_EVENT_TYPES, type EndRow } from "./auctionClose.ts";
 import { recordListingDescription } from "./descriptionObservation.ts";
 import { loadDescriptionInput, descriptionInputFingerprint, descriptionPreview } from "../discover-description-data/descriptionInput.ts";
 import { handoffBatLiveCollection } from "./liveStream.ts";
 import { admitBatHtmlRecovery, findBatHtmlRecoveryMonitor } from "./batHtmlRecovery.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { retainFetchedCapture, type CaptureAcknowledgement } from "../_shared/archiveFetch.ts";
+import { saveBatPageSnapshot } from "./batPageRetention.ts";
 import { landIdentifierClaims } from "../_shared/landIdentifierClaims.ts";
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 // Extractor versioning - update on each significant change
-const EXTRACTOR_VERSION = 'extract-bat-core:4.5.13';
+const EXTRACTOR_VERSION = 'extract-bat-core:4.8.0';
 
 // Shared column list for the four vehicle-existence lookups below
 // (discovery_url / bat_auction_url / listing_url / update-existing-vehicle
@@ -184,35 +195,8 @@ async function trySaveHtmlSnapshot(args: {
   fetchedAt?: string | null;
   metadata?: Record<string, unknown>;
 }): Promise<void> {
-  const { supabase, listingUrl, httpStatus, success, errorMessage, html, metadata } = args;
-  try {
-    const htmlText = html ?? null;
-    const htmlSha = htmlText ? await sha256Hex(htmlText) : null;
-    const contentLength = htmlText ? htmlText.length : 0;
-
-    const payload: any = {
-      platform: "bat",
-      listing_url: listingUrl,
-      fetch_method: "direct",
-      http_status: httpStatus,
-      success,
-      fetched_at: args.fetchedAt ?? new Date().toISOString(),
-      error_message: errorMessage,
-      // v4: a receipt, not a copy. The hash + length prove what was read; the page lives at BaT.
-      html: null,
-      html_sha256: htmlSha,
-      content_length: contentLength,
-      metadata: { ...(metadata || {}), rows_only: true, extractor_version: EXTRACTOR_VERSION },
-    };
-
-    const { error } = await supabase.from("listing_page_snapshots").insert(payload);
-    if (error) {
-      if (String((error as any).code || "") === "23505") return; // duplicate snapshot
-      console.warn("listing_page_snapshots insert failed (non-fatal):", error?.message || error);
-    }
-  } catch (e: any) {
-    console.warn("listing_page_snapshots save failed (non-fatal):", e?.message || String(e));
-  }
+  // GB-31: keep the fetched page as a listing-snapshots storage object; the row carries only the pointer.
+  await saveBatPageSnapshot({ ...args, extractorVersion: EXTRACTOR_VERSION, sha256Hex });
 }
 
 async function fetchHtmlDirect(url: string): Promise<{ html: string; status: number; userAgent: string }> {
@@ -985,6 +969,8 @@ async function tryUpsertAuctionTimelineEvent(args: {
   source: string;
   sourceUrl: string;
   costAmount?: number | null;
+  /** as the page states it, never assumed */
+  costCurrency?: string | null;
   metadata?: Record<string, any>;
 }): Promise<void> {
   try {
@@ -1011,7 +997,7 @@ async function tryUpsertAuctionTimelineEvent(args: {
       description: args.description || null,
       event_date: ymd,
       cost_amount: typeof args.costAmount === "number" && Number.isFinite(args.costAmount) ? args.costAmount : null,
-      cost_currency: typeof args.costAmount === "number" ? "USD" : null,
+      cost_currency: typeof args.costAmount === "number" ? args.costCurrency ?? null : null,
       metadata: {
         ...(args.metadata || {}),
         source_url: args.sourceUrl,
@@ -1040,6 +1026,8 @@ async function writeAuctionEndEvent(args: {
   description: string | null;
   sourceUrl: string;
   costAmount: number | null;
+  /** as the page states it, never assumed */
+  costCurrency: string | null;
   metadata: Record<string, any>;
   readAt: string | null;
   readBasis: string;
@@ -1048,13 +1036,13 @@ async function writeAuctionEndEvent(args: {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return { id: null, inserted: false, retired: 0, error: `end event date ${ymd || "missing"}` };
   const { data: rows, error: readError } = await args.supabase
     .from("timeline_events")
-    .select("id, event_type, event_date, created_at, metadata, data_source")
+    .select("id, event_type, event_date, created_at, metadata, data_source, cost_amount, cost_currency")
     .eq("vehicle_id", args.vehicleId)
     .in("event_type", END_EVENT_TYPES as unknown as string[])
     .contains("metadata", { source_url: args.sourceUrl })
     .limit(50);
   if (readError) return { id: null, inserted: false, retired: 0, error: `end event lookup failed: ${readError.message}` };
-  const plan = planEndRows((rows ?? []) as EndRow[], { eventType: args.eventType, eventDate: ymd });
+  const plan = planEndRows((rows ?? []) as EndRow[], { eventType: args.eventType, eventDate: ymd, currency: args.costCurrency });
   let id = plan.keepId;
   let inserted = false;
   if (!id) {
@@ -1067,7 +1055,7 @@ async function writeAuctionEndEvent(args: {
       description: args.description,
       event_date: ymd,
       cost_amount: typeof args.costAmount === "number" && Number.isFinite(args.costAmount) ? args.costAmount : null,
-      cost_currency: typeof args.costAmount === "number" ? "USD" : null,
+      cost_currency: typeof args.costAmount === "number" ? args.costCurrency ?? null : null,
       metadata: { ...args.metadata, source_url: args.sourceUrl, read_at: args.readAt, read_basis: args.readBasis },
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
@@ -1089,6 +1077,8 @@ async function writeAuctionEndEvent(args: {
       source: { type: "listing_page", ref: args.sourceUrl, read_at: args.readAt, basis: args.readBasis },
       reason: writtenBeforeItsEnd(r)
         ? "BaT end event written while the auction was still running: its date was the scheduled end and its amount the bid at that read, not a result"
+        : wrongCurrency(r, args.costCurrency)
+        ? `BaT end event labelled its amount ${r.cost_currency}; the lot page states ${args.costCurrency}`
         : `BaT end event replaced by this listing's ${args.eventType} on ${ymd}, read after the close`,
     })),
     p_asserted_by: EXTRACTOR_VERSION,
@@ -1312,7 +1302,7 @@ Deno.serve(async (req) => {
           .limit(1)
           .maybeSingle();
 
-        const staleReason = !snapErr && snap?.html ? staleClosedSnapshot(String(snap.html), Date.now()) : null;
+        const staleReason = !snapErr && snap?.html ? staleClosedSnapshot(String(snap.html), Date.now(), snap.fetched_at ?? null) : null;
         if (staleReason) console.log(`extract-bat-core: snapshot skipped for ${listingUrlCanonical}: ${staleReason}`);
         if (!snapErr && !staleReason && snap?.html && String(snap.html).length > 1000) {
           html = String(snap.html);
@@ -1389,6 +1379,8 @@ Deno.serve(async (req) => {
     // the comments JSON, parsed once: the first comment or bid is the auction's public start, the sale /
     // reserve-not-met record its close (Skylar: interactions on the timeline at their precise moments)
     const rawComments: any[] = readCommentsJson(html) ?? [];
+    // the lot's currency, only when its page states it, and the record's own amount: a EUR sale is not read off the title
+    const pageMoney = batPageMoney(html, rawComments);
     const firstActivityAt: string | null = (() => {
       let min = Infinity;
       for (const c of rawComments) { const t = Number(c?.timestamp); if (Number.isFinite(t) && t > 0 && t < min) min = t; }
@@ -1396,7 +1388,7 @@ Deno.serve(async (req) => {
     })();
     if (auction.parsed) {
       if (auction.sold) {
-        essentials.sale_price = auction.saleAmount ?? essentials.sale_price;
+        essentials.sale_price = auction.saleAmount ?? pageMoney.saleAmount ?? essentials.sale_price;
         essentials.buyer_username = auction.buyer ?? essentials.buyer_username;
         essentials.high_bid = auction.highBid ?? essentials.high_bid ?? essentials.sale_price;
         essentials.reserve_status = auction.soldAfterReserveNotMet
@@ -1501,21 +1493,28 @@ Deno.serve(async (req) => {
     // reads idx_vehicles_vin_norm_trim. The column filter stays as a loud fallback only.
     // Only the region this lookup always trusted (11-17 characters of the VIN alphabet) may pick a vehicle: a 5-10
     // character chassis is shared between makes, and resolving by it would fold two cars into one row.
+    let byVinOnly = false;
     if (!vehicleId && isIdentityGradeVin(essentials.vin)) {
       const { data: byVin, error: byVinErr } = await supabase.rpc("find_vehicle_by_vin", { p_vin: essentials.vin });
       if (!byVinErr && byVin) {
         vehicleId = String(byVin);
       } else if (byVinErr) {
         console.warn(`find_vehicle_by_vin unavailable (${byVinErr.message}); falling back to the column filter (slow)`);
-        const { data } = await supabase
-          .from("vehicles")
-          .select("id")
-          .eq("vin", essentials.vin)
-          .limit(1)
-          .maybeSingle();
-        if (data?.id) vehicleId = String(data.id);
+        const holder = await findVinHolder(supabase, essentials.vin);
+        if (holder.kind === "error") throw new Error(`vin lookup failed: ${holder.message}`);
+        if (holder.kind === "live") vehicleId = holder.id;
       }
+      byVinOnly = !!vehicleId;
     }
+
+    // The URL lookups above also read deleted and merged rows (vehicles_discovery_url_unique counts them).
+    const liveId = await liveBatVehicle(supabase, {
+      foundId: vehicleId, byVinOnly, urls: urlCandidates, url: listingUrlCanonical, vin: isIdentityGradeVin(essentials.vin) ? essentials.vin : null,
+    });
+    if (liveId !== vehicleId) existing = null;
+    vehicleId = liveId;
+    let vinHeldBy: string | null = null; // the deleted vehicle that has this lot's VIN: the lot lands without the column
+    let vinWithheld = false; // another vehicle, live or deleted, has it: kept as evidence, never sent to the column again
 
     const identityResolution = await resolveBatVehicleIdentity(supabase, {
       vehicleId, vin: essentials.vin, sourceUrl: listingUrlCanonical, comments: rawComments,
@@ -1536,6 +1535,9 @@ Deno.serve(async (req) => {
           || (state?.last_frame_received_at && Date.parse(state.last_frame_received_at) > Date.parse(sourceFetchedAt || ""));
       });
     }
+    const boardRecordFiled = identityResolution.redirectedFrom
+      ? await fileBoardRecord(supabase, { boardId: identityResolution.redirectedFrom, vin: String(essentials.vin), url: listingUrlCanonical })
+      : false;
     const createdIds: string[] = [];
     const updatedIds: string[] = [];
 
@@ -1626,8 +1628,11 @@ Deno.serve(async (req) => {
       }
       // Apply cleaned data from quality gate (strips HTML, nulls polluted fields, normalizes make)
       Object.assign(insertPayload, gateResult.cleaned);
+      stateSaleCurrency(insertPayload, pageMoney.currency);
 
-      const { data: inserted, error } = await supabase.from("vehicles").insert(insertPayload).select("id").maybeSingle();
+      const { result: { data: inserted, error }, heldBy } = await writeWithoutHeldVin(supabase, insertPayload,
+        (row) => supabase.from("vehicles").insert(row).select("id").maybeSingle());
+      vinHeldBy = heldBy;
       if (error) throw new Error(`vehicles insert failed: ${error?.message || error}`);
       if (!inserted?.id) throw new Error("vehicles insert succeeded but no ID returned");
       vehicleId = String(inserted.id);
@@ -1635,6 +1640,8 @@ Deno.serve(async (req) => {
       if (essentials.vin && !isIdentityGradeVin(essentials.vin)) {
         // a unique conflict here only means another row of the same make already holds this chassis; the lot stays VIN-less
         const { error: chassisErr } = await supabase.from("vehicles").update({ vin: essentials.vin }).eq("id", vehicleId);
+        vinHeldBy = await deletedVinHolder(supabase, chassisErr, essentials.vin);
+        vinWithheld = uniqueConflictFields(chassisErr, { vin: essentials.vin }).includes("vin");
         if (chassisErr) console.warn(`chassis ${essentials.vin} not landed on ${vehicleId}: ${chassisErr.message || chassisErr}`);
       }
     } else {
@@ -2032,6 +2039,13 @@ Deno.serve(async (req) => {
       }
       normalizeVehicleFields(updatePayload);
 
+      const vinTakenBy = await withholdTakenVin(supabase, vehicleId, updatePayload, existing?.make);
+      if (vinTakenBy) {
+        vinWithheld = true;
+        if (vinTakenBy.deleted) vinHeldBy = vinTakenBy.id;
+        console.log(`[vin] ${essentials.vin} is on vehicle ${vinTakenBy.id}; ${vehicleId} keeps it as evidence`);
+      }
+
       // ── Tetris provenance layer: write extraction_metadata receipts ──
       // Fields that carry provenance-trackable values (excludes meta/timestamp fields)
       const provenanceFields: Record<string, any> = {};
@@ -2094,6 +2108,7 @@ Deno.serve(async (req) => {
         }
       }
 
+      stateSaleCurrency(updatePayload, pageMoney.currency);
       // v4: a sale field that already holds a DIFFERENT value is superseded through the chokepoint
       // (correct_vehicle_sale_provenance_batch keeps the original + this page as the citation and
       // refuses a stale expectation). Gap-fills stay in the direct update with their Tetris receipts.
@@ -2153,6 +2168,8 @@ Deno.serve(async (req) => {
         for (let pass = 0; current && pass < 3; pass++) {
           const fields = uniqueConflictFields(current, updatePayload).filter(f => !dropped.includes(f));
           if (!fields.length) break;
+          if (fields.includes("vin")) vinWithheld = true;
+          if (fields.includes("vin")) vinHeldBy ??= await deletedVinHolder(supabase, current, essentials.vin);
           for (const f of fields) { delete updatePayload[f]; dropped.push(f); }
           console.warn(`Unique conflict for vehicle ${vehicleId}. Retrying update without: ${dropped.join(", ")}`);
           const { error: retryErr } = await supabase.from("vehicles").update(updatePayload).eq("id", vehicleId);
@@ -2173,6 +2190,9 @@ Deno.serve(async (req) => {
       updatedIds.push(vehicleId);
     }
 
+    if (vehicleId && vinHeldBy && essentials.vin) {
+      await reportHeldVin(supabase, { url: listingUrlCanonical, raised_by: "extract-bat-core", vin: essentials.vin, heldBy: vinHeldBy, vehicle_id: vehicleId });
+    }
     mark("vehicle_write");
     // v4: a VIN that failed its check digit is kept as a receipt on the vehicle, never as the vehicle's VIN
     if (vehicleId && vinRejected) {
@@ -2198,6 +2218,7 @@ Deno.serve(async (req) => {
       if (identity.model) obsFields.model = identity.model;
       if (essentials.vin) obsFields.vin = essentials.vin;
       if (essentials.sale_price) obsFields.sale_price = essentials.sale_price;
+      stateSaleCurrency(obsFields, pageMoney.currency);
       if (essentials.high_bid) obsFields.high_bid = essentials.high_bid;
       if (essentials.mileage) obsFields.mileage = essentials.mileage;
       if (essentials.mileage_claim) obsFields.mileage_claim = essentials.mileage_claim;
@@ -2207,12 +2228,19 @@ Deno.serve(async (req) => {
       if (essentials.engine) obsFields.engine_size = essentials.engine;
       if (essentials.drivetrain) obsFields.drivetrain = essentials.drivetrain;
       if (bestBodyStyle) obsFields.body_style = bestBodyStyle;
-      writeObservation(supabase, {
+      const heldObservation: { testimonyOnly?: string[]; evidenceOnly?: Record<string, unknown> } =
+        heldVinObservation(vinHeldBy || vinWithheld ? essentials.vin : null);
+      writeObservation(supabase, { writer: "extract-bat-core",
         vehicleId,
         source: { platform: "bat", url: listingUrlCanonical, trustScore: 0.85 },
         fields: obsFields,
         observationKind: essentials.sale_price ? "sale_result" : "listing",
         extractionMethod: "html_match",
+        ...heldObservation,
+        // a non-dollar price reaches the car row only with its currency, through the update above; this writer fills
+        // one column at a time and would land the bare number
+        ...(obsFields.sale_price_currency
+          ? { testimonyOnly: [...(heldObservation.testimonyOnly ?? []), "sale_price", "sale_price_currency"] } : {}),
       }).catch((e: any) => console.warn(`[BAT] observationWriter error for ${vehicleId}: ${e?.message}`));
     }
 
@@ -2298,7 +2326,7 @@ Deno.serve(async (req) => {
         (!withdrawn && essentials.reserve_status === "reserve_not_met" ? "auction_reserve_not_met" : "auction_ended");
 
       const amount = hasSale ? (essentials.sale_price || null) : (hasBid ? (essentials.high_bid || null) : null);
-      const amountText = typeof amount === "number" && amount > 0 ? `$${Math.round(amount).toLocaleString()}` : "";
+      const amountText = typeof amount === "number" && amount > 0 ? moneyText(amount, pageMoney.currency) : "";
       const title =
         eventType === "auction_sold"
           ? `BaT sold${amountText ? ` for ${amountText}` : ""}`
@@ -2323,7 +2351,9 @@ Deno.serve(async (req) => {
         description: desc,
         sourceUrl: listingUrlCanonical,
         costAmount: typeof amount === "number" ? amount : null,
+        costCurrency: pageMoney.currency,
         metadata: {
+          ...(pageMoney.currency ? { currency: pageMoney.currency } : {}),
           reserve_status: essentials.reserve_status,
           high_bid: essentials.high_bid,
           sale_price: essentials.sale_price,
@@ -2387,7 +2417,7 @@ Deno.serve(async (req) => {
           for (let from = 0; ; from += 1000) {
             const { data: page, error: existingErr } = await supabase
               .from("vehicle_images")
-              .select("id, image_url, source_url, exif_data, is_primary, is_document, is_duplicate, file_hash")
+              .select("id, image_url, source_url, exif_data, is_primary, is_document, is_duplicate, file_hash, source, is_external, storage_path")
               .eq("vehicle_id", vehicleId)
               // Rows marked is_duplicate are read too: a link already held as a copy of another photo is held, not
               // missing. Skipping them re-inserted every marked link on the next read (395 rows on 2026-12-03, one
@@ -2415,20 +2445,7 @@ Deno.serve(async (req) => {
             return "";
           };
 
-          const byKey = new Map<string, any>();
-          const existingFileHashes = new Set<string>();
-          for (const r of existing) {
-            const k = keyFromRow(r);
-            if (!k) continue;
-            // a live row wins the key over a row marked as a copy, so provenance updates land on the live one
-            if (!byKey.has(k) || (byKey.get(k)?.is_duplicate && !r?.is_duplicate)) byKey.set(k, r);
-            // Only BaT link rows carry hashes made by the recipe below (sha256 of the text-decoded download). An
-            // owner's uploaded photo carries the app's byte hash, which that recipe never reproduces, so hashing
-            // every gallery photo against them matched nothing and spent the worker's CPU: on the owner's 1966
-            // Mustang (373 hashed photos) every read died "CPU Time exceeded" before its auction record (2026-09-28).
-            const fh = String((r as any)?.file_hash || "").trim();
-            if (fh && k.includes("bringatrailer.com")) existingFileHashes.add(fh);
-          }
+          const { byKey, existingFileHashes } = indexBatGallery(existing, keyFromRow);
 
           const updates: any[] = [];
           const inserts: any[] = [];
@@ -2667,11 +2684,15 @@ Deno.serve(async (req) => {
         bid_count: essentials.bid_count,
         view_count: essentials.view_count,
         watcher_count: essentials.watcher_count,
+        // Both this and metadata.currency or neither: vehicle_events_currency_guard refuses a mismatch, and a page
+        // that states no currency leaves a stored label alone.
+        ...(pageMoney.currency ? { currency_code: pageMoney.currency, currency_source: pageMoney.source } : {}),
         // the page's Comments count (bids included, as BaT counts them); 0 is the parser's miss, never written
         ...(essentials.comment_count > 0 ? { comment_count: essentials.comment_count } : {}),
         metadata: {
           source: "extract-bat-core",
           source_read: { at: sourceFetchedAt, basis: htmlSource === "direct" ? "direct_fetch" : "snapshot" },
+          ...(pageMoney.currency ? { currency: pageMoney.currency } : {}),
           lot_number: essentials.lot_number,
           seller_username: essentials.seller_username,
           buyer_username: essentials.buyer_username,
@@ -2885,6 +2906,13 @@ Deno.serve(async (req) => {
             listing_url: listingUrlCanonical,
             // the "Private Party or Dealer" line exactly as the page states it (seller_type is its normalized value)
             party_type_raw: essentials.party_type_raw,
+            // Sold after the reserve was not met: outcome and winning_bid above are the later sale, so the auction's
+            // own result is kept here with its amount and clock. high_bid carries the price on every sold BaT row
+            // (vehicle_profile_read's bat_after_reserve_v1 reads it so), which left the closing bid nowhere on the lot.
+            ...(auction.soldAfterReserveNotMet && auction.reserveNotMet ? { reserve_result: {
+              reported: "reserve_not_met", amount: auction.reserveNotMetAmount, at: auction.reserveNotMetAt,
+              sale_recorded_at: auction.recordAt,
+            } } : {}),
             listing_details: {
               vin: essentials.vin,
               mileage: essentials.mileage,
@@ -3116,12 +3144,13 @@ Deno.serve(async (req) => {
         vehicle_resolution: identityResolution.redirectedFrom ? {
           basis: 'exact_source_vin_over_native_inventory_locator',
           inventory_locator_id: identityResolution.redirectedFrom,
+          inventory_locator_filed: boardRecordFiled,
           canonical_vehicle_id: vehicleId,
         } : null,
         issues: terminalCapture.status === "failed" || terminalCapture.status === "unavailable" ? ["terminal_evidence_" + terminalCapture.reason] : [],
         extraction_method: "direct_html_parsing_free_mode",
         timings: { ...timings, total_ms: Date.now() - phaseStart },
-        snapshot: body.retain_terminal_evidence ? terminalCapture.status : "receipt_only",
+        snapshot: body.retain_terminal_evidence ? terminalCapture.status : "storage_body",
         terminal_capture: terminalCapture,
         auction: {
           record_parsed: auction.parsed,

@@ -558,8 +558,9 @@ def bridge_yono_output(conn, image_id: str, vehicle_id: str,
         if not row:
             cur2.execute("""
                 INSERT INTO condition_taxonomy
-                    (canonical_key, domain, descriptor_type, display_label, taxonomy_version)
-                VALUES (%s, %s, 'state', %s, 'v2_2026_03')
+                    (canonical_key, domain, descriptor_type, display_label, taxonomy_version, provenance_kind, provenance_ref)
+                VALUES (%s, %s, 'state', %s, 'v2_2026_03', 'generated',
+                        'generated_by:yono/condition_spectrometer.py@76377943e baseline descriptor created when missing')
                 ON CONFLICT (canonical_key) DO NOTHING
                 RETURNING descriptor_id
             """, (baseline_key, baseline_domain,
@@ -1701,21 +1702,23 @@ def discover_new_descriptors(conn, dry_run: bool = False) -> dict:
         else:
             cur.execute("""
                 INSERT INTO condition_taxonomy
-                    (canonical_key, domain, descriptor_type, display_label, taxonomy_version)
-                VALUES (%s, %s, %s, %s, %s)
+                    (canonical_key, domain, descriptor_type, display_label, taxonomy_version, provenance_kind, provenance_ref)
+                VALUES (%s, %s, %s, %s, %s, 'generated',
+                        'generated_by:yono/condition_spectrometer.py@76377943e phase 5 auto-growth from unmapped flags, taxonomy_version ' || %s)
                 RETURNING descriptor_id
             """, (
                 desc["canonical_key"], desc["domain"], desc["descriptor_type"],
-                desc["display_label"], version,
+                desc["display_label"], version, version,
             ))
             descriptor_id = cur.fetchone()[0]
 
         # Create alias
         cur.execute("""
-            INSERT INTO condition_aliases (alias_key, descriptor_id, taxonomy_version)
-            VALUES (%s, %s, %s)
+            INSERT INTO condition_aliases (alias_key, descriptor_id, taxonomy_version, provenance_kind, provenance_ref)
+            VALUES (%s, %s, %s, 'generated',
+                    'generated_by:yono/condition_spectrometer.py@76377943e phase 5 auto-growth from unmapped flags, taxonomy_version ' || %s)
             ON CONFLICT (alias_key) DO NOTHING
-        """, (desc["alias_from"], descriptor_id, version))
+        """, (desc["alias_from"], descriptor_id, version, version))
 
         created += 1
 

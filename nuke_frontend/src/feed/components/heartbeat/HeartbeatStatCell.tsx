@@ -1,22 +1,4 @@
-import type { CSSProperties } from 'react';
-
-const labelStyle: CSSProperties = {
-  fontFamily: 'Arial, sans-serif',
-  fontSize: '8px',
-  fontWeight: 700,
-  textTransform: 'uppercase',
-  letterSpacing: '0.3px',
-  color: 'var(--text-disabled)',
-  lineHeight: 1,
-};
-
-const valueStyle: CSSProperties = {
-  fontFamily: "'Courier New', monospace",
-  fontSize: '12px',
-  fontWeight: 700,
-  color: 'var(--text)',
-  lineHeight: 1,
-};
+import { Text } from '../../../kit/Text';
 
 export function HeartbeatStatCell({
   label,
@@ -29,8 +11,10 @@ export function HeartbeatStatCell({
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-      <span style={labelStyle}>{label}</span>
-      <span style={{ ...valueStyle, color: color ?? 'var(--text)' }}>{value}</span>
+      <Text role="caption">{label}</Text>
+      <strong style={{ color: color ?? 'var(--text)', fontVariantNumeric: 'tabular-nums' }}>
+        <Text role="body">{value}</Text>
+      </strong>
     </div>
   );
 }

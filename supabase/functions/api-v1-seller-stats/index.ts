@@ -16,7 +16,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { corsHeaders } from "../_shared/cors.ts";
-import { authenticateRequest } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 
 const headers = {
@@ -33,7 +33,7 @@ function jsonResponse(data: unknown, status = 200) {
   });
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers });
   }
@@ -128,4 +128,4 @@ Deno.serve(async (req) => {
     console.error("Seller stats API error:", err);
     return jsonResponse({ error: "Internal server error" }, 500);
   }
-});
+}));

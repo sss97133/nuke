@@ -20,7 +20,8 @@ const input = {
   structured_data: { image_id: UUID, image_visible_rust_severity: "surface" },
 };
 
-async function run(body: unknown, scenario: string, token = "test-key") {
+interface World { vehicles: Record<string, unknown>[]; events?: Record<string, unknown>[]; keeper?: string; stateFails?: boolean }
+async function run(body: unknown, scenario: string, token = "test-key", world?: World) {
   const calls: { path: string; method: string; writer: string | null; body?: Record<string, unknown> }[] = [];
   const originalFetch = globalThis.fetch;
   let observationReads = 0;
@@ -52,6 +53,25 @@ async function run(body: unknown, scenario: string, token = "test-key") {
       return response(scenario === "duplicate" || (scenario === "race" && observationReads === 2) ? [{ id: UUID }] : []);
     }
     if (url.pathname.endsWith("analysis-engine-coordinator")) return response({ success: true });
+    // One deleted vehicle holds the VIN; one other car shares the year and make.
+    if (scenario === "vin_on_deleted" && url.pathname.endsWith("/vehicles")) return response(url.searchParams.has("vin")
+      ? [{ id: "20000000-0000-0000-0000-000000000002", status: "inactive", deleted_at: "2026-03-10T00:00:00Z", merged_into_vehicle_id: null }] : [{ id: UUID }]);
+    if (world) {
+      const only = (rows: Record<string, unknown>[], keys: string[]) => rows.filter((r) => keys.every((k) => {
+        const f = url.searchParams.get(k);
+        return !f || (f.startsWith("in.") ? f.slice(4, -1).split(",").map((v) => v.replace(/"/g, "")).includes(String(r[k])) : f === `eq.${r[k]}`);
+      }));
+      if (url.pathname.endsWith("/vehicles")) {
+        if (world.stateFails && url.searchParams.has("id")) return response({ message: "statement timeout" }, 500);
+        // The listing-id search: a pattern on either URL column.
+        const part = url.searchParams.get("or")?.match(/listing_url\.ilike\.%(.+?)%/)?.[1];
+        const rows = only(world.vehicles, ["id", "vin", "year"]).filter((r) => !part || String(r.discovery_url).includes(part));
+        return response(rows.map((r) => ({ status: null, deleted_at: null, merged_into_vehicle_id: null, listing_url: null, discovery_url: null, ...r })));
+      }
+      if (url.pathname.endsWith("vehicle_events")) return response(only(world.events ?? [], ["source_url"]));
+      if (url.pathname.endsWith("rpc/vehicle_merge_terminal")) return response(world.keeper ?? null);
+      if (url.pathname.endsWith("rpc/record_revision_item")) return response(UUID);
+    }
     throw new Error(`unexpected request ${url.pathname}`);
   };
   try {
@@ -89,6 +109,47 @@ Deno.test("failed transactional dependency admission cannot report a successful 
   const r = await run({ ...input, defer_analysis: false }, "work_admission_failed");
   assert(r.status === 500 && r.data.success !== true && !r.data.observation_id);
   assert(!r.calls.some(call => call.path.endsWith("analysis-engine-coordinator")));
+});
+Deno.test("a VIN held only by a deleted vehicle leaves the observation unresolved, never on a car of the same year and make", async () => {
+  const { vehicle_id: _, ...hinted } = input;
+  const r = await run({ ...hinted, vehicle_hints: { vin: "1ABCD12E3FG100001", year: 1993, make: "Chevrolet" } }, "vin_on_deleted");
+  assert(r.status === 200, JSON.stringify(r.data));
+  const insert = r.calls.find(call => call.method === "POST" && call.path.endsWith("vehicle_observations"));
+  assert(insert && !insert.body?.vehicle_id, "no vehicle is guessed");
+  assert(JSON.stringify(insert!.body).includes("vin_held_by_deleted_vehicle"), JSON.stringify(insert!.body));
+});
+const LIVE = UUID, DEAD = "20000000-0000-0000-0000-000000000002", LOT = "https://cars.example/lot/4411";
+const dead = { id: DEAD, year: 1993, make: "Chevrolet", status: "inactive", deleted_at: "2026-03-10T00:00:00Z" };
+const alive = { id: LIVE, year: 1993, make: "Chevrolet", status: "active" };
+async function hinted(world: World, hints: Record<string, unknown> = { url: LOT, year: 1993, make: "Chevrolet" }) {
+  const { vehicle_id: _, ...rest } = input;
+  const r = await run({ ...rest, vehicle_hints: hints }, "world", "test-key", world);
+  assert(r.status === 200, JSON.stringify(r.data));   // whatever the match says, the observation is kept
+  const body = r.calls.find(call => call.method === "POST" && call.path.endsWith("vehicle_observations"))!.body!;
+  const filed = r.calls.filter(call => call.path.endsWith("record_revision_item")).map(call => (call.body!.p_detail as { reason: string }).reason);
+  return { vehicle: body.vehicle_id ?? null, reason: (body.vehicle_match_signals as { reason?: string } | null)?.reason ?? null, filed };
+}
+const same = (got: unknown, want: unknown) => assert(JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got));
+Deno.test("a listing URL on a deleted vehicle binds nothing, guesses nothing and is filed", async () => {
+  same(await hinted({ vehicles: [dead, alive], events: [{ vehicle_id: DEAD, source_url: LOT }] }),
+    { vehicle: null, reason: "lot_on_deleted_vehicle", filed: ["lot_on_deleted_vehicle"] });
+  // the same through the vehicle's own listing URL
+  const bat = "https://bringatrailer.com/listing/1993-chevrolet-corvette-77/";
+  same(await hinted({ vehicles: [{ ...dead, discovery_url: bat }, alive] }, { url: bat, year: 1993, make: "Chevrolet" }),
+    { vehicle: null, reason: "lot_on_deleted_vehicle", filed: ["lot_on_deleted_vehicle"] });
+});
+Deno.test("a listing URL on a merged vehicle binds its keeper; a live episode beats a deleted one", async () => {
+  const merged = { id: DEAD, year: 1993, make: "Chevrolet", status: "merged", merged_into_vehicle_id: LIVE };
+  same(await hinted({ vehicles: [merged, alive], events: [{ vehicle_id: DEAD, source_url: LOT }], keeper: LIVE }), { vehicle: LIVE, reason: null, filed: [] });
+  same(await hinted({ vehicles: [dead, alive], events: [{ vehicle_id: DEAD, source_url: LOT }, { vehicle_id: LIVE, source_url: LOT }] }), { vehicle: LIVE, reason: null, filed: [] });
+});
+Deno.test("year and make alone bind the only candidate when it is live, never when it is deleted", async () => {
+  const hints = { year: 1993, make: "Chevrolet" };
+  same(await hinted({ vehicles: [alive] }, hints), { vehicle: LIVE, reason: null, filed: [] });
+  same(await hinted({ vehicles: [dead] }, hints), { vehicle: null, reason: "only_candidate_is_deleted", filed: [] });
+});
+Deno.test("a vehicle that cannot be checked leaves the observation kept and unbound", async () => {
+  same(await hinted({ vehicles: [alive], events: [{ vehicle_id: LIVE, source_url: LOT }], stateFails: true }), { vehicle: null, reason: "vehicle_lookup_failed", filed: [] });
 });
 Deno.test("unknown property and unavailable registry never insert", async () => {
   for (const [scenario, status] of [["unknown_property", 400], ["registry_error", 503]] as const) {

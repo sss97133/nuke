@@ -79,7 +79,7 @@ Deno.test("firecrawlMap is gated and metered like a scrape", async () => {
   } finally { globalThis.fetch = realFetch; }
 });
 
-Deno.test('only original-byte requests use v2; both byte and existing HTML routes retain the allowance and spend gate', async () => {
+Deno.test('every request uses v2 (v1 retired); both byte and existing HTML routes retain the allowance and spend gate', async () => {
   const realFetch = globalThis.fetch;
   try {
     for (const format of ['rawBase64', 'rawHtml']) {
@@ -93,7 +93,7 @@ Deno.test('only original-byte requests use v2; both byte and existing HTML route
       const result = await firecrawlScrape({ url: 'https://images-prod.oreillyauto.com/exact.jpg', formats: [format] },
         { apiKey: 'fixture', maxAttempts: 1, meterClient: stub({ firecrawl_allowance_for_url: { data: 1 }, firecrawl_record_url_spend: { data: 1 } }, calls) });
       assertEquals(result.success, true);
-      assertEquals(requests[0].url, format === 'rawBase64' ? 'https://api.firecrawl.dev/v2/scrape' : 'https://api.firecrawl.dev/v1/scrape');
+      assertEquals(requests[0].url, 'https://api.firecrawl.dev/v2/scrape'); // v1 was retired (HTTP 410)
       assertEquals(requests[0].body.formats, [format]);
       assertEquals(calls.map(c => c[0]), ['firecrawl_allowance_for_url', 'firecrawl_record_url_spend']);
       assertEquals(calls[1][1].p_credits, 1);
@@ -119,4 +119,36 @@ Deno.test('original-byte transport bounds oversized Content-Length and chunked e
       assertEquals(calls.filter(c => c[0] === 'firecrawl_record_url_spend').length, 1);
     }
   } finally { globalThis.fetch = realFetch; }
+});
+
+Deno.test('fresh v2 pages keep actions, bypass stale cached results, and count one metered scrape', async () => {
+  const original = globalThis.fetch;
+  const calls: Call[] = [];
+  const actions = [{ type: 'click', selector: '.gallery-preview .all' }];
+  const payload = { url: 'https://carsandbids.com/auctions/37D7O1q0/example', formats: ['html', 'markdown'], actions };
+  try {
+    globalThis.fetch = async (url, init) => {
+      assertEquals(String(url), 'https://api.firecrawl.dev/v2/scrape');
+      assertEquals(JSON.parse(String(init?.body)), { ...payload, maxAge: 0 });
+      return Response.json({ success: true, data: { html: '<div>closed</div>' } });
+    };
+    const result = await firecrawlScrape(payload, { apiKey: 'test', freshV2: true, maxAttempts: 1,
+      meterClient: stub({firecrawl_allowance_for_url:{data:1},firecrawl_record_url_spend:{data:1}}, calls) });
+    assertEquals(result.data.html, '<div>closed</div>');
+    assertEquals(calls.map(c=>c[0]), ['firecrawl_allowance_for_url','firecrawl_record_url_spend']);
+    assertEquals(calls[1][1].p_credits, 1);
+  } finally { globalThis.fetch = original; }
+});
+
+Deno.test('v2 balance requires a successful response with a valid numeric balance', async () => {
+  const { firecrawlRemainingCredits } = await import('./firecrawl.ts');
+  const original = globalThis.fetch;
+  try {
+    for (const [status, success, value] of [[410,true,500],[200,false,500],[200,true,null],[200,true,'500'],[200,true,-1]] as const) {
+      globalThis.fetch = async () => Response.json({ success, data: { remainingCredits: value } }, { status });
+      assertEquals(Number.isNaN(await firecrawlRemainingCredits('test')), true);
+    }
+    globalThis.fetch = async () => Response.json({ success: true, data: { remainingCredits: 1 } });
+    assertEquals(await firecrawlRemainingCredits('test'), 1);
+  } finally { globalThis.fetch = original; }
 });

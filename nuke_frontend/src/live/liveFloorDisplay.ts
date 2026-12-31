@@ -3,7 +3,7 @@
  * and a price label that never renders as a bare em dash.
  */
 
-import { resolveSourceLogo } from '../kit/Claim';
+import { resolveSourceLogo } from '../kit/sourceLogo';
 import { getPlatformDisplayName, normalizePlatform } from '../services/platformNomenclature';
 
 /** Labels for slugs the shared platform map does not (yet) cover. */
@@ -16,6 +16,9 @@ const SOURCE_LABELS: Record<string, string> = {
   collectingcars: 'Collecting Cars',
   gr_auto_gallery: 'GR Auto Gallery',
   'gr-auto-gallery': 'GR Auto Gallery',
+  gmtv_garage: 'GMTV Garage',
+  'gmtv-garage': 'GMTV Garage',
+  'gmtv garage': 'GMTV Garage',
   'rm-sothebys': "RM Sotheby's",
   rm_sothebys: "RM Sotheby's",
   rmsothebys: "RM Sotheby's",

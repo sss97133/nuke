@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { marketSummary, type SummaryTime } from './marketSummary';
 import { supabase } from '../lib/supabase';
 import { useMicroPortalData, type PortalDataState } from '../components/vehicles/micro-portals/useMicroPortalData';
 
@@ -6,19 +7,19 @@ import { useMicroPortalData, type PortalDataState } from '../components/vehicles
  * useMarketStats — wraps the 3 Y/M/M RPCs with 60s cache.
  */
 
-export interface YearMarketStats {
+export interface YearMarketStats extends SummaryTime {
   total_listings: number;
   avg_price: number;
   median_price: number;
-  sell_through_pct: number;
+  sell_through_pct: number | null;
   top_makes: { make: string; count: number }[];
 }
 
-export interface MakeMarketStats {
+export interface MakeMarketStats extends SummaryTime {
   total_listings: number;
   avg_price: number;
   median_price: number;
-  sell_through_pct: number;
+  sell_through_pct: number | null;
   top_models: { model: string; count: number; avg_price: number }[];
   sentiment_score: number | null;
   demand_high_pct: number | null;
@@ -28,10 +29,11 @@ export interface ModelMarketStats {
   total_listings: number;
   avg_price: number;
   median_price: number;
-  p25_price: number | null;
-  p75_price: number | null;
-  avg_days_on_market: number;
-  trend_direction: 'up' | 'down' | 'stable';
+  p25: number | null;
+  p75: number | null;
+  /** Average age of the sold records since intake, not listing duration. */
+  avg_days_on_market: number | null;
+  trend_direction?: 'up' | 'down' | 'stable' | null;
   heat_score_avg: number | null;
   total_produced: number | null;
   rarity_level: string | null;
@@ -45,14 +47,14 @@ function classifyByCount(count: number): PortalDataState {
 }
 
 export function useYearMarketStats(year: number | undefined, enabled: boolean) {
-  const fetcher = useCallback(async (): Promise<YearMarketStats> => {
+  const fetcher = useCallback(async (): Promise<YearMarketStats | null> => {
     if (!year) throw new Error('No year');
     const { data, error } = await supabase.rpc('get_year_market_stats', { p_year: year });
     if (error) throw error;
-    return data as YearMarketStats;
+    return marketSummary<YearMarketStats>(data, { year });
   }, [year]);
 
-  return useMicroPortalData<YearMarketStats>(
+  return useMicroPortalData<YearMarketStats | null>(
     `year-stats-${year}`,
     fetcher,
     (d) => classifyByCount(d?.total_listings ?? 0),
@@ -61,14 +63,14 @@ export function useYearMarketStats(year: number | undefined, enabled: boolean) {
 }
 
 export function useMakeMarketStats(make: string | undefined, enabled: boolean) {
-  const fetcher = useCallback(async (): Promise<MakeMarketStats> => {
+  const fetcher = useCallback(async (): Promise<MakeMarketStats | null> => {
     if (!make) throw new Error('No make');
     const { data, error } = await supabase.rpc('get_make_market_stats', { p_make: make });
     if (error) throw error;
-    return data as MakeMarketStats;
+    return marketSummary<MakeMarketStats>(data, { make });
   }, [make]);
 
-  return useMicroPortalData<MakeMarketStats>(
+  return useMicroPortalData<MakeMarketStats | null>(
     `make-stats-${make}`,
     fetcher,
     (d) => classifyByCount(d?.total_listings ?? 0),
@@ -85,7 +87,7 @@ export function useModelMarketStats(make: string | undefined, model: string | un
   }, [make, model]);
 
   return useMicroPortalData<ModelMarketStats>(
-    `model-stats-${make}-${model}`,
+    `model-stats-${JSON.stringify([make, model])}`,
     fetcher,
     (d) => classifyByCount(d?.total_listings ?? 0),
     enabled && !!make && !!model,

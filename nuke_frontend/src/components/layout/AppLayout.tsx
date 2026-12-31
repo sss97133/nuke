@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { AppLayoutProvider, useAppLayoutContext, usePreventDoubleLayout } from './AppLayoutContext';
 import { getVehicleIdentityParts } from '../../utils/vehicleIdentity';
@@ -13,10 +13,13 @@ import { MobileBottomNav } from './MobileBottomNav';
 import { GlobalDropZone } from '../GlobalDropZone';
 import '../../styles/unified-design-system.css';
 
+// Keep the front page controls out of every other route's first paint.
+const DiscoverHeader = lazy(() => import('./DiscoverHeader'));
 const LazyNotificationCenter = lazy(() => import('../notifications/NotificationCenter'));
 
 interface AppLayoutProps {
   children: React.ReactNode;
+  discovery?: boolean;
   title?: string;
   showBackButton?: boolean;
   primaryAction?: {
@@ -32,16 +35,17 @@ interface AppLayoutProps {
 
 const AppLayoutInner: React.FC<AppLayoutProps> = ({
   children,
+  discovery = false,
   title,
   showBackButton = false,
   primaryAction,
   breadcrumbs
 }) => {
-  const { session, loading } = useSession();
+  const Header = discovery ? DiscoverHeader : AppHeader;
+  const { loading } = useSession();
   const [showNotifications, setShowNotifications] = useState(false);
 
   const location = useLocation();
-  const navigate = useNavigate();
   const { openVehicleTab, activeVehicleId, vehicleTabs } = useAppLayoutContext();
 
   // Sync vehicle tabs with URL
@@ -49,7 +53,7 @@ const AppLayoutInner: React.FC<AppLayoutProps> = ({
     const m = location.pathname.match(/^\/vehicle\/([^/]+)/i);
     const maybeId = m?.[1] ? String(m[1]).trim() : '';
     if (!maybeId || maybeId === 'list' || maybeId === 'add') return;
-    const stateTitle = (location.state as any)?.vehicleTitle;
+    const stateTitle = location.state?.vehicleTitle;
     const tabTitle = typeof stateTitle === 'string' ? stateTitle.trim() : '';
     openVehicleTab({ vehicleId: maybeId, title: tabTitle });
   }, [location.pathname, location.state, openVehicleTab]);
@@ -72,7 +76,7 @@ const AppLayoutInner: React.FC<AppLayoutProps> = ({
           .maybeSingle();
         if (cancelled || error || !data) return;
 
-        const identity = getVehicleIdentityParts(data as any);
+        const identity = getVehicleIdentityParts(data);
         let nextTitle = [...identity.primary, ...identity.differentiators].join(' ').trim();
 
         if (nextTitle) {
@@ -147,29 +151,27 @@ const AppLayoutInner: React.FC<AppLayoutProps> = ({
 
   return (
     <GlobalDropZone>
-      <div className="app-layout">
+      <div className={discovery ? 'app-layout discover-shell' : 'app-layout'}>
         <a href="#main-content" className="sr-only focus:not-sr-only" style={{ position: 'absolute', left: '-9999px', top: 'auto', width: '1px', height: '1px', overflow: 'hidden', zIndex: 9999 }} onFocus={(e) => { e.currentTarget.style.position = 'fixed'; e.currentTarget.style.top = '0'; e.currentTarget.style.left = '0'; e.currentTarget.style.width = 'auto'; e.currentTarget.style.height = 'auto'; e.currentTarget.style.padding = '8px 16px'; e.currentTarget.style.background = 'var(--surface)'; e.currentTarget.style.color = 'var(--text)'; e.currentTarget.style.border = '2px solid var(--accent)'; }} onBlur={(e) => { e.currentTarget.style.position = 'absolute'; e.currentTarget.style.left = '-9999px'; e.currentTarget.style.width = '1px'; e.currentTarget.style.height = '1px'; }}>Skip to content</a>
 
         <UploadStatusBar />
 
-        <AppHeader
-          onOpenNotifications={() => setShowNotifications(true)}
-        />
+        <Header onOpenNotifications={() => setShowNotifications(true)} />
 
-        <main id="main-content" className="main-content content-container">
-          <VehicleTabBar />
+        <main id="main-content" className={discovery ? 'discover-main' : 'main-content content-container'}>
+          {!discovery && <VehicleTabBar />}
 
-          <PageHeader
+          {!discovery && <PageHeader
             title={title}
             showBackButton={showBackButton}
             primaryAction={primaryAction}
             breadcrumbs={breadcrumbs}
-          />
+          />}
 
           {children}
         </main>
 
-        <MobileBottomNav />
+        {!discovery && <MobileBottomNav />}
 
         <Suspense fallback={null}>
           {showNotifications && (
@@ -177,7 +179,7 @@ const AppLayoutInner: React.FC<AppLayoutProps> = ({
           )}
         </Suspense>
 
-        <AppFooter />
+        {!discovery && <AppFooter />}
       </div>
     </GlobalDropZone>
   );

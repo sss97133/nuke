@@ -246,6 +246,38 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(grouped[1].repeatCount, 1)
     }
 
+    func testFieldReadingUsesOnlyTheReadersCaptureAndKeepsEachRecord() throws {
+        let parent = "aaaaaaaa-0000-4000-8000-000000000011"
+        let child = "aaaaaaaa-0000-4000-8000-000000000022"
+        let clock = "2026-03-30T13:20:00.072+00:00"
+        let group = #""capture_group":{"id":"\#(parent)","captured_at":"\#(clock)","record_count":2}"#
+        let json = """
+        [{"id":"\(child)","kind":"specification","source_url":"https://fixture.test/page",
+          "value":"White","observed_at":"2026-10-30T13:20:00Z","ingested_at":"2026-12-01T04:05:06Z",
+          "extraction_method":"retained_listing_property_projection_v1",\(group)},
+         {"id":"\(parent)","kind":"listing","source_url":"https://fixture.test/page",
+          "value":"White","observed_at":"\(clock)","ingested_at":"2026-10-30T13:20:00Z",
+          "extraction_method":"retained_native_fields_v1",\(group)}]
+        """
+        var rows = try decode([FieldProvenance.Observation].self, json)
+        let groups = FieldProvenance.groupRepeatedObservations(rows)
+        XCTAssertEqual(groups.count, 1)
+        let first = try XCTUnwrap(groups.first)
+        XCTAssertEqual(first.observation.id, UUID(uuidString: parent))
+        XCTAssertEqual(first.records, rows)
+        XCTAssertEqual(try XCTUnwrap(first.capturedAt), try Date(clock, strategy: .iso8601))
+        XCTAssertEqual(first.records.first?.recordURL(vehicleId: parent)?.absoluteString,
+                       "https://nuke.ag/vehicle/\(parent)/observation/\(child)")
+        XCTAssertNil(first.records.first?.recordURL(vehicleId: "unknown"))
+        XCTAssertNil(FieldProvenance.groupRepeatedObservations([rows[1]]).first?.capturedAt)
+        rows[0].capture_group = .init(id: UUID(uuidString: parent)!,
+                                      captured_at: "2026-04-04T10:00:00Z", record_count: 2)
+        XCTAssertEqual(FieldProvenance.groupRepeatedObservations(rows).count, 2)
+        rows[0].capture_group = nil
+        rows[1].capture_group = nil
+        XCTAssertEqual(FieldProvenance.groupRepeatedObservations(rows).count, 2)
+    }
+
     func testLedgerMapCanonicalHierarchyAndScaleMath() throws {
         let refreshJSON = """
         {"refreshed_at":"2026-10-17T08:00:00Z",
@@ -256,7 +288,8 @@ final class DecodeTests: XCTestCase {
            "by_house":[
              {"house":"bat","sales":152000,"amount":12500000000},
              {"house":"mecum","sales":128000,"amount":4800000000},
-             {"house":"cars_and_bids","sales":42000,"amount":1400000000}
+             {"house":"cars_and_bids","sales":42000,"amount":1400000000},
+             {"house":"Facebook Marketplace","sales":0,"amount":null}
            ]
          }}
         """
@@ -264,6 +297,9 @@ final class DecodeTests: XCTestCase {
         XCTAssertTrue(receipt.isConfirmedSaleMeasure)
         XCTAssertEqual(receipt.populations?.mapped_sales, 412300)
         XCTAssertEqual(receipt.populations?.by_house?.first?.house, "bat")
+        XCTAssertEqual(receipt.populations?.by_house?.first?.amount, 12500000000)
+        XCTAssertEqual(receipt.populations?.by_house?.last?.sales, 0)
+        XCTAssertNil(receipt.populations?.by_house?.last?.amount)
 
         let brandJSON = """
         [{"brand":"PORSCHE","sales":45000,"usd":4200000000,"sold_any":45000,"offered":56000,

@@ -280,7 +280,7 @@ async function importImages(imageUrls, importUserId) {
             user_id: importUserId || null, // Use system user ID if available
             is_primary: i === 0 && imported === 0,
             source: 'lartdelautomobile',
-            taken_at: new Date().toISOString(),
+            taken_at: null, // capture time unknown
             storage_path: storagePath,
             filename: fileName,
             mime_type: response.headers.get('content-type') || 'image/jpeg',

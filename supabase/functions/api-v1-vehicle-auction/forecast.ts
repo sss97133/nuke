@@ -14,7 +14,7 @@
  * auction_events.auction_end_date is the FINAL close after soft-close extensions, so the caller passes the close the page
  * shows; the stored one is returned for comparison and is never the clock of the last minutes.
  *
- * Auth and usage log are the function's own (authenticateRequest and logApiUsage from _shared/apiKeyAuth.ts); index.ts
+ * Auth and usage log are the function's own (authenticateRequest and logApiUsage from _shared/apiUsage.ts); index.ts
  * runs them before this module is reached, so an anonymous caller never gets here. This route writes nothing itself.
  */
 
@@ -270,7 +270,7 @@ function describe(locator: Locator, path: string, key: string | null, lot: LotRo
 export interface ForecastContext {
   /** CORS headers plus the auth result's rate limit headers */
   headers: Record<string, string>;
-  /** the usage log write (apiKeyAuth.logApiUsage), called once with the lot's auction_events id after a successful read */
+  /** the usage log write (apiUsage.logApiUsage), called once with the lot's auction_events id after a successful read */
   logUsage: (resourceId: string) => Promise<void> | void;
   now?: () => Date;
 }

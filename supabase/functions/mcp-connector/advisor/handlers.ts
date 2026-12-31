@@ -54,6 +54,8 @@ export type AdvisorDb = any;
 
 export interface AdvisorDeps {
   sb: () => AdvisorDb;
+  /** The same database with the publishable key, as a logged-out visitor reads it. Without it the public scope reads no observations. */
+  visitor?: () => AdvisorDb;
   /**
    * The public scope (advisor/public.ts): set for a caller who is not the service key or an active admin. sb() is
    * then the public-only client; comps keep only public vehicles; evaluate_listing reads Bring a Trailer only, runs
@@ -645,7 +647,6 @@ async function resolveSoldComps(
   }
 
   const ids = rows.map((r) => String(r.vehicle_id || "")).filter(Boolean);
-  const facts = await loadPriceFactsMap(sb, ids);
   // Listing titles carry the variant and junk words ("Camaro-bodied track car") the model field drops.
   const titles = new Map<string, string>();
   const replicaFlags = new Map<string, boolean>();
@@ -653,17 +654,21 @@ async function resolveSoldComps(
   // vehicle a visitor may not read, and is dropped.
   const visibleIds = new Set<string>();
   let titlesRead = true;
-  for (let i = 0; i < ids.length; i += 100) {
-    try {
-      const { data: tv, error: tvErr } = await sb.from("vehicles").select("id, listing_title, is_replica").in("id", ids.slice(i, i + 100));
-      if (tvErr) titlesRead = false;
-      for (const r of tv || []) {
-        if (r?.id) visibleIds.add(String(r.id));
-        if (r?.listing_title) titles.set(String(r.id), String(r.listing_title));
-        if (r?.id) replicaFlags.set(String(r.id), r.is_replica === true);
-      }
-    } catch { titlesRead = false; /* titles are additive */ }
-  }
+  const readTitles = async () => {
+    for (let i = 0; i < ids.length; i += 100) {
+      try {
+        const { data: tv, error: tvErr } = await sb.from("vehicles").select("id, listing_title, is_replica").in("id", ids.slice(i, i + 100));
+        if (tvErr) titlesRead = false;
+        for (const r of tv || []) {
+          if (r?.id) visibleIds.add(String(r.id));
+          if (r?.listing_title) titles.set(String(r.id), String(r.listing_title));
+          if (r?.id) replicaFlags.set(String(r.id), r.is_replica === true);
+        }
+      } catch { titlesRead = false; /* titles are additive */ }
+    }
+  };
+  // Three reads of the same ids, none needing another's answer.
+  const [facts, saleTruth] = await Promise.all([loadPriceFactsMap(sb, ids), loadSaleTruthMap(sb, ids), readTitles()]);
   if (deps.publicOnly) {
     if (!titlesRead) {
       // Fail closed: without the public read no comp can be shown to a visitor.
@@ -676,7 +681,6 @@ async function resolveSoldComps(
     lookupOk = false;
     lookupError = `vehicle_price_facts failed for ${facts.failedChunks} chunk(s): ${facts.lastError}`;
   }
-  const saleTruth = await loadSaleTruthMap(sb, ids);
 
   // Optional subject attribute boosts (reader-side; does not invent missing transmission).
   const subTrans = subject?.transmission ? String(subject.transmission).toLowerCase() : null;
@@ -1970,25 +1974,28 @@ async function handleValueAsset(
     .maybeSingle();
   if (!vehicle) return err("Asset not found", "value_asset");
 
-  const { data: estimates } = await sb
-    .from("nuke_estimates")
-    .select(
-      "estimated_value, value_low, value_high, confidence_score, deal_score, heat_score, price_tier, calculated_at, methodology",
-    )
-    .eq("vehicle_id", vid)
-    .order("calculated_at", { ascending: false })
-    .limit(1);
-
+  // The stored estimate, the car's own price and its comparables need only the vehicle, so they are read together.
+  const [{ data: estimates }, currentEstimate, price, { comps, pool: compsPool, excluded, lookup: compsLookup }] = await Promise.all([
+    sb
+      .from("nuke_estimates")
+      .select(
+        "estimated_value, value_low, value_high, confidence_score, deal_score, heat_score, price_tier, calculated_at, methodology",
+      )
+      .eq("vehicle_id", vid)
+      .order("calculated_at", { ascending: false })
+      .limit(1),
+    readEstimateCurrent(sb, vid),
+    priceFacts(sb, vid),
+    resolveSoldComps(deps, {
+      asset_id: vid,
+      make: vehicle.make as string,
+      model: vehicle.model as string,
+      year: vehicle.year as number,
+      limit: 15,
+    }, override),
+  ]);
   // deno-lint-ignore no-explicit-any
-  const est: any = (await readEstimateCurrent(sb, vid)) ?? estimates?.[0] ?? null;
-  const price = await priceFacts(sb, vid);
-  const { comps, pool: compsPool, excluded, lookup: compsLookup } = await resolveSoldComps(deps, {
-    asset_id: vid,
-    make: vehicle.make as string,
-    model: vehicle.model as string,
-    year: vehicle.year as number,
-    limit: 15,
-  }, override);
+  const est: any = currentEstimate ?? estimates?.[0] ?? null;
   const subjectMileage = override.subjectMileage != null
     ? override.subjectMileage
     : typeof vehicle.mileage === "number" ? vehicle.mileage as number : null;

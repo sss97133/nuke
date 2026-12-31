@@ -119,6 +119,9 @@ const FS = {
 const MONO = "'Courier New', monospace";
 const TRANSITION = '0.12s ease';
 
+const isTimeout = (e: { code?: string; message?: string } | null | undefined) =>
+  e?.code === '57014' || /statement timeout/i.test(e?.message ?? '');
+
 export default function Valuation() {
   const [params, setParams] = useSearchParams();
   const [year, setYear] = useState(params.get('year') ?? '');
@@ -183,9 +186,12 @@ export default function Valuation() {
       // StrictMode may replay the arrival effect. Share its actual promise (the
       // Supabase builder is a thenable that would fetch again on each await).
       // Explicit refreshes always make a new request and retain the stale guard.
-      const response = reuseInitialLookup
-        ? (initialLookup.current ??= Promise.resolve(supabase.rpc('valuation_by_ymm', request)))
-        : supabase.rpc('valuation_by_ymm', request);
+      // A cohort nobody has opened lately is read from disk and can pass the reader's 10 s limit; the same request then
+      // answers from cache (1966 Mustang, 2026-12-20: 10.3 s timeout, then 3.8 s). So a timeout is asked once more.
+      const ask = () => Promise.resolve(supabase.rpc('valuation_by_ymm', request));
+      const askTwice = () => ask().then(first => isTimeout(first.error)
+        && (reuseInitialLookup || requestId === latestRequest.current) ? ask() : first);
+      const response = reuseInitialLookup ? (initialLookup.current ??= askTwice()) : askTwice();
       const { data, error: rpcError } = await response;
       if (requestId !== latestRequest.current) return;
       if (rpcError) throw rpcError;
@@ -200,7 +206,7 @@ export default function Valuation() {
           ? { result: prior.result, request: prior.request, contextKey: prior.contextKey } : null }));
       setSourcePage(0);
     } catch (e: any) {
-      if (requestId === latestRequest.current) setError(e?.code === '57014' || /statement timeout/i.test(e?.message ?? '')
+      if (requestId === latestRequest.current) setError(isTimeout(e)
         ? 'Sale evidence took too long to load. Choose a narrower year, model or sales window and try again. No new comparison was produced.'
         : e?.message || 'Sale evidence could not be loaded. Try again.');
     } finally {
@@ -510,12 +516,11 @@ export default function Valuation() {
           }}>Try a benchmark</div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {[
-              { year: '1989', make: 'Ferrari', model: '328' },
-              { year: '1969', make: 'Chevrolet', model: 'Camaro' },
-              { year: '1995', make: 'Toyota', model: 'Land Cruiser' },
-              { year: '2015', make: 'Porsche', model: '911' },
-              { year: '1965', make: 'Shelby', model: 'Cobra' },
+              // Each returned a median signed out on 2026-12-20 (10 or more qualified sales); five of the six before them did not.
+              { year: '2005', make: 'Ford', model: 'GT' },
+              { year: '1972', make: 'Chevrolet', model: 'C10' },
               { year: '2002', make: 'BMW', model: 'Z8' },
+              { year: '1988', make: 'BMW', model: 'M3' },
             ].map((p) => (
               <button
                 key={`${p.year}-${p.make}-${p.model}`}

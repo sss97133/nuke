@@ -170,6 +170,7 @@ async function confirmProposal(
         agent_tier: "interactive",
         agent_model: proposal.model,
         extraction_method: "interactive_agent",
+        submitted_by_user_id: userId,
         observer_raw: {
           extracted_by: "vehicle-agent",
           on_behalf_of: userId,
@@ -272,7 +273,7 @@ Deno.serve(async (req) => {
         vehicle_statements: rpc("vehicle_statements"),
         // Times and confirmation only; the money columns on this table are not read.
         work_sessions: (signal) => asCaller.from("work_sessions")
-          .select("session_date, duration_minutes, owner_confirmed_at")
+          .select("session_date, days, duration_minutes, owner_confirmed_at")
           .eq("vehicle_id", vehicleId).order("session_date", { ascending: true }).limit(1000).abortSignal(signal),
       });
     } catch (e) {
@@ -300,7 +301,8 @@ Deno.serve(async (req) => {
         .select("id, taken_at, ai_scan_metadata")
         .eq("vehicle_id", vehicleId)
         .not("ai_scan_metadata->byok_deep_analysis", "is", null)
-        .order("taken_at", { ascending: false })
+        .order("taken_at", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false })
         .limit(20),
     ]);
 

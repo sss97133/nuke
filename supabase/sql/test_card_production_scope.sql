@@ -294,3 +294,48 @@ SET ROLE anon;
 SELECT pg_temp.ok('after the repair the latest unsupported claim still suppresses older history',
   NOT EXISTS(SELECT FROM public.card_cohorts_with_current_production(ARRAY[pg_temp.k(1)])));
 RESET ROLE;
+
+-- Viper and Prowler model years (20261230011000), read through the same reader. The fixture gains the landing columns, the
+-- two makes and eight cars: both badges of the 2001 Prowler, Vipers the two published tables agree and differ on, a year with
+-- no production, an SRT-badged car, a car whose family is unconfirmed, and a private car.
+RESET ROLE;
+ALTER TABLE public.vehicle_production_data ALTER COLUMN id SET DEFAULT gen_random_uuid(),
+  ADD COLUMN data_source text, ADD COLUMN verified_by text, ADD COLUMN verification_date timestamptz, ADD COLUMN rarity_level text;
+INSERT INTO public.canonical_makes(id,canonical_name,is_active,display_name)
+SELECT gen_random_uuid(),upper(m),true,m FROM unnest(ARRAY['Dodge','Chrysler','SRT']) m ON CONFLICT DO NOTHING;
+INSERT INTO public.vehicles(id,year,make,model,normalized_model,trim,is_public) VALUES
+  (pg_temp.k(40),2001,'Plymouth','Prowler','Prowler',NULL,true),
+  (pg_temp.k(41),2001,'Chrysler','Prowler',NULL,NULL,true),
+  (pg_temp.k(42),1996,'Dodge','Viper RT/10','Viper','RT/10',true),
+  (pg_temp.k(43),1997,'Dodge','Viper','Viper','GTS',true),
+  (pg_temp.k(44),2007,'Dodge','Viper','Viper',NULL,true),
+  (pg_temp.k(45),2013,'SRT','Viper','Viper',NULL,true),
+  (pg_temp.k(46),2001,'Dodge','Viper GTS',NULL,NULL,true),
+  (pg_temp.k(47),1996,'Dodge','Viper','Viper',NULL,false);
+SELECT count(*) AS production_rows_before FROM public.vehicle_production_data \gset
+\ir ../migrations/20261230011000_card_production_viper_prowler_years.sql
+SELECT pg_temp.ok('29 model years land, one per make, model and year, and add up to the total each source prints',
+  (SELECT count(*) = 29 AND count(DISTINCT (make,model,year)) = 29 AND sum(total_produced) FILTER (WHERE model='Viper') = 31956
+     AND sum(total_produced) FILTER (WHERE model='Prowler') = 11702 AND count(rarity_level) = 0 AND count(source_url) = 29
+     FROM public.vehicle_production_data WHERE verified_by='production-census-20261230')
+  AND (SELECT count(*) = :production_rows_before + 29 FROM public.vehicle_production_data));
+SELECT pg_temp.ok('the 2001 Prowler counts by badge: 1,408 for the Plymouth, 1,734 for the Chrysler',
+  (SELECT array_agg(reported_count || ' ' || scope_status || ' ' || tier ORDER BY reported_count)
+     FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(40),pg_temp.k(41)])) = '{1408 selected rare,1734 selected rare}'
+  AND (SELECT reported_count = 1408 FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(40)])));
+SELECT pg_temp.ok('a Viper reads its model year total; where a second table differs its number is shown beside it',
+  (SELECT reported_count = 1887 AND scope_status = 'selected' AND uncertainty = 'reported' AND scope_label LIKE '%RT/10 721, GTS 1,166'
+     FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(42)]))
+  AND (SELECT reported_count = 1787 AND scope_status = 'selected' AND uncertainty = 'a second published table lists 1,788'
+     FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(43)])));
+SELECT pg_temp.ok('no count for a year with no production, an SRT badge or a private car',
+  NOT EXISTS (SELECT FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(44),pg_temp.k(45),pg_temp.k(47)])));
+SELECT pg_temp.ok('a car whose model family is unconfirmed sees the count as a reference with no tier',
+  (SELECT scope_status = 'family_unconfirmed' AND tier IS NULL FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(46)])));
+\ir ../migrations/20261230011000_card_production_viper_prowler_years.sql
+SELECT pg_temp.ok('re-applying the file adds nothing', (SELECT count(*) = :production_rows_before + 29 FROM public.vehicle_production_data));
+BEGIN;
+\ir ../rollbacks/20261230011000_card_production_viper_prowler_years_down.sql
+SELECT pg_temp.ok('the rollback removes the landed rows and their reviews, nothing else',
+  (SELECT count(*) = :production_rows_before FROM public.vehicle_production_data)
+  AND NOT EXISTS (SELECT FROM public.vehicle_card_production_evidence(ARRAY[pg_temp.k(40),pg_temp.k(42)])));

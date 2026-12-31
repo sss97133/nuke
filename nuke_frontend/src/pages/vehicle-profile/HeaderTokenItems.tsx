@@ -12,16 +12,21 @@ import CowlTagExtract from './CowlTagExtract';
 import { useBuildReconstruction } from './hooks/useBuildReconstruction';
 import { TokenBuildRecord } from './BuildRecord';
 
-/** Show an item's answer once; source identity and clock remain visible beneath it. */
-function conciseItems(items: FacetItem[]): FacetItem[] {
-  const cleaned = items.map(item => {
-    const answer = valueText(item.value, item.unit)?.trim().toLowerCase();
-    if (!answer) return item;
-    return { ...item, sources: item.sources.map(source => {
-      const said = source.value_label ?? (typeof source.value === 'string' ? source.value : valueText(source.value));
-      return said?.trim().toLowerCase() === answer ? { ...source, value: null, value_label: null } : source;
-    }) };
+/** Keep citations intact while showing the value once, including on each side of a conflict. */
+function conciseSources(sources: FacetItem['sources'], value: string | null) {
+  const answer = value?.trim().toLowerCase();
+  if (!answer) return sources;
+  return sources.map(source => {
+    const said = source.value_label ?? (typeof source.value === 'string' ? source.value : valueText(source.value));
+    return said?.trim().toLowerCase() === answer ? { ...source, value: null, value_label: null } : source;
   });
+}
+
+function conciseItems(items: FacetItem[]): FacetItem[] {
+  const cleaned = items.map(item => ({
+    ...item, sources: conciseSources(item.sources, valueText(item.value, item.unit)),
+    sides: item.sides?.map(side => ({ ...side, sources: conciseSources(side.sources, valueText(side.value)) })),
+  }));
   const simple = (item: FacetItem) => !item.stated && !item.rule && !item.equation && !item.needed
     && !item.sides?.length && !item.candidates?.length && !item.examined?.length && !item.availability?.length;
   const result: FacetItem[] = [];

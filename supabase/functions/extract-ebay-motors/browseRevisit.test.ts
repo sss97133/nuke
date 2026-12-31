@@ -267,6 +267,7 @@ Deno.test("initial landing also requires a successful episode before appending a
       let updating = false;
       const chain = {
         select() { return chain; }, eq() { return chain; }, not() { return chain; }, is() { return chain; },
+        in(col: string) { assertEquals([table, col], ["vehicles", "id"]); return { data: [{ id: "vehicle" }] }; },
         maybeSingle() { return { data: { id: table, supported_observations: ["listing"] } }; },
         update() { updating = true; updates++; return chain; },
         limit() {
@@ -303,7 +304,8 @@ async function linkedItem(opts: { holders?: string[]; vin?: string; replay?: boo
       let inserted = false;
       const chain = {
         select() { return chain; }, eq() { return chain; }, not() { return chain; }, is() { return chain; },
-        in(col: string, values: string[]) {
+        in(col: string, values: string[]): any {
+          if (table === "vehicles" && col === "id") return { data: values.map((id) => ({ id })) };   // the linked vehicle is live
           assertEquals([table, col, values], ["vehicles", "vin", [exampleVin]]);
           return chain;
         },

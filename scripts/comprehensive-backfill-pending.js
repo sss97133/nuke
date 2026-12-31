@@ -129,7 +129,7 @@ async function backfillVehicle(vehicle) {
               image_urls: validImages,
               source: vehicle.discovery_url?.includes('bringatrailer') ? 'bat_backfill' : 'comprehensive_backfill',
               run_analysis: false,
-              listed_date: vehicle.origin_metadata?.listed_date || vehicle.created_at?.split('T')[0]
+              listed_date: vehicle.origin_metadata?.listed_date
             },
             headers: {
               'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`

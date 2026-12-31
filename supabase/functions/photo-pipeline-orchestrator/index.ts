@@ -27,6 +27,7 @@ import { runClassifierAssay } from "./classifierAssay.ts";
 import { intakeRefusalWord, projectionFailure, recordReviewedAnalysis, ReviewedAnalysisError, REVIEW_SELECT } from "./reviewedAnalysis.ts";
 import { admitPhotoFields, type FieldSourceAdmission } from "./fieldSourceAdmission.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { findVinHolder } from "../_shared/vinHolder.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = projectSecretKey() ?? "";
@@ -492,6 +493,17 @@ Deno.serve(async (req) => {
     if (imageRow.image_url !== image_url || imageRow.vehicle_id !== vehicle_id) {
       throw new Error("photo_pipeline_source_changed");
     }
+    // The person's own switch (photo_reading_switches). Only a call that would start a model is held: a reader's finished
+    // answer (classification_raw) is already paid for. The photo stays pending and is read when they switch it back on.
+    if (!input.classification_raw && imageRow.user_id) {
+      const { data: readingOn } = await supabase.rpc("photo_reading_on", { p_user: imageRow.user_id });
+      if (readingOn === false) {
+        return new Response(
+          JSON.stringify({ success: true, image_id, skipped: "photo_reading_off", duration_ms: Date.now() - startedAt }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+    }
     processingSource = { image_url: imageRow.image_url, vehicle_id: imageRow.vehicle_id };
     processingImageId = image_id;
     await persistImageState(image_id, receipt(image_id, "processing"),
@@ -839,15 +851,10 @@ async function resolveVehicle(
 ): Promise<ResolvedVehicle | null> {
   // Strategy 1: VIN detected in image
   if (classification.vin_detected && classification.vin_detected.length === 17) {
-    const { data: vinMatch } = await supabase
-      .from("vehicles")
-      .select("id")
-      .eq("vin", classification.vin_detected)
-      .maybeSingle();
-
-    if (vinMatch) {
+    const holder = await findVinHolder(supabase, classification.vin_detected);
+    if (holder.kind === "live") {
       console.log(`[photo-pipeline] Vehicle resolved via VIN: ${classification.vin_detected}`);
-      return { vehicle_id: vinMatch.id, signal: "vin_in_frame", confidence: null };
+      return { vehicle_id: holder.id, signal: "vin_in_frame", confidence: null };
     }
   }
 

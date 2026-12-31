@@ -568,6 +568,53 @@ describe('the board in its own history', () => {
       weekAgo: { bringatrailer: { at: t0, bidUsd: bidsAgo, lots: lotsAgo, lotsWithBid: lotsAgo, bidUsdConverted: null } },
       points: [0, 1, 2].map(i => ({ at: t0 + i * 3 * 86_400_000, house: 'bringatrailer', bidUsd: bidsAgo + i * 5_000, lots: lotsAgo, lotsWithBid: lotsAgo, bidUsdConverted: null })) } };
   };
+  it('keeps an unread board or history distinct from a measured zero in either response order', async () => {
+    const live = fixture.pulse.data;
+    const history = weekOfShare(90_000, 3);
+    const stock = () => container.querySelector('#market-composition .market-stock');
+    fixture.pulse.data = undefined; fixture.pulse.isLoading = true;
+    await render('map=bids');
+    expect(container.textContent).toContain('Reading live auctions');
+    expect(stock()).toBeNull();
+    expect(container.querySelector('.market-figure__value')?.getAttribute('title')).not.toContain('$0');
+    fixture.share = history;
+    await render('map=bids');
+    expect(stock()).toBeNull();
+    fixture.pulse.data = live; fixture.pulse.isLoading = false;
+    fixture.share = { data: undefined, isError: false };
+    await render('map=lots');
+    expect(container.textContent).toContain('Reading market history');
+    expect(cohortCount()).toBe('4');
+    expect(stock()).toBeNull();
+    fixture.share = history;
+    await render('map=lots');
+    expect(stock()?.querySelector('.market-stock__price')?.textContent).toBe('3');
+    fixture.share = { data: undefined, isError: true };
+    await render('map=lots');
+    expect(stock()?.textContent).toContain('The history could not be read');
+    expect(stock()?.querySelector('.market-stock__price')?.textContent).toBe('4');
+    fixture.pulse.data = { ...live, auctions: [] };
+    fixture.share = { isError: false, data: { firstAt: null, firstAtByHouse: {}, weekAgo: {}, points: [] } };
+    await render('map=bids');
+    expect(stock()?.querySelector('.market-stock__price')?.textContent).toBe('$0');
+  });
+  it('shows incomplete converted readings, withholding affected bid changes but still comparing open lots', async () => {
+    const data = weekOfShare(100_000, 3).data;
+    const week = data.weekAgo.bringatrailer;
+    fixture.share = { isError: false, data: { ...data, convertedFirstAt: Date.now() - 9 * 86_400_000,
+      weekAgo: { bringatrailer: { ...week, bidUsdConverted: 125_000, lotsUnconverted: 2 } },
+      points: data.points.map((r, i) => ({ ...r, at: Date.now() - (3 - i) * 900_000,
+        bidUsdConverted: 125_000 + i * 1200, lotsUnconverted: i === 2 ? 2 : 0 })),
+    } };
+    await render('make=all&map=bids');
+    const [bids, lots] = [...container.querySelectorAll('.market-figure__item')];
+    expect(bids.querySelector('.market-figure__chg')).toBeNull();
+    expect(lots.querySelector('.market-figure__chg')?.textContent).toContain('33.3%');
+    const chart = container.querySelector('.market-stock')!;
+    expect(chart.textContent).toContain('Circles mark 1 reading');
+    expect(chart.querySelector('circle title')?.textContent).toContain('2 high bids left out');
+    expect(chart.querySelector('.market-stock__chg')).toBeNull();
+  });
   it('reads each figure as a ticker: the number, one change on last week, and the line it moved along', async () => {
     fixture.share = weekOfShare(100_000, 3);
     await render('make=all');

@@ -5,10 +5,13 @@
  * Extracted from VehicleProfile.tsx to reduce file size.
  * This function has side effects (state setters, supabase calls, navigation) but no React hooks.
  */
+import { readVehicleDescription } from '../../lib/vehicleDescriptions';
 import type React from 'react';
-import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, buildAuctionPulseFromReadResult } from './buildAuctionPulse';
-import { isMismatchedVehicleImage, isPromoGraphic, scoreMoneyShot } from './imageFilterUtils';
-import { vehicleImageColumnsForViewer } from '../../lib/vehicleImageColumns';
+import { auctionSourceUrlVariants, buildAuctionPulseForVehicle, buildAuctionPulseFromReadResult, type AuctionPulseReads } from './buildAuctionPulse';
+import { isMismatchedVehicleImage, isPromoGraphic, normalizeUrl, scoreMoneyShot } from './imageFilterUtils';
+import { vehicleImageColumnsForViewer, vehicleImageGallerySource } from '../../lib/vehicleImageColumns';
+import { isUsableImageSrc } from '../../lib/feedImageUtils';
+import { workSessionEvents } from './vehicleDays';
 import { createViewerScopedInflight, ViewerReadInvalidatedError } from '../../lib/viewerScopedInflight';
 
 // ----- Hero Image Auto-Selection -----
@@ -71,7 +74,12 @@ function getHeroAspectScore(row: any): number {
 }
 
 function getHeroCandidateUrl(row: any): string {
-  return String(row?.large_url || row?.medium_url || row?.image_url || '');
+  // A legacy size or even an explicit primary can contain only "jpg".
+  for (const size of [row?.large_url, row?.medium_url, row?.image_url]) {
+    const url = normalizeUrl(size);
+    if (isUsableImageSrc(url)) return url;
+  }
+  return '';
 }
 
 function scoreHeroCandidate(row: any, options: { frontExterior?: boolean } = {}): number {
@@ -128,6 +136,13 @@ export async function selectBestHeroImage(
     // Coalesce concurrent loads. Keep the recent window for owner-upload recency,
     // but read explicit primaries separately: recency alone can omit the primary.
     const projectionForViewer = () => vehicleImageColumnsForViewer('id, image_url, medium_url, large_url, photo_quality_score, zone_confidence, vehicle_zone, exif_data, taken_at, position, angle, ai_detected_angle, source, is_primary, is_document, is_duplicate, is_superseded, is_sensitive, image_vehicle_match_status, ai_processing_status, vision_gate_status, created_at, category, image_type');
+    // Apply the shared gallery gate before cutting the recent window. Retired
+    // copies and placeholders must not crowd out the actual photographs.
+    const forViewer = async () => {
+      const [projection, source] = await Promise.all([projectionForViewer(), vehicleImageGallerySource()]);
+      return () => supabase.from(source).select(projection)
+        .eq('vehicle_id', vehicleId).eq('vehicle_image_gallery_eligible', true);
+    };
     const readRows = async (query: any): Promise<any[]> => {
       const { data, error } = await query;
       if (error) console.warn('[selectBestHeroImage] query error:', error);
@@ -136,27 +151,24 @@ export async function selectBestHeroImage(
     let candidates: any[] | null = null;
 
     if (prefetchedImages && prefetchedImages.length > 0) {
-      const projection = await projectionForViewer();
+      const eligibleRows = await forViewer();
       const primaryRows = prefetchedImages.some((img) => img?.is_primary === true)
         ? []
-        : await readRows(supabase.from('vehicle_images').select(projection)
-          .eq('vehicle_id', vehicleId).eq('is_primary', true)
+        : await readRows(eligibleRows().eq('is_primary', true)
           .order('created_at', { ascending: false }).limit(10));
       candidates = [...prefetchedImages, ...primaryRows];
     } else {
       candidates = await coalesceHeroCandidates(supabase, vehicleId, async assertCurrent => {
-        const projection = await projectionForViewer();
+        const eligibleRows = await forViewer();
         assertCurrent();
         return Promise.all([
-          readRows(supabase.from('vehicle_images').select(projection)
-            .eq('vehicle_id', vehicleId)
+          readRows(eligibleRows()
             .order('taken_at', { ascending: false, nullsFirst: false })
             .order('created_at', { ascending: false, nullsFirst: false })
             .order('is_primary', { ascending: false, nullsFirst: false })
             .order('photo_quality_score', { ascending: false, nullsFirst: false })
             .limit(60)),
-          readRows(supabase.from('vehicle_images').select(projection)
-            .eq('vehicle_id', vehicleId).eq('is_primary', true)
+          readRows(eligibleRows().eq('is_primary', true)
             .order('created_at', { ascending: false }).limit(10)),
         ]).then(([recent, primary]) => [...recent, ...primary]);
       });
@@ -363,7 +375,8 @@ export interface LoadVehicleParams {
   setVehicleImages: (images: string[]) => void;
   setTimelineEvents: React.Dispatch<React.SetStateAction<any[]>>;
   onTimelineRead?: (state: TimelineReadState) => void;
-  setAuctionPulse: (pulse: any) => void;
+  /** `reads` is given only when every read behind this pulse succeeded and covers the whole listing. */
+  setAuctionPulse: (pulse: any, reads?: AuctionPulseReads) => void;
 }
 
 /**
@@ -495,7 +508,7 @@ export async function loadVehicleImpl({
       try {
         const { data, error } = await supabase
           .from('vehicles')
-          .select('id,merged_into_vehicle_id,year,make,model,normalized_model,series,trim,is_replica,vin,primary_image_url,image_url,sale_price,nuke_estimate,nuke_estimate_confidence,status,is_public,sale_status,auction_outcome,auction_source,bat_auction_url,discovery_url,listing_url,listing_source,listing_location,uploaded_by,user_id,owner_id,color,interior_color,mileage,fuel_type,transmission,engine_size,engine_type,engine_displacement,horsepower,torque,drivetrain,body_style,doors,is_modified,modification_details,condition_rating,notes,created_at,updated_at,is_for_sale,is_draft,deleted_at,asking_price,current_value,msrp,msrp_source,completion_percentage,displacement,auction_end_date,bid_count,view_count,bat_sold_price,bat_sale_date,listing_title,bat_listing_title,bat_location,bat_seller,bat_lot_number,sale_date,ownership_verified,ownership_verified_at,data_quality_score,platform_source,discovery_source,profile_origin,listing_kind,reserve_status,origin_organization_id,origin_metadata,import_metadata,provenance_metadata,description,description_source,highlights,equipment,modifications,known_flaws,recent_service_history,title_status,location,observation_count,image_count')
+          .select('id,merged_into_vehicle_id,year,make,model,normalized_model,series,trim,is_replica,vin,primary_image_url,image_url,sale_price,nuke_estimate,nuke_estimate_confidence,status,is_public,sale_status,auction_outcome,auction_source,bat_auction_url,discovery_url,listing_url,listing_source,listing_location,uploaded_by,user_id,owner_id,color,interior_color,mileage,fuel_type,transmission,engine_size,engine_type,engine_displacement,horsepower,torque,drivetrain,body_style,doors,is_modified,modification_details,condition_rating,notes,created_at,updated_at,is_for_sale,is_draft,deleted_at,asking_price,current_value,msrp,msrp_source,completion_percentage,displacement,auction_end_date,bid_count,view_count,bat_sold_price,bat_sale_date,listing_title,bat_listing_title,bat_location,bat_seller,bat_lot_number,sale_date,ownership_verified,ownership_verified_at,data_quality_score,platform_source,discovery_source,profile_origin,listing_kind,reserve_status,origin_organization_id,origin_metadata,import_metadata,provenance_metadata,description_source,highlights,equipment,modifications,known_flaws,recent_service_history,title_status,location,observation_count,image_count')
           .eq('id', vehicleId)
           .or(PUBLIC_ROW_OR)
           .single();
@@ -529,7 +542,11 @@ export async function loadVehicleImpl({
           }
         }
 
-        vehicleData = data;
+        // The car is already here and the database is already slow: show it without its text rather than wait for it.
+        // A merged record only redirects, so it needs no text.
+        const description = mergedTargetOf(data) ? null
+          : await readVehicleDescription(data.id, { client: supabase, waitMs: 2000 });
+        vehicleData = { ...data, description };
       } catch (fallbackError) {
         console.error('[VehicleProfile] Fallback query exception:', fallbackError);
         setVehicle(null);
@@ -560,28 +577,7 @@ export async function loadVehicleImpl({
         // so the RPC returns them separately via SECURITY DEFINER)
         const events = [...rpcData.timeline_events];
         if (Array.isArray(rpcData.work_sessions)) {
-          for (const ws of rpcData.work_sessions) {
-            events.push({
-              id: ws.id,
-              vehicle_id: vehicleId,
-              event_date: ws.session_date,
-              event_type: 'work_session',
-              title: ws.title,
-              category: ws.work_type,
-              cost_amount: ws.total_job_cost ?? null,
-              metadata: {
-                work_type: ws.work_type,
-                image_count: ws.image_count,
-                duration_minutes: ws.duration_minutes,
-                total_parts_cost: ws.total_parts_cost,
-                total_labor_cost: ws.total_labor_cost,
-                total_job_cost: ws.total_job_cost,
-                work_description: ws.work_description,
-                status: ws.status,
-                source: 'work_sessions',
-              },
-            });
-          }
+          for (const ws of rpcData.work_sessions) events.push(...workSessionEvents(vehicleId, ws));
         }
         const sortByDateDesc = (arr: any[]) => arr.sort((a: any, b: any) => {
           const da = a.event_date || '';
@@ -677,8 +673,9 @@ export async function loadVehicleImpl({
       // Derive auction pulse for header (prefer vehicle_events over stale vehicles.* fields)
     try {
       let arr: any[] = [];
+      let allEventsRead = false;
       try {
-        const { data } = await supabase
+        const { data, error } = await supabase
           .from('vehicle_events')
           .select('id, source_platform, source_url, event_type, event_status, ended_at, current_price, currency_code, bid_count, watcher_count, view_count, final_price, sold_at, metadata, updated_at')
           .is('duplicate_of_event_id', null)
@@ -686,6 +683,7 @@ export async function loadVehicleImpl({
           .order('updated_at', { ascending: false })
           .limit(10);
         arr = Array.isArray(data) ? data : [];
+        allEventsRead = !error && Array.isArray(data) && data.length < 10;
       } catch {
         // ignore
       }
@@ -761,6 +759,7 @@ export async function loadVehicleImpl({
         let commentCount: number | null = null; // Only non-bid comments
         let lastBidAt: string | null = null;
         let lastCommentAt: string | null = null;
+        let reads: AuctionPulseReads | undefined;
 
         try {
           // Only query comments if vehicle actually came from BAT
@@ -838,6 +837,13 @@ export async function loadVehicleImpl({
           const sellerUsername = String((lastSeller as any)?.data?.author_username || '').trim() || null;
           (effective as any).winner_name = winnerName;
           (effective as any).seller_username = sellerUsername;
+          if (allEventsRead && effective === best && shouldLoadComments
+            && ![bidCountResult, commentCountResult, lastBid, lastComment, lastSeller].some((read: any) => read?.error)) {
+            reads = {
+              events: { data: arr.filter(row => row.source_url === String((effective as any).listing_url)), error: null },
+              comments: [commentCountResult, lastBid, lastComment, lastSeller],
+            };
+          }
         } catch {
           // ignore telemetry failures
         }
@@ -863,7 +869,7 @@ export async function loadVehicleImpl({
           metadata: (effective as any).metadata ?? null,
           winner_name: (effective as any).winner_name ?? null,
           seller_username: (effective as any).seller_username ?? null,
-        });
+        }, reads);
 
         // Best-effort: if this is a BaT listing and we don't yet have end_date/final_price,
         // trigger a server-side sync once per page load so the header can show a real countdown / sold price.

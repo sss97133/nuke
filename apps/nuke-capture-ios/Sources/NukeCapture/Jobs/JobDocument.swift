@@ -464,6 +464,21 @@ struct JobGapRef: Decodable, Equatable {
 }
 
 struct JobRow: Decodable, Equatable, Identifiable {
+    /// Supplied only to a signed-in party with a role on this order. A retained delivery
+    /// report can keep a marked-complete order current. Preserve both facts.
+    struct Workload: Decodable, Equatable {
+        let disposition: String?
+        let recordedStatus: String?
+        let updatedAt: String?
+
+        enum CodingKeys: String, CodingKey {
+            case disposition
+            case recordedStatus = "recorded_status"
+            case updatedAt = "updated_at"
+        }
+    }
+
+    let workload: Workload?
     let workOrderId: String
     let vehicleId: String?
     let title: String?
@@ -478,7 +493,7 @@ struct JobRow: Decodable, Equatable, Identifiable {
     var id: String { workOrderId }
 
     enum CodingKeys: String, CodingKey {
-        case title, slots, inconsistencies
+        case title, slots, inconsistencies, workload
         case workOrderId = "work_order_id"
         case vehicleId = "vehicle_id"
         case stageStates = "stage_states"
@@ -490,6 +505,7 @@ struct JobRow: Decodable, Equatable, Identifiable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        workload = try? c.decodeIfPresent(Workload.self, forKey: .workload)
         workOrderId = try c.decode(String.self, forKey: .workOrderId)
         vehicleId = try? c.decode(String.self, forKey: .vehicleId)
         title = (try? c.decode(String.self, forKey: .title)).flatMap { $0.isEmpty ? nil : $0 }
@@ -511,6 +527,33 @@ struct JobRow: Decodable, Equatable, Identifiable {
     }
 
     /// The line a person reads first: never an id.
+    var inHistory: Bool {
+        switch workload?.disposition {
+        case "current": return false
+        case "history": return true
+        default: return stageStates[.completion] == .recorded
+        }
+    }
+
+    /// The public reader's as_of is when it answered, even on an order last edited years ago.
+    var clockLabel: String? {
+        if let updated = workload?.updatedAt, JobClock.date(updated) != nil { return JobCopy.updated(updated) }
+        return JobCopy.checked(asOf)
+    }
+
+    var statusLabel: String? {
+        if let status = workload?.recordedStatus, !status.isEmpty {
+            if workload?.disposition == "current", status == "completed" || status == "cancelled" {
+                return "Marked \(status) · still on the current list"
+            }
+            return JobCopy.sentence(status)
+        }
+        if stageStates[.completion] == .recorded { return "Completion on record" }
+        if stageStates[.completion] == .statusOnly { return "Completion status only" }
+        if stageStates[.completion] == .partial { return "Partial completion record" }
+        return nil
+    }
+
     var headline: String { displayTitle ?? title ?? vehicleLabel?.text ?? "Untitled job" }
 }
 
@@ -628,6 +671,9 @@ struct SignatureItem: Decodable, Equatable, Identifiable {
     let evidenceCounts: [String: JobJSON]
     let sign: Sign?
     let displayTitle: String?
+    let requestDate: String?
+    let contextSummary: String?
+    var reviewDate: String? { JobCopy.day(clock?.sessionDate ?? requestDate) }
     let summary: String?
     /// facility_reservation_to_confirm: the asset, shop, requester and proposed fee.
     let facilityRequest: FacilityRequestSummary?
@@ -653,6 +699,18 @@ struct SignatureItem: Decodable, Equatable, Identifiable {
         workOrderId = try? c.decode(String.self, forKey: .workOrderId)
         vehicle = (try? c.decode(JobVehicleLabel.self, forKey: .vehicle)) ?? (try? c.decode(JobVehicleLabel.self, forKey: .vehicleLabel))
         displayTitle = try? c.decode(String.self, forKey: .displayTitle)
+        // A small allowlist from signature_queue_extend. Never stringify a
+        // terms block or copy an identifier, hash or invoice into an inbox row.
+        let dates = try? c.decode([String: JobJSON].self, forKey: .clock)
+        requestDate = ["issued_at", "offered_at", "created_at", "attested_at", "requested_at", "from"]
+            .compactMap { dates?[$0]?.stringValue }.first
+        let details = try? c.decode([String: JobJSON].self, forKey: .summary)
+        switch kind {
+        case "offer_to_accept": contextSummary = details?["requirement_description"]?.stringValue
+        case "quote_to_accept", "change_order_to_accept":
+            contextSummary = details?["version"]?.intValue.map { "Version \($0)" }
+        default: contextSummary = nil
+        }
         summary = try? c.decode(String.self, forKey: .summary)
         clock = try? c.decode(Clock.self, forKey: .clock)
         captureSpanMinutes = try? c.decode(Int.self, forKey: .captureSpanMinutes)
@@ -847,6 +905,19 @@ enum JobClock {
     }()
 
     static func date(_ s: String) -> Date? { iso.date(from: s) ?? isoPlain.date(from: s) }
+
+    /// "Dec 30, 10:05 AM" on this phone's clock, for something a person wrote. The year shows when it isn't this one.
+    static func local(_ s: String?, zone: TimeZone = .current, now: Date = .now) -> String? {
+        guard let s, !s.isEmpty else { return nil }
+        guard let d = date(s) else { return s }
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = zone
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = c.isDate(d, equalTo: now, toGranularity: .year) ? "MMM d, h:mm a" : "MMM d, yyyy, h:mm a"
+        return f.string(from: d)
+    }
 
     /// "Oct 19, 2026 05:57 UTC" for a server clock; the raw string when it does not parse.
     static func text(_ s: String?) -> String? {

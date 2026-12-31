@@ -6,10 +6,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 type FixtureLog = { id: string; resource: string; action: string; resource_id: string | null; timestamp: string };
 type FixtureKey = { id: string; name: string; last_used_at: string | null; rate_limit_remaining: number | null };
 type QueryResult = { count?: number | null; data?: FixtureLog[] | FixtureKey[] | null; error?: { message: string } | null };
-type QueryCall = { table: string; filters: Record<string, unknown>; orders: [string, { ascending: boolean }][]; fields?: string; options?: { count?: string; head?: boolean }; limit?: number };
+type QueryCall = { table: string; filters: Record<string, unknown>; excluded: Record<string, unknown>; either: string[]; orders: [string, { ascending: boolean }][]; fields?: string; options?: { count?: string; head?: boolean }; limit?: number };
 type MockQuery = {
   select(fields: string, options?: QueryCall['options']): MockQuery;
   eq(key: string, value: unknown): MockQuery;
+  neq(key: string, value: unknown): MockQuery;
+  or(filters: string): MockQuery;
   gte(key: string, value: unknown): MockQuery;
   order(key: string, options: { ascending: boolean }): MockQuery;
   limit(limit: number): MockQuery;
@@ -19,11 +21,13 @@ const fixture = vi.hoisted(() => ({ auth: { user: { id: 'viewer-a' }, loading: f
 vi.mock('../../hooks/useAuth', () => ({ useAuth: () => fixture.auth }));
 vi.mock('../../components/PrefetchLink', () => ({ default: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a> }));
 vi.mock('../../lib/supabase', () => ({ supabase: { from: (table: string) => {
-  const call: QueryCall = { table, filters: {}, orders: [] }; fixture.calls.push(call);
+  const call: QueryCall = { table, filters: {}, excluded: {}, either: [], orders: [] }; fixture.calls.push(call);
   const result = fixture.results.shift() ?? { error: { message: 'Unexpected mock read' } };
   const query: MockQuery = {
     select: (fields: string, options?: QueryCall['options']) => { call.fields = fields; call.options = options; return query; },
     eq: (key: string, value: unknown) => { call.filters[key] = value; return query; },
+    neq: (key: string, value: unknown) => { call.excluded[key] = value; return query; },
+    or: (filters: string) => { call.either.push(filters); return query; },
     gte: (key: string, value: unknown) => { call.filters[key] = value; return query; },
     order: (key: string, options: { ascending: boolean }) => { call.orders.push([key, options]); return query; },
     limit: (limit: number) => { call.limit = limit; return query; },
@@ -92,6 +96,13 @@ it('waits for auth and isolates late responses after a viewer changes', async ()
   expect(fixture.calls.slice(-5).every(call => call.filters.user_id === 'viewer-b')).toBe(true);
   fixture.auth.user = null; await mount(); expect(host.textContent).toContain('Sign in to view');
   expect(host.querySelector('table')).toBeNull();
+});
+it('counts and lists the person\'s own requests: no agent\'s work, no step of a request, no assistant\'s token', async () => {
+  await mount();
+  const reads = fixture.calls.filter(call => call.table === 'api_usage_logs');
+  expect(reads).toHaveLength(4);
+  for (const call of reads) expect(call.either).toEqual(['agent.is.null,agent.eq.api', 'units.is.null,units.gt.0']);
+  expect(fixture.calls.find(call => call.table === 'api_keys')!.excluded).toEqual({ key_prefix: 'oauth' });
 });
 it('uses UTC calendar boundaries for chart scope and preserves same-viewer reads', async () => {
   await mount();

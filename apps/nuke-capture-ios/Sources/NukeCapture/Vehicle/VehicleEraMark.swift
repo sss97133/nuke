@@ -111,6 +111,33 @@ enum VehicleEraMarks {
     }
 }
 
+/// What a header identity chip draws (Duo step 4). One decision for the make and model chips, so they take
+/// the same era path as every other chip: the binding `vehicle_identity_artwork` selected for this car, when it
+/// names the value; else the era lettering (a source-backed dated mark from `resolve_vehicle_identity_marks`
+/// whose years cover the car, then the bundled wordmark when the catalogue dates it to the year, then the word).
+/// Before this, the make and model chips drew only the binding or the bundled mark, so a dated mark the
+/// resolver returned for the car's year never reached them.
+enum IdentityChipFace: Equatable {
+    /// The make binding, drawn by MakeIdentityView with the artwork.
+    case boundMake
+    /// The model binding, drawn by VehicleModelIdentityView for this model name.
+    case boundModel(String)
+    /// The era lettering.
+    case lettering(VehicleEraLettering)
+
+    static func resolve(isMakeChip: Bool, isModelWordmark: Bool, boundMakeNamesIt: Bool, boundModelNamesIt: Bool,
+                        model: String?, allowsBundledMake: Bool, lettering: VehicleEraLettering) -> IdentityChipFace {
+        if isMakeChip {
+            if boundMakeNamesIt { return .boundMake }
+            // A car whose artwork is managed draws no bundled stand-in: the word holds the place.
+            if case .bundled(let make) = lettering, !allowsBundledMake { return .lettering(.text(make)) }
+            return .lettering(lettering)
+        }
+        if isModelWordmark, boundModelNamesIt, let model { return .boundModel(model) }
+        return .lettering(lettering)
+    }
+}
+
 /// One lettering: the dated mark's cut-out in the ink of wherever it sits, the bundled wordmark in chrome, or
 /// the word.
 struct VehicleEraLetteringView: View {

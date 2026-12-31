@@ -25,7 +25,7 @@ final class MarketContractTests: XCTestCase {
             XCTAssertEqual(LiveBidRange.bucket(bid), expected, "bid: \(String(describing: bid))")
         }
         XCTAssertEqual(LiveBidRange.allCases.map(\.label), ["Any current bid", "Under $10,000", "$10,000–24,999",
-            "$25,000–49,999", "$50,000–99,999", "$100,000+", "Unrecorded"])
+            "$25,000–49,999", "$50,000–99,999", "$100,000+", "Other currency", "Unrecorded"])
     }
 
     func testBidSelectionUsesDecodedBoardRowsWithoutLosingWindowOrMakeScope() throws {

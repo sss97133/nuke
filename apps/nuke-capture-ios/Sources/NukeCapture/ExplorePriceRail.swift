@@ -134,6 +134,7 @@ struct ExplorePriceRail: Equatable {
     static func make(item: ExploreFeedItem, estimate: FinishEstimate?, fresh: Bool) -> ExplorePriceRail {
         switch item.kind {
         case .classified: return cohort(ask: item.amount, position: item.position)
+        case .live where item.house != nil: return .plain(caption: nil)
         case .live: return projected(bid: item.amount, estimate: estimate, fresh: fresh)
         }
     }
@@ -191,7 +192,7 @@ struct ExplorePriceRailView: View {
             // origin mark at the start of the track. The dollar figure is small and never stands alone.
             if rail.hasBand || rail.rough != nil {
                 HStack(spacing: 6) {
-                    if let url = item.sourceLogoURL { ExploreOriginMark(url: url, name: item.source) }
+                    if let url = item.sourceLogoURL { NukeSourceLogo(url: url, name: item.source, height: 18, maxWidth: 64, ground: onGlass ? nil : .dark) }
                     ExploreRelationTrack(rail: rail)
                 }
             }
@@ -221,7 +222,7 @@ struct ExplorePriceRailView: View {
     }
 
     private var accessibility: String {
-        var parts = ["\(item.amountLabel), \(LiveBoardView.bidNumber(item.amount))"]
+        var parts = ["\(item.amountLabel), \(item.displayedAmount)"]
         if let caption = rail.caption { parts.append(caption) }
         if let range = rail.rangeText { parts.append(range) }
         return parts.joined(separator: ", ")
@@ -269,26 +270,6 @@ struct ExploreRelationTrack: View {
     }
 }
 
-/// The origin-of-data mark at its smallest: the venue's real logo file (nuke.ag/source-logos) on
-/// Liquid Glass shaped to its own bounds, or its name.
-struct ExploreOriginMark: View {
-    let url: URL
-    let name: String
-    var height: CGFloat = 16
-
-    var body: some View {
-        CachedAsyncImage(url: url, maxPixel: 96) { image in
-            image.resizable().scaledToFit()
-                .frame(height: height - 4)
-                .padding(2)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        } placeholder: {
-            Text(name).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-        }
-        .accessibilityLabel(Text(name))
-    }
-}
-
 // MARK: Why this range (pure rows)
 
 struct ExploreWhyRow: Equatable, Identifiable {
@@ -315,6 +296,15 @@ enum ExploreWhyStack {
                 guard let y = item.year, let mk = item.make, !mk.isEmpty, let md = item.model, !md.isEmpty else { return nil }
                 return CohortTarget(year: y, make: mk, model: md)
             }()
+            // Make the actual offer the first door on an unusually low ask.
+            let low = item.lowAsk(at: now)
+            if let low {
+                out.append(ExploreWhyRow(label: "Low ask", value: low))
+                out.append(sourceRow(item))
+            }
+            if let note = item.odometerNote {
+                out.append(ExploreWhyRow(label: "Odometer · listing", value: note))
+            }
             // Keep the existing sales-only breakdown when it is the only evidence.
             if let position = item.position, let asks = position.asked, asks.n > 0 {
                 let comparisons = position.comparisons(ask: item.amount)
@@ -352,7 +342,7 @@ enum ExploreWhyStack {
             } else {
                 out.append(ExploreWhyRow(label: "Cohort", value: ExploreAnalytics.notEnoughSales, cohort: cohortTarget))
             }
-            out.append(sourceRow(item))
+            if low == nil { out.append(sourceRow(item)) }
             if let asOf = item.asOf {
                 out.append(ExploreWhyRow(label: "As of", value: asOf.formatted(date: .abbreviated, time: .shortened)))
             }
@@ -502,6 +492,11 @@ struct ExploreWhyContent: View {
                         if let url = why.item.link { Link("Open original listing", destination: url) }
                     }
                 } else {
+                    if let disclosure = why.item.offerDisclosure {
+                        Section("Listing") {
+                            Text(disclosure).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     if why.rail.hasBand || why.rail.rough != nil {
                         Section { ExploreRelationChart(item: why.item, rail: displayedWhy.rail) }
                     }
@@ -522,7 +517,8 @@ struct ExploreWhyContent: View {
                     } footer: {
                         if let footer = displayedWhy.footer { Text(footer) }
                     }
-                    if why.item.kind == .live {
+                    // The comparable-lots reader is Bring a Trailer's; the other houses' lots carry no verdict.
+                    if why.item.kind == .live, why.item.house == nil {
                         Section("Comparable lots") {
                             switch loadedKey == readKey ? analogs : .loading {
                             case .loading:
@@ -601,7 +597,7 @@ struct ExploreWhyContent: View {
         readGeneration = generation
         loadedKey = readKey
         episode = nil
-        guard why.item.kind == .live, !why.item.liveStatusUnavailable, let id = why.item.lotId else { return }
+        guard why.item.kind == .live, why.item.house == nil, !why.item.liveStatusUnavailable, let id = why.item.lotId else { return }
         analogs = .loading
         let url = why.item.link?.absoluteString
         let useExact = why.estimate == nil && url.flatMap(EpisodeFinish.canonicalListing) != nil
@@ -673,22 +669,19 @@ struct ExploreWhySheet: View {
     }
 }
 
-/// Configuration this truck carries, each row named with its origin. Nothing is inferred from photos.
+/// Vehicle configuration, each row named with its origin. Nothing is inferred from photos.
 struct ExploreConfigSection: View {
     let item: ExploreFeedItem
     private var traits: ExploreVehicleTraits { .of(item) }
 
     var body: some View {
-        if !traits.isEmpty {
-            Section("This truck") {
-                if let d = traits.drive {
+        if traits.bed != nil || (traits.drive != nil && !item.drivetrainAbsent) {
+            Section("Vehicle details") {
+                if let d = traits.drive, !item.drivetrainAbsent {
                     LabeledContent(d.value.rawValue) { Text(d.origin).foregroundStyle(.secondary) }
                 }
                 if let b = traits.bed {
                     LabeledContent(b.value.rawValue) { Text(b.origin).foregroundStyle(.secondary) }
-                }
-                if let c = traits.condition {
-                    LabeledContent(c.value) { Text(c.origin).foregroundStyle(.secondary) }
                 }
             }
         }

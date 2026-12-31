@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { MyOrganization } from '../../services/myOrganizationsService';
+import { roleBegan, type MyOrganization } from '../../services/myOrganizationsService';
 import { LiveAuctionBadge } from '../auction/AuctionBadges';
 import '../../styles/unified-design-system.css';
 
@@ -261,9 +261,11 @@ const OrganizationCard: React.FC<OrganizationCardProps> = ({
         )}
 
         {/* Start Date */}
-        <div style={{ fontSize: '10px', color: 'var(--text-disabled)', marginTop: '8px', textAlign: 'right' }}>
-          Since {new Date(organization.start_date).toLocaleDateString()}
-        </div>
+        {organization.start_date && (
+          <div style={{ fontSize: '10px', color: 'var(--text-disabled)', marginTop: '8px', textAlign: 'right' }}>
+            Since {roleBegan(organization.start_date)}
+          </div>
+        )}
       </div>
     </div>
     </Link>

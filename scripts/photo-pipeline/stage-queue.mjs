@@ -19,6 +19,7 @@
 export const STAGE = 'classifier';
 export const DEEP_STAGE = 'deep_reading';
 export const KEYED_STAGE = 'keyed_values';
+export const WORK_STAGE = 'photo_work';
 /** Holds a deep reading can recover from; they are receipts a gap rule reopens, never a policy_skip. */
 export const TRANSIENT_HOLDS = ['gate_not_approved'];
 
@@ -100,6 +101,16 @@ export async function firstReadAllowance({ rest, count, now = new Date() }) {
   return { queued, read_last_hour: readLastHour, per_hour: perHour, start: Math.max(0, Math.min(queued, perHour - readLastHour)) };
 }
 
+/**
+ * The person's own switch (photo_reading_switches, set from the app). The claims check it themselves; a path that picks
+ * photos without a claim asks here. A database without the function has no switch: on. Any other failure is thrown, so
+ * the caller spends nothing while it cannot tell.
+ */
+export async function photoReadingOn(rpc, userId) {
+  try { return (await rpc('photo_reading_on', { p_user: userId })) !== false; }
+  catch (e) { if (/PGRST202/.test(String(e?.message || e))) return true; throw e; }
+}
+
 /** Claim up to `limit` photos for a stage (at most 25 a call). Returns [] when nothing is due. */
 export async function claimStageWork(rpc, { stage = STAGE, limit = 20, leaseSeconds = 900, userId = null } = {}) {
   const rows = await rpc('claim_image_stage_work', { p_stage: stage, p_limit: Math.min(Math.max(limit, 1), 25), p_lease_seconds: leaseSeconds, p_user_id: userId });
@@ -136,7 +147,8 @@ const OUTPUT_INVALID = /no JSON|not valid JSON|in JSON at position|Unexpected (?
 // the CLI refused its own login before any request (no API status): a malformed or expired token fails every photo the same
 // way. 2026-11-24, first Actions fire: "Invalid auth token   Fix external auth token   Invalid Authorization header value from
 // CLAUDE_CODE_OAUTH_TOKEN: it contains a line break", typed reader_exited, so every claimed photo would have spent a receipt.
-export const LOGIN_REFUSED = /invalid auth token|fix external auth token|invalid authorization header|invalid api key|oauth token (?:has )?(?:expired|been revoked|revoked)|please run \/login|not logged in/i;
+// 2026-12-10, the Mac: "Failed to authenticate: OAuth session expired and could not be refreshed", typed the same way 11 times.
+export const LOGIN_REFUSED = /failed to authenticate|oauth session expired|invalid auth token|fix external auth token|invalid authorization header|invalid api key|oauth token (?:has )?(?:expired|been revoked|revoked)|please run \/login|not logged in/i;
 // the API cannot be reached from this machine: the next photo would fail the same way
 const API_DOWN = /API Error: (?:5\d\d|Connection|connect|fetch failed|network|socket)|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i;
 
@@ -155,7 +167,8 @@ export function inputFingerprint(imageUrl, md5) {
  * `stop: true` means the fault is the batch's, not the photo's: the caller ends the batch.
  */
 export function receiptForResult(result, { reader, promptVersion } = {}) {
-  const detail = { reader: reader ?? null, prompt_version: promptVersion ?? null };
+  // what the call used, when it answered: the person's meter adds these up (file_stage_receipt_usage)
+  const detail = { reader: reader ?? null, prompt_version: promptVersion ?? null, ...(Array.isArray(result.reads) ? { reads: result.reads } : {}) };
   if (result.download) {
     const s = Number(result.download.status) || 0;
     if (s >= 400 && s < 500 && s !== 408 && s !== 425 && s !== 429) {
@@ -319,14 +332,24 @@ export function receiptForKeyedResult(result, { reader, promptVersion } = {}) {
   const ids = Array.isArray(p.current_reading_ids) ? p.current_reading_ids : [];
   const detail = { ...base, ...(ids.length === 1 && typeof ids[0] === 'string' ? { source_observation_id: ids[0] } : {}) };
   const deferred = p.deferred && typeof p.deferred === 'object' ? p.deferred : {};
-  const counts = { values: (p.inserted || 0) + (p.duplicates || 0), inserted: p.inserted || 0, duplicates: p.duplicates || 0, already_projected: p.already_projected || 0 };
+  const inserted = p.inserted ?? 0, duplicates = p.duplicates ?? 0;
+  const prior = p.already_projected ?? 0, verified = p.already_projected_verified ?? 0;
+  const withdrawn = p.already_projected_superseded ?? 0;
+  // already_projected is a replay guard. It includes retracted claims, which must neither be resent nor earn credit.
+  const counts = { values: inserted + duplicates + verified, inserted, duplicates, already_projected: prior,
+    already_projected_verified: verified, already_projected_superseded: withdrawn };
   if (p.failed > 0 || p.reason) {
     return { outcome: 'unavailable', error_class: 'projection_failed', retry_after_seconds: 900, detail: { ...detail, ...counts, reason: String(p.reason || 'ingest_failed').slice(0, 60) } };
   }
-  if (counts.values > 0) return { outcome: 'succeeded', detail: { ...detail, ...counts, deferred } };
-  // the photo already carries every value its reading yields (landed by hand, or by an earlier fire whose receipt was lost)
-  if (counts.already_projected > 0) return { outcome: 'succeeded', detail: { ...detail, ...counts, values: counts.already_projected, already_there: true, deferred } };
   if (!p.source_rows) return { outcome: 'unavailable', error_class: 'reading_not_found', retry_after_seconds: 900, detail: { ...detail, ...counts } };
+  if ([inserted, duplicates, prior, verified, withdrawn].some(n => !Number.isSafeInteger(n) || n < 0) ||
+      prior !== verified + withdrawn || inserted + duplicates !== (p.verified ?? 0) ||
+      inserted + duplicates !== p.eligible_claims || p.source_rows !== 1 || !OWNER_UUID.test(detail.source_observation_id)) {
+    return { outcome: 'unavailable', error_class: 'projection_incomplete', retry_after_seconds: 900, detail: { ...detail, ...counts, values: 0 } };
+  }
+  if (counts.values > 0) return { outcome: 'succeeded', detail: { ...detail, ...counts,
+    ...(inserted + duplicates === 0 ? { already_there: true } : {}), deferred } };
+  if (withdrawn > 0) return { outcome: 'policy_skip', detail: { ...detail, ...counts, skipped: 'projection_retracted', deferred } };
   // a check that could not be asked is not a decision about the photo: try again
   if (deferred.privacy_check_unavailable > 0) return { outcome: 'unavailable', error_class: 'privacy_check_unavailable', retry_after_seconds: 900, detail: { ...detail, ...counts, deferred } };
   // nothing is written for this photo, and the projection said why (its own words, most frequent first)

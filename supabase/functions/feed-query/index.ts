@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { admitCards } from "./admission.ts";
 import { fetchActivitySegment, parseActivityRequest } from "./activity.ts";
 
 /**
@@ -14,7 +15,7 @@ import { fetchActivitySegment, parseActivityRequest } from "./activity.ts";
  * - primary_image_url + thumbnail variants denormalized into MV (was 3 enrichment passes)
  * - description_snippet denormalized into MV (was separate vehicles query)
  * - portfolio_stats cached module-level with 5-min TTL
- * - Only remaining enrichment: auction state (live data from vehicle_events)
+ * - Public vehicle and cover admission runs in batches before pagination
  */
 
 // ---------------------------------------------------------------------------
@@ -33,9 +34,10 @@ async function getDealerOrgIds(supabaseClient: any): Promise<string[]> {
     .from("organizations")
     .select("id")
     .eq("business_type", "dealer");
-  cachedDealerIds = (data ?? []).map((o: any) => o.id);
+  const ids: string[] = (data ?? []).map((o: { id: string }) => o.id);
+  cachedDealerIds = ids;
   cachedDealerIdsAt = Date.now();
-  return cachedDealerIds;
+  return ids;
 }
 
 let cachedPortfolioStats: any = null;
@@ -443,11 +445,12 @@ Deno.serve(async (req) => {
     // ----- Keyset pagination -----
     const [cursorVal, cursorId] = (body.cursor ?? "").split("::");
     // deno-lint-ignore no-explicit-any
-    // Reads limit + 1 rows of one keyset stream, dropping dealer rows (585 of 805,000 on 2026-12-03). A page that
-    // lost rows to dealers reads on from its last fetched row, at most 4 reads, so a dealer run never ends the feed.
+    // Look ahead one admitted row per stream. At the refill budget, stop
+    // both streams at the last admitted key of the shorter scan. Never
+    // publish a rejected vehicle id as a continuation token.
     const dealerSet = new Set(!showDealers ? dealerIds : []);
     // deno-lint-ignore no-explicit-any
-    const page = async (build: () => any, column: string): Promise<{ data: any[] | null; error: any }> => {
+    const page = async (build: () => any, column: string): Promise<{ data: any[] | null; error: any; partial?: boolean }> => {
       // deno-lint-ignore no-explicit-any
       const kept: any[] = [];
       let after: [string, string] | null = cursorVal && cursorId ? [cursorVal, cursorId] : null;
@@ -458,17 +461,31 @@ Deno.serve(async (req) => {
             `${column}.${ascending ? "gt" : "lt"}.${after[0]},and(${column}.eq.${after[0]},vehicle_id.gt.${after[1]})`,
           );
         }
-        const want = limit + 1 - kept.length;
+        const want = read > 0 && !kept.length ? Math.max(50, limit + 1) : limit + 1 - kept.length;
         const res = await q.limit(want);
         if (res.error) return { data: null, error: res.error };
         // deno-lint-ignore no-explicit-any
         const got: any[] = res.data ?? [];
-        for (const row of got) if (!dealerSet.has(row.origin_organization_id)) kept.push(row);
+        const candidates = got.filter((row) => !dealerSet.has(row.origin_organization_id));
+        if (candidates.length) {
+          const ids = candidates.map((row) => row.vehicle_id);
+          const [current, covers] = await Promise.all([
+            supabase.from("vehicles")
+              .select("id,is_public,deleted_at,listing_kind,image_count,primary_image_url,listing_url,sale_status")
+              .in("id", ids).eq("is_public", true).is("deleted_at", null).eq("listing_kind", "vehicle"),
+            supabase.rpc("vehicle_card_images", { p_vehicle_ids: ids }),
+          ]);
+          if (current.error || covers.error) return { data: null, error: current.error ?? covers.error };
+          kept.push(...admitCards(candidates, current.data ?? [], covers.data ?? [], body.has_images !== false));
+        }
         const last = got[got.length - 1];
-        if (got.length < want || kept.length > limit || last?.[column] == null) break;
+        if (got.length < want || kept.length > limit || last?.[column] == null) return { data: kept, error: null };
         after = [String(last[column]), String(last.vehicle_id)];
       }
-      return { data: kept, error: null };
+      // A wholly rejected scan has no safe public cursor. Surface an
+      // incomplete read instead of claiming there are no matches.
+      if (!kept.length) return { data: null, error: { code: "admission_incomplete", message: "Admission scan incomplete" } };
+      return { data: kept, error: null, partial: true };
     };
 
     // "newest" (descending) is two keyset streams merged on one key. A lot whose end is still ahead has no market
@@ -491,6 +508,7 @@ Deno.serve(async (req) => {
     // ----- Execute main query -----
     let rows: any[];
     let queryError: any = null;
+    let partial = false;
     if (splitNewest) {
       // SOLD ONLY reads the ended stream alone. A sold row is not an open lot: 4 of 433,407 sold rows were also
       // open on 2026-12-13 (a refresh behind), while the planner expected 4,223, so the open stream walked all
@@ -499,21 +517,30 @@ Deno.serve(async (req) => {
       const [ended, open] = await Promise.all([
         page(() => buildBase().lte("event_at", nowIso).or("sale_status.is.null,sale_status.neq.auction_live"), "event_at"),
         noOpenLots
-          ? Promise.resolve({ data: [], error: null })
+          ? Promise.resolve({ data: [], error: null, partial: false })
           : page(() => buildBase().or(`event_at.gt.${nowIso},sale_status.eq.auction_live`), "created_at"),
       ]);
       queryError = ended.error ?? open.error;
-      rows = [...(ended.data ?? []), ...(open.data ?? [])].sort((a, b) => {
+      const compare = (a: any, b: any) => {
         const d = tsMicros(keyOf(b)) - tsMicros(keyOf(a));
         return d !== 0 ? d : (a.vehicle_id < b.vehicle_id ? -1 : a.vehicle_id > b.vehicle_id ? 1 : 0);
-      });
+      };
+      const boundary = [ended, open].filter(stream => stream.partial)
+        .map(stream => stream.data!.at(-1)).sort(compare)[0];
+      partial = !!boundary;
+      rows = [...(ended.data ?? []), ...(open.data ?? [])]
+        .filter(row => !boundary || compare(row, boundary) <= 0).sort(compare);
     } else {
       const res = await page(buildBase, sortDef.column);
+      partial = !!res.partial;
       queryError = res.error;
       rows = res.data ?? [];
     }
 
     if (queryError) {
+      if (queryError.code === "admission_incomplete") {
+        return json({ error: "No eligible page within the scan limit. The selected scope is unchanged." }, 503);
+      }
       const isTimeout = queryError.message?.includes("timeout") ||
         queryError.message?.includes("canceling statement") ||
         queryError.code === "57014";
@@ -526,7 +553,7 @@ Deno.serve(async (req) => {
         return json({ error: queryError.message }, 500);
       }
     }
-    const hasMore = rows.length > limit;
+    const hasMore = partial || rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
 
     // ----- Enrich: auction state only (images + descriptions now in MV) -----
@@ -568,7 +595,7 @@ Deno.serve(async (req) => {
       const auction = auctionMap.get(row.vehicle_id);
       const live = liveMap.get(row.vehicle_id);
 
-      // Thumbnail from MV (already resolved: thumbnail > medium > full > legacy primary_image_url)
+      // Only the cover selected during public admission can reach a card.
       const thumbnail_url = row.primary_image_url ?? null;
 
       // Build location string

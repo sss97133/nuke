@@ -11,6 +11,7 @@ struct WorkSessionSignSheet: View {
     var onSigned: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
+    @State private var owner = SupabaseService.currentUserId
     @State private var busy = false
     @State private var failure: String?
     @State private var done = false
@@ -69,7 +70,19 @@ struct WorkSessionSignSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button(done ? "Done" : "Cancel") { dismiss() }
+                    Button(done ? "Done" : "Cancel") { dismiss() }.disabled(busy)
+                }
+                if !done {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Skip") {
+                            guard !busy, let owner, owner == SupabaseService.currentUserId else { return }
+                            WorkDaySkips.shared.set(true, id: item.refId, for: owner)
+                            dismiss()
+                        }
+                        .disabled(busy)
+                        .accessibilityLabel("Skip on this device")
+                        .accessibilityIdentifier("review.skip." + item.refId)
+                    }
                 }
             }
         }
@@ -77,6 +90,11 @@ struct WorkSessionSignSheet: View {
     }
 
     private func confirm() async {
+        guard !busy, !done, let owner, owner == SupabaseService.currentUserId,
+              !WorkDaySkips.shared.ids(for: owner).contains(item.refId.lowercased()) else {
+            failure = "Reopen Review to check this day."
+            return
+        }
         busy = true
         failure = nil
         defer { busy = false }

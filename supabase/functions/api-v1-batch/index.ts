@@ -8,8 +8,9 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
-import { authenticateRequest, logApiUsage } from "../_shared/apiKeyAuth.ts";
+import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { accountId } from "../_shared/submitter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -64,7 +65,7 @@ interface BatchResult {
   }>;
 }
 
-Deno.serve(async (req) => {
+Deno.serve(reportUsage(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
@@ -275,7 +276,7 @@ Deno.serve(async (req) => {
     }
 
     // Log batch operation
-    await logApiUsage(supabase, userId, "batch", "ingest", `${result.created}/${result.vehicles.length}`);
+    await logApiUsage(req, supabase, userId, "batch", "ingest", `${result.created}/${result.vehicles.length}`);
 
     return new Response(
       JSON.stringify({
@@ -293,7 +294,7 @@ Deno.serve(async (req) => {
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
-});
+}));
 
 async function insertObservations(
   supabase: any,
@@ -305,6 +306,7 @@ async function insertObservations(
 ) {
   const obsRecords = observations.map(obs => ({
     vehicle_id: vehicleId,
+    submitted_by_user_id: accountId(userId), // the key's person; an agent's own key and the service key are nobody
     source_id: obs.source_id,
     kind: obs.kind,
     observed_at: obs.observed_at || new Date().toISOString(),
@@ -373,4 +375,4 @@ async function insertStagedObservations(
   }
 }
 
-// authenticateRequest and logApiUsage imported from _shared/apiKeyAuth.ts
+// authenticateRequest and logApiUsage imported from _shared/apiUsage.ts

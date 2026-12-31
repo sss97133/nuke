@@ -154,6 +154,32 @@ final class CardZoneRoutingTests: XCTestCase {
                 onWhy: doors ? { log("why") } : nil)
     }
 
+    func testClassifiedLocationLabelOpensCountyInEachRuleFrame() throws {
+        let data = Data(#"{"event_id":"fixture","vehicle_id":"10000000-0000-4000-8000-000000000001","source":"fixture","ask":1234,"location":"Las Vegas, NV"}"#.utf8)
+        let item = ExploreFeedItem.from(try JSONDecoder().decode(AskRow.self, from: data))
+        XCTAssertEqual(item.location, "Las Vegas, NV")
+        XCTAssertNotNil(item.vehicleId)
+        XCTAssertNil(item.endsAt)
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../Sources/NukeCapture/TradingCard.swift").standardized
+        let src = try String(contentsOf: url, encoding: .utf8)
+        for frame in TradingCardFrame.allCases where frame != .graded {
+            // Trace the printed pin to its actual key. Both location and move2 are declared.
+            let prefix = "private struct \(frame.rawValue.capitalized)Frame: View"
+            let start = try XCTUnwrap(src.range(of: prefix))
+            let body = src[start.upperBound...].components(separatedBy: "\n// MARK:").first ?? ""
+            let pins = body.components(separatedBy: "\n").filter { $0.contains(#"systemName: "mappin.and.ellipse""#) }
+            XCTAssertEqual(pins.count, 1, frame.rawValue)
+            let key = try XCTUnwrap(pins.first?.split(separator: "\"").dropFirst().first.map(String.init))
+            XCTAssertEqual(key, "location", frame.rawValue)
+            var hits: [String] = []
+            kit(item, frame: frame, doors: true) { hits.append($0) }.action(key)?()
+            kit(item, frame: frame, doors: false) { hits.append($0) }.action(key)?()
+            kit(feedItem(kind: .classified), frame: frame, doors: true) { hits.append($0) }.action(key)?()
+            XCTAssertEqual(hits, ["county", "panel:location", "panel:location"], frame.rawValue)
+        }
+    }
+
     func testEveryPrintedZoneTapsOnEveryCard() {
         let items = [feedItem(), feedItem(noReserve: true), feedItem(endsAt: Date().addingTimeInterval(-60)),
                      feedItem(unavailable: true), feedItem(kind: .classified), feedItem(kind: .classified, amount: nil)]
@@ -231,8 +257,8 @@ final class CardZoneRoutingTests: XCTestCase {
             if frame == .battle { printed.insert(.art) }
             XCTAssertTrue(printed.isSubset(of: frame.printedZones),
                           "\(name) prints undeclared zones \(printed.subtracting(frame.printedZones).map(\.rawValue))")
-            // The graded slab (v3, owner 2026-12-08: "fewer zones") drops the set line; its grade is the analysis door.
-            let required: Set<CardZoneKey> = frame == .graded ? [.state, .source, .analysis, .name, .move, .art]
+            // The case selection explains itself in the set panel. A grade is never a price analysis.
+            let required: Set<CardZoneKey> = frame == .graded ? [.state, .source, .set, .make, .name, .move, .move2, .art, .imprint, .engagement]
                                                               : [.state, .source, .analysis, .name, .move, .set, .art]
             XCTAssertTrue(required.isSubset(of: printed), "\(name) is missing \(required.subtracting(printed).map(\.rawValue))")
             // The old untappable prints are gone: a bare make wordmark, the venue's initial, the phase word.

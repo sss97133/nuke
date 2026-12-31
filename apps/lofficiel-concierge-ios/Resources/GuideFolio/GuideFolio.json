@@ -1,0 +1,40 @@
+{
+  "firstDay": "2026-12-16",
+  "stories": [
+    {"id":"sturm","slug":"lofficiel-stbarth-01","issue":11,"title":"Taken by Sturm","photographer":"Skylar Williams","first":110,"last":131,"credits":110},
+    {"id":"mae","slug":"lofficiel-stbarth-05","issue":10,"title":"My Way, Mollie Mae","photographer":"Laurie Lynn Stark","first":64,"last":79,"credits":64},
+    {"id":"wave","slug":"lofficiel-stbarth-05","issue":10,"title":"Eye on the wave","photographer":"Skylar Williams","first":80,"last":101,"credits":80},
+    {"id":"spirit","slug":"lofficiel-stbarth-05","issue":10,"title":"The Island Spirit","photographer":"Victor Robertof","first":102,"last":111,"credits":102},
+    {"id":"arapede","slug":"lofficiel-stbarth-10","issue":8,"title":"Natasja at l’Arapède","photographer":"Camellia Menard","first":84,"last":89,"credits":84},
+    {"id":"moda","slug":"lofficiel-stbarth-10","issue":8,"title":"Alta Moda, Passion & Myth","photographer":"Byron Mollinedo","first":96,"last":105,"credits":96},
+    {"id":"heaven","slug":"lofficiel-stbarth-13","issue":7,"title":"Heaven on Earth","photographer":"Skylar Williams","first":76,"last":97,"credits":77},
+    {"id":"rock","slug":"lofficiel-stbarth-20","issue":5,"title":"The Return of the Rock Life","photographer":"Skylar Williams","first":90,"last":103,"credits":90},
+    {"id":"gustavia","slug":"lofficiel-stbarth-20","issue":5,"title":"A Night in the City of Gustavia","photographer":"Skylar Williams","first":114,"last":119,"credits":114},
+    {"id":"journey","slug":"lofficiel-stbarth-21","issue":3,"title":"Life Is a Journey","photographer":"Erick Faulkner","first":68,"last":79,"credits":68},
+    {"id":"paradise","slug":"lofficiel-stbarth-21","issue":3,"title":"Paradise Is Here","photographer":"Erick Faulkner","first":80,"last":91,"credits":80},
+    {"id":"vita","slug":"lofficiel-stbarth-22","issue":2,"title":"Dolce Vita St Barth","photographer":"Justin Personnaz","first":68,"last":77,"credits":68}
+  ],
+  "rotation": [
+    {"day":{"story":"wave","page":81},"evening":{"story":"sturm","page":131,"headroom":true}},
+    {"day":{"story":"heaven","page":83,"headroom":true},"evening":{"story":"mae","page":79,"offset":27}},
+    {"day":{"story":"paradise","page":81,"headroom":true},"evening":{"story":"moda","page":105,"headroom":true}},
+    {"day":{"story":"wave","page":85,"offset":12},"evening":{"story":"sturm","page":126}},
+    {"day":{"story":"sturm","page":111,"headroom":true},"evening":{"story":"wave","page":89}},
+    {"day":{"story":"spirit","page":104},"evening":{"story":"heaven","page":95}},
+    {"day":{"story":"heaven","page":87,"offset":64},"evening":{"story":"sturm","page":120}},
+    {"day":{"story":"vita","page":69},"evening":{"story":"arapede","page":85,"offset":10}},
+    {"day":{"story":"rock","page":92},"evening":{"story":"wave","page":82}},
+    {"day":{"story":"sturm","page":123},"evening":{"story":"moda","page":98}},
+    {"day":{"story":"wave","page":87},"evening":{"story":"gustavia","page":115,"headroom":true}},
+    {"day":{"story":"heaven","page":76},"evening":{"story":"wave","page":91}},
+    {"day":{"story":"spirit","page":108},"evening":{"story":"paradise","page":90}},
+    {"day":{"story":"heaven","page":81},"evening":{"story":"wave","page":97}},
+    {"day":{"story":"sturm","page":124,"offset":10},"evening":{"story":"heaven","page":89}},
+    {"day":{"story":"journey","page":71},"evening":{"story":"moda","page":101,"headroom":true}},
+    {"day":{"story":"rock","page":100},"evening":{"story":"sturm","page":115,"offset":15}},
+    {"day":{"story":"wave","page":92},"evening":{"story":"gustavia","page":117}},
+    {"day":{"story":"mae","page":69},"evening":{"story":"heaven","page":79,"offset":13}},
+    {"day":{"story":"mae","page":65,"headroom":true},"evening":{"story":"paradise","page":89}},
+    {"day":{"story":"paradise","page":87},"evening":{"story":"spirit","page":111,"offset":24}}
+  ]
+}

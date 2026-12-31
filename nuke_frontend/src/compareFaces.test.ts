@@ -96,7 +96,7 @@ describe('buildCompareFace', () => {
     expect(bat.body).toContain('View 275,777 Completed Auctions');
     expect(bat.body).toContain('when fetched on 2026-11-23');
     expect(bat.body).toContain('not a count of rows Nuke holds');
-    expect(bat.body).toContain('evaluate_listing currently accepts Bring a Trailer URLs only');
+    expect(bat.body).toContain('listing check currently accepts Bring a Trailer links only');
 
     const competitorHosts = ['hagerty.com', 'classic.com', 'bringatrailer.com', 'support.classic.com'];
     for (const page of [hagerty, classic, bat]) {
@@ -112,8 +112,10 @@ describe('buildCompareFace', () => {
     const bodies = COMPARE_PATHS.map((p) => buildCompareFace(p)!.body).join('\n');
     for (const claim of NUKE_CLAIM_LOCKSTEP) {
       expect(bodies.toLowerCase()).toContain(claim.phrase.toLowerCase());
-      const hits = claim.files.filter((f) => read(f).includes(claim.phrase) || read(f).toLowerCase().includes(claim.phrase.toLowerCase()));
+      const hits = claim.files.filter((f) => read(f).toLowerCase().includes((claim.source ?? claim.phrase).toLowerCase()));
       expect(hits, claim.phrase).not.toEqual([]);
     }
+    // A visitor reads these pages: no function, table or file names.
+    expect(bodies.replace(/href="[^"]*"/g, '')).not.toMatch(/<code>|\w+_\w+|docs\//);
   });
 });

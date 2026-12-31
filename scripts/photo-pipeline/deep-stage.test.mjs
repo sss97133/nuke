@@ -15,7 +15,7 @@ import {
   PLACE_SCENES, PRINT_WORDS, REFUSAL_STREAK_STOP, refusalStreak, saysPictureOfPicture, sceneForAutomatic, thinNarrative, thinVerdict, thinViolation,
   cliStats, claimAndWork, deepChildEnv, eligibilityHold, intakeShape, keyedValuesForFrame, leanClaudeArgs, newRunId, newStageSummary, readOnce, subscriptionEnv, verdictFromCliOutput, QUESTION_TOKENS, standingReadingHold, standingReadingQuery,
   PROJECTION_WORDS, finishedLanding, ownReading, ownReadingQuery, projectionAnswer,
-  UnclaimedDeepReadingError, assertDeepClaim, claimedWorkQuery,
+  UnclaimedDeepReadingError, assertDeepClaim, claimedWorkQuery, workReadingForFrame,
 } from './deep-stage.mjs';
 import { receiptForDeepResult } from './stage-queue.mjs';
 
@@ -918,3 +918,49 @@ test('a disagreement on one value does not stop another agreed value from keying
   assert.equal(calls.orchestrator[0].verdict.confidence, 0.75);
   assert.equal(calls.orchestrator[0].verdict.state_observations.rust_severity, 'surface');
 }));
+
+// ---- the work reading (stage photo_work)
+const WORK = { objects: [], work: { activity: 'welding', skill_keys: ['welding.tig'], in_progress: true, performer_visible: 'own_hands' },
+  commerce: { context: 'none', amount: null, currency: null, item_text: null, counterparty_present: false }, scene: 'a weld', place_kind: 'shop' };
+const workRun = async ({ out = { structured_output: WORK, usage: { input_tokens: 9, output_tokens: 3 }, modelUsage: { 'claude-sonnet-5-5': { outputTokens: 3 } } },
+  record = async () => ({ recorded: 1 }), fetchBytes = async () => ({ ok: true, status: 200, bytes: Buffer.from('x') }), ask, url = 'https://example.test/a.jpg', signal } = {}) => {
+  const dir = mkdtempSync(join(tmpdir(), 'work-test-')); const calls = { ask: [], record: [] };
+  try {
+    const res = await workReadingForFrame({ id: IMAGE, vehicle_id: null, image_url: url }, { fetchBytes, convert: async (p) => p,
+      ask: async (argv, text, cwd, sig) => { calls.ask.push({ argv, text, cwd }); return ask ? ask(sig) : JSON.stringify(out); },
+      record: async (r) => { calls.record.push(r); return record(r); } }, { dir, model: 'claude-sonnet-5-5', reader: 'reader:test', signal });
+    return { res, calls, left: readdirSync(dir) };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+
+test('work reading: one read of an unfiled photo lands through the writer, with its spend on the receipt', async () => {
+  const { res, calls, left } = await workRun();
+  assert.equal(res.receipt.outcome, 'succeeded'); assert.equal(res.documentsWork, true);
+  assert.equal(calls.ask.length, 1); assert.equal(calls.record.length, 1);
+  assert.deepEqual([calls.record[0].image_id, calls.record[0].pass, calls.record[0].tier, calls.record[0].reading], [IMAGE, 'photo_work_v2', 1, WORK]);
+  assert.deepEqual([res.receipt.detail.reader, res.receipt.detail.reads[0].input_tokens, res.receipt.detail.reads[0].output_tokens], ['reader:test', 9, 3]);
+  const rule = calls.ask[0].argv[calls.ask[0].argv.indexOf('--allowedTools') + 1];
+  assert.ok(rule.startsWith('Read(/') && rule.includes(basename(calls.ask[0].cwd)), 'the model may open this photo only');
+  assert.deepEqual(left, [], 'the pixels are removed');
+});
+
+test('work reading: no pixels, a dead link and a usage limit never reach the writer', async () => {
+  const none = await workRun({ url: '' });
+  assert.deepEqual([none.res.receipt.outcome, none.calls.ask.length], ['blocked_input', 0]);
+  const gone = await workRun({ fetchBytes: async () => ({ ok: false, status: 404 }) });
+  assert.deepEqual([gone.res.receipt.outcome, gone.calls.ask.length], ['blocked_input', 0]);
+  const limit = await workRun({ out: { is_error: true, result: "You've hit your session limit", api_error_status: 429 } });
+  assert.deepEqual([limit.res.receipt.outcome, limit.res.receipt.stop, limit.calls.record.length], ['rate_limited', true, 0]);
+  const bad = await workRun({ out: { structured_output: { objects: [] } } });
+  assert.deepEqual([bad.res.receipt.error_class, bad.calls.record.length], ['reader_output_invalid', 0]);
+});
+
+test('work reading: a writer fault is retried, a writer refusal closes, an ended batch leaves no receipt', async () => {
+  const fault = await workRun({ record: async () => { throw new Error('record_photo_work_readings: 500'); } });
+  assert.deepEqual([fault.res.receipt.outcome, fault.res.receipt.error_class], ['unavailable', 'orchestrator_work_writer_error']);
+  const refused = await workRun({ record: async () => ({ recorded: 0, refused: 1 }) });
+  assert.deepEqual([refused.res.receipt.outcome, refused.res.receipt.detail.skipped], ['policy_skip', 'writer_refused']);
+  const ctl = new AbortController();
+  const ended = await workRun({ signal: ctl.signal, ask: () => { ctl.abort(); throw new Error('aborted'); } });
+  assert.deepEqual([ended.res.receipt, ended.res.aborted], [null, true]);
+});

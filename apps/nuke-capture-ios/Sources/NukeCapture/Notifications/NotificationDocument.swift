@@ -256,48 +256,40 @@ enum NotificationReaders {
     }
 }
 
-// MARK: - The Work tab badge
+// MARK: - The Inbox badge
 
-/// What the Work tab badge counts: the server's unread notifications plus the signature queue's
-/// stated total (which already holds contact requests to answer). Either part the server did not
-/// state is left out; with neither, there is no badge.
+/// The tab badge and Updates use the same unread count. An unreviewed
+/// photo day, partial queue or pending signature is not an unread message.
 @MainActor
 final class InboxBadgeStore: ObservableObject {
     static let shared = InboxBadgeStore()
 
-    @Published var unreadNotifications: Int?
-    @Published var toSign: Int?
+    @Published private var unread: Int?
     private var requests = ReadRequestGuard()
     private var accountScope: String?
 
-    var badge: Int { Self.badge(unread: unreadNotifications, toSign: toSign) }
+    var badge: Int { max(0, unread ?? 0) }
 
-    nonisolated static func badge(unread: Int?, toSign: Int?) -> Int {
-        max(unread ?? 0, 0) + max(toSign ?? 0, 0)
-    }
-
-    nonisolated static func toSign(_ queue: JobLoad<SignatureQueue>) -> Int? {
-        guard case .loaded(let q) = queue else { return nil }
-        return q.coverage?.total ?? q.items.count
+    func update(unread count: Int?, owner: String?) {
+        guard let owner else { clear(); return }
+        _ = requests.begin()
+        accountScope = owner
+        unread = count
     }
 
     func refresh() async {
         let owner = SupabaseService.currentUserId
         if accountScope != owner { clear(); accountScope = owner }
-        let request = requests.begin()
         guard let owner else { clear(); return }
-        async let unread = NotificationReaders.unreadCount()
-        async let queue = JobReaders.signatures()
-        let result = await (unread, queue)
+        let request = requests.begin()
+        let count = await NotificationReaders.unreadCount()
         guard !Task.isCancelled, requests.isCurrent(request), SupabaseService.currentUserId == owner else { return }
-        unreadNotifications = result.0
-        toSign = Self.toSign(result.1)
+        unread = count
     }
 
     func clear() {
         _ = requests.begin()
         accountScope = nil
-        unreadNotifications = nil
-        toSign = nil
+        unread = nil
     }
 }

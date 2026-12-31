@@ -235,7 +235,7 @@ Deno.serve(async (req) => {
       if (listingData.transmission) obsFields.transmission = listingData.transmission;
       if (listingData.drivetrain) obsFields.drivetrain = listingData.drivetrain;
       if (listingData.engine) obsFields.engine_size = listingData.engine;
-      writeObservation(supabase, {
+      writeObservation(supabase, { writer: "import-classiccars-listing",
         vehicleId,
         source: { platform: "classiccars-com", url: listingUrl, trustScore: 0.65 },
         fields: obsFields,

@@ -197,7 +197,6 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
 
   return (
     <div className="card">
-      <div className="card-header">Auction history</div>
       <div className="card-body">
         {historyUnavailable && <p role="status">Some auction source history could not be read.</p>}
         {historyCapped && <p role="status">Showing qualified results from the latest 50 retained listing captures. Older history may exist.</p>}
@@ -233,6 +232,11 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
           const isActive = statusStr === 'active' || statusStr === 'live';
           const isScheduled = ['pending', 'upcoming', 'scheduled'].includes(statusStr);
           const isSold = statusStr === 'sold';
+          // The same auction close can populate both fields. Collapse only within
+          // this lot. Even equal amounts from different sales belong separately.
+          const repeatsClose = isSold &&
+            Number.isFinite(Number(listing.final_price)) && Number(listing.final_price) > 0 &&
+            Number(listing.current_price) === Number(listing.final_price);
           // The canonical price currency is nullable (unknown), never a platform-based USD default.
           const currency = [listing.currency_code, listing.metadata?.currency_code, listing.metadata?.currency]
             .map(recordedCurrency).find(value => value != null) ?? null;
@@ -285,7 +289,7 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
                     color: 'var(--surface-elevated)', fontSize: '11px',
                     fontWeight: 700
                   }}>
-                    {listing.event_status.toUpperCase().replace('_', ' ')}
+                    {statusStr === 'reserve_not_met' ? 'ENDED' : listing.event_status.toUpperCase().replace(/_/g, ' ')}
                   </div>
                   {reserveNotMet && (
                     <div style={{
@@ -327,10 +331,10 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
 
               {/* Stats */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '12px', marginBottom: '8px' }}>
-                {listing.current_price !== null && listing.current_price !== undefined && (
+                {!repeatsClose && listing.current_price !== null && listing.current_price !== undefined && (
                   <div>
                     <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '2px' }}>
-                      {currency ? (reserveNotMet ? 'High Bid' : 'Current Bid') : 'Recorded amount'}
+                      {reserveNotMet ? 'High Bid' : currency ? 'Current Bid' : 'Recorded amount'}
                     </div>
                     <div style={{ fontSize: '15px', fontWeight: 700 }}>
                       {recordedAmount(listing.current_price, currency)}

@@ -2,7 +2,7 @@
 //
 // The welcome runs once, before sign-in, on a fresh install. It never shows to a signed-in
 // user, never while exploring signed out, and never in UI-test / fixture launches. The flag
-// flips when the person leaves the welcome ("Look around first") or ends up signed in by any
+// flips when the person leaves the welcome ("View market") or ends up signed in by any
 // route (Apple, email), so signing out later lands on the plain sign-in screen, not the tour.
 
 import Foundation

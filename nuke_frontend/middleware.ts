@@ -32,6 +32,7 @@ import { isPublicMarketSource } from './src/lib/publicMarketSources';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
 import { buildVehicleReport } from './src/lib/vehicleReport';
+import { publicVehicleRow } from './src/lib/redactContact';
 
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
@@ -48,7 +49,7 @@ const VEHICLE_SELECT = [
   'id', 'vin', 'year', 'make', 'model', 'trim', 'series', 'body_style',
   'engine_type', 'transmission', 'drivetrain', 'color', 'interior_color',
   'mileage', 'sale_price', 'description', 'primary_image_url', 'image_count',
-  'city', 'state', 'status', 'data_quality_score', 'listing_url',
+  'city', 'state', 'listing_location', 'status', 'data_quality_score', 'listing_url',
   'nuke_estimate', 'created_at', 'updated_at',
 ].join(',');
 
@@ -100,7 +101,7 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows[0] ?? null };
+    return { ok: true, value: rows[0] ? publicVehicleRow(rows[0]) : null };
   } catch {
     return { ok: false, status: null };
   }
@@ -108,10 +109,24 @@ async function fetchVehicle(vehicleId: string): Promise<Read<Record<string, unkn
 
 
 
-/** Sold events for a vehicle already known to be public. Null value means the read failed. */
-async function fetchVehicleEvents(vehicleId: string): Promise<Read<Record<string, unknown>[] | null>> {
-  const select = 'id,source_platform,source_url,event_status,ended_at,final_price,currency_code,fx_to_usd,sold_at,price_verification,sale_truth_role';
-  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicle_events?vehicle_id=eq.${vehicleId}&event_status=eq.sold&final_price=gt.0&select=${select}&order=sold_at.desc.nullslast&limit=20`;
+type EventRows = Record<string, unknown>[];
+type VehicleEventRows = { sold: EventRows; listing: EventRows };
+
+const SOLD_SELECT = 'id,source_platform,source_url,event_status,ended_at,final_price,currency_code,fx_to_usd,sold_at,price_verification,sale_truth_role';
+const LISTING_SELECT = 'id,source_platform,source_url,event_status,buy_now_price,currency_code,started_at,created_at,metadata';
+// Named because a second path between the two tables would make an unnamed embed ambiguous, which PostgREST refuses.
+const EVENTS_OF_VEHICLE = 'vehicle_events!vehicle_events_vehicle_id_fkey';
+
+/**
+ * A public vehicle's event rows in one request: its sold events, and its listing events (the rows the vehicle page
+ * reads its current-listing facts from: asking price, platform, posted date). Each part keeps its own filter, order
+ * and limit. The two arrive or fail together; on a failed read the page says so for sales and omits the listing.
+ */
+async function fetchVehicleEvents(vehicleId: string): Promise<Read<VehicleEventRows>> {
+  const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true`
+    + `&select=sold:${EVENTS_OF_VEHICLE}(${SOLD_SELECT}),listing:${EVENTS_OF_VEHICLE}(${LISTING_SELECT})`
+    + '&sold.event_status=eq.sold&sold.final_price=gt.0&sold.order=sold_at.desc.nullslast&sold.limit=20'
+    + '&listing.event_type=eq.listing&listing.order=created_at.desc&listing.limit=5';
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 4000);
@@ -127,7 +142,10 @@ async function fetchVehicleEvents(vehicleId: string): Promise<Read<Record<string
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows };
+    if (rows.length === 0) return { ok: true, value: { sold: [], listing: [] } };
+    const { sold, listing } = (rows[0] ?? {}) as Partial<VehicleEventRows>;
+    if (!Array.isArray(sold) || !Array.isArray(listing)) return { ok: false, status: null };
+    return { ok: true, value: { sold, listing } };
   } catch {
     return { ok: false, status: null };
   }
@@ -146,8 +164,9 @@ type SourceLine = {
   population: number | null; method: string | null; confidence: number | null; populationAt: string | null;
 };
 type Board = { asOf: string; lines: SourceLine[] } | null;
-// Why the last board read returned nothing, sent as x-nuke-board so a failed read is diagnosable from outside.
-let boardStatus = 'unread';
+// Keep diagnostics with the response. Another request in this instance
+// may be reading the board for a different page with a longer deadline.
+type BoardRead = { board: Board; status: string };
 
 function numOrNull(x: unknown): number | null {
   const n = typeof x === 'number' ? x : typeof x === 'string' ? Number(x) : NaN;
@@ -156,11 +175,11 @@ function numOrNull(x: unknown): number | null {
 function strOrNull(x: unknown): string | null { return typeof x === 'string' && x ? x : null; }
 
 /** The Sources board, decoded by column name (same contract as SourcesBoard.tsx). Null when the read fails. */
-async function fetchBoard(): Promise<Board> {
-  if (!SUPABASE_URL || !SUPABASE_ANON) { boardStatus = !SUPABASE_URL ? 'no-url' : 'no-anon-key'; return null; }
+async function fetchBoard(timeout = 4000): Promise<BoardRead> {
+  if (!SUPABASE_URL || !SUPABASE_ANON) return { board: null, status: !SUPABASE_URL ? 'no-url' : 'no-anon-key' };
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeout);
   try {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 4000);
     const resp = await fetch(`${SUPABASE_URL}/rest/v1/rpc/market_sources_read`, {
       method: 'POST',
       // A publishable key (sb_publishable_...) is accepted in apikey only; a Bearer token must be a JWT.
@@ -171,10 +190,9 @@ async function fetchBoard(): Promise<Board> {
       body: '{}',
       signal: ctl.signal,
     });
-    clearTimeout(timer);
-    if (!resp.ok) { boardStatus = `http-${resp.status}`; return null; }
+    if (!resp.ok) return { board: null, status: `http-${resp.status}` };
     const v = await resp.json() as { as_of?: unknown; columns?: unknown; rows?: unknown };
-    if (typeof v.as_of !== 'string' || !Array.isArray(v.columns) || !Array.isArray(v.rows)) { boardStatus = 'unexpected-shape'; return null; }
+    if (typeof v.as_of !== 'string' || !Array.isArray(v.columns) || !Array.isArray(v.rows)) return { board: null, status: 'unexpected-shape' };
     const at = (c: string) => (v.columns as unknown[]).indexOf(c);
     const lines: SourceLine[] = [];
     for (const r of v.rows as unknown[][]) {
@@ -197,14 +215,30 @@ async function fetchBoard(): Promise<Board> {
       });
     }
     lines.sort((a, b) => (b.held ?? 0) - (a.held ?? 0));
-    boardStatus = 'ok';
-    return { asOf: v.as_of, lines };
-  } catch (e) {
-    boardStatus = e instanceof Error && e.name === 'AbortError' ? 'timeout' : 'fetch-error';
-    return null;
+    return { board: { asOf: v.as_of, lines }, status: 'ok' };
+  } catch {
+    return { board: null, status: ctl.signal.aborted ? 'timeout' : 'fetch-error' };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
+// Source coverage is supplementary to the homepage. Serve the HTML
+// promptly even when the board is down. Reuse only the public, filtered
+// result within a warm instance and leave its original read date intact.
+type HomeBoard = { until: number; read: Promise<BoardRead>; settled: boolean };
+let homeBoard: HomeBoard | undefined;
+function readHomeBoard() {
+  const now = Date.now();
+  if (homeBoard && now < homeBoard.until) return homeBoard;
+  const entry = { until: now + 15_000, read: fetchBoard(800), settled: false };
+  homeBoard = entry;
+  void entry.read.then(result => {
+    entry.settled = true;
+    if (result.board) entry.until = now + 300_000;
+  });
+  return entry;
+}
 
 async function fetchEvidence(origin: string) {
   try {
@@ -283,7 +317,7 @@ function faceBody(page: FacePage, b: Board): string {
     '<li><a href="https://nuke.ag/market">Market</a> · <a href="https://nuke.ag/journal">Journal</a> · <a href="https://nuke.ag/cohort">Cohorts</a> · <a href="https://nuke.ag/valuation">Recorded sale prices</a> · <a href="https://nuke.ag/mcp-advisor">Asset Advisor MCP</a> · <a href="https://nuke.ag/use">Use cases</a> · <a href="https://nuke.ag/developers">Developers</a> · <a href="https://nuke.ag/about">About</a> · <a href="https://nuke.ag/methodology">Methodology</a> · <a href="https://nuke.ag/grades">Grades</a> · <a href="https://nuke.ag/sources">Sources</a> · <a href="https://nuke.ag/api/docs">API docs</a> · <a href="https://nuke.ag/compare">Compare</a></li></ul></main>';
 }
 
-function injectFace(html: string, page: FacePage, b: Board): string {
+function faceShell(html: string, page: FacePage): string {
   const t = escapeHtml(page.title);
   const d = escapeHtml(page.lead.slice(0, 300));
   const url = `https://nuke.ag${page.path === '/' ? '' : page.path}`;
@@ -295,8 +329,50 @@ function injectFace(html: string, page: FacePage, b: Board): string {
   html = html.replace(/<meta name="twitter:title" content="[^"]*"\s*\/>/, `<meta name="twitter:title" content="${t}" />`);
   html = html.replace(/<meta name="twitter:description" content="[^"]*"\s*\/>/, `<meta name="twitter:description" content="${d}" />`);
   html = html.replace(/<link rel="canonical" href="[^"]*"\s*\/>/, `<link rel="canonical" href="${url}" />`);
-  // React's createRoot replaces everything inside #root on mount, so people see the app and readers without JS see this.
-  return html.replace('<div id="root"></div>', `<div id="root">${faceBody(page, b)}</div>`);
+  return html;
+}
+
+const EMPTY_ROOT = '<div id="root"></div>';
+const HTML_TYPE = 'text/html; charset=utf-8';
+
+// Only the readable text inside #root needs the source counts. Let the browser
+// run the opening script and download the app while that same read finishes.
+async function publicFace(request: Request, page: FacePage): Promise<Response> {
+  const home = page.path === '/' ? readHomeBoard() : null;
+  const board = home?.read ?? (page.withBoard ? fetchBoard() : null);
+  const html = faceShell(await getBaseHtml(request.url), page);
+  const root = html.indexOf(EMPTY_ROOT);
+  const content = (read: BoardRead | null) => `<div id="root">${faceBody(page, read?.board ?? null)}</div>`;
+
+  if (home && !home.settled && root > 0 && request.method === 'GET' && request.headers.get('sec-fetch-mode') === 'navigate') {
+    const encoder = new TextEncoder();
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(html.slice(0, root)));
+      },
+      async pull(controller) {
+        const read = await home.read;
+        if (cancelled) return;
+        controller.enqueue(encoder.encode(content(read) + html.slice(root + EMPTY_ROOT.length)));
+        controller.close();
+      },
+      // Other visitors may be waiting on the same board.
+      cancel() { cancelled = true; },
+    });
+    return new Response(stream, {
+      headers: { 'Content-Type': HTML_TYPE, 'Cache-Control': 'no-store', 'x-nuke-board': 'streaming' },
+    });
+  }
+
+  const read = await board;
+  return new Response(html.replace(EMPTY_ROOT, () => content(read)), {
+    headers: {
+      'Content-Type': HTML_TYPE,
+      'Cache-Control': home && !read?.board ? 'no-store' : FACE_CACHE,
+      'x-nuke-board': read?.status ?? 'not-needed',
+    },
+  });
 }
 
 function llmsTxt(b: Board): string {
@@ -526,8 +602,15 @@ async function getBaseHtml(requestUrl: string): Promise<string> {
 
 // ── Inject vehicle data into HTML ────────────────────────────────────────────
 
-function injectVehicleData(html: string, v: Record<string, unknown>, sales: Record<string, unknown>[] | null, terminal: unknown): string {
-  const page = buildVehicleReport(v, sales, terminal);
+function injectVehicleData(
+  html: string,
+  v: Record<string, unknown>,
+  sales: Record<string, unknown>[] | null,
+  terminal: unknown,
+  listing: Record<string, unknown>[] | null = null,
+  images: Record<string, unknown>[] | null = null,
+): string {
+  const page = buildVehicleReport(v, sales, terminal, listing, images);
   if (!page) return html;
   html = injectPage(html, page);
   const vehicleDataScript = `<script type="application/json" id="vehicle-data">${JSON.stringify(v)}</script>`;
@@ -574,17 +657,13 @@ export default async function middleware(request: Request): Promise<Response | u
 
   // ── /llms.txt and the readable public pages ──
   if (url.pathname === '/llms.txt') {
-    return new Response(llmsTxt(await fetchBoard()), {
-      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': FACE_CACHE, 'Access-Control-Allow-Origin': '*', 'x-nuke-board': boardStatus },
+    const read = await fetchBoard();
+    return new Response(llmsTxt(read.board), {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': FACE_CACHE, 'Access-Control-Allow-Origin': '*', 'x-nuke-board': read.status },
     });
   }
   const face = FACE[url.pathname.length > 1 ? url.pathname.replace(/\/$/, '') : url.pathname];
-  if (face) {
-    const [html, board] = await Promise.all([getBaseHtml(request.url), face.withBoard ? fetchBoard() : Promise.resolve(null)]);
-    return new Response(injectFace(html, face, board), {
-      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': FACE_CACHE, 'x-nuke-board': face.withBoard ? boardStatus : 'not-needed' },
-    });
-  }
+  if (face) return publicFace(request, face);
 
   const product = productFace(url.pathname) ?? buildUseCaseFace(url.pathname);
   if (product) {
@@ -602,19 +681,19 @@ export default async function middleware(request: Request): Promise<Response | u
     const accept = request.headers.get('Accept') || '';
     if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
     const origin = new URL(request.url).origin;
-    const [html, evidence, board] = await Promise.all([
+    const [html, evidence, read] = await Promise.all([
       getBaseHtml(request.url),
       trustPath === '/about' || trustPath === '/grades' ? fetchEvidence(origin) : Promise.resolve(null),
       trustPath === '/sources' ? fetchBoard() : Promise.resolve(null),
     ]);
     if (!html) return undefined;
-    const page = trustFace(trustPath, { evidence, board });
+    const page = trustFace(trustPath, { evidence, board: read?.board ?? null });
     if (!page) return undefined;
     return new Response(injectPage(html, page), {
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': FACE_CACHE,
-        ...(trustPath === '/sources' ? { 'x-nuke-board': boardStatus } : {}),
+        ...(read ? { 'x-nuke-board': read.status } : {}),
       },
     });
   }
@@ -801,14 +880,25 @@ export default async function middleware(request: Request): Promise<Response | u
   const year = typeof vehicle.year === 'number' ? vehicle.year : Number(vehicle.year);
   const make = typeof vehicle.make === 'string' ? vehicle.make : '';
   const model = typeof vehicle.model === 'string' ? vehicle.model : '';
-  const [html, eventsRead, terminal] = await Promise.all([
+  const [html, eventsRead, imageRows, terminal] = await Promise.all([
     getBaseHtml(request.url),
     fetchVehicleEvents(String(vehicle.id)),
+    // Gallery photos are read as anon on purpose: only photos the image
+    // policies show to anyone are rendered. The primary photo comes from the
+    // vehicles row itself, as it already did for the page's preview image.
+    anonRows(`vehicle_images?vehicle_id=eq.${vehicleId}&select=image_url,position&order=position.asc&limit=12`, 2500),
     vehicle.year != null && Number.isFinite(year) && make && model
       ? readPublicYear(make, model, year)
       : Promise.resolve(null),
   ]);
-  const pageHtml = injectVehicleData(html, vehicle, eventsRead.ok ? eventsRead.value : null, terminal);
+  const pageHtml = injectVehicleData(
+    html,
+    vehicle,
+    eventsRead.ok ? eventsRead.value.sold : null,
+    terminal,
+    eventsRead.ok ? eventsRead.value.listing : null,
+    imageRows,
+  );
 
   return new Response(pageHtml, {
     headers: {

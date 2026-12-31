@@ -179,3 +179,4 @@ SELECT pg_temp.engine_ok('engine_type canonical remains separate',
     WHERE x->>'field'='engine_type' AND x->>'value'='V8'));
 ROLLBACK;
 SELECT 'PASS: existing listing contracts plus listed-engine kinds/source/clock/conflict/privacy/role controls' result;
+\ir fixtures/listing_ownership_question.sql

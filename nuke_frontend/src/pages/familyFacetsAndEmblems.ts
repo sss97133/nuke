@@ -1,3 +1,5 @@
+import { isGmTruckBrand } from './market/gmTruckBrands';
+export { isGmTruckBrand } from './market/gmTruckBrands';
 import type { TreemapNode } from './HomePage';
 import type { Sale as FamilySalePoint } from './market/FamilySalesChart';
 
@@ -1112,10 +1114,6 @@ export function isPickupFamilyLabel(familyLabel: string | null | undefined): boo
   if (!familyLabel) return false;
   const label = familyLabel.trim().toLowerCase();
   return PICKUP_FAMILIES.has(label) || PICKUP_FAMILIES.has(label.replace(/[-\s]*(?:pickup|truck)$/, '').trim());
-}
-
-export function isGmTruckBrand(make: string | null | undefined): boolean {
-  return /^(chevrolet|gmc)$/i.test(make?.trim() ?? '');
 }
 
 /**

@@ -29,7 +29,15 @@ final class SiteStore: ObservableObject {
     @Published private(set) var sites: [Site]
 
     private static let key = "confirmedSites"
+
+    /// The confirmed sites as stored on this phone, read without creating the store: `shared` pulls server sites
+    /// and geocodes on first use, and a read-only screen (Photo days) must start no request.
+    nonisolated static func storedSites(_ defaults: UserDefaults = .standard) -> [Site] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([Site].self, from: data)) ?? []
+    }
     private let defaults = UserDefaults.standard
+    private let serverSites = OncePerAccount()
 
     private init() {
         if let data = defaults.data(forKey: Self.key),
@@ -47,8 +55,16 @@ final class SiteStore: ObservableObject {
     /// Pull user_sites from the server and merge into the local store.
     /// Dedupes by lat/lon proximity (within 50 m) so a fresh install doesn't
     /// re-add sites the user already has locally.
+    /// The launch and the first sync both ask; the account's rows are read once per start (`OncePerAccount`).
     func fetchAndMergeServerSites() async {
-        let remote = await SupabaseService.fetchUserSites()
+        await serverSites.run(account: SupabaseService.currentUserId) { [self] in
+            guard let remote = await SupabaseService.fetchUserSites() else { return false }
+            merge(remote)
+            return true
+        }
+    }
+
+    private func merge(_ remote: [Site]) {
         guard !remote.isEmpty else { return }
         var changed = false
         for candidate in remote {
@@ -154,5 +170,23 @@ enum Geo {
             + cos(lat1 * .pi / 180) * cos(lat2 * .pi / 180)
             * sin(dLon / 2) * sin(dLon / 2)
         return r * 2 * atan2(sqrt(a), sqrt(1 - a))
+    }
+}
+
+/// Work done once per start for each account. A caller that arrives while it runs waits for it; work that failed, or
+/// ran with no account signed in, is done again at the next call.
+@MainActor
+final class OncePerAccount {
+    private var done: String?
+    private var running: (account: String?, task: Task<Bool, Never>)?
+
+    func run(account: String?, _ work: @escaping @MainActor () async -> Bool) async {
+        if let account, account == done { return }
+        if let running, running.account == account { _ = await running.task.value; return }
+        let task = Task { await work() }
+        running = (account, task)
+        let finished = await task.value
+        if running?.task == task { running = nil }
+        if finished, let account { done = account }
     }
 }

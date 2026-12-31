@@ -10,11 +10,13 @@
 
 import { useEffect, useMemo, useState, useRef, type CSSProperties } from 'react';
 import { supabase } from '../../lib/supabase';
+import { readVehicleDescriptions, type VehicleDescription } from '../../lib/vehicleDescriptions';
 import { useViewHistory } from '../../hooks/useViewHistory';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { usePopup } from '../../components/popups/usePopup';
 import { VehiclePopup } from '../../components/popups/VehiclePopup';
 import type { FeedVehicle } from '../types/feed';
+import { rowSaysSold } from '../../lib/market/saleAmount';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -27,6 +29,8 @@ interface RecentVehicleMini {
   model: string | null;
   primary_image_url: string | null;
   sale_price: number | null;
+  sale_status?: string | null;
+  auction_outcome?: string | null;
   display_price: number | null;
   mileage: number | null;
   transmission: string | null;
@@ -162,16 +166,17 @@ export function RecentlyViewed({ limit = 20 }: RecentlyViewedProps) {
     let cancelled = false;
 
     async function fetchVehicles() {
-      const { data } = await supabase
+      const ids = recentIds.slice(0, limit);
+      const [{ data }, descriptions] = await Promise.all([supabase
         .from('vehicles')
-        .select('id, year, make, model, primary_image_url, sale_price, asking_price, mileage, transmission, body_style, vin, discovery_source, discovery_url, description')
-        .in('id', recentIds.slice(0, limit));
+        .select('id, year, make, model, primary_image_url, sale_price, sale_status, auction_outcome, asking_price, mileage, transmission, body_style, vin, discovery_source, discovery_url')
+        .in('id', ids), readVehicleDescriptions(ids).catch(() => new Map<string, VehicleDescription>())]);
 
       if (cancelled || !data) return;
 
       // Sort results to match the recentIds order (most recent first)
       const idOrder = new Map(recentIds.map((id, i) => [id, i]));
-      const sorted = (data as RecentVehicleMini[]).sort(
+      const sorted = data.map(v => ({ ...v, description: descriptions.get(v.id)?.description ?? null }) as RecentVehicleMini).sort(
         (a, b) => (idOrder.get(a.id) ?? 999) - (idOrder.get(b.id) ?? 999),
       );
 
@@ -206,7 +211,7 @@ export function RecentlyViewed({ limit = 20 }: RecentlyViewedProps) {
       make: v.make,
       model: v.model,
       display_price: v.display_price,
-      price_source: v.sale_price ? 'sale' : 'none',
+      price_source: rowSaysSold(v) ? 'sale' : 'none',
       is_for_sale: false,
       thumbnail_url: v.primary_image_url,
       mileage: v.mileage,

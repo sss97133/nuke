@@ -76,7 +76,7 @@ extension TradingCardFrame {
         case .tech: return every.union(specs).union([.figure, .engagement, .specs])
         case .house: return every.union(specs)
         case .arcane: return every.union(specs).union([.mana, .type, .pt, .engagement])
-        case .graded: return every.union(specs)
+        case .graded: return specs.union([.state, .name, .art, .move, .move2, .source, .set, .make, .imprint, .engagement])
         }
     }
 }
@@ -116,34 +116,19 @@ enum CardStatePick {
     }
 }
 
-/// card_state_marks, read once per launch like card_frame_zones. `current` is the table's rows once read, else the
+/// card_state_marks, read once per launch like card_frame_zones. `load` is the table's rows once read, else the
 /// built-in copy of the same rows (a failed or empty read never replaces it, and is never cached as the table).
 @MainActor
 enum CardStateMarks {
-    private(set) static var table: [CardStateMark]?
-    private static var loading: Task<[CardStateMark], Never>?
-    /// When the last read failed or came back empty: no card asks again for ten minutes (the built-in rows print).
-    private static var missedAt: Date?
-
-    static var current: [CardStateMark] { table ?? builtIn }
-
-    static func load() async -> [CardStateMark] {
-        if let table { return table }
-        if let missedAt, Date().timeIntervalSince(missedAt) < 600 { return builtIn }
-        if let loading { return await loading.value }
-        let t = Task { () -> [CardStateMark] in
-            (try? await SupabaseService.client.from("card_state_marks")
-                .select("state_key,ord,label,symbol,rule,reader,reasoning")
-                .is("retired_at", value: nil)
-                .order("ord")
-                .execute().value) ?? []
-        }
-        loading = t
-        let rows = await t.value
-        loading = nil
-        if rows.isEmpty { missedAt = Date() } else { table = rows; missedAt = nil }
-        return current
+    private static let read = CardSettingsRead<CardStateMark> {
+        try await SupabaseService.client.from("card_state_marks")
+            .select("state_key,ord,label,symbol,rule,reader,reasoning")
+            .is("retired_at", value: nil)
+            .order("ord")
+            .execute().value
     }
+
+    static func load() async -> [CardStateMark] { await read.rows() ?? builtIn }
 
     /// The mark for a key: the table's row, else the built-in row.
     nonisolated static func mark(_ key: String, in rows: [CardStateMark]) -> CardStateMark? {
@@ -308,12 +293,12 @@ extension CardKit {
 
     /// The venue's mark (NukeSourceLogo) at a line's height, its name when no mark is known or until it loads; a tap
     /// opens the source sheet. `prefix` prints before it ("Photo").
-    func sourceMark(height: CGFloat, prefix: String? = nil, uppercased: Bool = false) -> some View {
+    func sourceMark(height: CGFloat, on ground: ColorScheme, prefix: String? = nil, uppercased: Bool = false) -> some View {
         let name = print.item.source
         return zone("source", HStack(spacing: mm(0.6)) {
             if let prefix { Text(prefix).lineLimit(1) }
             if let url = print.item.sourceLogoURL {
-                NukeSourceLogo(url: url, name: name, height: mm(height), plainFallback: true, bare: true)
+                NukeSourceLogo(url: url, name: name, height: mm(height), maxWidth: mm(16), ground: ground)
             } else {
                 Text(uppercased ? name.uppercased() : name).lineLimit(1)
             }
@@ -326,17 +311,18 @@ extension CardKit {
     func makeMark(_ make: String, height: CGFloat, maxWidth: CGFloat) -> some View {
         // A make with no wordmark asset prints its name in the line's font: it shrinks to fit, never "Dat…".
         // The car's year picks the mark: a wordmark newer than the car is not printed on its card.
-        zone("make", MakeIdentityView(make: make, year: print.item.year, height: mm(height), maxWidth: mm(maxWidth),
+        zone("make", MakeIdentityView(make: print.makeName ?? make, year: print.item.year, height: mm(height), maxWidth: mm(maxWidth),
                                       artwork: identityArtwork?.make,
                                       allowsBundledFallback: identityArtwork?.allowsBundledMake ?? true)
-            .lineLimit(1).minimumScaleFactor(0.4))
+            .font(font(height * 0.85, .semibold)).lineLimit(1).minimumScaleFactor(0.4))
     }
 
     @ViewBuilder func modelName(_ title: String, height: CGFloat) -> some View {
         if let model = print.item.model, let mark = identityArtwork?.model {
             VehicleModelIdentityView(model: model, artwork: mark, height: mm(height), maxWidth: mm(29), title: title)
         } else {
-            Text(title)
+            // Preserve model codes, promote only an all-lowercase leading letter.
+            Text(title == title.lowercased() ? title.prefix(1).uppercased() + title.dropFirst() : title)
         }
     }
 

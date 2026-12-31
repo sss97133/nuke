@@ -673,7 +673,7 @@ Deno.serve(async (req) => {
           if (listing.exterior_color) obsFields.color = listing.exterior_color;
           if (listing.interior_color) obsFields.interior_color = listing.interior_color;
           if (listing.transmission) obsFields.transmission = listing.transmission;
-          writeObservation(supabase, {
+          writeObservation(supabase, { writer: "import-fb-marketplace",
             vehicleId: vehicle.id,
             source: { platform: "facebook_marketplace", url: listing.url, trustScore: 0.6 },
             fields: obsFields,

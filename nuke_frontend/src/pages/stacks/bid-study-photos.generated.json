@@ -1,0 +1,23 @@
+{
+  "method": "bid-study-listing-photos-v1",
+  "studyReadAt": "2026-10-08T05:29:01.516Z",
+  "checkedAt": "2026-12-16T10:05:13.967Z",
+  "photos": [
+    {
+      "id": "02f5373c-a9e2-4f64-9c2a-5a70eecae5ed",
+      "vehicleId": "a1822e64-79ec-4b47-97f2-ff39cfdec917",
+      "sourceUrl": "https://bringatrailer.com/listing/2011-land-rover-range-rover-27-2",
+      "end": "2022-06-30T20:23:50+00:00",
+      "imageId": "1378695d-cea1-4673-815b-0332cfc83688",
+      "imageUrl": "https://bringatrailer.com/wp-content/uploads/2022/05/2011_land-rover_range-rover_IMG_8576-3.jpg"
+    },
+    {
+      "id": "5d3946cc-00fd-4c55-bfba-907cf58563e8",
+      "vehicleId": "a1822e64-79ec-4b47-97f2-ff39cfdec917",
+      "sourceUrl": "https://bringatrailer.com/listing/2011-land-rover-range-rover-27",
+      "end": "2022-03-31T21:58:12+00:00",
+      "imageId": "cc2c26b2-1a4c-4b2d-8c0c-c59207f30958",
+      "imageUrl": "https://bringatrailer.com/wp-content/uploads/2022/03/IMG_3201-3.jpg"
+    }
+  ]
+}

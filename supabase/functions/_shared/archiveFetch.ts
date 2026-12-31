@@ -19,6 +19,7 @@ import { fetchPage, type FetchOptions as DirectFetchOptions } from "./hybridFetc
 import { firecrawlScrape, type FirecrawlScrapeResult } from "./firecrawl.ts";
 import { parseQualifiedBaTSale } from "./batParser.ts";
 import { projectSecretKey } from "./supabaseKeys.ts";
+import { decodeSnapshotStorageBytes, decodeSnapshotStorageText } from "./snapshotStorageBody.ts";
 
 /** Remove NUL characters, which Postgres text columns cannot store. */
 export function stripNul(s: string | null | undefined): string | null {
@@ -183,7 +184,7 @@ async function readRetainedCapture(supabase: any, input: {
       || path.split("/").some((part: string) => part === "." || part === "..")) return unavailable("storage_locator_invalid");
     const stored = await supabase.storage.from("listing-snapshots").download(path);
     if (stored.error || !stored.data || stored.data.size > 2_097_152) return unavailable("storage_body_unavailable");
-    body = await stored.data.text();
+    body = await decodeSnapshotStorageText(stored.data, path);
   }
   if (typeof body !== "string" || !body) return unavailable("body_unavailable");
   if (new TextEncoder().encode(body).byteLength > 2_097_152 || await sha256(body) !== hash)
@@ -342,7 +343,7 @@ export async function archiveFetch(
             const { data: blob } = await supabase.storage
               .from("listing-snapshots")
               .download(cached.html_storage_path);
-            if (blob) cachedHtml = await blob.text();
+            if (blob) cachedHtml = await decodeSnapshotStorageText(blob, cached.html_storage_path);
           } catch (_) { /* storage read failed, fall through to re-fetch */ }
         }
         if (!cachedMarkdown && cached.markdown_storage_path) {
@@ -350,7 +351,7 @@ export async function archiveFetch(
             const { data: blob } = await supabase.storage
               .from("listing-snapshots")
               .download(cached.markdown_storage_path);
-            if (blob) cachedMarkdown = await blob.text();
+            if (blob) cachedMarkdown = await decodeSnapshotStorageText(blob, cached.markdown_storage_path);
           } catch (_) { /* non-fatal */ }
         }
 
@@ -563,7 +564,7 @@ export async function readArchivedPage(
       const { data: blob } = await supabase.storage
         .from("listing-snapshots")
         .download(data.html_storage_path);
-      if (blob) html = await blob.text();
+      if (blob) html = await decodeSnapshotStorageText(blob, data.html_storage_path);
     } catch (_) { /* storage read failed, return null */ }
   }
   if (!options?.htmlOnly && !markdown && data.markdown_storage_path) {
@@ -571,7 +572,7 @@ export async function readArchivedPage(
       const { data: blob } = await supabase.storage
         .from("listing-snapshots")
         .download(data.markdown_storage_path);
-      if (blob) markdown = await blob.text();
+      if (blob) markdown = await decodeSnapshotStorageText(blob, data.markdown_storage_path);
     } catch (_) { /* storage read failed, return null */ }
   }
 
@@ -666,7 +667,7 @@ export async function readPinnedArchivedPage(
       const { data: blob, error: storageError } = await supabase.storage.from("listing-snapshots").download(s.html_storage_path);
       if (storageError || !blob) return refuse("storage_body_unavailable");
       if (blob.size > 2097152) return refuse("source_body_over_limit");
-      bytes = new Uint8Array(await blob.arrayBuffer());
+      bytes = await decodeSnapshotStorageBytes(blob, s.html_storage_path, s.metadata);
       bodySource = "protected_storage";
     } else return refuse("source_body_unavailable");
     if (bytes.byteLength > 2097152) return refuse("source_body_over_limit");
@@ -762,13 +763,13 @@ export async function readArchivedHistory(
     if (!html && r.html_storage_path) {
       try {
         const { data: blob } = await supabase.storage.from("listing-snapshots").download(r.html_storage_path);
-        if (blob) html = await blob.text();
+        if (blob) html = await decodeSnapshotStorageText(blob, r.html_storage_path);
       } catch (_) {}
     }
     if (!markdown && r.markdown_storage_path) {
       try {
         const { data: blob } = await supabase.storage.from("listing-snapshots").download(r.markdown_storage_path);
-        if (blob) markdown = await blob.text();
+        if (blob) markdown = await decodeSnapshotStorageText(blob, r.markdown_storage_path);
       } catch (_) {}
     }
 

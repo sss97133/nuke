@@ -1,5 +1,6 @@
 // Run: deno test supabase/functions/extract-rmsothebys/
 // saveVehicle through a stub PostgREST client and stand-in writers that record what they are asked to do.
+import { fakeVehicleDb } from "../_shared/fakeVehicleDb.ts";
 import { RM_PLATFORM, saveVehicle, type ExtractedVehicle, type SaveDeps } from './saveVehicle.ts';
 import { normalizeSource } from '../_shared/normalizeVehicle.ts';
 
@@ -306,4 +307,28 @@ Deno.test('the same car on a resolved vehicle still lands', async () => {
   const res = await saveVehicle(client, lot(), d);
   equal((res as any).vehicleId, 'v-same');
   equal(calls.some((c) => c.table === 'vehicles' && c.op === 'update'), true);
+});
+
+Deno.test('the lot resolves to a deleted vehicle: refused and filed, nothing written; a merged one answers with its keeper', async () => {
+  const dead = 'dead-1', keeper = 'keeper-1';
+  const gone = fakeVehicleDb([{ id: dead, discovery_url: lot().url, deleted_at: '2026-03-10T00:00:00Z' }]);
+  const a = deps({ resolved: dead });
+  const res = await saveVehicle(gone.client, lot(), a.d) as { skipped: string; vehicleId: string };
+  equal([res.skipped, res.vehicleId], ['deleted_vehicle', dead]);
+  equal([gone.writes.length, a.events.length, a.observations.length], [0, 0, 0]);
+  equal(gone.revisions().map((r) => r.p_detail.reason), ['lot_on_deleted_vehicle']);
+
+  const merged = fakeVehicleDb([{ id: dead, status: 'merged', merged_into_vehicle_id: keeper, deleted_at: '2026-03-10T00:00:00Z' }, { id: keeper, year: 1954, make: 'Buick', model: 'Skylark' }],
+    { terminals: { [dead]: keeper } });
+  const b = deps({ resolved: dead });
+  equal((await saveVehicle(merged.client, lot(), b.d) as { vehicleId: string }).vehicleId, keeper);
+  equal(b.events.map((e) => e.vehicle_id), [keeper]);
+  equal(merged.touching(dead), []);
+});
+
+Deno.test('the resolver names a deleted vehicle but a live one has the listing url: the live one is used', async () => {
+  const db = fakeVehicleDb([{ id: 'dead-1', deleted_at: '2026-03-10T00:00:00Z' }, { id: 'live-1', listing_url: URL_SLASH, year: 1954, make: 'Buick', model: 'Skylark' }]);
+  const { d } = deps({ resolved: 'dead-1' });
+  equal((await saveVehicle(db.client, lot(), d) as { vehicleId: string }).vehicleId, 'live-1');
+  equal(db.revisions(), []);
 });

@@ -55,6 +55,7 @@ export const OdometerBadge: React.FC<OdometerBadgeProps> = ({
           </span>
         ))}
       </span>
+      <span className="odometer-badge__unit" aria-hidden="true">mi</span>
     </span>
   );
 };

@@ -108,7 +108,8 @@ enum SupabaseService {
             // runtime reportIssue warning. SessionStore already tolerates an expired
             // session, so no isExpired gating is needed here.
             options: SupabaseClientOptions(
-                auth: SupabaseClientOptions.AuthOptions(emitLocalSessionAsInitialSession: true)
+                auth: SupabaseClientOptions.AuthOptions(emitLocalSessionAsInitialSession: true),
+                global: .init(session: LibraryPhotoGuard.session)
             )
         )
     }()
@@ -233,8 +234,8 @@ enum SupabaseService {
 
     /// Fetch the signed-in user's confirmed sites from the server.
     /// RLS scopes the SELECT to the current user — no explicit user_id filter needed.
-    /// Returns [] on error (caller merges into local store silently).
-    static func fetchUserSites() async -> [Site] {
+    /// Returns nil on error: the caller keeps its local store and may ask again.
+    static func fetchUserSites() async -> [Site]? {
         do {
             struct ServerSiteRow: Decodable {
                 let name: String
@@ -250,7 +251,7 @@ enum SupabaseService {
             return rows.map { Site(name: $0.name, latitude: $0.lat, longitude: $0.lon, radiusMeters: Double($0.radius_m)) }
         } catch {
             NSLog("NukeCapture: fetchUserSites failed: %@", String(describing: error))
-            return []
+            return nil
         }
     }
 
@@ -416,7 +417,7 @@ enum SupabaseService {
     /// marks a photo "checked" only on a non-nil result, so offline never burns a check.
     static func fetchCloudVerdicts(forLocalIdentifiers ids: [String]) async -> [CloudVerdict]? {
         guard !ids.isEmpty else { return [] }
-        guard currentUserId != nil else { return nil }
+        guard currentUserId != nil, await PhotoSharing.shared.allowsLibrary() else { return nil }
         do {
             return try await client
                 .rpc("get_owner_image_verdicts", params: ["p_uuids": ids])
@@ -707,9 +708,7 @@ enum SupabaseService {
         return true
     }
 
-    /// Both paths need one matching receipt from the signed-in uploader's RLS-visible rows.
-    static func insertImageRow(_ staged: VehicleImageRow, using client: SupabaseClient = client,
-                               currentUser: () -> String? = { currentUserId }) async throws {
+    private static func validatedImageRow(_ staged: VehicleImageRow, using client: SupabaseClient) throws -> VehicleImageRow {
         let row = try staged.identified()
         guard row.source == Config.sourceTag, !row.exif_data.uuid.isEmpty, !row.is_external,
               row.exif_data.synced_by == Config.syncedByTag else { throw ImageLandingError.invalidSource }
@@ -724,6 +723,36 @@ enum SupabaseService {
             guard row.image_url.isEmpty, row.storage_path == nil, row.ai_processing_status == "skipped",
                   row.is_sensitive == true else { throw ImageLandingError.invalidSource }
         }
+        return row
+    }
+
+    /// Storage succeeded, but suspension can lose several INSERT responses at once. A single
+    /// RLS read can recover their exact receipts. Pre-ID items still need the legacy check.
+    static func confirmedStoredUploads(_ items: [UploadItem], userID: String, using client: SupabaseClient = client,
+                                       currentUser: () -> String? = { currentUserId }) async throws -> [UploadItem] {
+        guard currentUser() == userID else { throw ImageLandingError.accountChanged }
+        let staged = items.compactMap { item -> (UploadItem, VehicleImageRow, UUID)? in
+            guard item.state == .uploaded, item.userID == userID,
+                  let payload = try? item.stagedRow(), let id = payload.id,
+                  let row = try? validatedImageRow(payload, using: client) else { return nil }
+            return (item, row, id)
+        }
+        guard !staged.isEmpty else { return [] }
+        let rows = try await receipts(client.from("vehicle_images").select(ImageReceipt.fields)
+            .eq("user_id", value: userID).eq("source", value: Config.sourceTag)
+            .in("id", values: staged.map { $0.2.uuidString }))
+        guard currentUser() == userID else { throw ImageLandingError.accountChanged }
+        let byID = Dictionary(grouping: rows, by: \.id)
+        return staged.compactMap { item, row, id in
+            guard let matches = byID[id], matches.count == 1, matches[0].matches(row, legacy: false) else { return nil }
+            return item
+        }
+    }
+
+    /// Both paths need one matching receipt from the signed-in uploader's RLS-visible rows.
+    static func insertImageRow(_ staged: VehicleImageRow, using client: SupabaseClient = client,
+                               currentUser: () -> String? = { currentUserId }) async throws {
+        let row = try validatedImageRow(staged, using: client)
         func checkAccount() throws {
             guard currentUser() == row.user_id else { throw ImageLandingError.accountChanged }
         }

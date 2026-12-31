@@ -215,6 +215,22 @@ struct AskPosition: Decodable, Equatable {
         var last_on: String? = nil
         var as_of: String? = nil
 
+        /// The median uses the full source population. Rank can use one
+        /// fewer record, without identifying which offer was subtracted.
+        var askDistributionCount: Int? {
+            guard let by_source, n > 0, n < Int.max else { return nil }
+            var total = 0
+            for count in by_source.values {
+                guard count >= 0, count <= n + 1 - total else { return nil }
+                total += count
+            }
+            return total == n || total == n + 1 ? total : nil
+        }
+
+        /// A rank for a smaller pool cannot establish exclusion of this
+        /// particular offer. Keep the distribution and omit the rank.
+        var supportsAskRank: Bool { askDistributionCount == n }
+
         var yearSpan: String? {
             guard let yf = year_from, let yt = year_to else { return nil }
             if yf == yt { return String(yf) }
@@ -327,8 +343,16 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let event_id: String
     let vehicle_id: String?
     let source: String
+    let sourceSlug: String?
+    let tier: String?
+    /// The finds reader only supplies a seller claim witnessed on this exact eBay ad.
+    let sellerType: String?
+    let observationID: UUID?
     let url: String?
     let seen_at: String
+    var low_ask_until: String? = nil
+    var witnessed_at: String? = nil
+    var live_until: String? = nil
     var listed_at: String? = nil
     var posted_at: String? = nil
     let year: Int?
@@ -336,6 +360,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let model: String?
     let title: String?
     let ask: Double
+    let priceKind: String?
     var asking_price: Double? = nil
     let miles: Double?
     let odometer: String? // "broken" | "rolled_over" | "exempt"
@@ -343,6 +368,8 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let title_status: String?
     let image: String?
     let location: String?
+    var drivetrain: String? = nil
+    var transmission: String? = nil
     var city: String? = nil
     var region: String? = nil
     var taste: Int? = nil
@@ -353,10 +380,10 @@ struct AskRow: Decodable, Equatable, Identifiable {
     let position: AskPosition?
 
     private enum CodingKeys: String, CodingKey {
-        case event_id, vehicle_id, source, url, seen_at, first_seen_at, listed_at, posted_at
-        case year, make, model, title, ask, asking_price
+        case event_id, vehicle_id, source, source_slug, tier, seller_type, observation_id, url, seen_at, witnessed_at, live_until, low_ask_until, first_seen_at, listed_at, posted_at
+        case year, make, model, title, ask, asking_price, price_kind
         case miles, mileage, listing_mileage, read_miles
-        case odometer, condition, title_status, image, location, city, region, taste, in_band, position
+        case odometer, condition, title_status, image, location, city, region, taste, in_band, position, drivetrain, transmission
         case lat, lng
     }
 
@@ -365,6 +392,10 @@ struct AskRow: Decodable, Equatable, Identifiable {
         self.event_id = try c.decode(String.self, forKey: .event_id)
         self.vehicle_id = try? c.decodeIfPresent(String.self, forKey: .vehicle_id)
         self.source = (try? c.decode(String.self, forKey: .source)) ?? "classified"
+        self.sourceSlug = try? c.decodeIfPresent(String.self, forKey: .source_slug)
+        self.tier = try? c.decodeIfPresent(String.self, forKey: .tier)
+        self.sellerType = try? c.decodeIfPresent(String.self, forKey: .seller_type)
+        self.observationID = try? c.decodeIfPresent(UUID.self, forKey: .observation_id)
         self.url = try? c.decodeIfPresent(String.self, forKey: .url)
         self.listed_at = try? c.decodeIfPresent(String.self, forKey: .listed_at)
         self.posted_at = try? c.decodeIfPresent(String.self, forKey: .posted_at)
@@ -372,18 +403,24 @@ struct AskRow: Decodable, Equatable, Identifiable {
             ?? (try? c.decodeIfPresent(String.self, forKey: .seen_at))
             ?? ""
         self.seen_at = firstSeen
+        self.low_ask_until = try? c.decodeIfPresent(String.self, forKey: .low_ask_until)
+        self.witnessed_at = try? c.decodeIfPresent(String.self, forKey: .witnessed_at)
+        self.live_until = try? c.decodeIfPresent(String.self, forKey: .live_until)
         self.year = try? c.decodeIfPresent(Int.self, forKey: .year)
         self.make = try? c.decodeIfPresent(String.self, forKey: .make)
         self.model = try? c.decodeIfPresent(String.self, forKey: .model)
         self.title = try? c.decodeIfPresent(String.self, forKey: .title)
         let askVal = (try? c.decodeIfPresent(Double.self, forKey: .asking_price))
             ?? (try? c.decodeIfPresent(Double.self, forKey: .ask))
+        self.priceKind = try? c.decodeIfPresent(String.self, forKey: .price_kind)
         self.asking_price = askVal
         self.ask = askVal ?? 0
         self.miles = (try? c.decodeIfPresent(Double.self, forKey: .listing_mileage))
             ?? (try? c.decodeIfPresent(Double.self, forKey: .read_miles))
             ?? (try? c.decodeIfPresent(Double.self, forKey: .mileage))
             ?? (try? c.decodeIfPresent(Double.self, forKey: .miles))
+        self.drivetrain = try? c.decodeIfPresent(String.self, forKey: .drivetrain)
+        self.transmission = try? c.decodeIfPresent(String.self, forKey: .transmission)
         self.odometer = try? c.decodeIfPresent(String.self, forKey: .odometer)
         self.condition = try? c.decodeIfPresent(String.self, forKey: .condition)
         self.title_status = try? c.decodeIfPresent(String.self, forKey: .title_status)
@@ -416,19 +453,40 @@ struct AskRow: Decodable, Equatable, Identifiable {
         return "Classified listing"
     }
 
+    /// The reader binds the claim to this ad and observation. Reject partial or
+    /// malformed responses, including links outside the reader's eBay item grammar.
+    var privateEbayAd: Bool { sellerType == "private seller" && hasEbayObservation }
+    var dealerEbayAd: Bool { sellerType == "dealer" && hasEbayObservation }
+
+    private var hasEbayObservation: Bool {
+        guard source == "ebay_motors", observationID != nil,
+              let url, sourceLink != nil else { return false }
+        return url.wholeMatch(of: #/https://(www\.)?ebay\.com/itm/[0-9]+/#) != nil
+    }
+
     var sourceLink: URL? {
         CapturedListings.sourceLink(platform: source, value: url)
     }
 
-    /// Mirrors `listingFacts(row)` in `ClassifiedArrivals.tsx`:
+    /// A reported clock reading is not necessarily the distance travelled.
+    var odometerNote: String? {
+        switch odometer {
+        case "broken": return "odometer broken"
+        case "rolled_over":
+            guard let m = miles, m.isFinite, m > 0 else { return "odometer rolled over" }
+            return "\(m.formatted(.number.precision(.fractionLength(0)))) mi showing, rolled over"
+        case "exempt": return "mileage exempt"
+        default: return nil
+        }
+    }
+
     /// A broken odometer means the number on the clock is not the car's mileage; say so instead of showing the reading.
     var listingFacts: String {
         var parts: [String] = []
-        if odometer == "broken" {
-            parts.append("odometer broken")
-        } else if let m = miles, m > 0 {
-            let rolled = odometer == "rolled_over" ? ", rolled over" : ""
-            parts.append("\(Int(m.rounded()).formatted()) mi\(rolled)")
+        if let note = odometerNote {
+            parts.append(note)
+        } else if let m = miles, m.isFinite, m > 0 {
+            parts.append("\(m.formatted(.number.precision(.fractionLength(0)))) mi")
         }
         if let ts = title_status, !ts.isEmpty, ts != "clean" {
             parts.append("\(ts) title")
@@ -442,6 +500,7 @@ struct AskRow: Decodable, Equatable, Identifiable {
 
 struct AskPopulation: Decodable, Equatable {
     let listings: Int
+    let hasTotal: Bool
     var priced: Int? = nil
     var in_band: Int? = nil
     var keyed: Int? = nil
@@ -469,8 +528,8 @@ struct AskPopulation: Decodable, Equatable {
         self.positioned_asked = try? c.decodeIfPresent(Int.self, forKey: .positioned_asked)
         let asksCount = (try? c.decodeIfPresent(Int.self, forKey: .listings))
             ?? (try? c.decodeIfPresent(Int.self, forKey: .asks))
-            ?? 0
-        self.listings = asksCount
+        self.hasTotal = (asksCount ?? -1) >= 0
+        self.listings = asksCount ?? 0
         self.filtered = try? c.decodeIfPresent(Int.self, forKey: .filtered)
         self.with_position = (try? c.decodeIfPresent(Int.self, forKey: .with_position))
             ?? self.positioned_sold
@@ -494,6 +553,8 @@ struct AskPricePopulation: Decodable, Equatable {
 
 struct AskBoard: Decodable, Equatable {
     let as_of: String
+    let populationAsOf: String?
+    let pageReadable: Bool
     var since: String? = nil
     let window_hours: Int
     var matching: Int? = nil
@@ -511,7 +572,7 @@ struct AskBoard: Decodable, Equatable {
     var new_since: Int? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case as_of, since, window_hours, matching, newest_at, newest_seen_at
+        case as_of, population_as_of, since, window_hours, matching, newest_at, newest_seen_at
         case tier, sort, population, price_population, rows, asks, next, new_since
     }
 
@@ -519,7 +580,9 @@ struct AskBoard: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.as_of = (try? c.decode(String.self, forKey: .as_of)) ?? ""
         self.since = try? c.decodeIfPresent(String.self, forKey: .since)
-        self.window_hours = (try? c.decode(Int.self, forKey: .window_hours)) ?? 72
+        self.populationAsOf = try? c.decodeIfPresent(String.self, forKey: .population_as_of)
+        let hours = try? c.decode(Int.self, forKey: .window_hours)
+        self.window_hours = hours ?? 72
         self.matching = try? c.decodeIfPresent(Int.self, forKey: .matching)
         self.newest_at = try? c.decodeIfPresent(String.self, forKey: .newest_at)
         self.newest_seen_at = try? c.decodeIfPresent(String.self, forKey: .newest_seen_at)
@@ -527,14 +590,20 @@ struct AskBoard: Decodable, Equatable {
         self.sort = try? c.decodeIfPresent(String.self, forKey: .sort)
         self.population = try c.decode(AskPopulation.self, forKey: .population)
         self.price_population = try? c.decodeIfPresent(AskPricePopulation.self, forKey: .price_population)
-        self.rows = (try? c.decode([AskRow].self, forKey: .rows))
+        let items = (try? c.decode([AskRow].self, forKey: .rows))
             ?? (try? c.decode([AskRow].self, forKey: .asks))
-            ?? []
+        self.rows = items ?? []
+        self.pageReadable = items != nil && hours != nil && c.contains(.as_of)
         self.next = try? c.decodeIfPresent(AskCursor.self, forKey: .next)
         self.new_since = try? c.decodeIfPresent(Int.self, forKey: .new_since)
     }
 
-    /// Optional keys are left out of the request when nil, so a board without the newer arguments still answers.
+    enum Selection {
+        case ordinary, leads, ebayPrivate
+        var rpc: String { self == .ordinary ? "classified_ask_board" : "classified_ask_finds" }
+    }
+
+    /// Omit the new keys on ordinary reads. Both finds reads span cabinets.
     private struct Params: Encodable {
         let p_hours: Int
         let p_lat: Double?
@@ -546,11 +615,14 @@ struct AskBoard: Decodable, Equatable {
         let p_limit: Int
         let p_offset: Int
         let p_regions: [String]?
+        let p_sources: [String]?
         let p_before_listed_at: String?
         let p_before_id: String?
         let p_new_since: String?
         /// card_dress_tiers.cabinet 1..5, or 0 for asks with no card_cohort row yet; nil (not sent) is every cabinet.
         let p_cabinet: Int?
+        let p_low_ask: Bool?
+        let p_ebay_private: Bool?
     }
 
     /// `lat`, `lng` and `radiusMiles` narrow the read to a place (the RPC's p_lat / p_lng / p_radius_mi); all
@@ -558,27 +630,28 @@ struct AskBoard: Decodable, Equatable {
     /// `regions` keeps asks listed in those region codes; `newSince` asks the board to count asks first seen after it.
     static func fetch(hours: Int = 72, tier: AskTier? = nil, band: Bool = false, sort: AskSort = .newest, limit: Int = 60, offset: Int = 0,
                       lat: Double? = nil, lng: Double? = nil, radiusMiles: Int? = nil,
-                      regions: [String]? = nil, before: AskCursor? = nil, newSince: Date? = nil,
-                      cabinet: Int? = nil) async throws -> AskBoard {
-        try await SupabaseService.client
-            .rpc("classified_ask_board", params: Params(
-                p_hours: hours,
-                p_lat: lat,
-                p_lng: lng,
-                p_radius_mi: radiusMiles,
-                p_min_taste: band ? 60 : nil,
-                p_tier: tier?.rawValue,
-                p_sort: sort.rawValue,
-                p_limit: limit,
-                p_offset: before == nil ? offset : 0,
-                p_regions: regions.flatMap { $0.isEmpty ? nil : $0 },
-                p_before_listed_at: before?.listed_at,
-                p_before_id: before?.id,
-                p_new_since: newSince.map { ISO8601DateFormatter().string(from: $0) },
-                p_cabinet: cabinet
-            ))
-            .execute()
-            .value
+                      regions: [String]? = nil, source: String? = nil, before: AskCursor? = nil, newSince: Date? = nil,
+                      cabinet: Int? = nil, selection: Selection = .ordinary) async throws -> AskBoard {
+        let params = Params(
+            p_hours: hours,
+            p_lat: lat,
+            p_lng: lng,
+            p_radius_mi: radiusMiles,
+            p_min_taste: band ? 60 : nil,
+            p_tier: tier?.rawValue,
+            p_sort: sort.rawValue,
+            p_limit: limit,
+            p_offset: before == nil ? offset : 0,
+            p_regions: regions.flatMap { $0.isEmpty ? nil : $0 },
+            p_sources: source.map { [$0] },
+            p_before_listed_at: before?.listed_at,
+            p_before_id: before?.id,
+            p_new_since: newSince.map { ISO8601DateFormatter().string(from: $0) },
+            p_cabinet: selection == .ordinary ? cabinet : nil,
+            p_low_ask: selection == .ordinary ? nil : selection == .leads,
+            p_ebay_private: selection == .ordinary ? nil : selection == .ebayPrivate
+        )
+        return try await SupabaseService.client.rpc(selection.rpc, params: params).execute().value
     }
 }
 
@@ -720,7 +793,7 @@ struct AskComparison: Identifiable {
     init?(_ basis: Basis, slice: AskPosition.PopulationSlice?, family: String, ask: Double?) {
         guard let s = slice, s.n > 0 else { return nil }
         id = basis
-        let count = NukeDisplay.count(s.n, basis == .asked ? "ask" : "sale")
+        let count = NukeDisplay.count(basis == .asked ? s.askDistributionCount ?? s.n : s.n, basis == .asked ? "ask" : "sale")
         let cohort = [s.yearSpan, family].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         title = [count, cohort].filter { !$0.isEmpty }.joined(separator: " · ")
 
@@ -728,8 +801,9 @@ struct AskComparison: Identifiable {
         let enough = s.thin != true && s.n >= (basis == .asked ? 10 : ExploreAnalytics.minSales)
         // The fold can subtract self from asked.n and at_or_below only. The
         // distribution, mileage and source counts still describe the full pool.
-        let sourceCount = s.by_source?.values.reduce(0, +)
-        let pool = sourceCount.flatMap { $0 != s.n ? "Source sample of \($0.formatted())" : nil }
+        let pool = basis == .asked ? s.askDistributionCount.flatMap {
+            $0 != s.n ? "Source sample of \($0.formatted())" : nil
+        } : nil
         let sources = AskPlacement.formatHouses(s.by_source, limit: .max)
         let miles = s.miles.flatMap { m -> String? in
             guard enough, m.n >= 10, let median = m.p50, median.isFinite, median > 0 else { return nil }
@@ -740,7 +814,7 @@ struct AskComparison: Identifiable {
             let middle = "Median \(AskPlacement.dollars(m))"
             let spread = "Middle half \(AskPlacement.dollars(a))–\(AskPlacement.dollars(b))"
             if let ask, ask.isFinite, ask > 0 {
-                if let k = s.at_or_below, (0...s.n).contains(k) {
+                if (basis == .sold || s.supportsAskRank), let k = s.at_or_below, (0...s.n).contains(k) {
                     facts.append("\(k.formatted()) of \(s.n.formatted()) at or below \(AskPlacement.dollars(ask))")
                 }
                 strip = AskPriceStrip(ask: ask, low: a, median: m, high: b)
@@ -816,205 +890,202 @@ struct AskPriceStripView: View {
 /// showing the family's asking and recorded sale distributions separately,
 /// with fallback to raw `CapturedListings.read()` if the RPC is unavailable.
 struct CapturedListingsView: View {
-    @State private var askBoard: AskBoard?
+    @State private var query = AskingQuery()
+    @State private var page: AskingPage?
     @State private var fallbackRows: [CapturedListing]?
-    @State private var window: AskWindow = .d3
-    @State private var tier: AskTier? = nil
-    @State private var sort: AskSort = .newest
-    @State private var loadError = false
-    @State private var failureText: String?
-
-    private var fallbackCoverageSentence: String {
-        let n = fallbackRows?.count ?? 0
-        let names = CapturedListings.classifiedSources.map(CapturedListings.sourceName).joined(separator: ", ")
-        return "\(n.formatted()) retained listings on this page · newest first · \(names) · no reader clock, each row carries its own"
-    }
+    @State private var requests = ReadRequestGuard()
+    @State private var failure: AskingQuery?
+    @State private var loadingMore = false
+    @State private var moreFailed = false
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        Group {
-            if let board = askBoard {
-                List {
-                    Section {
-                        controlsHeader(board)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                            .listRowBackground(Color.clear)
-                    }
-                    Section {
-                        ForEach(board.rows) { row in
-                            Group {
-                            if let uuid = row.vehicleUUID {
-                                NavigationLink(value: VehicleHeaderRow(id: uuid, year: row.year, make: row.make, model: row.model, trim: nil,
-                                                                       primary_image_url: row.image, city: row.location, state: nil)) {
-                                    askRowView(row)
-                                }
-                            } else if let link = row.sourceLink {
-                                Link(destination: link) { askRowView(row) }.buttonStyle(.plain)
-                            } else {
-                                askRowView(row)
-                            }
-                            }
-                            .listRowInsets(EdgeInsets())
-                            .listRowSeparator(.hidden)
-                        }
-                    } header: {
-                        Text(askCoverageSentence(board))
-                            .font(.system(.caption2, design: .monospaced))
-                            .textCase(nil)
-                    } footer: {
-                        if let pp = board.price_population {
-                            Text("Sold bands compare the asking price with \(pp.sales.formatted()) confirmed sales across \(pp.families.formatted()) families (\(pp.measure)\(pp.refreshed_at.map { " · refreshed \(ProfileClock.Absolute($0))" } ?? "")). A classified ask is the seller's listed price at capture time, not a closing price.")
-                        } else {
-                            Text("A classified ask is the seller's listed price at capture time, not a closing price.")
-                        }
-                    }
+        List {
+            VStack(alignment: .leading, spacing: 10) {
+                controls
+                if let page, page.query.window == query.window {
+                    AskingMarket(board: page.board, query: $query)
                 }
-                .listStyle(.plain)
-                .refreshable { await load() }
-            } else if let rows = fallbackRows {
-                List {
-                    Section {
-                        ForEach(rows) { row in
-                            Group {
-                            if let v = row.vehicle, let uuid = UUID(uuidString: v.id) {
-                                NavigationLink(value: VehicleHeaderRow(id: uuid, year: v.year, make: v.make, model: v.model, trim: nil,
-                                                                       primary_image_url: v.primary_image_url, city: nil, state: nil)) {
-                                    line(row)
-                                }
-                            } else if let link = row.sourceLink {
-                                Link(destination: link) { line(row) }.buttonStyle(.plain)
-                            } else {
-                                line(row)
-                            }
-                            }
-                            .listRowInsets(EdgeInsets())
-                            .listRowSeparator(.hidden)
-                        }
-                    } header: {
-                        Text(fallbackCoverageSentence).font(.system(.caption2, design: .monospaced)).textCase(nil)
-                    } footer: {
-                        Text("A recorded amount is the seller's assertion as retained, in a currency the reader does not record; a listing's presence is one sighting, not a sale or a current availability.")
-                    }
-                }
-                .listStyle(.plain)
-                .refreshable { await load() }
-            } else if loadError {
-                ContentUnavailableView {
-                    Label("Couldn't read the listings", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(failureText ?? "The read failed.")
-                } actions: {
-                    Button("Retry") { Task { await load() } }.buttonStyle(.borderedProminent)
-                }
-            } else {
-                VStack(spacing: 10) {
-                    ProgressView()
-                    Text("Reading classified arrivals…")
-                        .font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if query.narrowed { filters }
             }
-        }
-        .task { await load() }
-        .onChange(of: window) { Task { await load() } }
-        .onChange(of: tier) { Task { await load() } }
-        .onChange(of: sort) { Task { await load() } }
-    }
+            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 8, trailing: 16))
+            .listRowSeparator(.hidden)
 
-    private func askCoverageSentence(_ board: AskBoard) -> String {
-        let p = board.population
-        var parts = ["\(NukeDisplay.count(p.listings, "listing")) (\(window.label))"]
-        if let sold = p.positioned_sold {
-            parts.append("\(sold.formatted()) placed vs sales")
-        } else if p.positioned_asked == nil, p.with_position > 0 {
-            parts.append("\(p.with_position.formatted()) placed vs cohort")
-        }
-        if let pa = p.positioned_asked {
-            parts.append("\(pa.formatted()) placed vs asks")
-        }
-        if let ib = p.in_band, ib > 0 {
-            parts.append("\(ib.formatted()) in band")
-        } else if p.below_p25 > 0 {
-            parts.append("\(p.below_p25.formatted()) below p25")
-        }
-        if let med = p.median_ask, med > 0 {
-            parts.append("median ask \(AskPlacement.dollars(med))")
-        }
-        if let newest = board.newest_seen_at ?? p.newest_seen_at {
-            parts.append("newest seen \(ProfileClock.Absolute(newest))")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    @ViewBuilder private func controlsHeader(_ board: AskBoard) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Picker("Window", selection: $window) {
-                    ForEach(AskWindow.allCases) { w in
-                        Text(w.label).tag(w)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 150)
-
-                Spacer(minLength: 4)
-
-                Menu {
-                    ForEach(AskSort.allCases) { s in
-                        Button {
-                            sort = s
-                        } label: {
-                            HStack {
-                                Text(s.label)
-                                if sort == s { Image(systemName: "checkmark") }
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(sort.label)
-                        Image(systemName: "arrow.up.arrow.down")
-                    }
-                    .font(.caption2.monospaced().weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(Color(.secondarySystemFill), in: Capsule())
+            if failure == query {
+                HStack {
+                    Text(page?.query == query ? "Refresh failed. Showing the previous reading." : "This selection couldn’t be loaded.")
+                        .font(.subheadline)
+                    Spacer()
+                    Button("Retry") { Task { await load() } }.buttonStyle(.borderless)
                 }
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    tierPill(nil, label: "All", count: board.population.listings)
-                    ForEach(AskTier.allCases) { t in
-                        let c = board.population.by_tier?[t.rawValue]
-                        tierPill(t, label: t.label, count: c)
+            if let page, page.query == query {
+                listings(page)
+            } else if query == AskingQuery(), failure == query, let fallbackRows {
+                fallback(fallbackRows)
+            } else if failure != query {
+                ProgressView("Reading listings…").frame(maxWidth: .infinity, minHeight: 120)
+            }
+        }
+        .listStyle(.plain)
+        .task(id: query) {
+            // Preserve a paged selection across a round trip to a particular car.
+            if page?.query != query || failure != nil { await load() }
+        }
+        .refreshable { await load() }
+    }
+
+    private var controls: some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Picker("Period seen", selection: $query.window) {
+                ForEach(AskWindow.allCases) { window in Text(window.label).tag(window) }
+            }
+            .pickerStyle(.segmented)
+            .frame(maxWidth: 180)
+            if !type.isAccessibilitySize { Spacer(minLength: 4) }
+            Menu {
+                Picker("Sort by", selection: $query.sort) {
+                    ForEach(AskSort.allCases) { sort in Text(sort.label).tag(sort) }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(query.sort.label)
+                    Image(systemName: "arrow.up.arrow.down")
+                }.font(.subheadline.weight(.medium)).frame(minHeight: 44)
+            }.accessibilityIdentifier("asks.sort")
+        }
+    }
+
+    private var filters: some View {
+        let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            if let tier = query.tier {
+                Button { query.tier = nil } label: {
+                    HStack { Text(tier.label); Image(systemName: "xmark") }
+                }
+                .accessibilityLabel("Clear price")
+                .accessibilityIdentifier("asks.clearTier")
+            }
+            if let source = query.source {
+                Button { query.source = nil } label: {
+                    HStack { Text(CapturedListings.sourceName(source)); Image(systemName: "xmark") }
+                }
+                .accessibilityLabel("Clear source")
+                .accessibilityIdentifier("asks.clearSource")
+            }
+        }
+        .buttonStyle(.bordered).font(.subheadline)
+    }
+
+    @ViewBuilder private func listings(_ page: AskingPage) -> some View {
+        let count = page.rows.count
+        HStack {
+            if let matching = page.board.matching, matching >= count {
+                Text(matching == 1 ? "1 match" : "\(matching.formatted()) matches")
+                    .font(.headline)
+                    .accessibilityIdentifier("asks.matches")
+            } else { Text("Listings").font(.headline) }
+            Spacer()
+            Text("\(count.formatted()) shown").font(.subheadline).foregroundStyle(.secondary)
+                .accessibilityIdentifier("asks.shown")
+        }
+        .listRowSeparator(.hidden)
+        if count == 0 {
+            Text("No listings returned for this selection.").font(.subheadline).foregroundStyle(.secondary)
+        }
+        ForEach(page.rows) { row in
+            Group {
+                if let uuid = row.vehicleUUID {
+                    NavigationLink(value: VehicleHeaderRow(id: uuid, year: row.year, make: row.make, model: row.model,
+                                                           trim: nil, primary_image_url: row.image, city: row.location, state: nil)) {
+                        askRowView(row)
                     }
+                    .accessibilityIdentifier("asks.listing." + row.id)
+                } else if let url = row.sourceLink {
+                    Link(destination: url) { askRowView(row) }.buttonStyle(.plain)
+                } else {
+                    askRowView(row)
                 }
             }
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+        }
+        if page.hasMore {
+            Button {
+                Task { await more() }
+            } label: {
+                if loadingMore { ProgressView() }
+                else { Text(moreFailed ? "Retry more listings" : "Show more listings") }
+            }
+            .disabled(loadingMore)
+            .accessibilityIdentifier("asks.more")
         }
     }
 
-    private func tierPill(_ item: AskTier?, label: String, count: Int?) -> some View {
-        let active = tier == item
-        return Button {
-            tier = item
-        } label: {
-            HStack(spacing: 4) {
-                Text(label)
-                if let count {
-                    Text("\(count.formatted())")
-                        .foregroundStyle(active ? Color(.systemBackground).opacity(0.8) : .secondary)
+    @ViewBuilder private func fallback(_ rows: [CapturedListing]) -> some View {
+        Section {
+            ForEach(rows) { row in
+                Group {
+                    if let v = row.vehicle, let uuid = UUID(uuidString: v.id) {
+                        NavigationLink(value: VehicleHeaderRow(id: uuid, year: v.year, make: v.make, model: v.model, trim: nil,
+                                                               primary_image_url: v.primary_image_url, city: nil, state: nil)) {
+                            line(row)
+                        }
+                    } else if let link = row.sourceLink {
+                        Link(destination: link) { line(row) }.buttonStyle(.plain)
+                    } else { line(row) }
                 }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
             }
-            .font(.system(.caption2, design: .monospaced, weight: active ? .semibold : .regular))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(active ? Color.primary : Color(.secondarySystemFill), in: Capsule())
-            .foregroundStyle(active ? Color(.systemBackground) : Color.primary)
+        } header: {
+            Text("Recent records · \(rows.count.formatted()) shown · period unavailable").textCase(nil)
+        } footer: {
+            Text("These records have individual capture times. Asking prices can change and a listing may have been withdrawn.")
         }
-        .buttonStyle(.plain)
     }
 
-    /// Place the asking price against each population the board supplied.
+    private func load() async {
+        let target = query
+        let request = requests.begin()
+        loadingMore = false
+        moreFailed = false
+        failure = nil
+        fallbackRows = nil
+        do {
+            let board = try await target.read()
+            guard !Task.isCancelled, requests.isCurrent(request), target == query else { return }
+            page = AskingPage(query: target, board: board)
+        } catch {
+            guard !Task.isCancelled, requests.isCurrent(request), target == query else { return }
+            // A filtered failure must never fall back to a different set of cars.
+            if page == nil && target == AskingQuery() {
+                let rows = try? await CapturedListings.read()
+                guard !Task.isCancelled, requests.isCurrent(request), target == query else { return }
+                fallbackRows = rows
+            }
+            failure = target
+        }
+    }
+
+    private func more() async {
+        guard var current = page, current.query == query, current.hasMore, !loadingMore else { return }
+        let request = requests.begin()
+        loadingMore = true
+        defer { if requests.isCurrent(request) { loadingMore = false } }
+        do {
+            let response = try await current.query.read(before: current.next, offset: current.offset)
+            guard !Task.isCancelled, requests.isCurrent(request), current.query == query else { return }
+            current.append(response)
+            page = current
+            moreFailed = false
+        } catch {
+            if requests.isCurrent(request), current.query == query { moreFailed = true }
+        }
+    }
+
     @ViewBuilder private func askRowView(_ row: AskRow) -> some View {
         let comparisons = row.position?.comparisons(ask: row.ask) ?? []
         let facts = row.listingFacts
@@ -1026,8 +1097,10 @@ struct CapturedListingsView: View {
             if !facts.isEmpty {
                 Text(facts).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
-            Text(ProfileClock.day(row.seen_at).map { "Seen \($0)" } ?? "Clock missing")
-                .font(.caption).foregroundStyle(.tertiary)
+            if let sighting = ProfileClock.date(row.seen_at) {
+                Text("First seen " + sighting.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if !comparisons.isEmpty {
                 ForEach(comparisons) { comparison in
                     VStack(alignment: .leading, spacing: 3) {
@@ -1059,25 +1132,6 @@ struct CapturedListingsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.top, 2)
-            }
-        }
-    }
-
-    private func load() async {
-        do {
-            let board = try await AskBoard.fetch(hours: window.rawValue, tier: tier, sort: sort)
-            askBoard = board
-            loadError = false
-        } catch {
-            do {
-                fallbackRows = try await CapturedListings.read()
-                loadError = false
-            } catch {
-                if askBoard == nil && fallbackRows == nil {
-                    loadError = true
-                    failureText = ReadFailure.text(error)
-                }
-                NSLog("NukeCapture captured listings read failed: %@", String(describing: error))
             }
         }
     }

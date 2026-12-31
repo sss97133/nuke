@@ -16,6 +16,27 @@ final class BrowsePagingUITests: XCTestCase {
         return app
     }
 
+    func testPreviouslyShownAuctionCanReturnWithoutResettingHistory() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-NukeFixtureBackend", "1", "-NukeFixturePersona", "visitor",
+                               "-explore.signals.upload", "NO", "-exploreBrowseColumns", "1"]
+        app.launchEnvironment = ["NUKE_DEBUG_SCREEN": "app", "NUKE_DEBUG_DESTINATION": "cars",
+                                 "NUKE_FIXTURE_SCENARIO": "social-browse", "NUKE_FIXTURE_PREVIOUSLY_SHOWN": "1"]
+        app.launch()
+        let include = app.buttons["browse.earlier"].firstMatch
+        let remove = app.buttons["browse.unseenOnly"].firstMatch
+        let comments = app.buttons["Comments"].firstMatch
+        XCTAssertTrue(include.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertFalse(comments.exists)
+        include.tap()
+        XCTAssertTrue(comments.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        XCTAssertTrue(include.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(comments.exists)
+        XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].firstMatch.label, "no writes")
+    }
+
     func testBrowseContinuesBeyondEightyReturnedListings() {
         let app = open("browse-paging")
         XCTAssertTrue(app.staticTexts["Fixture page 0"].waitForExistence(timeout: 20), app.debugDescription)
@@ -201,7 +222,13 @@ final class BrowsePagingUITests: XCTestCase {
         XCTAssertTrue(clock.waitForExistence(timeout: 20), app.debugDescription); clock.tap()
         XCTAssertTrue(app.navigationBars["Auction clock"].waitForExistence(timeout: 10), app.debugDescription)
         let unavailable = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "status unavailable")).firstMatch
-        XCTAssertTrue(unavailable.waitForExistence(timeout: 40), app.debugDescription)
+        // "Status unavailable" lasts only one board re-read (about 20 s). On a slow CI simulator a single
+        // accessibility query can stall longer than that (PR #5102, run 49830650457: 27 s), and the sheet is then
+        // only seen recovered. If the text was missed, the fixture's marker must show that the clock sheet did
+        // show "Status unavailable" (it latches when that header appears).
+        if !unavailable.waitForExistence(timeout: 40) {
+            XCTAssertEqual(app.descendants(matching: .any)["fixture.clock-unavailable"].label, "clock unavailable shown", app.debugDescription)
+        }
         let resumed = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@ AND label CONTAINS %@", "remaining", "1m")).firstMatch
         XCTAssertTrue(resumed.waitForExistence(timeout: 35), app.debugDescription)
         XCTAssertEqual(app.descendants(matching: .any)["fixture.writes"].label, "no writes")
