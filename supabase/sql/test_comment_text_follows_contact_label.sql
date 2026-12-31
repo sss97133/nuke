@@ -3,7 +3,7 @@
 -- value and in no other digits; a type labelled shown leaves the words byte for byte; the rows a caller may read stay the same; six readers follow; a changed line
 -- stops the file; it runs twice; its undo leaves the readers as they were.
 -- Every name, number and address here is invented. The readers are cut to the line the migration changes, copied from the live bodies of 2026-12-31 00:00 UTC.
--- guardrail-allow(center-key-fk): contact_points.vehicle_id: disposable fixture, not read by the migration
+-- guardrail-allow(center-key-fk): auction_comments.merged_from_vehicle_id: fixture copy of a production column that has no foreign key; this change does not add it
 -- ALLOW_RAW_TESTIMONY_WRITE: synthetic fixture rows in an empty disposable PG17 database only, never production.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -33,7 +33,8 @@ CREATE TABLE public.auction_comments (id uuid PRIMARY KEY, auction_event_id text
 ALTER TABLE public.auction_comments ENABLE ROW LEVEL SECURITY;
 CREATE POLICY comments_read ON public.auction_comments FOR SELECT USING (EXISTS (SELECT 1 FROM public.vehicles v WHERE v.id = auction_comments.vehicle_id));
 CREATE TABLE public.observation_properties (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), property_key text UNIQUE NOT NULL, visibility text);
-CREATE TABLE public.contact_points (property_id uuid NOT NULL REFERENCES public.observation_properties (id), value text NOT NULL, as_written text NOT NULL, comment_id uuid, observation_id uuid, vehicle_id uuid);
+CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY);
+CREATE TABLE public.contact_points (property_id uuid NOT NULL REFERENCES public.observation_properties (id), value text NOT NULL, as_written text NOT NULL, comment_id uuid, observation_id uuid REFERENCES public.vehicle_observations (id), vehicle_id uuid REFERENCES public.vehicles (id));
 REVOKE ALL ON public.contact_points FROM anon, authenticated;
 CREATE TABLE public.pipeline_registry (table_name text, column_name text, owned_by text, description text, do_not_write_directly boolean, write_via text);
 
@@ -53,7 +54,7 @@ CREATE FUNCTION public.get_make_model_sentiment_points(p_make text, p_model text
 CREATE FUNCTION public.vehicle_sale_read(p_vehicle_id uuid) RETURNS jsonb LANGUAGE sql STABLE AS $f$
   SELECT jsonb_agg(x.txt ORDER BY x.id) FROM (SELECT ac.id,
            replace(ac.comment_text, '&amp;', '&') AS txt FROM public.auction_comments ac WHERE ac.vehicle_id = p_vehicle_id) x $f$;
-CREATE TABLE public.user_comments (id uuid, vehicle_id uuid, comment_text text, created_at timestamptz);
+CREATE TABLE public.user_comments (id uuid, vehicle_id uuid REFERENCES public.vehicles (id), comment_text text, created_at timestamptz);
 CREATE VIEW public.vehicle_comments_unified WITH (security_invoker = true) AS SELECT ac.id::text AS comment_id, ac.vehicle_id, ac.comment_text, ac.posted_at AS observed_at FROM public.auction_comments ac
   UNION ALL SELECT uc.id::text, uc.vehicle_id, uc.comment_text, uc.created_at FROM public.user_comments uc;
 CREATE VIEW public.v_user_daily_activity WITH (security_invoker = true) AS
