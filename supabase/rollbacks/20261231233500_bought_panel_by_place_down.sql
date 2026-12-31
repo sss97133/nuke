@@ -251,5 +251,6 @@ $function$;
 COMMENT ON FUNCTION public.part_installation_rules() IS
   'The ordered rule table behind vehicle_part_installation_evidence: receipt-line words (line_re, lower case) to the photo readings that name that same part (key_re on part_key; label_re / label_not_re on the reading''s own words). First matching line rule owns the line. A part with no rule is "not photographed", never guessed.';
 
+DELETE FROM public.reference_table_registry WHERE table_name = 'part_installation_rules';
 DROP TABLE public.part_installation_rules;
 COMMIT;

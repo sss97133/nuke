@@ -27,6 +27,9 @@ DO $$ BEGIN
     'fixture: loading the words put an older page reader back';
 END $$;
 
+CREATE TABLE public.reference_table_registry(table_name text PRIMARY KEY, status text, kind text, citation_column text);
+CREATE FUNCTION public.register_reference_table(p_table text, p_status text, p_kind text, p_citation_column text DEFAULT NULL, p_reason text DEFAULT NULL,
+  p_uncited_marker text DEFAULT NULL) RETURNS void LANGUAGE sql AS $$ INSERT INTO public.reference_table_registry VALUES (p_table, p_status, p_kind, p_citation_column) $$;
 CREATE TABLE public.subject_taxonomy(subject_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), subject_key text NOT NULL UNIQUE);
 CREATE TABLE public.condition_taxonomy(descriptor_id uuid PRIMARY KEY DEFAULT gen_random_uuid(), canonical_key text NOT NULL UNIQUE);
 INSERT INTO public.subject_taxonomy(subject_key) VALUES ('exterior.rocker'), ('interior.floor');
@@ -134,6 +137,8 @@ BEGIN
     END;
   END LOOP;
   ASSERT n = 6, 'a rule that cannot work was taken';
+  ASSERT EXISTS (SELECT 1 FROM public.reference_table_registry WHERE (table_name, status, kind, citation_column) = ('part_installation_rules', 'enforced', 'policy', 'basis')),
+    'the table is not in the citation registry';
   ASSERT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.part_installation_rules'::regclass)
      AND has_table_privilege('anon', 'public.part_installation_rules', 'SELECT')
      AND NOT has_table_privilege('anon', 'public.part_installation_rules', 'INSERT, UPDATE, DELETE, TRUNCATE')
@@ -218,7 +223,7 @@ END $$;
 
 \ir ../rollbacks/20261231233500_bought_panel_by_place_down.sql
 DO $$ BEGIN
-  ASSERT to_regclass('public.part_installation_rules') IS NULL, 'the table outlived its undo';
+  ASSERT to_regclass('public.part_installation_rules') IS NULL AND NOT EXISTS (SELECT 1 FROM public.reference_table_registry), 'the table or its registration outlived the undo';
   ASSERT (SELECT md5(prosrc) = 'fe283c09d08209832ea64aeed3705ef8' AND provolatile = 'i' FROM pg_proc WHERE oid = 'public.part_installation_rules()'::regprocedure)
      AND (SELECT md5(prosrc) = 'b46c23885da0334f8b21cc085f37b092' FROM pg_proc WHERE oid = 'public.receipt_part_next_frames(uuid,integer,integer,integer,numeric,integer)'::regprocedure),
     'the undo did not put the earlier texts back';

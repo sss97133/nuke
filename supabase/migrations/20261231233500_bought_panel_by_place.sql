@@ -82,6 +82,8 @@ INSERT INTO public.part_installation_rules(rule, ord, line_re, key_re, label_re,
 INSERT INTO public.part_installation_rules(rule, ord, line_re, basis, place_key, fitted_state)
   VALUES ('rocker_panel', 940, '^(?!.*\y(mou?ldings?|trim|covers?|clips?|retainers?|decals?)\y).*\yrocker panels?\y', 'says a new rocker panel is in',
           'exterior.rocker', 'exterior.body.panel_replaced');
+-- its rules are our own policy, and each says what it rests on
+SELECT public.register_reference_table('part_installation_rules', 'enforced', 'policy', 'basis');
 
 CREATE OR REPLACE FUNCTION public.part_installation_rules() RETURNS TABLE(
   ord int, rule text, line_re text, key_re text, label_re text, label_not_re text, basis text)
