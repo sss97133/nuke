@@ -168,14 +168,15 @@ repository) holds every layer apart, but it was drawn for a screen. In press ord
 | Colour | the four process inks, run past the cut line (`[F9]` asks for bleed and gives no amount) | vectors in millimetres, in screen colours, ending at the cut line |
 | Texture | a plate of its own (section 1.1) | the line direction and spacing of each textured part in the drawing code, not exported |
 | Clear coat | over the whole sheet | nothing to draw |
-| Stamp | a file of its own with solid shapes, 3 mm or more inside the cut `[F11]` | a vector of its own |
+| Stamp | on this set it is flat ink or flat gold and does not change with the light (section 2). As ink it prints with the colours, over solid white `[reading]`. If a gold one is foil, which is `[unknown]`, it needs a file of its own with solid shapes, 3 mm or more inside the cut `[F11]` | a vector of its own, 3.19 mm or more inside the cut on every face that has the event stamp |
 | Cut | the card's outline and a sheet layout | the outline |
 
 **Sheet.** The one published figure is 11 x 11 = 121 cards ([`finishes.md`](finishes.md), section 1.1). Side by side they take
 693 x 968 mm. A1 (594 x 841 mm) is too small for that, and A0 (841 x 1189 mm) is larger than a 40-inch press takes
 (720 x 1020 mm `[F8]`).
 
-**Fine lines.** The pressed lines repeat every 0.40 mm (section 1.2), so a line is about 0.2 mm wide. Shops state limits for foil and
+**Fine lines.** The pressed lines repeat every 0.40 mm at the closest (section 1.2), so a line is about 0.2 mm wide if line and gap
+are equal `[inference]`. Shops state limits for foil and
 spot gloss, not for texture: at least 0.5 pt, 0.18 mm `[F11]`, or at least 1 pt, 0.35 mm `[F10]`. A maker of refraction plates
 works at 0.15 mm (section 1.1). The texture is therefore a job for a shop that makes such plates `[reading]`.
 

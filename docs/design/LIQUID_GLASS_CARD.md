@@ -131,9 +131,26 @@ pieces, as a set of their own, because the printed face stays print (`docs/PRODU
 plan above to move the printed parts to glass one at a time no longer applies: the printed card stays print, and glass cards
 are built beside it.
 
-**What is built:** one face, `dark-metal`, with 33 separate pieces. It holds zone words ("Name", "000"), not a car, and
-nothing in the Cars tab uses it. On the phone: Account, then "Liquid Glass card". In the simulator:
+**What is built:** every car's own card, in the Cars tab with one card across, and the first face, `dark-metal`, with 33
+separate pieces and zone words ("Name", "000") instead of a car: Account, then "Liquid Glass card", or in the simulator
 `NUKE_DEBUG_SCREEN=glass-card`.
+
+**A car's own card** is rows. `vehicle_card_layers(ids)` joins the car's rows to the rule rows and returns, for each car, every layer
+of its card in order: its place in millimetres, its finish, its inks, its drawing, mark or word, the rows it was read from and the
+rule that put it there. A layer whose fact is missing is not returned, so nothing stands in for it. The rule rows are
+`card_frame_layers` (frame `glass`), `card_finishes`, `card_ramps`, `card_openings`, `card_dress_axes` and `card_mark_shapes`, beside
+the ones the printed card already had. A change of look is a row; only a new kind of finish needs the app.
+
+The phone adds what needs eyes or a ruler:
+1. It cuts the car out of the listing's photo with Apple's own cut-out, on the phone, and sets it whole into the place the rows give
+   it. Where no whole car can be cut out, or the photo cuts it off, the photo is printed whole.
+2. It lets the photo's colours run on over the rest of the card with no drawing in them, and prints that on the foil.
+3. It sets the words. Words that share a line are set together: narrower first (to 90 %), then smaller (each kind of lettering has
+   its smallest size), then without the last one. A word that does not fit is read on the panel, never cut.
+4. It draws the parts and lights them. A new bid changes ink only, so the glass is not worked out again.
+
+A tap opens the rows behind the part. Without an answer, or with one this version cannot draw (`v` is another number), a car keeps the
+printed card.
 
 How each layer of a real card ([`fabrication.md`](card-anatomy/reference/fabrication.md)) is made here:
 
@@ -159,8 +176,14 @@ piece shown alone goes without it. Under Reduce Transparency the plates show wit
 
 | File in `Sources/NukeCapture/GlassCard/` | What it holds |
 |---|---|
-| `glass-card-<key>.json`, `glass-card-<key>-ground.png` | A face: outlines, colours, line recipes, forms, lettering, Apple's panes, and the pieces with their zone numbers; and the picture of its smooth inks. A new face is these two files, and without the picture nothing is drawn |
-| `GlassCardFace.swift` | Reads a face |
+| `GlassCardRows.swift` | The rows of a car's card, as the database returns them |
+| `GlassCardMaker.swift`, `GlassCardLettering.swift` | The rows made into parts, and words set from outlines |
+| `GlassCardGround.swift` | The photo: the cut-out, the picture with the car and without it |
+| `GlassCardPress.swift` | Makes cards off the main thread, one after the other, and keeps the last photos |
+| `GlassCardPanel.swift` | What a tap opens: the facts of that place, where they come from, and the rule |
+| `glass-card-letters.json`, `-license.txt` | The letters as outlines, made by `scripts/card-art/letter-shapes.py`, and their open licence |
+| `glass-card-<key>.json`, `glass-card-<key>-ground.png` | The first face: outlines, colours, line recipes, forms, lettering, Apple's panes, and the pieces with their zone numbers; and the picture of its smooth inks. Without the picture nothing is drawn |
+| `GlassCardFace.swift` | A face, from its rows or its file |
 | `GlassCard.metal` | The line recipes, the forms and the light |
 | `GlassCardScene.swift` | Works a face out once for a size, then lights it for every tilt |
 | `GlassCardView.swift`, `GlassCardScreen.swift` | The card, a piece alone, the page and the close-up. Cards worked out last are kept up to 300 MB (a whole card takes about 110), so a page has its card at once when it comes back |
@@ -169,4 +192,7 @@ piece shown alone goes without it. Under Reduce Transparency the plates show wit
 `Bench/GlassCard` is a small app with only these files, the outline reader in `CardEmblem.swift` and a stand-in for `FoilLight`,
 so it does not show how the card follows a phone. `.github/workflows/ios-glass-card.yml` builds it, photographs its pages in
 Apple's simulator and puts a finger on the card (`Touch/`) when a pull request changes them, so a change is looked at before it
-reaches the phone.
+reaches the phone. Started by hand it can be given cars' own cards, so a rule can be judged in the real renderer before it is live:
+`cards` is an answer of `vehicle_card_layers` (gzip, base64) and `lock` a certificate (PEM, base64). The pictures come back locked,
+because a listing's photos belong to its seller; its key opens them:
+`openssl smime -decrypt -binary -inform DER -in cars.p7m -inkey key.pem | tar xz`.
