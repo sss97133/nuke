@@ -161,6 +161,37 @@ test("a page without a VIN: the lot's episode on the car that holds its address 
   assertEquals(db.touching(OTHER).filter((w) => 'table' in w && w.table === 'vehicles'), []);
 });
 
+// Lot 1969-mercedes-benz-280se, 2026-12-30: its episode was on another 280SE, and the lane wrote the page's result there.
+const sold = html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000'));
+const soldNoVin = sold.replace(`<div><dt>VIN</dt><dd>${VIN}</dd></div>`, '');
+const EPISODE_CAR = '33333333-3333-4333-8333-333333333333';
+const borrowed = (vin: string | null, own: string | null = VIN) => {
+  const held = { id: 'e1', vehicle_id: EPISODE_CAR, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  db = fakeVehicleDb([board({ vin: own }), car(EPISODE_CAR, { vin })], { events: [held] });
+  return held;
+};
+
+test("the lot's episode is on a car whose VIN contradicts the page: nothing is written to it, no second one is made, the refusal is filed", async () => {
+  const held = borrowed('1ABCD12E3FG199999');
+  const before = { ...held };
+  for (const _ of [1, 2]) {
+    const r = await read(sold);
+    assertEquals([r.status, r.body.vehicle_id, held, episodes(), db.touching(EPISODE_CAR)], [200, LIVE, before, [], []], JSON.stringify(r.body));
+    assertEquals(r.body.episode_refused, { reason: 'episode_vin_contradicts_page', detail: `vin 1ABCD12E3FG199999 vs ${VIN}`, episode_id: 'e1', episode_vehicle_id: EPISODE_CAR, vehicle_id: LIVE });
+    assertEquals(/^episode_vin_contradicts_page: .*e1.*33333333.*11111111/.test(r.body.event_write_error), true, r.body.event_write_error);   // the settle lane counts this as failed
+  }
+  assertEquals([db.vehicles[0].sale_status, reasons(), [...new Set(db.revisions().map((x) => x.p_vehicle_id))]], ['sold', ['episode_vin_contradicts_page'], [LIVE]]);
+});
+
+test("the same VIN written another way, no VIN on the episode's car, or none on the page: its episode gets the result as before", async () => {
+  for (const [vin, own, page] of [[VIN.toLowerCase().replace('e', '-e'), null, sold], [null, VIN, sold], ['1ABCD12E3FG199999', null, soldNoVin]] as const) {
+    const held = borrowed(vin, own);
+    const r = await read(page);
+    assertEquals([r.status, r.body.episode_refused, r.body.event_write_error, held.event_status], [200, undefined, null, 'sold'], JSON.stringify(r.body));
+    assertEquals([...new Set(episodes().map((w) => w.values.vehicle_id))], [EPISODE_CAR]);
+  }
+});
+
 test("an episode left on a deleted car is not written to", async () => {
   const held = { id: 'e1', vehicle_id: DEAD, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
   db = fakeVehicleDb([board(), car(DEAD, gone)], { events: [held] });
