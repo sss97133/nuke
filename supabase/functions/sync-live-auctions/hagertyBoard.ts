@@ -25,17 +25,20 @@ export interface HagertyLot {
 
 /**
  * The open auctions on one search page. The page lists auctions first, by close, then classifieds: `full` says every place
- * on it is an auction, so the next page may hold more. Null when the page is not in the shape read here: never an empty board.
+ * on it is an auction, so the next page may hold more. `total` is the page's own count of everything for sale, classifieds
+ * included. Null when the page is not in the shape read here, or is a first page without places: never an empty board.
  */
-export function parseHagertyBoard(html: string, now: number): { lots: HagertyLot[]; full: boolean; unread: number } | null {
+export function parseHagertyBoard(html: string, now: number, page = 1): { lots: HagertyLot[]; full: boolean; unread: number; total: number | null } | null {
   const text = html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]+?)<\/script>/)?.[1];
-  let state: any, places: any[] | undefined; // deno-lint-ignore-line no-explicit-any
+  let state: any, places: any[] | undefined, total: unknown; // deno-lint-ignore-line no-explicit-any
   try {
     state = JSON.parse(text ?? "null")?.props?.pageProps?.__APOLLO_STATE__;
     const under = (o: any, name: string) => Object.entries(o ?? {}).find(([k]) => k.startsWith(name))?.[1] as any; // deno-lint-ignore-line no-explicit-any
-    places = under(under(state?.ROOT_QUERY?.marketplaceSearch?.search, "marketplaceExplore"), "paginated")?.edges;
+    const found = under(under(state?.ROOT_QUERY?.marketplaceSearch?.search, "marketplaceExplore"), "paginated");
+    places = found?.edges;
+    total = found?.totalCount;
   } catch { return null; }
-  if (!Array.isArray(places) || places.length === 0) return null;
+  if (!Array.isArray(places) || (places.length === 0 && page === 1)) return null;
   const href = new Map([...html.matchAll(/href="(\/marketplace\/auction\/[^"?#]+\/([A-Za-z0-9-]+))"/g)].map((m) => [m[2], m[1]]));
   const auctions = places.map((p) => state[p?.node?.__ref]).filter((n) => n?.__typename === "AuctionVehicleSearchNode");
   const lots: HagertyLot[] = [];
@@ -53,7 +56,7 @@ export function parseHagertyBoard(html: string, now: number): { lots: HagertyLot
       has_reserve: typeof n.hasReserve === "boolean" ? n.hasReserve : null, image: n.mainPhoto?.url ?? null, node: n,
     });
   }
-  return { lots, full: auctions.length === places.length, unread };
+  return { lots, full: places.length > 0 && auctions.length === places.length, unread, total: Number.isInteger(total) ? total as number : null };
 }
 
 /** Lots whose bid, count or close differs from the last read; a lot not read before counts as changed. */
@@ -77,7 +80,8 @@ export interface HagertyAuction {
 }
 
 const HAGERTY_SEARCH = "https://www.hagerty.com/marketplace/search";
-const HAGERTY_PAGES = 2;
+const HAGERTY_PAGES = 6; // the auctions filled three pages and nine places of a fourth on 2026-12-31
+const PAGING_MS = 30_000; // no further page after this, so the writes fit the function's time
 
 /**
  * Hagerty's open auctions. Each page goes through the shared door (_shared/hagertyDoor.ts): one refusal, here or in another
@@ -88,26 +92,32 @@ export async function syncHagerty(
   link: boolean,
   get: typeof fetchPage = fetchPage,
   keep: typeof retainFetchedCapture = retainFetchedCapture,
-): Promise<{ auctions: HagertyAuction[]; error: string | null; write_errors?: string[]; truncated?: boolean }> {
+): Promise<{ auctions: HagertyAuction[]; error: string | null; write_errors?: string[]; state?: string; truncated?: boolean }> {
   const lots = new Map<string, HagertyLot>();
-  let full = true, unread = 0, pageError: string | null = null;
-  for (let page = 1; full && !pageError && page <= HAGERTY_PAGES; page++) {
+  const began = Date.now(), totals = new Set<number | null>();
+  let full = true, unread = 0, read = 0, pageError: string | null = null;
+  for (let page = 1; full && !pageError && page <= HAGERTY_PAGES && Date.now() - began < PAGING_MS; page++) {
     const { page: got, stop } = await askHagerty(supabase, () =>
       get(page === 1 ? HAGERTY_SEARCH : `${HAGERTY_SEARCH}?page=${page}`, { publicOnly: true, timeout: 10_000 }));
     if (stop) return { auctions: [], error: stop };
-    const board = got?.html ? parseHagertyBoard(got.html, Date.now()) : null;
+    const board = got?.html ? parseHagertyBoard(got.html, Date.now(), page) : null;
     if (!board) {
       pageError = `Hagerty search page ${page}: ${got?.error ?? "not in the shape read here"}`;
       break; // a first page that was read stands; the board is incomplete, so it ends nothing
     }
     for (const lot of board.lots) lots.set(lot.id, lot);
     full = board.full;
+    read = page;
+    totals.add(board.total);
     unread += board.unread;
   }
   // Another reader may have been refused meanwhile: storing this board, or its error, would clear that stop.
   const src = await hagertySource(supabase);
   if (src.stop) return { auctions: [], error: src.stop };
   if (pageError && lots.size === 0) return { auctions: [], error: pageError };
+  // An incomplete board ends nothing. A lot that closes while the pages are read moves the later ones up a place, so one can be missed.
+  const cut = pageError ?? (full ? `more auctions after page ${read}, not read` : unread > 0 ? `${unread} lots without a link or close`
+    : totals.size > 1 ? "the list changed while its pages were read" : null);
 
   try {
     const readAt = new Date().toISOString();
@@ -164,7 +174,7 @@ export async function syncHagerty(
       if ("reason" in kept) writeErrors.push(`changed lots not kept: ${kept.reason}`);
     }
     console.log(`[sync-live-auctions] Hagerty: ${open.length} open lots, ${held.size} on a vehicle, ${changed.length} changed`);
-    return { auctions, error: null, write_errors: writeErrors, truncated: full || unread > 0 || pageError !== null };
+    return { auctions, error: null, write_errors: writeErrors, truncated: cut !== null, ...(cut ? { state: `incomplete: ${cut}` } : {}) };
   } catch (e: unknown) {
     return { auctions: [], error: `Hagerty sync failed: ${e instanceof Error ? e.message : String(e)}` };
   }
