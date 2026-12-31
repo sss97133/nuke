@@ -18,6 +18,8 @@ struct GlassCardView: View {
     /// The part of the card in view, card mm. nil: all of it.
     var window: CGRect? = nil
     var systemGlass = true
+    /// Called when the glass is worked out and on screen.
+    var onReady: () -> Void = {}
 
     /// The lean a card in the hand rests at.
     nonisolated static let rest = SIMD2<Float>(-1.6, 8.2)
@@ -43,12 +45,12 @@ struct GlassCardView: View {
                     let u = g.size.width / ready.window.width
                     GlassCardSurface(scene: ready.scene)
                     // A piece alone has nothing under it for Apple's glass to bend, and in thin parts that glass then shows creases.
-                    if systemGlass, !solid, pieces == nil { GlassCardPlates(face: face, window: ready.window, u: u) }
+                    if systemGlass, !solid, pieces == nil, !face.panes.isEmpty { GlassCardPlates(face: face, window: ready.window, u: u) }
                     GlassCardLetters(letters: face.letters.filter { t in pieces.map { $0.contains(t.piece) } ?? true }, window: ready.window, u: u)
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-            .task(id: Size(width: g.size.width, scale: displayScale, window: view)) {
+            .task(id: Size(face: face.key, width: g.size.width, scale: displayScale, window: view)) {
                 let card = face, only = pieces, part = view, scale = g.size.width / view.width * displayScale
                 guard scale > 0 else { return }
                 let same = "\(card.key) \(only?.sorted() ?? []) \(part) \(scale)" as NSString
@@ -59,6 +61,7 @@ struct GlassCardView: View {
                 }
                 guard !Task.isCancelled, let scene else { return }
                 ready = Ready(scene: scene, window: part)
+                onReady()
             }
             .onDisappear { ready = nil }    // off screen it stays only as long as `recent` has room for it
         }
@@ -73,7 +76,7 @@ struct GlassCardView: View {
         return piece.name
     }
 
-    private struct Size: Equatable { let width: CGFloat, scale: CGFloat, window: CGRect }
+    private struct Size: Equatable { let face: String, width: CGFloat, scale: CGFloat, window: CGRect }
     private struct Ready { let scene: GlassCardScene, window: CGRect }
 }
 

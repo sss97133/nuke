@@ -87,7 +87,7 @@ struct BenchRoot: View {
         .dynamicTypeSize(Env.s("TYPE", "") == "largest" ? .accessibility5 : .large)
         .task {
             let t = CACurrentMediaTime()
-            face = await GlassCardFace.named(Env.s("FACE", "dark-metal"))
+            face = Env.s("ROWS", "").isEmpty ? await GlassCardFace.named(Env.s("FACE", "dark-metal")) : await Car.face()
             print("BENCH face \(face?.regions.count ?? -1) parts, \(face?.letters.count ?? -1) letterings in \(CACurrentMediaTime() - t) s; engine \(GlassCardEngine.shared != nil)")
             guard page == "card", let face else { return }
             let whole = CGRect(origin: .zero, size: face.size)

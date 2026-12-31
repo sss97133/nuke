@@ -3,13 +3,21 @@ name: iOS glass card pictures
 # Builds the glass card's own files in the bench app (apps/nuke-capture-ios/Bench/GlassCard), photographs them in Apple's
 # simulator and puts a finger on the card, so it can be judged from the real renderer without a Mac. The pictures are kept
 # as an artifact.
-# It proves nothing about the app: ios-build.yml compiles and tests that. Run by hand on a branch to look between commits.
+# It proves nothing about the app: ios-build.yml compiles and tests that. Run by hand on a branch to look between commits, or at
+# cars' own cards before the rules behind them are live.
 
 permissions:
   contents: read
 
 on:
   workflow_dispatch:
+    inputs:
+      cards:
+        description: "Cars' own cards instead of the pages: an answer of vehicle_card_layers, gzip, base64. Needs lock."
+        required: false
+      lock:
+        description: "A certificate (PEM, base64). Only its key opens the pictures: a listing's photos are not ours to hand out."
+        required: false
   pull_request:
     paths:
       - apps/nuke-capture-ios/Bench/GlassCard/**
@@ -50,7 +58,24 @@ jobs:
           xcrun simctl boot "$name" || true
 
       - name: Build the bench, photograph its pages and touch the card
-        run: apps/nuke-capture-ios/Bench/GlassCard/round.sh "$RUNNER_TEMP/look"
+        env:
+          CARDS: ${{ inputs.cards }}
+          LOCK: ${{ inputs.lock }}
+        run: |
+          set -euo pipefail
+          round=apps/nuke-capture-ios/Bench/GlassCard/round.sh look="$RUNNER_TEMP/look"
+          if [ -z "$CARDS" ]; then
+            "$round" "$look"
+            exit
+          fi
+          printf '%s' "$LOCK" | base64 -d > "$RUNNER_TEMP/lock.pem"
+          openssl x509 -in "$RUNNER_TEMP/lock.pem" -noout    # no lock, no pictures
+          printf '%s' "$CARDS" | base64 -d | gunzip > "$RUNNER_TEMP/cards.json"
+          bad=0
+          CONFIG=Release ROWS="$RUNNER_TEMP/cards.json" "$round" "$RUNNER_TEMP/cars" || bad=1
+          mkdir -p "$look"
+          tar -C "$RUNNER_TEMP/cars" -cz . | openssl smime -encrypt -binary -aes256 -outform DER -out "$look/cars.p7m" "$RUNNER_TEMP/lock.pem"
+          exit $bad
 
       - uses: actions/upload-artifact@v4
         if: always()

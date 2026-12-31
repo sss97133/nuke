@@ -351,6 +351,11 @@ enum TradingCardChoice {
     static let classic = "classic"
     static let standard = rule
 
+    /// Whether the rule dresses the cards: no frame is picked by hand.
+    static func byRule(_ pinned: String = UserDefaults.standard.string(forKey: key) ?? standard) -> Bool {
+        (ProcessInfo.processInfo.environment["NUKE_DEBUG_CARD_FRAME"] ?? pinned) == rule
+    }
+
     /// nil draws the classic card. Until the face is read the house frame holds the card's shape.
     static func frame(pinned: String, face: CardFace?, showcase: Bool = false) -> TradingCardFrame? {
         let pin = ProcessInfo.processInfo.environment["NUKE_DEBUG_CARD_FRAME"] ?? pinned

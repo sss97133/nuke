@@ -1,8 +1,8 @@
 // GlassCardScene.swift — a card face worked out at one size and lit for one tilt.
 //
-// Only the smooth inks of the ground and the frame come from a small picture. Which part owns each pixel is worked out from the
-// outlines, the graphics chip turns the distance to each outline into slopes once, and every new tilt only lights those slopes.
-// GlassCard.metal holds the maths.
+// Only the smooth inks of the ground and the frame come from a picture; a car's own card brings two, its photo with the car and
+// without it. Which part owns each pixel is worked out from the outlines, the graphics chip turns the distance to each outline into
+// slopes once, and every new tilt only lights those slopes. GlassCard.metal holds the maths.
 
 import Metal
 import QuartzCore
@@ -18,6 +18,10 @@ final class GlassCardEngine: @unchecked Sendable {
     let queue: MTLCommandQueue
     let rim, edge, bake, cast, light, show: MTLRenderPipelineState
     let nearest: MTLDepthStencilState
+    /// The two maps a card is lit in, one pair for each size. Every card draws in them from the first pixel to the last and the
+    /// chip takes the draws one after the other, so cards of one size share a pair.
+    private var pairs: [(size: SIMD2<Int>, maps: [MTLTexture])] = []
+    private let door = NSLock()
 
     private struct Missing: Error { let name: String }
 
@@ -64,6 +68,20 @@ final class GlassCardEngine: @unchecked Sendable {
         d.storageMode = target ? .private : .shared
         return device.makeTexture(descriptor: d)
     }
+
+    func pair(_ w: Int, _ h: Int) -> [MTLTexture]? {
+        door.withLock {
+            let size = SIMD2(w, h)
+            if let had = pairs.firstIndex(where: { $0.size == size }) {
+                pairs.append(pairs.remove(at: had))    // the ones used last stay longest
+                return pairs.last?.maps
+            }
+            guard let a = texture(.rgba16Float, w, h), let b = texture(.rgba16Float, w, h) else { return nil }
+            if pairs.count > 3 { pairs.removeFirst() }
+            pairs.append((size, [a, b]))
+            return [a, b]
+        }
+    }
 }
 
 /// The numbers a pass reads: the same layout as GlassCardFrame in GlassCard.metal.
@@ -98,14 +116,13 @@ final class GlassCardScene: @unchecked Sendable {
     private let engine: GlassCardEngine
     private var frame = GlassCardFrame()
     private let rows, runs: MTLBuffer
-    private let picture, rain: MTLTexture
+    private let picture, plain, rain: MTLTexture
     private var levels: [Level] = []
     private let lit: [MTLTexture]
 
-    /// What its maps take in memory, bytes.
+    /// What its own maps take in memory, bytes.
     var weight: Int {
         var bytes = 0
-        for map in lit { bytes += map.allocatedSize }
         for level in levels { for map in [level.slope, level.owner, level.cut, level.shade] { bytes += map.allocatedSize } }
         return bytes
     }
@@ -135,14 +152,15 @@ final class GlassCardScene: @unchecked Sendable {
         let stride = MemoryLayout<SIMD4<Float>>.stride
         guard parts.count < 256, let rows = engine.device.makeBuffer(bytes: table, length: table.count * stride),
               let runs = engine.device.makeBuffer(bytes: colours, length: colours.count * stride),
-              let picture = Self.picture(engine, "glass-card-\(face.key)-ground"), let rain = Self.rain(engine, face.rain),
-              let a = engine.texture(.rgba16Float, w, h), let b = engine.texture(.rgba16Float, w, h),
+              let picture = face.ground?.picture ?? Self.picture(engine, "glass-card-\(face.key)-ground"),
+              let rain = Self.rain(engine, face.rain), let lit = engine.pair(w, h),
               let near = engine.texture(.rgba16Float, w, h), let depth = engine.texture(.depth32Float, w, h) else { return nil }
         self.rows = rows
         self.runs = runs
         self.picture = picture
+        plain = face.ground?.scenery ?? picture
         self.rain = rain
-        lit = [a, b]
+        self.lit = lit
 
         // The outlines as straight pieces, all parts in one list, with each piece's part and how far that part reaches in from it.
         var lines: [SIMD4<Float>] = [], marks: [SIMD2<Float>] = [], outlines: [Outline] = []
@@ -231,7 +249,7 @@ final class GlassCardScene: @unchecked Sendable {
                 e.setFragmentBytes(&f, length: MemoryLayout<GlassCardFrame>.stride, index: 0)
                 e.setFragmentBuffer(rows, offset: 0, index: 1)
                 e.setFragmentBuffer(runs, offset: 0, index: 2)
-                e.setFragmentTextures([picture, lit[1 - (i & 1)], level.shade, rain, level.slope, level.owner, level.cut], range: 0 ..< 7)
+                e.setFragmentTextures([picture, lit[1 - (i & 1)], level.shade, rain, level.slope, level.owner, level.cut, plain], range: 0 ..< 8)
                 e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             }
             last = to
@@ -268,8 +286,9 @@ final class GlassCardScene: @unchecked Sendable {
         e.endEncoding()
     }
 
-    /// Which part owns each pixel of one level, by the pixel's centre: along every row the outlines are crossed from left to
-    /// right, and what lies between two crossings is the part's. Later parts lie on top.
+    /// Which part owns each pixel of one level, by the pixel's centre: along every row the outlines are crossed from left to right,
+    /// and the part is where more of them ran down than up, or more up than down, so two strokes of one part may overlap. Later
+    /// parts lie on top.
     private static func owners(_ parts: [Outline], _ lines: [SIMD4<Float>], from: SIMD2<Float>, px: Float, _ w: Int, _ h: Int) -> [UInt8] {
         var map = [UInt8](repeating: 0, count: w * h), crossings: [Int] = []
         map.withUnsafeMutableBufferPointer { map in
@@ -280,19 +299,20 @@ final class GlassCardScene: @unchecked Sendable {
                     let x0 = (line.x - from.x) * px, y0 = (line.y - from.y) * px, x1 = (line.z - from.x) * px, y1 = (line.w - from.y) * px
                     let top = max(Int((min(y0, y1) - 0.5).rounded(.up)), 0), end = min(Int((max(y0, y1) - 0.5).rounded(.up)), h)
                     guard top < end else { continue }
-                    let lean = (x1 - x0) / (y1 - y0)
+                    let lean = (x1 - x0) / (y1 - y0), down = y1 > y0 ? 1 : 0
                     for row in top ..< end {
                         let x = x0 + (Float(row) + 0.5 - y0) * lean
-                        crossings.append(row * (w + 1) + min(max(Int((x - 0.5).rounded(.up)), 0), w))
+                        crossings.append((row * (w + 1) + min(max(Int((x - 0.5).rounded(.up)), 0), w)) << 1 | down)
                     }
                 }
                 crossings.sort()
-                var i = 0
-                while i + 1 < crossings.count {
-                    let a = crossings[i], b = crossings[i + 1], row = a / (w + 1)
-                    guard b / (w + 1) == row else { i += 1; continue }    // a row crossed an odd number of times: go on with the next
-                    if b > a { (start + (a - row)).update(repeating: part.part, count: b - a) }
-                    i += 2
+                var row = -1, from = 0, turns = 0
+                for crossing in crossings {
+                    let at = (crossing >> 1) % (w + 1), here = (crossing >> 1) / (w + 1)
+                    if here != row { row = here; turns = 0 }
+                    if turns != 0, at > from { (start + row * w + from).update(repeating: part.part, count: at - from) }
+                    turns += crossing & 1 == 1 ? 1 : -1
+                    from = at
                 }
             }
         }
