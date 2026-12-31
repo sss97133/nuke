@@ -157,6 +157,8 @@ jobs:
           node-version: '22'
       - name: Verify the reader heartbeat, the readers' stage-queue receipts and the stage ledger's static rules
         run: node --test scripts/photo-pipeline/reader-heartbeat.test.mjs scripts/photo-pipeline/stage-queue.test.mjs scripts/photo-pipeline/deep-stage.test.mjs scripts/photo-pipeline/subscription-frame-classifier.test.mjs scripts/photo-pipeline/subscription-document-reader.test.mjs scripts/photo-pipeline/subscription-reader-batch.test.mjs scripts/ci/image-stage-receipts-migration.test.mjs
+      - name: Verify the program that answers a car's chats, its fence, and the chat finder (offline)
+        run: node --test scripts/agent-chats/runner.test.mjs scripts/agent-chats/session.test.mjs scripts/agent-chats/chats-here.test.mjs
       - name: Verify subscription reading admission and conflicting retries
         run: python3 -m unittest discover -s scripts/photo-pipeline -p 'test_codex_image_analysis_ingest.py'
 
@@ -847,6 +849,8 @@ jobs:
         run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/vehicleReader.test.ts supabase/functions/_shared/vehicleReader.wire.test.ts
       - name: Verify a call made with a key reports its result once, and a fact filed with one names that key's agent and person
         run: deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/apiUsage.test.ts supabase/functions/_shared/apiUsage.wire.test.ts supabase/functions/mcp-connector/callerRelay_test.ts
+      - name: Verify what a person sends lands with their account in the first write, through every function that files it for them, and nobody is handed somebody else's row
+        run: deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/submitter.wire.test.ts supabase/functions/ingest-observation/agentCredit.test.ts
       - name: Verify RM Sotheby's writes only vehicles, reads each lot once, finds a vehicle before writing it again, and calls an unheld lot upcoming
         run: deno test --no-check supabase/functions/extract-rmsothebys/
       - name: Verify an eBay listing's place is its own claim, a masked ZIP is never a ZIP, a point eBay contradicts is dropped
@@ -1110,6 +1114,7 @@ jobs:
           deno test --allow-read supabase/functions/mcp-connector/query_library_test.ts
           deno test --allow-read supabase/functions/mcp-connector/advisor_evidence_test.ts
           deno test --allow-read supabase/functions/mcp-connector/advisor_surface_test.ts
+          deno test --allow-read supabase/functions/mcp-connector/advisor/public_test.ts
           deno test --allow-read --allow-net supabase/functions/mcp-connector/advisor_live_e2e_test.ts
 
   vitest:
@@ -1135,7 +1140,7 @@ jobs:
           NODE_PATH: ${{ github.workspace }}/nuke_frontend/node_modules
 
       - name: Verify public search continuation and authenticated ownership (offline)
-        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/boundsQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs
+        run: node --test supabase/functions/universal-search/pagination.test.mjs supabase/functions/universal-search/regionQuery.test.mjs supabase/functions/universal-search/boundsQuery.test.mjs supabase/functions/universal-search/listingUrl.test.mjs supabase/functions/universal-search/liveBid.test.mjs
 
       - name: Verify ECR catalogue pagination under API caps
         run: node --test scripts/build-canonical-models.test.mjs

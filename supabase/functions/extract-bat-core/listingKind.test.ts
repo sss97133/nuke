@@ -28,3 +28,11 @@ Deno.test("category markup variants preserve Parts and discover a second vehicle
   assertEquals(listingKindUpdate(batListingClassification(bundled), null, url), {});
   assertEquals(listingKindUpdate(batListingClassification(bundled), "", url), {});
 });
+
+Deno.test("a lot whose only subject category is Go-Karts is not a vehicle; a truck sold with a kart stays one", () => {
+  const karts = group("go-karts", "Category", "Go-Karts");
+  assertEquals(batListingClassification(karts).kind, "non_vehicle_item");
+  assertEquals(batListingClassification(karts + group("projects", "Category", "Projects")).kind, "non_vehicle_item");
+  assertEquals(batListingClassification(karts + group("truck-4x4", "Category", "Truck &amp; 4x4")).kind, "vehicle");
+  assertEquals(batListingClassification(group("convertibles", "Category", "Convertibles")).kind, null);
+});

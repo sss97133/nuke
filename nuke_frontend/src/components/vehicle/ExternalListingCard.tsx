@@ -111,13 +111,18 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
         ...r,
         source_platform: String(r?.source_platform || '').trim(),
         source_url: String(r?.source_url || '').trim(),
-        event_status: String(r?.event_status || '').trim(),
+        // A recorded sale with its price outranks a bare "unsold" or "ended"; a cited no-sale correction does not give way.
+        event_status: /^(unsold|ended)$/i.test(r?.event_status) && r?.sale_outcome === 'sold' && Number(r?.final_price) > 0
+          && !r?.metadata?.no_sale_corrections ? 'sold' : String(r?.event_status || '').trim(),
       }))
       .filter((r: any) => r.source_platform && r.source_url);
+    // A row marked as a duplicate is left out only when the episode it duplicates is in this list itself.
+    const kept = new Set(arr.filter((r: any) => !r.duplicate_of_event_id).map((r: any) => r.id));
+    const episodes = arr.filter((r: any) => !kept.has(r.duplicate_of_event_id));
 
     // Dedupe by normalized URL (old pipelines could insert duplicates).
     const byKey = new Map<string, VehicleEvent>();
-    for (const row of arr) {
+    for (const row of episodes) {
       const key = normalizeListingUrlKey(row.source_url);
       if (!key) continue;
 
@@ -232,9 +237,10 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
           const isActive = statusStr === 'active' || statusStr === 'live';
           const isScheduled = ['pending', 'upcoming', 'scheduled'].includes(statusStr);
           const isSold = statusStr === 'sold';
+          const isClosed = isSold || statusStr === 'unsold' || statusStr === 'ended';
           // The same auction close can populate both fields. Collapse only within
           // this lot. Even equal amounts from different sales belong separately.
-          const repeatsClose = isSold &&
+          const repeatsClose = isClosed &&
             Number.isFinite(Number(listing.final_price)) && Number(listing.final_price) > 0 &&
             Number(listing.current_price) === Number(listing.final_price);
           // The canonical price currency is nullable (unknown), never a platform-based USD default.
@@ -331,10 +337,10 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
 
               {/* Stats */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '12px', marginBottom: '8px' }}>
-                {!repeatsClose && listing.current_price !== null && listing.current_price !== undefined && (
+                {!isSold && !(repeatsClose && !reserveNotMet) && listing.current_price !== null && listing.current_price !== undefined && (
                   <div>
                     <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '2px' }}>
-                      {reserveNotMet ? 'High Bid' : currency ? 'Current Bid' : 'Recorded amount'}
+                      {reserveNotMet ? 'High Bid' : currency && !isClosed ? 'Current Bid' : 'Recorded amount'}
                     </div>
                     <div style={{ fontSize: '15px', fontWeight: 700 }}>
                       {recordedAmount(listing.current_price, currency)}
@@ -351,7 +357,9 @@ const ExternalListingCard: React.FC<Props> = ({ vehicleId }) => {
                     </div>
                   </div>
                 )}
-                {listing.bid_count !== null && listing.bid_count !== undefined && (
+                {/* A bid below the sale price is an earlier read, and the count came with it. */}
+                {!(isSold && listing.current_price != null && Number(listing.current_price) < Number(listing.final_price)) &&
+                  listing.bid_count !== null && listing.bid_count !== undefined && (
                   <div>
                     <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '2px' }}>
                       Bids

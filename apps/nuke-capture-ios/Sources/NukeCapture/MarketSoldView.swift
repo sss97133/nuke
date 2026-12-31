@@ -55,7 +55,7 @@ struct MarketSoldView: View {
         .safeAreaBar(edge: .top) { periods }
         .refreshable { await sales.refresh() }
         .task(id: sales.choice) {
-            await sales.follow { change in withAnimation(still ? nil : ExploreGlassMotion.curve) { change() } }
+            await sales.watch { change in withAnimation(still ? nil : ExploreGlassMotion.curve) { change() } }
         }
         .task(id: sales.wanted) {
             // A finger on the bars passes many of them: read the cars where it stops.
@@ -85,7 +85,7 @@ struct MarketSoldView: View {
 
     private var periods: some View {
         Picker("Period", selection: Binding(get: { sales.choice.range }, set: { sales.choose($0) })) {
-            ForEach(MarketRange.allCases) { Text($0.label).tag($0) }
+            ForEach(MarketPeriod.allCases) { Text($0.label).tag($0) }
         }
         .pickerStyle(.segmented)
         .padding(.horizontal)
@@ -120,8 +120,9 @@ struct MarketSoldView: View {
 
     static func cars(_ n: Int) -> String { n == 1 ? "1 car" : n.formatted() + " cars" }
 
-    static func whole(_ range: MarketRange) -> String {
+    static func whole(_ range: MarketPeriod) -> String {
         switch range {
+        case .today: "Whole day"
         case .w1: "Whole week"
         case .m1: "All 30 days"
         case .m3: "All 3 months"
@@ -182,7 +183,7 @@ struct MarketSoldView: View {
                 }
             }
             // The cars of the last choice, until this one's are here.
-            .opacity(sales.waiting || sales.listed != sales.wanted ? 0.35 : 1)
+            .opacity(sales.waiting || sales.listed?.cut != sales.wanted?.cut ? 0.35 : 1)
         } else if sales.listed == nil {
             ProgressView().frame(maxWidth: .infinity, minHeight: 120)
         }
@@ -233,7 +234,7 @@ struct MarketTiles {
     func path(to tile: TreemapDatum) -> [MarketStep]? { steps[tile.id] }
 }
 
-/// One bar for each day, week, month or year; as tall as the dollars it sold. Touch one, or slide along them.
+/// One bar for each hour, day, week, month or year; as tall as the dollars it sold. Touch one, or slide along them.
 private struct MarketBars: View {
     let slice: MarketSlice
     let picked: Int?
@@ -241,40 +242,66 @@ private struct MarketBars: View {
     private static let height: CGFloat = 88
 
     var body: some View {
-        let most = max(1, slice.bars.map(\.sum.dollars).max() ?? 1), count = slice.bars.count
-        VStack(spacing: 3) {
-            GeometryReader { geo in
-                let step = geo.size.width / CGFloat(count)
-                HStack(alignment: .bottom, spacing: 0) {
-                    ForEach(slice.bars.indices, id: \.self) { i in
-                        RoundedRectangle(cornerRadius: min(4, step / 5))
-                            .fill(Color.accentColor.opacity(picked == nil || picked == i ? 1 : 0.3))
-                            .frame(width: max(1.5, step * 0.74), height: max(slice.bars[i].sum.cars > 0 ? 2 : 0, Self.height * slice.bars[i].sum.dollars / most))
-                            .frame(width: step, height: Self.height, alignment: .bottom)
+        // What sold without a time belongs to no hour, so it stands under the bars in words.
+        let bars = slice.bars.indices.filter { slice.bars[$0].timed }, count = bars.count
+        let most = max(1, bars.map { slice.bars[$0].sum.dollars }.max() ?? 1)
+        VStack(alignment: .leading, spacing: 3) {
+            VStack(spacing: 3) {
+                GeometryReader { geo in
+                    let step = geo.size.width / CGFloat(max(1, count))
+                    HStack(alignment: .bottom, spacing: 0) {
+                        ForEach(bars, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: min(4, step / 5))
+                                .fill(Color.accentColor.opacity(picked == nil || picked == i ? 1 : 0.3))
+                                .frame(width: max(1.5, step * 0.74), height: max(slice.bars[i].sum.cars > 0 ? 2 : 0, Self.height * slice.bars[i].sum.dollars / most))
+                                .frame(width: step, height: Self.height, alignment: .bottom)
+                        }
                     }
+                    .overlay(alignment: .leading) { now(geo.size.width) }
+                    .contentShape(Rectangle())
+                    .onTapGesture { spot in
+                        let next = bars[Self.index(spot.x, step, count)]
+                        pick(picked == next ? nil : next)
+                    }
+                    .gesture(MarketScrub { x in pick(bars[Self.index(x, step, count)]) })
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { spot in
-                    let next = Self.index(spot.x, step, count)
-                    pick(picked == next ? nil : next)
-                }
-                .gesture(MarketScrub { x in pick(Self.index(x, step, count)) })
+                .frame(height: Self.height)
+                labels
             }
-            .frame(height: Self.height)
-            labels
-        }
-        .id(slice.range)
-        .accessibilityElement(children: .ignore)
-        .accessibilityIdentifier("sold.bars")
-        .accessibilityLabel("Dollars sold by \(slice.unit.rawValue)")
-        .accessibilityValue(picked.map { "\(slice.dates($0)), \(MarketSoldView.cars(slice.bars[$0].sum.cars)), \(LedgerMap.money(slice.bars[$0].sum.dollars))" } ?? "All")
-        .accessibilityAdjustableAction { direction in
-            let next = (picked ?? (direction == .increment ? -1 : count)) + (direction == .increment ? 1 : -1)
-            if slice.bars.indices.contains(next) { pick(next) }
+            .id(slice.range)
+            .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("sold.bars")
+            .accessibilityLabel("Dollars sold by \(slice.unit.rawValue)")
+            .accessibilityValue(picked.map { "\(slice.dates($0)), \(MarketSoldView.cars(slice.bars[$0].sum.cars)), \(LedgerMap.money(slice.bars[$0].sum.dollars))" } ?? "All")
+            .accessibilityAdjustableAction { direction in
+                let at = picked.flatMap { bars.firstIndex(of: $0) } ?? (direction == .increment ? -1 : count)
+                let next = at + (direction == .increment ? 1 : -1)
+                if bars.indices.contains(next) { pick(bars[next]) }
+            }
+            if let i = slice.bars.firstIndex(where: { !$0.timed && $0.sum.cars > 0 }) {
+                Button("\(MarketSoldView.cars(slice.bars[i].sum.cars)) sold without a time, \(LedgerMap.money(slice.bars[i].sum.dollars))") { pick(picked == i ? nil : i) }
+                    .font(.subheadline.weight(picked == i ? .semibold : .regular)).monospacedDigit()
+                    .frame(minHeight: 44)
+                    .accessibilityAddTraits(picked == i ? .isSelected : [])
+                    .accessibilityIdentifier("sold.untimed")
+            }
         }
     }
 
     private static func index(_ x: CGFloat, _ step: CGFloat, _ count: Int) -> Int { min(max(Int(x / step), 0), count - 1) }
+
+    /// How far today has come: the hours after it are still empty.
+    @ViewBuilder private func now(_ width: CGFloat) -> some View {
+        if slice.unit == .hour, slice.running, let first = slice.bars.first(where: \.timed)?.first, let last = slice.bars.last?.last {
+            TimelineView(.periodic(from: .now, by: 60)) { clock in
+                let share = ServerClock.now(clock.date).timeIntervalSince(first) / last.timeIntervalSince(first)
+                if (0..<1).contains(share) {
+                    Rectangle().fill(.primary.opacity(0.35)).frame(width: 1, height: Self.height).offset(x: width * share)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
 
     @ViewBuilder private var labels: some View {
         Group {
@@ -283,6 +310,15 @@ private struct MarketBars: View {
                     ForEach(slice.bars.indices, id: \.self) { i in
                         Text(slice.bars[i].first.formatted(MarketSlice.style.weekday(.abbreviated))).frame(maxWidth: .infinity)
                             .foregroundStyle(picked == i ? .primary : .secondary)
+                    }
+                }
+            } else if slice.unit == .hour {
+                // Every sixth hour, each written from where it starts.
+                let hours = slice.bars.filter(\.timed)
+                HStack(spacing: 0) {
+                    ForEach(Array(stride(from: 0, to: hours.count, by: 6)), id: \.self) { i in
+                        Text(hours[i].first.formatted(MarketSlice.startsOnTheHour() ? .dateTime.hour() : .dateTime.hour().minute()))
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             } else if let first = slice.bars.first?.first, let last = slice.bars.last?.last {
@@ -298,7 +334,7 @@ private struct MarketBars: View {
 
     private var style: Date.FormatStyle {
         switch slice.unit {
-        case .day, .week: slice.range == .y1 ? MarketSlice.style.month(.abbreviated).day().year() : MarketSlice.style.month(.abbreviated).day()
+        case .hour, .day, .week: slice.range == .y1 ? MarketSlice.style.month(.abbreviated).day().year() : MarketSlice.style.month(.abbreviated).day()
         case .month: MarketSlice.style.month(.abbreviated).year()
         case .year: MarketSlice.style.year()
         }
