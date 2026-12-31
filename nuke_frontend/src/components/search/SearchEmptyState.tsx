@@ -210,7 +210,10 @@ function VehicleGrid({ title, vehicles }: {
               make: v.make ?? undefined,
               model: v.model ?? undefined,
               primary_image_url: v.primary_image_url ?? undefined,
-              sale_price: v.sale_price ?? undefined,
+              current_bid: v.current_bid ?? undefined,
+              sale_status: 'auction_live',
+              auction_end_date: v.ends_at,
+              origin_metadata: { currency: v.currency },
             }}
             viewMode="gallery"
             showSocial={false}

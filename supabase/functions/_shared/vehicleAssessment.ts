@@ -195,6 +195,8 @@ export function qualifyAssessmentCommentary(atoms: Row[], comments: Row[], vehic
 }
 
 export async function readVehicleAssessment(db: any, vehicle: Row, options: {
+  /** The client the car's facts are read with: the person's own login when a person asks. The service key reads every row. */
+  viewer?: any;
   photos?: Row[]; photoHasMore?: boolean; contributorEvidence?: any; claimAfter?: string; commentAfter?: string; photoAfter?: string; appearanceAfter?: string;
 } = {}) {
   const vehicleId = vehicle.id;
@@ -203,7 +205,7 @@ export async function readVehicleAssessment(db: any, vehicle: Row, options: {
     throw new Error('Invalid assessment scope');
   }
   const asOf = new Date().toISOString();
-  const profile = bounded(db.rpc('get_vehicle_specs', { p_vehicle_ids: [vehicleId], p_include_typed_claims: true,
+  const profile = bounded((options.viewer ?? db).rpc('get_vehicle_specs', { p_vehicle_ids: [vehicleId], p_include_typed_claims: true,
     p_claim_cursor: options.claimAfter ? { after: options.claimAfter } : {} }));
   const market = Number.isInteger(vehicle.year) && typeof vehicle.make === 'string' && typeof vehicle.model === 'string'
     ? bounded(db.rpc('valuation_by_ymm', { p_year: vehicle.year, p_make: vehicle.make, p_model: vehicle.model,

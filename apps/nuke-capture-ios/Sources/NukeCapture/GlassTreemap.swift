@@ -160,8 +160,9 @@ enum TreemapLayout {
     }
 
     /// Stable identity hue for a group: the same make is the same colour on every screen and every launch.
+    /// No green and no red: those say met or not met, up or down.
     static func hue(for key: String) -> Color {
-        let palette: [Color] = [.blue, .teal, .green, .orange, .pink, .purple, .indigo, .mint, .cyan, .yellow, .red, .brown]
+        let palette: [Color] = [.blue, .teal, .orange, .pink, .purple, .indigo, .mint, .cyan, .yellow, .brown]
         var h: UInt64 = 1469598103934665603
         for b in key.lowercased().utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
         return palette[Int(h % UInt64(palette.count))]
@@ -175,6 +176,8 @@ struct GlassTreemapView: View {
     let nodes: [TreemapDatum]
     let scope: TreemapDatum
     var root: Bool = false
+    /// Below the root the frame writes the scope's name and value. False where the page above the map already says both.
+    var titled: Bool = true
     var loading: Bool = false
     var unit: (Double) -> String = LedgerMap.money
     var countNoun: String = "sales"
@@ -267,19 +270,21 @@ struct GlassTreemapView: View {
         let source = back ? node.children : nodes
         let laid = frameLaid(node, source: source, size: r.size, wide: wide)
         ZStack(alignment: .topLeading) {
-            HStack(spacing: 8) {
-                if back {
-                    Button { openedFold = nil } label: {
-                        Image(systemName: "chevron.left").font(.subheadline.weight(.semibold))
-                            .frame(width: 32, height: 32)
+            if back || titled {
+                HStack(spacing: 8) {
+                    if back {
+                        Button { openedFold = nil } label: {
+                            Image(systemName: "chevron.left").font(.subheadline.weight(.semibold))
+                                .frame(width: 32, height: 32)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .accessibilityLabel("Back to \(scope.label)")
                     }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .accessibilityLabel("Back to \(scope.label)")
+                    header(node, parent: parent, width: r.width - (back ? 44 : 0), height: headH, large: true)
                 }
-                header(node, parent: parent, width: r.width - (back ? 44 : 0), height: headH, large: true)
+                .padding(.leading, back ? 6 : 0)
             }
-            .padding(.leading, back ? 6 : 0)
             if loading && source.isEmpty {
                 ProgressView().frame(width: r.width, height: r.height)
             } else {
@@ -420,7 +425,7 @@ struct GlassTreemapView: View {
                         .foregroundStyle(ink.opacity(0.6))
                         .lineLimit(3)
                 } else if big, let c = node.count {
-                    Text("\(c.formatted()) \(countNoun) · \(TreemapLayout.share(node.value, of: parent.value))")
+                    Text("\(counted(c)) · \(TreemapLayout.share(node.value, of: parent.value))")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(ink.opacity(0.55))
                         .lineLimit(1).minimumScaleFactor(0.8)
@@ -476,7 +481,7 @@ struct GlassTreemapView: View {
 
     private func accessibility(_ node: TreemapDatum, parent: TreemapDatum) -> String {
         var s = "\(node.label), \(unit(node.value))"
-        if let c = node.count { s += ", \(c.formatted()) \(countNoun)" }
+        if let c = node.count { s += ", " + counted(c) }
         s += ", \(TreemapLayout.share(node.value, of: parent.value)) of \(parent.label)"
         return s
     }
@@ -489,6 +494,11 @@ struct GlassTreemapView: View {
     private func rootLaid(size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
         TreemapLayout.foldAndLay(nodes, in: CGRect(origin: .zero, size: size), minCellArea: wide ? 54 * 36 : 40 * 28,
                                  minSide: wide ? 40 : 32, noun: "more", id: "\(scope.id)#fold")
+    }
+
+    /// "1 car", "12 cars".
+    private func counted(_ n: Int) -> String {
+        n == 1 && countNoun.hasSuffix("s") ? "1 " + countNoun.dropLast() : "\(n.formatted()) \(countNoun)"
     }
 
     private func groupLaid(_ node: TreemapDatum, size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
@@ -512,8 +522,8 @@ struct GlassTreemapView: View {
     }
 
     private func frameLaid(_ node: TreemapDatum, source: [TreemapDatum], size: CGSize, wide: Bool) -> [TreemapLayout.Cell<TreemapDatum>] {
-        let headH: CGFloat = wide ? 40 : 34
         let pad: CGFloat = wide ? 6 : 4
+        let headH: CGFloat = titled || node.id != scope.id ? (wide ? 40 : 34) : pad
         let inner = CGRect(x: pad, y: headH, width: max(0, size.width - pad * 2), height: max(0, size.height - headH - pad))
         return TreemapLayout.foldAndLay(source, in: inner, minCellArea: wide ? 34 * 22 : 26 * 18,
                                         minSide: wide ? 12 : 9, noun: "more", id: "\(node.id)#fold")

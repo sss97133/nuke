@@ -326,7 +326,7 @@ Deno.serve(async (req) => {
     const results: SearchResult[] = [];
 
     // Shared rich vehicle SELECT — includes all fields needed for tier calculation and UI display
-    const VEHICLE_SELECT = 'id, year, make, model, vin, color, status, sale_price, current_value, asking_price, primary_image_url, seller_name, bat_seller, data_quality_score, view_count, bat_view_count, profile_origin, discovery_source, sale_status, auction_status, auction_end_date, ownership_verified, comment_count, mileage, transmission, engine_size, canonical_vehicle_type, canonical_body_style, body_style, trim, image_count, observation_count, city, state, listing_location, updated_at';
+    const VEHICLE_SELECT = 'id, year, make, model, vin, color, status, sale_price, current_value, asking_price, primary_image_url, seller_name, bat_seller, data_quality_score, view_count, bat_view_count, profile_origin, discovery_source, sale_status, auction_outcome, auction_status, auction_end_date, ownership_verified, comment_count, mileage, transmission, engine_size, canonical_vehicle_type, canonical_body_style, body_style, trim, image_count, observation_count, city, state, listing_location, updated_at';
 
     // Keep eligibility and optional match groups in one logical expression.
     // Repeated PostgREST .or() calls must not replace or weaken the public gate.
@@ -358,6 +358,29 @@ Deno.serve(async (req) => {
         return data;
       } catch {
         throw new PublicVehicleReadError('Vehicle eligibility lookup failed; retry the same page');
+      }
+    };
+
+    // A sale_price with no sold status or outcome can be an ask, a high bid or a real sale. Two things settle it: the car
+    // page's own reader (vehicle_price_facts, the house's sale marker) and a sold event at that price. Only those rows are
+    // asked about, and never one whose own row says it did not sell (a Broad Arrow lot can read reserve_not_met beside a
+    // sold event at its high bid). A failed read leaves them unmarked, and a card then prints the amount without SOLD.
+    const markSales = async (found: SearchResult[]) => {
+      const open = found.filter((r) => r.type === 'vehicle' && Number(r.metadata?.sale_price) > 0
+        && ![r.metadata?.sale_status, r.metadata?.auction_outcome].some((w) =>
+          ['sold', 'not_sold', 'unsold', 'bid_to', 'reserve_not_met', 'no_sale'].includes(String(w)))).slice(0, 100);
+      if (!open.length) return;
+      const ids = open.map((r) => r.id);
+      const [facts, events] = await Promise.all([
+        supabase.rpc('vehicle_price_facts', { p_vehicle_ids: ids }),
+        supabase.from('vehicle_events').select('vehicle_id, final_price').in('vehicle_id', ids).eq('event_status', 'sold'),
+      ]);
+      if (facts.error || events.error) console.error('Sale check failed:', facts.error?.message || events.error?.message);
+      const sold = new Set((facts.data || []).filter((f: any) => f.price_kind === 'sold').map((f: any) => f.vehicle_id));
+      for (const r of open) {
+        const price = Number(r.metadata!.sale_price);
+        r.metadata!.sale_confirmed = sold.has(r.id) || (events.data || []).some((e: any) =>
+          e.vehicle_id === r.id && Math.abs(Number(e.final_price) - price) <= 1) || undefined;
       }
     };
 
@@ -430,7 +453,9 @@ Deno.serve(async (req) => {
       body_style: v.body_style || v.canonical_body_style || undefined,
       trim: v.trim || undefined,
       source: listingSource(v),
+      // sale_price alone is not a sale (it can hold an ask); a card prints SOLD only from these two.
       sale_status: v.sale_status || undefined,
+      auction_outcome: v.auction_outcome || undefined,
       auction_status: auctionStatus(v),
       city: v.city,
       state: v.state,
@@ -485,6 +510,7 @@ Deno.serve(async (req) => {
         }
       }
 
+      await markSales(results);
       return new Response(JSON.stringify({
         success: true,
         results,
@@ -534,6 +560,7 @@ Deno.serve(async (req) => {
           });
         }
       }
+      await markSales(results);
       return new Response(JSON.stringify({
         success: true,
         results,
@@ -574,6 +601,9 @@ Deno.serve(async (req) => {
         const served = Math.min(regionLimit, typeof rr.limit === 'number' ? rr.limit : regionLimit);
         const rows = rr.vehicles.slice(0, served);
         const hasMore = typeof rr.total === 'number' ? offset + served < rr.total : rr.vehicles.length >= served;
+        // The region reader sends sale_price without the status that says whether it is a sale.
+        const sold = new Map((await publicVehiclesByIds(rows.map((v: any) => v.id), 'id, sale_status, auction_outcome')
+          .catch(() => [])).map((v: any) => [v.id, v]));
         const regionResults: SearchResult[] = rows.map((v: any, i: number) => {
           const where = [v.city, v.state].filter(Boolean).join(', ');
           const dist = v.distance_mi != null ? `${v.distance_mi} mi` : null;
@@ -587,12 +617,15 @@ Deno.serve(async (req) => {
             metadata: {
               year: v.year, make: v.make, model: v.model, trim: v.trim,
               asking_price: v.asking_price, sale_price: v.sale_price,
+              sale_status: sold.get(v.id)?.sale_status || undefined,
+              auction_outcome: sold.get(v.id)?.auction_outcome || undefined,
               city: v.city, state: v.state, location: where || undefined,
               distance_mi: v.distance_mi, place_source: v.source, listed_at: v.listed_at,
               listing_url: v.listing_url, place_precision: v.place_precision,
             },
           };
         });
+        await markSales(regionResults);
         const nextOffset = hasMore && offset + served <= REGION_MAX_OFFSET ? offset + served : null;
         return new Response(JSON.stringify({
           success: true,
@@ -627,8 +660,9 @@ Deno.serve(async (req) => {
         .eq('year', year)
         .not('make', 'is', null)
         .not('model', 'is', null)
-        .order('updated_at', { ascending: false })
-        .order('id', { ascending: true })
+        // Newest record first. updated_at would rank a car by when we last touched its row, so a correction would surface it.
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
         .range(offset, offset + sanitizedLimit);
       if (yearError) throw new Error('Vehicle year search failed; retry the same page');
       const yearPage = candidatePage<any>(yearCandidates || [], offset, sanitizedLimit);
@@ -654,6 +688,7 @@ Deno.serve(async (req) => {
       // returns undefined — included for parity with the text path.
       const cohortCard = offset === 0 ? await buildCohortCard(supabase, trimmedQuery) : undefined;
 
+      await markSales(results);
       return new Response(JSON.stringify({
         success: true,
         results,
@@ -1144,10 +1179,11 @@ Deno.serve(async (req) => {
           if (deepErr || !deepResults?.length) return;
           const deepCandidates = deepResults.slice(0, 20);
           const eligibleParents = await publicVehiclesByIds(
-            deepCandidates.map((d: any) => d.vehicle_id), 'id, canonical_vehicle_type, canonical_body_style');
-          const eligibleIds = new Set(eligibleParents.filter((v: any) => !isNonAutomobile(v)).map((v: any) => v.id));
+            deepCandidates.map((d: any) => d.vehicle_id), 'id, canonical_vehicle_type, canonical_body_style, sale_status, auction_outcome, asking_price, discovery_source');
+          const eligible = new Map(eligibleParents.filter((v: any) => !isNonAutomobile(v)).map((v: any) => [v.id, v]));
           for (const d of deepCandidates) {
-            if (!eligibleIds.has(d.vehicle_id)) continue;
+            const parent: any = eligible.get(d.vehicle_id);
+            if (!parent) continue;
             if (isNonAutomobile(d)) continue;
             // Only add if not already in results (the main vehicle search may have found it too)
             if (results.some(r => r.id === d.vehicle_id)) {
@@ -1177,6 +1213,10 @@ Deno.serve(async (req) => {
                 model: d.model,
                 vin: d.vin,
                 sale_price: price ? Number(price) : null,
+                asking_price: parent.asking_price ?? null,
+                sale_status: parent.sale_status || undefined,
+                auction_outcome: parent.auction_outcome || undefined,
+                source: listingSource(parent),
                 primary_image_url: d.primary_image_url,
                 deep_match_source: d.match_source,
                 deep_snippet: d.snippet,
@@ -1221,10 +1261,11 @@ Deno.serve(async (req) => {
         if (fuzzyResults?.length) {
           const fuzzyCandidates = fuzzyResults.slice(0, 10);
           const eligibleParents = await publicVehiclesByIds(
-            fuzzyCandidates.map((f: any) => f.vehicle_id), 'id, canonical_vehicle_type, canonical_body_style');
-          const eligibleIds = new Set(eligibleParents.filter((v: any) => !isNonAutomobile(v)).map((v: any) => v.id));
+            fuzzyCandidates.map((f: any) => f.vehicle_id), 'id, canonical_vehicle_type, canonical_body_style, sale_status, auction_outcome, asking_price, discovery_source');
+          const eligible = new Map(eligibleParents.filter((v: any) => !isNonAutomobile(v)).map((v: any) => [v.id, v]));
           for (const f of fuzzyCandidates) {
-            if (!eligibleIds.has(f.vehicle_id)) continue;
+            const parent: any = eligible.get(f.vehicle_id);
+            if (!parent) continue;
             if (isNonAutomobile(f)) continue;
             if (results.some(r => r.id === f.vehicle_id)) continue;
             const price = f.sale_price;
@@ -1238,6 +1279,10 @@ Deno.serve(async (req) => {
               metadata: {
                 year: f.year, make: f.make, model: f.model, vin: f.vin,
                 sale_price: price ? Number(price) : null,
+                asking_price: parent.asking_price ?? null,
+                sale_status: parent.sale_status || undefined,
+                auction_outcome: parent.auction_outcome || undefined,
+                source: listingSource(parent),
                 primary_image_url: f.primary_image_url,
                 deep_match_source: 'fuzzy',
               },
@@ -1254,6 +1299,7 @@ Deno.serve(async (req) => {
 
     // Keep every displayed primary candidate already consumed by next_offset.
     const dedupedResults = preservePrimaryPage(results, primaryVehicleIds, sanitizedLimit);
+    await markSales(dedupedResults);
 
     // A single match is normal for a vintage VIN. Local suggestions can
     // also accompany an empty server page, so offer help without denying a match.

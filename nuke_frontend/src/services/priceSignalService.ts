@@ -16,6 +16,8 @@
  *  - Else compare vs msrp
  */
 
+import { saleAmount } from '../lib/market/saleAmount';
+
 export type PrimaryPriceLabel = 'ASK' | 'SOLD' | 'EST' | 'PAID' | 'MSRP' | null;
 
 export interface PriceInfo {
@@ -36,6 +38,8 @@ export interface VehiclePriceMetadata {
   purchase_price?: number | null;
   asking_price?: number | null;
   sale_price?: number | null;
+  sale_status?: string | null;
+  auction_outcome?: string | null;
   is_for_sale?: boolean | null;
 }
 
@@ -51,7 +55,8 @@ export const formatCurrency = (value?: number | null): string => {
 
 export const computePrimaryPrice = (m: VehiclePriceMetadata): PriceInfo => {
   if (m?.is_for_sale && typeof m?.asking_price === 'number') return { label: 'ASK', amount: m.asking_price, source: 'asking_price' };
-  if (typeof m?.sale_price === 'number') return { label: 'SOLD', amount: m.sale_price, source: 'sale_price' };
+  const recorded = saleAmount(m);
+  if (recorded) return { label: recorded.kind === 'sold' ? 'SOLD' : recorded.kind === 'asking' ? 'ASK' : null, amount: recorded.amount, source: 'sale_price' };
   if (typeof m?.current_value === 'number') return { label: 'EST', amount: m.current_value, source: 'current_value' };
   if (typeof m?.purchase_price === 'number') return { label: 'PAID', amount: m.purchase_price, source: 'purchase_price' };
   if (typeof m?.msrp === 'number') return { label: 'MSRP', amount: m.msrp, source: 'msrp' };

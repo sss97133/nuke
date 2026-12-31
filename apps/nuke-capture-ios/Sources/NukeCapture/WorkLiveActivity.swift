@@ -153,15 +153,14 @@ enum WorkLatestFrame {
         return m
     }
 
-    /// Year, make and model from the vehicle's own row (normalized model first, so "Blazer" reads as
+    /// Year, make and model from the vehicle's own row (VehicleIdentity.modelName, so "Blazer" reads as
     /// the catalogued "K5 Blazer"), plus its bound artwork. nil when the row is not readable.
     static func vehicle(_ id: UUID) async -> Mark? {
         struct Row: Decodable { let year: Int?; let make: String?; let model: String?; let normalized_model: String? }
         guard let row: Row = try? await SupabaseService.client.from("vehicles")
             .select("year,make,model,normalized_model").eq("id", value: id).single().execute().value else { return nil }
-        let model = [row.normalized_model, row.model].compactMap { $0?.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty }
-        return Mark(year: row.year, makeName: row.make, model: model, art: await artwork(for: id))
+        let model = VehicleIdentity.modelName(recorded: row.model, family: row.normalized_model, year: row.year, make: row.make ?? "")
+        return Mark(year: row.year, makeName: row.make, model: model.isEmpty ? nil : model, art: await artwork(for: id))
     }
 
     /// One selected role from `vehicle_identity_artwork(vehicle_id)` → presentation.roles.

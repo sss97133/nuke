@@ -59,6 +59,8 @@ async function exercise(conflict=false,provided=true,liveStream=false,rows=null,
    const found=await res.json();
    return found.length===1?Response.json(found[0]):Response.json({code:'PGRST116',message:'not one row',details:`The result contains ${found.length} rows`,hint:null},{status:406});
   }
+  if(table==='board_record_pair_ready')return terminals.ready==='absent'?Response.json({code:'PGRST202',message:'Could not find the function',details:null,hint:null},{status:404})
+   :terminals.ready==='offline'?Response.json({code:'57014',message:'canceling statement'},{status:500}):Response.json(terminals.ready??true);
   if(table==='ingest-observation')return Response.json({success:true,recorded:1});
   if(method!=='GET'&&method!=='HEAD') return Response.json([{id:'00000000-0000-4000-8000-000000000003'}]);
   if(table==='listing_page_snapshots')return Response.json([{id:'00000000-0000-4000-8000-000000000004',html,http_status:200,
@@ -85,7 +87,8 @@ async function exercise(conflict=false,provided=true,liveStream=false,rows=null,
   '../_shared/writeGuard.ts':{requireWriteAuth:async()=>null,requireAdminOrService:async()=>null},
   '../_shared/supabaseKeys.ts':{projectSecretKey:()=> 'fixture-secret'},
   '../_shared/batUpsertWithProvenance.ts':{batchUpsertWithProvenance:async(_db,id)=>{writer('provenance',id);return {stats:{}};},quarantineRecord:async()=>assert.fail('unexpected quarantine')},
-  '../_shared/observationWriter.ts':{writeObservation:async(_db,p)=>{writer('observation',p.vehicleId);events.at(-1).input=p;}},
+  '../_shared/observationWriter.ts':{writeObservation:async(_db,p)=>{writer('observation',p.vehicleId);events.at(-1).input=p;},
+   writeFieldEvidence:async(_db,id,source,fields)=>{if(terminals.evidence==='offline')throw Error('field_evidence upsert failed: offline');writer('evidence',id);Object.assign(events.at(-1),{source,fields});return [];}},
   './descriptionObservation.ts':{recordListingDescription:async(_db,p)=>{writer('description',p.vehicleId);return {status:'recorded'};}},
   '../_shared/landIdentifierClaims.ts':{landIdentifierClaims:async(_db,p)=>writer('identifiers',p.vehicleId)},
  };
@@ -119,6 +122,31 @@ for(const provided of [true,false])test(`actual ${provided?'provided':'URL-resol
  const scalar=writes.find(e=>e.table==='vehicles'&&e.method==='PATCH');
  assert.equal(scalar.params.id,`eq.${ownerId}`);assert.equal(scalar.body.listing_url,r.owner.listing_url);
  assert.ok(r.events.findIndex(e=>e.table==='vehicles'&&e.params?.vin) < r.events.findIndex(e=>e.writer||e.method==='PATCH'));
+});
+for(const provided of [true,false])test(`the ${provided?'provided':'URL-resolved'} board record of a relisted lot keeps the VIN its page states, before the car is written`,async()=>{
+ const r=await exercise(false,provided),filed=r.events.filter(e=>e.writer==='evidence');
+ assert.equal(r.body.vehicle_resolution.inventory_locator_filed,true);
+ assert.equal(filed.length,1);assert.equal(filed[0].vehicleId,locatorId);assert.deepEqual({...filed[0].fields},{vin});
+ assert.equal(filed[0].source.platform,'bat');assert.equal(filed[0].source.url,url);
+ assert.equal(r.events.findIndex(e=>e.writer||(e.method&&e.method!=='GET'&&e.method!=='HEAD')),r.events.indexOf(filed[0]));
+ assert.equal(r.events.find(e=>e.table==='vehicles'&&e.method==='PATCH').body.bat_auction_url,url);
+});
+test('a board record that could not be filed fails the read before the car is written, so the next read files it',async()=>{
+ const r=await exercise(false,false,false,null,{evidence:'offline'});assert.equal(r.status,500);assert.match(r.body.error,/field_evidence/);
+ assert.equal(r.events.filter(e=>e.writer||(e.method&&e.method!=='GET'&&e.method!=='HEAD')).length,0);
+});
+for(const ready of ['absent',false])test(`without the fold's wait and the header change (${ready}) the lot is read as before and nothing is filed`,async()=>{
+ const r=await exercise(false,false,false,null,{ready});assert.equal(r.status,200,JSON.stringify(r.body));
+ assert.equal(r.events.filter(e=>e.writer==='evidence').length,0);assert.equal(r.body.vehicle_resolution.inventory_locator_filed,false);
+ assert.equal(r.events.find(e=>e.table==='vehicles'&&e.method==='PATCH').body.bat_auction_url,url);
+});
+test('an unanswered readiness check fails the read before the car is written',async()=>{
+ const r=await exercise(false,false,false,null,{ready:'offline'});assert.equal(r.status,500);assert.match(r.body.error,/board_record_pair_ready/);
+ assert.equal(r.events.filter(e=>e.writer||(e.method&&e.method!=='GET'&&e.method!=='HEAD')).length,0);
+});
+test('a lot whose own record has the VIN files nothing',async()=>{
+ const r=await exercise(false,true,false,[{id:locatorId,vin,year:2003,make:'Honda',model:'Accord',listing_url:url,discovery_url:url,status:'active'}]);
+ assert.equal(r.status,200,JSON.stringify(r.body));assert.equal(r.events.filter(e=>e.writer==='evidence').length,0);
 });
 test('actual conflicting provided identity refuses before any testimony or scalar write',async()=>{
  const r=await exercise(true);assert.equal(r.status,500);assert.match(r.body.error,/contradicts/);

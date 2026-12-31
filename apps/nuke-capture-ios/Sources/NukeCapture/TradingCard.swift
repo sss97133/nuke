@@ -448,7 +448,7 @@ struct TradingCardPrint {
         guard let face else { return [] }
         // Only what this frame printed: an engine the frame left off does not stand in for the cylinder count.
         let engine = printed.first { $0.label == "Engine" }?.value
-        let engineText = face.headlineBasis == "listing.cylinders" ? "\(face.cylinders ?? 0) cyl" : engine
+        let engineText = face.headlineLabel == "CYL" ? "\(face.cylinders ?? 0) cyl" : engine
         return face.listingFacts(engineShown: engineText).filter { f in
             visibleSpec(f)
                 && !printed.contains { $0.field == f.field } && !Self.placeholder(f.value)

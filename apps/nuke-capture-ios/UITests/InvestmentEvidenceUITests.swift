@@ -119,10 +119,13 @@ final class InvestmentEvidenceUITests: XCTestCase {
         let estimate = app.staticTexts["MARKET ESTIMATE"].firstMatch
         reveal(estimate,app:app)
         XCTAssertTrue(app.staticTexts["$12,000"].exists)
-        let history = app.staticTexts["SALE HISTORY"].firstMatch
+        let history = app.staticTexts["SALE HISTORY · 2"].firstMatch
         reveal(history,app:app)
         XCTAssertTrue(app.staticTexts["BRING A TRAILER"].exists)
         XCTAssertTrue(app.staticTexts["2026-02-03"].exists)
+        // Another house's sale stands in the money it was made in, its dollars beside it.
+        XCTAssertTrue(app.staticTexts["BONHAMS"].exists)
+        XCTAssertTrue(app.staticTexts["EUR 72,000 · $84,240"].exists)
         let parts = app.buttons["investment-parts"]
         reveal(parts,app:app)
         XCTAssertFalse(app.staticTexts["VALUE BUILT"].exists)
