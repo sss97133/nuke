@@ -11,11 +11,13 @@ struct AgentsSection: View {
     var reading: PhotoReading? = nil
     /// The profile's own garage read: it names and pictures the cars an agent worked on.
     var garage: [GarageVehicle] = []
+    /// False while the profile's question offers them.
+    var offersConnect = true
     let reload: () async -> Void
 
     var body: some View {
         let rows = read.rows
-        let others = read.connectable
+        let others = offersConnect ? read.connectable : []
         if !rows.isEmpty || !others.isEmpty || reading != nil {
             Section {
                 if let reading {
@@ -25,7 +27,7 @@ struct AgentsSection: View {
                     NavigationLink {
                         AgentPage(agent: agent, read: read, garage: garage, onChange: reload)
                     } label: {
-                        AgentRow(agent: agent, read: read)
+                        AgentRow(agent: agent, read: read, offersConnect: offersConnect)
                     }
                     .navigationLinkIndicatorVisibility(.hidden)
                     .accessibilityIdentifier("profile.agent.\(agent.agent)")
@@ -109,6 +111,7 @@ private struct PhotoReadingRow: View {
 private struct AgentRow: View {
     let agent: MyAgent
     let read: MyAgents
+    let offersConnect: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var limitToday: Bool { AgentWords.hitLimit(agent, on: read.to) }
@@ -143,7 +146,7 @@ private struct AgentRow: View {
                     }
                     .foregroundStyle(.secondary)
                 }
-                if !agent.isConnected, agent.connect != nil {
+                if offersConnect, !agent.isConnected, agent.connect != nil {
                     AgentConnectButton(agent: agent, serverURL: read.serverURL, title: "Connect")
                 }
             }

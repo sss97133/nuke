@@ -36,6 +36,7 @@ INSERT INTO public.vehicles(id, is_public, deleted_at, status, merged_into_vehic
   ('30000000-0000-4000-8000-000000000005', true, now(), 'merged', '30000000-0000-4000-8000-000000000001', NULL);
 
 \ir ../migrations/20261231083000_agent_chats_on_cars.sql
+\ir ../migrations/20261231101700_vehicle_chats_last_words.sql
 
 CREATE FUNCTION public.assert(ok boolean, message text) RETURNS void LANGUAGE plpgsql AS $$
   BEGIN IF ok IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAIL: %', message; END IF; END $$;
@@ -284,9 +285,44 @@ SELECT public.chat_tell(:'chat', '[]', 'waiting');
 SELECT assert(public.agent_runner_beat('10000000-0000-4000-8000-000000000001', 'claude', 'Shop computer') -> 'chats' = '[]'::jsonb, 'it waits for the person, so it does not go on');
 RESET ROLE;
 
--- 14. Undo, and again. --------------------------------------------------------------------------------------------------------------------
+-- 14. The list carries the agent's newest words; a chat that waits, its open question; a chat held elsewhere, nothing. ------------------------
+CREATE FUNCTION public.newest(p_chat uuid) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT c.value FROM jsonb_array_elements(public.vehicle_chats('30000000-0000-4000-8000-000000000001', true) -> 'chats') c WHERE c.value ->> 'id' = p_chat::text $$;
+SET ROLE service_role;
+SELECT public.chat_tell(:'chat', jsonb_build_array(
+  jsonb_build_object('id', '6e000000-0000-4000-8000-000000000001', 'kind', 'question', 'body', 'M6 or M8 at the heads?'),
+  jsonb_build_object('id', '6e000000-0000-4000-8000-000000000002', 'kind', 'question', 'body', 'Which side does the battery go on?'),
+  jsonb_build_object('id', '6e000000-0000-4000-8000-000000000003', 'kind', 'step', 'body', 'Read the cut list'),
+  jsonb_build_object('id', '6e000000-0000-4000-8000-000000000004', 'kind', 'text', 'body', 'The cab box is full. ' || repeat('x', 400)),
+  jsonb_build_object('id', '6e000000-0000-4000-8000-000000000005', 'kind', 'step', 'body', 'Wrote the sheet')), 'waiting');
+RESET ROLE;
+SET ROLE authenticated;
+SELECT am('10000000-0000-4000-8000-000000000001');
+SELECT assert(n ->> 'state' = 'waiting' AND n -> 'last' ->> 'kind' = 'question' AND n -> 'last' ->> 'body' = 'Which side does the battery go on?', 'it waits: the newest open question')
+FROM public.newest(:'chat') n;
+SELECT public.chat_say('30000000-0000-4000-8000-000000000001', :'chat', '6e000000-0000-4000-8000-000000000006', 'Driver side.', '6e000000-0000-4000-8000-000000000002');
+SELECT assert(n ->> 'state' = 'new' AND n -> 'last' ->> 'kind' = 'text' AND length(n -> 'last' ->> 'body') = 280 AND n -> 'last' ->> 'body' LIKE 'The cab box is full.%', 'spoken to: the agent''s newest words, cut, never the person''s and never a step')
+FROM public.newest(:'chat') n;
+RESET ROLE;
+SET ROLE service_role;
+SELECT public.chat_tell(:'chat', '[]', 'waiting', p_taken => ARRAY['6e000000-0000-4000-8000-000000000006']::uuid[]);
+RESET ROLE;
+SET ROLE authenticated;
+SELECT assert(n ->> 'state' = 'waiting' AND n -> 'last' ->> 'body' = 'M6 or M8 at the heads?', 'the answered question is not the one it waits on') FROM public.newest(:'chat') n;
+SELECT assert(count(*) > 0 AND bool_and(c.value -> 'last' = 'null'::jsonb), 'a chat held elsewhere brings no words')
+FROM jsonb_array_elements(public.vehicle_chats('30000000-0000-4000-8000-000000000001', true) -> 'chats') c WHERE c.value ->> 'state' = 'elsewhere';
+RESET ROLE;
+SELECT assert(NOT has_function_privilege('anon', 'public.vehicle_chats(uuid, boolean)', 'EXECUTE') AND has_function_privilege('authenticated', 'public.vehicle_chats(uuid, boolean)', 'EXECUTE'), 'signed-in people only, as before');
+
+-- 15. Undo, and again. --------------------------------------------------------------------------------------------------------------------
+\ir ../rollbacks/20261231101700_vehicle_chats_last_words_down.sql
+SET ROLE authenticated;
+SELECT assert(NOT public.newest(:'chat') ? 'last' AND public.newest(:'chat') ->> 'state' = 'waiting', 'the list as it was');
+RESET ROLE;
+DROP FUNCTION public.newest(uuid);
 \ir ../rollbacks/20261231083000_agent_chats_on_cars_down.sql
 SELECT assert(to_regclass('public.agent_chats') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname IN ('chat_say', 'chats_land', 'agent_runner_of')), 'gone');
 \ir ../migrations/20261231083000_agent_chats_on_cars.sql
+\ir ../migrations/20261231101700_vehicle_chats_last_words.sql
 
 \echo 'agent chats on cars: person -> computer -> car contract PASS'
