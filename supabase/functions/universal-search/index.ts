@@ -12,6 +12,7 @@ import { parseRegionQuery, stateCode, type RegionQuery } from './regionQuery.ts'
 import { parseBoundsQuery } from './boundsQuery.ts';
 import { listingUrlKeys } from './listingUrl.ts';
 import { liveBids } from './liveBid.ts';
+import { asLaterSale, lotOutcome, lotResult, saysUnsold } from './lotResult.ts';
 
 // Only a user's session JWT can name a user. A signed-out visitor sends the publishable key (not a JWT) or the legacy
 // anon JWT; asking Auth about those always fails and costs a round trip on every signed-out search. The payload is read
@@ -363,26 +364,33 @@ Deno.serve(async (req) => {
     };
 
     // A sale_price with no sold status or outcome can be an ask, a high bid or a real sale. Two things settle it: the car
-    // page's own reader (vehicle_price_facts, the house's sale marker) and a sold event at that price. Only those rows are
-    // asked about, and never one whose own row says it did not sell (a Broad Arrow lot can read reserve_not_met beside a
-    // sold event at its high bid). A failed read leaves them unmarked, and a card then prints the amount without SOLD.
+    // page's own reader (vehicle_price_facts, the house's sale marker) and a sold event at that price. A car whose row says
+    // its last lot did not sell gets that lot's word and bid instead (lotResult.ts). Only those two kinds of row are asked
+    // about. A failed read leaves the first unmarked, so a card prints the amount without SOLD, and the second at its word.
     const markSales = async (found: SearchResult[]) => {
-      const open = found.filter((r) => r.type === 'vehicle' && Number(r.metadata?.sale_price) > 0
-        && ![r.metadata?.sale_status, r.metadata?.auction_outcome].some((w) =>
-          ['sold', 'not_sold', 'unsold', 'bid_to', 'reserve_not_met', 'no_sale'].includes(String(w)))).slice(0, 100);
-      if (!open.length) return;
-      const ids = open.map((r) => r.id);
-      const [facts, events] = await Promise.all([
+      const cars = found.filter((r) => (r.type === 'vehicle' || r.type === 'vin_match') && r.metadata);
+      const unsold = cars.filter((r) => saysUnsold(r.metadata!)).slice(0, 100);
+      const open = cars.filter((r) => r.type === 'vehicle' && Number(r.metadata!.sale_price) > 0 && !saysUnsold(r.metadata!)
+        && ![r.metadata!.sale_status, r.metadata!.auction_outcome].includes('sold')).slice(0, 100);
+      const ids = [...new Set([...open, ...unsold].map((r) => r.id))];
+      if (!ids.length) return;
+      const [facts, events, laters] = await Promise.all([
         supabase.rpc('vehicle_price_facts', { p_vehicle_ids: ids }),
-        supabase.from('vehicle_events').select('vehicle_id, final_price').in('vehicle_id', ids).eq('event_status', 'sold'),
+        supabase.from('vehicle_events').select('vehicle_id, event_type, event_status, sale_outcome, final_price, current_price, currency_code, duplicate_of_event_id, identity_check, source_suspect, sale_truth_role')
+          .in('vehicle_id', ids).or('event_type.eq.auction,event_status.eq.sold,sale_outcome.eq.sold'),
+        unsold.length ? supabase.rpc('vehicle_later_sales', { p_vehicle_ids: unsold.map((r) => r.id) }) : { data: [], error: null },
       ]);
-      if (facts.error || events.error) console.error('Sale check failed:', facts.error?.message || events.error?.message);
-      const sold = new Set((facts.data || []).filter((f: any) => f.price_kind === 'sold').map((f: any) => f.vehicle_id));
+      const failed = facts.error || events.error || laters.error;
+      if (failed) console.error('Sale check failed:', failed.message);
+      const fact = new Map<string, any>((facts.data || []).map((f: any) => [f.vehicle_id, f]));
+      const lots = (id: string) => (events.data || []).filter((e: any) => e.vehicle_id === id);
       for (const r of open) {
         const price = Number(r.metadata!.sale_price);
-        r.metadata!.sale_confirmed = sold.has(r.id) || (events.data || []).some((e: any) =>
-          e.vehicle_id === r.id && Math.abs(Number(e.final_price) - price) <= 1) || undefined;
+        r.metadata!.sale_confirmed = fact.get(r.id)?.price_kind === 'sold' || lots(r.id).some((e: any) =>
+          lotOutcome(e) === 'sold' && Math.abs(Number(e.final_price) - price) <= 1) || undefined;
       }
+      const later = new Map<string, any>((laters.data || []).map((l: any) => [l.vehicle_id, l]));
+      for (const r of unsold) Object.assign(r.metadata!, lotResult(r.metadata!, fact.get(r.id), lots(r.id), asLaterSale(later.get(r.id))));
     };
 
     // A live lot carries its own bid, currency and close (liveBid.ts). A failed read leaves the card at BID with no number.
@@ -514,7 +522,7 @@ Deno.serve(async (req) => {
       if (vehicles.length) {
         for (const v of vehicles) {
           if (isNonAutomobile(v)) continue;
-          const price = v.sale_price || v.current_value || v.asking_price;
+          const price = saysUnsold(v) ? null : v.sale_price || v.current_value || v.asking_price;
           const isExact = (v.vin || '').trim().toUpperCase() === vin;
           results.push({
             id: v.id,

@@ -1,5 +1,6 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { flagPlaceholderMileage, isPlaceholderMileage, odometerColumns, placeholderMileageStatusRow, toMiles, unitFromText } from "./odometer.ts";
+import { mileageClaimFrom } from "./odometerText.ts";
 
 Deno.test("km keeps the source figure and records the conversion", () => {
   const c = odometerColumns({ value: 38005, unit: "km" }, "t", "u");
@@ -21,4 +22,11 @@ Deno.test("placeholder sentinels are flagged, real readings are not", async () =
   assertEquals(await flagPlaceholderMileage(client, "v1", 99999, "t"), true);
   assertEquals(await flagPlaceholderMileage(client, "v1", 45000, "t"), false);
   assertEquals(rows.length, 1);
+});
+
+Deno.test("mileageClaimFrom: the listing's own qualifier, in one vocabulary", () => {
+  for (const [text, claim] of [
+    ["10k Miles Shown, TMU", "shown, TMU"], ["54,900 Miles Shown — TMU", "shown, TMU"], ["TMU", "TMU"], ["True mileage unknown", "TMU"], ["No Mileage Shown - TMU", "TMU"],
+    ["35k Indicated Miles", "shown"], ["84,200 Miles Shown", "shown"], ["84,200 Miles", null], ["", null], [undefined, null],
+  ] as const) assertEquals(mileageClaimFrom(text), claim, String(text));
 });

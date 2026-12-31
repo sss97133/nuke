@@ -31,14 +31,27 @@ const dir = mkdtempSync(join(tmpdir(), 'live-bands-'));
 const liveTsv = join(dir, 'live.tsv');
 const bandsCsv = join(dir, 'bands.csv');
 
-const rest = async (path, { key = SERVICE, method = 'GET', body, prefer } = {}) => {
+const once = async (path, { key = SERVICE, method = 'GET', body, prefer } = {}) => {
   const res = await fetch(`${URL}/rest/v1/${path}`, {
     method,
     headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+  if (!res.ok) throw Object.assign(new Error(`${method} ${path}: ${res.status} ${await res.text()}`), { answered: true });
   return res.status === 204 || res.headers.get('content-length') === '0' ? null : res.json();
+};
+// One dropped connection cost every new lot an hour without a value (2026-12-31 07:50 UTC), so a read is tried twice more.
+// An error the server answered with is not repeated, and neither is a write: the rows of a dropped insert may have landed.
+const READ_RPCS = ['rpc/market_pulse_live', 'rpc/nuke_build_class_titles'];
+const rest = async (path, options = {}) => {
+  const isRead = (options.method ?? 'GET') === 'GET' || READ_RPCS.includes(path);
+  for (let tries = 1; ; tries++) {
+    try { return await once(path, options); } catch (e) {
+      if (!isRead || e.answered || tries === 3) throw e;
+      console.error(`${path.split('?')[0]}: ${e.cause?.message ?? e.message}; reading again (${tries} of 2)`);
+      await new Promise((r) => setTimeout(r, tries * 2000));
+    }
+  }
 };
 
 // 1. the public live board

@@ -10,7 +10,6 @@ vi.mock('./VehicleMemePanel',()=>({default:()=>null}));
 vi.mock('../common/AsciiAvatar',()=>({FallbackAvatar:()=>null}));
 vi.mock('../../lib/supabase',()=>({supabase:{
  from:(table:string)=>{let key='',fallback='';const request:any={table,filters:{}};fixture.calls.push(request);const q:any={select:()=>q,eq:(field:string,value:string)=>{request.filters[field]=value;return q;},in:(field:string,values:string[])=>{request.field=field;request.values=values;fallback=values[0];key=field==='id'?`${table}:id:${values[0]}`:`${request.filters.platform}:${values[0]}`;return q;},then:(fn:any,reject:any)=>(fixture.lookups.get(key)??fixture.lookups.get(fallback)??Promise.resolve({data:[],error:null})).then(fn,reject)};return q;},
- channel:()=>{const q:any={on:()=>q,subscribe:()=>q};return q;},removeChannel:vi.fn(),
 }}));
 import { VehicleCommentsCard } from './VehicleCommentsCard';
 let root:Root, node:HTMLDivElement;
@@ -150,4 +149,12 @@ it('bounds native metadata requests without converting remaining keys into handl
  const calls=fixture.calls.filter(c=>c.table==='external_identities');expect(calls.map(c=>c.values.length)).toEqual([100,1]);
  expect(calls.every(c=>c.field==='id')).toBe(true);expect(calls.flatMap(c=>c.values)).toEqual(ids);
  expect([...node.querySelectorAll('button')].filter(b=>b.textContent==='shared-handle').every(b=>!b.disabled)).toBe(true);
+});
+it('reads the comments again when the person comes back after a minute, without a database channel',async()=>{
+ vi.useFakeTimers();let state='visible';const seen=vi.spyOn(document,'visibilityState','get').mockImplementation(()=>state as DocumentVisibilityState);
+ fixture.query={data:[row('A','A testimony')]};await render();
+ const turn=(to:string,ms=0)=>act(async()=>{state=to;document.dispatchEvent(new Event('visibilitychange'));await vi.advanceTimersByTimeAsync(ms);});
+ await turn('hidden',5_000);await turn('visible');expect(fixture.refetch).not.toHaveBeenCalled();
+ await turn('hidden',60_000);await turn('visible');expect(fixture.refetch).toHaveBeenCalledOnce();
+ seen.mockRestore();vi.useRealTimers();
 });

@@ -5,6 +5,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
 import { VEHICLE_CARD_COLUMNS } from '../components/vehicles/vehicleCardColumns';
+import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
 
 export interface VehicleImage {
@@ -55,7 +56,7 @@ async function fetchVehicleImages(vehicleId: string): Promise<VehicleImage[]> {
   if (isTableMarkedMissing()) return [];
 
   const { data, error: fetchError } = await supabase
-    .from('vehicle_images')
+    .from(VEHICLE_IMAGES_READ)
     .select('id, vehicle_id, image_url, file_name, caption, is_primary, category, variants, created_at, taken_at')
     .eq('vehicle_id', vehicleId)
     // Legacy rows may have is_document = NULL; treat that as "not a document"
@@ -175,7 +176,7 @@ export const useVehiclesWithImages = () => {
       const primaryImages: any[] = [];
       for (const ids of chunk(vehicleIds, 150)) {
         const { data: batch, error: imagesError } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('vehicle_id, image_url, is_primary')
           .in('vehicle_id', ids)
           .eq('is_primary', true);

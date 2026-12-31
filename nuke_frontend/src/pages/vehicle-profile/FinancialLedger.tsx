@@ -6,6 +6,7 @@ import { readRecordEvidence } from '../../services/accountingCloseout';
 import { readAccountingSnapshot } from '../../services/financialExpenseUse';
 import { JobReaders } from '../jobs/jobsReaders';
 import { FINANCIAL_PHASES, financialDate, moneyLabel, moneyMicros, totalMoney, useVehicleFinancials, type FinancialPhase, type VehicleFinancialUse } from './hooks/useVehicleFinancials';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 const SharedAccountingOriginal = React.lazy(() => import('../../components/finance/SharedAccountingOriginal'));
 const LABELS: Record<FinancialPhase, string> = { customer_receipt: 'Customer payments', book_expense: 'Booked vehicle costs', customer_refund: 'Customer refunds' };
 const dateLabel = (date: string | null) => date && /^\d{4}-\d{2}-\d{2}$/.test(date)
@@ -37,7 +38,7 @@ function AllocationEvidence({ row, vehicleId }: { row: VehicleFinancialUse; vehi
   const photoRead = useQuery({
     queryKey: ['vehicle-allocation-photos', user?.id, vehicleId, row.id, row.index, photos.map(w => w.id)],
     queryFn: async () => {
-      const { data, error } = await supabase.from('vehicle_images').select('id,image_url').eq('vehicle_id', vehicleId)
+      const { data, error } = await supabase.from(VEHICLE_IMAGES_READ).select('id,image_url').eq('vehicle_id', vehicleId)
         .in('id', photos.map(w => w.id!)).eq('is_sensitive', false).eq('is_superseded', false);
       if (error) throw new Error('Cited photos unavailable.');
       return data ?? [];

@@ -42,14 +42,16 @@ import { projectCcEpisodes } from "./ccEpisodeState.ts";
 import { settleCcNotSold } from "./ccResultState.ts";
 import { planCcTransitions, refreshCcTransition } from "./ccSnapshotTransition.ts";
 import { ingestPcarBids } from "./pcarBidCapture.ts";
+import { projectPcarBids } from "./pcarEpisodeState.ts";
 import { mustWrite, softWrite } from '../_shared/writeResult.ts';
 import {
   type BonhamsBidState, type BonhamsLotDoc, type BonhamsSaleDoc, bonhamsLot, bonhamsLotPhase, bonhamsSaleKind,
   type PcarBoardItem, parseBonhamsBidStates, parsePcarBoard, type BoardRead, confirmedCloses, releaseUnread, vouchingBoards,
 } from "./boards.ts";
 import { type AmLotDoc, amOpenTimedSales, amSales, amTimedLot, BROAD_ARROW_BID } from "./boards.ts";
-import { HAGERTY } from "../_shared/hagertyDoor.ts";
+import { HAGERTY, hagertySource } from "../_shared/hagertyDoor.ts";
 import { syncHagerty } from "./hagertyBoard.ts";
+import { readHagertyLot, readHagertyResults } from "./hagertyResults.ts";
 import {
   type CcClosedLot, type CcSoldDoc, ccBidObservation, ccResultObservations, type ObservationPost,
 } from "./boards.ts";
@@ -1573,6 +1575,12 @@ Deno.serve(async (req) => {
         // count moved have their bids read with their own clocks where the house publishes them (PCarMarket).
         let board: Record<string, unknown> | null = null;
         const boardSlug = BOARD_SOURCES[normalizedPlatform];
+        // PCarMarket's standing bids onto the lots' own open episodes, before the board writer, which records what this read
+        // confirmed. Nothing is fetched for it, and a failure is reported beside the board: in write_errors it would call this
+        // complete read incomplete, and no closed lot would be released.
+        const episodeBids = normalizedPlatform === "pcarmarket" && !syncResult.error
+          ? await projectPcarBids(supabase, syncResult.auctions, functionStartTime + 25_000) : null;
+        if (episodeBids?.errors.length) console.warn(`[sync-live-auctions] PCarMarket episode bids: ${episodeBids.errors.slice(0, 3).join("; ")}`);
         if (boardSlug) {
           const { data: bs, error: bsErr } = await supabase.rpc("live_auction_board_sync", syncResult.error
             ? { p_slug: boardSlug, p_lots: [], p_complete: false, p_error: syncResult.error }
@@ -1587,6 +1595,7 @@ Deno.serve(async (req) => {
             });
           if (bsErr) dbStats.write_errors.push(`live_auction_board_sync: ${bsErr.message}`);
           board = (bs as Record<string, unknown>) ?? null;
+          if (episodeBids) board = { ...(board ?? {}), episode_bids: episodeBids };
           const moved = Array.isArray(board?.moved) ? board!.moved as { url: string; vehicle_id: string | null }[] : [];
           if (normalizedPlatform === "pcarmarket" && !syncResult.error && Date.now() - functionStartTime < 30_000) {
             // Board counters advance before bid capture. Retained evidence keeps failed/capped reads retryable.
@@ -1598,6 +1607,15 @@ Deno.serve(async (req) => {
             if (bids.errors.length) console.warn(`[sync-live-auctions] PCarMarket bid reads: ${bids.errors.slice(0, 3).join("; ")}`);
           } else if (board) {
             board = { ...board, moved: moved.length };
+          }
+          if (normalizedPlatform === HAGERTY && !syncResult.error && !bsErr && !skipVehicleSync && board) {
+            try {
+              const results = await readHagertyResults(supabase, (await hagertySource(supabase)).id, readHagertyLot, { deadline: functionStartTime + 25_000 });
+              if (results.errors.length) console.warn(`[sync-live-auctions] Hagerty results: ${results.errors.join("; ")}`);
+              board = { ...board, results };
+            } catch (e) {   // a result not read never costs the board its sync
+              board = { ...board, results: { error: (e instanceof Error ? e.message : String(e)).slice(0, 300) } };
+            }
           }
           if (normalizedPlatform === "collecting-cars" && !syncResult.error && board) {
             const days = Math.min(30, Math.max(1, Number(body.cc_results_days) || 2));

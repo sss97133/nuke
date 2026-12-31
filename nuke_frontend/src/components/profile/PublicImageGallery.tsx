@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
-import { vehicleImageColumnsForViewer, vehicleImageGallerySource } from '../../lib/vehicleImageColumns';
+import { vehicleImageListColumns, vehicleImageGallerySource } from '../../lib/vehicleImageColumns';
 
 interface PublicImageGalleryProps {
   userId: string;
@@ -100,7 +100,7 @@ const PublicImageGallery: React.FC<PublicImageGalleryProps> = ({ userId, isOwnPr
       const chunk = ids.slice(i, i + chunkSize);
       const { data, error } = await supabase
         .from(await vehicleImageGallerySource())
-        .select(await vehicleImageColumnsForViewer(IMAGE_SELECT))
+        .select(vehicleImageListColumns(IMAGE_SELECT))
         .in('id', chunk);
       if (error) {
         console.error('Error loading attributed image chunk:', error);
@@ -143,7 +143,7 @@ const PublicImageGallery: React.FC<PublicImageGalleryProps> = ({ userId, isOwnPr
 
       const { data: userImages, error: userImagesError } = await supabase
         .from(await vehicleImageGallerySource())
-        .select(await vehicleImageColumnsForViewer(IMAGE_SELECT))
+        .select(vehicleImageListColumns(IMAGE_SELECT))
         .eq('user_id', userId)
         // Capture time, not ingestion time — backfilled photos get created_at=now.
         .order('taken_at', { ascending: false, nullsFirst: false })

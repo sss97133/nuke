@@ -6,7 +6,7 @@ import React from 'react';
 import { CollapsibleWidget } from '../../components/ui/CollapsibleWidget';
 import { useVehicleProfile } from './VehicleProfileContext';
 import { CoverageView, Rows, Text } from '../../kit';
-import type { CommentIntel, DescriptionIntel, Apparition } from './hooks/useVehicleIntel';
+import type { CommentIntel, DescriptionIntel, Apparition, OwnerWords } from './hooks/useVehicleIntel';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -69,7 +69,34 @@ const BADGE: React.CSSProperties = {
 // Section: Stored comment summary
 // ---------------------------------------------------------------------------
 
-const CommunityIntelSection: React.FC<{ ci: CommentIntel }> = ({ ci }) => {
+/** What the people who had the car say, one line a person: who and when, then their own sentence. It opens the comment. */
+const OwnerWordsRows: React.FC<{ said: OwnerWords[] }> = ({ said }) => (
+  <Rows title="People who had this car, in their words" count={said.length}>
+    {said.map(o => {
+      const whole = o.comment_text && o.comment_text.trim() !== o.words.trim() ? o.comment_text : null;
+      return <details key={o.claim_id} className="k-item">
+        <summary><Text role="label">{o.years ? `${o.who}, ${o.years}` : o.who}</Text> <Text role="body" className={whole ? 'k-cut' : undefined}>{truncate(o.words, 280)}</Text></summary>
+        <Text role="label" as="div">{[o.author ? `@${o.author}` : null, o.said_at ? formatDate(o.said_at) : null].filter(Boolean).join(' · ')}</Text>
+        {whole && <Text role="body" as="div">{whole}</Text>}
+        {o.url && /^https:\/\//.test(o.url) && <Text role="caption" as="div"><a href={o.url} target="_blank" rel="noreferrer">Source: comment on the listing ↗</a></Text>}
+      </details>;
+    })}
+  </Rows>
+);
+
+const CommunityIntelSection: React.FC<{ ci: CommentIntel | null; said: OwnerWords[] }> = ({ ci, said }) => {
+  // No stored summary, or an empty one: the owners' words stand by themselves.
+  const summary = ci ? commentSummary(ci) : null;
+  if (!summary && said.length === 0) return null;
+  return (
+    <CollapsibleWidget variant="profile" title="Comment summary" defaultCollapsed={false} badge={summary?.badge}>
+      <OwnerWordsRows said={said} />
+      {summary?.body}
+    </CollapsibleWidget>
+  );
+};
+
+function commentSummary(ci: CommentIntel): { badge: React.ReactNode; body: React.ReactNode } | null {
   // A quote written since 2026-11-13 names the comment it was found in; older ones are text only.
   const quotes = (ci.key_quotes || []).slice(0, 3).map(q => ({
     text: extractText(q),
@@ -99,12 +126,11 @@ const CommunityIntelSection: React.FC<{ ci: CommentIntel }> = ({ ci }) => {
     ? { n: ci.comments_analyzed, of: ci.comment_count, grain: 'comments read', as_of: null }  // the written date is in the line below, in the viewer's clock
     : null;
 
-  return (
-    <CollapsibleWidget variant="profile" title="Comment summary" defaultCollapsed={false}
-      badge={coverage
-        ? <CoverageView c={coverage} className="widget__count" />
-        : ci.comment_count != null ? <Text role="caption" className="widget__count">{ci.comment_count.toLocaleString('en-US')} comments</Text> : undefined}
-    >
+  return {
+    badge: coverage
+      ? <CoverageView c={coverage} className="widget__count" />
+      : ci.comment_count != null ? <Text role="caption" className="widget__count">{ci.comment_count.toLocaleString('en-US')} comments</Text> : undefined,
+    body: <>
       {/* Summaries written since 2026-11-12 carry their model, time and input count; older ones do not. */}
       <Text role="caption" as="p">
         {provenance ?? 'Stored interpretation · input sample, method and analysis time unavailable.'}
@@ -130,9 +156,9 @@ const CommunityIntelSection: React.FC<{ ci: CommentIntel }> = ({ ci }) => {
       <Rows title="Concerns the model read in the comments · not verified">
         {concerns.map((c, i) => <Text key={i} role="body" as="div" className="k-item">{c}</Text>)}
       </Rows>
-    </CollapsibleWidget>
-  );
-};
+    </>,
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Section: Vehicle Intelligence (description intel)
@@ -293,12 +319,13 @@ const VehicleIntelligencePanel: React.FC = () => {
     (description_intel.documentation && description_intel.documentation.length > 0)
   );
   const hasApparitions = apparitions && apparitions.length > 1;
+  const said = vehicleIntel.owner_words ?? [];
 
-  if (!hasCommentIntel && !hasDescriptionIntel && !hasApparitions) return null;
+  if (!hasCommentIntel && !hasDescriptionIntel && !hasApparitions && said.length === 0) return null;
 
   return (
     <>
-      {hasCommentIntel && comment_intel && <CommunityIntelSection ci={comment_intel} />}
+      <CommunityIntelSection ci={hasCommentIntel ? comment_intel : null} said={said} />
       {hasDescriptionIntel && description_intel && <VehicleIntelSection di={description_intel} />}
       {hasApparitions && apparitions && <ApparitionSection apparitions={apparitions} />}
     </>

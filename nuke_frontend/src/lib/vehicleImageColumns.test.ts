@@ -5,7 +5,7 @@ vi.mock('./supabase', () => ({
   supabase: { auth: { getSession: async () => ({ data: { session: session.current } }) } },
 }));
 
-import { vehicleImageColumnsForViewer, vehicleImageGallerySource } from './vehicleImageColumns';
+import { vehicleImageColumnsForViewer, vehicleImageGallerySource, vehicleImageListColumns } from './vehicleImageColumns';
 
 describe('signed-out image reads', () => {
   it('drops withheld columns, including aliased JSON projections of them', async () => {
@@ -26,11 +26,16 @@ describe('signed-out image reads', () => {
     expect(out).toBe('id, created_at, vehicle:vehicles!vehicle_images_vehicle_id_fkey(id, is_public, year), device_attributions(ghost_user_id, actual_contributor_id)');
   });
 
-  it('reads the view signed out and the table signed in; signed-in keeps every column', async () => {
-    session.current = null;
-    expect(await vehicleImageGallerySource()).toBe('vehicle_images_public');
+  it('reads a gallery from the public list for everybody, without the columns the list does not have', async () => {
+    for (const viewer of [null, { user: { id: 'u' } }]) {
+      session.current = viewer;
+      expect(await vehicleImageGallerySource()).toBe('vehicle_images_public');
+      expect(vehicleImageListColumns('id, exif_data, exif_camera:exif_data->camera, latitude, taken_at')).toBe('id, taken_at');
+    }
+  });
+
+  it('keeps every column of a signed-in read of the table itself, for one\'s own photos', async () => {
     session.current = { user: { id: 'u' } };
-    expect(await vehicleImageGallerySource()).toBe('vehicle_images');
     expect(await vehicleImageColumnsForViewer('id, exif_data')).toBe('id, exif_data');
   });
 });

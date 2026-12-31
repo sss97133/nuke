@@ -5,6 +5,7 @@
  * A signed-in stranger can neither move someone else's photo nor file one onto someone else's car: both are refused
  * with 403 before the function reads the body or makes any database or function call. The service key passes, and its
  * photo move goes through relink_testimony (the sanctioned mover), never a raw vehicle_images.vehicle_id update.
+ * The car it finds or makes gets a pointer to the paper (which photo, when), never its price, its cost, its names or its stock number.
  * Every key and id below is a disposable test string; every remote call is a stub.
  */
 
@@ -42,17 +43,22 @@ Deno.env.set(
 /** Records every outbound call; answers like the platform would for this flow. */
 const calls: string[] = [];
 const patchBodies: string[] = [];
+const carBodies: string[] = [];
+let matches: unknown[] = [{ id: CAR }];
+let reading: [unknown, number] = [{ forensic_summary: { trust: 1 } }, 200];
 globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   const url = input instanceof Request ? input.url : String(input);
   const method = init?.method ?? (input instanceof Request ? input.method : "GET");
   const u = new URL(url);
   calls.push(`${method} ${u.pathname}`);
   if (method === "PATCH" && u.pathname === "/rest/v1/vehicle_images") patchBodies.push(String(init?.body ?? ""));
+  if (method !== "GET" && u.pathname === "/rest/v1/vehicles") carBodies.push(String(init?.body ?? ""));
   const json = (body: unknown, status = 200) =>
     Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
   if (u.pathname === "/rest/v1/parent_company") return json([{ owner_user_id: OWNER }]);
-  if (u.pathname === "/functions/v1/forensic-deal-jacket") return json({ forensic_summary: { trust: 1 } });
-  if (u.pathname === "/rest/v1/vehicles" && method === "GET") return json([{ id: CAR }]);
+  if (u.pathname === "/functions/v1/forensic-deal-jacket") return json(...reading);
+  if (u.pathname === "/rest/v1/vehicles" && method === "GET") return json(u.searchParams.get("select") === "origin_metadata" ? { origin_metadata: { kept: "as it was" } } : matches);
+  if (u.pathname === "/rest/v1/vehicles" && method === "POST") return json({ id: CAR }, 201);
   if (u.pathname === "/rest/v1/rpc/relink_testimony") return json(null);
   return json([]);
 }) as typeof fetch;
@@ -107,4 +113,36 @@ Deno.test("service key, manual, VIN match → the move goes through relink_testi
   // The one vehicle_images PATCH left is the components flag; none carries vehicle_id.
   assertEquals(patchBodies.length, 1);
   assert(!patchBodies.some((b) => b.includes("vehicle_id")), patchBodies.join("\n"));
+});
+
+for (const [name, found] of [["a car with that VIN", [{ id: CAR }]], ["no such car yet", []]] as const) {
+  Deno.test(`service key, manual, ${name} → the car keeps which photo and when, and nothing else of the paper`, async () => {
+    calls.length = 0;
+    carBodies.length = 0;
+    matches = [...found];
+    const paper = {
+      deal_header: { stock_number: "STK-77", sold_date: "2020-01-02", buyer_name: "Pat Example" },
+      vehicle: { ...extraction.vehicle, color: "red", odometer: 50123 },
+      acquisition: { purchase_cost: 41234 }, sale: { sale_price: 61234 }, profit: { reported_profit: 18766 },
+    };
+    const res = await handler(post({ mode: "manual", image_id: IMAGE, extraction: paper }, SECRET));
+    matches = [{ id: CAR }];
+    assertEquals(res.status, 200);
+    const car = JSON.parse(carBodies.at(-1)!);
+    assertEquals(Object.keys(car).sort(), ["color", "mileage", "origin_metadata", "vin", "vin_source"]);
+    assertEquals(Object.keys(car.origin_metadata), ["kept", "deal_jacket_data"]);
+    assertEquals(Object.keys(car.origin_metadata.deal_jacket_data), ["image_id", "extracted_at"]);
+    assertEquals(car.origin_metadata.deal_jacket_data.image_id, IMAGE);
+    for (const word of ["61234", "41234", "18766", "Pat", "STK-77", "2020-01-02"]) assert(!carBodies.join().includes(word), word);
+  });
+}
+
+Deno.test("service key, manual, the reading was not stored → it says so and touches neither the photo nor a car", async () => {
+  calls.length = 0;
+  reading = [{ success: false, error: "the photo of the paper could not be closed" }, 500];
+  const res = await handler(post({ mode: "manual", image_id: IMAGE, extraction }, SECRET));
+  reading = [{ forensic_summary: { trust: 1 } }, 200];
+  assertEquals(res.status, 500);
+  assert((await res.text()).includes("could not be closed"));
+  assertEquals(writes(), ["POST /functions/v1/forensic-deal-jacket"]);
 });

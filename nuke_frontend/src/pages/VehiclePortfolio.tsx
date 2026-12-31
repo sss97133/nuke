@@ -13,6 +13,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { readVehicleDescription } from '../lib/vehicleDescriptions';
+import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
 // ─── Types ────────────────────────────────────────────────────
 
@@ -132,7 +133,7 @@ export default function VehiclePortfolio() {
         .single(),
 
       supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('id, image_url, thumbnail_url, medium_url, large_url, variants, caption, is_primary, position')
         .eq('vehicle_id', vehicleId)
         .eq('is_sensitive', false)
@@ -167,7 +168,7 @@ export default function VehiclePortfolio() {
     setLoadingMore(true);
     const nextPage = page + 1;
     const { data } = await supabase
-      .from('vehicle_images')
+      .from(VEHICLE_IMAGES_READ)
       .select('id, image_url, thumbnail_url, medium_url, large_url, variants, caption, is_primary, position')
       .eq('vehicle_id', vehicleId)
       .eq('is_sensitive', false)

@@ -184,7 +184,7 @@ files). Each gap is its own later change:
   (`TradingCard.swift`, lines 1236 to 2619). In a grid cell five frames share one body that prints the amount at
   4.4 mm beside a 1.5 mm label (`CardCompact.swift`, lines 357 to 359), and the slab's small label prints the
   amount with no label (`TradingCard.swift`, line 2532). Sizes are in card millimetres and scale with the card:
-  one across on a 393 pt wide screen (a 361 pt card) the house frame's 4.0 mm amount is set at about 23 pt,
+  one across on a 393 pt wide screen (a 361 pt card) the house frame's 4.0 mm amount is set at about 22 pt,
   against the rule's subheadline size (15 pt at the default text size).
 - Depth: the lint learns of the exception one line at a time. 35 `native-first-allow` comments in six card files
   exempt lines from `scripts/guardrails/ios-native-first.py`: 25 fixed inks, 4 fixed type sizes, the slab's 2
@@ -199,6 +199,8 @@ files). Each gap is its own later change:
   edition's `set_code`.
 
 Next, by his 2026-12-30 words above: the anatomy and trigger documentation first, then the generative structure.
+The documentation is in [`docs/design/card-anatomy/`](design/card-anatomy/README.md) since 2026-12-31. The generative
+structure is its last page, as a proposal: he has not ruled on it.
 
 Not yet decided:
 - **Size proportions.** `NukeVehicleCard` now has six sizes (feed, board, tile, row and two for search) rather

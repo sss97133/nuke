@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto';
 import { isPlistExport } from './photos/reject-plist-export.mjs';
 import os from 'os';
 import dns from 'dns';
-import { libraryObjectMd5, uploadLibraryBytes, buildIdentityFirstPayload, personalLibraryStoragePath } from './lib/ingest-image-identity-payload.mjs';
+import { libraryObjectMd5, uploadLibraryBytes, storedIsPhoto, buildIdentityFirstPayload, personalLibraryStoragePath } from './lib/ingest-image-identity-payload.mjs';
 
 // ─── DNS fix: bypass broken macOS system resolver using Google DNS ──────────
 const resolver = new dns.Resolver();
@@ -127,14 +127,14 @@ async function ingestThroughIdentityFirst(item, receipt, albumName, suggestedVeh
       // Old name-based objects may contain other bytes. A prior run may
       // also have landed storage before losing the RPC. Verify before reuse.
       const { data, error } = await bucket.download(path);
-      if (error || !data || digest(Buffer.from(await data.arrayBuffer())) !== sha) {
+      if (error || !data || !await storedIsPhoto(supabase, Buffer.from(await data.arrayBuffer()), sha)) {
         return { ok: false, err: 'unconfirmed_existing_object' };
       }
       receipt.storagePath = path;
     } else {
       const bytes = readFileSync(filePath);
       if (digest(bytes) !== sha) return { ok: false, err: 'export_changed' };
-      const landed = await uploadLibraryBytes(bucket, target, bytes, mimeType);
+      const landed = await uploadLibraryBytes(bucket, target, bytes, mimeType, { db: supabase });
       if (!landed.ok) return landed;
       receipt.storagePath = landed.storagePath;
     }

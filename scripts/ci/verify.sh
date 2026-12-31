@@ -124,6 +124,10 @@ if node --test "$GD/no-house-in-reader.test.mjs" >"$CI_TMP_DIR/ci_house_reader_t
 else red "  ✗ one-house reader detector contract FAILED"; cat "$CI_TMP_DIR/ci_house_reader_tests.out"; fail=1; fi
 if node "$GD/no-house-in-reader.mjs" >"$CI_TMP_DIR/ci_house_reader.out" 2>&1; then grn "  ✓ no new SQL function filters to one auction house"
 else red "  ✗ a new SQL function names one auction house (scripts/guardrails/no-house-in-reader.mjs)"; cat "$CI_TMP_DIR/ci_house_reader.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/site-deploy-paths.test.mjs" >"$CI_TMP_DIR/ci_site_paths_tests.out" 2>&1; then grn "  ✓ every file the site is built from starts a site deploy"
+else red "  ✗ a file the site is built from does not start a site deploy"; cat "$CI_TMP_DIR/ci_site_paths_tests.out"; fail=1; fi
+if node --test "$ROOT/scripts/ci/live-listeners.test.mjs" >"$CI_TMP_DIR/ci_live_listeners.out" 2>&1; then grn "  ✓ no new code listens to the database for changes"
+else red "  ✗ code listens to the database for changes and is not named in scripts/ci/live-listeners.test.mjs"; cat "$CI_TMP_DIR/ci_live_listeners.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/pr-title-check.test.mjs" >"$CI_TMP_DIR/ci_pr_title_tests.out" 2>&1; then grn "  ✓ PR title check contract"
 else red "  ✗ PR title check contract FAILED"; cat "$CI_TMP_DIR/ci_pr_title_tests.out"; fail=1; fi
 if node --test "$ROOT/scripts/ci/merge-train.test.mjs" "$ROOT/scripts/ci/merge-when-green.test.mjs" >"$CI_TMP_DIR/ci_merge_train_tests.out" 2>&1; then grn "  ✓ merge train contract"

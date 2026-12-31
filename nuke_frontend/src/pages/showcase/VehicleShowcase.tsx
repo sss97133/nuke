@@ -15,6 +15,7 @@ import { useParams, Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { evidenceSpan, parseTestimonySummary, splitTestimony } from './showcaseTestimony';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 import './VehicleShowcase.css';
 
 // The owner's K5 (VIN CKR187F127263). e04bf9c5 is a different, GAA-listed 2WD 1977 Blazer that once held misfiled
@@ -91,7 +92,7 @@ export default function VehicleShowcase() {
       try {
         const [vehicleRes, imagesRes, obsRes, summaryRes, primaryRes] = await Promise.all([
           supabase.from('vehicles').select('id, year, make, model, vin').eq('id', vehicleId).maybeSingle(),
-          supabase.from('vehicle_images').select('id, image_url, taken_at, created_at')
+          supabase.from(VEHICLE_IMAGES_READ).select('id, image_url, taken_at, created_at')
             .eq('vehicle_id', vehicleId)
             .eq('is_duplicate', false)
             .eq('is_document', false)
@@ -107,7 +108,7 @@ export default function VehicleShowcase() {
           supabase.rpc('vehicle_testimony_summary', { p_vehicle_id: vehicleId }),
           // The primary photo through the viewer's own read, so the gate decides (never vehicles.primary_image_url,
           // a storage URL that routes around it).
-          supabase.from('vehicle_images').select('image_url').eq('vehicle_id', vehicleId).eq('is_primary', true).limit(1),
+          supabase.from(VEHICLE_IMAGES_READ).select('image_url').eq('vehicle_id', vehicleId).eq('is_primary', true).limit(1),
         ]);
 
         if (cancelled) return;
@@ -122,7 +123,7 @@ export default function VehicleShowcase() {
         // Which of the media observations' frames this viewer may see: their own read of vehicle_images, gate applied.
         const imageIds = [...new Set(obsRows.filter(o => o.kind === 'media' && o.image_id).map(o => o.image_id as string))];
         const { data: readable } = imageIds.length
-          ? await supabase.from('vehicle_images').select('id').in('id', imageIds)
+          ? await supabase.from(VEHICLE_IMAGES_READ).select('id').in('id', imageIds)
           : { data: [] as { id: string }[] };
         if (cancelled) return;
         setVisibleImageIds(new Set(((readable || []) as { id: string }[]).map(r => r.id)));
@@ -130,12 +131,12 @@ export default function VehicleShowcase() {
         const summary = summaryRes.error ? null : parseTestimonySummary(summaryRes.data);
 
         const [{ count: imageCount }, { count: eventCount }, { data: earliestPhoto }, { count: obsCount }] = await Promise.all([
-          supabase.from('vehicle_images').select('id', { count: 'exact', head: true })
+          supabase.from(VEHICLE_IMAGES_READ).select('id', { count: 'exact', head: true })
             .eq('vehicle_id', vehicleId).eq('is_duplicate', false).eq('is_document', false)
             .not('is_superseded', 'is', true),
           supabase.from('vehicle_events').select('id', { count: 'exact', head: true })
             .eq('vehicle_id', vehicleId),
-          supabase.from('vehicle_images').select('taken_at')
+          supabase.from(VEHICLE_IMAGES_READ).select('taken_at')
             .eq('vehicle_id', vehicleId).eq('is_duplicate', false).eq('is_document', false)
             .not('taken_at', 'is', null).order('taken_at', { ascending: true }).limit(1),
           // Without the summary, still count the observations (the breakdown is then left out).

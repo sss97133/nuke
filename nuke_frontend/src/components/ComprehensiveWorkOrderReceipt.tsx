@@ -16,6 +16,7 @@ import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { supabase } from '../lib/supabase';
 import { FaviconIcon } from './common/FaviconIcon';
+import { PaperLink } from './common/PaperLink';
 import { generateEventSummary } from '../utils/timelineSummary';
 
 interface ComprehensiveWorkOrderReceiptProps {
@@ -1847,9 +1848,9 @@ export const ComprehensiveWorkOrderReceipt: React.FC<ComprehensiveWorkOrderRecei
                     {doc?.file_url ? (
                       <>
                         {' • '}
-                        <a href={doc.file_url} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--primary)', textDecoration: 'underline' }}>
+                        <PaperLink url={doc.file_url} style={{ color: 'var(--primary)', textDecoration: 'underline' }}>
                           View document
-                        </a>
+                        </PaperLink>
                       </>
                     ) : null}
                   </div>

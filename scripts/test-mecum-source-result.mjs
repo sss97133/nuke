@@ -281,6 +281,7 @@ function previewFixture(options = {}) {
         if (specifier === './identityFill.ts') return { fillOnlyIdentity: () => assert.fail('No identity write in the preview') };
         if (specifier === './targetWalk.ts') return { placesAfter: () => assert.fail('No target walk in the preview'), reverifyRequeue: () => assert.fail('No requeue in the preview'), scanTargets: () => assert.fail('No target walk in the preview'), PAGE_SIZE: 200 };
         if (specifier === './highlights.ts') return { lotSpecs: () => assert.fail('No spec extraction in the preview') };
+        if (specifier === './rosterState.ts') return Object.fromEntries(['lotId', 'lotMovedToAnotherCar', 'queueStatedResults', 'settleWithdrawn'].map(name => [name, () => assert.fail('No roster state in the preview')]));
         if (specifier === './rscPost.ts') return { postFromFlight: () => assert.fail('No app-router lot read in the preview') };
         if (specifier === '../_shared/vinHolder.ts') return { lotTarget: () => assert.fail('No vehicle lookup in the preview') };
         if (specifier === './statedVin.ts') return { realVin: () => assert.fail('No VIN check in the preview') };

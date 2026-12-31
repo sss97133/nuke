@@ -25,6 +25,7 @@
  */
 
 import { ALGOLIA_APP, ALGOLIA_INDEX, mecumSearch as algolia } from "../_shared/mecumSearch.ts";
+import { lotId, lotMovedToAnotherCar, queueStatedResults, RESULT_PRIORITY, settleWithdrawn } from "./rosterState.ts";
 import { mileageFromMecumMarkdown } from "./markdownMileage.ts";
 import { mecumAuctionEndDate } from "./auctionEndDate.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -353,7 +354,7 @@ interface MecumVehicle {
  * Measured 2026-12-08: re-read pages of lots from Kansas City and Dallas/Fort Worth 2026 carried no saleResults, while the
  * index held them (lot 1182577: bid_goes_on 1, highest_bid_or_price 775000). Same mapping as indexLot().
  */
-async function indexResultForLot(lotId: string): Promise<{ status: string; price: number | null } | null> {
+async function indexResultForLot(lotId: string): Promise<{ status: string; price: number | null; url: string } | null> {
   const res = await algolia(`query=${encodeURIComponent(lotId)}&hitsPerPage=5&attributesToRetrieve=${encodeURIComponent('["permalink","sold","bid_goes_on","highest_bid_or_price","hammer_price_meta","taxonomies.sale_result"]')}&attributesToHighlight=[]&attributesToSnippet=[]`);
   const hit = (res.hits ?? []).find((h: any) => typeof h?.permalink === "string" && h.permalink.includes(`/lots/${lotId}/`));
   if (!hit) return null;
@@ -361,7 +362,7 @@ async function indexResultForLot(lotId: string): Promise<{ status: string; price
   const status = hit.sold === 1 || slug === "sold" ? "sold" : (hit.bid_goes_on === 1 || slug === "bid-goes-on" ? "bid-goes-on" : null);
   if (!status) return null;
   const raw = Number(hit.highest_bid_or_price) || Number(hit.hammer_price_meta);
-  return { status, price: Number.isFinite(raw) && raw > 0 ? Math.round(raw) : null };
+  return { status, price: Number.isFinite(raw) && raw > 0 ? Math.round(raw) : null, url: `https://www.mecum.com${hit.permalink}` };
 }
 
 // ─── Parse description from blocks (HIGHLIGHTS + EQUIPMENT) ─────────────
@@ -1808,8 +1809,8 @@ Deno.serve(async (req) => {
     // one the site ships and scripts/mecum-algolia-discovery.mjs already carries). Sales are the facet values
     // "Name|startEpoch|endEpoch" of taxonomies.auction_tax.name with end >= now. Each lot becomes an import_queue row
     // tagged UPCOMING_TAG (priority 100, so batch_from_targets lands it before the sitemap walk) carrying its sale.
-    // Re-reads are scheduled here: weekly inside 30 days of the run day, daily inside 7, and once the day after.
-    // A lot that leaves the roster before its run day gets metadata.withdrawn_at on its event. One source_census row per
+    // Re-reads are scheduled here: weekly inside 30 days of the run day, daily inside 7, and once Mecum states a result.
+    // A lot that leaves the roster before its run day gets metadata.withdrawn_at on its event (rosterState.ts). One source_census row per
     // run records the stated size of every sale, keyed by the same sale_key the events carry.
     // ── Sale roster: every lot of each recent and coming sale, its lot type and Mecum's stated result ─────────────
     // For the coverage fold (mv_sale_event_coverage, 20261210071100): sales whose last day is within since_days before
@@ -1840,6 +1841,12 @@ Deno.serve(async (req) => {
       return okJson({ success: true, read_at: readAt, sales: report });
     }
 
+    // ── Results of the sales that are running or just ran, every few minutes (job mecum-results) ──
+    if (action === "queue_results") {
+      const days = Math.min(Math.max(Math.floor(Number(body.days ?? 3)), 0), 60);
+      return okJson({ success: true, results: await queueStatedResults(supabase, algolia, UPCOMING_TAG, new Date(), days, writeErrors) });
+    }
+
     if (action === "enumerate_upcoming") {
       const startedAt = new Date();
       const nowEpoch = Math.floor(startedAt.getTime() / 1000);
@@ -1851,7 +1858,7 @@ Deno.serve(async (req) => {
       const census: Record<string, number> = {};
       const salesMeta: Record<string, { name: string; starts_on: string; ends_on: string; prior_sale?: unknown }> = {};
       const saleValueByKey: Record<string, string> = {};
-      const seen = new Set<string>();
+      const listed = new Map<string, string>(), whole: string[] = []; // lot number -> its address now; sales whose every lot was read
       const report: Record<string, { stated: number; read: number; queued: number; requeued: number }> = {};
 
       for (const sale of sales) {
@@ -1873,7 +1880,7 @@ Deno.serve(async (req) => {
             key = parsed.sale_key;
             salesMeta[key] = { name: parsed.auction_name, starts_on: parsed.sale_starts_on, ends_on: parsed.sale_ends_on };
             const url = `https://www.mecum.com${hit.permalink}`;
-            seen.add(url);
+            listed.set(lotId(url) ?? url, url);
             stat.read++;
             infos.push({
               url,
@@ -1929,7 +1936,7 @@ Deno.serve(async (req) => {
             }
           }
         }
-        if (key) { census[key] = sale.count; report[key] = stat; saleValueByKey[key] = sale.value; }
+        if (key) { census[key] = sale.count; report[key] = stat; saleValueByKey[key] = sale.value; if (stat.read >= sale.count) whole.push(key); }
       }
 
       // Each series' previous sale (matched by series, not slug: Dallas became Dallas/Fort Worth), read from the same index:
@@ -1953,33 +1960,8 @@ Deno.serve(async (req) => {
         }
       }
 
-      // Withdrawn: queued for a sale in this read, run day not yet past, absent from the roster now.
-      let withdrawn = 0;
-      const saleKeys = Object.keys(census);
-      if (saleKeys.length) {
-        const { data: queued } = await supabase.from("import_queue").select("listing_url, vehicle_id, raw_data").eq("extractor_version", UPCOMING_TAG).not("vehicle_id", "is", null).limit(5000);
-        for (const r of queued ?? []) {
-          const sale = r.raw_data?.sale;
-          if (!sale || !saleKeys.includes(sale.sale_key) || seen.has(r.listing_url)) continue;
-          if (!sale.run_day || sale.run_day < todayUtc()) continue;
-          const { data: ev } = await supabase.from("vehicle_events").select("id, metadata").eq("vehicle_id", r.vehicle_id).eq("source_platform", "mecum").in("source_url", mecumUrlSpellings(r.listing_url)).limit(1);
-          if (ev?.[0] && !ev[0].metadata?.withdrawn_at) {
-            mustWrite("vehicle_events withdrawn_at", await supabase.from("vehicle_events").update({ metadata: { ...ev[0].metadata, withdrawn_at: startedAt.toISOString() } }).eq("id", ev[0].id));
-            withdrawn++;
-          }
-        }
-      }
-
-      // The day after a run day: read the result once.
-      const { data: pastRows } = await supabase.from("import_queue").select("id, raw_data").eq("extractor_version", UPCOMING_TAG).eq("status", "complete").limit(5000);
-      let resultsDue = 0;
-      for (const r of pastRows ?? []) {
-        const sale = r.raw_data?.sale;
-        if (sale?.run_day && sale.run_day < todayUtc() && !r.raw_data?.result_read) {
-          softWrite("import_queue result re-read", await supabase.from("import_queue").update({ status: "pending" }).eq("id", r.id), writeErrors);
-          resultsDue++;
-        }
-      }
+      const results = await queueStatedResults(supabase, algolia, UPCOMING_TAG, startedAt, 60, writeErrors);
+      const withdrawn = await settleWithdrawn(supabase, UPCOMING_TAG, whole, listed, startedAt, writeErrors);
 
       let censusWritten = false;
       if (Object.keys(census).length) {
@@ -2001,7 +1983,7 @@ Deno.serve(async (req) => {
           if (error) console.warn(`[MECUM] census not written: ${error.message}`);
         }
       }
-      return okJson({ success: true, sales: report, census, withdrawn, results_due: resultsDue, census_written: censusWritten });
+      return okJson({ success: true, sales: report, census, withdrawn, results, census_written: censusWritten });
     }
 
     // ── Land lots: upcoming roster first, then the sitemap targets (free path: direct fetch only, throttled) ──
@@ -2017,18 +1999,18 @@ Deno.serve(async (req) => {
       const budgetMs = 100_000;
       const started = Date.now();
 
-      type Work = { url: string; rowId?: string; targetId?: number; sale?: UpcomingSale; reverify?: { event_id: string; claim: Record<string, unknown> } };
+      type Work = { url: string; rowId?: string; targetId?: number; sale?: UpcomingSale; stated?: boolean; reverify?: { event_id: string; claim: Record<string, unknown> } };
       const work: Work[] = [];
 
       const { data: up } = await supabase
         .from("import_queue")
-        .select("id, listing_url, raw_data, extractor_version")
+        .select("id, listing_url, raw_data, extractor_version, priority")
         .in("extractor_version", [UPCOMING_TAG, REVERIFY_TAG, TARGETS_TAG]) // pending TARGETS_TAG rows are re-reads of lots wrongly marked 404
         .eq("status", "pending")
         .order("priority", { ascending: false })
         .order("created_at", { ascending: true })
         .limit(limit);
-      for (const r of up ?? []) work.push({ url: r.listing_url, rowId: r.id, sale: r.raw_data?.sale, reverify: r.extractor_version === REVERIFY_TAG ? r.raw_data : undefined });
+      for (const r of up ?? []) work.push({ url: r.listing_url, rowId: r.id, sale: r.raw_data?.sale, stated: r.priority === RESULT_PRIORITY, reverify: r.extractor_version === REVERIFY_TAG ? r.raw_data : undefined });
 
       const afterId = Math.max(Math.floor(Number(body.after_id)) || 0, 0);
       const stored: { fresh: Place | null; lap: Place | null } = { fresh: null, lap: null };
@@ -2103,9 +2085,10 @@ Deno.serve(async (req) => {
           const vehicle = await fetchAndParse(w.url, { skipFirecrawl: true });
           if (!vehicle.year && !vehicle.make) throw new Error("Could not parse vehicle data");
           if (!vehicle.status || ["upcoming", "listed", "available"].includes(vehicle.status)) {
-            const lotId = w.url.match(/\/lots\/(\d+)/)?.[1];
-            const ix = lotId ? await indexResultForLot(lotId).catch(() => null) : null;
+            const lot = w.url.match(/\/lots\/(\d+)/)?.[1];
+            const ix = lot ? await indexResultForLot(lot).catch(() => null) : null;
             if (ix) {
+              if (await lotMovedToAnotherCar(supabase, w.url, ix.url)) throw new Error("LOT_MOVED");
               vehicle.status = ix.status;
               if (ix.price) vehicle.sale_price = ix.price;
               vehicle.result_source = `algolia ${ALGOLIA_APP}/${ALGOLIA_INDEX}`;
@@ -2131,7 +2114,8 @@ Deno.serve(async (req) => {
           const done: Record<string, unknown> = { status: landedStatus(relinkVin), vehicle_id: vehicleId, processed_at: new Date().toISOString(), error_message: null };
           if (w.sale) {
             const resultRead = !!vehicle.status && !["upcoming", "listed"].includes(vehicle.status);
-            done.raw_data = { sale: w.sale, ...(resultRead ? { result_read: true } : {}) };
+            // Mecum states a result and this read did not get it: queue_results asks again a day later, not every few minutes.
+            done.raw_data = { sale: w.sale, ...(resultRead ? { result_read: true } : w.stated ? { result_missed_at: done.processed_at } : {}) };
             results.upcoming++;
           }
           softWrite("import_queue complete", await supabase.from("import_queue").update(done).eq("id", rowId), writeErrors);
@@ -2140,7 +2124,7 @@ Deno.serve(async (req) => {
           consecutiveFailures = 0;
         } catch (err: any) {
           const msg = String(err?.message || err);
-          const gone = msg === "PAGE_NOT_FOUND" || msg === "NOT_A_VEHICLE";
+          const gone = msg === "PAGE_NOT_FOUND" || msg === "NOT_A_VEHICLE" || msg === "LOT_MOVED";
           const held = msg.startsWith(LISTING_URL_HELD); // its relink revision is already on the queue row; 'failed' would hide it
           if (msg === "NOT_A_VEHICLE") await raiseRevision(supabase, w.url, ["year", "make"], "quality_gate", "classify_non_vehicle");
           else if (msg === "SKIP_NO_NEXT_DATA") await raiseRevision(supabase, w.url, ["lot_object"], "parser_gap", "refetch");

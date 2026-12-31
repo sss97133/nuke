@@ -14,6 +14,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabase';
 import { optimizeImageUrl } from '../../lib/imageOptimizer';
 import { ServiceReportModal } from './ServiceReportModal';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface ServiceStats {
   totalSessions: number;
@@ -99,18 +100,18 @@ export function ServiceVehicleCardRich({
   const loadServiceStats = async () => {
     try {
       // Get timeline events for this vehicle from this org
-      const { data: events, error: eventsError } = await supabase
-        .from('timeline_events')
+      const { data, error: eventsError } = await supabase
+        .rpc('vehicle_timeline_rows', { p_vehicle_id: vehicleId })
         .select('id, event_date, title, metadata, duration_hours, labor_hours, cost_amount')
-        .eq('vehicle_id', vehicleId)
         .eq('organization_id', organizationId)
         .order('event_date', { ascending: false });
+      const events = data as { id: string; event_date: string; title: string | null; metadata: any; duration_hours: number | null; labor_hours: number | null; cost_amount: number | null }[] | null;
 
       if (eventsError) throw eventsError;
 
       // Get recent images + the true total (count, not a page of 6)
       const { data: images, error: imagesError, count: imageCount } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('id, image_url, thumbnail_url, taken_at', { count: 'exact' })
         .eq('vehicle_id', vehicleId)
         .not('taken_at', 'is', null)
@@ -122,7 +123,7 @@ export function ServiceVehicleCardRich({
       // Oldest documented frame, so a vehicle with photos but no timeline
       // events still shows a real date span instead of "No dates".
       const { data: oldestImage } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('taken_at')
         .eq('vehicle_id', vehicleId)
         .not('taken_at', 'is', null)

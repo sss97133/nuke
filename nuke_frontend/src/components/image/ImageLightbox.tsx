@@ -18,6 +18,7 @@ import '../../design-system.css';
 import { vehicleImageRowColumns, VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 import { bucketForStoragePath } from '../../lib/ownStorage';
 import { getLightboxImageUrl } from '../../lib/imageOptimizer';
+import { useComeBack } from '../../hooks/useComeBack';
 
 interface ImageLightboxProps {
   imageUrl: string;
@@ -547,7 +548,7 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
         
         // Also update vehicle's primary_image_url if available
         const { data: imageData } = await supabase
-          .from('vehicle_images')
+          .from(VEHICLE_IMAGES_READ)
           .select('image_url, large_url, medium_url')
           .eq('id', imageId)
           .single();
@@ -1134,34 +1135,8 @@ const ImageLightbox: React.FC<ImageLightboxProps> = ({
     }
   }, [claimTarget, claimProofType, claimProofUrl, claimNotes]);
 
-  useEffect(() => {
-    loadImageMetadata();
-    
-    // Subscribe to realtime changes for this image's metadata
-    if (imageId) {
-      const channel = supabase
-        .channel(`image-metadata-${imageId}`)
-        .on(
-          'postgres_changes',
-          {
-            event: 'UPDATE',
-            schema: 'public',
-            table: 'vehicle_images',
-            filter: `id=eq.${imageId}`
-          },
-          (payload) => {
-            console.log('Image metadata updated, reloading...', payload);
-            // Reload metadata when image is updated
-            loadImageMetadata();
-          }
-        )
-        .subscribe();
-
-      return () => {
-        supabase.removeChannel(channel);
-      };
-    }
-  }, [loadImageMetadata, imageId]);
+  useEffect(() => { loadImageMetadata(); }, [loadImageMetadata, imageId]);
+  useComeBack(() => { void loadImageMetadata(); }, Boolean(imageId && session?.user));
   
   // Also listen for custom events (for compatibility)
   useEffect(() => {

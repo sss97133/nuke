@@ -112,6 +112,8 @@ else
 fi
 psql=("$pg_bin/psql" -X -v ON_ERROR_STOP=1)
 export DB_CONTRACT_PSQL="$pg_bin/psql"
+# For a contract that asks whether a file its data names is in the repository: its own folder holds only what it reads.
+export DB_CONTRACT_ROOT="$repo_root"
 in_actions=false
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then in_actions=true; fi
 

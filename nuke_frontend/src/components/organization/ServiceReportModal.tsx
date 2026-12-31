@@ -11,6 +11,7 @@
 import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom';
 import { supabase } from '../../lib/supabase';
+import { VEHICLE_IMAGES_READ } from '../../lib/vehicleImageColumns';
 
 interface WorkSession {
   id: string;
@@ -58,12 +59,12 @@ export function ServiceReportModal({
     setLoading(true);
     try {
       // Get timeline events (work sessions)
-      const { data: events } = await supabase
-        .from('timeline_events')
+      const { data } = await supabase
+        .rpc('vehicle_timeline_rows', { p_vehicle_id: vehicleId })
         .select('id, event_date, title, metadata, duration_hours')
-        .eq('vehicle_id', vehicleId)
         .eq('organization_id', organizationId)
         .order('event_date', { ascending: false });
+      const events = data as { id: string; event_date: string; title: string | null; metadata: any; duration_hours: number | null }[] | null;
 
       const workSessions: WorkSession[] = (events || []).map(e => ({
         id: e.id,
@@ -76,7 +77,7 @@ export function ServiceReportModal({
 
       // Get images
       const { data: imgs } = await supabase
-        .from('vehicle_images')
+        .from(VEHICLE_IMAGES_READ)
         .select('image_url, thumbnail_url, taken_at')
         .eq('vehicle_id', vehicleId)
         .order('taken_at', { ascending: false, nullsFirst: false })
