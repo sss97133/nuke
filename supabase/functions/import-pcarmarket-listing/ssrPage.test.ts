@@ -67,3 +67,16 @@ Deno.test("settle slice rotates through every candidate across 10-minute slots",
   if (seen.size !== 10) throw new Error(String([...seen]));
   if (settleSlice([], 3).length !== 0 || settleSlice(rows, 0).length !== 0 || settleSlice([1], 6).length !== 1) throw new Error("bounds");
 });
+
+// Trimmed from lot pages read 2026-12-30: the page's own record sits among its neighbours'.
+const record = (lot: string, unit: string) =>
+  `{id:"1",saleId:"2",slugFullPath:"pcar/${lot}/item-name",itemNumber:1,status:"ITEM_CLOSED",itemResult:"WON",title:"t",currency:"${unit}",currentBid:12700000,totalBids:9}`;
+
+Deno.test("the currency is the one this lot's own record states", () => {
+  const code = (extra: string) => parseSsrPage(page("Sold", `<script>${extra}</script>`))!.currency;
+  if (code(record("other", "EUR") + record("x", "USD")) !== "USD") throw new Error("own record");
+  if (code(record("x", "USD") + record("x", "USD")) !== "USD") throw new Error("repeated record");
+  if (code(record("other", "USD")) !== undefined) throw new Error("a neighbour's currency is not this lot's");
+  if (code(record("x", "USD") + record("x", "CAD")) !== undefined) throw new Error("records that disagree");
+  if (code("") !== undefined) throw new Error("nothing stated, nothing assumed");
+});
