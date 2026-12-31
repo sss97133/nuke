@@ -20,12 +20,10 @@
 --   past_owners_to_ask(person, n)        who could tell most: of the people who say they had a public car, those whose stated years nobody
 --       else covers, first on cars of the families that person has cars of. Nobody is written to; it is a list.
 -- WHAT IT CHANGES
---   fold_vehicle_ownership_periods       applies that plan. Its walk also comes to cars no sale names anyone of, when somebody spoke of them, and to
---       any car that has periods, so that one whose sales and claims have all gone to another car lets go of them.
 --   fold_vehicle_ownership_periods       applies that plan. Its walk comes to every car with a sold lot or with periods, so a car whose sales or
 --       claims have gone lets go of its rows; a claim that stands under another car by now takes its period there in the same step.
 --   fold_vehicle_ownership_periods_tick  takes, with the cars that just sold, those of the claims filed since the last one it took. After the first
---       walk the later ones go on for a third of a run instead of one page: once round takes days, not weeks.
+--       walk a second goes on for a third of a run, for the listings read behind the first. From then on a page a run: what is new comes by itself.
 --   v_vehicle_owner_periods              shows the stated days, the words and where they stand.
 --   vehicle_graph_edges                  counts the stated ones apart (stated_n); n stays what it was, the records.
 -- A row nobody spoke of keeps its hash, so the fold does not write it again.
@@ -48,7 +46,7 @@ DECLARE r record;
 BEGIN
   FOR r IN SELECT * FROM (VALUES
       ('public.fold_vehicle_ownership_periods(uuid, integer, boolean, uuid[])', ARRAY['efa75719135911ad5cb93c4a0d89b7ad', 'c246e468f5d0ed83c2fbcdf23bf19ae6']),
-      ('public.fold_vehicle_ownership_periods_tick(integer, integer)', ARRAY['cee79a0341d3e8c01b520f649a0dcb7e', 'cf0933c440be63fa8f3ad2baf24687d1']),
+      ('public.fold_vehicle_ownership_periods_tick(integer, integer)', ARRAY['cee79a0341d3e8c01b520f649a0dcb7e', '0e7afdc1414ed276182903769a95cc6a']),
       ('public.vehicle_graph_edges(uuid)', ARRAY['5327cedb65c4ee644e212fd6a368e05c', '97866656bb6340f0aa940296cb5cc266'])) AS x (f, known) LOOP
     IF NOT coalesce((SELECT md5(p.prosrc) = ANY (r.known) FROM pg_proc p WHERE p.oid = to_regprocedure(r.f)), false) THEN
       RAISE EXCEPTION '%: the live body is not the one this was built from; build it again on that one', r.f;
@@ -423,8 +421,9 @@ BEGIN
     v_at.after_id := (r ->> 'next_after')::uuid;
     v_seen := v_seen + (r ->> 'vehicles')::integer;
     v_rows := v_rows + (r ->> 'would_insert')::integer + (r ->> 'would_supersede')::integer;
-    -- Another page only when one as long as this one still fits: into p_ms on the first walk, into a third of it on the later ones, which mostly write nothing.
-    EXIT WHEN clock_timestamp() + (clock_timestamp() - v_page) > c_from + make_interval(secs => p_ms / CASE WHEN v_at.pass > 0 THEN 3000.0 ELSE 1000.0 END);
+    -- Another page only when one as long as this one still fits: into p_ms on the first walk, into a third of it on the second, which picks up the listings
+    -- read behind the first. From then on a page a run, to be sure: what is new comes by itself, above.
+    EXIT WHEN v_at.pass > 1 OR clock_timestamp() + (clock_timestamp() - v_page) > c_from + make_interval(secs => p_ms / CASE v_at.pass WHEN 0 THEN 1000.0 ELSE 3000.0 END);
   END LOOP;
   UPDATE public.listing_place_writer_cursors c
      SET after_id = v_at.after_id, pass = v_at.pass, last_seen = v_seen, last_rows = v_rows, updated_at = now()
@@ -629,7 +628,7 @@ COMMENT ON FUNCTION public.ownership_fold_plan_with_words(uuid[]) IS
 COMMENT ON FUNCTION public.fold_vehicle_ownership_periods(uuid, integer, boolean, uuid[]) IS
   'The only writer of identity-keyed owner periods. Takes the cars in p_ids, or the next p_limit cars after p_after that have a sold lot naming a party or periods already, and with them the car a claim of theirs has gone to (followed); computes ownership_fold_plan_with_words, and with p_apply supersedes changed or dropped periods (rows kept), inserts new ones and opens or resolves flags, in one transaction under an advisory lock. The parents of new rows are locked FOR KEY SHARE before the insert and a period whose vehicle or identity is gone is not written. Without p_apply it only reports the counts, including how every lot links to the lot before it and how many lots were skipped for a missing vehicle or identity. Returns next_after for the following page; done is true past the last car. Idempotent: unchanged periods are not rewritten. The job fold-ownership-periods runs it through fold_vehicle_ownership_periods_tick().';
 COMMENT ON FUNCTION public.fold_vehicle_ownership_periods_tick(integer, integer) IS
-  'One step of the job fold-ownership-periods: folds the cars with a lot that ended in the last two days and those somebody said they had since the last run, then the next p_n cars of a walk over every car with a sold lot or with periods, as many pages as fit: p_ms on the first walk, a third of it on the later ones. Its place is the row fold_vehicle_ownership_periods of listing_place_writer_cursors. service_role.';
+  'One step of the job fold-ownership-periods: folds the cars with a lot that ended in the last two days and those somebody said they had since the last run, then the next p_n cars of a walk over every car with a sold lot or with periods, as many pages as fit into p_ms on the first walk and into a third of it on the second, one a run from then on. Its place is the row fold_vehicle_ownership_periods of listing_place_writer_cursors. service_role.';
 COMMENT ON FUNCTION public.vehicle_graph_edges(uuid) IS
   'Exact edge groups for one public vehicle: sources, timeline events, public organizations, owner counts, comment contributors (iOS graph). owners.n counts the records (accounts and sales); owners.stated_n the people who say they had it and whom no sale names.';
 COMMENT ON FUNCTION public.past_owners_to_ask(uuid, integer) IS
@@ -657,7 +656,7 @@ BEGIN
            nearest_lacks = 'One kind of claim: who had the car, and when (ownership_claim_v1), from auction comments, each with its speaker, exact words, days, trust and lot, landed by the job comment-ownership-walk. What else people claim of a car stands in evidence_claims (758,642 rows, Bring a Trailer only), mined by hand up to 2026-10-24.'
      WHERE substrate = 'claims table' AND declared_table IS NULL;
     UPDATE public.stack_substrates SET nearest_table = 'evidence_claims', nearest_checked_on = DATE '2026-12-31',
-           nearest_lacks = 'Attributed claims from Bring a Trailer by six wide rules, mined by hand up to 2026-10-24. What would run them by themselves is there since ' || coalesce(v_since, '2026-12-31') || ': comment_walks, one row a reader of auction_comments, so a second reader is its rules, its writer and a row. Comments and listings share no vocabulary yet: listing_observations has the one for listings.'
+           nearest_lacks = 'Attributed claims from Bring a Trailer by six wide rules, mined by hand up to 2026-10-24. What would run them by themselves is there since ' || coalesce(v_since, '2026-12-31') || ': one read of all comments (contact_points_fill_tick) asks each every question there is and hands it on (comment_walk_waiting), so a second reader is its question there, its rules and its writer. Comments and listings share no vocabulary yet: listing_observations has the one for listings.'
      WHERE substrate = 'text fold' AND declared_table IS NULL;
   END IF;
 END $agenda$;

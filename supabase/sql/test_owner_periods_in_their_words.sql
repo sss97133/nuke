@@ -271,8 +271,9 @@ SELECT pg_temp.ok('so does one with no sale whose only claim is taken back', pg_
 SELECT public.fold_vehicle_ownership_periods_tick(0, 7) ->> 'walked' AS one_page \gset
 UPDATE public.listing_place_writer_cursors SET after_id = NULL WHERE writer = 'fold_vehicle_ownership_periods';
 SELECT public.fold_vehicle_ownership_periods_tick(60000, 7) AS t3 \gset
-SELECT pg_temp.ok('a later walk takes one page when there is no time, goes on while a third of the time lasts, and finds nothing to write', :one_page = 7
+SELECT pg_temp.ok('the second walk takes one page when there is no time, goes on while a third of the time lasts, and finds nothing to write', :one_page = 7
   AND (:'t3'::jsonb ->> 'pass')::int = 2 AND (:'t3'::jsonb ->> 'walked')::int > 7 AND (:'t3'::jsonb ->> 'rows')::int = 0);
+SELECT pg_temp.ok('from then on it is one page a run, however much time there is', (public.fold_vehicle_ownership_periods_tick(60000, 7) ->> 'walked')::int = 7);
 
 -- 6. Who to ask ---------------------------------------------------------------------------------------------------------------------------------------
 INSERT INTO public.mv_model_family_names VALUES ('ford', 'mustang', pg_temp.u(6, 1), 'Mustang'), ('ford', 'bronco', pg_temp.u(6, 2), 'Bronco');
