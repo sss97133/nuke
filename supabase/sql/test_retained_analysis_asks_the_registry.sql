@@ -3,8 +3,9 @@
 \i supabase/sql/test_registered_retained_analysis.sql
 -- 20261231182000: which widgets are computed without being asked is a column of the registry, and the two feeders read it. Production has the
 -- photo feeder as one trigger a statement (made there without a file); the chain above has the older row trigger, so it is exchanged first.
-CREATE TABLE public.job_registry(jobname text PRIMARY KEY,purpose text,purpose_source text);
-INSERT INTO public.job_registry VALUES('analysis-retained-drain','Calls an edge function.','derived_from_command'),('another-job','stays','human');
+CREATE TABLE public.job_registry(jobname text PRIMARY KEY,purpose text,purpose_source text
+ CONSTRAINT job_registry_purpose_source_check CHECK (purpose_source IN ('stated','function_comment','derived_from_command')));
+INSERT INTO public.job_registry VALUES('analysis-retained-drain','Calls an edge function.','derived_from_command'),('another-job','stays','stated');
 \i supabase/migrations/20261231182000_retained_analysis_asks_the_registry.sql
 DROP TRIGGER image_retained_analysis_change ON public.vehicle_images;
 CREATE TRIGGER image_retained_analysis_change_ins AFTER INSERT ON public.vehicle_images REFERENCING NEW TABLE AS new_rows
@@ -44,7 +45,7 @@ UPDATE public.vehicle_observations SET is_superseded=true WHERE id='55555555-555
 SELECT pg_temp.ok('for a withdrawn record too',pg_temp.left_behind()='photo-coverage / photo-coverage');
 ROLLBACK;
 SELECT pg_temp.ok('the register says it is off and how to turn it on, and no other job''s row changed',
- (SELECT purpose LIKE 'Off since 2026-12-31.%job_governor_resume.' AND purpose_source='migration 20261231182000' FROM public.job_registry WHERE jobname='analysis-retained-drain')
+ (SELECT purpose LIKE 'Off since 2026-12-31.%job_governor_resume.' AND purpose_source='stated' FROM public.job_registry WHERE jobname='analysis-retained-drain')
  AND (SELECT purpose='stays' FROM public.job_registry WHERE jobname='another-job'));
 \i supabase/rollbacks/20261231182000_retained_analysis_asks_the_registry_down.sql
 BEGIN;

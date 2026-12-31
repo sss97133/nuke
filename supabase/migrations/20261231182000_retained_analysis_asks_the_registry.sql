@@ -133,7 +133,7 @@ UPDATE public.analysis_widgets SET retained_dispatch_method = NULL
 DO $register$
 BEGIN
   IF to_regclass('public.job_registry') IS NOT NULL THEN
-    UPDATE public.job_registry SET purpose = 'Off since 2026-12-31. Had analysis-engine-coordinator write, for every car whose photos or records changed, two rows that say not_assessed (analysis_signals, data-quality and photo-coverage). No page showed them. To compute them again: set analysis_widgets.retained_dispatch_method in a migration, then job_governor_resume.', purpose_source = 'migration 20261231182000'
+    UPDATE public.job_registry SET purpose = 'Off since 2026-12-31. Had analysis-engine-coordinator write, for every car whose photos or records changed, two rows that say not_assessed (analysis_signals, data-quality and photo-coverage). No page showed them. To compute them again: set analysis_widgets.retained_dispatch_method in a migration, then job_governor_resume.', purpose_source = 'stated'
      WHERE jobname = 'analysis-retained-drain';
   END IF;
 END $register$;
