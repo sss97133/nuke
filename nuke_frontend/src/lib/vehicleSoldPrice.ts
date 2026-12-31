@@ -43,6 +43,7 @@ export function soldAnswer(row: J, facts: unknown, trust: unknown = null, sold: 
   // The reader falls back to older price columns, which can repeat the amount it has just refused.
   let amount = said != null && refused.some((r) => sameAmount(r, said)) ? null : said;
   let native: SoldAnswer['native'] = null;
+  // Safety net: converting a sale abroad is the job of vehicle_price_facts. Once it does, only the naming below still acts.
   if (amount != null && raw != null && fact.sold_amount_from === 'sale_price') {
     const sameSale = (Array.isArray(sold) ? sold as J[] : []).filter((e) => sameAmount(positive(e.final_price) ?? 0, raw));
     // An event in dollars, or one that does not say, leaves the reader's answer as it is.
