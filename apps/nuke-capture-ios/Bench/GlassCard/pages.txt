@@ -1,0 +1,8 @@
+plates-clear|BENCH=plates GLASS=clear|4|0
+plates-regular|BENCH=plates GLASS=regular|2|0
+plates-clear-tint|BENCH=plates GLASS=clearTint|2|0
+plates-regular-tint|BENCH=plates GLASS=regularTint|2|0
+zoom-clear|BENCH=zoom GLASS=clear|2|0
+zoom-regular|BENCH=zoom GLASS=regular|2|0
+zoom-clear-tint|BENCH=zoom GLASS=clearTint|2|0
+metal|BENCH=metal|4|5

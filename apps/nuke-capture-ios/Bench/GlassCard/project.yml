@@ -1,0 +1,26 @@
+# XcodeGen spec for the glass card bench: a small app that compiles only the glass card's own files, so a look at the
+# card in Apple's simulator takes a minute of build instead of the whole app's fourteen.
+#   cd apps/nuke-capture-ios/Bench/GlassCard && xcodegen generate && open GlassCardBench.xcodeproj
+# The project file is generated and never committed. Nothing here ships.
+name: GlassCardBench
+options:
+  bundleIdPrefix: ag.nuke
+  deploymentTarget:
+    iOS: "26.0"
+targets:
+  GlassCardBench:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: App
+      - path: ../../Sources/NukeCapture/CardEmblem.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ag.nuke.glassbench
+        PRODUCT_NAME: GlassCardBench
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: NO
