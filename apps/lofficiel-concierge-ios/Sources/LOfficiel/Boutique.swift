@@ -150,7 +150,7 @@ struct BoutiqueSheet: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Eyebrow(isMenu ? "The menu · St Barth" : "The boutique · St Barth")
+                Eyebrow(isMenu ? "The menu · St Barth" : catalogue?.elsewhere == true ? "The brand’s web shop" : "The boutique · St Barth")
                 Text(name).font(.didot(28)).foregroundStyle(Color.roomInk)
                 if total > 0 {
                     Text([isMenu ? "\(total) on the menu" : total == 1 ? "1 piece" : "\(total.formatted()) pieces", catalogue?.asOf.map { "as of " + $0 }]
@@ -321,7 +321,7 @@ struct WholePiece {
     let soldOut: Bool
 
     func line(priced: Bool) -> String? {
-        let read = readAt.map { "Read from the shop " + IslandDay.label(IslandDay.key($0), "d MMMM") }
+        let read = readAt.map { "Read from the web shop " + IslandDay.label(IslandDay.key($0), "d MMMM") }
         let parts = [soldOut ? "Listed as sold out" : nil, priced || soldOut ? read : nil].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

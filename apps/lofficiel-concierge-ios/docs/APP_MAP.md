@@ -59,6 +59,8 @@ reader chrome up; `LOFFICIEL_DEBUG_OPEN=contents|grid` opens a nav surface on la
   `CollectionRequest`: choose pieces, one optional line, then one `concierge_request` row of kind `collection` (40 pieces at most).
   Its `context.pieces` opens for the house as `v_concierge_request_piece`. It passes the same gate as every request and says that
   nothing is ordered, held or paid for.
+- **Brands without a shop here** (`Shelves.brands`): Shopping has a second strip, "From the brands’ web shops", for shelves whose
+  `v_island_shelf.sold` is `elsewhere`. Their shelf is headed "The brand’s web shop", never "The boutique · St Barth".
 - **Pieces by words** (`PieceMatches`): Search and Shopping find pieces in every shop (`concierge_pieces(p_words)`, three letters or
   more), one from each shop before a second from any.
 
