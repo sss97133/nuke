@@ -55,6 +55,25 @@ it('expires the displayed live indicator at the recorded close without fetching 
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
 
+it('says an open lot is open for bids when no activity carries a date, and when it closes', async () => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.useFakeTimers(); vi.setSystemTime(now);
+  const host = document.createElement('div'); document.body.appendChild(host); const root = createRoot(host);
+  const lot = pulse({ platform: 'ebay-motors', listing_url: 'https://ebay.com/itm/1', source_observed_at: '2026-10-30T04:00:00Z', end_date: '2026-10-30T21:00:00Z', open_lot: {} as any });
+  const show = (over: object, events: any[] = []) => act(async () => root.render(<ProfileActivity vehicleId="v" events={events} pulse={{ ...lot, ...over }}
+    open onToggle={() => {}} onClose={() => {}} boundaryRef={{ current: host }} />));
+  try {
+    await show({});
+    expect(host.querySelector('button')?.textContent).toContain('Open for bids');
+    expect(document.body.querySelector('h3')?.textContent).toBe('Open for bids · eBay Motors');
+    expect(document.body.querySelector('time')?.getAttribute('datetime')).toBe('2026-10-30T21:00:00Z');
+    await show({}, [{ vehicle_id: 'v', event_date: '2026-10-29T20:00:00Z', event_type: 'photo' }]);
+    expect(host.querySelector('button')?.textContent).toContain('Active 1d ago');
+    await show({ end_date: '2026-10-30T19:00:00Z' });
+    expect(host.querySelector('button')?.textContent).toContain('Activity undated');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
+});
+
 it.each([
   ['last_comment_at', 'Auction post', 'Recorded auction post'],
   ['last_bid_at', 'Bid', 'Recorded auction bid'],

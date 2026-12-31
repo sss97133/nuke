@@ -34,6 +34,9 @@
 .k-section__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .k-masthead { display: flex; align-items: center; gap: 12px; min-height: 36px; }
 .k-masthead__result { margin-left: auto; text-align: right; }
+/* The name alone, while a page's code or record arrives (RouteOpening and the car's header before its read). */
+.route-opening .k-masthead { padding: 4px 12px; }
+.route-opening .k-entity { margin: 0; font-size: 20px; line-height: 1.3; }
 .k-strip { display: flex; align-items: center; gap: 8px; min-height: 28px; overflow-x: auto; scrollbar-width: none; }
 .k-strip__coverage { margin-left: auto; white-space: nowrap; }
 .k-measures { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 16px; }

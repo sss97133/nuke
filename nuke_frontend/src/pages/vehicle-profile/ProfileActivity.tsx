@@ -6,6 +6,7 @@ import type { TimelineReadState } from './loadVehicleData';
 import { isAuctionPresentation, hasFreshAuctionFeed, AUCTION_FEED_FRESH_MS } from './buildAuctionPulse';
 import type { ContributionDay } from './useContributionDays';
 import { auctionDiscussionUrl } from './auctionDiscussion';
+import { publicSourceName } from '../../lib/publicCopy';
 
 type ActivityEvent = { id?: string; vehicle_id?: string; event_date?: string; event_type?: string; title?: string; is_superseded?: boolean; metadata?: { status?: string }; auctionUrl?: string | null };
 const MEANINGFUL = /^(work|maintenance|repair|restoration|photo|image|document|sale|auction|bid|comment|purchase|ownership|transfer|inspection|mileage|service|communication)/;
@@ -35,6 +36,8 @@ export function selectProfileActivity(vehicleId: string, events: ActivityEvent[]
   const sourceAt = pulse?.source_observed_at;
   const sourceTime = sourceAt ? Date.parse(sourceAt) : NaN;
   const live = !!pulse && isAuctionPresentation(pulse) && hasFreshAuctionFeed(pulse.listing_status, pulse.end_date, sourceAt, now);
+  // Bidding is open whether or not the house was read in the last minutes; only the bid ages.
+  const biddable = !!pulse && isAuctionPresentation(pulse) && ['active', 'live'].includes(pulse.listing_status) && Date.parse(pulse.end_date ?? '') > now;
   const auctionUrl = auctionDiscussionUrl(pulse?.listing_url);
   const auctionEvents: ActivityEvent[] = pulse ? [
     { event_date: pulse.last_bid_at ?? undefined, event_type: 'bid', title: 'Recorded auction bid', auctionUrl },
@@ -45,7 +48,7 @@ export function selectProfileActivity(vehicleId: string, events: ActivityEvent[]
     && MEANINGFUL.test(event.event_type ?? '') && !['planned', 'cancelled', 'failed'].includes(event.metadata?.status ?? '')
     && event.event_date && Number.isFinite(Date.parse(event.event_date)) && Date.parse(event.event_date) <= now)
     .sort((a, b) => Date.parse(b.event_date!) - Date.parse(a.event_date!))[0];
-  return { live, latest, sourceAt: Number.isFinite(sourceTime) ? sourceAt : null };
+  return { live, biddable, latest, sourceAt: Number.isFinite(sourceTime) ? sourceAt : null };
 }
 
 type Offer = NonNullable<ReturnType<typeof classifiedAsk>>;
@@ -110,7 +113,9 @@ export default function ProfileActivity({ vehicleId, offer, trackerClose, events
   const checked = source && new Date(source.checked).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   const adLabel = source?.removed ? `Ad gone by ${checked}`
     : source && source.reports.length > 1 ? `Price history · ${source.reports.length}` : `Ad seen · ${checked}`;
-  const label = activity.live ? 'Live' : source ? adLabel : at ? `${action} ${elapsedActivity(at, now)}` : incomplete ? 'Activity unavailable' : 'Activity undated';
+  const auctionOpen = activity.live || (activity.biddable && !source && !at);
+  const label = activity.live ? 'Live' : source ? adLabel : at ? `${action} ${elapsedActivity(at, now)}` : auctionOpen ? 'Open for bids'
+    : incomplete ? 'Activity unavailable' : 'Activity undated';
   const utc = at && new Date(at).toISOString();
   const day = utc?.slice(0, 10);
   const search = auction ? '?auction=' + encodeURIComponent(auction) : '';
@@ -123,9 +128,9 @@ export default function ProfileActivity({ vehicleId, offer, trackerClose, events
     {open && <HeaderPopover open title={source ? 'Listing history' : 'Activity'} align="right" width={440} onClose={() => { onClose(); trigger.current?.focus(); }} dismissBoundaryRef={boundaryRef}>
       <div className="vp-financial-panel">
         {source && <ClassifiedEvidence offer={source} link />}
-        {activity.live ? <><h3>Live auction · {pulse?.platform}</h3>
-          <p>Recorded close: <time dateTime={pulse?.end_date ?? undefined}>{pulse?.end_date}</time></p>
-          {pulse?.listing_url && /^https:\/\//i.test(pulse.listing_url) && <a href={pulse.listing_url} target="_blank" rel="noreferrer">Open auction source ↗</a>}</>
+        {auctionOpen && pulse ? <><h3>{activity.live ? 'Live auction' : 'Open for bids'} · {publicSourceName(pulse.platform, pulse.listing_url)}</h3>
+          <p>Closes <time dateTime={pulse.end_date!}>{new Date(pulse.end_date!).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}</time></p>
+          {/^https:\/\//i.test(pulse.listing_url) && <a href={pulse.listing_url} target="_blank" rel="noreferrer">Open auction source ↗</a>}</>
         : result ? <><h3>{result.sold ? 'Sold' : 'Reserve not met'} · Bring a Trailer</h3>
           <p>Auction closed · <time dateTime={result.at}>{result.on}</time></p>
           <a href={result.url} target="_blank" rel="noopener noreferrer">Open auction source ↗</a>
@@ -133,7 +138,7 @@ export default function ProfileActivity({ vehicleId, offer, trackerClose, events
           <p><time dateTime={at}>{day}{auction && utc && ` · ${utc.slice(11, 19)} UTC`}</time></p>
           <a href={`/vehicle/${vehicleId}/day/${day}${search}`} onClick={onClose}>View this day’s evidence →</a>
         </> : !source && <p>No dated activity is available in the visible records.</p>}
-        {incomplete && !activity.live && <p>Some activity reads are pending or unavailable. The visible record may not be the latest activity.</p>}
+        {incomplete && !auctionOpen && <p>Some activity reads are pending or unavailable. The visible record may not be the latest activity.</p>}
       </div>
     </HeaderPopover>}
   </>;

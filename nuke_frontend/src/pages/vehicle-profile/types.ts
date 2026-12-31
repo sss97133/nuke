@@ -633,6 +633,8 @@ export interface AuctionPulse {
   last_bid_at: string | null;
   last_comment_at: string | null;
   updated_at: string | null;
+  /** The lot as the auctions board reads it (vehicle_open_lot), when that is where this state comes from. */
+  open_lot?: import('./openLot').OpenLot;
 }
 
 export interface VehicleBaseProps {

@@ -9,6 +9,7 @@ import { PrefetchLink as Link } from '../PrefetchLink';
 import './ExternalAuctionLiveBanner.css';
 import { timeLeft, useSecondClock } from '../../hooks/useSecondClock';
 import { hasFreshAuctionFeed } from '../../pages/vehicle-profile/buildAuctionPulse';
+import { publicSourceName } from '../../lib/publicCopy';
 
 interface ExternalAuctionLiveBannerProps {
   vehicleId?: string;
@@ -21,6 +22,8 @@ interface ExternalAuctionLiveBannerProps {
   listingUrl: string;
   /** Current bid amount in dollars */
   currentBid: number | null;
+  /** What the lot opens at while nobody has bid; never a bid */
+  openingPrice?: number | null;
   /** Optional currency code (USD, EUR, AED, etc.) */
   currencyCode?: string | null;
   /** Number of bids */
@@ -92,8 +95,10 @@ function formatTimeRemaining(endDate: string | null, status: string | null): { t
 }
 
 /** Priority readings from the same live episode; complete controls open in place. */
-export function ExternalAuctionSummary({ currentBid, currencyCode, endDate, listingStatus, sourceObservedAt, hideAmount = false, citation, sourceName, onClick }: Pick<ExternalAuctionLiveBannerProps, 'currentBid' | 'currencyCode' | 'endDate' | 'listingStatus'> & {
+export function ExternalAuctionSummary({ currentBid, currencyCode, endDate, listingStatus, sourceObservedAt, hideAmount = false, noBid, citation, sourceName, onClick }: Pick<ExternalAuctionLiveBannerProps, 'currentBid' | 'currencyCode' | 'endDate' | 'listingStatus'> & {
   sourceObservedAt?: string | null; hideAmount?: boolean;
+  /** What to say of an open lot that has no bid to print: "No bids yet · opens at $5,000", "Bid checked 2d ago". */
+  noBid?: string | null;
   /** Public copy layer: the one line that cites the bid ("Current bid on Bring a Trailer, as of …"); shown as the tooltip. */
   citation?: string; /** Public copy layer: the source's public name, shown beside the bid. */ sourceName?: string;
   onClick: () => void }) {
@@ -101,9 +106,11 @@ export function ExternalAuctionSummary({ currentBid, currencyCode, endDate, list
   const clock = formatTimeRemaining(endDate, listingStatus);
   const fresh = hasFreshAuctionFeed(listingStatus, endDate, sourceObservedAt);
   const label = fresh ? 'Explore live auction' : 'Explore auction';
+  const bid = currentBid !== null && Number.isFinite(currentBid) && currentBid > 0 ? formatCurrencyAmount(currentBid, { currency: currencyCode }) : null;
+  const words = bid || hideAmount ? null : noBid;
   return <button type="button" className="external-auction-summary" aria-haspopup="dialog" aria-label={citation ? `${label}. ${citation}` : label} title={citation} onClick={onClick}>
-    <span>{sourceName ? (fresh ? 'Current bid' : 'Last bid') : fresh ? 'Live auction' : 'Auction'}</span>
-    {!hideAmount && <strong>{currentBid !== null && Number.isFinite(currentBid) && currentBid > 0 ? formatCurrencyAmount(currentBid, { currency: currencyCode }) : 'Awaiting bid'}</strong>}
+    {!words && <span>{sourceName ? (fresh ? 'Current bid' : 'Last bid') : fresh ? 'Live auction' : 'Auction'}</span>}
+    {!hideAmount && <strong>{bid ?? words ?? 'Awaiting bid'}</strong>}
     {sourceName && <span className="external-auction-summary__source">{sourceName}</span>}
     <span>{clock.text}</span>
   </button>;
@@ -136,6 +143,7 @@ export const ExternalAuctionLiveBanner: React.FC<ExternalAuctionLiveBannerProps>
   platform,
   listingUrl,
   currentBid: initialBid,
+  openingPrice,
   currencyCode,
   bidCount: initialBidCount,
   watcherCount: initialWatcherCount,
@@ -223,7 +231,7 @@ export const ExternalAuctionLiveBanner: React.FC<ExternalAuctionLiveBannerProps>
 
   const safeListingUrl = /^https?:\/\//i.test(listingUrl.trim()) ? listingUrl : null;
   const comparisonAgeHours = temperature ? Math.max(0, (Date.now() - temperature.readAt) / 3_600_000) : null;
-  const platformShort = platformShortNames[platform] || platform.toUpperCase().slice(0, 4);
+  const platformShort = platformShortNames[platform] ?? publicSourceName(platform, listingUrl);
 
   // Don't show banner for non-active auctions
   if (!isActive && !timeState.ended) {
@@ -370,7 +378,7 @@ export const ExternalAuctionLiveBanner: React.FC<ExternalAuctionLiveBannerProps>
 
       <div ref={metricBoundary} className="external-auction-stack__metrics">
         {[
-          { key: 'price', label: staleBid ? 'Last observed bid' : 'Current bid', value: formatCurrency(currentBid, currencyCode), count: temperature?.price, agrees: temperature?.price.bid === currentBid },
+          { key: 'price', label: currentBid == null && openingPrice ? 'Opens at' : staleBid ? 'Last observed bid' : 'Current bid', value: formatCurrency(currentBid ?? openingPrice ?? null, currencyCode), count: temperature?.price, agrees: temperature?.price.bid === currentBid },
           { key: 'bids', label: 'Bids', value: bidCount, count: temperature?.bids, agrees: temperature?.bids.value === bidCount },
           { key: 'bidders', label: 'Bidders', value: temperature?.bids.value === bidCount && temperature?.price.bid === currentBid && temperature?.endsAt === Date.parse(endDate || '') ? temperature?.bidders.value : undefined, count: temperature?.bidders, agrees: temperature?.bids.value === bidCount && temperature?.price.bid === currentBid },
           { key: 'watchers', label: 'Watching', value: watcherCount, count: undefined, agrees: false },
