@@ -160,6 +160,7 @@ private struct ChatLineView: View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             ChatText(source: m.body).fontWeight(.semibold)
             if let why = NukeDisplay.text(m.detail?.why) { Text(why).font(.subheadline).foregroundStyle(.secondary) }
+            if m.detail?.photos?.isEmpty == false { ChatPhotos(message: m, open: open, model: model) }
             if open {
                 ForEach(Array((m.detail?.choices ?? []).enumerated()), id: \.offset) { i, choice in
                     Button { Task { await model.send(choice, answers: m.id) } } label: { Text(choice).frame(maxWidth: .infinity, minHeight: 28) }
@@ -170,6 +171,112 @@ private struct ChatLineView: View {
         }
         .padding(NukeSpace.lg)
         .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: NukeRadius.card, style: .continuous))
+    }
+}
+
+/// Photos the agent takes for this car's. The person takes out the wrong ones, and one tap puts the rest on the car as their own pick.
+/// Nothing goes on the car that was not on the screen first.
+private struct ChatPhotos: View {
+    let message: ChatMessage
+    let open: Bool
+    let model: ChatThreadModel
+    @State private var out: Set<String> = []
+    @State private var seen: Set<String> = []
+    @State private var failed: Set<String> = []
+    @State private var looked = false
+    @State private var busy = false
+    @State private var trouble: String?
+    @State private var page: Page?
+    private struct Page: Identifiable { let id: Int }
+
+    private var ids: [String] { (message.detail?.photos ?? []).map { $0.id.lowercased() } }
+    /// Until the rows are in, every photo keeps its place.
+    private var cells: [String] { ids.filter { !failed.contains($0) && (model.photos[$0] != nil || !looked) } }
+    private var shown: [String] { cells.filter { model.photos[$0] != nil } }
+    private var picked: [String] { shown.filter { !out.contains($0) } }
+    /// Something is picked, and he has seen every picture he picked.
+    private var ready: Bool { !picked.isEmpty && picked.allSatisfy(seen.contains) }
+    /// Only on the page of the car the question is about: from another car's page a tap would put them on the wrong one.
+    private var picks: Bool { open && message.detail?.car?.lowercased() == model.vehicleId.lowercased() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: NukeSpace.sm) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: NukeSpace.xs), count: open ? 3 : 5), spacing: NukeSpace.xs) {
+                ForEach(cells, id: \.self) { cell($0) }
+            }
+            HStack(alignment: .firstTextBaseline) {
+                if let line { Text(line).font(.footnote).foregroundStyle(.secondary) }
+                Spacer(minLength: 0)
+                if looked, shown.isEmpty || (open && !failed.isEmpty) {
+                    Button("Try again") { Task { looked = false; failed = []; await look() } }.font(.footnote).accessibilityIdentifier("chat.photos.again")
+                }
+            }
+            if picks, !shown.isEmpty {
+                Button { answer(picked) } label: {
+                    Text(busy ? "Putting them on the car" : "Put \(picked.count) on this car").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(NukePrimaryButtonStyle()).disabled(!ready).opacity(ready ? 1 : 0.4)
+                .accessibilityIdentifier("chat.photos.put")
+                Button { answer([]) } label: { Text(shown.count == 1 ? "Not this car's" : "None of these").frame(maxWidth: .infinity) }
+                    .buttonStyle(NukeSecondaryButtonStyle())
+                    .accessibilityIdentifier("chat.photos.none")
+            }
+            if let trouble { Label(trouble, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary) }
+        }
+        .disabled(busy)
+        .task(id: ids) { await look() }
+        .sensoryFeedback(.selection, trigger: out)
+        .fullScreenCover(item: $page) { FullScreenGalleryView(photos: shown.compactMap { model.photos[$0] }, startIndex: $0.id) }
+    }
+
+    private func look() async { await model.show(ids); looked = true }
+
+    /// When they were taken, and how many of them cannot be seen here.
+    private var line: String? {
+        let gone = ids.count - shown.count
+        let missing = !looked || gone == 0 ? nil : shown.isEmpty ? "The photos could not be shown" : "\(gone) more could not be shown"
+        return NukeDisplay.joined([ChatWords.taken(shown.map { model.photos[$0]?.taken_at }), missing])
+    }
+
+    private func cell(_ id: String) -> some View {
+        let photo = model.photos[id]; let on = !out.contains(id); let n = ids.firstIndex(of: id) ?? 0
+        return Button { if picks { if out.remove(id) == nil { out.insert(id) } } else { show(id) } } label: {
+            Color(.tertiarySystemFill).aspectRatio(1, contentMode: .fit)
+                .overlay {
+                    if let photo {
+                        CachedAsyncImage(url: NukeImage.thumb(photo.image_url, width: 400), maxPixel: 400, onFailure: { failed.insert(id) }) {
+                            $0.resizable().scaledToFill().onAppear { seen.insert(id) }
+                        } placeholder: { ProgressView() }
+                    }
+                }
+                .opacity(picks && !on ? 0.4 : 1)
+                .overlay(alignment: .bottomTrailing) {
+                    if picks, photo != nil {
+                        Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.title3)
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, Color.accentColor)
+                            .padding(NukeSpace.xs)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: NukeRadius.small, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: NukeRadius.small, style: .continuous))
+        }
+        .buttonStyle(.plain).disabled(photo == nil)
+        .contextMenu { Button("Open", systemImage: "arrow.up.left.and.arrow.down.right") { show(id) } } preview: {
+            CachedAsyncImage(url: NukeImage.thumb(photo?.image_url, width: 1200), maxPixel: 1200) { $0.resizable().scaledToFit() } placeholder: { ProgressView().frame(width: 240, height: 240) }
+        }
+        .accessibilityLabel(NukeDisplay.joined(["Photo \(n + 1)", ChatWords.when(photo?.taken_at)]) ?? "")
+        .accessibilityAddTraits(picks && on ? .isSelected : [])
+        .accessibilityIdentifier("chat.photo.\(n)")
+    }
+
+    private func show(_ id: String) { if let i = shown.firstIndex(of: id) { page = Page(id: i) } }
+
+    private func answer(_ ids: [String]) {
+        busy = true; trouble = nil
+        Task {
+            do { try await model.answer(message, picked: ids, of: shown.count) } catch { trouble = "Not put on the car: \(ChatWire.why(error))" }
+            busy = false
+        }
     }
 }
 

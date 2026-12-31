@@ -146,6 +146,81 @@ final class CarChatTests: XCTestCase {
         await model.send("go on"); XCTAssertEqual(model.chatId, "new2"); XCTAssertEqual(model.messages, []); XCTAssertEqual(model.lines, [])
     }
 
+    // MARK: Photos of a question
+
+    private func question(_ detail: String) throws -> ChatMessage { try message(1, "agent", "question", "Are these the truck's?", detail: detail) }
+
+    func testAQuestionNamesItsPhotosAndItsCar() throws {
+        let q = try question(#"{"choices":[],"why":"the same firewall","photos":[{"id":"A","taken_at":null},{"id":"B"}],"car":"C"}"#)
+        XCTAssertEqual(q.detail?.photos?.map(\.id), ["A", "B"]); XCTAssertEqual(q.detail?.car, "C")
+        let odd = try question(#"{"choices":["Yes"],"photos":["A"],"car":7}"#)
+        XCTAssertNil(odd.detail?.photos); XCTAssertNil(odd.detail?.car); XCTAssertEqual(odd.detail?.choices, ["Yes"], "the question is worth showing without them")
+    }
+
+    func testWhatATapUnderPhotosSays() {
+        XCTAssertEqual(ChatWords.placed(5, on: 5, of: 5), "All 5 are this car's, and on it now.")
+        XCTAssertEqual(ChatWords.placed(4, on: 4, of: 5), "4 of the 5 are this car's, and on it now.")
+        XCTAssertEqual(ChatWords.placed(1, on: 1, of: 5), "1 of the 5 is this car's, and on it now.")
+        XCTAssertEqual(ChatWords.placed(1, on: 1, of: 1), "That is this car's, and on it now.")
+        XCTAssertEqual(ChatWords.placed(4, on: 3, of: 5), "4 of the 5 are this car's. 3 are on it now, 1 could not be put there.")
+        XCTAssertEqual(ChatWords.placed(2, on: 1, of: 2), "All 2 are this car's. 1 is on it now, 1 could not be put there.")
+        XCTAssertEqual(ChatWords.placed(4, on: 0, of: 4), "All 4 are this car's, but could not be put on it.")
+        XCTAssertEqual(ChatWords.placed(0, on: 0, of: 4), "None of the 4 are this car's."); XCTAssertEqual(ChatWords.placed(0, on: 0, of: 1), "That is not this car's.")
+    }
+
+    func testTheDaysPhotosWereTakenOn() {
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = .gmt; utc.locale = Locale(identifier: "en_US")
+        XCTAssertEqual(ChatWords.taken(["2026-10-15T23:59:00+00:00", nil, "2026-10-15T00:01:00+00:00"], calendar: utc), "Taken Oct 15, 2026")
+        XCTAssertEqual(ChatWords.taken(["2026-11-02T09:00:00+00:00", "2026-10-14T09:00:00+00:00"], calendar: utc), "Taken Oct 14 to Nov 2, 2026")
+        XCTAssertEqual(ChatWords.taken(["2025-12-31T09:00:00+00:00", "2026-01-01T09:00:00+00:00"], calendar: utc), "Taken Dec 31, 2025 to Jan 1, 2026")
+        XCTAssertNil(ChatWords.taken([nil, "soon"], calendar: utc)); XCTAssertNil(ChatWords.taken([], calendar: utc))
+    }
+
+    /// The order of things a tap does, as the wire and the page see it.
+    private actor Taps {
+        var log: [String] = []; var refuses = false; var gives: Set<String> = []
+        func note(_ line: String) { log.append(line) }
+        func set(refuses: Bool = false, gives: Set<String> = []) { self.refuses = refuses; self.gives = gives; log = [] }
+        func file(_ ids: [String], _ car: String) throws -> Set<String> { log.append("file \(ids.joined(separator: ",")) on \(car)"); if refuses { throw URLError(.notConnectedToInternet) }; return gives }
+    }
+    @MainActor private func tapping(_ taps: Taps) throws -> ChatThreadModel {
+        let page = try read("waiting")
+        return ChatThreadModel(vehicleId: "car", chatId: "c1", wire: ChatWire(list: { _, _ in throw URLError(.badURL) }, read: { _, _, _ in page },
+            say: { _, chat, _, words, answers in await taps.note("say \(words) to \(answers ?? "-")"); return chat ?? "c1" }, keepWorking: { _, _ in }, file: { _ in Data() },
+            photos: { ids in await taps.note("photos \(ids.joined(separator: ","))"); return [] }, filePhotos: { ids, car in try await taps.file(ids, car) }))
+    }
+
+    /// They are on the car before anything is said about them, and the car's page hears of it.
+    @MainActor func testPickedPhotosGoOnTheCarBeforeTheAnswer() async throws {
+        let taps = Taps(); let model = try tapping(taps); let q = try question("null"); await taps.set(gives: ["a", "b", "z"])
+        let heard = expectation(forNotification: .photosPutOnCar, object: "car")
+        try await model.answer(q, picked: ["a", "b"], of: 3); await fulfillment(of: [heard], timeout: 1)
+        let log = await taps.log
+        XCTAssertEqual(log, ["file a,b on car", "say 2 of the 3 are this car's, and on it now. to m1"], "a photo nobody picked is not counted")
+    }
+
+    /// Nothing is said that is not so: when they could not be put there, the question stays open.
+    @MainActor func testWhatFailsToGoOnTheCarIsNotAnswered() async throws {
+        let taps = Taps(); let model = try tapping(taps); let q = try question("null"); await taps.set(refuses: true)
+        do { try await model.answer(q, picked: ["a"], of: 1); XCTFail("it has to say so") } catch {}
+        var log = await taps.log; XCTAssertEqual(log, ["file a on car"]); XCTAssertEqual(model.outgoing, [])
+        await taps.set(); let quiet = expectation(forNotification: .photosPutOnCar, object: "car"); quiet.isInverted = true
+        try await model.answer(q, picked: [], of: 2); log = await taps.log
+        XCTAssertEqual(log, ["say None of the 2 are this car's. to m1"], "with none picked nothing is put anywhere")
+        try await model.answer(q, picked: ["a"], of: 1); log = await taps.log; XCTAssertEqual(log.last, "say That is this car's, but could not be put on it. to m1")
+        await fulfillment(of: [quiet], timeout: 0.2)
+    }
+
+    @MainActor func testPhotosAreReadOnce() async throws {
+        let taps = Taps(); let id = UUID(); let key = id.uuidString.lowercased()
+        let row = VehicleGalleryImage(id: id, image_url: "https://x/a.jpg", thumbnail_url: nil, is_primary: nil, taken_at: nil, labels: nil, ai_processing_status: nil, image_category: nil, created_at: nil, vision_gate_agent_reasoning: nil)
+        let page = try read("waiting")
+        let model = ChatThreadModel(vehicleId: "car", chatId: "c1", wire: ChatWire(list: { _, _ in throw URLError(.badURL) }, read: { _, _, _ in page }, say: { _, _, _, _, _ in "c1" }, keepWorking: { _, _ in },
+            file: { _ in Data() }, photos: { ids in await taps.note(ids.joined(separator: ",")); return ids.contains(key) ? [row] : [] }))
+        await model.show([key, "gone"]); await model.show([key, "gone"]); await model.show([key]); await model.show([])
+        let log = await taps.log; XCTAssertEqual(log, ["\(key),gone", "gone"]); XCTAssertEqual(Array(model.photos.keys), [key])
+    }
+
     func testANewChatIsSentAsNull() throws {
         let sent = String(data: try JSONEncoder().encode(ChatWire.Say(p_vehicle_id: "v", p_chat: nil, p_turn: "t", p_words: "w", p_answers: nil)), encoding: .utf8)!
         XCTAssertTrue(sent.contains(#""p_chat":null"#), sent); XCTAssertTrue(sent.contains(#""p_answers":null"#), sent)

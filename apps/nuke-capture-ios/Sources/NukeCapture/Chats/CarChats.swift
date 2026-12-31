@@ -49,9 +49,11 @@ struct CarChats: Decodable, Equatable, Sendable {
 struct ChatMessage: Decodable, Identifiable, Equatable, Hashable, Sendable {
     /// Read leniently: a door may put something else into a field, and a message is worth showing without it.
     struct Detail: Decodable, Equatable, Hashable, Sendable {
-        var choices: [String]?, why: String?, answers: String?, path: String?, name: String?, type: String?, size: Int?, final: Bool?
+        /// A photo of the person's that a question is about, by its row.
+        struct Photo: Decodable, Equatable, Hashable, Sendable { let id: String }
+        var choices: [String]?, why: String?, answers: String?, path: String?, name: String?, type: String?, size: Int?, final: Bool?, photos: [Photo]?, car: String?
 
-        private enum Key: String, CodingKey { case choices, why, answers, path, name, type, size, final }
+        private enum Key: String, CodingKey { case choices, why, answers, path, name, type, size, final, photos, car }
         init(from decoder: Decoder) throws {
             guard let c = try? decoder.container(keyedBy: Key.self) else { return }
             choices = try? c.decode([String].self, forKey: .choices)
@@ -62,6 +64,8 @@ struct ChatMessage: Decodable, Identifiable, Equatable, Hashable, Sendable {
             type = try? c.decode(String.self, forKey: .type)
             size = try? c.decode(Int.self, forKey: .size)
             final = try? c.decode(Bool.self, forKey: .final)
+            photos = try? c.decode([Photo].self, forKey: .photos)
+            car = try? c.decode(String.self, forKey: .car)
         }
     }
 
@@ -118,6 +122,24 @@ enum ChatWords {
         if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
         if calendar.isDate(date, equalTo: now, toGranularity: .year) { return date.formatted(.dateTime.month(.abbreviated).day()) }
         return date.formatted(.dateTime.month(.abbreviated).day().year())
+    }
+
+    /// The days photos were taken on: "Taken Oct 15, 2026", "Taken Oct 14 to Nov 2, 2026". Undated ones say nothing.
+    static func taken(_ stamps: [String?], calendar: Calendar = .current) -> String? {
+        let days = stamps.compactMap { ProfileClock.date($0) }
+        guard let first = days.min(), let last = days.max() else { return nil }
+        let day = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+        if calendar.isDate(first, inSameDayAs: last) { return "Taken \(first.formatted(day.year()))" }
+        let sameYear = calendar.isDate(first, equalTo: last, toGranularity: .year)
+        return "Taken \(first.formatted(sameYear ? day : day.year())) to \(last.formatted(day.year()))"
+    }
+
+    /// What the person says with a tap under photos: how many of those they were shown are this car's, and how many are on it now.
+    static func placed(_ picked: Int, on: Int, of shown: Int) -> String {
+        if picked == 0 { return shown == 1 ? "That is not this car's." : "None of the \(shown) are this car's." }
+        let which = shown == 1 ? "That is this car's" : picked == shown ? "All \(shown) are this car's" : "\(picked) of the \(shown) \(picked == 1 ? "is" : "are") this car's"
+        if on == picked { return "\(which), and on it now." }
+        return on == 0 ? "\(which), but could not be put on it." : "\(which). \(on) \(on == 1 ? "is" : "are") on it now, \(picked - on) could not be put there."
     }
 }
 
@@ -214,6 +236,10 @@ struct ChatWire: Sendable {
     var say: @Sendable (_ vehicleId: String, _ chat: String?, _ turn: String, _ words: String, _ answers: String?) async throws -> String
     var keepWorking: @Sendable (_ chat: String, _ on: Bool) async throws -> Void
     var file: @Sendable (_ path: String) async throws -> Data
+    /// The person's own photos by id, those that can be shown.
+    var photos: @Sendable (_ ids: [String]) async throws -> [VehicleGalleryImage] = { _ in [] }
+    /// Puts photos of theirs on their car as their own pick, and gives back those that are on it now.
+    var filePhotos: @Sendable (_ ids: [String], _ vehicleId: String) async throws -> Set<String> = { _, _ in [] }
 
     static let live = ChatWire(
         list: { vehicle, all in
@@ -234,7 +260,12 @@ struct ChatWire: Sendable {
             struct P: Encodable { let p_chat: String; let p_on: Bool }
             try await SupabaseService.client.rpc("chat_keep_working", params: P(p_chat: chat, p_on: on)).execute()
         },
-        file: { path in try await SupabaseService.client.storage.from("user-documents").download(path: path) })
+        file: { path in try await SupabaseService.client.storage.from("user-documents").download(path: path) },
+        photos: { ids in
+            try await SupabaseService.client.from("vehicle_images").select("id,image_url,thumbnail_url,taken_at").in("id", values: ids)
+                .not("image_url", operator: .is, value: "null").not("is_sensitive", operator: .is, value: "true").execute().value
+        },
+        filePhotos: { ids, vehicle in try await StartCar.file(ids, on: vehicle).onCar })
 
     /// chat_say finds its function by the names it is given, so an absent chat is sent as null and not left out.
     struct Say: Encodable {
@@ -255,6 +286,11 @@ struct ChatWire: Sendable {
     }
 }
 
+extension Notification.Name {
+    /// The person put photos on a car from a chat. object: the car's id.
+    static let photosPutOnCar = Notification.Name("NukePhotosPutOnCar")
+}
+
 // MARK: One chat, followed while it is open
 
 @MainActor @Observable
@@ -270,6 +306,8 @@ final class ChatThreadModel {
     /// The last read or switch that did not go through; cleared by the next one that does.
     private(set) var trouble: String?
     private(set) var lines: [ChatLine] = []
+    /// The person's photos that questions here are about, by id.
+    private(set) var photos: [String: VehicleGalleryImage] = [:]
     @ObservationIgnored private let wire: ChatWire
     @ObservationIgnored private var delivering = false
 
@@ -335,6 +373,23 @@ final class ChatThreadModel {
     }
 
     func file(_ path: String) async throws -> Data { try await wire.file(path) }
+
+    func show(_ ids: [String]) async {
+        let missing = ids.filter { photos[$0] == nil }
+        guard !missing.isEmpty, let rows = try? await wire.photos(missing) else { return }
+        for row in rows { photos[row.id.uuidString.lowercased()] = row }
+    }
+
+    /// The answer to a question with photos. The picked ones go on the car first, so that what the agent hears is already so; when that fails
+    /// nothing is said and the question stays open.
+    func answer(_ question: ChatMessage, picked: [String], of shown: Int) async throws {
+        var on = 0
+        if !picked.isEmpty {
+            on = try await wire.filePhotos(picked, vehicleId).intersection(picked).count
+            if on > 0 { NotificationCenter.default.post(name: .photosPutOnCar, object: vehicleId) }
+        }
+        await send(ChatWords.placed(picked.count, on: on, of: shown), answers: question.id)
+    }
 
     /// One after the other: the first message of a new chat opens it, and the second belongs into the same one.
     private func deliver() async {

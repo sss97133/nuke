@@ -11,7 +11,7 @@ const soon = (ms = 0) => new Promise((r) => { setTimeout(r, ms); });
 // The database's side of one chat, as agent_runner_beat and chat_tell keep it.
 function world({ goesOn = false, continues = null, home = mkdtempSync(join(tmpdir(), 'runner-')), repo = mkdtempSync(join(tmpdir(), 'repo-')), earlier } = {}) {
   let clock = Date.parse('2026-12-31T02:00:00Z'); let n = 0;
-  const w = { home, repo, chat: { state: 'resting', goes_on: goesOn, stopped_at: null, doing: null, tokens: 0, turns: new Map() }, waiting: [], told: [], sessions: [], files: [], refuse: 0, log: [] };
+  const w = { home, repo, chat: { state: 'resting', goes_on: goesOn, stopped_at: null, doing: null, tokens: 0, turns: new Map() }, waiting: [], told: [], sessions: [], files: [], looked: [], refuse: 0, log: [] };
   w.pass = (ms) => { clock += ms; };
   w.says = (body, detail = null) => { n += 1; const m = { id: `m${n}`, seq: n, body, detail }; w.waiting.push(m); if (w.chat.state !== 'working') w.chat.state = 'new'; return m; };
   w.stop = () => { w.chat.goes_on = false; w.chat.stopped_at = new Date(clock).toISOString(); };
@@ -24,7 +24,8 @@ function world({ goesOn = false, continues = null, home = mkdtempSync(join(tmpdi
       w.waiting = w.waiting.filter((m) => !(b.p_taken ?? []).includes(m.id)); w.chat.tokens += b.p_tokens;
       if (b.p_state) { w.chat.state = b.p_state !== 'working' && w.waiting.length ? 'new' : b.p_state; w.chat.doing = b.p_doing; }
     },
-    keep: async (chat, turn, f) => { w.files.push(f.name); return `me/chats/${chat}/${f.name}`; }, car: async (id) => ({ id, year: 1977, make: 'Chevrolet', model: 'Blazer' }), forCar: () => ({}),
+    keep: async (chat, turn, f) => { w.files.push(f.name); return `me/chats/${chat}/${f.name}`; }, car: async (id) => ({ id, year: 1977, make: 'Chevrolet', model: 'Blazer' }),
+    forCar: (car) => ({ photos: async (ids) => { assert.equal(car, CAR); w.looked.push(ids); if (!w.placed) throw new Error('no answer'); return w.placed; } }),
   };
   // A stand-in for the claude process: the test says what it does.
   const start = (o) => {
@@ -121,6 +122,17 @@ test('a question waits for its answer, and the answer names the question', async
   assert.equal(w.chat.state, 'waiting'); const q = [...w.chat.turns.values()].find((t) => t.kind === 'question'); assert.deepEqual(q.detail, { choices: ['M6', 'M8'], why: 'the ring size' });
   w.says('M8', { answers: q.id }); await w.round(); assert.match(w.last().heard.at(-1), /^\(Their answer to your question "M6 or M8 at the heads\?"\)\n\nM8$/);
   w.last().text('Good.'); w.last().done(); await w.round(); assert.notEqual(w.chat.state, 'waiting');
+});
+
+test('photos put to the person go out with the question, and the session hears which of them are on the car now', async () => {
+  const [a, b, c] = ['a', 'b', 'c'].map((x) => `${x.repeat(8)}-0000-4000-8000-000000000000`); const w = world(); w.says('Go'); await w.round();
+  w.tools.ask({ question: 'Are these the truck\'s?', choices: [], why: 'the same firewall', photos: [{ id: a, taken_at: '2026-10-15' }, { id: b, taken_at: null }, { id: c, taken_at: null }] }); w.last().text('Asked.'); w.last().done(); await w.round();
+  const q = [...w.chat.turns.values()].find((t) => t.kind === 'question'); assert.deepEqual(q.detail, { choices: [], why: 'the same firewall', photos: [{ id: a, taken_at: '2026-10-15' }, { id: b, taken_at: null }, { id: c, taken_at: null }], car: CAR });
+  w.placed = [{ id: b, vehicle_id: CAR }, { id: a, vehicle_id: null }]; w.says('1 of the 3 is.', { answers: q.id }); await w.round();
+  assert.deepEqual(w.looked, [[a, b, c]]); assert.match(w.last().heard.at(-1), new RegExp(`Are these the truck's\\?"\\)\n\n\\(Of its photos, on this car now: ${b}\\. Not on it: ${a}, ${c}\\.\\)\n\n1 of the 3 is\\.$`));
+  // Nuke does not say where they are: the person's words go through all the same, and nothing is claimed
+  w.tools.ask({ question: 'And this?', choices: [], why: null, photos: [{ id: a, taken_at: null }] }); w.last().text('Asked.'); w.last().done(); await w.round(); w.placed = null;
+  w.says('No', { answers: [...w.chat.turns.values()].filter((t) => t.kind === 'question').at(-1).id }); await w.round(); assert.match(w.last().heard.at(-1), /^\(Their answer to your question "And this\?"\)\n\nNo$/);
 });
 
 test('work on its own stops at the plan\'s brakes, a question from the person does not', async () => {

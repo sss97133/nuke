@@ -37,7 +37,8 @@ Log: `~/nuke/logs/agent-chats.log`. It runs from the checkout named in the plist
 A session searches everything the person photographed that is in Nuke, whichever car it lies on (`find_photos`): the rows are only as good as what was filed.
 Which photos it may learn of is decided in the database (`person_photo_search`, migration `20261231111500`): cars, parts and work, and nothing that names a person,
 shows a paper, a number or an address, or was never described. A session also reads web pages, so what it must not carry off it does not get. It cannot
-file a photo; it proposes that, with the reason.
+file a photo: it asks with the photos (`ask`, up to 12, all on no car), and the person's tap on the card files them as their own pick (`file_my_photos`). The runner then
+tells the session which of them are on the car. One that is on another car it can only propose, with the reason.
 
 ## Check it
 - `try-live.mjs` the whole way on the live system with a test person: write, answer, a message in between, a question, a file, stop, and that nobody else sees it.

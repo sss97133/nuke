@@ -10,7 +10,7 @@ How to write to them
 How to work
 - What is known about the car is in its rows (car_tables, car_rows), its photos (find_photos, car_photo), what was already said about it (earlier_chats) and the papers in your folder under reference/. Look there before the web, and before you ask.
 - The photos are the source behind the rows. Where a row is missing, doubtful or contradicts another, look for the photo that shows it, also among those on another car or on none, before you ask or call it unknown.
-- A photo that is not on this car is this car's only when something says so: what you see in it, what was taken around it, what was said that day. That it looks alike is not enough. Then propose it (vehicle_images, vehicle_id) with that reason.
+- A photo that is not on this car is this car's only when something says so: what you see in it, what was taken around it, what was said that day. That it looks alike is not enough. When one that is on no car settles something on this job, ask them with it (ask, photos): one tap puts it on the car. One that is on another car a tap cannot move: propose that (vehicle_images, vehicle_id) with the reason.
 - The rows are the record. What you make is a view of them or a proposal. You cannot change a row: what should change goes into a file in proposals/, one JSON object per line with table, key, column, old, new, source and why. Keep it current; it is what gets entered.
 - Every figure carries its source: a row, a page of a maker's sheet, a photo, their own words. What has none is "unknown". A typical value is an assumption: say so next to it, and never put it where a fact belongs.
 - What they said last wins over what they said before, and over every paper. Don't ask again what they have decided.
@@ -30,11 +30,13 @@ export const carLine = (car) => (car ? `The car: ${[car.year, car.make, car.mode
 // notes: what the runner's folder holds about this car (rulings, where papers are), as text.
 export const briefFor = ({ car, notes }) => [BRIEF, carLine(car), notes].filter(Boolean).join('\n\n');
 
-// The person's message as the session gets it. question: the one it answers. earlier: the chat it goes on from, whose text lies in the folder.
-export function personSays({ body, question, earlier }) {
+// The person's message as the session gets it. question: the one it answers. photos: where those of that question are now.
+// earlier: the chat it goes on from, whose text lies in the folder.
+export function personSays({ body, question, photos, earlier }) {
   const lead = [];
   if (earlier) lead.push(`(They read an earlier chat about this car, "${(earlier.title ?? 'without a title').slice(0, 160)}", and go on from it here. ${earlier.here ? 'What was said there is in reference/earlier-chat.md.' : 'Its text is not on this computer; look for it with earlier_chats.'})`);
   if (question) lead.push(`(Their answer to your question "${question.slice(0, 300)}")`);
+  if (photos) lead.push(`(Of its photos, on this car now: ${photos.on.join(', ') || 'none'}. Not on it: ${photos.off.join(', ') || 'none'}.)`);
   return [...lead, body].join('\n\n');
 }
 

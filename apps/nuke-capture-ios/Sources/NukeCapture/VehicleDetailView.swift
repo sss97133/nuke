@@ -690,6 +690,9 @@ struct VehicleDetailView: View {
         .task(id: "\(vehicleId)|\(lowerOpen)") { if mapContext == nil, lowerOpen { await loadCommentIntel() } }
         .task(id: belowFoldKey) { if mapContext == nil, belowFoldReady, isOwner { await loadLiveListing() } }
         .task(id: galleryCountKey) { await loadGalleryCount() }
+        .onReceive(NotificationCenter.default.publisher(for: .photosPutOnCar)) { note in
+            if (note.object as? String)?.lowercased() == vehicleId.lowercased() { Task { await loadGalleryPage(reset: true) } }
+        }
         .sheet(isPresented: $showComments) {
             VehicleDiscussionSheet(vehicleId: vehicleId, onPosted: { await loadEngagement() })
         }

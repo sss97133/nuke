@@ -27,8 +27,9 @@ export const TOOLS = [
   tool('earlier_chats', 'What the person and their agents already said about this car, in every chat there is. Without words: the chats, newest first. With words: the messages that hold them. With a chat and a seq: the messages around it.',
     { words: str('one or two words as they would write them'), chat: str('id of a chat'), seq: { type: 'integer' } }),
   tool('doing', 'Tell the person what you are on now, in at most eight words. They see this line on the car\'s page.', { words: str('for example: Sorting the wires by plug') }, ['words']),
-  tool('ask', 'Ask the person something only they can know or decide. They get it on their phone, with your choices to tap or their own words to type. Go on with whatever does not depend on the answer.',
-    { question: str('one question in plain words that stands on its own'), choices: { type: 'array', items: { type: 'string' }, maxItems: 5 }, why: str('what depends on it, in one sentence') }, ['question']),
+  tool('ask', 'Ask the person something only they can know or decide. They get it on their phone, with your choices to tap or their own words to type. With photos they see those, take out the wrong ones and put the rest on this car with one tap. Go on with whatever does not depend on the answer.',
+    { question: str('one question in plain words that stands on its own'), choices: { type: 'array', items: { type: 'string' }, maxItems: 5 }, why: str('what depends on it, in one sentence; with photos, what shows that they are this car\'s'),
+      photos: { type: 'array', items: { type: 'string' }, maxItems: 12, description: 'ids of photos that are on no car and that you take for this car\'s' } }, ['question']),
   tool('show_file', 'Give the person a file from your folder: pdf, png, jpg, csv, xlsx, txt, md or json. They open it on their phone.', { path: str('file in your folder'), title: str('what it is, in at most ten words') }, ['path', 'title']),
   tool('nothing_left', 'Say that there is nothing more you can finish on this job without the person. Then end your turn.', { why: str('what you are waiting for, in one sentence') }, ['why']),
 ];
@@ -45,7 +46,7 @@ const around = (k, car) => [seen(k, car, 1500),
   k.sorter ? `The program that sorts photos guesses the ${k.sorter.car} (${k.sorter.band}).` : ''].filter(Boolean).join('\n');
 const share = (a) => Array.isArray(a) && a.length === 4 && a.every((x) => typeof x === 'number' && x >= 0 && x <= 1) && a[2] - a[0] >= 0.02 && a[3] - a[1] >= 0.02;
 
-// nuke: { shapes(), rows(path), photo(id, area), find(ask), small(address), chats(ask) } for this car and person; on: what a call means for the chat.
+// nuke: { shapes(), rows(path), photo(id, area), photos(ids), find(ask), small(address), chats(ask) } for this car and person; on: what a call means for the chat.
 export async function serveTools({ car, folder, nuke, on }) {
   const token = randomBytes(24).toString('hex'); const root = realpathSync(folder);
   const calls = {
@@ -101,7 +102,15 @@ export async function serveTools({ car, folder, nuke, on }) {
     doing: async (a) => { on.doing(String(a.words ?? '').trim().slice(0, 90)); return text('They see it.'); },
     ask: async (a) => {
       const question = String(a.question ?? '').trim(); if (!question) return text('the question is empty', true);
-      on.ask({ question, choices: (Array.isArray(a.choices) ? a.choices : []).map((c) => String(c).trim()).filter(Boolean).slice(0, 5), why: a.why ? String(a.why) : null });
+      const ids = [...new Set([a.photos ?? []].flat().map((p) => String(p).trim().toLowerCase()).filter(Boolean))]; let photos;
+      if (ids.length) {
+        if (ids.length > 12 || !ids.every((i) => ID.test(i))) return text('photos are the ids of at most 12 photos', true);
+        const known = new Map((await nuke.photos(ids)).map((p) => [p.id, p]));
+        const wrong = ids.map((i) => { const p = known.get(i); return !p ? `${i} cannot be shown` : p.vehicle_id === car ? `${i} is on this car already` : p.vehicle_id ? `${i} is on the ${p.car}, and a tap cannot move it: propose that` : null; }).filter(Boolean);
+        if (wrong.length) return text(`Not asked: ${wrong.join('; ')}.`, true);
+        photos = ids.map((i) => ({ id: i, taken_at: known.get(i).taken_at }));
+      }
+      on.ask({ question, choices: (Array.isArray(a.choices) ? a.choices : []).map((c) => String(c).trim()).filter(Boolean).slice(0, 5), why: a.why ? String(a.why) : null, ...(photos ? { photos } : {}) });
       return text('Asked. The answer comes as a message. Go on with what does not depend on it. If nothing is left, call nothing_left.');
     },
     show_file: async (a) => {
