@@ -37,7 +37,7 @@ describe('middleware when the data store cannot be read', () => {
   beforeEach(() => {
     vi.stubEnv('SUPABASE_URL', 'https://example.supabase.co');
     vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY', 'service-key-for-tests');
-    vi.stubEnv('SUPABASE_ANON_KEY', 'anon');
+    vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'anon');
     vi.resetModules();
   });
   afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
