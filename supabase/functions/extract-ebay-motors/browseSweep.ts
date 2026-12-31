@@ -684,7 +684,7 @@ function revisitKey(row: any): string | null {
   return /^v1\|\d+\|\d+$/.test(item) && item.split("|")[1] === key && matchesItemUrl(row.source_url, key, item) ? item : null;
 }
 
-/** Daily pass over live listings: those past their stored end first, then oldest-checked. */
+/** Daily pass over live listings: oldest-checked first. */
 export async function revisit(supabase: any, client: BrowseClient, o: { max?: number; concurrency?: number } = {}): Promise<Report> {
   const rep = emptyReport("revisit");
   rep.rotated = 0;
@@ -695,20 +695,12 @@ export async function revisit(supabase: any, client: BrowseClient, o: { max?: nu
     rep.remaining_before = q?.remaining ?? null;
     const limit = Math.min(max, q ? q.remaining - 5 : 40);
     if (limit < 1) { rep.stopped = "quota"; return rep; }
-    const open = () => supabase.from("vehicle_events")
+    const live = mustWrite("live listings read", await supabase.from("vehicle_events")
       .select("id,vehicle_id,source_listing_id,source_url,current_price,currency_code,bid_count,metadata,updated_at,vehicle_event_metadata_digest")
       .eq("source_platform", PLATFORM).eq("event_type", "listing").eq("event_status", "active")
-      .is("sold_at", null).is("ended_at", null);
-    // idx_vehicle_events_ebay_browse_open_ends serves the first read; source and neq repeat its predicate. An ad eBay answers
-    // without an end keeps its old one here, so one looked at in the last week waits instead of coming first every day.
-    const due = mustWrite("past-end listings read", await open().eq("metadata->>source", "ebay-browse-search").neq("event_status", "ended")
-      .lt("metadata->>listing_ends_at", new Date().toISOString()).lt("updated_at", new Date(Date.now() - 7 * 86_400_000).toISOString())
-      .order("metadata->>listing_ends_at", { ascending: true }).limit(limit)).data ?? [];
-    const rest = due.length < limit
-      ? mustWrite("live listings read", await open().order("updated_at", { ascending: true }).limit(limit)).data ?? [] : [];
-    const held = new Set(due.map((r: any) => r.id));
-    const live = [...due, ...rest.filter((r: any) => !held.has(r.id))].slice(0, limit);
-    await pool(live, o.concurrency ?? 3, async (row: any) => {
+      .is("sold_at", null).is("ended_at", null)
+      .order("updated_at", { ascending: true }).limit(limit));
+    await pool(live.data ?? [], o.concurrency ?? 3, async (row: any) => {
       const key = String(row.source_listing_id);
       try {
         const itemId = revisitKey(row);
