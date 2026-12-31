@@ -20,6 +20,7 @@
 --
 -- 1. What a photo holds (vehicle_images_in_use), one row per reason, with the row that gives it:
 --      must_stay  part_reading       a standing observation with a part_key, whoever wrote it
+--      must_stay  owner_statement    a standing observation whose source row is the owner's own (category 'owner')
 --      must_stay  reviewed_reading   the reviewed reading trg_withdraw_reviewed_image_analysis withdraws on a mark
 --      must_stay  answered_question  a photo an answered question was answered from, was chosen for, or cites
 --      must_stay  open_question      the same for a pending or claimed one, and every photo it may be answered from
@@ -55,9 +56,10 @@ BEGIN
   IF to_regprocedure('public.image_hero_score(jsonb,bigint)') IS NULL
      OR to_regprocedure('public.vehicle_image_gallery_eligible(public.vehicle_images)') IS NULL
      OR to_regprocedure('public.revert_duplicate_image_run(uuid,uuid,integer)') IS NULL
-     OR to_regclass('public.observation_witnesses') IS NULL OR to_regclass('public.evidence_judgment_requests') IS NULL
+     OR to_regclass('public.observation_witnesses') IS NULL OR to_regclass('public.observation_sources') IS NULL
+     OR to_regclass('public.evidence_judgment_requests') IS NULL
      OR to_regclass('public.image_observations') IS NULL THEN
-    RAISE EXCEPTION 'photo copy keep rule: a prerequisite is missing (image_hero_score, vehicle_image_gallery_eligible, revert_duplicate_image_run, observation_witnesses, evidence_judgment_requests, image_observations)';
+    RAISE EXCEPTION 'photo copy keep rule: a prerequisite is missing (image_hero_score, vehicle_image_gallery_eligible, revert_duplicate_image_run, observation_witnesses, observation_sources, evidence_judgment_requests, image_observations)';
   END IF;
   SELECT p.prosrc INTO v_body FROM pg_proc p
    WHERE p.oid = to_regprocedure('public.flag_cross_sweep_moment_duplicates(uuid,date,boolean,integer)');
@@ -78,11 +80,13 @@ AS $function$
   readings AS (
     SELECT DISTINCT a.id, o.id AS observation_id,
            nullif(btrim(o.structured_data ->> 'part_key'), '') IS NOT NULL AS names_part,
+           coalesce(s.category::text = 'owner', false) AS from_owner,
            CASE WHEN jsonb_typeof(o.structured_data -> 'components_seen') = 'array'
                 THEN jsonb_array_length(o.structured_data -> 'components_seen') > 0 ELSE false END AS lists_components
       FROM ask a
       JOIN public.observation_witnesses w ON w.image_id = a.id
       JOIN public.vehicle_observations o ON o.id = w.observation_id
+      LEFT JOIN public.observation_sources s ON s.id = o.source_id
      WHERE o.vehicle_id = p_vehicle_id AND o.is_superseded IS NOT TRUE),
   named AS (   -- every place a question names a photo; the pool it may be answered from counts while it is open
     SELECT DISTINCT q.id, q.status,
@@ -96,7 +100,8 @@ AS $function$
         (CASE WHEN q.status <> 'answered' THEN q.params -> 'candidate_image_ids' END)) AS l(list)
      CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(l.list) = 'array' THEN l.list ELSE '[]'::jsonb END) AS e(v)
      WHERE q.vehicle_id = p_vehicle_id AND q.status IN ('pending', 'claimed', 'answered'))
-  SELECT r.id, 'part_reading', 'vehicle_observations', r.observation_id, true FROM readings r WHERE r.names_part
+  SELECT r.id, CASE WHEN r.names_part THEN 'part_reading' ELSE 'owner_statement' END, 'vehicle_observations', r.observation_id, true
+    FROM readings r WHERE r.names_part OR r.from_owner
   UNION ALL
   SELECT a.id, 'reviewed_reading', 'image_observations', io.id, true
     FROM ask a JOIN public.image_observations io ON io.image_id = a.id
@@ -111,13 +116,13 @@ AS $function$
   UNION ALL
   SELECT r.id, CASE WHEN r.lists_components THEN 'components_reading' ELSE 'other_reading' END,
          'vehicle_observations', r.observation_id, false
-    FROM readings r WHERE NOT r.names_part
+    FROM readings r WHERE NOT (r.names_part OR r.from_owner)
 $function$;
 
 COMMENT ON FUNCTION public.vehicle_images_in_use(uuid, uuid[]) IS
   'What stands on each of these photos of one vehicle, one row per reason with the row that gives it (row_table, row_id). '
-  'must_stay true: marking the photo as a copy would take a standing part reading, a reviewed reading, an open or answered '
-  'question or the cover with it. must_stay false: any other standing reading; those decide which of two copies stays when '
+  'must_stay true: marking the photo as a copy would take a standing part reading, a statement of the owner, a reviewed '
+  'reading, an open or answered question or the cover with it. must_stay false: any other standing reading; those decide which of two copies stays when '
   'nothing must, one that lists components first. No reader is named: whoever wrote the row counts. A photo nothing stands '
   'on returns no row.';
 

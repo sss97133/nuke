@@ -38,7 +38,10 @@ CREATE FUNCTION public.vehicle_image_gallery_eligible(public.vehicle_images) RET
 $$ SELECT coalesce(($1).is_duplicate, false) = false AND coalesce(($1).is_superseded, false) = false AND coalesce(($1).vision_gate_status, 'approved') = 'approved' $$;
 CREATE FUNCTION public.image_hero_score(meta jsonb, fsize bigint) RETURNS numeric LANGUAGE sql IMMUTABLE AS
 $$ SELECT coalesce((meta -> 'byok_deep_analysis' ->> 'hero')::numeric, 0) $$;
-CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid, is_superseded boolean DEFAULT false, structured_data jsonb);
+CREATE TABLE public.observation_sources(id uuid PRIMARY KEY, slug text, category text);
+INSERT INTO public.observation_sources VALUES ('00000000-0000-4000-8000-000000000601', 'reader', 'internal'), ('00000000-0000-4000-8000-000000000602', 'said-by-owner', 'owner');
+CREATE TABLE public.vehicle_observations(id uuid PRIMARY KEY, vehicle_id uuid, is_superseded boolean DEFAULT false, structured_data jsonb,
+  source_id uuid DEFAULT '00000000-0000-4000-8000-000000000601');
 CREATE TABLE public.observation_witnesses(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), observation_id uuid NOT NULL, image_id uuid NOT NULL,
   witness_role text NOT NULL DEFAULT 'subject');
 CREATE TABLE public.evidence_judgment_requests(id uuid PRIMARY KEY, vehicle_id uuid, status text NOT NULL, params jsonb NOT NULL DEFAULT '{}', answer jsonb);
@@ -215,6 +218,15 @@ SELECT pg_temp.run(33) AS dark \gset
 SELECT pg_temp.ok('the one that must stay is not shown and the other is: nothing is marked, the set is returned', pg_temp.marks(33) = 'none'
   AND (:'dark')::jsonb ->> 'groups_held' = '1' AND (:'dark')::jsonb -> 'held' -> 0 -> 'photos' -> 1 ->> 'shown' = 'true');
 SELECT pg_temp.ok('neither is shown: the one that must stay stays', pg_temp.marks(34) = '342>341');
+
+SELECT pg_temp.photo(c * 10 + 1, '2030-05-08 10:00:00+00', 'archive', 'F.jpg', 9000, 3), pg_temp.photo(c * 10 + 2, '2030-05-08 10:00:00+00', 'upload', 'F.jpg', 100)
+  FROM generate_series(35, 36) c;
+SELECT pg_temp.reading(6351, 351, '{"components_seen": ["hood"]}'), pg_temp.reading(6352, 352, '{"text": "that is the other car"}'),
+       pg_temp.reading(6361, 361, '{"part_key": "body.floor"}'), pg_temp.reading(6362, 362, '{"text": "mine"}');
+UPDATE public.vehicle_observations SET source_id = '00000000-0000-4000-8000-000000000602' WHERE id IN (pg_temp.i(6352), pg_temp.i(6362)); -- ALLOW_RAW_TESTIMONY_WRITE: disposable fixture
+SELECT pg_temp.run(35), pg_temp.run(36);
+SELECT pg_temp.ok('what the owner says about a photo keeps it, and beside a part reading nothing is marked', pg_temp.marks(35) = '351>352'
+  AND pg_temp.why(351) LIKE '%stays: owner_statement vehicle_observations:' || pg_temp.i(6352) AND pg_temp.marks(36) = 'none');
 
 -- 5. the reasons themselves, for any reader ---------------------------------------------------------------------------------
 SELECT pg_temp.reading(6251, 251, '{"part_key": "body.floor", "components_seen": ["floor"]}'), pg_temp.reading(6252, 251, '{"scene": "x"}'),
