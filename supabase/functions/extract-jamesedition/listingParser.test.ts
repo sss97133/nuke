@@ -110,3 +110,39 @@ Deno.test('a link title is not part of the listing URL', () => {
 Deno.test('a query on the listing URL is kept', () => {
   deepStrictEqual(parseListingUrls(`[a](${URL}?utm=1 'x')`), [`${URL}?utm=1`]);
 });
+
+// ── Price ── The page shapes and amounts are from archived pages of 2026-03 and 2026-04; sellers and texts are left out.
+function advert(priceLines: string, rest = '') {
+  return `[Back to search](https://www.jamesedition.com/cars/shelby/gt500)\n\nShelby GT500\n\n1/170 Photos\n\n# Shelby GT500\n\n${priceLines}\n\nGreen Brook, United States\n\n1967\n\nYear\n\n## About This Car\n\nA described vehicle.\n${rest}\n## Car Details\n\nYear\n\n1967\n`;
+}
+const GT500 = URL.replace('/porsche/911/', '/shelby/gt500/');
+const price = (md: string) => { const r = parseListingMarkdown(md, GT500); return [r.asking_price, r.price_text]; };
+
+const COATING_FEE = '\nAvailable Upgrades:\n\nPaint Correction and Ceramic Coat - $1,999.99\n';
+const NEIGHBOUR = '\n## You Might Also Like\n\n[![Coupe](https://img.jamesedition.com/listing_images/1/je/556x342xcxm.jpg)\\\n\\\n$189,900\\\n\\\n1968 Shelby GT500](https://www.jamesedition.com/cars/shelby/gt500/shelby-gt500-for-sale-1)\n';
+
+Deno.test('price: a coating fee in the text of a Price On Request advert is not its price', () => {
+  deepStrictEqual(price(advert('Price On Request', COATING_FEE)), [null, 'Price On Request']);
+});
+
+Deno.test('price: a neighbouring advert on a Price On Request page is not its price', () => {
+  deepStrictEqual(price(advert('Price On Request') + NEIGHBOUR), [null, 'Price On Request']);
+});
+
+Deno.test('price: the lot\'s own price wins over the fee and the neighbour', () => {
+  deepStrictEqual(price(advert('$33,599\n\nPrice decreased by $1,998 on Mar 27, 2026', COATING_FEE) + NEIGHBOUR), [33599, '$33,599']);
+});
+
+Deno.test('price: a converted price keeps the amount it was converted from', () => {
+  deepStrictEqual(price(advert('$4,468,026\nThis price is converted from €3,850,000')), [4468026, '$4,468,026 (This price is converted from €3,850,000)']);
+});
+
+Deno.test('price: an amount in another currency is kept as text, not as dollars', () => {
+  deepStrictEqual(price(advert('€3,850,000')), [null, '€3,850,000']);
+});
+
+Deno.test('price: a page without a price line, or without an advert, has none', () => {
+  deepStrictEqual(price(advert('Green Brook, United States', COATING_FEE) + NEIGHBOUR), [null, null]);
+  deepStrictEqual(price('# Shop luxury cars\n\nOne search\n\n[Villa • $7,949,605](https://www.jamesedition.com/real_estate/x)\n'), [null, null]);
+  deepStrictEqual(price('## You Might Also Like\n\n# Shelby GT350\n\n$189,900\n'), [null, null]);
+});

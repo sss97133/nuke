@@ -17,6 +17,8 @@ export interface SsrListing {
   sellerType?: string;
   auctionEndDate?: string;
   salePrice?: number; // sold price when outcome is sold, otherwise the final high bid
+  /** An open lot's "Current bid", once a bid is placed: never a result. */
+  currentBid?: number;
   /** ISO code of the prices and bids, from this lot's own item record; absent when the page does not state one. */
   currency?: string;
   auctionOutcome: "sold" | "reserve_not_met" | "ended_unknown";
@@ -69,6 +71,20 @@ function lotCurrency(html: string, pageUrl: string | undefined): string | undefi
     if (path[1] === slug && code) codes.add(code);
   }
   return codes.size === 1 ? [...codes][0] : undefined;
+}
+
+/** "48,808 (5-digit)" is 48,808 miles: a remark in brackets, or how many digits the odometer has, is not part of the number. */
+export const statedMiles = (s?: string) => num(s?.replace(/\([^)]*\)?/g, " ").replace(/\b\d+-digit\b/gi, " ").replace(/mi.*/i, ""));
+
+/**
+ * The chassis number a page prints next to its label ("VIN: …", "Chassis No. …"), read from the text a visitor sees. Reading the raw
+ * HTML took script keys and words as numbers: 289 cars held such a VIN on 2026-12-31. Nothing next to a label is undefined.
+ */
+export function vinByLabel(html: string): string | undefined {
+  const seen = text(html.replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, " "));
+  for (const m of seen.matchAll(/\b(?:VIN|Vin|vin|[Cc]hassis|CHASSIS)\b(?:\s+(?:[Nn]umber|NUMBER|[Nn]o\.?|NO\.?))?\s*[:#]?\s*([A-HJ-NPR-Z0-9]{6,17})(?![A-Za-z0-9])/g)) {
+    if (/(?:\d.*){4}/.test(m[1]) && !/^(.)\1+$/.test(m[1]) && !/^1234567/.test(m[1])) return m[1];
+  }
 }
 
 function detailList(html: string): Map<string, string> {
@@ -139,7 +155,7 @@ export function parseSsrPage(html: string): SsrListing | null {
   }
 
   const para = [...html.matchAll(/<div class="prose[^>]*>([\s\S]*?)<\/div>/g)][0]?.[1];
-  const mileage = num((dl.get("Mileage Shown") ?? "").replace(/mi.*/i, ""));
+  const mileage = statedMiles(dl.get("Mileage Shown"));
 
   // Bid History: <li> rows of <span class=truncate>USER</span><time dateTime=ISO> ... <span>Bid|Sold|Offer</span><span>$amount</span>
   const bids: SsrListing["bids"] = [];
@@ -154,6 +170,7 @@ export function parseSsrPage(html: string): SsrListing | null {
     bids.push({ user: decode(m[1]).trim(), at: m[2], amount, kind });
   }
 
+  const bidCount = stat("Bids");
   const canonicalUrl = html.match(/property="og:url" content="([^"]+)"/)?.[1];
   return {
     title,
@@ -170,10 +187,11 @@ export function parseSsrPage(html: string): SsrListing | null {
     sellerType: dl.get("Seller Type"),
     auctionEndDate: endedDate && !Number.isNaN(endedDate.getTime()) ? plausibleAuctionInstant(endedDate.toISOString()) : undefined,
     salePrice: soldPrice ?? finalBid,
+    currentBid: live && (bidCount || bids.some((b) => b.kind === "bid")) ? num(band.get("Current bid")) : undefined,
     currency: lotCurrency(html, canonicalUrl),
     auctionOutcome: soldPrice ? "sold" : finalBid ? "reserve_not_met" : "ended_unknown",
     auctionLive: live,
-    bidCount: stat("Bids"),
+    bidCount,
     viewCount: num(html.match(/([0-9,]+) views/)?.[1]),
     description: para ? text(para.replace(/<\/p>/g, "\n")).slice(0, 8000) : undefined,
     images,

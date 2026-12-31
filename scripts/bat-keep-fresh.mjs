@@ -38,6 +38,8 @@
  *   dotenvx run -- node scripts/bat-keep-fresh.mjs --census          # per-year totals only
  *   dotenvx run -- node scripts/bat-keep-fresh.mjs --by-year --save-dir scripts/data/bat-catalog
  *   dotenvx run -- node scripts/bat-keep-fresh.mjs --by-year --year-from 1965 --year-to 1970 --no-db
+ *   node scripts/bat-keep-fresh.mjs --no-db --require-pages --until 1795000000 --min-pages 8 --save-dir scripts/data/bat-catalog
+ *     # daily feed back to a moment (epoch seconds): stops at the first page with no later close, fails if it never gets there
  *   node scripts/bat-keep-fresh.mjs --by-category --no-db --save-dir scripts/data/bat-catalog
  *   node scripts/bat-keep-fresh.mjs --by-category --category 379,380 --no-db --save-dir scripts/data/bat-catalog
  *   node scripts/bat-keep-fresh.mjs --by-category --fresh --no-db --save-dir scripts/data/bat-catalog   # daily
@@ -62,6 +64,9 @@ function getStr(name, def) {
 }
 const MAX_PAGES = getArg('--max-pages', 200);
 const START_PAGE = getArg('--start-page', 1);
+const UNTIL = getArg('--until', null);
+const MIN_PAGES = getArg('--min-pages', 1);
+if (args.includes('--until') && !(UNTIL > 0)) throw new Error('--until needs a time in epoch seconds');
 const DELAY_MS = getArg('--delay-ms', 750);
 const CAUGHT_UP_PAGES = getArg('--caught-up', 2);
 const DRY_RUN = args.includes('--dry-run');
@@ -364,7 +369,7 @@ async function byCategory() {
 }
 
 async function daily() {
-  let totalNew = 0, totalChanged = 0, caughtUpStreak = 0;
+  let totalNew = 0, totalChanged = 0, caughtUpStreak = 0, reached = false;
   // One folder per UTC hour: a re-run within the hour resumes from its saved pages, a later run fetches fresh. Keyed by
   // day, a second run on the same UTC day re-read the first run's pages (2026-10-15: the 23:10Z append re-read the
   // 03:42Z catch-up's 8 pages and added no lots). The archive build reads every feed-* folder, newest fetch per URL.
@@ -393,7 +398,16 @@ async function daily() {
       console.log(`caught up (${CAUGHT_UP_PAGES} clean pages).`);
       break;
     }
+    // The feed is newest close first. A whole page at or before the wanted moment means nothing in between was skipped.
+    reached ||= UNTIL !== null && items.every((i) => Number(i.timestamp_end) > 0 && Number(i.timestamp_end) <= UNTIL);
+    if (reached && page >= MIN_PAGES) {
+      console.log(`page ${page} is at or before ${new Date(UNTIL * 1000).toISOString()}: reached.`);
+      break;
+    }
     if (!data.fromDisk) await sleep(DELAY_MS);
+  }
+  if (UNTIL !== null && !reached) {
+    throw new Error(`the feed did not go back to ${new Date(UNTIL * 1000).toISOString()} within ${MAX_PAGES} pages: closes are missing, archive unchanged`);
   }
 
   console.log(`[${new Date().toISOString()}] done: ${totalNew} new, ${totalChanged} changed${DRY_RUN ? ' (dry run, no writes)' : ''}`);

@@ -41,6 +41,7 @@ function client(tables: Record<string, any[]>, beforeWrite?: () => void) {
     const q: any = {
       select: () => q, or: () => q, order: () => q, limit: () => q,
       eq: (k: string, v: unknown) => { tests.push((r) => r[k] === v); return q; },
+      is: (k: string, v: unknown) => { tests.push((r) => (r[k] ?? null) === v); return q; },
       in: (k: string, v: unknown[]) => { tests.push((r) => v.includes(r[k])); return q; },
       update: (p: any) => { patch = p; return q; },
       insert: (row: any) => { writes.push(`${table}: added`); (tables[table] ??= []).push(row); return Promise.resolve({ error: null }); },

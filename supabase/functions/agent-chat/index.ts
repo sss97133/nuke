@@ -440,6 +440,7 @@ async function runTool(supabase: any, userId: string, name: string, input: any, 
           content_text: draft.content_text,
           structured_data: successorData,
           extraction_method: input.confirmed ? "owner_confirmed_v1" : "owner_rejected_v1",
+          submitted_by_user_id: userId,
           observer_raw: { owner_user_id: userId, via: "agent-chat" },
         }),
       });

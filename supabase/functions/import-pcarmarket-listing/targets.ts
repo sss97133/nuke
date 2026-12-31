@@ -71,10 +71,21 @@ export async function discoverTargets(supabase: any) {
  * Every run leaves one extraction_runs row with a count per reason, so a group that never closes shows itself.
  * Candidates are bounded (500) and rotated by a 10-minute slot so an unreadable lot (a watch, a sign) never holds the lane.
  */
-export function settleSlice<T>(rows: T[], max: number, now = Date.now()): T[] {
+export function settleSlice<T>(rows: T[], max: number, now = Date.now(), take = max): T[] {
   if (!rows.length || max <= 0) return [];
   const start = (Math.floor(now / 600_000) * max) % rows.length;
-  return [...rows.slice(start), ...rows.slice(0, start)].slice(0, Math.min(max, rows.length));
+  return [...rows.slice(start), ...rows.slice(0, start)].slice(0, Math.min(take, rows.length));
+}
+
+/** The lots with no open episode_vin_contradicts_page item: a refused one waits for a relink, and each new read is refused again. */
+export async function withoutRefused<T extends { source_url: string }>(supabase: any, rows: T[]): Promise<T[]> {
+  if (!rows.length) return rows;
+  const forms = (u: string) => [eventUrlFor(u), `${SITE}/auction/${slugOf(u)}`];
+  const { data, error } = await supabase.from("import_queue").select("listing_url").in("listing_url", rows.flatMap((r) => forms(r.source_url)))
+    .is("outcome", null).eq("revision_detail->>reason", "episode_vin_contradicts_page");
+  if (error) { console.warn(`[pcarmarket] refused lots not read: ${error.message}`); return rows; }
+  const refused = new Set((data ?? []).map((r: { listing_url: string }) => slugOf(r.listing_url)));
+  return rows.filter((r) => !refused.has(slugOf(r.source_url)));
 }
 
 export async function settleEnded(supabase: any, supabaseUrl: string, max: number, delayMs: number, deadline: number) {
@@ -92,7 +103,9 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
   if (error) { out.errors.push(`settle candidates: ${error.message}`.slice(0, 200)); return out; }
   out.candidates = rows?.length ?? 0;
   const key = projectSecretKey()!;
-  for (const ev of settleSlice((rows ?? []) as { id: string; vehicle_id: string; source_url: string }[], max)) {
+  // Three times what one run reads, from the same start, so refused lots do not leave it short.
+  const slice = await withoutRefused(supabase, settleSlice((rows ?? []) as { id: string; vehicle_id: string; source_url: string }[], max, Date.now(), max * 3));
+  for (const ev of slice.slice(0, max)) {
     if (Date.now() > deadline) { out.stopped = "time_budget"; break; }
     const slug = slugOf(ev.source_url);
     try {
