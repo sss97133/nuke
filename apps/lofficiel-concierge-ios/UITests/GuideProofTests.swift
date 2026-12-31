@@ -2300,13 +2300,18 @@ final class ModelProofTests: XCTestCase {
                 let later = dates.element(boundBy: 1)
                 XCTAssertTrue(later.wait(for: \.isHittable, toEqual: true, timeout: 6))
                 let arrival = String(later.identifier.dropFirst("night.".count))
+                // The page writes 2027-01-15 as Fri 15 Jan.
+                let read = DateFormatter(), written = DateFormatter()
+                for f in [read, written] { f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC") }
+                read.dateFormat = "yyyy-MM-dd"; written.dateFormat = "EEE d MMM"
+                let night = read.date(from: arrival).map(written.string) ?? arrival
                 later.tap()
                 let source = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'calendar' AND label CONTAINS[c] 'this night'")).firstMatch
                 XCTAssertTrue(source.waitForExistence(timeout: 8))
                 shot("Calendar coverage")
                 app.buttons["Close"].firstMatch.tap()
                 XCTAssertTrue(source.waitForNonExistence(timeout: 6))
-                let ratesTitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'rates by agency' AND label CONTAINS %@", arrival)).firstMatch
+                let ratesTitle = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH[c] 'price a night' AND label CONTAINS[c] %@", night)).firstMatch
                 XCTAssertTrue(ratesTitle.waitForExistence(timeout: 6))
                 XCTAssertTrue(app.buttons["Earlier nights"].isHittable)
                 app.buttons["Earlier nights"].tap()
