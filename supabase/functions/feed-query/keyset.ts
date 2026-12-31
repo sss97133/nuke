@@ -1,5 +1,5 @@
 // Keyset pages over one column, rows without a value last in either direction. Postgres puts NULL first when it sorts
-// descending, so "Deals" and "Heat" opened on cars with no score, and since a NULL cannot be a cursor the list ended after
+// descending, so Heat and price (high to low) opened on cars with no value, and since a NULL cannot be a cursor the list ended after
 // that one page. Rows with a value are read first, then the rows without one by id. Splitting the read keeps the column's
 // own index usable, which ORDER BY ... NULLS LAST would not.
 
@@ -8,13 +8,17 @@ export type Place = { tail: boolean; after: [string, string] | null };
 
 const NO_VALUE = "null";
 
+/** The columns read this way. Deals keeps its order until it is settled whether its score is shown at all (#6035). */
+export const VALUES_FIRST = new Set(["heat_score", "display_price", "mileage"]);
+
 export function placeOf(cursor: string | undefined): Place {
   const [key, id] = (cursor ?? "").split("::");
   if (!key || !id) return { tail: false, after: null };
   return { tail: key === NO_VALUE, after: [key, id] };
 }
 
-export const cursorAt = (key: unknown, vehicleId: string): string => `${key ?? NO_VALUE}::${vehicleId}`;
+export const cursorAt = (key: unknown, vehicleId: string, column: string): string =>
+  `${key ?? (VALUES_FIRST.has(column) ? NO_VALUE : "")}::${vehicleId}`;
 
 // deno-lint-ignore no-explicit-any
 export function fromPlace(query: any, column: string, ascending: boolean, place: Place): any {
@@ -23,7 +27,7 @@ export function fromPlace(query: any, column: string, ascending: boolean, place:
     const q = query.is(column, null).order("vehicle_id", { ascending: true });
     return after ? q.gt("vehicle_id", after[1]) : q;
   }
-  const q = query.not(column, "is", null).order(column, { ascending }).order("vehicle_id", { ascending: true });
+  const q = (VALUES_FIRST.has(column) ? query.not(column, "is", null) : query).order(column, { ascending }).order("vehicle_id", { ascending: true });
   return after
     ? q.or(`${column}.${ascending ? "gt" : "lt"}.${after[0]},and(${column}.eq.${after[0]},vehicle_id.gt.${after[1]})`)
     : q;
@@ -34,6 +38,7 @@ export function placeAfter(
   // deno-lint-ignore no-explicit-any
   place: Place, last: any, column: string, full: boolean,
 ): Place | null {
+  if (!VALUES_FIRST.has(column) && (!full || last?.[column] == null)) return null;
   if (full && last) return { tail: place.tail, after: [String(last[column]), String(last.vehicle_id)] };
   return place.tail ? null : { tail: true, after: null };
 }

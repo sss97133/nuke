@@ -473,8 +473,7 @@ Deno.serve(async (req) => {
           kept.push(...admitCards(candidates, current.data ?? [], covers.data ?? [], body.has_images !== false));
         }
         const next = kept.length > limit ? null : placeAfter(place, got[got.length - 1], column, got.length === want);
-        // A date sort has no rows without a value: event_at falls back to created_at, and its ranges exclude NULL.
-        if (!next || (next.tail && column.endsWith("_at"))) return { data: kept, error: null };
+        if (!next) return { data: kept, error: null };
         place = next;
       }
       // A wholly rejected scan has no safe public cursor. Surface an
@@ -676,7 +675,7 @@ Deno.serve(async (req) => {
     let next_cursor: string | null = null;
     if (hasMore && items.length > 0) {
       const lastItem = items[items.length - 1] as any;
-      next_cursor = cursorAt(keyOf(lastItem), lastItem.vehicle_id);
+      next_cursor = cursorAt(keyOf(lastItem), lastItem.vehicle_id, sortDef.column);
     }
 
     // ----- Stats (cached module-level) -----
