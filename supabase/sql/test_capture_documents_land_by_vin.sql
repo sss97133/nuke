@@ -144,7 +144,11 @@ SELECT pg_temp.photos_read() AS counted \gset
 SELECT public.capture_documents_land_by_vin('aaaaaaaa-0000-4000-8000-00000000000a', 'dddddddd-0000-4000-8000-0000000000d4', true, 50) AS before \gset
 SELECT pg_temp.photos_read() - :counted AS photos_before \gset
 COMMIT;
-CREATE TABLE public.done_checks(key text PRIMARY KEY, expectation text NOT NULL, count_sql text NOT NULL, said_done_in text NOT NULL, stall_days integer NOT NULL, closed_at timestamptz);
+-- with the checks the live table has (20261230091500): without them this file passed here and was refused there, for a semicolon in the query's comment
+CREATE TABLE public.done_checks(key text PRIMARY KEY CHECK (key ~ '^[a-z0-9]+(-[a-z0-9]+){1,8}$'), expectation text NOT NULL CHECK (length(btrim(expectation)) BETWEEN 12 AND 200),
+  count_sql text NOT NULL CHECK (count_sql ~* '^\s*(select|with)\s' AND position(';' in count_sql) = 0), said_done_in text NOT NULL CHECK (length(btrim(said_done_in)) >= 3),
+  stall_days integer NOT NULL DEFAULT 3 CHECK (stall_days BETWEEN 0 AND 30), added_at timestamptz NOT NULL DEFAULT now(), closed_at timestamptz,
+  closed_reason text CHECK (length(btrim(closed_reason)) >= 20), CHECK ((closed_at IS NULL) = (closed_reason IS NULL)));
 \i supabase/migrations/20261231194500_waiting_pages_one_look_each.sql
 BEGIN;
 SELECT pg_temp.photos_read() AS counted \gset

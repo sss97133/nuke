@@ -89,7 +89,7 @@ VALUES ('jobs-that-cost-and-write-nothing', 'No scheduled job takes over five mi
         FROM (SELECT j.jobid, coalesce(sum(s.ms) / 1000 / max(i.days) > 300 AND sum(s.written) < 5 * sum(s.runs), false) AS idle
                 FROM (SELECT c.jobid, regexp_replace(lower(c.command), '\s+|public\.', ' ', 'g') AS command FROM cron.job c WHERE c.active) j
                CROSS JOIN (SELECT greatest(extract(epoch FROM now() - n.stats_reset) / 86400, 0.25) AS days FROM extensions.pg_stat_statements_info n) i
-                -- a statement is known by the first function it calls; one that a person or an agent sent carries its source
+                -- a statement is known by the first function it calls, and one that a person or an agent sent carries its source
                 LEFT JOIN (SELECT substring(lower(q.query) FROM '^\s*select\s+(?:\*\s+from\s+)?(?:public\.)?([a-z0-9_]+)\(') AS fn, sum(q.calls) AS runs, sum(q.total_exec_time) AS ms, sum(q.wal_records) AS written
                              FROM extensions.pg_stat_statements q WHERE q.toplevel AND q.userid = 'postgres'::regrole AND q.query !~ 'source: ' GROUP BY 1) s
                        ON strpos(j.command, ' ' || s.fn || '(') > 0
