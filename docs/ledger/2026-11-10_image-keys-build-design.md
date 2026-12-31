@@ -390,6 +390,10 @@ retired by a migration (`retired_at`), after which the label can be decided agai
 A label that names a side as left or right is not stored as an alias, because which side that is depends on the vehicle.
 It is decided per vehicle and remembered in that vehicle's placement question.
 
+Built for parts on 2026-12-31: `supabase/migrations/20261231215500_rocker_floor_pillar_places.sql` has the table, `map_label_norm`
+and `map_resolve_key`. A name says what decided it in `citation`, so there is no `decided_by_judgment_id` or `created_by`. Names
+come from migrations until `record_map_alias` exists.
+
 ### 6.3 The closed decision
 
 When the lookup finds nothing, the worker raises one `map_placement` question (4.3). The candidates are built by code:
