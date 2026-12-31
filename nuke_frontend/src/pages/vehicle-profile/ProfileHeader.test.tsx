@@ -153,6 +153,11 @@ it.each([
   await render();
   expect(host.textContent).toContain(expected);
   if (unit !== 'USD') expect(host.textContent).not.toContain('$1,450');
+  head.price = { ...head.price, source: { ...head.price.source, method: 'sold' } };
+  head.priceLabel = unit ? 'Last recorded sale' : 'Last recorded sale · currency unrecorded';
+  await render();
+  expect(host.textContent).toContain(expected);
+  if (unit !== 'USD') expect(host.textContent).not.toContain('$1,450');
 });
 
 function priceSource(vehicleId: string, url: string | null) {

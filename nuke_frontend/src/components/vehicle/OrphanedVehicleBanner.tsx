@@ -8,6 +8,8 @@ interface OrphanedVehicleBannerProps {
   permissions: any;
   chassisNote?: React.ReactNode;
   donorOnly?: boolean;
+  /** The page shows a picture of this car: nothing to ask, and nothing to call missing. */
+  pictured?: boolean;
   onDismiss?: () => void;
 }
 
@@ -17,6 +19,7 @@ const VehicleNotice: React.FC<OrphanedVehicleBannerProps> = ({
   permissions,
   chassisNote,
   donorOnly,
+  pictured,
   onDismiss
 }) => {
   const navigate = useNavigate();
@@ -37,10 +40,11 @@ const VehicleNotice: React.FC<OrphanedVehicleBannerProps> = ({
 
   // Only a banner that renders needs to know whether the vehicle has any image, and only whether it has one: ask for
   // one row, not an exact count (which runs the image row policy over every photo of the vehicle for every visitor).
-  const [imageStatus, setImageStatus] = useState<'pending' | 'present' | 'empty' | 'unavailable'>('pending');
+  const [imageRead, setImageStatus] = useState<'pending' | 'present' | 'empty' | 'unavailable'>('pending');
+  const imageStatus = pictured ? 'present' : imageRead;
   const [imageAttempt, setImageAttempt] = useState(0);
   useEffect(() => {
-    if (!showBanner || !vehicle?.id) return;
+    if (!showBanner || !vehicle?.id || pictured) return;
     let cancelled = false;
     setImageStatus('pending');
     void (async () => {
@@ -53,7 +57,7 @@ const VehicleNotice: React.FC<OrphanedVehicleBannerProps> = ({
       }
     })();
     return () => { cancelled = true; };
-  }, [showBanner, vehicle?.id, imageAttempt]);
+  }, [showBanner, vehicle?.id, pictured, imageAttempt]);
 
   if (!showBanner) return null;
   if (dismissed) return null;

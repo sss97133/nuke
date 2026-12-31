@@ -162,6 +162,30 @@ it('keeps the cited lot and vehicle sale days separate at the same amount', asyn
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
 });
 
+it('says what the house sold it for when the price shown is that amount in dollars', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const sale = readPrice('Last recorded sale', 'sold');
+  const show = async (currency: string, amount: number) => {
+    const source = { ...sale.source, label: 'Collecting Cars', url: 'https://collectingcars.com/for-sale/synthetic-lot',
+      eventDate: { on: fact.bid_on, precision: 'unrecorded' as const }, reported: { amount, currency } };
+    await act(async () => root.render(<HeaderPriceClaim vehicleId={fact.vehicle_id} label="Last recorded sale"
+      format={() => '$60,955'} extra={null} claim={{ ...sale, source }} />));
+  };
+  try {
+    await show('GBP', 48000);
+    expect(host.textContent).toContain('Sale record · Dec 7, 2026 · £48,000');
+    expect(host.textContent).toContain('$60,955');
+    await act(async () => (host.querySelector('button.k-claim__value') as HTMLButtonElement).click());
+    const panel = document.querySelector('.k-claim__source');
+    expect(panel?.textContent).toContain('Sold for£48,000');
+    expect(panel?.textContent).toContain('Shown in dollars at the sale day’s exchange rate.');
+    await show('AUD', 40750);
+    expect(host.textContent).toContain('Sale record · Dec 7, 2026 · AUD 40,750');
+  } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+});
+
 it('keeps the vehicle calendar day and currency warning for a source on a classified profile', async () => {
   const label = 'Last recorded sale · currency unrecorded';
   const on = '2026-12-26';
