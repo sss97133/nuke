@@ -65,6 +65,23 @@ describe('Builder history', () => {
     expect(container.querySelector('a')?.getAttribute('href')).toBe('/vehicle/car-1');
   });
 
+  it('says whose cars the work was on, by sessions, and leaves out a kind nobody has', async () => {
+    const whose = () => [...container.querySelectorAll('.up-year--whose')];
+    db.read = answer({ inferred: basis({ for_whom: { open: { sessions: 40, minutes: 1200, vehicles: 9 }, own: { sessions: 20, minutes: null, vehicles: 1 } } }) });
+    await show(false);
+    expect(whose().map(row => row.textContent)).toEqual(['Own cars20 sessions · 1 vehicle', 'Not settled40 sessions · 9 vehicles · 20h']);
+    expect(whose().map(row => row.querySelector('.k-share-bar__fill')?.getAttribute('width'))).toEqual(['50', '100']);
+    expect(container.querySelector('a[href="/work"]')).toBeNull();
+  });
+
+  it('shows the person what is not settled yet and where to answer, and a visitor nothing until something is', async () => {
+    db.read = answer({ inferred: basis({ for_whom: { open: { sessions: 60, minutes: 1290, vehicles: 12 } } }) });
+    await show(true);
+    expect(container.querySelector('.up-year--whose a')?.getAttribute('href')).toBe('/work');
+    await show(false, 'somebody-else');
+    expect(container.querySelector('.up-year--whose')).toBeNull();
+  });
+
   it('draws the totals alone while the reader brings no years', async () => {
     db.read = answer({ inferred: basis({ by_year: undefined }) });
     await show(false);

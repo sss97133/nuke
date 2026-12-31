@@ -12,6 +12,8 @@ import { Row, Rows, Section, ShareBar, Text, day, formatMeasure, plural } from '
 import { workSessionDays } from '../vehicle-profile/vehicleDays';
 
 interface LaborYear { year: number; sessions: number; minutes: number | null; vehicles: number }
+type Whose = 'own' | 'other' | 'open';
+type LaborSplit = Partial<Record<Whose, Omit<LaborYear, 'year'>>>;
 interface LaborBasis {
   sessions: number;
   hours: number | null;
@@ -19,6 +21,7 @@ interface LaborBasis {
   last_day: string | null;
   sessions_without_duration: number;
   by_year?: LaborYear[] | null;
+  for_whom?: LaborSplit | null;
   by_status?: Record<string, { sessions: number; minutes: number }> | null;
 }
 interface LaborRead { inferred: LaborBasis | null; owner_confirmed: LaborBasis | null; as_of: string | null; rule: string }
@@ -35,6 +38,10 @@ interface OwnSession {
 
 /** "1,445h"; under ten hours one decimal, "1.4h": the phone's rule (LaborCopy.hours). */
 const hours = (h: number): string => `${h < 10 ? Number(h.toFixed(1)) : Math.round(h).toLocaleString('en-US')}h`;
+
+/** "562 sessions · 53 vehicles · 223h"; without hours where nobody timed any. */
+const workLine = (w: Omit<LaborYear, 'year'>): string =>
+  [plural(w.sessions, 'session'), plural(w.vehicles, 'vehicle'), w.minutes == null ? null : hours(w.minutes / 60)].filter(Boolean).join(' · ');
 
 /** Every year from the first to the last, so a year without work is a gap that shows. */
 const everyYear = (rows: LaborYear[]): LaborYear[] => {
@@ -53,8 +60,23 @@ const WorkByYear = ({ rows }: { rows: LaborYear[] }) => {
     {years.map(y => <div key={y.year} className="up-year">
       <Text role="label">{y.year}</Text>
       <ShareBar share={(y.sessions / most) * 100} />
-      <Text role="caption">{y.sessions === 0 ? 'nothing on record'
-        : [plural(y.sessions, 'session'), plural(y.vehicles, 'vehicle'), y.minutes == null ? null : hours(y.minutes / 60)].filter(Boolean).join(' · ')}</Text>
+      <Text role="caption">{y.sessions === 0 ? 'nothing on record' : workLine(y)}</Text>
+    </div>)}
+  </Rows>;
+};
+
+const WHOSE: Array<[Whose, string]> = [['own', 'Own cars'], ['other', 'Other people’s'], ['open', 'Not settled']];
+
+/** Whose cars the work was on. A visitor sees it once a day is settled; the person sees what is left too, and where to answer. */
+const ForWhom = ({ split, isOwnProfile }: { split: LaborSplit; isOwnProfile: boolean }) => {
+  const rows = WHOSE.flatMap(([whose, label]) => { const s = split[whose]; return s && s.sessions > 0 ? [{ whose, label, s }] : []; });
+  if (rows.length === 0 || (!isOwnProfile && !split.own && !split.other)) return null;
+  const most = Math.max(...rows.map(r => r.s.sessions));
+  return <Rows title="Whose cars">
+    {rows.map(({ whose, label, s }) => <div key={whose} className="up-year up-year--whose">
+      <Text role="label">{whose === 'open' && isOwnProfile ? <Link to="/work">{label}</Link> : label}</Text>
+      <ShareBar share={(s.sessions / most) * 100} />
+      <Text role="caption">{workLine(s)}</Text>
     </div>)}
   </Rows>;
 };
@@ -129,6 +151,7 @@ const UserWorkLedger: React.FC<{ userId: string; isOwnProfile: boolean }> = ({ u
         inferred.last_day ? `last ${day(inferred.last_day)}` : null].filter(Boolean).join(' · ')}</Text>
     </>}
     {confirmedLine && <Text role={inferred ? 'caption' : 'body'} as="div">{confirmedLine}</Text>}
+    <ForWhom split={main.for_whom ?? {}} isOwnProfile={isOwnProfile} />
     <WorkByYear rows={main.by_year ?? []} />
     {isOwnProfile && <OwnSessions userId={userId} />}
     <details className="up-how">
