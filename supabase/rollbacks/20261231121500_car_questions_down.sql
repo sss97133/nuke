@@ -1,4 +1,4 @@
--- Undo of 20261231101500_car_questions: the five shared functions as they were live on 2026-12-31, the car questions taken out of view, the
+-- Undo of 20261231121500_car_questions: the five shared functions as they were live on 2026-12-31, the car questions taken out of view, the
 -- new functions and the two chat keys dropped. The question rows stay, cancelled or withdrawn: the old reader would show them to anyone.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -6,10 +6,10 @@ SET LOCAL statement_timeout = '30s';
 
 UPDATE public.evidence_judgment_requests r
    SET status = CASE WHEN r.status = 'answered' THEN 'withdrawn' ELSE 'cancelled' END, cancelled_at = now(), retire_kind = 'rollback',
-       cancelled_reason = 'undo of 20261231101500_car_questions',
-       lifecycle = r.lifecycle || public.evidence_judgment_transition(r.status, CASE WHEN r.status = 'answered' THEN 'withdrawn' ELSE 'cancelled' END, NULL, 'rollback', 'rollback', 'undo of 20261231101500_car_questions')
+       cancelled_reason = 'undo of 20261231121500_car_questions',
+       lifecycle = r.lifecycle || public.evidence_judgment_transition(r.status, CASE WHEN r.status = 'answered' THEN 'withdrawn' ELSE 'cancelled' END, NULL, 'rollback', 'rollback', 'undo of 20261231121500_car_questions')
  WHERE r.question_kind = 'car_question' AND r.status IN ('pending', 'claimed', 'answered');
-UPDATE public.done_checks SET closed_at = now(), closed_reason = 'undo of 20261231101500_car_questions' WHERE key = 'car-question-answers-are-records';
+UPDATE public.done_checks SET closed_at = now(), closed_reason = 'undo of 20261231121500_car_questions' WHERE key = 'car-question-answers-are-records';
 UPDATE public.platform_config SET config_value = config_value - 'car_question', updated_at = now() WHERE config_key = 'evidence_judgment_daily_caps';
 
 CREATE OR REPLACE FUNCTION public.evidence_judgment_ineligibility(p_id uuid) RETURNS text[]
@@ -182,9 +182,7 @@ DROP FUNCTION IF EXISTS public.search_car_question(uuid);
 DROP FUNCTION IF EXISTS public.ask_car_question(uuid, uuid);
 DROP FUNCTION IF EXISTS public.answer_car_question(uuid, text, text, text, text, text, numeric, uuid, uuid);
 DROP FUNCTION IF EXISTS public.car_question_ineligibility(uuid);
-DROP FUNCTION IF EXISTS public.car_question_photo_ok(uuid, uuid, uuid);
-DROP FUNCTION IF EXISTS public.car_question_photo_row_ok(public.vehicle_images, uuid, uuid);
-DROP FUNCTION IF EXISTS public.car_question_patterns(jsonb);
+DROP FUNCTION IF EXISTS public.car_question_photos(uuid, uuid[]);
 DROP FUNCTION IF EXISTS public.car_question_subject_car(text, uuid);
 DROP FUNCTION IF EXISTS public.car_question_answer_problems(jsonb, jsonb, boolean);
 DROP FUNCTION IF EXISTS public.car_question_params_problems(jsonb);

@@ -6,23 +6,25 @@
 --
 -- What. A third kind in the question store (evidence_judgment_requests), question_kind 'car_question'. One row is one question with one
 -- value in one unit, about one car, and it points at the row it is about (a power output, a wire, a switch, a device, or the car).
---   raise_car_question    writes it, with the words a photo that answers it would be described with, and how far back a photo still shows
---                         the car as it is. It then looks through the photos already described.
+--   raise_car_question    writes it, with what a photo that answers it would say, and how far back a photo still shows the car as it is. It
+--                         then looks through the photos already described.
 --   match_car_questions   the photos described in the last day against every open question of one person. The reader's run calls it.
 --   search_car_question   the newest eight photos a question has not been put to yet. An answer that did not settle it opens again on them.
 --   ask_car_question      the agent asked the person in a chat: a key to that message, not its text.
 --   answer_car_question   the answer came from the person's message in a chat, or from a record that is already a row.
 -- An answer from photos goes through claim_evidence_judgments and answer_evidence_judgment, as for the other two kinds.
 --
--- Which photos. Only the question's own person's, on that car or on none, not hidden, not a document, not a copy, not refused by the photo
--- gate; a photo that is not yet approved on the car must also be free of people and papers (car_question_photo_ok). It is checked when the
--- photo is chosen, when the question is handed to the reader and when the answer comes back.
+-- Which photos. Those person_photo_search gives for the person: the one list of what an agent may see of a library (no person, no paper, no address,
+-- nothing marked sensitive). Of these only the ones on that car or on none, that are no copy and that the photo gate has not refused
+-- (car_question_photos). It is asked when a photo is picked, when the question is handed to the reader and when the answer comes back.
 --
 -- Who sees it. vehicle_open_questions answers anyone who may see the car. A car question is its person's alone, so that reader gives it to
 -- them and to the service role, and counts it for nobody else. The two kinds it already showed are unchanged.
 --
--- Not here: writing a measured value to the car's record, and filing a photo on the car because it answered a question.
--- Contract: supabase/sql/test_car_questions.sql. Undo: supabase/rollbacks/20261231101500_car_questions_down.sql.
+-- Not here: writing a measured value to the car's record (a question names no observation property yet, and a value needs one), and filing a
+-- photo on the car because it answered a question.
+-- Needs person_photo_search (20261231111500).
+-- Contract: supabase/sql/test_car_questions.sql. Undo: supabase/rollbacks/20261231121500_car_questions_down.sql.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -31,6 +33,9 @@ SET LOCAL statement_timeout = '30s';
 DO $guard$
 DECLARE f record; body text;
 BEGIN
+  IF to_regprocedure('public.person_photo_search(uuid,text[],timestamptz,timestamptz,uuid,uuid,boolean,uuid[],integer,integer)') IS NULL THEN
+    RAISE EXCEPTION 'person_photo_search (20261231111500) has to be there first.';
+  END IF;
   FOR f IN SELECT * FROM (VALUES
       ('evidence_judgment_ineligibility(uuid)',                  ARRAY['2c8f2a2ec5ac5d46fb1694e58c6c6615']),
       ('evidence_judgment_answer_problems(text,jsonb,jsonb)',    ARRAY['acedeef597b589f3a6cca902af44fb68']),
@@ -71,13 +76,13 @@ BEGIN
   IF coalesce(length(btrim(p_params ->> 'question')), 0) NOT BETWEEN 10 AND 300 THEN probs := array_append(probs, 'question must be 10 to 300 characters'); END IF;
   IF length(p_params ->> 'unit') NOT BETWEEN 1 AND 20 THEN probs := array_append(probs, 'unit must be 1 to 20 characters'); END IF;
   IF coalesce(p_params ->> 'since', '') !~ '^\d{4}-\d{2}-\d{2}$' THEN probs := array_append(probs, 'since must be a date'); END IF;
-  IF jsonb_typeof(p_params -> 'photo_words') IS DISTINCT FROM 'array' OR jsonb_array_length(p_params -> 'photo_words') NOT BETWEEN 1 AND 4 THEN
-    probs := array_append(probs, 'photo_words must be 1 to 4 groups');
+  IF jsonb_typeof(p_params -> 'photo_words') IS DISTINCT FROM 'array' OR jsonb_array_length(p_params -> 'photo_words') NOT BETWEEN 1 AND 6 THEN
+    probs := array_append(probs, 'photo_words must be 1 to 6 searches');
   ELSE
     FOR g IN SELECT e FROM jsonb_array_elements(p_params -> 'photo_words') e LOOP
-      IF jsonb_typeof(g) IS DISTINCT FROM 'array' OR jsonb_array_length(g) NOT BETWEEN 1 AND 12
-         OR EXISTS (SELECT 1 FROM jsonb_array_elements(g) w WHERE jsonb_typeof(w) <> 'string' OR w #>> '{}' !~ '^[a-z0-9]([a-z0-9 /.-]{0,38}[a-z0-9])?$') THEN
-        probs := array_append(probs, 'a group of photo_words is 1 to 12 words of small letters and digits');
+      IF jsonb_typeof(g) IS DISTINCT FROM 'array' OR jsonb_array_length(g) NOT BETWEEN 1 AND 4
+         OR EXISTS (SELECT 1 FROM jsonb_array_elements(g) w WHERE jsonb_typeof(w) <> 'string' OR w #>> '{}' !~ '^[a-z0-9][a-z0-9 /.-]{1,38}[a-z0-9]$') THEN
+        probs := array_append(probs, 'a search is 1 to 4 words of three or more small letters and digits');
       END IF;
     END LOOP;
   END IF;
@@ -103,6 +108,7 @@ BEGIN
        OR NOT coalesce(p_params -> 'candidate_image_ids', '[]'::jsonb) @> (p_answer -> 'image_ids')) THEN
     probs := array_append(probs, 'image_ids must be photos the question was put to');
   END IF;
+  IF p_answer ? 'number' AND jsonb_typeof(p_answer -> 'number') NOT IN ('number', 'null') THEN probs := array_append(probs, 'number must be a number'); END IF;
   IF p_from_photos AND p_answer ? 'from' THEN probs := array_append(probs, 'an answer from photos does not say where it is from'); END IF;
   IF o <> 'value' THEN RETURN probs; END IF;
   IF coalesce(length(btrim(p_answer ->> 'value')), 0) NOT BETWEEN 1 AND 200 THEN probs := array_append(probs, 'value must be 1 to 200 characters'); END IF;
@@ -130,60 +136,39 @@ AS $$
   END
 $$;
 
--- 5. which photos may be read for it: first what the row says (no lookup, so a search can run it over a year of photos)
-CREATE OR REPLACE FUNCTION public.car_question_photo_row_ok(i public.vehicle_images, p_user uuid, p_vehicle uuid) RETURNS boolean
-LANGUAGE sql STABLE
-AS $$
-  SELECT i.user_id = p_user AND (i.vehicle_id IS NULL OR i.vehicle_id = p_vehicle)
-     AND i.is_sensitive IS NOT TRUE AND i.is_document IS NOT TRUE AND i.doc_flag IS NOT TRUE AND i.document_category IS NULL
-     AND i.is_duplicate IS NOT TRUE AND i.is_superseded IS NOT TRUE
-     AND coalesce(i.vision_gate_status::text, 'pending') IN ('approved', 'pending')
-     -- approved on this car: already on its page. Any other photo must also show no person.
-     AND ((i.vehicle_id IS NOT NULL AND i.vision_gate_status::text = 'approved')
-       OR (i.people_present IS NOT TRUE
-           AND NOT coalesce(i.apple_ml_labels, '{}'::text[]) && ARRAY['people', 'person', 'adult', 'child', 'baby', 'selfie', 'face', 'portrait']))
-$$;
-
--- then what its description says: no person and no personal paper, unless it is already on the car's page
-CREATE OR REPLACE FUNCTION public.car_question_photo_ok(p_image uuid, p_user uuid, p_vehicle uuid) RETURNS boolean
+-- 5. which of these photos may be read for a question, and what they say. The caller asks for the car: on it, or on none.
+CREATE OR REPLACE FUNCTION public.car_question_photos(p_user uuid, p_ids uuid[]) RETURNS TABLE(id uuid, taken_at timestamptz, vehicle_id uuid, says text)
 LANGUAGE sql STABLE SET search_path = pg_catalog, public
 AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.vehicle_images i
-     WHERE i.id = p_image AND public.car_question_photo_row_ok(i, p_user, p_vehicle)
-       AND ((i.vehicle_id IS NOT NULL AND i.vision_gate_status::text = 'approved')
-         OR NOT EXISTS (SELECT 1 FROM public.image_descriptions d
-                         WHERE d.image_id = i.id AND d.is_superseded IS NOT TRUE
-                           AND d.description ~* '\m(person|people|man|men|woman|women|adults?|child|children|boys?|girls?|baby|toddler|kids?|teenager|selfie|she|he|her|his|passport|driver.?s licen[cs]e|(id|identity|bank|credit|debit|insurance) card|prescription)\M')))
-$$;
-
--- every group must have a word in the photo's description: [["tape measure","ruler"],["opening","hole"]]
-CREATE OR REPLACE FUNCTION public.car_question_patterns(p_words jsonb) RETURNS text[]
-LANGUAGE sql IMMUTABLE SET search_path = pg_catalog
-AS $$
-  SELECT array_agg('\m(' || (SELECT string_agg(replace(w, '.', '\.'), '|') FROM jsonb_array_elements_text(g.e) w) || ')s?\M' ORDER BY g.o)
-    FROM jsonb_array_elements(p_words) WITH ORDINALITY g(e, o)
+  SELECT s.id, s.taken_at, s.vehicle_id, concat_ws(E'\n', s.words, array_to_string(s.lines, E'\n'))
+    FROM generate_series(1, coalesce(cardinality(p_ids), 0), 200) k
+   CROSS JOIN LATERAL public.person_photo_search(p_user, p_ids => p_ids[k:k + 199], p_limit => 200) s
+    JOIN public.vehicle_images i ON i.id = s.id
+   WHERE i.is_duplicate IS NOT TRUE AND coalesce(i.vision_gate_status::text, 'pending') IN ('approved', 'pending')
 $$;
 
 -- 6. may it be handed to a reader, or answered, now
 CREATE OR REPLACE FUNCTION public.car_question_ineligibility(p_id uuid) RETURNS text[]
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public
 AS $fn$
-DECLARE j public.evidence_judgment_requests; probs text[];
+DECLARE j public.evidence_judgment_requests; probs text[]; may_read uuid[];
 BEGIN
   SELECT * INTO j FROM public.evidence_judgment_requests WHERE id = p_id;
   IF NOT FOUND THEN RETURN ARRAY['no_request']; END IF;
   probs := public.car_question_params_problems(j.params);
   IF cardinality(probs) > 0 THEN RETURN ARRAY(SELECT 'params:' || p FROM unnest(probs) p); END IF;
   IF jsonb_array_length(j.params -> 'candidate_image_ids') = 0 THEN RETURN ARRAY['no_photo_to_read']; END IF;
-  -- six readings without an answer: the person is asked instead
-  IF (SELECT count(*) FROM jsonb_array_elements(j.lifecycle) e WHERE e ->> 'kind' = 'claim') >= (CASE WHEN j.status = 'claimed' THEN 7 ELSE 6 END) THEN
+  -- six readings of the same photos without an answer: the next one waits for another photo, or for the person
+  IF (SELECT count(*) FROM jsonb_array_elements(j.lifecycle) WITH ORDINALITY s(e, n)
+       WHERE s.e ->> 'kind' = 'claim' AND s.n > coalesce((SELECT max(p.n) FROM jsonb_array_elements(j.lifecycle) WITH ORDINALITY p(e, n) WHERE p.e ->> 'kind' = 'photos'), 0))
+     >= (CASE WHEN j.status = 'claimed' THEN 7 ELSE 6 END) THEN
     probs := array_append(probs, 'claimed_6_times');
   END IF;
   IF public.car_question_subject_car(j.subject_table, j.subject_id) IS DISTINCT FROM j.vehicle_id THEN probs := array_append(probs, 'subject_gone'); END IF;
   IF NOT public.vehicle_user_has_access(j.vehicle_id, j.user_id) THEN probs := array_append(probs, 'not_their_car'); END IF;
-  RETURN probs || ARRAY(SELECT 'photo_ineligible:' || c FROM jsonb_array_elements_text(j.params -> 'candidate_image_ids') c
-                         WHERE NOT public.car_question_photo_ok(c::uuid, j.user_id, j.vehicle_id));
+  may_read := ARRAY(SELECT p.id FROM public.car_question_photos(j.user_id, ARRAY(SELECT c::uuid FROM jsonb_array_elements_text(j.params -> 'candidate_image_ids') c)) p
+                     WHERE p.vehicle_id IS NULL OR p.vehicle_id = j.vehicle_id);
+  RETURN probs || ARRAY(SELECT 'photo_ineligible:' || c FROM jsonb_array_elements_text(j.params -> 'candidate_image_ids') c WHERE NOT c::uuid = ANY (may_read));
 END
 $fn$;
 
@@ -220,7 +205,7 @@ AS $$
     WHEN jsonb_typeof(p_answer) IS DISTINCT FROM 'object' THEN NULL
     WHEN p_kind = 'receipt_part_visible' THEN (p_answer ->> 'visible') || '/' || (p_answer ->> 'installed')
     WHEN p_kind = 'fact_doubt' THEN (p_answer ->> 'outcome') || '/' || coalesce(p_answer ->> 'value', '')
-    WHEN p_kind = 'car_question' THEN (p_answer ->> 'outcome') || '/' || coalesce(trim_scale((p_answer ->> 'number')::numeric)::text, lower(btrim(p_answer ->> 'value')), '') END
+    WHEN p_kind = 'car_question' THEN (p_answer ->> 'outcome') || '/' || coalesce(CASE WHEN jsonb_typeof(p_answer -> 'number') = 'number' THEN trim_scale((p_answer ->> 'number')::numeric)::text END, lower(btrim(p_answer ->> 'value')), '') END
 $$;
 
 CREATE OR REPLACE FUNCTION public.evidence_judgment_decision_settled(p_kind text, p_answer jsonb) RETURNS boolean
@@ -239,7 +224,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.search_car_question(p_id uuid) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public
 AS $fn$
-DECLARE j public.evidence_judgment_requests; waiting jsonb; was_read text[]; pats text[]; pick jsonb; v_since date;
+DECLARE j public.evidence_judgment_requests; waiting jsonb; was_read text[]; hits uuid[]; pick jsonb; v_since timestamptz;
 BEGIN
   IF coalesce(auth.role(), '') <> 'service_role' THEN RAISE EXCEPTION 'service role required' USING ERRCODE = '42501'; END IF;
   SELECT * INTO j FROM public.evidence_judgment_requests WHERE id = p_id AND question_kind = 'car_question' FOR UPDATE;
@@ -249,24 +234,18 @@ BEGIN
   IF j.status NOT IN ('pending', 'answered') OR (j.status = 'answered' AND public.evidence_judgment_decision_settled(j.question_kind, j.answer)) THEN RETURN 0; END IF;
   was_read := ARRAY(SELECT jsonb_array_elements_text(h.e -> 'candidate_image_ids') FROM jsonb_array_elements(j.answer_history) h(e))
            || CASE WHEN j.status = 'answered' THEN ARRAY(SELECT jsonb_array_elements_text(waiting)) ELSE '{}'::text[] END;
-  pats := public.car_question_patterns(j.params -> 'photo_words');
   v_since := (j.params ->> 'since')::date;
-  -- the words first: the full rule looks up each photo again, so it runs on the few that say them
-  WITH said AS MATERIALIZED (
-    SELECT i.id, i.taken_at
-      FROM (SELECT c.id, c.taken_at FROM public.vehicle_images c
-             WHERE c.vehicle_id = j.vehicle_id AND c.taken_at >= v_since AND public.car_question_photo_row_ok(c, j.user_id, j.vehicle_id)
-            UNION ALL
-            -- a photo on no car is worth a look for a year; an older one is more likely of another car
-            SELECT l.id, l.taken_at FROM public.vehicle_images l
-             WHERE l.user_id = j.user_id AND l.vehicle_id IS NULL AND l.taken_at >= greatest(v_since::timestamptz, now() - interval '1 year')
-               AND public.car_question_photo_row_ok(l, j.user_id, j.vehicle_id)) i
-     WHERE NOT i.id::text = ANY (was_read)
-       AND EXISTS (SELECT 1 FROM public.image_descriptions d
-                    WHERE d.image_id = i.id AND d.is_superseded IS NOT TRUE
-                      AND NOT EXISTS (SELECT 1 FROM unnest(pats) p WHERE d.description !~* p)))
+  -- a photo on no car is worth a look for a year; an older one is more likely of another car
+  hits := ARRAY(
+    SELECT s.id
+      FROM jsonb_array_elements(j.params -> 'photo_words') g(words) CROSS JOIN (VALUES (true), (false)) w(loose)
+     CROSS JOIN LATERAL public.person_photo_search(j.user_id, p_words => ARRAY(SELECT jsonb_array_elements_text(g.words)),
+             p_from => CASE WHEN w.loose THEN greatest(v_since, now() - interval '1 year') ELSE v_since END,
+             p_vehicle => CASE WHEN NOT w.loose THEN j.vehicle_id END, p_loose => w.loose, p_limit => 200) s
+     WHERE NOT s.id::text = ANY (was_read)
+     GROUP BY s.id);
   SELECT coalesce(jsonb_agg(x.id ORDER BY x.taken_at DESC, x.id), '[]'::jsonb) INTO pick
-    FROM (SELECT s.id, s.taken_at FROM said s WHERE public.car_question_photo_ok(s.id, j.user_id, j.vehicle_id) ORDER BY s.taken_at DESC, s.id LIMIT 8) x;
+    FROM (SELECT p.id, p.taken_at FROM public.car_question_photos(j.user_id, hits) p ORDER BY p.taken_at DESC, p.id LIMIT 8) x;
   IF j.status = 'pending' AND pick IS DISTINCT FROM waiting THEN
     UPDATE public.evidence_judgment_requests r SET params = r.params || jsonb_build_object('candidate_image_ids', pick),
            lifecycle = r.lifecycle || public.evidence_judgment_transition('pending', 'pending', NULL, 'search_car_question', 'photos', jsonb_array_length(pick) || ' to read')
@@ -289,30 +268,31 @@ CREATE OR REPLACE FUNCTION public.match_car_questions(p_user uuid, p_window inte
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public
 AS $fn$
 #variable_conflict use_column
-DECLARE q record;
+DECLARE q record; described uuid[];
 BEGIN
   IF coalesce(auth.role(), '') <> 'service_role' THEN RAISE EXCEPTION 'service role required' USING ERRCODE = '42501'; END IF;
+  described := ARRAY(SELECT i.id FROM public.image_descriptions d JOIN public.vehicle_images i ON i.id = d.image_id
+                      WHERE d.description_type = 'classifier_v2' AND d.created_at >= now() - least(p_window, interval '7 days') AND d.is_superseded IS NOT TRUE
+                        AND i.user_id = p_user
+                        AND EXISTS (SELECT 1 FROM public.evidence_judgment_requests r WHERE r.user_id = p_user AND r.question_kind = 'car_question' AND r.status IN ('pending', 'answered'))
+                      GROUP BY i.id);
   FOR q IN
     WITH open_q AS MATERIALIZED (
-      SELECT r.id, r.vehicle_id, r.status, r.params -> 'candidate_image_ids' AS waiting, r.answer_history, (r.params ->> 'since')::date AS since,
-             public.car_question_patterns(r.params -> 'photo_words') AS pats
+      SELECT r.id, r.vehicle_id, r.status, r.params -> 'candidate_image_ids' AS waiting, r.answer_history, (r.params ->> 'since')::date AS since, r.params -> 'photo_words' AS searches
         FROM public.evidence_judgment_requests r
        WHERE r.user_id = p_user AND r.department = 'car_questions' AND r.question_kind = 'car_question'
          AND (r.status = 'pending' OR (r.status = 'answered' AND NOT public.evidence_judgment_decision_settled(r.question_kind, r.answer)))),
-    pics AS MATERIALIZED (
-      SELECT i.id, i.vehicle_id, i.taken_at, d.description
-        FROM public.image_descriptions d JOIN public.vehicle_images i ON i.id = d.image_id
-       WHERE d.description_type = 'classifier_v2' AND d.created_at >= now() - least(p_window, interval '7 days') AND d.is_superseded IS NOT TRUE
-         AND i.user_id = p_user AND EXISTS (SELECT 1 FROM open_q))
+    pics AS MATERIALIZED (SELECT * FROM public.car_question_photos(p_user, described))
     SELECT o.id FROM open_q o
      WHERE EXISTS (SELECT 1 FROM pics p
                     WHERE p.taken_at >= o.since AND (p.vehicle_id = o.vehicle_id OR (p.vehicle_id IS NULL AND p.taken_at >= now() - interval '1 year'))
-                      AND NOT EXISTS (SELECT 1 FROM unnest(o.pats) w WHERE p.description !~* w)
+                      AND EXISTS (SELECT 1 FROM jsonb_array_elements(o.searches) g(words)
+                                   WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(g.words) w WHERE p.says NOT ILIKE '%' || w || '%'))
                       AND NOT o.waiting ? p.id::text
-                      AND NOT o.answer_history @> jsonb_build_array(jsonb_build_object('candidate_image_ids', jsonb_build_array(p.id)))
-                      AND public.car_question_photo_ok(p.id, p_user, o.vehicle_id))
+                      AND NOT o.answer_history @> jsonb_build_array(jsonb_build_object('candidate_image_ids', jsonb_build_array(p.id))))
         -- a waiting photo that was since hidden, refused or filed on another car leaves the question
-        OR (o.status = 'pending' AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(o.waiting) c WHERE NOT public.car_question_photo_ok(c::uuid, p_user, o.vehicle_id)))
+        OR (o.status = 'pending' AND jsonb_array_length(o.waiting) > (SELECT count(*) FROM public.car_question_photos(p_user, ARRAY(SELECT c::uuid FROM jsonb_array_elements_text(o.waiting) c)) p
+                                                                        WHERE p.vehicle_id IS NULL OR p.vehicle_id = o.vehicle_id))
      ORDER BY o.id
   LOOP
     id := q.id; photos := public.search_car_question(q.id);
@@ -556,28 +536,26 @@ COMMENT ON FUNCTION public.vehicle_open_questions(uuid) IS
   'What a vehicle has been asked and what came back, from the question store (evidence_judgment_requests): per question its state (asked | answered | open), the answer in plain words with its witnesses (frames only when a visitor may see them) and how many independent readers agree; counts by kind and for bought parts; retired questions counted apart. No amount, vendor, account or raw params. Same vehicle visibility as vehicle_build_reconstruction: public, or the signed-in owner or a granted user, or service role; null otherwise. A car question (question_kind car_question) is given only to the person it belongs to and to the service role, with the row it is about, its unit, what waits to be read and the chat messages that asked and answered it; anyone else gets neither the question nor its count. At most 300 questions, open first. Read-only.';
 
 COMMENT ON FUNCTION public.raise_car_question(uuid, uuid, text, jsonb, date, text, text, uuid, text, text, integer, text, uuid) IS
-  'Writes one open question about a car (evidence_judgment_requests, question_kind car_question): one value, in one unit, about one row of that car (vehicles, vehicle_build_manifest, pdm_channels, vehicle_custom_circuits, harness_endpoints). p_photo_words: groups of words; a photo is put to the question when its description has a word of every group, e.g. [["tape measure","ruler"],["opening","hole"]]. p_since: how far back a photo still shows the car as it is. The same question again is the same row. Looks through the photos already described; photos = how many wait to be read. Service role.';
+  'Writes one open question about a car (evidence_judgment_requests, question_kind car_question): one value, in one unit, about one row of that car (vehicles, vehicle_build_manifest, pdm_channels, vehicle_custom_circuits, harness_endpoints). p_photo_words: up to six searches of up to four words; a photo is put to the question when its description, or a line read off it, has every word of one search, e.g. [["measuring tape","cutout"],["tape measure","opening"]]. Descriptions say what is visible, not what it is for. p_since: how far back a photo still shows the car as it is. The same question again is the same row. Looks through the photos already described; photos = how many wait to be read. Service role.';
 COMMENT ON FUNCTION public.search_car_question(uuid) IS
-  'Puts the newest eight photos a car question has not been put to yet on it (car_question_photo_ok decides which may be read) and returns how many wait. Opens an answered question again when its answer settled nothing and there are more. Call it after such an answer. Service role.';
+  'Puts the newest eight photos a car question has not been put to yet on it (person_photo_search finds them, car_question_photos decides which may be read) and returns how many wait. Opens an answered question again when its answer settled nothing and there are more. Call it after such an answer. Service role.';
 COMMENT ON FUNCTION public.match_car_questions(uuid, interval) IS
   'Compares the photos described in the last day (at most seven) with every open car question of one person and searches again for each question that has a new one, or a waiting photo it may no longer read. The reader''s run calls it before it takes questions. Service role.';
 COMMENT ON FUNCTION public.ask_car_question(uuid, uuid) IS
   'An agent asked its person this car question in a chat: sets asked_in_turn to that message (agent_chat_turns, kind question, that person''s chat). Service role.';
 COMMENT ON FUNCTION public.answer_car_question(uuid, text, text, text, text, text, numeric, uuid, uuid) IS
   'Answers a car question from the person''s own chat message (p_turn) or from a record already on the car (p_observation, vehicle_observations); one of the two. An earlier answer is kept in answer_history. An answer read from photos goes through answer_evidence_judgment instead. Service role.';
-COMMENT ON FUNCTION public.car_question_photo_ok(uuid, uuid, uuid) IS
-  'May this photo be read for a question about this car: the person''s own, on the car or on none, not hidden, a document, a copy or refused; unless approved on the car, also no person and no personal paper in its labels or description.';
-COMMENT ON FUNCTION public.car_question_photo_row_ok(public.vehicle_images, uuid, uuid) IS
-  'The part of car_question_photo_ok that the photo''s own row decides. No search_path on purpose: the planner can then fold it into a search over many photos.';
+COMMENT ON FUNCTION public.car_question_photos(uuid, uuid[]) IS
+  'Which of these photos of a person may be read for a question about their car, and what they say: those person_photo_search gives (no person, paper, address or sensitive mark), that are no copy and that the photo gate has not refused. The caller keeps those on its car or on none.';
 COMMENT ON FUNCTION public.car_question_subject_car(text, uuid) IS
   'The car a row belongs to, for the tables a car question may point at; null when there is no such row.';
 
 REVOKE ALL ON FUNCTION public.car_question_params_problems(jsonb), public.car_question_answer_problems(jsonb, jsonb, boolean), public.car_question_subject_car(text, uuid),
-  public.car_question_photo_row_ok(public.vehicle_images, uuid, uuid), public.car_question_photo_ok(uuid, uuid, uuid), public.car_question_patterns(jsonb), public.car_question_ineligibility(uuid), public.search_car_question(uuid),
+  public.car_question_photos(uuid, uuid[]), public.car_question_ineligibility(uuid), public.search_car_question(uuid),
   public.match_car_questions(uuid, interval), public.raise_car_question(uuid, uuid, text, jsonb, date, text, text, uuid, text, text, integer, text, uuid),
   public.ask_car_question(uuid, uuid), public.answer_car_question(uuid, text, text, text, text, text, numeric, uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.car_question_params_problems(jsonb), public.car_question_answer_problems(jsonb, jsonb, boolean), public.car_question_subject_car(text, uuid),
-  public.car_question_photo_row_ok(public.vehicle_images, uuid, uuid), public.car_question_photo_ok(uuid, uuid, uuid), public.car_question_patterns(jsonb), public.car_question_ineligibility(uuid), public.search_car_question(uuid),
+  public.car_question_photos(uuid, uuid[]), public.car_question_ineligibility(uuid), public.search_car_question(uuid),
   public.match_car_questions(uuid, interval), public.raise_car_question(uuid, uuid, text, jsonb, date, text, text, uuid, text, text, integer, text, uuid),
   public.ask_car_question(uuid, uuid), public.answer_car_question(uuid, text, text, text, text, text, numeric, uuid, uuid) TO service_role;
 
@@ -587,6 +565,6 @@ INSERT INTO public.done_checks (key, expectation, count_sql, said_done_in) VALUE
   'A value that answered a question about a car is also a record on that car',
   $sql$SELECT count(*) FILTER (WHERE r.answer_observation_id IS NULL) AS left_n, count(*) AS of_n
         FROM public.evidence_judgment_requests r WHERE r.question_kind = 'car_question' AND r.status = 'answered' AND r.answer ->> 'outcome' = 'value'$sql$,
-  'supabase/migrations/20261231101500_car_questions.sql')
+  'supabase/migrations/20261231121500_car_questions.sql')
 ON CONFLICT (key) DO UPDATE SET closed_at = NULL, closed_reason = NULL;
 COMMIT;
