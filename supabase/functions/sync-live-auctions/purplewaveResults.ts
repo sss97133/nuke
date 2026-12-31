@@ -58,7 +58,7 @@ export function purplewaveResultRow(record: ClosedRecord, lot: PurplewaveLot | n
     metadata: { source_observed_at: read.at, auction_end_date: lot.end, latest_bid_at: lot.bidAt, sale_outcome: outcome,
       purplewave_result: { ...seen, winning_bid: lot.bid, contract_price: contract, bid_count: lot.count, closed_at: lot.end } } };
   if (!sold) return { ...result, event_status: "unsold", price_kind: lot.count > 0 ? "high_bid_unsold" : "unknown" };
-  return { ...result, event_status: "sold", sold_at: lot.end, final_price: lot.bid, price_kind: "sale", price_basis: "hammer", price_basis_run_id: read.run,
+  return { ...result, event_status: "sold", sold_at: lot.end, sold_at_precision: "day", final_price: lot.bid, price_kind: "sale", price_basis: "hammer", price_basis_run_id: read.run,
     price_verification: "verified", price_verification_source: cited, price_verification_run_id: read.run, price_verification_at: read.at,
     hammer_price: lot.bid, hammer_price_source: `${cited}: current_bid`, hammer_price_confidence: "observed",
     ...(fee === null ? {} : { buyer_premium_amount: fee, buyer_premium_rate: Math.round(fee / lot.bid * 10_000) / 10_000,

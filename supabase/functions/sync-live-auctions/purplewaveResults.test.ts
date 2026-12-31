@@ -46,6 +46,7 @@ Deno.test("a sold lot's record carries the winning bid, the house's fee, the clo
   assertEquals(row.sale_outcome_source_url, "https://www.purplewave.com/auction/261230/item/EK9512");
   for (const c of ["price_verification_source", "hammer_price_source", "buyer_premium_source", "sale_outcome_evidence"]) assertStringIncludes(row[c], "listing_page_snapshots:snap");
   assertEquals(row.metadata.purplewave_result, { read_at: read.at, snapshot_id: "snap", listed: true, sold: "Yes", winning_bid: 9100, contract_price: 10010, bid_count: 53, closed_at: CLOSE });
+  assertEquals(row.sold_at_precision, "day"); // without it the car page says "Sale record", not "Sold"
   assertEquals([row.source_url, row.vehicle_id, row.source_listing_id], [record("261230:EK9512").source_url, "car-261230:EK9512", "261230:EK9512"]);
 });
 
