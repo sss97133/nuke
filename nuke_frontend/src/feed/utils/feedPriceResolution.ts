@@ -9,6 +9,7 @@
  */
 
 import type { ResolvedPrice, PriceSource } from '../types/feed';
+import { askAmount, rowSaysSold, saleAmount } from '../../lib/market/saleAmount';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -48,15 +49,17 @@ function formatCurrency(amount: number | null, fallback = '\u2014'): string {
  * 4. High bid (ended / RNM auctions)
  * 5. Current bid (legacy vehicle field fallback)
  * 6. Asking price (only if explicitly for sale)
- * 7. Current value (Nuke mark / estimate)
- * 8. Purchase price
- * 9. MSRP
+ * 7. A recorded amount nothing explains, shown without a word
+ * 8. Current value (Nuke mark / estimate)
+ * 9. Purchase price
+ * 10. MSRP
  */
 export function resolveVehiclePrice(vehicle: Record<string, any>): ResolvedPrice {
   const v = vehicle;
 
   // --- Extract all price fields ---
-  const salePrice = parseMoneyNumber(v.sale_price);
+  const recorded = saleAmount(v); // sold, an ask, or an amount nothing explains
+  const salePrice = recorded?.kind === 'sold' ? recorded.amount : null;
   const winningBid = parseMoneyNumber(v.winning_bid);
   const highBid = parseMoneyNumber(v.high_bid);
   const currentBid = parseMoneyNumber(v.current_bid);
@@ -79,10 +82,10 @@ export function resolveVehiclePrice(vehicle: Record<string, any>): ResolvedPrice
 
   // --- Asking price (only if for sale) ---
   const saleStatus = String(v.sale_status || '').toLowerCase();
-  const rawAskingPrice = parseMoneyNumber(v.asking_price);
+  const rawAskingPrice = askAmount(v);
   const isForSaleStatus = saleStatus === 'for_sale' || saleStatus === 'available';
   const asking =
-    rawAskingPrice !== null && (v.is_for_sale === true || isForSaleStatus)
+    rawAskingPrice !== null && (v.is_for_sale === true || isForSaleStatus || recorded?.kind === 'asking')
       ? rawAskingPrice
       : null;
 
@@ -96,6 +99,7 @@ export function resolveVehiclePrice(vehicle: Record<string, any>): ResolvedPrice
   else if (highBid !== null) { amount = highBid; source = 'high_bid'; }
   else if (currentBid !== null) { amount = currentBid; source = 'current_bid'; }
   else if (asking !== null) { amount = asking; source = 'asking'; }
+  else if (recorded?.kind === null) { amount = recorded.amount; }
   else if (currentValue !== null) { amount = currentValue; source = 'estimate'; }
   else if (purchasePrice !== null) { amount = purchasePrice; source = 'purchase'; }
   else if (msrp !== null) { amount = msrp; source = 'msrp'; }
@@ -105,14 +109,8 @@ export function resolveVehiclePrice(vehicle: Record<string, any>): ResolvedPrice
   const externalStatus = externalListing
     ? String(externalListing.listing_status || '').toLowerCase()
     : '';
-  const hasFinalPrice = !!externalListing?.final_price;
-  const hasSoldAt = !!externalListing?.sold_at;
 
-  const isSold =
-    outcome === 'sold' ||
-    saleStatus === 'sold' ||
-    (externalStatus === 'sold' && (hasFinalPrice || hasSoldAt)) ||
-    (salePrice !== null && saleStatus === 'sold');
+  const isSold = rowSaysSold(v);
 
   const isResult =
     !isSold &&

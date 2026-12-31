@@ -55,7 +55,7 @@ export function initAdvisorHandlers(deps: AdvisorDeps): void {
 /** Deps for a caller who is not the service key or an active admin. */
 export function publicDeps(deps: AdvisorDeps): AdvisorDeps {
   return {
-    sb: () => publicOnlyClient(deps.sb()),
+    sb: () => publicOnlyClient(deps.sb(), deps.visitor),
     callEdgeApi: (endpoint: string) => Promise.reject(new Error(`api-v1-${endpoint} is not available to a public call`)),
     publicOnly: true,
   };

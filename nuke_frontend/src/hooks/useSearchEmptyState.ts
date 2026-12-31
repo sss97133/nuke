@@ -8,7 +8,10 @@ export interface FeaturedVehicle {
   make: string | null;
   model: string | null;
   primary_image_url: string | null;
-  sale_price: number | null;
+  /** The bid standing on an open lot: never a sale. */
+  current_bid: number | null;
+  currency: string;
+  ends_at: string;
 }
 
 export interface MakeCount {
@@ -34,7 +37,8 @@ export function useSearchEmptyState(enabled: boolean) {
       const now = Date.now();
       const live = pulse.auctions.filter((a) => a.endsAt > now && a.imageUrl);
       const toFeatured = (a: typeof live[number]): FeaturedVehicle => ({
-        id: a.id, year: a.year, make: a.make === 'NO MAKE' ? null : a.make, model: a.model, primary_image_url: a.imageUrl, sale_price: a.currentBid,
+        id: a.id, year: a.year, make: a.make === 'NO MAKE' ? null : a.make, model: a.model, primary_image_url: a.imageUrl, 
+        current_bid: a.currency === 'XXX' ? null : a.currentBid, currency: a.currency, ends_at: new Date(a.endsAt).toISOString(),
       });
       return {
         recent: live.filter((a) => now - a.listedAt < DAY).sort((a, b) => b.listedAt - a.listedAt).slice(0, 12).map(toFeatured),
