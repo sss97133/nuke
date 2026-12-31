@@ -55,6 +55,9 @@ struct GlassCardScreen: View {
         .navigationTitle("Liquid Glass card")
         .navigationBarTitleDisplayMode(.inline)
         .task {
+            // Once. This runs again when the page comes back under a swipe, and a new face then makes every link anew while the
+            // finger still moves: the swipe can snap back.
+            guard face == nil else { return }
             face = await GlassCardFace.named(key)
             missing = face == nil
         }

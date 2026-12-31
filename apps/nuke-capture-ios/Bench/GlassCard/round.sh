@@ -56,5 +56,5 @@ if finger 300 build-for-testing; then
   finger 300 test-without-building || bad=1
   kill -INT $pid; wait $pid 2>/dev/null
 else bad=1; fi
-grep -E "error:|Test Case.*(passed|failed)" "$out/touch.log" | sort -u | head -20
+grep -E "error:|BENCH went back|Test Case.*(passed|failed)" "$out/touch.log" | sort -u | head -20
 exit $bad

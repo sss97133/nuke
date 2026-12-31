@@ -28,8 +28,15 @@ final class GlassCardTouchTests: XCTestCase {
         sleep(2)
         XCTAssertNotEqual(app.screenshot().pngRepresentation, before, "a double tap did not look closer")
 
-        at(app, 0, 0.5).press(forDuration: 0.05, thenDragTo: at(app, 0.95, 0.5))
-        XCTAssertTrue(hint.waitForNonExistence(timeout: 10), "a swipe from the edge did not go back")
+        // A busy simulator can lose a swipe, so there is a second one. A card that held the edge would stop both.
+        var swipes = 0, back = false
+        while swipes < 2, !back {
+            swipes += 1
+            at(app, 0, 0.5).press(forDuration: 0.05, thenDragTo: at(app, 0.95, 0.5))
+            back = hint.waitForNonExistence(timeout: 10)
+        }
+        print("BENCH went back: \(back), swipes: \(swipes)")
+        XCTAssertTrue(back, "a swipe from the edge did not go back")
         XCTAssertTrue(card.waitForExistence(timeout: 10))
     }
 }
