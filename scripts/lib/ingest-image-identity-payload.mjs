@@ -102,10 +102,19 @@ export function personalLibraryStoragePath(userId, scriptSlug, filename) {
   return `users/${userId}/${scriptSlug}/${filename}`;
 }
 
+// Is this stored file the photo with this hash: the same bytes, or that photo after the place it was taken was blanked in
+// the store (derive-image-exif, mode place)? The database keeps which file is which.
+export async function storedIsPhoto(db, stored, sha256) {
+  const found = createHash('sha256').update(stored).digest('hex');
+  if (found === sha256) return true;
+  const { data, error } = await db.rpc('photo_copy_matches', { p_stored_sha256: found, p_original_sha256: sha256 });
+  return !error && data === true;
+}
+
 // A duplicate path is a storage result, not a byte receipt. Only compare
 // the account's exact object, and only on a collision. Distinct content
 // can use a separate immutable key. Never replace the earlier file.
-export async function uploadLibraryBytes(bucket, path, bytes, mimeType, { allowAlternate = true } = {}) {
+export async function uploadLibraryBytes(bucket, path, bytes, mimeType, { allowAlternate = true, db } = {}) {
   if (!Buffer.isBuffer(bytes) || bytes.length === 0 ||
       !/^users\/[a-zA-Z0-9-]+\/(?:iphoto-intake|photo-sync)\/[^/\\\0]+$/.test(path) ||
       ['.', '..'].includes(path.split('/').at(-1))) {
@@ -130,7 +139,7 @@ export async function uploadLibraryBytes(bucket, path, bytes, mimeType, { allowA
       const existing = await bucket.download(storagePath);
       if (existing?.error || !existing?.data) return { ok: false, err: 'library_object_unconfirmed' };
       const stored = Buffer.from(await existing.data.arrayBuffer());
-      if (bytes.equals(stored)) return { ok: true, storagePath, contentSha256 };
+      if (bytes.equals(stored) || (db && await storedIsPhoto(db, stored, contentSha256))) return { ok: true, storagePath, contentSha256 };
     }
     return { ok: false, err: 'library_object_conflict' };
   } catch {

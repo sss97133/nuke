@@ -31,6 +31,7 @@ jobs:
           deno test --node-modules-dir=none --allow-env --allow-read
           supabase/functions/ingest-observation/financialDelegation.test.ts
           supabase/functions/deal-jacket-pipeline/handler.test.ts
+          supabase/functions/forensic-deal-jacket/handler.test.ts
           supabase/functions/ingest-observation/handler.test.ts
           supabase/functions/ingest-observation/reportedLaborHours.test.ts
           supabase/functions/mcp-connector/accountingTools.test.ts
@@ -763,7 +764,7 @@ jobs:
       - name: Verify the one map's areas and area reads come from map_facts only, bounded and shaped whole
         run: deno test --node-modules-dir=none supabase/functions/map-vehicles/facts.test.ts
       - name: Verify derive-image-exif reads clocks and camera fields from JPEG and HEIC heads, never a clock or GPS key
-        run: deno test --node-modules-dir=none supabase/functions/derive-image-exif/exif_test.ts supabase/functions/derive-image-exif/camera_test.ts
+        run: deno test --node-modules-dir=none supabase/functions/derive-image-exif/
       - name: Verify archiveFetch cache hits any successful snapshot and does not archive large lot pages as login walls
         run: deno test --no-check --node-modules-dir=none --allow-env --allow-net --allow-read supabase/functions/_shared/archiveFetch.cache.test.ts supabase/functions/_shared/hagertyDoor.test.ts supabase/functions/_shared/archiveFetch.nul.test.ts supabase/functions/_shared/archiveFetch.retention.test.ts supabase/functions/_shared/firecrawlGate.test.ts supabase/functions/_shared/firecrawlMeter.test.ts supabase/functions/index-reference-document/catalogStockImage.test.ts supabase/functions/_shared/batFetcher.test.ts
       - name: Verify maximum stock image within a bounded heap
@@ -835,6 +836,8 @@ jobs:
           deno test --no-check --allow-env supabase/functions/ingest/collectingCarsHandler.test.ts
       - name: Verify a signed-in person's notes land on their own keyed row through ingest, never as the car's public description
         run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/ingest/personsNoteHandler.test.ts
+      - name: Verify a read document leaves a pointer on the car, not its price or names
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/link-document-entities/handler.test.ts
       - name: Verify the capture document route lands pages and receipts only through the existing writers
         run: deno test --no-check supabase/functions/receipt-photo-ocr/core.test.ts
       - name: Verify ECR replay qualifies retained source claims without inventing ownership or physical vehicles
@@ -869,7 +872,7 @@ jobs:
       - name: Verify a Barrett-Jackson lot written to a given vehicle never lands on a new vehicle, and its sale date is its own event's
         run: deno test supabase/functions/extract-barrett-jackson/
       - name: Verify a VIN held only by a deleted vehicle never pulls a listing onto it, and the pair is filed for relinking
-        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/vinHolder.test.ts supabase/functions/_shared/identityMatch.test.ts supabase/functions/_shared/heldVinWriters.test.ts supabase/functions/extract-sbx-wayback/ supabase/functions/extract-ebay-motors/heldVin.test.ts supabase/functions/extract-ebay-motors/heldVinPage.test.ts supabase/functions/import-pcarmarket-listing/heldVinHandler.test.ts supabase/functions/photo-pipeline-orchestrator/heldVinHandler_test.ts supabase/functions/ingest/heldVinHandler.test.ts supabase/functions/extract-barn-finds-listing/ supabase/functions/extract-hagerty-listing/
+        run: deno test --no-check --node-modules-dir=none --allow-env --allow-read supabase/functions/_shared/vinHolder.test.ts supabase/functions/_shared/identityMatch.test.ts supabase/functions/_shared/heldVinWriters.test.ts scripts/lib/sbx-bid.test.ts supabase/functions/extract-sbx-wayback/ supabase/functions/extract-ebay-motors/heldVin.test.ts supabase/functions/extract-ebay-motors/heldVinPage.test.ts supabase/functions/import-pcarmarket-listing/heldVinHandler.test.ts supabase/functions/photo-pipeline-orchestrator/heldVinHandler_test.ts supabase/functions/ingest/heldVinHandler.test.ts supabase/functions/extract-barn-finds-listing/ supabase/functions/extract-hagerty-listing/
       - name: Verify Bonhams lot pages and titles extract deterministic series, trim, and body_style facets
         run: deno test --no-check --allow-read supabase/functions/extract-bonhams/
       - name: Verify the Bonhams land walk reads and moves its cursor row forward only, and only after a page landed
@@ -882,7 +885,7 @@ jobs:
           deno test --no-check --node-modules-dir=none supabase/functions/extract-broad-arrow/
       - name: Verify Gooding and Mecum lots extract the shared collector series, trim, and body_style facets
         run: |
-          deno test --allow-env --allow-read supabase/functions/extract-mecum/
+          deno test --node-modules-dir=none --allow-env --allow-read supabase/functions/extract-mecum/
           deno test --node-modules-dir=none --allow-read supabase/functions/extract-gooding/
       - name: Verify Cars and Bids retained result protection, sections, facets and cache targets
         run: |

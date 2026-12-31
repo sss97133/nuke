@@ -396,6 +396,20 @@ DO $$ BEGIN
   IF (SELECT file_content_key FROM public.receipts WHERE id = '00000000-0000-4000-8000-0000000000c1') <> '"e3":30' THEN RAISE EXCEPTION 'direct write kept'; END IF;
 END $$;
 
+-- P: a receipt photo whose place was blanked in the store (20261231142300_photo_file_place) keeps the key it landed with.
+\ir fixtures/photo_file_place_around.sql
+\ir ../migrations/20261231142300_photo_file_place.sql
+INSERT INTO auth.users VALUES (:u);
+INSERT INTO public.photo_file_place_cuts(bucket_id, object_name, original_sha256, clean_sha256, user_id, original_etag, clean_md5, byte_size, cuts)
+VALUES ('vehicle-data', 'c1.jpg', repeat('a', 64), repeat('b', 64), :u, '"e3"', md5('c1'), 30, '[{"at": 1, "was": "AA=="}]');
+UPDATE storage.objects SET metadata = metadata || jsonb_build_object('eTag', '"' || md5('c1') || '"') WHERE name = 'c1.jpg';
+UPDATE public.receipts SET file_content_key = 'forged' WHERE id = '00000000-0000-4000-8000-0000000000c1';
+DO $$ BEGIN
+  IF (SELECT file_content_key FROM public.receipts WHERE id = '00000000-0000-4000-8000-0000000000c1') IS DISTINCT FROM '"e3":30' THEN
+    RAISE EXCEPTION 'P: a cleaned file lost the key it landed with';
+  END IF;
+END $$;
+
 \ir revert_20261124206000_receipt_file_content_key.sql
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM public.receipts WHERE duplicate_run_id = 'receipt_same_bytes_20261125' AND duplicate_of IS NOT NULL)
