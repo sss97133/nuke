@@ -7,7 +7,7 @@
 -- reading that changed supersedes, one that is gone withdraws, one that comes back stands again, one a person took back does not; a
 -- claim follows its comment through both merges and the undo; a merge that commits in the middle of a run is not lost; the walk reads
 -- each comment once, ties included, then what landed since; it steps aside while auctions close; its check; who may run it; the undo.
--- And 20261231121500: the walk hands over only what can say such a thing, or has a claim standing; whoever sold a car for a person is no owner.
+-- And 20261231121500: the walk hands over only what can say such a thing, or has a claim standing; two rules stop reading what is not about having had the car.
 \set ON_ERROR_STOP on
 \ir test_comment_ownership_reader.sql
 CREATE EXTENSION IF NOT EXISTS dblink;
@@ -382,8 +382,8 @@ SELECT pg_temp.say(n, 7, 1, t) FROM (VALUES (50, 'I sold this car for Eddie at t
 UPDATE public.comment_walks SET down_to = '-infinity', landed_before = 'infinity', after_id = NULL, done_at = NULL WHERE reader = 'ownership';
 SELECT public.comment_ownership_walk(5000, 1000);
 SELECT pg_temp.ok('before it, Eddie''s agent is an owner', pg_temp.stands(50) = '7 owner_past' AND pg_temp.stands(51) = '7 owner_past' AND pg_temp.stands(52) LIKE '7 owner_past 1985-01-01%' AND (SELECT done_at IS NOT NULL FROM pg_temp.w()));
-CREATE FUNCTION pg_temp.walk_and_rule() RETURNS text LANGUAGE sql AS $$ SELECT p.prosrc || to_jsonb(e)::text FROM pg_proc p, public.evidence_claim_patterns e
-  WHERE p.oid = 'public.comment_ownership_walk(integer, integer)'::regprocedure AND e.rule_key = 'sold-this' $$;
+CREATE FUNCTION pg_temp.walk_and_rule() RETURNS text LANGUAGE sql AS $$ SELECT p.prosrc || (SELECT string_agg(to_jsonb(e)::text, '|' ORDER BY e.id) FROM public.evidence_claim_patterns e) FROM pg_proc p
+  WHERE p.oid = 'public.comment_ownership_walk(integer, integer)'::regprocedure $$;
 CREATE TEMP TABLE looks AS SELECT pg_temp.walk_and_rule() AS before, NULL::text AS after, NULL::text AS stood;
 \ir ../migrations/20261231121500_comment_walk_looks_before_it_asks.sql
 UPDATE looks SET after = pg_temp.walk_and_rule();
@@ -394,6 +394,10 @@ SELECT pg_temp.ok('no claim for whoever sold it for a person; one for whoever go
     ('I sold this car for twenty grand.', 1), ('I sold this car for the price of a new Civic.', 1), ('I sold this car in 2004 for exactly what I paid.', 1), ('I sold this car for college tuition.', 1), ('I sold this car for my son’s college fund.', 1),
     ('I sold this car to a dealer for cash.', 1), ('I sold this car. For years I missed it.', 1)) AS x (t, claims)
    WHERE (SELECT count(*) FROM public.stated_ownership_claims(x.t, '2024-06-10', false, 1972)) <> x.claims));
+SELECT pg_temp.ok('no claim for a seller who had something done to it, or found it for somebody; one for a seller who got it', NOT EXISTS (
+  SELECT 1 FROM (VALUES ('I got it into the dealer''s shop around May of this year.', 0), ('I got it wrapped for my business in December 2020.', 0), ('We got it accepted for the auction about six months ago, and my brother helped.', 0), ('My friend was looking, and I found the car for him a few years ago.', 0),
+    ('My friend had always wanted one, so I found him the car in 2011.', 0), ('I got it back in 2017.', 1), ('I got it used in 2010.', 1), ('We got it home in 1976.', 1), ('The second owner bought it in 1978 and I got the car from him in 2021.', 1), ('The family had it from new. I found it in 2007.', 1), ('My uncle told me about it. In 2019, I found this car.', 1)) AS x (t, claims)
+   WHERE (SELECT count(*) FROM public.stated_ownership_claims(x.t, '2024-06-10', true, 1972)) <> x.claims));
 -- the writer notes what it is given; and the first sieve does not take the words of one standing claim any more
 CREATE TEMP TABLE sieve AS SELECT pg_get_functiondef('public.may_state_ownership(text)'::regprocedure) AS def;
 CREATE OR REPLACE FUNCTION public.may_state_ownership(p_text text) RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN RETURN p_text NOT LIKE 'Years ago%' AND public.may_state_ownership_really(p_text); END $$;
@@ -418,7 +422,7 @@ DROP TABLE public.handed;
 SELECT pg_temp.ok('applied again it changes nothing, and does not start the walk over', pg_temp.walk_and_rule() = (SELECT after FROM looks) AND (SELECT done_at IS NOT NULL FROM pg_temp.w()));
 SELECT def FROM sieve \gexec
 \ir ../rollbacks/20261231121500_comment_walk_looks_before_it_asks_down.sql
-SELECT pg_temp.ok('undone: the walk and the rule are what they were, and it starts over', pg_temp.walk_and_rule() = (SELECT before FROM looks) AND (SELECT done_at IS NULL AND landed_before = 'infinity' FROM pg_temp.w()));
+SELECT pg_temp.ok('undone: the walk and the rules are what they were, and it starts over', pg_temp.walk_and_rule() = (SELECT before FROM looks) AND (SELECT done_at IS NULL AND landed_before = 'infinity' FROM pg_temp.w()));
 SELECT public.comment_ownership_walk(5000, 1000);
 SELECT pg_temp.ok('... and files again what the old rule reads', pg_temp.stands(50) = '7 owner_past' AND pg_temp.stands(52) LIKE '7 owner_past 1985-01-01%' AND NOT EXISTS (SELECT 1 FROM public.vehicle_observations WHERE is_superseded));
 UPDATE public.evidence_claim_patterns SET refuse_pattern = refuse_pattern || '|\mfor sure\M' WHERE rule_key = 'sold-this';

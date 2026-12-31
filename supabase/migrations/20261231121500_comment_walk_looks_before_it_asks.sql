@@ -1,13 +1,16 @@
--- The walk over the auction comments looks at a comment's words before it has it looked up, and whoever sold a car for somebody else is no owner.
+-- The walk over the auction comments looks at a comment's words before it has it looked up; and two rules stop reading what is not about having had the car.
 --
 -- Live since 2026-12-31 05:18Z (20261231085500), measured on its first 48,000 comments.
 -- 1. comment_ownership_walk() handed each comment of a batch to the writer by its id, and the writer read it again through the primary key: 990 of
 --    the 1,250 pages a batch of 1,000 read from disk, two thirds of its time. 139 of those 1,000 pass the writer's first sieve, may_state_ownership().
---    The walk has the row at hand, so it asks there. It also hands over every comment a claim stands on: the writer withdraws a claim whose words
---    no longer say it. The same pages after it: 360 read from disk, not 1,250.
--- 2. Rule sold-this read "I sold this car for Eddie" as Eddie's agent having had the car (one of the first 70 claims; the 69 others read right).
---    It is refused when what follows "for" is a person: a name, him or her, one of the family, its owner. A price or a purpose is not.
--- 3. The walk starts over, so what it read under the old rule is read again. That takes back the one claim and writes nothing else.
+--    The walk has the row at hand, so it asks there. It also hands over every comment a claim stands on: the writer withdraws a claim the rules
+--    do not read any more. The same pages after it: 360 read from disk, not 1,250.
+-- 2. Two of its first 190 claims were misread, each by one rule:
+--    sold-this: "I sold this car for Eddie" is Eddie's agent. Refused when what follows "for" is a person: a name, him or her, one of the family, its
+--    owner. A price or a purpose is not. In 246,625 comments kept aside for tests the rule reads 33, before and after.
+--    seller-states-a-date: "I got it into the dealer's shop around May" is a visit. Refused for what one gets done to a car (painted, wrapped, inspected ...) and
+--    for a car found for somebody else. In the same comments it read 1,846 and now 1,842; the four are such.
+-- 3. The walk starts over, so what it read under the old rules is read again. That takes back the two claims and writes nothing else.
 -- Contract: supabase/sql/test_comment_ownership_claims.sql. Undo: supabase/rollbacks/20261231121500_comment_walk_looks_before_it_asks_down.sql.
 SET statement_timeout = '30s';
 SET lock_timeout = '5s';
@@ -17,8 +20,10 @@ BEGIN
   IF coalesce((SELECT md5(p.prosrc) FROM pg_proc p WHERE p.oid = to_regprocedure('public.comment_ownership_walk(integer, integer)')), '') <> ALL (ARRAY['8edb6d6e31b2a042466fad988dc30c72', 'c3ab2a9e954c25bf94c58a0028a125ab']) THEN
     RAISE EXCEPTION 'comment_ownership_walk() is not the definition this migration was written from' USING ERRCODE = '55000';
   END IF;
-  IF coalesce((SELECT md5(e.refuse_pattern) FROM public.evidence_claim_patterns e WHERE e.claim_kind = 'ownership_relation' AND e.rule_key = 'sold-this'), '') <> ALL (ARRAY['0443d396f14102c32673287faf861c9e', '6fe7cd049791fbd07ab0ba9a8f584bb6']) THEN
-    RAISE EXCEPTION 'the rule sold-this is not the one this migration was written from' USING ERRCODE = '55000';
+  IF EXISTS (SELECT 1 FROM (VALUES ('sold-this', ARRAY['0443d396f14102c32673287faf861c9e', '6fe7cd049791fbd07ab0ba9a8f584bb6']), ('seller-states-a-date', ARRAY['c2a49b17efbe8dae24c5a7b6c829e5c9', '5d2a8721646324b22d454619393e2c93'])) AS r (rule_key, bodies)
+              LEFT JOIN public.evidence_claim_patterns e ON e.claim_kind = 'ownership_relation' AND e.rule_key = r.rule_key AND md5(e.refuse_pattern) = ANY (r.bodies)
+             WHERE e.id IS NULL) THEN
+    RAISE EXCEPTION 'a rule is not the one this migration was written from' USING ERRCODE = '55000';
   END IF;
 END $before$;
 
@@ -103,12 +108,16 @@ BEGIN
 END
 $fn$;
 
-WITH rule AS (
-  UPDATE public.evidence_claim_patterns e SET refuse_pattern = e.refuse_pattern || $re$|\msold (?:this|it)(?: [a-z0-9’'-]+){0,5} for (?:(?:my|our|his|her|its|their) (?:[a-z]+ )?(?:owners?|dad|daddy|father|pop|mom|mother|brother|sister|uncle|aunt|cousin|nephew|niece|son|daughter|wife|husband|grandfather|grandpa|grandmother|grandma|neighbou?r|buddy|boss|father-in-law|mother-in-law|brother-in-law|sister-in-law)\M(?![’'])|(?!(?:an?|the|this|that|these|those|what|whatever|which|it|its|me|us|my|our|your|sale|about|around|approximately|approx|roughly|almost|nearly|close|just|only|exactly|over|under|above|below|north|upwards|well|way|far|much|more|less|least|at|like|maybe|probably|something|somewhere|every|half|double|triple|twice|mid|high|low|big|good|great|decent|top|short|small|little|real|very|too|so|silly|stupid|crazy|serious|cheap|free|full|market|retail|cash|money|peanuts|pennies|nothing|parts|scrap|profit|room|space|college|tuition|school|personal|business|health|medical|financial|family|various|several|some|many|years|months|reasons?|no|not|any|all|as|in|on|by|to|if|when|other|another|new|different|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\M)[a-z]+\M)$re$
-   WHERE e.claim_kind = 'ownership_relation' AND e.rule_key = 'sold-this' AND md5(e.refuse_pattern) = '0443d396f14102c32673287faf861c9e'
+WITH changed AS (
+  UPDATE public.evidence_claim_patterns e SET refuse_pattern = e.refuse_pattern || r.refuse
+    FROM (VALUES
+      ('sold-this', '0443d396f14102c32673287faf861c9e', $re$|\msold (?:this|it)(?: [a-z0-9’'-]+){0,5} for (?:(?:my|our|his|her|its|their) (?:[a-z]+ )?(?:owners?|dad|daddy|father|pop|mom|mother|brother|sister|uncle|aunt|cousin|nephew|niece|son|daughter|wife|husband|grandfather|grandpa|grandmother|grandma|neighbou?r|buddy|boss|father-in-law|mother-in-law|brother-in-law|sister-in-law)\M(?![’'])|(?!(?:an?|the|this|that|these|those|what|whatever|which|it|its|me|us|my|our|your|sale|about|around|approximately|approx|roughly|almost|nearly|close|just|only|exactly|over|under|above|below|north|upwards|well|way|far|much|more|less|least|at|like|maybe|probably|something|somewhere|every|half|double|triple|twice|mid|high|low|big|good|great|decent|top|short|small|little|real|very|too|so|silly|stupid|crazy|serious|cheap|free|full|market|retail|cash|money|peanuts|pennies|nothing|parts|scrap|profit|room|space|college|tuition|school|personal|business|health|medical|financial|family|various|several|some|many|years|months|reasons?|no|not|any|all|as|in|on|by|to|if|when|other|another|new|different|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\M)[a-z]+\M)$re$),
+      ('seller-states-a-date', 'c2a49b17efbe8dae24c5a7b6c829e5c9', $re$|\mgot (?:it|her|him|(?:the|this|my)(?: [a-z0-9]+)?) (?:into|in to|back from|running|started|going|done|(?:re)?painted|resprayed|wrapped|accepted|registered|titled|insured|appraised|inspected|certified|smogged|serviced|repaired|fixed|tuned|detailed|restored|rebuilt)\M|\mfound (?:him|them|(?:the|my|a|our) (?:[a-z]+ )?(?:owner|buyer|seller|client|customer|friend|father|dad|brother|son)) (?:the|this|a)\M|\mfound (?:it|her|him|(?:the|this|my)(?: [a-z0-9]+)?) for (?:him|her|them|(?:the|my|a|our) (?:[a-z]+ )?(?:owner|buyer|seller|client|customer|friend|father|dad|brother|son))\M$re$)
+    ) AS r (rule_key, body, refuse)
+   WHERE e.claim_kind = 'ownership_relation' AND e.rule_key = r.rule_key AND md5(e.refuse_pattern) = r.body
   RETURNING e.id)
 UPDATE public.comment_walks w SET down_to = '-infinity', landed_before = 'infinity', after_id = NULL, done_at = NULL
- WHERE w.reader = 'ownership' AND EXISTS (SELECT 1 FROM rule);
+ WHERE w.reader = 'ownership' AND EXISTS (SELECT 1 FROM changed);
 COMMIT;
 
 RESET statement_timeout;

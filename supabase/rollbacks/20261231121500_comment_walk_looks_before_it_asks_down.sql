@@ -1,13 +1,17 @@
--- Undo of 20261231121500_comment_walk_looks_before_it_asks: the walk and the rule sold-this as 20261231085500 and 20261231081500 left them, and the walk starts over,
--- so what the old rule reads differently is filed again. Refuses if either is no longer what the migration left. Safe to run twice.
+-- Undo of 20261231121500_comment_walk_looks_before_it_asks: the walk and the two rules as 20261231085500 and 20261231081500 left them, and the walk starts over,
+-- so what the old rules read differently is filed again. Refuses if any of them is no longer what the migration left. Safe to run twice.
 SET statement_timeout = '30s';
 SET lock_timeout = '5s';
 BEGIN;
 DO $before$
 BEGIN
-  IF coalesce((SELECT md5(p.prosrc) FROM pg_proc p WHERE p.oid = to_regprocedure('public.comment_ownership_walk(integer, integer)')), '') <> ALL (ARRAY['8edb6d6e31b2a042466fad988dc30c72', 'c3ab2a9e954c25bf94c58a0028a125ab'])
-     OR coalesce((SELECT md5(e.refuse_pattern) FROM public.evidence_claim_patterns e WHERE e.claim_kind = 'ownership_relation' AND e.rule_key = 'sold-this'), '') <> ALL (ARRAY['0443d396f14102c32673287faf861c9e', '6fe7cd049791fbd07ab0ba9a8f584bb6']) THEN
-    RAISE EXCEPTION 'comment_ownership_walk() or the rule sold-this is not what 20261231121500 left' USING ERRCODE = '55000';
+  IF coalesce((SELECT md5(p.prosrc) FROM pg_proc p WHERE p.oid = to_regprocedure('public.comment_ownership_walk(integer, integer)')), '') <> ALL (ARRAY['8edb6d6e31b2a042466fad988dc30c72', 'c3ab2a9e954c25bf94c58a0028a125ab']) THEN
+    RAISE EXCEPTION 'comment_ownership_walk() is not what 20261231121500 left' USING ERRCODE = '55000';
+  END IF;
+  IF EXISTS (SELECT 1 FROM (VALUES ('sold-this', ARRAY['0443d396f14102c32673287faf861c9e', '6fe7cd049791fbd07ab0ba9a8f584bb6']), ('seller-states-a-date', ARRAY['c2a49b17efbe8dae24c5a7b6c829e5c9', '5d2a8721646324b22d454619393e2c93'])) AS r (rule_key, bodies)
+              LEFT JOIN public.evidence_claim_patterns e ON e.claim_kind = 'ownership_relation' AND e.rule_key = r.rule_key AND md5(e.refuse_pattern) = ANY (r.bodies)
+             WHERE e.id IS NULL) THEN
+    RAISE EXCEPTION 'a rule is not what 20261231121500 left' USING ERRCODE = '55000';
   END IF;
 END $before$;
 
@@ -85,12 +89,16 @@ BEGIN
 END
 $fn$;
 
-WITH rule AS (
-  UPDATE public.evidence_claim_patterns e SET refuse_pattern = $re$\m(?:if|wish|wished|unless) (?:i|we)\M|\mwould\M[^.!?]{0,60} before (?:i|we)\M|\msold (?:this|it)(?: [a-z]+)? (?:brand )?new\M|\mfor (?:the|a|our|my) (?:[a-z]+ )?(?:owners?|customer|client|friend|estate)\M|\mreplaced it\M|\mfor an?\M|\mmine\M(?! (?:for|from|until|since|before))|\mnot this (?:car|one|exact)|\msame (?:colou?r|year|model|spec)|\mjust like\M|\mmy (?:[’']?[0-9]{2}(?![0-9]|th|st|nd|rd)|(?:19|20)[0-9]{2}\M|white|black|red|blue|silver|green|e[0-9][0-9])$re$
-   WHERE e.claim_kind = 'ownership_relation' AND e.rule_key = 'sold-this' AND md5(e.refuse_pattern) = '6fe7cd049791fbd07ab0ba9a8f584bb6'
+WITH changed AS (
+  UPDATE public.evidence_claim_patterns e SET refuse_pattern = r.refuse
+    FROM (VALUES
+      ('sold-this', '6fe7cd049791fbd07ab0ba9a8f584bb6', $re$\m(?:if|wish|wished|unless) (?:i|we)\M|\mwould\M[^.!?]{0,60} before (?:i|we)\M|\msold (?:this|it)(?: [a-z]+)? (?:brand )?new\M|\mfor (?:the|a|our|my) (?:[a-z]+ )?(?:owners?|customer|client|friend|estate)\M|\mreplaced it\M|\mfor an?\M|\mmine\M(?! (?:for|from|until|since|before))|\mnot this (?:car|one|exact)|\msame (?:colou?r|year|model|spec)|\mjust like\M|\mmy (?:[’']?[0-9]{2}(?![0-9]|th|st|nd|rd)|(?:19|20)[0-9]{2}\M|white|black|red|blue|silver|green|e[0-9][0-9])$re$),
+      ('seller-states-a-date', '5d2a8721646324b22d454619393e2c93', $re$^.{0,10}\m(?:if|wish|wished|unless|imagine|as though) (?:only )?(?:i|we)\M$re$)
+    ) AS r (rule_key, body, refuse)
+   WHERE e.claim_kind = 'ownership_relation' AND e.rule_key = r.rule_key AND md5(e.refuse_pattern) = r.body
   RETURNING e.id)
 UPDATE public.comment_walks w SET down_to = '-infinity', landed_before = 'infinity', after_id = NULL, done_at = NULL
- WHERE w.reader = 'ownership' AND EXISTS (SELECT 1 FROM rule);
+ WHERE w.reader = 'ownership' AND EXISTS (SELECT 1 FROM changed);
 COMMIT;
 
 RESET statement_timeout;
