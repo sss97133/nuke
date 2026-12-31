@@ -20,6 +20,8 @@
 --   A row that several new ones replace names none of them; its line holds their codes.
 --   Points, branches, boxes, outputs, decisions and parts keep one row for good (their codes are unique over time); the old value stays in the line.
 --   A line that says bought, installed or proven waits until it names a paper, a receipt or a photo of that car. Any line can wait for something, and says for what.
+--   A decision at T1 is the owner's own (20260927030100). To add one, or to change or retire one that is decided, a line names the message in which the owner said so, or a
+--   paper or photo of that car. An agent's note about what the owner wants is not that.
 --   Nothing is entered that raises one of the scoreboard's "must be 0" counts, or leaves a live row naming a row that stepped back.
 --   What a chat retired stays retired: a loader that works from an older list is refused, and so is a write that puts a chat's row aside.
 --   Taking back goes forward too: a fresh copy of the old row takes the place of the chat's row. It is refused when a later change stands on it.
@@ -189,7 +191,7 @@ COMMENT ON COLUMN public.agent_chat_changes.piece IS 'The part of the chat''s wo
 COMMENT ON COLUMN public.agent_chat_changes.act IS 'set: one value of a row. add: a new row (becomes holds it whole). retire: a row leaves the design (becomes: the code of the row that takes over, a list of codes when several do, or nothing). follow: a row that was copied only because a row it names was replaced.';
 COMMENT ON COLUMN public.agent_chat_changes.row_code IS 'The row as the chat calls it: a plug, wire, point or decision code, or a wire end as wire @ plug.';
 COMMENT ON COLUMN public.agent_chat_changes.was IS 'The value the chat found. Entering refuses the line when the record says something else.';
-COMMENT ON COLUMN public.agent_chat_changes.witness IS 'For a line that says bought, installed or proven: the paper, receipt, photo or observation of that car that shows it.';
+COMMENT ON COLUMN public.agent_chat_changes.witness IS 'For a line that says bought, installed or proven: the paper, receipt, photo or observation of that car that shows it. For a decision at T1, the person''s own: one of those, or the message (agent_chat_turns) in which the person said so.';
 COMMENT ON COLUMN public.agent_chat_changes.needs IS 'What the line waits for. A waiting line is not entered.';
 COMMENT ON COLUMN public.agent_chat_changes.refused IS 'Why the last try did not enter it.';
 ALTER TABLE public.agent_chat_change_targets ENABLE ROW LEVEL SECURITY;
@@ -472,15 +474,22 @@ BEGIN
   FROM jsonb_array_elements(p_lines) WITH ORDINALITY x(v, ord);
   GET DIAGNOSTICS landed = ROW_COUNT;
 
-  -- bought, installed or proven: only with a paper, a receipt, a photo or an observation of this car
-  UPDATE agent_chat_changes c SET needs = 'a paper, a receipt or a photo of this car that shows it'
-  WHERE c.chat_id = p_chat AND c.vehicle_id = p_vehicle AND c.state = 'proposed' AND c.table_name = 'vehicle_build_manifest' AND c.needs IS NULL
-    AND EXISTS (SELECT 1 FROM (SELECT c.field AS k, c.becomes AS v WHERE c.act = 'set' UNION ALL SELECT e.key, e.value FROM jsonb_each(CASE WHEN c.act = 'add' THEN c.becomes ELSE '{}' END) e) f
-                WHERE (f.k = 'purchased' AND f.v = 'true') OR (f.k = 'status' AND f.v #>> '{}' NOT IN ('identified', 'sourced')) OR (f.k = 'evidence_level' AND f.v #>> '{}' <> 'assumed'))
+  -- bought, installed or proven: only with a paper, a receipt, a photo or an observation of this car.
+  -- a decision at T1 is the person's own: to add one, or to change or retire one that is decided, takes one of those or the message in which the person said so
+  UPDATE agent_chat_changes c SET needs = CASE WHEN c.table_name = 'wiring_decisions' THEN 'the message in which the person said so, or a paper, a photo or an observation of this car'
+                                               ELSE 'a paper, a receipt or a photo of this car that shows it' END
+  WHERE c.chat_id = p_chat AND c.vehicle_id = p_vehicle AND c.state = 'proposed' AND c.needs IS NULL
+    AND (EXISTS (SELECT 1 FROM (SELECT c.field AS k, c.becomes AS v WHERE c.act = 'set' UNION ALL SELECT e.key, e.value FROM jsonb_each(CASE WHEN c.act = 'add' THEN c.becomes ELSE '{}' END) e) f
+                 WHERE CASE c.table_name WHEN 'vehicle_build_manifest' THEN (f.k = 'purchased' AND f.v = 'true') OR (f.k = 'status' AND f.v #>> '{}' NOT IN ('identified', 'sourced')) OR (f.k = 'evidence_level' AND f.v #>> '{}' <> 'assumed')
+                                         WHEN 'wiring_decisions' THEN f.k = 'trust' AND f.v #>> '{}' = 'T1' END)
+         OR (c.table_name = 'wiring_decisions' AND (c.act = 'retire' OR c.field IN ('chosen', 'status', 'work_status', 'trust'))
+             AND EXISTS (SELECT 1 FROM wiring_decisions d WHERE d.vehicle_id = p_vehicle AND NOT d.is_superseded AND d.trust = 'T1' AND 'decided' IN (d.status, d.work_status) AND (d.id = c.old_row_id OR d.slug = c.row_code))))
     AND NOT EXISTS (SELECT 1 FROM vehicle_documents w WHERE w.id = c.witness AND w.vehicle_id = p_vehicle)
     AND NOT EXISTS (SELECT 1 FROM vehicle_images w WHERE w.id = c.witness AND w.vehicle_id = p_vehicle)
     AND NOT EXISTS (SELECT 1 FROM receipts w WHERE w.id = c.witness AND w.vehicle_id = p_vehicle)
-    AND NOT EXISTS (SELECT 1 FROM vehicle_observations w WHERE w.id = c.witness AND w.vehicle_id = p_vehicle);
+    AND NOT EXISTS (SELECT 1 FROM vehicle_observations w WHERE w.id = c.witness AND w.vehicle_id = p_vehicle)
+    AND NOT (c.table_name = 'wiring_decisions' AND EXISTS (SELECT 1 FROM agent_chat_turns w JOIN agent_chats k ON k.id = w.chat_id JOIN agent_chat_cars a ON a.chat_id = k.id
+                                                           WHERE w.id = c.witness AND w.who = 'person' AND a.vehicle_id = p_vehicle AND vehicle_user_has_access(p_vehicle, k.user_id)));
   SELECT count(*) INTO waiting FROM agent_chat_changes c WHERE c.chat_id = p_chat AND c.vehicle_id = p_vehicle AND c.state = 'proposed' AND c.needs IS NOT NULL;
   RETURN jsonb_build_object('lines', landed, 'waiting', waiting);
 END $$;

@@ -9,6 +9,20 @@ export interface VehicleIntel {
   apparitions: Apparition[] | null;
   recent_comps: CompSale[] | null;
   recent_comps_scope?: CompScope | null;
+  /** What the people who had this car say about it in public comments. Reader: vehicle_owner_words. */
+  owner_words?: OwnerWords[];
+}
+
+/** One person's own words about having had the car: a claim as said, with its comment. */
+export interface OwnerWords {
+  claim_id: string;
+  who: string;
+  years: string | null;
+  words: string;
+  author: string | null;
+  said_at: string | null;
+  url: string | null;
+  comment_text: string | null;
 }
 
 export interface CompScope {
@@ -108,11 +122,12 @@ export function useVehicleIntel(vehicleId: string | undefined) {
     queryKey: ['vehicle-intel', vehicleId],
     queryFn: async () => {
       if (!vehicleId) return null;
-      const [intel, clocks] = await Promise.all([
+      const [intel, clocks, owners] = await Promise.all([
         supabase.rpc('popup_vehicle_intel', { p_vehicle_id: vehicleId }),
         supabase.from('vehicle_events')
           .select('source_platform,source_url,event_type,started_at,ended_at,sold_at,event_kind:metadata->>kind')
           .eq('vehicle_id', vehicleId).order('started_at', { ascending: false, nullsFirst: false }).limit(20),
+        supabase.rpc('vehicle_owner_words', { p_vehicle_id: vehicleId }),
       ]);
       const { data, error } = intel;
       if (error) throw error;
@@ -120,7 +135,7 @@ export function useVehicleIntel(vehicleId: string | undefined) {
       const result = data as VehicleIntel;
       // A failed clock read must not promote an unqualified start timestamp to
       // an auction date. Preserve the occurrence, with its date unresolved.
-      return { ...result, apparitions: result.apparitions?.map(apparition => clocks.error
+      return { ...result, owner_words: (owners.data as OwnerWords[] | null) ?? [], apparitions: result.apparitions?.map(apparition => clocks.error
         ? { ...apparition, event_date: null } : qualifyApparitionClocks([apparition], clocks.data || [])[0]) ?? null };
     },
     enabled: !!vehicleId,

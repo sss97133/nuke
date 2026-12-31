@@ -113,9 +113,10 @@ CREATE FUNCTION public.in_the_way(p jsonb) RETURNS text LANGUAGE sql IMMUTABLE A
 -- 0. The harness as it stands, and the people around it. ----------------------------------------------------------------------------------
 INSERT INTO agent_chats (id, user_id, agent, door, external_id, title, started_at, last_at) VALUES
   (k('chat'), k('person'), 'claude', 'claude-code', 'one', 'The lamp and the fan', now(), now()), (k('later chat'), k('person'), 'chatgpt', 'codex', 'two', 'Something later', now(), now()),
-  (k('chat that names it'), k('person'), 'claude', 'claude-code', 'three', 'Another car', now(), now()), (k('strange chat'), k('stranger'), 'claude', 'claude-code', 'four', 'Not their car', now(), now());
+  (k('chat that names it'), k('person'), 'claude', 'claude-code', 'three', 'Another car', now(), now()), (k('strange chat'), k('stranger'), 'claude', 'claude-code', 'four', 'Not their car', now(), now()),
+  (k('chat about another car'), k('person'), 'claude', 'claude-code', 'five', 'Something else', now(), now());
 INSERT INTO agent_chat_cars (chat_id, vehicle_id, basis, about, first_at, last_at) VALUES (k('chat'), k('car'), 'wrote', true, now(), now()), (k('later chat'), k('car'), 'wrote', true, now(), now()),
-  (k('chat that names it'), k('car'), 'named', false, now(), now()), (k('strange chat'), k('car'), 'wrote', true, now(), now());
+  (k('chat that names it'), k('car'), 'named', false, now(), now()), (k('strange chat'), k('car'), 'wrote', true, now(), now()), (k('chat about another car'), k('other car'), 'wrote', true, now(), now());
 INSERT INTO vehicle_documents VALUES (k('paper'), k('car')), (k('paper of another car'), k('other car'));
 UPDATE vehicle_custom_circuits SET checks = '{"R8": "ok"}', checks_version = 'v1', checked_at = '2026-01-02' WHERE circuit_code IN ('W1', 'W2');
 SELECT harness_refold(k('car'), '[{"at": "GND-STUD 1/4", "splice": "JOINT-1", "type": "stub", "wires": ["W2", "W4"]}]', 'sheet 1');
@@ -183,6 +184,26 @@ SELECT assert((SELECT needs IS NOT NULL FROM agent_chat_changes WHERE row_code =
 SELECT assert(land(the_list()) ->> 'lines' = jsonb_array_length(the_list())::text AND (SELECT count(*) FROM agent_chat_changes) = jsonb_array_length(the_list()), 'landing again replaces the list');
 SELECT assert((land(jsonb_build_array(l('vehicle_build_manifest', 'set', 'Fan', k('parts row fan'), 'purchased', 'false', 'true', jsonb_build_object('witness', k('paper of another car'))))) ->> 'waiting')::int = 1, 'a paper of another car shows nothing');
 SELECT assert((land(jsonb_build_array(l('vehicle_build_manifest', 'add', 'Seat', p_becomes => '{"device_name": "Seat", "device_category": "trim", "evidence_level": "photo_confirmed"}'))) ->> 'waiting')::int = 1, 'an added part that says so waits too');
+-- a decision at T1 is the person's own: an agent's note, a stranger's words and words about another car do not make one, change one or set one aside
+BEGIN;
+INSERT INTO agent_chat_turns (id, chat_id, seq, who, kind, body) VALUES (k('their words'), k('chat'), 1, 'person', 'text', 'one battery is enough'), (k('the agent''s note'), k('chat'), 2, 'agent', 'text', 'You decided: one battery'),
+  (k('a stranger''s words'), k('strange chat'), 1, 'person', 'text', 'one battery is enough'), (k('words about another car'), k('chat about another car'), 1, 'person', 'text', 'one battery is enough');
+INSERT INTO wiring_decisions (id, vehicle_id, slug, chosen, status, work_status, trust, receipt_path) VALUES (k('their call'), k('car'), 'two-pumps', 'two pumps', 'decided', 'decided', 'T1', 'none'), (k('their idea'), k('car'), 'three-pumps', NULL, 'candidate', 'open', 'T1', 'none');
+CREATE FUNCTION public.waits(p_act text, p_code text, p_field text, p_was text, p_becomes text, p_words text DEFAULT NULL) RETURNS boolean LANGUAGE sql AS $$
+  SELECT (land(jsonb_build_array(l('wiring_decisions', p_act, p_code, NULL, p_field, to_jsonb(p_was), CASE p_act WHEN 'add' THEN p_becomes::jsonb ELSE to_jsonb(p_becomes) END, jsonb_strip_nulls(jsonb_build_object('witness', k(p_words)))))) ->> 'waiting')::int = 1 $$;
+\set one '{"slug": "one-battery", "chosen": "one battery", "status": "decided", "receipt_path": "none", "work_status": "decided", "trust": "T1"}'
+SELECT assert(waits('add', 'one-battery', NULL, NULL, :'one'), 'no words at all');
+SELECT assert(waits('add', 'one-battery', NULL, NULL, :'one', 'the agent''s note'), 'an agent''s note about it');
+SELECT assert(waits('add', 'one-battery', NULL, NULL, :'one', 'a stranger''s words'), 'somebody who may not decide');
+SELECT assert(waits('add', 'one-battery', NULL, NULL, :'one', 'words about another car'), 'said about another car');
+SELECT assert(NOT waits('add', 'one-battery', NULL, NULL, :'one', 'their words') AND NOT waits('add', 'one-battery', NULL, NULL, :'one', 'paper'), 'their own words, or a paper of the car');
+SELECT assert(NOT waits('add', 'one-battery', NULL, NULL, replace(:'one', 'T1', 'T3')), 'an engineering call needs none');
+SELECT assert(waits('retire', 'two-pumps', NULL, NULL, 'one-battery') AND NOT waits('retire', 'two-pumps', NULL, NULL, 'one-battery', 'their words'), 'to set theirs aside');
+SELECT assert(waits('set', 'two-pumps', 'chosen', 'two pumps', 'one pump') AND waits('set', 'two-pumps', 'work_status', 'decided', 'deferred') AND waits('set', 'two-pumps', 'status', 'decided', 'candidate') AND waits('set', 'two-pumps', 'trust', 'T1', 'T3'), 'to change theirs');
+SELECT assert(NOT waits('set', 'two-pumps', 'chosen', 'two pumps', 'one pump', 'their words') AND NOT waits('set', 'two-pumps', 'source', 'v1_file_substrate', 'sheet 2'), 'with their words, or beside the point');
+SELECT assert(NOT waits('set', 'three-pumps', 'work_status', 'open', 'deferred') AND waits('set', 'three-pumps', 'trust', 'T3', 'T1'), 'an idea may wait its turn, it does not become a decision by itself');
+SELECT assert((SELECT needs LIKE 'the message in which the person said so%' FROM agent_chat_changes), 'and it says what it waits for');
+ROLLBACK;
 SELECT must_fail('SELECT enter(false)', 'P0002');
 SELECT land(the_list());
 SELECT assert(all_rows() - 'agent_chat_changes' = :'untouched'::jsonb, 'landing moves nothing on the harness');
