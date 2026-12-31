@@ -10,7 +10,7 @@ Deno.env.set("SUPABASE_ANON_KEY", PUBLIC);
 type Handler = (request: Request) => Promise<Response>;
 const handlers: Record<string, Handler> = {};
 const realServe = Deno.serve;
-for (const name of ["vehicle-history", "vin-lookup", "vehicle-auction", "signal", "observations", "analysis", "events"]) {
+for (const name of ["vehicle-history", "vin-lookup", "vehicle-auction", "signal", "observations", "analysis", "events", "vehicles"]) {
   // deno-lint-ignore no-explicit-any
   (Deno as any).serve = (a: any, b: any) => { handlers[name] = typeof a === "function" ? a : b; };
   await import(`../api-v1-${name}/index.ts`);
@@ -18,10 +18,11 @@ for (const name of ["vehicle-history", "vin-lookup", "vehicle-auction", "signal"
 Deno.serve = realServe;
 
 const CAR = "49bf7c61-5885-49ed-8190-fe679a75605f", VIN = "1HGCM82633A004352", SIGNAL = "00000000-0000-4000-8000-0000000000c1";
+const COMMENTS = "00000000-0000-4000-8000-0000000000c2", WORDS = "00000000-0000-4000-8000-0000000000c3";
 const ME = "00000000-0000-0000-0000-0000000000aa", OTHER = "00000000-0000-0000-0000-0000000000bb";
 const SECRET = "private words about this car", RAW = "raw captured words";
 const WIRE = { sanitizeOps: false, sanitizeResources: false };
-interface Seen { method: string; path: string; key: string | null; select: string; sender: string | null }
+interface Seen { method: string; path: string; key: string | null; select: string; body: string; sender: string | null }
 /** A row the caller sent; `open` when everyone reads it too. */
 interface Own { id: string; observed_at: string; kind: string; content_text: string; structured_data: unknown; open: boolean; is_superseded?: boolean }
 // The newest rows of the table, of another car: one everyone reads and one the caller sent. No answer about CAR may hold them.
@@ -38,7 +39,7 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
     const headers = new Headers(i?.headers ?? (input instanceof Request ? input.headers : undefined));
     const json = (d: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(d), { status, headers: { "Content-Type": "application/json", "Content-Range": "0-0/1" } }));
     if (u.host !== "db.test") return json({}, 503);
-    seen.push({ method: i?.method ?? "GET", path: u.pathname, key: headers.get("apikey"), select: u.searchParams.get("select") ?? "", sender: u.searchParams.get("submitted_by_user_id") });
+    seen.push({ method: i?.method ?? "GET", path: u.pathname, key: headers.get("apikey"), select: u.searchParams.get("select") ?? "", body: String(i?.body ?? ""), sender: u.searchParams.get("submitted_by_user_id") });
     const one = headers.get("accept")?.includes("vnd.pgrst.object");
     const rows = (row: unknown) => json(one ? row : [row]);
     // The observations as PostgREST answers for them: the rows the key may read, by the filters and in the order of the request, at most 1,000 an answer. A
@@ -74,10 +75,11 @@ async function call(name: string, path: string, isPublic: boolean, init: Request
       case "/rest/v1/api_usage_logs": return json(null, 201);
       case "/rest/v1/rpc/find_vehicle_by_vin": return json(CAR);
       case "/rest/v1/rpc/vehicle_user_has_access": return json(false);
-      case "/rest/v1/rpc/text_redact_contact": return json("masked");
-      case "/rest/v1/rpc/jsonb_redact_contact":
-        return json(JSON.parse(String(i?.body)).p_j.map((x: unknown) => x && { note: "masked data" }));
-      case "/rest/v1/comment_discoveries": case "/rest/v1/description_discoveries": return rows({ raw_extraction: { note: RAW } });
+      case "/rest/v1/rpc/public_words_read":
+        // deno-lint-ignore no-explicit-any
+        return json(JSON.parse(String(i?.body)).p_items.map((x: any) => x.words && (typeof x.words === "string" ? "masked" : { note: "masked data" })));
+      case "/rest/v1/comment_discoveries": return rows({ id: COMMENTS, raw_extraction: { note: RAW } });
+      case "/rest/v1/description_discoveries": return rows({ id: WORDS, raw_extraction: { note: RAW } });
       case "/rest/v1/vehicles":
         return rows({ id: CAR, vin: VIN, year: 2003, make: "Honda", model: "Accord", description: SECRET, is_public: isPublic, deleted_at: null, merged_into_vehicle_id: null, owner_id: OTHER, user_id: null, uploaded_by: null, created_by_user_id: null });
       case "/rest/v1/auction_comments": return i?.method === "HEAD" ? json(null) : rows({ id: SIGNAL, comment_text: { note: RAW } });
@@ -193,11 +195,16 @@ Deno.test("the caller's own rows follow the kind, the limit, the page and the su
 });
 Deno.test("a read that fails is said, never an answer with the rest", WIRE, async () => {
   for (const failing of ["everyone's", "own", "open ones"] as const) {
-    for (const [name, path] of [["events", `?vin=${VIN}`], ["observations", `?vehicle_id=${CAR}`], ["vehicle-history", `/${VIN}`], ["vin-lookup", `/${VIN}`]]) {
+    for (const [name, path] of [["events", `?vin=${VIN}`], ["observations", `?vehicle_id=${CAR}`], ["vehicle-history", `/${VIN}`]]) {
       const r = await call(name, path, true, {}, OWN, 1, failing);
       if (r.status !== 500 || !JSON.stringify(JSON.parse(r.text)).includes("the read failed") || r.text.includes("mine")) throw new Error(`${name}, ${failing} read down: ${r.status} ${r.text.slice(0, 300)}`);
     }
+    // A VIN lookup is the whole car: it answers with the rest and says, by null, that its observations are not known. Never none, never a part.
+    const r = await call("vin-lookup", `/${VIN}`, true, {}, OWN, 1, failing), { data } = JSON.parse(r.text);
+    if (r.status !== 200 || data.make !== "Honda" || data.counts.observations !== null || data.intelligence.observations !== null || r.text.includes("mine")) throw new Error(`vin-lookup, ${failing} read down: ${r.status} ${r.text.slice(0, 600)}`);
   }
+  const none = JSON.parse((await call("vin-lookup", `/${VIN}`, true, {}, [], 0)).text).data;
+  if (none.counts.observations !== 0 || JSON.stringify(none.intelligence.observations) !== "{}") throw new Error(`a car without observations: ${JSON.stringify(none).slice(0, 400)}`);
 });
 Deno.test("pages hold their size and each row once, however many a person sent about a car that is not theirs", WIRE, async () => {
   const id = (i: number) => `${String(i).padStart(8, "0")}-0000-4000-8000-000000000000`;
@@ -220,14 +227,26 @@ Deno.test("pages hold their size and each row once, however many a person sent a
     if (got.length !== want.length || new Set(got).size !== want.length || want.some((w) => !got.includes(w))) throw new Error(`${name} hands out ${got.length} rows, ${new Set(got).size} different, of ${want.length}`);
   }
 });
-Deno.test("a public car's description is masked in a VIN lookup", WIRE, async () => {
-  const r = await call("vin-lookup", `/${VIN}`, true);
-  if (JSON.parse(r.text).data.description !== "masked") throw new Error(r.text.slice(0, 300));
+Deno.test("a public car's description is the database's answer in a VIN lookup and in the car's own record, and a private car's is not told", WIRE, async () => {
+  for (const [name, path] of [["vin-lookup", `/${VIN}`], ["vehicles", `/${CAR}`]]) {
+    const r = await call(name, path, true);
+    if (r.status !== 200 || JSON.parse(r.text).data.description !== "masked") throw new Error(`${name}: ${r.status} ${r.text.slice(0, 300)}`);
+  }
+  const r = await call("vehicles", `/${CAR}`, false);
+  if (r.status !== 403 || r.text.includes(SECRET) || r.text.includes("Accord")) throw new Error(`${r.status} ${r.text.slice(0, 300)}`);
 });
-Deno.test("captured data is masked for a stranger in every endpoint that returns it", WIRE, async () => {
-  for (const [name, path, times] of [["vehicle-history", `/${VIN}`, 1], ["observations", `?vehicle_id=${CAR}`, 1], ["events", `?vin=${VIN}`, 1], ["vin-lookup", `/${VIN}`, 3], ["vehicle-auction", `/${VIN}`, 2]] as const) {
+Deno.test("a stranger gets the database's answer in every endpoint that returns captured words, asked once and with the row they stand in", WIRE, async () => {
+  const row = `vehicle_observations ${SIGNAL}`, car = `vehicles ${CAR}`, comments = `comment_discoveries ${COMMENTS}`, words = `description_discoveries ${WORDS}`;
+  for (const [name, path, times, named] of [
+    ["vehicle-history", `/${VIN}`, 1, [row]], ["observations", `?vehicle_id=${CAR}`, 1, [row]], ["events", `?vin=${VIN}`, 1, [row]],
+    ["vin-lookup", `/${VIN}`, 3, [car, comments, words, row]], ["vehicle-auction", `/${VIN}`, 2, [comments, `auction_comments ${SIGNAL}`]], ["vehicles", `/${CAR}`, 0, [car]],
+  ] as const) {
     const r = await call(name, path, true);
     if (r.status !== 200 || r.text.includes(RAW) || r.text.split("masked data").length - 1 !== times) throw new Error(`${name}: ${r.status} ${r.text.slice(0, 600)}`);
-    if (r.seen.filter((s) => s.path.endsWith("jsonb_redact_contact")).length !== 1) throw new Error(`${name} did not mask in one call`);
+    const asked = r.seen.filter((s) => s.path.endsWith("/public_words_read"));
+    if (asked.length !== 1 || asked[0].key !== SERVICE) throw new Error(`${name} did not ask once with the service key`);
+    // deno-lint-ignore no-explicit-any
+    const rows = JSON.parse(asked[0].body).p_items.map((i: any) => `${i.relation} ${i.id}`);
+    if (rows.join() !== named.join()) throw new Error(`${name} named ${rows}`);
   }
 });

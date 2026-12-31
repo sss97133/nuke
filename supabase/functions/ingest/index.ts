@@ -1942,7 +1942,7 @@ async function ingestOne(input: IngestInput, userId: string | null, signedIn: bo
         source: "facebook-saved",
         discovery_source: "facebook-saved",
         status: isSold ? "sold" : "discovered",
-        auction_status: isSold ? "ended" : null,
+        ...(isSold ? { auction_status: "ended" } : {}),   // a save says nothing about an auction: null would empty the stored state
         is_for_sale: !isSold,
       };
       if (input.seller_name) {

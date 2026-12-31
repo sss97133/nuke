@@ -39,6 +39,7 @@ function keeper() {
   const kept: Row[] = [];
   return { kept, keep: ((_: unknown, i: Row) => { kept.push(i); return Promise.resolve({ status: "retained", snapshot_id: "s", html_sha256: "h", fetched_at: "" }); }) as any }; // deno-lint-ignore-line no-explicit-any
 }
+const noPause = () => Promise.resolve();
 // the lots close 2026-12-31 19:00-19:10Z: the reader runs at the time the page was saved
 async function at<T>(ms: number, run: () => Promise<T>): Promise<T> {
   const real = Date.now;
@@ -64,12 +65,12 @@ Deno.test("Hagerty page: a closed lot is left out, a lot without a link is count
   assertEquals(parseHagertyBoard(PAGE.replace("marketplaceExplore", "somethingElse"), NOW), null);
 });
 
-Deno.test("page 2 is asked for only while page 1 is full, each once and under our own name", async () => {
+Deno.test("the next page is asked for only while a page is full, each once and under our own name", async () => {
   const one = pages({ html: LAST, statusCode: 200 });
-  const r1 = await at(NOW, () => syncHagerty(db().client, true, one.get, keeper().keep));
+  const r1 = await at(NOW, () => syncHagerty(db().client, true, one.get, keeper().keep, noPause));
   assertEquals([one.asked.map((a) => a.url), r1.truncated, r1.auctions.length], [["https://www.hagerty.com/marketplace/search"], false, 2]);
   const two = pages({ html: PAGE, statusCode: 200 }, { html: LAST, statusCode: 200 });
-  const r2 = await at(NOW, () => syncHagerty(db().client, true, two.get, keeper().keep));
+  const r2 = await at(NOW, () => syncHagerty(db().client, true, two.get, keeper().keep, noPause));
   assertEquals(two.asked, [
     { url: "https://www.hagerty.com/marketplace/search", options: { publicOnly: true, timeout: 10_000 } },
     { url: "https://www.hagerty.com/marketplace/search?page=2", options: { publicOnly: true, timeout: 10_000 } },
@@ -77,12 +78,67 @@ Deno.test("page 2 is asked for only while page 1 is full, each once and under ou
   assertEquals(r2.truncated, false);
 });
 
-Deno.test("two full pages, or a failed page 2, are an incomplete board: it ends nothing", async () => {
-  const full = pages({ html: PAGE, statusCode: 200 }, { html: PAGE, statusCode: 200 });
-  assertEquals((await at(NOW, () => syncHagerty(db().client, true, full.get, keeper().keep))).truncated, true);
-  const cut = pages({ html: PAGE, statusCode: 200 }, { html: null, error: "HTTP 500", statusCode: 500 }, { html: null, error: "HTTP 500", statusCode: 500 });
-  const r = await at(NOW, () => syncHagerty(db().client, true, cut.get, keeper().keep));
-  assertEquals([r.error, r.truncated, r.auctions.length, r.write_errors], [null, true, 3, ["Hagerty search page 2: HTTP 500"]]);
+// One search page: `auctions` open lots from number `from`, then `classifieds`; `total` is the page's count of everything for sale.
+function made(from: number, auctions: number, classifieds = 0, total = 1074) {
+  const state: Row = {}, edges: Row[] = [];
+  let links = "";
+  for (let i = 0; i < auctions + classifieds; i++) {
+    const id = `lot-${from + i}`, type = i < auctions ? "AuctionVehicleSearchNode" : "ListingVehicleSearchNode";
+    state[`${type}:${id}`] = { __typename: type, id, year: "1970", make: "Ford", model: "Mustang", auctionTitle: id, status: "ACTIVE",
+      endDateTime: "2027-01-08T19:00:00.000Z", currentHighestBid: { amount: 100000 }, successfulBidCount: 3, hasReserve: true };
+    edges.push({ node: { __ref: `${type}:${id}` } });
+    links += `<a href="/marketplace/auction/1970-Ford-Mustang/${id}">lot</a>`;
+  }
+  state.ROOT_QUERY = { marketplaceSearch: { search: { "marketplaceExplore:{}": { "paginated:{}": { totalCount: total, edges } } } } };
+  return { html: `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { __APOLLO_STATE__: state } } })}</script>${links}`, statusCode: 200 };
+}
+const read = (p: ReturnType<typeof pages>, now = NOW) => at(now, () => syncHagerty(db().client, true, p.get, keeper().keep, noPause));
+
+Deno.test("the board is read until a page holds more than auctions, or nothing: 33, 66, 67 and 108 lots, each complete", async () => {
+  for (const lots of [33, 66, 67, 108]) {
+    const auctions = (i: number) => Math.max(0, Math.min(33, lots - i * 33)), last = Math.floor(lots / 33) + 1;
+    const mixed = pages(...Array.from({ length: last }, (_, i) => made(i * 33, auctions(i), 33 - auctions(i))));
+    const bare = pages(...Array.from({ length: Math.ceil(lots / 33) + 1 }, (_, i) => made(i * 33, auctions(i)))); // no classifieds: an empty page is the end
+    for (const p of [mixed, bare]) {
+      const r = await read(p);
+      assertEquals([r.auctions.length, r.truncated, r.state, r.error, r.write_errors], [lots, false, undefined, null, []], `${lots} lots`);
+    }
+    assertEquals([mixed.asked.length, bare.asked.length], [last, Math.ceil(lots / 33) + 1]);
+  }
+});
+
+Deno.test("one pause before each further page, none before the first", async () => {
+  const steps: string[] = [], p = pages(made(0, 33), made(33, 33), made(66, 1, 32));
+  await at(NOW, () => syncHagerty(db().client, true, ((u: string, o: unknown) => (steps.push("page"), p.get(u, o))) as any, keeper().keep, // deno-lint-ignore-line no-explicit-any
+    () => (steps.push("pause"), Promise.resolve())));
+  assertEquals(steps, ["page", "pause", "page", "pause", "page"]);
+});
+
+Deno.test("six full pages, or no time for the next one, are an incomplete board that says so", async () => {
+  const six = pages(...Array.from({ length: 7 }, (_, i) => made(i * 33, 33)));
+  const r = await read(six);
+  assertEquals([r.auctions.length, six.asked.length, r.truncated, r.state], [198, 6, true, "incomplete: more auctions after page 6, not read"]);
+  let clock = NOW;
+  const slow = pages(made(0, 33), made(33, 33), made(66, 1, 32));
+  const real = Date.now;
+  Date.now = () => clock;
+  try {
+    const s = await syncHagerty(db().client, true, ((u: string, o: unknown) => (clock += 16_000, slow.get(u, o))) as any, keeper().keep, noPause); // deno-lint-ignore-line no-explicit-any
+    assertEquals([slow.asked.length, s.auctions.length, s.truncated, s.state], [2, 66, true, "incomplete: more auctions after page 2, not read"]);
+  } finally { Date.now = real; }
+});
+
+Deno.test("a first page without places is no board; a list that moved, a lot without a link or a failed page is an incomplete one", async () => {
+  assertEquals((await read(pages(made(0, 0)))).error, "Hagerty search page 1: not in the shape read here");
+  const moved = await read(pages(made(0, 33), made(34, 5, 28, 1073)));
+  assertEquals([moved.auctions.length, moved.truncated, moved.state], [38, true, "incomplete: the list changed while its pages were read"]);
+  const bare = made(0, 3, 30);
+  const unread = await read(pages({ ...bare, html: bare.html.replace(/<a href="[^"]+lot-1">lot<\/a>/, "") }));
+  assertEquals([unread.auctions.length, unread.truncated, unread.state], [2, true, "incomplete: 1 lots without a link or close"]);
+  const no = { html: null, error: "HTTP 500", statusCode: 500 };
+  const cut = await read(pages({ html: PAGE, statusCode: 200 }, no, no));
+  assertEquals([cut.error, cut.truncated, cut.auctions.length, cut.write_errors, cut.state],
+    [null, true, 3, ["Hagerty search page 2: HTTP 500"], "incomplete: Hagerty search page 2: HTTP 500"]);
 });
 
 // The three readers as they ask: the board, and the feed and the lot importer through hagertyArchivePage.
@@ -91,7 +147,7 @@ const SEARCH = "https://www.hagerty.com/marketplace/search";
 const READERS: Record<string, (client: unknown, ...answers: Answer[]) => Promise<{ stop: string | null; asked: { url: string; options: unknown }[] }>> = {
   board: async (client, ...answers) => {
     const p = pages(...answers);
-    return { stop: (await syncHagerty(client, true, p.get, keeper().keep)).error, asked: p.asked };
+    return { stop: (await syncHagerty(client, true, p.get, keeper().keep, noPause)).error, asked: p.asked };
   },
   feed: async (client, ...answers) => {
     const p = pages(...answers);
@@ -146,10 +202,10 @@ Deno.test("the feed and the importer ask under our own name and never the paid r
 
 Deno.test("a refusal on page 2 stops, and one that lands during the read is not cleared by it", async () => {
   const second = pages({ html: PAGE, statusCode: 200 }, { html: null, error: "HTTP 403", statusCode: 403 });
-  assert((await at(NOW, () => syncHagerty(db().client, true, second.get, keeper().keep))).error!.startsWith("Hagerty refused "));
+  assert((await at(NOW, () => syncHagerty(db().client, true, second.get, keeper().keep, noPause))).error!.startsWith("Hagerty refused "));
   const d = db(), text = `Hagerty refused ${new Date(NOW).toISOString()} (HTTP 403): no request for 24 hours`;
   const during = () => { d.source.last_sync_error = text; return Promise.resolve({ source: "direct" as const, ...OK }); };
-  const r = await at(NOW, () => syncHagerty(d.client, true, during, keeper().keep));
+  const r = await at(NOW, () => syncHagerty(d.client, true, during, keeper().keep, noPause));
   assertEquals([r.error, r.auctions.length], [text, 0]);
 });
 
@@ -163,14 +219,14 @@ Deno.test("a car held by key is claimed, a car held by URL keeps its own, an unk
     { id: "v2", listing_url: `https://www.hagerty.com/marketplace/auction/2008-Chevrolet-Corvette/${VETTE}`, platform_source: "hagerty-marketplace", source_listing_key: null },
   ] });
   const p = pages({ html: PAGE, statusCode: 200 }, { html: LAST, statusCode: 200 });
-  const r = await at(NOW, () => syncHagerty(d.client, true, p.get, keeper().keep));
+  const r = await at(NOW, () => syncHagerty(d.client, true, p.get, keeper().keep, noPause));
   assertEquals(r.auctions.map((a) => [a.external_id, a.schedule_only]), [[JEEP, false], [VETTE, false], [OLDS, true]]);
   assertEquals(d.claims, [{ patch: { listing_url: JEEP_URL, platform_source: "hagerty-marketplace" }, where: [["id", "v1"], ["listing_url", "is", null], ["platform_source", "is", null]] }]);
 });
 
 Deno.test("a claim that matched no row keeps the lot off the vehicles upsert", async () => {
   const d = db({ claimMisses: true, vehicles: [{ id: "v1", listing_url: null, platform_source: null, source_listing_key: `hagerty:${JEEP}` }] });
-  const r = await at(NOW, () => syncHagerty(d.client, true, pages({ html: LAST, statusCode: 200 }).get, keeper().keep));
+  const r = await at(NOW, () => syncHagerty(d.client, true, pages({ html: LAST, statusCode: 200 }).get, keeper().keep, noPause));
   assertEquals(r.auctions.map((a) => a.schedule_only), [true, true]);
 });
 
@@ -181,10 +237,10 @@ Deno.test("only lots that changed are kept, as documents and not as a page", asy
   assertEquals(hagertyChanged(lots, last), []);
   last[1].bid_count--;
   const k = keeper(), quiet = keeper();
-  await at(NOW, () => syncHagerty(db({ last }).client, true, pages({ html: PAGE, statusCode: 200 }, { html: PAGE, statusCode: 200 }).get, k.keep));
+  await at(NOW, () => syncHagerty(db({ last }).client, true, pages({ html: PAGE, statusCode: 200 }, { html: PAGE, statusCode: 200 }).get, k.keep, noPause));
   assertEquals(k.kept.length, 1);
   assertEquals(JSON.parse(k.kept[0].html as string).map((n: Row) => n.id), [VETTE]);
   last[1].bid_count++;
-  await at(NOW, () => syncHagerty(db({ last }).client, true, pages({ html: PAGE, statusCode: 200 }, { html: PAGE, statusCode: 200 }).get, quiet.keep));
+  await at(NOW, () => syncHagerty(db({ last }).client, true, pages({ html: PAGE, statusCode: 200 }, { html: PAGE, statusCode: 200 }).get, quiet.keep, noPause));
   assertEquals(quiet.kept.length, 0);
 });
