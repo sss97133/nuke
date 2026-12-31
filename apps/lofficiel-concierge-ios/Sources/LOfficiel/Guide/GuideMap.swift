@@ -826,6 +826,7 @@ struct GuideMap: View {
             Image(systemName:"water.waves").font(.body.weight(.medium))
                 .frame(width:46,height:46)
                 .glassEffect(.regular.interactive(),in:Circle())
+                .contentShape(Circle())
         }.buttonStyle(.plain)
         .accessibilityLabel("Show all \(charted.count) yacht positions")
         .accessibilityIdentifier("map.allYachts")

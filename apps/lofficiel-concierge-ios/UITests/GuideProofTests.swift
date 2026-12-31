@@ -935,7 +935,10 @@ final class GuideProofTests: XCTestCase {
         guard all.wait(for: \.isHittable, toEqual: true, timeout: 14) else {
             throw XCTSkip("No shareable positions available")
         }
-        all.tap()
+        // The whole circle answers, not just the thin waves drawn in it.
+        XCTAssertGreaterThanOrEqual(all.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(all.frame.height, 44)
+        all.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.14)).tap()
         let scope = app.descendants(matching: .any)["map.yachtCoverage"].firstMatch
         XCTAssertTrue(scope.waitForExistence(timeout: 7))
         XCTAssertTrue(scope.label.contains("Last reports") && scope.label.contains("in 3D"), scope.label)
