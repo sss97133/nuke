@@ -7,6 +7,7 @@ import { isAuctionPresentation, hasFreshAuctionFeed, AUCTION_FEED_FRESH_MS } fro
 import type { ContributionDay } from './useContributionDays';
 import { auctionDiscussionUrl } from './auctionDiscussion';
 import { publicSourceName } from '../../lib/publicCopy';
+import { formatRecordedBid } from '../../utils/currency';
 import { recordedSaleDay } from './HeaderPriceClaim';
 import type { Claim } from '../../kit';
 
@@ -75,16 +76,16 @@ export function ClassifiedEvidence({ offer, link = false }: { offer: Offer; link
   const local = (at: string) => new Date(at).toLocaleString('en-US', {
     month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
   });
-  const units = offer.reports.filter(r => r.unitObservation).length;
+  const units = [...new Set(offer.reports.flatMap(r => r.unit ?? []))].join(', ');
   return <section className="vp-ask-history" aria-label="Craigslist price history">
     <strong>Craigslist · {offer.post}</strong>
     <p>{offer.removed ? 'The ad was gone when checked on' : 'Ad seen on'} <time dateTime={offer.checked}>{local(offer.checked)}</time>.
       {offer.removed && ' Sale outcome unknown.'}</p>
-    <p>Asking prices when observed · {units === 0 ? 'Currency unrecorded'
-      : units === offer.reports.length ? 'USD' : '$ marks USD. Other amounts have no recorded currency.'}</p>
+    <p>Asking prices when observed · {!units ? 'Currency unrecorded'
+      : offer.reports.every(r => r.unit) ? units : `${units} where marked. Other amounts have no recorded currency.`}</p>
     <ol>{offer.reports.map(r => <li key={r.id}>
       <time dateTime={r.at}>{local(r.at)}</time>
-      <strong>{r.unitObservation && '$'}{r.amount.toLocaleString('en-US')}</strong>
+      <strong>{formatRecordedBid(r.amount, r.unit)}</strong>
     </li>)}</ol>
     {link && <a className="vp-header-history" href={offer.url} target="_blank" rel="noopener noreferrer">
       {offer.removed ? 'Original link · removed' : 'View on Craigslist'} ↗

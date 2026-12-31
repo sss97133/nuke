@@ -7,6 +7,7 @@ import { listingDescriptionsFromSpecs, listingDescriptionText, orderListingRepor
 import { CollapsibleWidget } from '../ui/CollapsibleWidget';
 import { Text } from '../../kit/Text';
 import { decodeHtmlEntities } from '../../utils/htmlEntities';
+import { formatRecordedBid } from '../../utils/currency';
 
 function focusCitation(node: HTMLElement) {
   node.focus({ preventScroll: true });
@@ -351,7 +352,7 @@ export const VehicleDescriptionCard: React.FC<VehicleDescriptionCardProps> = ({
                 <summary ref={target === entry ? anchor : null}>
                   {report ? <>
                     <Text role="label">{primary ? (offer?.removed ? 'Ad before removal' : 'Ad text') : 'Earlier ad text'} · Craigslist</Text>
-                    <Text as="div" role="caption">Ask {report.unitObservation && '$'}{report.amount.toLocaleString('en-US')} · <time dateTime={report.at}>
+                    <Text as="div" role="caption">Ask {formatRecordedBid(report.amount, report.unit)} · <time dateTime={report.at}>
                       {new Date(report.at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })}
                     </time></Text>
                   </> : <Text role="label">{entry.extraction_method === 'retained_listing_property_projection_v1'

@@ -221,7 +221,7 @@ it.each([true, false])('shows USD only for a dated ask with its own unit receipt
   head.priceLabel = removed ? 'Last ask' : 'Asking';
   Object.assign(form.reports[0], { unit: 'USD', unit_observation_id: proof });
   const result = classifiedAsk(fixture.read, { id: car, listing_url: form.url });
-  expect(result?.reports.map(r => r.unitObservation)).toEqual([proof, null]);
+  expect(result?.reports.map(r => r.unit)).toEqual(['USD', null]);
   expect(result?.removed).toBe(removed);
   await render();
   expect(host.querySelector('.vp-header-sticky')?.textContent).toContain('$4,000');
@@ -239,7 +239,7 @@ it('requires a separate currency receipt on each dollar amount, including in the
   const unit = { unit: 'USD', unit_observation_id: proof };
   const [first, earlier] = form.reports;
   head.header_form = { ...form, reports: [first, { ...earlier, ...unit }] };
-  expect(classifiedAsk(fixture.read, subject)?.reports.map(r => r.unitObservation)).toEqual([null, proof]);
+  expect(classifiedAsk(fixture.read, subject)?.reports.map(r => r.unit)).toEqual([null, 'USD']);
   head.price!.unit = 'USD';
   head.priceLabel = 'Asking';
   expect(classifiedAsk(fixture.read, subject)).toBeNull();
@@ -252,6 +252,34 @@ it('requires a separate currency receipt on each dollar amount, including in the
   expect(classifiedAsk(fixture.read, subject)).toBeNull();
   head.header_form = { ...form, reports: [{ ...first, ...unit }, earlier] };
   head.priceLabel = 'Asking · currency unrecorded';
+  expect(classifiedAsk(fixture.read, subject)).toBeNull();
+});
+
+it.each([['USD', '$4,000'], ['CAD', 'CAD 4,000']])('shows an ask in the %s its own ad states, and no older price in it', async (unit, shown) => {
+  const { car, head, form } = classifiedFixture(false);
+  const subject = { id: car, listing_url: form.url };
+  const [first, earlier] = form.reports;
+  const stated = { unit, unit_event_id: form.event_id };
+  head.price!.unit = unit;
+  head.priceLabel = 'Asking';
+  head.header_form = { ...form, reports: [{ ...first, ...stated }, earlier] };
+  expect(classifiedAsk(fixture.read, subject)?.reports.map(r => r.unit)).toEqual([unit, null]);
+  await render();
+  expect(host.querySelector('.vp-header-sticky')?.textContent).toContain('Asking' + shown);
+  expect(host.querySelector('.vp-header-sticky')?.textContent).not.toContain('unrecorded');
+  await openPrice();
+  const panel = document.body.querySelector('.vp-ask-history')!;
+  expect(Array.from(panel.querySelectorAll('li strong')).map(el => el.textContent)).toEqual([shown, '6,500']);
+  expect(panel.textContent).toContain(`${unit} where marked. Other amounts have no recorded currency.`);
+  // Another ad, no ad, two proofs, two quotes in the name of one ad, or a headline in another unit.
+  for (const reports of [[{ ...first, ...stated, unit_event_id: car }, earlier], [{ ...first, unit }, earlier],
+    [{ ...first, ...stated, unit: 'US$' }, earlier], [{ ...first, ...stated, unit_observation_id: car }, earlier],
+    [{ ...first, ...stated }, { ...earlier, ...stated }], [first, { ...earlier, ...stated }]]) {
+    head.header_form = { ...form, reports };
+    expect(classifiedAsk(fixture.read, subject)).toBeNull();
+  }
+  head.header_form = { ...form, reports: [{ ...first, ...stated }, earlier] };
+  head.price!.unit = 'GBP';
   expect(classifiedAsk(fixture.read, subject)).toBeNull();
 });
 

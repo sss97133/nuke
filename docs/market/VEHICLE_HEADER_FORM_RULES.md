@@ -28,6 +28,11 @@ header's auction line comes from `vehicle_open_lot(vehicle_id)`, which answers f
 rule and with nothing when that car has no open lot there. It fills the existing line. It is no second card and
 chooses no `header_form`. `open-lot-same-on-page-and-board` in `done_checks` compares page and board every day.
 
+An ask's currency (since `20261231235940`): the amount of a classified ad has the currency its own record states
+(`vehicle_events.currency_code` of this car's newest ad on this site at exactly this amount), or none, and then the label
+says so. No rule gives a whole site a currency: the feeds follow cities in other countries too. In an ad's price history
+the record speaks for the quote filed under it, never for an older one.
+
 ## Rules
 
 | Evidence situation | Existing header's form | Supported interpretation |
