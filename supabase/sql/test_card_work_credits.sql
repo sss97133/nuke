@@ -100,7 +100,13 @@ create function public.open_requirements_read(p_after uuid, p_limit integer, p_k
  else '{"next_after":null,"rows":[
   {"requirement_id":"t3","area_band":{"state":"nv"},"capability_keys":[{"key":"welding_tig"}]},
   {"requirement_id":"t4","area_band":{},"capability_keys":[{"key":"glass"}]},{"requirement_id":"t5","capability_keys":[]}]}'::jsonb end $f$;
+\ir ../migrations/20261215204500_reference_citations.sql
 \ir ../migrations/20261231235930_card_work_credits.sql
+do $$ begin
+ assert (select status='enforced' and citation_column='basis' from reference_table_registry where table_name='trade_card_rules'),'rules table registered on its basis';
+ assert not exists(select 1 from reference_table_registry_violations() where table_name='trade_card_rules'),'no citation violation';
+ raise notice 'CITED OK';
+end $$;
 \set ON_ERROR_STOP 1
 insert into profiles values('00000000-0000-0000-0000-0000000000a1','sky',true,'nv'),('00000000-0000-0000-0000-0000000000a2','shy',false,'CA');
 insert into actors values('00000000-0000-0000-0000-0000000000b1','individual','S'),('00000000-0000-0000-0000-0000000000b2','upholsterer','E'),('00000000-0000-0000-0000-0000000000b3','painter','T');

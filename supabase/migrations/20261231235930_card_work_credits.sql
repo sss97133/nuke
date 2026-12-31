@@ -138,6 +138,7 @@ CREATE TABLE public.trade_card_rules (
   rule_key text PRIMARY KEY CHECK (btrim(rule_key) <> ''),
   value numeric NOT NULL CHECK (value >= 0),
   rule text NOT NULL CHECK (btrim(rule) <> ''),
+  basis text NOT NULL CHECK (btrim(basis) <> ''),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.trade_card_rules ENABLE ROW LEVEL SECURITY;
@@ -146,11 +147,14 @@ GRANT SELECT ON public.trade_card_rules TO anon, authenticated, service_role;
 CREATE POLICY published_trade_card_rules ON public.trade_card_rules FOR SELECT USING (true);
 COMMENT ON TABLE public.trade_card_rules IS
   'Thresholds that turn a person''s standing in a trade into a card (grain: rule). Read by trade_standings. First values, set 2026-12-31 before any field of workers exists; retune when one does.';
-INSERT INTO public.trade_card_rules (rule_key, value, rule) VALUES
+INSERT INTO public.trade_card_rules (rule_key, value, rule, basis)
+SELECT k, v, t, 'First value, chosen 2026-12-31 before any field of ranked workers exists. No measurement behind it; retune from trade_standings.'
+FROM (VALUES
   ('min_direct', 1, 'A person is ranked in a skill only with this many direct proofs: work accepted or signed by an accountable party. Their own word and photos alone do not rank.'),
   ('intro_state_max_people', 3, 'A ranked person whose state holds at most this many ranked people in the skill is scarce there and earns an introduction in that region. The rookie mark itself is set by the first print, not here.'),
   ('billing_min_people', 20, 'Nobody has top billing in a skill until this many people are ranked in it nationally.'),
-  ('billing_top_share', 0.1, 'Top billing is this share of the people ranked nationally in the skill.');
+  ('billing_top_share', 0.1, 'Top billing is this share of the people ranked nationally in the skill.')) AS first_values(k, v, t);
+SELECT public.register_reference_table('trade_card_rules', 'enforced', 'policy', 'basis');
 
 CREATE FUNCTION public.trade_standings(p_capability text DEFAULT NULL, p_actor_id uuid DEFAULT NULL)
 RETURNS TABLE(capability_type text, actor_id uuid, handle text, state text, direct_count integer, corroborating_count integer,
