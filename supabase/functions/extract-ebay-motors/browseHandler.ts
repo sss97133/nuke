@@ -67,6 +67,11 @@ export async function handleBrowse(supabase: any, body: any): Promise<Response> 
       }
       case "revisit": {
         const rep = await revisit(supabase, client, { max: body.max });
+        // cron only knows the request was sent; ebay_revisit_watch() reads what the run settled from this row
+        const run = { at: new Date().toISOString(), stopped: rep.stopped, calls: rep.calls, ended: rep.landed, renewed: rep.renewed ?? 0, repriced: rep.ingest_matched,
+          errors: rep.errors.length, first_error: rep.errors[0] ?? null };
+        const kept = await supabase.from("system_state").upsert({ key: "ebay_revisit_last_run", value: run, updated_at: run.at }, { onConflict: "key" });
+        if (kept.error) { rep.ok = false; rep.errors.push(`run record: ${kept.error.message}`); }
         return json(rep, rep.ok ? 200 : 500);
       }
       case "auctions": {         // open auctions -> the live board (browseAuctions.ts); cron ebay-motors-auctions / -pass
