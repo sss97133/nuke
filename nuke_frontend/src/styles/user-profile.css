@@ -77,8 +77,14 @@
   color: var(--text);
 }
 /* The page stays light in the dark theme, so its links and danger buttons keep the light theme's colours: the dark
-   ones read 2.4:1 and 1.9:1 on this white. */
-html[data-theme="dark"] .user-profile-page { --accent: #0066cc; --link: #0066cc; --error-dark: #b91c1c; }
+   ones read 2.4:1 and 1.9:1 on this white. The older names (toolbox, receipts, library, merge) were worked out on
+   <html> and stay dark in here unless the page names them again: its dark words would stand on dark panels. */
+html[data-theme="dark"] .user-profile-page {
+  --accent: #0066cc; --link: #0066cc; --error-dark: #b91c1c;
+  --white: var(--up-surface); --grey-50: var(--up-row-alt); --grey-100: var(--up-bg); --grey-200: var(--up-bg);
+  --grey-300: var(--up-ghost); --grey-800: var(--up-ink); --border-light: var(--border); --border-medium: var(--border);
+  --primary: var(--accent);
+}
 
 /* ─── User Header ─── */
 .up-header {

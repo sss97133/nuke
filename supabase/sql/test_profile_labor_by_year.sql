@@ -1,5 +1,5 @@
 -- Empty disposable PG17 only: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_labor_by_year -f this-file.sql
--- Contract for 20261231151500_profile_labor_by_year.sql, on top of the contract of the days a person worked. Synthetic rows only.
+-- Contract for 20261231153700_profile_labor_by_year.sql, on top of the contract of the days a person worked. Synthetic rows only.
 --   * a row a year in each bucket, oldest first, and the years add up to the bucket's own totals;
 --   * a visit over New Year counts once, in the year it ended where the car was; a year whose sessions have no length says so, not zero;
 --   * everything else in the answer stays as it was, for a visitor and for the person; a visitor still gets no ids; the same people may call it;
@@ -21,8 +21,8 @@ RESET ROLE; SELECT pg_temp.sign_in(1); SET ROLE authenticated;
 SELECT public.profile_labor_read_v1(pg_temp.k(1)) AS own_before \gset
 RESET ROLE;
 
-\ir ../migrations/20261231151500_profile_labor_by_year.sql
-\ir ../migrations/20261231151500_profile_labor_by_year.sql
+\ir ../migrations/20261231153700_profile_labor_by_year.sql
+\ir ../migrations/20261231153700_profile_labor_by_year.sql
 SELECT pg_temp.ok('the same people may call it, as before, and it still only reads', (SELECT p.proacl::text = w.acl AND p.prosecdef = w.prosecdef AND p.provolatile = w.provolatile AND p.proconfig = w.proconfig
   FROM pg_proc p, _as_was w WHERE p.proname = 'profile_labor_read_v1'));
 
@@ -43,12 +43,12 @@ SELECT pg_temp.ok('a year nobody timed says so', (SELECT sessions = 1 AND minute
 
 CREATE OR REPLACE FUNCTION public.profile_labor_read_v1(p_user_id uuid) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS 'SELECT NULL::jsonb';
 \set ON_ERROR_STOP off
-\ir ../migrations/20261231151500_profile_labor_by_year.sql
+\ir ../migrations/20261231153700_profile_labor_by_year.sql
 ROLLBACK;
 \set ON_ERROR_STOP on
 SELECT pg_temp.ok('it stops at a reader somebody else changed', (SELECT prosrc = 'SELECT NULL::jsonb' FROM pg_proc WHERE proname = 'profile_labor_read_v1'));
-\ir ../rollbacks/20261231151500_profile_labor_by_year_down.sql
+\ir ../rollbacks/20261231153700_profile_labor_by_year_down.sql
 SELECT pg_temp.ok('the undo gives back the body, the note and the grants', (SELECT md5(p.prosrc) = w.body AND obj_description(p.oid, 'pg_proc') IS NOT DISTINCT FROM coalesce(w.note, obj_description(p.oid, 'pg_proc')) AND p.proacl::text = w.acl
   FROM pg_proc p, _as_was w WHERE p.proname = 'profile_labor_read_v1'));
-\ir ../migrations/20261231151500_profile_labor_by_year.sql
+\ir ../migrations/20261231153700_profile_labor_by_year.sql
 SELECT pg_temp.ok('done', (SELECT md5(prosrc) = '1c300fa778e727ebbf26f0eaa46c969f' FROM pg_proc WHERE proname = 'profile_labor_read_v1'));

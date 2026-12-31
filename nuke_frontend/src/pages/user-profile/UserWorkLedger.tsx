@@ -19,6 +19,7 @@ interface LaborBasis {
   last_day: string | null;
   sessions_without_duration: number;
   by_year?: LaborYear[] | null;
+  by_status?: Record<string, { sessions: number; minutes: number }> | null;
 }
 interface LaborRead { inferred: LaborBasis | null; owner_confirmed: LaborBasis | null; as_of: string | null; rule: string }
 
@@ -124,7 +125,7 @@ const UserWorkLedger: React.FC<{ userId: string; isOwnProfile: boolean }> = ({ u
     coverage={{ n: main.sessions - main.sessions_without_duration, of: main.sessions, grain: 'sessions timed', as_of: read.as_of ?? undefined }}>
     {inferred && <>
       {inferred.hours != null && <Text role="figure" as="div">{hours(inferred.hours)} inferred</Text>}
-      <Text role="body" as="div">{[plural(inferred.sessions, 'session'), plural(inferred.vehicles, 'vehicle'),
+      <Text role="body" as="div">{[`${plural(inferred.sessions, 'session')} on ${plural(inferred.vehicles, 'vehicle')}`,
         inferred.last_day ? `last ${day(inferred.last_day)}` : null].filter(Boolean).join(' · ')}</Text>
     </>}
     {confirmedLine && <Text role={inferred ? 'caption' : 'body'} as="div">{confirmedLine}</Text>}
@@ -133,6 +134,8 @@ const UserWorkLedger: React.FC<{ userId: string; isOwnProfile: boolean }> = ({ u
     <details className="up-how">
       <summary><Text role="label">How this is computed</Text></summary>
       <Text role="caption" as="p">{read.rule}</Text>
+      {Object.entries(main.by_status ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([status, s]) =>
+        <Row key={status} label={status.replace(/_/g, ' ')} role="caption">{`${plural(s.sessions, 'session')} · ${hours(s.minutes / 60)}`}</Row>)}
     </details>
   </Section>;
 };

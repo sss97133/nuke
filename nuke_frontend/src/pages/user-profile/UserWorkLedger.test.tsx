@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const basis = (over = {}) => ({ sessions: 60, hours: 1204.6, vehicles: 12, last_day: '2026-12-02', sessions_without_duration: 20,
+  by_status: { derived: { sessions: 40, minutes: 1200 }, auto_inferred: { sessions: 20, minutes: 90 } },
   by_year: [{ year: 2023, sessions: 40, minutes: 570, vehicles: 9 }, { year: 2026, sessions: 20, minutes: null, vehicles: 1 }], ...over });
 const answer = (over = {}) => ({ inferred: basis(), owner_confirmed: basis({ sessions: 1, hours: 1.4, vehicles: 1, sessions_without_duration: 0, by_year: [] }),
   as_of: '2026-12-31', rule: 'The rule, in the reader\'s own words.', ...over });
@@ -39,10 +40,10 @@ describe('Builder history', () => {
     expect(db.tables).toEqual([]);
     const text = container.textContent ?? '';
     expect(text).toContain('1,205h inferred');
-    expect(text).toContain('60 sessions · 12 vehicles · last Dec 2, 2026');
+    expect(text).toContain('60 sessions on 12 vehicles · last Dec 2, 2026');
     expect(text).toContain('1.4h owner-confirmed · 1 session');
     expect(text).toContain('40 of 60 sessions timed');
-    expect(text).toContain('The rule, in the reader\'s own words.');
+    expect(text).toContain('The rule, in the reader\'s own words.auto inferred20 sessions · 1.5hderived40 sessions · 20h');
     expect(text).not.toContain('Recorded cost');
   });
 
