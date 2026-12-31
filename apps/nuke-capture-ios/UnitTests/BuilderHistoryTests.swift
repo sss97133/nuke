@@ -1,7 +1,7 @@
 // BuilderHistoryTests.swift — the builder history rows say what the read functions computed, no more.
 //
-// Fixtures mirror the readers' prod payloads for the owner on 2026-11-12 (profile_labor_read_v1,
-// profile_money_read_v1 with evidence ids stripped) and a synthetic vehicle list in the reader's shape.
+// Fixtures have the readers' shape (profile_labor_read_v1, profile_money_read_v1, profile_vehicle_relationships_read_v1).
+// Every amount in them is invented: this repository is public.
 
 import XCTest
 @testable import NukeCapture
@@ -27,11 +27,23 @@ final class BuilderHistoryTests: XCTestCase {
         let r = try decode(LaborRead.self, labor)
         let headline = try XCTUnwrap(LaborCopy.inferredHeadline(r))
         XCTAssertEqual(headline, "\(1445.formatted())h inferred")
-        XCTAssertEqual(LaborCopy.inferredDetail(r), "\(1910.formatted()) sessions · 111 vehicles · last 2026-06-20")
+        XCTAssertEqual(LaborCopy.inferredDetail(r), "\(1910.formatted()) sessions on 111 vehicles · last 2026-06-20")
         let own = try XCTUnwrap(LaborCopy.confirmedLine(r, isOwn: true))
         XCTAssertEqual(own, "\(LaborCopy.hours(1.4)) confirmed by you · 4 sessions")
         XCTAssertEqual(LaborCopy.confirmedLine(r, isOwn: false), "\(LaborCopy.hours(1.4)) owner-confirmed · 4 sessions")
         for line in [headline, own] { XCTAssertFalse(line.localizedCaseInsensitiveContains("proven"), line) }
+    }
+
+    func testEveryYearIsThereAndAnUntimedOneHasNoHours() throws {
+        let r = try decode(LaborRead.self, #"""
+        {"inferred":{"sessions":610,"hours":232.5,"by_year":[{"year":2021,"sessions":1,"minutes":null,"vehicles":1},
+          {"year":2023,"sessions":47,"minutes":571,"vehicles":7},{"year":2024,"sessions":562,"minutes":13359,"vehicles":53}]},"owner_confirmed":null}
+        """#)
+        let years = LaborCopy.years(r.inferred)
+        XCTAssertEqual(years.map(\.year), [2021, 2022, 2023, 2024])
+        XCTAssertEqual(years.map(\.sessions), [1, 0, 47, 562], "a year without work is a gap that shows")
+        XCTAssertEqual(years.map(LaborCopy.yearLine), ["1 session · 1 vehicle", "nothing on record", "47 sessions · 7 vehicles · \(LaborCopy.hours(571.0 / 60))", "562 sessions · 53 vehicles · 223h"])
+        XCTAssertTrue(LaborCopy.years(try decode(LaborRead.self, labor).inferred).isEmpty, "a reader without years draws none")
     }
 
     func testNoSessionsMeansNoLaborLine() throws {
@@ -42,31 +54,31 @@ final class BuilderHistoryTests: XCTestCase {
 
     private let money = """
     {"function":"profile_money_read","version":1,"visible":true,"rule":"r","totals":[
-     {"basis":"sale_buyer_paid","scope":"organization","currency":null,"direction":"in","flagged_count":24,"trusted_count":0,"flagged_amount":710410.22,"trusted_amount":null},
-     {"basis":"sale_net_proceeds","scope":"organization","currency":null,"direction":"in","flagged_count":2,"trusted_count":0,"flagged_amount":23615,"trusted_amount":null},
-     {"basis":"gross_profit","scope":"organization","currency":null,"direction":"not_a_flow","flagged_count":19,"trusted_count":0,"flagged_amount":123808.9,"trusted_amount":null},
-     {"basis":"acquisition_cost","scope":"organization","currency":null,"direction":"out","flagged_count":19,"trusted_count":0,"flagged_amount":314403.14,"trusted_amount":null},
-     {"basis":"payment","scope":"personal","currency":"USD","direction":"in","flagged_count":7,"trusted_count":8,"flagged_amount":118116.73,"trusted_amount":273650.3},
-     {"basis":"sale_document_total","scope":"personal","currency":"USD","direction":"in","flagged_count":0,"trusted_count":1,"flagged_amount":null,"trusted_amount":75000},
-     {"basis":"sale_document_total","scope":"personal","currency":null,"direction":"in","flagged_count":3,"trusted_count":0,"flagged_amount":26263.66,"trusted_amount":null},
-     {"basis":"receipt_total","scope":"personal","currency":"USD","direction":"not_a_flow","flagged_count":2,"trusted_count":7,"flagged_amount":19183.54,"trusted_amount":9564.21},
-     {"basis":"receipt_total","scope":"personal","currency":null,"direction":"not_a_flow","flagged_count":70,"trusted_count":0,"flagged_amount":267520.29,"trusted_amount":null},
-     {"basis":"payment","scope":"personal","currency":"USD","direction":"out","flagged_count":1,"trusted_count":1,"flagged_amount":0,"trusted_amount":75000},
-     {"basis":"receipt_total","scope":"personal","currency":"EUR","direction":"out","flagged_count":0,"trusted_count":1,"flagged_amount":null,"trusted_amount":18000},
-     {"basis":"receipt_total","scope":"personal","currency":"USD","direction":"out","flagged_count":122,"trusted_count":201,"flagged_amount":-71348.18,"trusted_amount":192098.3},
-     {"basis":"receipt_total","scope":"personal","currency":null,"direction":"out","flagged_count":1708,"trusted_count":0,"flagged_amount":1849306.77,"trusted_amount":null},
-     {"basis":"receipt_total","scope":"personal","currency":"USD","direction":"unknown","flagged_count":1,"trusted_count":3,"flagged_amount":null,"trusted_amount":59252.86},
-     {"basis":"receipt_total","scope":"personal","currency":null,"direction":"unknown","flagged_count":34,"trusted_count":0,"flagged_amount":111987.52,"trusted_amount":null}]}
+     {"basis":"sale_buyer_paid","scope":"organization","currency":null,"direction":"in","flagged_count":3,"trusted_count":0,"flagged_amount":90000,"trusted_amount":null},
+     {"basis":"sale_net_proceeds","scope":"organization","currency":null,"direction":"in","flagged_count":2,"trusted_count":0,"flagged_amount":20000,"trusted_amount":null},
+     {"basis":"gross_profit","scope":"organization","currency":null,"direction":"not_a_flow","flagged_count":4,"trusted_count":0,"flagged_amount":12000,"trusted_amount":null},
+     {"basis":"acquisition_cost","scope":"organization","currency":null,"direction":"out","flagged_count":4,"trusted_count":0,"flagged_amount":40000,"trusted_amount":null},
+     {"basis":"payment","scope":"personal","currency":"USD","direction":"in","flagged_count":1,"trusted_count":2,"flagged_amount":500,"trusted_amount":1000.25},
+     {"basis":"sale_document_total","scope":"personal","currency":"USD","direction":"in","flagged_count":0,"trusted_count":1,"flagged_amount":null,"trusted_amount":2000},
+     {"basis":"sale_document_total","scope":"personal","currency":null,"direction":"in","flagged_count":1,"trusted_count":0,"flagged_amount":700,"trusted_amount":null},
+     {"basis":"receipt_total","scope":"personal","currency":"USD","direction":"not_a_flow","flagged_count":1,"trusted_count":2,"flagged_amount":100,"trusted_amount":300.5},
+     {"basis":"receipt_total","scope":"personal","currency":null,"direction":"not_a_flow","flagged_count":5,"trusted_count":0,"flagged_amount":900,"trusted_amount":null},
+     {"basis":"payment","scope":"personal","currency":"USD","direction":"out","flagged_count":1,"trusted_count":1,"flagged_amount":0,"trusted_amount":400},
+     {"basis":"receipt_total","scope":"personal","currency":"EUR","direction":"out","flagged_count":0,"trusted_count":1,"flagged_amount":null,"trusted_amount":800},
+     {"basis":"receipt_total","scope":"personal","currency":"USD","direction":"out","flagged_count":6,"trusted_count":7,"flagged_amount":-60,"trusted_amount":1500.75},
+     {"basis":"receipt_total","scope":"personal","currency":null,"direction":"out","flagged_count":1600,"trusted_count":0,"flagged_amount":5000,"trusted_amount":null},
+     {"basis":"receipt_total","scope":"personal","currency":"USD","direction":"unknown","flagged_count":1,"trusted_count":1,"flagged_amount":null,"trusted_amount":250},
+     {"basis":"receipt_total","scope":"personal","currency":null,"direction":"unknown","flagged_count":2,"trusted_count":0,"flagged_amount":60,"trusted_amount":null}]}
     """
 
     func testMoneyIsPersonalTrustedUSDWithFlaggedRowsCountedNotSummed() throws {
         let s = try XCTUnwrap(MoneyCopy.summary(try decode(MoneyRead.self, money)))
-        XCTAssertEqual(s.receipts, 2_149)
-        XCTAssertEqual(s.payments, 17)
-        XCTAssertEqual(try XCTUnwrap(s.inUSD), 348_650.3, accuracy: 0.001)
-        XCTAssertEqual(try XCTUnwrap(s.outUSD), 267_098.3, accuracy: 0.001, "EUR and unrecorded currency never join a dollar sum")
-        XCTAssertEqual(s.heldBack, 2_012)
-        XCTAssertEqual(MoneyCopy.countsLine(s), "\(2149.formatted()) receipts · 17 payments")
+        XCTAssertEqual(s.receipts, 1_626)
+        XCTAssertEqual(s.payments, 5)
+        XCTAssertEqual(try XCTUnwrap(s.inUSD), 3_000.25, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(s.outUSD), 1_900.75, accuracy: 0.001, "EUR and unrecorded currency never join a dollar sum")
+        XCTAssertEqual(s.heldBack, 1_631)
+        XCTAssertEqual(MoneyCopy.countsLine(s), "\(1626.formatted()) receipts · 5 payments")
     }
 
     func testMoneyIsTheAccountsOwn() throws {
