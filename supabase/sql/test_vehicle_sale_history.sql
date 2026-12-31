@@ -27,13 +27,13 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authentic
 
 -- guardrail-allow(center-key-fk): vehicles.merged_into_vehicle_id: production holds no foreign key on this column (read 2026-12-30); the stand-in matches it.
 CREATE TABLE public.vehicles (id uuid PRIMARY KEY, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid,
-  listing_url text, origin_metadata jsonb);
+  listing_url text, origin_metadata jsonb, sale_price integer, sale_price_currency text, sale_price_usd numeric, sale_date date);
 CREATE TABLE public.timeline_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE CASCADE, event_type text NOT NULL, source text NOT NULL,
-  title text NOT NULL, event_date date NOT NULL, cost_amount numeric, metadata jsonb DEFAULT '{}');
+  title text NOT NULL, event_date date NOT NULL, cost_amount numeric, metadata jsonb DEFAULT '{}', created_at timestamptz DEFAULT now());
 CREATE TABLE public.vehicle_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE RESTRICT,
-  source_platform text, source_url text,
+  source_platform text, source_url text, source_listing_id text,
   event_status text DEFAULT 'sold', final_price numeric, hammer_price numeric, gross_price numeric, high_bid numeric, current_price numeric, price_basis text,
   currency_code text, fx_to_usd numeric, sold_at timestamptz, ended_at timestamptz, bid_count integer, created_at timestamptz DEFAULT now(),
   duplicate_of_event_id uuid, source_suspect text[], identity_check text, sale_outcome text, sale_truth_role text,
@@ -190,6 +190,8 @@ END $$;
 
 \ir ../migrations/20261230235623_vehicle_sale_history.sql
 \ir ../migrations/20261230235623_vehicle_sale_history.sql
+-- Its successor folds copies of one sale; every rule below holds over it unchanged.
+\ir ../migrations/20261230235930_vehicle_sale_history_once.sql
 
 CREATE FUNCTION public.seen(n int) RETURNS text LANGUAGE sql AS $$
   SELECT coalesce(string_agg(concat_ws('/', to_char(event_date, 'MM-DD'), coalesce(metadata->>'final_price',
