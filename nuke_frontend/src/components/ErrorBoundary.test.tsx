@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ErrorBoundary from './ErrorBoundary';
 import AppErrorBoundary from './util/ErrorBoundary';
 import { AuthErrorBoundary } from './auth/AuthErrorBoundary';
+import { trackError } from '../lib/track';
+
+vi.mock('../lib/track', () => ({ trackError: vi.fn() }));
 
 describe('route chunk recovery', () => {
   let host: HTMLDivElement;
@@ -55,7 +58,7 @@ describe('route chunk recovery', () => {
     'Loading chunk 42 failed.',
   ])('recovers a rejected lazy route: %s', async (message) => {
     await rejectRoute(message);
-    expect(sessionStorage.getItem('__nuke_chunk_reload__')).toBe('1');
+    expect(Number(sessionStorage.getItem('__nuke_chunk_reload__'))).toBe(Date.now());
     expect(reloads()).toHaveLength(1);
   });
 
@@ -65,11 +68,25 @@ describe('route chunk recovery', () => {
     expect(reloads()).toHaveLength(0);
   });
 
-  it('keeps the fallback when the tab has already tried to reload', async () => {
-    sessionStorage.setItem('__nuke_chunk_reload__', '1');
+  it('logs the error screen under the id it shows', async () => {
+    await rejectRoute('Cannot read properties of undefined');
+    const logged = vi.mocked(trackError).mock.calls.at(-1)![0];
+    expect(logged).toMatchObject({ kind: 'error_screen', message: 'Cannot read properties of undefined' });
+    expect(host.textContent).toContain(`Error ID: ${logged.error_id}`);
+  });
+
+  it('keeps the fallback when the tab has just tried to reload', async () => {
+    sessionStorage.setItem('__nuke_chunk_reload__', String(Date.now()));
     await rejectRoute('Failed to fetch dynamically imported module: /assets/FeedPage-old.js');
     expect(reloads()).toHaveLength(0);
     expect(host.textContent).toContain('Reload Page');
+  });
+
+  it('reloads again when a later deploy replaces the files of the same tab', async () => {
+    await rejectRoute('Loading chunk 42 failed.');
+    vi.advanceTimersByTime(60_000);
+    await rejectRoute('Loading chunk 43 failed.', 'next-route');
+    expect(reloads()).toHaveLength(2);
   });
 
   it('shares the existing app guard across route failures', async () => {
