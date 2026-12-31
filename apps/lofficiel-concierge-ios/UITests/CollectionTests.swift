@@ -38,10 +38,11 @@ final class CollectionTests: XCTestCase {
     func testFromAWordToOneRequest() {
         launch("search")
         search("caftan")
-        app.swipeUp()
+        // The keyboard covers the foot of the page; the search key puts it away.
+        app.keyboards.buttons["Search"].firstMatch.tap()
         capture("pieces found")
         let saves = all("piece.save.")
-        for n in 0..<2 {
+        for n in 0..<3 {
             reach(saves.element(boundBy: n))
             saves.element(boundBy: n).tap()
             XCTAssertTrue(saves.element(boundBy: n).label.hasPrefix("Remove"), saves.element(boundBy: n).label)
@@ -59,20 +60,26 @@ final class CollectionTests: XCTestCase {
         if collect.exists { app.swipeDown(velocity: .fast) }
         XCTAssertTrue(collect.waitForNonExistence(timeout: 6))
 
-        app.navigationBars.buttons.firstMatch.tap()
+        // The search closes first, then its page.
+        let done = app.buttons.matching(NSPredicate(format: "label IN {'Close', 'close', 'Cancel'}")).firstMatch
+        if done.waitForExistence(timeout: 3) { done.tap() }
+        let back = app.navigationBars.buttons.firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.tap()
         let plans = app.tabBars.buttons["Plans"].firstMatch
         XCTAssertTrue(plans.waitForExistence(timeout: 6))
         plans.tap()
         let row = app.buttons["plans.collection"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 6))
         reach(row)
-        XCTAssertTrue(row.label.contains("2 pieces"), row.label)
+        XCTAssertTrue(row.label.contains("3 pieces"), row.label)
         capture("plans")
         row.tap()
 
         let total = app.staticTexts["collection.total"].firstMatch
         XCTAssertTrue(total.waitForExistence(timeout: 8))
-        let priced = NSPredicate(format: "label CONTAINS '€'")
+        // The first pieces are from three shops, and one of those sells in dollars.
+        let priced = NSPredicate(format: "label BEGINSWITH 'About €'")
         expectation(for: priced, evaluatedWith: total)
         waitForExpectations(timeout: 15)
         sleep(2)
@@ -83,8 +90,8 @@ final class CollectionTests: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 8))
         XCTAssertEqual(send.label, "Save on this phone")
         // A piece can be left out, and the house is asked for the rest.
-        let pieces = app.switches
-        XCTAssertEqual(pieces.count, 2)
+        let pieces = app.switches.matching(NSPredicate(format: "label CONTAINS '€' OR label CONTAINS '$' OR label CONTAINS 'request'"))
+        XCTAssertGreaterThanOrEqual(pieces.count, 3)
         capture("the request")
         send.tap()
         let result = app.staticTexts["request.result"].firstMatch

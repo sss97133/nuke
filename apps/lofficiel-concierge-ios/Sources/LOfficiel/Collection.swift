@@ -43,6 +43,8 @@ struct PieceCard: View {
             Button { Haptics.commit(); toggle() } label: {
                 Image(systemName: saved ? "bookmark.fill" : "bookmark").font(.system(size: 15, weight: .medium))
                     .foregroundStyle(saved ? Color.lofficielRed : Color.black.opacity(0.65))
+                    // A plain white disc, so it shows on a dark photograph too.
+                    .frame(width: 30, height: 30).background(Color.white.opacity(0.9), in: .circle)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -268,17 +270,27 @@ struct CollectionPage: View {
         }
         return text
     }
-    var context: [String: String] {
+    private func list(_ letters: Int) -> String? {
         struct Piece: Encodable { let id, name, shop, issue, page, price, currency, per, read: String? }
         let pieces = items.map { item in
-            let priced = item.priceText != nil
-            return Piece(id: item.pieceID?.uuidString.lowercased(), name: String(item.product.prefix(60)), shop: item.brand.map { String($0.prefix(40)) },
+            let priced = item.priceText != nil, known = item.pieceID != nil
+            let name = known ? letters : max(letters, 30)
+            return Piece(id: item.pieceID?.uuidString.lowercased(), name: name == 0 ? nil : String(item.product.prefix(name)),
+                         shop: letters == 0 && known ? nil : item.brand.map { String($0.prefix(30)) },
                          issue: item.slug.isEmpty ? nil : item.slug, page: item.slug.isEmpty ? nil : String(item.page),
                          price: priced ? item.price.map { String($0) } : nil, currency: priced ? item.currency : nil,
                          per: priced ? item.per : nil, read: priced ? item.readAt.map { IslandDay.key($0) } : nil)
         }
+        return (try? JSONEncoder().encode(pieces)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+    var context: [String: String] {
         var context = ["unit": "collection", "count": String(items.count)]
-        if let data = try? JSONEncoder().encode(pieces), let list = String(data: data, encoding: .utf8) { context["pieces"] = list }
+        // The database takes 8 KB. A long list gives up names first: a shop's piece is known by its id.
+        for letters in [60, 30, 0] {
+            guard let list = list(letters) else { break }
+            context["pieces"] = list
+            if list.utf8.count + list.utf8.count(where: { $0 == 34 || $0 == 92 }) < 7000 { break }
+        }
         if cost.added > 0 { context["total_eur"] = String(Int(cost.euros.rounded())) }
         if cost.converted > 0, let day = ExchangeRates.shared.day { context["rate_day"] = day }
         if !note.isEmpty { context["note"] = note }

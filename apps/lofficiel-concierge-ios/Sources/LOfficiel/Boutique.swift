@@ -390,9 +390,6 @@ struct BoutiqueProductDetail: View {
                         .accessibilityIdentifier("piece.price")
                     if let line = whole?.line(priced: product.priceText != nil) { Text(line).font(.avenir(12)).foregroundStyle(Color.roomInkSoft) }
                 }
-                if let d = product.description ?? whole?.description, !d.isEmpty {
-                    Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
-                }
                 if enquiring {
                     InquiryForm(subjectKind: "product", subject: "\(boutique) — \(product.name)",
                                 slug: orgId, page: 0, productID: product.id, priceText: product.priceText)
@@ -411,6 +408,9 @@ struct BoutiqueProductDetail: View {
                     }
                     .buttonStyle(.plain).accessibilityIdentifier("piece.collect")
                     .accessibilityHint(saved ? "Takes it out of your collection." : "")
+                }
+                if let d = product.description ?? whole?.description, !d.isEmpty {
+                    Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(20)
