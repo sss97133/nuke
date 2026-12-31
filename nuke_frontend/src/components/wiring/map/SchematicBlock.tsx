@@ -136,7 +136,7 @@ export function PhysicalSchematicBlock({ cw, section, sel, rel, isOwner, onSelec
   const selected = pieces.filter(p => sel === 'w:' + p.code);
   return (
     <div ref={box} aria-busy={refreshing} data-snapshot-hash={model?.snapshot_hash} style={{ position: 'relative', height: '100%', overflow: 'auto', background: cw.surface }}>
-      <p>{pieces.length} physical wire pieces. Planned lengths need verification before cutting. Recorded rule checks are not tied to the current physical specifications. {refreshing && 'Checking current source…'}</p>
+      <p>{pieces.length} physical wire pieces. Planned lengths need verification before cutting. {refreshing && 'Checking current source…'}</p>
       {conflicts.length > 0 && <p role="alert">{conflicts.map(p => `Wire ${p.code}: ${physicalPieceLabel(p)}`).join('; ')}</p>}
       {selected.length > 0 && <ul aria-label="Selected wire pieces">{selected.map(p => <li key={p.id}>{physicalPieceLabel(p)}</li>)}</ul>}
       {pieces.some(p => !p.from || !p.to) && <ul aria-label="Incomplete wire connections">{pieces.filter(p => !p.from || !p.to).map(p =>

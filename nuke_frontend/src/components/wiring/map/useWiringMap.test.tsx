@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 // The API as it is: one answer holds at most 1,000 rows, whatever is asked, and does not say that there were more.
-const api = vi.hoisted(() => ({ rows: {} as Record<string, unknown[]>, refuse: '', asked: [] as string[] }));
+const api = vi.hoisted(() => ({ rows: {} as Record<string, unknown[]>, refuse: '', asked: [] as string[], check: null as unknown }));
 vi.mock('../../../lib/supabase', () => ({
   supabase: {
     from: (table: string) => {
@@ -23,6 +23,10 @@ vi.mock('../../../lib/supabase', () => ({
       for (const m of ['select', 'eq', 'in', 'not']) q[m] = () => q;
       return q;
     },
+    rpc: async (name: string, args: unknown) => {
+      api.asked.push(`${name} ${JSON.stringify(args)}`);
+      return api.refuse === name ? { data: null, error: { message: `${name} refused` } } : { data: api.check, error: null };
+    },
   },
 }));
 
@@ -36,6 +40,10 @@ vi.mock('./MountsPanel', () => ({ DevicePhoto: () => null, EnginePhoto: () => nu
 import { WiringMap } from './WiringMap';
 import { useWiringMap, type WiringMapData } from './useWiringMap';
 import { coverage, liveSite, type SiteFiles } from './useWorkspaceSelection';
+import { missingOf } from './MissingList';
+import { verdictOf } from './wireChecks';
+
+const EMPTY_MAP = { loaded: true, error: null, nodes: [], wires: [], ends: [], calls: [] };
 
 let seen: WiringMapData;
 const Probe = () => { seen = useWiringMap('car'); return null; };
@@ -43,7 +51,7 @@ const list = (n: number, row: (i: number) => object) => Array.from({ length: n }
 
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-  api.refuse = ''; api.asked = [];
+  api.refuse = ''; api.asked = []; api.check = { state: 'none', checked_at: null, rules: [], wires: {} };
   api.rows = {
     harness_designs: [{ id: 'design' }], vehicle_wiring_overlays: [{ id: 'overlay' }], wiring_decisions: [{ id: 'call', slug: 'one-plug' }],
     harness_endpoints: list(3, i => ({ id: `n${i}`, code: `PLUG-${i}` })),
@@ -97,15 +105,33 @@ it('draws no plug, wire or loom that has stepped back in the rows', async () => 
 });
 
 it('keeps the design files whole for a reader who gets no rows', () => {
-  expect(liveSite(site, { loaded: true, error: null, nodes: [], wires: [], ends: [], calls: [] })).toBe(site);
+  expect(liveSite(site, { loaded: true, error: null, nodes: [], wires: [], ends: [], calls: [], checks: { state: 'none', checkedAt: null, rules: [] } })).toBe(site);
 });
 
-it('the page draws the live rows only, and counts a wire nobody has checked as unchecked', async () => {
+it('a check that cannot be read leaves the harness standing, without a verdict on any wire', async () => {
+  api.refuse = 'harness_wire_checks';
+  await read();
+  expect(seen.error).toBeNull();
+  expect(seen.wires).toHaveLength(1000);
+  expect(seen.wires.every(w => w.checks === null)).toBe(true);
+  expect(seen.checks).toEqual({ state: 'unread', checkedAt: null, rules: [] });
+});
+
+const RULES = [{ key: 'wire_both_ends', name: 'Both ends', says: 'A plug at each end.', to_do: 'Record the plug.' },
+  { key: 'wire_protection', name: 'Protected', says: 'The feed lets through no more than the wire carries.', to_do: 'Lower the limit.' }];
+
+it('the page draws the live rows only, and says of each wire what the check in the database says', async () => {
   const plug = (code: string) => ({ id: code, code, harness_section: 'engine' });
-  const wire = (code: string, checks: object | null) => ({ id: code, circuit_code: code, harness_section: 'engine', design_status: 'decided',
-    from_endpoint_id: 'PLUG-0', to_endpoint_id: 'PLUG-1', checks });
+  // the retired hand-written verdicts still stand in the rows, and count for nothing
+  const wire = (code: string) => ({ id: code, circuit_code: code, circuit_name: `Wire ${code}`, harness_section: 'engine', design_status: 'decided',
+    from_endpoint_id: 'PLUG-0', to_endpoint_id: 'PLUG-1', checks: { 'R8 ends': ['PASS', 'fits'] }, checked_at: '2026-10-16', checks_version: 'old' });
   api.rows.harness_endpoints = [plug('PLUG-0'), plug('PLUG-1')];
-  api.rows.vehicle_custom_circuits = [wire('W1', { R8: ['PASS', 'fits'] }), wire('W2', null), wire('W3', null)];
+  api.rows.vehicle_custom_circuits = ['W1', 'W2', 'W3', 'W4', 'W5'].map(wire);
+  api.check = { state: 'pending', checked_at: '2026-12-31T12:06:30Z', rules: RULES, wires: {
+    W1: { wire_both_ends: ['pass', 'PLUG-0 1 to PLUG-1 2'], wire_protection: ['pass', 'BOX output 1 lets 5 A through; 20 AWG carries 6 A'] },
+    W2: { wire_protection: ['fail', 'BOX output 2 lets 10 A through; 18 AWG carries 9 A'], wire_both_ends: ['hold', 'no contact named at PLUG-1'] },
+    W3: { wire_both_ends: ['hold', 'no contact named at PLUG-1'], wire_protection: ['pass', 'fine'] },
+    W4: { wire_both_ends: ['pass', 'PLUG-0 7 to PLUG-1 8'] } } };
   api.rows.wire_termination_specs = []; api.rows.wiring_decision_links = [];
   const files: Record<string, object> = {
     '/wiring/k5-positions.json': { vehicle_id: 'car', ends: { 'PLUG-0': end, 'OLD-BOX': end } },
@@ -116,6 +142,30 @@ it('the page draws the live rows only, and counts a wire nobody has checked as u
   const host = document.body.appendChild(document.createElement('div')), root = createRoot(host);
   await act(async () => { root.render(<MemoryRouter initialEntries={['/?tab=map&door=truck&view=plan']}><WiringMap vehicleId="car" /></MemoryRouter>); });
   await vi.waitFor(() => { if (!/1 of 1 connection points have a 3D model/.test(host.textContent ?? '')) throw new Error(host.textContent ?? ''); });
-  expect(host.textContent).toContain('RIGHT 1 · WRONG 0 · INCOMPLETE 0 · UNCHECKED 2 OF 3');
+  expect(host.textContent).toContain('RIGHT 2 · WRONG 1 · INCOMPLETE 1 · UNCHECKED 1 OF 5');
+  expect(host.textContent).toContain('2 of 4 checked wires pass every rule.');
+  expect(api.asked).toContain('harness_wire_checks {"p_vehicle_id":"car"}');
+  // the split under the status line says how many go against a rule, and that the records have moved on since
+  const line = [...host.querySelectorAll('button')].find(b => /checked wires pass/.test(b.textContent ?? ''))!;
+  await act(async () => { line.click(); });
+  expect(host.textContent).toContain('against 2 rules (both ends, protected): 1 go against one, 1 have a point that isn\'t settled.');
+  expect(host.textContent).toContain('Something has changed since; the next check is on its way.');
   await act(async () => { root.unmount(); });
+}, 15000);
+
+it('lists a wire once, by its worst point, and in the words of the check', () => {
+  const wire = (id: string, more: object = {}): any => ({ id, code: id, name: id, section: 'engine', designStatus: 'decided', fromId: 'a', toId: 'b', fromText: null, toText: null, checks: null, ...more });
+  const rules = RULES.map(r => ({ key: r.key, name: r.name, says: r.says, toDo: r.to_do }));
+  const data: any = { ...EMPTY_MAP, checks: { state: 'current', checkedAt: null, rules }, wires: [
+    wire('FINE', { checks: { wire_both_ends: ['pass', 'x'] } }), wire('NEVER'),
+    wire('BOTH', { checks: { wire_both_ends: ['hold', 'no contact named at PLUG-1'], wire_protection: ['fail', 'lets 10 A through; 18 AWG carries 9 A'] } }),
+    wire('HELD', { checks: { wire_both_ends: ['hold', 'no contact named at PLUG-1'] } }),
+    wire('LOOSE', { toId: null, toText: 'the horn', checks: { wire_both_ends: ['hold', 'no plug at the far end'] } })] };
+  const hop = [{ code: 'PLUG-0' }, { code: 'PLUG-1' }], byId = new Map([['a', { code: 'PLUG-0' }], ['b', { code: 'PLUG-1' }]]);
+  const ix: any = { byCode: new Map(), byId, chain: new Map([['FINE', hop], ['NEVER', hop], ['BOTH', hop], ['HELD', hop], ['LOOSE', hop.slice(0, 1)]]) };
+  expect(missingOf(data, ix, { ...site, models: null }).map(i => [i.code, i.kind, i.closes])).toEqual([
+    ['#BOTH', 'wrong', 'Protected — lets 10 A through; 18 AWG carries 9 A'],
+    ['#HELD', 'unsettled', 'Both ends — no contact named at PLUG-1'],
+    ['#LOOSE', 'end', 'the horn — connection point not on file']]);
+  expect(verdictOf(data.wires[1])).toBe('UNCHECKED');
 });

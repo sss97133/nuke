@@ -1,6 +1,7 @@
 // map/useWiringMap.ts — the wiring map's rows for one vehicle: nodes (harness_endpoints), wires
 // (vehicle_custom_circuits), wire ends (wire_termination_specs), open calls (wiring_decisions + options + links).
 // Typed rows only (migration 20260927030100_wiring_map_typed_rows.sql); live rows only (is_superseded = false).
+// What the wire rules found comes from harness_wire_checks (migration 20261231200000_harness_wire_checks.sql).
 // Read-only. Public for public vehicles (RLS), like the rest of the wiring page.
 
 import { useEffect, useState } from 'react';
@@ -65,11 +66,18 @@ export interface MapWire {
   plannedLengthBasis?: string | null;
   measuredLengthFt?: number | null;
   observedAt?: string | null;
-  checkedAt?: string | null;
-  checksVersion?: string | null;
   source?: string | null;
   trust?: string | null;
-  checks: Record<string, [string, string]> | null;   // rule checks R8-R14 (check_plug_ends.py --wires), derived each load
+  checks: Record<string, [WireResult, string]> | null;   // per rule key what the database's check found, and its note
+}
+
+/** The database's own check of the wires (harness_wire_checks): its rules, and how current it is. */
+export type WireResult = 'pass' | 'hold' | 'fail';
+export interface WireRule { key: string; name: string; says: string; toDo: string }
+export interface WireChecks {
+  state: 'current' | 'pending' | 'error' | 'none' | 'unread';   // pending: something changed since; unread: this page could not read it
+  checkedAt: string | null;
+  rules: WireRule[];
 }
 
 export interface MapEnd {
@@ -115,9 +123,10 @@ export interface WiringMapData {
   wires: MapWire[];
   ends: MapEnd[];
   calls: MapCall[];
+  checks: WireChecks;
 }
 
-const EMPTY: WiringMapData = { loaded: false, error: null, nodes: [], wires: [], ends: [], calls: [] };
+const EMPTY: WiringMapData = { loaded: false, error: null, nodes: [], wires: [], ends: [], calls: [], checks: { state: 'none', checkedAt: null, rules: [] } };
 
 type Row = Record<string, unknown>;
 const s = (v: unknown) => (v == null ? null : String(v));
@@ -131,14 +140,17 @@ export function useWiringMap(vehicleId: string | undefined): WiringMapData {
     let cancelled = false;
     (async () => {
       const fail = (msg: string) => { if (!cancelled) setData({ ...EMPTY, loaded: true, error: msg }); };
-      const [designs, overlays, calls] = await Promise.all([
+      const [designs, overlays, calls, checked] = await Promise.all([
         supabase.from('harness_designs').select('id').eq('vehicle_id', vehicleId),
         supabase.from('vehicle_wiring_overlays').select('id').eq('vehicle_id', vehicleId),
         supabase.from('wiring_decisions')
           .select('id, slug, subject, decision_kind, status, work_status, assignee, chosen, scope, decided_on, source, trust')
           .eq('vehicle_id', vehicleId).eq('is_superseded', false).not('decision_kind', 'is', null),   // calls, not receipts
+        supabase.rpc('harness_wire_checks', { p_vehicle_id: vehicleId }),
       ]);
       if (designs.error || overlays.error || calls.error) return fail((designs.error || overlays.error || calls.error)!.message);
+      // a harness whose check can't be read still stands: its wires show no verdict, and the page says why
+      const said = checked.error ? null : checked.data as { state?: WireChecks['state']; checked_at?: string | null; rules?: Row[]; wires?: Record<string, MapWire['checks']> } | null;
       const designIds = (designs.data ?? []).map(d => (d as Row).id as string);
       const overlayIds = (overlays.data ?? []).map(o => (o as Row).id as string);
       const callIds = (calls.data ?? []).map(c => (c as Row).id as string);
@@ -150,7 +162,7 @@ export function useWiringMap(vehicleId: string | undefined): WiringMapData {
             .select('id, code, name, endpoint_type, family, harness_section, design_status, work_status, assignee, pos_x_m, pos_y_m, pos_source, part_number, notes, source, trust, topology:harness_topology_nodes(node_code, pos_x_m, pos_y_m, pos_source)')
             .in('design_id', designIds).eq('is_superseded', false).not('code', 'is', null).order('id').range(a, b)) : [],
           overlayIds.length ? fetchAllPages<Row>((a, b) => supabase.from('vehicle_custom_circuits')
-            .select('id, circuit_code, circuit_name, harness_section, design_status, derivation_version, wire_gauge_awg, wire_color, wire_type, from_endpoint_id, to_endpoint_id, from_cavity, to_cavity, from_component, to_component, build_state, checks, planned_length_ft, planned_length_kind, planned_length_basis, measured_length_ft, observed_at, checked_at, checks_version, source, trust')
+            .select('id, circuit_code, circuit_name, harness_section, design_status, derivation_version, wire_gauge_awg, wire_color, wire_type, from_endpoint_id, to_endpoint_id, from_cavity, to_cavity, from_component, to_component, build_state, planned_length_ft, planned_length_kind, planned_length_basis, measured_length_ft, observed_at, source, trust')
             .in('overlay_id', overlayIds).eq('is_superseded', false).order('id').range(a, b)) : [],
           fetchAllPages<Row>((a, b) => supabase.from('wire_termination_specs')
             .select('id, circuit_id, endpoint_id, cavity, terminal_contact_pn, pin_seal_pn, crimp_tool_pn, source')
@@ -187,9 +199,9 @@ export function useWiringMap(vehicleId: string | undefined): WiringMapData {
           fromText: s(r.from_component), toText: s(r.to_component), buildState: s(r.build_state),
           plannedLengthFt: n(r.planned_length_ft), plannedLengthKind: s(r.planned_length_kind),
           plannedLengthBasis: s(r.planned_length_basis), measuredLengthFt: n(r.measured_length_ft),
-          observedAt: s(r.observed_at), checkedAt: s(r.checked_at), checksVersion: s(r.checks_version),
+          observedAt: s(r.observed_at),
           source: s(r.source), trust: s(r.trust),
-          checks: (r.checks as Record<string, [string, string]> | null) ?? null,
+          checks: said?.wires?.[r.id as string] ?? null,
         })),
         ends: ends.map(r => ({
           id: r.id as string,
@@ -210,6 +222,8 @@ export function useWiringMap(vehicleId: string | undefined): WiringMapData {
             note: s(l.note), source: s(l.source), trust: s(l.trust),
           })),
         })),
+        checks: { state: said?.state ?? 'unread', checkedAt: said?.checked_at ?? null,
+          rules: (said?.rules ?? []).map(r => ({ key: String(r.key), name: s(r.name) ?? String(r.key), says: s(r.says) ?? '', toDo: s(r.to_do) ?? '' })) },
       });
     })();
     return () => { cancelled = true; };

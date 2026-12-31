@@ -22,11 +22,12 @@ export function sourceCircuitForRecord(model: PhysicalHarnessModel | null, targe
 interface Props {
   model: PhysicalHarnessModel; target: SourceRecordTarget; onRecord: (target: SourceRecordTarget) => void;
   isOwner?: boolean; ownerExtra?: ReactNode;
+  checks?: ReactNode;   // what the database's check says of the wire this record belongs to
 }
 const display = (v: unknown) => v == null || v === '' ? 'Not recorded' : typeof v === 'string' ? engineeringText(v) : String(v);
 
 /** Exact returned records and their typed keys; no positional end inference. */
-export function PhysicalRecordDetail({ model, target, onRecord, isOwner = false, ownerExtra }: Props) {
+export function PhysicalRecordDetail({ model, target, onRecord, isOwner = false, ownerExtra, checks }: Props) {
   const cw = useContext(ColorwayContext);
   const pieces = new Set(model.design_selection?.segment_ids ?? []);
   const circuits = new Map(model.circuits.map(c => [c.id, c]));
@@ -103,7 +104,8 @@ export function PhysicalRecordDetail({ model, target, onRecord, isOwner = false,
   if (!title) return <div role="alert">This exact {target.kind} record is not returned by the current source reader: {target.id}. No replacement record has been selected.</div>;
   return <section className="physical-record-detail" aria-label="Physical source record" tabIndex={-1}
     style={{ '--record-muted': cw.inkMuted, '--record-border': cw.border, '--record-accent': cw.accent } as CSSProperties}><h2>{title}</h2>
-    <p className="physical-record-qualification">Recorded plans and states are not construction release, stock allocation or proof of completion.</p>{body}
+    <p className="physical-record-qualification">Recorded plans and states are not construction release, stock allocation or proof of completion.</p>
+    {checks && <><h3>Checked against the rules</h3>{checks}</>}{body}
     <details className="physical-record-qualification"><summary>Source reference</summary><p>Content {model.snapshot_hash} · Read {model.read_at ?? 'time not included'}</p></details>
     {isOwner && ownerExtra && <details className="physical-owner-evidence"><summary>Owner evidence and recorded history</summary>{ownerExtra}</details>}
     </section>;
