@@ -15,9 +15,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const ANNOUNCED = ['capture_upload_status', 'financial_documents', 'vehicle_listings', 'vehicle_pulse'];
 const HEARS = {
-  // a signed-in person's own uploads, and a car open on the phone
-  'apps/nuke-capture-ios/Sources/NukeCapture/CaptureIngestStore.swift': ['capture_upload_status'],
-  'apps/nuke-capture-ios/Sources/NukeCapture/VehicleDetailView.swift': ['vehicle_pulse'],
+  // the phone: nothing since 2026-12-31. Uploads and a live car are read on a clock (CaptureIngestStore.swift, VehicleDetailView.swift)
   // only while an auction held on Nuke itself runs: on that car's page, and on the auction's own page (bids are not announced)
   'components/auction/LiveAuctionBanner.tsx': ['vehicle_listings'],
   'hooks/useAuctionSubscription.ts': ['auction_bids', 'vehicle_listings'],

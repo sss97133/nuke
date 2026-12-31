@@ -298,7 +298,7 @@ struct PulseStrip: View {
 }
 
 /// The canonical live-signal row (public.vehicle_pulse), arbitrated server-side. The
-/// living header subscribes to it via Realtime; both web and iOS read the SAME row.
+/// living header reads it, and again on a clock while the car is live.
 struct VehiclePulse: Decodable {
     let mode: String
     let headline_label: String?
@@ -501,9 +501,8 @@ struct VehicleDetailView: View {
     }
     @State private var sales: [Sale] = []          // real sale history (deduped), each → its listing
     @State private var salesError = false
-    @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse, Realtime)
+    @State private var pulse: VehiclePulse?        // live arbitrated signal (vehicle_pulse)
     @State private var liveListing: LiveListing?   // owner live card + possible buyers
-    @State private var pulseChannel: RealtimeChannelV2?
     @State private var bookendBefore: VehicleGalleryImage?   // earliest dated frame
     @State private var bookendAfter: VehicleGalleryImage?    // latest dated frame
     @State private var relationship: VehicleRelationship?   // ASSET window (owner-scoped)
@@ -674,7 +673,7 @@ struct VehicleDetailView: View {
             await lowerGate.run(vehicleId) { await loadProfileRead() }
         }
         .task(id: vehicleId) { if mapContext == nil { await loadValuation() } }
-        .task(id: vehicleId) { if mapContext == nil { await subscribePulse() } }
+        .task(id: vehicleId) { if mapContext == nil { await followPulse() } }
         // Below the fold: start once the header/gallery pass has landed and the gate is open, so
         // the first screen's reads aren't competing with sections nobody sees yet.
         .task(id: belowFoldKey + "|" + (saveSession.viewerId ?? "anon")) {
@@ -2909,9 +2908,7 @@ struct VehicleDetailView: View {
     }
 
     // ─── LIVE PULSE ─────────────────────────────────────────────────────────────
-    // Hydrate from the canonical row, then subscribe to its Realtime changes. The header
-    // re-headlines off the SAME server-arbitrated row the web reads (WEB_PARITY) — the
-    // client never reconciles sources. Reconnect re-hydrates (postgres_changes has no replay).
+    // The header re-headlines off the server-arbitrated row; the client never reconciles sources.
     private func loadLiveListing() async {
         guard isOwner else {
             liveListing = nil
@@ -2931,17 +2928,14 @@ struct VehicleDetailView: View {
         await applyPulse(rows?.first)
     }
 
-    private func subscribePulse() async {
+    /// Read once; again every fifteen seconds only while this car is live at auction. A Realtime listener on every open car had the
+    /// database decode its whole write log for it (scripts/ci/live-listeners.test.mjs).
+    @MainActor private func followPulse() async {
         await loadPulse()
-        let channel = SupabaseService.client.channel("vp-\(vehicleId)")
-        await MainActor.run { self.pulseChannel = channel }
-        let stream = channel.postgresChange(AnyAction.self, schema: "public",
-                                            table: "vehicle_pulse", filter: "vehicle_id=eq.\(vehicleId)")
-        await channel.subscribe()
-        for await _ in stream { await loadPulse() }   // already-arbitrated truth; refetch the row
-        // The view left (its task was cancelled): close the channel, or every vehicle ever opened
-        // keeps one subscribed on the socket.
-        await SupabaseService.client.removeChannel(channel)
+        while !Task.isCancelled, pulse?.is_live == true {
+            try? await Task.sleep(for: .seconds(15))
+            if !Task.isCancelled { await loadPulse() }
+        }
     }
 
     @MainActor private func applyPulse(_ p: VehiclePulse?) {
