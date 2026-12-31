@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('./supabase', () => ({ supabase: {} }));
-import { bucketForStoragePath, isSameBytesConflict, objectName, paperObjectPath, photoObjectPath } from './ownStorage';
+import { bucketForStoragePath, isSameBytesConflict, objectName, paperObjectPath, photoObjectPath, storeOwnPaper } from './ownStorage';
 
 const uid = '11111111-1111-4111-8111-111111111111';
 const sha = 'a'.repeat(64);
@@ -37,5 +37,26 @@ describe('ownStorage: one landing rule with iOS', () => {
     expect(isSameBytesConflict({ message: 'The resource already exists', statusCode: '409' })).toBe(true);
     expect(isSameBytesConflict({ message: 'new row violates row-level security policy', statusCode: '403' })).toBe(false);
     expect(isSameBytesConflict(null)).toBe(false);
+  });
+});
+
+describe('storeOwnPaper', () => {
+  const uploads: unknown[][] = [];
+  const store = (error: unknown) => ({ storage: { from: (bucket: string) => ({
+    upload: async (path: string, _body: unknown, options: { contentType?: string }) => { uploads.push([bucket, path, options.contentType]); return { error }; },
+    getPublicUrl: (path: string) => ({ data: { publicUrl: `https://store.example/storage/v1/object/public/${bucket}/${path}` } }),
+  }) } }) as never;
+  const paper = () => new File(['page'], 'title scan.pdf', { type: 'application/pdf' });
+
+  it('files a paper under its own hash in the person\'s private folder, and gives an address that opens for nobody by itself', async () => {
+    const address = await storeOwnPaper(uid, paper(), store(null));
+    const [bucket, stored, type] = uploads[0] as string[];
+    expect([bucket, type]).toEqual(['user-documents', 'application/pdf']);
+    expect(stored).toMatch(new RegExp(`^${uid}/vehicle-papers/[0-9a-f]{64}/title_scan\\.pdf$`));
+    expect(address).toBe(`https://store.example/storage/v1/object/authenticated/user-documents/${stored}`);
+    expect(await storeOwnPaper(uid, paper(), store({ message: 'The resource already exists' }))).toBe(address);
+  });
+  it('gives no address for a paper the store refused', async () => {
+    await expect(storeOwnPaper(uid, paper(), store({ message: 'new row violates row-level security policy' }))).rejects.toThrow('row-level security');
   });
 });

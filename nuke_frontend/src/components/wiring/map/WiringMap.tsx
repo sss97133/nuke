@@ -30,7 +30,7 @@ import {
   SECTIONS, useWiringMap, type MapCall, type MapEnd, type MapNode, type MapWire, type Section, type WiringMapData, type WorkStatus,
 } from './useWiringMap';
 import {
-  SHAPE_ORDER, coverage, kindOf, mask, publicName, relOf, useSelection, useSiteFiles, useWsIndex, valOf, wireGaugeDisplay,
+  SHAPE_ORDER, coverage, kindOf, liveSite, mask, publicName, relOf, useSelection, useSiteFiles, useWsIndex, valOf, wireGaugeDisplay,
   type SiteFiles, type WsIndex,
 } from './useWorkspaceSelection';
 import { WorkspaceTree } from './WorkspaceTree';
@@ -144,7 +144,8 @@ export function WiringMap({ vehicleId }: { vehicleId?: string }) {
   const physicalRead = usePhysicalHarnessModel(vehicleId);
   const sourceRecord = readSourceRecordTarget(params.get('record'));
   const facts = useWiringFacts(isOwner ? vehicleId : undefined);
-  const site = useSiteFiles(vehicleId);
+  const files = useSiteFiles(vehicleId);
+  const site = useMemo(() => liveSite(files, raw), [files, raw]);
   // the workspace draws results: names without the buying story (the owner's records card keeps the full text)
   const map = useMemo(() => ({
     ...raw,
@@ -526,7 +527,7 @@ function AtRest({ cw, map, ix, site, vehicleId, isOwner, rollupFacts, calls }: {
   const rollup = useMemo(() => {
     const r: Record<string, SectionRollup> = {};
     if (!isOwner) return r;
-    for (const s of SECTIONS) r[s.id] = { nodes: 0, placed: 0, done: 0, needs: 0, decided: 0, concept: 0, linedUp: 0, bought: 0, installed: 0, right: 0, wrong: 0, incomplete: 0 };
+    for (const s of SECTIONS) r[s.id] = { nodes: 0, placed: 0, done: 0, needs: 0, decided: 0, concept: 0, linedUp: 0, bought: 0, installed: 0, right: 0, wrong: 0, incomplete: 0, unchecked: 0 };
     for (const n of map.nodes) {
       const x = n.section && r[n.section];
       if (!x) continue;
@@ -542,7 +543,7 @@ function AtRest({ cw, map, ix, site, vehicleId, isOwner, rollupFacts, calls }: {
       if (w.designStatus === 'decided') {
         x.decided += 1;
         const vd = verdictOf(w);
-        if (vd === 'RIGHT') x.right += 1; else if (vd === 'WRONG') x.wrong += 1; else if (vd === 'INCOMPLETE') x.incomplete += 1;
+        if (vd === 'RIGHT') x.right += 1; else if (vd === 'WRONG') x.wrong += 1; else if (vd === 'INCOMPLETE') x.incomplete += 1; else x.unchecked += 1;
       } else x.concept += 1;
     }
     return r;
@@ -877,7 +878,7 @@ function PurchaseLines({ cw, o }: { cw: Colorway; o: PurchaseRecord }) {
   );
 }
 
-interface SectionRollup { nodes: number; placed: number; done: number; needs: number; decided: number; concept: number; linedUp: number; bought: number; installed: number; right: number; wrong: number; incomplete: number }
+interface SectionRollup { nodes: number; placed: number; done: number; needs: number; decided: number; concept: number; linedUp: number; bought: number; installed: number; right: number; wrong: number; incomplete: number; unchecked: number }
 
 function Rollup({ cw, sec, rollup, calls }: {
   cw: Colorway; sec: Section | null; rollup: Record<string, SectionRollup>;
@@ -906,7 +907,8 @@ function Rollup({ cw, sec, rollup, calls }: {
             <div style={{ fontFamily: cw.fontMono }}>
               <span style={{ color: cw.ok }}>RIGHT {r.right}</span>{' · '}
               <span style={{ color: r.wrong ? cw.danger : cw.inkMuted }}>WRONG {r.wrong}</span>{' · '}
-              <span style={{ color: r.incomplete ? cw.warn : cw.inkMuted }}>INCOMPLETE {r.incomplete}</span>{' OF '}{r.decided}
+              <span style={{ color: r.incomplete ? cw.warn : cw.inkMuted }}>INCOMPLETE {r.incomplete}</span>
+              {r.unchecked > 0 && <>{' · '}<span style={{ color: cw.warn }}>UNCHECKED {r.unchecked}</span></>}{' OF '}{r.decided}
             </div>
           </div>
         );

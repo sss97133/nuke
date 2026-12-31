@@ -1,5 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { storeOwnPaper } from '../lib/ownStorage';
+import { signPrivateStorageUrl } from '../lib/privateStorage';
 import { receiptExtractionService } from '../services/receiptExtractionService';
 import { receiptPersistService } from '../services/receiptPersistService';
 import { ValuationEngine as VehicleValuationService } from '../services/valuationEngine';
@@ -19,7 +21,8 @@ interface UploadableDoc {
   type: 'file' | 'text';
   fileName?: string;
   mimeType?: string;
-  prepared?: { filePath: string; publicUrl: string };
+  /** the stored file's address in the person's private folder; a reader signs it */
+  address?: string;
 }
 
 type DocCategory = 'receipt' | 'invoice' | 'title' | 'registration' | 'insurance' | 'service_record' | 'parts_order' | 'warranty' | 'manual';
@@ -81,32 +84,17 @@ export const SmartInvoiceUploader: React.FC<SmartInvoiceUploaderProps> = ({ vehi
     
     try {
       // Upload to storage first
-      const prepared = await uploadToStorage(file, file.name, file.type);
-      setDoc(prev => prev ? { ...prev, prepared } : prev);
+      const { data: { user }, error: userError } = await supabase.auth.getUser();
+      if (userError || !user) throw new Error('Authentication required');
+      const address = await storeOwnPaper(user.id, file);
+      setDoc(prev => prev ? { ...prev, address } : prev);
       
       // Start parsing
-      await runParse(prepared, file.type);
+      await runParse(address, file.type);
     } catch (e: any) {
       setStatus('error');
       setMessage(e?.message || 'Upload failed');
     }
-  };
-
-  const uploadToStorage = async (blob: Blob, name: string, mimeType: string): Promise<{ filePath: string; publicUrl: string }> => {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-    if (userError || !user) throw new Error('Authentication required');
-    
-    const ext = name.split('.').pop() || 'bin';
-    const filePath = `${vehicleId}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-    
-    const { error: uploadError } = await supabase.storage
-      .from('documents')
-      .upload(filePath, blob, { contentType: mimeType, upsert: false });
-    
-    if (uploadError) throw uploadError;
-    
-    const { data: { publicUrl } } = supabase.storage.from('documents').getPublicUrl(filePath);
-    return { filePath, publicUrl };
   };
 
   const prepareOcrImage = async (src: string): Promise<string> => {
@@ -176,21 +164,22 @@ export const SmartInvoiceUploader: React.FC<SmartInvoiceUploaderProps> = ({ vehi
     };
   };
 
-  const runParse = async (prepared: { filePath: string; publicUrl: string }, mimeType: string) => {
+  const runParse = async (address: string, mimeType: string) => {
     try {
       setStatus('parsing');
       setMessage('Parsing with AI...');
+      const readable = await signPrivateStorageUrl(address);
       const tasks: Promise<ParsedReceipt | undefined>[] = [];
       
       // 1. Try Azure Form Recognizer (fast, structured)
-      tasks.push(receiptExtractionService.extract({ url: prepared.publicUrl, mimeType: mimeType || 'application/octet-stream' }).catch(() => undefined));
+      tasks.push(receiptExtractionService.extract({ url: readable, mimeType: mimeType || 'application/octet-stream' }).catch(() => undefined));
 
       // 2. For images: Try Tesseract OCR (fallback when server-side extraction fails)
       if (mimeType && /image\//.test(mimeType)) {
         setMessage('Running OCR...');
         const Tesseract = (await import('tesseract.js')).default as any;
         try { if (Tesseract.setLogging) Tesseract.setLogging(false); } catch { /* ignore */ }
-        const ocrSrc = await prepareOcrImage(prepared.publicUrl);
+        const ocrSrc = await prepareOcrImage(readable);
         const result = await Tesseract.recognize(ocrSrc, 'eng', { logger: () => {}, tessedit_pageseg_mode: 6 });
         const text: string = String(result?.data?.text || '');
         tasks.push(Promise.resolve(parseTextToReceipt(text)));
@@ -210,7 +199,7 @@ export const SmartInvoiceUploader: React.FC<SmartInvoiceUploaderProps> = ({ vehi
   };
 
   const saveAll = async () => {
-    if (!doc?.prepared || !parsed) return;
+    if (!doc?.address || !parsed) return;
     try {
       setStatus('saving');
       setMessage('Saving...');
@@ -232,7 +221,7 @@ export const SmartInvoiceUploader: React.FC<SmartInvoiceUploaderProps> = ({ vehi
           document_type: category,
           title: doc.fileName || category.charAt(0).toUpperCase() + category.slice(1),
           description: parsed.vendor_name || category,
-          file_url: doc.prepared.publicUrl,
+          file_url: doc.address,
           file_type: doc.mimeType || 'application/octet-stream',
           // DB constraint expects: private | organization | public
           privacy_level: 'private',
@@ -254,7 +243,7 @@ export const SmartInvoiceUploader: React.FC<SmartInvoiceUploaderProps> = ({ vehi
           body: {
             documentId: (docData as any).id,
             vehicleId,
-            documentUrl: doc.prepared.publicUrl
+            documentUrl: await signPrivateStorageUrl(doc.address)
           }
         });
         console.log('[SmartInvoiceUploader] Triggered smart-receipt-linker for document', (docData as any).id);

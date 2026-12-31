@@ -2,8 +2,9 @@
  * UserWorkspaceContent — Two-column layout container for user profile.
  * Mirrors vehicle-profile/WorkspaceContent.tsx pattern.
  *
- * Left column: dossier, collection, track record, activity, comments/bids, etc.
- * Right column: gallery, reputation, knowledge library, live player.
+ * Left column: dossier, collection, track record, activity, comments/bids, etc. The account's own page has its work here too.
+ * Right column: gallery, reputation, knowledge library, live player. A visitor gets the person's work here, and on a phone's
+ * width first, as in the app. When nothing stands here the left column takes the whole width (user-profile.css).
  */
 import React, { useState, useCallback } from 'react';
 import { useUserProfile } from './UserProfileContext';
@@ -68,17 +69,15 @@ const UserWorkspaceContent: React.FC = () => {
   if (!userId && !profile) return null;
 
   const isNotBasicUser = profile?.user_type && profile.user_type !== 'user';
+  const work = userId && (
+    <React.Suspense fallback={null}>
+      <UserWorkLedger userId={userId} isOwnProfile={isOwnProfile} />
+    </React.Suspense>
+  );
 
   return (
     <div>
-      <div
-        className="up-columns"
-        style={{
-          position: 'sticky',
-          top: 'var(--up-sticky-top)',
-          height: 'calc(100vh - var(--up-sticky-top))',
-        }}
-      >
+      <div className="up-columns">
         {/* LEFT COLUMN */}
         <div className="up-col-left" style={{ width: `${leftPct}%` }}>
 
@@ -137,12 +136,8 @@ const UserWorkspaceContent: React.FC = () => {
             </React.Suspense>
           )}
 
-          {/* Work Ledger — the decade of wrenching (work_sessions substrate) */}
-          {userId && (
-            <React.Suspense fallback={null}>
-              <UserWorkLedger userId={userId} isOwnProfile={isOwnProfile} />
-            </React.Suspense>
-          )}
+          {/* Builder history: what the work sessions add up to */}
+          {isOwnProfile && work}
 
           {/* Activity Feed */}
           <React.Suspense fallback={null}>
@@ -193,6 +188,8 @@ const UserWorkspaceContent: React.FC = () => {
 
         {/* RIGHT COLUMN */}
         <div className="up-col-right" style={{ width: `${100 - leftPct}%` }}>
+
+          {!isOwnProfile && work}
 
           {/* Recent Photos — true totals, lazy thumbs, day click-through */}
           {userId && (

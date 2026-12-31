@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import PrefetchLink from '../components/PrefetchLink';
 import { VehicleIdentity } from '../components/common/MakeIdentity';
+import { PaperLink } from '../components/common/PaperLink';
 import './UnlinkedReceipts.css';
 
 type ReceiptDoc = {
@@ -209,13 +210,9 @@ export default function UnlinkedReceipts() {
                             </td>
                             <td data-label="Source">
                               {receipt.file_url ? (
-                                <a
-                                  href={receipt.file_url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                >
+                                <PaperLink url={receipt.file_url}>
                                   Open file <span className="sr-only">in a new tab</span>
-                                </a>
+                                </PaperLink>
                               ) : (
                                 <span className="receipt-review-muted">No file recorded</span>
                               )}

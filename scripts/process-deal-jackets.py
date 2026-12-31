@@ -402,7 +402,7 @@ def auto_link_vehicle(config, image_id, vehicle_data, extraction=None):
             if matches:
                 vehicle_id = matches[0]["id"]
                 supabase_patch(config, "vehicle_images", f"id=eq.{image_id}", {"vehicle_id": vehicle_id})
-                enrich_vehicle_from_extraction(config, vehicle_id, extraction)
+                enrich_vehicle_from_extraction(config, vehicle_id, extraction, image_id)
                 return f"VIN matched → {matches[0].get('year','')} {matches[0].get('make','')} {matches[0].get('model','')} ({vehicle_id[:8]}...)"
         except Exception:
             pass
@@ -422,7 +422,7 @@ def auto_link_vehicle(config, image_id, vehicle_data, extraction=None):
             if len(matches) == 1:
                 vehicle_id = matches[0]["id"]
                 supabase_patch(config, "vehicle_images", f"id=eq.{image_id}", {"vehicle_id": vehicle_id})
-                enrich_vehicle_from_extraction(config, vehicle_id, extraction)
+                enrich_vehicle_from_extraction(config, vehicle_id, extraction, image_id)
                 return f"Matched → {matches[0].get('year','')} {matches[0].get('make','')} {matches[0].get('model','')} ({vehicle_id[:8]}...)"
             # Multiple matches — try to narrow by VIN
             if vin:
@@ -430,7 +430,7 @@ def auto_link_vehicle(config, image_id, vehicle_data, extraction=None):
                     if m.get("vin") and vin[:8] in (m["vin"] or ""):
                         vehicle_id = m["id"]
                         supabase_patch(config, "vehicle_images", f"id=eq.{image_id}", {"vehicle_id": vehicle_id})
-                        enrich_vehicle_from_extraction(config, vehicle_id, extraction)
+                        enrich_vehicle_from_extraction(config, vehicle_id, extraction, image_id)
                         return f"Partial VIN matched → {m.get('year','')} {m.get('make','')} {m.get('model','')} ({vehicle_id[:8]}...)"
     except Exception:
         pass
@@ -458,7 +458,7 @@ def auto_link_vehicle(config, image_id, vehicle_data, extraction=None):
         if created:
             vehicle_id = created[0]["id"] if isinstance(created, list) else created["id"]
             supabase_patch(config, "vehicle_images", f"id=eq.{image_id}", {"vehicle_id": vehicle_id})
-            enrich_vehicle_from_extraction(config, vehicle_id, extraction)
+            enrich_vehicle_from_extraction(config, vehicle_id, extraction, image_id)
             return f"Created → {year} {make} {model} ({vehicle_id[:8]}...)"
     except Exception as e:
         return f"Create failed: {e}"
@@ -466,7 +466,7 @@ def auto_link_vehicle(config, image_id, vehicle_data, extraction=None):
     return None
 
 
-def enrich_vehicle_from_extraction(config, vehicle_id, extraction):
+def enrich_vehicle_from_extraction(config, vehicle_id, extraction, image_id):
     """Enrich a vehicle profile with data from the deal jacket extraction."""
     if not extraction:
         return
@@ -483,36 +483,15 @@ def enrich_vehicle_from_extraction(config, vehicle_id, extraction):
     if vehicle.get("color"):
         updates["color"] = vehicle["color"]
 
-    # Financial data → origin_metadata
-    sale = extraction.get("sale", {})
-    profit = extraction.get("profit", {})
-    acq = extraction.get("acquisition", {})
-    header = extraction.get("deal_header", {})
-
-    origin_update = {}
-    if sale.get("sale_price"):
-        updates["sale_price"] = sale["sale_price"]
-        origin_update["sale_price"] = sale["sale_price"]
-    if acq.get("purchase_cost"):
-        origin_update["purchase_cost"] = acq["purchase_cost"]
-    if profit.get("reported_profit"):
-        origin_update["reported_profit"] = profit["reported_profit"]
-    if header.get("sold_date"):
-        origin_update["sold_date"] = header["sold_date"]
-    if header.get("buyer_name"):
-        origin_update["buyer_name"] = header["buyer_name"]
-    if header.get("stock_number"):
-        origin_update["stock_number"] = header["stock_number"]
-
-    if origin_update:
-        # Merge into existing origin_metadata
-        try:
-            existing = supabase_get(config, "vehicles", f"id=eq.{vehicle_id}&select=origin_metadata")
-            existing_meta = (existing[0].get("origin_metadata") or {}) if existing else {}
-            existing_meta["deal_jacket_data"] = origin_update
-            updates["origin_metadata"] = existing_meta
-        except Exception:
-            updates["origin_metadata"] = {"deal_jacket_data": origin_update}
+    # Anyone may read the car, not the paper: the car keeps which photo was read and when. The price, the cost and the names
+    # stay with the photo (vehicle_images.ai_extractions, type forensic_deal_jacket).
+    try:
+        existing = supabase_get(config, "vehicles", f"id=eq.{vehicle_id}&select=origin_metadata")
+        existing_meta = (existing[0].get("origin_metadata") or {}) if existing else {}
+        existing_meta["deal_jacket_data"] = {"image_id": image_id, "extracted_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        updates["origin_metadata"] = existing_meta
+    except Exception as e:
+        print(f"    Warning: origin_metadata could not be read, left as it is: {e}")
 
     if updates:
         try:

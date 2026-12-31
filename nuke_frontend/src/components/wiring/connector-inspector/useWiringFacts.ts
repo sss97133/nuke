@@ -5,6 +5,7 @@
 // vehicle's own photos is indexed under every plug it covers (structured_data.plugs). Read-only; skins never write.
 
 import { useEffect, useState } from 'react';
+import { fetchAllPages } from '../../../lib/fetchAllPages';
 import { supabase } from '../../../lib/supabase';
 
 export interface PartProof {
@@ -89,19 +90,24 @@ export function useWiringFacts(vehicleId: string | undefined): WiringFacts {
     if (!vehicleId) return;
     let cancelled = false;
     (async () => {
-      const { data, error } = await supabase
-        .from('vehicle_observations')
-        .select('id, structured_data, source_url, citation_excerpt, citation_page_number, confidence, source:observation_sources(slug, display_name)')
-        .eq('vehicle_id', vehicleId)
-        .eq('kind', 'specification')
-        .eq('is_superseded', false)
-        .eq('structured_data->>domain', 'wiring')
-        .limit(3000);
+      let rows: FactRow[];
+      try {
+        rows = await fetchAllPages<FactRow>((a, b) => supabase
+          .from('vehicle_observations')
+          .select('id, structured_data, source_url, citation_excerpt, citation_page_number, confidence, source:observation_sources(slug, display_name)')
+          .eq('vehicle_id', vehicleId)
+          .eq('kind', 'specification')
+          .eq('is_superseded', false)
+          .eq('structured_data->>domain', 'wiring')
+          .order('id').range(a, b));
+      } catch (e) {
+        if (!cancelled) setFacts({ ...EMPTY, loaded: true, error: (e as { message?: string }).message ?? 'the facts could not be read' });
+        return;
+      }
       if (cancelled) return;
-      if (error) { setFacts({ ...EMPTY, loaded: true, error: error.message }); return; }
       const byWire: Record<string, WiringFact[]> = {};
       const byPlug: Record<string, WiringFact[]> = {};
-      for (const row of (data ?? []) as unknown as FactRow[]) {
+      for (const row of rows) {
         const sd = row.structured_data ?? {};
         const src = row.source ?? {};
         const f: WiringFact = {
@@ -129,7 +135,7 @@ export function useWiringFacts(vehicleId: string | undefined): WiringFacts {
         if (f.wireId) (byWire[f.wireId] ??= []).push(f);
         else for (const p of (Array.isArray(sd.plugs) && sd.plugs.length ? sd.plugs : [f.plug])) (byPlug[p] ??= []).push(f);
       }
-      setFacts({ loaded: true, error: null, byWire, byPlug, total: data?.length ?? 0 });
+      setFacts({ loaded: true, error: null, byWire, byPlug, total: rows.length });
     })();
     return () => { cancelled = true; };
   }, [vehicleId]);

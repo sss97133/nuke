@@ -319,8 +319,11 @@ Merging to `main` auto-deploys, and that is intended; see **Merge policy**.
     (`v_photo_album_cars`).
   - What people say in auction comments about having had the car (from `20261231085500`): `land_comment_ownership_claims(comment
     ids)` is the only writer of `ownership_claim_v1` rows. It takes comments, not claims: it reads each one itself and files,
-    supersedes, withdraws or moves what it says. The job `comment-ownership-walk` calls it. After a change of its rules
-    (`evidence_claim_patterns`), set the walk back with the statement at the top of that migration; do not file such a row yourself.
+    supersedes, withdraws or moves what it says. The job `comment-ownership-walk` calls it; do not file such a row yourself. A
+    changed rule (`evidence_claim_patterns`) makes the claims it stands under due again by itself.
+    The 25 million comments are read once, by the job `contact-points-fill`, which asks each comment every question there is and
+    hands it on (`contact_points_fill_tick`, from `20261231121500`). A new question for all comments goes in there, not into a
+    second walk over the table.
   - A person's own statement, said in conversation (from `20261117150000`): `record_owner_statement` stores the message
     whole, uninterpreted and unsigned (it is a transcribed claim, not a Sign) as a private `vehicle_observations` row;
     `record_owner_statement_link` stores the recording agent's resolution of a name in it to an organisation, on its
