@@ -23,6 +23,11 @@ the publisher, catalog lineage, and the existing day-precision scheduled-run-day
 convention. The auctioneer relationship establishes representation for the
 activity, never title ownership. A missing logo remains missing.
 
+An open lot's bid and close (since `20261231214500`): for the houses of `market_pulse_live_houses()` the
+header's auction line comes from `vehicle_open_lot(vehicle_id)`, which answers for one car by the board's own
+rule and with nothing when that car has no open lot there. It fills the existing line. It is no second card and
+chooses no `header_form`. `open-lot-same-on-page-and-board` in `done_checks` compares page and board every day.
+
 ## Rules
 
 | Evidence situation | Existing header's form | Supported interpretation |

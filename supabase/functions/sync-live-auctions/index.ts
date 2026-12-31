@@ -14,16 +14,17 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
  *   - Broad Arrow: its bidding site's timed online sales (sale list hourly, lot list with top bids every run)
  *   - Hagerty Marketplace: the open auctions on its search page (the next page only while a page is full), one direct request a page
  *   - Gooding: its bidding platform's open timed lots (bid.goodingco.com /ajax/lots JSON), identity from its catalog
+ *   - Purple Wave: every open lot of its passenger-vehicle category, one request to its public list
  *   - Cars & Bids: Uses Firecrawl (Cloudflare protected)
  *   - Mecum, Barrett-Jackson: Firecrawl scrape + extract; RM Sotheby's has no readable live bid (see syncRMSothebys)
- * Collecting Cars, PCarMarket, Bonhams, Broad Arrow, Hagerty and Gooding boards are complete lists: after the vehicles upsert each is handed to
+ * Collecting Cars, PCarMarket, Bonhams, Broad Arrow, Hagerty, Gooding and Purple Wave boards are complete lists: after the vehicles upsert each is handed to
  * live_auction_board_sync, the monitored_auctions schedule writer for those houses (BaT's is bat_live_pull_run).
  *
  * Deploy: supabase functions deploy sync-live-auctions --no-verify-jwt
  *
  * Usage:
  *   POST {"action": "sync"}                      - sync all platforms
- *   POST {"action": "sync", "platform": "bat"}   - sync specific platform (bat, cc, cab, pcarmarket, mecum, barrett-jackson, rm-sothebys, gooding, bonhams, broad-arrow, hagerty-marketplace)
+ *   POST {"action": "sync", "platform": "bat"}   - sync specific platform (bat, cc, cab, pcarmarket, mecum, barrett-jackson, rm-sothebys, gooding, bonhams, broad-arrow, hagerty-marketplace, purplewave)
  *   POST {"action": "sync", "platforms": ["collecting-cars", "pcarmarket", "bonhams"]} - sync several
  *   POST {"action": "status"}                    - get current live auction stats
  */
@@ -52,6 +53,7 @@ import { type AmLotDoc, amOpenTimedSales, amSales, amTimedLot, BROAD_ARROW_BID }
 import { HAGERTY, hagertySource } from "../_shared/hagertyDoor.ts";
 import { syncHagerty } from "./hagertyBoard.ts";
 import { readHagertyLot, readHagertyResults } from "./hagertyResults.ts";
+import { PURPLEWAVE, PURPLEWAVE_DAYS_AHEAD, syncPurplewave } from "./purplewaveBoard.ts";
 import {
   type CcClosedLot, type CcSoldDoc, ccBidObservation, ccResultObservations, type ObservationPost,
 } from "./boards.ts";
@@ -1065,7 +1067,7 @@ async function syncBroadArrow(): Promise<{ auctions: LiveAuction[]; error: strin
 }
 
 /** The houses whose open board is read complete and scheduled by live_auction_board_sync (slug per platform). */
-const BOARD_SOURCES: Record<string, string> = { "collecting-cars": "collecting-cars", pcarmarket: "pcarmarket", bonhams: "bonhams", "broad-arrow": "broad-arrow", gooding: "gooding", [HAGERTY]: HAGERTY };
+const BOARD_SOURCES: Record<string, string> = { "collecting-cars": "collecting-cars", pcarmarket: "pcarmarket", bonhams: "bonhams", "broad-arrow": "broad-arrow", gooding: "gooding", [HAGERTY]: HAGERTY, [PURPLEWAVE]: PURPLEWAVE };
 
 // ============================================
 // Cars & Bids Sync (Firecrawl)
@@ -1184,10 +1186,11 @@ async function syncToDatabase(
 
   console.log(`[sync-live-auctions] ${platform}: Upserting ${auctions.length} auctions to vehicles table`);
 
-  // No auction we sync runs longer than 14 days (BaT 7, Collecting Cars 7–14, Cars & Bids 7): a later end date
+  // No auction we sync runs longer than 14 days (BaT 7, Collecting Cars 7–14, Cars & Bids 7), Purple Wave's apart: a later end date
   // is a feed or parse fault, not a live lot, and must not become an auction_live placeholder nothing ever ends
   // (a Collecting Cars row read 2027-02-25 for six months, 2026-09-27). Such lots are skipped and named, not capped.
-  const horizon = Date.now() + 14 * 86_400_000;
+  const daysAhead = platform === PURPLEWAVE ? PURPLEWAVE_DAYS_AHEAD : 14;
+  const horizon = Date.now() + daysAhead * 86_400_000;
   // A lot whose source gives no close (auction_end_date null, with end_date_missing_reason) is written with a null
   // end and the reason, never a made-up one; the upsert keeps a close already on record (20261023101500).
   const impossible = auctions.filter(a => {
@@ -1196,7 +1199,7 @@ async function syncToDatabase(
     return !Number.isFinite(t) || t > horizon;
   });
   if (impossible.length > 0) {
-    console.warn(`[sync-live-auctions] ${platform}: ${impossible.length} lots skipped, auction_end_date unparseable or more than 14 days out: ${impossible.slice(0, 3).map(a => `${a.url} ${a.auction_end_date}`).join(", ")}`);
+    console.warn(`[sync-live-auctions] ${platform}: ${impossible.length} lots skipped, auction_end_date unparseable or more than ${daysAhead} days out: ${impossible.slice(0, 3).map(a => `${a.url} ${a.auction_end_date}`).join(", ")}`);
   }
   const writable = auctions.filter(a => !a.schedule_only && !impossible.includes(a));
 
@@ -1465,7 +1468,8 @@ Deno.serve(async (req) => {
         }
 
         const startTime = Date.now();
-        let syncResult: { auctions: LiveAuction[]; error: string | null; write_errors?: string[]; state?: string; truncated?: boolean };
+        // still_open: links of lots the house lists that could not be read; they are open, so nothing may end them for being absent
+        let syncResult: { auctions: LiveAuction[]; error: string | null; write_errors?: string[]; state?: string; truncated?: boolean; still_open?: string[] };
 
         // Fetch from platform
         switch (platform) {
@@ -1508,6 +1512,9 @@ Deno.serve(async (req) => {
           case "hagerty":
           case HAGERTY:
             syncResult = await syncHagerty(supabase, !skipVehicleSync);
+            break;
+          case PURPLEWAVE:
+            syncResult = await syncPurplewave(supabase, functionStartTime + 40_000);
             break;
           default:
             syncResult = { auctions: [], error: `Unknown platform: ${platform}` };
@@ -1630,7 +1637,7 @@ Deno.serve(async (req) => {
         }
 
         if (boardSlug) {
-          boardReads.push({ platform: normalizedPlatform, began: new Date(startTime).toISOString(), urls: syncResult.auctions.map((a) => a.url),
+          boardReads.push({ platform: normalizedPlatform, began: new Date(startTime).toISOString(), urls: [...syncResult.auctions.map((a) => a.url), ...(syncResult.still_open ?? [])],
             complete: !syncResult.error && !syncResult.truncated && !skipVehicleSync && dbStats.write_errors.length === 0 });
         }
 
@@ -1655,7 +1662,7 @@ Deno.serve(async (req) => {
 
       // Lots past their stored close. A house with a board: ended once a complete read after that close no longer lists them.
       // 'ended' says the lot closed; no reader observed a result here, so it is never written as 'not_sold'.
-      // A house no board covers (Purple Wave, Cars & Bids, the in-room ones): see releaseUnread. BaT soft closes need a native
+      // A house no board covers (Cars & Bids, the in-room ones): see releaseUnread. BaT soft closes need a native
       // terminal record, and eBay's own reader ends its lots.
       let closesConfirmed = 0, closesUnconfirmed = 0;
       const nowIso = new Date().toISOString();

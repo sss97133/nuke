@@ -9,7 +9,7 @@ import { openUntilMs, SALE_DAY_MS, saleDayOf, saleDayText, type SaleDayRule } fr
 import '../styles/unified-design-system.css';
 import '../styles/auction-card.css';
 import { AuctionFlow } from './market/AuctionFlow';
-import { useAuctionReceipts, fetchBoard, withTapeBids, type MarketPulse, type TapeBid, type LiveAuction as ReceiptAuction } from './market/useMarketPulse';
+import { useAuctionReceipts, fetchBoard, tapeEpisode, withTapeBids, type MarketPulse, type TapeBid, type LiveAuction as ReceiptAuction } from './market/useMarketPulse';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
 import { VEHICLE_IMAGES_READ } from '../lib/vehicleImageColumns';
 
@@ -118,9 +118,11 @@ export const auctionHouse = (platform: string) => Object.entries(HOUSE_TO_PLATFO
 
 export function mergeMarketplaceAuctions(eventAuctions: MarketplaceAuction[], board: MarketPulse, bids: TapeBid[], nowTick: number): MarketplaceAuction[] {
     const platform = auctionPlatform;
+    // A lot's record and its car can write the same address differently: Purple Wave's records carry www., its cars do not.
+    const sameLot = (x: string | null, y: string | null) => tapeEpisode(x) !== null && tapeEpisode(x) === tapeEpisode(y);
     const owned = new Set(board.houses.map(h => platform(h.house)));
     const fresh = withTapeBids(board.auctions, new Map(bids.map(b => [b.id, b]))).filter(a => a.endsAt > nowTick).map(a => {
-      const old = eventAuctions.find(e => e.vehicle_id === a.id && e.platform === platform(a.house) && e.source_url === a.listingUrl);
+      const old = eventAuctions.find(e => e.vehicle_id === a.id && e.platform === platform(a.house) && sameLot(e.source_url, a.listingUrl));
       return { id: old?.id ?? `${a.house}:${a.id}`, vehicle_id: a.id, platform: platform(a.house), source_url: a.listingUrl,
         end_time: new Date(a.endsAt).toISOString(), current_price_cents: a.currentBid == null ? null : Math.round(a.currentBid * 100),
         currency_code: a.currency, bid_count: old?.bid_count ?? null, comment_count: old?.comment_count ?? null, no_reserve: a.noReserve,
@@ -135,7 +137,7 @@ export function mergeMarketplaceAuctions(eventAuctions: MarketplaceAuction[], bo
       const witnessedAt = Date.parse(a.source_observed_at ?? '');
       return ['ebay_motors','purplewave'].includes(a.platform) && Number.isFinite(witnessedAt)
         && witnessedAt <= nowTick && nowTick - witnessedAt < 6 * 60 * 60_000
-        && !fresh.some(b => b.vehicle_id === a.vehicle_id && b.platform === a.platform && b.source_url === a.source_url);
+        && !fresh.some(b => b.vehicle_id === a.vehicle_id && b.platform === a.platform && sameLot(b.source_url, a.source_url));
     }), ...fresh];
 }
 
