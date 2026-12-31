@@ -283,6 +283,8 @@ UPDATE public.live_board_houses SET last_full_read_at = now() - interval '37 hou
 SELECT pg_temp.ok('eBay''s "no bids" is withheld once its passes stop for 36 h', pg_temp.ages('stopped') LIKE '%5:-/-/37/-%');
 SELECT pg_temp.ok('a visitor gets the same reply as an admin, whole, and the quiet house is on both boards', count(*) = 2 AND bool_and(a.j = v.j AND v.j->'houses' @> '[{"house": "gooding", "on_board": true}]'))
   FROM seen a JOIN seen v USING (step) WHERE a.who = 'admin' AND v.who = 'anon' AND step <> 'before';
+-- 20261231223000_purplewave_whole_board: Purple Wave's whole list, read every 15 minutes.
+\ir helpers/purplewave_whole_board_contract.sql
 \ir ../rollbacks/20261230233700_houses_board_read_age_down.sql
 \ir ../rollbacks/20261230233700_houses_board_read_age_down.sql
 SELECT pg_temp.ok('the rollback restores both bodies', (SELECT to_jsonb(p) - 'xmin' FROM pg_proc p WHERE oid = 'public.market_pulse_live_houses()'::regprocedure) = b.f
