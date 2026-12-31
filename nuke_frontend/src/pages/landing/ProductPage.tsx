@@ -1,3 +1,4 @@
+import { MarbleMark } from '../../components/common/MarbleMark';
 import React from 'react';
 import { Link, useParams, Navigate } from 'react-router-dom';
 import './landing.css';
@@ -125,7 +126,7 @@ export default function ProductPage() {
     <div className="product-page">
       {/* ── Nav ── */}
       <nav className="product-nav">
-        <Link to="/" className="product-nav-brand">NUKE</Link>
+        <Link to="/" className="product-nav-brand"><MarbleMark size={30} /></Link>
         <Link to="/login" className="product-nav-login">LOG IN</Link>
       </nav>
 
@@ -179,7 +180,7 @@ export default function ProductPage() {
       {/* ── Footer ── */}
       <footer className="landing-footer">
         <div className="landing-footer-inner">
-          <span className="landing-footer-brand">NUKE</span>
+          <span className="landing-footer-brand"><MarbleMark size={26} /></span>
           <div className="landing-footer-links">
             <Link to="/about">About</Link>
             <Link to="/privacy">Privacy</Link>

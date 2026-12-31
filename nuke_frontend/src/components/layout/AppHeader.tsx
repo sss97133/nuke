@@ -1,3 +1,4 @@
+import { MarbleMark } from '../common/MarbleMark';
 import React, { useRef, useState, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { PrefetchLink } from '../PrefetchLink';
@@ -65,7 +66,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
           aria-label={brand ? `${brand.name} — home` : 'Nuke — home'}
           title={brand ? 'Powered by Nuke' : undefined}
         >
-          {brand ? brand.name : 'NUKE'}
+          {brand ? brand.name : <MarbleMark size={30} />}
         </Link>
 
         {/* Zone 2: Navigation — hover-prefetch per McMaster benchmark */}

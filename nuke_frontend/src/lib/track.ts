@@ -129,6 +129,8 @@ export function track(event: string, props: Record<string, unknown> = {}): void 
       created_at: new Date().toISOString(),
     });
     referrerSent = true;
+    // every mark on the page feels what people do (components/common/MarbleMark)
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('nuke:pluck', { detail: event }));
     if (buffer.length >= FLUSH_BATCH_SIZE) void flush();
     else scheduleFlush();
   } catch {
