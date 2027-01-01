@@ -10,7 +10,7 @@ struct FloatingMarble: View {
     @Environment(\.scenePhase) private var phase
     /// Where it was left, as a share of the room.
     @AppStorage("marble.x") private var keptX = 1.0
-    @AppStorage("marble.y") private var keptY = 0.74
+    @AppStorage("marble.y") private var keptY = 0.86
     @State private var mover = MarbleMover()
     @State private var open = false
 
@@ -122,7 +122,10 @@ private struct MarbleGrip: UIViewRepresentable {
             default: mover.squeezed = false; mover.wake(); MarbleLight.shared.pluck(0.5)
             }
         }
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { g.view === other.view }
+        /// Dragging and squeezing go together. A tap goes with neither, or every throw would open it.
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            g.view === other.view && !(g is UITapGestureRecognizer) && !(other is UITapGestureRecognizer)
+        }
     }
 }
 
@@ -133,13 +136,23 @@ private struct MarbleSheet: View {
     private let bids = MarbleBids.shared
     @State private var car: (id: String, name: String)?
     @State private var showing: Car?
+    @State private var computer: ChatComputer?
+    @State private var looked = false
     private struct Car: Identifiable { let id: String }
     private struct Row: Decodable { let id: String, year: Int?, make: String?, model: String? }
 
     var body: some View {
         Group {
             if session.isSignedIn {
-                AgentChatView(prompt: "Ask about any car, or the market.").safeAreaInset(edge: .top, spacing: 0) { line.padding(.horizontal) }
+                if let computer {
+                    NavigationStack {
+                        ChatThreadView(vehicleId: "", chat: nil, computer: computer, wire: .marble)
+                            .safeAreaInset(edge: .top, spacing: 0) { line.padding(.horizontal) }
+                            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+                    }
+                } else if looked {
+                    AgentChatView(prompt: "Ask about any car, or the market.").safeAreaInset(edge: .top, spacing: 0) { line.padding(.horizontal) }
+                } else { ProgressView() }
             } else {
                 NavigationStack {
                     VStack(alignment: .leading, spacing: 16) {
@@ -154,6 +167,7 @@ private struct MarbleSheet: View {
         }
         .presentationDetents([.medium, .large])
         .sheet(item: $showing) { VehicleDetailView(vehicleId: $0.id) }
+        .task { if session.isSignedIn { computer = await ChatWire.marbleAgent(); looked = true } }
         .task(id: bids.newest?.vehicleId) { await name() }
     }
 
