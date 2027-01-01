@@ -5,6 +5,7 @@
 // write:canonical tokens signed with the service key), and a token in that old format is refused.
 // It also holds the 2026-11-21 rule: with no credential only the public tools run, and every tool that reads through
 // the service client, on /mcp and on the advisor surface, answers only the service key or an active admin.
+import { MY_CAR_TOOLS } from "./myCars.ts";
 import { noteUsage, openUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { scopeAllowsWriteTier } from "../_shared/scopeGrammar.ts";
 import { ADVISOR_TOOL_NAMES, isAdvisorSurface } from "./advisor/mod.ts";
@@ -26,6 +27,9 @@ const ACCOUNTING_TOOL_NAME = 'accounting_books';
 const RECORD_OWNER_STATEMENT = 'record_owner_statement';
 const READ_OWNER_STATEMENTS = 'read_owner_statements';
 const VIEW_MY_PHOTOS = 'view_my_photos';
+const MY_GARAGE = 'my_garage';
+const ADD_MY_CAR = 'add_my_car';
+const MY_CAR_TOOLS = ${JSON.stringify(MY_CAR_TOOLS)};
 const callAccounting = async () => (globalThis as any).__accountingResult;
 const SUPABASE_URL = "https://example.supabase.co";
 const SERVICE_ROLE_KEY = "sb_secret_test_key";
@@ -351,7 +355,7 @@ Deno.test("a valid credential that is not an admin's is refused every tool that 
   // What stays open to it: the public tools, the write tiers its scopes cover, and the reader of its own statements.
   assert(sorted(ran) === sorted([...PUBLIC_TOOLS, ...WRITE_TIER_TOOLS, ...SIGN_IN_TOOLS]),
     `tools a signed-in non-admin reached: ${ran.join(", ")}`);
-  assert(WRITE_TIER_TOOLS.length === 9 && SIGN_IN_TOOLS.length === 1 && SQL_TOOLS.length === 1,
+  assert(WRITE_TIER_TOOLS.length === 10 && SIGN_IN_TOOLS.length === 2 && SQL_TOOLS.length === 1,
     `gate lists read from index.ts: ${WRITE_TIER_TOOLS.length} write, ${SIGN_IN_TOOLS.length} sign-in, ${SQL_TOOLS.length} SQL`);
   assert(adminLookups.length > 0 && adminLookups.every((l) =>
     l.table === "admin_users" && l.filters.user_id === NOT_ADMIN && l.filters.is_active === true),
@@ -384,7 +388,7 @@ Deno.test("a valid credential that is not an admin's is refused every tool that 
 Deno.test("an active admin's credential and the service key reach every tool that reads through the service client", async () => {
   const closedByDefault = handlerNames.filter((name) =>
     !PUBLIC_TOOLS.includes(name) && !WRITE_TIER_TOOLS.includes(name) && !SIGN_IN_TOOLS.includes(name) && !SQL_TOOLS.includes(name));
-  assert(closedByDefault.length === handlerNames.length - 15, `tools closed by default: ${closedByDefault.length}`);
+  assert(closedByDefault.length === handlerNames.length - 17, `tools closed by default: ${closedByDefault.length}`);
   (globalThis as any).__apiKeyCheck = { data: { allowed: true, user_id: ADMIN, key_id: "key", scopes: ["read"] }, error: null };
   for (const headers of [{ authorization: "Bearer nuke_oauth_" + "d".repeat(64) }, { "x-api-key": "nk_live_admin" }] as Array<Record<string, string>>) {
     calls.length = 0;
@@ -524,4 +528,26 @@ Deno.test("a call with a credential asks the limiter under its tool's name and r
     await toolCall("query_library", { type: "paint_codes" }, headers);
     assert(reported().length === 0, `reported without a row: ${JSON.stringify(headers)}`);
   }
+});
+
+Deno.test("the tool list shows a signed-in person what answers them, and everyone else the whole catalog", async () => {
+  const list = async (headers: Record<string, string> = {}) => {
+    const res = await handle(new Request(FN, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }));
+    return ((await res.json()).result.tools as Array<{ name: string }>).map((t) => t.name);
+  };
+  const token = { authorization: "Bearer nuke_oauth_" + "d".repeat(64) };
+  const as = (user_id: string, scopes: string[]) => { (globalThis as any).__apiKeyCheck = { data: { allowed: true, user_id, key_id: "key", scopes }, error: null }; };
+  as(NOT_ADMIN, ["read", "write:observations", "mcp:tools"]);
+  const person = await list(token);
+  for (const name of ["my_garage", "add_my_car", "submit_observation", "ingest_photos", "query_library"]) assert(person.includes(name), `a person is not shown ${name}`);
+  // Every tool shown answers this credential: the list and the gate cannot drift apart.
+  for (const name of person) assert((await toolCall(name, {}, token)).status === 200, `${name} is listed and refused`);
+  as(NOT_ADMIN, ["read"]);
+  assert(!(await list(token)).includes("add_my_car"), "a read-only login is shown a writer");
+  as(ADMIN, ["read"]);
+  const admin = await list(token);
+  (globalThis as any).__apiKeyCheck = undefined;
+  const open = await list();
+  assert(open.length > person.length && open.includes("search_vehicles") && sorted(admin) === sorted(open), "the whole catalog was cut");
 });

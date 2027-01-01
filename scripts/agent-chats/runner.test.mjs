@@ -18,6 +18,8 @@ function world({ goesOn = false, continues = null, home = mkdtempSync(join(tmpdi
   const nuke = {
     beat: async () => ({ texts: [], chats: ['new', 'working'].includes(w.chat.state) || (w.chat.goes_on && w.chat.state === 'resting') || w.waiting.length
       ? [{ id: CHAT, external_id: SESSION, state: w.chat.state, goes_on: w.chat.goes_on, stopped_at: w.chat.stopped_at, continues, door, cars: door === 'marble' ? null : [CAR], waiting: w.waiting.map((m) => ({ ...m })) }] : [] }),
+    abilities: async () => { if (!w.abilities) throw new Error('not there yet'); return w.abilities; },
+    act: async (chat, x) => { assert.equal(chat, CHAT); w.acts = [...(w.acts ?? []), x]; return { id: x.id, state: w.abilities.find((y) => y.key === x.ability).rule === 'ask' ? 'asked' : 'done' }; },
     tell: async (b) => {
       if (w.refuse > 0) { w.refuse -= 1; throw new Error('the network is gone'); }
       w.told.push(structuredClone(b)); for (const t of b.p_turns) if (!w.chat.turns.has(t.id)) w.chat.turns.set(t.id, t);
@@ -177,4 +179,15 @@ test('a question to the marble is answered without a car, and its session gets n
   w.tools.show({ family: 'bronco' }); w.last().text('Broncos for sale are in your feed.'); w.last().done(); await w.round();
   assert.deepEqual(w.bodies(), ['step: Changed the feed', 'text: Broncos for sale are in your feed.']); assert.equal(w.chat.state, 'resting');
   assert.deepEqual([...w.chat.turns.values()][0].detail, { filter: { family: 'bronco' } });
+});
+
+test('the marble acts under the person\'s rules, and only on a screen that can', async () => {
+  const w = world({ door: 'marble' }); w.abilities = [{ key: 'show_cars', kind: 'show', label: 'Show cars', tells: 'x', rule: 'do' }, { key: 'email', kind: 'outward', label: 'Send an email', tells: 'x', rule: 'ask' }];
+  w.says('show me the broncos', { screen: { page: '/' } }); await w.round(); const say = { ability: 'show_cars', car: null, args: { words: 'bronco' } };
+  assert.match((await w.tools.act(say)).why, /cannot/); assert.equal(w.acts, undefined, 'a page that cannot show it has no act');
+  w.says('and now', { screen: { place: 'market', can: ['show_cars'] } }); await w.round();
+  assert.deepEqual(await w.tools.act(say), { state: 'done' }); assert.deepEqual(await w.tools.act({ ability: 'email', car: null, args: { subject: 's', body: 'b' } }), { state: 'asked' });
+  assert.match((await w.tools.act({ ability: 'buy', args: {} })).why, /no such/); await w.round();
+  const turns = [...w.chat.turns.values()]; assert.deepEqual(turns.map((x) => x.body), ['Show cars', 'Asks you first: Send an email']);
+  assert.equal(turns[0].id, w.acts[0].id); assert.equal(turns[1].detail.act.state, 'asked');
 });

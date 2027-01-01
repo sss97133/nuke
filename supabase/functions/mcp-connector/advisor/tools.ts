@@ -3,6 +3,8 @@ import { ENVELOPE_OUTPUT_SCHEMA } from "./evidence.ts";
 
 export interface AdvisorToolDef {
   name: string;
+  /** Display name. Repeated in annotations.title for clients on the 2025-03-26 protocol. */
+  title: string;
   description: string;
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
@@ -19,6 +21,7 @@ const OUT = ENVELOPE_OUTPUT_SCHEMA as unknown as Record<string, unknown>;
 export const ADVISOR_TOOLS: AdvisorToolDef[] = [
   {
     name: "find_asset",
+    title: "Find Asset",
     description:
       "Find a vehicle in Nuke by VIN, listing URL, or year/make/model text. Use when you need an asset_id before get_asset, get_comps, or value_asset.",
     inputSchema: {
@@ -41,6 +44,7 @@ export const ADVISOR_TOOLS: AdvisorToolDef[] = [
   },
   {
     name: "get_asset",
+    title: "Get Asset",
     description:
       "Load one vehicle's identity, price facts, coverage, and sale/relist history with citations. Use after find_asset when you have an asset_id.",
     inputSchema: {
@@ -60,6 +64,7 @@ export const ADVISOR_TOOLS: AdvisorToolDef[] = [
   },
   {
     name: "get_comps",
+    title: "Get Comparables",
     description:
       "Return comparable confirmed sales for a vehicle (variant-matched, deduped). Use to inspect peer hammers with source URLs and dates.",
     inputSchema: {
@@ -83,6 +88,7 @@ export const ADVISOR_TOOLS: AdvisorToolDef[] = [
   },
   {
     name: "value_asset",
+    title: "Value Asset",
     description:
       "Estimate value for a known asset_id from recent same-asset sales and variant-matched comps. Use when you already have the Nuke vehicle id.",
     inputSchema: {
@@ -101,13 +107,15 @@ export const ADVISOR_TOOLS: AdvisorToolDef[] = [
     },
   },
   {
+    // What a visitor's call does. An active admin's call also lands or queues a missing lot (evaluate_listing.ts).
     name: "evaluate_listing",
+    title: "Evaluate Listing",
     description:
-      "Evaluate a public listing URL: verdict, value range, prior sales/relists of the same car, top comps, and red flags. Prefer this for any 'is this a good buy?' question. " +
+      "Evaluate a Bring a Trailer listing URL: verdict, value range, prior sales/relists of the same car, top comps, and red flags. Prefer this for any 'is this a good buy?' question. " +
       "listing.price_kind says what the page price is (sold | high_bid_reserve_not_met | current_bid | ask) with price_basis (hammer = before buyer fee); " +
       "all_in (price + cited buyer fee + transport + paperwork), position (percentile among the comps shown) and trend (12-month cohort median vs prior 12 months, with n) are cited. " +
-      "A Bring a Trailer lot not yet in Nuke is landed on the spot (ingest.status = ingested, ~10 s budget) and evaluated in full; on timeout it is queued (ingest.status = timeout). " +
-      "For a live BaT lot, stored_bid compares Nuke's stored bid with the page's; when Nuke is behind, a re-read is dispatched and a red flag says so (the answer always uses the page).",
+      "The page is read live; the call saves nothing in Nuke. A lot Nuke has no record of is judged from its page and comparable sales. " +
+      "For a live BaT lot, stored_bid compares Nuke's stored bid with the page's (the answer always uses the page).",
     inputSchema: {
       type: "object",
       properties: {
@@ -125,6 +133,7 @@ export const ADVISOR_TOOLS: AdvisorToolDef[] = [
   },
   {
     name: "budget_options",
+    title: "Budget Options",
     description:
       "Rank what kinds of collector cars a budget typically buys: segments whose all-in cost (hammer + buyer fee + transport + paperwork) fits, with sales counts, price ranges, 3-year trend and why. Options, not financial advice.",
     inputSchema: {
@@ -149,7 +158,7 @@ export const ADVISOR_TOOL_NAMES = new Set(ADVISOR_TOOLS.map((t) => t.name));
 
 export const ADVISOR_SERVER_INFO = {
   name: "nuke-asset-advisor",
-  version: "1.1.0",
+  version: "1.3.0",
   title: "Nuke Asset Advisor",
 };
 

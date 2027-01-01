@@ -68,6 +68,9 @@ export function nuke(env, person, store) {
     tell: (body) => rpc('chat_tell', body),
     // one read-only select as the person, for the marble
     query: (sql) => rpc('marble_query_for', { p_user: person, p_sql: sql }),
+    // what the person lets their agent do, and one act under those rules; the database decides and keeps the row
+    abilities: (chat) => rpc('orb_agent_abilities', { p_chat: chat }),
+    act: (chat, a) => rpc('orb_agent_act', { p_chat: chat, p_id: a.id, p_ability: a.ability, p_vehicle: a.car ?? null, p_args: a.args ?? {} }),
     // how many messages of a chat are there already
     have: async (chat) => (await req(`agent_chat_turns?select=seq&chat_id=eq.${chat}&order=seq.desc&limit=1`))[0]?.seq ?? 0,
     land: (agent, door, rows) => rpc('chats_land', { p_user: person, p_agent: agent, p_door: door, p_rows: rows }),

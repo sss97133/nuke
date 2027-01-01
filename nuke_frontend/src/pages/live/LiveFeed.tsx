@@ -9,6 +9,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { usePageTitle } from '../../hooks/usePageTitle';
 import { AgentLine, useAgent } from './AgentLine';
 import { askMarble, type Turn } from './askMarble';
+import { forAgent, lines, room, useKnown } from './known';
 import { plainAsk, readAsk, type Filter } from './readAsk';
 import { useGrip } from './useGrip';
 import './live.css';
@@ -26,6 +27,7 @@ export default function LiveFeed() {
   const { user } = useAuth();
   const [posts, setPosts] = useState<Post[]>([]); const [state, setState] = useState<'loading' | 'ok' | 'failed' | 'done'>('loading');
   const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false); const [talk, setTalk] = useState<Turn[]>([]); const [said, setSaid] = useState(''); const [doing, setDoing] = useState(''); const [refused, setRefused] = useState(false);
+  const [onScreen, setOnScreen] = useState<string | null>(null); const known = useKnown(open ? onScreen : null), told = known ? lines(known, room(innerHeight)) : [];
   const agent = useAgent(open && !!user);
   const roll = useRef<HTMLDivElement>(null);
   const list = useRef<Post[]>([]), at = useRef(-1), since = useRef(0), loading = useRef<Promise<Post[]> | null>(null);
@@ -63,7 +65,7 @@ export default function LiveFeed() {
     if (!roll.current) return;
     const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) {
       const i = Number((e.target as HTMLElement).dataset.i), p = list.current[i]; if (i === at.current || !p) continue;
-      const back = i < at.current; leave(); at.current = i; since.current = performance.now(); track(back ? 'feed.back' : 'feed.see', { ...facts(p), position: i });
+      const back = i < at.current; leave(); at.current = i; setOnScreen(p.listing_id); since.current = performance.now(); track(back ? 'feed.back' : 'feed.see', { ...facts(p), position: i });
       const low = p.peers >= 8 ? 1 - p.cheaper / p.peers : .3; marble.current?.pluck(low, p.peers >= 8 && low > .95); look();
       if (list.current.length - i < 4) void more();
     } }, { root: roll.current, threshold: .6 });
@@ -84,7 +86,7 @@ export default function LiveFeed() {
     let text = '', ran: unknown = null, by: string | null = null, failed: string | undefined;
     try {
       if (user && !plainAsk(words)) {
-        const got = await askMarble([...before, { who: 'me', text: words }], p ? { ...facts(p), car: `${p.model_year} ${p.make} ${p.model}` } : null, agent ?? null, setDoing);
+        const got = await askMarble([...before, { who: 'me', text: words }], p ? { ...facts(p), car: `${p.model_year} ${p.make} ${p.model}`, ...(known?.listing_id === p.listing_id ? forAgent(known) : {}) } : null, agent ?? null, setDoing);
         ({ text, ran, by, failed } = got); if (got.filter) await shape(got.filter, words);
       } else text = await shape(readAsk(words, p), words);
     } catch { text = 'That didn’t go through. Try it again.'; }
@@ -117,7 +119,8 @@ export default function LiveFeed() {
       {open && (
         <section className="lf-panel" aria-label="Ask the marble">
           <div className="lf-talk" role="log">
-            {!talk.length && <p>{user ? 'Ask anything, or say what you want to see.' : 'Say what you want to see: no rust Broncos under 15k, 70s trucks in Arizona, cheaper.'}</p>}
+            {!talk.length && told.map(t => <p key={t}>{t}</p>)}
+            {!talk.length && !told.length && <p>{user ? 'Ask anything, or say what you want to see.' : 'Say what you want to see: no rust Broncos under 15k, 70s trucks in Arizona, cheaper.'}</p>}
             {talk.map((t, i) => <p key={i} className={t.who}>{t.text}</p>)}
             {busy && <p>{doing || 'Working on it'}</p>}
             <AgentLine signedIn={!!user} agent={agent} refused={refused} />

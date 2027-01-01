@@ -65,7 +65,9 @@ Deno.serve(reportUsage(async (req) => {
         { status: checked.status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
     // User JWTs and API keys retain the existing atomic rate-limiting path.
-    const auth = sourceService ?? await authenticateRequest(req, supabase, { endpoint: 'vehicles' });
+    // A key or connected app needs `write` to add, change or archive a car. Until 2027-01-01 a read-only one could.
+    const auth = sourceService ?? await authenticateRequest(req, supabase,
+      { endpoint: 'vehicles', requiredScopes: req.method === "GET" ? undefined : ["write"] });
     if (auth.error || !auth.userId) {
       return new Response(
         JSON.stringify({ error: auth.error || "Authentication required" }),
