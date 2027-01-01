@@ -153,7 +153,7 @@ final class OrbMover {
         guard Orb.shared.stage == .docked, let socket else { return }
         body.place = socket; body.velocity = .zero; body.home = nil; body.widen(to: OrbView.kept); body.spanGoal = OrbView.loose; last = nil; wake()
     }
-    func open() { leaveSocket(); looseAt = Orb.shared.stage == .loose ? body.place : looseAt; parking = false; body.home = nil; Orb.shared.open(Orb.shared.over == nil ? .ask : .tools); stageChanged() }
+    func open() { leaveSocket(); looseAt = Orb.shared.stage == .loose ? body.place : looseAt; parking = false; body.home = nil; Orb.shared.open(); stageChanged() }
     func shut() {
         if Orb.shared.closesToDock, park() { return }
         Orb.shared.float(); body.spanGoal = OrbView.loose
