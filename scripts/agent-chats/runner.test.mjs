@@ -27,6 +27,7 @@ function world({ goesOn = false, continues = null, home = mkdtempSync(join(tmpdi
       if (b.p_state) { w.chat.state = b.p_state !== 'working' && w.waiting.length ? 'new' : b.p_state; w.chat.doing = b.p_doing; }
     },
     keep: async (chat, turn, f) => { w.files.push(f.name); return `me/chats/${chat}/${f.name}`; }, car: async (id) => ({ id, year: 1977, make: 'Chevrolet', model: 'Blazer' }),
+    known: async () => { if (!w.known) throw new Error('not there yet'); return w.known; },
     forCar: (car) => ({ photos: async (ids) => { assert.equal(car, CAR); w.looked.push(ids); if (!w.placed) throw new Error('no answer'); return w.placed; } }),
   };
   // A stand-in for the claude process: the test says what it does.
@@ -190,4 +191,11 @@ test('the marble acts under the person\'s rules, and only on a screen that can',
   assert.match((await w.tools.act({ ability: 'buy', args: {} })).why, /no such/); await w.round();
   const turns = [...w.chat.turns.values()]; assert.deepEqual(turns.map((x) => x.body), ['Show cars', 'Asks you first: Send an email']);
   assert.equal(turns[0].id, w.acts[0].id); assert.equal(turns[1].detail.act.state, 'asked');
+});
+
+test('a chat about a car starts with what Nuke holds on its ad, and without it when that cannot be read', async () => {
+  const told = (w) => w.last().argv[w.last().argv.indexOf('--append-system-prompt') + 1];
+  const w = world(); w.known = { says: [{ key: 'ask', says: 'Asking $13,000. 4 of 13 like it ask this much or less; the middle ask is $39,500.' }], url: 'https://x.test/ad' }; w.says('Is it legit?'); await w.round();
+  assert.match(told(w), /- Asking \$13,000\. 4 of 13/); assert.match(told(w), /The ad: https:\/\/x\.test\/ad/);
+  const u = world(); u.says('Is it legit?'); await u.round(); assert.doesNotMatch(told(u), /from orb_car_read/); assert.match(u.log.join('\n'), /nothing known of the ad: not there yet/);
 });

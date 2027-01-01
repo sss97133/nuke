@@ -21,6 +21,7 @@ INSERT INTO marketplace_listings VALUES (gen_random_uuid(), '00000000-0000-4000-
 INSERT INTO vehicle_events VALUES ('00000000-0000-4000-8000-000000000003', 'auction', 'active', 2500, NULL, NULL, now() + interval '1 day', NULL, 'https://x.test/3', 'bat'),
   ('00000000-0000-4000-8000-000000000003', 'auction', 'sold', NULL, 9000, '2020-01-02', '2020-01-02', NULL, 'https://x.test/old', 'bat'), ('00000000-0000-4000-8000-000000000005', 'auction', 'sold', NULL, 9000, '2020-01-02', '2020-01-02', NULL, 'https://x.test/5', 'bat');
 \ir ../migrations/20270101220138_orb_car_read.sql
+\ir ../migrations/20270101223246_orb_car_read_words.sql
 DO $$
 DECLARE r jsonb; car text := '00000000-0000-4000-8000-00000000000';
 BEGIN
@@ -30,8 +31,10 @@ BEGIN
   ASSERT r #>> '{says,1,says}' = '18 sold, model years 2007 to 2011: half went between $6,394 and $38,138.', r::text;
   ASSERT r #>> '{says,2,says}' = 'The ad says a clean title.' AND r #>> '{says,3,says}' = 'The ad doesn''t mention rust or whether it runs.', r::text;
   ASSERT r ->> 'ask_seller' LIKE 'Hi, is the 1969 Porsche 911 still available? Your ad doesn''t mention rust or whether it runs.%VIN plate%' AND r ->> 'url' = 'https://x.test/1';
+  RESET ROLE; UPDATE classified_asks_live SET card = jsonb_set(card, '{position,sold,year_from}', '2011') WHERE vehicle_id = (car || 1)::uuid; SET LOCAL ROLE anon;
+  ASSERT orb_car_read((car || 1)::uuid) #>> '{says,1,says}' = '18 sold, model year 2011: half went between $6,394 and $38,138.';
   r := orb_car_read((car || 2)::uuid); ASSERT r #>> '{says,0,says}' = 'Asking $900.' AND jsonb_array_length(r -> 'says') = 1 AND r -> 'url' = 'null', 'no place is no claim, and only a web address is an address: ' || r::text;
-  r := orb_car_read((car || 3)::uuid); ASSERT r #>> '{says,0,says}' = 'Bid is at $2,500. Estimated to end between $15,000 and $25,000.' AND r ->> 'url' = 'https://x.test/3' AND r ->> 'ask_seller' IS NOT NULL, r::text;
+  r := orb_car_read((car || 3)::uuid); ASSERT r #>> '{says,0,says}' = 'Bid is at $2,500. Estimated to end between $15,000 and $25,000.' AND r ->> 'url' = 'https://x.test/3' AND r ->> 'ask_seller' LIKE 'Hi, a question about the 1969 Porsche 911. %', r::text;
   ASSERT orb_car_read((car || 4)::uuid) IS NULL, 'a private car is not there';
   r := orb_car_read((car || 5)::uuid); ASSERT r #>> '{says,0,says}' = 'Sold for $9,000 on January 2, 2020.' AND jsonb_array_length(r -> 'says') = 1 AND r -> 'ask_seller' = 'null', 'a sold car has no seller to ask: ' || r::text;
   r := orb_car_read((car || 6)::uuid); ASSERT r ->> 'name' = '1969 Porsche 911' AND r -> 'says' = '[]' AND r -> 'ask_seller' = 'null', r::text;
