@@ -48,6 +48,7 @@ struct InboxView: View {
             }
             .navigationTitle("Inbox")
             .toolbar {
+                OrbSocketItem()
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink("Jobs") { WorkOrdersView() }
                         .accessibilityIdentifier("inbox.jobs")

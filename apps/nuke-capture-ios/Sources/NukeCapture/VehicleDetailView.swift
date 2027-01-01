@@ -643,6 +643,7 @@ struct VehicleDetailView: View {
                     .toolbarBackground(.automatic, for: .navigationBar)
                     .modifier(VehicleNavigationChrome(hidden: headerScroll.isHidden, accessible: voiceOverEnabled || mapContext != nil, forceVisible: forceNavigationVisible))
                     .toolbar {
+                        OrbSocketItem(placement: .topBarTrailing)
                         ToolbarItem(placement: .principal) { compactTitle }
                         ToolbarItemGroup(placement: .topBarTrailing) {
                             if mapContext != nil { saveButton; shareButton }
@@ -652,6 +653,7 @@ struct VehicleDetailView: View {
             }
         }
         .overlay(alignment: .top) { navigationReveal.padding(.top, 4) }
+        .orbCar(vehicleId, [vehicle?.year.map(String.init), vehicle?.make, vehicle?.model], page: true)
         .modifier(VehicleSaveHost(id: profileSaveHost))
         .task(id: vehicleId) { await load() }
         .task(id: vehicleId) { if mapContext == nil { await loadHero() } }

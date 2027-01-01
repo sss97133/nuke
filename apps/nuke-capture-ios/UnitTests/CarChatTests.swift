@@ -21,6 +21,7 @@ final class CarChatTests: XCTestCase {
             case .work(let w): return "work \(w.map(\.seq))"
             case .question(let m, let open): return "question \(m.seq) \(open ? "open" : "closed")"
             case .file(let m): return "file \(m.seq)"
+            case .ask(let m): return "ask \(m.seq)"
             }
         }
     }

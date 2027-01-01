@@ -50,7 +50,7 @@ float3 night(float y) {
     float v = string(p, ma, mb, lev);
     float2 dv = float2(string(p + float2(e, 0), ma, mb, lev) - string(p - float2(e, 0), ma, mb, lev),
                        string(p + float2(0, e), ma, mb, lev) - string(p - float2(0, e), ma, mb, lev)) * H;
-    float n = v / clamp(length(dv), .42, 6.), w = max(.07 * (1. + hit * .9), 1.6 / (H * scale));
+    float n = v / clamp(length(dv), .42, 6.), w = max(.07 * (glass > .5 ? clamp(40. / H, .3, 1.) : 1.) * (1. + hit * .9), 1.6 / (H * scale));
     float lit = .9 * (1. + hit * .6) * (.72 + .28 * smoothstep(0., .6, c));
     float3 L = float3(exp(-pow((n - .62 * w) / w, 2.)), exp(-pow((n - .05 * w) / (w * .95), 2.)), exp(-pow((n + .62 * w) / w, 2.)));
     float3 G = float3(1., .62, .42) * exp(-pow((n - 2.2 * w) / (3.2 * w), 2.)) * .24 + float3(.42, .66, 1.) * exp(-pow((n + 2.2 * w) / (3.2 * w), 2.)) * .24;
