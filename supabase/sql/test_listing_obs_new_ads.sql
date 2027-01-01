@@ -40,6 +40,8 @@ INSERT INTO public.marketplace_listings (title, description, vehicle_id, mileage
   ('no text yet', NULL, NULL, NULL, now() - interval '3 hours'),
   ('never a text', NULL, NULL, NULL, now() - interval '2 days'),
   ('before the start', 'Rusty', NULL, NULL, now() - interval '30 days');
+-- As live: the key came after some ads had lost their car (2,430 of them on 2027-01-01), so it was never validated.
+ALTER TABLE public.marketplace_listings ADD CONSTRAINT marketplace_listings_vehicle_id_fkey FOREIGN KEY (vehicle_id) REFERENCES public.vehicles(id) ON DELETE SET NULL NOT VALID;
 DO $$ BEGIN
   ASSERT public.listing_obs_read_new_ads(0) = 0, 'a limit of 0 reads nothing';
   ASSERT (SELECT last_key::timestamptz < now() - interval '19 days' FROM public.listing_obs_cursors WHERE source = 'new_ads'), 'and moves nothing';
