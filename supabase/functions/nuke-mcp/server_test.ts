@@ -119,9 +119,9 @@ Deno.test("another person's car is refused before anything is sent, whatever the
 Deno.test("a fact and a photo carry the person of the login and only what was said", async () => {
   facts.length = photos.length = 0;
   login = as(DEFAULT);
-  await tool("add_car_fact", { ...ARGS.add_car_fact, happened_on: "2026-12-01", owner_confirmed: true, confidence_score: 1 }, BEARER);
+  await tool("add_car_fact", { ...ARGS.add_car_fact, happened_on: "2026-12-01", owner_confirmed: true, confidence_score: 1, source_slug: "imessage" }, BEARER);
   const f = facts[0] as { observer_raw: { user_id: string; agent: string }; structured_data: unknown; confidence_score: number; observed_at: string; source_slug: string };
-  assert(f.observer_raw.user_id === ME && f.observer_raw.agent === "claude" && f.source_slug === "owner-input", "who said it");
+  assert(f.observer_raw.user_id === ME && f.observer_raw.agent === "claude" && f.source_slug === "agent-submission", "who said it");
   assert(f.confidence_score === 0.5 && f.observed_at === "2026-12-01" && JSON.stringify(f.structured_data) === '{"day_given":true}', JSON.stringify(f));
   await tool("add_car_photos", { vehicle_id: MY_CAR, photos: [{ url: "https://example.com/a%20b.jpg", taken_at: "nonsense", caption: " front " }] }, BEARER);
   assert(photos[0].user_id === ME && photos[0].documented_by_user_id === ME && photos[0].file_name === "a b.jpg" && photos[0].caption === "front" && !("taken_at" in photos[0]), JSON.stringify(photos[0]));
@@ -130,6 +130,9 @@ Deno.test("a fact and a photo carry the person of the login and only what was sa
     assert(r.body.result.isError, `refused: ${JSON.stringify(bad)}`);
   }
   assert(facts.length === 1, "a refused fact is not sent");
+  facts.length = 0;
+  for (let i = 0; i < 2; i++) { await tool("add_car_fact", ARGS.add_car_fact, BEARER); await new Promise((r) => setTimeout(r, 5)); }
+  assert(JSON.stringify(facts[0]) === JSON.stringify(facts[1]) && /^\d{4}-\d\d-\d\d$/.test(String(facts[0].observed_at)), "the same words sent again are the same fact");
 });
 
 Deno.test("a photo already there counts as saved; one the database refuses does not", async () => {

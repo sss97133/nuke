@@ -15,6 +15,8 @@ export interface CarDeps {
   insertPhoto: (row: Record<string, unknown>) => PromiseLike<{ error: { message: string; code?: string } | null }>;
 }
 
+/** The person's words as their assistant passed them on: trusted below what they type themselves. Fixed here, never an argument. */
+const FACT_SOURCE = "agent-submission";
 const NOT_THEIRS = "That is not a car this person can add to. Use a vehicle_id from my_garage, or add_my_car first.";
 const day = (s: unknown) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s);
 
@@ -31,15 +33,16 @@ async function addFact(vehicle: string | null, args: Record<string, unknown>, ca
   if (!(await callerMayEditVehicle(deps.rpc, caller, vehicle))) return fail(NOT_THEIRS);
   const { body } = await scopedObservation(deps.rpc, caller, {
     vehicle_id: vehicle,
-    source_slug: "owner-input",
+    source_slug: FACT_SOURCE,
     kind: args.kind,
     content_text: text,
-    observed_at: args.happened_on,
-    // the day is the person's when they gave one; otherwise observed_at is only when it was said
+    // The person's day when they gave one, otherwise the day it was said. Never the minute: the time is part of what makes
+    // two facts the same, so a retry would file the same words twice.
+    observed_at: args.happened_on ?? new Date().toISOString().slice(0, 10),
     structured_data: { day_given: args.happened_on !== undefined },
   });
   const filed = await deps.fileFact(body);
-  if (!filed.ok) return fail("The fact was not saved. Try again; the same words are kept once.");
+  if (!filed.ok) return fail("The fact was not saved. Try again; the same words on the same day are kept once.");
   const d = (filed.data ?? {}) as Record<string, unknown>;
   return ok({ saved: true, vehicle_id: vehicle, observation_id: d.observation_id ?? null, already_there: d.duplicate === true });
 }
