@@ -9,18 +9,19 @@ import { track } from '../../lib/track';
 import { useAuth } from '../../hooks/useAuth';
 import { newestBid, type Bid } from '../../lib/bidPulse';
 import { paintPage } from './pageUnder';
-import { readAsk, type Filter } from './readAsk';
+import { AgentLine, useAgent } from './AgentLine';
+import { askMarble, type Turn } from './askMarble';
+import { plainAsk, readAsk, type Filter } from './readAsk';
 import { useGrip } from './useGrip';
 import './live.css';
 
 const SIZE = 76, REST = 60_000;
 const OWN = /^\/(feed|login|signup|embed|storefront|auth|oauth)(\/|$)/;
-type Turn = { who: 'me' | 'it'; text: string };
 
 export function Orb() {
   const { pathname } = useLocation(), go = useNavigate(), { user } = useAuth();
-  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [said, setSaid] = useState(''), [talk, setTalk] = useState<Turn[]>([]);
-  const hidden = OWN.test(pathname), panel = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [said, setSaid] = useState(''), [talk, setTalk] = useState<Turn[]>([]), [doing, setDoing] = useState(''), [refused, setRefused] = useState(false);
+  const hidden = OWN.test(pathname), panel = useRef<HTMLElement>(null), agent = useAgent(open && !!user);
   const { grip, cv, flat, handlers } = useGrip({
     size: SIZE, keep: 'nuke_orb_at', off: hidden, start: () => ({ x: innerWidth - SIZE - 12, y: innerHeight * .72 }),
     under: (m, at, g) => m.paint((x, n) => paintPage(x, n, at, g)),
@@ -40,14 +41,11 @@ export function Orb() {
 
   const ask = async (e: FormEvent) => {
     e.preventDefault(); const words = said.trim(); if (!words || busy) return;
-    if (!user) return show(readAsk(words, null), words);
-    const turns: Turn[] = [...talk, { who: 'me', text: words }], t0 = performance.now(); setTalk(turns); setSaid(''); setBusy(true);
-    const { data, error } = await supabase.functions.invoke('agent-chat', { body: { messages: turns.slice(-12).map(t => ({ role: t.who === 'me' ? 'user' : 'assistant', content: t.text })), context: { surface: 'feed', on_screen: { page: pathname, title: document.title } } } });
-    const calls = (data?.actions ?? []) as { tool: string; input?: { filter?: Filter; sql?: string }; result?: { rows?: unknown[]; error?: string } }[];
-    const text: string = !error && data?.reply ? data.reply : 'That didn’t go through. Try it again.';
-    track('orb.turn', { said: words, reply: text.slice(0, 2000), ran: calls.map(a => ({ tool: a.tool, sql: a.input?.sql, rows: a.result?.rows?.length, error: a.result?.error })), ms: Math.round(performance.now() - t0) });
-    setTalk([...turns, { who: 'it', text }]); setBusy(false);
-    const f = calls.filter(a => a.tool === 'shape_feed').pop(); if (f) show(f.input?.filter ?? {}, words);
+    const plain = user ? plainAsk(words) : readAsk(words, null); if (plain) { setSaid(''); return show(plain, words); }
+    const turns: Turn[] = [...talk, { who: 'me', text: words }], t0 = performance.now(); setTalk(turns); setSaid(''); setDoing(''); setBusy(true);
+    const got = await askMarble(turns, { page: pathname, title: document.title }, agent ?? null, setDoing).catch(() => ({ text: 'That didn’t go through. Try it again.', filter: undefined, ran: [], by: 'own' as const, failed: 'lost' }));
+    track('orb.turn', { said: words, reply: got.text.slice(0, 2000), ran: got.ran, by: got.by, failed: got.failed, ms: Math.round(performance.now() - t0) });
+    setTalk([...turns, { who: 'it', text: got.text }]); setRefused(!!got.failed); setBusy(false); if (got.filter) show(got.filter, words);
   };
 
   return (
@@ -58,10 +56,10 @@ export function Orb() {
           <div className="lf-talk" role="log">
             {!talk.length && <p>{user ? 'Ask anything, or say what you want to see.' : 'Say what you want to see: no rust Broncos under 15k, 70s trucks in Arizona.'}</p>}
             {talk.map((t, i) => <p key={i} className={t.who}>{t.text}</p>)}
-            {busy && <p>Working on it</p>}
-            {!user && <p><Link to="/login">Sign in</Link> and it can answer questions from the whole database.</p>}
+            {busy && <p>{doing || 'Working on it'}</p>}
+            <AgentLine signedIn={!!user} agent={agent} refused={refused} />
           </div>
-          <form onSubmit={ask}><input autoFocus aria-label="Ask the marble" value={said} onChange={e => setSaid(e.target.value)} autoComplete="off" /><button type="submit" disabled={busy}>Send</button></form>
+          <form onSubmit={ask}><input autoFocus aria-label="Ask the marble" value={said} onChange={e => setSaid(e.target.value)} autoComplete="off" /><button type="submit" disabled={busy || (!!user && agent === undefined)}>Send</button></form>
         </section>
       )}
       <button ref={grip} type="button" className="lf-grip" aria-label={open ? 'Close the marble' : 'Open the marble'} aria-expanded={open} {...handlers}>{flat ? <img data-mark src="/nuke.png" alt="" width={SIZE} height={SIZE} /> : <canvas ref={cv} width={285} height={285} />}</button>
