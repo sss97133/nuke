@@ -117,7 +117,7 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
     else {
       const given = join(home, 'cars', s.car); await prepare(s, given); only = {};
       s.tools ??= await serve({ car: s.car, folder: s.folder, nuke: nuke.forCar(s.car), on: hears(s), ...may });
-      brief = briefFor({ car: await nuke.car(s.car), notes: read(join(given, 'notes.md')) });
+      brief = briefFor({ car: await nuke.car(s.car), known: await nuke.known(s.car).catch((e) => { log(`nothing known of the ad: ${e.message}`); return null; }), notes: read(join(given, 'notes.md')) });
       if (existsSync(join(home, 'python', 'bin', 'python3'))) python = join(home, 'python');
     }
     const proc = start({ argv: args({ session: s.session, started: s.memory.started === true, brief, tools: s.tools, python, model, ...only }), folder: s.folder, env: environment(process.env, { python }), session: s.session, on: {
