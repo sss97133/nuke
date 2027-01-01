@@ -37,14 +37,20 @@ LANGUAGE sql STABLE PARALLEL SAFE SET search_path = public, pg_temp AS $fn$
      AND a.observation_id IS NULL
      AND a.live_until > now()
      AND (a.card ->> 'url') ~ '^https://www\.craigslist\.org/view/d/[a-z0-9-]+/[A-Za-z0-9]{10,40}$'
+     -- Only what the feed's plan would read now (ledgerDecision, poll-listing-feeds/ledger.ts): not settled, not used up,
+     -- not in backoff, not in revision. Otherwise ads the plan skips could fill the window and stall the reader.
      AND NOT EXISTS (SELECT 1 FROM public.import_queue q
-                      WHERE q.listing_url = a.card ->> 'url' AND q.status IN ('complete', 'skipped'))
+                      WHERE q.listing_url = a.card ->> 'url'
+                        AND (q.status IN ('complete', 'skipped', 'revision')
+                             OR (q.status = 'failed'
+                                 AND (coalesce(q.attempts, 0) >= coalesce(nullif(q.max_attempts, 0), 3)
+                                      OR q.next_attempt_at > now()))))
    ORDER BY a.live_until ASC, a.card ->> 'url'
    LIMIT least(greatest(coalesce(p_limit, 400), 1), 1000);
 $fn$;
 
 COMMENT ON FUNCTION public.craigslist_waiting_card_urls(integer) IS
-  'Share URLs of live Craigslist asks that no read has opened (observation_id null) and no import_queue row settled (complete or skipped), soonest to stop being live first. Read by poll-listing-feeds for the craigslist_waiting_cards feed (waitingCards.ts). A failed read waiting out its backoff stays in the window; the feed''s plan skips it. Migration 20270101234500.';
+  'Share URLs of live Craigslist asks that no read has opened (observation_id null) and that the feed''s plan would read now (no import_queue row that is complete, skipped, in revision, used up or in backoff), soonest to stop being live first. Read by poll-listing-feeds for the craigslist_waiting_cards feed (waitingCards.ts). Migration 20270101234500.';
 
 REVOKE ALL ON FUNCTION public.craigslist_waiting_card_urls(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.craigslist_waiting_card_urls(integer) FROM anon, authenticated;

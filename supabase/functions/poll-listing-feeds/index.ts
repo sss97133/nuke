@@ -1286,8 +1286,9 @@ export async function pollFirecrawlHtmlFeed(
       error_count: 0,
       last_error: null,
       updated_at: new Date().toISOString(),
-      // Craigslist: the feed's poll interval follows its rate of new posts (schedule.ts).
-      ...(feed.source_slug === "craigslist" ? (() => {
+      // Craigslist: the feed's poll interval follows its rate of new posts (schedule.ts). Not the waiting-card reader: its
+      // cron sets its cadence, and an adaptive interval (10 minutes at least, 6 hours when empty) would skip its runs.
+      ...(feed.source_slug === "craigslist" && !waitingCards ? (() => {
         const hoursSince = feed.last_polled_at ? (Date.now() - Date.parse(feed.last_polled_at)) / 3_600_000 : null;
         const y = nextYield(feed.new_rate_per_hour === null || feed.new_rate_per_hour === undefined ? null : Number(feed.new_rate_per_hour), plan.fresh, hoursSince);
         return { new_rate_per_hour: y.rate, last_new_count: plan.fresh, poll_interval_minutes: y.interval_minutes };
