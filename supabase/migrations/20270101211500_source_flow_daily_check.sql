@@ -22,7 +22,7 @@
 --   cron source-flow-daily   11:40 UTC.
 --
 -- Tables touched: source_flow_rules (new), job_health_failures (rows, through its own step function), listing_feeds
--- (8 rows: enabled, last_error, updated_at), job_registry (1 row), job_health_alarm_rules (1 row). No testimony table, no grants on public readers.
+-- (8 rows: enabled, last_error, updated_at), job_registry (1 row), job_health_alarm_rules (1 row), reference_table_registry (1 row). No testimony table, no grants on public readers.
 --
 -- REVERT. cron.unschedule('source-flow-daily'); drop the three functions and source_flow_rules;
 --   DELETE FROM job_health_alarm_rules WHERE jobname = 'source-flow-daily';
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS public.source_flow_rules (
   display_name text        NOT NULL,
   quiet_after  interval    NOT NULL CHECK (quiet_after >= interval '1 day'),
   active       boolean     NOT NULL DEFAULT true,
-  basis        text        NOT NULL CHECK (length(basis) >= 20),
+  basis        text        NOT NULL CHECK (length(btrim(basis)) >= 20),
   created_at   timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE public.source_flow_rules ENABLE ROW LEVEL SECURITY;
@@ -71,6 +71,12 @@ INSERT INTO public.source_flow_rules (source_key, display_name, quiet_after, bas
   ('ksl',                 'KSL Cars',             interval '14 days', 'One paid search page a week, so two missed weeks is a failure.'),
   ('gooding',             'Gooding Christie''s',  interval '30 days', 'Few sales a year; longest gap 20.7 days in the 75 days to 2026-12-25.')
 ON CONFLICT (source_key) DO NOTHING;
+
+DO $$ BEGIN
+  IF to_regprocedure('public.register_reference_table(text,text,text,text,text,text)') IS NOT NULL THEN
+    PERFORM public.register_reference_table('source_flow_rules', 'enforced', 'policy', 'basis');
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION public.source_flow_readings()
 RETURNS TABLE (check_key text, display_name text, failed boolean, reading jsonb)
