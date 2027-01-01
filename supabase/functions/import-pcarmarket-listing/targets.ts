@@ -9,6 +9,7 @@ import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
 import { parseSsrPage } from "./ssrPage.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
+import { pcmLandingReceipt } from "./landingReceipt.ts";
 
 export const TARGETS_TAG = "pcarmarket-targets:1";
 const PCM_SOURCE_ID = "d338952e-e559-4a2b-aa84-1aadf6a5bb71"; // scrape_sources "PCARMARKET"; claim_revision_items matches on its name
@@ -175,7 +176,7 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, body:
     }
   }
 
-  const results = { picked: picked.length, landed: 0, not_vehicle: 0, failed: 0, stopped: null as string | null, errors: [] as string[] };
+  const results = { picked: picked.length, landed: 0, held: 0, not_vehicle: 0, failed: 0, stopped: null as string | null, errors: [] as string[] };
   const key = projectSecretKey()!;
   let streak = 0;
   for (const t of picked) {
@@ -185,8 +186,17 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, body:
       raw_data: { target_id: t.id, lane: t.lane }, locked_at: new Date().toISOString(), source_id: PCM_SOURCE_ID,
     }).select("id").single();
     if (claimErr || !row) continue; // another run holds this target
-    const finish = (status: string, error?: string, vehicleId?: string) =>
-      supabase.from("import_queue").update({ status, error_message: error?.slice(0, 500) ?? null, vehicle_id: vehicleId ?? null, processed_at: new Date().toISOString() }).eq("id", row.id);
+    const finish = async (status: string, error?: string, vehicleId?: string, snapshotId?: string | null, eventId?: string) => {
+      const { data: updated, error: writeError } = await supabase.from("import_queue").update({
+        status, error_message: error?.slice(0, 500) ?? null, vehicle_id: vehicleId ?? null,
+        processed_at: new Date().toISOString(), locked_at: null, locked_by: null,
+        ...(snapshotId ? { snapshot_id: snapshotId } : {}),
+        ...(eventId ? { outcome_detail: { event_id: eventId, episode_vehicle_id: vehicleId } } : {}),
+      }).eq("id", row.id).select("id").maybeSingle();
+      if (writeError || !updated) throw new Error(`queue finish: ${writeError?.message ?? "no row returned"}`);
+    };
+    let capturedSnapshotId: string | null = null;
+    let returnedVehicleId: string | undefined;
     try {
       const url = `${SITE}/auction/${slugOf(t.listing_url)}`;
       // Ended lots live at /results/<slug> (old /auction/ and /auction/marketplace- URLs redirect there in two hops,
@@ -194,11 +204,12 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, body:
       const get = (u: string) => archiveFetch(u, { platform: "pcarmarket", useFirecrawl: false, callerName: "import-pcarmarket-listing", directFetchOptions: { publicOnly: true, timeout: 25_000 } });
       let page = await get(`${SITE}/results/${bareSlug(slugOf(t.listing_url))}`);
       if (!page.html || page.statusCode === 404) { await sleep(delayMs); page = await get(`${SITE}/auction/${bareSlug(slugOf(t.listing_url))}`); }
+      capturedSnapshotId = page.snapshotId;
       const status = page.statusCode ?? 0;
-      if (status === 404 || status === 410) { await finish("skipped", "PAGE_NOT_FOUND"); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { http: status } }); results.not_vehicle++; streak = 0; }
-      else if (status === 403 || status === 429) { await finish("failed", `HTTP ${status}`); results.failed++; results.stopped = "blocked_by_source"; break; }
+      if (status === 404 || status === 410) { await finish("skipped", "PAGE_NOT_FOUND", undefined, capturedSnapshotId); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "dead_page", p_detail: { http: status } }); results.not_vehicle++; streak = 0; }
+      else if (status === 403 || status === 429) { await finish("failed", `HTTP ${status}`, undefined, capturedSnapshotId); results.failed++; results.stopped = "blocked_by_source"; break; }
       else if (!page.html) throw new Error(page.error || `no html (status ${status})`);
-      else if (!page.html.includes("Car Details")) { await finish("skipped", "not_a_vehicle_page"); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "non_vehicle", p_detail: { page: "no Car Details block" } }); results.not_vehicle++; streak = 0; }
+      else if (!page.html.includes("Car Details")) { await finish("skipped", "not_a_vehicle_page", undefined, capturedSnapshotId); await supabase.rpc("resolve_revision_item", { p_id: row.id, p_outcome: "non_vehicle", p_detail: { page: "no Car Details block" } }); results.not_vehicle++; streak = 0; }
       else {
         const res = await fetch(`${supabaseUrl}/functions/v1/import-pcarmarket-listing`, {
           method: "POST",
@@ -207,14 +218,27 @@ export async function batchFromTargets(supabase: any, supabaseUrl: string, body:
           signal: AbortSignal.timeout(60_000),
         });
         const out = await res.json().catch(() => ({}));
-        if (!res.ok || !out.success) throw new Error(`import ${res.status}: ${out.error ?? "failed"}`);
-        await finish("complete", undefined, out.vehicle_id);
-        results.landed++; streak = 0;
+        returnedVehicleId = typeof out.vehicle_id === "string" ? out.vehicle_id : undefined;
+        const receipt = pcmLandingReceipt(res.ok, res.status, out, page.snapshotId);
+        if (receipt.kind === "failed") throw new Error(receipt.message);
+        if (receipt.kind === "held") {
+          // The revision is keyed to this target's original address; keep the source capture and the hold.
+          const err = await recordRevision(supabase, { url: t.listing_url, missing: receipt.missing,
+            reason: receipt.reason, next: receipt.next, raisedBy: "import-pcarmarket-listing",
+            snapshotId: page.snapshotId, vehicleId: receipt.vehicleId, detail: receipt.detail });
+          if (err) throw new Error(`revision write: ${err}`);
+          await finish("revision", receipt.message, receipt.vehicleId, page.snapshotId);
+          results.held++;
+        } else {
+          await finish("complete", undefined, receipt.vehicleId, page.snapshotId, receipt.eventId);
+          results.landed++;
+        }
+        streak = 0;
       }
     } catch (err: any) {
       const msg = String(err?.message || err);
-      await finish("failed", msg);
-      if (!/^import 409/.test(msg)) { const k = classifyFailure(msg); await recordRevision(supabase, { url: t.listing_url, missing: ["landing"], reason: k.reason, next: k.next, raisedBy: "import-pcarmarket-listing", detail: { error: msg.slice(0, 300) } }); } // a 409 identity refusal is recorded by the importer itself
+      await finish("failed", msg, returnedVehicleId, capturedSnapshotId);
+      if (!/^import 409/.test(msg)) { const k = classifyFailure(msg); await recordRevision(supabase, { url: t.listing_url, missing: ["landing"], reason: k.reason, next: k.next, raisedBy: "import-pcarmarket-listing", snapshotId: capturedSnapshotId, vehicleId: returnedVehicleId, detail: { error: msg.slice(0, 300) } }); } // a 409 identity refusal is recorded by the importer itself
       results.failed++; streak++;
       if (results.errors.length < 5) results.errors.push(`${t.listing_url}: ${msg.slice(0, 200)}`);
       if (/\b(403|429)\b/.test(msg)) { results.stopped = "blocked_by_source"; break; }
@@ -233,9 +257,10 @@ export async function revisePcm(supabase: any, supabaseUrl: string, body: Record
     reparse: async (it) => {
       const bare = bareSlug(slugOf(it.listing_url));
       let html: string | null = null;
+      let snapshotId: string | null = null;
       for (const u of [`${SITE}/results/${bare}`, `${SITE}/auction/${bare}`]) {
         const page = await readArchivedPage(u, { platform: "pcarmarket", maxAgeSec: 10 * 365 * 86400, htmlOnly: true });
-        if (page.html) { html = page.html; break; }
+        if (page.html) { html = page.html; snapshotId = page.snapshotId; break; }
       }
       if (!html) return { ok: false, noCapture: true };
       if (!html.includes("Car Details")) return { ok: true, nonVehicle: true };
@@ -244,8 +269,12 @@ export async function revisePcm(supabase: any, supabaseUrl: string, body: Record
         body: JSON.stringify({ url: `${SITE}/auction/${slugOf(it.listing_url)}`, html }), signal: AbortSignal.timeout(60_000),
       });
       const out = await res.json().catch(() => ({}));
-      if (!res.ok || !out.success) return { ok: false, detail: { status: res.status, error: String(out.error ?? out.refused ?? "").slice(0, 200) } };
-      return { ok: true, whole: true, detail: { vehicle_id: out.vehicle_id } };
+      const receipt = pcmLandingReceipt(res.ok, res.status, out, snapshotId);
+      if (receipt.kind === "failed") return { ok: false, detail: { status: res.status, error: receipt.message.slice(0, 200) } };
+      if (receipt.kind === "held") return { ok: false, nextAction: receipt.next, detail: {
+        ...receipt.detail, error: receipt.message, snapshot_id: snapshotId,
+      } };
+      return { ok: true, whole: true, detail: { vehicle_id: receipt.vehicleId, event_id: receipt.eventId, snapshot_id: snapshotId } };
     },
   });
 }
