@@ -1,7 +1,7 @@
 import { parseScope } from "../_shared/scopeGrammar.ts";
 
 const SELF_SERVICE_SCOPES = new Set([
-  "read", "write", "stage_write", "write:observations", "mcp:tools",
+  "read", "write", "stage_write", "write:observations", "mcp:tools", "draft:content",
   "accounting:read", "accounting:correct",
 ]);
 

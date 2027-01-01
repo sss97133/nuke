@@ -41,6 +41,10 @@
       "class": "self",
       "reason": "manages the caller's own API keys, keyed to the JWT user id"
     },
+    "api-v1-content-drafts": {
+      "class": "self",
+      "reason": "its one write is submit_agent_content_draft(key id), which takes the owner from the authenticated key's api_keys.user_id and refuses a key with no user, without draft:content, inactive, expired or over its daily cap; the body never names an owner"
+    },
     "api-v1-vision": {
       "class": "by_mode",
       "service_modes": [
