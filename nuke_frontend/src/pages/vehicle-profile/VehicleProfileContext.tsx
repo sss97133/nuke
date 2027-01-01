@@ -16,6 +16,7 @@ import { useAdminAccess } from '../../hooks/useAdminAccess';
 import { useViewHistory } from '../../hooks/useViewHistory';
 import { useComeBack } from '../../hooks/useComeBack';
 import { useProfileRead } from './profileDocument';
+import { expectCar } from '../../lib/emptyReads';
 import { relistedResult } from './relistedResult';
 import { pulseWithOpenLot, useOpenLot } from './openLot';
 import { useResearchProfileOpen } from '../../hooks/useResearchProfileOpen';
@@ -132,6 +133,8 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
   // The page's main read needs only the id in the address. Started here it goes out with the first request; from the header it waited for the
   // car's row and then ran in a crowd of some 70 others. Everyone below shares this one request by its key.
   useProfileRead(vehicleId);
+  // Which tables hold anything about this car, so the page skips the reads that would come back empty. During render: effects below run first.
+  useMemo(() => { if (vehicleId) expectCar(vehicleId, () => supabase.rpc('vehicle_has', { p_vehicle_id: vehicleId })); }, [vehicleId]);
 
   // ── Core data ──
   const [loadedVehicle, setVehicle] = useState<Vehicle | null>(null);
