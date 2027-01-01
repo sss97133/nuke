@@ -49,8 +49,8 @@ async function login(req: Request, asked: string): Promise<Login> {
 Deno.serve(reportUsage(createServer({
   login,
   note: (req, outcome) => noteUsage(req, { outcome }),
-  rpc: (fn, args) => sb.rpc(fn, args),
-  insertPhoto: (row) => sb.from("vehicle_images").insert(row),
+  rpc: async (fn, args) => await sb.rpc(fn, args),
+  insertPhoto: async (row) => await sb.from("vehicle_images").insert(row),
   fileFact: async (body) => {
     const res = await fetch(`${URL_}/functions/v1/ingest-observation`, {
       method: "POST",
