@@ -4,8 +4,11 @@ import {
   ADVISOR_SERVER_INFO,
   ADVISOR_TOOL_NAMES,
   ADVISOR_TOOLS,
+  checkAdvisorRateLimit,
   isAdvisorSurface,
+  RATE_MAX_ANON,
 } from "./advisor/mod.ts";
+import { allInTotals } from "./advisor/handlers.ts";
 import { handleAdvisorJsonRpc, initAdvisorHandlers } from "./advisor/protocol.ts";
 // budget_options unit tests ride along with this CI-run file.
 import "./advisor/budget_test.ts";
@@ -50,6 +53,7 @@ Deno.test("advisor catalog is curated read-only tools with outputSchema", () => 
   for (const tool of ADVISOR_TOOLS) {
     assert(tool.annotations.readOnlyHint === true, `${tool.name} readOnly`);
     assert(tool.annotations.destructiveHint === false, `${tool.name} not destructive`);
+    assert(Boolean(tool.title) && tool.title === tool.annotations.title, `${tool.name} title, in both places`);
     assert(tool.outputSchema && typeof tool.outputSchema === "object", `${tool.name} outputSchema`);
     assert(/^[A-Z]/.test(tool.description) || tool.description.includes("Find") || tool.description.includes("Load") || tool.description.includes("Return") || tool.description.includes("Estimate") || tool.description.includes("Evaluate") || tool.description.includes("Rank"), `${tool.name} verb-first description`);
     assert(!tool.description.includes("Always cite"), `${tool.name} descriptions stay short`);
@@ -68,6 +72,32 @@ Deno.test("advisor catalog is curated read-only tools with outputSchema", () => 
   for (const name of forbidden) {
     assert(!ADVISOR_TOOL_NAMES.has(name), `${name} must not appear on advisor`);
   }
+});
+
+Deno.test("evaluate_listing says what a visitor's call does: it saves nothing", () => {
+  const d = ADVISOR_TOOLS.find((t) => t.name === "evaluate_listing")!.description;
+  assert(d.includes("saves nothing"), "says so");
+  assert(!/landed|queued|dispatched/.test(d), "describes no write");
+});
+
+Deno.test("a comparable carries its cost totals and cited fee, not the worksheet", () => {
+  const row = {
+    all_in_cost: { known: 117700, estimated_mid: 119600 },
+    components: [
+      { item: "hammer", amount: 107000 },
+      { item: "buyer_premium", amount: 10700, source_url: "https://example.com/fees", source_quote: "x".repeat(900) },
+    ],
+  };
+  const got = JSON.stringify(allInTotals(row));
+  assert(got === '{"known":117700,"estimated_mid":119600,"buyer_premium":{"amount":10700,"source_url":"https://example.com/fees"}}', got);
+  assert(allInTotals(undefined) === null, "no row, no totals");
+  assert(allInTotals({ components: [] }) === null, "no totals, null");
+});
+
+Deno.test("one shared address may make 300 calls a minute, then is asked to wait", () => {
+  const req = () => new Request("https://nuke.ag/mcp/advisor", { headers: { "x-forwarded-for": "203.0.113.9" } });
+  for (let i = 0; i < RATE_MAX_ANON; i++) assert(checkAdvisorRateLimit(req()).ok, `call ${i + 1}`);
+  assert(!checkAdvisorRateLimit(req()).ok, "the next one waits");
 });
 
 Deno.test("isAdvisorSurface accepts path, query, and header", () => {

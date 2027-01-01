@@ -116,20 +116,23 @@ export function developersFace(): FacePage {
 }
 
 
+/** Every @nuke.ag address lands in contact_inbox. */
+export const SUPPORT_EMAIL = 'support@nuke.ag';
+
 /** Official tool catalog from supabase/functions/mcp-connector/advisor/tools.ts (must stay in lockstep; tests read that file). */
 export const ADVISOR_TOOLS = [
   { name: 'find_asset', title: 'Find Asset', description: 'Find a vehicle in Nuke by VIN, listing URL, or year/make/model text. Use when you need an asset_id before get_asset, get_comps, or value_asset.' },
   { name: 'get_asset', title: 'Get Asset', description: "Load one vehicle's identity, price facts, coverage, and sale/relist history with citations. Use after find_asset when you have an asset_id." },
   { name: 'get_comps', title: 'Get Comparables', description: 'Return comparable confirmed sales for a vehicle (variant-matched, deduped). Use to inspect peer hammers with source URLs and dates.' },
   { name: 'value_asset', title: 'Value Asset', description: 'Estimate value for a known asset_id from recent same-asset sales and variant-matched comps. Use when you already have the Nuke vehicle id.' },
-  { name: 'evaluate_listing', title: 'Evaluate Listing', description: "Evaluate a public listing URL: verdict, value range, prior sales/relists of the same car, top comps, and red flags. Prefer this for any 'is this a good buy?' question. listing.price_kind says what the page price is (sold | high_bid_reserve_not_met | current_bid | ask) with price_basis (hammer = before buyer fee); all_in (price + cited buyer fee + transport + paperwork), position (percentile among the comps shown) and trend (12-month cohort median vs prior 12 months, with n) are cited. A Bring a Trailer lot not yet in Nuke is landed on the spot (ingest.status = ingested, ~10 s budget) and evaluated in full; on timeout it is queued (ingest.status = timeout). For a live BaT lot, stored_bid compares Nuke's stored bid with the page's; when Nuke is behind, a re-read is dispatched and a red flag says so (the answer always uses the page)." },
+  { name: 'evaluate_listing', title: 'Evaluate Listing', description: "Evaluate a Bring a Trailer listing URL: verdict, value range, prior sales/relists of the same car, top comps, and red flags. Prefer this for any 'is this a good buy?' question. listing.price_kind says what the page price is (sold | high_bid_reserve_not_met | current_bid | ask) with price_basis (hammer = before buyer fee); all_in (price + cited buyer fee + transport + paperwork), position (percentile among the comps shown) and trend (12-month cohort median vs prior 12 months, with n) are cited. The page is read live; the call saves nothing in Nuke. A lot Nuke has no record of is judged from its page and comparable sales. For a live BaT lot, stored_bid compares Nuke's stored bid with the page's (the answer always uses the page)." },
   { name: 'budget_options', title: 'Budget Options', description: 'Rank what kinds of collector cars a budget typically buys: segments whose all-in cost (hammer + buyer fee + transport + paperwork) fits, with sales counts, price ranges, 3-year trend and why. Options, not financial advice.' },
 ] as const;
 
 export const ADVISOR_ENDPOINT = `${SITE}/mcp/advisor`;
 export const ADVISOR_PROTOCOL = '2025-03-26';
 export const ADVISOR_TRANSPORT = 'streamable-http';
-export const ADVISOR_VERSION = '1.1.0';
+export const ADVISOR_VERSION = '1.3.0';
 
 /** Official client how-to pages fetched for this landing. */
 export const ADVISOR_CLIENT_DOCS = {
@@ -146,6 +149,20 @@ export const CURSOR_MCP_JSON = `{
     }
   }
 }`;
+
+/** Each was run against the live advisor on 2027-01-01. */
+export const ADVISOR_EXAMPLES: { ask: string; gets: string }[] = [
+  { ask: 'What have 1969 Camaro Z/28s actually sold for? Show me the sales.', gets: 'Finds the car, then lists confirmed sales with their dates and links.' },
+  { ask: 'Is this a good buy? https://bringatrailer.com/listing/1969-chevrolet-camaro-z-28-149', gets: 'Reads the listing and compares it with what similar cars sold for, with the red flags.' },
+  { ask: 'What kinds of collector cars does a budget of 50,000 dollars buy, fees and shipping included?', gets: 'Ranks the kinds of cars that fit, with how many sold and for how much.' },
+];
+
+export const ADVISOR_TROUBLESHOOTING: { sees: string; fix: string }[] = [
+  { sees: 'The assistant says a listing source is not supported', fix: 'evaluate_listing reads bringatrailer.com listing pages only. For a car listed elsewhere, ask for comparable sales by year, make and model.' },
+  { sees: 'A car is not found', fix: 'Try the full 17-character VIN, or only the year, make and model. Nuke answers from its own records and says so when it has none.' },
+  { sees: 'Rate limit exceeded', fix: 'Wait a minute and ask again.' },
+  { sees: 'The assistant asks for a password or key', fix: `Remove the connector and add it again with no sign-in, using exactly ${ADVISOR_ENDPOINT}.` },
+];
 
 export const ADVISOR_FAQS: { q: string; a: string }[] = [
   {
@@ -173,8 +190,8 @@ export function mcpAdvisorFace(): FacePage {
     `<nav><a href="${SITE}/">Nuke</a> · <a href="${SITE}/developers">Developers</a> · <a href="${SITE}/valuation">Recorded sale prices</a></nav>` +
     `<h1>Nuke Asset Advisor</h1>` +
     `<p>The Asset Advisor is a read-only Model Context Protocol server. Clients connect over Streamable HTTP to <code>${escapeHtml(ADVISOR_ENDPOINT)}</code> (protocol ${escapeHtml(ADVISOR_PROTOCOL)}, server version ${escapeHtml(ADVISOR_VERSION)}). No credential is required. Answers come from public records only. A machine-readable server card is at <a href="${SITE}/.well-known/mcp.json">/.well-known/mcp.json</a>.</p>` +
-    `<section><h2>Tools</h2><p>These six tools are the advisor catalog in <code>supabase/functions/mcp-connector/advisor/tools.ts</code>.</p><dl>${tools}</dl>` +
-    `<p>evaluate_listing currently accepts Bring a Trailer URLs only. The advisor surface has no write, admin, shop, SQL, or photo-analysis tools. Advisor instructions in that same file cap confidence at 0.6 until a published sale backtest justifies more, and say never to invent missing values.</p></section>` +
+    `<section><h2>Tools</h2><p>All six tools only read. None of them saves, sends or buys anything.</p><dl>${tools}</dl>` +
+    `<p>evaluate_listing currently accepts Bring a Trailer URLs only. The advisor surface has no write, admin, shop, SQL, or photo-analysis tools. The assistant is told to keep confidence at or below 0.6 and never to invent a missing value.</p></section>` +
     `<section><h2>Connect in Claude</h2><p>Claude adds a remote MCP server as a custom connector, not as a <code>claude_desktop_config.json</code> stdio entry. Official steps: <a href="${ADVISOR_CLIENT_DOCS.claude}">Add a connector that isn't in the directory</a>.</p><ol>` +
     `<li>Open the Connectors directory and choose Add, then Add custom connector.</li>` +
     `<li>Name it (for example, Nuke Asset Advisor) and set the server URL to <code>${escapeHtml(ADVISOR_ENDPOINT)}</code>.</li>` +
@@ -188,10 +205,26 @@ export function mcpAdvisorFace(): FacePage {
     `<li>Enter a name and, under Connection, the server URL <code>${escapeHtml(ADVISOR_ENDPOINT)}</code>.</li>` +
     `<li>Choose no authentication. Review the risk warning and create the plugin, then install it before using it in a conversation.</li>` +
     `</ol></section>` +
+    `<section><h2>Three things to ask</h2><ul>${ADVISOR_EXAMPLES.map((e) => `<li><q>${escapeHtml(e.ask)}</q> ${escapeHtml(e.gets)}</li>`).join('')}</ul></section>` +
+    `<section><h2>What the advisor keeps about you</h2><p>There is no account and no sign-in. Nuke receives what your assistant sends to a tool: a VIN, a car description, a listing address, or a budget. The advisor does not save it in Nuke's database, and it never receives the rest of your conversation. Nuke's hosts, Supabase and Vercel, keep ordinary request logs. See the <a href="${SITE}/privacy">privacy policy</a>.</p></section>` +
+    `<section><h2>If something goes wrong</h2><dl>${ADVISOR_TROUBLESHOOTING.map((t) => `<dt>${escapeHtml(t.sees)}</dt><dd>${escapeHtml(t.fix)}</dd>`).join('')}</dl><p>Still stuck: <a href="${SITE}/support">Nuke support</a>, <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>.</p></section>` +
     faqs.map((f) => `<section><h2>${escapeHtml(f.q)}</h2><p>${escapeHtml(f.a)}</p></section>`).join('') +
     `<p>The protocol endpoint is <a href="${ADVISOR_ENDPOINT}">${escapeHtml(ADVISOR_ENDPOINT)}</a>. This page is the human how-to; MCP clients should call that URL, not /mcp-advisor.</p>` +
     `</article></main>`;
   return { title, description, path, type: 'website', body, head: ldScript(faqPage(url, 'Nuke Asset Advisor MCP', description, faqs)) };
+}
+
+export function supportFace(): FacePage {
+  const body =
+    `<main><article><nav><a href="${SITE}/">Nuke</a> · <a href="${SITE}/mcp-advisor">Asset Advisor</a> · <a href="${SITE}/privacy">Privacy</a> · <a href="${SITE}/terms">Terms</a></nav>` +
+    `<h1>Support</h1>` +
+    `<p>Email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a>. Say what you asked, what you got back, and which assistant or page you were using.</p>` +
+    `<section><h2>Security problems</h2><p>Use the same address with "Security" in the subject line.</p></section>` +
+    `<section><h2>Your personal data</h2><p>Email <a href="mailto:privacy@nuke.ag">privacy@nuke.ag</a>, or read <a href="${SITE}/data-deletion">how to have data deleted</a>.</p></section>` +
+    `<section><h2>A wrong fact about a car</h2><p>Send the address of the page or listing and what is wrong with it.</p></section>` +
+    `<section><h2>Asset Advisor connector</h2><dl>${ADVISOR_TROUBLESHOOTING.map((t) => `<dt>${escapeHtml(t.sees)}</dt><dd>${escapeHtml(t.fix)}</dd>`).join('')}</dl></section>` +
+    `</article></main>`;
+  return { title: 'Support | Nuke', description: 'How to reach Nuke about the connector, a wrong fact about a car, a security problem, or your personal data.', path: '/support', type: 'website', body };
 }
 
 export function productFace(pathname: string): FacePage | null {
@@ -199,5 +232,6 @@ export function productFace(pathname: string): FacePage | null {
   if (path === '/valuation') return valuationFace();
   if (path === '/developers') return developersFace();
   if (path === '/mcp-advisor') return mcpAdvisorFace();
+  if (path === '/support') return supportFace();
   return null;
 }
