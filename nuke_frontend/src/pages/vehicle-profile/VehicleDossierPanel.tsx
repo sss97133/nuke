@@ -115,22 +115,49 @@ export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: bo
           && typeof b.record_columns_disagree === 'boolean'
           && (typeof b.value === 'string' || (typeof b.value === 'number' && Number.isFinite(b.value))))) throw Error('Invalid record bindings');
         if (active) setRead({ id: vehicleId, status: 'ready', claimStatus: 'loading', claims: [], attributes, bindings });
-        const { data, error } = await supabase.rpc('get_vehicle_specs', {
-          p_vehicle_ids: [vehicleId], p_include_typed_claims: true, p_claim_cursor: {},
-        }).abortSignal(controller.signal);
-        const claimModel = Array.isArray(data) && data.length === 1 ? data[0] : null;
-        if (error) throw Error('Unavailable structured claims');
-        const page = readProfileSourcePage(claimModel, vehicleId);
-        if (active) setRead({ id: vehicleId, status: 'ready', claimStatus: 'ready', claims: page.claims, attributes, bindings,
-          nextAfter: page.nextAfter, unresolved: page.unresolved });
       } catch {
-        if (active) setRead(previous => previous.id === vehicleId && previous.attributes
-          ? { ...previous, claimStatus: 'failed', claims: [] }
-          : { id: vehicleId, status: 'failed', claimStatus: 'failed', claims: [] });
+        if (active) setRead({ id: vehicleId, status: 'failed', claimStatus: 'failed', claims: [] });
       } finally { clearTimeout(timeout); }
     })();
     return () => { active = false; generation.current++; clearTimeout(timeout); controller.abort(); pagingAbort.current?.abort(); };
   }, [vehicleId]);
+  // The claims stand far down the page and are its heaviest read on a car with many photo readings, so they are asked
+  // for when their section comes near the screen.
+  const claimsSection = React.useRef<HTMLElement>(null);
+  const [nearFor, setNearFor] = useState<string | null>(null);
+  React.useEffect(() => {
+    const section = claimsSection.current;
+    if (!section || nearFor === vehicleId) return;
+    if (typeof IntersectionObserver !== 'function') { setNearFor(vehicleId); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { observer.disconnect(); setNearFor(vehicleId); }
+    }, { rootMargin: '1200px 0px' });
+    observer.observe(section);
+    return () => observer.disconnect();
+  }, [vehicleId, nearFor]);
+  const recordReady = read.id === vehicleId && !!read.attributes;
+  React.useEffect(() => {
+    if (!recordReady || nearFor !== vehicleId) return;
+    const controller = new AbortController();
+    let active = true;
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    const settle = (next: Partial<StructuredRead>) => {
+      if (active) setRead(previous => previous.id === vehicleId && previous.attributes ? { ...previous, ...next } : previous);
+    };
+    void (async () => {
+      try {
+        const { data, error } = await supabase.rpc('get_vehicle_specs', {
+          p_vehicle_ids: [vehicleId], p_include_typed_claims: true, p_claim_cursor: {},
+        }).abortSignal(controller.signal);
+        if (error) throw Error('Unavailable structured claims');
+        const page = readProfileSourcePage(Array.isArray(data) && data.length === 1 ? data[0] : null, vehicleId);
+        settle({ claimStatus: 'ready', claims: page.claims, nextAfter: page.nextAfter, unresolved: page.unresolved });
+      } catch {
+        settle({ claimStatus: 'failed', claims: [] });
+      } finally { clearTimeout(timeout); }
+    })();
+    return () => { active = false; clearTimeout(timeout); controller.abort(); };
+  }, [vehicleId, nearFor, recordReady]);
   const loadSourcePage = async (after: string | null) => {
     if (read.id !== vehicleId || !read.attributes || read.pageStatus === 'loading') return;
     const currentGeneration = generation.current;
@@ -224,7 +251,7 @@ export const StructuredProfileData: React.FC<{ vehicleId: string; isReplica?: bo
               fallback="" onInspect={onInspect} optional /></tbody>
         </table>}
     </section>
-    <section aria-label="Structured source claims" className="vp-structured-claims"
+    <section ref={claimsSection} aria-label="Structured source claims" className="vp-structured-claims"
       hidden={current.claimStatus === 'ready' && current.claims.length === 0
         && !current.unresolved?.some(p => p.reason === 'source_reader_refused_input_limit')}>
     <h3>Structured source claims</h3>

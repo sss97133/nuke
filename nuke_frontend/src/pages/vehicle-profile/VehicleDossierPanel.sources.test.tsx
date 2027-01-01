@@ -285,3 +285,25 @@ it('opens the retained transmission on a populated token row and preserves its s
   await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label="Inspect recorded transmission sources"]')!.click());
   expect(inspect).toHaveBeenCalledExactlyOnceWith('transmission', 'Transmission', 'Automatic 4-Speed');
 });
+
+it('asks for the claims only once their section comes near the screen', async () => {
+  let arrive: () => void = () => {};
+  let margin: string | undefined;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      margin = options?.rootMargin;
+      arrive = () => callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    observe() {} disconnect() {}
+  });
+  try {
+    state.rpc.mockImplementation((_name, args) => ({ abortSignal: () => Promise.resolve(response(args.p_include_typed_claims ? page() : record())) }));
+    await render();
+    expect(host.textContent).toContain('Fixture make');
+    expect(state.rpc.mock.calls.map(call => call[1].p_include_typed_claims)).toEqual([false]);
+    expect(margin).toBe('1200px 0px');
+    await act(async () => arrive());
+    expect(state.rpc.mock.calls.map(call => call[1].p_include_typed_claims)).toEqual([false, true]);
+    expect(host.textContent).toContain('Visible rust in image');
+  } finally { vi.unstubAllGlobals(); }
+});
