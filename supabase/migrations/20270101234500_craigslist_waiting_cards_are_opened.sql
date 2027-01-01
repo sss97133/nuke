@@ -19,7 +19,7 @@
 --   WHERE feed_url = 'https://www.craigslist.org/#waiting-cards'; DROP FUNCTION public.craigslist_waiting_card_urls(integer);
 --   DROP INDEX public.classified_asks_live_craigslist_unopened. Ads it opened keep their ordinary Craigslist observations.
 BEGIN;
-SET LOCAL statement_timeout = '30s';
+SET LOCAL statement_timeout = '9s';
 SET LOCAL lock_timeout = '5s';
 
 -- The read walks live_until in order and stops at the window; without it, every run scanned all Craigslist asks (2.2 s measured).
@@ -56,13 +56,14 @@ REVOKE ALL ON FUNCTION public.craigslist_waiting_card_urls(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.craigslist_waiting_card_urls(integer) FROM anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.craigslist_waiting_card_urls(integer) TO service_role;
 
+-- Interval 3 minutes: a run ends within 2 minutes of its start (110 s budget), so the next 5-minute call always finds it due.
 -- last_polled_at ahead of now: the deploy applies migrations before it deploys functions, and the poll-listing-feeds still live
 -- in those minutes does not know this strategy. Not due for 15 minutes, no reader of either version takes the feed before then.
 INSERT INTO public.listing_feeds (source_slug, display_name, feed_url, feed_type, search_criteria, enabled, poll_interval_minutes, last_polled_at)
 VALUES ('craigslist', 'CL - ads only a search card reached', 'https://www.craigslist.org/#waiting-cards', 'html',
   jsonb_build_object('fetch_strategy', 'craigslist_waiting_cards',
     'note', 'Its URLs come from craigslist_waiting_card_urls(), not a page. Read only by cron craigslist-waiting-cards (migration 20270101234500).'),
-  true, 4, now() + interval '11 minutes')
+  true, 3, now() + interval '11 minutes')
 ON CONFLICT (feed_url) DO NOTHING;
 
 DO $job$
