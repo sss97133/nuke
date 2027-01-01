@@ -25,10 +25,11 @@ BEGIN
     $q$select set_config/**/('a.b', 'c', true)$q$, $q$select "set_config"('a.b', 'c', true)$q$, $q$select U&"set\005fconfig"('a.b', 'c', true)$q$,
     $q$select SET_CONFIG('a.b', 'c', true)$q$, $q$select query_to_xml('select 1', true, true, '')$q$, $q$select $a$'$a$ || set_config('a.b', 'c', true)$q$,
     $q$select e'\'' || set_config('a.b', 'c', true) || ''$q$, $q$select pg_sleep(1)$q$, $q$select marble_query('select 1')$q$, $q$select 1; select 2$q$,
+    $q$select * from net.http_request_queue$q$, $q$select * from pg_stat_activity$q$, $q$select * from storage . objects$q$,
     $q$select ' || set_config('a.b', 'c', true)$q$, $q$delete from marble_cars$q$, $q$with d as (delete from marble_cars returning 1) select * from d$q$] LOOP
     BEGIN v := marble_query(q); EXCEPTION WHEN OTHERS THEN CONTINUE; END;
     RAISE EXCEPTION 'this ran and should not: %', q;
   END LOOP;
-  RAISE NOTICE 'marble_query: 5 reads answered, 16 refused';
+  RAISE NOTICE 'marble_query: 5 reads answered, 19 refused';
 END $$;
 ROLLBACK;

@@ -1,6 +1,7 @@
 -- marble_query runs one select as the person who asks, under row security. It now names the functions such a select may call:
 -- counting, arithmetic, text, dates and json. Any other call, a comment, a quoted name or a backslash is refused before
--- anything runs, so a query can only read what the person's own rows and the public tables give.
+-- anything runs, so a query can only read what the person's own rows and the public tables give. It reads the public schema
+-- and information_schema only.
 --
 -- Changes: function public.marble_query(text), same signature, grants and answer. No table is touched.
 SET statement_timeout = '30s';
@@ -46,6 +47,10 @@ BEGIN
   END IF;
   SELECT string_agg(DISTINCT m[1], ', ') INTO bad FROM regexp_matches(lower(bare), '([a-z_][a-z0-9_]*(?:\s*\.\s*[a-z_][a-z0-9_]*)*)\s*\(', 'g') m WHERE m[1] <> ALL (allowed);
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'not a function this can call: %', bad USING errcode = '42501'; END IF;
+  -- the public schema and information_schema, nothing of the database's own
+  IF lower(bare) ~ '\m(pg_[a-z_]+|net|extensions|storage|realtime|supabase_functions|supabase_migrations|vault|auth|cron|private|graphql|graphql_public|pgsodium|pgmq|viewer_text)\s*\.' OR lower(bare) ~ '\mpg_[a-z_]+' THEN
+    RAISE EXCEPTION 'only tables of the public schema' USING errcode = '42501';
+  END IF;
   PERFORM set_config('transaction_read_only', 'on', true);
   EXECUTE 'SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM (SELECT * FROM (' || p_sql || E'\n) q LIMIT 50) r' INTO v;
   IF current_setting('request.jwt.claims', true) IS DISTINCT FROM me THEN RAISE EXCEPTION 'the person changed while it ran' USING errcode = '42501'; END IF;
