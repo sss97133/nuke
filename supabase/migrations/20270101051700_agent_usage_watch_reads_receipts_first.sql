@@ -2,7 +2,7 @@
 --
 -- Job agent-usage-watch timed out at 20 s on every run from 2026-12-31 20:43Z: the plan walked every photo with an owner and
 -- looked its receipts up one by one. The query below took 55 ms on production at 2027-01-01 00:52Z. Nothing else changes.
--- Undo: supabase/rollbacks/20270101051500_agent_usage_watch_reads_receipts_first_down.sql. Contract: supabase/sql/test_api_usage_per_call.sql.
+-- Undo: supabase/rollbacks/20270101051700_agent_usage_watch_reads_receipts_first_down.sql. Contract: supabase/sql/test_api_usage_per_call.sql.
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 

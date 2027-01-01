@@ -50,7 +50,7 @@ SELECT config_value ->> 'calls_since' AS since FROM public.platform_config WHERE
 -- A second run changes nothing, and does not move the date the watch counts from.
 \ir ../migrations/20261215143000_api_usage_per_call.sql
 -- The watch as production runs it now.
-\ir ../migrations/20270101051500_agent_usage_watch_reads_receipts_first.sql
+\ir ../migrations/20270101051700_agent_usage_watch_reads_receipts_first.sql
 SELECT pg_temp.ok('the watch keeps its first date', (SELECT config_value ->> 'calls_since' = :'since' FROM public.platform_config WHERE config_key = 'agent_usage'));
 SELECT pg_temp.ok('one watch, hourly, beside the job that files photo reads', (SELECT string_agg(jobname || ' ' || schedule, ', ' ORDER BY jobname) FROM cron.job)
   = 'agent-usage-tick 6-59/10 * * * *, agent-usage-watch 43 * * * *');
