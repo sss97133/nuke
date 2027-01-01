@@ -1,5 +1,5 @@
 -- Disposable PG17: scripts/ci/run-db-contracts.sh test_listing_read.sql
--- Proves 20270101184203 on the real layer and rules: an ad's facts come worth most first, from the text by the rules in force, from the stored rows once the text is gone;
+-- Proves 20270101184203 and 20270101190517 on the real layer and rules: an ad's facts come worth most first, from the text by the rules in force, from the stored rows once the text is gone;
 -- what it leaves out; the fault that decides the model's price; no phone number or address; nothing for a car that is not public.
 \set ON_ERROR_STOP on
 DO $$ BEGIN
@@ -25,16 +25,18 @@ ALTER TABLE public.listing_observation_rules ADD COLUMN IF NOT EXISTS citation t
 \ir ../migrations/20270101175619_new_ads_are_read_for_facts.sql
 \ir ../migrations/20270101184203_the_orb_reads_the_listing.sql
 \ir ../migrations/20270101184203_the_orb_reads_the_listing.sql
+\ir ../migrations/20270101190517_the_orb_does_not_contradict_itself.sql
 
 CREATE FUNCTION pg_temp.id(n int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid $$;
 INSERT INTO public.vehicles (id, year, make, model, is_public, deleted_at) VALUES
   (pg_temp.id(1), 1969, 'Pontiac', 'GTO', true, NULL), (pg_temp.id(2), 1975, 'International', 'Scout II', true, NULL),
-  (pg_temp.id(3), 1990, 'Ford', 'Mustang', false, NULL), (pg_temp.id(4), 1990, 'Ford', 'Mustang', true, now()), (pg_temp.id(5), 1999, 'Toyota', 'Camry', true, NULL), (pg_temp.id(6), 2000, 'BMW', '323Ci', true, NULL);
+  (pg_temp.id(3), 1990, 'Ford', 'Mustang', false, NULL), (pg_temp.id(4), 1990, 'Ford', 'Mustang', true, now()), (pg_temp.id(5), 1999, 'Toyota', 'Camry', true, NULL), (pg_temp.id(6), 2000, 'BMW', '323Ci', true, NULL), (pg_temp.id(7), 1976, 'International', 'Scout II', true, NULL);
 INSERT INTO public.marketplace_listings (id, title, description, vehicle_id, seller_name) VALUES
   (pg_temp.id(1), '1969 Pontiac GTO', 'LeMans GTO Tribute, clean title, runs and drives. Call (702) 555-0142 or joe@example.com, rust on the door', pg_temp.id(1), 'Joe Seller'),
   (pg_temp.id(2), '1975 Scout II', 'Good tires, clean title', pg_temp.id(2), NULL),
   (pg_temp.id(3), 'Mustang', 'No title', pg_temp.id(3), NULL), (pg_temp.id(4), 'Mustang', 'No title', pg_temp.id(4), NULL),
-  (pg_temp.id(5), 'Camry', NULL, pg_temp.id(5), NULL), (pg_temp.id(6), '323Ci', 'Engine runs good. Title in my name. No rot', pg_temp.id(6), NULL);
+  (pg_temp.id(5), 'Camry', NULL, pg_temp.id(5), NULL), (pg_temp.id(6), '323Ci', 'Engine runs good. Title in my name. No rot', pg_temp.id(6), NULL),
+  (pg_temp.id(7), 'Scout', 'Blown motor, bill of sale only', pg_temp.id(7), NULL);
 INSERT INTO public.model_killers VALUES ('Scout II', 'rust', '\mscout\M', 1971, 1980, 14650, 4, 26514, 12, 'sales', now(), NULL), ('Scout II', 'rust', '\mscout\M', 1971, 1980, 1, 1, 2, 1, 'old', now(), now());
 
 SET ROLE anon;
@@ -51,9 +53,10 @@ DO $$ DECLARE a jsonb := current_setting('test.unread')::jsonb; s jsonb := curre
   ASSERT s #>> '{facts,0,key}' = 'model.killer' AND s #>> '{facts,0,says}' LIKE '%$14,650 with it (4 sales), $26,514 without (12 sales). This ad does not mention rust.' AND s #>> '{facts,0,word_of}' = 'past sales', s::text;
   ASSERT s -> 'not_said' = '["rust", "whether it runs"]' AND (s ->> 'of')::int = 2, s::text;
   ASSERT public.listing_read(pg_temp.id(6)) -> 'not_said' = '[]', 'a word no rule reads is still a mention: ' || public.listing_read(pg_temp.id(6))::text;
+  ASSERT public.listing_read(pg_temp.id(7)) -> 'not_said' = '["rust"]' AND (SELECT count(*) = 2 FROM jsonb_array_elements(public.listing_read(pg_temp.id(7)) -> 'facts') f WHERE f ->> 'key' IN ('cond.running', 'doc.title')), 'said and left out at once: ' || public.listing_read(pg_temp.id(7))::text;
   ASSERT jsonb_array_length(public.listing_read(pg_temp.id(1), 2) -> 'facts') = 2, 'the limit';
   n := public.listing_obs_read_new_ads(50);
-  ASSERT n = 5, n::text;
+  ASSERT n = 6, n::text;
   ASSERT (SELECT count(*) = 4 FROM public.listing_observations WHERE marketplace_listing_id = pg_temp.id(1) AND extractor = 'txt-v1'), 'the rows are there';
 END $$;
 DO $$ DECLARE a jsonb; BEGIN
@@ -71,5 +74,6 @@ DO $$ BEGIN
   ASSERT public.listing_read(pg_temp.id(1)) IS NULL, 'an ad that is gone';
   ASSERT NOT has_table_privilege('anon', 'public.listing_fact_words', 'SELECT'), 'only through the read';
 END $$;
+\ir ../rollbacks/20270101190517_the_orb_does_not_contradict_itself_down.sql
 \ir ../rollbacks/20270101184203_the_orb_reads_the_listing_down.sql
 DO $$ BEGIN ASSERT to_regclass('public.listing_fact_words') IS NULL AND to_regprocedure('public.listing_read(uuid,integer)') IS NULL, 'the undo'; END $$;
