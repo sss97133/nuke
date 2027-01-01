@@ -67,7 +67,7 @@ If your client only supports stdio, use a Streamable HTTP bridge, for example:
 
 ChatGPT / Grok Bot / other agents: add a custom MCP connector pointing at `https://nuke.ag/mcp/advisor`.
 
-## Tools (5)
+## Tools (6)
 
 | Tool | Job |
 |---|---|

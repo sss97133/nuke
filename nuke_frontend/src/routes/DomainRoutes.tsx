@@ -13,6 +13,7 @@ const Grades = React.lazy(() => import('../pages/Grades'));
 const CheckPage = React.lazy(() => import('../pages/check/CheckPage'));
 const NotFound = React.lazy(() => import('../pages/NotFound'));
 const PrivacyPolicy = React.lazy(() => import('../pages/PrivacyPolicy'));
+const Support = React.lazy(() => import('../pages/Support'));
 const TermsOfService = React.lazy(() => import('../pages/TermsOfService'));
 const DataDeletion = React.lazy(() => import('../pages/DataDeletion'));
 const EULA = React.lazy(() => import('../pages/EULA'));
@@ -176,6 +177,7 @@ export const DomainRoutes = () => {
         <Route path="/alternatives" element={<Compare />} />
         <Route path="/check" element={<CheckPage />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
+        <Route path="/support" element={<Support />} />
         <Route path="/terms" element={<TermsOfService />} />
         <Route path="/eula" element={<EULA />} />
         <Route path="/extension" element={<Extension />} />

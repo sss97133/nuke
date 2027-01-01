@@ -10,7 +10,6 @@ import {
 import { adjustedEstimate, type AdjResult, type IndexSeries } from "./adjust.ts";
 import type { InvokeFunction } from "./instant_ingest.ts";
 import {
-  AGENT_CITATION_RULES,
   citationFromObservation,
   emptyCitation,
   extractEventTime,
@@ -80,7 +79,7 @@ export interface AdvisorToolResult {
 
 function ok(envelope: AdvisorEnvelope): AdvisorToolResult {
   return {
-    content: [{ type: "text", text: JSON.stringify(envelope, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(envelope) }],
     structuredContent: envelope,
   };
 }
@@ -88,9 +87,24 @@ function ok(envelope: AdvisorEnvelope): AdvisorToolResult {
 function err(msg: string, tool: string): AdvisorToolResult {
   const envelope = makeEnvelope(tool, "vehicle", null, [], { error: msg });
   return {
-    content: [{ type: "text", text: JSON.stringify(envelope, null, 2) }],
+    content: [{ type: "text", text: JSON.stringify(envelope) }],
     structuredContent: envelope,
     isError: true,
+  };
+}
+
+/**
+ * What one comparable cost its buyer: the totals and the cited fee, without the worksheet behind them. The full
+ * worksheet is ~2 KB a car and made 25 comps a 210 KB answer (2027-01-01); value_asset and evaluate_listing keep it.
+ */
+export function allInTotals(row: Record<string, unknown> | undefined): Record<string, unknown> | null {
+  const totals = (row?.all_in_cost ?? null) as Record<string, unknown> | null;
+  if (!totals) return null;
+  const parts = Array.isArray(row?.components) ? row.components as Record<string, unknown>[] : [];
+  const fee = parts.find((p) => p.item === "buyer_premium");
+  return {
+    ...totals,
+    buyer_premium: fee ? { amount: fee.amount ?? null, source_url: fee.source_url ?? null } : null,
   };
 }
 
@@ -1195,7 +1209,6 @@ async function handleFindAsset(
     count: results.length,
     results,
     vin_decode,
-    note: AGENT_CITATION_RULES,
   }));
 }
 
@@ -2413,7 +2426,7 @@ async function handleGetComps(
       trim: c.trim,
       sale_price: c.sale_price,
       hammer: (allIn.get(String(c.asset_id))?.hammer as number | undefined) ?? null,
-      all_in_cost: allIn.get(String(c.asset_id)) ?? null,
+      all_in_cost: allInTotals(allIn.get(String(c.asset_id))),
       mileage: c.mileage,
       sold_date: c.sold_date,
       listing_url: c.listing_url,

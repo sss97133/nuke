@@ -41,7 +41,9 @@ export function isAdvisorSurface(req: Request): boolean {
 // ── Lightweight anon rate limit (per-isolate; best-effort on edge) ───────────
 
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_ANON = 60; // requests / minute / IP on advisor surface
+// Requests / minute / address. An assistant's servers call for all its users, and nuke.ag's proxy forwards for every
+// visitor, so one address is many people: at 60 a few at once would have shut out the rest.
+export const RATE_MAX_ANON = 300;
 const hits = new Map<string, number[]>();
 
 export function checkAdvisorRateLimit(req: Request): { ok: true } | { ok: false; retryAfterSec: number } {
