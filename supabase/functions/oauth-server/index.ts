@@ -31,7 +31,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
-import { OAUTH_SCOPES, DEFAULT_OAUTH_SCOPE, validOAuthScope, validOAuthLogin, validCodeVerifier, validRedirectUri } from "./oauthPolicy.ts";
+import { OAUTH_SCOPES, DEFAULT_OAUTH_SCOPE, scopeWords, validOAuthScope, validOAuthLogin, validCodeVerifier, validRedirectUri } from "./oauthPolicy.ts";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -341,10 +341,9 @@ async function handleAuthorize(req: Request): Promise<Response> {
 <body>
   <div class="card">
     <h1>Connect ${escapedClientName} to NUKE</h1>
-    <p><strong>${escapedClientName}</strong> requests the permissions listed below for your account. Shared accounting access additionally requires an explicit book-owner grant. Accounting read includes private source evidence; accounting correct permits attributed revisions and preserves history.</p>
-    <div class="meta scopes">
-      <span class="pill">scope</span> ${scope.split(" ").filter(Boolean).map((s) => `<code>${s.replace(/[<>&"']/g, "")}</code>`).join(" ")}
-    </div>
+    <p><strong>${escapedClientName}</strong> will be able to:</p>
+    <ul style="font-size: 13px; line-height: 1.5; padding-left: 18px;">${scopeWords(scope).map((w) => `<li>${w.replace(/[<>&"']/g, "")}</li>`).join("")}</ul>
+    <p class="meta">Sign in first. You approve on the next page, and you can disconnect it on your profile at any time.</p>
     <form id="resume" method="post" action="${LOGIN_ENDPOINT}" hidden>
       <input type="hidden" name="oauth_params" value="${params2}" />
       <input type="hidden" name="method" value="session" />
@@ -360,7 +359,7 @@ async function handleAuthorize(req: Request): Promise<Response> {
       <button type="submit" name="method" value="github" class="alt">Continue with GitHub</button>
     </form>
     <form method="post" action="${LOGIN_ENDPOINT}">
-      <label for="email">Or your NUKE email</label>
+      <label for="email">Or your email. New here? Use the emailed link and your account is made.</label>
       <input id="email" name="email" type="email" required autocomplete="username" placeholder="you@example.com" />
       <label for="password">Password</label>
       <input id="password" name="password" type="password" autocomplete="current-password" />
@@ -515,14 +514,15 @@ async function handleLogin(req: Request): Promise<Response> {
   }
 
   // Send the magic link. signInWithOtp is the call that emails it; redirectTo points to /oauth/callback.
-  // shouldCreateUser: false keeps this to registered NUKE accounts (an unknown email is refused, never created).
+  // A new email gets an account when its link is opened, as it does on nuke.ag and with the buttons above: a person who
+  // starts from their assistant has no account yet, and was refused here until 2027-01-01.
   // Measured 2026-10-01: the previous admin.generateLink call first minted a token without sending any email, which
   // started Supabase's per-user cooldown, so this send was refused with 429 one second later and the error was
   // swallowed: the page said "Check your email" and no email ever went out.
   const callbackUrl = `${CALLBACK_ENDPOINT}?session=${sessionId}`;
   const { error: otpErr } = await supabase.auth.signInWithOtp({
     email,
-    options: { emailRedirectTo: callbackUrl, shouldCreateUser: false },
+    options: { emailRedirectTo: callbackUrl, shouldCreateUser: true },
   });
   if (otpErr) {
     console.error("[oauth-server] signInWithOtp error:", otpErr.status, otpErr.message);
@@ -530,7 +530,7 @@ async function handleLogin(req: Request): Promise<Response> {
     if (otpErr.status === 429) {
       return errorPage("A sign-in link was requested for this email moments ago. Wait one minute, then go back and try again.");
     }
-    return errorPage("Could not send the sign-in link. Check that this email is registered with NUKE.");
+    return errorPage("Could not send the sign-in link. Check the email address and try again.");
   }
 
   logEvent("oauth_login_magic_link_sent", { session_id: sessionId });
@@ -623,10 +623,10 @@ function consentPage(sess: { client_id: string; redirect_uri: string; scope?: st
   // stops here and shows the stored client, redirect destination and exact permissions.
   return htmlResp(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Approve connection</title>
 <body style="font-family:Arial;max-width:520px;margin:24px auto;padding:20px;border:2px solid #111;overflow-wrap:anywhere">
-<h1>Approve this connection</h1><p><strong>${escape(clientName || 'Registered client')}</strong> requests access as your account.</p>
-<p>Client: ${escape(sess.client_id)}<br>Returns to: ${escape(sess.redirect_uri)}</p>
-<p>Requested permissions: <strong>${escape(sess.scope)}</strong></p>
-<p>Accounting read includes private books and original evidence. Accounting correct permits attributed corrections, preserving originals and prior interpretations. Shared books require the owner's explicit application grant. No filing, payment or SQL permission is granted.</p>
+<h1>Approve this connection</h1><p><strong>${escape(clientName || 'Registered client')}</strong> wants to connect to your Nuke account. It will be able to:</p>
+<ul>${scopeWords(sess.scope).map((w) => `<li>${escape(w)}</li>`).join('')}</ul>
+<p>It acts as you, on your account only. You can disconnect it on your profile at any time.</p>
+<p style="font-size:12px;color:#666">Returns to: ${escape(sess.redirect_uri)}<br>Permissions: ${escape(sess.scope)}</p>
 <button id="approve" type="button" style="width:100%;padding:14px;background:#111;color:#fff;border:2px solid #111;font-size:16px;cursor:pointer">Approve these permissions</button><p id="status" role="status"></p>
 <script>
 (() => {

@@ -2,6 +2,7 @@ import { ACCOUNTING_TOOLS, ACCOUNTING_TOOL_NAME, callAccounting } from "./accoun
 import { callOwnerStatement, type CallerContext, OWNER_STATEMENT_TOOLS, READ_OWNER_STATEMENTS, RECORD_OWNER_STATEMENT } from "./ownerStatements.ts";
 import { workDayRequest, refuseWorkDay, whoAnswers, yesFields } from "./workDayAnswer.ts";
 import { OWN_PHOTO_TOOLS, VIEW_MY_PHOTOS, viewMyPhotos } from "./ownPhotos.ts";
+import { ADD_MY_CAR, callMyCars, MY_CAR_TOOLS, MY_GARAGE } from "./myCars.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
@@ -332,6 +333,7 @@ interface ToolDef {
 
 const TOOLS: ToolDef[] = [
   ...ACCOUNTING_TOOLS,
+  ...MY_CAR_TOOLS,
   ...OWNER_STATEMENT_TOOLS,
   ...OWN_PHOTO_TOOLS,
   // ── Schema Discovery ──────────────────────────────────────────────────
@@ -6177,6 +6179,15 @@ function handleReadOwnerStatements(args: Record<string, unknown>, caller?: Calle
   return callOwnerStatement(READ_OWNER_STATEMENTS, args, caller, ownerStatementRpc) as Promise<ToolResult>;
 }
 
+// ── The signed-in person's own cars ──
+
+function handleMyGarage(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  return callMyCars(MY_GARAGE, args, caller, ownerStatementRpc) as Promise<ToolResult>;
+}
+function handleAddMyCar(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
+  return callMyCars(ADD_MY_CAR, args, caller, ownerStatementRpc) as Promise<ToolResult>;
+}
+
 // ── The signed-in person's own photos, as images ──
 
 function handleViewMyPhotos(args: Record<string, unknown>, caller?: CallerContext): Promise<ToolResult> {
@@ -6202,6 +6213,8 @@ const TOOL_HANDLERS: Record<string, (args: Record<string, unknown>, caller?: Cal
   record_owner_statement: handleRecordOwnerStatement,
   read_owner_statements: handleReadOwnerStatements,
   view_my_photos: handleViewMyPhotos,
+  my_garage: handleMyGarage,
+  add_my_car: handleAddMyCar,
   describe_platform: handleDescribePlatform,
   describe_schema: handleDescribeSchema,
   get_pipeline_registry: handleGetPipelineRegistry,
@@ -6559,6 +6572,7 @@ Deno.serve(reportUsage(async (req: Request) => {
     submit_vehicle_event: "observations",
     ingest_photos: "observations",
     record_owner_statement: "observations",
+    add_my_car: "observations",
     create_profile: "canonical",
     link_account: "canonical",
     verify_account_link: "canonical",
@@ -6569,7 +6583,7 @@ Deno.serve(reportUsage(async (req: Request) => {
   // cannot judge a user JWT. Anonymous → 401, a signed-in non-admin or an API key → 403/401.
   const ADMIN_OR_SERVICE_TOOLS = new Set(["execute_sql"]);
   // Read tools that return one person's private rows: no anonymous call, so a client without a token is sent to log in.
-  const SIGN_IN_READ_TOOLS = new Set(["read_owner_statements"]);
+  const SIGN_IN_READ_TOOLS = new Set(["read_owner_statements", "my_garage"]);
   // The only tools that run with no credential. Every tool not named here or in the three groups above reads or
   // acts through the service client, which sees every row and column, so it answers only the service key or an
   // active admin (isPrivilegedCaller). A new tool is therefore closed until someone opens it: add a name here only
@@ -6579,6 +6593,16 @@ Deno.serve(reportUsage(async (req: Request) => {
   const PUBLIC_TOOLS = new Set(["query_library", "get_event_schema", "get_event_checklist", "get_attribute_checklist"]);
   // Who called, for the handlers that act as the caller. Set only from a credential this request presented.
   let caller: CallerContext | undefined;
+  // A signed-in person's assistant is shown the tools that answer it, by the same lists that gate the calls below. With no
+  // valid credential, and for the service key or an admin, the list is the whole catalog, as before.
+  let answers: ((tool: string) => boolean) | undefined;
+  if (body.method === "tools/list" && !isChatGptSurface(req) && (req.headers.get("Authorization") || req.headers.get("X-API-Key"))) {
+    const auth = await authenticate(req, askedFor(body));
+    if (auth.ok && !(await isPrivilegedCaller(auth))) {
+      answers = (tool) => PUBLIC_TOOLS.has(tool) || SIGN_IN_READ_TOOLS.has(tool) ||
+        (Object.hasOwn(WRITE_TIERS, tool) && scopeAllowsWriteTier(auth.scopes, WRITE_TIERS[tool]));
+    }
+  }
   if (body.method === "tools/call") {
     const toolName = body?.params?.name as string | undefined;
     const named = typeof toolName === "string";
@@ -6636,6 +6660,8 @@ Deno.serve(reportUsage(async (req: Request) => {
 
   // Route to MCP handler (full catalog or ChatGPT allowlist — not advisor)
   const response = await handleJsonRpc(body, isChatGptSurface(req), caller);
+  const shown = response?.result as { tools?: Array<{ name: string }> } | undefined;
+  if (answers && shown?.tools) shown.tools = shown.tools.filter((tool) => answers!(tool.name));
   noteUsage(req, replyUsage(response));
 
   // Notifications get 202 (no body)
@@ -6650,7 +6676,8 @@ Deno.serve(reportUsage(async (req: Request) => {
   }
   // A person's private statements and photos are never stored by an intermediary.
   const privateResult = body.method === "tools/call" &&
-    (body.params?.name === RECORD_OWNER_STATEMENT || body.params?.name === READ_OWNER_STATEMENTS || body.params?.name === VIEW_MY_PHOTOS);
+    (body.params?.name === RECORD_OWNER_STATEMENT || body.params?.name === READ_OWNER_STATEMENTS || body.params?.name === VIEW_MY_PHOTOS ||
+      body.params?.name === MY_GARAGE || body.params?.name === ADD_MY_CAR);
 
   // MCP Streamable HTTP: check Accept header to decide response format.
   // If client prefers text/event-stream (SSE), wrap response in SSE format.
