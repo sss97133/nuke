@@ -10,7 +10,8 @@ CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT coales
 CREATE TABLE agent_runners (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, agent text, name text, seen_at timestamptz DEFAULT now(), plan_used numeric, plan_resets_at timestamptz, UNIQUE (user_id, agent, name));
 CREATE TABLE agent_chats (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid, agent text, door text CONSTRAINT agent_chats_door_check CHECK (door = 'nuke-app'), external_id text, runner_id uuid, continues uuid, title text,
   state text, doing text, goes_on boolean DEFAULT false, stopped_at timestamptz, turns int DEFAULT 0, said int DEFAULT 0, tokens_out bigint DEFAULT 0, text_wanted_at timestamptz, text_at timestamptz, started_at timestamptz, last_at timestamptz);
-CREATE TABLE agent_chat_cars (chat_id uuid, vehicle_id uuid, basis text, about boolean, first_at timestamptz, last_at timestamptz);
+CREATE TABLE vehicles (id uuid PRIMARY KEY);
+CREATE TABLE agent_chat_cars (chat_id uuid, vehicle_id uuid REFERENCES vehicles (id), basis text, about boolean, first_at timestamptz, last_at timestamptz);
 CREATE TABLE agent_chat_turns (id uuid PRIMARY KEY, chat_id uuid, seq int, who text, kind text, body text, detail jsonb, said_at timestamptz DEFAULT now(), taken_at timestamptz);
 CREATE FUNCTION agent_runner_of(p uuid) RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT jsonb_build_object('name', name, 'answers', true) FROM agent_runners WHERE user_id = p LIMIT 1 $$;
 CREATE TABLE secrets (owner uuid, word text); ALTER TABLE secrets ENABLE ROW LEVEL SECURITY; GRANT SELECT ON secrets TO authenticated;
