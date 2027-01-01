@@ -381,6 +381,7 @@ struct MarketNowView: View {
         }
         ForEach(shown) { row in
             NavigationLink(value: row.vehicle) { MarketEntry(entry: row) }
+                .orbCar(row.lot.vehicleUUID?.uuidString, [row.lot.year.map(String.init), row.lot.make, row.lot.model])
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("market.lot." + row.lot.id)
             Divider()

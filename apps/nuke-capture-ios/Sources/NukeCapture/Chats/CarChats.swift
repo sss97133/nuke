@@ -51,9 +51,11 @@ struct ChatMessage: Decodable, Identifiable, Equatable, Hashable, Sendable {
     struct Detail: Decodable, Equatable, Hashable, Sendable {
         /// A photo of the person's that a question is about, by its row.
         struct Photo: Decodable, Equatable, Hashable, Sendable { let id: String }
-        var choices: [String]?, why: String?, answers: String?, path: String?, name: String?, type: String?, size: Int?, final: Bool?, photos: [Photo]?, car: String?
+        /// Something done or asked for the person through their orb (orb_acts); the turn has its id.
+        struct Act: Decodable, Equatable, Hashable, Sendable { let id: String, ability: String, kind: String?, car: String?, args: OrbArgs?, state: String }
+        var choices: [String]?, why: String?, answers: String?, path: String?, name: String?, type: String?, size: Int?, final: Bool?, photos: [Photo]?, car: String?, act: Act?
 
-        private enum Key: String, CodingKey { case choices, why, answers, path, name, type, size, final, photos, car }
+        private enum Key: String, CodingKey { case choices, why, answers, path, name, type, size, final, photos, car, act }
         init(from decoder: Decoder) throws {
             guard let c = try? decoder.container(keyedBy: Key.self) else { return }
             choices = try? c.decode([String].self, forKey: .choices)
@@ -66,6 +68,7 @@ struct ChatMessage: Decodable, Identifiable, Equatable, Hashable, Sendable {
             final = try? c.decode(Bool.self, forKey: .final)
             photos = try? c.decode([Photo].self, forKey: .photos)
             car = try? c.decode(String.self, forKey: .car)
+            act = try? c.decode(Act.self, forKey: .act)
         }
     }
 
@@ -154,11 +157,13 @@ enum ChatLine: Identifiable, Equatable {
     case work([ChatMessage])
     case question(ChatMessage, open: Bool)
     case file(ChatMessage)
+    /// Waits for the person's yes before it happens.
+    case ask(ChatMessage)
 
     var id: String {
         switch self {
         case .day(let before, _): return "day-" + before
-        case .person(let m), .answer(let m), .file(let m), .question(let m, _): return m.id
+        case .person(let m), .answer(let m), .file(let m), .ask(let m), .question(let m, _): return m.id
         case .work(let steps): return "work-" + (steps.first?.id ?? "")
         }
     }
@@ -181,6 +186,7 @@ enum ChatLine: Identifiable, Equatable {
             case "question": flush(); out.append(.question(m, open: isOpen(m, in: messages[(i + 1)...])))
             case "file": flush(); out.append(.file(m))
             case "text" where answers.contains(m.id): flush(); out.append(.answer(m))
+            case _ where m.detail?.act?.state == "asked": flush(); out.append(.ask(m))
             default: work.append(m)
             }
         }
@@ -267,18 +273,27 @@ struct ChatWire: Sendable {
         },
         filePhotos: { ids, vehicle in try await StartCar.file(ids, on: vehicle).onCar })
 
-    /// A question to the marble: a chat that hangs on no car (marble_say). There is no feed here for the agent to fill.
+    /// A question to the orb: a chat that hangs on no car (marble_say), with what is on the screen behind it.
     static let marble: ChatWire = {
         var wire = live
         wire.say = { _, chat, turn, words, _ in
-            struct Ask: Encodable { let p_chat: String?; let p_turn: String; let p_words: String; let p_screen: [String: String] }
             struct Said: Decodable { let chat: String }
-            let ask = Ask(p_chat: chat, p_turn: turn, p_words: words, p_screen: ["place": "the iPhone app; it has no feed to fill, so name the cars"])
+            let ask = Ask(p_chat: chat, p_turn: turn, p_words: words, p_screen: await Orb.shared.screen)
             let said: Said = try await SupabaseService.client.rpc("marble_say", params: ask).execute().value
             return said.chat
         }
         return wire
     }()
+
+    /// Like Say: without p_chat, even as null, the server finds no such function, and the first question of a chat has none.
+    struct Ask: Encodable {
+        let p_chat: String?; let p_turn: String; let p_words: String; let p_screen: Orb.Screen
+        private enum Key: String, CodingKey { case p_chat, p_turn, p_words, p_screen }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(p_chat, forKey: .p_chat); try c.encode(p_turn, forKey: .p_turn); try c.encode(p_words, forKey: .p_words); try c.encode(p_screen, forKey: .p_screen)
+        }
+    }
 
     /// The person's computer that answers the marble, or nil when they have none.
     static func marbleAgent() async -> ChatComputer? {

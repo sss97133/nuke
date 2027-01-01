@@ -67,8 +67,13 @@ struct MainTabView: View {
         // The system draws the sections: a tab bar where the window is iPhone-shaped, a sidebar where it
         // is wide. A fold or unfold only changes which; the selection above survives it.
         .tabViewStyle(.sidebarAdaptable)
-        // The marble floats over every tab. UI tests leave it out unless they ask: it would lie over what they tap.
-        .overlay { if showsMarble { FloatingMarble() } }
+        // The one orb, over every tab. In the header it is drawn by the header (OrbSocket).
+        .overlay { if Orb.isOn { OrbView(signIn: { exploreMode = false }) } }
+        .onChange(of: Orb.shared.go) { _, place in
+            guard let place else { return }
+            Orb.shared.go = nil
+            if place == "profile" { showingProfile = true } else if let to = NukeDestination(rawValue: place) { nav.destination = Self.availableTab(to, signedIn: session.isSignedIn, fullAccess: fullAccess) }
+        }
         .sheet(isPresented: $showingProfile) { profileTab }
         // Photo work in motion shows as a Live Activity (Dynamic Island + Lock Screen), driven by
         // WorkLiveActivityController, not as a bar over the app. Only when the user has switched
@@ -106,7 +111,8 @@ struct MainTabView: View {
             storedDestination = NukeNavigationModel.stored(nav.destination, accountScope: new)
             sceneLaunch = Self.launchID
         }
-        .onChange(of: nav.destination) { _, d in
+        .onChange(of: nav.destination, initial: true) { _, d in
+            Orb.shared.place = d.title
             storedDestination = NukeNavigationModel.stored(d, accountScope: accountScope)
         }
         .onChange(of: fullAccess) { _, _ in
@@ -134,13 +140,6 @@ struct MainTabView: View {
                 Task { await ReactorIcon.refresh(signedIn: session.isSignedIn) }
             }
         }
-    }
-
-    private var showsMarble: Bool {
-        #if DEBUG
-        if FixtureBackend.isActive { return ProcessInfo.processInfo.environment["NUKE_DEBUG_MARBLE"] == "1" }
-        #endif
-        return true
     }
 
     private func rereadPhotoGrant() {

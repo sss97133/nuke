@@ -398,6 +398,7 @@ struct ExplorePagerCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: NukeSpace.sm) {
             cardFace
+            .orbCar(item.vehicleId?.uuidString, [item.year.map(String.init), item.make, item.model])
             .contextMenu { menu } preview: { [session] in
                 // What the long press lifts: the same card at tile size.
                 NukeVehicleCard(size: .tile, photoURL: NukeImage.thumb(item.image, width: 800), maxPixel: 1000,
