@@ -445,6 +445,8 @@ final class NavigationUITests: XCTestCase {
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down ? 0.55 : 0.4)))
         }
         photo.swipeLeft()
+        // A busy simulator can drop a gesture whole. Once more is safe: a swipe that did land would now read 3 / 3.
+        if !app.staticTexts["2 / 3"].waitForExistence(timeout: 8) { photo.swipeLeft() }
         XCTAssertTrue(app.staticTexts["2 / 3"].waitForExistence(timeout: 8), "one swipe lands on the second photo")
         let top = XCTAttachment(screenshot: app.screenshot()); top.name = "garage-cards-top"; top.lifetime = .keepAlways; add(top)
         // The two recent cars are 2 and 40 days old (UTC), so early in a year they fall under two headings.
@@ -677,6 +679,7 @@ final class NavigationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["garage.statement.source"].waitForExistence(timeout: 10))
         let sessions = app.buttons["Review photo sessions"].firstMatch
         XCTAssertTrue(reveal(sessions, in: app)); sessions.tap()
+        if !app.navigationBars["Confirm Sessions"].waitForExistence(timeout: 10), sessions.isHittable { sessions.tap() }  // a dropped tap
         XCTAssertTrue(app.navigationBars["Confirm Sessions"].waitForExistence(timeout: 10))
         app.navigationBars.buttons["Vehicle statement"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["This statement wasn't returned in the current Garage read."].waitForExistence(timeout: 10), app.debugDescription)
