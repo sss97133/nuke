@@ -37,7 +37,7 @@ import { vinMakeConflict } from "./vinGate.ts";
 import { classifiedListingId, classifiedPlatform, landClassifiedListing } from "./classifiedEvent.ts";
 import { type CardLanding, landCardTwin, landCraigslistCard, validCard } from "./craigslistCard.ts";
 import { findCraigslistRepost } from "./repostMatch.ts";
-import { DeletedMatch, keepHeldVin, liveMatcher, vehicleOrNone } from "./liveMatch.ts";
+import { DeletedMatch, keepHeldVin, liveMatcher, vehicleByListingKey, vehicleOrNone } from "./liveMatch.ts";
 import { writeWithoutHeldVin } from "../_shared/vinHolder.ts";
 import { slugStubRejection } from "./slugStub.ts";
 import { parseVehicleTitle, type ParsedVehicle } from "./vehicleTitle.ts";
@@ -575,9 +575,8 @@ async function matchOrCreateVehicle(
   // slash, query) is the same listing. vehicle_for_listing_key follows a merged holder to the survivor. The raw
   // string match below stays as the fallback when the key read fails.
   if (canonicalUrl && platform !== "collecting_cars") {
-    const keyRead = await supabaseAdmin.rpc("vehicle_for_listing_key", { p_url: canonicalUrl });
-    if (keyRead.error) console.error("vehicle_for_listing_key error (falling back to the raw url):", keyRead.error.message);
-    const keyMatch = await matcher.live([typeof keyRead.data === "string" ? keyRead.data : null]);
+    const held = await vehicleByListingKey(supabaseAdmin, canonicalUrl);
+    const keyMatch = await matcher.live([held]);
     if (keyMatch) {
       await enrichVehicle(keyMatch, parsed, platform);
       return { vehicleId: keyMatch, isNew: false, matchTier: 2, matchConfidence: 0.95, matchBasis: "listing_key" };

@@ -56,6 +56,9 @@ function stripUrlNoise(raw: string): string {
   }
 }
 
+/** The lot is named by the query alone (McCormick's ?auctionid=, Vicari's ?ahid=): the address without it is the whole catalog. */
+export const listingIdInQuery = (url: string): boolean => normalizeListingUrl(url)?.normalized.includes("?") ?? false;
+
 /**
  * Normalize a listing URL and extract platform-specific listing ID.
  *
