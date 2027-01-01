@@ -30,6 +30,7 @@
 import { runCraigslistCards } from "./cards.ts";
 import { cardPriority, readCardHints, type CardPriority } from "./cardPriority.ts";
 import { countPreferred, orderByTaste, readUrlTaste, type TasteSummary } from "./taste.ts";
+import { isWaitingCardsFeed, readWaitingCards, type WaitingCardsReceipt } from "./waitingCards.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
@@ -291,6 +292,7 @@ interface FeedResult {
   deferred_reason?: string | null;
   retained_inventory?: Record<string, unknown>;
   taste?: TasteSummary; // firecrawl_html path: preferred vehicles read first
+  waiting_cards?: WaitingCardsReceipt; // craigslist_waiting_cards: live cards no read has opened, soonest to leave first
 }
 
 /**
@@ -639,8 +641,16 @@ export async function pollFirecrawlHtmlFeed(
   let historyPage: Awaited<ReturnType<typeof prepareCollectingCarsHistory>> | null = null;
   let nativeSourceId: string | null = null;
   let ccReplayAvailable = false;
+  // Its URLs come from the database, not a page, so no search page is fetched, and no score reorders them (waitingCards.ts).
+  const waitingCards = feed.source_slug === "craigslist" && isWaitingCardsFeed(feed);
 
-  if (nativeCc) {
+  if (waitingCards) {
+    const read = await readWaitingCards(supabase, Math.max(1, Math.min(5000, budget.remainingMs() - 15_000)));
+    result.waiting_cards = read.receipt;
+    if (read.receipt.error) return await failFeed(`fetch_failed: waiting cards: ${read.receipt.error}`);
+    urls = read.urls;
+    confirmedEmptySearch = true;
+  } else if (nativeCc) {
     const [source, capability] = await Promise.all([
       supabase.from("observation_sources").select("id,supported_observations").eq("slug", "collecting-cars").maybeSingle(),
       supabase.functions.invoke("ingest", { method: "GET" }),
@@ -1001,19 +1011,20 @@ export async function pollFirecrawlHtmlFeed(
   // A failed score read keeps the page order.
   let taste = new Map<string, number>();
   const readCap = Math.min(MAX_NEW_INGESTS_PER_POLL, allocation);
-  if (!nativeDealer && !nativeCc && readCap > 0 && urls.length > readCap && budget.remainingMs() > 20_000) {
+  if (!nativeDealer && !nativeCc && !waitingCards && readCap > 0 && urls.length > readCap && budget.remainingMs() > 20_000) {
     const read = await readUrlTaste(supabase, urls, Math.min(3000, budget.remainingMs() - 15_000));
     taste = read.taste;
     if (taste.size > 0) urls = orderByTaste(urls, taste);
     result.taste = { scored: taste.size, preferred_found: countPreferred(urls, taste), error: read.error };
   }
-  const cardPick = feed.source_slug === "craigslist" && !feed.search_criteria?.listing_url_regex ? priority : undefined;
+  const cardPick = feed.source_slug === "craigslist" && !feed.search_criteria?.listing_url_regex && !waitingCards ? priority : undefined;
   if (cardPick && allocation > 0 && urls.length > allocation) await cardPick.prepare(budget.remainingMs());
   // CC reserves the first slot for a due retry and keeps uncaptured lots ahead of refreshes.
   const plan = nativeCc
     ? planCollectingCarsIngests(urls, ledgerRows, ccRefreshes, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation))
     : planIngests(urls, onVehicles, ledgerRows, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation),
-    feed.source_slug === "craigslist" ? { ...CRAIGSLIST_REVISIT, max: Math.min(CRAIGSLIST_REVISIT.max, budget.revisitAllowance()) } : null,
+    // The waiting-card reader spends its reads on first reads only; revisits stay with the search feeds.
+    feed.source_slug === "craigslist" && !waitingCards ? { ...CRAIGSLIST_REVISIT, max: Math.min(CRAIGSLIST_REVISIT.max, budget.revisitAllowance()) } : null,
     cardPick?.choose);
   budget.spendRevisits(plan.revisits ?? 0);
   if (result.taste) result.taste.preferred_planned = countPreferred(plan.toIngest, taste);
@@ -1398,7 +1409,8 @@ Deno.serve(async (req) => {
       if (feedError || !Array.isArray(page)) {
         throw new Error(`Failed to fetch feeds: ${feedError?.message ?? "invalid metadata response"}`);
       }
-      feeds.push(...page);
+      // The waiting-card feed is read only when its own job names it (waitingCards.ts).
+      feeds.push(...(feedId ? page : page.filter((f: any) => !isWaitingCardsFeed(f))));
       if (page.length < pageSize) break;
     }
 
@@ -1544,7 +1556,7 @@ Deno.serve(async (req) => {
       }
 
       if (
-        ["firecrawl_html", "rss_direct_ingest", "mecum_public_index", "dealer_sitemap"].includes(
+        ["firecrawl_html", "rss_direct_ingest", "mecum_public_index", "dealer_sitemap", "craigslist_waiting_cards"].includes(
           feed.search_criteria?.fetch_strategy
         ) || (feed.source_slug === "collecting-cars" && feed.search_criteria?.fetch_strategy === "collecting_cars_history")
       ) {
