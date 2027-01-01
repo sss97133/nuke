@@ -20,10 +20,19 @@ import { DomainRoutes } from './routes/DomainRoutes';
 import ErrorBoundary from './components/ErrorBoundary';
 import { AuthErrorBoundary } from './components/auth/AuthErrorBoundary';
 import { track } from './lib/track';
+import { startBidPulse } from './lib/bidPulse';
+import { startLiveFavicon } from './lib/liveFavicon';
+import { MarbleMark } from './components/common/MarbleMark';
+
+startLiveFavicon();
+startBidPulse();
 import { useAuth } from './hooks/useAuth';
 import { readBrandFamilyMap } from './pages/market/brandFamilyRead';
 import { isDiscoveryHome } from './lib/search/homeRoute';
 const Discover = React.lazy(() => import('./pages/market/Discover'));
+// After the page: it floats over every route, and no first view should wait for it.
+const Orb = React.lazy(() => import('./pages/live/Orb').then(m => ({ default: m.Orb })));
+const LiveFeed = React.lazy(() => import('./pages/live/LiveFeed'));
 const HomePage = React.lazy(() => {
   // Start the map request while the rest of the homepage loads. Never prefetch
   // the market on a direct Feed, Garage or other tab visit.
@@ -53,7 +62,7 @@ const LazyFallback = <div className="p-6"><LoadingSkeleton variant="card-list" c
 
 const DiscoveryOpening = (
   <div className="discovery-opening" role="status">
-    <div aria-hidden="true">NUKE</div>
+    <div aria-hidden="true"><MarbleMark size={64} /></div>
     <span className="sr-only">Opening Nuke…</span>
   </div>
 );
@@ -119,12 +128,15 @@ function RoutedApp() {
 
       <ErrorBoundary resetKeys={[location.pathname]}>
         <AuthErrorBoundary>
+        <React.Suspense fallback={null}><Orb /></React.Suspense>
         <Routes>
           {/* ── Standalone pages (no AppLayout chrome) ── */}
           <Route path="/" element={<HomeGate />} />
           <Route path="/products/:slug" element={<Suspense fallback={LazyFallback}><ProductPage /></Suspense>} />
           {/* One map: new listings per county. /atlas was the point map; it now opens the same map. */}
           <Route path="/map" element={<Suspense fallback={LazyFallback}><div style={{ position: 'fixed', inset: 0 }}><MapHome /></div></Suspense>} />
+          {/* the endless feed: no app chrome, the marble is the navigation */}
+          <Route path="/feed" element={<Suspense fallback={LazyFallback}><LiveFeed /></Suspense>} />
           <Route path="/atlas" element={<Navigate to="/map" replace />} />
           <Route path="/showcase" element={<Suspense fallback={LazyFallback}><VehicleShowcase /></Suspense>} />
           <Route path="/showcase/:vehicleId" element={<Suspense fallback={LazyFallback}><VehicleShowcase /></Suspense>} />

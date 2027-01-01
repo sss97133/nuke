@@ -6,10 +6,10 @@
 // yet heard still wait in the database, a chat it was working on is still marked so, and the session itself is resumed.
 import { constants, cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { GO_ON, TAKE_UP, briefFor, personSays, planNote } from './brief.mjs';
+import { GO_ON, MARBLE, TAKE_UP, briefFor, marbleSays, personSays, planNote } from './brief.mjs';
 import { args, environment } from './fence.mjs';
 import { startSession, turnId } from './session.mjs';
-import { serveTools } from './tools.mjs';
+import { serveMarble, serveTools } from './tools.mjs';
 
 // What the person asks is answered as long as their plan allows it. Work on its own stops earlier, so that their week is not gone when they
 // come back: at 80% of the plan's fullest window, or after a tenth of it since they last wrote.
@@ -23,7 +23,7 @@ const parsed = (file, none) => { try { return JSON.parse(readFileSync(file, 'utf
 // home: the runner's own folder. home/<chat>/work is where a session works; home/cars/<car> holds what every session about that car is given:
 // notes.md (rulings, where things are), reference/ (papers), and papers.json (paths in the repository to copy). home/python, when it is there,
 // is the Python the sessions use. earlier(chat) gives the text of a chat that is on this computer.
-export function createRunner({ person, name, home, repo, nuke, earlier = async () => null, start = startSession, serve = serveTools, now = Date.now, limits = LIMITS, model, log = () => {} }) {
+export function createRunner({ person, name, home, repo, nuke, earlier = async () => null, start = startSession, serve = serveTools, marble = serveMarble, now = Date.now, limits = LIMITS, model, log = () => {} }) {
   const chats = new Map(); let plan = null; let closing = false;
   const planNow = () => (plan && (!plan.resetsAt || Date.parse(plan.resetsAt) > now()) ? plan : null);
   const iso = () => new Date(now()).toISOString();
@@ -32,7 +32,7 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
     let s = chats.get(row.id);
     if (!s) {
       const dir = join(home, row.id); mkdirSync(join(dir, 'work'), { recursive: true });
-      s = { id: row.id, session: row.external_id, car: row.cars[0], dir, folder: join(dir, 'work'), memory: { open: {}, falls: [], ...parsed(join(dir, 'memory.json'), {}) }, proc: null, tools: null,
+      s = { id: row.id, session: row.external_id, car: row.cars?.[0] ?? null, marble: row.door === 'marble', dir, folder: join(dir, 'work'), memory: { open: {}, falls: [], ...parsed(join(dir, 'memory.json'), {}) }, proc: null, tools: null,
         busy: false, alone: false, stopping: false, steps: 0, asked: 0, since: [], given: new Set(), out: [], taken: [], tokens: 0, state: null, doing: null, told: null, lastAt: now(), telling: null, timer: null, dirty: false };
       chats.set(row.id, s);
     }
@@ -101,11 +101,15 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
   const over = (s, p) => (p.used >= limits.share ? `Paused: ${percent(p.used)} of your Claude plan is used. Write to it and it answers`
     : p.used - (s.memory.from ?? p.used) >= limits.alone ? `Paused: ${percent(p.used - s.memory.from)} of your Claude plan went by since you last wrote. Write to go on` : null);
   async function wake(s) {
-    const given = join(home, 'cars', s.car); await prepare(s, given);
-    s.tools ??= await serve({ car: s.car, folder: s.folder, nuke: nuke.forCar(s.car), on: hears(s) });
-    const brief = briefFor({ car: await nuke.car(s.car), notes: read(join(given, 'notes.md')) });
-    const python = existsSync(join(home, 'python', 'bin', 'python3')) ? join(home, 'python') : undefined;
-    const proc = start({ argv: args({ session: s.session, started: s.memory.started === true, brief, tools: s.tools, python, model }), folder: s.folder, env: environment(process.env, { python }), session: s.session, on: {
+    let brief = MARBLE; let python; let only = { builtIn: [], effort: 'low' };
+    if (s.marble) s.tools ??= await marble({ query: nuke.query, show: (filter) => add(s, 'step', 'Changed the feed', { filter }) });
+    else {
+      const given = join(home, 'cars', s.car); await prepare(s, given); only = {};
+      s.tools ??= await serve({ car: s.car, folder: s.folder, nuke: nuke.forCar(s.car), on: hears(s) });
+      brief = briefFor({ car: await nuke.car(s.car), notes: read(join(given, 'notes.md')) });
+      if (existsSync(join(home, 'python', 'bin', 'python3'))) python = join(home, 'python');
+    }
+    const proc = start({ argv: args({ session: s.session, started: s.memory.started === true, brief, tools: s.tools, python, model, ...only }), folder: s.folder, env: environment(process.env, { python }), session: s.session, on: {
       turns: (list) => { heard(s); s.busy = true; for (const t of list) { if (t.kind === 'step') { s.steps += 1; if (!s.told) s.doing = t.body; } s.out.push({ ...t, said_at: iso() }); } changed(s); },
       plan: (p) => { plan = p; if (p.used !== null && s.alone && s.busy && !s.stopping && over(s, p)) { s.braked = true; s.stopping = true; s.proc.stop(); } },
       done: (d) => finished(s, d),
@@ -138,7 +142,7 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
     const why = over(s, p); return why ? pause(s, why) : true;
   }
   async function take(row) {
-    if (!row.cars?.length) return; const s = open(row);
+    if (!row.cars?.length && row.door !== 'marble') return; const s = open(row);
     if (row.stopped_at && row.stopped_at !== s.memory.stoppedAt) {
       s.memory.stoppedAt = row.stopped_at; const waits = s.memory.until; s.memory.until = null; keep(s);
       if (s.busy) { s.stopping = true; s.proc.stop(); return; }
@@ -151,7 +155,7 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
     const fresh = row.waiting.filter((m) => !s.given.has(m.id));
     if (fresh.length) {
       if (!s.proc) await wake(s);
-      const words = await Promise.all(fresh.map(async (m, i) => personSays({ body: m.body, question: s.memory.open[m.detail?.answers], photos: await placed(s, m.detail?.answers), earlier: i === 0 && row.continues && !s.memory.started ? { ...row.continues, here: s.earlier } : null })));
+      const words = await Promise.all(fresh.map(async (m, i) => (s.marble ? marbleSays({ body: m.body, screen: m.detail?.screen }) : personSays({ body: m.body, question: s.memory.open[m.detail?.answers], photos: await placed(s, m.detail?.answers), earlier: i === 0 && row.continues && !s.memory.started ? { ...row.continues, here: s.earlier } : null }))));
       await say(s, words, { ids: fresh.map((m) => m.id) });
       for (const m of fresh) { s.given.add(m.id); delete s.memory.open[m.detail?.answers]; }
       // what they write without tapping a question answers it too, when it is the only one

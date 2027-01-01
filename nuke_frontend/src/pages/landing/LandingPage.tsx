@@ -1,3 +1,4 @@
+import { MarbleMark } from '../../components/common/MarbleMark';
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { track } from '../../lib/track';
@@ -20,6 +21,7 @@ export default function LandingPage() {
       {/* ── Hero ── */}
       <section className="landing-hero">
         <div className="landing-hero-inner">
+          <MarbleMark size={168} label="" />
           <h1 className="landing-title">NUKE</h1>
           <p className="landing-subtitle">
             The collector vehicle data platform.
@@ -55,7 +57,7 @@ export default function LandingPage() {
       {/* ── Footer ── */}
       <footer className="landing-footer">
         <div className="landing-footer-inner">
-          <span className="landing-footer-brand">NUKE</span>
+          <span className="landing-footer-brand"><MarbleMark size={26} /></span>
           <div className="landing-footer-links">
             <Link to="/about">About</Link>
             <Link to="/privacy">Privacy</Link>

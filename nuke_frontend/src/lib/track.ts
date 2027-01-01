@@ -34,7 +34,7 @@ let referrerSent = false;
 let errorCount = 0;
 let initialized = false;
 
-function sessionKey(): string {
+export function sessionKey(): string {
   try {
     let key = localStorage.getItem(SESSION_KEY_STORAGE);
     if (!key) {
@@ -75,6 +75,9 @@ async function flush(useBeacon = false): Promise<void> {
   }
 }
 
+/** Send what is waiting now: the feed's next pick reads these rows. */
+export const flushNow = (closing = false): Promise<void> => flush(closing);
+
 function scheduleFlush() {
   if (flushTimer) return;
   flushTimer = setTimeout(() => {
@@ -101,17 +104,15 @@ function init() {
     if (document.visibilityState === 'hidden') void flush(true);
   });
 
-  // Client errors are funnel killers — capture a bounded sample
-  window.addEventListener('error', (e) => {
-    if (errorCount >= MAX_ERRORS_PER_SESSION) return;
-    errorCount++;
-    track('client_error', { message: String(e.message || '').slice(0, 300), source: String(e.filename || '').slice(0, 200) });
-  });
-  window.addEventListener('unhandledrejection', (e) => {
-    if (errorCount >= MAX_ERRORS_PER_SESSION) return;
-    errorCount++;
-    track('client_error', { message: String((e as PromiseRejectionEvent).reason?.message || (e as PromiseRejectionEvent).reason || '').slice(0, 300), kind: 'unhandledrejection' });
-  });
+  window.addEventListener('error', (e) => trackError({ message: e.message, source: String(e.filename || '').slice(0, 200) }));
+  window.addEventListener('unhandledrejection', (e) => trackError({ message: e.reason?.message || e.reason, kind: 'unhandledrejection' }));
+}
+
+/** Client errors are funnel killers — capture a bounded sample. An error a boundary catches never reaches `window`. */
+export function trackError({ message, ...props }: { message?: unknown } & Record<string, unknown>): void {
+  if (errorCount >= MAX_ERRORS_PER_SESSION) return;
+  errorCount++;
+  track('client_error', { message: String(message || '').slice(0, 300), ...props });
 }
 
 export function track(event: string, props: Record<string, unknown> = {}): void {
@@ -128,6 +129,8 @@ export function track(event: string, props: Record<string, unknown> = {}): void 
       created_at: new Date().toISOString(),
     });
     referrerSent = true;
+    // every mark on the page feels what people do (components/common/MarbleMark)
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('nuke:pluck', { detail: event }));
     if (buffer.length >= FLUSH_BATCH_SIZE) void flush();
     else scheduleFlush();
   } catch {

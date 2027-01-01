@@ -3516,6 +3516,13 @@ same ads at 4, 24, 72, 168, 336 and 720 hours (`classified_ask_sources.look_agai
 (`fb_listing_sightings.state`) and folds it (`marketplace_ad_survival`, ads still up included). `listing_exit_models` stays
 without an active row until a model beats chance on `sold` from ads followed that way.
 
+The word also has to reach the car (`20270101020000`). `marketplace_listings` had it and `vehicle_events` did not: of 437 ads a saved list
+showed as Sold and 158 a look found sold or gone, none said why it had ended, 41 ads that were up again stayed ended, and an ad that turned
+Sold on Dec 31 was dated Dec 29, the last day it was for sale. One listing answers three clocks, and each has one owner now: when the
+seller listed it (`metadata.listing_posted_at`), when it was last seen up (`last_checked_at`, or `source_observed_at`), and when it was
+read as Sold (`metadata.removal.observed_at`). The time from the first to the third is an upper bound. An ad that arrives as Sold was never
+seen up: it gets the reason and no `removed_at`, because a life of 0 days in `listing_outcomes` is false and would lead any measure of speed.
+
 **Load, measured.** Production estimates the family join at 1 row (it is ~400,000), and with nested loops the planner
 paired every year row with every target year: a 0.5% sample ran past 10 s. Built without nested loops it reads `vehicles`
 once (parallel seq scan) and merge-joins on the family; the same query over 170,252 sales and 111,553 asks took 0.84 s on

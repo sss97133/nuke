@@ -9,6 +9,7 @@
  * No auth required.
  */
 
+import { MarbleMark } from '../components/common/MarbleMark';
 import { useState, useEffect, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
@@ -246,7 +247,7 @@ export default function VehiclePortfolio() {
       {/* ── Header ────────────────────────────────────────── */}
       <header style={styles.header}>
         <div style={styles.headerLeft}>
-          <span style={styles.logoText}>NUKE</span>
+          <MarbleMark size={26} />
           <span style={styles.headerDivider}>|</span>
           <span style={styles.headerVehicle}>{title}</span>
         </div>

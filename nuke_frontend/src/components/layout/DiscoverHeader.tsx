@@ -1,3 +1,4 @@
+import { MarbleMark } from '../common/MarbleMark';
 import { useRef, useState, useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Bookmark, Menu, Search, X } from 'lucide-react';
@@ -68,7 +69,7 @@ export default function DiscoverHeader({ onOpenNotifications }: { onOpenNotifica
     }}>
       <div className="discover-width discover-bar-row">
         <PrefetchLink className="discover-mark" to="/" aria-label={(brand?.name || 'Nuke') + ' home'}
-          onClick={() => window.scrollTo(0, 0)}>{brand?.name || 'NUKE'}</PrefetchLink>
+          onClick={() => window.scrollTo(0, 0)}>{brand?.name || <MarbleMark size={34} />}</PrefetchLink>
         <nav aria-label="Main navigation">
           {DISCOVERY_LINKS.map(({ label, to }) => <PrefetchLink key={to} to={to}
             aria-current={to === '/' && !book ? 'page' : undefined}>{label}</PrefetchLink>)}

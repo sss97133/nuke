@@ -30,7 +30,9 @@ chooses no `header_form`. `open-lot-same-on-page-and-board` in `done_checks` com
 
 An ask's currency (since `20261231235940`): the amount of a classified ad has the currency its own record states
 (`vehicle_events.currency_code` of this car's newest ad on this site at exactly this amount), or none, and then the label
-says so. No rule gives a whole site a currency: the feeds follow cities in other countries too. In an ad's price history
+says so. No rule gives a whole site a currency: the feeds follow cities in other countries too. A Facebook ad whose record
+states none has the currency of the US town its listing names (since `20270101034500`: `event_ask_currency`, the rule and
+its citation in `event_currency_rules`); one across the border, or without a town, stays unrecorded. In an ad's price history
 the record speaks for the quote filed under it, never for an older one. A Craigslist ad gets its amount and its currency
 from its own page, when it is first read and on every repeat visit (`poll-listing-feeds/removal.ts`, about every six days).
 
@@ -48,6 +50,14 @@ price says what the newest ad on file asked last. A price that no ad on file sta
 older than 168 hours (`ask_is_up`). For every other reader `vehicle_price_facts.price_live` says the same: true while the offer is up,
 false when it is not, null when only the person who holds the car can say.
 A Craigslist ad with dated reports keeps its own form (`craigslist_ask_v1`), which is tried first.
+
+An ad its seller marked sold (since `20270101020000`): the label is "Last ask · marked sold", and `header_form.sold` (`ad_marked_sold`)
+carries `by`, when the site was read as showing it sold, `listed_at`, and `within`, the time between the two rounded up: hours up to 72,
+days up to 30, absent when the posting time is unknown or longer ago. It is an upper bound, because an ad is read at intervals. The
+label says that it was marked sold and the activity line how fast, each once. The amount stays the last ask: nobody states what the car
+sold for, so no reader calls it a sale, and `event_status`, `sale_outcome` and `sold_at` stay as they are. An ad that is only gone
+says "The ad has ended. Sale outcome unknown." An ad is gone or sold on the event as the listing has it (`metadata.removal`, written by
+`land_marketplace_listing_event`), and one that is seen up again is open again, with the end it had kept in `metadata.reopened`.
 
 ## Rules
 

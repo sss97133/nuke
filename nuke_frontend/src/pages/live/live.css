@@ -1,0 +1,32 @@
+.lf { position: fixed; inset: 0; background: var(--bg); color: var(--text); z-index: 1; }
+.lf-roll { height: 100dvh; max-width: 62dvh; margin: 0 auto; overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; }
+.lf-roll::-webkit-scrollbar { display: none; }
+@media (max-width: 640px) { .lf-roll { max-width: none; } }
+.lf-post { height: 100dvh; scroll-snap-align: start; scroll-snap-stop: always; display: flex; flex-direction: column; overflow: hidden; }
+.lf-post img { flex: 1; min-height: 0; width: 100%; object-fit: cover; background: var(--surface-secondary); }
+.lf-low { padding: 14px 16px calc(env(safe-area-inset-bottom) + 14px); display: grid; gap: 4px; }
+.lf-low h2, .lf-low p { margin: 0; font-size: 17px; line-height: 1.35; font-weight: 400; }
+.lf-low h2 { font-size: 20px; font-weight: 600; text-wrap: balance; }
+.lf-low .lf-ask { font-size: 34px; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lf-low .lf-why { color: var(--text-secondary); font-size: 15px; }
+.lf-acts { display: flex; gap: 8px; margin-top: 10px; }
+.lf button, .lf-acts a { flex: 1; min-height: 46px; display: grid; place-items: center; font: inherit; font-size: 15px; color: var(--text); background: transparent; border: 1px solid var(--text); text-decoration: none; cursor: pointer; padding: 0 10px; }
+.lf button:focus-visible, .lf a:focus-visible, .lf input:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.lf .lf-grip { position: fixed; left: 0; top: 0; will-change: transform; z-index: 4; width: 104px; height: 104px; min-height: 0; padding: 0; border: 0; background: none; touch-action: none; cursor: grab; }
+.lf-grip canvas { width: 104px; height: 104px; display: block; color: var(--text-secondary); background-color: transparent; }
+.lf-panel { position: fixed; z-index: 3; left: 50%; bottom: 0; transform: translateX(-50%); width: min(100vw, 62dvh); max-height: 62dvh; display: flex; flex-direction: column; background: var(--bg); border-top: 2px solid var(--text); padding: 14px 16px calc(env(safe-area-inset-bottom) + 14px); }
+@media (max-width: 640px) { .lf-panel { width: 100vw; } }
+.lf-talk { overflow-y: auto; display: grid; gap: 8px; font-size: 16px; line-height: 1.4; }
+.lf-talk p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lf-talk .me { font-weight: 600; }
+.lf-panel form { display: flex; gap: 8px; margin-top: 12px; }
+.lf-panel input { flex: 1; min-width: 0; min-height: 46px; font: inherit; font-size: 17px; padding: 0 12px; color: var(--text); background: var(--surface-secondary); border: 1px solid var(--text-secondary); }
+.lf-panel form button { flex: none; }
+.lf-end { height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; font-size: 17px; }
+.lf-over { position: static; background: none; }
+.lf.lf-over .lf-grip { z-index: 1200; width: 76px; height: 76px; }
+.lf-over .lf-grip canvas { width: 95px; height: 95px; margin: -9.5px; }
+.lf .lf-grip:active { cursor: grabbing; }
+.lf-bid { margin: 0 0 10px; font-size: 15px; line-height: 1.4; }
+.lf-bid a { color: var(--text); }
+.lf-over .lf-panel { z-index: 1199; }

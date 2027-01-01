@@ -251,8 +251,10 @@ struct PlaceRow: View {
                     .filter { $0 != under && !place.title.localizedStandardContains($0) }.joined(separator:" · ")
                 if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 if self.detail == nil, let about = place.about {
-                    // One beach's line says that swimming is advised against, so a beach's is never cut short.
-                    Text(about).font(.footnote).foregroundStyle(.secondary).lineLimit(place.kind == IslandKind.beach.rawValue ? nil : 2)
+                    // One beach's line says that swimming is advised against, and the doctor on call's ends on when to call 15:
+                    // neither kind is ever cut short.
+                    let whole = place.kind == IslandKind.beach.rawValue || place.kind == IslandKind.service.rawValue
+                    Text(about).font(.footnote).foregroundStyle(.secondary).lineLimit(whole ? nil : 2)
                         .fixedSize(horizontal:false,vertical:true)
                 }
                 if let next {

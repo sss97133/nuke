@@ -1,6 +1,7 @@
 import React, { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Home, Bug } from 'lucide-react';
-import AppErrorBoundary from './util/ErrorBoundary';
+import { reloadForMissingScript } from '../lib/missingPageFiles';
+import { trackError } from '../lib/track';
 
 interface Props {
   children: ReactNode;
@@ -39,14 +40,15 @@ class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     // Route errors are caught here before the app boundary or window handlers see them.
-    AppErrorBoundary.maybeReloadForChunkError(error);
+    reloadForMissingScript(error);
 
     // Log error details
     console.error('ErrorBoundary caught an error:', error);
     console.error('Error info:', errorInfo);
 
-    // Generate a simple error ID for tracking
+    // The id on the screen is the id in the log.
     const eventId = `err_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    trackError({ kind: 'error_screen', message: error?.message, error_id: eventId });
 
     this.setState({
       error,
@@ -57,11 +59,6 @@ class ErrorBoundary extends Component<Props, State> {
     // Call custom error handler if provided
     if (this.props.onError) {
       this.props.onError(error, errorInfo);
-    }
-
-    // In production, you might want to send this to an error reporting service
-    if (process.env.NODE_ENV === 'production') {
-      // Example: Sentry.captureException(error, { contexts: { errorInfo } });
     }
   }
 
