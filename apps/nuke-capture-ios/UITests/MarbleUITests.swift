@@ -54,7 +54,7 @@ final class MarbleUITests: XCTestCase {
         XCTAssertTrue(loose.waitForNonExistence(timeout: 5), "its empty place calls it home")
 
         kept.tap(); XCTAssertTrue(waitForHittable(app.buttons["orb.tools"])); app.buttons["orb.tools"].tap(); app.buttons["nuke.profile"].tap()
-        XCTAssertTrue(app.buttons["orb.tools"].waitForNonExistence(timeout: 5) || app.navigationBars.count > 0)
+        XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 5), "the person's own page is one of its tools")
     }
 
     func testHeldOverACarItTakesThatCarAndTypedWordsFindCars() {
@@ -70,6 +70,20 @@ final class MarbleUITests: XCTestCase {
         for k in ["b", "r", "o", "n", "c", "o"] { app.buttons["orb.key.\(k)"].tap() }
         app.buttons["orb.send"].tap()
         XCTAssertTrue(app.navigationBars["Cars"].waitForExistence(timeout: 5)); XCTAssertEqual(app.staticTexts["orb.words"].exists, false)
+    }
+
+    /// With the orb in the header and beside it, two fingers on the cars still change how many there are across.
+    func testAwayFromItTwoFingersAreThePages() {
+        for (place, docked) in [("kept", "YES"), ("loose", "NO")] {
+            let app = launched(["-marble.docked", docked, "-marble.x", "0.95", "-marble.y", "0.9"])
+            let cars = app.tabBars.buttons["Cars"]; waitForForegroundAndElement(app, cars); cars.tap()
+            let card = app.descendants(matching: .any)["explore-card-pager"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 15), place)
+            card.pinch(withScale: 0.4, velocity: -2)
+            XCTAssertTrue(app.descendants(matching: .any)["browse-grid-card"].firstMatch.waitForExistence(timeout: 8), "\(place): the grid's own pinch")
+            XCTAssertFalse(app.buttons["orb.tools"].exists, "\(place): the orb stayed as it was")
+            app.tabBars.buttons["Market"].tap(); XCTAssertTrue(app.navigationBars["Market"].waitForExistence(timeout: 5), place)
+        }
     }
 
     private func launched(_ more: [String]) -> XCUIApplication {
