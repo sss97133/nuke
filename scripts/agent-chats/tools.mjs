@@ -47,7 +47,17 @@ const around = (k, car) => [seen(k, car, 1500),
 const share = (a) => Array.isArray(a) && a.length === 4 && a.every((x) => typeof x === 'number' && x >= 0 && x <= 1) && a[2] - a[0] >= 0.02 && a[3] - a[1] >= 0.02;
 
 // nuke: { shapes(), rows(path), photo(id, area), photos(ids), find(ask), small(address), chats(ask) } for this car and person; on: what a call means for the chat.
-export async function serveTools({ car, folder, nuke, on }) {
+// What the person lets their agent do, as one tool. The list and every rule are rows (orb_abilities, orb_permissions) and the database decides each call;
+// the words here only tell the session what to expect. Nothing allowed, or a database without the rows: no tool.
+export const actTool = (abilities) => tool('act', `Do something for them in Nuke. It is written down with their name on it, and they decide what you may do. ${abilities.map((a) => `${a.key}: ${a.tells} (${{ do: 'you may', ask: 'they are asked first', never: 'they turned this off' }[a.rule]})`).join(' ')}`,
+  { ability: { type: 'string', enum: abilities.map((a) => a.key) }, car: str('id of a car in vehicles, where the ability needs one'), args: { type: 'object', description: 'what the ability names, such as words, place, on, to, subject, body' } }, ['ability']);
+const ACTED = { done: 'Done.', asked: 'It waits for their yes on the orb in their iPhone app. It has not happened yet; say so.', refused: 'They turned this off. They can change it in their orb.' };
+const acting = (abilities, act) => (abilities?.length ? { tools: [actTool(abilities)], calls: { act: async (a) => {
+  if (a.car && !ID.test(a.car)) return text('car is an id from vehicles', true);
+  const { state, why } = await act({ ability: String(a.ability ?? ''), car: a.car || null, args: a.args && typeof a.args === 'object' ? a.args : {} }); return text(why ?? ACTED[state] ?? state, !!why);
+} } } : { tools: [], calls: {} });
+
+export async function serveTools({ car, folder, nuke, on, abilities, act }) {
   const root = realpathSync(folder);
   const calls = {
     car_tables: async ({ table }) => {
@@ -123,20 +133,21 @@ export async function serveTools({ car, folder, nuke, on }) {
     },
     nothing_left: async (a) => { on.nothingLeft(String(a.why ?? '')); return text('Noted. End your turn with what the person should read.'); },
   };
-  return listen(TOOLS, calls);
+  const more = acting(abilities, act); return listen([...TOOLS, ...more.tools], { ...calls, ...more.calls });
 }
 
 // The marble's two tools. query(sql) runs as the person, under their row security; show(filter) steers the feed on their screen.
 export const MARBLE_TOOLS = [
   tool('query', 'Run one read-only Postgres select as this person and get up to 50 rows as JSON. One select or with, no semicolon, comment, double quote or backslash. Only the public schema, and only plain functions: counting, arithmetic, text, dates, json.', { sql: str('the select') }, ['sql']),
-  tool('show_feed', 'Fill their feed with cars. Only the parts they meant; an empty filter goes back to everything.', { filter: { type: 'object', additionalProperties: false, properties: {
+  tool('show_feed', 'Fill the feed of the website with cars. Only the parts they meant; an empty filter goes back to everything.', { filter: { type: 'object', additionalProperties: false, properties: {
     make: str('as written on cars, such as Ford'), family: str('first word of the model, such as bronco'), q: { type: 'array', items: { type: 'string' }, maxItems: 5, description: 'words the ad itself must contain, such as no rust' },
     max: { type: 'number', description: 'highest price' }, min: { type: 'number', description: 'lowest price' }, from: { type: 'number', description: 'first model year' }, to: { type: 'number', description: 'last model year' }, state: str('two letters') } } }, ['filter']),
 ];
 const WORDS = ['make', 'family', 'state']; const NUMBERS = ['max', 'min', 'from', 'to'];
 export const feedFilter = (f) => { const from = f ?? {}; return Object.fromEntries([...WORDS.filter((k) => typeof from[k] === 'string' && from[k].trim()).map((k) => [k, from[k].trim().slice(0, 60)]),
   ...NUMBERS.filter((k) => Number.isFinite(from[k])).map((k) => [k, from[k]]), ...(Array.isArray(from.q) && from.q.length ? [['q', from.q.map((w) => String(w).slice(0, 40)).slice(0, 5)]] : [])]); };
-export const serveMarble = ({ query, show }) => listen(MARBLE_TOOLS, {
+export const serveMarble = ({ query, show, abilities, act, more = acting(abilities, act) }) => listen([...MARBLE_TOOLS, ...more.tools], {
+  ...more.calls,
   query: async ({ sql }) => { const rows = await query(String(sql ?? '')); return text(`${rows.length}${rows.length === 50 ? ' (cut at 50)' : ''} rows\n${JSON.stringify(rows).slice(0, MOST)}`); },
   show_feed: async ({ filter }) => { show(feedFilter(filter)); return text('Their feed shows it now.'); },
 });
