@@ -40,6 +40,11 @@ shows a paper, a number or an address, or was never described. A session also re
 file a photo: it asks with the photos (`ask`, up to 12, all on no car), and the person's tap on the card files them as their own pick (`file_my_photos`). The runner then
 tells the session which of them are on the car. One that is on another car it can only propose, with the reason.
 
+## The marble
+A question typed to the marble on any page is a chat without a car (door `marble`, migration `20270101053000`): `marble_say` lands it, this program answers it. Such a
+session has two tools and nothing else: `query`, one read-only select under the person's own row security (`marble_query_for`), and `show_feed`. No web, no
+files, no shell, because its queries reach all the person may read.
+
 ## Check it
 - `try-live.mjs` the whole way on the live system with a test person: write, answer, a message in between, a question, a file, stop, and that nobody else sees it.
 - `try-fence.mjs` a real session that tries to get out, on planted files. After a change to `fence.mjs` and after an update of Claude Code.
