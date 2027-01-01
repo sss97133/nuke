@@ -202,6 +202,7 @@ export function fixture(options = {}) {
       stored.set(id, { ...stored.get(id), ...body });
       return Response.json(options.missingProgressReceipt ? [] : [{ id }]);
     }
+    if (url.pathname === '/rest/v1/rpc/listing_url_taste' && options.urlTaste) return Response.json(body.p_urls.map(u => ({ url: u, taste: options.urlTaste(u) })));
     throw new Error(`Unexpected fixture request ${url.pathname}`);
   };
   const db = createClient('https://database.invalid', 'synthetic-service-key', {
