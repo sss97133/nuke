@@ -20,7 +20,7 @@
 .lf-talk p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lf-talk .me { font-weight: 600; }
 .lf-panel form { display: flex; gap: 8px; margin-top: 12px; }
-.lf-panel input { flex: 1; min-width: 0; min-height: 46px; font: inherit; font-size: 17px; padding: 0 12px; color: var(--text); background: var(--surface-secondary); border: 0; }
+.lf-panel input { flex: 1; min-width: 0; min-height: 46px; font: inherit; font-size: 17px; padding: 0 12px; color: var(--text); background: var(--surface-secondary); border: 1px solid var(--text-secondary); }
 .lf-panel form button { flex: none; }
 .lf-end { height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; font-size: 17px; }
 .lf-over { position: static; background: none; }

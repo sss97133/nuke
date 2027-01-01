@@ -122,7 +122,7 @@ export default function LiveFeed() {
             {busy && <p>{doing || 'Working on it'}</p>}
             <AgentLine signedIn={!!user} agent={agent} refused={refused} />
           </div>
-          <form onSubmit={ask}><input autoFocus aria-label="Ask the marble" value={said} onChange={e => setSaid(e.target.value)} autoComplete="off" /><button type="submit" disabled={busy || (!!user && agent === undefined)}>Send</button></form>
+          <form onSubmit={ask}><input autoFocus aria-label="Ask the marble" placeholder="Ask anything" value={said} onChange={e => setSaid(e.target.value)} autoComplete="off" /><button type="submit" disabled={busy || (!!user && agent === undefined)}>Send</button></form>
         </section>
       )}
       <button ref={grip} type="button" className="lf-grip" aria-label={open ? 'Close the marble' : 'Open the marble'} aria-expanded={open} {...handlers}>{flat ? <img data-mark src="/nuke.png" alt="" width={83} height={83} /> : <canvas ref={cv} width={312} height={312} />}</button>
