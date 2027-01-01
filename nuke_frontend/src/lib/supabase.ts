@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 // Import env vars - these are computed in an IIFE so they're safe
 import { SUPABASE_ANON_KEY as ENV_SUPABASE_ANON_KEY, SUPABASE_URL as ENV_SUPABASE_URL } from './env';
+import { fetchUnlessEmpty } from './emptyReads';
 
 // Define basic types for the database
 export type Json = string | number | boolean | null | { [key: string]: Json } | Json[]
@@ -41,7 +42,8 @@ function initializeSupabase() {
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: true
-      }
+      },
+      global: { fetch: fetchUnlessEmpty }
     }
   );
 
