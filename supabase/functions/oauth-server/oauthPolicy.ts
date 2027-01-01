@@ -1,5 +1,17 @@
 export const OAUTH_SCOPES = ["read","write","stage_write","write:observations","mcp:tools","accounting:read","accounting:correct","events:read","events:write","events:read:all","events:write:all"];
-export const DEFAULT_OAUTH_SCOPE = "mcp:tools accounting:read";
+// What an app gets when it names nothing: read and file on the person's own cars. Books are only ever asked for by name.
+export const DEFAULT_OAUTH_SCOPE = "read write:observations mcp:tools";
+/** The permissions a person is asked for, in words. One line each, in this order; several scopes can share a line. */
+const WORDS: Array<[RegExp, string]> = [
+ [/^(read|mcp:tools|events:read(:all)?)$/,"See your cars and what is filed on them"],
+ [/^(write|stage_write|write:observations|events:write(:all)?)$/,"Add and change cars, photos and facts on your profile"],
+ [/^accounting:read$/,"Read your books and their receipts, if you keep any on Nuke"],
+ [/^accounting:correct$/,"Suggest corrections to those books; the originals are kept"],
+];
+export function scopeWords(scope: unknown): string[] {
+ const asked=String(scope??"").split(/\s+/).filter(Boolean);
+ return [...WORDS.filter(([re])=>asked.some(s=>re.test(s))).map(([,w])=>w),...asked.filter(s=>!WORDS.some(([re])=>re.test(s)))];
+}
 export function validOAuthScope(scope: unknown): scope is string {
  return typeof scope === "string" && scope.length>0 && scope.length<1000 && scope.split(/\s+/).every(s=>OAUTH_SCOPES.includes(s));
 }

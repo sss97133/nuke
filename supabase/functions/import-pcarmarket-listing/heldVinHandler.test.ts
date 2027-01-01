@@ -403,3 +403,24 @@ test("a car's next lot: the car keeps its facts, the earlier lot's bid count and
   assertEquals([r.status, db.vehicles.length, v.sale_status, v.mileage, v.description], [200, 1, 'sold', 37300, 'Its own words.'], JSON.stringify(r.body));
   assertEquals([v.bid_count === 66, v.origin_metadata.basta_item_id], [false, undefined]);
 });
+
+test("episode receipt names the new or updated row, not just the returned car", async () => {
+  db = fakeVehicleDb([board({ vin: VIN })]);
+  const inserted = await read(soldPage);
+  const event = db.writes.find((w) => w.table === "vehicle_events" && w.op === "insert");
+  assertEquals([inserted.status, inserted.body.event_id, inserted.body.episode_vehicle_id], [200, event?.id, LIVE]);
+  if (!inserted.body.event_id) throw new Error("no event receipt for insert");
+
+  const existing = { id: "44444444-4444-4444-8444-444444444444", vehicle_id: LIVE, source_platform: "pcarmarket", source_url: url, event_status: "active" };
+  db = fakeVehicleDb([board({ vin: VIN })], { events: [existing] });
+  const updated = await read(soldPage);
+  assertEquals([updated.status, updated.body.event_id, updated.body.episode_vehicle_id, updated.body.event_write_error], [200, existing.id, LIVE, null]);
+});
+
+test("marketplace's unstated auction result returns no episode receipt", async () => {
+  db = fakeVehicleDb([board({ vin: VIN })]);
+  const page = openHtml + '<meta property="og:url" content="https://www.pcarmarket.com/marketplace/1996-porsche-911-turbo-4"/>';
+  const r = await read(page);
+  assertEquals([r.status, r.body.result_not_stated, r.body.event_id, r.body.episode_vehicle_id], [200, true, null, null]);
+  assertEquals(db.writes.filter((w) => w.table === "vehicle_events").length, 0);
+});

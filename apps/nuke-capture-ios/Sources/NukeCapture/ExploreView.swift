@@ -287,6 +287,7 @@ private struct CarBrowser: View {
                 if isSearching { searchResults } else { browse }
             }
             .toolbar {
+                OrbSocketItem()
                 if !usesSideRail(geometry) || isSearching {
                     if inSystemColumn(geometry) {
                         ToolbarItem(placement: .topBarTrailing) { mapLink.labelStyle(.iconOnly) }
@@ -316,6 +317,10 @@ private struct CarBrowser: View {
                            for: .navigationBar)
         .toolbarVisibility(chromeHidden && !isSearching ? .hidden : .visible, for: .tabBar)
         .onChange(of: isSearching) { _, _ in chromeHidden = false }
+        .onChange(of: Orb.shared.find, initial: true) { _, words in
+            guard !isMap, let words else { return }
+            Orb.shared.find = nil; searchTokens = []; searchScope = .all; query = words
+        }
     }
 
     private var mapLink: some View {

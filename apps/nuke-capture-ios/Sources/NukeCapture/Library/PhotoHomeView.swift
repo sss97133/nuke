@@ -51,6 +51,7 @@ struct PhotoHomeView: View {
                 }
             }
             .toolbar {
+                OrbSocketItem()
                 if hasAccess && !selecting {
                     ToolbarItem(placement: .topBarLeading) {
                         if fullAccess {

@@ -1667,7 +1667,7 @@ struct LiveBoardView: View {
                             // One link per lot, never an if/else: with a choice of views the List builds every row to
                             // count them, and stops for a third of a second whenever a board of 3,000 lands.
                             ForEach(selection.lots) { lot in
-                                NavigationLink(value: MarketLotRoute(lot)) { row(lot) }
+                                NavigationLink(value: MarketLotRoute(lot)) { row(lot).orbCar(lot.vehicleUUID?.uuidString, [lot.year.map(String.init), lot.make, lot.model]) }
                                     .buttonStyle(.plain)
                                     .listRowInsets(EdgeInsets())
                                     .listRowSeparator(.hidden)

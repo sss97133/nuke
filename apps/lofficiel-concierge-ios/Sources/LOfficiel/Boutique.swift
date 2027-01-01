@@ -39,10 +39,12 @@ struct BoutiqueInstagram {
 enum BoutiqueService {
     /// Rows the feed sends per page.
     static let pageSize = 60
+    /// A kind of piece: as the shop stores it, to ask for it, and in words to read ("T-SHIRT SS", "T-shirt SS").
+    struct Kind { let type: String; let label: String; let n: Int }
     struct Page {
         let boutique: String
         let total: Int
-        let types: [(type: String, n: Int)]
+        let types: [Kind]
         let products: [BoutiqueProduct]
         let page: Int
         let instagram: BoutiqueInstagram?
@@ -56,9 +58,9 @@ enum BoutiqueService {
               let j = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw NSError(domain: "Boutique", code: -1, userInfo: [NSLocalizedDescriptionKey: "shop fetch failed"])
         }
-        let types: [(String, Int)] = ((j["types"] as? [[String: Any]]) ?? []).compactMap {
+        let types: [Kind] = ((j["types"] as? [[String: Any]]) ?? []).compactMap {
             guard let t = $0["type"] as? String else { return nil }
-            return (t, ($0["n"] as? Int) ?? 0)
+            return Kind(type: t, label: $0["label"] as? String ?? t, n: $0["n"] as? Int ?? 0)
         }
         let products: [BoutiqueProduct] = ((j["products"] as? [[String: Any]]) ?? []).compactMap { p in
             guard let id = p["id"] as? String, let name = p["name"] as? String else { return nil }
@@ -114,7 +116,7 @@ struct BoutiqueSheet: View {
 
     @State private var boutique = ""
     @State private var total = 0
-    @State private var types: [(type: String, n: Int)] = []
+    @State private var types: [BoutiqueService.Kind] = []
     @State private var products: [BoutiqueProduct] = []
     @State private var selectedType: String?
     @State private var page = 1
@@ -171,7 +173,7 @@ struct BoutiqueSheet: View {
             HStack(spacing: 8) {
                 chip("All", n: total, active: selectedType == nil) { pick(nil) }
                 ForEach(isMenu ? menuOrder.compactMap { s in types.first { $0.type == s } } : types, id: \.type) { t in
-                    chip(t.type, n: t.n, active: selectedType == t.type) { pick(t.type) }
+                    chip(t.label, n: t.n, active: selectedType == t.type) { pick(t.type) }
                 }
             }
             .padding(.horizontal, 20).padding(.top, 10)

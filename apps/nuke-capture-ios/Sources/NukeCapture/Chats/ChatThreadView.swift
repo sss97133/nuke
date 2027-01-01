@@ -153,6 +153,7 @@ private struct ChatLineView: View {
         case .work(let steps): ChatWork(steps: steps)
         case .question(let m, let open): question(m, open: open)
         case .file(let m): ChatFile(message: m, model: model, preview: $preview)
+        case .ask(let m): OrbAskRow(id: m.id)
         }
     }
 

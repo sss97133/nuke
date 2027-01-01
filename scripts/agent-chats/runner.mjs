@@ -5,6 +5,7 @@
 // order and more than once if need be: every turn has a fixed id, so it lands once. Whoever ends this program loses nothing: the messages not
 // yet heard still wait in the database, a chat it was working on is still marked so, and the session itself is resumed.
 import { constants, cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { GO_ON, MARBLE, TAKE_UP, briefFor, marbleSays, personSays, planNote } from './brief.mjs';
 import { args, environment } from './fence.mjs';
@@ -100,12 +101,22 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
   }
   const over = (s, p) => (p.used >= limits.share ? `Paused: ${percent(p.used)} of your Claude plan is used. Write to it and it answers`
     : p.used - (s.memory.from ?? p.used) >= limits.alone ? `Paused: ${percent(p.used - s.memory.from)} of your Claude plan went by since you last wrote. Write to go on` : null);
+  // One act for the person. Their rules decide in the database; what moves the screen also needs a screen that can. The turn has the act's own id.
+  const acts = (s, abilities) => async (a) => {
+    const known = abilities.find((x) => x.key === a.ability); if (!known) return { why: 'there is no such ability' };
+    if (known.kind === 'show' && !s.screen?.can?.includes?.(a.ability)) return { why: 'the screen they are on cannot do that' };
+    const id = randomUUID(); const { state } = await nuke.act(s.id, { ...a, id });
+    add(s, 'step', { done: known.label, asked: `Asks you first: ${known.label}`, refused: `Turned off: ${known.label}` }[state] ?? known.label, { act: { id, ability: a.ability, kind: known.kind, car: a.car, args: a.args, state } }, id);
+    return { state };
+  };
   async function wake(s) {
+    if (!s.tools) s.abilities = await nuke.abilities(s.id).catch((e) => { log(`no abilities: ${e.message}`); return null; }) ?? [];
+    const may = { abilities: s.abilities, act: acts(s, s.abilities) };
     let brief = MARBLE; let python; let only = { builtIn: [], effort: 'low' };
-    if (s.marble) s.tools ??= await marble({ query: nuke.query, show: (filter) => add(s, 'step', 'Changed the feed', { filter }) });
+    if (s.marble) s.tools ??= await marble({ query: nuke.query, show: (filter) => add(s, 'step', 'Changed the feed', { filter }), ...may });
     else {
       const given = join(home, 'cars', s.car); await prepare(s, given); only = {};
-      s.tools ??= await serve({ car: s.car, folder: s.folder, nuke: nuke.forCar(s.car), on: hears(s) });
+      s.tools ??= await serve({ car: s.car, folder: s.folder, nuke: nuke.forCar(s.car), on: hears(s), ...may });
       brief = briefFor({ car: await nuke.car(s.car), notes: read(join(given, 'notes.md')) });
       if (existsSync(join(home, 'python', 'bin', 'python3'))) python = join(home, 'python');
     }
@@ -155,6 +166,7 @@ export function createRunner({ person, name, home, repo, nuke, earlier = async (
     const fresh = row.waiting.filter((m) => !s.given.has(m.id));
     if (fresh.length) {
       if (!s.proc) await wake(s);
+      s.screen = fresh.findLast((m) => m.detail?.screen)?.detail.screen ?? s.screen;
       const words = await Promise.all(fresh.map(async (m, i) => (s.marble ? marbleSays({ body: m.body, screen: m.detail?.screen }) : personSays({ body: m.body, question: s.memory.open[m.detail?.answers], photos: await placed(s, m.detail?.answers), earlier: i === 0 && row.continues && !s.memory.started ? { ...row.continues, here: s.earlier } : null }))));
       await say(s, words, { ids: fresh.map((m) => m.id) });
       for (const m of fresh) { s.given.add(m.id); delete s.memory.open[m.detail?.answers]; }

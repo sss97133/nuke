@@ -69,6 +69,8 @@ struct AgentChatView: View {
     var backend: Backend = .agentChat
     /// The first line shown before any message (the garage card names the car).
     var prompt: String? = nil
+    /// Asked at once when it opens.
+    var opening: String? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var messages: [ChatMsg] = []
@@ -120,6 +122,7 @@ struct AgentChatView: View {
             .navigationTitle("Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } } }
+            .task { if let opening, messages.isEmpty { draft = opening; await send() } }
         }
     }
 

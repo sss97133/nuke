@@ -29,6 +29,7 @@ import { productFace } from './src/lib/productFaces';
 import { buildUseCaseFace } from './src/lib/useCases';
 import { trustFace } from './src/lib/trustFaces';
 import { isPublicMarketSource } from './src/lib/publicMarketSources';
+import { LEGAL_DOCS, legalFace } from './src/lib/legalFaces';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
 import { buildVehicleReport } from './src/lib/vehicleReport';
@@ -37,7 +38,7 @@ import { SOLD_CONTEXT, soldAnswer, withSoldAnswer, type SoldAnswer } from './src
 export const config = {
   matcher: ['/', '/market', '/journal', '/llms.txt', '/vehicle/:path*', '/api/v1/vehicle/:path*',
     '/jobs', '/jobs/:path*', '/providers/:path*', '/org/:path*', '/sitemap-work.xml', '/login', '/work', '/work/setup',
-    '/docs', '/docs/:path*', '/api', '/.well-known/mcp.json', '/cohort', '/cohort/:path*', '/valuation', '/developers', '/mcp-advisor', '/use', '/use/:path*', '/about', '/methodology', '/grades', '/sources', '/compare', '/compare/:path*', '/alternatives'],
+    '/docs', '/docs/:path*', '/api', '/.well-known/mcp.json', '/cohort', '/cohort/:path*', '/valuation', '/developers', '/mcp-advisor', '/support', '/privacy', '/terms', '/eula', '/data-deletion', '/use', '/use/:path*', '/about', '/methodology', '/grades', '/sources', '/compare', '/compare/:path*', '/alternatives'],
 };
 
 // ── Vehicle data config ──────────────────────────────────────────────────────
@@ -263,6 +264,17 @@ function readHomeBoard() {
     if (result.board) entry.until = now + 300_000;
   });
   return entry;
+}
+
+/** A static text file of this deployment, or null. */
+async function fetchText(url: string): Promise<string | null> {
+  try {
+    const resp = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    if (!resp.ok || (resp.headers.get('content-type') || '').includes('text/html')) return null;
+    return await resp.text();
+  } catch {
+    return null;
+  }
 }
 
 async function fetchEvidence(origin: string) {
@@ -702,6 +714,19 @@ export default async function middleware(request: Request): Promise<Response | u
     });
   }
 
+  const legalPath = url.pathname.length > 1 ? url.pathname.replace(/\/$/, '') : url.pathname;
+  const legalDoc = LEGAL_DOCS[legalPath];
+  if (legalDoc) {
+    const accept = request.headers.get('Accept') || '';
+    if (accept && !accept.includes('text/html') && !accept.includes('*/*')) return undefined;
+    const [html, markdown] = await Promise.all([getBaseHtml(request.url), fetchText(new URL(legalDoc.file, request.url).toString())]);
+    const page = markdown ? legalFace(legalPath, markdown) : null;
+    if (!html || !page) return undefined;
+    return new Response(injectPage(html, page), {
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': FACE_CACHE },
+    });
+  }
+
   const trustPath = url.pathname.length > 1 ? url.pathname.replace(/\/$/, '') : url.pathname;
   if (trustPath === '/methodology' || trustPath === '/about' || trustPath === '/grades' || trustPath === '/sources') {
     const accept = request.headers.get('Accept') || '';
@@ -850,7 +875,7 @@ export default async function middleware(request: Request): Promise<Response | u
         },
         mcp: {
           endpoint: 'https://nuke.ag/mcp',
-          description: 'Model Context Protocol endpoint for deeper vehicle data. Supports 22 tools including get_vehicle, query_vehicle_deep, and search.',
+          description: 'Model Context Protocol endpoint. Six public vehicle lookups need no sign-in; my_garage, add_my_car, add_car_fact and add_car_photos work on the signed-in person\'s own cars.',
         },
         docs: 'https://nuke.ag/developers',
       }),

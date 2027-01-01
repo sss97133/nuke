@@ -100,7 +100,7 @@ describe('product faces', () => {
     expect(page.title).toBe('Nuke Asset Advisor MCP | Nuke');
     expect(page.body).toContain(ADVISOR_ENDPOINT);
     expect(page.body).toContain('no write, admin, shop, SQL, or photo-analysis');
-    expect(page.body).toContain('cap confidence at 0.6');
+    expect(page.body).toContain('keep confidence at or below 0.6');
     expect(page.body).toContain(ADVISOR_CLIENT_DOCS.claude);
     expect(page.body).toContain(ADVISOR_CLIENT_DOCS.cursor);
     expect(page.body).toContain(ADVISOR_CLIENT_DOCS.chatgpt);

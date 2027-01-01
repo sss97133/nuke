@@ -22,6 +22,26 @@ final class MarbleTests: XCTestCase {
         XCTAssertGreaterThan(body.stretch, 0.2); _ = run(&body, 3); XCTAssertEqual(body.stretch, 0)
     }
 
+    func testItSpringsHomeAndOpensToItsSizeWithoutOvershootingTheScreen() {
+        var body = MarbleBody(); body.place = CGPoint(x: 340, y: 90); body.widen(to: 34); body.spanGoal = 385; body.home = CGPoint(x: 196, y: 560)
+        var widest = 0.0
+        for _ in 0..<180 { _ = body.step(1 / 60, room: room); widest = max(widest, body.span) }
+        XCTAssertEqual(body.place, CGPoint(x: 196, y: 560)); XCTAssertEqual(body.span, 385); XCTAssertTrue(body.resting); XCTAssertLessThan(widest, 400)
+    }
+
+    @MainActor func testWhatItAsksIsReadFromTheRowsAndMailIsNeverOfferedUnasked() throws {
+        let mine = try JSONDecoder().decode(OrbMine.self, from: Data(#"{"abilities":[{"key":"email","kind":"outward","label":"Send an email","symbol":"envelope","rule":"ask"},{"key":"go","kind":"show","label":"Move","symbol":"car","rule":"do"}],"acts":[{"id":"a","ability":"email","by":"agent","chat":"c","car":null,"car_name":null,"args":{"to":"a@example.com","subject":"The 911 & its plate","body":"1 + 1"},"state":"asked","at":"2027-01-01T12:00:00Z","undo":false},{"id":"b","ability":"save_car","by":"hand","chat":null,"car":"x","car_name":"1972 Ford Bronco","args":{"on":true},"state":"done","at":"2027-01-01T12:00:00Z","undo":true}]}"#.utf8))
+        XCTAssertEqual(mine.abilities[0].rules, ["ask", "never"]); XCTAssertEqual(mine.abilities[1].rules, ["do", "ask", "never"])
+        XCTAssertEqual(mine.acts[0].line, "Email to a@example.com: The 911 & its plate"); XCTAssertEqual(mine.acts[1].line, "Saved 1972 Ford Bronco")
+        XCTAssertEqual(OrbLetter.link(mine.acts[0])?.absoluteString, "mailto:a@example.com?subject=The%20911%20%26%20its%20plate&body=1%20%2B%201")
+    }
+
+    func testTheFirstQuestionNamesEveryArgumentTheServerLooksFor() throws {
+        let ask = ChatWire.Ask(p_chat: nil, p_turn: "t", p_words: "broncos", p_screen: Orb.Screen(place: "Market", car: nil, can: ["go"]))
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ask)) as? [String: Any])
+        XCTAssertEqual(Set(sent.keys), ["p_chat", "p_turn", "p_words", "p_screen"]); XCTAssertTrue(sent["p_chat"] is NSNull)
+    }
+
     func testABiggerJumpMovesTheLightMoreAndOnlyAHotBidHeatsIt() {
         func reach(_ size: Double, hot: Bool = false) -> (Double, Double) {
             var s = MarbleString(), far = 0.0, heat = 0.0

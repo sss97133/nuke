@@ -2,7 +2,7 @@ import * as policy from './oauthPolicy.ts';
 let source=await Deno.readTextFile(new URL('./index.ts',import.meta.url));
 source=source.replace(/^import .*;\n/gm,'').replace(/function makeServiceClient\(\) \{[\s\S]*?\n\}/,'function makeServiceClient(){return (globalThis as any).__oauthClient;}').replace('Deno.serve(async (req) => {','export const handle = (async (req:Request) => {');
 (globalThis as any).__oauthPolicy=policy;
-source='const projectSecretKey=()=>"test-secret";const {OAUTH_SCOPES,DEFAULT_OAUTH_SCOPE,validOAuthScope,validOAuthLogin,validCodeVerifier,validRedirectUri}=(globalThis as any).__oauthPolicy;\n'+source;
+source='const projectSecretKey=()=>"test-secret";const {OAUTH_SCOPES,DEFAULT_OAUTH_SCOPE,scopeWords,validOAuthScope,validOAuthLogin,validCodeVerifier,validRedirectUri}=(globalThis as any).__oauthPolicy;\n'+source;
 const {handle}=await import(`data:application/typescript;base64,${btoa(unescape(encodeURIComponent(source)))}`);
 function assert(v:unknown){if(!v)throw new Error('Assertion failed');}
 const rpcCalls:Array<{name:string,args:any}>=[];

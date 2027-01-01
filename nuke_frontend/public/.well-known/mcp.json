@@ -2,7 +2,7 @@
   "name": "Nuke Asset Advisor",
   "description": "Read-only, citation-first MCP for physical assets (vehicles first). Every claim carries sources, event dates, and confidence.",
   "url": "https://nuke.ag/mcp/advisor",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "protocol": "2025-03-26",
   "transport": "streamable-http",
   "authentication": {
@@ -23,7 +23,7 @@
     "name": "Nuke account connection",
     "url": "https://nuke.ag/mcp",
     "transport": "streamable-http",
-    "description": "Use this connector for tasks under the user's Nuke account. The user signs in on Nuke and approves the assistant's requested access.",
+    "description": "Ten tools: six public vehicle lookups that need no sign-in, and four for the signed-in person's own cars (list them, add a car, a fact or photos). The user signs in on Nuke and approves the assistant's requested access.",
     "authentication": {
       "required": true,
       "type": "oauth2",

@@ -58,6 +58,14 @@ struct MarbleBody: Equatable {
     /// How far it is pulled out of round, and along which line.
     private(set) var stretch = 0.0, along = 0.0
     private var stretchSpeed = 0.0
+    /// How wide it is and is becoming, and the place that draws it: nil lets it roll.
+    private(set) var span = 76.0
+    var spanGoal = 76.0, home: CGPoint?
+    private var spanSpeed = 0.0
+
+    /// Fingers hold its width; it springs on from there when they let go.
+    mutating func widen(to width: Double) { span = width; spanSpeed = 0 }
+    mutating func arrive() { if let home { place = home }; velocity = .zero; span = spanGoal; spanSpeed = 0; stretch = 0; stretchSpeed = 0 }
 
     mutating func pinch(_ scale: Double, along angle: Double) {
         stretch = max(-0.45, min(0.45, log(max(0.1, scale)) * 0.6))
@@ -68,8 +76,16 @@ struct MarbleBody: Equatable {
     /// One step inside the room its centre may use. Returns how hard it struck an edge, 0 when it did not.
     mutating func step(_ dt: Double, room: CGRect, squeezed: Bool = false) -> Double {
         var struck = 0.0
+        if !squeezed, span != spanGoal || spanSpeed != 0 {
+            spanSpeed += ((spanGoal - span) * 230 - spanSpeed * 24) * dt; span = max(20, span + spanSpeed * dt)
+            if abs(spanGoal - span) < 0.3, abs(spanSpeed) < 4 { span = spanGoal; spanSpeed = 0 }
+        }
         if held {
             let d = exp(-dt * 9); velocity.dx *= d; velocity.dy *= d
+        } else if let home {
+            velocity.dx += ((home.x - place.x) * 190 - velocity.dx * 23) * dt; velocity.dy += ((home.y - place.y) * 190 - velocity.dy * 23) * dt
+            place.x += velocity.dx * dt; place.y += velocity.dy * dt
+            if hypot(home.x - place.x, home.y - place.y) < 0.4, hypot(velocity.dx, velocity.dy) < 8 { place = home; velocity = .zero }
         } else {
             place.x += velocity.dx * dt; place.y += velocity.dy * dt
             let slow = exp(-dt * 2.6); velocity.dx *= slow; velocity.dy *= slow
@@ -90,5 +106,5 @@ struct MarbleBody: Equatable {
         return struck
     }
 
-    var resting: Bool { !held && stretch == 0 && velocity == .zero }
+    var resting: Bool { !held && stretch == 0 && velocity == .zero && span == spanGoal && (home == nil || home == place) }
 }

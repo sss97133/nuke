@@ -5,6 +5,7 @@
  * written there nor minted again. A VIN held only by a deleted vehicle is no match at all (see _shared/vinHolder.ts).
  */
 import { deletedTargetMessage, findVinHolder, heldVinObservation, reportDeletedTarget, reportHeldVin, vehicleState } from "../_shared/vinHolder.ts";
+import { listingIdInQuery } from "../_shared/urlNormalization.ts";
 import type { ObservationInput, WriteResult } from "../_shared/observationWriter.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -12,6 +13,18 @@ type Db = any;
 
 /** The listing's own vehicle is deleted. The message starts with "identity refused", which the poller's ledger reads. */
 export class DeletedMatch extends Error {}
+
+/**
+ * The vehicle whose listing_url has this listing's key (normalize_listing_url_key), or null. The key drops the query, so a house that
+ * names its lot there has one key for its whole catalog and would answer every lot with the same car: those are not asked.
+ * 2027-01-01: seven McCormick's lots landed on a 2015 Corvette that holds an earlier lot's address.
+ */
+export async function vehicleByListingKey(db: Db, url: string): Promise<string | null> {
+  if (listingIdInQuery(url)) return null;
+  const read = await db.rpc("vehicle_for_listing_key", { p_url: url });
+  if (read.error) console.error("vehicle_for_listing_key error (falling back to the raw url):", read.error.message);
+  return typeof read.data === "string" ? read.data : null;
+}
 
 export function liveMatcher(db: Db) {
   let deleted: string | null = null;

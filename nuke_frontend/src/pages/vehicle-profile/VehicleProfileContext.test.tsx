@@ -168,6 +168,18 @@ it('withholds the previous primary profile in the very first committed frame of 
   expect(current.timelineEvents.map(event => event.id)).toEqual([`${b}-event`]);
 });
 
+it("asks for the page's main read before the car's row has answered, and once", async () => {
+  const pending = deferred();
+  reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a) ? pending.promise : undefined;
+  const reads = () => requests.filter(request => endpoint(request, 'rpc/vehicle_profile_read', a)).length;
+  await render();
+  expect(current.vehicle).toBeNull();
+  expect(reads()).toBe(1);
+  await release(pending, json(profile(a)));
+  expect(current.vehicle?.id).toBe(a);
+  expect(reads()).toBe(1);
+});
+
 it.each(['merged', 'private'])('ignores an obsolete %s RPC redirect while the new profile remains pending', async state => {
   const old = deferred(), next = deferred();
   reply = request => endpoint(request, 'rpc/get_vehicle_profile_data', a) ? old.promise

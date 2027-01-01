@@ -2,19 +2,32 @@
 // can both stay open while someone switches between the two tabs.
 import SwiftUI
 
-/// The Bend, top left on Market and Garage, opens the person's own page. It floats: no ring and no plate behind it.
+/// The header's place for the orb: it is kept here and pulled out from here. Without the orb (UI tests) the mark opens the person's own page.
 struct ProfileButton: ToolbarContent {
     let open: () -> Void
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button(action: open) { NukeMarble(size: 34) }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Profile")
-                .accessibilityIdentifier("nuke.profile")
+            if Orb.isOn { OrbSocket() } else {
+                Button(action: open) { NukeMarble(size: 34) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Profile")
+                    .accessibilityIdentifier("nuke.profile")
+            }
         }
         .sharedBackgroundVisibility(.hidden)
     }
 }
+
+/// The same place on a screen that had no mark in its header.
+struct OrbSocketItem: ToolbarContent {
+    var placement: ToolbarItemPlacement = .topBarLeading
+    var body: some ToolbarContent {
+        if Orb.isOn { ToolbarItem(placement: placement) { OrbSocket() }.sharedBackgroundVisibility(.hidden) }
+    }
+}
+
+/// A car the orb opens, on the market's own stack.
+struct OrbCarRoute: Hashable { let id: String }
 
 struct MarketHomeView: View {
     let visible: Bool
@@ -92,8 +105,10 @@ struct MarketHomeView: View {
                     VehicleDetailView(vehicleId: row.id.uuidString.lowercased(), embedInNavigationStack: false)
                         .environment(\.vehicleListingContext, !readingSales)
                 }
+                .navigationDestination(for: OrbCarRoute.self) { VehicleDetailView(vehicleId: $0.id, embedInNavigationStack: false) }
                 .hostsVehicleFieldPages()
         }
+        .onChange(of: Orb.shared.visit, initial: true) { _, car in if let car { Orb.shared.visit = nil; path.append(OrbCarRoute(id: car.id)) } }
         .onChange(of: path.count) { _, depth in
             if depth == 0 { readingSales = false }
         }
