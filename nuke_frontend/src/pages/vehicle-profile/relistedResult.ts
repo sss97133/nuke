@@ -242,7 +242,7 @@ export function classifiedAsk(
 }
 
 /** What became of the ad behind an asking price, on any site (ad_ask_v1): it is up, it has not been seen for longer than its site's ads
- *  last, or it has ended. One ad and one clock; the amount stays the header's. */
+ *  last, or it has ended, which its seller may have stated by marking it sold. One ad and one clock; the amount stays the header's. */
 export function adAsk(read: ProfileRead | ProfileDocument | undefined | null, vehicle: { id: string } | null | undefined) {
   if (!read || !vehicle || read.vehicle_id !== vehicle.id || !uuid(vehicle.id)) return null;
   const headers = read.sections.filter(section => section.kind === 'masthead');
@@ -254,6 +254,10 @@ export function adAsk(read: ProfileRead | ProfileDocument | undefined | null, ve
   const state = form.status;
   // The label and the state say one thing.
   if ((state !== 'seen' && state !== 'unseen' && state !== 'ended') || !priceLabel?.startsWith(state === 'seen' ? 'Asking' : 'Last ask')) return null;
-  return { state, site: form.site, checked: form.checked_at, amount: price.value,
+  const { by, listed_at, within } = state === 'ended' && record(form.sold) ? form.sold : {};
+  const sold = typeof by === 'string' && clock(by) <= clock(read.read_at) ? { by,
+    listed: typeof listed_at === 'string' && clock(listed_at) < clock(by) ? listed_at : null,
+    within: typeof within === 'string' && /^[1-9]\d? (hour|day)s?$/.test(within) ? within : null } : null;
+  return { state, site: form.site, checked: form.checked_at, amount: price.value, sold,
     url: typeof form.url === 'string' && /^https:\/\/[^\s\\]+$/.test(form.url) ? form.url : null };
 }

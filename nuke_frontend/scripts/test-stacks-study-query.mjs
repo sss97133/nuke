@@ -10,7 +10,7 @@ import { createBidQuery } from '../src/pages/stacks/bidQuery.ts';
 import { decodeStudy, evaluateBidExpression, percentile } from '../src/pages/stacks/bidMeasurements.ts';
 
 const uuid = (prefix,n) => `${prefix}0000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
-const expression = { measure:'relative', grouping:'make', from:2016, to:2026, make:null, model:null, vehicleYear:null, weighting:'auction' };
+const expression = { measure:'relative', grouping:'make', from:2016, to:new Date().getUTCFullYear(), make:null, model:null, vehicleYear:null, weighting:'auction' };
 async function fixture(t, amend = () => {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(),'nuke-query-'));
   t.after(() => fs.rm(root,{recursive:true,force:true}));

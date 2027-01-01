@@ -9,19 +9,21 @@
   "background_color": "#1e1e1e",
   "icons": [
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
-    },
-    {
-      "src": "/favicon.png",
-      "sizes": "32x32",
+      "src": "/favicon.png?v=6",
+      "sizes": "64x64",
       "type": "image/png"
     },
     {
-      "src": "/apple-touch-icon.png",
-      "sizes": "180x180",
-      "type": "image/png"
+      "src": "/marble-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/marble-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ],
   "share_target": {
@@ -35,10 +37,15 @@
       "files": [
         {
           "name": "images",
-          "accept": ["image/*"]
+          "accept": [
+            "image/*"
+          ]
         }
       ]
     }
   },
-  "categories": ["auto", "utilities"]
+  "categories": [
+    "auto",
+    "utilities"
+  ]
 }

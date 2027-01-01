@@ -330,6 +330,8 @@ name can contradict an answer and never gives one.
 
 **Resource specification** — One attributed material/process pair for a work order at one stage: requested, proposed (quoted part), supplied (part recorded installed) or reported_performed (recorded operation). Labels are verbatim from the basis record; dotted keys are the interpretation, and materials are compared only within the same role (workpiece, filler, consumable). Disagreement between stages is reported as conflicting evidence, not as an approved substitution, a qualification finding or completion. See [Work Order Intelligence](../../technical/work-order-intelligence.md).
 
+**Returning car (at auction)** — A car whose open or scheduled lot is not its first: an earlier auction result is on record. Its `vehicles` row still reads as that result left it (`sale_status`, `auction_end_date`, `listing_url`); the open lot is its own `vehicle_events` row. Whether a lot is open is asked of the lot (`event_status` active or live, `ended_at` ahead, no `sold_at`), never of the car's row alone: `live_finish_estimates` asks both.
+
 **Rhizome** — Deleuzian concept. A network with no center, no hierarchy, no beginning or end. Nuke's architecture is rhizomatic — every concept connects to every other. The observation system is the purest expression. See RHIZOME.md.
 
 **Resolution** — See Entity Resolution.

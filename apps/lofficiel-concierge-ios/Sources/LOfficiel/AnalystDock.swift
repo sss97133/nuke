@@ -1677,7 +1677,7 @@ private struct PieceDetail: View {
                         Label(existing == nil ? "Save" : "Saved",systemImage:existing == nil ? "bookmark" : "bookmark.fill")
                             .frame(maxWidth:.infinity,minHeight:44)
                     }
-                    .accessibilityLabel(existing == nil ? "Save to Closet" : "Remove from Closet")
+                    .accessibilityLabel(existing == nil ? "Add to your collection" : "Remove from your collection")
                     Button { Haptics.select(); onEnquire() } label: {
                         Label("Ask",systemImage:"bubble.left")
                             .frame(maxWidth:.infinity,minHeight:44)

@@ -121,11 +121,11 @@ struct BoutiqueSheet: View {
     @State private var loading = false
     @State private var reachedEnd = false
     @State private var detail: BoutiqueProduct?
+    @ObservedObject private var closet = Closet.shared
     @State private var loadFailed = false
     @State private var ig: BoutiqueInstagram?
     @State private var igOpen: IgFeedPost?
 
-    private let cols = [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 14, alignment: .top)]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -150,7 +150,7 @@ struct BoutiqueSheet: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
-                Eyebrow(isMenu ? "The menu · St Barth" : "The boutique · St Barth")
+                Eyebrow(isMenu ? "The menu · St Barth" : "The web shop")
                 Text(name).font(.didot(28)).foregroundStyle(Color.roomInk)
                 if total > 0 {
                     Text([isMenu ? "\(total) on the menu" : total == 1 ? "1 piece" : "\(total.formatted()) pieces", catalogue?.asOf.map { "as of " + $0 }]
@@ -195,9 +195,11 @@ struct BoutiqueSheet: View {
         ScrollView {
             if let ig { igSection(ig) }
             if isMenu { menu } else {
-                LazyVGrid(columns: cols, spacing: 18) {
+                LazyVGrid(columns: PieceCard.columns, spacing: 18) {
                     ForEach(products) { p in
-                        Button { Haptics.select(); detail = p } label: { card(p) }.buttonStyle(.plain)
+                        PieceCard(picture: p.image.flatMap(URL.init(string:)), shop: nil, name: p.name, price: p.priceText,
+                                  saved: closet.holds(p), id: p.id, open: { detail = p },
+                                  toggle: { closet.toggle(p, boutique: name, shopID: orgId) })
                             .onAppear { if p.id == products.last?.id { Task { await load(reset: false) } } }
                     }
                 }
@@ -282,21 +284,6 @@ struct BoutiqueSheet: View {
         .padding(.top, 14)
     }
 
-    private func card(_ p: BoutiqueProduct) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                Color.white
-                if let img = p.image, let u = URL(string: img) {
-                    CachedAsyncImage(url: u.shown(180)) { i in i.resizable().scaledToFit() } placeholder: { ProgressView().tint(Color.roomInkSoft) }
-                }
-            }
-            .aspectRatio(0.8, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.roomHairline))
-            Text(p.name).font(.avenir(12, .medium)).foregroundStyle(Color.roomInk).lineLimit(2)
-            if let price = p.priceText { Text(price).font(.avenir(11, .semibold)).foregroundStyle(Color.roomInkSoft) }
-        }
-    }
-
     private func pick(_ type: String?) {
         guard type != selectedType else { return }
         selectedType = type; products = []; page = 1; reachedEnd = false
@@ -326,20 +313,67 @@ struct BoutiqueSheet: View {
     }
 }
 
+/// Everything the shelf holds of one piece: every photograph, its words, and when the shop was read.
+struct WholePiece {
+    let images: [URL]
+    let description: String?
+    let readAt: Date?
+    let soldOut: Bool
+
+    func line(priced: Bool) -> String? {
+        let read = readAt.map { "Read from the web shop " + IslandDay.label(IslandDay.key($0), "d MMMM") }
+        let parts = [soldOut ? "Listed as sold out" : nil, priced || soldOut ? read : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func read(_ org: String, _ id: String) async -> WholePiece? {
+        guard let data = try? await IslandREST.get("rpc/mag_shop_products", query: [
+            .init(name: "p_org", value: org), .init(name: "p_id", value: id), .init(name: "p_limit", value: "1"),
+        ]), let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let p = (j["products"] as? [[String: Any]])?.first else { return nil }
+        let media = (p["media"] as? [String: Any])?["images"] as? [Any] ?? p["media"] as? [Any] ?? []
+        let facts = p["structured_data"] as? [String: Any]
+        let stock = (facts?["availability"] as? [String: Any])?["in_stock"] as? Bool ?? facts?["available"] as? Bool
+        var seen = Set<String>()
+        return WholePiece(images: media.compactMap { ($0 as? String) ?? ($0 as? [String: Any])?["url"] as? String }
+                            .filter { seen.insert($0).inserted }.compactMap(URL.init(string:)),
+                          description: p["description"] as? String, readAt: LooseDate.parse(p["observed_at"] as? String), soldOut: stock == false)
+    }
+}
+
 // ─── Product detail — the only checkout is a human ───────────────────────────
 
-private struct BoutiqueProductDetail: View {
+struct BoutiqueProductDetail: View {
     let orgId: String
     let product: BoutiqueProduct
     let boutique: String
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var closet = Closet.shared
     @State private var enquiring = false
     @State private var photoIsGone = false
+    @State private var whole: WholePiece?
+
+    private var pictures: [URL] {
+        if let all = whole?.images, all.count > 1 { return all }
+        return product.image.flatMap(URL.init(string:)).map { [$0] } ?? []
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let img = product.image, let u = URL(string: img), !photoIsGone {
+                if pictures.count > 1 {
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 10) {
+                            ForEach(pictures, id: \.self) { u in
+                                CachedAsyncImage(url: u.shown(400)) { $0.resizable().scaledToFit() } placeholder: { Color.roomHairline.opacity(0.4) }
+                                    .containerRelativeFrame(.horizontal).frame(height: 360)
+                            }
+                        }.scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.viewAligned).scrollIndicators(.visible).frame(height: 372)
+                    .accessibilityElement(children: .ignore).accessibilityLabel("\(pictures.count) photographs of \(product.name)")
+                    .accessibilityIdentifier("piece.pictures")
+                } else if let u = pictures.first, !photoIsGone {
                     // The frame follows the picture, so nothing pads its sides.
                     CachedAsyncImage(url: u.shown(400), onFailure: { photoIsGone = true }) { i in
                         i.resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 12))
@@ -352,31 +386,37 @@ private struct BoutiqueProductDetail: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(boutique.uppercased()).font(.avenir(10, .semibold)).kerning(1.2).foregroundStyle(Color.roomRed)
                     Text(product.name).font(.didot(24)).tracking(-0.2).foregroundStyle(Color.roomInk)
-                    if let price = product.priceText { Text(price).font(.avenir(15, .medium)).foregroundStyle(Color.roomInk) }
-                }
-                if let d = product.description, !d.isEmpty {
-                    Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
+                    Text(product.priceText ?? "Price on request").font(.avenir(15, .medium)).foregroundStyle(Color.roomInk)
+                        .accessibilityIdentifier("piece.price")
+                    if let line = whole?.line(priced: product.priceText != nil) { Text(line).font(.avenir(12)).foregroundStyle(Color.roomInkSoft) }
                 }
                 if enquiring {
                     InquiryForm(subjectKind: "product", subject: "\(boutique) — \(product.name)",
-                                slug: orgId, page: 0, productID: product.id)
+                                slug: orgId, page: 0, productID: product.id, priceText: product.priceText)
                 } else {
                     Button { Haptics.select(); enquiring = true } label: {
                         Text("Request this piece").font(.avenir(15, .semibold)).foregroundStyle(Color.roomBackground)
                             .frame(maxWidth: .infinity, minHeight: 50).background(Color.roomRed, in: RoundedRectangle(cornerRadius: 14))
                     }
                     .buttonStyle(.plain)
-                    Button { Haptics.commit(); Closet.shared.saveProduct(product, boutique: boutique) } label: {
-                        Label("Save to closet", systemImage: "bookmark").font(.avenir(13, .medium)).foregroundStyle(Color.roomInk)
+                    let saved = closet.holds(product)
+                    Button { Haptics.commit(); closet.toggle(product, boutique: boutique, shopID: orgId) } label: {
+                        Label(saved ? "In your collection" : "Add to your collection", systemImage: saved ? "bookmark.fill" : "bookmark")
+                            .font(.avenir(13, .medium)).foregroundStyle(Color.roomInk)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.roomHairline, lineWidth: 1))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).accessibilityIdentifier("piece.collect")
+                    .accessibilityHint(saved ? "Takes it out of your collection." : "")
+                }
+                if let d = product.description ?? whole?.description, !d.isEmpty {
+                    Text(d).font(.avenir(13)).foregroundStyle(Color.roomInkSoft).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(20)
         }
         .scrollIndicators(.hidden)
+        .task { whole = await WholePiece.read(orgId, product.id) }
         .background(Color.roomBackground.ignoresSafeArea())
         .overlay(alignment: .topTrailing) {
             Button { dismiss() } label: {

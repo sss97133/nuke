@@ -92,7 +92,7 @@ struct ChatThreadView: View {
             if let head = model.head, head.state != "elsewhere" {
                 if model.works {
                     if head.goes_on { Text("Keeps working while you're away").font(.footnote) }
-                } else {
+                } else if head.door != "marble" {
                     Toggle("Keep working while I'm away", isOn: Binding(get: { head.goes_on }, set: { on in Task { await model.keepWorking(on) } }))
                         .foregroundStyle(.primary).padding(.top, NukeSpace.xs)
                         .accessibilityIdentifier("chat.keep-working")

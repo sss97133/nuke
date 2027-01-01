@@ -67,6 +67,8 @@ struct MainTabView: View {
         // The system draws the sections: a tab bar where the window is iPhone-shaped, a sidebar where it
         // is wide. A fold or unfold only changes which; the selection above survives it.
         .tabViewStyle(.sidebarAdaptable)
+        // The marble floats over every tab. UI tests leave it out unless they ask: it would lie over what they tap.
+        .overlay { if showsMarble { FloatingMarble() } }
         .sheet(isPresented: $showingProfile) { profileTab }
         // Photo work in motion shows as a Live Activity (Dynamic Island + Lock Screen), driven by
         // WorkLiveActivityController, not as a bar over the app. Only when the user has switched
@@ -132,6 +134,13 @@ struct MainTabView: View {
                 Task { await ReactorIcon.refresh(signedIn: session.isSignedIn) }
             }
         }
+    }
+
+    private var showsMarble: Bool {
+        #if DEBUG
+        if FixtureBackend.isActive { return ProcessInfo.processInfo.environment["NUKE_DEBUG_MARBLE"] == "1" }
+        #endif
+        return true
     }
 
     private func rereadPhotoGrant() {

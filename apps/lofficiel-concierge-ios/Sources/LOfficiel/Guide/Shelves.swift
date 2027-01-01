@@ -32,12 +32,16 @@ final class Shelves {
         let as_of: String?
         let sections: [String]?
         let photos: [String]?
+        let sold: String?
         var catalogue: Catalogue {
             .init(id: shelf_org_id, isMenu: offers == "menu", pieces: pieces, asOf: Shelves.month(as_of), sections: sections ?? [],
                   photos: (photos ?? []).compactMap(URL.init(string:)))
         }
     }
     private var shelves: [String: Catalogue] = [:]
+    struct Brand: Hashable { let name: String; let shelf: Catalogue }
+    /// Brands that sell on their own site and have no listed place here, the fullest first.
+    private(set) var brands: [Brand] = []
 
     private init() {
         if let (data, _) = IslandCache.read("shelves"), let rows = try? JSONDecoder().decode([Row].self, from: data) { keep(rows) }
@@ -62,6 +66,12 @@ final class Shelves {
             guard !rows.isEmpty else { return }
             IslandCache.write("shelves", data)
             keep(rows)
+            struct Named: Decodable { let org_id, business_name: String }
+            let placeless = rows.filter { $0.org_id == nil && $0.sold == "elsewhere" }
+            let names = try await IslandREST.rpc("mag_shop_directory", [String: String](), as: Named.self, patience: [10, 20])
+            let named = Dictionary(names.map { ($0.org_id.lowercased(), $0.business_name) }, uniquingKeysWith: { a, _ in a })
+            brands = placeless.compactMap { row in named[row.shelf_org_id.lowercased()].map { Brand(name: $0, shelf: row.catalogue) } }
+                .sorted { ($0.shelf.pieces ?? 0) > ($1.shelf.pieces ?? 0) }
         } catch { Diagnostics.degraded("shelves", subject: "v_island_shelf", error) }
     }
 

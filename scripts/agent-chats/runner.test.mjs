@@ -9,7 +9,7 @@ const CAR = '11111111-1111-4111-8111-111111111111'; const CHAT = '22222222-2222-
 const soon = (ms = 0) => new Promise((r) => { setTimeout(r, ms); });
 
 // The database's side of one chat, as agent_runner_beat and chat_tell keep it.
-function world({ goesOn = false, continues = null, home = mkdtempSync(join(tmpdir(), 'runner-')), repo = mkdtempSync(join(tmpdir(), 'repo-')), earlier } = {}) {
+function world({ goesOn = false, continues = null, home = mkdtempSync(join(tmpdir(), 'runner-')), repo = mkdtempSync(join(tmpdir(), 'repo-')), earlier, door = 'nuke-app' } = {}) {
   let clock = Date.parse('2026-12-31T02:00:00Z'); let n = 0;
   const w = { home, repo, chat: { state: 'resting', goes_on: goesOn, stopped_at: null, doing: null, tokens: 0, turns: new Map() }, waiting: [], told: [], sessions: [], files: [], looked: [], refuse: 0, log: [] };
   w.pass = (ms) => { clock += ms; };
@@ -17,7 +17,7 @@ function world({ goesOn = false, continues = null, home = mkdtempSync(join(tmpdi
   w.stop = () => { w.chat.goes_on = false; w.chat.stopped_at = new Date(clock).toISOString(); };
   const nuke = {
     beat: async () => ({ texts: [], chats: ['new', 'working'].includes(w.chat.state) || (w.chat.goes_on && w.chat.state === 'resting') || w.waiting.length
-      ? [{ id: CHAT, external_id: SESSION, state: w.chat.state, goes_on: w.chat.goes_on, stopped_at: w.chat.stopped_at, continues, cars: [CAR], waiting: w.waiting.map((m) => ({ ...m })) }] : [] }),
+      ? [{ id: CHAT, external_id: SESSION, state: w.chat.state, goes_on: w.chat.goes_on, stopped_at: w.chat.stopped_at, continues, door, cars: door === 'marble' ? null : [CAR], waiting: w.waiting.map((m) => ({ ...m })) }] : [] }),
     tell: async (b) => {
       if (w.refuse > 0) { w.refuse -= 1; throw new Error('the network is gone'); }
       w.told.push(structuredClone(b)); for (const t of b.p_turns) if (!w.chat.turns.has(t.id)) w.chat.turns.set(t.id, t);
@@ -34,8 +34,8 @@ function world({ goesOn = false, continues = null, home = mkdtempSync(join(tmpdi
       done: (d = {}) => o.on.done({ ok: true, limit: false, said: '', spoke: true, tokens: 10, queued: 0, ...d }), end: (e = {}) => o.on.end({ code: 0, err: '', ...e }) };
     w.sessions.push(s); return s;
   };
-  const serve = async (o) => { w.tools = o.on; return { url: 'http://127.0.0.1:1/', token: 't', close: async () => {} }; };
-  w.make = () => { w.runner = createRunner({ person: 'me', name: 'Mac', home, repo, nuke, earlier, start, serve, now: () => clock, log: (l) => w.log.push(l) }); return w.runner; };
+  const serve = async (o) => { w.tools = o.on ?? o; return { url: 'http://127.0.0.1:1/', token: 't', close: async () => {} }; };
+  w.make = () => { w.runner = createRunner({ person: 'me', name: 'Mac', home, repo, nuke, earlier, start, serve, marble: serve, now: () => clock, log: (l) => w.log.push(l) }); return w.runner; };
   w.make();
   w.round = async () => { await w.runner.tick(); await soon(450); await w.runner.tick(); };  // the second one hands in what is still open
   w.bodies = () => [...w.chat.turns.values()].map((t) => `${t.kind}: ${t.body}`);
@@ -168,4 +168,13 @@ test('a file it shows is kept and named, and a session at rest is let go', async
   const w = world(); w.says('Show me'); await w.round(); await w.tools.file({ name: 'loads.pdf', title: 'Loads by box', type: 'application/pdf', size: 3, bytes: Buffer.from('pdf') }); w.last().text('There.'); w.last().done(); await w.round();
   const f = [...w.chat.turns.values()].find((t) => t.kind === 'file'); assert.equal(f.body, 'Loads by box'); assert.deepEqual(f.detail, { path: `me/chats/${CHAT}/loads.pdf`, name: 'loads.pdf', type: 'application/pdf', size: 3 });
   w.pass(6 * 60_000); await w.runner.tick(); assert.ok(w.last().rested); assert.ok(!w.runner.busy()); await w.runner.tick(); assert.equal(w.runner.chats.size, 0);
+});
+
+test('a question to the marble is answered without a car, and its session gets no web, files or shell', async () => {
+  const w = world({ door: 'marble' }); w.says('show me the broncos', { screen: { page: '/' } }); await w.round();
+  const { argv, heard } = w.last(); assert.match(heard[0], /On their screen: \{"page":"\/"\}.*show me the broncos/s);
+  assert.equal(argv[argv.indexOf('--tools') + 1], ''); assert.deepEqual(JSON.parse(argv[argv.indexOf('--settings') + 1]).permissions.allow, ['mcp__car']);
+  w.tools.show({ family: 'bronco' }); w.last().text('Broncos for sale are in your feed.'); w.last().done(); await w.round();
+  assert.deepEqual(w.bodies(), ['step: Changed the feed', 'text: Broncos for sale are in your feed.']); assert.equal(w.chat.state, 'resting');
+  assert.deepEqual([...w.chat.turns.values()][0].detail, { filter: { family: 'bronco' } });
 });

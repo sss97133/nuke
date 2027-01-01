@@ -169,7 +169,8 @@ enum IslandREST {
     }
 
     /// Calls a function. Its rows come back with the server's own times.
-    static func rpc<Row: Decodable>(_ name: String, _ params: some Encodable, as: Row.Type) async throws -> [Row] {
+    /// `patience` is for a function that only reads: it is asked again like any read. Without it the call goes once.
+    static func rpc<Row: Decodable>(_ name: String, _ params: some Encodable, as: Row.Type, patience: [TimeInterval]? = nil) async throws -> [Row] {
         var req = URLRequest(url: Config.supabaseURL.appendingPathComponent("rest/v1/rpc/\(name)"), timeoutInterval: 20)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -182,7 +183,10 @@ enum IslandREST {
             }
             return date
         }
-        return try decoder.decode([Row].self, from: await answer(req, name) { try await URLSession.shared.data(for: $0) })
+        return try decoder.decode([Row].self, from: await answer(req, name) {
+            if let patience { return try await Net.read($0, patience: patience) }
+            return try await URLSession.shared.data(for: $0)
+        })
     }
 
     private static func answer(_ request: URLRequest, _ path: String,

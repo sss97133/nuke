@@ -1,3 +1,4 @@
+import { MarbleMark } from '../components/common/MarbleMark';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Masthead, Section, Text } from '../kit';
@@ -28,6 +29,7 @@ const About: React.FC = () => {
   return (
     <main className="about-page">
       <Masthead result={<Text role="caption">pre-launch · vehicles are the first asset class</Text>}>
+        <MarbleMark size={96} label="" />
         <Text role="entity" as="h1">Nuke</Text>
         <Text role="body" className="about-sentence">an observational ledger for physical assets, with its predictions graded in the open</Text>
       </Masthead>

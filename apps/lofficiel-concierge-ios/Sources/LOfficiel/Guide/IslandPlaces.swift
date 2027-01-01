@@ -251,8 +251,10 @@ struct PlaceRow: View {
                     .filter { $0 != under && !place.title.localizedStandardContains($0) }.joined(separator:" · ")
                 if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary) }
                 if self.detail == nil, let about = place.about {
-                    // One beach's line says that swimming is advised against, so a beach's is never cut short.
-                    Text(about).font(.footnote).foregroundStyle(.secondary).lineLimit(place.kind == IslandKind.beach.rawValue ? nil : 2)
+                    // One beach's line says that swimming is advised against, and the doctor on call's ends on when to call 15:
+                    // neither kind is ever cut short.
+                    let whole = place.kind == IslandKind.beach.rawValue || place.kind == IslandKind.service.rawValue
+                    Text(about).font(.footnote).foregroundStyle(.secondary).lineLimit(whole ? nil : 2)
                         .fixedSize(horizontal:false,vertical:true)
                 }
                 if let next {
@@ -397,6 +399,8 @@ struct IslandBrowse: View {
     @State private var live = IslandLive.shared
     @State private var area = ""
     @State private var search = ""
+    /// The pieces the words found in the shops.
+    @State private var pieces = PieceSearch()
     @State private var next: [String:GuideEvent] = [:]
 
     private struct Shelf: Identifiable { let id: String; let places: [IslandPlace] }
@@ -429,10 +433,13 @@ struct IslandBrowse: View {
                         PaperRow(id:"place." + place.id) { store.follow(.place(place)) } label: { PlaceRow(place:place,next:next[place.id],under:shelf.id) }
                     }
                 }
-                if places.isEmpty { ContentUnavailableView.search(text:term) }
+                // Under the shops: a piece that lands above one already shown would move it from under a finger.
+                if kind == .shop && !term.isEmpty { PieceMatches(search:pieces) }
+                if places.isEmpty && (kind != .shop || pieces.found == 0) { ContentUnavailableView.search(text:term) }
             }
         }
-        .searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:"Search " + kind.title.lowercased())
+        .searchesPieces(pieces,term:kind == .shop ? term:"")
+        .searchable(text:$search,placement:.navigationBarDrawer(displayMode:.always),prompt:kind == .shop ? "Shop or piece":"Search " + kind.title.lowercased())
         .navigationTitle(kind.title).navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.visible,for:.navigationBar)
         .toolbar {

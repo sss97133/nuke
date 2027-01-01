@@ -1,7 +1,7 @@
 # Privacy Policy — NUKE Platform
 
 **Effective Date:** January 25, 2026
-**Last Updated:** December 4, 2026
+**Last Updated:** December 31, 2026
 
 ---
 
@@ -22,6 +22,10 @@ By using the Platform, you consent to the practices described in this Privacy Po
 - **Financial Information:** Bank account details, payment card information, income and net worth declarations (for accredited investor verification)
 - **Vehicle Data:** Photos, videos, documents, VIN numbers, ownership records, and descriptions you upload
 - **Communications:** Messages, support requests, and feedback you send us
+
+### What You Do in the Feed
+
+- **Feed Activity:** Which vehicles you see and for how long, what you tap, open or skip, and what you type to the marble along with its answer. We keep this in our own database, tied to a random ID stored in your browser and to your account when you are signed in. It decides what the feed shows you next.
 
 ### 2.2 Information Collected Automatically
 

@@ -1,3 +1,4 @@
+import { MarbleMark } from '../../components/common/MarbleMark';
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { PublicDiscoveryLinks } from "../../components/PublicDiscoveryLinks";
@@ -172,7 +173,7 @@ export default function JournalPage() {
   return (
     <div style={styles.page}>
       <div style={styles.chrome}>
-        <span>NUKE · JOURNAL</span>
+        <span><MarbleMark size={22} /> JOURNAL</span>
         <span>PUBLIC VIEW</span>
       </div>
 
