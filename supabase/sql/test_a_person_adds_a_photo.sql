@@ -7,9 +7,9 @@ DO $$ BEGIN
   IF to_regrole('service_role') IS NULL THEN CREATE ROLE service_role BYPASSRLS; END IF;
 END $$;
 CREATE TABLE vehicles (id uuid PRIMARY KEY, user_id uuid, value_runs int DEFAULT 0, cover_runs int DEFAULT 0, ars_runs int DEFAULT 0, grade_runs int DEFAULT 0);
-CREATE TABLE vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, user_id uuid);
-CREATE TABLE vehicle_completion_recompute_queue (vehicle_id uuid PRIMARY KEY);
-CREATE TABLE vehicle_listing_photo_summary_queue (vehicle_id uuid PRIMARY KEY, run_id text);
+CREATE TABLE vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES vehicles (id), user_id uuid);
+CREATE TABLE vehicle_completion_recompute_queue (vehicle_id uuid PRIMARY KEY REFERENCES vehicles (id));
+CREATE TABLE vehicle_listing_photo_summary_queue (vehicle_id uuid PRIMARY KEY REFERENCES vehicles (id), run_id text);
 CREATE FUNCTION me() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT current_setting('test.me')::uuid $$;
 CREATE FUNCTION is_validated_vehicle_actor(uuid, uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS (SELECT 1 FROM vehicles v WHERE v.id = $1 AND v.user_id = $2) $$;
 CREATE FUNCTION compute_vehicle_value(p uuid) RETURNS void LANGUAGE sql SECURITY DEFINER AS $$ UPDATE vehicles SET value_runs = value_runs + 1 WHERE id = p $$;
