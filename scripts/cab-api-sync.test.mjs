@@ -47,7 +47,7 @@ function fixture(options={}) {
     }},
   });
   return {requests,inserted,held:()=>held,run:()=>runInNewContext('(async()=>{'+archive+';return {snapshotSaved};})()',{
-    crypto:{createHash},supabase:db,d:detail,commentsAndBids:rows,canonicalUrl:sourceUrl,nowIso:clock,
+    crypto:{createHash},supabase:db,d:options.detail??detail,commentsAndBids:rows,canonicalUrl:sourceUrl,nowIso:clock,
     isEnded:true,allPhotos:[],fullDescription:'Original retained narrative',
     describePgError:error=>`${error.message} code=${error.code}`,
   })};
@@ -104,4 +104,25 @@ test('C&B capture quality refusal remains before archival or model writes',async
     cab,auctionId:detail.id,requireCabCapture,supabase:{from(){calls++;throw Error('write reached');}},
   }),/response_limit_reached/);
   assert.equal(calls,0);
+});
+
+for(const [label,status,bid,sale] of [
+  ['wagon later agreement','sold_after',130000,135000],
+  ['coupe later agreement','sold_after',27000,28000],
+  ['later agreement without amount','sold_after',27000,null],
+  ['conflicting active sale amount','active',27000,28000],
+]) test('C&B retains '+label+' but holds model projection',async()=>{
+  const original={...detail,status,stats:{current_bid:{amount:bid},sale_amount:sale}};
+  const f=fixture({detail:original});
+  await assert.rejects(f.run(),/price role held.*retained snapshot 00000000-0000-4000-8000-000000000001.*cannot support an auction hammer/);
+  assert.equal(f.inserted.length,1);
+  const open='<script id="cab-v2-json" type="application/json">';
+  const body=JSON.parse(f.held().html.slice(f.held().html.indexOf(open)+open.length,-'</script>'.length));
+  assert.deepEqual(body.detail,original);
+  assert.equal(f.held().success,true);
+});
+test('C&B ordinary native sold capture still advances to model path',async()=>{
+  const f=fixture({detail:{...detail,status:'sold',stats:{current_bid:{amount:125000},sale_amount:125000}}});
+  assert.equal((await f.run()).snapshotSaved,1);
+  assert.equal(f.held().success,true);
 });
