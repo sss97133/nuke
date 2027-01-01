@@ -37,7 +37,8 @@ const loadShared = (path, imports = {}) => {
   return loaded.exports;
 };
 const motorsParser = loadShared('_shared/motorsParser.ts');
-const dealerParser = loadShared('_shared/dealerParser.ts', { './motorsParser.ts': motorsParser });
+const labelledParser = loadShared('_shared/labelledParser.ts');
+const dealerParser = loadShared('_shared/dealerParser.ts', { './motorsParser.ts': motorsParser, './labelledParser.ts': labelledParser });
 const dealerSitemap = loadShared('poll-listing-feeds/dealerSitemap.ts');
 const scheduledLots = loadShared('poll-listing-feeds/scheduledLots.ts');
 
@@ -106,7 +107,7 @@ export function fixture(options = {}) {
         `<item><title>1980 Ford fixture</title><link>https://bringatrailer.com/listing/${url.pathname.slice(1)}-${i}/</link></item>`).join('') + '</channel></rss>');
     }
     if (url.pathname === '/functions/v1/ingest') {
-      if (method === "GET") return Response.json({ capabilities: { dealer_microdata_native: options.nativeNotDeployed !== true, dealer_motors_native: options.nativeNotDeployed !== true && options.motorsNotDeployed !== true, collecting_cars_native_listing: options.nativeNotDeployed !== true, collecting_cars_pinned_closed_replay: options.pinnedCapability !== false } });
+      if (method === "GET") return Response.json({ capabilities: { dealer_microdata_native: options.nativeNotDeployed !== true, dealer_motors_native: options.nativeNotDeployed !== true && options.motorsNotDeployed !== true, dealer_labelled_native: options.nativeNotDeployed !== true, collecting_cars_native_listing: options.nativeNotDeployed !== true, collecting_cars_pinned_closed_replay: options.pinnedCapability !== false } });
       advance(options.timing?.ingestMs ?? 0);
       const outcome = options.ingestResult?.(body.url,body) ?? { status: 'created', vehicle_id: vehicleId };
       return outcome instanceof Response ? outcome : Response.json(outcome);
@@ -837,6 +838,36 @@ test('a dealer sitemap reads cars never landed, cars still for sale and changed 
   const early = fixture({ ...options, motorsNotDeployed: true });
   assert.match((await early.request()).body.results[0].error, /native dealer intake not deployed/);
   assert(!early.calls.some(c => c.path === '/functions/v1/ingest' && c.method === 'POST'));
+});
+
+test('a marketplace sitemap in two files reads preferred vehicles first, under the address the listing page uses', async () => {
+  const at = age => new Date(Date.now() - age * 86400_000).toISOString(), page = slug => `https://fourbieexchange.com/listing/${slug}`;
+  // slug: [taste, days since read (null: never), days since the site dated the page, file]
+  const ads = { '2010-toyota-tacoma-v6': [8, null, 0, 1], '1973-chevrolet-k20-cheyenne': [97, null, 3, 2], '1977-gmc-k1500': [80, 2, 4, 1], '1984-chevrolet-blazer': [93, 2, 1, 1], '1979-chevrolet-k10': [95, 6, 30, 2] };
+  const file = n => `<?xml version="1.0"?><urlset><url><loc>https://www.fourbieexchange.com/listings</loc><lastmod>${at(0)}</lastmod></url>${Object.entries(ads).filter(([, a]) => a[3] === n)
+    .map(([slug, a]) => `<url><loc>https://www.fourbieexchange.com/listing/${slug}</loc><lastmod>${at(a[2])}</lastmod></url>`).join('')}</urlset>`;
+  const first = 'https://fourbieexchange.com/sitemap/listings-1.xml', second = 'https://fourbieexchange.com/sitemap/listings-2.xml', read = Object.entries(ads).filter(([, a]) => a[1] !== null);
+  const options = {
+    feed: { source_slug: 'fourbie_exchange', feed_url: first, poll_interval_minutes: 360, search_criteria: { fetch_strategy: 'dealer_sitemap', more_urls: [second] } },
+    observationSource: { id: 'dealer-source', species: 'classifieds', supported_observations: ['listing'] },
+    archive: async url => ({ statusCode: 200, snapshotId: 'sitemap', error: null, html: file(url === first ? 1 : 2) }),
+    urlTaste: url => ads[url.split('/').pop()]?.[0] ?? 0,
+    nativeObservations: read.map(([slug, a]) => ({ id: slug, vehicle_id: slug, is_superseded: false, source_id: 'dealer-source', source_url: page(slug),
+      raw_source_ref: 'listing_page_snapshots:snapshot', extraction_method: 'dealer_labelled_v1', observed_at: at(a[1]) })),
+    ingestResult: () => ({ status: 'matched', vehicle_id: 'vehicle', dealer_receipt: { observation_id: 'observation', snapshot_id: 'snapshot', listing_event_id: 'event', observed_at: at(0), availability: 'for_sale' } }),
+    retainLedger: true,
+  };
+  const seed = f => { for (const [slug] of read) f.queued.set(page(slug), { listing_url: page(slug), status: 'complete', vehicle_id: slug,
+    raw_data: { dealer_native_version: 'dealer_labelled_v1', dealer_receipt: { observation_id: slug, snapshot_id: 'snapshot', listing_event_id: 'event', availability: 'for_sale' } } }); return f; };
+  const result = (await seed(fixture(options)).request()).body.results[0];
+  assert.equal(result.items_found, 5);
+  // Unchanged since it was read (the 1977 K1500): left alone. Changed since, or read over five days ago: read again. The Tacoma waits its turn.
+  assert.deepEqual(result.ingest_outcomes.map(o => o.url), ['1973-chevrolet-k20-cheyenne', '1979-chevrolet-k10', '1984-chevrolet-blazer', '2010-toyota-tacoma-v6'].map(page));
+  assert.deepEqual([result.taste.preferred_found, result.taste.preferred_planned], [4, 3]);
+  // One file that cannot be read fails the poll; registered as a dealer it is refused.
+  const broken = await seed(fixture({ ...options, archive: async url => url === first ? options.archive(url) : { statusCode: 403, html: null, error: 'HTTP 403' } })).request();
+  assert.match(broken.body.results[0].error, /public inventory unavailable/);
+  assert.match((await fixture({ ...options, observationSource: undefined }).request()).body.results[0].error, /not registered/);
 });
 
 test('native intake without a canonical acknowledgement is failed, never complete', async () => {

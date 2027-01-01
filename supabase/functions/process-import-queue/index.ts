@@ -116,7 +116,8 @@ Deno.serve(async (req) => {
         'broadarrowauctions.com': 'broadarrow', 'themarket.co.uk': 'bonhams', 'bonhams.com': 'bonhams',
         'cars.bonhams.com': 'bonhams', 'cars.ksl.com': 'ksl',
         'gatewayclassiccars.com': 'gateway_classics', 'grautogallery.com': 'gr_auto_gallery',
-        'streetsideclassics.com': 'streetside_classics', 'gmtvgarage.com': 'gmtv_garage', 'vanguardmotorsales.com': 'vanguard_motors' };
+        'streetsideclassics.com': 'streetside_classics', 'gmtvgarage.com': 'gmtv_garage',
+        'fourbieexchange.com': 'fourbie_exchange', 'maplemotors.com': 'maple_motors', 'affordableclassicsinc.com': 'affordable_classics', 'vanguardmotorsales.com': 'vanguard_motors' };
       let host = 'unknown';
       try { host = new URL(item.listing_url).hostname.replace(/^www\./, ''); } catch { /* handled below */ }
       const source = sourceAliases[host] || (host.endsWith('.craigslist.org') ? 'craigslist' : host.split('.')[0]);

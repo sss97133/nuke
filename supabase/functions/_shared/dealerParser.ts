@@ -1,19 +1,51 @@
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { MOTORS_PARSER, parseMotorsPage } from "./motorsParser.ts";
+import { LABELLED_PARSER, parseLabelledPage, type LabelledSite } from "./labelledParser.ts";
 
 export const DEALER_PARSER = "dealer_microdata_v2";
+interface DealerSite {
+  host: string; slug: string; event: string; stock: RegExp;
+  layout?: "motors" | "labelled";
+  /** The page that lists what is still for sale: an inventory page, or a sitemap of current cars. */
+  current?: string;
+  /** What observation_sources says the site is. A dealer's own stock unless named. */
+  species?: "classifieds";
+  /** A labelled site: its listing path (the last group is the stock id unless `id` says otherwise) and how its page reads. */
+  labelled?: LabelledSite & { path: RegExp; id: number; slash: boolean; usDealer?: boolean };
+  /** Hundreds of listings of every kind: read the preferred ones first, and a read page again only when its sitemap date moves. */
+  preferredFirst?: boolean;
+  /** Least time between two requests to the site, and pages read per poll where that time is long. */
+  requestEveryMs?: number; pagesPerPoll?: number;
+}
 export const DEALERS = {
   gr_auto_gallery: { host: "www.grautogallery.com", slug: "gr-auto-gallery", event: "GR Auto Gallery", stock: /^[a-z]{1,3}\d{3,5}(?:-[a-z0-9]+)?$/ },
   streetside_classics: { host: "www.streetsideclassics.com", slug: "streetside-classics", event: "Streetside Classics", stock: /^\d+-[a-z]{2,4}$/ },
   // Sold cars stay on this site, so its page says which kind a car is and `current` lists the ones still for sale.
   gmtv_garage: { host: "www.gmtvgarage.com", slug: "gmtv-garage", event: "GMTV Garage", stock: /^[a-z0-9][a-z0-9-]*$/,
     layout: "motors", current: "https://www.gmtvgarage.com/inventory/?listing_status=active" },
-} as const;
+  // A marketplace for trucks and 4x4s: dealers and private sellers post to it. Sold listings stay online and say so.
+  fourbie_exchange: { host: "fourbieexchange.com", slug: "fourbie-exchange", event: "Fourbie Exchange", stock: /^[a-z0-9][a-z0-9-]*$/i,
+    layout: "labelled", species: "classifieds", preferredFirst: true, requestEveryMs: 2000,
+    labelled: { path: /^\/listing\/([^/]+)\/?$/, id: 1, slash: false, state: "page", modelFromHeading: true,
+      descriptionEnds: /^(?:view on seller|contact seller|this vehicle has sold)/i } },
+  maple_motors: { host: "www.maplemotors.com", slug: "maple-motors", event: "Maple Motors", stock: /^[a-z0-9][a-z0-9-]*$/,
+    layout: "labelled", current: "https://www.maplemotors.com/sitemap.xml", requestEveryMs: 2000,
+    labelled: { path: /^\/inventory\/([^/]+)\/?$/, id: 1, slash: false, usDealer: true, state: "sitemap", descriptionEnds: /^(?:video|specifications|inquire now|inquire about this vehicle)$/i } },
+  affordable_classics: { host: "www.affordableclassicsinc.com", slug: "affordable-classics", event: "Affordable Classics", stock: /^\d{4,10}$/,
+    // Its robots.txt asks for ten seconds between requests.
+    layout: "labelled", current: "https://www.affordableclassicsinc.com/sitemap.xml", requestEveryMs: 10_000, pagesPerPoll: 4,
+    labelled: { path: /^\/vehicle\/(\d+)\/([A-Za-z0-9-]+)\/?$/, id: 1, slash: true, usDealer: true, state: "sitemap", descriptionEnds: /^(?:make an offer|appraise your trade)$/i } },
+} as const satisfies Record<string, DealerSite>;
 export type DealerPlatform = keyof typeof DEALERS;
 export const isDealerPlatform = (platform: string | null | undefined): platform is DealerPlatform => !!platform && Object.hasOwn(DEALERS, platform);
-const isMotors = (platform: DealerPlatform): platform is "gmtv_garage" => "layout" in DEALERS[platform];
+const siteOf = (platform: DealerPlatform): DealerSite => DEALERS[platform];
+const isMotors = (platform: DealerPlatform): platform is "gmtv_garage" => siteOf(platform).layout === "motors";
+export const dealerSpecies = (platform: DealerPlatform): string => siteOf(platform).species ?? "dealer";
+export const dealerPreferredFirst = (platform: DealerPlatform): boolean => siteOf(platform).preferredFirst === true;
+export const dealerPace = (platform: DealerPlatform) => ({ everyMs: siteOf(platform).requestEveryMs ?? 250, pages: siteOf(platform).pagesPerPoll ?? Infinity });
 /** The extraction method a dealer's rows carry. A new version makes the poller read that dealer's pages again. */
-export const dealerParserVersion = (platform: DealerPlatform): string => isMotors(platform) ? MOTORS_PARSER : DEALER_PARSER;
+export const dealerParserVersion = (platform: DealerPlatform): string =>
+  isMotors(platform) ? MOTORS_PARSER : siteOf(platform).layout === "labelled" ? LABELLED_PARSER : DEALER_PARSER;
 export function dealerHost(url: string): DealerPlatform | null {
   try {
     const host = new URL(url).hostname.replace(/^www\./, "");
@@ -31,6 +63,13 @@ export function dealerListing(url: string) {
       if (!slug || !DEALERS[platform].stock.test(slug)) return null;
       const url = `https://${DEALERS[platform].host}/listings/${slug}`;
       return { platform, stock_id: slug, url, fetch_url: `${url}/` };
+    }
+    const labelled = platform && siteOf(platform).labelled;
+    if (platform && labelled) {
+      const id = u.pathname.match(labelled.path)?.[labelled.id];
+      if (!id || !DEALERS[platform].stock.test(id)) return null;
+      const url = `https://${DEALERS[platform].host}${u.pathname.replace(/\/$/, "")}`;
+      return { platform, stock_id: id, url, fetch_url: labelled.slash ? `${url}/` : url };
     }
     const m = u.pathname.match(/^\/vehicles\/([^/]+)\/([a-z0-9-]+)\/?$/);
     if (!platform || !m || !DEALERS[platform].stock.test(m[1])) return null;
@@ -51,7 +90,7 @@ export interface DealerFields {
   source_price: string | null; source_availability: string[]; availability: string; availability_basis?: string;
   engine: string | null; transmission: string | null; image_url: string | null; image_urls: string[];
   source_attributes: Record<string, unknown>; mileage?: number | null; body_style?: string | null; color?: string | null;
-  interior_color?: string | null; model_basis?: string;
+  interior_color?: string | null; model_basis?: string; location?: string | null; seller_name?: string | null;
 }
 
 /** Native publisher assertions, not factory facts or physical-vehicle verification. */
@@ -66,6 +105,19 @@ export function parseDealerListing(html: string, sourceUrl: string): DealerField
     return { ...listing, ...page, price: null, price_currency: null, source_price_text: price_text, source_price: null,
       source_availability: sold ? ["Sold"] : [], availability: sold ? "sold" : "unknown",
       ...(sold ? { availability_basis: "sold_badge" } : {}), image_url: images[0] ?? null, image_urls: images };
+  }
+  const labelled = siteOf(listing.platform).labelled;
+  if (labelled) {
+    const { images, state, price_text, in_us, on_hold, seller_name, source_attributes, ...page } = parseLabelledPage(html, listing.url, labelled);
+    if (labelled.state === "page" && !state) throw Error("dealer_sale_status_not_established");
+    // "$" alone is not a currency. A seller the page places in a US state, or a dealer with a US street address, asks in US dollars.
+    const usd = in_us || labelled.usDealer === true, amount = Number((price_text ?? "").replace(/[$,\s]/g, ""));
+    const price = state !== "sold" && usd && amount > 0 ? amount : null;
+    return { ...listing, ...page, price, price_currency: price === null ? null : "USD", source_price_text: price_text, source_price: null,
+      source_availability: [...(state === "sold" ? ["Sold"] : []), ...(on_hold ? ["On hold"] : [])], availability: state ?? "unknown",
+      ...(state ? { availability_basis: state === "sold" ? "sold_notice" : "takes_inquiries" } : {}),
+      ...(seller_name ? { seller_name } : {}), image_url: images[0] ?? null, image_urls: images,
+      source_attributes: { ...source_attributes, ...(price === null ? {} : { price_currency_basis: in_us ? "us_location" : "us_dealer_address" }) } };
   }
   const doc = parse(html), cars: any[] = [];
   const find = (n: any) => {
