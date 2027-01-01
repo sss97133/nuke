@@ -5,11 +5,11 @@ DO $$ BEGIN
 END $$;
 CREATE SCHEMA auth; GRANT USAGE ON SCHEMA auth TO anon, authenticated;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.me', true), '')::uuid $$;
-CREATE TABLE vehicles (id uuid PRIMARY KEY, year int, make text, model text, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid, owner uuid);
+CREATE TABLE vehicles (id uuid PRIMARY KEY, year int, make text, model text, is_public boolean, deleted_at timestamptz, merged_into_vehicle_id uuid REFERENCES vehicles (id), owner uuid);
 CREATE FUNCTION vehicle_user_has_access(a uuid, b uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS (SELECT 1 FROM vehicles WHERE id = a AND owner = b) $$;
-CREATE TABLE vehicle_events (vehicle_id uuid, event_type text, event_status text, current_price numeric, final_price numeric, sold_at timestamptz, ended_at timestamptz, duplicate_of_event_id uuid, source_url text, source_platform text);
-CREATE TABLE classified_asks_live (vehicle_id uuid PRIMARY KEY, current_price numeric, card jsonb, source_platform text, live_until timestamptz);
-CREATE TABLE marketplace_listings (id uuid, vehicle_id uuid, removed_at timestamptz, last_seen_at timestamptz);
+CREATE TABLE vehicle_events (vehicle_id uuid REFERENCES vehicles (id), event_type text, event_status text, current_price numeric, final_price numeric, sold_at timestamptz, ended_at timestamptz, duplicate_of_event_id uuid, source_url text, source_platform text);
+CREATE TABLE classified_asks_live (vehicle_id uuid PRIMARY KEY REFERENCES vehicles (id), current_price numeric, card jsonb, source_platform text, live_until timestamptz);
+CREATE TABLE marketplace_listings (id uuid, vehicle_id uuid REFERENCES vehicles (id), removed_at timestamptz, last_seen_at timestamptz);
 CREATE FUNCTION live_finish_estimates(a uuid[]) RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT jsonb_build_object('rows', jsonb_build_array(jsonb_build_array(a[1], 20000, 15000, 25000))) $$;
 CREATE FUNCTION listing_read(a uuid, b integer) RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{"facts":[{"key":"doc.title","says":"The ad says a clean title.","quote":"clean title"}],"not_said":["rust","whether it runs"]}'::jsonb $$;
 INSERT INTO vehicles SELECT ('00000000-0000-4000-8000-00000000000' || n)::uuid, 1969, 'Porsche', '911', n <> 4, NULL, NULL, CASE WHEN n = 4 THEN '99999999-9999-4999-8999-999999999999'::uuid END FROM generate_series(1, 6) n;
