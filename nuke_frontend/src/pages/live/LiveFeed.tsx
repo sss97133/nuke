@@ -3,17 +3,17 @@
  * row in app_events (track.ts), and that log is the only thing the next pick reads. The marble floats over it and takes requests.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { flushNow, sessionKey, track } from '../../lib/track';
 import { useAuth } from '../../hooks/useAuth';
 import { usePageTitle } from '../../hooks/usePageTitle';
-import { readAsk, type Filter } from './readAsk';
+import { AgentLine, useAgent } from './AgentLine';
+import { askMarble, type Turn } from './askMarble';
+import { plainAsk, readAsk, type Filter } from './readAsk';
 import { useGrip } from './useGrip';
 import './live.css';
 
 type Post = { listing_id: string; vehicle_id: string; model_year: number; make: string; model: string; family: string; ask: number; peers: number; cheaper: number; location: string | null; state: string | null; url: string | null; platform: string | null; image: string; because: string };
-type Turn = { who: 'me' | 'it'; text: string };
 
 const WHY: Record<string, string> = { asked: 'You asked for this', family: 'Because you keep stopping on these', make: 'Because you like this make', low: 'Priced near the bottom of its kind', new: 'New in the last two days', try: 'Something different' };
 const usd = (n: number) => `$${n.toLocaleString('en-US')}`;
@@ -25,7 +25,8 @@ export default function LiveFeed() {
   usePageTitle('Feed');
   const { user } = useAuth();
   const [posts, setPosts] = useState<Post[]>([]); const [state, setState] = useState<'loading' | 'ok' | 'failed' | 'done'>('loading');
-  const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false); const [talk, setTalk] = useState<Turn[]>([]); const [said, setSaid] = useState('');
+  const [open, setOpen] = useState(false); const [busy, setBusy] = useState(false); const [talk, setTalk] = useState<Turn[]>([]); const [said, setSaid] = useState(''); const [doing, setDoing] = useState(''); const [refused, setRefused] = useState(false);
+  const agent = useAgent(open && !!user);
   const roll = useRef<HTMLDivElement>(null);
   const list = useRef<Post[]>([]), at = useRef(-1), since = useRef(0), loading = useRef<Promise<Post[]> | null>(null);
   const { grip, cv, marble, flat, look, handlers } = useGrip({
@@ -79,21 +80,16 @@ export default function LiveFeed() {
   };
   const ask = async (e: FormEvent) => {
     e.preventDefault(); const words = said.trim(); if (!words || busy) return;
-    const p = list.current[at.current] ?? null, t0 = performance.now(), before = talk; setSaid(''); setBusy(true); setTalk([...before, { who: 'me', text: words }]); marble.current?.pluck(.8, true);
-    let text = '', ran: unknown = null;
+    const p = list.current[at.current] ?? null, t0 = performance.now(), before = talk; setSaid(''); setDoing(''); setBusy(true); setTalk([...before, { who: 'me', text: words }]); marble.current?.pluck(.8, true);
+    let text = '', ran: unknown = null, by: string | null = null, failed: string | undefined;
     try {
-      if (user) {
-        const { data, error } = await supabase.functions.invoke('agent-chat', { body: { messages: [...before, { who: 'me', text: words } as Turn].slice(-12).map(m => ({ role: m.who === 'me' ? 'user' : 'assistant', content: m.text })), context: { surface: 'feed', on_screen: p ? facts(p) : null, vehicle_id: p?.vehicle_id } } });
-        if (!error && data?.reply) {
-          text = data.reply; const calls = (data.actions ?? []) as { tool: string; input: { filter?: Filter; sql?: string }; result?: { rows?: unknown[]; error?: string } }[];
-          ran = calls.map(a => ({ tool: a.tool, sql: a.input?.sql, rows: a.result?.rows?.length, error: a.result?.error }));
-          const f = calls.filter(a => a.tool === 'shape_feed').pop(); if (f?.input) await shape(f.input.filter ?? {}, words);
-        }
-      }
-      if (!text) text = await shape(readAsk(words, p), words);
+      if (user && !plainAsk(words)) {
+        const got = await askMarble([...before, { who: 'me', text: words }], p ? { ...facts(p), car: `${p.model_year} ${p.make} ${p.model}` } : null, agent ?? null, setDoing);
+        ({ text, ran, by, failed } = got); if (got.filter) await shape(got.filter, words);
+      } else text = await shape(readAsk(words, p), words);
     } catch { text = 'That didn’t go through. Try it again.'; }
-    track('feed.turn', { said: words, reply: text.slice(0, 2000), ran, on_screen: p?.listing_id ?? null, ms: Math.round(performance.now() - t0) });
-    setTalk(t => [...t, { who: 'it', text }]); setBusy(false);
+    track('feed.turn', { said: words, reply: text.slice(0, 2000), ran, by, failed, on_screen: p?.listing_id ?? null, ms: Math.round(performance.now() - t0) });
+    setTalk(t => [...t, { who: 'it', text }]); setRefused(!!failed); setBusy(false);
   };
 
   return (
@@ -123,10 +119,10 @@ export default function LiveFeed() {
           <div className="lf-talk" role="log">
             {!talk.length && <p>{user ? 'Ask anything, or say what you want to see.' : 'Say what you want to see: no rust Broncos under 15k, 70s trucks in Arizona, cheaper.'}</p>}
             {talk.map((t, i) => <p key={i} className={t.who}>{t.text}</p>)}
-            {busy && <p>Working on it</p>}
-            {!user && <p><Link to="/login">Sign in</Link> and it can answer questions from the whole database.</p>}
+            {busy && <p>{doing || 'Working on it'}</p>}
+            <AgentLine signedIn={!!user} agent={agent} refused={refused} />
           </div>
-          <form onSubmit={ask}><input autoFocus aria-label="Ask the marble" value={said} onChange={e => setSaid(e.target.value)} autoComplete="off" /><button type="submit" disabled={busy}>Send</button></form>
+          <form onSubmit={ask}><input autoFocus aria-label="Ask the marble" placeholder="Ask anything" value={said} onChange={e => setSaid(e.target.value)} autoComplete="off" /><button type="submit" disabled={busy || (!!user && agent === undefined)}>Send</button></form>
         </section>
       )}
       <button ref={grip} type="button" className="lf-grip" aria-label={open ? 'Close the marble' : 'Open the marble'} aria-expanded={open} {...handlers}>{flat ? <img data-mark src="/nuke.png" alt="" width={83} height={83} /> : <canvas ref={cv} width={312} height={312} />}</button>

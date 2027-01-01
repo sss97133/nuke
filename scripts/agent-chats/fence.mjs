@@ -13,10 +13,10 @@ export const MODEL = 'claude-opus-5-6';
 export const BUILT_IN = ['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Bash', 'WebSearch', 'WebFetch', 'TodoWrite'];
 const HERE = ['localhost', '*.localhost', '*.local', '127.0.0.1', '0.0.0.0', '[::1]', '10.*', '192.168.*', '169.254.*'];
 
-export const settings = ({ python } = {}) => ({
+export const settings = ({ python, builtIn = BUILT_IN } = {}) => ({
   permissions: {
     blockReadsOutsideWorkingDirectories: true,
-    allow: [...BUILT_IN.filter((t) => t !== 'Bash'), 'mcp__car'],
+    allow: [...builtIn.filter((t) => t !== 'Bash'), 'mcp__car'],
     deny: HERE.map((h) => `WebFetch(domain:${h})`),
   },
   sandbox: {
@@ -34,14 +34,15 @@ export const environment = (env = process.env, { python } = {}) => ({
   DISABLE_AUTOUPDATER: '1',
 });
 
-// started: the session exists already and is taken up again.
-export const args = ({ session, started, brief, tools, python, model = MODEL }) => [
+// started: the session exists already and is taken up again. builtIn: the program's own tools it gets; the marble gets none, because its queries
+// reach all a person may read, and nothing that reads the web or runs a command should stand beside them.
+export const args = ({ session, started, brief, tools, python, model = MODEL, builtIn = BUILT_IN, effort = 'high' }) => [
   '-p', '--restricted', '--strict-mcp-config', '--setting-sources', '', '--no-chrome',
   '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-  '--model', model, '--effort', 'high', started ? '--resume' : '--session-id', session,
+  '--model', model, '--effort', effort, started ? '--resume' : '--session-id', session,
   '--autocompact', '200000',  // a chat goes on for weeks; without this every message would cost its whole past again
-  '--tools', BUILT_IN.join(','), '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
-  '--settings', JSON.stringify(settings({ python })),
+  '--tools', builtIn.join(','), '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+  '--settings', JSON.stringify(settings({ python, builtIn })),
   '--mcp-config', JSON.stringify({ mcpServers: { car: { type: 'http', url: tools.url, headers: { Authorization: `Bearer ${tools.token}` } } } }),
   '--append-system-prompt', brief,
 ];
