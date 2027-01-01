@@ -81,21 +81,27 @@ try {
   check('an app without the write permission cannot archive a car through the API', gone.status === 403, `${gone.status} ${await gone.text()}`);
   const photosOn = async (id) => (await rest(`/rest/v1/vehicle_images?vehicle_id=eq.${id}&select=id`)).json?.length;
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  const fact = (id) => ({ vehicle_id: id, kind: 'condition', content_text: 'connect test: no rust on the floors', source_identifier: `connect-test-${randomUUID()}` });
-  const photo = (id) => ({ vehicle_id: id, images: [{ base64: png, filename: 'connect-test.png' }] });
+  // nuke-mcp files with add_car_fact and add_car_photos; mcp-connector, until nuke.ag/mcp moves, with these two older names.
+  const rebuilt = names.includes('add_car_fact'); const FACT = rebuilt ? 'add_car_fact' : 'submit_observation'; const PHOTO = rebuilt ? 'add_car_photos' : 'ingest_photos';
+  const fact = (id) => rebuilt ? { vehicle_id: id, kind: 'condition', text: `connect test ${randomUUID()}: no rust on the floors` }
+    : { vehicle_id: id, kind: 'condition', content_text: 'connect test: no rust on the floors', source_identifier: `connect-test-${randomUUID()}` };
+  const photo = (id) => rebuilt ? { vehicle_id: id, photos: [{ url: `${site}/apple-touch-icon.png?connect-test=${randomUUID()}` }] } : { vehicle_id: id, images: [{ base64: png, filename: 'connect-test.png' }] };
+  const landed = (p) => p.ok && (p.data?.uploaded ?? p.data?.saved ?? 0) > 0;
   if (mine) {
-    const [f, p, none] = await Promise.all([tool(a.token, 'submit_observation', fact(mine)), tool(a.token, 'ingest_photos', photo(mine)), tool(null, 'submit_observation', fact(mine))]);
-    check('a fact lands on their own car', f.ok, f.words); check('a photo lands on their own car', p.ok && (p.data?.uploaded ?? 0) > 0, p.words);
+    const [f, p, none] = await Promise.all([tool(a.token, FACT, fact(mine)), tool(a.token, PHOTO, photo(mine)), tool(null, FACT, fact(mine))]);
+    check('a fact lands on their own car', f.ok, f.words); check('a photo lands on their own car', landed(p), p.words);
     check('without signing in nothing is written', !none.ok, `${none.status} ${none.words}`);
     const now = await tool(a.token, 'my_garage');
-    const posing = await tool(a.token, 'submit_observation', { ...fact(mine), source_slug: 'iphoto' });
-    const row = (await rest(`/rest/v1/vehicle_observations?id=eq.${posing.data?.observation_id}&select=structured_data,observation_sources(slug)`)).json?.[0];
-    check('an assistant cannot file under a more trusted source', posing.ok && row?.observation_sources?.slug === 'agent-submission' && row?.structured_data?.claimed_source === 'iphoto', `filed under ${row?.observation_sources?.slug}`);
+    // The old tool takes a source and keeps it only as a note; the rebuilt one has no such argument, so it may also refuse.
+    const posing = await tool(a.token, FACT, { ...fact(mine), source_slug: 'iphoto' });
+    const row = posing.data?.observation_id ? (await rest(`/rest/v1/vehicle_observations?id=eq.${posing.data.observation_id}&select=structured_data,observation_sources(slug)`)).json?.[0] : null;
+    check('an assistant cannot file under a more trusted source', (rebuilt && !posing.ok) || (row?.observation_sources?.slug === 'agent-submission' && (rebuilt || row.structured_data?.claimed_source === 'iphoto')), row ? `filed under ${row.observation_sources?.slug}` : posing.words);
     check('the photo shows in their garage', (now.data?.cars ?? []).find((c) => c.vehicle_id === mine)?.my_photos > 0, now.words);
   } else check('the person has a car to write to', false);
   if (theirs) {
-    const before = await photosOn(theirs); const p = await tool(a.token, 'ingest_photos', photo(theirs)); const after = await photosOn(theirs);
+    const before = await photosOn(theirs); const p = await tool(a.token, PHOTO, photo(theirs)); const f = await tool(a.token, FACT, fact(theirs)); const after = await photosOn(theirs);
     check("a photo does not land on another person's car", p.data?.vehicle_matched !== true && before !== undefined && before === after, `${before} photos before, ${after} after; ${p.data?.vehicle_refused ?? p.words}`);
+    if (rebuilt) check("nor does a fact", !f.ok, f.words);
   }
 } catch (e) { check(`it ran to the end: ${e.message}`, false); }
 process.exit(bad ? 1 : 0);
