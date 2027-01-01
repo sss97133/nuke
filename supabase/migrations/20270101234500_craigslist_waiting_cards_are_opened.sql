@@ -50,11 +50,13 @@ REVOKE ALL ON FUNCTION public.craigslist_waiting_card_urls(integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.craigslist_waiting_card_urls(integer) FROM anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.craigslist_waiting_card_urls(integer) TO service_role;
 
-INSERT INTO public.listing_feeds (source_slug, display_name, feed_url, feed_type, search_criteria, enabled, poll_interval_minutes)
+-- last_polled_at ahead of now: the deploy applies migrations before it deploys functions, and the poll-listing-feeds still live
+-- in those minutes does not know this strategy. Not due for 15 minutes, no reader of either version takes the feed before then.
+INSERT INTO public.listing_feeds (source_slug, display_name, feed_url, feed_type, search_criteria, enabled, poll_interval_minutes, last_polled_at)
 VALUES ('craigslist', 'CL - ads only a search card reached', 'https://www.craigslist.org/#waiting-cards', 'html',
   jsonb_build_object('fetch_strategy', 'craigslist_waiting_cards',
     'note', 'Its URLs come from craigslist_waiting_card_urls(), not a page. Read only by cron craigslist-waiting-cards (migration 20270101234500).'),
-  true, 4)
+  true, 4, now() + interval '11 minutes')
 ON CONFLICT (feed_url) DO NOTHING;
 
 DO $job$
