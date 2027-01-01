@@ -22,7 +22,6 @@ import { AuthErrorBoundary } from './components/auth/AuthErrorBoundary';
 import { track } from './lib/track';
 import { startBidPulse } from './lib/bidPulse';
 import { startLiveFavicon } from './lib/liveFavicon';
-import { Orb } from './pages/live/Orb';
 import { MarbleMark } from './components/common/MarbleMark';
 
 startLiveFavicon();
@@ -31,6 +30,8 @@ import { useAuth } from './hooks/useAuth';
 import { readBrandFamilyMap } from './pages/market/brandFamilyRead';
 import { isDiscoveryHome } from './lib/search/homeRoute';
 const Discover = React.lazy(() => import('./pages/market/Discover'));
+// After the page: it floats over every route, and no first view should wait for it.
+const Orb = React.lazy(() => import('./pages/live/Orb').then(m => ({ default: m.Orb })));
 const LiveFeed = React.lazy(() => import('./pages/live/LiveFeed'));
 const HomePage = React.lazy(() => {
   // Start the map request while the rest of the homepage loads. Never prefetch
@@ -127,7 +128,7 @@ function RoutedApp() {
 
       <ErrorBoundary resetKeys={[location.pathname]}>
         <AuthErrorBoundary>
-        <Orb />
+        <React.Suspense fallback={null}><Orb /></React.Suspense>
         <Routes>
           {/* ── Standalone pages (no AppLayout chrome) ── */}
           <Route path="/" element={<HomeGate />} />

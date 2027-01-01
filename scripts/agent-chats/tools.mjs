@@ -48,7 +48,7 @@ const share = (a) => Array.isArray(a) && a.length === 4 && a.every((x) => typeof
 
 // nuke: { shapes(), rows(path), photo(id, area), photos(ids), find(ask), small(address), chats(ask) } for this car and person; on: what a call means for the chat.
 export async function serveTools({ car, folder, nuke, on }) {
-  const token = randomBytes(24).toString('hex'); const root = realpathSync(folder);
+  const root = realpathSync(folder);
   const calls = {
     car_tables: async ({ table }) => {
       const shapes = await nuke.shapes();
@@ -123,9 +123,29 @@ export async function serveTools({ car, folder, nuke, on }) {
     },
     nothing_left: async (a) => { on.nothingLeft(String(a.why ?? '')); return text('Noted. End your turn with what the person should read.'); },
   };
+  return listen(TOOLS, calls);
+}
+
+// The marble's two tools. query(sql) runs as the person, under their row security; show(filter) steers the feed on their screen.
+export const MARBLE_TOOLS = [
+  tool('query', 'Run one read-only Postgres select as this person and get up to 50 rows as JSON. One select or with, no semicolon, comment, double quote or backslash. Only the public schema, and only plain functions: counting, arithmetic, text, dates, json.', { sql: str('the select') }, ['sql']),
+  tool('show_feed', 'Fill their feed with cars. Only the parts they meant; an empty filter goes back to everything.', { filter: { type: 'object', additionalProperties: false, properties: {
+    make: str('as written on cars, such as Ford'), family: str('first word of the model, such as bronco'), q: { type: 'array', items: { type: 'string' }, maxItems: 5, description: 'words the ad itself must contain, such as no rust' },
+    max: { type: 'number', description: 'highest price' }, min: { type: 'number', description: 'lowest price' }, from: { type: 'number', description: 'first model year' }, to: { type: 'number', description: 'last model year' }, state: str('two letters') } } }, ['filter']),
+];
+const WORDS = ['make', 'family', 'state']; const NUMBERS = ['max', 'min', 'from', 'to'];
+export const feedFilter = (f) => { const from = f ?? {}; return Object.fromEntries([...WORDS.filter((k) => typeof from[k] === 'string' && from[k].trim()).map((k) => [k, from[k].trim().slice(0, 60)]),
+  ...NUMBERS.filter((k) => Number.isFinite(from[k])).map((k) => [k, from[k]]), ...(Array.isArray(from.q) && from.q.length ? [['q', from.q.map((w) => String(w).slice(0, 40)).slice(0, 5)]] : [])]); };
+export const serveMarble = ({ query, show }) => listen(MARBLE_TOOLS, {
+  query: async ({ sql }) => { const rows = await query(String(sql ?? '')); return text(`${rows.length}${rows.length === 50 ? ' (cut at 50)' : ''} rows\n${JSON.stringify(rows).slice(0, MOST)}`); },
+  show_feed: async ({ filter }) => { show(feedFilter(filter)); return text('Their feed shows it now.'); },
+});
+
+async function listen(tools, calls) {
+  const token = randomBytes(24).toString('hex');
   const answer = async (m) => {
     if (m.method === 'initialize') return { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'car', version: '1' } };
-    if (m.method === 'tools/list') return { tools: TOOLS };
+    if (m.method === 'tools/list') return { tools };
     if (m.method === 'ping') return {};
     if (m.method !== 'tools/call') return null;
     const name = m.params?.name; if (!Object.hasOwn(calls, name)) return text('no such tool', true);

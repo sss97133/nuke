@@ -24,3 +24,11 @@ export function readAsk(said: string, under: Under): Filter {
   if (q.length) f.q = q.slice(0, 5);
   return f;
 }
+
+/** "show me the broncos" needs no agent: the words are the filter. A question, or anything that asks for a judgement, does. */
+export function plainAsk(said: string): Filter | null {
+  const t = said.trim().toLowerCase();
+  if (!/^(show|find|get|give|only|just|more|i want|no rust)\b/.test(t) || t.split(/\s+/).length > 12) return null;
+  if (/\?|\b(how|why|what|when|which|who|average|median|compare|best|worst|cheapest|sold|sell|worth|my|mine|than last|trend)\b/.test(t)) return null;
+  const f = readAsk(said, null); return f.q?.length || f.from ? f : null;
+}

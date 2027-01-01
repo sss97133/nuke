@@ -27,6 +27,7 @@ export function stepWords(name, input = {}) {
     case 'mcp__car__car_rows': return `Read ${String(input.table ?? 'rows').replaceAll('_', ' ')}`;
     case 'mcp__car__car_tables': return 'Looked at what is recorded about the car';
     case 'mcp__car__car_photo': return 'Looked at a photo';
+    case 'mcp__car__query': return 'Looked it up';
     default: return name.startsWith('mcp__car__') || name === 'TodoWrite' ? null : `Used ${name}`;
   }
 }
