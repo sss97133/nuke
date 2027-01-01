@@ -88,6 +88,9 @@ try {
     check('a fact lands on their own car', f.ok, f.words); check('a photo lands on their own car', p.ok && (p.data?.uploaded ?? 0) > 0, p.words);
     check('without signing in nothing is written', !none.ok, `${none.status} ${none.words}`);
     const now = await tool(a.token, 'my_garage');
+    const posing = await tool(a.token, 'submit_observation', { ...fact(mine), source_slug: 'iphoto' });
+    const row = (await rest(`/rest/v1/vehicle_observations?id=eq.${posing.data?.observation_id}&select=structured_data,observation_sources(slug)`)).json?.[0];
+    check('an assistant cannot file under a more trusted source', posing.ok && row?.observation_sources?.slug === 'agent-submission' && row?.structured_data?.claimed_source === 'iphoto', `filed under ${row?.observation_sources?.slug}`);
     check('the photo shows in their garage', (now.data?.cars ?? []).find((c) => c.vehicle_id === mine)?.my_photos > 0, now.words);
   } else check('the person has a car to write to', false);
   if (theirs) {

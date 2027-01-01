@@ -11,6 +11,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.0";
 import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { accountId } from "../_shared/submitter.ts";
+import { filedSources } from "../_shared/statedSource.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -37,6 +38,7 @@ interface BatchVehicle {
 
 interface BatchObservation {
   source_id: string;
+  claimed_source?: string;
   kind: string;
   observed_at?: string;
   structured_data: Record<string, any>;
@@ -96,6 +98,14 @@ Deno.serve(reportUsage(async (req) => {
     const agentId = auth.agentId;
     const isStageOnly = agentId ? auth.scopes?.includes('stage_write') : false;
 
+    // This route also creates cars, so a key needs `write`; a login and the service key carry no scopes.
+    if (auth.scopes && !["write", "admin", "stage_write"].some((s) => auth.scopes!.includes(s))) {
+      return new Response(
+        JSON.stringify({ error: "Insufficient scopes. Missing: write" }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     let body: BatchRequest;
     try {
       body = await req.json();
@@ -142,6 +152,15 @@ Deno.serve(reportUsage(async (req) => {
         JSON.stringify({ error: "Maximum 5000 total observations per batch" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
+    }
+
+    // The caller's word for a source decides nothing about its trust (_shared/statedSource.ts).
+    if (totalObs > 0) {
+      const filed = await filedSources(supabase, userId, body.vehicles.flatMap((v) => v.observations ?? []).map((o) => o.source_id));
+      for (const v of body.vehicles) v.observations = v.observations?.map((o) => {
+        const source = filed(o.source_id);
+        return { ...o, source_id: source.id, claimed_source: source.claimed };
+      });
     }
 
     const options = body.options || {};
@@ -315,6 +334,7 @@ async function insertObservations(
     extraction_metadata: {
       ingested_by: userId,
       ingested_via: "api-v1-batch",
+      ...(obs.claimed_source ? { claimed_source: obs.claimed_source } : {}),
     },
   }));
 
@@ -355,6 +375,7 @@ async function insertStagedObservations(
       extraction_metadata: {
         ingested_by: agentId,
         ingested_via: "api-v1-batch",
+        ...(obs.claimed_source ? { claimed_source: obs.claimed_source } : {}),
       },
       agent_id: agentId,
     };

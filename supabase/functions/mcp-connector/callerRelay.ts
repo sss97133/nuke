@@ -9,6 +9,7 @@
 // These helpers decide, for a caller that is not the service key: forward its own credential, require
 // user_can_edit_vehicle before anything lands on a vehicle, and name the caller, never an argument, as the person.
 import type { CallerContext } from "./ownerStatements.ts";
+import { ASSISTANT_SOURCE } from "../_shared/statedSource.ts";
 
 /** structured_data keys ingest-observation reads as control markers rather than content (2026-12-15). */
 export const INGEST_CONTROL_MARKERS = [
@@ -54,17 +55,15 @@ export async function callerMayEditVehicle(rpc: Rpc, caller: CallerContext | und
   }
 }
 
-/** What a person's assistant files under when it names no source: it takes every kind a person states, at a modest trust (0.55). */
-export const ASSISTANT_SOURCE = "agent-submission";
-
-/** The body submit_observation sends to ingest-observation, and whether an owner sign-off was dropped. */
-export async function scopedObservation(rpc: Rpc, caller: CallerContext | undefined, args: Record<string, unknown>):
+/** The body submit_observation sends to ingest-observation, and whether an owner sign-off was dropped. `namesSource`: this
+ *  caller may say which source a fact came from (statedSource.mayNameSource); for anyone else it is the assistant's own. */
+export async function scopedObservation(rpc: Rpc, caller: CallerContext | undefined, args: Record<string, unknown>, namesSource = false):
   Promise<{ body: Record<string, unknown>; ownerConfirmedDropped: boolean }> {
   const structured = { ...((args.structured_data && typeof args.structured_data === "object" && !Array.isArray(args.structured_data))
     ? args.structured_data as Record<string, unknown> : {}) };
   const body: Record<string, unknown> = {
     vehicle_id: args.vehicle_id,
-    source_slug: args.source_slug || ASSISTANT_SOURCE,
+    source_slug: ((namesSource || isServiceCaller(caller)) && args.source_slug) || ASSISTANT_SOURCE,
     kind: args.kind,
     content_text: args.content_text || null,
     structured_data: structured,
@@ -92,6 +91,7 @@ export async function scopedObservation(rpc: Rpc, caller: CallerContext | undefi
   // title facets, VIN and sale receipts, wire references). A caller that is not the service key never sends one (callerRelay_test.ts
   // keeps this list equal to the keys ingest-observation reads).
   for (const marker of INGEST_CONTROL_MARKERS) delete structured[marker];
+  if (args.source_slug && args.source_slug !== body.source_slug) structured.claimed_source = String(args.source_slug).slice(0, 80);
   // Who was signed in and with which agent: agent_usage_tick credits the fact from these, not from what the model says.
   body.observer_raw = { via: "mcp-connector", user_id: callerUserId(caller), ...(caller?.agent ? { agent: caller.agent } : {}) };
   return { body, ownerConfirmedDropped };

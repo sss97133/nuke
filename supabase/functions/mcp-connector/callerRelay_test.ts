@@ -96,15 +96,19 @@ Deno.test("the three write tools in index.ts go through these helpers", async ()
   assert(/callerRelayHeaders\(caller, SERVICE_ROLE_KEY\)/.test(event) && !/SERVICE_ROLE_KEY\}`/.test(event),
     "submit_vehicle_event sends the service key itself");
   const obs = body("handleSubmitObservation");
-  assert(/scopedObservation\(.*, caller, args\)/.test(obs) && !/submitted_by_user_id/.test(obs), "submit_observation bypasses scopedObservation");
+  assert(/scopedObservation\(.*, caller, args,\s*!!args\.source_slug && await mayNameSource\(supabase, caller\?\.userId\)\)/.test(obs) && !/submitted_by_user_id/.test(obs), "submit_observation bypasses scopedObservation");
   const photos = body("handleIngestPhotos");
   assert(/scopedPhotoIngest\(.*, caller, args, resolvedVehicleId\)/.test(photos) && /resolvedVehicleId = scope\.vehicleId/.test(photos) &&
     /upsert: scope\.upsert/.test(photos) && !/args\.user_id/.test(photos), "ingest_photos bypasses scopedPhotoIngest");
 });
 
-Deno.test("submit_observation: a fact with no source named is the assistant's, and a named source is kept", async () => {
-  const filed = async (args: Record<string, unknown>) => (await scopedObservation(rpc, strangerKey, { vehicle_id: CAR, kind: "condition", ...args })).body.source_slug;
-  if (await filed({}) !== "agent-submission" || await filed({ source_slug: "bat" }) !== "bat") throw new Error("the source of a fact was not kept");
+Deno.test("submit_observation: only the service key or an administrator names the source; anyone else's claim is kept as a note", async () => {
+  const filed = async (who: typeof strangerKey, slug?: string, admin = false) => {
+    const { body } = await scopedObservation(rpc, who, { vehicle_id: CAR, kind: "condition", source_slug: slug }, admin);
+    return [body.source_slug, (body.structured_data as Record<string, unknown>).claimed_source ?? null].join(" ");
+  };
+  const got = [await filed(strangerKey), await filed(strangerKey, "iphoto"), await filed(strangerKey, "iphoto", true), await filed(SERVICE as typeof strangerKey, "iphoto")];
+  if (got.join("|") !== "agent-submission |agent-submission iphoto|iphoto |iphoto ") throw new Error(got.join("|"));
 });
 
 Deno.test("submit_observation strips every structured_data key ingest-observation reads as a marker", async () => {
@@ -119,7 +123,7 @@ Deno.test("submit_observation strips every structured_data key ingest-observatio
   assert(missing.length === 0, `ingest-observation reads markers the connector does not strip: ${missing.join(", ")}`);
   const sd: Record<string, unknown> = { a: 1 };
   for (const k of INGEST_CONTROL_MARKERS) sd[k] = "x";
-  const stranger = await scopedObservation(rpc, strangerKey, { vehicle_id: CAR, source_slug: "s", kind: "k", structured_data: sd });
+  const stranger = await scopedObservation(rpc, strangerKey, { vehicle_id: CAR, kind: "k", structured_data: sd });
   assert(JSON.stringify(stranger.body.structured_data) === JSON.stringify({ a: 1 }), "a marker reached ingest-observation");
   const service = await scopedObservation(rpc, SERVICE, { vehicle_id: CAR, source_slug: "s", kind: "k", structured_data: sd });
   assert((service.body.structured_data as Record<string, unknown>).source_profile === "x", "the service key lost a marker");

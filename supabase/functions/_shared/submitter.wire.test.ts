@@ -44,6 +44,7 @@ Deno.serve = serve;
 type Row = Record<string, unknown>;
 const KEY = { "X-API-Key": "nk_live_disposable" }, SIGNED_IN = { Authorization: `Bearer ${SESSION}` }, SERVICE = { Authorization: `Bearer ${SECRET}` };
 const ofPerson = { user_id: ME }, ofAgent = { user_id: null, agent_registration_id: "a1" };
+const OURS = "0b9f107a-0000-4000-8000-0000000000d2"; // agent-submission
 const SOMEBODY = "0b9f107a-0000-4000-8000-0000000000b2"; // never the caller
 
 /** One request that lands. Returns the observation rows inserted, whole, and the columns any later write of one names. */
@@ -77,7 +78,8 @@ async function sent(name: string, headers: Record<string, string>, body: unknown
         return answer([{ observation_id: DRAFT, observed_at: "2026-12-01T00:00:00Z", content_text: "A payment", structured_data: { needs_owner_confirmation: true, amount_usd: 1 } }]);
       case "vehicles":
         return list({ id: CAR, vin: VIN, year: 1984, make: "Chevrolet", model: "K10", status: "active", is_public: true, deleted_at: null, owner_id: ME, user_id: ME });
-      case "observation_sources": return list({ id: SOURCE, slug: "owner-input", base_trust_score: .5, supported_observations: ["condition", "work_record", "ownership"] });
+      case "observation_sources": if (url.searchParams.get("slug") === "eq.agent-submission") return list({ id: OURS, slug: "agent-submission", base_trust_score: .55, supported_observations: ["condition", "work_record", "ownership"] });
+        return list({ id: SOURCE, slug: "owner-input", base_trust_score: .5, supported_observations: ["condition", "work_record", "ownership"] });
       case "user_ai_providers": return list({ api_key_encrypted: btoa("sk-test") });
       case "secure_documents": return list({ id: DRAFT, storage_path: "title.jpg", created_at: "2026-12-01T00:00:00Z" });
       case "receipts": { // only the columns asked for, as the API answers
@@ -131,6 +133,16 @@ Deno.test("the observations and batch APIs: each row lands with the key's person
     assertEquals(whose(await landed(name, SIGNED_IN, body)), Array(n).fill(ME), `${name}, a login`);
     assertEquals(whose(await landed(name, KEY, body, ofAgent)), Array(n).fill(null), `${name}, an agent's own key`);
     assertEquals(whose(await landed(name, SERVICE, body)), Array(n).fill(null), `${name}, the service key`);
+  }
+});
+
+Deno.test("the observations and batch APIs: a caller cannot borrow a trusted source, or file with a read-only key", WIRE, async () => {
+  for (const [name, body] of [["api-v1-observations", observation], ["api-v1-batch", batch]] as const) {
+    const from = async (headers: Record<string, string>, key?: Row) => (await landed(name, headers, body, key)).rows.map((r) => [r.source_id, (r.extraction_metadata as Row).claimed_source ?? null]);
+    for (const got of [await from(KEY), await from(SIGNED_IN), await from(KEY, ofAgent)]) for (const row of got) assertEquals(row, [OURS, "owner-input"], name);
+    for (const row of await from(SERVICE)) assertEquals(row, [SOURCE, null], `${name}, the service key`);
+    const readOnly = await sent(name, KEY, body, { ...ofPerson, scopes: ["read", "mcp:tools"] });
+    assertEquals([readOnly.status, readOnly.rows.length], [403, 0], `${name}, a read-only key`);
   }
 });
 
