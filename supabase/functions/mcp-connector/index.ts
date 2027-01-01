@@ -6636,6 +6636,21 @@ Deno.serve(reportUsage(async (req: Request) => {
 
   // Route to MCP handler (full catalog or ChatGPT allowlist — not advisor)
   const response = await handleJsonRpc(body, isChatGptSurface(req), caller);
+  // The list follows the gate above: a tool that would refuse this caller is not offered to them. A visitor sees what
+  // signing in opens, because the 401 on a call is what starts the sign-in. A credential that does not check out gets
+  // the visitor's list, so listing stays open.
+  if (body.method === "tools/list" && response?.result) {
+    const presented = Boolean(req.headers.get("Authorization") || req.headers.get("X-API-Key"));
+    const auth: AuthResult = presented ? await authenticate(req, askedFor(body)) : { ok: false };
+    if (!(await isPrivilegedCaller(auth))) {
+      const offered = (name: string) =>
+        PUBLIC_TOOLS.has(name) || SIGN_IN_READ_TOOLS.has(name) || name === ACCOUNTING_TOOL_NAME ||
+        (Object.hasOwn(WRITE_TIERS, name) &&
+          (WRITE_TIERS[name] === "observations" || scopeAllowsWriteTier(auth.scopes ?? [], WRITE_TIERS[name])));
+      const list = response.result as { tools: Array<{ name: string }> };
+      response.result = { ...list, tools: list.tools.filter((tool) => offered(tool.name)) };
+    }
+  }
   noteUsage(req, replyUsage(response));
 
   // Notifications get 202 (no body)

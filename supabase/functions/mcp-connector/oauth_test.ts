@@ -525,3 +525,40 @@ Deno.test("a call with a credential asks the limiter under its tool's name and r
     assert(reported().length === 0, `reported without a row: ${JSON.stringify(headers)}`);
   }
 });
+
+Deno.test("the tool list offers each caller only what the gate lets them call", async () => {
+  const offered = async (headers: Record<string, string> = {}) => {
+    const res = await handle(new Request(FN, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...headers },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) }));
+    assert(res.status === 200, `tools/list: ${res.status}`);
+    return ((await res.json()).result.tools as Array<{ name: string }>).map((t) => t.name);
+  };
+  const login = { authorization: "Bearer nuke_oauth_" + "c".repeat(64) };
+  const as = (user_id: string, scopes: string[]) => (globalThis as any).__apiKeyCheck = { data: { allowed: true, user_id, key_id: "key", scopes }, error: null };
+  const canonical = ["create_profile", "link_account", "verify_account_link"];
+  try {
+    const everything = await offered({ authorization: "Bearer sb_secret_test_key" });
+    assert(everything.includes("execute_sql") && everything.includes("search_vehicles"), "the service key sees the whole catalog");
+    as(ADMIN, ["read"]);
+    assert(sorted(await offered(login)) === sorted(everything), "an active admin sees the whole catalog");
+
+    // Every tool offered to a signed-in person runs for them, and every tool left out refuses them.
+    for (const scopes of [["read", "write:observations"], ["read", "write:observations", "write:canonical"]]) {
+      as(NOT_ADMIN, scopes);
+      const mine = await offered(login);
+      for (const name of everything) {
+        const before = dispatched();
+        await toolCall(name, {}, login);
+        assert((dispatched() > before) === mine.includes(name), `${name} with ${scopes}: offered ${mine.includes(name)}, ran ${dispatched() > before}`);
+      }
+    }
+
+    (globalThis as any).__apiKeyCheck = undefined;
+    const visitor = await offered();
+    for (const name of [...PUBLIC_TOOLS, "submit_observation"]) assert(visitor.includes(name), `a visitor is offered ${name}`);
+    for (const name of ["execute_sql", "search_vehicles", ...canonical]) assert(!visitor.includes(name), `a visitor is not offered ${name}`);
+    assert(sorted(await offered(login)) === sorted(visitor), "a credential that does not check out gets the visitor's list");
+  } finally {
+    (globalThis as any).__apiKeyCheck = undefined;
+  }
+});
