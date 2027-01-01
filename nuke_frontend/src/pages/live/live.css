@@ -12,7 +12,7 @@
 .lf-acts { display: flex; gap: 8px; margin-top: 10px; }
 .lf button, .lf-acts a { flex: 1; min-height: 46px; display: grid; place-items: center; font: inherit; font-size: 15px; color: var(--text); background: transparent; border: 1px solid var(--text); text-decoration: none; cursor: pointer; padding: 0 10px; }
 .lf button:focus-visible, .lf a:focus-visible, .lf input:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
-.lf .lf-grip { position: fixed; z-index: 4; width: 104px; height: 104px; min-height: 0; padding: 0; border: 0; background: none; touch-action: none; cursor: grab; }
+.lf .lf-grip { position: fixed; left: 0; top: 0; will-change: transform; z-index: 4; width: 104px; height: 104px; min-height: 0; padding: 0; border: 0; background: none; touch-action: none; cursor: grab; }
 .lf-grip canvas { width: 104px; height: 104px; display: block; color: var(--text-secondary); background-color: transparent; }
 .lf-panel { position: fixed; z-index: 3; left: 50%; bottom: 0; transform: translateX(-50%); width: min(100vw, 62dvh); max-height: 62dvh; display: flex; flex-direction: column; background: var(--bg); border-top: 2px solid var(--text); padding: 14px 16px calc(env(safe-area-inset-bottom) + 14px); }
 @media (max-width: 640px) { .lf-panel { width: 100vw; } }
@@ -23,3 +23,10 @@
 .lf-panel input { flex: 1; min-width: 0; min-height: 46px; font: inherit; font-size: 17px; padding: 0 12px; color: var(--text); background: var(--surface-secondary); border: 0; }
 .lf-panel form button { flex: none; }
 .lf-end { height: 100dvh; display: grid; place-content: center; gap: 12px; padding: 24px; text-align: center; font-size: 17px; }
+.lf-over { position: static; background: none; }
+.lf.lf-over .lf-grip { z-index: 1200; width: 76px; height: 76px; }
+.lf-over .lf-grip canvas { width: 95px; height: 95px; margin: -9.5px; }
+.lf .lf-grip:active { cursor: grabbing; }
+.lf-bid { margin: 0 0 10px; font-size: 15px; line-height: 1.4; }
+.lf-bid a { color: var(--text); }
+.lf-over .lf-panel { z-index: 1199; }

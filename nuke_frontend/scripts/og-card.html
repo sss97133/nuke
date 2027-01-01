@@ -8,7 +8,7 @@
       --screenshot=nuke_frontend/public/og-image.png "file://$PWD/nuke_frontend/scripts/og-card.html"
 
   The colors are the dark-theme tokens in src/styles/unified-design-system.css, the theme a logged-out visitor gets.
-  The wordmark is set as AppLayout.tsx sets it in the site header. The line is the description in
+  The mark is the marble (src/components/common/MarbleMark.tsx). The line is the description in
   public/manifest.json; change both together. The content sits inside the middle 630 px so a square crop keeps it.
 -->
 <html lang="en">
@@ -28,8 +28,7 @@
 </style>
 </head>
 <body>
-  <div class="mark">NUKE</div>
-  <div class="rule"></div>
+  <img src="../public/marble-512.png" width="380" height="380" alt="Nuke">
   <div class="line">A data machine<br>for physical assets</div>
 </body>
 </html>

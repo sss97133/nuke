@@ -1,3 +1,4 @@
+import { MarbleMark } from '../common/MarbleMark';
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
@@ -142,7 +143,7 @@ const AppLayoutInner: React.FC<AppLayoutProps> = ({
             padding: '0 8px',
           }}
         >
-          <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--text)', letterSpacing: 1 }}>NUKE</span>
+          <MarbleMark size={26} />
         </div>
         <div style={{ flex: 1, background: 'var(--bg)' }} />
       </div>

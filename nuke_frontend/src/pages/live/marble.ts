@@ -53,6 +53,8 @@ export class Marble {
   private gl: WebGLRenderingContext; private P: WebGLProgram; private M = [0, 0, 0, 0, 0, 0]; private V = [0, 0, 0, 0, 0, 0];
   private heat = .22; private hit = 0; private ph = 0; private side = 1; private pace = 0; private b = document.createElement('canvas');
   private cv: HTMLCanvasElement;
+  /** Which way the light runs inside the glass, -1 to 1 each way (Body.lean). */
+  lean = { x: 0, y: 0 };
   constructor(cv: HTMLCanvasElement) {
     this.cv = cv;
     const gl = cv.getContext('webgl', { premultipliedAlpha: true, antialias: false }); if (!gl) throw new Error('no webgl');
@@ -62,7 +64,9 @@ export class Marble {
     gl.bindAttribLocation(P, 0, 'a'); gl.linkProgram(P); if (!gl.getProgramParameter(P, gl.LINK_STATUS)) throw new Error('marble shader'); gl.useProgram(P);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     this.b.width = this.b.height = 256; gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    const x = this.b.getContext('2d')!; x.fillStyle = getComputedStyle(cv).color; x.fillRect(0, 0, 256, 256); this.upload();
+    const x = this.b.getContext('2d')!, g = x.createLinearGradient(0, 0, 0, 256);
+    for (const [at, c] of [[0, '#5b6f99'], [.45, '#1d2740'], [.62, '#0b1020'], [1, '#33456f']] as const) g.addColorStop(at, c);
+    x.fillStyle = g; x.fillRect(0, 0, 256, 256); this.upload();
   }
   private upload() { const gl = this.gl; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.b); gl.generateMipmap(gl.TEXTURE_2D); }
   /** What the glass sits on: the part of the picture under it. A picture from a site that refuses reading leaves the last one. */
@@ -72,6 +76,8 @@ export class Marble {
     const x = this.b.getContext('2d')!; const keep = x.getImageData(0, 0, 256, 256);
     try { x.fillStyle = getComputedStyle(this.cv).backgroundColor; x.fillRect(0, 0, 256, 256); x.drawImage(img, (at.left - ox) / k, (at.top - oy) / k, at.width / k, at.height / k, 0, 0, 256, 256); this.upload(); } catch { this.b.width = 256; this.b.getContext('2d')!.putImageData(keep, 0, 0); }
   }
+  /** What the glass sits on, painted by the caller: the page itself (pageUnder.ts). */
+  paint(draw: (x: CanvasRenderingContext2D, size: number) => void) { const x = this.b.getContext('2d')!; try { x.save(); draw(x, 256); x.restore(); this.upload(); } catch { this.b.width = 256; } }
   /** size 0 to 1: how unusual the thing is. hot: it is near the bottom of its market. */
   pluck(size: number, hot = false) {
     const f = .42 + .9 * Math.tanh(Math.max(size, .005) * 3) + (hot ? .3 : 0); this.side = -this.side;
@@ -82,9 +88,9 @@ export class Marble {
     for (let n = Math.max(1, Math.ceil(dt / .008)), h = dt / n; n--;) { this.ph += h; for (let k = 0; k < 6; k++) { this.V[k] += h * (-W[k] * W[k] * this.M[k] - 2 * G[k] * this.V[k]); this.M[k] += h * this.V[k]; } }
     this.hit *= Math.exp(-dt * 2.4); this.heat += (.22 - this.heat) * (1 - Math.exp(-dt * .5)); this.pace *= Math.exp(-dt * .12);
     const { gl, P, ph, heat, hit } = this, N = this.cv.width, u = (n: string) => gl.getUniformLocation(P, n), q = .055 + .06 * this.pace, a = this.M.map((v, k) => lim(v, .42 / (1 + k * .35)));
-    a[0] += q * Math.sin(ph * .7); a[1] += q * Math.sin(ph * 1.13 + 1); a[2] += q * .5 * Math.sin(ph * 1.9 + 2);
+    a[0] += q * Math.sin(ph * .7); a[1] += q * Math.sin(ph * 1.13 + 1); a[2] += q * .5 * Math.sin(ph * 1.9 + 2); a[1] += this.lean.x * .3;
     gl.viewport(0, 0, N, N); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform2f(u('S'), N, N); gl.uniform2f(u('Z'), N * .8, N * .8); gl.uniform4f(u('tr'), 0, 0, 1, 1);
-    const o: Record<string, number> = { lev: 0, ph: ph * (1 + heat * 2), hit: hit * .7, heat, glow: .6 + .4 * Math.min(1, Math.max(0, heat - .3) * 1.6), thick: .07, dim: 1, curve: .15, tm: ph, press: 0 };
+    const o: Record<string, number> = { lev: this.lean.y * .38, ph: ph * (1 + heat * 2), hit: hit * .7, heat, glow: .6 + .4 * Math.min(1, Math.max(0, heat - .3) * 1.6), thick: .07, dim: 1, curve: .15, tm: ph, press: 0 };
     for (const n in o) gl.uniform1f(u(n), o[n]);
     gl.uniform3f(u('ma'), a[0], a[1], a[2]); gl.uniform3f(u('mb'), a[3], a[4], a[5]); gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

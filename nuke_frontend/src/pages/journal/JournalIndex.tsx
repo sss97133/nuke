@@ -1,3 +1,4 @@
+import { MarbleMark } from '../../components/common/MarbleMark';
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { PublicDiscoveryLinks } from "../../components/PublicDiscoveryLinks";
@@ -58,7 +59,7 @@ export default function JournalIndex() {
   return (
     <div style={styles.page}>
       <div style={styles.chrome}>
-        <span>NUKE · JOURNAL</span>
+        <span><MarbleMark size={22} /> JOURNAL</span>
         <span>LAST 90 DAYS</span>
       </div>
       <h1 style={styles.header}>JOURNAL</h1>
