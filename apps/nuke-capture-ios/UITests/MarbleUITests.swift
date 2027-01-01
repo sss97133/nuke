@@ -45,7 +45,8 @@ final class MarbleUITests: XCTestCase {
         XCTAssertTrue(waitForHittable(app.buttons["orb.tools"]), "two fingers open it")
         app.buttons["orb.tools"].tap(); app.buttons["orb.tool.cars"].tap()
         XCTAssertTrue(app.navigationBars["Cars"].waitForExistence(timeout: 5), "its tools move the app")
-        app.buttons["orb.close"].tap(); XCTAssertTrue(waitForHittable(loose))
+        app.buttons["orb.close"].tap(); sleep(3)
+        XCTAssertTrue(loose.exists && loose.isHittable, "pulled out by hand, closing it leaves it out")
 
         loose.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: home, withVelocity: .slow, thenHoldForDuration: 0.1)
         XCTAssertTrue(loose.waitForNonExistence(timeout: 5), "let go near the header it goes back in")
@@ -53,6 +54,8 @@ final class MarbleUITests: XCTestCase {
         XCTAssertTrue(loose.waitForExistence(timeout: 5)); home.tap()
         XCTAssertTrue(loose.waitForNonExistence(timeout: 5), "its empty place calls it home")
 
+        kept.tap(); XCTAssertTrue(waitForHittable(app.buttons["orb.close"])); app.buttons["orb.close"].tap()
+        XCTAssertTrue(waitForHittable(kept) && loose.waitForNonExistence(timeout: 5), "opened in the header, it closes into the header")
         kept.tap(); XCTAssertTrue(waitForHittable(app.buttons["orb.tools"])); app.buttons["orb.tools"].tap(); app.buttons["nuke.profile"].tap()
         XCTAssertTrue(app.navigationBars["Profile"].waitForExistence(timeout: 5), "the person's own page is one of its tools")
     }

@@ -174,6 +174,8 @@ final class OrbMover {
         let ahead = CGPoint(x: body.place.x + body.velocity.dx * 0.18, y: body.place.y + body.velocity.dy * 0.18)
         if let socket, min(hypot(ahead.x - socket.x, ahead.y - socket.y), hypot(body.place.x - socket.x, body.place.y - socket.y)) < 64 { Orb.shared.over = nil; park(); return }
         if Orb.shared.stage == .open { body.home = ahead; return }
+        // Pulled out by hand it lives outside until it is put back.
+        Orb.shared.float()
         if Orb.shared.over != nil { looseAt = body.place; tap.impactOccurred(); open() }
     }
     fileprivate func pinch(from base: Double, _ scale: Double, along: Double) {
