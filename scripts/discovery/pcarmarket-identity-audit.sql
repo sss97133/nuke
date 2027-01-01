@@ -5,7 +5,7 @@
 -- Do not infer the correct car from a collision; compare retained source evidence,
 -- then use the existing identity revision / relink path. No merges or data writes.
 WITH base AS MATERIALIZED (
-  SELECT e.id, e.vehicle_id, e.source_listing_id,
+  SELECT e.id, e.vehicle_id, e.source_listing_id, e.source_url,
          public.canonical_listing_url(e.source_url) AS listing_key,
          nullif(upper(btrim(v.vin)), '') AS vin,
          v.listing_kind
@@ -20,6 +20,7 @@ WITH base AS MATERIALIZED (
   SELECT listing_key, count(*) AS event_rows,
          count(DISTINCT vehicle_id) AS vehicles,
          count(DISTINCT vin) AS distinct_recorded_vins,
+         array_agg(DISTINCT source_url ORDER BY source_url) AS raw_urls,
          array_agg(DISTINCT vehicle_id ORDER BY vehicle_id) AS vehicle_ids,
          array_agg(id ORDER BY id) AS event_ids
     FROM base GROUP BY listing_key
@@ -32,11 +33,15 @@ WITH base AS MATERIALIZED (
 ), conflicts AS MATERIALIZED (
   SELECT g.*, EXISTS (
     SELECT 1 FROM public.import_queue q
-     WHERE q.listing_url IN (
+     WHERE q.listing_url = ANY(g.raw_urls || ARRAY[
        g.listing_key, g.listing_key || '/',
        replace(g.listing_key, 'https://', 'https://www.'),
-       replace(g.listing_key, 'https://', 'https://www.') || '/'
-     )
+       replace(g.listing_key, 'https://', 'https://www.') || '/',
+       replace(g.listing_key, 'https://', 'http://'),
+       replace(g.listing_key, 'https://', 'http://') || '/',
+       replace(g.listing_key, 'https://', 'http://www.'),
+       replace(g.listing_key, 'https://', 'http://www.') || '/'
+     ])
        AND q.status = 'revision' AND q.outcome IS NULL
        AND 'identity_match' = ANY(q.revision_missing)
   ) AS open_identity_revision_at_address
@@ -54,11 +59,15 @@ WITH base AS MATERIALIZED (
     LEFT JOIN LATERAL (
       SELECT p.id, p.fetched_at
         FROM public.listing_page_snapshots p
-       WHERE p.listing_url IN (
+       WHERE p.listing_url = ANY(c.raw_urls || ARRAY[
          c.listing_key, c.listing_key || '/',
          replace(c.listing_key, 'https://', 'https://www.'),
-         replace(c.listing_key, 'https://', 'https://www.') || '/'
-       ) AND p.success
+         replace(c.listing_key, 'https://', 'https://www.') || '/',
+         replace(c.listing_key, 'https://', 'http://'),
+         replace(c.listing_key, 'https://', 'http://') || '/',
+         replace(c.listing_key, 'https://', 'http://www.'),
+         replace(c.listing_key, 'https://', 'http://www.') || '/'
+       ]) AND p.success
        ORDER BY p.fetched_at DESC NULLS LAST, p.id
        LIMIT 1
     ) s ON true
