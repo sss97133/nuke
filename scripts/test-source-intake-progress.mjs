@@ -38,8 +38,8 @@ const loadShared = (path, imports = {}) => {
 };
 const motorsParser = loadShared('_shared/motorsParser.ts');
 const labelledParser = loadShared('_shared/labelledParser.ts');
-const dealerParser = loadShared('_shared/dealerParser.ts', { './motorsParser.ts': motorsParser, './labelledParser.ts': labelledParser });
-const dealerSitemap = loadShared('poll-listing-feeds/dealerSitemap.ts');
+const dealerParser = loadShared('_shared/dealerParser.ts', { './motorsParser.ts': motorsParser, './labelledParser.ts': labelledParser, './flowParser.ts': loadShared('_shared/flowParser.ts'), './flowSites.ts': loadShared('_shared/flowSites.ts') });
+const dealerSitemap = loadShared('poll-listing-feeds/dealerSitemap.ts', { '../_shared/dealerParser.ts': dealerParser });
 const scheduledLots = loadShared('poll-listing-feeds/scheduledLots.ts');
 
 export function fixture(options = {}) {
@@ -107,7 +107,7 @@ export function fixture(options = {}) {
         `<item><title>1980 Ford fixture</title><link>https://bringatrailer.com/listing/${url.pathname.slice(1)}-${i}/</link></item>`).join('') + '</channel></rss>');
     }
     if (url.pathname === '/functions/v1/ingest') {
-      if (method === "GET") return Response.json({ capabilities: { dealer_microdata_native: options.nativeNotDeployed !== true, dealer_motors_native: options.nativeNotDeployed !== true && options.motorsNotDeployed !== true, dealer_labelled_native: options.nativeNotDeployed !== true, collecting_cars_native_listing: options.nativeNotDeployed !== true, collecting_cars_pinned_closed_replay: options.pinnedCapability !== false } });
+      if (method === "GET") return Response.json({ capabilities: { dealer_microdata_native: options.nativeNotDeployed !== true, dealer_motors_native: options.nativeNotDeployed !== true && options.motorsNotDeployed !== true, dealer_labelled_native: options.nativeNotDeployed !== true, dealer_flow_native: options.nativeNotDeployed !== true, collecting_cars_native_listing: options.nativeNotDeployed !== true, collecting_cars_pinned_closed_replay: options.pinnedCapability !== false } });
       advance(options.timing?.ingestMs ?? 0);
       const outcome = options.ingestResult?.(body.url,body) ?? { status: 'created', vehicle_id: vehicleId };
       return outcome instanceof Response ? outcome : Response.json(outcome);

@@ -117,7 +117,9 @@ Deno.serve(async (req) => {
         'cars.bonhams.com': 'bonhams', 'cars.ksl.com': 'ksl',
         'gatewayclassiccars.com': 'gateway_classics', 'grautogallery.com': 'gr_auto_gallery',
         'streetsideclassics.com': 'streetside_classics', 'gmtvgarage.com': 'gmtv_garage',
-        'fourbieexchange.com': 'fourbie_exchange', 'maplemotors.com': 'maple_motors', 'affordableclassicsinc.com': 'affordable_classics', 'vanguardmotorsales.com': 'vanguard_motors' };
+        'fourbieexchange.com': 'fourbie_exchange', 'maplemotors.com': 'maple_motors', 'affordableclassicsinc.com': 'affordable_classics', '111motorcars.com': 'motorcars_111', 'casciomotors.com': 'cascio_motors', 'cityofcars.com': 'city_of_cars',
+        'garagekeptmotors.com': 'garage_kept_motors', 'bluechipfleet.com': 'blue_chip_fleet', 'motorcars-intl.com': 'motorcars_international', 'autogroup.theshopclubs.com': 'the_shop_clubs',
+        'fantasyjunction.com': 'fantasy_junction', 'mohrimports.com': 'mohr_imports', 'grandprixclassics.com': 'grand_prix_classics', 'wobcars.com': 'wob_cars', 'hartek.org': 'hartek', 'griotsmotors.com': 'griots_motors', 'vanguardmotorsales.com': 'vanguard_motors' };
       let host = 'unknown';
       try { host = new URL(item.listing_url).hostname.replace(/^www\./, ''); } catch { /* handled below */ }
       const source = sourceAliases[host] || (host.endsWith('.craigslist.org') ? 'craigslist' : host.split('.')[0]);

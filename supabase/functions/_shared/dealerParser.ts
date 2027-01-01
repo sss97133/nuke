@@ -1,15 +1,19 @@
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { MOTORS_PARSER, parseMotorsPage } from "./motorsParser.ts";
+import { FLOW_PARSER, parseFlowPage, type FlowSite } from "./flowParser.ts";
+import { FLOW_SITES } from "./flowSites.ts";
 import { LABELLED_PARSER, parseLabelledPage, type LabelledSite } from "./labelledParser.ts";
 
 export const DEALER_PARSER = "dealer_microdata_v2";
 interface DealerSite {
   host: string; slug: string; event: string; stock: RegExp;
-  layout?: "motors" | "labelled";
+  layout?: "motors" | "labelled" | "flow";
+  /** A site read by flowParser.ts. */
+  flow?: FlowSite;
   /** The page that lists what is still for sale: an inventory page, or a sitemap of current cars. */
   current?: string;
   /** What observation_sources says the site is. A dealer's own stock unless named. */
-  species?: "classifieds";
+  species?: "classifieds" | "aggregator";
   /** A labelled site: its listing path (the last group is the stock id unless `id` says otherwise) and how its page reads. */
   labelled?: LabelledSite & { path: RegExp; id: number; slash: boolean; usDealer?: boolean };
   /** Hundreds of listings of every kind: read the preferred ones first, and a read page again only when its sitemap date moves. */
@@ -35,6 +39,7 @@ export const DEALERS = {
     // Its robots.txt asks for ten seconds between requests.
     layout: "labelled", current: "https://www.affordableclassicsinc.com/sitemap.xml", requestEveryMs: 10_000, pagesPerPoll: 4,
     labelled: { path: /^\/vehicle\/(\d+)\/([A-Za-z0-9-]+)\/?$/, id: 1, slash: true, usDealer: true, state: "sitemap", descriptionEnds: /^(?:make an offer|appraise your trade)$/i } },
+  ...FLOW_SITES,
 } as const satisfies Record<string, DealerSite>;
 export type DealerPlatform = keyof typeof DEALERS;
 export const isDealerPlatform = (platform: string | null | undefined): platform is DealerPlatform => !!platform && Object.hasOwn(DEALERS, platform);
@@ -45,7 +50,9 @@ export const dealerPreferredFirst = (platform: DealerPlatform): boolean => siteO
 export const dealerPace = (platform: DealerPlatform) => ({ everyMs: siteOf(platform).requestEveryMs ?? 250, pages: siteOf(platform).pagesPerPoll ?? Infinity });
 /** The extraction method a dealer's rows carry. A new version makes the poller read that dealer's pages again. */
 export const dealerParserVersion = (platform: DealerPlatform): string =>
-  isMotors(platform) ? MOTORS_PARSER : siteOf(platform).layout === "labelled" ? LABELLED_PARSER : DEALER_PARSER;
+  ({ motors: MOTORS_PARSER, labelled: LABELLED_PARSER, flow: FLOW_PARSER, microdata: DEALER_PARSER })[siteOf(platform).layout ?? "microdata"];
+/** The poller takes every address on the list page that is one of the site's own listings, so the feed row needs no pattern. */
+export const dealerOwnLinks = (platform: DealerPlatform): boolean => dealerPreferredFirst(platform) || siteOf(platform).layout === "flow";
 export function dealerHost(url: string): DealerPlatform | null {
   try {
     const host = new URL(url).hostname.replace(/^www\./, "");
@@ -70,6 +77,13 @@ export function dealerListing(url: string) {
       if (!id || !DEALERS[platform].stock.test(id)) return null;
       const url = `https://${DEALERS[platform].host}${u.pathname.replace(/\/$/, "")}`;
       return { platform, stock_id: id, url, fetch_url: labelled.slash ? `${url}/` : url };
+    }
+    const flow = platform && siteOf(platform).flow;
+    if (platform && flow) {
+      const id = u.pathname.match(flow.path)?.[1];
+      if (!id || !DEALERS[platform].stock.test(id)) return null;
+      const url = `https://${DEALERS[platform].host}${u.pathname.replace(/\/$/, "")}`;
+      return { platform, stock_id: id, url, fetch_url: flow.slash ? `${url}/` : url };
     }
     const m = u.pathname.match(/^\/vehicles\/([^/]+)\/([a-z0-9-]+)\/?$/);
     if (!platform || !m || !DEALERS[platform].stock.test(m[1])) return null;
@@ -105,6 +119,19 @@ export function parseDealerListing(html: string, sourceUrl: string): DealerField
     return { ...listing, ...page, price: null, price_currency: null, source_price_text: price_text, source_price: null,
       source_availability: sold ? ["Sold"] : [], availability: sold ? "sold" : "unknown",
       ...(sold ? { availability_basis: "sold_badge" } : {}), image_url: images[0] ?? null, image_urls: images };
+  }
+  const flow = siteOf(listing.platform).flow;
+  if (flow) {
+    const { images, state, price_text, converted, in_us, on_hold, seller_name: _seller, source_attributes, ...page } =
+      parseFlowPage(html, listing.url, flow, (u) => dealerListing(u)?.url ?? null);
+    if (flow.live && !state) throw Error("dealer_sale_status_not_established");
+    // "$" alone is no currency, and an amount the page converted is not what the seller asks.
+    const amount = Number((price_text ?? "").replace(/[$,\s†*]/g, "")), usd = (in_us || flow.usDealer === true) && !converted;
+    const price = state !== "sold" && usd && amount > 0 ? amount : null;
+    return { ...listing, ...page, price, price_currency: price === null ? null : "USD", source_price_text: price_text, source_price: null,
+      source_availability: [...(state === "sold" ? ["Sold"] : []), ...(on_hold ? ["On hold"] : [])], availability: state ?? "unknown",
+      ...(state ? { availability_basis: state === "sold" ? "sold_notice" : "for_sale_text" } : {}), image_url: images[0] ?? null, image_urls: images,
+      source_attributes: { ...source_attributes, ...(price === null ? {} : { price_currency_basis: in_us ? "us_location" : "us_dealer_address" }) } };
   }
   const labelled = siteOf(listing.platform).labelled;
   if (labelled) {

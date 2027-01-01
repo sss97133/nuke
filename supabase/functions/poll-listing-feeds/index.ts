@@ -36,8 +36,8 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";
 import { HAGERTY, hagertyArchivePage } from "../_shared/hagertyDoor.ts";
-import { DEALERS, dealerListing, dealerPace, dealerParserVersion, dealerPreferredFirst, dealerSpecies, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
-import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
+import { DEALERS, dealerListing, dealerOwnLinks, dealerPace, dealerParserVersion, dealerPreferredFirst, dealerSpecies, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
+import { dealerReadIsFresh, ownListings, rotatingAddress, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
 import { readGatewayBrowserCapture } from "../_shared/gatewayCapture.ts";
 import { fetchMecumFeedUrls } from "../_shared/mecumSearch.ts";
@@ -679,6 +679,8 @@ export async function pollFirecrawlHtmlFeed(
     // fails the poll, so a missing part never reads as listings that are gone.
     const more: unknown = feed.search_criteria?.more_urls;
     const addresses = [feed.feed_url, ...(Array.isArray(more) ? more : []).filter((u): u is string => typeof u === "string").slice(0, 4)];
+    const turn = rotatingAddress(feed.search_criteria?.rotate, feed.poll_interval_minutes, Date.now());
+    if (turn && !addresses.includes(turn)) addresses.push(turn);
     for (const address of addresses) {
       const page = await archiveFetch(address, { platform: feed.source_slug, useFirecrawl: false,
         firecrawlOnBlock: false, skipCache: true, includeMarkdown: false,
@@ -689,7 +691,7 @@ export async function pollFirecrawlHtmlFeed(
       // A labelled site's sitemap can spell its addresses another way (www or not); the listing's identity is the one that counts.
       const own = (u: string) => dealerListing(u)?.url ?? u;
       for (const [u, at] of lastmods) dealerLastmods.set(own(u), at);
-      urls.push(...(dealerPreferredFirst(dealer) ? [...lastmods.keys()].filter((u) => dealerListing(u)?.platform === dealer)
+      urls.push(...(dealerOwnLinks(dealer) ? ownListings(page.html, address, dealer)
         : extractListingUrlsByRegex(page.html, null, feed.search_criteria?.listing_url_regex ?? "(?!)",
           feed.search_criteria?.listing_url_prefix ?? null, feed.source_slug)).map(own));
     }
