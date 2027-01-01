@@ -10,12 +10,12 @@
   "framework": "vite",
   "rewrites": [
     {
-      "source": "/mcp/:path*",
-      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/mcp-connector/:path*"
+      "source": "/mcp",
+      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/nuke-mcp"
     },
     {
-      "source": "/mcp",
-      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/mcp-connector"
+      "source": "/mcp/:path*",
+      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/mcp-connector/:path*"
     },
     {
       "source": "/api/mcp",

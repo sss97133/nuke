@@ -3,8 +3,8 @@
 Read-only, citation-first MCP surface for physical assets (vehicles first). Any MCP client can install it in one step and get answers that carry sources, event dates, and confidence.
 
 **Endpoint:** `https://nuke.ag/mcp/advisor`  
-**Also:** `https://nuke.ag/mcp?surface=advisor` or header `x-nuke-surface: advisor`  
-**Full connector (unchanged):** `https://nuke.ag/mcp`
+**Also:** `https://nuke.ag/api/mcp?surface=advisor` or header `x-nuke-surface: advisor`  
+**Account connector:** `https://nuke.ag/mcp`, served by `nuke-mcp`: these six tools and four for a signed-in person's own cars
 
 ## One-line install
 

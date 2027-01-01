@@ -4,7 +4,6 @@ import { useAuth } from '../hooks/useAuth';
 import { usePageTitle } from '../hooks/usePageTitle';
 import { supabase } from '../lib/supabase';
 import { useVehiclesDashboard } from '../hooks/useVehiclesDashboard';
-import { OnboardingSlideshow } from '../components/onboarding/OnboardingSlideshow';
 import { useNoteLook } from './market/useFinds';
 import { useInterests } from '../hooks/useInterests';
 import { optimizeImageUrl } from '../lib/imageOptimizer';
@@ -3416,18 +3415,6 @@ export default function HomePage() {
     return () => { live = false; };
   }, [weekend]);
 
-  const [showOnboarding, setShowOnboarding] = useState(false);
-  useEffect(() => {
-    if (!authLoading && user && !localStorage.getItem('nuke_onboarding_seen')) {
-      setShowOnboarding(true);
-    }
-  }, [authLoading, user]);
-
-  const handleOnboardingClose = () => {
-    setShowOnboarding(false);
-    localStorage.setItem('nuke_onboarding_seen', '1');
-  };
-
   // Preserve the existing explicit treemap entry and its filtered feed drill.
   if (!authLoading && searchParams.get('force_treemap') === '1') {
     return <TreemapHomePage onBrowse={() => {
@@ -3455,9 +3442,6 @@ export default function HomePage() {
 
   return (
     <div>
-      {showOnboarding && (
-        <OnboardingSlideshow isOpen={showOnboarding} onClose={handleOnboardingClose} signedIn={!!user} />
-      )}
       <nav className="home-mobile-nav" aria-label="Browse">
         {TABS.map((tab) => (
           <Link

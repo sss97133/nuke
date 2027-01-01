@@ -875,7 +875,7 @@ export default async function middleware(request: Request): Promise<Response | u
         },
         mcp: {
           endpoint: 'https://nuke.ag/mcp',
-          description: 'Model Context Protocol endpoint for deeper vehicle data. Supports 22 tools including get_vehicle, query_vehicle_deep, and search.',
+          description: 'Model Context Protocol endpoint. Six public vehicle lookups need no sign-in; my_garage, add_my_car, add_car_fact and add_car_photos work on the signed-in person\'s own cars.',
         },
         docs: 'https://nuke.ag/developers',
       }),

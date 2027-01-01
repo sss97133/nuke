@@ -1010,10 +1010,12 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
   const endDateIso = stats.auction_end ? new Date(stats.auction_end).toISOString() : null;
   const isEnded =
     d.status === "sold" ||
+    d.status === "sold_after" ||
     d.status === "closed" ||
     d.status === "canceled" ||
     (endDateIso && new Date(endDateIso).getTime() <= Date.now());
-  const isSold = d.status === "sold" || (stats.sale_amount && stats.sale_amount > 0);
+  // A positive sale_amount can be a later agreement, not a sale under the hammer.
+  const isSold = d.status === "sold";
   const outcome = isSold
     ? "sold"
     : d.status === "canceled"
@@ -1159,6 +1161,7 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
   const existingSnap = await readSnapshotReceipt();
 
   let snapshotSaved = existingSnap?.id ? 1 : 0;
+  let snapshotId = existingSnap?.id ?? null;
   if (!existingSnap?.id) {
     const { data: savedSnap, error: snapErr } = await supabase
       .from("listing_page_snapshots")
@@ -1190,6 +1193,15 @@ async function extractSingleAuctionGoldStandard(cab, auctionId) {
       throw new Error(`Snapshot insert failed for ${d.id}: ${snapErr ? describePgError(snapErr) : "no persisted snapshot receipt"}`);
     }
     snapshotSaved = 1;
+    snapshotId = receipt.id;
+  }
+
+  // Later agreements need a source-cited split of the auction close and reported sale.
+  // Retain every native capture, but hold this legacy projection before any model
+  // write: updating an existing lot can otherwise leave stale hammer/clock fields.
+  if (d.status === "sold_after" || (d.status !== "sold" && Number(d.stats?.sale_amount) > 0)) {
+    throw new Error(`C&B price role held for ${d.id}: retained snapshot ${snapshotId}; ` +
+      `native status ${d.status ?? "unknown"} cannot support an auction hammer`);
   }
 
   // 2. Match or create vehicle (VIN takes priority if a canonical vehicle already owns this VIN)
