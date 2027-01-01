@@ -9,6 +9,7 @@ import {
   parseVehicleListing,
   parseVehicleReport,
   parseVehicleSales,
+  qualifyVehicleReportRow,
   soldUsd,
   vehicleSaleAnswer,
 } from './lib/vehicleReport';
@@ -295,5 +296,48 @@ describe('sales as the page header reads them', () => {
     const { page: p } = page(22000, fact({ outcome: 'reserve_not_met' }), []);
     expect(all(p)).not.toContain('22,000');
     expect(p.body).toContain('No recorded sold event');
+  });
+});
+
+describe('exact public typed claims, not flat mileage', () => {
+  const claim = (key: string, value: string | number, url = VEHICLE.listing_url) => ({
+    property_key: key, value, source_url: url, status: 'current_canonical_claim',
+    source_observation_id: 'retained-claim', observation_id: 'canonical-claim',
+    unit: key === 'mileage_miles' ? 'miles' : null,
+    qualifiers: { claim_role: 'listing_claim', reading_role: 'odometer_display',
+      true_mileage_status: 'unknown', value_is_approximate: key === 'mileage_miles',
+      source_value: key === 'mileage_miles' ? 'The odometer shows 50 miles since refurbishment.' : 'Powered by a 455ci V8.' },
+  });
+  const typed = (claims: unknown[]) => [{ vehicle_id: VEH, typed_claims: claims }];
+  it('uses the same listing witness, preserves flat values and avoids verified mileage JSON-LD', () => {
+    const row = qualifyVehicleReportRow({ ...VEHICLE, mileage: 7000, engine_type: '6-Cylinder' },
+      typed([claim('mileage_miles', 50), claim('engine_configuration', 'V8')]));
+    expect(row.mileage).toBe(50);
+    expect(row.retained_record_mileage).toBe(7000);
+    expect(row.engine_type).toBe('V8');
+    expect(row.retained_record_engine_type).toBe('6-Cylinder');
+    const page = buildVehicleReport(row, [], null)!;
+    expect(page.body).toContain('50 miles shown; total unknown');
+    expect(page.body).toContain('since refurbishment');
+    expect(page.body).toContain('V8');
+    expect(page.body).not.toContain('6-Cylinder');
+    expect(page.head).not.toContain('mileageFromOdometer');
+  });
+  it('withholds wrong-lot, ambiguous, failed, and non-listing typed claims', () => {
+    for (const specs of [null, typed([claim('mileage_miles', 50, VEHICLE.listing_url.replace('k2500', 'other'))]),
+      typed([claim('mileage_miles', 50), claim('mileage_miles', 51)]),
+      typed([{ ...claim('mileage_miles', 50), qualifiers: { claim_role: 'record_metadata' } }])]) {
+      const row = qualifyVehicleReportRow(VEHICLE, specs);
+      expect(row.mileage_claim).toBeNull();
+      expect(row.mileage_basis).toBe('retained_record_unassayed');
+      const page = buildVehicleReport(row, [], null)!;
+      expect(page.body).toContain('recorded; total unverified');
+      expect(page.head).not.toContain('mileageFromOdometer');
+    }
+  });
+  it('preserves case-sensitive native keys; strips only standard host and trailing slash variants', () => {
+    const row = { ...VEHICLE, listing_url: 'https://carsandbids.com/auctions/AbCd0123/car/' };
+    expect(qualifyVehicleReportRow(row, typed([claim('mileage_miles', 50, 'https://carsandbids.com/auctions/abcd0123/car')])).mileage_claim).toBeNull();
+    expect(qualifyVehicleReportRow(row, typed([claim('mileage_miles', 50, 'https://www.carsandbids.com/auctions/AbCd0123/car')])).mileage).toBe(50);
   });
 });

@@ -32,7 +32,7 @@ import { isPublicMarketSource } from './src/lib/publicMarketSources';
 import { LEGAL_DOCS, legalFace } from './src/lib/legalFaces';
 import { parseEvidence } from './src/pages/aboutEvidence';
 import { buildCompareFace } from './src/lib/compareFaces';
-import { buildVehicleReport } from './src/lib/vehicleReport';
+import { buildVehicleReport, qualifyVehicleReportRow } from './src/lib/vehicleReport';
 import { SOLD_CONTEXT, soldAnswer, withSoldAnswer, type SoldAnswer } from './src/lib/vehicleSoldPrice';
 
 export const config = {
@@ -93,17 +93,23 @@ async function fetchVehicle(vehicleId: string, beside = { select: '', filter: ''
   const apiUrl = `${SUPABASE_URL}/rest/v1/vehicles?id=eq.${vehicleId}&is_public=eq.true&select=${VEHICLE_SELECT}`
     + (beside.select && `,${beside.select}&${beside.filter}`);
   try {
-    const resp = await fetch(apiUrl, {
-      headers: {
-        apikey: SUPABASE_KEY,
-        Authorization: `Bearer ${SUPABASE_KEY}`,
-        Accept: 'application/json',
-      },
-    });
+    const resp = await fetch(apiUrl, { headers: {
+      apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, Accept: 'application/json',
+    } });
     if (!resp.ok) return { ok: false, status: resp.status };
     const rows = await resp.json();
     if (!Array.isArray(rows)) return { ok: false, status: null };
-    return { ok: true, value: rows[0] ?? null };
+    const row = rows[0];
+    if (!row) return { ok: true, value: null };
+    // Only the public typed custody reader supplies qualifiers. Do not query
+    // private observations using the service key, or ask for specs on a missing car.
+    if (typeof row.listing_url === 'string' && row.listing_url) {
+      const specs = await anonRead('rpc/get_vehicle_specs', { method: 'POST', body: JSON.stringify({
+        p_vehicle_ids: [vehicleId], p_include_typed_claims: true,
+      }) }, 1800);
+      return { ok: true, value: qualifyVehicleReportRow(row, specs.ok ? specs.value : null) };
+    }
+    return { ok: true, value: row.mileage != null || row.engine_type != null ? qualifyVehicleReportRow(row, null) : row };
   } catch {
     return { ok: false, status: null };
   }
@@ -651,7 +657,7 @@ function injectVehicleData(
   const page = buildVehicleReport(v, sales, terminal, listing, images, answer);
   if (!page) return html;
   html = injectPage(html, page);
-  const vehicleDataScript = `<script type="application/json" id="vehicle-data">${JSON.stringify(v)}</script>`;
+  const vehicleDataScript = `<script type="application/json" id="vehicle-data">${JSON.stringify(v).replace(/</g, '\\u003c')}</script>`;
   const apiMeta = `<meta name="nuke:api" content="https://nuke.ag/api/v1/vehicle/${v.id}" />`;
   return html.replace('</head>', `${apiMeta}\n${vehicleDataScript}\n</head>`);
 }
