@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Login from './Login';
 
-const auth = vi.hoisted(() => ({ signInWithOAuth: vi.fn() }));
+const auth = vi.hoisted(() => ({ signInWithOAuth: vi.fn(), signInWithOtp: vi.fn() }));
 vi.mock('../../lib/supabase', () => ({ supabase: { auth } }));
 vi.mock('./ForgotPasswordForm', () => ({ default: () => <p>Password recovery</p> }));
 
@@ -79,5 +79,19 @@ describe('Facebook account sign-in', () => {
   it('explains a cancelled callback without exposing provider error text', async () => {
     await render('/login?error=oauth_failed&returnUrl=%2Fprofile');
     expect(host.querySelector('[role="alert"]')?.textContent).toBe('Sign-in was not completed. Please try again.');
+  });
+});
+
+describe('emailed link', () => {
+  it('carries the requested page in the link itself, since the mail opens in a new tab', async () => {
+    auth.signInWithOtp.mockReset().mockResolvedValue({ error: null });
+    await render('/login?returnUrl=' + encodeURIComponent('/capture?car=x'));
+    await act(async () => button('Email me a sign-in link').click());
+    expect(auth.signInWithOtp).not.toHaveBeenCalled();
+    const input = host.querySelector<HTMLInputElement>('input[type="email"]')!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'a@example.com'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => button('Email me a sign-in link').click());
+    expect(auth.signInWithOtp).toHaveBeenCalledWith({ email: 'a@example.com', options: { shouldCreateUser: true, emailRedirectTo: window.location.origin + '/auth/callback?returnUrl=%2Fcapture%3Fcar%3Dx' } });
+    expect(host.textContent).toContain('Check your email');
   });
 });
