@@ -1,6 +1,6 @@
 // my_garage and add_my_car: the two things a person's own assistant needs before it can file anything, which cars are theirs
 // and a way to start one. The account comes from the credential, never from an argument. The rules are the database's:
-// my_cars_for reads account_own_cars, start_my_vehicle_for runs start_my_vehicle as the person (migration 20270101173000).
+// my_cars_for reads account_own_cars, start_my_vehicle_for runs start_my_vehicle as the person (migration 20270101181700).
 import { callerUserId } from "./callerRelay.ts";
 import type { CallerContext, Rpc } from "./ownerStatements.ts";
 
