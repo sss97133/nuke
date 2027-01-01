@@ -10,12 +10,13 @@ import { useAuth } from '../../hooks/useAuth';
 import { newestBid, type Bid } from '../../lib/bidPulse';
 import { paintPage } from './pageUnder';
 import { AgentLine, useAgent } from './AgentLine';
+import { ConnectAI } from './ConnectAI';
 import { askMarble, type Turn } from './askMarble';
 import { plainAsk, readAsk, type Filter } from './readAsk';
 import { useGrip } from './useGrip';
 import './live.css';
 
-const SIZE = 76, REST = 60_000;
+const SIZE = 76, REST = 60_000, MET = 'nuke_onboarding_seen';
 const OWN = /^\/(feed|login|signup|embed|storefront|auth|oauth)(\/|$)/;
 
 export function Orb() {
@@ -35,6 +36,8 @@ export function Orb() {
     return () => { clearTimeout(id); removeEventListener('pointerdown', out); removeEventListener('keydown', key); removeEventListener('scroll', again, true); };
   }, [open, busy, said, talk, grip]);
   useEffect(() => { setOpen(false); }, [pathname]);
+  // a person's first time home signed in, it opens by itself: connecting their AI is the first step
+  useEffect(() => { if (!user || pathname !== '/') return; try { if (localStorage.getItem(MET)) return; localStorage.setItem(MET, '1'); } catch { return; } track('orb.met'); setOpen(true); }, [user, pathname]);
   if (hidden) return null;
 
   const show = (f: Filter, words: string) => { track('feed.want', { filter: f, said: words }); setOpen(false); go('/feed'); };
@@ -57,6 +60,7 @@ export function Orb() {
             {!talk.length && <p>{user ? 'Ask anything, or say what you want to see.' : 'Say what you want to see: no rust Broncos under 15k, 70s trucks in Arizona.'}</p>}
             {talk.map((t, i) => <p key={i} className={t.who}>{t.text}</p>)}
             {busy && <p>{doing || 'Working on it'}</p>}
+            {user && agent === null && <ConnectAI userId={user.id} />}
             <AgentLine signedIn={!!user} agent={agent} refused={refused} />
           </div>
           <form onSubmit={ask}><input autoFocus aria-label="Ask the marble" placeholder="Ask anything" value={said} onChange={e => setSaid(e.target.value)} autoComplete="off" /><button type="submit" disabled={busy || (!!user && agent === undefined)}>Send</button></form>
