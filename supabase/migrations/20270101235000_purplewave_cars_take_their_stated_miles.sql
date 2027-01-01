@@ -96,7 +96,7 @@ REVOKE ALL ON FUNCTION public.purplewave_stated_specs_fill_tick(integer) FROM PU
 GRANT EXECUTE ON FUNCTION public.purplewave_stated_specs_fill_tick(integer) TO service_role;
 
 SELECT cron.schedule('purplewave-stated-specs-fill', '* * * * *',
-  $c$SET statement_timeout = '9s'; SELECT public.purplewave_stated_specs_fill_tick(200);$c$);
+  $c$SET client_min_messages = error; SET statement_timeout = '9s'; SELECT public.purplewave_stated_specs_fill_tick(200);$c$);
 DO $reg$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'purplewave-stated-specs-fill') THEN
     PERFORM public.job_registry_register('purplewave-stated-specs-fill', 'skylar',
