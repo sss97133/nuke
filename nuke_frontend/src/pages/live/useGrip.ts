@@ -21,10 +21,12 @@ export function useGrip(opts: Opts) {
     let at = { ...o.current.start() }; try { const k = JSON.parse(localStorage.getItem(o.current.keep) ?? 'null'); if (k && isFinite(k.x) && isFinite(k.y)) at = { x: k.x * innerWidth, y: k.y * innerHeight }; } catch { /* first visit */ }
     b.put(Math.max(8, Math.min(innerWidth - size - 8, at.x)), Math.max(8, Math.min(innerHeight - size - 8, at.y))); g.style.transform = b.transform();
     let m: Marble; try { m = marble.current = new Marble(c); } catch { setFlat(true); return; }
-    let id = 0, last = performance.now(), looked = 0, went = b.moving;
+    let id = 0, last = performance.now(), looked = 0, went = b.moving, floor = innerHeight;
     const go = (t: number) => {
       id = requestAnimationFrame(go); const dt = Math.min(.05, Math.max(0, (t - last) / 1000)); last = t;
-      const hit = b.step(dt, innerWidth, innerHeight, !!hold.current?.second); if (hit) m.pluck(hit);
+      // an open panel is the floor: the marble lies on its edge and never on the words
+      const ground = document.querySelector('.lf-panel')?.getBoundingClientRect().top ?? innerHeight; floor = ground > floor ? ground : floor + (ground - floor) * (quiet ? 1 : 1 - Math.exp(-dt * 12)); if (b.y + size > floor - 8 && !hold.current) went = true;
+      const hit = b.step(dt, innerWidth, floor, !!hold.current?.second); if (hit) m.pluck(hit);
       if (quiet) { b.stretch = 0; b.vx = b.vy = 0; }
       if (b.moving || went) { g.style.transform = b.transform(); dirty.current = true; if (!b.moving) try { localStorage.setItem(o.current.keep, JSON.stringify({ x: b.x / innerWidth, y: b.y / innerHeight })); } catch { /* not kept */ } }
       went = b.moving;
