@@ -5,16 +5,20 @@
 import { supabase } from './supabase';
 
 export type Bid = { vehicleId: string; amount: number; currency: string; at: number; jump: number; hot: boolean };
-type Row = { id?: string; vehicle_id?: string; amount?: number; currency?: string; event_kind?: string; bid_at?: string; end_at?: string | null };
+type Row = { id?: string; vehicle_id?: string; amount?: number; currency?: string; event_kind?: string; bid_at?: string; latest_bid_at?: string | null; end_at?: string | null };
 const EVERY = 30_000, FRESH = 5 * 60_000, USUAL = .02;
 
+/** When the bid was placed. A bid_snapshot is a look at a listing: without latest_bid_at its clock is ours, not the bidder's. */
+const placed = (r: Row): number => Date.parse((r.event_kind === 'bid' ? r.bid_at : r.latest_bid_at) ?? '');
 /** Fold one read into what is already known: the bids not seen before, oldest first, each with its jump over the last one. */
 export function freshBids(rows: Row[], seen: Set<string>, last: Map<string, number>, now: number): Bid[] {
   const out: Bid[] = [];
   for (const r of rows.filter(r => r.event_kind !== 'price_snapshot' && r.id && r.vehicle_id && Number(r.amount) > 0 && r.bid_at).sort((a, b) => Date.parse(a.bid_at!) - Date.parse(b.bid_at!))) {
     if (seen.has(r.id!)) continue; seen.add(r.id!);
-    const amount = Number(r.amount), before = last.get(r.vehicle_id!), at = Date.parse(r.bid_at!), left = r.end_at ? Date.parse(r.end_at) - at : NaN;
+    const amount = Number(r.amount), before = last.get(r.vehicle_id!), known = placed(r), at = Number.isFinite(known) ? known : Date.parse(r.bid_at!), left = r.end_at ? Date.parse(r.end_at) - known : NaN;
     if (before && amount <= before) continue; last.set(r.vehicle_id!, amount);
+    // a price first seen in a look is not news; one that rose since the last look is
+    if (!Number.isFinite(known) && !before) continue;
     if (now - at > FRESH || at > now + 60_000) continue;
     out.push({ vehicleId: r.vehicle_id!, amount, currency: r.currency || 'USD', at, jump: before ? amount / before - 1 : USUAL, hot: left >= 0 && left <= 120_000 });
   }

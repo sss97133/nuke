@@ -389,7 +389,7 @@ it('says how fast an ad was marked sold, once, and states no price for the sale'
   expect(said(form.sold, 'unseen')).toBeNull();
   said({ by });
   await render();
-  expect(host.querySelector('.vp-profile-activity')!.textContent).toBe('● Ad gone by Sep 12');
+  expect(host.querySelector('.vp-profile-activity')!.textContent).toBe(`● Ad gone by Sep 12${new Date().getFullYear() === 2026 ? '' : ', 2026'}`);
 });
 
 const auction = (source_url = 'https://bringatrailer.com/listing/x', extra = {}) => ({ vehicle_id: 'v-1', source_url,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -17,7 +17,7 @@ async function fixture(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   const seed = path.join(dir, 'seed'), out = path.join(dir, 'out'); await mkdir(seed); await mkdir(out);
   const bytes = Buffer.from('synthetic master fixture bytes, no private evidence'), assetPath = path.join(seed, 'cover.jpg'), hash = sha(bytes);
-  await writeFile(assetPath, bytes);
+  await writeFile(assetPath, bytes); await utimes(assetPath, new Date('2026-10-14T00:00:00Z'), new Date('2026-10-14T00:00:00Z'));
   const asset = { asset_id: 'synthetic', filename: 'cover.jpg', sha256: hash, width_px: 200, height_px: 100, source_url: 'https://example.invalid/cover.jpg', issue_id: 'synthetic-issue', local_original_path: assetPath };
   const issue = { issue_id: 'synthetic-issue', publication_raw: 'Synthetic AutoTrader test', edition_raw: null, issue_date_start: '1990-01-01', issue_date_end: '1990-01-07', issue_month: null, date_precision: 'range', date_raw: 'Jan. 1–7, 1990', date_evidence: { kind: 'printed_on_same_source_image' }, selection_note: 'Synthetic test values; no real classified or private records.' };
   const rows = [0, 1].map((n) => ({ observation_key: `synthetic-${n}`, source: { filename: 'cover.jpg', sha256: hash, bbox_xywh: [n * 100, 0, 100, 100], printed_page: null, ad_locator: `synthetic-${n}` },

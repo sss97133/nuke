@@ -20,6 +20,12 @@ export function paintPage(x: CanvasRenderingContext2D, N: number, at: DOMRect, s
       const fit = s.objectFit === 'contain' ? Math.min : Math.max, z = fit(r.width / e.naturalWidth, r.height / e.naturalHeight), w = e.naturalWidth * z, h = e.naturalHeight * z;
       x.save(); x.beginPath(); x.rect(r.left, r.top, r.width, r.height); x.clip(); x.drawImage(e, r.left + (r.width - w) / 2, r.top + (r.height - h) / 2, w, h); x.restore(); continue;
     }
+    if (e instanceof SVGGeometryElement) { // a chart's squares and bars by their box, its lines by their stroke
+      const bar = e instanceof SVGRectElement || e instanceof SVGCircleElement, m = e.getScreenCTM(); x.save();
+      if (bar && s.fill !== 'none') { x.fillStyle = s.fill; x.globalAlpha = Number(s.fillOpacity) * Number(s.opacity) || 1; x.beginPath(); if (e instanceof SVGCircleElement) x.ellipse(r.left + r.width / 2, r.top + r.height / 2, r.width / 2, r.height / 2, 0, 0, 7); else x.rect(r.left, r.top, r.width, r.height); x.fill(); }
+      else if (!bar && m && e instanceof SVGPathElement) { x.transform(m.a, m.b, m.c, m.d, m.e, m.f); const d = new Path2D(e.getAttribute('d') ?? ''); if (s.fill !== 'none') { x.fillStyle = s.fill; x.fill(d); } if (s.stroke !== 'none') { x.strokeStyle = s.stroke; x.lineWidth = parseFloat(s.strokeWidth) || 1; x.stroke(d); } }
+      x.restore(); continue;
+    }
     x.fillStyle = s.color; x.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
     const line = parseFloat(s.borderBottomWidth); if (line > 0) { x.save(); x.fillStyle = s.borderBottomColor; x.fillRect(r.left, r.bottom - line, r.width, line); x.restore(); }
     for (const n of e.childNodes) {
