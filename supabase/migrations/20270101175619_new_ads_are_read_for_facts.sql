@@ -9,9 +9,39 @@
 --   job listing-obs-backfill    gives it every second run. 6 ms an ad, 800 a run.
 --   orig.tribute                new type and rule. In feed_pool 94 ads hold the words; the rule takes 70 and leaves out 'not a clone',
 --                               'would make a good clone', 'pace car replica' and the like. It was fitted on those 94.
+--   seven rules                 get a second version; the first stays on file, switched off. Read against the feed's ads, frame rot had meant
+--                               dry-rotted tires and 'no frame rust' (69 ads, now 20), an engine swap any swapped part (282, now 141), and
+--                               numbers matching also 'non matching numbers'. Facts read before today keep the first version's reading.
 -- A done_checks row alarms when new ads stop being read; nothing did in December. No model and no page is read. Undo: supabase/rollbacks/20270101175619_new_ads_are_read_for_facts_down.sql. Contract: supabase/sql/test_listing_obs_new_ads.sql.
 SET lock_timeout = '5s';
 SET statement_timeout = '60s';
+
+-- Second versions of seven rules that took an ad's word for its opposite.
+INSERT INTO public.listing_observation_rules (type_key, value_text, field, pattern, neg_pattern, confidence, version, active, citation) VALUES
+  ('cond.frame', 'rot', 'any', $p$\mframe (rot|rust|damaged?)\M|\m(frame|floors?|floor ?(pans?|boards?)|rockers?|cab corners?|rocker panels?) (is |are |has |have )?(some |badly |completely |all )?(rotted|rotten|rot|rust holes?|rusted (out|through|thru))\M|\mfloor ?(pans?|boards?) (need|have rust)|\mfloors? needs? (replac|repair|weld)$p$,
+   $p$\m(no|not|without|never|zero|nor|any) ([[:alnum:]'/&-]+ ){0,5}(frame|floors?|rockers?) ?(rot|rust|damaged?)\M|\mwithout the frame rust|\m(frame|floors?|rockers?) (is |are |has |have )?(not|no) $p$,
+   0.85, 'txt-v2', true, 'Read against samples of the ads in feed_pool 2027-01-01; replaces txt-v1'),
+  ('orig.numbers_matching', 'true', 'any', $p$\mnumbers[- ]matching\M|\mmatching[- ]numbers\M$p$,
+   $p$\m(non|not|isn.?t|aren.?t|no longer|never)[- ]+([[:alnum:]]+ )?(numbers[- ]matching|matching[- ]numbers|matching)\M$p$,
+   0.9, 'txt-v2', true, 'Read against samples of the ads in feed_pool 2027-01-01; replaces txt-v1'),
+  ('doc.title', 'no_title', 'any', $p$\m(no title|bill of sale only|lost title|title (is )?(missing|lost))\M$p$,
+   $p$\mno title (brands?|issues?|problems?|status)\M|\mtitle or no title\M$p$,
+   0.9, 'txt-v2', true, 'Read against samples of the ads in feed_pool 2027-01-01; replaces txt-v1'),
+  ('doc.title', 'branded', 'any', $p$\m(salvage|rebuilt|reconstructed|branded|flood)[ /]+(rebuilt )?title\M$p$,
+   $p$\m(no|not an?|never an?|non|isn.?t an?) (salvage|rebuilt|branded|flood)\M$p$,
+   0.9, 'txt-v2', true, 'Read against samples of the ads in feed_pool 2027-01-01; replaces txt-v1'),
+  ('mod.engine_swap', 'true', 'any', $p$\m(ls[0-9]?|engine|motor|coyote|cummins|hemi|2jz|k20|k24|v8)[- ]swap(ped)?\M|\m(engine|motor) (was |has been |been )?swapped\M$p$,
+   $p$\m(for|into|ready for|need|needs|perfect for) (an? )?([[:alnum:]]+ )?(engine|motor|ls|v8|coyote)[- ]swap|\mswap (oil|kits?|parts|rims|mounts?|headers?)\M|\m(could|would|want(ed)? to|going to|gonna|plan(s|ned)?|intend(ed)?|end up) ([[:alnum:],]+ ){0,8}swap$p$,
+   0.85, 'txt-v2', true, 'Read against samples of the ads in feed_pool 2027-01-01; replaces txt-v1'),
+  ('cond.rust', 'present', 'any', $p$\mrust(y|ed|ing)?\M$p$,
+   $p$\m(no|zero|without|minimal|free of|never any|not any)\s+([[:alnum:]]+\s+){0,3}rust|\mrust[- ]free\M$p$,
+   0.8, 'txt-v2', true, 'Read against samples of the ads in feed_pool 2027-01-01; replaces txt-v1'),
+  ('cond.running', 'non_running', 'any', $p$\m(not running|non[- ]?runn?(ing|er)|does ?n.?t run|does not run|won.?t start|no start|seized|blown (engine|motor|head gasket))\M$p$,
+   $p$\m(not|never|isn.?t) seized\M|\mrun (properly|right|hot|rough)\M|\m(was|were) not running\M|\mno blown\M$p$,
+   0.9, 'txt-v2', true, 'Read against samples of the ads in feed_pool 2027-01-01; replaces txt-v1')
+ON CONFLICT (type_key, value_text, version) DO NOTHING;
+UPDATE public.listing_observation_rules o SET active = false
+ WHERE o.version = 'txt-v1' AND o.active AND EXISTS (SELECT FROM public.listing_observation_rules n WHERE n.type_key = o.type_key AND n.value_text = o.value_text AND n.version = 'txt-v2' AND n.active);
 
 INSERT INTO public.listing_observation_types (type_key, family, value_type, allowed_values, description) VALUES
   ('orig.tribute', 'originality', 'enum', ARRAY['stated'], 'The ad says the car is a tribute, clone, replica or kit car of another model')

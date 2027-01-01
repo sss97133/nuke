@@ -25,6 +25,8 @@ BEGIN
 END $function$;
 DROP FUNCTION IF EXISTS public.listing_obs_read_new_ads(integer);
 DELETE FROM public.listing_obs_cursors WHERE source = 'new_ads';
-UPDATE public.listing_observation_rules SET active = false WHERE type_key = 'orig.tribute';
+UPDATE public.listing_observation_rules SET active = false WHERE type_key = 'orig.tribute' OR version = 'txt-v2';
+UPDATE public.listing_observation_rules o SET active = true
+ WHERE o.version = 'txt-v1' AND EXISTS (SELECT FROM public.listing_observation_rules n WHERE n.type_key = o.type_key AND n.value_text = o.value_text AND n.version = 'txt-v2');
 DROP INDEX IF EXISTS public.idx_marketplace_listings_created;
 UPDATE public.done_checks SET closed_at = now(), closed_reason = 'undone with its migration' WHERE key = 'new-ads-are-read-for-facts' AND closed_at IS NULL;

@@ -66,6 +66,21 @@ DO $$ DECLARE r record; BEGIN
   END LOOP;
 END $$;
 
+-- The second versions: what the ad says, not its opposite.
+DO $$ DECLARE r record; BEGIN
+  ASSERT (SELECT count(*) = 7 FROM public.listing_observation_rules WHERE version = 'txt-v1' AND NOT active) AND
+         NOT EXISTS (SELECT FROM public.listing_observation_rules WHERE active GROUP BY type_key, value_text HAVING count(*) > 1), 'one version of a rule at a time';
+  FOR r IN SELECT * FROM (VALUES
+      ('cond.frame', true, 'frame is rotted through on the drivers front'), ('cond.frame', true, 'floor pans and rocker panels are rusted out'), ('cond.frame', false, 'tires are severely dry rotted'),
+      ('cond.frame', false, 'no body or frame rust'), ('cond.frame', false, 'has no frame damage whatsoever'), ('cond.frame', false, 'before the brake lines rusted through'),
+      ('orig.numbers_matching', true, 'Numbers-matching 396'), ('orig.numbers_matching', false, '454 big block (non matching numbers)'),
+      ('doc.title', true, 'No title, bill of sale only'), ('doc.title', false, 'Carfax: no title brands or salvage'),
+      ('mod.engine_swap', true, '1983 Porsche 944 ls swapped 5.3'), ('mod.engine_swap', true, 'engine was swapped to a 305'), ('mod.engine_swap', false, 'Manual swapped getrag 5 speed'), ('mod.engine_swap', false, 'good candidate for engine swap or repair'),
+      ('cond.rust', true, 'has rust on driver side floor'), ('cond.rust', false, 'No issues with rust'), ('cond.running', true, 'cranks but won''t start'), ('cond.running', false, 'it has a 350 that is not seized')) x(k, is_one, txt) LOOP
+    ASSERT r.is_one = EXISTS (SELECT FROM public.listing_text_observe(NULL, r.txt) o WHERE o.type_key = r.k), r.k || ': ' || r.txt;
+  END LOOP;
+END $$;
+
 -- The entry: an ad waits, and the lane gets it in its own half of the clock only; the held lane gets the other half.
 INSERT INTO public.marketplace_listings (title, description) VALUES ('waiting', 'Barn find');
 SELECT public.listing_obs_backfill_next(5) = CASE WHEN mod(floor(extract(epoch FROM statement_timestamp()) / 300), 2) = 1 THEN 'new_ads:1' ELSE 'held:7' END AS lane \gset
