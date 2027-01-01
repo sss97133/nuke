@@ -1,13 +1,14 @@
 import { ACCOUNTING_TOOLS } from './accountingTools.ts';
 import { OWNER_STATEMENT_TOOLS } from './ownerStatements.ts';
 import { OWN_PHOTO_TOOLS } from './ownPhotos.ts';
+import { MY_CAR_TOOLS } from './myCars.ts';
 // Run: deno test --allow-read supabase/functions/mcp-connector/surface_test.ts
 // Load the actual definitions and protocol handlers without starting HTTP, reading
 // credentials, or reaching the database. Tool handlers are spies, so denied calls
 // must fail before dispatch and allowed calls must preserve their arguments.
 const source = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
 const handlerNames = [...source.matchAll(/^  (\w+): handle\w+,$/gm)].map((m) => m[1]);
-const moduleSource = `const ACCOUNTING_TOOLS = ${JSON.stringify(ACCOUNTING_TOOLS)};\nconst OWNER_STATEMENT_TOOLS = ${JSON.stringify(OWNER_STATEMENT_TOOLS)};\nconst OWN_PHOTO_TOOLS = ${JSON.stringify(OWN_PHOTO_TOOLS)};\ntype CallerContext = unknown;\n` + source.slice(source.indexOf("interface JsonRpcRequest"), source.indexOf("const sb = ()")) + `
+const moduleSource = `const ACCOUNTING_TOOLS = ${JSON.stringify(ACCOUNTING_TOOLS)};\nconst OWNER_STATEMENT_TOOLS = ${JSON.stringify(OWNER_STATEMENT_TOOLS)};\nconst OWN_PHOTO_TOOLS = ${JSON.stringify(OWN_PHOTO_TOOLS)};\nconst MY_CAR_TOOLS = ${JSON.stringify(MY_CAR_TOOLS)};\ntype CallerContext = unknown;\n` + source.slice(source.indexOf("interface JsonRpcRequest"), source.indexOf("const sb = ()")) + `
 const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
 const TOOL_HANDLERS = Object.fromEntries(${JSON.stringify(handlerNames)}.map((name: string) =>
   [name, async (args: Record<string, unknown>) => { calls.push({ name, args }); return toolOk({ name, args }); }]));
@@ -28,9 +29,9 @@ Deno.test("ChatGPT lists and dispatches only the public allowlist for either sur
   ];
   const publicSet = new Set(publicNames);
   const allNames = connector.TOOLS.map((tool: { name: string }) => tool.name);
-  assert(allNames.length === 58 && new Set(allNames).size === 58, "Full catalog must retain 54 generic tools, two owner-statement tools, the photo viewer and one accounting bridge");
-  assert(handlerNames.length === 57, "The 54 generic, two owner-statement and photo tools retain handlers; accounting uses the authenticated HTTP bridge");
-  for (const name of ["record_owner_statement", "read_owner_statements"]) {
+  assert(allNames.length === 60 && new Set(allNames).size === 60, "Full catalog must retain 54 generic tools, two own-car tools, two owner-statement tools, the photo viewer and one accounting bridge");
+  assert(handlerNames.length === 59, "The 54 generic, two own-car, two owner-statement and photo tools retain handlers; accounting uses the authenticated HTTP bridge");
+  for (const name of ["record_owner_statement", "read_owner_statements", "my_garage", "add_my_car"]) {
     assert(allNames.includes(name) && !publicSet.has(name), `${name} must be listed on the full catalog only`);
   }
   const byName = Object.fromEntries(connector.TOOLS.map((tool: { name: string }) => [tool.name, tool]));
