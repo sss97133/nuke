@@ -26,6 +26,7 @@ CREATE OR REPLACE FUNCTION public.vehicle_price_ad_quotes(p_vehicle_id uuid, p_b
  SET plan_cache_mode TO 'force_generic_plan'
 AS $function$
 #variable_conflict use_column
+-- house-ok: each section reads the receipt format of the one site it is about, as vehicle_price_facts did; the text moved unchanged.
 -- v is the car as vehicle_price_facts sees it. A section reads it as it read that function's own v.
 DECLARE v record;
 BEGIN
@@ -715,6 +716,7 @@ CREATE OR REPLACE FUNCTION public.vehicle_price_facts(p_vehicle_ids uuid[])
  SET plan_cache_mode TO 'force_generic_plan'
 AS $function$
 BEGIN
+  -- house-ok: names a house only where that house states its result its own way; unchanged here.
   RETURN QUERY
   -- Keep the canonical sale basis once per selected vehicle. The SQL helper
   -- returns all twenty fields, so folding this stage repeats its source rule.
