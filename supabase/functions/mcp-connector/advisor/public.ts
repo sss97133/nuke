@@ -322,7 +322,7 @@ export function publicAnswer<T extends PublicToolResult>(result: T): T {
   const sc = scrub(result.structuredContent) as Record<string, unknown>;
   const md = typeof sc?.markdown_summary === "string" ? sc.markdown_summary as string : null;
   const content: Array<{ type: "text"; text: string }> = md
-    ? [{ type: "text", text: md }, { type: "text", text: JSON.stringify(sc, null, 2) }]
-    : [{ type: "text", text: JSON.stringify(sc, null, 2) }];
+    ? [{ type: "text", text: md }, { type: "text", text: JSON.stringify(sc) }]
+    : [{ type: "text", text: JSON.stringify(sc) }];
   return { ...result, content, structuredContent: sc };
 }
