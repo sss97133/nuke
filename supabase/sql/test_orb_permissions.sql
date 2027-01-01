@@ -15,8 +15,8 @@ GRANT SELECT ON user_vehicle_preferences TO authenticated;
 INSERT INTO auth.users VALUES ('11111111-1111-4111-8111-111111111111'), ('22222222-2222-4222-8222-222222222222');
 INSERT INTO vehicles VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 1972, 'Ford', 'Bronco', true, NULL), ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 1970, 'Secret', 'Car', false, '22222222-2222-4222-8222-222222222222');
 INSERT INTO agent_chats VALUES ('cccccccc-cccc-4ccc-8ccc-cccccccccccc', '11111111-1111-4111-8111-111111111111');
-\ir ../migrations/20270101173000_orb_permissions_and_acts.sql
-\ir ../migrations/20270101173000_orb_permissions_and_acts.sql
+\ir ../migrations/20270101175300_orb_permissions_and_acts.sql
+\ir ../migrations/20270101175300_orb_permissions_and_acts.sql
 DO $$
 DECLARE me text := '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}'; other text := '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
   car uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'; secret uuid := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'; chat uuid := 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
