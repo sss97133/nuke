@@ -39,6 +39,9 @@ INSERT INTO public.listing_feeds (source_slug, display_name, feed_url, enabled, 
  ('govdeals','GovDeals trucks','https://www.govdeals.com/trucks',true,120,now(),766,'parsed_zero'),
  ('mccormicks','McCormick','https://www.classic-carauction.com/Home',true,15,now(),1932,'mccormick_duplicate_sale_identity'),
  ('bat','BaT','https://bringatrailer.com/feed/',true,60,now(),2,'one bad hour'),
+ ('refused','Refused feed','https://refused.example/',true,15,now()-interval '1 hour',4,'fetch_failed: direct: Access denied (403)'),
+ ('refused_once','Newly refused feed','https://refused-once.example/',true,15,now()-interval '1 hour',3,'fetch_failed: direct: Access denied (403)'),
+ ('slow','Four quick failures','https://slow.example/',true,15,now()-interval '1 hour',4,'parsed_zero'),
  ('stuck','Stuck feed','https://stuck.example/',true,60,now()-interval '3 days',0,NULL),
  ('weekly','Weekly feed','https://weekly.example/',true,10080,now()-interval '6 days',0,NULL),
  ('off','Already off','https://off.example/',false,60,now()-interval '90 days',500,'defunct');
@@ -64,7 +67,7 @@ INSERT INTO public.market_source_hours VALUES (now()-interval '3 days','facebook
 SELECT public.source_flow_fold();
 DO $$ DECLARE got text[]; BEGIN
   SELECT array_agg(check_key ORDER BY check_key) INTO got FROM public.job_health_failures WHERE cleared_at IS NULL;
-  IF got <> ARRAY['flow:facebookmarketplace:landing','flow:mccormicks:feed','flow:stuck:feed'] THEN RAISE EXCEPTION 'named %', got; END IF;
+  IF got <> ARRAY['flow:facebookmarketplace:landing','flow:mccormicks:feed','flow:refused:feed','flow:stuck:feed'] THEN RAISE EXCEPTION 'named %', got; END IF;
   IF NOT EXISTS (SELECT 1 FROM public.source_flow_report() WHERE source='McCormick' AND problem='feed_erroring' AND is_new
                    AND last_error='mccormick_duplicate_sale_identity') THEN RAISE EXCEPTION 'report lost the cause'; END IF;
 END $$;
@@ -74,7 +77,7 @@ UPDATE public.market_source_hours SET recorded_at = now() - interval '4 hours';
 SELECT public.source_flow_fold();
 DO $$ DECLARE got text[]; BEGIN
   SELECT array_agg(check_key ORDER BY check_key) INTO got FROM public.job_health_failures WHERE cleared_at IS NULL;
-  IF got <> ARRAY['flow:facebookmarketplace:landing','flow:market-source-hours:landing','flow:mccormicks:feed','flow:stuck:feed'] THEN RAISE EXCEPTION 'stale rollup named %', got; END IF;
+  IF got <> ARRAY['flow:facebookmarketplace:landing','flow:market-source-hours:landing','flow:mccormicks:feed','flow:refused:feed','flow:stuck:feed'] THEN RAISE EXCEPTION 'stale rollup named %', got; END IF;
 END $$;
 
 -- Everything recovers: every episode closes and the report is empty.
@@ -84,6 +87,6 @@ UPDATE public.listing_feeds SET error_count=0, last_error=NULL, last_polled_at=n
 SELECT public.source_flow_fold();
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM public.source_flow_report()) THEN RAISE EXCEPTION 'recovered sources still named'; END IF;
-  IF (SELECT count(*) FROM public.job_health_failures WHERE cleared_at IS NOT NULL) <> 4 THEN RAISE EXCEPTION 'episodes lost'; END IF;
+  IF (SELECT count(*) FROM public.job_health_failures WHERE cleared_at IS NOT NULL) <> 5 THEN RAISE EXCEPTION 'episodes lost'; END IF;
 END $$;
 \echo source_flow_daily_check: ok

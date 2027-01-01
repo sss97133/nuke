@@ -97,7 +97,11 @@ AS $f$
      WHERE r.active
   ), feed_rows AS (
     SELECT f.source_slug, f.display_name, f.last_error, f.last_polled_at,
-           f.error_count >= 3 AND f.error_count * f.poll_interval_minutes >= 1440 AS erroring,
+           -- A feed its site refuses, or that has no paid pages left, is tried again after 6, 12, 18, then every 24 hours
+           -- (selectIntakeFeeds), so four failures in a row are more than a day whatever its interval says.
+           f.error_count >= 3 AND f.error_count * f.poll_interval_minutes >= 1440
+             OR f.error_count >= 4 AND coalesce(f.last_error, '') ~* '^intake_backoff: (billing|blocked)|billing_or_usage|no credits|insufficient.?(credit|quota)|payment required|blocked by site|forbidden|access denied|captcha|cloudflare|\m(401|402|403|451)\M'
+             AS erroring,
            coalesce(f.last_polled_at, f.created_at)
              < now() - greatest(interval '1 day', 3 * make_interval(mins => f.poll_interval_minutes)) AS unpolled,
            round(f.error_count * f.poll_interval_minutes / 1440.0, 1) AS failing_days
@@ -198,12 +202,12 @@ BEGIN
     PERFORM cron.schedule('source-flow-daily', '40 11 * * *',
       $c$SET client_min_messages = error; SET statement_timeout = '30s'; SET lock_timeout = '5s'; SELECT public.source_flow_fold()$c$);
   END IF;
-  -- The findings go to the owner in one daily post, so the '*' rule does not also open a public issue for each source.
-  -- The job failing to run is the 'runs' check, which job_run_streak_rules still reports.
+  -- The findings go to the owner in one daily post, so an issue for a source opens only after a week: it is there if the
+  -- post stops or nobody acts on it. The '*' rule would open one the next day. The job failing to run is the 'runs' check.
   IF to_regclass('public.job_health_alarm_rules') IS NOT NULL THEN
     INSERT INTO public.job_health_alarm_rules (jobname, alarm_after, report_keys, basis) VALUES
-      ('source-flow-daily', interval '3650 days', ARRAY[]::text[],
-       'Findings are posted to the owner once a day from source_flow_report(); an issue per source would repeat them.')
+      ('source-flow-daily', interval '7 days', ARRAY['failing', 'feeds'],
+       'Posted to the owner once a day from source_flow_report(). Four houses were silent for 34 to 52 days before 2026-12-25 with no report: a week is late for a post and early for an outage.')
     ON CONFLICT (jobname) DO NOTHING;
   END IF;
   IF to_regproc('public.job_registry_register') IS NULL THEN RETURN; END IF;
