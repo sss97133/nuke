@@ -129,6 +129,9 @@ export const VehicleProfileProvider: React.FC<{ children: React.ReactNode }> = (
   const queryClient = useQueryClient();
   const { vehicleId } = useParams<{ vehicleId: string }>();
   const navigate = useNavigate();
+  // The page's main read needs only the id in the address. Started here it goes out with the first request; from the header it waited for the
+  // car's row and then ran in a crowd of some 70 others. Everyone below shares this one request by its key.
+  useProfileRead(vehicleId);
 
   // ── Core data ──
   const [loadedVehicle, setVehicle] = useState<Vehicle | null>(null);
