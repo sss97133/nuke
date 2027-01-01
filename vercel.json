@@ -15,7 +15,7 @@
     },
     {
       "source": "/mcp",
-      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/mcp-connector"
+      "destination": "https://qkgaybvrernstplzjaam.supabase.co/functions/v1/nuke-mcp"
     },
     {
       "source": "/api/mcp",
