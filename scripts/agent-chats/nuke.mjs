@@ -76,6 +76,8 @@ export function nuke(env, person, store) {
     land: (agent, door, rows) => rpc('chats_land', { p_user: person, p_agent: agent, p_door: door, p_rows: rows }),
     cars: () => req(`vehicles?select=id,year,make,model,vin&user_id=eq.${person}&deleted_at=is.null&merged_into_vehicle_id=is.null&limit=500`),
     whichAreCars: async (ids) => (await req(`vehicles?select=id&id=in.(${ids.join(',')})`)).map((v) => v.id),
+    // What the orb says over this car: its ask or bid against others, its ad and what that leaves out.
+    known: (id) => rpc('orb_car_read', { p_car: id }),
     car: async (id) => (await req(`vehicles?select=id,year,make,model,trim&id=eq.${id}`))[0] ?? null,
     // The text of a chat as Nuke keeps it, for one that is not on this computer.
     said: async ({ door, external_id: id }) => {
