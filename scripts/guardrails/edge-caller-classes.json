@@ -633,6 +633,10 @@
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
     },
+    "nuke-mcp": {
+      "class": "self",
+      "reason": "the person is the login's, never an argument; a car is written to only after user_can_edit_vehicle; public lookups run in the advisor's public scope"
+    },
     "onboard-source": {
       "class": "service",
       "reason": "no end-user caller; 7-day gateway log 2026-11-18..25: 0 non-service calls"
