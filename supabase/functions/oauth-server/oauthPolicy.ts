@@ -4,7 +4,7 @@ export const DEFAULT_OAUTH_SCOPE = "read write:observations mcp:tools";
 /** The permissions a person is asked for, in words. One line each, in this order; several scopes can share a line. */
 const WORDS: Array<[RegExp, string]> = [
  [/^(read|mcp:tools|events:read(:all)?)$/,"See your cars and what is filed on them"],
- [/^(write|stage_write|write:observations|events:write(:all)?)$/,"Add cars, photos and facts to your profile, marked as coming from this app"],
+ [/^(write|stage_write|write:observations|events:write(:all)?)$/,"Add and change cars, photos and facts on your profile"],
  [/^accounting:read$/,"Read your books and their receipts, if you keep any on Nuke"],
  [/^accounting:correct$/,"Suggest corrections to those books; the originals are kept"],
 ];

@@ -625,7 +625,7 @@ function consentPage(sess: { client_id: string; redirect_uri: string; scope?: st
 <body style="font-family:Arial;max-width:520px;margin:24px auto;padding:20px;border:2px solid #111;overflow-wrap:anywhere">
 <h1>Approve this connection</h1><p><strong>${escape(clientName || 'Registered client')}</strong> wants to connect to your Nuke account. It will be able to:</p>
 <ul>${scopeWords(sess.scope).map((w) => `<li>${escape(w)}</li>`).join('')}</ul>
-<p>It cannot pay, sell, message anyone or delete anything. You can disconnect it on your profile at any time.</p>
+<p>It acts as you, on your account only. You can disconnect it on your profile at any time.</p>
 <p style="font-size:12px;color:#666">Returns to: ${escape(sess.redirect_uri)}<br>Permissions: ${escape(sess.scope)}</p>
 <button id="approve" type="button" style="width:100%;padding:14px;background:#111;color:#fff;border:2px solid #111;font-size:16px;cursor:pointer">Approve these permissions</button><p id="status" role="status"></p>
 <script>
