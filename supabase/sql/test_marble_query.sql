@@ -1,5 +1,7 @@
 -- marble_query answers plain reads and refuses every call it does not name. Run on an empty database: psql -v ON_ERROR_STOP=1 -f this.
 DO $$ BEGIN
+  IF to_regrole('anon') IS NULL THEN CREATE ROLE anon; END IF;
+  IF to_regrole('authenticated') IS NULL THEN CREATE ROLE authenticated; END IF;
   IF to_regnamespace('auth') IS NULL THEN CREATE SCHEMA auth; END IF;
   IF to_regprocedure('auth.uid()') IS NULL THEN
     EXECUTE 'CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT (nullif(current_setting(''request.jwt.claims'', true), '''')::jsonb ->> ''sub'')::uuid $f$';
