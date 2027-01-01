@@ -54,6 +54,9 @@ export async function callerMayEditVehicle(rpc: Rpc, caller: CallerContext | und
   }
 }
 
+/** What a person's assistant files under when it names no source: it takes every kind a person states, at a modest trust (0.55). */
+export const ASSISTANT_SOURCE = "agent-submission";
+
 /** The body submit_observation sends to ingest-observation, and whether an owner sign-off was dropped. */
 export async function scopedObservation(rpc: Rpc, caller: CallerContext | undefined, args: Record<string, unknown>):
   Promise<{ body: Record<string, unknown>; ownerConfirmedDropped: boolean }> {
@@ -61,7 +64,7 @@ export async function scopedObservation(rpc: Rpc, caller: CallerContext | undefi
     ? args.structured_data as Record<string, unknown> : {}) };
   const body: Record<string, unknown> = {
     vehicle_id: args.vehicle_id,
-    source_slug: args.source_slug,
+    source_slug: args.source_slug || ASSISTANT_SOURCE,
     kind: args.kind,
     content_text: args.content_text || null,
     structured_data: structured,

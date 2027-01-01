@@ -81,7 +81,7 @@ try {
   check('an app without the write permission cannot archive a car through the API', gone.status === 403, `${gone.status} ${await gone.text()}`);
   const photosOn = async (id) => (await rest(`/rest/v1/vehicle_images?vehicle_id=eq.${id}&select=id`)).json?.length;
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-  const fact = (id) => ({ vehicle_id: id, source_slug: 'owner-input', kind: 'condition', content_text: 'connect test: no rust on the floors', source_identifier: `connect-test-${randomUUID()}` });
+  const fact = (id) => ({ vehicle_id: id, kind: 'condition', content_text: 'connect test: no rust on the floors', source_identifier: `connect-test-${randomUUID()}` });
   const photo = (id) => ({ vehicle_id: id, images: [{ base64: png, filename: 'connect-test.png' }] });
   if (mine) {
     const [f, p, none] = await Promise.all([tool(a.token, 'submit_observation', fact(mine)), tool(a.token, 'ingest_photos', photo(mine)), tool(null, 'submit_observation', fact(mine))]);
@@ -92,7 +92,7 @@ try {
   } else check('the person has a car to write to', false);
   if (theirs) {
     const before = await photosOn(theirs); const p = await tool(a.token, 'ingest_photos', photo(theirs)); const after = await photosOn(theirs);
-    check("a photo does not land on another person's car", !p.ok && before !== undefined && before === after, p.words);
+    check("a photo does not land on another person's car", p.data?.vehicle_matched !== true && before !== undefined && before === after, `${before} photos before, ${after} after; ${p.data?.vehicle_refused ?? p.words}`);
   }
 } catch (e) { check(`it ran to the end: ${e.message}`, false); }
 process.exit(bad ? 1 : 0);

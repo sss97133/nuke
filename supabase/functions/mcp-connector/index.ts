@@ -1057,13 +1057,13 @@ const TOOLS: ToolDef[] = [
     name: "submit_observation",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: "Submit Vehicle Observation" },
     description:
-      "Submit an observation about a vehicle through the governed pipeline. All writes go through ingest-observation, respecting pipeline_registry. Returns observation_id and dedup status.",
+      "File one fact about a vehicle, in the person's words, with its source kept. Get the vehicle_id from my_garage. Leave source_slug out for what the person tells you. Returns observation_id and dedup status.",
     inputSchema: {
       type: "object",
       properties: {
         vehicle_id: { type: "string", description: "Vehicle UUID" },
-        source_slug: { type: "string", description: "Source slug (must match observation_sources)" },
-        kind: { type: "string", description: "Observation kind (listing, comment, bid, specification, media, condition)" },
+        source_slug: { type: "string", description: "Leave out for what the person says. Otherwise the slug of the source it came from (observation_sources)." },
+        kind: { type: "string", description: "What sort of fact: condition, work_record, specification, ownership, provenance or comment" },
         content_text: { type: "string", description: "Raw observation text" },
         structured_data: { type: "object", description: "Structured fields extracted from the observation" },
         confidence_score: { type: "number", description: "Confidence 0-1" },
@@ -1072,7 +1072,7 @@ const TOOLS: ToolDef[] = [
         source_url: { type: "string", description: "URL where this was observed" },
         submitted_by_user_id: { type: "string", description: "User UUID for attribution (from create_profile)" },
       },
-      required: ["vehicle_id", "source_slug", "kind"],
+      required: ["vehicle_id", "kind"],
     },
   },
 

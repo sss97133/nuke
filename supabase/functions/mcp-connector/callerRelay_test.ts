@@ -102,6 +102,11 @@ Deno.test("the three write tools in index.ts go through these helpers", async ()
     /upsert: scope\.upsert/.test(photos) && !/args\.user_id/.test(photos), "ingest_photos bypasses scopedPhotoIngest");
 });
 
+Deno.test("submit_observation: a fact with no source named is the assistant's, and a named source is kept", async () => {
+  const filed = async (args: Record<string, unknown>) => (await scopedObservation(rpc, strangerKey, { vehicle_id: CAR, kind: "condition", ...args })).body.source_slug;
+  if (await filed({}) !== "agent-submission" || await filed({ source_slug: "bat" }) !== "bat") throw new Error("the source of a fact was not kept");
+});
+
 Deno.test("submit_observation strips every structured_data key ingest-observation reads as a marker", async () => {
   const { INGEST_CONTROL_MARKERS } = await import("./callerRelay.ts");
   const src = await Deno.readTextFile(new URL("../ingest-observation/index.ts", import.meta.url));
