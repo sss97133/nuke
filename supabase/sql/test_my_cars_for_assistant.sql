@@ -9,13 +9,13 @@ CREATE SCHEMA auth; GRANT USAGE ON SCHEMA auth, public TO anon, authenticated, s
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''), nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')::uuid $$;
 CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT coalesce(nullif(current_setting('request.jwt.claim.role', true), ''), nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role') $$;
 CREATE TABLE vehicles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), year int, make text, model text, vin text, is_public boolean, keeper uuid, at timestamptz DEFAULT now());
-CREATE TABLE vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid, user_id uuid, is_superseded boolean);
+CREATE TABLE vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES vehicles (id), user_id uuid, is_superseded boolean);
 -- Stand-ins for the two functions the wrappers call; their own rules are tested with them.
 CREATE FUNCTION account_own_cars(p_user uuid) RETURNS TABLE(vehicle_id uuid, since timestamptz) LANGUAGE sql STABLE AS $$ SELECT id, at FROM public.vehicles WHERE keeper = p_user $$;
 CREATE FUNCTION start_my_vehicle(p_text text) RETURNS jsonb LANGUAGE sql AS $$ SELECT jsonb_build_object('as', auth.uid(), 'role', auth.role(), 'text', p_text) $$;
 INSERT INTO vehicles (id, year, make, model, keeper) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 1978, 'Ford', 'Bronco', '11111111-1111-4111-8111-111111111111'), ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', 1973, 'Pontiac', 'Firebird', '22222222-2222-4222-8222-222222222222');
 INSERT INTO vehicle_images (vehicle_id, user_id) VALUES ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '11111111-1111-4111-8111-111111111111'), ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '22222222-2222-4222-8222-222222222222');
-\ir ../migrations/20270101173000_own_cars_for_a_connected_assistant.sql
+\ir ../migrations/20270101181700_own_cars_for_a_connected_assistant.sql
 DO $$
 DECLARE me uuid := '11111111-1111-4111-8111-111111111111'; r jsonb;
 BEGIN
