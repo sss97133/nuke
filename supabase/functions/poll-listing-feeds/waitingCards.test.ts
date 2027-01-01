@@ -1,6 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import { isWaitingCardsFeed, readWaitingCards, waitingUrls, WAITING_CARDS_STRATEGY } from "./waitingCards.ts";
-import { planIngests } from "./ledger.ts";
+import { type LedgerKnown, planIngests } from "./ledger.ts";
 
 const a = "https://www.craigslist.org/view/d/tucson-1971-chevrolet-c10/aUck3wZD8bxwjcsNJeJhHF";
 const b = "https://www.craigslist.org/view/d/reno-2008-honda-civic-lx/2utNZrU3K4VGp2Nv3DJStz";
@@ -44,7 +44,8 @@ Deno.test("a read passes the window and reports the first card's live end", asyn
 
 Deno.test("the plan reads the window in its order and leaves a ledgered failure to its backoff", () => {
   const now = new Date("2027-01-02T00:00:00Z");
-  const ledger = new Map([[a, { status: "failed", attempts: 1, max_attempts: 5, next_attempt_at: "2027-01-02T06:00:00Z" } as any]]);
+  const failed: LedgerKnown = { status: "failed", attempts: 1, max_attempts: 5, next_attempt_at: "2027-01-02T06:00:00Z" };
+  const ledger = new Map([[a, failed]]);
   const plan = planIngests([a, b, c], new Set(), ledger, now, 20, null);
   assertEquals(plan.toIngest, [b, c]);
   assertEquals(plan.backoff, 1);
