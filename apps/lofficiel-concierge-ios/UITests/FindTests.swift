@@ -134,8 +134,10 @@ final class FindTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[\\d,]+ pieces · as of .+")).firstMatch.waitForExistence(timeout: 45))
         sleep(4)
         capture("shop")
+        // The shop sets its own order (new pieces first), so the swimwear can sit a few rows down the shelf.
         let piece = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'trunks' OR label CONTAINS[c] 'swim'")).firstMatch
-        XCTAssertTrue(piece.waitForExistence(timeout: 6))
+        for _ in 0..<12 where !piece.waitForExistence(timeout: 2) { app.swipeUp() }
+        reach(piece)
         piece.tap()
         XCTAssertTrue(app.buttons["Request this piece"].waitForExistence(timeout: 6))
         sleep(3)
