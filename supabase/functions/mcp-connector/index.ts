@@ -2,6 +2,7 @@ import { ACCOUNTING_TOOLS, ACCOUNTING_TOOL_NAME, callAccounting } from "./accoun
 import { callOwnerStatement, type CallerContext, OWNER_STATEMENT_TOOLS, READ_OWNER_STATEMENTS, RECORD_OWNER_STATEMENT } from "./ownerStatements.ts";
 import { workDayRequest, refuseWorkDay, whoAnswers, yesFields } from "./workDayAnswer.ts";
 import { OWN_PHOTO_TOOLS, VIEW_MY_PHOTOS, viewMyPhotos } from "./ownPhotos.ts";
+import { mayNameSource } from "../_shared/statedSource.ts";
 import { ADD_MY_CAR, callMyCars, MY_CAR_TOOLS, MY_GARAGE } from "./myCars.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -1057,13 +1058,13 @@ const TOOLS: ToolDef[] = [
     name: "submit_observation",
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: "Submit Vehicle Observation" },
     description:
-      "Submit an observation about a vehicle through the governed pipeline. All writes go through ingest-observation, respecting pipeline_registry. Returns observation_id and dedup status.",
+      "File one fact about a vehicle, in the person's words, with its source kept. Get the vehicle_id from my_garage. Leave source_slug out for what the person tells you. Returns observation_id and dedup status.",
     inputSchema: {
       type: "object",
       properties: {
         vehicle_id: { type: "string", description: "Vehicle UUID" },
-        source_slug: { type: "string", description: "Source slug (must match observation_sources)" },
-        kind: { type: "string", description: "Observation kind (listing, comment, bid, specification, media, condition)" },
+        source_slug: { type: "string", description: "Leave out. Only an administrator's choice of source is used; anyone else's is kept as a note on the fact." },
+        kind: { type: "string", description: "What sort of fact: condition, work_record, specification, ownership, provenance or comment" },
         content_text: { type: "string", description: "Raw observation text" },
         structured_data: { type: "object", description: "Structured fields extracted from the observation" },
         confidence_score: { type: "number", description: "Confidence 0-1" },
@@ -1072,7 +1073,7 @@ const TOOLS: ToolDef[] = [
         source_url: { type: "string", description: "URL where this was observed" },
         submitted_by_user_id: { type: "string", description: "User UUID for attribution (from create_profile)" },
       },
-      required: ["vehicle_id", "source_slug", "kind"],
+      required: ["vehicle_id", "kind"],
     },
   },
 
@@ -4160,7 +4161,8 @@ async function handleSubmitObservation(args: Record<string, unknown>, caller?: C
   // The service key reaches ingest-observation either way; for anyone else the caller, never an argument, is the
   // person on the row, and an owner sign-off stays only when the caller can edit the vehicle (callerRelay.ts).
   const supabase = sb();
-  const { body, ownerConfirmedDropped } = await scopedObservation((fn, a) => supabase.rpc(fn, a), caller, args);
+  const { body, ownerConfirmedDropped } = await scopedObservation((fn, a) => supabase.rpc(fn, a), caller, args,
+    !!args.source_slug && await mayNameSource(supabase, caller?.userId));
   const data = await callEdgeFn("ingest-observation", body);
   return toolOk(ownerConfirmedDropped && data && typeof data === "object"
     ? { ...(data as Record<string, unknown>), owner_confirmed_ignored: "you cannot edit this vehicle, so the observation was kept without the owner's sign-off" }

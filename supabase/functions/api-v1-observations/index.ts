@@ -12,6 +12,8 @@ import { authenticateRequest, logApiUsage, reportUsage } from "../_shared/apiUsa
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { observationPage, pageAsked, vehicleIdForVin, vehicleReader } from "../_shared/vehicleReader.ts";
 import { accountId } from "../_shared/submitter.ts";
+import { filedSources } from "../_shared/statedSource.ts";
+import { scopeAllowsWriteTier } from "../_shared/scopeGrammar.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -158,6 +160,14 @@ Deno.serve(reportUsage(async (req) => {
         );
       }
 
+      // A key or connected app files only with a write permission; a login and the service key carry no scopes.
+      if (auth.scopes && !scopeAllowsWriteTier(auth.scopes, "observations") && !auth.scopes.includes("stage_write")) {
+        return new Response(
+          JSON.stringify({ error: "Insufficient scopes. Missing: write:observations" }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
       // Validate source_id exists in observation_sources
       const { data: sourceRow } = await supabase
         .from("observation_sources")
@@ -171,6 +181,10 @@ Deno.serve(reportUsage(async (req) => {
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
+
+      // The caller's word for the source decides nothing about its trust (_shared/statedSource.ts).
+      const filed = (await filedSources(supabase, userId, [body.source_id]))(body.source_id);
+      const claimed = filed.claimed ? { claimed_source: filed.claimed } : {};
 
       // Validate kind is a valid observation type
       const validKinds = [
@@ -216,7 +230,7 @@ Deno.serve(reportUsage(async (req) => {
           .insert({
             vehicle_id: body.vehicle_id || null,
             vehicle_hints: body.vin ? { vin: body.vin } : (body as any).vehicle_hints || {},
-            source_id: body.source_id,
+            source_id: filed.id,
             kind: body.kind,
             observed_at: body.observed_at || new Date().toISOString(),
             content_text: (body as any).content_text || null,
@@ -225,6 +239,7 @@ Deno.serve(reportUsage(async (req) => {
             confidence_score: body.confidence ?? 0.8,
             extraction_metadata: {
               ...body.provenance,
+              ...claimed,
               ingested_by: agentId,
               ingested_via: "api-v1",
             },
@@ -293,13 +308,14 @@ Deno.serve(reportUsage(async (req) => {
         .insert({
           vehicle_id: vehicleId,
           submitted_by_user_id: accountId(userId), // the key's person; an agent's own key and the service key are nobody
-          source_id: body.source_id,
+          source_id: filed.id,
           observed_at: body.observed_at || new Date().toISOString(),
           kind: body.kind,
           structured_data: body.structured_data,
           confidence_score: body.confidence ?? 0.8,
           extraction_metadata: {
             ...body.provenance,
+            ...claimed,
             ingested_by: userId,
             ingested_via: "api-v1",
           },
