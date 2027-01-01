@@ -49,6 +49,8 @@ interface UploadItem {
   error?: string;
   /** The service can explain an unfiled delivery or where identical bytes already landed. */
   note?: string;
+  /** The photo landed, but not on the car it was picked for. */
+  unfiled?: boolean;
   addedAt: number; // Timestamp when added to queue
   attempts: number; // Upload attempts (for retry backoff)
   memoryOnly?: boolean;
@@ -272,6 +274,7 @@ class GlobalUploadQueue {
       if (!result.success) throw new Error(result.error || 'Upload failed');
       item.status = result.outcome === 'duplicate' ? 'duplicate' : 'completed';
       item.note = result.message;
+      item.unfiled = result.unfiled === true;
       item.progress = 100;
       void this.unpersistItem(item);
       if (item.status === 'completed') {

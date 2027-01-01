@@ -102,8 +102,14 @@ export function createServer(deps: ServerDeps): (req: Request) => Promise<Respon
 
     if (ADVISOR_TOOL_NAMES.has(tool.name)) {
       // Always the public scope: what a visitor may read, whoever asks.
-      const said = await handleAdvisorJsonRpc({ jsonrpc: "2.0", id: id ?? 0, method: "tools/call", params: { name: tool.name, arguments: args } }, { publicCaller: true });
-      const r = said?.result as { isError?: boolean } | undefined;
+      // The person's own private car is not in it, so its year, make and model are asked about instead of the car.
+      const mine = tool.name === "value_asset" || tool.name === "get_comps" ? await ownPrivateCar(args.asset_id, caller, deps) : null;
+      const call = mine ? { name: "get_comps", arguments: { year: mine.year, make: mine.make, model: mine.model, limit: args.limit ?? 15 } } : { name: tool.name, arguments: args };
+      const said = await handleAdvisorJsonRpc({ jsonrpc: "2.0", id: id ?? 0, method: "tools/call", params: call }, { publicCaller: true });
+      const r = said?.result as { isError?: boolean; content?: Array<{ type: string; text: string }> } | undefined;
+      if (mine && r && !r.isError) {
+        r.content = [{ type: "text", text: `Their ${mine.year} ${mine.make} ${mine.model} is a private page, so it has no value of its own here. These are public sales of others like it; say so, and do not call it an appraisal of their car.` }, ...(r.content ?? [])];
+      }
       deps.note(req, said?.error || r?.isError ? "failed" : "done");
       return said?.error ? error(200, said.error.code, said.error.message) : result(r);
     }
@@ -131,6 +137,15 @@ export function createServer(deps: ServerDeps): (req: Request) => Promise<Respon
     deps.note(req, said.isError ? "failed" : "done");
     return result(said);
   };
+}
+
+/** The car an id names when it is the signed-in person's own and its page is private. */
+async function ownPrivateCar(id: unknown, caller: CallerContext | undefined, deps: ServerDeps) {
+  if (typeof id !== "string" || !UUID.test(id) || !(caller?.userId && UUID.test(caller.userId))) return null;
+  const { data } = await deps.rpc("my_cars_for", { p_user: caller.userId });
+  const cars = (data as { cars?: Array<{ vehicle_id: string; year: number | null; make: string | null; model: string | null; public_page?: boolean }> } | null)?.cars;
+  const car = cars?.find((c) => c.vehicle_id === id.toLowerCase());
+  return car && car.public_page === false && car.year && car.make && car.model ? car : null;
 }
 
 /** A person's own answers and every refusal stay out of shared caches. */
