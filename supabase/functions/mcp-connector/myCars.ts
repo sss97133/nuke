@@ -39,7 +39,7 @@ const err = (msg: string): ToolResult => ({ content: [{ type: "text", text: JSON
 
 /** What the assistant does next, for each answer start_my_vehicle gives. */
 const NEXT: Record<string, string> = {
-  started: "The page is started and private. Ask for photos of it, or what they know about its condition and history.",
+  started: "The page is started and private. Give them add_photos_page, the link where they add photos from their phone, and ask what they know about its condition and history.",
   yours: "This car was already theirs. Use its vehicle_id.",
   on_record: "Nuke holds this car but not as theirs. Nothing was changed; do not file anything on it as the owner.",
   vin_not_found: "Nuke does not hold this VIN. Ask for year, make and model and send those.",
@@ -51,17 +51,24 @@ const NEXT: Record<string, string> = {
   no_profile: "Their Nuke account is not finished. Ask them to open nuke.ag once, then try again.",
 };
 
+/** Where the person adds photos from their phone: no chat app hands a photo in the chat to a connector someone added by address. */
+export const addPhotosPage = (vehicleId: string) => `https://nuke.ag/capture?car=${vehicleId}`;
+
 export async function callMyCars(tool: string, args: Record<string, unknown>, caller: CallerContext | undefined, rpc: Rpc): Promise<ToolResult> {
   const person = callerUserId(caller);
   if (!person) return err("Sign-in required: this tool works only for a signed-in person. Reconnect the Nuke connector and try again.");
   if (tool === MY_GARAGE) {
     const { data, error } = await rpc("my_cars_for", { p_user: person });
-    return error ? err("Their cars could not be read. Try again.") : ok(data);
+    if (error) return err("Their cars could not be read. Try again.");
+    const garage = data as { cars?: Array<Record<string, unknown>> } | null;
+    return ok(Array.isArray(garage?.cars) ? { ...garage, cars: garage.cars.map((c) => ({ ...c, add_photos_page: addPhotosPage(String(c.vehicle_id)) })) } : data);
   }
   const car = typeof args.car === "string" ? args.car.trim() : "";
   if (car.length < 3 || car.length > 120) return err("car must be one line of 3 to 120 characters: year, make and model, or a VIN");
   const { data, error } = await rpc("start_my_vehicle_for", { p_user: person, p_text: car });
   if (error) return err("The car could not be added. Nothing was written; try again.");
   const status = String((data as { status?: unknown } | null)?.status ?? "");
-  return ok({ ...(data as Record<string, unknown>), ...(NEXT[status] ? { next: NEXT[status] } : {}) });
+  const made = data as { vehicle_id?: unknown } & Record<string, unknown>;
+  const theirs = (status === "started" || status === "yours") && typeof made.vehicle_id === "string";
+  return ok({ ...made, ...(theirs ? { add_photos_page: addPhotosPage(String(made.vehicle_id)) } : {}), ...(NEXT[status] ? { next: NEXT[status] } : {}) });
 }

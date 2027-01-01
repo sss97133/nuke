@@ -32,6 +32,75 @@ const num = (v: unknown): number | null => {
 const dayOf = (iso: string | null) => (iso ? iso.slice(0, 10) : null);
 const money = (n: number) => `$${Math.round(n).toLocaleString('en-US')}`;
 
+
+// Public report claims are bound to an exact source address, never just a car.
+// Keep path case (Cars & Bids native keys are case-sensitive).
+function sourceKey(value: unknown): string | null {
+  const raw = str(value);
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
+    return u.hostname.replace(/^www\./, '') + (u.port ? ':' + u.port : '') + u.pathname.replace(/\/+$/, '') + u.search;
+  } catch { return null; }
+}
+
+type ReportClaim = {
+  value: string | number;
+  source_url: string;
+  source_observation_id: string;
+  observation_id: string;
+  observed_at: string | null;
+  source_statement: string | null;
+  true_mileage_status: 'unknown' | null;
+  approximate: boolean;
+};
+
+function reportClaim(row: J, specs: unknown, key: string): ReportClaim | null {
+  if (!Array.isArray(specs)) return null;
+  const values = specs.map(obj).filter(x => x?.vehicle_id === row.id);
+  const rawClaims = values[0]?.typed_claims;
+  if (values.length !== 1 || !Array.isArray(rawClaims)) return null;
+  const url = sourceKey(row.listing_url);
+  if (!url) return null;
+  const claims = rawClaims.map(obj).filter(c =>
+    c?.property_key === key && c.status === 'current_canonical_claim' &&
+    obj(c.qualifiers)?.claim_role === 'listing_claim' &&
+    sourceKey(c.source_url) === url && str(c.observation_id) && str(c.source_observation_id));
+  if (claims.length !== 1) return null;
+  const c = claims[0]!;
+  const q = obj(c.qualifiers)!;
+  const isMileage = key === 'mileage_miles';
+  if (isMileage && (c.unit !== 'miles' || typeof c.value !== 'number' ||
+      !Number.isSafeInteger(c.value) || c.value < 0 ||
+      q.reading_role !== 'odometer_display' || q.true_mileage_status !== 'unknown')) return null;
+  if (!isMileage && (typeof c.value !== 'string' || !c.value.trim())) return null;
+  return { value: c.value as number | string, source_url: str(c.source_url)!,
+    source_observation_id: str(c.source_observation_id)!, observation_id: str(c.observation_id)!,
+    observed_at: str(c.observed_at), source_statement: str(q.source_value)?.slice(0, 1000) ?? null,
+    true_mileage_status: isMileage ? 'unknown' : null,
+    approximate: q.value_is_approximate === true };
+}
+
+/** A read projection only: retain raw fields separately and label what the source
+ * actually says. Missing/failed custody is not verified total mileage. */
+export function qualifyVehicleReportRow(row: J, specs: unknown): J {
+  const mileage = reportClaim(row, specs, 'mileage_miles');
+  const engine = reportClaim(row, specs, 'engine_configuration');
+  return {
+    ...row,
+    retained_record_mileage: num(row.mileage),
+    mileage: mileage?.value ?? num(row.mileage),
+    mileage_basis: mileage ? 'source_reported_odometer' : 'retained_record_unassayed',
+    true_mileage_status: 'unknown',
+    mileage_claim: mileage,
+    retained_record_engine_type: str(row.engine_type),
+    engine_type: engine?.value ?? str(row.engine_type),
+    engine_type_basis: engine ? 'source_reported_configuration' : 'retained_record_unassayed',
+    engine_type_claim: engine,
+  };
+}
+
 export const VEHICLE_SALE_LIMIT = 10;
 
 const REJECTED_VERIFICATION = new Set(['unverified', 'contradicted']);
@@ -64,6 +133,8 @@ export type VehicleIdentity = {
   drivetrain: string | null;
   body_style: string | null;
   mileage: number | null;
+  mileage_claim: ReportClaim | null;
+  engine_type_claim: ReportClaim | null;
   city: string | null;
   state: string | null;
   listing_location: string | null;
@@ -260,6 +331,8 @@ export function parseVehicleIdentity(row: unknown): VehicleIdentity | null {
     drivetrain: str(r?.drivetrain),
     body_style: str(r?.body_style),
     mileage: num(r?.mileage),
+    mileage_claim: obj(r?.mileage_claim) as ReportClaim | null,
+    engine_type_claim: obj(r?.engine_type_claim) as ReportClaim | null,
     city: str(r?.city),
     state: str(r?.state),
     listing_location: str(r?.listing_location),
@@ -364,9 +437,8 @@ export function vehicleJsonLd(report: VehicleReport): { '@context': string; '@gr
   if (v.transmission) vehicle.vehicleTransmission = v.transmission;
   if (v.color) vehicle.color = v.color;
   if (v.interior_color) vehicle.vehicleInteriorColor = v.interior_color;
-  if (v.mileage != null) {
-    vehicle.mileageFromOdometer = { '@type': 'QuantitativeValue', value: v.mileage, unitCode: 'SMI' };
-  }
+  // A raw or source-reported display is not verified accumulated mileage.
+  // Do not publish it as schema.org total odometer mileage.
   if (v.primary_image_url && isSafeHttpUrl(v.primary_image_url)) vehicle.image = v.primary_image_url;
   if (v.description) vehicle.description = v.description.slice(0, 1200);
   const faq: J = {
@@ -393,12 +465,14 @@ function factRows(v: VehicleIdentity): [string, string][] {
   if (v.vin) rows.push(['VIN', v.vin]);
   if (v.color) rows.push(['Color', v.color]);
   if (v.interior_color) rows.push(['Interior', v.interior_color]);
-  if (v.engine_type) rows.push(['Engine', v.engine_type]);
+  if (v.engine_type) rows.push([v.engine_type_claim ? 'Engine (source-reported)' : 'Engine (recorded, unassayed)', v.engine_type]);
   if (v.transmission) rows.push(['Transmission', v.transmission]);
   if (v.drivetrain) rows.push(['Drivetrain', v.drivetrain]);
   if (v.body_style) rows.push(['Body', v.body_style]);
   if (v.series) rows.push(['Series', v.series]);
-  if (v.mileage != null) rows.push(['Mileage', `${Math.round(v.mileage).toLocaleString('en-US')} miles`]);
+  if (v.mileage != null) rows.push(['Mileage', v.mileage_claim
+    ? `${v.mileage_claim.approximate ? 'About ' : ''}${Math.round(v.mileage).toLocaleString('en-US')} miles shown; total unknown${v.mileage_claim.source_statement ? `; source: ${v.mileage_claim.source_statement}` : ''}`
+    : `${Math.round(v.mileage).toLocaleString('en-US')} miles (recorded; total unverified)`]);
   if (v.city && v.state) rows.push(['Location', `${v.city}, ${v.state}`]);
   else if (v.listing_location) rows.push(['Location', v.listing_location]);
   return rows;

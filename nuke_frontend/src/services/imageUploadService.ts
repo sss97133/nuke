@@ -21,6 +21,8 @@ export interface ImageUploadResult {
   duplicateType?: 'exact' | 'perceptual';
   /** The end state: the row landed, the same bytes already have a row (nothing written or re-filed), or refused. */
   outcome?: 'landed' | 'duplicate' | 'refused';
+  /** Landed in the person's own photos, not on the car they picked. */
+  unfiled?: boolean;
   message?: string;
   error?: string;
 }
@@ -662,7 +664,7 @@ export class ImageUploadService {
         outcome: 'landed',
         imageId: dbResult!.id,
         imageUrl: await readBack(),
-        ...(refusedPick ? { message: 'Landed in your unfiled photos: you cannot add photos to that vehicle' } : {}),
+        ...(refusedPick ? { unfiled: true, message: 'Landed in your unfiled photos: you cannot add photos to that vehicle' } : {}),
       };
 
     } catch (error: any) {

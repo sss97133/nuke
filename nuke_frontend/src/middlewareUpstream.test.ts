@@ -54,6 +54,37 @@ describe('middleware when the data store cannot be read', () => {
       expect(words[0]).toBe(`https://example.supabase.co/rest/v1/rpc/vehicle_descriptions_read?p_vehicle_ids={${VEH}}`);
     });
 
+
+    it('serves same-lot typed claims via the anon reader, preserving raw metadata and unknown total', async () => {
+      const listing = 'https://bringatrailer.com/listing/fixture';
+      const claims = [
+        { property_key: 'mileage_miles', value: 50, unit: 'miles', source_url: listing, status: 'current_canonical_claim',
+          observation_id: 'mileage-claim', source_observation_id: 'native-source',
+          qualifiers: { claim_role: 'listing_claim', reading_role: 'odometer_display', true_mileage_status: 'unknown',
+            source_value: '50 miles since refurbishment.' } },
+        { property_key: 'engine_configuration', value: 'V8', source_url: listing, status: 'current_canonical_claim',
+          observation_id: 'engine-claim', source_observation_id: 'native-source',
+          qualifiers: { claim_role: 'listing_claim' } },
+      ];
+      const fetcher = upstream(url => json(url.includes('rpc/get_vehicle_specs') ? [{ vehicle_id: VEH, typed_claims: claims }]
+        : url.includes('/rpc/') ? [] : [{ ...ROW, listing_url: listing, mileage: 10000, engine_type: '6-Cylinder' }]));
+      const { data } = await (await call(`/api/v1/vehicle/${VEH}`))!.json();
+      expect(data).toMatchObject({ mileage: 50, retained_record_mileage: 10000, mileage_basis: 'source_reported_odometer',
+        true_mileage_status: 'unknown', engine_type: 'V8', retained_record_engine_type: '6-Cylinder' });
+      const specs = (fetcher.mock.calls as unknown as [string, RequestInit][]).find(([url]) => url.includes('rpc/get_vehicle_specs'))!;
+      expect((specs[1].headers as Record<string, string>).apikey).toBe('anon');
+      expect(JSON.parse(String(specs[1].body))).toEqual({ p_vehicle_ids: [VEH], p_include_typed_claims: true });
+    });
+    it('returns explicitly unassayed raw fields when the optional public custody read fails', async () => {
+      upstream(url => url.includes('rpc/get_vehicle_specs') ? refused(500) : json(url.includes('/rpc/') ? [] :
+        [{ ...ROW, listing_url: 'https://bringatrailer.com/listing/fixture', mileage: 7000 }]));
+      const res = await call(`/api/v1/vehicle/${VEH}`);
+      expect(res!.status).toBe(200);
+      const { data } = await res!.json();
+      expect(data).toMatchObject({ mileage: 7000, retained_record_mileage: 7000,
+        mileage_basis: 'retained_record_unassayed', true_mileage_status: 'unknown', mileage_claim: null });
+    });
+
     it('answers 503 when only the description cannot be read, and never returns the car as if it had none', async () => {
       upstream((url) => (url.includes('/rpc/') ? refused(500) : json([ROW])));
       await expectUnavailable(await call(`/api/v1/vehicle/${VEH}`), 500);

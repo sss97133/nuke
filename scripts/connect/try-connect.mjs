@@ -1,49 +1,11 @@
 // A new person connects their own AI, the whole way on the live system: register the app, sign in, approve, call tools, and be refused on someone else's car.
 //   scripts/connect/try-connect.sh      exits 1 when a step is not as it should be
 // The two test people are those of scripts/agent-chats/try-live.mjs. No token or password is printed. No model is called.
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { PROJECT_URL } from '../doubts/db.mjs';
+import { randomUUID } from 'node:crypto';
+import { asPerson, connect, mcp, people, rest, site, timeout, url } from './person.mjs';
 
-const { env } = process; const url = env.SUPABASE_URL ?? env.VITE_SUPABASE_URL ?? PROJECT_URL; const site = env.NUKE_SITE ?? 'https://nuke.ag';
-const mcp = env.NUKE_MCP ?? `${site}/mcp`;
-const own = env.SUPABASE_SECRET_KEY ?? env.SUPABASE_SERVICE_ROLE_KEY;
 let bad = 0;
 const check = (name, ok, note = '') => { if (!ok) bad += 1; console.log(`${ok ? 'ok   ' : 'WRONG'} ${name}${note ? `   ${String(note).replace(/\s+/g, ' ').slice(0, 260)}` : ''}`); };
-const timeout = () => AbortSignal.timeout(30_000);
-
-async function rest(path, { method = 'GET', body, prefer } = {}) {
-  const res = await fetch(`${url}${path}`, { method, headers: { apikey: own, Authorization: `Bearer ${own}`, 'content-type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: timeout() });
-  const text = await res.text(); let json; try { json = JSON.parse(text); } catch { json = null; }
-  return { ok: res.ok, status: res.status, json, text };
-}
-
-const people = JSON.parse(readFileSync(join(homedir(), 'nuke-logs', 'agent-chats', 'test-people.json'), 'utf8'));
-const back = 'http://localhost:8976/callback';
-const form = (path, fields, headers = {}) => fetch(`${site}${path}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: new URLSearchParams(fields), signal: timeout() });
-
-/** What an assistant and its person do between them. Returns an access token. */
-async function connect(person, scope) {
-  const password = randomUUID();
-  const set = await rest(`/auth/v1/admin/users/${person.id}`, { method: 'PUT', body: { password } }); if (!set.ok) throw new Error(`no password: ${set.status}`);
-  const reg = await fetch(`${site}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Nuke connect test', redirect_uris: [back], ...(scope ? { scope } : {}) }), signal: timeout() });
-  const client = await reg.json(); if (!client.client_id) throw new Error(`register: ${reg.status} ${JSON.stringify(client)}`);
-  const verifier = randomBytes(32).toString('base64url'); const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const params = { client_id: client.client_id, redirect_uri: back, state: 's', code_challenge: challenge, code_challenge_method: 'S256', ...(scope ? { scope } : {}) };
-  const page = await fetch(`${site}/oauth/authorize?${new URLSearchParams({ response_type: 'code', ...params })}`, { signal: timeout() }); if (!page.ok) throw new Error(`sign-in page: ${page.status}`);
-  const login = await form('/oauth/login', { oauth_params: encodeURIComponent(JSON.stringify(params)), method: 'password', email: person.email, password }); const consent = await login.text();
-  // The approval page finishes with a script: the session and the sign-in stand in it as JSON strings.
-  const inPage = (re) => { const m = consent.match(re)?.[1]; return m ? JSON.parse(m) : ''; };
-  const done = await form('/oauth/callback-finish', { consent: 'approve', session: inPage(/session: ("(?:[^"\\]|\\.)*")/), access_token: inPage(/access_token = ("(?:[^"\\]|\\.)*")/) }, { origin: site });
-  const finished = await done.json().catch(() => ({}));
-  const code = new URL(finished.redirect ?? done.headers.get('location') ?? 'http://x/').searchParams.get('code');
-  if (!code) throw new Error(`no code: login ${login.status}, finish ${done.status} ${finished.error ?? ''}`);
-  const tok = await form('/oauth/token', { grant_type: 'authorization_code', code, redirect_uri: back, client_id: client.client_id, code_verifier: verifier }); const t = await tok.json();
-  if (!t.access_token) throw new Error(`no token: ${tok.status} ${t.error}`);
-  return { token: t.access_token, scope: t.scope, consent };
-}
 
 let n = 0;
 async function rpc(token, method, params) {
@@ -101,6 +63,11 @@ try {
   if (theirs) {
     const before = await photosOn(theirs); const p = await tool(a.token, PHOTO, photo(theirs)); const f = await tool(a.token, FACT, fact(theirs)); const after = await photosOn(theirs);
     check("a photo does not land on another person's car", p.data?.vehicle_matched !== true && before !== undefined && before === after, `${before} photos before, ${after} after; ${p.data?.vehicle_refused ?? p.words}`);
+    // The same two cars from nuke.ag itself, under the rules the website's own writes meet.
+    const web = (id) => asPerson(people[0], a.password, '/rest/v1/vehicle_images', { image_url: `${site}/apple-touch-icon.png?connect-test=${randomUUID()}`, vehicle_id: id, user_id: people[0].id, source: 'user_upload_web', is_external: true });
+    const own = await web(mine); const not = await web(theirs);
+    check('a photo they add on nuke.ag lands on their own car', own.status === 201, `${own.status} ${own.text}`);
+    check("nor can they add one there to another person's car", not.status === 403 && /row-level security/.test(not.text), `${not.status} ${not.text}`);
     if (rebuilt) check("nor does a fact", !f.ok, f.words);
   }
 } catch (e) { check(`it ran to the end: ${e.message}`, false); }
