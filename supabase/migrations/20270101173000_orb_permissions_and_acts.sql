@@ -53,6 +53,30 @@ CREATE INDEX IF NOT EXISTS orb_acts_chat ON public.orb_acts (chat_id) WHERE chat
 CREATE INDEX IF NOT EXISTS orb_acts_vehicle ON public.orb_acts (vehicle_id) WHERE vehicle_id IS NOT NULL;
 COMMENT ON TABLE public.orb_acts IS 'What was done or asked through a person''s orb (grain: one act; the id is made by the phone or the computer, so sending again lands it once). done_by: the person''s hand or their agent, whose chat is chat_id. asked waits for the person. result keeps what an undo needs. Private to its person. Written by orb_did, orb_agent_act, orb_settle and orb_undo.';
 
+COMMENT ON COLUMN public.orb_abilities.key IS 'The ability''s name, also its branch in orb_run and orb_check.';
+COMMENT ON COLUMN public.orb_abilities.kind IS 'How far it reaches: show moves the screen, change writes the person''s own rows, outward reaches another person.';
+COMMENT ON COLUMN public.orb_abilities.label IS 'What the person reads for it in their orb.';
+COMMENT ON COLUMN public.orb_abilities.symbol IS 'The SF Symbol drawn beside the label.';
+COMMENT ON COLUMN public.orb_abilities.tells_agent IS 'What the agent is told it does and which arguments it takes.';
+COMMENT ON COLUMN public.orb_abilities.rule IS 'What holds for a person who set nothing: do, ask or never. Never do for outward.';
+COMMENT ON COLUMN public.orb_abilities.place IS 'Order in the list, lowest first.';
+COMMENT ON COLUMN public.orb_permissions.user_id IS 'The person whose orb it is.';
+COMMENT ON COLUMN public.orb_permissions.ability IS 'The ability the rule is for.';
+COMMENT ON COLUMN public.orb_permissions.kind IS 'The ability''s kind, held equal to it by the foreign key so that the constraint on outward can stand on this row.';
+COMMENT ON COLUMN public.orb_permissions.rule IS 'do: done at once. ask: waits for the person. never: refused.';
+COMMENT ON COLUMN public.orb_permissions.set_at IS 'When the person last set it.';
+COMMENT ON COLUMN public.orb_acts.id IS 'Made by the phone or the computer that sent it; the same id lands once. An agent''s act has the id of its chat turn.';
+COMMENT ON COLUMN public.orb_acts.user_id IS 'The person it was done for.';
+COMMENT ON COLUMN public.orb_acts.ability IS 'What was done or asked.';
+COMMENT ON COLUMN public.orb_acts.done_by IS 'hand: the person themselves. agent: their agent, in chat_id.';
+COMMENT ON COLUMN public.orb_acts.chat_id IS 'The chat the agent asked from. Null for a hand, or once the chat is gone.';
+COMMENT ON COLUMN public.orb_acts.vehicle_id IS 'The car it is about, when it is about one.';
+COMMENT ON COLUMN public.orb_acts.args IS 'What the ability takes: words, place, on, to, subject, body. An email''s text is here, so the row is its person''s only.';
+COMMENT ON COLUMN public.orb_acts.state IS 'asked waits for the person; done, refused and undone are settled.';
+COMMENT ON COLUMN public.orb_acts.result IS 'What came of it: for a saved car was and now, which an undo reads; for a refusal why.';
+COMMENT ON COLUMN public.orb_acts.asked_at IS 'When it was done or asked.';
+COMMENT ON COLUMN public.orb_acts.settled_at IS 'When it was done, refused or taken back. Null while it waits.';
+
 ALTER TABLE public.orb_abilities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.orb_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.orb_acts ENABLE ROW LEVEL SECURITY;
