@@ -66,8 +66,6 @@ try {
   check('the approval page says it in words', /will be able to/.test(a.consent) && !/No filing, payment or SQL/.test(a.consent));
 
   const names = ((await rpc(a.token, 'tools/list', {})).json?.result?.tools ?? []).map((t) => t.name);
-  const open = await Promise.all([['get_profile', { user_id: me.id }], ['search_vehicles', { query: 'bronco' }], ['query_library', { query: 'bronco' }]].map(async ([t, x]) => [t, await tool(a.token, t, x)]));
-  for (const [t, r] of open) console.log(`      ${t}: ${r.ok ? 'answers' : `refused (${r.status}) ${r.words.slice(0, 130)}`}`);
   check('the assistant can find the person\'s cars', names.includes('my_garage') && (await tool(a.token, 'my_garage')).ok, `${names.length} tools listed`);
   check('the assistant can add a car of theirs', names.includes('add_my_car'));
 
@@ -78,6 +76,10 @@ try {
   check('two people who say the same car have two cars', !!theirs && mine !== theirs, s2.words);
   const garage = await tool(a.token, 'my_garage');
   check('their garage holds their car and not the other', garage.words.includes(mine ?? '-') && !garage.words.includes(theirs ?? '-'), garage.words);
+  // `write` is not in what an app gets by default, so this one may file facts but not change cars through the API. No such car exists.
+  const gone = await fetch(`${url}/functions/v1/api-v1-vehicles/${randomUUID()}`, { method: 'DELETE', headers: { 'X-API-Key': b.token }, signal: timeout() });
+  check('an app without the write permission cannot archive a car through the API', gone.status === 403, `${gone.status} ${await gone.text()}`);
+  const photosOn = async (id) => (await rest(`/rest/v1/vehicle_images?vehicle_id=eq.${id}&select=id`)).json?.length;
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
   const fact = (id) => ({ vehicle_id: id, source_slug: 'owner-input', kind: 'condition', content_text: 'connect test: no rust on the floors', source_identifier: `connect-test-${randomUUID()}` });
   const photo = (id) => ({ vehicle_id: id, images: [{ base64: png, filename: 'connect-test.png' }] });
@@ -85,7 +87,12 @@ try {
     const [f, p, none] = await Promise.all([tool(a.token, 'submit_observation', fact(mine)), tool(a.token, 'ingest_photos', photo(mine)), tool(null, 'submit_observation', fact(mine))]);
     check('a fact lands on their own car', f.ok, f.words); check('a photo lands on their own car', p.ok && (p.data?.uploaded ?? 0) > 0, p.words);
     check('without signing in nothing is written', !none.ok, `${none.status} ${none.words}`);
+    const now = await tool(a.token, 'my_garage');
+    check('the photo shows in their garage', (now.data?.cars ?? []).find((c) => c.vehicle_id === mine)?.my_photos > 0, now.words);
   } else check('the person has a car to write to', false);
-  if (theirs) { const p = await tool(a.token, 'ingest_photos', photo(theirs)); check("a photo does not land on another person's car", !p.ok || p.data?.vehicle_id !== theirs, p.words); }
+  if (theirs) {
+    const before = await photosOn(theirs); const p = await tool(a.token, 'ingest_photos', photo(theirs)); const after = await photosOn(theirs);
+    check("a photo does not land on another person's car", !p.ok && before !== undefined && before === after, p.words);
+  }
 } catch (e) { check(`it ran to the end: ${e.message}`, false); }
 process.exit(bad ? 1 : 0);
