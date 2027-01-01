@@ -12,6 +12,7 @@ CREATE TEMP TABLE was AS SELECT prosrc FROM pg_proc WHERE oid = 'public.vehicle_
 -- The fixture's reader is an older definition than production's; both hold the same odometer branch the migration replaces.
 \ir ../migrations/20261230231937_profile_mileage_from_listing.sql
 \ir ../migrations/20261230231937_profile_mileage_from_listing.sql
+\ir ../migrations/20270101205127_odometer_reads_only_its_listings.sql
 
 CREATE FUNCTION pg_temp.odo(p uuid) RETURNS jsonb LANGUAGE sql AS $f$ SELECT nullif(public.vehicle_profile_read(p)->'sections'->1->'odometer', 'null') $f$;
 DO $t$
@@ -47,6 +48,7 @@ BEGIN
 END
 $t$;
 
+\ir ../rollbacks/20270101205127_odometer_reads_only_its_listings_down.sql
 \ir ../rollbacks/20261230231937_profile_mileage_from_listing_down.sql
 \ir ../rollbacks/20261230231937_profile_mileage_from_listing_down.sql
 DO $t$ BEGIN
