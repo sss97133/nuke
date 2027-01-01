@@ -760,6 +760,7 @@ Deno.serve(async (req: Request) => {
       if (v && !plausibleAuctionInstant(v)) { refusedClocks[k] = String(v); listing[k] = undefined; }
     }
     let eventWriteError: string | null = null;
+    let writtenEventId: string | null = null;
 
     // Step 2: Use canonical organization ID for PCarMarket
     // This ID matches both organizations and businesses tables
@@ -1113,13 +1114,17 @@ Deno.serve(async (req: Request) => {
 
       let sellerEventId: string | null = existingListing?.id ?? null;
       if (existingListing) {
-        const { error: eventUpdateError } = await supabase
+        const { data: updatedEpisode, error: eventUpdateError } = await supabase
           .from('vehicle_events')
           .update(vehicleEventData)
-          .eq('id', existingListing.id);
-        // A refused update (clock-lock guard, constraint) was silent before 2026-12-09; the settle lane reads this.
-        if (eventUpdateError) eventWriteError = `vehicle_events ${existingListing.id}: ${eventUpdateError.message}`.slice(0, 300);
-        else console.log(`Updated vehicle_event: ${existingListing.id}`);
+          .eq('id', existingListing.id)
+          .select('id').maybeSingle();
+        // An update can succeed without affecting a row. A landing receipt requires the actual event id.
+        if (eventUpdateError || !updatedEpisode) eventWriteError = `vehicle_events ${existingListing.id}: ${eventUpdateError?.message ?? 'no episode returned'}`.slice(0, 300);
+        else {
+          writtenEventId = updatedEpisode.id;
+          console.log(`Updated vehicle_event: ${existingListing.id}`);
+        }
       } else {
         vehicleEventData.created_at = new Date().toISOString();
         const { data: newListing, error: listingError } = await supabase
@@ -1128,10 +1133,11 @@ Deno.serve(async (req: Request) => {
           .select('id')
           .maybeSingle();
 
-        if (listingError) eventWriteError = `vehicle_events insert: ${listingError.message}`.slice(0, 300);
-        if (!listingError && newListing) {
+        if (listingError || !newListing) eventWriteError = `vehicle_events insert: ${listingError?.message ?? 'no episode returned'}`.slice(0, 300);
+        else {
           console.log(`Created vehicle_event: ${newListing.id}`);
           sellerEventId = newListing.id;
+          writtenEventId = newListing.id;
         }
       }
       // Seller type: the page's own "Seller Type" label (declared 0.9); no label on the page = unknown.
@@ -1308,6 +1314,11 @@ Deno.serve(async (req: Request) => {
         success: true,
         vehicle_id: vehicleId,
         event_write_error: eventWriteError,
+        // A successful HTTP/vehicle response is not a successful auction-episode write.
+        event_id: writtenEventId,
+        episode_vehicle_id: writtenEventId ? episodeVehicleId : null,
+        ...(heldVin ? { vin_held: true } : {}),
+        ...(urlHeldBy ? { url_held_by_vehicle_id: urlHeldBy } : {}),
         ...(episodeRefused ? { episode_refused: episodeRefused } : {}),
         ...(pairedWith ? { vin_held_by_vehicle_id: pairedWith } : {}),
         ...(resultUnknown ? { result_not_stated: true } : {}),
