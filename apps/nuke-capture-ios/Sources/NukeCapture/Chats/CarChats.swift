@@ -267,6 +267,24 @@ struct ChatWire: Sendable {
         },
         filePhotos: { ids, vehicle in try await StartCar.file(ids, on: vehicle).onCar })
 
+    /// A question to the marble: a chat that hangs on no car (marble_say). There is no feed here for the agent to fill.
+    static let marble: ChatWire = {
+        var wire = live
+        wire.say = { _, chat, turn, words, _ in
+            struct Ask: Encodable { let p_chat: String?; let p_turn: String; let p_words: String; let p_screen: [String: String] }
+            struct Said: Decodable { let chat: String }
+            let ask = Ask(p_chat: chat, p_turn: turn, p_words: words, p_screen: ["place": "the iPhone app; it has no feed to fill, so name the cars"])
+            let said: Said = try await SupabaseService.client.rpc("marble_say", params: ask).execute().value
+            return said.chat
+        }
+        return wire
+    }()
+
+    /// The person's computer that answers the marble, or nil when they have none.
+    static func marbleAgent() async -> ChatComputer? {
+        try? await SupabaseService.client.rpc("marble_agent").execute().value
+    }
+
     /// chat_say finds its function by the names it is given, so an absent chat is sent as null and not left out.
     struct Say: Encodable {
         let p_vehicle_id: String; let p_chat: String?; let p_turn: String; let p_words: String; let p_answers: String?

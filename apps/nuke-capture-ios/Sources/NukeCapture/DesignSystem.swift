@@ -453,12 +453,11 @@ struct NukeSourceLogo: View {
     private static func image(_ url: URL) -> Image { Image(asset(url)) }
 }
 
-/// The Bend, Nuke's own mark: a still of the icon's marble. It floats wherever it stands, with no plate or ring behind it.
+/// The Bend, Nuke's own mark, alive (Marble/LivingMarble.swift). It floats wherever it stands, with no plate or ring behind it.
 struct NukeMarble: View {
     let size: CGFloat
     var body: some View {
-        Image("NukeMarble").resizable().interpolation(.high).scaledToFit()
-            .frame(width: size, height: size)
+        LivingMarble(size: size)
             .accessibilityLabel("Nuke")
     }
 }

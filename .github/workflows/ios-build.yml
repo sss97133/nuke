@@ -45,7 +45,10 @@ jobs:
           - half: rest
             flag: -skip-testing
     env:
-      LONG_UI_TESTS: NavigationUITests JobFlowUITests MapSearchControlsUITests LaborPhotoEvidenceUITests ReceiptEvidenceUITests
+      # 2026-12-31, run 53025882010: the second half took 117 of its 120 minutes, the first 67. The last four were moved.
+      LONG_UI_TESTS: >-
+        NavigationUITests JobFlowUITests MapSearchControlsUITests LaborPhotoEvidenceUITests ReceiptEvidenceUITests
+        ProfileAgentsUITests MarketSoldUITests EpisodePriceUITests LiveHousesUITests
     # Run 46923438873 passed all 104 tests, then hit 75 minutes as Xcode reported the result.
     # Allow the full suite to finish and retain failure evidence on a slow runner.
     # 2026-12-04: main's run 47232162309 took 83 of 90 minutes (UI suite 4,181 s for 123 tests), and run
@@ -91,6 +94,9 @@ jobs:
           # Start it now, so it settles while the app builds.
           xcrun simctl boot "$name" || true
 
+      # A failed test runs once more and fails the job only if it fails again. 2027-01-01, #6171: three runs of the
+      # suite each failed on other tests, and each of those passed on the same commit or here; the simulator had dropped
+      # a gesture or stalled. What needed its second try is named in a warning, so a test that often does is seen.
       - name: Build and test
         run: |
           set -euo pipefail
@@ -103,8 +109,11 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/dd" \
             -resultBundlePath "$RUNNER_TEMP/ios-tests.xcresult" \
             "${select[@]}" \
+            -retry-tests-on-failure -test-iterations 2 \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -E "error:|warning: unre|Test Case|Executed|BUILD|TEST|PhotoDaysCI:" || true
+          again=$(sed -nE "s/^Test Case '-\[([^]]+)\]' failed .*/\1/p" "$RUNNER_TEMP/xcodebuild.log" | sort | uniq -c | awk '{n=$1; $1=""; print substr($0,2) " (failed " n "x)"}' | paste -sd, - || true)
+          [ -z "$again" ] || echo "::warning title=iOS tests that failed a try::$again"
           grep -q "\*\* TEST SUCCEEDED \*\*" "$RUNNER_TEMP/xcodebuild.log"
 
       # Keep the actual action trace and screenshots when a native assertion fails.
