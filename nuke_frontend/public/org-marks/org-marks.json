@@ -46,6 +46,7 @@
   {"mark_key":"mohr-imports","ground":"dark","file_path":"/org-marks/mohr-imports-on-dark.png","is_vector":false,"aspect":1.173,"dark_share":1,"light_share":0,"edge_share":0.03,"own_ground":false},
   {"mark_key":"motorious","ground":"light","file_path":"/org-marks/motorious.png","is_vector":false,"aspect":5.895,"dark_share":0.42,"light_share":0,"edge_share":0.3,"own_ground":false},
   {"mark_key":"motorious","ground":"dark","file_path":"/org-marks/motorious-on-dark.png","is_vector":false,"aspect":5.895,"dark_share":0.42,"light_share":0,"edge_share":0.3,"own_ground":false},
+  {"mark_key":"nuke","ground":"any","file_path":"/org-marks/nuke.png","is_vector":false,"aspect":1,"dark_share":0.17,"light_share":0.12,"edge_share":0.27,"own_ground":false},
   {"mark_key":"pcarmarket","ground":"light","file_path":"/org-marks/pcarmarket.png","is_vector":false,"aspect":5.091,"dark_share":0.74,"light_share":0,"edge_share":0.19,"own_ground":false},
   {"mark_key":"pcarmarket","ground":"dark","file_path":"/org-marks/pcarmarket-on-dark.png","is_vector":false,"aspect":5.091,"dark_share":0.74,"light_share":0,"edge_share":0.19,"own_ground":false},
   {"mark_key":"private-collection-motors","ground":"any","file_path":"/org-marks/private-collection-motors.png","is_vector":false,"aspect":0.924,"dark_share":0.28,"light_share":0.65,"edge_share":0.19,"own_ground":false},
