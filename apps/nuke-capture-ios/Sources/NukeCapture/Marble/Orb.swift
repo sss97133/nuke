@@ -31,6 +31,9 @@ final class Orb {
     var car: Car?
     var over: Car?
 
+    /// Sentences stand in it, not keys or marks: the glass is darker then, so they can be read over a page of text.
+    var reads: Bool { face == .may || face == .done || face == .ask && (!typing || !waiting.isEmpty) }
+
     // What it asks of the screen behind it. Each is taken by the screen it is for.
     var find: String?
     var visit: Car?

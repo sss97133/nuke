@@ -36,6 +36,12 @@ final class MarbleTests: XCTestCase {
         XCTAssertEqual(OrbLetter.link(mine.acts[0])?.absoluteString, "mailto:a@example.com?subject=The%20911%20%26%20its%20plate&body=1%20%2B%201")
     }
 
+    func testTheFirstQuestionNamesEveryArgumentTheServerLooksFor() throws {
+        let ask = ChatWire.Ask(p_chat: nil, p_turn: "t", p_words: "broncos", p_screen: Orb.Screen(place: "Market", car: nil, can: ["go"]))
+        let sent = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ask)) as? [String: Any])
+        XCTAssertEqual(Set(sent.keys), ["p_chat", "p_turn", "p_words", "p_screen"]); XCTAssertTrue(sent["p_chat"] is NSNull)
+    }
+
     func testABiggerJumpMovesTheLightMoreAndOnlyAHotBidHeatsIt() {
         func reach(_ size: Double, hot: Bool = false) -> (Double, Double) {
             var s = MarbleString(), far = 0.0, heat = 0.0

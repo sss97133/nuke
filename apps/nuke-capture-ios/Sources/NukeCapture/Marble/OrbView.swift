@@ -42,7 +42,7 @@ struct OrbView: View {
                         // Small it gives like a drop; grown, its keys stand straight.
                         let pull = body.stretch * (1 - clear)
                         ZStack {
-                            LivingMarble(size: body.span, onGlass: true, level: 0.14 * clear).opacity(1 - 0.2 * clear).allowsHitTesting(false)
+                            LivingMarble(size: body.span, onGlass: true, level: 0.14 * clear).opacity(1 - (orb.reads ? 0.6 : 0.2) * clear).allowsHitTesting(false)
                             OrbGrip(socket: false, shown: orb.stage == .loose).accessibilityHidden(orb.stage != .loose)
                             if clear > 0 { OrbInside(signIn: signIn)
                                 .frame(width: Self.canvas, height: Self.canvas).clipShape(.circle)
@@ -52,7 +52,7 @@ struct OrbView: View {
                         .frame(width: body.span, height: body.span)
                         .rotationEffect(.radians(-body.along)).scaleEffect(x: exp(pull), y: exp(-pull)).rotationEffect(.radians(body.along))
                         // The glass takes its shape itself: a transform around it is applied to the glass a second time.
-                        .glassEffect(.clear.tint(.black.opacity(0.56 * clear)), in: OrbShape(pull: pull, along: body.along)) // glass-control: the orb
+                        .glassEffect(.clear.tint(.black.opacity((orb.reads ? 0.74 : 0.56) * clear)), in: OrbShape(pull: pull, along: body.along)) // glass-control: the orb
                         .overlay(alignment: .top) { if let over = orb.over { name(over).offset(y: -34) } }
                         .position(x: body.place.x - safe.minX, y: body.place.y - safe.minY)
                     }

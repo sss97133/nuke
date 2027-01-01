@@ -277,7 +277,6 @@ struct ChatWire: Sendable {
     static let marble: ChatWire = {
         var wire = live
         wire.say = { _, chat, turn, words, _ in
-            struct Ask: Encodable { let p_chat: String?; let p_turn: String; let p_words: String; let p_screen: Orb.Screen }
             struct Said: Decodable { let chat: String }
             let ask = Ask(p_chat: chat, p_turn: turn, p_words: words, p_screen: await Orb.shared.screen)
             let said: Said = try await SupabaseService.client.rpc("marble_say", params: ask).execute().value
@@ -285,6 +284,16 @@ struct ChatWire: Sendable {
         }
         return wire
     }()
+
+    /// Like Say: without p_chat, even as null, the server finds no such function, and the first question of a chat has none.
+    struct Ask: Encodable {
+        let p_chat: String?; let p_turn: String; let p_words: String; let p_screen: Orb.Screen
+        private enum Key: String, CodingKey { case p_chat, p_turn, p_words, p_screen }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: Key.self)
+            try c.encode(p_chat, forKey: .p_chat); try c.encode(p_turn, forKey: .p_turn); try c.encode(p_words, forKey: .p_words); try c.encode(p_screen, forKey: .p_screen)
+        }
+    }
 
     /// The person's computer that answers the marble, or nil when they have none.
     static func marbleAgent() async -> ChatComputer? {
