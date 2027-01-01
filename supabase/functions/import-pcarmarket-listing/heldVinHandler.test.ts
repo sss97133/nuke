@@ -21,6 +21,7 @@ const gone = { status: 'inactive', deleted_at: '2026-03-10T00:00:00Z' };
 let db = fakeVehicleDb([]);
 let pages: Record<string, string> = {}, asked: string[] = [];
 let identityHidden = false;
+let ready: () => Response = () => Response.json(true), evidenceDown = false;
 const rest = vehicleRest(() => db, (req) => {
   if (new URL(req.url).pathname.startsWith('/auth/')) return Response.json({ message: 'no user' }, { status: 401 });
   if (new URL(req.url).hostname === 'www.pcarmarket.com' || req.url === url) { asked.push(new URL(req.url).pathname); const p = pages[new URL(req.url).pathname.split('/')[1]]; return new Response(p ?? 'gone', { status: p ? 200 : 404, headers: { 'Content-Type': 'text/html' } }); }
@@ -28,6 +29,11 @@ const rest = vehicleRest(() => db, (req) => {
 });
 globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
   const u = new URL(input instanceof Request ? input.url : String(input));
+  if (u.pathname === '/functions/v1/import-pcarmarket-listing') return Promise.resolve(handler(new Request(u, init)));
+  if (u.pathname.endsWith('/rpc/board_record_pair_ready')) return Promise.resolve(ready());
+  // field_evidence's unique key takes no value over 2,704 bytes, and one such row refuses the whole batch.
+  if (u.pathname.endsWith('/field_evidence') && (evidenceDown || (JSON.parse(String(init?.body ?? 'null')) ?? []).some((e: any) => e.proposed_value.length > 2704)))
+    return Promise.resolve(Response.json({ code: '54000', message: 'index row size exceeds btree version 4 maximum 2704' }, { status: 500 }));
   // The read of the stored identity finds no row, while the row is there.
   const identity = u.pathname.endsWith('/vehicles') && /origin_metadata/.test(u.searchParams.get('select') ?? '');
   return identityHidden && identity ? Promise.resolve(Response.json([])) : rest(input, init);
@@ -37,6 +43,7 @@ const serve = Deno.serve;
 (Deno as any).serve = (h: any) => { handler = h; return {}; };
 await import('./index.ts');
 (Deno as any).serve = serve;
+const { settleEnded } = await import('./targets.ts');
 
 async function read(page = html) {
   const res = await handler(new Request(`${base}/functions/v1/import-pcarmarket-listing`, { method: 'POST',
@@ -122,6 +129,75 @@ test('an open lot whose VIN another live car holds: its own row is written witho
   assertEquals([r.status, r.body.vehicle_id, r.body.vin_held_by_vehicle_id, db.vehicles[0].vin, db.vehicles[0].mileage], [200, LIVE, OTHER, null, 37300], JSON.stringify(r.body));
   assertEquals([db.touching(OTHER), reasons(), db.revisions().map((x) => x.p_vehicle_id)], [[], ['vin_held_by_another_vehicle'], [LIVE]]);
   assertEquals([...new Set(episodes().map((w) => w.values.vehicle_id))], [LIVE]);   // no episode anywhere yet: it goes on the lot's own row
+});
+
+const OWNER = '33333333-3333-4333-8333-333333333333';
+const vinsFiled = () => db.writes.filter((w) => w.table === 'field_evidence').flatMap((w) => w.values).filter((e: any) => e.field_name === 'vin').map((e: any) => [e.vehicle_id, e.proposed_value, e.source_type]);
+
+test("the VIN another live car has is stated on the lot's own row, once, also when the description is too long for the evidence table", async () => {
+  for (const text of ['', `<div class="prose"><p>${'This Porsche has covered 37,300 miles. '.repeat(100)}</p></div>`]) {
+    db = fakeVehicleDb([board(), car(OWNER, { vin: VIN })]);
+    const r = await read(openHtml + text);
+    assertEquals([r.status, vinsFiled(), db.touching(OWNER)], [200, [[LIVE, VIN, 'pcarmarket']], []], JSON.stringify(r.body));
+  }
+});
+
+test('no VIN on the page, a row with its own VIN, or a number no other car has: no pair is filed', async () => {
+  const noVin = openHtml.replace(`<div><dt>VIN</dt><dd>${VIN}</dd></div>`, '');
+  for (const [rows, page] of [[[board(), car(OWNER, { vin: VIN })], noVin], [[board({ vin: VIN })], openHtml]] as const) {
+    db = fakeVehicleDb([...rows]);
+    const r = await read(page);
+    assertEquals([r.status, vinsFiled().filter(([id]) => id === OWNER), reasons()], [200, [], []], JSON.stringify(r.body));
+    if (page === noVin) assertEquals(vinsFiled(), []);
+  }
+});
+
+test('while the fold does not wait for running lots no pair is filed, the page is still read and the lot stays in line', async () => {
+  try {
+    for (const answer of [() => Response.json(false), () => Response.json({ code: 'PGRST202', message: 'Could not find the function' }, { status: 404 })]) {
+      ready = answer;
+      db = fakeVehicleDb([board(), car(OWNER, { vin: VIN })]);
+      const r = await readOpen();
+      assertEquals([r.status, vinsFiled(), db.vehicles[0].mileage, reasons()], [200, [], 37300, ['vin_pair_not_filed']], JSON.stringify(r.body));
+    }
+  } finally { ready = () => Response.json(true); }
+});
+
+const padding = `<!--${'x'.repeat(1000)}-->`;   // the fetcher refuses a page under 1,000 characters
+// The lot's queue row as record_revision_item leaves it, for the settle lane's look-up.
+const queueRow = () => { const r = db.revisions().at(-1)!; return { id: 'q1', listing_url: r.p_url, status: 'revision', next_action: r.p_next_action, outcome: null, revision_source: r.p_raised_by, 'revision_detail->>reason': r.p_detail.reason }; };
+
+test('a VIN write that is refused: the closed result is stored, the answer is an error, and the settle lane reads the lot again until the pair is filed', async () => {
+  const soldPage = html.replace('<p data-slot="text">$127,000</p>', band('Sold', '$127,000')) + padding, queue: any[] = [];
+  const held: Record<string, any> = { id: 'e1', vehicle_id: OWNER, source_platform: 'pcarmarket', source_url: url, event_status: 'active' };
+  db = fakeVehicleDb([board(), car(OWNER, { vin: VIN })], { events: [held], rows: { import_queue: queue } });
+  pages = { results: soldPage };
+  const lane = () => settleEnded(db.client, base, 6, 0, Date.now() + 60_000);
+  try {
+    evidenceDown = true;
+    const r = await read(soldPage);
+    assertEquals([r.status, r.body.success, /^vin_pair_not_filed: field_evidence upsert failed/.test(r.body.error)], [500, false, true], JSON.stringify(r.body));
+    assertEquals([held.event_status, held.final_price, db.vehicles[0].sale_status, vinsFiled()], ['sold', 127000, 'sold', []]);
+    const item = db.revisions().at(-1)!;
+    assertEquals([db.revisions().length, item.p_next_action, item.p_detail.reason, item.p_detail.vin_held_by_vehicle_id, /54000|btree/.test(item.p_detail.error)], [1, 'retry', 'vin_pair_not_filed', OWNER, true]);
+    queue[0] = queueRow();
+    const refused = await lane();
+    assertEquals([refused.read, refused.failed, refused.settled, held.event_status], [1, 1, 0, 'sold'], JSON.stringify(refused));
+    assertEquals(db.rpcs.filter((r) => r.fn === 'release_revision_item').map((r) => [r.args.p_id, r.args.p_next_action, r.args.p_retry_after]), [['q1', 'retry', '1 hour']]);
+    queue[0] = queueRow();
+  } finally { evidenceDown = false; }
+  const filed = await lane();
+  assertEquals([filed.read, filed.settled, vinsFiled(), db.revisions().at(-1)!.p_detail.reason], [1, 1, [[LIVE, VIN, 'pcarmarket']], 'vin_held_by_another_vehicle'], JSON.stringify(filed));
+  queue[0] = queueRow();
+  assertEquals((await lane()).read, 0);   // filed: the item is the pair's own now, and the lot is out of this line
+});
+
+test('a lot in that line whose number no other car has any more leaves it', async () => {
+  const row = { id: 'q1', listing_url: url, status: 'revision', next_action: 'retry', outcome: null, revision_source: 'import-pcarmarket-listing', 'revision_detail->>reason': 'vin_pair_not_filed' };
+  db = fakeVehicleDb([board()], { rows: { import_queue: [row] } });
+  pages = { results: html + padding };
+  assertEquals((await settleEnded(db.client, base, 6, 0, Date.now() + 60_000)).settled, 1);
+  assertEquals(db.rpcs.filter((r) => r.fn === 'resolve_revision_item').map((r) => [r.args.p_id, r.args.p_outcome]), [['q1', 'landed_whole']]);
 });
 
 test('the same pair when the other car already has the lot\'s episode: a sale is written to that one episode, not to a second', async () => {

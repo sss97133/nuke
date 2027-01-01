@@ -10,7 +10,7 @@ import { fillOnlyIdentity, identityConflict, REVISION_DIFFERENT_CAR } from '../_
 import { deletedVinHolder, heldVinObservation, liveTarget, lotTarget, reportDeletedTarget, reportHeldVin, urlBlocker, vinBlocker } from '../_shared/vinHolder.ts';
 import { softWrite } from '../_shared/writeResult.ts';
 import { recordRevision } from '../_shared/revision.ts';
-import { openLotFields, resultNotStated, settledLotFields } from './openLot.ts';
+import { filePairVin, openLotFields, PAIR_NOT_FILED, resultNotStated, settledLotFields } from './openLot.ts';
 import { recordSellerTypes, sellerTypeRow } from '../_shared/sellerType.ts';
 import { parseLocation } from "../_shared/parseLocation.ts";
 import { batchFromTargets, discoverTargets, readEnded, readResultsPage, revisePcm } from "./targets.ts";
@@ -807,6 +807,7 @@ Deno.serve(async (req: Request) => {
     }
     let heldVin: { vin: string; heldBy: string } | null = null;
     let pairedWith: string | null = null;
+    let pairNotFiled: Awaited<ReturnType<typeof filePairVin>> = null;
     let urlHeldBy: string | null = null;
 
     // Step 4: Create or update vehicle
@@ -910,6 +911,7 @@ Deno.serve(async (req: Request) => {
       if (blocker && !blocker.deleted) {
         heldVin = { vin: String(update.vin), heldBy: blocker.id };
         pairedWith = blocker.id;
+        pairNotFiled = await filePairVin(supabase, { vehicleId, vin: heldVin.vin, url: listing.url });
         delete update.vin;
       }
       const urlHolder = update.discovery_url ? await urlBlocker(supabase, vehicleId, String(update.discovery_url)) : null;
@@ -973,9 +975,9 @@ Deno.serve(async (req: Request) => {
     }
 
     if (heldVin && pairedWith) {
-      await recordRevision(supabase, { url: listing.url, missing: ['vin'], reason: 'duplicate_key', next_action: 'relink',
+      await recordRevision(supabase, { url: listing.url, missing: ['vin'], ...(pairNotFiled ? { reason: 'other', next_action: 'retry' } as const : { reason: 'duplicate_key', next_action: 'relink' } as const),
         raised_by: 'import-pcarmarket-listing', vehicle_id: vehicleId,
-        detail: { reason: 'vin_held_by_another_vehicle', vin: heldVin.vin, vin_held_by_vehicle_id: pairedWith } });
+        detail: { reason: pairNotFiled ? PAIR_NOT_FILED : 'vin_held_by_another_vehicle', error: pairNotFiled?.why ?? null, vin: heldVin.vin, vin_held_by_vehicle_id: pairedWith } });
     } else if (heldVin) await reportHeldVin(supabase, { url: listing.url, raised_by: 'import-pcarmarket-listing', ...heldVin, vehicle_id: vehicleId });
 
     if (urlHeldBy && urlHeldBy !== pairedWith) {
@@ -998,7 +1000,7 @@ Deno.serve(async (req: Request) => {
         vehicleId,
         source: { platform: "pcarmarket", url: listing.url, trustScore: 0.8 },
         fields: obsFields,
-        ...heldVinObservation(heldVin?.vin),
+        ...(pairedWith ? { testimonyOnly: ['vin'] } : heldVinObservation(heldVin?.vin)),   // a pair's VIN was filed on its own above
         observationKind: "listing",
         extractionMethod: "dom_parse",
       }).catch((e: any) => console.warn(`[pcarmarket] observationWriter error for ${vehicleId}: ${e?.message}`));
@@ -1305,11 +1307,13 @@ Deno.serve(async (req: Request) => {
 
     return new Response(
       JSON.stringify({
-        success: true,
+        success: !pairNotFiled?.failed,
+        ...(pairNotFiled?.failed ? { error: `${PAIR_NOT_FILED}: ${pairNotFiled.why}` } : {}),   // everything else of the page is stored
         vehicle_id: vehicleId,
         event_write_error: eventWriteError,
         ...(episodeRefused ? { episode_refused: episodeRefused } : {}),
         ...(pairedWith ? { vin_held_by_vehicle_id: pairedWith } : {}),
+        ...(pairNotFiled ? { pair_not_filed: pairNotFiled.why } : {}),
         ...(resultUnknown ? { result_not_stated: true } : {}),
         ...(Object.keys(refusedClocks).length ? { refused_clocks: refusedClocks } : {}),
         organization_id: orgId,
@@ -1330,7 +1334,7 @@ Deno.serve(async (req: Request) => {
           image_count: listing.images?.length || 0,
         }
       }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      { status: pairNotFiled?.failed ? 500 : 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
 
   } catch (error: any) {
