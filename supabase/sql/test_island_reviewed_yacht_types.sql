@@ -3,7 +3,7 @@
 \ir test_island_positions_end_with_source_terms.sql
 \ir ../migrations/20261230195700_island_reviewed_yacht_types.sql
 CREATE TEMP TABLE vessels_before AS SELECT to_jsonb(v) j FROM public.v_island_vessel v;
-\ir ../migrations/20270101053000_island_vessel_seasons_read_once.sql
+\ir ../migrations/20270101051913_island_vessel_seasons_read_once.sql
 DO $$ BEGIN
   IF EXISTS (SELECT j FROM vessels_before EXCEPT ALL SELECT to_jsonb(v) FROM public.v_island_vessel v)
      OR EXISTS (SELECT to_jsonb(v) FROM public.v_island_vessel v EXCEPT ALL SELECT j FROM vessels_before) THEN

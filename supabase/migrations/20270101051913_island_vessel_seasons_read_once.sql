@@ -3,7 +3,7 @@
 -- The planner expects one yacht and gets 188, so it ran all of island.v_vessel_season again for each. As a materialized step it runs
 -- once. Measured on production 2027-01-01 00:55Z, the app's own read: 584 ms before, 206 ms after, the same 209 rows. The rest of the
 -- view is as it stood. It keeps reading island.* as its owner (no security_invoker), and its grants and comment stay.
--- Undo: supabase/rollbacks/20270101053000_island_vessel_seasons_read_once_down.sql. Contract: supabase/sql/test_island_reviewed_yacht_types.sql.
+-- Undo: supabase/rollbacks/20270101051913_island_vessel_seasons_read_once_down.sql. Contract: supabase/sql/test_island_reviewed_yacht_types.sql.
 SET lock_timeout = '5s';
 SET statement_timeout = '30s';
 
