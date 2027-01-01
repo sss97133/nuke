@@ -37,7 +37,7 @@ export function classifyFailure(msg: string): { reason: string; next: string } {
   return { reason: "other", next: "retry" };
 }
 
-export interface ReviseResult { ok: boolean; whole?: boolean; nonVehicle?: boolean; noCapture?: boolean; detail?: Record<string, unknown> }
+export interface ReviseResult { ok: boolean; whole?: boolean; nonVehicle?: boolean; noCapture?: boolean; nextAction?: "relink" | "wait" | "retry" | "reparse_retained"; detail?: Record<string, unknown> }
 
 export async function reviseRetained(
   supabase: Client,
@@ -59,7 +59,7 @@ export async function reviseRetained(
       // Nothing retained to re-read: the lot needs a fetch (a paid one for Cars & Bids), which this worker never does.
       await supabase.rpc("release_revision_item", { p_id: it.id, p_next_action: "refetch", p_retry_after: "7 days", p_detail: { reparse: "no_retained_capture" } }); out.no_capture++;
     } else {
-      await supabase.rpc("release_revision_item", { p_id: it.id, p_next_action: "wait", p_retry_after: "24 hours", p_detail: res.detail ?? {} }); out.released++;
+      await supabase.rpc("release_revision_item", { p_id: it.id, p_next_action: res.nextAction ?? "wait", p_retry_after: "24 hours", p_detail: res.detail ?? {} }); out.released++;
       if (out.errors.length < 5) out.errors.push(`${it.listing_url}: ${JSON.stringify(res.detail ?? {}).slice(0, 160)}`);
     }
   }
