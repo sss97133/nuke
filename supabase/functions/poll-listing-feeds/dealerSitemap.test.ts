@@ -30,3 +30,8 @@ Deno.test("list pages take turns by the clock, one a poll, and come round again"
   assertEquals([0, 1, 2, 3].map((n) => rotatingAddress(rotate, 60, n * poll)), ["https://a.test/chevrolet?page=1", "https://a.test/chevrolet?page=2", "https://a.test/gmc?page=1", "https://a.test/chevrolet?page=1"]);
   assertEquals([rotatingAddress(undefined, 60, 0), rotatingAddress([{ url: "https://a.test/", pages: 3 }], 60, 0)], [null, null]);
 });
+
+Deno.test("Garage Kept Motors: the sitemap's second run of numbers is its sold cars, and they are left out", () => {
+  const u = (n: number) => `https://www.garagekeptmotors.com/used-vehicle-1968-chevrolet-camaro-c-${n}/`, xml = [14, 204, 3529, 1, 2, 3528].map((n) => `<loc>${u(n)}</loc>`).join("");
+  assertEquals(ownListings(xml, "https://www.garagekeptmotors.com/sitemap.xml", "garage_kept_motors"), [14, 204, 3529].map(u));
+});
