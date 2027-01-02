@@ -467,6 +467,17 @@ Deno.test("a rejection is never skipped, even when the extractor's text holds a 
   equal(w?.row.failure_category, "extraction_failed");
 });
 
+Deno.test("a page that answered 410 Gone is settled at once: the post is taken down and no retry brings it back", () => {
+  const gone = ledgerWriteFor({ url: "https://www.craigslist.org/view/d/reno-2008-honda-civic/2utNZrU3K4VGp2Nv3DJStz", feedId: "feed-1",
+    ingest: { status: "rejected", reason: "enrichment_failed: HTTP 410" }, batch: { rows: new Map(), error: null }, now: NOW });
+  equal(gone?.status, "skipped");
+  equal(ledgerDecision({ status: String(gone?.status) }, NOW), "settled");
+  const notGone = writeRejection("extract-hagerty-listing HTTP 404: Not Found");
+  equal(notGone?.status, "failed");
+  const fiveHundred = writeRejection("extract-hagerty-listing HTTP 500: upstream 410 seconds");
+  equal(fiveHundred?.status, "failed");
+});
+
 Deno.test("a rejection that is not enrichment_failed still follows the old rule: structural is skipped, the rest is not ledgered", () => {
   equal(ledgerWriteFor({ url: "u", feedId: "f", ingest: { status: "rejected", reason: "implausible year: 1801" }, batch: { rows: new Map(), error: null }, now: NOW })?.status, "skipped");
   equal(ledgerWriteFor({ url: "u", feedId: "f", ingest: { status: "rejected", reason: "some other rejection" }, batch: { rows: new Map(), error: null }, now: NOW }), null);

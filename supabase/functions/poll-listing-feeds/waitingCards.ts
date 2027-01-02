@@ -6,8 +6,8 @@
 // 300 s, so the site sits unasked for the rest.
 //
 // This reader is a feed of its own (fetch_strategy 'craigslist_waiting_cards'), polled by its own cron job in that gap:
-// its URLs are those unopened live cards, the ones whose live window ends first going first, so no ad is left out for
-// its score or its age. The ledger, the plan, ingest and the one-request-per-2-s spacing are the feed poll's own.
+// its URLs are those unopened live cards, newest sighting first (an ad seen most recently is the one most likely still
+// up: oldest-first, the first live run found 18 of 20 taken down), so no ad is left out for its score. The ledger, the plan, ingest and the one-request-per-2-s spacing are the feed poll's own.
 
 export const WAITING_CARDS_STRATEGY = "craigslist_waiting_cards";
 /** More than one run reads: URLs the ledger still holds back (a failed read waiting out its backoff) do not starve the rest. */
@@ -16,7 +16,7 @@ export const WAITING_CARDS_WINDOW = 400;
 const SHARE = /^https:\/\/www\.craigslist\.org\/view\/d\/[a-z0-9-]+\/[A-Za-z0-9]{10,40}$/;
 
 export type WaitingCardsReceipt = {
-  /** Unopened live cards handed to the plan this run, soonest to leave first. */
+  /** Unopened live cards handed to the plan this run, newest sighting first. */
   waiting: number;
   /** Rows the database answered with that are not share URLs (dropped, never guessed). */
   malformed: number;
@@ -64,5 +64,47 @@ export async function readWaitingCards(
     return { urls, receipt: { waiting: urls.length, malformed, first_live_until: first?.live_until ?? null, error: null } };
   } catch (e) {
     return empty(e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200));
+  }
+}
+
+// One site, one request at a time. poll-craigslist starts at every fifth minute (cron */5) and the waiting-card job at minute 3
+// of every 5, but both calls can start late (measured 2027-01-02: 26 s to 102 s after their minute), and on 00:25:33Z the
+// waiting-card run ended one second before poll-craigslist began. So the reader stops 10 s before the next poll's minute, and does
+// not start while another Craigslist run is reading.
+export const CRAIGSLIST_POLL_EVERY_MS = 5 * 60_000;
+/** No waiting-card read starts this close to the next poll-craigslist minute. */
+export const STOP_BEFORE_POLL_MS = 10_000;
+/** A Craigslist run older than this is not waited for: a run ends within 150 s or the platform ends it. */
+export const OTHER_RUN_WINDOW_MS = 180_000;
+
+export function msUntilNextCraigslistPoll(nowMs: number): number {
+  return CRAIGSLIST_POLL_EVERY_MS - (((nowMs % CRAIGSLIST_POLL_EVERY_MS) + CRAIGSLIST_POLL_EVERY_MS) % CRAIGSLIST_POLL_EVERY_MS);
+}
+
+/** True when the next waiting-card read could still be under way when poll-craigslist starts. */
+export function tooCloseToNextPoll(nowMs: number): boolean {
+  return msUntilNextCraigslistPoll(nowMs) < STOP_BEFORE_POLL_MS;
+}
+
+/**
+ * Another poll-listing-feeds run that selected a Craigslist feed and has not finished, started in the last 3 minutes. An
+ * unreadable answer counts as a run in progress: the reader waits for its next turn rather than risk two requests at once.
+ */
+export async function otherCraigslistRunActive(
+  // deno-lint-ignore no-explicit-any
+  supabase: any,
+  ownRunId: string,
+  nowMs: number,
+): Promise<boolean> {
+  try {
+    let call = supabase.from("extraction_runs").select("id").eq("source", "poll-listing-feeds").eq("status", "running")
+      .neq("id", ownRunId).gte("started_at", new Date(nowMs - OTHER_RUN_WINDOW_MS).toISOString())
+      .contains("metadata", { targets: [{ source: "craigslist" }] }).limit(1);
+    if (typeof call?.abortSignal === "function") call = call.abortSignal(AbortSignal.timeout(3000));
+    const { data, error } = await call;
+    if (error || !Array.isArray(data)) return true;
+    return data.length > 0;
+  } catch {
+    return true;
   }
 }
