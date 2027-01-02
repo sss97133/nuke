@@ -124,7 +124,7 @@ Deno.test("two years, two cars' documents and a page with no name are refused", 
 Deno.test("every flow site: its own pages are identities, its list pages are not, and its pace is kept", () => {
   for (const [platform, d] of Object.entries(DEALERS)) {
     if (!("layout" in d) || d.layout !== "flow") continue;
-    assertEquals([dealerParserVersion(platform as never), dealerOwnLinks(platform as never)], ["dealer_flow_v3", true], platform);
+    assertEquals([dealerParserVersion(platform as never), dealerOwnLinks(platform as never)], ["dealer_flow_v4", true], platform);
     assertEquals(dealerListing(`https://${d.host}/`), null);
     if ("current" in d) assertEquals(dealerListing(d.current as string), null, platform);
     assertEquals("current" in d || !!(d.flow as { live?: RegExp }).live, true, `${platform} has no way to tell a car for sale`);
@@ -198,4 +198,15 @@ Deno.test("The Shop Clubs: the gallery keeps each picture's address in data-lazy
   const shot = "https://imagescf.dealercenter.net/320/240/202612-ee1ffe3ab1d64fc1a28d710f8a5a735d.jpg";
   const p = parseDealerListing(page(`<h1>1965 BUICK RIVIERA</h1><div>$65,150</div><img alt="1965 BUICK RIVIERA" data-lazy="${shot}" src=""><div>Year</div><div>1965</div>`), "https://autogroup.theshopclubs.com/inventory/buick/riviera/952489/");
   assertEquals([p.price, p.image_urls], [65150, [shot]]);
+});
+
+Deno.test("Motorcars International: a price on request is for sale, and an exempt odometer still reads", () => {
+  const p = parseDealerListing(page(`<h2>1999 Cadillac Eldorado 2-Door Coupe</h2><div>Mileage:</div><div>Exempt - 115,484</div><div>VIN:</div><div>1G6EL12Y7XU613678</div><div>Please Call for Our Price</div>`), "https://www.motorcars-intl.com/vehicle-details/1999-cadillac-eldorado-coupe-c196bfc0d08d47bc98575fddb4652be6");
+  assertEquals(pick(p).slice(2), [1999, "Cadillac", "Eldorado 2-Door Coupe", "1G6EL12Y7XU613678", null, 115484, "for_sale"]);
+});
+
+Deno.test("111 Motorcars: a replica keeps the word when its Model row leaves it out", () => {
+  const url = "https://www.111motorcars.com/vehicle-details/used-1956-porsche-spyder-replica-vintage-spyders-franklin-tn-id-66611336";
+  const p = parseDealerListing(page(`<h1>1956 Porsche Spyder Replica Vintage Spyders</h1>${dl([["Year", "1956"], ["Make", "Porsche"], ["Model", "Spyder"], ["Price", "$59,981"]])}`), url);
+  assertEquals([p.model, p.price], ["Spyder Replica Vintage Spyders", 59981]);
 });

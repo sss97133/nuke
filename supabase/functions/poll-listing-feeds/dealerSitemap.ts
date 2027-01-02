@@ -3,7 +3,7 @@
  * each page last changed. A car still for sale is read again every poll interval, like any dealer stock. A sold car's page
  * is read again only when the site says it changed, so 190 sold pages are not fetched four times a day for nothing.
  */
-import { dealerListing, type DealerPlatform } from "../_shared/dealerParser.ts";
+import { dealerForSaleFirst, dealerListing, type DealerPlatform } from "../_shared/dealerParser.ts";
 const DATED_RECHECK_MS = 5 * 24 * 3600_000; // a page whose site dates every change; inside the 168 hours an ask counts as live
 const SOLD_RECHECK_MS = 30 * 24 * 3600_000; // a sold page whose sitemap entry carries no date
 
@@ -32,7 +32,10 @@ export function ownListings(body: string, pageUrl: string, platform: DealerPlatf
       if (dealerListing(u.href)?.platform === platform) out.add(u.href);
     } catch { /* not an address */ }
   }
-  return [...out];
+  const urls = [...out];
+  if (!dealerForSaleFirst(platform)) return urls;
+  const number = (u: string) => Number(dealerListing(u)!.stock_id), sold = urls.findIndex((u, i) => i > 0 && number(u) < number(urls[i - 1]));
+  return sold < 0 ? urls : urls.slice(0, sold);
 }
 
 /** A marketplace whose lists run to hundreds of pages: one of them each poll, by the clock, so every page gets its turn. */
