@@ -138,3 +138,22 @@ Deno.test("a zipped sitemap is read, and a plain page is left as it is", async (
   assertEquals(await bodyText(new Response(xml), "https://www.111motorcars.com/sitemap-vehicle.xml.gz"), xml);
   assertEquals(await bodyText(new Response("é"), "https://www.cityofcars.com/"), "é");
 });
+
+Deno.test("Autosport Designs: the title says for sale, sold, or price on request", () => {
+  const url = "https://www.autosportdesigns.com/used-vehicle-2006-aston-martin-v12-vanquish-s-c-2518", html = (title: string) => page(`<h1>Inventory</h1>${dl([["Year", ""], ["VIN #", ""]])}`, `<title>${title}</title>`);
+  assertEquals(pick(parseDealerListing(html("Used 2006 Aston Martin V12 Vanquish S For Sale (Call for price) | Autosport Designs, Inc. Stock #AMVQS06"), url)), ["autosport_designs", "2518", 2006, "Aston Martin", "V12 Vanquish S", null, null, null, "for_sale"]);
+  assertEquals(parseDealerListing(html("Used 2006 Aston Martin V12 Vanquish S For Sale (Sold) | Autosport Designs, Inc. Stock #AMVQS06"), url).availability, "sold");
+});
+
+const vault = (heading: string) => page(`<h3>${heading}</h3><h4>2023 PORSCHE 911 GT3 (992)</h4><h4>VEHICLE SPECIFICATIONS</h4><p><strong>YEAR:</strong> 2023<br><strong>MAKE:</strong> Porsche<br><strong>MODEL:</strong> 911 GT3 (992)<br><strong>BODY STYLE:</strong> Coupe<br><strong>VIN:</strong> WP0AC2A93PS270830<br><strong>MILEAGE:</strong> 3,691 miles<br><strong>EXTERIOR:</strong> Chalk (M9A)<br><strong>TRANSMISSION:</strong> 7-Speed PDK<br><strong>ORIGINAL MSRP:</strong> <a href="/s.jpg">$228,840 (Window Sticker)</a></p>
+<h4>OVERVIEW</h4><p>One owner since new, garaged and driven sparingly, and always serviced by a Porsche dealership in Indianapolis.</p><h4>FACTORY OPTIONS &amp; EQUIPMENT</h4><p><strong>EXTERIOR</strong></p><p>• Chalk Exterior (M9A)</p>`, `<title>2023 Porsche 911 GT3 - Chalk — MOTORVAULT</title>`);
+Deno.test("Motor Vault: the heading's price is the price, not the original sticker, and a heading without one is not for sale", () => {
+  const url = "https://www.motorvault.com/2023-porsche-911-gt3-chalk", p = parseDealerListing(vault("2023 Porsche 911 gt3 - $269,000"), url);
+  assertEquals(pick(p), ["motor_vault", "2023-porsche-911-gt3-chalk", 2023, "Porsche", "911 GT3 (992)", "WP0AC2A93PS270830", 269000, 3691, "for_sale"]);
+  assertEquals([p.color, p.transmission, p.body_style], ["Chalk (M9A)", "7-Speed PDK", "Coupe"]);
+  const k = parseDealerListing(vault("2023 Porsche 911 gt3 - $16.5k"), url);
+  assertEquals([k.price, k.source_price_text], [16500, "$16,500"]);
+  assertEquals(parseDealerListing(vault("2023 Porsche 911 gt3 - POA"), url).price, null);
+  assertEquals(parseDealerListing(vault("2023 Porsche 911 gt3 - SOLD"), url).availability, "sold");
+  assertThrows(() => parseDealerListing(vault("2023 Porsche 911 gt3 - COMING SOON TO BAT"), url), Error, "dealer_sale_status_not_established");
+});

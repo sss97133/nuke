@@ -30,3 +30,11 @@ Deno.test("list pages take turns by the clock, one a poll, and come round again"
   assertEquals([0, 1, 2, 3].map((n) => rotatingAddress(rotate, 60, n * poll)), ["https://a.test/chevrolet?page=1", "https://a.test/chevrolet?page=2", "https://a.test/gmc?page=1", "https://a.test/chevrolet?page=1"]);
   assertEquals([rotatingAddress(undefined, 60, 0), rotatingAddress([{ url: "https://a.test/", pages: 3 }], 60, 0)], [null, null]);
 });
+
+Deno.test("a sitemap that keeps old sold cars can be read newest first", () => {
+  const u = (n: number) => `https://www.autosportdesigns.com/used-vehicle-1989-ferrari-328gts-c-${n}/`, xml = [222, 2509, 31].map((n) => `<loc>${u(n)}</loc>`).join("");
+  assertEquals(ownListings(xml, "https://www.autosportdesigns.com/sitemap.xml", "autosport_designs", true), [2509, 222, 31].map(u));
+  assertEquals(ownListings(xml, "https://www.autosportdesigns.com/sitemap.xml", "autosport_designs"), [222, 2509, 31].map(u));
+  const gtx = "https://www.motorvault.com/1968-chevrolet-corvette-427/390-convertible";
+  assertEquals(ownListings(`<a href="/1968-chevrolet-corvette-427/390-convertible">1968 STINGRAY</a><a href="/mv-bat">x</a>`, "https://www.motorvault.com/", "motor_vault"), [gtx]);
+});

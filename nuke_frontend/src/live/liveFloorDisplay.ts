@@ -35,6 +35,8 @@ const SOURCE_LABELS: Record<string, string> = {
   wob_cars: 'Wob',
   hartek: 'Hartek',
   griots_motors: 'Griots Motors',
+  motor_vault: 'Motor Vault',
+  autosport_designs: 'Autosport Designs',
   jamesedition: 'JamesEdition',
   'rm-sothebys': "RM Sotheby's",
   rm_sothebys: "RM Sotheby's",
