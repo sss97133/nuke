@@ -78,7 +78,9 @@ Deno.test("dealers whose pages name the car only in the heading", () => {
   assertEquals(pick(parseDealerListing(page(`<h2>1968 Chevrolet C-10 Truck</h2><h1>1968 Chevrolet C-10 Truck</h1><p>Internet Price: $479,700</p><ul>${row("Exterior Color", "Green")}${row("Stock Number", "5113")}${row("Mileage", "1,020 mi")}${row("Title", "Clean")}${row("VIN", "CE148J122041")}</ul>`), intl)),
     ["motorcars_international", "85fdfc770ff7497ba6052f4b0907bca0", 1968, "Chevrolet", "C-10 Truck", "CE148J122041", 479700, 1020, "for_sale"]);
   const fantasy = "https://fantasyjunction.com/inventory/1970-chevrolet-camaro-imsa-gt-race-car-2";
-  const f = parseDealerListing(page(`<img src="https://storage.googleapis.com/fantasy-car-photos/cars/9/1.jpg"><h1>1970 Chevrolet Camaro IMSA GT Race Car</h1><div>$95,000</div>${dl([["VIN", "124870N506291"], ["Exterior Color", "White"], ["Mileage", "19184 Miles"], ["Engine", "V8"], ["Stock No.", "FJ2231"]])}<p>Sale Pending</p>`), fantasy);
+// The page has no <h1>, and the price panel stands after the description.
+  const f = parseDealerListing(page(`<a href="/p"><img src="https://storage.googleapis.com/fantasy-car-photos/cars/9/1.jpg"></a><h2>Description</h2><p><strong>1970 Chevrolet Camaro IMSA GT Race Car</strong></p><div>VIN – 124870N506291</div><div>Current Miles –19,189 miles</div><p>Sale Pending</p><h4>Inquire About This Car</h4>
+<h2>$95,000</h2><h2>1970 Chevrolet</h2><h2>Camaro IMSA GT Race Car</h2><table>${[["VIN", "124870N506291"], ["Exterior Color", "White"], ["Mileage", "19184 Miles"], ["Engine", "V8"], ["Stock No.", "FJ2231"]].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table>`, "<title>1970 Chevrolet Camaro IMSA GT Race Car | Fantasy Junction: brokers of special interest and collector cars</title>"), fantasy);
   assertEquals(pick(f), ["fantasy_junction", "1970-chevrolet-camaro-imsa-gt-race-car-2", 1970, "Chevrolet", "Camaro IMSA GT Race Car", "124870N506291", 95000, 19184, "unknown"]);
   assertEquals([f.source_availability, f.image_urls.length], [["On hold"], 1]);
   const mohr = "https://www.mohrimports.com/for-sale/porsche/8k-mile-2019-porsche-911-turbo-s-cabriolet-exclusive-series/1829.html";
@@ -137,4 +139,32 @@ Deno.test("a zipped sitemap is read, and a plain page is left as it is", async (
   assertEquals(await bodyText(zipped, "https://www.111motorcars.com/sitemap-vehicle.xml.gz"), xml);
   assertEquals(await bodyText(new Response(xml), "https://www.111motorcars.com/sitemap-vehicle.xml.gz"), xml);
   assertEquals(await bodyText(new Response("é"), "https://www.cityofcars.com/"), "é");
+});
+
+// From the first live reads, 2027-01-02: these tags and lines are the sites' own.
+Deno.test("Motorcars International's page has no <h1>: the first line that names a car is its name", () => {
+  const url = "https://www.motorcars-intl.com/vehicle-details/2000-bmw-z3-2-3-convertible-7db2a984f1784b65ac5965111cc5c76d", name = "2000 BMW Z3 2.3 2-Door Convertible";
+  const row = (k: string, v: string) => `<div><strong>${k}:</strong>\r\n                            \u00a0\u00a0<span>${v}</span></div>`;
+  const p = parseDealerListing(page(`<div><a href="/">Inventory</a></div><div>Please wait...</div><h2>${name}</h2>${row("Exterior Color", "Titanium Silver Metallic")}${row("Stock Number", "C6688")}${row("Mileage", "42,934")}${row("Transmission", "Automatic")}${row("Title", "Clear")}${row("VIN", "4USCH9346YLG03776")}${row("Internet Price", "$9,900")}
+<div>Ask the Seller a Question</div><div>${name}</div><div>VIN:</div><div>4USCH9346YLG03776</div>`, `<title>2000 BMW Z3 2.3 for sale in MO</title><link rel="canonical" href="${url}">`), url);
+  assertEquals(pick(p), ["motorcars_international", "7db2a984f1784b65ac5965111cc5c76d", 2000, "BMW", "Z3 2.3 2-Door Convertible", "4USCH9346YLG03776", 9900, 42934, "for_sale"]);
+  const titled = parseDealerListing(page(`<div>Year</div><div>2000</div><div>Internet Price: $9,900</div>`, `<title>2000 BMW Z3 2.3 | Motorcars International</title>`), url);
+  assertEquals([titled.make, titled.model], ["BMW", "Z3 2.3"]);
+});
+
+Deno.test("City of Cars: the miles printed under the name, and the gallery whose alt text holds the name", () => {
+  const url = "https://www.cityofcars.com/inventory/2023-chevrolet-suburban-rst-1GNSKEKT6PR309007", at = "https://static.overfuel.com/photos/370/2184863/";
+  const p = parseDealerListing(page(`<img alt="City of Cars" src="https://static.overfuel.com/logo.webp"><img alt="Black 2023 Chevrolet Suburban RST for sale in Troy, MI" src="${at}a.webp"><img alt="Another view of 2023 Chevrolet Suburban RST for sale in Troy, MI at City of Cars" src="${at}b.webp">
+<h1>2023 Chevrolet Suburban RST</h1><div>97,331 miles</div><div>Price</div><div>$38,000</div><div>Estimated Payment</div><div>$566</div>${dl([["Stock #", "am260684"], ["VIN", "1GNSKEKT6PR309007"]])}`), url);
+  assertEquals([p.mileage, p.price, p.image_urls], [97331, 38000, [`${at}a.webp`, `${at}b.webp`]]);
+});
+
+Deno.test("Griots Motors: its gallery has no alt text; the thumbnails are the same pictures", () => {
+  const url = "https://www.griotsmotors.com/inventory-cars/1962-jaguar-xke-series", at = "https://www.griotsmotors.com/wp-content/uploads/2026/12/";
+  const p = parseDealerListing(page(`<p>Active</p><h1>1962 Jaguar XKE Series</h1><img src="${at}JD_8243-web.png" alt=""><img src="${at}JD_8102-web-1500x824.png" alt=""><img src="${at}JD_8243-web-208x104.png" alt=""><p>Mileage: 7,000</p><p>Price: INQUIRE NOW</p>`), url);
+  assertEquals([p.mileage, p.price, p.image_urls], [7000, null, [`${at}JD_8243-web.png`, `${at}JD_8102-web-1500x824.png`]]);
+});
+
+Deno.test("Fantasy Junction: the list's sort pages are not cars", () => {
+  for (const page of ["year", "make", "price"]) assertEquals(dealerListing(`https://fantasyjunction.com/inventory/${page}`), null);
 });

@@ -27,6 +27,8 @@ export interface FlowSite {
   ends?: RegExp;
   /** The site's terms keep its words and pictures: only facts are taken. */
   factsOnly?: boolean;
+  /** The line that states the price by itself or beside the name, "1970 Plymouth GTX - $85k"; group 1 is the price, or "sold". */
+  priceLine?: RegExp;
   /** Address of this car's own photos, where their alt text does not name it. */
   photos?: RegExp;
 }
@@ -59,7 +61,7 @@ const US_PLACE = /(?:,\s*(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADE
 const ENDS = /^(?:(?:view |see )?(?:similar|related|recommended|featured|more) (?:cars|vehicles|listings|inventory|stock)|you (?:may|might) also|recently (?:viewed|sold)|other (?:cars|vehicles|inventory))/i;
 const SOLD = /^(?:sold!?|car sold|sale status:? sold|this (?:car|vehicle|listing) (?:has (?:been )?|is )(?:now )?sold[.!]?)$/i, HOLD = /^(?:on hold|sale pending|pending|deposit taken)$/i;
 const AMOUNT = /^\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?(?=$|[\s†*])/;
-const SMALL_PRINT = /disclaimer|privacy|cookie|all rights reserved|documentary|dealer (?:fee|handling)|every effort|financ|payment|subscribe|newsletter|trade-?in|javascript|browser|consent to/i;
+const SMALL_PRINT = /disclaimer|documentation fee|sales team at|privacy|cookie|all rights reserved|documentary|dealer (?:fee|handling)|every effort|financ|payment|subscribe|newsletter|trade-?in|javascript|browser|consent to/i;
 const INERT = new Set(["script", "style", "template", "svg", "noscript", "iframe", "head", "nav", "footer", "form", "select"]);
 const INLINE = new Set(["a", "abbr", "b", "bdi", "em", "font", "i", "label", "mark", "small", "span", "strong", "sub", "sup", "u"]);
 const attr = (n: any, k: string): string | undefined => n.attrs?.find((a: any) => a.name === k)?.value;
@@ -151,9 +153,12 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
 
   const { lines, h1, shots } = pageLines(doc);
   const pageTitle = tidy((heads.find((n) => n.tagName === "title")?.childNodes ?? []).map((c: any) => c.value ?? "").join(" "));
-  const names = site.title ? [pageTitle.match(site.title)?.[1] ?? ""] : [...new Set(h1.map((i) => lines[i].text))];
+  // No <h1>: the first printed line that names a year and a known make, else the page title without the site's name.
+  const head = site.title || h1.length ? -1 : lines.findIndex((l) => !l.linked && l.text.length <= 120 && carFromName(l.text));
+  const names = site.title ? [pageTitle.match(site.title)?.[1] ?? ""] : h1.length ? [...new Set(h1.map((i) => lines[i].text))]
+    : [head >= 0 ? lines[head].text : carFromName(pageTitle) ? pageTitle.replace(/\s+[|–—-]\s+[^|–—]*$/, "") : ""];
   if (names.length !== 1 || !names[0]) throw Error("dealer_principal_not_established");
-  const name = names[0], from = site.title ? 0 : h1[0];
+  const name = names[0], from = site.title || !h1.length ? head : h1[0];
   const after = lines.slice(from + 1), stop = after.findIndex((l) => (site.ends ?? ENDS).test(l.text));
   const own = stop < 0 ? after : after.slice(0, stop);
   const start = site.labelsFrom ? own.findIndex((l) => site.labelsFrom!.test(l.text)) + 1 : 0;
@@ -168,8 +173,9 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
   if (!model) throw Error("dealer_identity_incomplete");
 
   // The state is the car's own line; a menu or another car's card says it inside a link.
-  const near = [...lines.slice(Math.max(0, from - 12), from), ...own].filter((l) => !l.linked), says = (p: RegExp) => near.some((l) => p.test(l.text)) || (labels.price ?? []).some((v) => p.test(v));
-  const sold = says(SOLD) || /\((?:sold)\)|[-–—|$]\s*sold\b/i.test(`${name} | ${pageTitle}`);
+  const near = [...lines.slice(Math.max(0, from - 12), Math.max(0, from)), ...own].filter((l) => !l.linked), says = (p: RegExp) => near.some((l) => p.test(l.text)) || (labels.price ?? []).some((v) => p.test(v));
+  const offer = site.priceLine ? one(near.map((l) => l.text.match(site.priceLine!)?.[1] ?? "")) : null;
+  const sold = says(SOLD) || offer?.toLowerCase() === "sold" ||/\((?:sold)\)|[-–—|$]\s*sold\b/i.test(`${name} | ${pageTitle}`);
   const live = !!site.live && (near.some((l) => site.live!.test(l.text)) || site.live.test(name) || site.live.test(pageTitle));
   const state = sold ? "sold" as const : live ? "for_sale" as const : null;
 
@@ -179,7 +185,10 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
   const priced = (labels.price ?? []).map(amount).filter((v): v is string => !!v);
   const shown = own.slice(0, firstLabel < 0 ? 3 : firstLabel).filter((l) => !l.linked).map((l) => amount(l.text)).filter((v): v is string => !!v);
   const inName = [...`${name} | ${site.title ? pageTitle : ""}`.matchAll(/\$\s?\d[\d,]*/g)].map((m) => m[0]);
-  const price_text = sold ? null : one(priced.length ? priced : shown.length ? shown : inName);
+  // "$85k" is eighty-five thousand dollars. The line as printed stays in source_attributes.
+  const thousands = offer?.match(/^\$(\d{1,3}(?:\.\d)?)k$/i)?.[1];
+  const offered = thousands ? `$${(Number(thousands) * 1000).toLocaleString("en-US")}` : offer && amount(offer);
+  const price_text = sold ? null : offered || one(priced.length ? priced : shown.length ? shown : inName);
   const converted = own.some((l) => /converted from/i.test(l.text));
 
   const description = site.factsOnly ? null : own.filter((l) => !l.linked && l.text.length >= 60 && !SMALL_PRINT.test(l.text)).map((l) => l.text).join("\n").slice(0, 20_000) || null;
@@ -189,15 +198,17 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
   const images = site.factsOnly ? [] : [...new Set([
     ...heads.filter((n) => attr(n, "property") === "og:image").map((n) => picture(attr(n, "content"), listingUrl)),
     ...shots.filter((s) => s.at <= until).map(({ node: n }) => [n, picture(attr(n, "data-src") ?? attr(n, "src"), listingUrl)] as const)
-      .filter(([n, u]) => u && (site.photos ? site.photos.test(u) : alt(n).startsWith(nameKey))).map(([, u]) => u),
+      .filter(([n, u]) => u && (site.photos ? site.photos.test(u) : alt(n).includes(nameKey))).map(([, u]) => u),
   ].filter((u): u is string => !!u))].slice(0, 80);
 
-  const miles = one(labels.mileage)?.match(/^([\d,]+)(?:\s*(?:mi|miles)\b.*)?$/i)?.[1].replaceAll(",", "");
+  // "97,331 miles" under the name, with no label of its own.
+  const bare = own.filter((l) => !l.linked && /^\d{1,3}(?:,\d{3})*\s*(?:mi|miles)$/i.test(l.text)).map((l) => l.text);
+  const miles = (one(labels.mileage) ?? one(bare))?.match(/^([\d,]+)(?:\s*(?:mi|miles)\b.*)?$/i)?.[1].replaceAll(",", "");
   const vin = (labels.vin ?? []).map((v) => v.replace(/\s+/g, "").toUpperCase()).filter((v) => /^[A-HJ-NPR-Z0-9]{5,17}$/.test(v) && /\d/.test(v)), location = one(labels.location);
   return {
     year, make, model, model_basis: tabled ? "spec_table" : "page_heading", vin: one(vin), description, price_text, converted, state, on_hold: says(HOLD),
     mileage: miles && Number(miles) > 0 ? Number(miles) : null, engine: one(labels.engine), transmission: one(labels.transmission), body_style: one(labels.body),
     color: one(labels.exterior_color), interior_color: one(labels.interior_color), location, in_us: !!location && US_PLACE.test(location), seller_name: null,
-    images, source_attributes: { ...labels, heading: name } as Record<string, unknown>,
+    images, source_attributes: { ...labels, heading: name, ...(offer ? { offer } : {}) } as Record<string, unknown>,
   };
 }

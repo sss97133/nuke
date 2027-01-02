@@ -35,7 +35,7 @@ export const FLOW_SITES = {
   // A sold car moves to /sold/, and the one inventory page holds only current ones.
   fantasy_junction: site({ host: "fantasyjunction.com", slug: "fantasy-junction", event: "Fantasy Junction", stock: slug, requestEveryMs: 10_000, pagesPerPoll: 3,
     current: "https://fantasyjunction.com/inventory/",
-    flow: { path: /^\/inventory\/([a-z0-9-]+)\/?$/i, slash: false, usDealer: true, photos: /fantasy-car-photos/ } }),
+    flow: { path: /^\/inventory\/((?:18|19|20)\d{2}-[a-z0-9-]+)\/?$/i, slash: false, usDealer: true, title: /^(.+?)\s+\|\s+Fantasy Junction/i, priceLine: /^(\$[\d,]+)$/, photos: /fantasy-car-photos/ } }),
   // A sold car moves to /cars-sold/. No prices are shown.
   mohr_imports: site({ host: "www.mohrimports.com", slug: "mohr-imports", event: "Mohr Imports", stock: digits,
     flow: { path: /^\/for-sale\/[a-z0-9-]+\/[a-z0-9-]+\/(\d+)\.html$/i, slash: false, usDealer: true, live: /^offered at/i, photos: /\/uploaded_files\/car\// } }),
@@ -51,7 +51,7 @@ export const FLOW_SITES = {
     current: "https://hartek.org/inventory",
     flow: { path: /^\/((?:19|20)\d{2}-[a-z0-9-]+)\/?$/i, slash: false, usDealer: true } }),
   griots_motors: site({ host: "www.griotsmotors.com", slug: "griots-motors", event: "Griots Motors", stock: slug,
-    flow: { path: /^\/inventory-cars\/([a-z0-9-]+)\/?$/i, slash: true, usDealer: true, live: /^(?:active|available)$/i } }),
+    flow: { path: /^\/inventory-cars\/([a-z0-9-]+)\/?$/i, slash: true, usDealer: true, live: /^(?:active|available)$/i, photos: /\/wp-content\/uploads\/20\d{2}\/\d{2}\/[^/]+(?<!-208x104)\.(?:png|jpe?g|webp)$/i } }),
   // Sellers everywhere post here and the page converts their price, so only a car in the US keeps a dollar price.
   jamesedition: site({ host: "www.jamesedition.com", slug: "jamesedition", event: "jamesedition", stock: digits, species: "aggregator" as const, preferredFirst: true,
     flow: { path: /^\/cars\/[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]*for-sale-(\d+)\/?$/i, slash: false, labelsFrom: /^car details$/i, ends: /^(?:for sale by|you might also like)$/i,
