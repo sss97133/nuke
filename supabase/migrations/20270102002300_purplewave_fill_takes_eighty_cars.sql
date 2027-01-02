@@ -4,6 +4,8 @@
 --   statement due to statement timeout"), nothing written; the run at 00:09Z took 8.8 s for its 200 cars (182 mileages). The
 --   mileage and transmission columns fire row triggers (trg_auto_collect_field_evidence, trigger_update_completion,
 --   trg_vehicle_quality_score), about 44 ms a car, so 200 sits on the limit.
+-- By 00:15Z four runs of eight had finished (800 cars examined, 722 mileages written) and the governor paused the job for its
+--   failures.
 -- Fix: 80 cars a run (about 3.5 s), every minute: the rest of the 1,366 cars take about 15 runs, then the tick unschedules
 --   itself as before. If the
 --   governor paused the job for the failed runs, its budget is restated and it is resumed.
@@ -15,7 +17,7 @@ SET LOCAL lock_timeout = '5s';
 
 DO $tick$
 DECLARE
-  c_actor CONSTANT text := 'migration 20270102001500_purplewave_fill_takes_eighty_cars';
+  c_actor CONSTANT text := 'migration 20270102002300_purplewave_fill_takes_eighty_cars';
   j record;
   g public.job_registry;
 BEGIN
