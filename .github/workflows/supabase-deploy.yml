@@ -186,6 +186,15 @@ jobs:
           echo "   (Supabase dashboard → Project Settings → Database → Connection string URI)"
           exit 1
 
+      - name: Wait for free database memory
+        # Recycles idle API connections and waits for the host to clear before the dump; fails, applying nothing, when it
+        # does not. Reasons, limits and the floor: scripts/ci/db-memory-gate.mjs.
+        if: steps.plan.outputs.has_migrations == 'true'
+        env:
+          SUPABASE_DB_URL: ${{ steps.db.outputs.url }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/ci/db-memory-gate.mjs
+
       - name: Pre-migration backup
         if: steps.plan.outputs.has_migrations == 'true'
         env:
